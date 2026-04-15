@@ -1,11 +1,14 @@
-import { DnD5eEncounterEvent, EntityEvent } from "shared/domain/encounters/dnd5e/events/types.js";
+import { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 
-export type Versioned<T> = T & { version: number };
 
-// A union type for all supported system encounter events
-export type AnySystemEncounterEvent = Versioned<DnD5eEncounterEvent>;
+export type encounterEvent = DnD5eEncounterEvent; // Union type for all encounter events
 
-export function isEntityEvent(e: AnySystemEncounterEvent): e is Versioned<EntityEvent> {
-    return 'targetId' in e.values;
-}
+export type EncounterOperation = {
+    encounterId: number;
+    operationId: string;
+    causedByRequestId?: string;
+    version: number;
+    appliedEvents: encounterEvent[];
+    createdAt: string;
+};
 
