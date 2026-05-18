@@ -1,6 +1,6 @@
 import React, { useEffect, useId, useRef } from "react";
-import { useActiveEdit, useCommitHandler, useEditorState } from "../EntityEditContext.js";
-import styles from "../EntityEditor.module.css";
+import { useActiveSheetEdit, useCommitHandler, useEditorState } from "./SheetEditContext.js";
+import styles from "./SheetEditor.module.css";
 
 export type InlineParse = { ok: true; apply: () => string | undefined } | { ok: false; message: string };
 
@@ -15,7 +15,7 @@ type InlineFieldProps = {
   list?: string;
   /** Tab moves to this neighbouring target's editor; return its id, or nothing to leave Tab alone. */
   neighbour?: (direction: 1 | -1) => string | undefined;
-  /** Shown beside the input, e.g. the proficiency bonus a CR gives. */
+  /** Shown beside the input, e.g. a value the typed text implies. */
   hint?: (text: string) => string;
 };
 
@@ -24,12 +24,13 @@ type InlineFieldProps = {
  * keeps the editor open with its message.
  */
 export const InlineField: React.FC<InlineFieldProps> = ({ label, value, parse, inputMode, list, neighbour, hint }) => {
-  const edit = useActiveEdit();
+  const edit = useActiveSheetEdit();
   const [text, setText] = useEditorState("inline.text", value);
   const [error, setError] = useEditorState<string | null>("inline.error", null);
   const settled = useRef(false);
   const errorId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
+  const fieldRef = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     inputRef.current?.focus();
   }, []);
@@ -48,7 +49,7 @@ export const InlineField: React.FC<InlineFieldProps> = ({ label, value, parse, i
     settled.current = true;
     return true;
   };
-  useCommitHandler(commit);
+  useCommitHandler(commit, fieldRef);
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "Enter") {
@@ -68,7 +69,7 @@ export const InlineField: React.FC<InlineFieldProps> = ({ label, value, parse, i
   };
 
   return (
-    <span className={styles.inlineField}>
+    <span ref={fieldRef} className={styles.inlineField}>
       <input
         ref={inputRef}
         className={styles.inlineInput}

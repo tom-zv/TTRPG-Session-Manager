@@ -1,10 +1,10 @@
 import React, { useEffect, useId, useRef } from "react";
 import { Popover } from "src/components/Popover/Popover.js";
-import { useEntityEdit } from "./EntityEditContext.js";
-import styles from "./EntityEditor.module.css";
+import { useSheetEdit } from "./SheetEditContext.js";
+import styles from "./SheetEditor.module.css";
 
 type EditTargetProps = {
-  /** Stable id of this target; `useEntityEdit().open(id)` opens it. */
+  /** Stable id of this target; `open(id)` on the edit context opens it. */
   id: string;
   /** The accessible name without the verb: "Armor Class, 12" becomes the button "Edit Armor Class, 12". */
   label: string;
@@ -25,7 +25,7 @@ type EditTargetProps = {
  * value becomes a button that opens its editor.
  */
 export const EditTarget: React.FC<EditTargetProps> = ({ id, label, kind = "popover", placeholder = false, editor, opens, children }) => {
-  const edit = useEntityEdit();
+  const edit = useSheetEdit();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const wasActive = useRef(false);
   const panelId = useId();

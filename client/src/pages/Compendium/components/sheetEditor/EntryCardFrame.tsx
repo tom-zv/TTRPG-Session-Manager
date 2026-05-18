@@ -1,22 +1,23 @@
 import React, { useEffect, useId, useRef } from "react";
 import { useDragSource } from "src/hooks/useDragSource.js";
-import { useActiveEdit, useCommitHandler, useEditorState } from "../EntityEditContext.js";
-import type { LayoutItem } from "../model/entryLayout.js";
-import styles from "./EntryCards.module.css";
+import { useActiveSheetEdit, useCommitHandler, useEditorState } from "./SheetEditContext.js";
+import styles from "./EntryCardFrame.module.css";
 
 /** The drag payload type of an entry card; only entries of the same section accept it. */
-export const ENTRY_DRAG_TYPE = "entity-entry";
+export const ENTRY_DRAG_TYPE = "sheet-entry";
 
-/** What the sections give an open card: where it is, and how to save it there. */
-export type EntryCardHost = {
+/** What the sections give an open card: where it is, and how to save it there. `Item` is the record type's entry. */
+export type EntryCardHost<Item> = {
   /** The editor id: the entry's validator path ("actions.2"), or the id of a new entry. */
   id: string;
   /** Names the card: "Bite, Actions". */
   label: string;
   /** The entry as it was when the card opened; a new entry is blank. */
-  item: LayoutItem;
+  item: Item;
   isNew: boolean;
   sectionKey: string;
+  /** Entries move only among entries of the same group within a section (for example text entries). */
+  group: string;
   /** Position among the entries of its group in the section, and how many there are. */
   position: { index: number; count: number };
   /** Sections the entry may move to. */
@@ -25,7 +26,7 @@ export type EntryCardHost = {
    * Saves the card's entry (null drops it), optionally moving it, as one edit. Returns a problem,
    * or the id the saved entry now has (for a dropped entry, the target that takes focus).
    */
-  save: (item: LayoutItem | null, move?: { to?: number; section?: string }) => { problem?: string; id?: string };
+  save: (item: Item | null, move?: { to?: number; section?: string }) => { problem?: string; id?: string };
   /** Where focus goes when the entry is dropped, deleted, or a new one is cancelled. */
   returnId: string;
   /**
@@ -40,16 +41,16 @@ export type EntryCardHost = {
   announce: (message: string) => void;
 };
 
-/** A drop on an entry: its section, whether it is a text entry, and its position in its group. */
-export type EntryDropHandler = (target: { sectionKey: string; text: boolean; position: number }) => void;
+/** A drop on an entry: its section, its group, and its position in that group. */
+export type EntryDropHandler = (target: { sectionKey: string; group: string; position: number }) => void;
 
 /** A card's current value: the entry (null when abandoned empty) and the section it should be in. */
-export type EntryCardRead = { item: LayoutItem | null; section: string } | false;
+export type EntryCardRead<Item> = { item: Item | null; section: string } | false;
 
-type EntryCardFrameProps = {
-  host: EntryCardHost;
+type EntryCardFrameProps<Item> = {
+  host: EntryCardHost<Item>;
   /** Reads and checks the card's fields; false (after showing the problem) when they are invalid. */
-  read: () => EntryCardRead;
+  read: () => EntryCardRead<Item>;
   /** The card's own problem, shown with the frame's. */
   error: string | null;
   /** The name of the entry for messages ("Deleted Bite."). */
@@ -62,8 +63,8 @@ type EntryCardFrameProps = {
  * Delete, then Cancel and Done. Enter in a field or Done saves; Escape or Cancel discards.
  * Opening another editor saves it first, and keeps it open when it is invalid.
  */
-export const EntryCardFrame: React.FC<EntryCardFrameProps> = ({ host, read, error, name, children }) => {
-  const edit = useActiveEdit();
+export const EntryCardFrame = <Item,>({ host, read, error, name, children }: EntryCardFrameProps<Item>): React.ReactElement => {
+  const edit = useActiveSheetEdit();
   const formRef = useRef<HTMLFormElement>(null);
   const errorId = useId();
   const [problem, setProblem] = useEditorState<string | null>("card.problem", null);
@@ -80,7 +81,7 @@ export const EntryCardFrame: React.FC<EntryCardFrameProps> = ({ host, read, erro
     }
     return { id: result.id };
   };
-  useCommitHandler(() => apply() !== false);
+  useCommitHandler(() => apply() !== false, formRef);
 
   const cancel = () => {
     host.setInitialFocus(null);
@@ -104,9 +105,8 @@ export const EntryCardFrame: React.FC<EntryCardFrameProps> = ({ host, read, erro
     moveRef.current = move;
   });
   useEffect(() => {
-    const text = host.item.kind !== "spellcasting";
     host.registerDrop(target => {
-      if (target.sectionKey === host.sectionKey && target.text === text) moveRef.current(target.position, null);
+      if (target.sectionKey === host.sectionKey && target.group === host.group) moveRef.current(target.position, null);
     });
     return () => host.registerDrop(null);
   }, [host]);
