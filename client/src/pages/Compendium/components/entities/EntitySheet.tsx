@@ -1,4 +1,4 @@
-import React, { useId, useMemo, useState } from "react";
+import React, { useId, useMemo, useRef, useState } from "react";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import { EntityEntrySections } from "src/pages/EncounterManager/components/dnd5e/Shared/DnD5eEntityCard/DnD5eEntityCardSections.js";
 import {
@@ -54,6 +54,7 @@ import { TagListEditor } from "./editor/editors/TagListEditor.js";
 import { TokenEditor } from "./editor/editors/TokenEditor.js";
 import { getProficiencyBonusForCr } from "./editor/model/calculations.js";
 import { SourceBadge } from "./SourceBadge.js";
+import { useSheetColumns } from "./sheetColumns.js";
 import styles from "./Entities.module.css";
 
 const ROLE_LABELS: Record<DnD5eEntityDetails["role"], string> = { pc: "Player character", npc: "NPC", creature: "Creature" };
@@ -152,7 +153,7 @@ export const EntitySheet: React.FC<{
   );
 
   return (
-    <article className={`${styles.sheet} ${editing ? styles.sheetEditing : ""}`} aria-labelledby={headingId}>
+    <article className={styles.sheet} aria-labelledby={headingId}>
       {renderEditHeading?.(title)}
       <header className={styles.sheetHeader}>
         <div className={styles.sheetTitle}>
@@ -161,10 +162,10 @@ export const EntitySheet: React.FC<{
             {liveAt("subtitle") ? <LiveSubtitle /> : <EditTarget id="subtitle" label={`Type, ${summary}`} editor={<SubtitleEditor />}>{summary}</EditTarget>}
             <span className={styles.sheetRole}> · {liveAt("subtitle") ? <LiveRole /> : isFeaturedNpc(entity) ? "Featured NPC" : ROLE_LABELS[entity.role]}</span>
             <SourceBadge entity={entity} />
-            {saveDestination}
-            {editing && !entity.imageUrl && <>{" "}<EditTarget id="imageUrl" label="Token image" placeholder editor={<TokenEditor />} /></>}
             {inParty && <span className={styles.partyBadge}>Party</span>}
           </Subtitle>
+          {/* Where a save goes, on a line of its own under the subtitle (edit mode only). */}
+          {saveDestination}
           <dl className={styles.vitals}>
             {stats.map(stat => (
               <div key={stat.label}>
@@ -174,10 +175,15 @@ export const EntitySheet: React.FC<{
             ))}
           </dl>
         </div>
-        {entity.imageUrl && (
+        {entity.imageUrl ? (
           <EditTarget id="imageUrl" label="Token image" editor={<TokenEditor />}>
             <img className={styles.sheetToken} src={entity.imageUrl} alt={`${entity.name} token`} loading="lazy" />
           </EditTarget>
+        ) : editing && (
+          // An empty token's place: a dashed circle the size of a token.
+          <div className={styles.tokenSlot}>
+            <EditTarget id="imageUrl" label="Token image" placeholder editor={<TokenEditor />} />
+          </div>
         )}
         {headerAction && <div className={styles.sheetActions}>{headerAction}</div>}
       </header>
@@ -230,28 +236,38 @@ export const EntitySheet: React.FC<{
       {hasSpellcasting && <SpellLookupStatus />}
       {/* Editing always shows the body, so "+ Add section" is there on an empty sheet. */}
       {editing ? (
-        <div className={styles.sheetBody}>
+        <SheetBody frozen>
           <EditableEntrySections entity={entity} />
-        </div>
+        </SheetBody>
       ) : (showAllSections ? sections.length > 0 : hasSpellcasting) && (
-        <div className={styles.sheetBody}>
+        <SheetBody>
           <EntityEntrySections entity={entity} kinds={showAllSections ? undefined : SPELLCASTING_ONLY} />
-        </div>
+        </SheetBody>
       )}
 
       {!editing && isPc && hasFeatures && (
         <details className={styles.sheetMore} onToggle={event => setFeaturesOpen(event.currentTarget.open)}>
           <summary>Traits and actions</summary>
           {featuresOpen && (
-            <div className={styles.sheetBody}>
+            <SheetBody>
               <EntityEntrySections entity={entity} kinds={WITHOUT_SPELLCASTING} />
-            </div>
+            </SheetBody>
           )}
         </details>
       )}
       {children}
     </article>
   );
+};
+
+/**
+ * Traits, actions and spellcasting in columns placed by `useSheetColumns`. While editing
+ * (`frozen`) the columns stay put as fields open and text grows.
+ */
+const SheetBody: React.FC<{ frozen?: boolean; children: React.ReactNode }> = ({ frozen = false, children }) => {
+  const ref = useRef<HTMLDivElement>(null);
+  useSheetColumns(ref, frozen);
+  return <div ref={ref} className={styles.sheetBody}>{children}</div>;
 };
 
 const InfoLines: React.FC<{ lines: EntityInfoLine[] }> = ({ lines }) => (

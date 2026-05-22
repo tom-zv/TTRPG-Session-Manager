@@ -129,6 +129,23 @@
   font-size: 0.85rem;
 }
 
+/* Edit mode without a token: "+ Token image" in the token's place and size. */
+.tokenSlot {
+  flex: none;
+}
+
+.tokenSlot > button {
+  display: grid;
+  place-items: center;
+  width: 4.5rem;
+  height: 4.5rem;
+  padding: 0.4rem;
+  border-radius: 50%;
+  font-size: 0.72rem;
+  line-height: 1.2;
+  text-align: center;
+}
+
 .sheetToken {
   flex: none;
   width: 4.5rem;
@@ -310,11 +327,18 @@
   columns: 18rem 3;
   column-gap: 2rem;
   column-rule: 1px solid var(--border-color);
+  /* The browser never breaks the body itself: columns start only where `sheetColumns.ts` marks a
+     block, so a heading never ends a column and edits do not rebalance it. */
+  column-fill: auto;
 }
 
-/* Editing keeps one column, so the layout does not shift while a value is typed. */
-.sheetEditing .sheetBody {
-  columns: auto;
+.sheetBody [data-column-break] {
+  break-before: column;
+}
+
+/* A section that starts a column lines up with the column tops, like the first one. */
+.sheetBody > section[data-column-break] > h4 {
+  margin-top: 0;
 }
 
 .sheetBody h4 {
