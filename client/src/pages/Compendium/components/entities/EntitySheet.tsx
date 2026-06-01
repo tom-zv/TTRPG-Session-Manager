@@ -33,7 +33,6 @@ import {
   LiveName,
   LiveRole,
   LiveSaveCell,
-  LiveSavesLine,
   LiveSenses,
   LiveSkills,
   LiveSpeeds,
@@ -62,8 +61,8 @@ const SPELLCASTING_ONLY: readonly EntityCardEntry["kind"][] = ["spellcasting"];
 const WITHOUT_SPELLCASTING: readonly EntityCardEntry["kind"][] = ["trait", "action"];
 
 /** The stat block's label/value lines in sheet order, each with its editor and its live fields. */
-const INFO_EDITORS: ReadonlyArray<{ label: string; id: string; editor: React.ReactNode; live: React.ReactNode }> = [
-  { label: "Saving Throws", id: "saves", editor: <ProficiencyEditor field="saves" />, live: <LiveSavesLine /> },
+const INFO_EDITORS: ReadonlyArray<{ label: string; id: string; editor: React.ReactNode; live?: React.ReactNode }> = [
+  { label: "Other Saving Throws", id: "saves", editor: <ProficiencyEditor field="saves" /> },
   { label: "Skills", id: "skills", editor: <ProficiencyEditor field="skills" />, live: <LiveSkills /> },
   { label: "Vulnerabilities", id: "vulnerabilities", editor: <DefenseEditor field="vulnerabilities" />, live: <LiveDefense field="vulnerabilities" /> },
   { label: "Resistances", id: "resistances", editor: <DefenseEditor field="resistances" />, live: <LiveDefense field="resistances" /> },
@@ -200,10 +199,11 @@ export const EntitySheet: React.FC<{
           <dl className={styles.sheetInfo}>
             {INFO_EDITORS.map(({ label, id, editor, live: liveLine }) => {
               const line = infoLines.find(candidate => candidate.label === label);
+              if (id === "saves" && !line) return null;
               // Every line has a row while editing, so adding the first value keeps its control
               // (and focus) mounted. An absent line's placeholder takes the whole row and its label
               // is only read out, so the label column stays as wide as view mode's.
-              if (liveAt(id)) {
+              if (liveLine && liveAt(id)) {
                 return (
                   <div key={id}>
                     <dt>{label}</dt>

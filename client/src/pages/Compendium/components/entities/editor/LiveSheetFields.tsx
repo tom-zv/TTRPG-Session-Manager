@@ -1,5 +1,4 @@
 import React from "react";
-import { formatRecordEntries } from "src/pages/EncounterManager/components/dnd5e/Shared/DnD5eEntityCard/DnD5eEntityCard.utils.js";
 import { ABILITY_FULL_NAMES, titleCase, type AbilityKey } from "src/pages/EncounterManager/components/dnd5e/Shared/dnd5eUtils.js";
 import { commitParse } from "../../sheetEditor/fieldSpec.js";
 import {
@@ -163,15 +162,6 @@ export const LiveSaveCell: React.FC<{ ability: AbilityKey }> = ({ ability }) => 
     <RecordMarker field="saves" recordKey={ability} label={`${ABILITY_FULL_NAMES[ability]} save`} />
   </>
 );
-
-/** The Saving Throws line repeats the ability table, where saves are edited. */
-export const LiveSavesLine: React.FC = () => {
-  const { draft } = useActiveEdit();
-  const items = formatRecordEntries(draft.saves ?? undefined);
-  return items.length > 0
-    ? <span title="Edited in the ability table">{items.join(", ")}</span>
-    : <span className={liveStyles.hint}>Set in the ability table</span>;
-};
 
 /** "Perception +5, Stealth +4": each value is a field with its mode marker; "+ skill" adds one. */
 export const LiveSkills: React.FC = () => {
