@@ -1,0 +1,83 @@
+import { SPELLCASTING_DISPLAYS, SPELL_FREQUENCIES } from "shared/domain/encounters/dnd5e/entity.js";
+import {
+  validateDnD5eEntityWrite,
+  type CreateEntityRequest,
+} from "shared/domain/encounters/dnd5e/entityValidation.js";
+import { dnd5eEntityToWriteDb } from "src/utils/format-transformers/encounter-transformers/dnd5e/entity-transformer.js";
+import { runCompendiumImport } from "./compendium-import.js";
+
+const usage = `Usage
+  npm --prefix server run -s import:compendium-entity -- [--dry-run] [file|-]
+  npm --prefix server run -s import:compendium-entity -- --example
+
+Create one D&D 5e Compendium entity in the database configured by server/.env
+and the DB_* environment variables. Each successful write creates a new homebrew entry.
+Pass a JSON file relative to the calling directory, or pipe JSON to stdin.
+--dry-run prints validated, normalized JSON and does not connect to MySQL.
+An insert prints JSON with insertId and name. Errors go to stderr with a nonzero exit code.
+
+Converting a Homebrewery or other stat block
+  1. Use --example as the shape for a single JSON object.
+  2. Extract the creature's actual statistics and rules. Drop layout markup and use
+     plain text for descriptions, keeping paragraphs and any mechanical qualifiers.
+  3. Use integer AC, average HP, ability scores and speeds in feet. Keep the HP dice
+     expression in hpFormula, CR as text (e.g. "1/4"), and passive Perception separate from senses.
+  4. Put stats in their dedicated fields and actual features in traits. Omit descriptive subtitles.
+     Put active abilities in actions with actionType "action", "bonus action", "reaction",
+     "legendary", "lair", or the source's other section name.
+  5. Run --dry-run and check the normalized result against the source before inserting.
+
+Use role "creature" for monsters or "npc" for reusable NPCs. Omit unknown optional
+fields. The validator supplies app defaults for missing basic statistics, so provide all
+statistics present in the source. Damage modifiers have {damageType, conditionNote?},
+and condition immunities have {conditionName, conditionNote?}.
+For slot-based spells, set spellcasting[].levels to [{level, slots?, spells}] instead of
+or alongside frequencyGroups. Each spell has {name, source?, note?}.
+Spellcasting display sections: ${SPELLCASTING_DISPLAYS.join(", ")}.
+Spell frequencies: ${SPELL_FREQUENCIES.join(", ")}.
+See shared/domain/encounters/dnd5e/entity.ts and entityValidation.ts for the full write contract.`;
+
+const example = {
+  name: "Lantern Mireling",
+  role: "creature",
+  size: "small",
+  creatureType: "fey",
+  alignment: "neutral",
+  ac: 13,
+  hp: 22,
+  hpFormula: "5d6 + 5",
+  speeds: { walk: 25, swim: 30 },
+  abilityScores: { str: 8, dex: 16, con: 12, int: 10, wis: 14, cha: 11 },
+  cr: "1/2",
+  saves: { dex: "+5" },
+  skills: { perception: "+4", stealth: "+5" },
+  passivePerception: 14,
+  senses: ["darkvision 60 ft."],
+  languages: ["Sylvan"],
+  resistances: [{ damageType: "cold" }],
+  conditionImmunities: [{ conditionName: "charmed" }],
+  traits: [{ name: "Amphibious", description: "The mireling can breathe air and water." }],
+  actions: [{
+    name: "Reed Dagger",
+    actionType: "action",
+    description: "Melee Weapon Attack: +5 to hit, reach 5 ft., one target. Hit: 5 (1d4 + 3) piercing damage.",
+  }],
+  spellcasting: [{
+    name: "Innate Spellcasting",
+    ability: "wis",
+    saveDc: 12,
+    descriptions: [],
+    frequencyGroups: [{ frequency: "will", spells: [{ name: "Dancing Lights" }] }],
+  }],
+} satisfies CreateEntityRequest;
+
+await runCompendiumImport<CreateEntityRequest>({
+  kind: "entity",
+  usage,
+  example,
+  validate: validateDnD5eEntityWrite,
+  async insert(entity) {
+    const { default: entityService } = await import("src/api/encounter/entities/entityService.js");
+    return entityService.insertEntity("dnd5e", dnd5eEntityToWriteDb(entity));
+  },
+});
