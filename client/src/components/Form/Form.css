@@ -31,8 +31,7 @@
 }
 
 .submit-button:hover:not(:disabled) {
-  background-color: var(--accent-secondary);
-  transform: translateY(-1px);
+  background-color: var(--accent-hover);
 }
 
 .submit-button:disabled {
@@ -47,7 +46,7 @@
 }
 
 .file-name {
-  font-size: 0.875rem;
+  font-size: var(--fs-md);
   color: var(--text-secondary);
   margin-top: 0.25rem;
 }
@@ -59,17 +58,17 @@
 
 .form-group .error-field {
   border-color: var(--danger);
-  box-shadow: 0 0 0 0.2rem rgba(207, 102, 121, 0.25);
+  box-shadow: 0 0 0 0.2rem rgba(var(--danger-rgb), 0.25);
 }
 
 .form-group .field-error {
-  background-color: rgba(211, 168, 168, 0.25);
+  background-color: rgba(var(--danger-rgb), 0.25);
   border: 1px solid var(--danger);
   padding: 0.2rem;
   border-radius: 4px;
   text-align: center;
-  color: var(--danger-bold);
-  font-size: 0.875rem;
+  color: var(--danger-text);
+  font-size: var(--fs-md);
 }
 
 

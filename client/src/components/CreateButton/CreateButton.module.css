@@ -1,0 +1,29 @@
+/* An accent-tinted secondary button: louder than the filters beside it, quieter than a primary
+   action. Same height as the search and select controls it sits with. */
+.button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 0.375rem;
+  min-height: var(--control-h);
+  padding: 0 0.75rem 0 0.625rem;
+  border: 1px solid color-mix(in srgb, var(--accent-primary) 45%, var(--border-color));
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--accent-primary) 12%, var(--bg-secondary));
+  color: var(--text-primary);
+  font-size: var(--fs-md);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-tight);
+  white-space: nowrap;
+}
+
+.button:hover,
+.button:active {
+  border-color: color-mix(in srgb, var(--accent-primary) 75%, var(--border-color));
+  background: color-mix(in srgb, var(--accent-primary) 24%, var(--bg-secondary));
+}
+
+.icon {
+  flex: none;
+  color: var(--accent-text);
+}

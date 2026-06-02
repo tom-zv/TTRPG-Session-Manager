@@ -1,30 +1,22 @@
 /* Interactive and component state styles */
 
-/* ===== Z-Index Layering System =====
- * The application uses a standardized z-index layering system:
- * 
- * 1-9:     Base Layer - Basic UI elements, content
- * 10-99:   Component Layer - UI components, tooltips, handles, etc.
- * 100-499: Navigation Layer - Navbar, important UI controls
- * 500-999: Overlay Layer - Popovers, dropdowns
- * 1000+:   Modal Layer - Dialogs, critical notifications
- */
+/* Z-index layers are tokens in base.css: --z-raised, --z-sticky, --z-dropdown, --z-modal, --z-toast. */
 
 /* === Navigation Buttons === */
 .back-button {
   background-color: transparent;
-  font-size: 1.8rem;
+  font-size: var(--fs-2xl);
   padding: 0;
   margin-left: 0.5rem;
   color: var(--text-primary);
   border: none;
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition: color var(--transition-fast) ease;
 }
 
 .back-button:hover {
   background-color: transparent;
-  color: var(--accent-primary);
+  color: var(--accent-text);
 }
 
 /* Tooltip component */
@@ -46,7 +38,7 @@
   opacity: 0;
   pointer-events: none;
   transition: opacity var(--transition-duration) ease;
-  z-index: 50;
+  z-index: var(--z-dropdown);
 }
 
 .tooltip:hover .tooltip-text,
@@ -123,12 +115,8 @@
   opacity: 0.8;
 }
 
-button:focus-visible,
-.btn:focus-visible,
-.icon-button:focus-visible,
+/* Buttons get the global :focus-visible outline from base.css. */
 .volume-slider:focus-visible {
-  outline: none;
-  box-shadow:
-    0 0 0 3px var(--focus-ring),
-    0 10px 22px rgba(0, 0, 0, 0.22);
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }

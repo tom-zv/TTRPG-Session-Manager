@@ -1,71 +1,85 @@
 /* Global base styles and CSS variable definitions */
 :root {
-  /* Font families */
-  --font-base: 'Inter', 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif;
+  color-scheme: dark;
 
-  /* Base typography */
+  /* ===== Typography ===== */
+  --font-base: 'Inter', 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif;
   --font-size-base: 16px;
   --line-height-base: 1.6;
 
-  /* Color palette */
+  /* Type scale: 0.75rem is the floor for any text. */
+  /* --fs-2xs is for uppercase micro labels (kickers, captions on small graphics), never body text. */
+  --fs-2xs: 0.625rem;
+  --fs-xs: 0.75rem;
+  --fs-sm: 0.8125rem;
+  --fs-md: 0.875rem;
+  --fs-base: 1rem;
+  --fs-lg: 1.125rem;
+  --fs-xl: 1.375rem;
+  --fs-2xl: 1.75rem;
+
+  --fw-regular: 400;
+  --fw-medium: 500;
+  --fw-semibold: 600;
+  --fw-bold: 700;
+
+  --lh-tight: 1.25;
+  --lh-base: var(--line-height-base);
+
+  /* ===== Colour ===== */
   --bg-primary: #101418;
   --bg-secondary: #1a1f26;
   --bg-tertiary: #252b33;
   --bg-hover: #2b323b;
+  /* Not a surface: the dark ink that color-mix() blends in to shade a surface. */
+  --bg-deep: #0b1117;
 
+  /* Tertiary and placeholder text keep at least 4.5:1 on --bg-secondary and --bg-tertiary. */
   --text-primary: #f5f5f7;
   --text-secondary: #b0b8c2;
-  --text-tertiary: #7c828b;
-  --text-placeholder: #6b7280;
+  --text-tertiary: #8f96a0;
+  --text-placeholder: #858c96;
 
+  /* Fills carry white text; --accent-text is for accent-coloured text and icons on dark surfaces. */
   --accent-primary: #3572e3;
+  --accent-primary-rgb: 53, 114, 227;
+  --accent-hover: #2a62cc;
   --accent-secondary: #4a90e2;
+  --accent-text: #7aa7ff;
+  --accent-text-rgb: 122, 167, 255;
   --accent-color: var(--accent-primary);
   --accent-success: #19b47a;
   --accent-info: #2d8cf0;
   --accent-warning: #ff9800;
-  --accent-hover: #3846d4;
   --text-on-accent: #ffffff;
 
   --danger: #d64550;
   --danger-bold: #c53030;
+  --danger-text: #f0707a;
   --danger-rgb: 214, 69, 80;
   --success: #19b47a;
+  --success-rgb: 25, 180, 122;
+  --warning: var(--accent-warning);
+  --warning-rgb: 255, 152, 0;
 
+  /* Selection and focus */
+  --selected-bg: rgba(var(--accent-primary-rgb), 0.16);
+  --selected-border: rgba(var(--accent-text-rgb), 0.6);
+  --focus-ring: var(--accent-text);
 
-  /* Encounter theme  */
-  --encounter-turn: #3a396d;              
-  --encounter-turn-rgb: 33 33 33;
-
-  --encounter-selected: #8aa7ff;          
-  --encounter-selected-rgb: 138, 167, 255;
-
-  /* Surfaces */
-  --encounter-surface: rgba(26, 31, 38, 0.72); 
+  /* Encounter theme: selection follows the shared accent scale. */
+  --encounter-selected: var(--accent-text);
+  --encounter-selected-rgb: var(--accent-text-rgb);
+  --encounter-selected-bg: rgba(var(--accent-text-rgb), 0.12);
   --encounter-surface-strong: rgba(26, 31, 38, 0.92);
-
-  /* Background washes for turn banners */
-  --encounter-turn-bg: rgba(46, 233, 166, 0.10);
-  --encounter-selected-bg: rgba(138, 167, 255, 0.12);
-
-  /* Borders / focus */
-  --focus-ring: rgba(var(--accent-primary-rgb), 0.35);
-
-
-  /* Semantic status aliases used across feature styles */
-  --color-bg-elevated: var(--bg-tertiary);
-  --color-border: var(--border-color);
-  --color-success: var(--accent-success);
-  --color-warning: var(--accent-warning);
-  --color-info: var(--accent-info);
-  --color-error: var(--danger);
+  --encounter-border: var(--border-color);
 
   /* Category colors */
   --macro: #8e44ad;
   --ambience: #146618;
   --playlist: #5db8ff;
   --sfx: #ff9a5d;
-  
+
   --macro-highlight: #c779ea;
   --ambience-highlight: #32d464;
   --playlist-highlight: #9bd7ff;
@@ -75,52 +89,72 @@
   --accent-playing-bg: rgba(25, 180, 122, 0.15);
   --accent-active-glow: rgb(0, 177, 50);
 
-  /* Borders and shadows */
+  /* Borders */
   --border-color: #444c56;
   --border-color-light: #5a626e;
   --border-color-dark: #2e333b;
-  --shadow: rgba(0, 0, 0, 0.25);
+  --border-subtle: rgba(255, 255, 255, 0.06);
+  --border-subtle-2: rgba(255, 255, 255, 0.03);
 
-  /* Sizes */
+  /* Surfaces */
+  --surface-overlay: rgba(25, 28, 36, 0.95);
+  --surface-frosted: rgba(30, 30, 30, 0.85);
+  --surface-popover: #1f252d;
+  --input-bg: var(--bg-secondary);
+  --overlay-backdrop: rgba(5, 8, 12, 0.7);
+
+  /* ===== Elevation ===== */
+  --shadow: rgba(0, 0, 0, 0.25);
+  --shadow-sm: 0 2px 4px var(--shadow);
+  --shadow-md: 0 10px 25px rgba(0, 0, 0, 0.3);
+  --shadow-lg: 0 18px 40px rgba(0, 0, 0, 0.45);
+  --shadow-popover: 0 12px 32px rgba(0, 0, 0, 0.45), 0 0 0 1px var(--border-subtle);
+
+  /* Layers. 1-9 content, 10-99 component chrome, 100+ navigation, 500+ popovers, 1000+ modals. */
+  --z-raised: 10;
+  --z-sticky: 100;
+  --z-dropdown: 500;
+  --z-modal: 1000;
+  --z-toast: 1100;
+
+  /* ===== Sizes ===== */
   --radius-sm: 4px;
   --radius-md: 6px;
   --radius-lg: 10px;
+  --radius-xl: 14px;
+  --radius-pill: 999px;
+
+  --control-h-sm: 1.75rem;
+  --control-h: 2.25rem;
+  --control-h-lg: 2.75rem;
+  --form-control-height: var(--control-h);
+
+  --navbar-height: 44px;
+  --page-max-width: 1200px;
   --panel-header-height: 52px;
-  --panel-width-left: 340px;
+  --panel-width-left: 400px;
   --panel-width-drawer: 340px;
   --separator-width-v: 3px;
   --separator-width-h: 4px;
-  --playbar-track-info-width: 110px;
+
   --spacing-xs: 0.25rem;
   --spacing-sm: 0.5rem;
   --spacing-md: 1rem;
   --spacing-lg: 1.5rem;
   --spacing-xl: 2rem;
+  --spacing-2xl: 3rem;
 
-  /* Surface and border overlays */
-  --surface-overlay: rgba(25, 28, 36, 0.95);
-  --surface-frosted: rgba(30, 30, 30, 0.85);
-  --border-subtle: rgba(255, 255, 255, 0.06);
-  --border-subtle-2: rgba(255, 255, 255, 0.03);
-
-  /* Shadows */
-  --shadow-sm: 0 2px 4px var(--shadow);
-  --shadow-md: 0 10px 25px rgba(0, 0, 0, 0.3);
-
-  /* Transition */
+  /* ===== Motion ===== */
   --transition-fast: 0.15s;
+  --transition-duration: 0.2s;
   --transition-standard: 0.3s;
   --transition-slow: 0.5s;
-  --transition-duration: 0.3s;
 
   /* Default cutout variables for Dialog component */
   --cutout-top: 0px;
   --cutout-left: 0px;
   --cutout-width: 0px;
   --cutout-height: 0px;
-
-  /* Utility */
-  --accent-primary-rgb: 53, 114, 227;
 }
 
 * {
@@ -129,14 +163,18 @@
   padding: 0;
 }
 
+html {
+  scrollbar-color: var(--border-color-light) transparent;
+}
+
 body {
   font-family: var(--font-base);
   font-size: var(--font-size-base);
   line-height: var(--line-height-base);
   color: var(--text-primary);
   background-color: var(--bg-primary);
-  transition: background-color var(--transition-duration) ease,
-    color var(--transition-duration) ease;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
 ul {
@@ -151,7 +189,8 @@ h5,
 h6 {
   color: var(--text-primary);
   margin-bottom: var(--spacing-md);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-tight);
 }
 
 p {
@@ -159,71 +198,87 @@ p {
   color: var(--text-secondary);
 }
 
-a {
-  color: var(--accent-primary);
+/* Zero specificity, so a link styled as a button (.btn) or by a module keeps its own look. */
+:where(a) {
+  color: var(--accent-text);
   text-decoration: none;
-  transition: color var(--transition-duration) ease;
+  transition: color var(--transition-fast) ease;
 }
 
-a:hover {
-  color: var(--accent-secondary);
+:where(a:hover) {
+  color: var(--text-primary);
   text-decoration: underline;
 }
 
-button,
-.icon-button {
-  background-color: transparent;
-  color: var(--text-primary);
-  border: none;
-  padding: var(--spacing-sm) var(--spacing-xs);
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-  font-size: 1rem;
+/* Buttons start neutral: no fill, no padding. Give a button a look with the .btn classes
+   (common.css) or a component class of its own. :where keeps this at zero specificity, so any
+   class wins. Global CSS loads after the CSS modules (main.tsx imports App first), so global
+   component classes use :where too and leave the final say to the module. */
+:where(button) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-}
-
-.icon-button:hover {
-  background-color: transparent;
-  transform: scale(1.1);
-}
-
-button,
-.btn {
-  background-color: var(--accent-primary);
-  color: #fff;
+  padding: 0;
   border: none;
-  padding: 0.6rem 1.2rem;
   border-radius: var(--radius-md);
+  background: none;
+  color: inherit;
+  font-family: inherit;
+  font-size: var(--fs-base);
+  font-weight: var(--fw-medium);
   cursor: pointer;
-  transition: background-color var(--transition-duration) ease,
-    transform 0.1s ease;
-  font-weight: 500;
+  transition:
+    background-color var(--transition-fast) ease,
+    border-color var(--transition-fast) ease,
+    color var(--transition-fast) ease,
+    box-shadow var(--transition-fast) ease;
 }
 
-button:hover,
-.btn:hover {
-  background-color: var(--accent-secondary);
-  transform: scale(1.01);
-}
-
-button:active,
-.btn:active {
-  transform: translateY(1px);
+button:disabled {
+  cursor: not-allowed;
 }
 
 input,
 textarea,
 select {
-  background-color: var(--bg-secondary);
-  border: 1px solid var(--border-color);
+  font-family: inherit;
   color: var(--text-primary);
-  padding: 0.75rem;
+}
+
+/* Text-like controls share one surface and focus treatment. :where keeps the selector at
+   element specificity, so a single module class still overrides it. */
+input:where(:not([type='checkbox'], [type='radio'], [type='range'], [type='color'], [type='file'])),
+textarea,
+select {
+  background-color: var(--input-bg);
+  border: 1px solid var(--border-color);
+  padding: 0.5rem 0.75rem;
   border-radius: var(--radius-md);
   width: 100%;
-  transition: border-color var(--transition-duration) ease,
-    box-shadow var(--transition-duration) ease;
+  font-size: var(--fs-md);
+  transition:
+    border-color var(--transition-fast) ease,
+    box-shadow var(--transition-fast) ease;
+}
+
+input:where(:not([type='checkbox'], [type='radio'], [type='range'], [type='color'], [type='file'])):focus,
+textarea:focus,
+select:focus {
+  outline: none;
+  border-color: var(--accent-primary);
+  box-shadow: 0 0 0 3px rgba(var(--accent-primary-rgb), 0.25);
+}
+
+input:disabled,
+textarea:disabled,
+select:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+input[type='checkbox'],
+input[type='radio'] {
+  accent-color: var(--accent-primary);
 }
 
 input::placeholder,
@@ -231,13 +286,10 @@ textarea::placeholder {
   color: var(--text-placeholder);
 }
 
-/* input:focus,
-textarea:focus,
-select:focus {
-  outline: none;
-  border-color: var(--accent-primary);
-  box-shadow: 0 0 6px rgba(var(--accent-primary-rgb), 0.3);
-} */
+:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
 
 .card {
   background-color: var(--bg-secondary);
@@ -258,12 +310,12 @@ select:focus {
   padding: 1rem;
   border-radius: var(--radius-md);
   margin-bottom: 1rem;
-  font-weight: 500;
+  font-weight: var(--fw-medium);
 }
 
 .alert-danger {
   background-color: rgba(var(--danger-rgb), 0.15);
-  color: var(--danger);
+  color: var(--danger-text);
   border-left: 4px solid var(--danger-bold);
 }
 
@@ -279,20 +331,32 @@ select:focus {
   border-left: 4px solid var(--accent-warning);
 }
 
-/* Scrollbar styling for webkit browsers */
+/* Scrollbar styling for webkit browsers; html sets scrollbar-color for the rest. */
 ::-webkit-scrollbar {
   width: 8px;
+  height: 8px;
 }
 
 ::-webkit-scrollbar-track {
-  background: var(--bg-secondary);
+  background: transparent;
 }
 
 ::-webkit-scrollbar-thumb {
   background-color: var(--border-color-light);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-pill);
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background-color: var(--accent-primary);
+  background-color: var(--text-tertiary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
