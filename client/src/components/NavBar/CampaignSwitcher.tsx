@@ -1,25 +1,150 @@
+import React, { useEffect, useId, useRef, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { BiChevronDown } from 'react-icons/bi';
+import { FiCheck, FiSettings } from 'react-icons/fi';
 import { useCampaignSelection } from 'src/app/contexts/CampaignSelectionContext.js';
+import styles from './CampaignSwitcher.module.css';
 
-/** The shell's campaign switcher. Choosing records the campaign for this account in this browser. */
-const CampaignSwitcher = () => {
+/**
+ * The shell's campaign menu, and for a GM the way into campaign administration. Choosing records
+ * the campaign for this account in this browser.
+ */
+const CampaignSwitcher = ({ isGm }: { isGm: boolean }) => {
   const { campaigns, error, selected, select } = useCampaignSelection();
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const menuId = useId();
 
-  if (error) return <span className="campaign-switcher-note" role="status">Campaigns unavailable</span>;
-  if (!campaigns) return null;
-  if (campaigns.length === 0) return <span className="campaign-switcher-note">No campaign</span>;
+  const menuItems = () => Array.from(menuRef.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? []);
+
+  useEffect(() => {
+    if (!open) return;
+    // Focus starts on the current campaign, or on the first entry.
+    const items = menuItems();
+    (items.find(item => item.getAttribute('aria-checked') === 'true') ?? items[0])?.focus();
+
+    const onPointerDown = (event: MouseEvent) => {
+      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    return () => document.removeEventListener('mousedown', onPointerDown);
+  }, [open]);
+
+  // A player without a campaign has nothing to choose and nothing to manage.
+  if (!isGm && error) return <span className={styles.note} role="status">Campaigns unavailable</span>;
+  if (!campaigns && !error) return null;
+  if (!isGm && campaigns?.length === 0) return <span className={styles.note}>No campaign</span>;
+
+  const close = () => {
+    setOpen(false);
+    triggerRef.current?.focus();
+  };
+
+  const choose = (campaignId: number) => {
+    if (campaignId !== selected?.id) select(campaignId);
+    close();
+  };
+
+  const onMenuKeyDown = (event: React.KeyboardEvent) => {
+    const items = menuItems();
+    const index = items.indexOf(document.activeElement as HTMLElement);
+    const focusAt = (next: number) => items[(next + items.length) % items.length]?.focus();
+    switch (event.key) {
+      case 'ArrowDown': focusAt(index + 1); break;
+      case 'ArrowUp': focusAt(index - 1); break;
+      case 'Home': focusAt(0); break;
+      case 'End': focusAt(items.length - 1); break;
+      case 'Escape': close(); break;
+      case 'Tab': setOpen(false); return;
+      default: return;
+    }
+    event.preventDefault();
+  };
+
+  const label = selected?.name
+    ?? (error ? 'Unavailable' : campaigns?.length === 0 ? 'No campaign' : 'Choose a campaign');
+  const managing = pathname.split('/')[1] === 'campaigns';
 
   return (
-    <select
-      className="campaign-switcher"
-      aria-label="Campaign"
-      value={selected?.id ?? ''}
-      onChange={(event) => select(Number(event.target.value))}
-    >
-      {selected === null && <option value="" disabled>Choose a campaign</option>}
-      {campaigns.map(campaign => (
-        <option key={campaign.id} value={campaign.id}>{campaign.name}</option>
-      ))}
-    </select>
+    <div className={styles.root} ref={rootRef}>
+      <button
+        ref={triggerRef}
+        type="button"
+        className={`${styles.trigger} ${managing ? styles.managing : ''}`}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
+        onClick={() => setOpen(value => !value)}
+        onKeyDown={(event) => {
+          if (event.key === 'ArrowDown' && !open) {
+            event.preventDefault();
+            setOpen(true);
+          }
+        }}
+      >
+        <span className={styles.text}>
+          <span className={styles.kicker}>Campaign</span>{' '}
+          <span className={styles.name}>{label}</span>
+        </span>
+        <BiChevronDown className={styles.chevron} aria-hidden="true" />
+      </button>
+
+      {open && (
+        <div id={menuId} ref={menuRef} role="menu" aria-label="Campaigns" tabIndex={-1} className={styles.menu} onKeyDown={onMenuKeyDown}>
+          {error && <p className={styles.menuNote}>Campaigns could not be loaded.</p>}
+          {campaigns && campaigns.length > 0 && (
+            <div role="group" aria-label="Switch campaign">
+              <p className={styles.menuHeading} aria-hidden="true">Switch campaign</p>
+              {campaigns.map(campaign => {
+                const current = campaign.id === selected?.id;
+                const players = campaign.memberCount;
+                return (
+                  <button
+                    key={campaign.id}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={current}
+                    tabIndex={-1}
+                    className={styles.item}
+                    onClick={() => choose(campaign.id)}
+                  >
+                    <span className={styles.itemName} title={campaign.name}>{campaign.name}</span>
+                    {players !== undefined && (
+                      <span className={styles.itemMeta}>{players} {players === 1 ? 'player' : 'players'}</span>
+                    )}
+                    <FiCheck className={styles.check} aria-hidden="true" />
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {isGm && (
+            <>
+              {campaigns && campaigns.length > 0 && <div role="separator" className={styles.separator} />}
+              <button
+                type="button"
+                role="menuitem"
+                tabIndex={-1}
+                className={styles.item}
+                onClick={() => {
+                  setOpen(false);
+                  navigate('/campaigns');
+                }}
+              >
+                <FiSettings className={styles.itemIcon} aria-hidden="true" />
+                <span className={styles.itemName}>
+                  {campaigns?.length === 0 ? 'Create a campaign' : 'Manage campaigns'}
+                </span>
+              </button>
+            </>
+          )}
+        </div>
+      )}
+    </div>
   );
 };
 

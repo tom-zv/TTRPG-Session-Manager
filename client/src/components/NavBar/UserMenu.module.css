@@ -1,0 +1,82 @@
+.container {
+  position: relative;
+  height: 100%;
+  display: flex;
+  align-items: center;
+}
+
+.trigger {
+  gap: 0.25rem;
+  height: var(--control-h-sm);
+  padding: 0 0.5rem;
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  font-size: var(--fs-md);
+}
+
+.trigger:hover,
+.trigger[aria-expanded='true'] {
+  background-color: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.avatar {
+  display: grid;
+  place-items: center;
+  width: 1.375rem;
+  height: 1.375rem;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--accent-primary) 30%, var(--bg-tertiary));
+  color: var(--text-primary);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  text-transform: uppercase;
+}
+
+.dropdown {
+  position: absolute;
+  top: calc(100% + 2px);
+  right: 0;
+  z-index: var(--z-dropdown);
+  width: 13rem;
+  overflow: hidden;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+  background: var(--surface-popover);
+  box-shadow: var(--shadow-popover);
+}
+
+.userInfo {
+  padding: 0.75rem 0.875rem;
+  border-bottom: 1px solid var(--border-color-dark);
+}
+
+.username {
+  margin: 0;
+  color: var(--text-primary);
+  font-weight: var(--fw-semibold);
+}
+
+.role {
+  margin: 0.125rem 0 0;
+  color: var(--text-tertiary);
+  font-size: var(--fs-sm);
+}
+
+.menuItem {
+  justify-content: flex-start;
+  width: 100%;
+  padding: 0.625rem 0.875rem;
+  border-radius: 0;
+  color: var(--text-primary);
+  font-size: var(--fs-md);
+  text-align: left;
+}
+
+.menuItem:hover {
+  background-color: var(--bg-hover);
+}
+
+.menuItem:focus-visible {
+  outline-offset: -2px;
+}

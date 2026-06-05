@@ -1,13 +1,21 @@
 import React, { useState } from 'react';
 import { Navigate } from 'react-router-dom';
+import { GiDiceTwentyFacesTwenty } from 'react-icons/gi';
 import LoginForm from './components/LoginForm.js';
 import RegisterForm from './components/RegisterForm.js';
 import { useAuth } from 'src/app/contexts/AuthContext.js';
-import './AuthPage.css';
+import styles from './components/Auth.module.css';
+
+type AuthMode = 'login' | 'register';
+
+const MODES: { mode: AuthMode; label: string }[] = [
+  { mode: 'login', label: 'Log in' },
+  { mode: 'register', label: 'Register' },
+];
 
 const AuthPage: React.FC = () => {
-  const [showLoginDialog, setShowLoginDialog] = useState(true);
-  const [showRegisterDialog, setShowRegisterDialog] = useState(false);
+  const [mode, setMode] = useState<AuthMode>('login');
+  const [registered, setRegistered] = useState(false);
   const { isAuthenticated, isLoading } = useAuth();
 
   // If user is already authenticated, redirect to home
@@ -15,59 +23,44 @@ const AuthPage: React.FC = () => {
     return <Navigate to="/" replace />;
   }
 
-  const openLoginDialog = () => {
-    setShowRegisterDialog(false);
-    setShowLoginDialog(true);
-  };
-
-  const openRegisterDialog = () => {
-    setShowLoginDialog(false);
-    setShowRegisterDialog(true);
-  };
-
   return (
-    <div className="auth-page">
-      <div className="auth-container">
-        <div className="auth-logo">
-          <h1>TTRPG Session Manager</h1>
+    <main className={styles.page}>
+      <div className={styles.card}>
+        <header className={styles.brand}>
+          <GiDiceTwentyFacesTwenty className={styles.brandMark} aria-hidden="true" />
+          <h1 className={styles.title}>TTRPG Session Manager</h1>
+          <p className={styles.tagline}>Music, encounters and rules for your table.</p>
+        </header>
+
+        <div className={styles.modeSwitch} role="tablist" aria-label="Account">
+          {MODES.map(({ mode: option, label }) => (
+            <button
+              key={option}
+              type="button"
+              role="tab"
+              id={`auth-tab-${option}`}
+              aria-selected={mode === option}
+              aria-controls="auth-panel"
+              className={styles.modeTab}
+              onClick={() => { setMode(option); setRegistered(false); }}
+            >
+              {label}
+            </button>
+          ))}
         </div>
-        <div className="auth-content">
-          <div className="auth-buttons">
-            <button 
-              className={`btn auth-tab-btn${showLoginDialog ? ' selected' : ''}`} 
-              onClick={openLoginDialog}
-            >
-              Login
-            </button>
-            <button 
-              className={`btn auth-tab-btn${showRegisterDialog ? ' selected' : ''}`} 
-              onClick={openRegisterDialog}
-            >
-              Register
-            </button>
-          </div>
-          {/* Render forms directly instead of in Dialog */}
-          {showLoginDialog && (
-            <div className="auth-form-wrapper">
-              <h2 className="auth-form-title">Login to Your Account</h2>
-              <LoginForm onRegisterClick={openRegisterDialog} />
-            </div>
-          )}
-          {showRegisterDialog && (
-            <div className="auth-form-wrapper">
-              <h2 className="auth-form-title">Create New Account</h2>
-              <RegisterForm 
-                onLoginClick={openLoginDialog} 
-                onSuccess={() => {
-                  setShowRegisterDialog(false);
-                  setShowLoginDialog(true);
-                }}
-              />
-            </div>
+
+        <div id="auth-panel" role="tabpanel" aria-labelledby={`auth-tab-${mode}`}>
+          {mode === 'login' ? (
+            <>
+              {registered && <p className={styles.notice} role="status">Account created. Log in to continue.</p>}
+              <LoginForm />
+            </>
+          ) : (
+            <RegisterForm onSuccess={() => { setMode('login'); setRegistered(true); }} />
           )}
         </div>
       </div>
-    </div>
+    </main>
   );
 };
 

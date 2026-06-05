@@ -3,26 +3,21 @@
   position: fixed;
   right: 1rem;
   bottom: 1rem;
-  z-index: 1000;
+  z-index: var(--z-toast);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem 0.75rem;
   max-width: min(28rem, calc(100vw - 2rem));
   padding: 0.75rem 1rem;
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
 
   color: var(--text-primary);
   background: var(--bg-tertiary);
   border: 1px solid var(--accent-primary);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  box-shadow: var(--shadow-lg);
 }
 
 .notice span {
   flex: 1 1 12rem;
-}
-
-.dismiss {
-  background: transparent;
-  color: var(--text-secondary);
 }

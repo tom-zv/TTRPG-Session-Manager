@@ -26,7 +26,7 @@ export const CampaignChooser: React.FC<{ isGm: boolean }> = ({ isGm }) => {
       <ul className={styles.list}>
         {campaigns.map((campaign) => (
           <li key={campaign.id}>
-            <button type="button" onClick={() => select(campaign.id)}>{campaign.name}</button>
+            <button type="button" className="btn btn-secondary" onClick={() => select(campaign.id)}>{campaign.name}</button>
             {campaign.description && <span className={styles.description}>{campaign.description}</span>}
           </li>
         ))}

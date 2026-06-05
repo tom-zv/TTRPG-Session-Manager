@@ -52,10 +52,10 @@ export const OpenEncounterNotice: React.FC = () => {
       <span>
         {selected.name}: the GM started <strong>{current.data?.name}</strong>.
       </span>
-      <button type="button" onClick={() => { markSeen(); navigate(encounterPaths.campaign(selected.id)); }}>
+      <button type="button" className="btn btn-primary btn-sm" onClick={() => { markSeen(); navigate(encounterPaths.campaign(selected.id)); }}>
         Open encounter
       </button>
-      <button type="button" className={styles.dismiss} onClick={markSeen} aria-label="Dismiss">
+      <button type="button" className="btn btn-ghost btn-sm" onClick={markSeen} aria-label="Dismiss">
         Dismiss
       </button>
     </div>

@@ -1,0 +1,134 @@
+.navBar {
+  position: relative;
+  z-index: var(--z-sticky);
+  flex: none;
+  width: 100%;
+  border-bottom: 1px solid var(--border-color-dark);
+  background-color: var(--bg-secondary);
+}
+
+.container {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-lg);
+  height: var(--navbar-height);
+  padding: 0 var(--spacing-md);
+}
+
+.brand {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--spacing-sm);
+  height: 100%;
+  color: var(--text-primary);
+  font-size: var(--fs-md);
+  font-weight: var(--fw-semibold);
+  letter-spacing: -0.01em;
+}
+
+a.brand:hover {
+  color: var(--text-primary);
+  text-decoration: none;
+}
+
+a.brand:focus-visible {
+  outline-offset: -2px;
+}
+
+.brandMark {
+  flex: none;
+  color: var(--accent-text);
+  font-size: var(--fs-xl);
+}
+
+.tabs {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+.tabs li {
+  height: 100%;
+}
+
+.tab {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 100%;
+  padding: 0 0.875rem;
+  color: var(--text-secondary);
+  font-size: var(--fs-md);
+  font-weight: var(--fw-medium);
+  white-space: nowrap;
+  transition: color var(--transition-fast) ease;
+}
+
+.tab:hover {
+  color: var(--text-primary);
+  text-decoration: none;
+}
+
+.tab:focus-visible {
+  outline-offset: -4px;
+  border-radius: var(--radius-md);
+}
+
+.tab.active {
+  color: var(--text-primary);
+}
+
+.tab.active::after {
+  content: '';
+  position: absolute;
+  right: 0.875rem;
+  bottom: 0;
+  left: 0.875rem;
+  height: 2px;
+  border-radius: 2px 2px 0 0;
+  background-color: var(--accent-text);
+}
+
+.actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--spacing-sm);
+  height: 100%;
+  margin-left: auto;
+}
+
+@media (max-width: 900px) {
+  .brandName {
+    display: none;
+  }
+}
+
+@media (max-width: 768px) {
+  .container {
+    flex-wrap: wrap;
+    height: auto;
+    row-gap: 0;
+    padding: 0 var(--spacing-sm);
+  }
+
+  .brand,
+  .actions {
+    height: var(--navbar-height);
+  }
+
+  .tabs {
+    order: 3;
+    flex-basis: 100%;
+    height: var(--navbar-height);
+    overflow-x: auto;
+  }
+
+  .tab {
+    padding: 0 0.75rem;
+  }
+}

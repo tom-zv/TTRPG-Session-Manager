@@ -1,13 +1,13 @@
 import React, { useState } from 'react';
 import { registerUser } from 'src/api/authApi.js';
-import './Auth.css';
+import { Button } from 'src/components/Button/Button.js';
+import styles from './Auth.module.css';
 
 interface RegisterFormProps {
-  onLoginClick?: () => void;
   onSuccess?: () => void;
 }
 
-const RegisterForm: React.FC<RegisterFormProps> = ({ onLoginClick, onSuccess }) => {
+const RegisterForm: React.FC<RegisterFormProps> = ({ onSuccess }) => {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -45,63 +45,59 @@ const RegisterForm: React.FC<RegisterFormProps> = ({ onLoginClick, onSuccess }) 
 
   return (
     <div>
-      {error && <div className="auth-error">{error}</div>}
-      <form onSubmit={handleSubmit} className="auth-form">
-        <div className="form-group">
+      {error && <p className={styles.error} role="alert">{error}</p>}
+      <form onSubmit={handleSubmit} className={styles.form}>
+        <div className={styles.field}>
           <label htmlFor="username">Username</label>
           <input
             id="username"
             type="text"
+            autoComplete="username"
             value={username}
             onChange={(e) => setUsername(e.target.value)}
             disabled={isLoading}
             required
           />
         </div>
-        <div className="form-group">
+        <div className={styles.field}>
           <label htmlFor="email">Email</label>
           <input
             id="email"
             type="email"
+            autoComplete="email"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             disabled={isLoading}
             required
           />
         </div>
-        <div className="form-group">
+        <div className={styles.field}>
           <label htmlFor="password">Password</label>
           <input
             id="password"
             type="password"
+            autoComplete="new-password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             disabled={isLoading}
             required
           />
         </div>
-        <div className="form-group">
+        <div className={styles.field}>
           <label htmlFor="confirmPassword">Confirm Password</label>
           <input
             id="confirmPassword"
             type="password"
+            autoComplete="new-password"
             value={confirmPassword}
             onChange={(e) => setConfirmPassword(e.target.value)}
             disabled={isLoading}
             required
           />
         </div>
-        <button type="submit" disabled={isLoading} className="btn btn-primary auth-button">
-          {isLoading ? 'Registering...' : 'Register'}
-        </button>
-        {onLoginClick && (
-          <p className="auth-switch">
-            Already have an account?{' '}
-            <button type="button" onClick={onLoginClick} className="text-button">
-              Login
-            </button>
-          </p>
-        )}
+        <Button type="submit" variant="primary" size="lg" className={styles.submit} loading={isLoading}>
+          Register
+        </Button>
       </form>
     </div>
   );

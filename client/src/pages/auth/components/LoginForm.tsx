@@ -1,14 +1,9 @@
-///src/pages/Auth/components/LoginForm.tsx
 import React, { useState } from 'react';
 import { useAuth } from 'src/app/contexts/AuthContext.js';
-import './Auth.css';
+import { Button } from 'src/components/Button/Button.js';
+import styles from './Auth.module.css';
 
-
-interface LoginFormProps {
-  onRegisterClick?: () => void;
-}
-
-const LoginForm: React.FC<LoginFormProps> = ({ onRegisterClick }) => {
+const LoginForm: React.FC = () => {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -32,39 +27,37 @@ const LoginForm: React.FC<LoginFormProps> = ({ onRegisterClick }) => {
 
   return (
     <div>
-      {error && <div className="auth-error">{error}</div>}
-      <form onSubmit={handleSubmit} className="auth-form">
-        <div className="form-group">
+      {error && <p className={styles.error} role="alert">{error}</p>}
+      <form onSubmit={handleSubmit} className={styles.form} noValidate>
+        <div className={styles.field}>
           <label htmlFor="username">Username</label>
           <input
             id="username"
             type="text"
+            autoComplete="username"
             value={username}
             onChange={(e) => setUsername(e.target.value)}
             disabled={isLoading}
+            aria-invalid={error !== null && !username ? true : undefined}
+            required
           />
         </div>
-        <div className="form-group">
+        <div className={styles.field}>
           <label htmlFor="password">Password</label>
           <input
             id="password"
             type="password"
+            autoComplete="current-password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             disabled={isLoading}
+            aria-invalid={error !== null && !password ? true : undefined}
+            required
           />
         </div>
-        <button type="submit" disabled={isLoading} className="btn btn-primary auth-button">
-          {isLoading ? 'Logging in...' : 'Login'}
-        </button>
-        {onRegisterClick && (
-          <p className="auth-switch">
-            Don&#39;t have an account?{' '}
-            <button type="button" onClick={onRegisterClick} className="text-button">
-              Register
-            </button>
-          </p>
-        )}
+        <Button type="submit" variant="primary" size="lg" className={styles.submit} loading={isLoading}>
+          Log in
+        </Button>
       </form>
     </div>
   );

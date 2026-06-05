@@ -68,7 +68,12 @@ const encounterPage = async () => within(await waitFor(() => {
   if (!page) throw new Error("The encounter section is not mounted yet");
   return page;
 }));
-const switcher = () => within(screen.getByRole("navigation")).getByRole("combobox", { name: "Campaign" });
+const switcher = () => within(screen.getByRole("navigation", { name: "Main" })).getByRole("button", { name: /^Campaign\b/ });
+/** Opens the shell's campaign menu and picks a campaign from it. */
+const chooseInSwitcher = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
+  await user.click(switcher());
+  await user.click(screen.getByRole("menuitemradio", { name: new RegExp(`^${name}\\b`) }));
+};
 const stored = (user: User) => localStorage.getItem(`ttrpg.lastCampaign.${user.id}`);
 const tokens: Record<number, string> = { [gm.id]: "gm-token", [otherGm.id]: "other-gm-token", [player.id]: "player-token" };
 const renderShell = (route: string, user: User) =>
@@ -83,7 +88,7 @@ describe("campaign selection", () => {
     expect(currentUrl()).toBe(`/encounter-manager/${brine.id}`);
     expect((await encounterPage()).getByRole("heading", { name: "Brine" })).toBeInTheDocument();
     expect((await encounterPage()).queryByText("Ambush at the ford")).not.toBeInTheDocument();
-    expect(switcher()).toHaveDisplayValue("Brine");
+    expect(switcher()).toHaveAccessibleName("Campaign Brine");
     expect(summaryRequests).toEqual([brine.id]);
   });
 
@@ -92,7 +97,7 @@ describe("campaign selection", () => {
     renderShell(`/encounter-manager/${ashes.id}`, gm);
 
     expect(await (await encounterPage()).findByText("Ambush at the ford")).toBeInTheDocument();
-    expect(switcher()).toHaveDisplayValue("Ashes");
+    expect(switcher()).toHaveAccessibleName("Campaign Ashes");
     await waitFor(() => expect(stored(gm)).toBe(String(ashes.id)));
     expect(summaryRequests).toEqual([ashes.id]);
   });
@@ -117,7 +122,7 @@ describe("campaign selection", () => {
 
     expect(await (await encounterPage()).findByRole("alert")).toHaveTextContent("This campaign is not available to you.");
     expect((await encounterPage()).getByRole("link", { name: "Open Brine" })).toHaveAttribute("href", `/encounter-manager/${brine.id}`);
-    expect(switcher()).toHaveDisplayValue("Brine");
+    expect(switcher()).toHaveAccessibleName("Campaign Brine");
     expect(stored(player)).toBe(String(brine.id));
     expect(summaryRequests).toEqual([]);
   });
@@ -145,6 +150,53 @@ describe("campaign selection", () => {
   });
 });
 
+describe("campaign menu", () => {
+  test("a GM reaches campaign administration through the campaign menu, not a tab", async () => {
+    const user = userEvent.setup();
+    renderShell(`/encounter-manager/${ashes.id}`, gm);
+    await waitFor(() => expect(switcher()).toHaveAccessibleName("Campaign Ashes"));
+    expect(within(screen.getByRole("navigation")).queryByRole("link", { name: "Campaigns" })).not.toBeInTheDocument();
+
+    await user.click(switcher());
+    await user.click(screen.getByRole("menuitem", { name: "Manage campaigns" }));
+
+    expect(currentUrl()).toBe("/campaigns");
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    expect(await within(document.getElementById("campaigns-page")!).findByRole("heading", { name: "Brine" })).toBeInTheDocument();
+  });
+
+  test("a player's campaign menu only switches campaigns", async () => {
+    const user = userEvent.setup();
+    campaignsByUser[player.id] = [ashes, brine];
+    server.use(http.get("/api/campaigns/:id/encounter-history", () => json({ encounters: [] })));
+    renderShell(`/encounter-manager/${ashes.id}`, player);
+
+    await waitFor(() => expect(switcher()).toHaveAccessibleName("Campaign Ashes"));
+    await user.click(switcher());
+    expect(screen.getByRole("menuitemradio", { name: "Ashes" })).toBeChecked();
+    expect(screen.getByRole("menuitemradio", { name: "Brine" })).not.toBeChecked();
+    expect(screen.queryByRole("menuitem")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("menuitemradio", { name: /^Brine/ }));
+    expect(currentUrl()).toBe(`/encounter-manager/${brine.id}`);
+    expect(switcher()).toHaveAccessibleName("Campaign Brine");
+  });
+
+  test("Escape closes the campaign menu without switching and returns focus to it", async () => {
+    const user = userEvent.setup();
+    renderShell(`/encounter-manager/${ashes.id}`, gm);
+    await waitFor(() => expect(switcher()).toHaveAccessibleName("Campaign Ashes"));
+
+    await user.click(switcher());
+    expect(screen.getByRole("menuitemradio", { name: /^Ashes/ })).toHaveFocus();
+    await user.keyboard("{ArrowDown}{Escape}");
+
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    expect(switcher()).toHaveFocus();
+    expect(currentUrl()).toBe(`/encounter-manager/${ashes.id}`);
+  });
+});
+
 describe("campaign-scoped prep", () => {
   test("switching campaigns never shows a late list or an open create dialog of the previous one", async () => {
     const user = userEvent.setup();
@@ -164,7 +216,7 @@ describe("campaign-scoped prep", () => {
     // The dialog is modal; a link or Back changes the campaign under it.
     await go(`/encounter-manager/${brine.id}`);
     expect(await (await encounterPage()).findByText("Wreck of the Gull")).toBeInTheDocument();
-    expect(switcher()).toHaveDisplayValue("Brine");
+    expect(switcher()).toHaveAccessibleName("Campaign Brine");
     expect(screen.queryByRole("dialog", { name: "New encounter in Ashes" })).not.toBeInTheDocument();
 
     releaseAshes();
@@ -266,7 +318,7 @@ describe("campaign-scoped prep", () => {
     await waitFor(() => expect(currentUrl()).toBe(`/encounter-manager/${ashes.id}/101`));
 
     await user.click(nav.getByRole("link", { name: "Compendium" }));
-    await user.selectOptions(switcher(), "Brine");
+    await chooseInSwitcher(user, "Brine");
     expect(currentUrl()).toBe("/compendium");
     await waitFor(() => expect(screen.queryByText(/Live encounter/)).not.toBeInTheDocument());
     await user.click(nav.getByRole("link", { name: "Encounter Manager" }));
