@@ -12,7 +12,7 @@
 
 .encounterLoading p {
   margin-bottom: var(--spacing-md);
-  font-size: 1.1rem;
+  font-size: var(--fs-lg);
 }
 
 .encounterHeader {
@@ -33,31 +33,14 @@
 
 .encounterTitle h1 {
   margin: 0;
-  font-size: 1.8rem;
+  font-size: var(--fs-2xl);
   color: var(--text-primary);
 }
 
 .encounterHeaderActions {
   display: flex;
+  align-items: center;
   gap: var(--spacing-sm);
-}
-
-.encounterHeaderActions > button {
-  padding: 0.625rem 1.25rem;
-  border: none;
-  border-radius: var(--radius-md);
-  cursor: pointer;
-  font-size: 0.9375rem;
-  transition: background var(--transition-duration);
-}
-
-.encounterHeaderActions > button:first-child {
-  background: var(--accent-primary);
-  color: #fff;
-}
-
-.encounterHeaderActions > button:first-child:hover:not(:disabled) {
-  background: var(--accent-secondary);
 }
 
 .encounterPanels {
@@ -92,16 +75,20 @@
   padding-top: 20px;
 }
 
+/* A 2px line inside a 10px grab zone; the margins keep the old 42px gutter. */
 .panelResizeHandle {
-  width: 2px;
-  background: var(--border-color);
+  --handle-line: var(--border-color);
+  width: 10px;
+  margin-inline: 16px;
+  background: linear-gradient(var(--handle-line), var(--handle-line)) center / 2px 100% no-repeat;
   cursor: col-resize;
-  transition: background var(--transition-duration);
-  margin-inline: 20px;
 }
 
-.panelResizeHandle:hover {
-  background: var(--accent-primary);
+.panelResizeHandle:hover,
+.panelResizeHandle[data-separator="hover"],
+.panelResizeHandle[data-separator="active"],
+.panelResizeHandle[data-separator="focus"] {
+  --handle-line: var(--accent-text);
 }
 
 @media (max-width: 980px) {

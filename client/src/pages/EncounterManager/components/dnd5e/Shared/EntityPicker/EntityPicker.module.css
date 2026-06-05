@@ -8,19 +8,19 @@
 
 .entityPicker h2 {
   margin: 0 0 1rem;
-  color: var(--text-primary, #e0e0e0);
+  color: var(--text-primary);
 }
 
 .entityPickerLoading {
   padding: 2rem;
   text-align: center;
-  color: var(--text-secondary, #b0b0b0);
+  color: var(--text-secondary);
 }
 
 .entityPickerError {
   padding: 2rem;
   text-align: center;
-  color: var(--error-color, #ff6b6b);
+  color: var(--danger-text);
 }
 
 .entityPickerFilters {
@@ -32,52 +32,52 @@
 .searchInput {
   flex: 1;
   padding: 0.625rem;
-  border: 1px solid var(--border-color, #444);
+  border: 1px solid var(--border-color);
   border-radius: 4px;
-  background: var(--input-bg, #1a1a1a);
-  color: var(--text-primary, #e0e0e0);
-  font-size: 0.9375rem;
+  background: var(--input-bg);
+  color: var(--text-primary);
+  font-size: var(--fs-base);
 }
 
 .searchInput:focus {
   outline: none;
-  border-color: var(--accent-color, #4a9eff);
+  border-color: var(--accent-primary);
 }
 
 .typeFilter {
   padding: 0.625rem;
-  border: 1px solid var(--border-color, #444);
+  border: 1px solid var(--border-color);
   border-radius: 4px;
-  background: var(--input-bg, #1a1a1a);
-  color: var(--text-primary, #e0e0e0);
-  font-size: 0.9375rem;
+  background: var(--input-bg);
+  color: var(--text-primary);
+  font-size: var(--fs-base);
   cursor: pointer;
 }
 
 .typeFilter:focus {
   outline: none;
-  border-color: var(--accent-color, #4a9eff);
+  border-color: var(--accent-primary);
 }
 
 .entityPickerList {
   max-height: 400px;
   overflow-y: auto;
-  border: 1px solid var(--border-color, #444);
+  border: 1px solid var(--border-color);
   border-radius: 4px;
-  background: var(--bg-tertiary, #1e1e1e);
+  background: var(--bg-tertiary);
 }
 
 .entityPickerEmpty {
   padding: 3rem 2rem;
   text-align: center;
-  color: var(--text-secondary, #b0b0b0);
+  color: var(--text-secondary);
 }
 
 .entityPickerItem {
   width: 100%;
   padding: 1rem;
   border: none;
-  border-bottom: 1px solid var(--border-color, #333);
+  border-bottom: 1px solid var(--border-color);
   background: transparent;
   text-align: left;
   cursor: pointer;
@@ -89,17 +89,17 @@
 }
 
 .entityPickerItem:hover {
-  background: var(--bg-hover, #2a2a2a);
+  background: var(--bg-hover);
 }
 
 .entityPickerItem:active {
-  background: var(--bg-active, #333);
+  background: var(--selected-bg);
 }
 
 .entityItemName {
-  font-size: 1rem;
+  font-size: var(--fs-base);
   font-weight: 600;
-  color: var(--text-primary, #e0e0e0);
+  color: var(--text-primary);
   margin-bottom: 0.375rem;
 }
 
@@ -109,54 +109,15 @@
   align-items: center;
 }
 
-.entityTypeBadge {
-  padding: 0.25rem 0.625rem;
-  border-radius: 3px;
-  font-size: 0.75rem;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-}
-
-.pc {
-  background: var(--pc-color, #4a9eff);
-  color: #fff;
-}
-
-.npc {
-  background: var(--npc-color, #9b59b6);
-  color: #fff;
-}
-
-.creature {
-  background: var(--creature-color, #e74c3c);
-  color: #fff;
-}
-
 .entityCr {
-  font-size: 0.875rem;
-  color: var(--text-secondary, #b0b0b0);
+  font-size: var(--fs-md);
+  color: var(--text-secondary);
 }
 
 .entityPickerActions {
   display: flex;
   justify-content: flex-end;
   margin-top: 0.5rem;
-}
-
-.cancelButton {
-  padding: 0.75rem 1.5rem;
-  background: var(--button-secondary-bg, #444);
-  color: var(--text-primary, #e0e0e0);
-  border: none;
-  border-radius: 4px;
-  cursor: pointer;
-  font-size: 0.9375rem;
-  transition: background 0.2s;
-}
-
-.cancelButton:hover {
-  background: var(--button-secondary-hover, #555);
 }
 
 @media (max-width: 768px) {

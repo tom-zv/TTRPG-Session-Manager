@@ -11,7 +11,7 @@
 
 .entityList h2 {
   margin-bottom: var(--spacing-sm);
-  font-size: 1.2rem;
+  font-size: var(--fs-xl);
   color: var(--text-primary);
 }
 

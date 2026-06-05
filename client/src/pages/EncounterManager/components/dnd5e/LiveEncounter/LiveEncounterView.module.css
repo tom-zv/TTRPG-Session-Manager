@@ -8,7 +8,7 @@
 .stickyEncounterHeader {
   position: sticky;
   top: 0;
-  z-index: 20;
+  z-index: var(--z-raised);
   background: color-mix(in srgb, var(--bg-primary) 88%, transparent);
   backdrop-filter: blur(8px);
 }
@@ -45,23 +45,13 @@
   border: 1px solid var(--encounter-border);
 }
 
-/* Extra class beats the layout's `> button:first-child` accent fill. */
-.liveEncounterShell .stickyEncounterHeader .resetButton {
-  background: transparent;
-  color: color-mix(in srgb, var(--danger) 90%, var(--text-primary) 10%);
-  border: 1px solid rgba(var(--danger-rgb), 0.62);
-  box-shadow:
-    0 8px 18px rgba(0, 0, 0, 0.22),
-    0 0 0 1px rgba(255, 255, 255, 0.03) inset;
+/* Outlined so the destructive reset reads apart from the ghost Exit button. */
+.resetButton {
+  border-color: rgba(var(--danger-rgb), 0.55);
 }
 
-.liveEncounterShell .stickyEncounterHeader .resetButton:hover:not(:disabled) {
-  background: rgba(var(--danger-rgb), 0.12);
-  border-color: rgba(var(--danger-rgb), 0.80);
-}
-
-.liveEncounterShell .stickyEncounterHeader .resetButton:active:not(:disabled) {
-  background: rgba(var(--danger-rgb), 0.16);
+.resetButton:hover:not(:disabled) {
+  border-color: rgba(var(--danger-rgb), 0.8);
 }
 
 /* Sidebar card container — hosts the pin button absolutely positioned */
@@ -86,7 +76,7 @@
   border: 1px solid transparent;
   background: transparent;
   color: var(--text-secondary);
-  font-size: 1rem;
+  font-size: var(--fs-base);
   cursor: pointer;
   opacity: 0.45;
   transition: opacity 0.15s, color 0.15s, background 0.15s, border-color 0.15s;

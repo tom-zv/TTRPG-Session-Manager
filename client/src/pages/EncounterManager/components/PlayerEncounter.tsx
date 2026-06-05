@@ -46,7 +46,7 @@ const CurrentBoard: React.FC<{ campaign: CampaignDTO }> = ({ campaign }) => {
     return (
       <section className="page-container" role="alert">
         <p>Could not load {campaign.name}&apos;s encounter: {current.error.message}</p>
-        <button type="button" onClick={() => void current.refetch()} disabled={current.isFetching}>Try again</button>
+        <button type="button" className="btn btn-primary" onClick={() => void current.refetch()} disabled={current.isFetching}>Try again</button>
       </section>
     );
   }
@@ -83,7 +83,7 @@ const PastBoard: React.FC<{ campaign: CampaignDTO; encounterId: number }> = ({ c
     return (
       <section className="page-container" role="alert">
         <p>Could not load {campaign.name}&apos;s past fights: {history.error.message}</p>
-        <button type="button" onClick={() => void history.refetch()} disabled={history.isFetching}>Try again</button>
+        <button type="button" className="btn btn-primary" onClick={() => void history.refetch()} disabled={history.isFetching}>Try again</button>
       </section>
     );
   }
@@ -125,7 +125,7 @@ const PastFightsMenu: React.FC<{ campaign: CampaignDTO; viewingId: number | null
       )}
       <button
         type="button"
-        className={styles.toggle}
+        className={`btn btn-secondary btn-sm ${styles.toggle}`}
         aria-expanded={open}
         aria-controls={listId}
         onClick={() => {

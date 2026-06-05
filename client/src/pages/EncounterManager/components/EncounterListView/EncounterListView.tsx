@@ -4,6 +4,11 @@ import { useDeleteDnD5eEncounter} from '../../api/dnd5e/encounters/query/useDnD5
 import 
   {AnySystemEncounterSummary, isSupportedSystem, supportedSystems, SystemType} from 'shared/domain/encounters/coreEncounter.js';
 import Dialog from 'src/components/Dialog/Dialog.js';
+import { GiCrossedSwords } from 'react-icons/gi';
+import { CreateButton } from 'src/components/CreateButton/CreateButton.js';
+import { Badge, type BadgeTone } from 'src/components/Badge/Badge.js';
+import { EmptyState } from 'src/components/EmptyState/EmptyState.js';
+import { PageHeader } from 'src/components/PageHeader/PageHeader.js';
 import CreateEncounterForm from '../dnd5e/EncounterEditor/CreateEncounter/CreateEncounterForm.js';
 import type { CampaignDTO } from 'shared/DTO/campaigns/types.js';
 
@@ -11,6 +16,14 @@ import type { CampaignDTO } from 'shared/DTO/campaigns/types.js';
 //   value,
 //   label: getSystemDisplayName(value),
 // }));
+
+const STATUS_TONE: Record<AnySystemEncounterSummary['status'], BadgeTone> = {
+  planned: 'neutral',
+  active: 'success',
+  completed: 'accent',
+};
+
+const capitalize = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
 
 function formatDate(iso: string) {
   try {
@@ -67,11 +80,31 @@ export const EncounterListView: React.FC<EncounterListViewProps> = ({ system, ca
     }
   };
 
+  const hasEncounters = encounterSummaries.length > 0;
+  const filtering = query.trim() !== '' || status !== '' || difficulty !== '';
+
   return (
-    <div className="page-container">
-      <h2 className={styles.campaignHeading}>{campaign.name}</h2>
-  <div className={styles.encounterToolbar}>
+    <div className="page-container page-container--narrow">
+      <PageHeader
+        eyebrow="Encounters"
+        title={campaign.name}
+        actions={isGm && (
+          <CreateButton onClick={() => setIsCreateEncounterDialogOpen(true)}>
+            New Encounter
+          </CreateButton>
+        )}
+      />
+      <div className={styles.encounterToolbar} role="search" aria-label="Filter encounters">
+        <input
+          type="search"
+          className={styles.search}
+          aria-label="Search encounters"
+          placeholder="Search name, description, location…"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
         <select
+          aria-label="Game system"
           value={system}
           onChange={(e) => {
             const next = e.target.value;
@@ -81,92 +114,89 @@ export const EncounterListView: React.FC<EncounterListViewProps> = ({ system, ca
               console.warn(`Unsupported system selected: ${next}`);
             }
           }}
-          title="Game system"
         >
           {supportedSystems.map((s) => (
-            <option key={s} value={s}>{s}</option>
+            <option key={s} value={s}>{s === 'dnd5e' ? 'D&D 5e' : s}</option>
           ))}
         </select>
-        <input
-          type="text"
-          placeholder="Search name, description, location…"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-        <select value={status} onChange={(e) => setStatus(e.target.value)}>
-          <option value="">All Status</option>
+        <select aria-label="Status" value={status} onChange={(e) => setStatus(e.target.value)}>
+          <option value="">Any status</option>
           <option value="planned">Planned</option>
           <option value="active">Active</option>
           <option value="completed">Completed</option>
         </select>
-        <select value={difficulty} onChange={(e) => setDifficulty(e.target.value)}>
-          <option value="">All Difficulty</option>
+        <select aria-label="Difficulty" value={difficulty} onChange={(e) => setDifficulty(e.target.value)}>
+          <option value="">Any difficulty</option>
           <option value="trivial">Trivial</option>
           <option value="easy">Easy</option>
           <option value="medium">Medium</option>
           <option value="hard">Hard</option>
           <option value="deadly">Deadly</option>
         </select>
-        {isGm && (
-          <button onClick={() => setIsCreateEncounterDialogOpen(true)}>+ New Encounter</button>
-        )}
       </div>
 
-  {/* {isLoading && <div>Loading encounters…</div>}
-  {isError && <div className="encounter-error">Error: {(error as Error)?.message}</div>} */}
-
-      {/* {!isLoading && !isError && ( */}
+      {!hasEncounters ? (
+        <EmptyState
+          icon={<GiCrossedSwords />}
+          title="No encounters yet"
+          action={isGm && (
+            <button type="button" className="btn btn-primary" onClick={() => setIsCreateEncounterDialogOpen(true)}>
+              Create an encounter
+            </button>
+          )}
+        >
+          <p>{isGm ? `Plan a fight for ${campaign.name}, then run it from here.` : 'The GM has not prepared any encounters yet.'}</p>
+        </EmptyState>
+      ) : (
         <div className={styles.encounterTableContainer}>
           <table className={styles.encounterTable}>
+            <caption className="visually-hidden">Encounters in {campaign.name}</caption>
             <thead>
               <tr>
-                <th>Name</th>
-                <th>Status</th>
-                <th>Difficulty</th>
-                <th>Location</th>
-                <th className={styles.textRight}>Entities</th>
-                <th>Created</th>
-                <th className={styles.textRight}>Actions</th>
+                <th scope="col">Name</th>
+                <th scope="col">Status</th>
+                <th scope="col">Difficulty</th>
+                <th scope="col">Location</th>
+                <th scope="col" className={styles.textRight}>Entities</th>
+                <th scope="col">Created</th>
+                <th scope="col" className={styles.textRight}><span className="visually-hidden">Actions</span></th>
               </tr>
             </thead>
             <tbody>
-              {encounters.map((enc) => {
-                return (
-                  <tr key={enc.id}>
-                    <td>
-                      <div className={styles.encounterName}>{enc.name}</div>
-                      {enc.description && (
-                        <div className={styles.encounterDescription}>
-                          {enc.description}
-                        </div>
-                      )}
-                    </td>
-                    <td>{enc.status}</td>
-                    <td>{enc.difficulty}</td>
-                    <td>{enc.location}</td>
-                    <td className={styles.textRight}>{enc.entityCount ?? 0}</td>
-    
-                    <td>{formatDate(enc.createdAt)}</td>
-                    <td className={styles.encounterActions}>
-                      <button onClick={() => onOpen(enc.id)}>Open</button>
-                      {isGm && (
-                        <button onClick={() => onDelete(enc.id)} disabled={deleteMutation.isPending}>Delete</button>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
+              {encounters.map((enc) => (
+                <tr key={enc.id}>
+                  <td>
+                    <div className={styles.encounterName}>{enc.name}</div>
+                    {enc.description && (
+                      <div className={styles.encounterDescription}>
+                        {enc.description}
+                      </div>
+                    )}
+                  </td>
+                  <td><Badge tone={STATUS_TONE[enc.status]}>{capitalize(enc.status)}</Badge></td>
+                  <td className={styles.secondary}>{enc.difficulty ? capitalize(enc.difficulty) : '—'}</td>
+                  <td className={styles.secondary}>{enc.location || '—'}</td>
+                  <td className={`${styles.textRight} ${styles.numeric}`}>{enc.entityCount ?? 0}</td>
+                  <td className={`${styles.secondary} ${styles.numeric}`}>{formatDate(enc.createdAt)}</td>
+                  <td className={styles.encounterActions}>
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => onOpen(enc.id)}>Open</button>
+                    {isGm && (
+                      <button type="button" className="btn btn-danger-ghost btn-sm" onClick={() => onDelete(enc.id)} disabled={deleteMutation.isPending}>Delete</button>
+                    )}
+                  </td>
+                </tr>
+              ))}
               {encounters.length === 0 && (
                 <tr>
                   <td colSpan={7} className={styles.encounterEmpty}>
-                    No encounters match your filters.
+                    {filtering ? 'No encounters match your filters.' : 'No encounters.'}
                   </td>
                 </tr>
               )}
             </tbody>
           </table>
         </div>
-      {/* )} */}
+      )}
 
       <Dialog
         isOpen={isCreateEncounterDialogOpen}

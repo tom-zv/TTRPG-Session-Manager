@@ -115,7 +115,7 @@ const OpenEncounter: React.FC<{
           <>
             <p>Could not open this encounter.</p>
             <p>{details.error instanceof Error ? details.error.message : "The encounter could not be loaded."}</p>
-            <button type="button" onClick={() => void details.refetch()} disabled={details.isFetching}>Try again</button>
+            <button type="button" className="btn btn-primary" onClick={() => void details.refetch()} disabled={details.isFetching}>Try again</button>
           </>
         )}
         <Link to={encounterPaths.campaign(campaign.id)}>Back to {campaign.name}</Link>
