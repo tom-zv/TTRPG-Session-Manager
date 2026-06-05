@@ -16,12 +16,12 @@
 .name {
   margin: 0;
   color: var(--text-primary);
-  font-size: 1.5rem;
+  font-size: var(--fs-2xl);
   line-height: 1.2;
 }
 
 .compact .name {
-  font-size: 1.1rem;
+  font-size: var(--fs-lg);
 }
 
 .subtitle {
@@ -32,7 +32,7 @@
 
 .source {
   margin: 0;
-  font-size: 0.8rem;
+  font-size: var(--fs-sm);
   color: var(--text-tertiary);
 }
 
@@ -48,11 +48,11 @@
 .compact .stats {
   gap: 0.35rem 0.75rem;
   padding: 0.5rem 0;
-  font-size: 0.875rem;
+  font-size: var(--fs-md);
 }
 
 .stats dt {
-  font-size: 0.7rem;
+  font-size: var(--fs-xs);
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--text-tertiary);
@@ -72,12 +72,12 @@
 }
 
 .compact .description {
-  font-size: 0.9rem;
+  font-size: var(--fs-md);
 }
 
 .higherLevels h4 {
   margin: 0 0 0.35rem;
-  font-size: 0.9rem;
+  font-size: var(--fs-md);
   font-style: italic;
   color: var(--text-primary);
 }
@@ -96,13 +96,13 @@
   border-radius: 999px;
   background: var(--bg-tertiary);
   border: 1px solid var(--border-color);
-  font-size: 0.8rem;
+  font-size: var(--fs-sm);
   color: var(--text-secondary);
 }
 
 .tags {
   margin: 0;
-  font-size: 0.8rem;
+  font-size: var(--fs-sm);
   color: var(--text-tertiary);
 }
 
@@ -120,7 +120,7 @@
 .skeleton span {
   display: block;
   height: 0.85rem;
-  border-radius: var(--radius-sm, 4px);
+  border-radius: var(--radius-sm);
   background: var(--bg-tertiary);
   animation: pulse 1.2s ease-in-out infinite;
 }
@@ -153,7 +153,7 @@
   display: grid;
   gap: 0.4rem;
   margin: 0;
-  font-size: 0.85rem;
+  font-size: var(--fs-md);
 }
 
 .tagRows > div {
@@ -164,7 +164,7 @@
 }
 
 .tagRows dt {
-  font-size: 0.7rem;
+  font-size: var(--fs-xs);
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--text-tertiary);
@@ -178,8 +178,8 @@
 .warning {
   margin: 0;
   padding: 0.5rem 0.75rem;
-  border-left: 3px solid var(--accent-warning, #ff9800);
-  background: rgba(255, 152, 0, 0.08);
-  font-size: 0.85rem;
+  border-left: 3px solid var(--accent-warning);
+  background: rgba(var(--warning-rgb), 0.08);
+  font-size: var(--fs-md);
   color: var(--text-primary);
 }

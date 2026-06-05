@@ -82,7 +82,7 @@
 }
 
 .live[data-invalid] .input {
-  box-shadow: inset 0 -2px 0 var(--error-color, #e06c75);
+  box-shadow: inset 0 -2px 0 var(--danger-text);
 }
 
 /* "Add" affordances exist only in edit mode: dimmer and dashed, so they read as controls. */
@@ -120,11 +120,11 @@
   left: 0;
   z-index: 6;
   padding: 0.15rem 0.4rem;
-  border: 1px solid var(--error-color, #e06c75);
+  border: 1px solid var(--danger-text);
   border-radius: 3px;
   background: var(--bg-secondary);
   color: var(--text-primary);
-  font-size: 0.75rem;
+  font-size: var(--fs-xs);
   font-style: normal;
   font-weight: 400;
   letter-spacing: normal;
@@ -154,7 +154,7 @@
   background: var(--bg-secondary);
   color: var(--text-primary);
   font: inherit;
-  font-size: 0.75rem;
+  font-size: var(--fs-xs);
   font-weight: 400;
   white-space: nowrap;
   cursor: pointer;
@@ -188,13 +188,13 @@
   border-radius: 50%;
   background: transparent;
   color: var(--text-tertiary);
-  font-size: 0.85rem;
+  font-size: var(--fs-md);
 }
 
 .remove:hover,
 .remove:focus-visible {
   background: var(--bg-tertiary);
-  color: var(--error-color, #e06c75);
+  color: var(--danger-text);
 }
 
 .remove:focus-visible {
@@ -335,7 +335,7 @@
 
 .sourceInline[data-invalid] .sourceText {
   background:
-    linear-gradient(var(--error-color, #e06c75), var(--error-color, #e06c75)) var(--source-underline-start, 0px) 100% / 100% 2px no-repeat,
+    linear-gradient(var(--danger-text), var(--danger-text)) var(--source-underline-start, 0px) 100% / 100% 2px no-repeat,
     linear-gradient(var(--source-tint), var(--source-tint)) var(--source-indent, 0px) 0 / 100% 1lh no-repeat,
     linear-gradient(var(--source-tint), var(--source-tint)) 0 1lh / 100% calc(100% - 1lh) no-repeat;
   box-shadow: none;
@@ -348,7 +348,7 @@
 }
 
 .source[data-invalid] .sourceText {
-  box-shadow: inset 0 -2px 0 var(--error-color, #e06c75);
+  box-shadow: inset 0 -2px 0 var(--danger-text);
 }
 
 .sourceError {
@@ -359,11 +359,11 @@
   max-width: 100%;
   margin: 0;
   padding: 0.15rem 0.4rem;
-  border: 1px solid var(--error-color, #e06c75);
+  border: 1px solid var(--danger-text);
   border-radius: 3px;
   background: var(--bg-secondary);
   color: var(--text-primary);
-  font-size: 0.75rem;
+  font-size: var(--fs-xs);
   font-style: normal;
   font-weight: 400;
   line-height: 1.3;
@@ -382,7 +382,7 @@
   padding: 0.2rem 0;
   list-style: none;
   border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm, 4px);
+  border-radius: var(--radius-sm);
   background: var(--bg-secondary);
   box-shadow: 0 6px 18px rgb(0 0 0 / 35%);
 }
@@ -395,7 +395,7 @@
   height: 2rem;
   padding: 0 0.6rem;
   color: var(--text-primary);
-  font-size: 0.85rem;
+  font-size: var(--fs-md);
   white-space: nowrap;
   cursor: pointer;
 }
@@ -420,7 +420,7 @@
   flex-shrink: 0;
   margin-left: auto;
   color: var(--text-secondary);
-  font-size: 0.75rem;
+  font-size: var(--fs-xs);
 }
 
 @media (pointer: coarse) {

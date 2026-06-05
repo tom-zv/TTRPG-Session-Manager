@@ -7,7 +7,7 @@ export function SpellLookupStatus() {
   return (
     <p role="alert">
       Spell previews unavailable: {error.message}{" "}
-      <button type="button" disabled={isFetching} onClick={() => void retry()}>Retry spell lookup</button>
+      <button type="button" className="btn btn-secondary btn-sm" disabled={isFetching} onClick={() => void retry()}>Retry spell lookup</button>
     </p>
   );
 }

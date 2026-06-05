@@ -34,16 +34,20 @@
   min-height: 0;
 }
 
+/* A 10px grab zone with a 2px line drawn in its middle; the margins keep the old total spacing. */
 .resizeHandle {
-  width: 2px;
-  margin-inline: 0.75rem;
-  background: var(--border-color);
+  --handle-line: var(--border-color);
+  width: 10px;
+  margin-inline: calc(0.75rem - 4px);
+  background: linear-gradient(var(--handle-line), var(--handle-line)) center / 2px 100% no-repeat;
   cursor: col-resize;
-  transition: background var(--transition-duration, 0.2s);
 }
 
-.resizeHandle:hover {
-  background: var(--accent-primary);
+.resizeHandle:hover,
+.resizeHandle[data-separator="hover"],
+.resizeHandle[data-separator="active"],
+.resizeHandle[data-separator="focus"] {
+  --handle-line: var(--accent-text);
 }
 
 /* The reading surface: the selected spell's or entity's details, scrolled on their own. */
@@ -52,7 +56,7 @@
   min-height: 0;
   overflow: hidden;
   border: 1px solid var(--border-color);
-  border-radius: var(--radius-lg, 10px);
+  border-radius: var(--radius-lg);
   background: color-mix(in srgb, var(--bg-secondary) 45%, transparent);
 }
 

@@ -13,13 +13,13 @@
 .name {
   margin: 0;
   color: var(--text-primary);
-  font-size: 1.1rem;
+  font-size: var(--fs-lg);
   line-height: 1.25;
 }
 
 .subtitle {
   margin: 0;
-  font-size: 0.9rem;
+  font-size: var(--fs-md);
   font-style: italic;
 }
 
@@ -27,7 +27,7 @@
 .hidden,
 .status {
   margin: 0;
-  font-size: 0.8rem;
+  font-size: var(--fs-sm);
   color: var(--text-tertiary);
 }
 
@@ -37,5 +37,5 @@
 
 .description {
   color: var(--text-primary);
-  font-size: 0.9rem;
+  font-size: var(--fs-md);
 }

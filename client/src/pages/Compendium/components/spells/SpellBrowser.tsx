@@ -32,6 +32,7 @@ import {
 } from "./spellFilters.js";
 import browserStyles from "../browser/Browser.module.css";
 import styles from "./SpellBrowser.module.css";
+import { CreateButton } from "src/components/CreateButton/CreateButton.js";
 
 type SpellBrowserProps = {
   /** The page and tab stay mounted while hidden; load the index the first time this is shown. */
@@ -164,9 +165,9 @@ export const SpellBrowser: React.FC<SpellBrowserProps> = ({ isActive, selectedId
   const selectedSummary = spells?.find(spell => spell.id === selectedId);
 
   const newSpellButton = isGm && (
-    <button type="button" className={browserStyles.primaryButton} onClick={() => onEdit({ target: "new", from: null })}>
+    <CreateButton onClick={() => onEdit({ target: "new", from: null })}>
       New spell
-    </button>
+    </CreateButton>
   );
 
   if (isLoading || !hasBeenActive) return <p className={browserStyles.status}>Loading spells…</p>;
@@ -320,7 +321,7 @@ const SpellDetail: React.FC<SpellDetailProps> = ({ summary, selectedId, onSelect
     );
   };
 
-  if (selectedId === null) return <p className={browserStyles.status}>Select a spell to read it.</p>;
+  if (selectedId === null) return <p className={`${browserStyles.status} ${browserStyles.selectPrompt}`}>Select a spell to read it.</p>;
   if (!summary) return <p className={browserStyles.status}>That spell is not in the compendium.</p>;
 
   return (

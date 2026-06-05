@@ -35,6 +35,7 @@ import {
 } from "./entityFilters.js";
 import browserStyles from "../browser/Browser.module.css";
 import styles from "./Entities.module.css";
+import { CreateButton } from "src/components/CreateButton/CreateButton.js";
 
 type EntityBrowserProps = {
   /** The signed-in GM; viewer-scoped caches such as inventories are keyed by them. */
@@ -176,9 +177,9 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, isActive, 
     : undefined;
 
   const newEntityButton = (
-    <button type="button" className={browserStyles.primaryButton} onClick={() => onEdit({ target: "new", from: null })}>
+    <CreateButton onClick={() => onEdit({ target: "new", from: null })}>
       New entity
-    </button>
+    </CreateButton>
   );
   const endEdit = (selected?: number | null) => {
     setSlot(null);
@@ -323,7 +324,7 @@ const EntityDetail: React.FC<EntityDetailProps> = ({ summary, selectedId, scope,
   // Only a template in the index is loaded; an unknown ID shows a message instead of a failed request.
   const { data: entity, error, isLoading } = useDnD5eEntity(summary?.templateId ?? 0);
 
-  if (selectedId === null) return <p className={browserStyles.status}>Select an entity to see its details.</p>;
+  if (selectedId === null) return <p className={`${browserStyles.status} ${browserStyles.selectPrompt}`}>Select an entity to see its details.</p>;
   if (!summary) return <p className={browserStyles.status}>That entity is not in the compendium.</p>;
   if (error) return <p className={`${browserStyles.status} ${browserStyles.statusError}`} role="alert">{error.message}</p>;
   if (isLoading || !entity) return <p className={browserStyles.status}>Loading {summary.name}…</p>;

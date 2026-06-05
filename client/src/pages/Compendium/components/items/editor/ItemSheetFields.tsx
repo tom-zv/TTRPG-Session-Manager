@@ -244,6 +244,7 @@ const StatEditor: React.FC<{ stat: ItemStat }> = ({ stat }) => {
     <SpecsEditor specs={stat.specs} tokens={stat.tokens ? [stat.tokens] : []}>
       <button
         type="button"
+        className="btn btn-danger-ghost btn-sm"
         onClick={() => {
           edit.commit(stat.clear(edit.draft));
           edit.hideStat(stat.key);

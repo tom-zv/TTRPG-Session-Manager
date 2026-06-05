@@ -69,7 +69,7 @@ const SpellPreview: React.FC<SpellPreviewProps> = ({ summary, note }) => {
       renderSpell={plainSpellText}
       footer={
         <div className={styles.footer}>
-          {error && <button type="button" disabled={isFetching} onClick={() => void refetch()}>Retry spell</button>}
+          {error && <button type="button" className="btn btn-secondary btn-sm" disabled={isFetching} onClick={() => void refetch()}>Retry spell</button>}
           {note && <p className={styles.note}>Cast as: {note}</p>}
           <Link to={`/compendium?spell=${summary.id}`} className={styles.compendiumLink} onClick={onNavigate}>
             Open in Compendium

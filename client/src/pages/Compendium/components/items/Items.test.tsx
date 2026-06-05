@@ -398,6 +398,7 @@ describe("Browsing items", () => {
     await waitFor(() => expect(within(list).getAllByRole("option")).toHaveLength(7));
     expect(catalog.listRequests.at(-1)?.get("specifics")).toBe("true");
 
+    await user.click(screen.getByRole("button", { name: "More filters" }));
     await user.selectOptions(screen.getByRole("combobox", { name: "Source" }), "XPHB");
     await waitFor(() => expect(within(list).getAllByRole("option")).toHaveLength(1));
     expect(catalog.listRequests.at(-1)?.getAll("sources")).toEqual(["XPHB"]);
@@ -405,6 +406,23 @@ describe("Browsing items", () => {
 
     await user.click(screen.getByRole("button", { name: "Clear filters" }));
     await waitFor(() => expect(within(list).getAllByRole("option")).toHaveLength(5));
+  });
+
+  test("the category picker offers the categories in the list, asks for the one picked and closes", async () => {
+    const user = userEvent.setup();
+    const catalog = serveCatalog(CATALOG);
+    renderAs(player, "/compendium?section=items");
+    await itemList();
+
+    await user.click(screen.getByRole("button", { name: "Category" }));
+    const picker = within(screen.getByRole("dialog", { name: "Item category" }));
+    expect(within(picker.getByRole("group", { name: "Magic" })).getByRole("button", { name: "Wondrous item" })).toBeEnabled();
+    expect(picker.getByRole("button", { name: "Potion" })).toBeDisabled();
+
+    await user.click(picker.getByRole("button", { name: "Wondrous item" }));
+    expect(screen.queryByRole("dialog", { name: "Item category" })).not.toBeInTheDocument();
+    await waitFor(() => expect(catalog.listRequests.at(-1)?.getAll("categories")).toEqual(["wondrous item"]));
+    expect(screen.getByRole("button", { name: "Category: Wondrous item" })).toHaveFocus();
   });
 
   test("a long catalog is listed in full from one request", async () => {
@@ -791,6 +809,7 @@ describe("Item catalog regressions", () => {
     expect(await card(plusOnePhb.name)).toBeVisible();
     await user.click(screen.getByRole("checkbox", { name: "Show specific variants" }));
     expect(await within(await itemList()).findByRole("option", { name: /^\+1 Longsword/ })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "More filters" }));
     expect(within(screen.getByRole("combobox", { name: "Source" })).getByRole("option", { name: "DMG" })).toBeVisible();
 
     await user.click(screen.getByRole("tab", { name: "Spells" }));
@@ -802,6 +821,7 @@ describe("Item catalog regressions", () => {
     expect(await within(details()).findByText("That item is not available.")).toBeVisible();
     const list = await itemList();
     expect(within(list).queryByRole("option", { name: /^\+1 (Weapon|Longsword)/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "More filters" }));
     expect(within(screen.getByRole("combobox", { name: "Source" })).queryByRole("option", { name: "DMG" })).not.toBeInTheDocument();
     expect(screen.getByRole("checkbox", { name: "Show specific variants" })).toBeChecked();
     expect(catalog.listRequests.slice(readsWhileAway).some(request => request.get("specifics") === "true")).toBe(true);

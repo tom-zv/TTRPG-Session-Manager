@@ -1,6 +1,8 @@
-import React from "react";
+import React, { useState } from "react";
+import { FiChevronDown } from "react-icons/fi";
 import { ITEM_LIST_LIMITS, type ItemCategory, type ItemFacets, type ItemKind, type ItemOrigin, type ItemRarity } from "shared/domain/dnd5e/item.js";
 import { BrowserToolbar } from "../browser/BrowserToolbar.js";
+import { CategoryPicker } from "./CategoryPicker.js";
 import { KIND_LABELS, capitalize } from "./itemFormat.js";
 import styles from "../browser/Browser.module.css";
 
@@ -48,6 +50,9 @@ export const ItemFilters: React.FC<ItemFiltersProps> = ({ filters, onChange, fac
     filters.kind, filters.category, filters.rarity, filters.source, filters.origin, filters.attunement, filters.specifics,
   ].filter(Boolean).length;
   const hasFilters = activeCount > 0 || filters.search !== "";
+  // Kind, source and origin are rarely needed, so they wait behind "More"; open while one is set.
+  const moreCount = [filters.kind, filters.source, filters.origin].filter(Boolean).length;
+  const [moreOpen, setMoreOpen] = useState(moreCount > 0);
 
   return (
     <BrowserToolbar
@@ -66,21 +71,7 @@ export const ItemFilters: React.FC<ItemFiltersProps> = ({ filters, onChange, fac
       actions={actions}
     >
       <div className={styles.filterRow}>
-        <select className={styles.select} aria-label="Kind" value={filters.kind} onChange={event => update({ kind: event.target.value as ItemKind | "" })}>
-          <option value="">Any kind</option>
-          {withCurrent(facets?.kinds, filters.kind).map(kind => <option key={kind} value={kind}>{KIND_LABELS[kind]}</option>)}
-        </select>
-        <select
-          className={styles.select}
-          aria-label="Category"
-          value={filters.category}
-          onChange={event => update({ category: event.target.value as ItemCategory | "" })}
-        >
-          <option value="">Any category</option>
-          {withCurrent(facets?.categories, filters.category).map(category => (
-            <option key={category} value={category}>{capitalize(category)}</option>
-          ))}
-        </select>
+        <CategoryPicker value={filters.category} available={facets?.categories} onChange={category => update({ category })} />
         <select
           className={styles.select}
           aria-label="Rarity"
@@ -90,19 +81,6 @@ export const ItemFilters: React.FC<ItemFiltersProps> = ({ filters, onChange, fac
           <option value="">Any rarity</option>
           {withCurrent(facets?.rarities, filters.rarity).map(rarity => <option key={rarity} value={rarity}>{capitalize(rarity)}</option>)}
         </select>
-        <select className={styles.select} aria-label="Source" value={filters.source} onChange={event => update({ source: event.target.value })}>
-          <option value="">Any source</option>
-          {withCurrent(facets?.sources, filters.source).map(source => <option key={source} value={source}>{source}</option>)}
-        </select>
-        <select
-          className={styles.select}
-          aria-label="Origin"
-          value={filters.origin}
-          onChange={event => update({ origin: event.target.value as ItemOrigin | "" })}
-        >
-          <option value="">Imported and homebrew</option>
-          {withCurrent(facets?.origins, filters.origin).map(origin => <option key={origin} value={origin}>{ORIGIN_LABELS[origin]}</option>)}
-        </select>
         <label className={styles.toggle}>
           <input type="checkbox" checked={filters.attunement} onChange={event => update({ attunement: event.target.checked })} />
           Requires attunement
@@ -111,7 +89,43 @@ export const ItemFilters: React.FC<ItemFiltersProps> = ({ filters, onChange, fac
           <input type="checkbox" checked={filters.specifics} onChange={event => update({ specifics: event.target.checked })} />
           Show specific variants
         </label>
+        <button
+          type="button"
+          className={styles.moreToggle}
+          aria-expanded={moreOpen}
+          onClick={() => setMoreOpen(open => !open)}
+        >
+          More filters
+          {moreCount > 0 && (
+            <span className={styles.trayCount}>
+              {moreCount}
+              <span className={styles.visuallyHidden}> active</span>
+            </span>
+          )}
+          <FiChevronDown className={styles.moreChevron} aria-hidden="true" />
+        </button>
       </div>
+      {moreOpen && (
+        <div className={styles.filterRow}>
+          <select className={styles.select} aria-label="Kind" value={filters.kind} onChange={event => update({ kind: event.target.value as ItemKind | "" })}>
+            <option value="">Any kind</option>
+            {withCurrent(facets?.kinds, filters.kind).map(kind => <option key={kind} value={kind}>{KIND_LABELS[kind]}</option>)}
+          </select>
+          <select className={styles.select} aria-label="Source" value={filters.source} onChange={event => update({ source: event.target.value })}>
+            <option value="">Any source</option>
+            {withCurrent(facets?.sources, filters.source).map(source => <option key={source} value={source}>{source}</option>)}
+          </select>
+          <select
+            className={styles.select}
+            aria-label="Origin"
+            value={filters.origin}
+            onChange={event => update({ origin: event.target.value as ItemOrigin | "" })}
+          >
+            <option value="">Imported and homebrew</option>
+            {withCurrent(facets?.origins, filters.origin).map(origin => <option key={origin} value={origin}>{ORIGIN_LABELS[origin]}</option>)}
+          </select>
+        </div>
+      )}
     </BrowserToolbar>
   );
 };

@@ -38,8 +38,7 @@ const filter = (patch: Partial<EntityFilterState>) =>
   filterEntities(ALL, { ...EMPTY_ENTITY_FILTERS, ...patch }).map(item => item.templateId);
 
 describe("entity views", () => {
-  test("Party is PCs marked as party members; PCs includes a PC outside the party", () => {
-    expect(filter({ view: "party" })).toEqual([aria.templateId]);
+  test("PCs includes party members and a PC outside the party", () => {
     expect(filter({ view: "pcs" })).toEqual([aria.templateId, bram.templateId]);
   });
 

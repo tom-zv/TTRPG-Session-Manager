@@ -28,7 +28,7 @@
   margin-block: -0.2rem;
   min-width: 0;
   max-width: 100%;
-  font-size: 0.78rem;
+  font-size: var(--fs-sm);
   color: var(--text-secondary);
 }
 
@@ -69,7 +69,7 @@
 }
 
 .unapplied {
-  color: var(--error-color, #e06c75);
+  color: var(--danger-text);
 }
 
 .unapplied::before {
@@ -102,12 +102,12 @@
 }
 
 .toolbar button:focus-visible {
-  outline: 2px solid var(--focus-ring, var(--accent-primary));
+  outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
 }
 
 .toolbar svg {
-  font-size: 1rem;
+  font-size: var(--fs-base);
 }
 
 .toolbar button:disabled {
@@ -118,7 +118,7 @@
 .toolbar .save:hover:enabled {
   padding-inline: 0.75rem;
   background: var(--accent-primary);
-  color: var(--text-on-accent, #fff);
+  color: var(--text-on-accent);
 }
 
 @media (pointer: coarse) {
@@ -130,8 +130,8 @@
 
 .error {
   margin: 0 0 0.5rem;
-  color: var(--error-color, #e06c75);
-  font-size: 0.85rem;
+  color: var(--danger-text);
+  font-size: var(--fs-md);
 }
 
 /* A value that opens its editor: looks like the text it replaces until hovered or focused. */
@@ -164,7 +164,7 @@
   background: none;
   color: var(--text-tertiary);
   font: inherit;
-  font-size: 0.85rem;
+  font-size: var(--fs-md);
   cursor: pointer;
 }
 
@@ -186,7 +186,7 @@
   min-width: 3rem;
   width: 8rem;
   max-width: 100%;
-  height: var(--form-control-height, 2rem);
+  height: var(--form-control-height);
   padding: 0 0.4rem;
   border: 1px solid var(--accent-primary);
   border-radius: 3px;
@@ -197,14 +197,14 @@
 
 .hint {
   color: var(--text-tertiary);
-  font-size: 0.8rem;
+  font-size: var(--fs-sm);
 }
 
 .inlinePanel {
   margin: 0.4rem 0;
   padding: 0.6rem 0.75rem;
   border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm, 4px);
+  border-radius: var(--radius-sm);
   background: var(--bg-secondary);
 }
 
@@ -226,7 +226,7 @@
   display: flex;
   flex-direction: column;
   gap: 0.2rem;
-  font-size: 0.85rem;
+  font-size: var(--fs-md);
 }
 
 .row {
@@ -248,16 +248,16 @@
 }
 
 .toolbar .issuesButton {
-  border-color: var(--error-color, #e06c75);
-  color: var(--error-color, #e06c75);
+  border-color: var(--danger-text);
+  color: var(--danger-text);
 }
 
 .issues {
   margin: 0 0 0.75rem;
   padding: 0.5rem 0.75rem 0.5rem 1.75rem;
-  border: 1px solid var(--error-color, #e06c75);
-  border-radius: var(--radius-sm, 4px);
-  font-size: 0.85rem;
+  border: 1px solid var(--danger-text);
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-md);
 }
 
 .issues button {
@@ -277,7 +277,7 @@
   position: absolute;
   top: calc(100% + 0.3rem);
   right: 0;
-  z-index: 20;
+  z-index: var(--z-dropdown);
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
@@ -285,11 +285,11 @@
   max-width: min(22rem, 100%);
   padding: 0.6rem 0.7rem;
   border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm, 4px);
+  border-radius: var(--radius-sm);
   background: var(--bg-secondary);
   box-shadow: 0 6px 18px rgb(0 0 0 / 35%);
   color: var(--text-secondary);
-  font-size: 0.8rem;
+  font-size: var(--fs-sm);
 }
 
 .confirm > p {
@@ -306,13 +306,13 @@
   min-height: 1.75rem;
   padding: 0.15rem 0.6rem;
   border: 1px solid transparent;
-  border-radius: var(--radius-sm, 4px);
+  border-radius: var(--radius-sm);
   font-size: inherit;
   cursor: pointer;
 }
 
 .confirmActions button:focus-visible {
-  outline: 2px solid var(--focus-ring, var(--accent-primary));
+  outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
 }
 
@@ -358,10 +358,10 @@
   margin: 0 0 0.5rem;
   padding: 0.5rem 0.75rem;
   border: 1px solid var(--accent-primary);
-  border-radius: var(--radius-sm, 4px);
+  border-radius: var(--radius-sm);
   background: var(--bg-tertiary);
   color: var(--text-primary);
-  font-size: 0.85rem;
+  font-size: var(--fs-md);
 }
 
 .unsavedBar > span {

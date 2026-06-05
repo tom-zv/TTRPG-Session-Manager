@@ -42,7 +42,7 @@ export const DefenseEditor: React.FC<{ field: DefenseField }> = ({ field }) => {
               .map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
           </select>
           <input aria-label={`${noun} ${index + 1} note`} data-sheet-field-id={`${field}.${index}.conditionNote`} placeholder="Note" value={row.note} onChange={event => update(index, { note: event.target.value })} />
-          <button type="button" aria-label={`Remove ${row.name}`} onClick={() => setRows(rows.filter((_, rowIndex) => rowIndex !== index))}>×</button>
+          <button type="button" className="btn btn-ghost btn-icon btn-sm" aria-label={`Remove ${row.name}`} onClick={() => setRows(rows.filter((_, rowIndex) => rowIndex !== index))}>×</button>
         </div>
       ))}
       <AddChoice label={`Add ${noun}`} options={unused} onPick={name => setRows([...rows, { name, note: "" }])} />

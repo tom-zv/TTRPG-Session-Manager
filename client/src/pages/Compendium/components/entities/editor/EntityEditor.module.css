@@ -16,8 +16,8 @@
   margin: 0;
   padding: 0.4rem 0.75rem;
   border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm, 4px);
-  font-size: 0.9rem;
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-md);
 }
 
 /* Where a save goes: a quiet line of its own under the subtitle. Saving over an imported original
@@ -32,7 +32,7 @@
   border-radius: 999px;
   background: color-mix(in srgb, var(--accent-secondary) 10%, transparent);
   color: var(--text-secondary);
-  font-size: 0.76rem;
+  font-size: var(--fs-xs);
   font-style: normal;
 }
 
@@ -51,7 +51,7 @@
 }
 
 .destination button:focus-visible {
-  outline: 2px solid var(--focus-ring, var(--accent-primary));
+  outline: 2px solid var(--focus-ring);
 }
 
 @media (pointer: coarse) {

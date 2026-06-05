@@ -32,6 +32,8 @@ import { blankItemDraft, itemToDraft } from "./editor/model/itemDraft.js";
 import { KIND_LABELS, capitalize, formatItemLink } from "./itemFormat.js";
 import browserStyles from "../browser/Browser.module.css";
 import styles from "./Items.module.css";
+import { CreateButton } from "src/components/CreateButton/CreateButton.js";
+import { Badge } from "src/components/Badge/Badge.js";
 
 type ItemBrowserProps = {
   /** The signed-in viewer; every item query is scoped to them. */
@@ -106,9 +108,9 @@ const renderItemRow = (item: ItemSummary) => (
   <>
     <span className={browserStyles.rowName}>
       {item.name}
-      {item.kind !== "concrete" && <span className={styles.badge}>{KIND_LABELS[item.kind]}</span>}
-      {item.origin === "homebrew" && <span className={styles.badge}>Homebrew</span>}
-      {item.gm && (item.gm.hidden || item.gm.hiddenByFamily) && <span className={styles.hiddenBadge}>Hidden</span>}
+      {item.kind !== "concrete" && <Badge>{KIND_LABELS[item.kind]}</Badge>}
+      {item.origin === "homebrew" && <Badge>Homebrew</Badge>}
+      {item.gm && (item.gm.hidden || item.gm.hiddenByFamily) && <Badge appearance="outline">Hidden</Badge>}
     </span>
     <span className={browserStyles.rowMeta}>
       <span>{item.source}</span>
@@ -310,9 +312,9 @@ const ItemCatalog: React.FC<ItemCatalogProps> = ({
 
   const closeOverlay = () => setOverlay(null);
   const newItemButton = isGm && (
-    <button type="button" className={browserStyles.primaryButton} onClick={() => draft.onEdit({ target: "new", from: null })}>
+    <CreateButton onClick={() => draft.onEdit({ target: "new", from: null })}>
       New item
-    </button>
+    </CreateButton>
   );
   const visibilityNotice = (item: Item) => (visibility.error && visibility.variables?.id === item.id
     ? <p className={browserStyles.statusError} role="alert">{visibility.error.message}</p>
@@ -506,7 +508,7 @@ const ItemDetail: React.FC<ItemDetailProps> = ({ mutationScope, selectedId, onSe
   const { viewer } = mutationScope;
   const { data: item, error, isLoading } = useItem(viewer, selectedId);
 
-  if (selectedId === null) return <p className={browserStyles.status}>Select an item to read it.</p>;
+  if (selectedId === null) return <p className={`${browserStyles.status} ${browserStyles.selectPrompt}`}>Select an item to read it.</p>;
   if (isLoading) return <p className={browserStyles.status}>Loading item…</p>;
   if (error) return <p className={`${browserStyles.status} ${browserStyles.statusError}`} role="alert">{error.message}</p>;
   // Hidden, deleted and missing items all read the same.

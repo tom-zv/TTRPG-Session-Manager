@@ -53,6 +53,7 @@ import { TagListEditor } from "./editor/editors/TagListEditor.js";
 import { TokenEditor } from "./editor/editors/TokenEditor.js";
 import { getProficiencyBonusForCr } from "./editor/model/calculations.js";
 import { SourceBadge } from "./SourceBadge.js";
+import { Badge } from "src/components/Badge/Badge.js";
 import { useSheetColumns } from "./sheetColumns.js";
 import styles from "./Entities.module.css";
 
@@ -160,8 +161,8 @@ export const EntitySheet: React.FC<{
           <Subtitle editing={editing}>
             {liveAt("subtitle") ? <LiveSubtitle /> : <EditTarget id="subtitle" label={`Type, ${summary}`} editor={<SubtitleEditor />}>{summary}</EditTarget>}
             <span className={styles.sheetRole}> · {liveAt("subtitle") ? <LiveRole /> : isFeaturedNpc(entity) ? "Featured NPC" : ROLE_LABELS[entity.role]}</span>
-            <SourceBadge entity={entity} />
-            {inParty && <span className={styles.partyBadge}>Party</span>}
+            <SourceBadge entity={entity} className={styles.inlineBadge} />
+            {inParty && <Badge tone="accent" className={styles.inlineBadge}>Party</Badge>}
           </Subtitle>
           {/* Where a save goes, on a line of its own under the subtitle (edit mode only). */}
           {saveDestination}

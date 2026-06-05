@@ -67,7 +67,7 @@ export const ProficiencyEditor: React.FC<ProficiencyEditorProps> = ({ field, onl
             <input aria-label={`${labelOf(row.key)} modifier`} data-sheet-field-id={`${field}.${row.key}`} value={row.custom} onChange={event => update(index, { custom: event.target.value })} />
           )}
           {!only && (
-            <button type="button" aria-label={`Remove ${labelOf(row.key)}`} onClick={() => setRows(rows.filter((_, rowIndex) => rowIndex !== index))}>×</button>
+            <button type="button" className="btn btn-ghost btn-icon btn-sm" aria-label={`Remove ${labelOf(row.key)}`} onClick={() => setRows(rows.filter((_, rowIndex) => rowIndex !== index))}>×</button>
           )}
         </div>
       )))}

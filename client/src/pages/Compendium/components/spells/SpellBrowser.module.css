@@ -1,7 +1,7 @@
 /* Spell-only styles; the browser layout, list and filters are in ../browser/Browser.module.css. */
 
 .spellLink:focus-visible {
-  outline: 2px solid var(--focus-ring, var(--accent-primary));
+  outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
 }
 
@@ -13,7 +13,7 @@
   border-radius: 3px;
   background: var(--bg-tertiary);
   color: var(--text-secondary);
-  font-size: 0.65rem;
+  font-size: var(--fs-xs);
   font-weight: 700;
   text-decoration: none;
 }
@@ -45,7 +45,7 @@
 
 .casters h4 {
   margin: 0 0 0.35rem;
-  font-size: 0.8rem;
+  font-size: var(--fs-sm);
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--text-tertiary);
@@ -53,12 +53,12 @@
 
 .casters p {
   margin: 0;
-  font-size: 0.9rem;
+  font-size: var(--fs-md);
 }
 
 .optionsToggle:focus-visible,
 .optionsList button:focus-visible {
-  outline: 2px solid var(--focus-ring, var(--accent-primary));
+  outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
 }
 
@@ -67,9 +67,9 @@
   flex-direction: column;
   gap: 0.5rem;
   padding: 0.75rem;
-  border: 1px solid rgba(var(--danger-rgb, 214, 69, 80), 0.5);
-  border-radius: var(--radius-md, 6px);
-  background: rgba(var(--danger-rgb, 214, 69, 80), 0.08);
+  border: 1px solid rgba(var(--danger-rgb), 0.5);
+  border-radius: var(--radius-md);
+  background: rgba(var(--danger-rgb), 0.08);
 }
 
 .confirm p {
@@ -91,7 +91,7 @@
   border-radius: 6px;
   background: none;
   color: var(--text-tertiary);
-  font-size: 1.1rem;
+  font-size: var(--fs-lg);
   cursor: pointer;
 }
 
@@ -105,7 +105,7 @@
   position: absolute;
   top: calc(100% + 4px);
   right: 0;
-  z-index: 20;
+  z-index: var(--z-dropdown);
   width: max-content;
   max-width: 18rem;
   padding: 0.3rem;
@@ -131,7 +131,7 @@
   background: none;
   color: var(--text-primary);
   font: inherit;
-  font-size: 0.875rem;
+  font-size: var(--fs-md);
   text-align: left;
   cursor: pointer;
 }

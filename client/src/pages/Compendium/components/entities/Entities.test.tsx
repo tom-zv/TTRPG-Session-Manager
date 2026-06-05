@@ -279,8 +279,6 @@ describe("GM entity browser", () => {
       .map(item => item.textContent?.match(/^(Aria|Bram|Goblin|Mara)/)?.[0]);
 
     expect(names()).toEqual(["Aria", "Bram", "Goblin", "Mara"]);
-    await user.click(within(views).getByRole("button", { name: "Party" }));
-    expect(names()).toEqual(["Aria"]);
     await user.click(within(views).getByRole("button", { name: "PCs" }));
     expect(names()).toEqual(["Aria", "Bram"]);
     await user.click(within(views).getByRole("button", { name: "NPCs" }));
@@ -552,7 +550,8 @@ describe("GM create and edit", () => {
     const saves = serveEditableCatalog([{ ...mara, settings: { combat: { deathSaves: true } }, controllerUserIds: [2] }, goblin]);
     renderAs(gm, `/compendium?entity=${mara.templateId}`);
     const views = within(await screen.findByRole("group", { name: "Entity views" }));
-    await user.click(views.getByRole("button", { name: "Featured NPCs" }));
+    await user.click(views.getByRole("button", { name: "NPCs" }));
+    await user.click(screen.getByRole("button", { name: "Featured only" }));
     expect(screen.getByText("No entities match.")).toBeVisible();
 
     await openEdit(user, "Mara");

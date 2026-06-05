@@ -30,7 +30,7 @@
   );
   border: 1px solid color-mix(in srgb, var(--accent-primary) 55%, transparent);
   box-shadow:
-    0 4px 14px -8px rgba(var(--accent-primary-rgb, 90, 169, 255), 0.65),
+    0 4px 14px -8px rgba(var(--accent-primary-rgb), 0.65),
     inset 0 1px 0 rgba(255, 255, 255, 0.08);
   transform: translateX(calc(100% * var(--mode-index)));
   transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
@@ -55,14 +55,6 @@
   transition: color 160ms ease;
 }
 
-/* base.css gives every button an accent background and a scale on hover and press; the sliding
-   indicator is this control's only background. */
-.tab:hover,
-.tab:active,
-.tab:focus-visible {
-  background: none;
-  transform: none;
-}
 
 .tab:hover {
   color: var(--text-primary);
@@ -77,7 +69,7 @@
 }
 
 .tab:focus-visible {
-  outline: 2px solid var(--focus-ring, var(--accent-primary));
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
   box-shadow: none;
 }
@@ -100,8 +92,8 @@
 }
 
 .label {
-  font-size: 0.9rem;
-  font-weight: 650;
+  font-size: var(--fs-md);
+  font-weight: 600;
   letter-spacing: 0.01em;
 }
 

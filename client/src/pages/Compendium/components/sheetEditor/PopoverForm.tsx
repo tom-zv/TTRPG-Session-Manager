@@ -37,8 +37,8 @@ export const PopoverForm: React.FC<PopoverFormProps> = ({ onApply, error, childr
       {children}
       {error && <p id={errorId} role="alert" className={styles.error}>{error}</p>}
       <div className={styles.formActions}>
-        <button type="button" onClick={() => edit.close(true)}>Cancel</button>
-        <button type="submit">Done</button>
+        <button type="button" className="btn btn-ghost btn-sm" onClick={() => edit.close(true)}>Cancel</button>
+        <button type="submit" className="btn btn-primary btn-sm">Done</button>
       </div>
     </form>
   );
