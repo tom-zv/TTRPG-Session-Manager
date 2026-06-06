@@ -15,7 +15,7 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  background-color: rgba(30, 30, 30, 0.6);
+  background-color: color-mix(in srgb, var(--bg-secondary) 60%, transparent);
   backdrop-filter: blur(6px);
 }
 
@@ -30,17 +30,17 @@
   align-self: center;
   bottom: 0.375rem;
   color: green;
-  font-size: 0.85rem;
+  font-size: var(--fs-md);
 }
 
 .collectionType {
   color: var(--text-primary);
-  font-size: 0.65rem;
+  font-size: var(--fs-xs);
 }
 
 .collectionName {
   font-weight: 600;
-  font-size: 1rem;
+  font-size: var(--fs-base);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -50,7 +50,7 @@
 .collectionName.active {
   color: var(--accent-active-glow);
   font-weight: bold;
-  font-size: 1.1rem;
+  font-size: var(--fs-lg);
   margin-bottom: 0.2rem;
   white-space: nowrap;
   overflow: hidden;
@@ -71,7 +71,7 @@
 }
 
 .collectionControls :global(.play-button) {
-  font-size: 1.6rem;
+  font-size: var(--fs-2xl);
   bottom: 2px;
 }
 
@@ -121,7 +121,7 @@
 }
 
 .fileItem span {
-  font-size: 0.85rem;
+  font-size: var(--fs-md);
   color: var(--text-primary);
   white-space: nowrap;
   overflow: hidden;
@@ -166,7 +166,7 @@
   padding: 0.3rem 0.5rem;
   border-radius: var(--radius-sm);
   color: var(--text-primary);
-  font-size: 1rem;
+  font-size: var(--fs-base);
   transition: color 0.2s ease;
 }
 
@@ -181,7 +181,7 @@
 
 .collectionNameContainer .dropdownIcon {
   margin-left: 0.4rem;
-  font-size: 0.65rem;
+  font-size: var(--fs-xs);
   opacity: 0.6;
   transition: transform 0.2s ease, opacity 0.2s ease;
 }
@@ -211,7 +211,7 @@
   padding: 0.4rem 0.6rem;
   text-align: center;
   cursor: pointer;
-  font-size: 1rem;
+  font-size: var(--fs-base);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -235,7 +235,7 @@
 .selectPrompt {
   display: flex;
   text-align: center;
-  font-size: 0.95rem;
+  font-size: var(--fs-base);
   line-height: 1.2rem;
   margin-top: 0.3rem;
   margin-inline: 1.2rem;

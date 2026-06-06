@@ -25,14 +25,27 @@
 :global(.dropdown-toggle) {
   background: transparent;
   color: var(--text-primary);
-  font-size: 1.4rem;
+  font-size: var(--fs-xl);
   transition:
     transform var(--transition-fast) ease,
     color var(--transition-fast) ease,
-    background-color var(--transition-fast) ease;
+    background-color var(--transition-fast) ease,
+    opacity var(--transition-fast) ease;
   cursor: pointer;
   padding: 0.25rem;
   border-radius: 50%;
+}
+
+/* With a pointer that hovers, the toggle shows only while its row or card is hovered or holds
+   focus, and stays while its menu is open. Touch screens keep it visible. */
+@media (hover: hover) {
+  :global(.dropdown-toggle):not(:global(.active)) {
+    opacity: 0;
+  }
+
+  :is(tr, [data-card-kind]):is(:hover, :focus-within) :global(.dropdown-toggle) {
+    opacity: 1;
+  }
 }
 
 :global(.dropdown-toggle):focus-visible {
@@ -47,18 +60,17 @@
 }
 
 :global(.dropdown-toggle--small) {
-  font-size: 1.2rem;
+  font-size: var(--fs-xl);
 }
 
 /* Portal dropdown menu — must be globally scoped (renders on body) */
 :global(body > .dropdown-menu) {
   position: absolute;
-  z-index: 2000;
-  background: var(--surface-overlay);
-  backdrop-filter: blur(10px);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-md);
+  z-index: var(--z-dropdown);
+  background: var(--surface-popover);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-popover);
   min-width: 160px;
   overflow: hidden;
   animation: dropdownFade var(--transition-fast) ease-out;
@@ -88,7 +100,7 @@
   color: var(--text-primary);
   background-color: transparent;
   font-weight: 500;
-  font-size: 0.95rem;
+  font-size: var(--fs-base);
   border: none;
   position: relative;
   border-bottom: 1px solid rgba(255, 255, 255, 0.05);
@@ -101,7 +113,7 @@
 .dropdownItem span:first-child {
   display: flex;
   align-items: center;
-  font-size: 1.1rem;
+  font-size: var(--fs-lg);
   transition: transform 0.2s;
 }
 

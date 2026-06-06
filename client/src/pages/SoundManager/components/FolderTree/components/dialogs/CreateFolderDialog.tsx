@@ -73,6 +73,7 @@ const CreateFolderDialog: React.FC<CreateFolderDialogProps> = ({
 
         <div className="dialog-buttons">
           <button
+            className="btn btn-secondary"
             onClick={(e) => {
               e.stopPropagation();
               onClose();
@@ -82,6 +83,7 @@ const CreateFolderDialog: React.FC<CreateFolderDialogProps> = ({
             Cancel
           </button>
           <button
+            className="btn btn-primary"
             onClick={(e) => {
               e.stopPropagation();
               handleCreateFolder();

@@ -1,8 +1,9 @@
-import React, { useState, useMemo, useCallback } from "react";
+import React, { useState, useMemo, useCallback, useEffect, useRef } from "react";
 
 import { useGetCollectionsOfType } from "../../api/collections/useCollectionQueries.js";
 import { CollectionItemsDisplay } from "../CollectionItemsDisplay/CollectionItemsDisplay.js";
-import { PiMusicNotesPlusFill } from "react-icons/pi";
+import { PiArrowLeft, PiMusicNotesPlus } from "react-icons/pi";
+import { Button } from "src/components/Button/Button.js";
 import {
   useAudioItemState,
   usePlaylistAudio,
@@ -10,10 +11,9 @@ import {
 import CreateCollectionDialog from "../../components/CollectionView/components/CreateCollectionDialog.js";
 import { useCollectionMutations } from "../CollectionItemsDisplay/hooks/useCollectionActions.js";
 import { DROP_ZONES } from "src/components/DropTargetContext/dropZones.js";
+import { PlayPauseButton } from "../PlayPauseButton/PlayPauseButton.js";
 import styles from "./PlaylistPanel.module.css";
-import { AudioCollection } from "../CollectionItemsDisplay/types.js";
-
-
+import { isAudioCollection, type AudioItem } from "../CollectionItemsDisplay/types.js";
 
 const PlaylistPanel: React.FC = React.memo(
   function PlaylistPanel() {
@@ -25,6 +25,9 @@ const PlaylistPanel: React.FC = React.memo(
       null
     );
     const [createDialogOpen, setCreateDialogOpen] = useState(false);
+    const panelRef = useRef<HTMLDivElement>(null);
+    const backRef = useRef<HTMLButtonElement>(null);
+    const openedPlaylistId = useRef<number | null>(null);
 
     const { data: playlistCollection } = useGetCollectionsOfType("playlist");
     const playlists = useMemo(
@@ -43,23 +46,31 @@ const PlaylistPanel: React.FC = React.memo(
     );
 
     // Memoize the selected playlist to prevent unnecessary lookups
-    const selectedPlaylist = useMemo(
-      () => playlists?.find((playlist) => playlist.id === selectedPlaylistId),
-      [playlists, selectedPlaylistId]
-    ) as AudioCollection | undefined;
+    const selectedItem = playlists.find((playlist) => playlist.id === selectedPlaylistId);
+    const selectedPlaylist = selectedItem && isAudioCollection(selectedItem) ? selectedItem : undefined;
+    const displayedPlaylistId = selectedPlaylist?.id;
 
-    const handleTogglePlay = useCallback(() => {
-      if (selectedPlaylist) {
-        const startIndex =
-          selectedPlaylist.id === currentPlaylistId ? currentIndex : 0;
-        togglePlaylist(selectedPlaylist.id, startIndex);
-      }
-    }, [selectedPlaylist, togglePlaylist, currentPlaylistId, currentIndex]);
+    const handleTogglePlay = useCallback((playlist: AudioItem) => {
+      const startIndex = playlist.id === currentPlaylistId ? currentIndex : 0;
+      togglePlaylist(playlist.id, startIndex);
+    }, [togglePlaylist, currentPlaylistId, currentIndex]);
 
     const handlePlaylistSelect = useCallback((itemId: number) => {
       setSelectedPlaylistId(itemId);
     }, []);
-    
+
+    useEffect(() => {
+      if (displayedPlaylistId !== undefined) {
+        openedPlaylistId.current = displayedPlaylistId;
+        backRef.current?.focus();
+      } else if (openedPlaylistId.current !== null) {
+        panelRef.current
+          ?.querySelector<HTMLButtonElement>(`[data-open-playlist="${openedPlaylistId.current}"]`)
+          ?.focus();
+        openedPlaylistId.current = null;
+      }
+    }, [displayedPlaylistId]);
+
     const listViewProps = {
       collectionType: "playlist" as const,
       collectionId: -1,
@@ -69,6 +80,7 @@ const PlaylistPanel: React.FC = React.memo(
       showPlayButton: true,
       showActions: true,
       onItemClick: handlePlaylistSelect,
+      onPlayItem: handleTogglePlay,
       isDragSource: true,
       isReorderable: true,
       isDropTarget: true,
@@ -76,10 +88,10 @@ const PlaylistPanel: React.FC = React.memo(
 
     const detailViewProps = {
       collectionType: "playlist" as const,
-      collectionId: selectedPlaylistId!,
+      collectionId: selectedPlaylist?.id ?? 0,
       view: "list" as const,
       showToggle: false,
-      showHeaders: true,
+      showHeaders: false,
       showActions: true,
       isDragSource: true,
       isReorderable: true,
@@ -94,20 +106,19 @@ const PlaylistPanel: React.FC = React.memo(
     const isSelectedPlaylistPlaying = selectedPlaylistPlayState === "playing";
 
     return (
-      <div className={styles.playlistPanel}>
-        {!selectedPlaylistId ? (
+      <div className={styles.playlistPanel} ref={panelRef}>
+        {!selectedPlaylist ? (
           <>
-            <div className="panel-header">
+            <div className={styles.header}>
               <h3>Playlists</h3>
-              <div className="panel-header-actions">
-                <button
-                  className="create-collection-button"
-                  onClick={() => setCreateDialogOpen(true)}
-                  title="Create New Playlist"
-                >
-                  <PiMusicNotesPlusFill />
-                </button>
-              </div>
+              <Button
+                variant="ghost"
+                iconOnly
+                icon={<PiMusicNotesPlus aria-hidden />}
+                onClick={() => setCreateDialogOpen(true)}
+                aria-label="Create playlist"
+                title="Create playlist"
+              />
             </div>
 
             <CollectionItemsDisplay {...listViewProps} />
@@ -121,31 +132,29 @@ const PlaylistPanel: React.FC = React.memo(
               />
             )}
           </>
-        ) : selectedPlaylist ? (
+        ) : (
           <>
-            <div className="panel-header">
-              <button
-                className="back-button"
+            <div className={styles.header}>
+              <Button
+                ref={backRef}
+                variant="ghost"
+                iconOnly
+                icon={<PiArrowLeft aria-hidden />}
+                aria-label="Back to playlists"
+                title="Back to playlists"
                 onClick={() => setSelectedPlaylistId(null)}
-              >
-                ←
-              </button>
-              <h3>{selectedPlaylist.name}</h3>
-              <button
-                className={`play-all-button ${
-                  isSelectedPlaylistPlaying ? "playing" : ""
-                }`}
-                onClick={handleTogglePlay}
-                title={
-                  isSelectedPlaylistPlaying ? "Pause" : "Play"
-                }
-              >
-                {isSelectedPlaylistPlaying ? "⏸" : "▶"}
-              </button>
+              />
+              <h3 title={selectedPlaylist.name}>{selectedPlaylist.name}</h3>
+              <PlayPauseButton
+                size="md"
+                isPlaying={isSelectedPlaylistPlaying}
+                onClick={() => handleTogglePlay(selectedPlaylist)}
+                subject="playlist"
+              />
             </div>
             <CollectionItemsDisplay {...detailViewProps} />
           </>
-        ) : null}
+        )}
       </div>
     );
   }

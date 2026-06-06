@@ -1,10 +1,8 @@
 /* ============================================================
-   ListView.module.css — ListView-specific layout styles
-   Shared audio-item-table and audio-item-row styles live in
-   _audio-items.css (globally imported via sound-manager.css).
+   ListView.module.css — list layout: column widths, control cells, drop helpers.
+   Table and row looks shared with the macro editor live in _audio-items.css (global).
    ============================================================ */
 
-/* === Outer container === */
 .audioItemListView {
     display: flex;
     flex-direction: column;
@@ -12,82 +10,217 @@
     min-height: 0;
 }
 
-.tableContainer {
-    flex: 1 1 auto;
-    min-height: 0;
-    overflow-y: auto;
+/* === Column widths ===
+   Fixed layout: widths come from the colgroup in ListView.tsx, and the name column takes the rest,
+   so a long name truncates instead of widening the table. (The macro editor's table sizes itself.) */
+.audioItemListView :global(.audio-item-table) {
+    table-layout: fixed;
 }
 
-/* Add extra padding for the main list view */
-.audioItemListView :global(.audio-item-table) th,
-.audioItemListView :global(.audio-item-table) td {
-    padding-left: 1.5rem;
-    padding-right: 1.5rem;
+.colControl {
+    width: 2.75rem;
 }
 
-/* Constrain item-name-cell within the list view */
-.audioItemListView :global(.item-name-cell) {
-    max-width: 150px;
+.colDuration {
+    width: 4.5rem;
 }
 
-/* Variant when displaying a macro collection — placeholder for future styles */
-.macroListView {
-  /* extend audioItemListView for macro-specific overrides here */
+.colActions {
+    width: 2.75rem;
 }
 
-/* === List cell components (declared global so listViewColumns.tsx can reference as strings) === */
-:global(.play-cell),
+/* === Control cells: a track number or play glyph, swapped on row hover ===
+   Global because listViewColumns.tsx sets them by string. */
+:global(.audio-item-table) td:global(.control-cell) {
+    padding-inline: 0.25rem;
+}
+
 :global(.position-cell) {
     position: relative;
-    width: 30px;
-    height: 30px;
+    width: 2rem;
+    height: 2rem;
+    margin-inline: auto;
     display: flex;
     align-items: center;
     justify-content: center;
 }
 
 :global(.position-number) {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 0.9rem;
-    font-weight: 600;
+    font-size: var(--fs-md);
+    font-weight: var(--fw-semibold);
     color: var(--text-secondary);
-    transition: opacity 0.2s ease;
+    font-variant-numeric: tabular-nums;
+    transition: opacity var(--transition-fast) ease;
 }
 
 :global(.row-play-button) {
     position: absolute;
-    top: 0;
-    left: 0;
-    width: 100%;
-    height: 100%;
+    inset: 0;
     display: flex;
     align-items: center;
     justify-content: center;
-    background: transparent;
-    color: var(--accent-primary);
-    border: none;
-    border-radius: 4px;
-    font-size: 1rem;
+    border-radius: var(--radius-sm);
+    color: var(--accent-text);
+    font-size: var(--fs-base);
     cursor: pointer;
     opacity: 0;
-    transition: opacity 0.2s ease, background-color 0.2s ease;
+    transition: opacity var(--transition-fast) ease, background-color var(--transition-fast) ease;
 }
 
-:global(.play-cell) :global(.row-play-button) {
-    left: 10px;
-    font-size: 1.4rem;
+:global(.row-play-button):hover {
+    background-color: var(--bg-hover);
 }
 
-:global(.play-cell):hover :global(.row-play-button),
-:global(.position-cell):hover :global(.row-play-button) {
+:global(.audio-item-row):hover :global(.row-play-button),
+:global(.row-play-button):focus-visible {
     opacity: 1;
-    background-color: transparent;
 }
 
-:global(.position-cell):hover :global(.position-number) {
+:global(.audio-item-row):hover :global(.position-number),
+:global(.position-cell):focus-within :global(.position-number) {
     opacity: 0;
+}
+
+:global(.audio-item-table) td:global(.duration-cell) {
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+}
+
+.playlistControl {
+    position: relative;
+    display: grid;
+    place-items: center;
+    inline-size: var(--control-h);
+    block-size: var(--control-h);
+    margin-inline: auto;
+    padding: 0;
+    border-radius: var(--radius-sm);
+    color: var(--text-secondary);
+    font-size: var(--fs-md);
+    font-variant-numeric: tabular-nums;
+}
+
+/* === Playlist rows: artwork tile, then name and track count ===
+   The tile shows the playlist's image, or a note on the playlist tint, and fades in a play or
+   pause glyph on row hover, keyboard focus and while the playlist plays. */
+.playlistArt {
+    position: relative;
+    display: grid;
+    place-items: center;
+    inline-size: var(--control-h);
+    block-size: var(--control-h);
+    margin-inline: auto;
+    overflow: hidden;
+    border-radius: var(--radius-sm);
+    background: color-mix(in srgb, var(--playlist) 22%, var(--bg-tertiary));
+    color: var(--playlist-highlight);
+    font-size: var(--fs-lg);
+}
+
+.playlistArt:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--playlist) 22%, var(--bg-tertiary));
+}
+
+.playlistArt img {
+    position: absolute;
+    inset: 0;
+    inline-size: 100%;
+    block-size: 100%;
+    object-fit: cover;
+}
+
+.playlistArtOverlay {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    background: color-mix(in srgb, var(--bg-deep) 60%, transparent);
+    color: var(--text-primary);
+    opacity: 0;
+    transition: opacity var(--transition-fast) ease;
+}
+
+.playlistArt:is([data-playing], :focus-visible) .playlistArtOverlay {
+    opacity: 1;
+}
+
+.playlistArt[data-playing] .playlistArtOverlay {
+    color: var(--playlist-highlight);
+}
+
+.playlistPlayIcon {
+    display: none;
+    color: var(--playlist-highlight);
+}
+
+.playlistControl:is([data-current], :focus-visible) .playlistPlayIcon {
+    display: block;
+}
+
+.playlistControl:is([data-current], :focus-visible) .trackNumber {
+    display: none;
+}
+
+@media (hover: hover) {
+    :global(.audio-item-row:hover) .playlistArtOverlay {
+        opacity: 1;
+    }
+
+    :global(.audio-item-row:hover) .playlistControl .playlistPlayIcon {
+        display: block;
+    }
+
+    :global(.audio-item-row:hover) .playlistControl .trackNumber {
+        display: none;
+    }
+}
+
+@media (hover: none), (pointer: coarse) {
+    .playlistArtOverlay {
+        opacity: 1;
+    }
+
+    .playlistControl .playlistPlayIcon {
+        display: block;
+    }
+
+    .playlistControl .trackNumber {
+        display: none;
+    }
+}
+
+/* The global button reset centres content; a playlist's name and count start at the cell's
+   edge so rows line up whatever the name length. */
+.playlistName {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    justify-content: stretch;
+    justify-items: start;
+    gap: 2px;
+    inline-size: 100%;
+    min-inline-size: 0;
+    padding: 0;
+    border-radius: var(--radius-sm);
+    color: var(--text-primary);
+    font-size: var(--fs-md);
+    font-weight: var(--fw-medium);
+    line-height: var(--lh-tight);
+    text-align: start;
+}
+
+.playlistName:hover {
+    background: transparent;
+}
+
+.playlistName > * {
+    max-inline-size: 100%;
+}
+
+.playlistMeta {
+    font-variant-numeric: tabular-nums;
+    color: var(--text-tertiary);
+    font-size: var(--fs-xs);
+    font-weight: var(--fw-regular);
 }
 
 /* === Drag-and-drop helpers === */
@@ -101,29 +234,9 @@
     right: 0;
     height: 2px;
     background-color: var(--accent-primary);
-    z-index: 10;
+    z-index: var(--z-raised);
     pointer-events: none;
-    box-shadow: 0 0 4px rgba(53, 114, 227, 0.3);
-}
-
-/* === Create button === */
-.createButtonListView {
-    padding: 1rem 1.5rem;
-    background-color: var(--bg-tertiary);
-    border-radius: 0 0 8px 8px;
-    cursor: pointer;
-    transition: all 0.2s ease;
-    border-top: 1px dashed var(--border-color);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 0.75rem;
-    color: var(--text-secondary);
-}
-
-.createButtonListView:hover {
-    background-color: rgba(53, 114, 227, 0.1);
-    color: var(--accent-primary);
+    box-shadow: 0 0 4px rgba(var(--accent-primary-rgb), 0.3);
 }
 
 /* === Empty states === */
@@ -137,12 +250,4 @@
 .emptyTableDropArea {
     width: 100%;
     min-height: 150px;
-}
-
-/* === Responsive === */
-@media (max-width: 768px) {
-    .audioItemListView :global(.audio-item-table) th,
-    .audioItemListView :global(.audio-item-table) td {
-        padding: 0.75rem;
-    }
 }

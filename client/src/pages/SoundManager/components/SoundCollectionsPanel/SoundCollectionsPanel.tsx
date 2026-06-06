@@ -49,6 +49,8 @@ const SoundCollectionsPanel: React.FC = () => {
           <button
             className={`collapse-btn ${isAmbienceCollapsed ? "collapsed" : ""}`}
             onClick={toggleAmbienceCollapse}
+            aria-label={isAmbienceCollapsed ? "Expand ambience" : "Collapse ambience"}
+            aria-expanded={!isAmbienceCollapsed}
           >
             {isAmbienceCollapsed ? "▲" : "▼"}
           </button>

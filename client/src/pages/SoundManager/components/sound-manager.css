@@ -25,6 +25,16 @@
 }
 
 .sound-manager {
+  /* The page's own stacking order, lowest first. Everything here sits under app-wide layers
+     (--z-sticky and up), so these only order Sound Manager parts against each other. */
+  --sm-z-separator: 20;
+  --sm-z-status: 30;
+  --sm-z-drawer: 50;
+  --sm-z-drawer-accent: 52;
+  --sm-z-vertical-separator: 52;
+  --sm-z-drawer-toggle: 53;
+  --sm-collapse-btn-z: 11;
+
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -40,32 +50,6 @@
   border: 1px solid var(--border-color);
   overflow: hidden;
   min-height: 70vh;
-}
-
-.debug-editing-mode-button {
-  position: absolute;
-  top: 0;
-  right: 0;
-  background-color: var(--bg-secondary);
-  border: none;
-  color: var(--text-secondary);
-  padding: 0.5rem;
-  cursor: pointer;
-  z-index: 40;
-}
-
-/* Play bar positioning */
-.sound-manager-left-panel .play-bar {
-  height: 100%;
-}
-
-.sound-manager-left-panel .audio-item-table {
-  max-width: var(--panel-width-left);
-}
-
-.sound-manager-left-panel .audio-item-table td {
-  padding: 0.5rem;
-  border-bottom: none;
 }
 
 .layout-horizontal-separator {
@@ -85,7 +69,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 52;
+  z-index: var(--sm-z-vertical-separator);
   background-color: var(--border-color-light);
 }
 
@@ -140,6 +124,8 @@
   display: flex;
   flex-direction: column;
   flex: 0 0 var(--panel-width-left);
+  /* Stays at its token width: content (the play bar) fits inside it instead of widening it. */
+  min-width: 0;
   overflow: visible;
   border-right: 1px solid var(--border-color-light);
   height: 100%;
@@ -150,8 +136,7 @@
   display: flex;
   flex-direction: column;
   position: relative;
-  overflow-y: auto;
-  overflow-x: hidden;
+  min-height: 0;
 }
 
 .sound-manager-left-panel [data-panel] {
@@ -177,7 +162,7 @@
 
 .panel-header h3 {
   margin: 0;
-  font-size: 1.1rem;
+  font-size: var(--fs-lg);
   font-weight: 500;
   text-align: center;
   color: var(--text-primary);
@@ -196,7 +181,7 @@
 }
 
 .panel-header .icon {
-  font-size: 1.4rem;
+  font-size: var(--fs-xl);
 }
 
 .panel-header.collapsed{
@@ -216,7 +201,7 @@
   padding: 0;
   border-radius: var(--radius-sm);
   cursor: pointer;
-  font-size: 1.2rem;
+  font-size: var(--fs-xl);
 }
 
 .create-collection-button:hover {
@@ -225,14 +210,12 @@
 }
 
 .play-bar-container {
-  /* Fixed height for the play bar */
-  border-top: 1px solid var(--border-color-light);
   flex-shrink: 0;
 }
 
 /* === Panel Toggle Buttons === */
 .panel-toggle-button {
-  font-size: 1.2rem;
+  font-size: var(--fs-xl);
   margin-top: 5px;
   padding: 0;
   background-color: transparent;
@@ -249,29 +232,6 @@
   transform: translateY(-1px);
 }
 
-
-/* === Playlist Panel Specific === */
-
-.play-all-button {
-  background-color: transparent;
-  color: var(--text-primary);
-  border: none;
-  padding: 0;
-  padding-bottom: 5px;
-  cursor: pointer;
-  font-size: 1.3rem;
-  margin-right: var(--spacing-sm);
-}
-
-.play-all-button:hover {
-  color: var(--accent-primary);
-  background-color: transparent;
-}
-
-.play-all-button.playing{
-  font-size: 1.5rem;
-  padding-bottom: 8px;
-}
 
 /* === Item Panel Specific === */
 .item-panel-container {
@@ -300,7 +260,7 @@
   top: 50%;
   right: 0;
   transform: translate(50%, -50%);
-  z-index: 53;
+  z-index: var(--sm-z-drawer-toggle);
 }
 
 .item-panel-toggle-button {
@@ -312,8 +272,8 @@
   color: var(--text-secondary);
   border: 1px solid var(--border-color);
   border-radius: calc(var(--radius-sm) + 2px);
-  width: 38px;
-  height: 32px;
+  width: 2.75rem;
+  height: var(--control-h);
   padding: 0;
   cursor: pointer;
   transition:
@@ -342,7 +302,7 @@
 }
 
 .item-panel-toggle-button svg {
-  font-size: 1.2rem;
+  font-size: var(--fs-xl);
   transform: translateX(-1px);
   transition: transform var(--transition-fast) ease;
 }
@@ -384,17 +344,10 @@
   }
 
   .item-panel-toggle {
-    top: var(--spacing-md);
+    top: var(--spacing-sm);
     right: var(--spacing-md);
     transform: none;
   }
-}
-
-/* Define CSS variables for playlist item sizing */
-:root {
-  --playlist-item-height: 40px;
-  --playlist-header-height: 48px;
-  --playlist-padding: var(--spacing-sm);
 }
 
 /* === Item Panel Drawer (slide-in panel) === */
@@ -414,7 +367,7 @@
   flex-direction: column;
   background: transparent;
   pointer-events: none;
-  z-index: 50;
+  z-index: var(--sm-z-drawer);
 }
 
 .item-panel-drawer.open {
@@ -427,15 +380,6 @@
   opacity: 1;
   transform: scale(1);
   display: flex;
-}
-
-.sound-manager button:focus-visible,
-.sound-manager .create-collection-button:focus-visible,
-.sound-manager .panel-toggle-button:focus-visible,
-.sound-manager .play-all-button:focus-visible,
-.sound-manager .item-panel-toggle-button:focus-visible {
-  outline: 2px solid var(--accent-primary);
-  outline-offset: 2px;
 }
 
 .sound-manager ::-webkit-scrollbar {

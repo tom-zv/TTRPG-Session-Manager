@@ -7,7 +7,7 @@
     width: 100%;
     border-collapse: separate;
     border-spacing: 0;
-    font-size: 0.95rem;
+    font-size: var(--fs-base);
 }
 
 .audio-item-table thead {
@@ -16,22 +16,20 @@
 
 .audio-item-table th {
     font-weight: 600;
-    padding: 0.6rem 0.8rem;
+    padding: 0.5rem 0.75rem;
     text-align: left;
     color: var(--text-secondary);
     border-bottom: 1px solid var(--border-color);
     text-transform: uppercase;
-    font-size: 0.75rem;
+    font-size: var(--fs-xs);
     letter-spacing: 0.06rem;
 }
 
 .audio-item-table td {
-    padding: 0.6rem 0.8rem;
+    padding: 0.5rem 0.75rem;
     vertical-align: middle;
     border-top: 1px solid transparent;
     border-bottom: 1px solid transparent;
-    background-color: inherit;
-    background-clip: padding-box;
     box-sizing: border-box;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -39,18 +37,14 @@
 }
 
 .audio-item-table td.actions-cell {
-    width: 1%;
-    text-align: right;
-    padding-right: var(--spacing-sm);
+    padding-inline: 0.25rem;
 }
 
+/* .item-actions is absolutely placed on cards; in a table it sits in its cell. */
 .audio-item-table td.actions-cell .item-actions {
     position: static;
-    top: auto;
-    right: auto;
-    margin-top: 0;
-    margin-left: 0;
-    justify-content: flex-end;
+    margin: 0;
+    justify-content: center;
     width: 100%;
 }
 
@@ -67,61 +61,48 @@
 
 .audio-item-table tbody .audio-item-row + .audio-item-row td {
     border-top-color: rgba(255, 255, 255, 0.025);
-    box-shadow: inset 0 0.45rem 0.7rem -0.7rem rgba(var(--accent-primary-rgb), 0.1);
-}
-
-.audio-item-row .image-cell {
-    width: 40px;
-}
-
-.audio-item-row .image {
-    position: relative;
-    padding-left: 10px;
-    margin-top: 10px;
-}
-
-.audio-item-row .item-actions {
-    position: relative;
-    margin-left: 10px;
-    top: 50%;
 }
 
 .audio-item-row:hover {
-    background-color: rgba(var(--accent-primary-rgb), 0.08);
+    background-color: rgba(var(--accent-primary-rgb), 0.15);
     box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.04),
     inset 0 -1px 0 rgba(0, 0, 0, 0.22),
     inset 0 0 0 1px rgba(var(--accent-primary-rgb), 0.12);
 }
 
-/* === Row states === */
-.audio-item-row.selected {
-    background-color: rgba(var(--accent-primary-rgb), 0.15);
-}
-
-.audio-item-row.playing {
-    background-color: rgba(var(--accent-primary-rgb), 0.2);
+/* === Row states ===
+   The row alone paints the background; cells stay transparent, so a tint is applied once.
+   A state sets the row background and --row-marker; the first cell draws the marker as a left bar.
+   Keep generated content and positioning off the <tr>: Chrome counts a row ::before/::after as a
+   table cell, which in the fixed-layout list steals width from the name column. Borders on a <tr>
+   do not render with border-collapse: separate, so they cannot carry a state either. */
+.audio-item-table td:first-child {
     position: relative;
 }
 
-.audio-item-row.playing::after {
+.audio-item-row > td:first-child::before {
     content: "";
     position: absolute;
+    inset-block: 0;
     left: 0;
-    top: 0;
-    height: 100%;
     width: 3px;
-    background-color: var(--accent-primary);
-    animation: pulse 2s infinite;
+    background-color: var(--row-marker, transparent);
+    pointer-events: none;
 }
 
+.audio-item-row.selected {
+    background-color: rgba(var(--accent-primary-rgb), 0.28);
+}
+
+/* The playlist's current track, playing or paused. */
 .audio-item-row.current-track {
-    background-color: rgba(var(--accent-primary-rgb), 0.05);
-    box-shadow: inset 3px 0 0 var(--accent-primary);
+    --row-marker: var(--accent-primary);
+    background-color: rgba(var(--accent-primary-rgb), 0.1);
 }
 
 .audio-item-row.current-track:hover {
-    background-color: rgba(var(--accent-primary-rgb), 0.1);
+    background-color: rgba(var(--accent-primary-rgb), 0.19);
 }
 
 .audio-item-row.current-track .position-number {
@@ -129,40 +110,29 @@
     font-weight: 700;
 }
 
-.audio-item-row.current-track.selected {
-    background-color: rgba(var(--accent-primary-rgb), 0.15);
+/* After .current-track, so a playing current track keeps the stronger background. */
+.audio-item-row.playing {
+    --row-marker: var(--accent-primary);
+    background-color: rgba(var(--accent-primary-rgb), 0.36);
 }
 
-/* Active state — used specifically for ambience files */
+.audio-item-row.playing > td:first-child::before {
+    animation: pulse 2s infinite;
+}
+
+/* Ambience: active (in the mix but silent) and active while playing. */
 .audio-item-row.active {
-    background-color: rgba(var(--accent-primary-rgb), 0.07);
-    border-left: 1px dashed var(--accent-info, #2d8cf0);
+    --row-marker: var(--accent-info);
+    background-color: rgba(var(--accent-primary-rgb), 0.14);
 }
 
 .audio-item-row.active.playing {
-    background-color: rgba(25, 190, 107, 0.1);
-    border-left: 1px dashed var(--accent-info, #2d8cf0);
-    box-shadow: inset 4px 0 0 var(--accent-success, #19be6b);
+    --row-marker: var(--accent-success);
+    background-color: rgba(var(--success-rgb), 0.19);
 }
 
-.audio-item-row.current-track.playing {
-    border-left: none;
-}
-
-.audio-item-row[data-category="playlist"] {
-    box-shadow: inset 2px 0 0 var(--playlist);
-}
-
-.audio-item-row[data-category="ambience"] {
-    box-shadow: inset 2px 0 0 var(--ambience);
-}
-
-.audio-item-row[data-category="sfx"] {
-    box-shadow: inset 2px 0 0 var(--sfx);
-}
-
-.audio-item-row[data-category="macro"] {
-    box-shadow: inset 2px 0 0 var(--macro);
+.audio-item-row.selected.current-track {
+    background-color: rgba(var(--accent-primary-rgb), 0.28);
 }
 
 .audio-item-row:focus-within {
@@ -173,6 +143,7 @@
 /* === Cell content helpers === */
 .item-name-cell {
     display: flex;
+    min-width: 0;
     align-items: center;
     gap: 0.75rem;
     font-weight: 500;
@@ -191,17 +162,17 @@
     display: inline-flex;
     align-items: center;
     color: var(--macro);
-    font-size: 0.85rem;
+    font-size: var(--fs-md);
     font-weight: 500;
     margin-left: 6px;
     padding: 2px 6px;
     border-radius: var(--radius-sm);
-    background-color: rgba(142, 68, 173, 0.1);
+    background-color: color-mix(in srgb, var(--macro) 10%, transparent);
 }
 
 @media (prefers-reduced-motion: reduce) {
     .audio-item-row,
-    .audio-item-row.playing::after {
+    .audio-item-row.playing > td:first-child::before {
         animation: none;
         transition: none;
     }

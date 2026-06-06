@@ -245,11 +245,11 @@ const CreateFileDialog: React.FC<CreateFileDialogProps> = ({
         </div>
 
         <div className="dialog-buttons">
-          <button onClick={onClose} className="cancel-btn" type="button">
+          <button onClick={onClose} className="btn btn-secondary" type="button">
             Cancel
           </button>
           <button
-            className="create-btn"
+            className="btn btn-primary"
             type="submit"
             disabled={isSubmitting || (urlInputActive ? !formData.url : files.length === 0)}
           >

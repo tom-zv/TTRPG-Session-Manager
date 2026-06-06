@@ -4,7 +4,10 @@ import {
   usePlaylistAudio,
 } from '../../services/AudioService/AudioContext.js';
 import { useGetCollectionById } from '../../api/collections/useCollectionQueries.js';
-import type { AudioFile } from 'src/pages/SoundManager/types/AudioItem.js'; 
+import { PiSkipBackFill, PiSkipForwardFill, PiSpeakerHigh, PiSpeakerSlash } from 'react-icons/pi';
+import { PlayPauseButton } from '../PlayPauseButton/PlayPauseButton.js';
+import type { AudioFile } from 'src/pages/SoundManager/types/AudioItem.js';
+import { removeTrackNumberPrefix } from '../../utils/trackName.js';
 import styles from './PlayBar.module.css';
 
 interface PlayBarProps {
@@ -44,7 +47,9 @@ const PlayBar: React.FC<PlayBarProps> = React.memo(({ className = '' }) => {
     return currentCollection?.items?.[currentIndex] as AudioFile | undefined;
   }, [currentCollection, currentIndex]);
 
-  const displayName = currentTrack?.name ?? "No track selected";
+  const displayName = currentTrack
+    ? removeTrackNumberPrefix(currentTrack.name)
+    : "No track selected";
 
   // Memoize formatted time values to prevent recalculations
   const formattedPosition = useMemo(() => formatTime(position), [position]);
@@ -55,10 +60,8 @@ const PlayBar: React.FC<PlayBarProps> = React.memo(({ className = '' }) => {
   
   // Update progress indicator whenever position or duration changes
   useEffect(() => {
-    if (seekBarRef.current && duration > 0) {
-      const progressPercent = (position / duration) * 100;
-      seekBarRef.current.style.setProperty('--seek-progress', `${progressPercent}%`);
-    }
+    const progressPercent = duration > 0 ? (position / duration) * 100 : 0;
+    seekBarRef.current?.style.setProperty('--seek-progress', `${progressPercent}%`);
   }, [position, duration]);
 
   // Handle play/pause toggle
@@ -82,16 +85,12 @@ const PlayBar: React.FC<PlayBarProps> = React.memo(({ className = '' }) => {
 
   return (
     <div className={[styles.playBar, className].filter(Boolean).join(' ')}>
-      
-      <div className={styles.playbarMainRow}>
+      <div className={styles.transportRow}>
         <div className={styles.trackInfo}>
-          <span
-            className={styles.trackName}
-            title={displayName}
-          >
+          <span className={styles.trackName} title={displayName}>
             {displayName}
           </span>
-          {currentCollection && (
+          {currentTrack && currentCollection && (
             <span className={styles.collectionName} title={currentCollection.name}>
               {currentCollection.name}
             </span>
@@ -100,34 +99,52 @@ const PlayBar: React.FC<PlayBarProps> = React.memo(({ className = '' }) => {
 
         <div className={styles.controls}>
           <button
-              className={`icon-button ${styles.controlButton}`}
+            className={`icon-button ${styles.controlButton}`}
             onClick={previousTrack}
             disabled={!currentTrack}
             aria-label="Previous track"
           >
-            ⏮
+            <PiSkipBackFill aria-hidden />
           </button>
 
-          <button
-              className={`icon-button ${styles.playButton}`}
+          <PlayPauseButton
+            isPlaying={isPlaying}
             onClick={handleTogglePlay}
             disabled={!currentCollection}
-            aria-label={isPlaying ? "Pause" : "Play"}
-          >
-            {isPlaying ? "⏸" : "▶"}
-          </button>
+            subject="track"
+          />
 
           <button
-              className={`icon-button ${styles.controlButton}`}
+            className={`icon-button ${styles.controlButton}`}
             onClick={nextTrack}
             disabled={!currentTrack}
             aria-label="Next track"
           >
-            ⏭
+            <PiSkipForwardFill aria-hidden />
           </button>
         </div>
+      </div>
 
-          <div className="volume-control">
+      <div className={styles.sliderRow}>
+        <div className={styles.seekContainer}>
+          <span className={styles.timeDisplay}>{formattedPosition}</span>
+          <input
+            ref={seekBarRef}
+            type="range"
+            min="0"
+            max={duration || 0}
+            step="0.01"
+            value={position}
+            onChange={handleSeek}
+            className={styles.seekBar}
+            disabled={!currentTrack || duration <= 0}
+            aria-label="Seek"
+            aria-valuetext={`${formattedPosition} of ${formattedDuration}`}
+          />
+          <span className={styles.timeDisplay}>{formattedDuration}</span>
+        </div>
+        <div className={styles.volume}>
+          {playlistVolume === 0 ? <PiSpeakerSlash aria-hidden /> : <PiSpeakerHigh aria-hidden />}
           <input
             type="range"
             min="0"
@@ -135,27 +152,11 @@ const PlayBar: React.FC<PlayBarProps> = React.memo(({ className = '' }) => {
             step="0.01"
             value={playlistVolume}
             onChange={handleVolumeChange}
-            className="volume-slider"
-            aria-label="Volume"
+            className={styles.volumeSlider}
+            aria-label="Playlist volume"
+            aria-valuetext={`${Math.round(playlistVolume * 100)}%`}
           />
         </div>
-      </div>
-
-        <div className={styles.seekContainer}>
-          <div className={styles.timeDisplay}>{formattedPosition}</div>
-        <input
-          ref={seekBarRef}
-          type="range"
-          min="0"
-          max={duration || 0}
-          step="0.01"
-          value={position} 
-          onChange={handleSeek}
-            className={styles.seekBar}
-          disabled={!currentTrack || duration <= 0} 
-          aria-label="Seek"
-        />
-          <div className={styles.timeDisplay}>{formattedDuration}</div> 
       </div>
     </div>
   );

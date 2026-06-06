@@ -1,17 +1,21 @@
 import {
   AudioItem,
   AudioCollection,
+  isAudioCollection,
   isPlaylistCollection,
 } from "../../../../types/AudioItem.js";
 import ItemActions from "../ItemActions.js";
 import { isAudioFile, isAudioMacro } from "../../../../types/AudioItem.js";
 import { getItemIcon } from "../../utils/getItemIcon.js";
+import { PiMusicNotesFill, PiPauseFill, PiPlayFill } from "react-icons/pi";
+import { removeTrackNumberPrefix } from "../../../../utils/trackName.js";
+import styles from "./ListView.module.css";
 
 export function getColumns(collection: AudioCollection) {
   switch (collection.audioType) {
     case "playlist":
       return collection.id < 0
-        ? ["play", "image", "name", "actions"]
+        ? ["play", "name", "actions"]
         : ["position", "name", "duration", "actions"];
 
     case "macro":
@@ -22,9 +26,38 @@ export function getColumns(collection: AudioCollection) {
   }
 }
 
-function removeTrackNumberPrefix(name: string): string {
-  // Remove patterns like "1. ", "01. ", "123. " from the beginning of the string
-  return name.replace(/^(\d+\.\s*)/g, "");
+function TrackPlayButton({
+  item,
+  playing,
+  current,
+  onPlay,
+}: {
+  item: AudioItem;
+  playing: boolean;
+  current: boolean;
+  onPlay: (item: AudioItem) => void;
+}) {
+  const name = removeTrackNumberPrefix(item.name);
+  const label = `${playing ? "Pause" : "Play"} ${name}`;
+  const Icon = playing ? PiPauseFill : PiPlayFill;
+
+  return (
+    <button
+      type="button"
+      className={styles.playlistControl}
+      data-current={playing || current ? "" : undefined}
+      aria-current={current || undefined}
+      aria-label={label}
+      title={label}
+      onClick={(event) => {
+        event.stopPropagation();
+        onPlay(item);
+      }}
+    >
+      <span className={styles.trackNumber} aria-hidden>{(item.position ?? 0) + 1}</span>
+      <Icon className={styles.playlistPlayIcon} aria-hidden />
+    </button>
+  );
 }
 
 export function renderCell(
@@ -36,7 +69,9 @@ export function renderCell(
   items: AudioItem[],
   removeItems: ((items: AudioItem[]) => void) | undefined,
   onEditItem: ((itemId: number) => void) | undefined,
-  handlePlayItem: (item: AudioItem) => void
+  handlePlayItem: (item: AudioItem) => void,
+  playing: boolean,
+  isCurrentTrack: boolean
 ) {
   switch (column) {
     case "id":
@@ -50,27 +85,52 @@ export function renderCell(
         </td>
       );
     }
-    case "play":
+    case "play": {
+      // A playlist's artwork (or a placeholder) that turns into its play/pause control.
+      const label = `${playing ? "Pause" : "Play"} ${item.name}`;
+      const imageUrl = isPlaylistCollection(item) ? item.imageUrl : undefined;
+      const Icon = playing ? PiPauseFill : PiPlayFill;
       return (
-        <td key={column}>
-          <div className="play-cell">
-            <button
-              className="row-play-button"
-              onClick={(e) => {
-                e.stopPropagation();
-                handlePlayItem(item);
-              }}
-              aria-label="Play"
-            >
-              ▶
-            </button>
-          </div>
+        <td key={column} className="control-cell">
+          <button
+            type="button"
+            className={styles.playlistArt}
+            data-playing={playing || undefined}
+            aria-label={label}
+            title={label}
+            onClick={(event) => {
+              event.stopPropagation();
+              handlePlayItem(item);
+            }}
+          >
+            {imageUrl ? (
+              <img src={imageUrl} alt="" />
+            ) : (
+              <PiMusicNotesFill aria-hidden />
+            )}
+            <span className={styles.playlistArtOverlay} aria-hidden>
+              <Icon />
+            </span>
+          </button>
         </td>
       );
+    }
 
     case "position":
+      if (collection.audioType === "playlist") {
+        return (
+          <td key={column} className="control-cell">
+            <TrackPlayButton
+              item={item}
+              playing={playing}
+              current={isCurrentTrack}
+              onPlay={handlePlayItem}
+            />
+          </td>
+        );
+      }
       return (
-        <td key={column}>
+        <td key={column} className="control-cell">
           <div className="position-cell">
             <span className="position-number">{item.position! + 1}</span>
             <button
@@ -88,10 +148,29 @@ export function renderCell(
       );
 
     case "name":
+      if (collection.id < 0 && isAudioCollection(item) && isPlaylistCollection(item)) {
+        return (
+          <td key={column}>
+            <button
+              type="button"
+              className={styles.playlistName}
+              data-open-playlist={item.id}
+              title={item.name}
+            >
+              <span className="item-name-text">{item.name}</span>
+              {item.itemCount !== undefined && (
+                <span className={styles.playlistMeta}>
+                  {item.itemCount} {item.itemCount === 1 ? "track" : "tracks"}
+                </span>
+              )}
+            </button>
+          </td>
+        );
+      }
       return (
         <td key={column}>
           <div className="item-name-cell">
-            <span className="item-name-text">
+            <span className="item-name-text" title={item.name}>
               {removeTrackNumberPrefix(item.name)}
             </span>
             {collection.type !== "macro" && item.type === "macro" && (
@@ -103,7 +182,7 @@ export function renderCell(
 
     case "duration":
       return (
-        <td key={column}>
+        <td key={column} className="duration-cell">
           {(isAudioFile(item) || isAudioMacro(item)) && item.duration
             ? new Date(item.duration * 1000)
                 .toISOString()
@@ -129,21 +208,6 @@ export function renderCell(
             onEditClick={onEditItem}
             isSmall
           />
-        </td>
-      ) : null;
-
-    case "image":
-      return isPlaylistCollection(item) && item.imageUrl ? (
-        <td key={column} className="image-cell">
-          <div className="image">
-            {item.imageUrl ? (
-              <img
-                src={item.imageUrl}
-                alt={item.name}
-                style={{ maxWidth: 35, maxHeight: 35, objectFit: "contain" }}
-              />
-            ) : null}
-          </div>
         </td>
       ) : null;
 

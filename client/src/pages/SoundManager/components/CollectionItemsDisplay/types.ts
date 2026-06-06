@@ -19,6 +19,7 @@ export interface AudioItemActions {
 }
 
 export interface CollectionItemsDisplayProps extends AudioItemActions, DragDropProps {
+  onPlayItem?: (item: AudioItem) => void;
   // Data props
   collectionId: number;
   collectionType: CollectionType;

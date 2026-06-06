@@ -18,7 +18,7 @@ const FolderTreeContent: React.FC = () => {
     return (
       <div className="folder-tree-container">
           <div className="error-message">{error}</div>
-        <button onClick={reload}>Retry</button>
+        <button className="btn btn-secondary btn-sm" onClick={reload}>Retry</button>
       </div>
     );
 

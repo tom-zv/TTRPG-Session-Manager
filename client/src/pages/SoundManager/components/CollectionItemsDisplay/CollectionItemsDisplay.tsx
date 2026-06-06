@@ -24,6 +24,7 @@ export const CollectionItemsDisplay: React.FC<CollectionItemsDisplayProps> = ({
   showHeaders = true,
   showActions = false,
   onItemClick,
+  onPlayItem,
   isDragSource = false,
   isReorderable = false,
   isDropTarget = false,
@@ -158,7 +159,7 @@ export const CollectionItemsDisplay: React.FC<CollectionItemsDisplayProps> = ({
       {viewMode === "grid" ? (
         <GridView {...viewProps} />
       ) : (
-        <ListView {...viewProps} />
+        <ListView {...viewProps} onPlayItem={onPlayItem} />
       )}
 
       {/* Render the edit dialog when an item is being edited */}

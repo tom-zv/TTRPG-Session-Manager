@@ -6,13 +6,15 @@
    handled in AudioItemCard.module.css / _audio-items.css.
    ============================================================ */
 
+/* Cards gather in the middle and spread outwards as more are added. min-height keeps the whole
+   area a drop target and gives the centring room. */
 :global(.audio-item-grid) {
     display: flex;
     flex-wrap: wrap;
     justify-content: center;
     align-items: center;
     align-content: center;
-    height: 100%;
+    min-height: 100%;
 }
 
 .gridInsertMarker {
