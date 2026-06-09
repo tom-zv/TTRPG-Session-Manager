@@ -9,6 +9,7 @@ import PlayBar from "./PlayBar/PlayBar.js";
 import { DropArea } from "src/components/DropTargetContext/DropTargetContext.js";
 import { DROP_ZONES } from "src/components/DropTargetContext/dropZones.js";
 import { BsFileMusicFill } from "react-icons/bs";
+import { PlaylistPanelProvider } from "./PlaylistPanel/PlaylistPanelContext.js";
 import "./sound-manager.css";
 
 const SoundManagerContent: React.FC = () => {
@@ -66,7 +67,9 @@ const SoundManager: React.FC = () => {
     <AudioProvider>
       <ItemDrawerProvider>
         <DropTargetProvider>
-          <SoundManagerContent />
+          <PlaylistPanelProvider>
+            <SoundManagerContent />
+          </PlaylistPanelProvider>
         </DropTargetProvider>
       </ItemDrawerProvider>
     </AudioProvider>

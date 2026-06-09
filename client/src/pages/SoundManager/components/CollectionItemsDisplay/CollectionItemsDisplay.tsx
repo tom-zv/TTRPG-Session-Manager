@@ -30,6 +30,7 @@ export const CollectionItemsDisplay: React.FC<CollectionItemsDisplayProps> = ({
   isDropTarget = false,
   dropZoneId,
   acceptedDropTypes = [],
+  itemFilter,
 }) => {
   const [editingItemId, setEditingItemId] = useState<number | null>(null);
 
@@ -47,7 +48,17 @@ export const CollectionItemsDisplay: React.FC<CollectionItemsDisplayProps> = ({
     );
   }, [data, collectionType, collectionId]);
 
-  const items = collection.items || [];
+  // A filter shows a subset whose row indexes are not positions, so it turns off reordering and
+  // drops, which place items by the index of the row under the pointer.
+  const isFiltered = itemFilter !== undefined;
+  const items = useMemo(() => {
+    const allItems = collection.items || [];
+    return itemFilter ? allItems.filter(itemFilter) : allItems;
+  }, [collection.items, itemFilter]);
+  const visibleCollection = useMemo(
+    () => (isFiltered ? { ...collection, items } : collection),
+    [collection, isFiltered, items]
+  );
   const {
     viewMode,
     selectedItemIds,
@@ -84,7 +95,7 @@ export const CollectionItemsDisplay: React.FC<CollectionItemsDisplayProps> = ({
   const viewProps = useMemo(
     () => ({
       // Data prop
-      collection,
+      collection: visibleCollection,
       // UI state props
       selectedItemIds,
       showActions,
@@ -98,15 +109,16 @@ export const CollectionItemsDisplay: React.FC<CollectionItemsDisplayProps> = ({
       createCollection: createCollection,
       // Drag and drop props
       isDragSource: isDragSource,
-      isReorderable: isVirtualCollection ? false : isReorderable,
-      isDropTarget: isDropTarget,
-      dropZoneId: isVirtualCollection ? null : dropZoneId,
+      isReorderable: isVirtualCollection || isFiltered ? false : isReorderable,
+      isDropTarget: isFiltered ? false : isDropTarget,
+      dropZoneId: isVirtualCollection || isFiltered ? null : dropZoneId,
       acceptedDropTypes: acceptedDropTypes,
 
       onEditItem: handleEditItem,
     }),
     [
-      collection,
+      visibleCollection,
+      isFiltered,
       selectedItemIds,
       showActions,
       showHeaders,

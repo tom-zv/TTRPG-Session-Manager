@@ -6,19 +6,23 @@ interface PlayPauseButtonProps {
   isPlaying: boolean;
   onClick: () => void;
   disabled?: boolean;
-  /** lg for the play bar's transport, md for panel headers. */
+  /** md (36px) or lg (44px) hit area; the glyph scales with it. */
   size?: "md" | "lg";
+  /** bare: glyph only. solid: light disc, for the play bar. tinted: rounded square in the
+   *  inherited --play-pause-hue, for a playlist header. */
+  appearance?: "bare" | "solid" | "tinted";
   /** What plays, for the accessible name: "Play {subject}" / "Pause {subject}". */
   subject?: string;
   className?: string;
 }
 
-/** The Sound Manager's round accent play/pause toggle. */
+/** The Sound Manager's play/pause toggle. */
 export const PlayPauseButton: React.FC<PlayPauseButtonProps> = ({
   isPlaying,
   onClick,
   disabled = false,
   size = "lg",
+  appearance = "bare",
   subject,
   className,
 }) => {
@@ -27,7 +31,7 @@ export const PlayPauseButton: React.FC<PlayPauseButtonProps> = ({
   return (
     <button
       type="button"
-      className={[styles.playPause, styles[size], className].filter(Boolean).join(" ")}
+      className={[styles.playPause, styles[size], styles[appearance], className].filter(Boolean).join(" ")}
       onClick={onClick}
       disabled={disabled}
       aria-label={label}

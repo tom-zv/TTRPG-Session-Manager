@@ -94,39 +94,70 @@
     block-size: var(--control-h);
     margin-inline: auto;
     padding: 0;
-    border-radius: var(--radius-sm);
-    color: var(--text-secondary);
+    border-radius: var(--radius-pill);
+    color: var(--text-tertiary);
     font-size: var(--fs-md);
     font-variant-numeric: tabular-nums;
+    line-height: 0;
 }
 
-/* === Playlist rows: artwork tile, then name and track count ===
-   The tile shows the playlist's image, or a note on the playlist tint, and fades in a play or
-   pause glyph on row hover, keyboard focus and while the playlist plays. */
+.playlistControl:hover:not(:disabled) {
+    background: transparent;
+}
+
+.playlistControl[data-state] {
+    color: var(--playlist-highlight);
+}
+
+.playlistControl[data-state="current"] .trackNumber {
+    font-weight: var(--fw-bold);
+}
+
+.trackEqualizer {
+    font-size: var(--fs-md);
+}
+
+/* Number or bars at rest; the glyph replaces either on hover and keyboard focus. */
+.playlistPlayIcon {
+    display: none;
+    color: var(--text-primary);
+}
+
+.playlistControl:focus-visible .playlistPlayIcon {
+    display: block;
+}
+
+.playlistControl:focus-visible :is(.trackNumber, .trackEqualizer) {
+    display: none;
+}
+
+/* === Playlist rows: cover, then name and track count ===
+   The cover is the playlist's image or its hue gradient. An overlay darkens it to carry bouncing
+   bars while the playlist plays, and the play or pause glyph on hover and keyboard focus. */
+.colArt {
+    width: 3.75rem;
+}
+
 .playlistArt {
     position: relative;
     display: grid;
     place-items: center;
-    inline-size: var(--control-h);
-    block-size: var(--control-h);
     margin-inline: auto;
-    overflow: hidden;
-    border-radius: var(--radius-sm);
-    background: color-mix(in srgb, var(--playlist) 22%, var(--bg-tertiary));
-    color: var(--playlist-highlight);
-    font-size: var(--fs-lg);
+    padding: 0;
+    border-radius: var(--radius-md);
+    line-height: 0;
 }
 
 .playlistArt:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--playlist) 22%, var(--bg-tertiary));
+    background: transparent;
 }
 
-.playlistArt img {
-    position: absolute;
-    inset: 0;
-    inline-size: 100%;
-    block-size: 100%;
-    object-fit: cover;
+.playlistArtTile {
+    --playlist-art-size: 2.75rem;
+
+    box-shadow:
+        inset 0 0 0 1px rgb(255 255 255 / 0.08),
+        0 2px 6px rgb(0 0 0 / 0.3);
 }
 
 .playlistArtOverlay {
@@ -134,31 +165,42 @@
     inset: 0;
     display: grid;
     place-items: center;
-    background: color-mix(in srgb, var(--bg-deep) 60%, transparent);
+    border-radius: inherit;
+    background: color-mix(in srgb, var(--bg-deep) 55%, transparent);
     color: var(--text-primary);
+    font-size: var(--fs-lg);
     opacity: 0;
     transition: opacity var(--transition-fast) ease;
+}
+
+.playlistArtOverlay > * {
+    grid-area: 1 / 1;
+}
+
+.playlistArtEqualizer {
+    color: var(--playlist-highlight);
+    font-size: var(--fs-lg);
 }
 
 .playlistArt:is([data-playing], :focus-visible) .playlistArtOverlay {
     opacity: 1;
 }
 
-.playlistArt[data-playing] .playlistArtOverlay {
+.playlistArt[data-playing] .playlistArtIcon {
+    visibility: hidden;
+}
+
+.playlistArt:focus-visible .playlistArtIcon {
+    visibility: visible;
+}
+
+.playlistArt:focus-visible .playlistArtEqualizer {
+    visibility: hidden;
+}
+
+/* The name of a playing playlist takes the playlist colour, like its current track does. */
+:global(.audio-item-row.playing) .playlistName {
     color: var(--playlist-highlight);
-}
-
-.playlistPlayIcon {
-    display: none;
-    color: var(--playlist-highlight);
-}
-
-.playlistControl:is([data-current], :focus-visible) .playlistPlayIcon {
-    display: block;
-}
-
-.playlistControl:is([data-current], :focus-visible) .trackNumber {
-    display: none;
 }
 
 @media (hover: hover) {
@@ -166,26 +208,28 @@
         opacity: 1;
     }
 
+    :global(.audio-item-row:hover) .playlistArtIcon {
+        visibility: visible;
+    }
+
+    :global(.audio-item-row:hover) .playlistArtEqualizer {
+        visibility: hidden;
+    }
+
     :global(.audio-item-row:hover) .playlistControl .playlistPlayIcon {
         display: block;
     }
 
-    :global(.audio-item-row:hover) .playlistControl .trackNumber {
+    :global(.audio-item-row:hover) .playlistControl :is(.trackNumber, .trackEqualizer) {
         display: none;
     }
 }
 
+/* Without hover, covers keep their glyph showing (bars still mark the playing one) and track rows
+   keep their numbers: tapping either plays. */
 @media (hover: none), (pointer: coarse) {
     .playlistArtOverlay {
         opacity: 1;
-    }
-
-    .playlistControl .playlistPlayIcon {
-        display: block;
-    }
-
-    .playlistControl .trackNumber {
-        display: none;
     }
 }
 

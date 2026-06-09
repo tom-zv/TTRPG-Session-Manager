@@ -1,5 +1,6 @@
-/* Icon-only play/pause toggle with no surface: colour and scale carry hover and press, and accent
-   marks "playing". Size sets the hit area; the glyph scales with it. */
+/* Play/pause toggle. Bare (the default) has no surface: colour and scale carry hover and press, and
+   accent marks "playing". Solid draws a light disc, tinted a hued rounded square. Size sets the hit
+   area; the glyph scales with it. */
 .playPause {
   --play-pause-size: var(--control-h-lg);
 
@@ -64,6 +65,52 @@
 .playPause:disabled {
   color: var(--text-tertiary);
   cursor: not-allowed;
+}
+
+/* === Filled looks ===
+   The glyph shrinks to sit inside the fill. Doubled class names outrank the bare hover rule above. */
+.solid,
+.tinted {
+  font-size: calc(var(--play-pause-size) * 0.44);
+  transition:
+    color var(--transition-fast),
+    background-color var(--transition-fast),
+    box-shadow var(--transition-fast),
+    scale var(--transition-fast) ease;
+}
+
+.solid.solid,
+.solid.solid:hover:not(:disabled) {
+  background: var(--text-primary);
+  color: var(--bg-primary);
+}
+
+/* A glassy rounded square in the hue set by --play-pause-hue, shaped like a playlist cover. */
+.tinted.tinted {
+  border-radius: var(--radius-lg);
+  background: oklch(0.75 0.1 var(--play-pause-hue, 220) / 0.16);
+  box-shadow: inset 0 0 0 1px oklch(0.82 0.09 var(--play-pause-hue, 220) / 0.3);
+  color: oklch(0.9 0.07 var(--play-pause-hue, 220));
+}
+
+.tinted.tinted:hover:not(:disabled) {
+  background: oklch(0.75 0.1 var(--play-pause-hue, 220) / 0.28);
+  box-shadow: inset 0 0 0 1px oklch(0.82 0.09 var(--play-pause-hue, 220) / 0.55);
+  color: var(--text-primary);
+}
+
+@media (hover: hover) {
+  .solid:hover:not(:disabled),
+  .tinted:hover:not(:disabled) {
+    scale: 1.06;
+  }
+}
+
+.solid:disabled,
+.tinted.tinted:disabled {
+  background: var(--bg-hover);
+  box-shadow: none;
+  color: var(--text-tertiary);
 }
 
 @media (prefers-reduced-motion: reduce) {

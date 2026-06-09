@@ -1,0 +1,44 @@
+/* Muted gradient in the playlist's hue: light enough to tell playlists apart, dark enough that the
+   white glyph and overlays on top stay readable. */
+.art {
+  --playlist-art-size: var(--control-h);
+  --playlist-art-hue: 220;
+
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  inline-size: var(--playlist-art-size);
+  block-size: var(--playlist-art-size);
+  overflow: hidden;
+  border-radius: calc(var(--playlist-art-size) * 0.18);
+  background:
+    radial-gradient(120% 90% at 20% 10%, rgb(255 255 255 / 0.18), transparent 60%),
+    linear-gradient(
+      140deg,
+      oklch(0.6 0.12 var(--playlist-art-hue)),
+      oklch(0.34 0.08 calc(var(--playlist-art-hue) + 45))
+    );
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.08);
+  color: rgb(255 255 255 / 0.85);
+  line-height: 0;
+}
+
+.art[data-placeholder] {
+  background: var(--bg-hover);
+  color: var(--text-tertiary);
+}
+
+.art img {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+}
+
+.glyph {
+  display: block;
+  inline-size: 45%;
+  block-size: 45%;
+}

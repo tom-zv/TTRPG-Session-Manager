@@ -1,0 +1,57 @@
+/* Bars scale from the baseline in currentColor. Each bar has a resting height, so the mark still
+   reads as an equalizer when motion is reduced or the track is paused. */
+.equalizer {
+  --equalizer-height: 0.875em;
+
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 0.15em;
+  block-size: var(--equalizer-height);
+}
+
+.equalizer > span {
+  inline-size: 0.2em;
+  block-size: 100%;
+  border-radius: 1px;
+  background: currentColor;
+  transform-origin: bottom;
+  animation: equalizerBounce 1.1s ease-in-out infinite;
+}
+
+.equalizer > span:nth-child(1) {
+  scale: 1 0.55;
+  animation-delay: -0.4s;
+}
+
+.equalizer > span:nth-child(2) {
+  scale: 1 0.9;
+  animation-delay: -0.15s;
+  animation-duration: 0.9s;
+}
+
+.equalizer > span:nth-child(3) {
+  scale: 1 0.7;
+  animation-delay: -0.7s;
+  animation-duration: 1.25s;
+}
+
+.equalizer[data-paused] > span {
+  animation: none;
+}
+
+@keyframes equalizerBounce {
+  0%,
+  100% {
+    scale: 1 0.3;
+  }
+
+  50% {
+    scale: 1 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .equalizer > span {
+    animation: none;
+  }
+}
