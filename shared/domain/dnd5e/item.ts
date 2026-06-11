@@ -1,5 +1,6 @@
 import type { SpellRef } from "./spell.js";
 import type { WriteIssue, WriteValidation } from "../writeValidation.js";
+import type { CompendiumCampaignsInput, CompendiumPlacement, CompendiumVisibilityInput } from "../compendiumScope.js";
 
 // D&D 5e item catalog (dnd5e.items). Catalog items are references for the table: they never change
 // a character's or an encounter's statistics.
@@ -110,13 +111,21 @@ export interface StoredItemDetails extends ItemDetails {
   upstream?: Record<string, unknown>;
 }
 
-/** GM-only state; player responses never carry it. */
+/**
+ * GM-only state; player responses never carry it. Visibility is as the read's campaign sees it
+ * (see shared/domain/compendiumScope.ts), or the library defaults for a read without a campaign.
+ */
 export interface ItemVisibility {
-  hidden: boolean;            // the item's own flag
+  hidden: boolean;            // the item's own visibility
   hiddenByFamily: boolean;    // a generated specific whose family is hidden
+  campaignIds?: number[];     // a listed item's campaigns, ascending; absent for an every-campaign item
 }
 
 export interface ItemGmState extends ItemVisibility {
+  /** Every-campaign items: the library default, which `hidden` differs from only through an override. */
+  libraryHidden?: boolean;
+  /** Every-campaign items read in a campaign: that campaign overrides the library default. */
+  overridden?: true;
   locallyEdited: boolean;
   importKey?: string;         // absent for homebrew
   importRevision?: string;
@@ -164,6 +173,7 @@ export const ITEM_LIST_LIMITS = { defaultLimit: 50, maxLimit: 100, query: 128 } 
  * (`sources=Coast%2C%20Vol%201&sources=PHB`). A flag is `true` or `false`.
  */
 export interface ItemListParams {
+  campaignId?: number;        // the campaign read in; players must give it (also on detail, members and resolve)
   q?: string;                 // name or alias contains, case-insensitive
   kinds?: ItemKind[];
   categories?: ItemCategory[];
@@ -274,9 +284,20 @@ export interface ItemInput {
   details: ItemDetails;
 }
 
-/** Toggle an item's own hidden flag (GM). */
-export interface ItemVisibilityInput {
-  hidden: boolean;
+/** POST /api/dnd5e/items: the form's snapshot and where the new item lives. */
+export interface ItemCreateRequest extends ItemInput {
+  placement: CompendiumPlacement;
+}
+
+/** PUT /api/dnd5e/items/:id/visibility (GM); see CompendiumVisibilityInput. */
+export type ItemVisibilityInput = CompendiumVisibilityInput;
+
+/** PUT /api/dnd5e/items/:id/campaigns (GM); see CompendiumCampaignsInput. Only concrete items that are not generated specifics. */
+export type ItemCampaignsInput = CompendiumCampaignsInput;
+
+/** Its answer: the item as the read's campaign sees it, or null once that campaign no longer has it. */
+export interface ItemCampaignsResult {
+  item: Item | null;
 }
 
 // Field limits, matching dnd5e.items, item_aliases and the DECIMAL columns.

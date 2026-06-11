@@ -79,7 +79,8 @@ const INFO_EDITORS: ReadonlyArray<{ label: string; id: string; editor: React.Rea
  * pane; traits and actions get the rest of the height, in as many columns as the pane allows.
  *
  * A PC's sheet leads with what a player looks up (HP, AC, abilities, skills, spells), with a Party
- * badge by the role when they are in the party; their traits and actions open on request.
+ * badge by the role when they are in the selected campaign's party; their traits and actions open
+ * on request.
  *
  * Inside an `EntityEditor` the same sheet is the edit surface. In the `live` presentation (a mouse
  * on a wide pane) its values are live fields; in `targets` (touch or narrow) each is an
@@ -93,7 +94,9 @@ export const EntitySheet: React.FC<{
   saveDestination?: React.ReactNode;
   /** Sections after the stat block that load on their own, e.g. the inventory. */
   children?: React.ReactNode;
-}> = ({ entity, headerAction, renderEditHeading, saveDestination, children }) => {
+  /** A PC in the selected campaign's party. */
+  inParty?: boolean;
+}> = ({ entity, headerAction, renderEditHeading, saveDestination, children, inParty: partyMember = false }) => {
   const headingId = useId();
   const edit = useEntityEdit();
   const editing = edit !== null;
@@ -117,7 +120,7 @@ export const EntitySheet: React.FC<{
     { label: "Initiative", region: "initiative", value: formatSignedNumber(calcMod(entity.abilityScores.dex)) },
     ...(isPc ? [] : [{ label: "CR", region: "cr", value: entity.cr || "—" }]),
   ];
-  const inParty = isPc && entity.settings?.party?.member === true;
+  const inParty = isPc && partyMember;
   const summary = formatCreatureSummary(entity);
 
   const renderStat = (stat: (typeof stats)[number]): React.ReactNode => {

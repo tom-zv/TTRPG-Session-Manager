@@ -34,4 +34,13 @@ router.put("/:id/members/:userId", requireGm, campaignController.addMember);
 // DELETE /campaigns/:id/members/:userId - Remove a member; 204
 router.delete("/:id/members/:userId", requireGm, campaignController.removeMember);
 
+// GET /campaigns/:id/party - The party's player characters with their controllers; { party }
+router.get("/:id/party", requireGm, campaignController.listParty);
+
+// PUT /campaigns/:id/party/:entityId - Add a player character; { party }. Idempotent; a non-PC is 400.
+router.put("/:id/party/:entityId", requireGm, campaignController.addPartyMember);
+
+// DELETE /campaigns/:id/party/:entityId - Take a character out of the party; 204
+router.delete("/:id/party/:entityId", requireGm, campaignController.removePartyMember);
+
 export default router;

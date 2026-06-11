@@ -1,20 +1,22 @@
 import { expect, test } from 'vitest';
-import { validateEncounterSettingsPatch, validateEntitySettingsPatch, resolveEncounterSettings, usesDeathSaves } from './settings.js';
+import { readEntitySettings, validateEncounterSettingsPatch, validateEntitySettingsPatch, resolveEncounterSettings, usesDeathSaves } from './settings.js';
 
 test("Encounter and entity settings writes accept sparse supported values and reject unknown groups, keys, invalid enums, nonboolean values and malformed containers.", () => {
   for (const value of [{}, { automation: {} }, { visibility: {} }, { automation: { zeroHpTransfer: 'auto' } },
     { automation: { zeroHpTransfer: 'manual' }, visibility: { monsterHp: 'exact' } },
     ...['status', 'hidden'].map(monsterHp => ({ visibility: { monsterHp } }))]) expect(validateEncounterSettingsPatch(value)).toEqual(value);
-  for (const value of [{}, { combat: {} }, { party: {} }, { combat: { deathSaves: false }, party: { member: true } },
-    { combat: { deathSaves: true }, party: { member: false } }]) expect(validateEntitySettingsPatch(value)).toEqual(value);
+  for (const value of [{}, { combat: {} }, { compendium: {} }, { combat: { deathSaves: false }, compendium: { featured: true } },
+    { combat: { deathSaves: true }, compendium: { featured: false } }]) expect(validateEntitySettingsPatch(value)).toEqual(value);
   for (const validate of [validateEncounterSettingsPatch, validateEntitySettingsPatch]) {
     for (const value of [null, [], 'x', 1, false, { unknown: {} }]) expect(() => validate(value)).toThrow();
   }
   for (const value of [{ automation: null }, { automation: [] }, { automation: true }, { visibility: 'status' },
     { visibility: { hp: 'exact' } }, { visibility: { monsterHp: false } }, { visibility: { monsterHp: 'bad' } },
     { automation: { zeroHpTransfer: 'sometimes' } }, { automation: { zeroHpTransfer: null } }]) expect(() => validateEncounterSettingsPatch(value)).toThrow();
-  for (const value of [{ combat: null }, { combat: [] }, { party: false }, { combat: { other: true } },
-    { combat: { deathSaves: 'false' } }, { combat: { deathSaves: 0 } }, { party: { member: null } }]) expect(() => validateEntitySettingsPatch(value)).toThrow();
+  for (const value of [{ combat: null }, { combat: [] }, { compendium: false }, { combat: { other: true } },
+    { combat: { deathSaves: 'false' } }, { combat: { deathSaves: 0 } }, { compendium: { featured: null } },
+    // The retired global party flag: a campaign's party is its own list now.
+    { party: { member: true } }]) expect(() => validateEntitySettingsPatch(value)).toThrow();
 });
 
 test("Resolving encounter settings fills missing or invalid leaves from defaults while preserving valid siblings and producing independent results.", () => {
@@ -41,3 +43,12 @@ test("PCs always use death saves, NPCs use them only when enabled, and creatures
   }
 });
 
+
+test("Reading stored entity settings keeps valid known leaves sparse and drops retired or invalid ones, so the read can be saved back.", () => {
+  const stored = { party: { member: true }, combat: { deathSaves: true, other: 1 }, compendium: { featured: 'yes' }, extra: 5 };
+  const read = readEntitySettings(stored);
+  expect(read).toEqual({ combat: { deathSaves: true } });
+  expect(validateEntitySettingsPatch(read)).toEqual(read);
+  expect(readEntitySettings(null)).toEqual({});
+  expect(readEntitySettings({ compendium: { featured: false } })).toEqual({ compendium: { featured: false } });
+});

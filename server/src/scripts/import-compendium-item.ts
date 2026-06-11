@@ -29,6 +29,7 @@ Use import-compendium-item.prompt.md beside this script to convert an item block
   validate: validateItemInput,
   async insert(input) {
     const { default: itemService } = await import("src/api/encounter/items/itemService.js");
-    return (await itemService.createItem(input)).id;
+    // An import is shared and keeps the catalog's default (shown); see shared/domain/compendiumScope.ts.
+    return (await itemService.createItem(input, { campaignIds: null, hidden: false }, { isGm: true, campaignId: null })).id;
   },
 });

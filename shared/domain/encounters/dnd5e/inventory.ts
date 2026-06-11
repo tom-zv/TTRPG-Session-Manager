@@ -19,13 +19,17 @@ export type DnD5eInventoryItem = {
 /**
  * What a reader may know of a row's linked catalog item, added by the server to each read.
  * A player gets it, and the row's `itemId`, only while the item is visible to them. A GM always
- * gets the `itemId`; `item` is absent when the catalog item is deleted (the link is kept as history
- * and shows as the saved name), and `hidden` marks an item players cannot see.
+ * gets the `itemId`; `item` is absent for a deleted or out-of-campaign catalog item. `hidden`
+ * marks a link that exists here but is hidden from players in this projection.
  */
 export type DnD5eInventoryItemLink = { name: string; source: string; hidden?: true };
 
-/** A row as the inventory API returns it. Writes ignore `item`. */
-export type DnD5eInventoryEntry = DnD5eInventoryItem & { item?: DnD5eInventoryItemLink };
+/** Read-only catalog fields added by the server. */
+export type DnD5eInventoryEntry = DnD5eInventoryItem & {
+  item?: DnD5eInventoryItemLink;
+  /** GM only. The stored link belongs to another campaign. */
+  catalogOutOfScope?: true;
+};
 
 /**
  * GET, PUT and POST .../items under /api/dnd5e/entities/:id/inventory answer with this body.

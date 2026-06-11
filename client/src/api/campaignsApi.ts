@@ -1,6 +1,8 @@
 import type {
   CampaignDTO,
   CampaignMemberDTO,
+  CampaignPartyMemberDTO,
+  CampaignPartyResponse,
   CreateCampaignDTO,
   CurrentEncounterDTO,
   CurrentEncounterResponse,
@@ -44,6 +46,19 @@ export async function addCampaignMember(id: number, userId: number): Promise<Cam
 
 export async function removeCampaignMember(id: number, userId: number): Promise<void> {
   await request<void>(`/${id}/members/${userId}`, { method: "DELETE" }, "Failed to remove player");
+}
+
+/** The campaign's party (GM): its player characters, each with the accounts that run it. */
+export async function listCampaignParty(id: number, signal?: AbortSignal): Promise<CampaignPartyMemberDTO[]> {
+  return (await request<CampaignPartyResponse>(`/${id}/party`, { signal }, "Failed to load the party")).party;
+}
+
+export async function addCampaignPartyMember(id: number, entityId: number): Promise<CampaignPartyMemberDTO[]> {
+  return (await request<CampaignPartyResponse>(`/${id}/party/${entityId}`, { method: "PUT" }, "Failed to add the character")).party;
+}
+
+export async function removeCampaignPartyMember(id: number, entityId: number): Promise<void> {
+  await request<void>(`/${id}/party/${entityId}`, { method: "DELETE" }, "Failed to remove the character");
 }
 
 /** The campaign's current encounter, or null while its players wait. */

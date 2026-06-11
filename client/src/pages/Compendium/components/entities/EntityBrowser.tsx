@@ -36,10 +36,13 @@ import {
 import browserStyles from "../browser/Browser.module.css";
 import styles from "./Entities.module.css";
 import { CreateButton } from "src/components/CreateButton/CreateButton.js";
+import { useCampaignParty } from "src/api/query/useCampaignQueries.js";
 
 type EntityBrowserProps = {
   /** The signed-in GM; viewer-scoped caches such as inventories are keyed by them. */
   viewer: ItemViewer;
+  /** The campaign selected in the shell; its party's PCs carry a Party badge. */
+  partyCampaignId: number | null;
   /** The page and tab stay mounted while hidden; load the index the first time this is shown. */
   isActive: boolean;
   /** The Compendium owns the selection and its URL (?entity=<id>). */
@@ -88,10 +91,12 @@ const draftName = (slot: DraftSlot) => slot.state.draft.name.trim() || (slot.edi
  * loads in full through the Encounter Manager's template loader and shares its cache. Create, edit
  * and duplicate open an edit mode on the sheet; see `EntityEditor`.
  */
-export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, isActive, selectedId, onSelect, editing, onEdit, onEditEnd }) => {
+export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, partyCampaignId, isActive, selectedId, onSelect, editing, onEdit, onEditEnd }) => {
   const scope = useMountedViewerScope(viewer);
   const [hasBeenActive, setHasBeenActive] = useState(isActive);
   if (isActive && !hasBeenActive) setHasBeenActive(true);
+  const { data: party } = useCampaignParty(partyCampaignId, { enabled: hasBeenActive });
+  const partyIds = useMemo(() => new Set(party?.map(member => member.entityId)), [party]);
 
   const { data: entities, isLoading, error } = useDnD5eEntitySummaries({ enabled: hasBeenActive });
   const [filters, setFilters] = useState<EntityFilterState>(EMPTY_ENTITY_FILTERS);
@@ -220,7 +225,7 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, isActive, 
           Save or discard the unsaved changes to {draftName(slot)} before {editing.target === "new" ? "starting another entity" : "editing this one"}.
         </p>
         {editing.target !== "new" && (
-          <EntityDetail summary={selectedSummary} selectedId={selectedId} scope={scope} onEdit={onEdit} />
+          <EntityDetail summary={selectedSummary} selectedId={selectedId} scope={scope} onEdit={onEdit} partyIds={partyIds} />
         )}
       </>
     );
@@ -231,7 +236,7 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, isActive, 
         ? <p className={browserStyles.status}>That entity is not in the compendium.</p>
         : <p className={browserStyles.status}>Preparing a new entity…</p>;
   } else {
-    detail = <EntityDetail summary={selectedSummary} selectedId={selectedId} scope={scope} onEdit={onEdit} />;
+    detail = <EntityDetail summary={selectedSummary} selectedId={selectedId} scope={scope} onEdit={onEdit} partyIds={partyIds} />;
   }
 
   let content: React.ReactNode;
@@ -290,6 +295,7 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, isActive, 
               <EntityList
                 entities={visibleEntities}
                 label="Entities"
+                partyIds={partyIds}
                 selectedId={selectedId}
                 onSelect={(id, via) => {
                   if (slotShown && editorRef.current?.settle() === false) return;
@@ -318,9 +324,10 @@ type EntityDetailProps = {
   selectedId: number | null;
   scope: ItemMutationScope;
   onEdit: (edit: EditLocation) => void;
+  partyIds: ReadonlySet<number>;
 };
 
-const EntityDetail: React.FC<EntityDetailProps> = ({ summary, selectedId, scope, onEdit }) => {
+const EntityDetail: React.FC<EntityDetailProps> = ({ summary, selectedId, scope, onEdit, partyIds }) => {
   // Only a template in the index is loaded; an unknown ID shows a message instead of a failed request.
   const { data: entity, error, isLoading } = useDnD5eEntity(summary?.templateId ?? 0);
 
@@ -340,7 +347,7 @@ const EntityDetail: React.FC<EntityDetailProps> = ({ summary, selectedId, scope,
   // Shown only while the template is eligible; stored items return when it is again.
   const inventory = hasInventory(entity) && <InventorySection entityId={entity.templateId} scope={scope} canEdit />;
   return (
-    <EntitySheet entity={entity} headerAction={headerAction}>
+    <EntitySheet entity={entity} headerAction={headerAction} inParty={partyIds.has(entity.templateId)}>
       {inventory}
     </EntitySheet>
   );

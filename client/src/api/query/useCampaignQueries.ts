@@ -3,12 +3,15 @@ import type { CreateCampaignDTO, UpdateCampaignDTO } from "shared/DTO/campaigns/
 import { useAuth } from "src/app/contexts/AuthContext.js";
 import {
   addCampaignMember,
+  addCampaignPartyMember,
   createCampaign,
   getCurrentEncounter,
   getEncounterHistory,
   listCampaignMembers,
+  listCampaignParty,
   listCampaigns,
   removeCampaignMember,
+  removeCampaignPartyMember,
   updateCampaign,
 } from "../campaignsApi.js";
 import { CAMPAIGN_KEYS } from "./keys.js";
@@ -31,6 +34,21 @@ export function useCampaignMembers(campaignId: number) {
     queryFn: ({ signal }) => listCampaignMembers(campaignId, signal),
     enabled: userId !== undefined,
     refetchOnMount: "always",
+  });
+}
+
+/**
+ * The campaign's party (GM). The Campaigns page and encounter prep refresh on mount. Party changes
+ * from any GM screen in this tab refresh their shared answer.
+ */
+export function useCampaignParty(campaignId: number | null, options: { enabled?: boolean; refetchOnMount?: boolean } = {}) {
+  const userId = useAuth().currentUser?.id;
+  return useQuery({
+    queryKey: CAMPAIGN_KEYS.party(userId ?? 0, campaignId ?? 0),
+    queryFn: ({ signal }) => listCampaignParty(campaignId!, signal),
+    enabled: userId !== undefined && campaignId !== null && (options.enabled ?? true),
+    // Otherwise a mount reads again only after an invalidation.
+    refetchOnMount: options.refetchOnMount ? "always" : true,
   });
 }
 
@@ -87,4 +105,30 @@ export function useAddCampaignMember(campaignId: number) {
 export function useRemoveCampaignMember(campaignId: number) {
   const invalidate = useInvalidateCampaigns();
   return useMutation({ mutationFn: (userId: number) => removeCampaignMember(campaignId, userId), onSuccess: invalidate });
+}
+
+function useRefreshCampaignParty(campaignId: number) {
+  const queryClient = useQueryClient();
+  const userId = useAuth().currentUser?.id;
+  return async () => {
+    if (userId === undefined) return;
+    const filter = { queryKey: CAMPAIGN_KEYS.party(userId, campaignId), exact: true };
+    // A mutation response or a GET started before this write can contain older membership.
+    await queryClient.cancelQueries(filter);
+    await queryClient.invalidateQueries(filter);
+  };
+}
+
+export function useAddCampaignPartyMember(campaignId: number) {
+  return useMutation({
+    mutationFn: (entityId: number) => addCampaignPartyMember(campaignId, entityId),
+    onSuccess: useRefreshCampaignParty(campaignId),
+  });
+}
+
+export function useRemoveCampaignPartyMember(campaignId: number) {
+  return useMutation({
+    mutationFn: (entityId: number) => removeCampaignPartyMember(campaignId, entityId),
+    onSuccess: useRefreshCampaignParty(campaignId),
+  });
 }

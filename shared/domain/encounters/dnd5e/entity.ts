@@ -146,8 +146,6 @@ export interface DnD5eEntitySummary {
   cr?: string;
   creatureType?: string;
   size: DnD5eEntitySize;
-  /** A player character marked as a party member (entity setting `party.member`). */
-  inParty?: boolean;
   /** An NPC with the entity setting `compendium.featured`; false for every other role. */
   featuredNpc: boolean;
   source: string;

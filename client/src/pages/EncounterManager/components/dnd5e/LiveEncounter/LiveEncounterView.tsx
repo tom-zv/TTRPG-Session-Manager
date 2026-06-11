@@ -15,14 +15,15 @@ import {
 } from "shared/domain/encounters/dnd5e/view.js";
 import { ToggleSwitch } from "../Shared/ToggleSwitch/ToggleSwitch.js";
 import { useLiveEncounter } from "src/pages/EncounterManager/hooks/useLiveEncounter.js";
-import { useDnD5eEntitySummaries } from "src/pages/EncounterManager/api/dnd5e/entities/query/useDnD5eEntityQueries.js";
 import { useAuth } from "src/app/contexts/AuthContext.js";
+import { useCampaignParty } from "src/api/query/useCampaignQueries.js";
 import { useOrderedEntities } from "src/pages/EncounterManager/hooks/dnd5e/useOrderedEntities.js";
 import { useEntitySelection } from "src/pages/EncounterManager/hooks/dnd5e/useEntitySelection.js";
 import { TurnDock } from "./TurnDock.js";
 import { EncounterSettingsPanel } from "./EncounterSettingsPanel.js";
 import { GraveSection } from "../Shared/GraveSection/GraveSection.js";
 import { InlineConfirm } from "../Shared/DnD5eEntityRow/InlineConfirm.js";
+import { EncounterCampaignId } from "../Shared/DnD5eEntityRow/PartyMemberToggle.js";
 import styles from "./LiveEncounterView.module.css";
 import linkStyles from "../Shared/SelectionLink.module.css";
 import layoutStyles from "../../shared/EncounterLayout.module.css";
@@ -221,17 +222,30 @@ export const LiveEncounter: React.FC<LiveEncounterProps> = ({
     actions.global.addEntity(templateId, name, hp, addHidden);
   };
 
-  // Party members that are not in the encounter yet.
-  const { data: entitySummaries } = useDnD5eEntitySummaries({ enabled: isGm });
+  // The cached party is a preview. The command uses the current party and board on the server.
+  const { data: party, error: partyError } = useCampaignParty(campaignId, { enabled: isGm, refetchOnMount: true });
+  const [addingParty, setAddingParty] = useState(false);
   const missingPartyMembers = useMemo(() => {
-    const present = new Set(encounter?.entities.map((entity) => entity.templateId));
-    return entitySummaries?.filter((summary) => summary.inParty && !present.has(summary.templateId)) ?? [];
-  }, [entitySummaries, encounter?.entities]);
+    const present = new Set(encounter?.entities.map(entity => entity.templateId));
+    return (party ?? []).filter(member => !present.has(member.entityId));
+  }, [party, encounter?.entities]);
 
-  const handleAddParty = () => {
-    if (!canMutate || !actions) return;
-    missingPartyMembers.forEach((member) => actions.global.addEntity(member.templateId, member.name, member.hp));
+  const handleAddParty = async () => {
+    if (!canMutate || !actions || addingParty || missingPartyMembers.length === 0) return;
+    setAddingParty(true);
+    try {
+      await actions.global.addParty();
+    } finally {
+      setAddingParty(false);
+    }
   };
+
+  let addPartyTitle = "Every party member is already here.";
+  if (addingParty) addPartyTitle = "Adding the party…";
+  else if (missingPartyMembers.length) addPartyTitle = `Add ${missingPartyMembers.map(member => member.name).join(", ")}`;
+  else if (partyError) addPartyTitle = "Failed to load the party.";
+  else if (!party) addPartyTitle = "Loading the party…";
+  else if (!party.length) addPartyTitle = "This campaign has no party yet. Add player characters to it on the Campaigns page.";
 
   const handleResetEncounter = () => {
     setConfirmingReset(false);
@@ -240,6 +254,7 @@ export const LiveEncounter: React.FC<LiveEncounterProps> = ({
   };
 
   return (
+    <EncounterCampaignId.Provider value={campaignId}>
     <div className="page-container">
       <div className={`${layoutStyles.encounterShell} ${styles.liveEncounterShell}`}>
         <div className={`${layoutStyles.encounterHeader} ${styles.stickyEncounterHeader}`}>
@@ -265,12 +280,8 @@ export const LiveEncounter: React.FC<LiveEncounterProps> = ({
                 type="button"
                 className="btn btn-secondary"
                 onClick={handleAddParty}
-                disabled={missingPartyMembers.length === 0}
-                title={
-                  missingPartyMembers.length === 0
-                    ? "Every party member is already here. Mark a player character as a party member from its options."
-                    : `Add ${missingPartyMembers.map((member) => member.name).join(", ")}`
-                }
+                disabled={addingParty || missingPartyMembers.length === 0}
+                title={addPartyTitle}
               >
                 + Add party
               </button>
@@ -500,5 +511,6 @@ export const LiveEncounter: React.FC<LiveEncounterProps> = ({
         </Dialog>
       </div>
     </div>
+    </EncounterCampaignId.Provider>
   );
 };

@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from "express";
 import entityService from "./entityService.js";
 import { ValidationError } from "../../HttpErrors.js";
 import type { AuthRequest } from "src/middleware/userAuth.js";
+import { parseId } from "src/api/campaigns/campaignController.js";
 import { isSupportedSystem } from "shared/domain/encounters/coreEncounter.js";
 import { validateDnD5eEntityWrite } from "shared/domain/encounters/dnd5e/entityValidation.js";
 import { validateExpectedRevision, validateInventory, validateInventoryAppend } from "shared/domain/encounters/dnd5e/inventory.js";
@@ -127,7 +128,7 @@ async function getEntitySummaries(
   }
 }
 
-/** GET /entities/mine: the signed-in user's assigned player characters, as summaries. */
+/** GET /entities/mine?campaignId=: the signed-in user's characters in the campaign's party, as summaries. */
 async function getMyEntitySummaries(req: Request, res: Response, next: NextFunction) {
   const { system } = req.params as { system?: string };
 
@@ -135,15 +136,16 @@ async function getMyEntitySummaries(req: Request, res: Response, next: NextFunct
     if (!isSupportedSystem(system)) {
       throw new ValidationError("Unsupported system.");
     }
-    const userId = (req as AuthRequest).userSession!.userDb.id;
-    const summaries = await entityService.getAssignedPcSummaries(system, userId);
+    const user = (req as AuthRequest).userSession!.userDb;
+    const campaignId = parseId(req.query.campaignId, "campaign ID");
+    const summaries = await entityService.getPartyCharacterSummaries(system, user, campaignId);
     res.status(200).json({ entities: summaries.map(dnd5eEntitySummaryDbToDomain) });
   } catch (error) {
     next(error);
   }
 }
 
-/** GET /entities/mine/:id: one of the signed-in user's assigned player characters. */
+/** GET /entities/mine/:id?campaignId=: one of the signed-in user's characters in the campaign's party. */
 async function getMyEntityById(req: Request, res: Response, next: NextFunction) {
   const { id, system } = req.params as { id: string; system?: string };
 
@@ -155,8 +157,9 @@ async function getMyEntityById(req: Request, res: Response, next: NextFunction) 
     if (!isSupportedSystem(system)) {
       throw new ValidationError("Unsupported system.");
     }
-    const userId = (req as AuthRequest).userSession!.userDb.id;
-    const entity = await entityService.getAssignedPc(system, userId, entityId);
+    const user = (req as AuthRequest).userSession!.userDb;
+    const campaignId = parseId(req.query.campaignId, "campaign ID");
+    const entity = await entityService.getPartyCharacter(system, user, campaignId, entityId);
     res.status(200).json({ entity: dnd5eEntityDbToDomain(entity) });
   } catch (error) {
     next(error);
@@ -171,7 +174,10 @@ function parseEntityId(id: string | undefined): number {
   return entityId;
 }
 
-/** GET /entities/:id/inventory: GMs for PCs and featured NPCs, players for their assigned PCs. */
+/**
+ * GET /entities/:id/inventory: GMs for PCs and featured NPCs; players for their characters in the
+ * party of `?campaignId=`. A GM may omit it for the shared-library projection.
+ */
 async function getEntityInventory(req: Request, res: Response, next: NextFunction) {
   const { id, system } = req.params as { id: string; system?: string };
 
@@ -181,12 +187,15 @@ async function getEntityInventory(req: Request, res: Response, next: NextFunctio
       throw new ValidationError("Unsupported system.");
     }
     const user = (req as AuthRequest).userSession!.userDb;
-    const inventory = await entityService.getInventory(system, { id: user.id, isGm: Boolean(user.is_gm) }, entityId);
+    const inventory = await entityService.getInventory(system, user, entityId, inventoryCampaign(req));
     res.status(200).json(inventory);
   } catch (error) {
     next(error);
   }
 }
+
+const inventoryCampaign = (req: Request): number | null =>
+  req.query.campaignId === undefined ? null : parseId(req.query.campaignId, "campaign ID");
 
 // Runs a shared validator, turning its Error into a 400.
 function validated<T>(validate: () => T): T {
@@ -197,7 +206,7 @@ function validated<T>(validate: () => T): T {
 /**
  * PUT /entities/:id/inventory (GM): replace the whole list.
  * Body: { items, expectedRevision? }. Response: { items, revision }; a stale expectedRevision is a 409
- * whose body also carries the stored { items, revision }.
+ * whose body also carries the stored { items, revision }. Project links in `?campaignId=`.
  */
 async function replaceEntityInventory(req: Request, res: Response, next: NextFunction) {
   const { id, system } = req.params as { id: string; system?: string };
@@ -216,7 +225,8 @@ async function replaceEntityInventory(req: Request, res: Response, next: NextFun
         const items = validated(() => validateInventory(body.items));
         const expectedRevision = validated(() =>
           validateExpectedRevision("expectedRevision" in body ? body.expectedRevision : undefined));
-        const saved = await entityService.replaceInventory(system, entityId, items, expectedRevision);
+        const user = (req as AuthRequest).userSession!.userDb;
+        const saved = await entityService.replaceInventory(system, entityId, items, expectedRevision, user, inventoryCampaign(req));
         res.status(200).json(saved);
         break;
       }
@@ -230,7 +240,7 @@ async function replaceEntityInventory(req: Request, res: Response, next: NextFun
 
 /**
  * POST /entities/:id/inventory/items (GM): append one catalog item to the latest list.
- * Body: { itemId, quantity, notes? }. Response 201: the whole inventory, { items, revision }.
+ * Body: { itemId, quantity, notes? }. Response 201: the whole inventory projected in `?campaignId=`.
  */
 async function appendEntityInventoryItem(req: Request, res: Response, next: NextFunction) {
   const { id, system } = req.params as { id: string; system?: string };
@@ -240,7 +250,8 @@ async function appendEntityInventoryItem(req: Request, res: Response, next: Next
     switch (system) {
       case "dnd5e": {
         const append = validated(() => validateInventoryAppend(req.body));
-        const saved = await entityService.appendInventoryItem(system, entityId, append);
+        const user = (req as AuthRequest).userSession!.userDb;
+        const saved = await entityService.appendInventoryItem(system, entityId, append, user, inventoryCampaign(req));
         res.status(201).json(saved);
         break;
       }

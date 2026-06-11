@@ -33,6 +33,8 @@ type DraftRow = {
   itemId?: number;
   /** What the editor shows for the link; absent for a deleted item. Never sent. */
   item?: DnD5eInventoryItemLink;
+  catalogOutOfScope?: true;
+  pickedCampaign?: number | null;
 };
 
 const BLANK_ROW = { name: "", quantity: "1", notes: "" } as const;
@@ -46,6 +48,7 @@ const toDraftRow = (entry: DnD5eInventoryEntry, key: number): DraftRow => ({
   notes: entry.notes ?? "",
   ...(entry.itemId !== undefined ? { itemId: entry.itemId } : {}),
   ...(entry.item ? { item: entry.item } : {}),
+  ...(entry.catalogOutOfScope ? { catalogOutOfScope: true } : {}),
 });
 
 const linkFromSummary = (item: ItemSummary): DnD5eInventoryItemLink => ({
@@ -66,33 +69,37 @@ export const InventorySection: React.FC<InventorySectionProps> = ({ entityId, sc
   const headingId = useId();
   const [open, setOpen] = useState(false);
   const { data: inventory, error, isLoading } = useInventory(scope.viewer, entityId, { enabled: open });
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState<DnD5eInventory | null>(null);
   // Bumped to restart the editor from the latest saved list.
   const [editorRun, setEditorRun] = useState(0);
 
   let body: React.ReactNode;
-  if (isLoading) body = <p className={styles.inventoryStatus}>Loading the inventory…</p>;
-  else if (error) body = <p className={`${styles.inventoryStatus} ${browserStyles.statusError}`} role="alert">{error.message}</p>;
-  // Eligibility changed since the sheet loaded, or access was revoked.
-  else if (!inventory) body = <p className={styles.inventoryStatus}>No inventory is available.</p>;
-  else if (editing) {
+  if (editing && (inventory !== null)) {
     body = (
       <InventoryEditor
         // A fresh draft from the saved list each time the editor opens or reloads.
         key={`${entityId}-${editorRun}`}
         entityId={entityId}
         scope={scope}
-        inventory={inventory}
-        onDone={() => setEditing(false)}
-        onReload={() => setEditorRun(run => run + 1)}
+        inventory={editing}
+        projection={inventory}
+        onDone={() => setEditing(null)}
+        onReload={() => {
+          if (!inventory) return;
+          setEditing(inventory);
+          setEditorRun(run => run + 1);
+        }}
       />
     );
-  } else {
+  } else if (isLoading) body = <p className={styles.inventoryStatus}>Loading the inventory…</p>;
+  else if (error) body = <p className={`${styles.inventoryStatus} ${browserStyles.statusError}`} role="alert">{error.message}</p>;
+  else if (!inventory) body = <p className={styles.inventoryStatus}>No inventory is available.</p>;
+  else {
     body = (
       <>
         <InventoryList items={inventory.items} canEdit={canEdit} />
         {canEdit && (
-          <button type="button" className={styles.inventoryAdd} onClick={() => setEditing(true)}>
+          <button type="button" className={styles.inventoryAdd} onClick={() => setEditing(inventory)}>
             <MdAdd aria-hidden="true" />
             Add item
           </button>
@@ -131,8 +138,8 @@ const InventoryLabel: React.FC<{ entry: DnD5eInventoryEntry; canEdit: boolean }>
   return (
     <>
       {entry.name}
-      {/* Only a GM learns that a link exists; the catalog item was deleted. */}
-      {canEdit && entry.itemId !== undefined && <span className={styles.inventoryNote}>Catalog item deleted</span>}
+      {canEdit && entry.itemId !== undefined && <span className={styles.inventoryNote}>{entry.catalogOutOfScope
+        ? "Catalog item is in another campaign" : "Catalog item deleted"}</span>}
     </>
   );
 };
@@ -166,6 +173,7 @@ type InventoryEditorProps = {
   entityId: number;
   scope: ItemMutationScope;
   inventory: DnD5eInventory;
+  projection: DnD5eInventory | undefined;
   onDone: () => void;
   /** Discard the draft and start again from the latest saved list. */
   onReload: () => void;
@@ -174,7 +182,7 @@ type InventoryEditorProps = {
 // Which row the catalog picker is choosing for; "new" adds a row from the catalog.
 type Picking = number | "new" | null;
 
-const InventoryEditor: React.FC<InventoryEditorProps> = ({ entityId, scope, inventory, onDone, onReload }) => {
+const InventoryEditor: React.FC<InventoryEditorProps> = ({ entityId, scope, inventory, projection, onDone, onReload }) => {
   const { items } = inventory;
   // Opened from "Add item": the saved items, then a blank row with the cursor in it.
   const nextKey = useRef(items.length + 1);
@@ -199,7 +207,7 @@ const InventoryEditor: React.FC<InventoryEditorProps> = ({ entityId, scope, inve
   useEffect(() => {
     firstBlankName.current?.focus();
   }, []);
-  const save = useSaveInventory(scope, entityId);
+  const save = useSaveInventory(entityId);
   const conflict = save.error instanceof InventoryConflictError ? save.error : null;
 
   const update = (key: number, patch: Partial<DraftRow>) =>
@@ -210,7 +218,7 @@ const InventoryEditor: React.FC<InventoryEditorProps> = ({ entityId, scope, inve
     setRows(current => current.map(row => (row.key === key ? { key: row.key, name: row.name, quantity: row.quantity, notes: row.notes } : row)));
 
   const pick = (item: ItemSummary) => {
-    const link = { itemId: item.id, item: linkFromSummary(item) };
+    const link = { itemId: item.id, item: linkFromSummary(item), catalogOutOfScope: undefined, pickedCampaign: scope.viewer.campaignId };
     if (picking === "new") {
       // Fill the trailing blank row if there is one, so the new item sits where Add item would put it.
       setRows(current => {
@@ -243,8 +251,9 @@ const InventoryEditor: React.FC<InventoryEditorProps> = ({ entityId, scope, inve
   };
   const submit = (expectedRevision: number) => {
     // The server validates and trims; a rejected list stays in the editor with its message.
-    save.mutate({ items: draft(), expectedRevision }, { onSuccess: onDone });
+    save.mutate({ replacement: { items: draft(), expectedRevision }, scope }, { onSuccess: onDone });
   };
+  const catalogById = new Map(projection?.items.map(entry => [entry.itemId, entry]));
 
   return (
     // noValidate: the server's message is the one shown for every rejected list, in the editor.
@@ -259,6 +268,7 @@ const InventoryEditor: React.FC<InventoryEditorProps> = ({ entityId, scope, inve
     >
       {rows.length === 0 && <p className={styles.inventoryStatus}>No items. Add one, or save an empty inventory.</p>}
       {rows.map((row, index) => {
+        const link = catalogById.get(row.itemId) ?? (row.pickedCampaign === scope.viewer.campaignId ? row : undefined);
         const label = `Item ${index + 1}`;
         const lower = label.toLowerCase();
         return (
@@ -291,8 +301,9 @@ const InventoryEditor: React.FC<InventoryEditorProps> = ({ entityId, scope, inve
             <div className={styles.inventoryRowLink}>
               {row.itemId !== undefined && (
                 <span>
-                  {row.item ? `Linked to ${row.item.name} (${row.item.source})` : "Linked to a deleted catalog item"}
-                  {row.item?.hidden && " · Hidden from players"}
+                  {link?.item ? `Linked to ${link.item.name} (${link.item.source})` : link?.catalogOutOfScope
+                    ? "Linked to a catalog item in another campaign" : link ? "Linked to a deleted catalog item" : "Catalog link"}
+                  {link?.item?.hidden && " · Hidden from players"}
                 </span>
               )}
               <button

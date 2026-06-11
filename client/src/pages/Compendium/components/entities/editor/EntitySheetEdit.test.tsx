@@ -7,7 +7,7 @@ import { validateDnD5eEntityWrite, type UpdateEntityRequest } from "shared/domai
 import { installLayoutApis, installMatchMedia, setViewportWidth } from "src/test/fakes/matchMedia.js";
 import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
-import { renderWithProviders, testUser } from "src/test/render.js";
+import { renderWithProviders, testUser, testCampaign } from "src/test/render.js";
 import { Compendium } from "../../Compendium.js";
 
 const template = (templateId: number, name: string, patch: Partial<DnD5eEntityDetails> = {}): DnD5eEntityDetails => ({
@@ -35,7 +35,6 @@ const toSummary = (entity: DnD5eEntityDetails): DnD5eEntitySummary => ({
   cr: entity.cr,
   creatureType: entity.creatureType,
   size: entity.size,
-  inParty: false,
   featuredNpc: false,
   source: entity.source,
   imported: entity.imported,
@@ -90,7 +89,7 @@ function serveCatalog(options: { failPut?: string } = {}) {
 const renderSheet = (id: number) => {
   localStorage.setItem("test-user-id", String(gm.id));
   localStorage.setItem("test-user-gm", "true");
-  return renderWithProviders(<Compendium />, { route: `/compendium?entity=${id}`, user: gm });
+  return renderWithProviders(<Compendium />, { route: `/compendium?entity=${id}`, user: gm, campaigns: [testCampaign()] });
 };
 
 const details = () => screen.getByLabelText("Entity details");
@@ -286,12 +285,12 @@ describe("sheet edit mode", () => {
     const scope = await startEditing(user, "Mara");
     expect(within(scope()).getByRole("checkbox", { name: /Featured NPC/ })).not.toBeChecked();
     expect(within(scope()).getByRole("checkbox", { name: /death saves/ })).toBeChecked();
-    expect(within(scope()).queryByRole("checkbox", { name: /Party member/ })).not.toBeInTheDocument();
     view.unmount();
 
+    // A PC has no behaviour settings: its party is chosen per campaign, on the Campaigns page.
     renderSheet(bram.templateId);
     const pcScope = await startEditing(user, "Bram");
-    expect(within(pcScope()).getByRole("checkbox", { name: /Party member/ })).toBeVisible();
+    expect(within(pcScope()).queryByRole("group", { name: "Behaviour settings" })).not.toBeInTheDocument();
     expect(within(pcScope()).queryByRole("checkbox", { name: /Featured NPC/ })).not.toBeInTheDocument();
     expect(within(pcScope()).queryByText("CR")).not.toBeInTheDocument();
   });

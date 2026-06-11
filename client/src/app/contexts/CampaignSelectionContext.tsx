@@ -31,6 +31,13 @@ export const CampaignSelectionProvider: React.FC<{ userId: number; children: Rea
   const navigate = useNavigate();
   const { data: campaigns, isLoading, error } = useCampaigns();
   const [storedId, setStoredId] = useState(() => readLastCampaign(userId));
+  // The router keys this provider by account; should the account change anyway, the stored choice
+  // is that account's.
+  const [storedFor, setStoredFor] = useState(userId);
+  if (storedFor !== userId) {
+    setStoredFor(userId);
+    setStoredId(readLastCampaign(userId));
+  }
 
   const route = parseEncounterPath(pathname);
   const urlId = route?.campaignId ?? null;
@@ -71,3 +78,26 @@ export function useCampaignSelection(): CampaignSelection {
   if (context === undefined) throw new Error("useCampaignSelection must be used within a CampaignSelectionProvider");
   return context;
 }
+
+/**
+ * For reads scoped to the selected campaign: its ID (null when none is selected), and whether the
+ * selection has resolved, so a read does not start without a campaign and then again with one.
+ * Outside a provider (a component rendered on its own, as some tests do) there is no campaign.
+ */
+export function useCampaignScope(): { ready: boolean; campaignId: number | null } {
+  const context = useContext(CampaignSelectionContext);
+  if (context === undefined) return { ready: true, campaignId: null };
+  return { ready: context.campaigns !== undefined || context.error !== null, campaignId: context.selected?.id ?? null };
+}
+
+/** The selected campaign, or null when none is selected or outside a provider. */
+export function useSelectedCampaign(): CampaignDTO | null {
+  return useContext(CampaignSelectionContext)?.selected ?? null;
+}
+
+/** The campaigns this account can open (none until loaded, or outside a provider). */
+export function useCampaignList(): CampaignDTO[] {
+  return useContext(CampaignSelectionContext)?.campaigns ?? EMPTY_CAMPAIGNS;
+}
+
+const EMPTY_CAMPAIGNS: CampaignDTO[] = [];

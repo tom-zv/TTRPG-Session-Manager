@@ -31,6 +31,9 @@ router.put("/:id", requireGm, trimBodyStrings, itemController.updateItem);
 // PUT /items/:id/visibility - Hide or show an item to players (body: ItemVisibilityInput)
 router.put("/:id/visibility", requireGm, itemController.setItemVisibility);
 
+// PUT /items/:id/campaigns - Every campaign or only the listed ones (body: ItemCampaignsInput)
+router.put("/:id/campaigns", requireGm, itemController.setItemCampaigns);
+
 // DELETE /items/:id - Soft-delete an item. Inventories keep their rows.
 router.delete("/:id", requireGm, itemController.deleteItem);
 

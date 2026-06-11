@@ -10,7 +10,6 @@ const FOR_NPC: readonly SettingPath[] = [
   { group: "compendium", key: "featured", ...ENTITY_SETTINGS.compendium.featured },
   { group: "combat", key: "deathSaves", ...ENTITY_SETTINGS.combat.deathSaves },
 ];
-const FOR_PC: readonly SettingPath[] = [{ group: "party", key: "member", ...ENTITY_SETTINGS.party.member }];
 
 const readFlag = (settings: EntitySettings | undefined, { group, key }: SettingPath): boolean =>
   (settings?.[group] as Record<string, boolean | undefined> | undefined)?.[key] === true;
@@ -22,7 +21,8 @@ const readFlag = (settings: EntitySettings | undefined, { group, key }: SettingP
 export const SettingsStrip: React.FC = () => {
   const edit = useActiveEdit();
   const { role, settings } = edit.draft;
-  const applicable = role === "npc" ? FOR_NPC : role === "pc" ? FOR_PC : [];
+  // PCs have none: their party is chosen per campaign, on the Campaigns page.
+  const applicable = role === "npc" ? FOR_NPC : [];
   if (applicable.length === 0) return null;
 
   return (

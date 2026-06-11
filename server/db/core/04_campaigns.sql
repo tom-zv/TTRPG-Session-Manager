@@ -24,3 +24,19 @@ CREATE TABLE
     CONSTRAINT fk_campaign_members_campaign FOREIGN KEY (campaign_id) REFERENCES core.campaigns (id) ON DELETE CASCADE,
     CONSTRAINT fk_campaign_members_user FOREIGN KEY (user_id) REFERENCES core.users (id) ON DELETE CASCADE
   );
+
+-- The campaign's party: the player characters "Add party" puts in its encounters and its players
+-- open in My Characters. Independent of the roster: which accounts run a PC stays in
+-- core.user_entities, and a party PC whose controller is not a member is shown to nobody. Only a
+-- player character (dnd5e role 'pc') is added; reads skip a row whose entity has since changed role,
+-- and it counts again if the role changes back.
+CREATE TABLE
+  IF NOT EXISTS core.campaign_party (
+    campaign_id INT NOT NULL,
+    entity_id INT NOT NULL,
+    added_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (campaign_id, entity_id),
+    KEY idx_campaign_party_entity (entity_id),
+    CONSTRAINT fk_campaign_party_campaign FOREIGN KEY (campaign_id) REFERENCES core.campaigns (id) ON DELETE CASCADE,
+    CONSTRAINT fk_campaign_party_entity FOREIGN KEY (entity_id) REFERENCES core.entities (id) ON DELETE CASCADE
+  );

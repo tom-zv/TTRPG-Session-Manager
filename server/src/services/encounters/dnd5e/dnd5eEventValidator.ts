@@ -18,6 +18,7 @@ export function isDnD5eEvent(event: unknown): event is DnD5eEncounterEvent {
         (values.currentHp === undefined || nonNegative(values.currentHp));
     case "setHidden": return id(values.targetId) && typeof values.hidden === "boolean";
     case "removeEntity": return id(values.instanceId);
+    case "addParty": return Object.keys(values).length === 0;
     case "startCombat":
     case "endCombat":
     case "nextTurn":

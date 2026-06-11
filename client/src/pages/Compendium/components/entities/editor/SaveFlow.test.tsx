@@ -11,7 +11,7 @@ import {
 import { installLayoutApis, installMatchMedia, setViewportWidth } from "src/test/fakes/matchMedia.js";
 import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
-import { renderWithProviders, testUser } from "src/test/render.js";
+import { renderWithProviders, testUser, testCampaign } from "src/test/render.js";
 import { RouterProbe, currentUrl, go } from "src/test/routerProbe.js";
 import { Compendium } from "../../Compendium.js";
 
@@ -40,7 +40,6 @@ const toSummary = (entity: DnD5eEntityDetails): DnD5eEntitySummary => ({
   cr: entity.cr,
   creatureType: entity.creatureType,
   size: entity.size,
-  inParty: false,
   featuredNpc: entity.role === "npc" && entity.settings?.compendium?.featured === true,
   source: entity.source,
   page: entity.page,
@@ -140,7 +139,7 @@ function serveCatalog(
 const render = (route: string) => {
   localStorage.setItem("test-user-id", String(gm.id));
   localStorage.setItem("test-user-gm", "true");
-  return renderWithProviders(<><Compendium /><RouterProbe /></>, { route, user: gm });
+  return renderWithProviders(<><Compendium /><RouterProbe /></>, { route, user: gm, campaigns: [testCampaign()] });
 };
 
 type User = ReturnType<typeof userEvent.setup>;

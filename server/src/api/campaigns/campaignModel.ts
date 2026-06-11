@@ -1,9 +1,10 @@
 import { ResultSetHeader, RowDataPacket } from "mysql2";
 import { corePool } from "src/db.js";
-import { CampaignDB, CampaignMemberDB, CampaignUpdateDB } from "./types.js";
+import { CampaignDB, CampaignMemberDB, CampaignPartyMemberDB, CampaignUpdateDB } from "./types.js";
 
 type CampaignRow = CampaignDB & RowDataPacket;
 type MemberRow = CampaignMemberDB & RowDataPacket;
+type PartyRow = CampaignPartyMemberDB & RowDataPacket;
 
 export async function insertCampaign(name: string, description: string | null, createdBy: number): Promise<number> {
   const [result] = await corePool.execute<ResultSetHeader>(
@@ -98,6 +99,71 @@ export async function removeMember(campaignId: number, userId: number): Promise<
   return result.affectedRows > 0;
 }
 
+/**
+ * The campaign's party: its player characters by name, each with the accounts that run it and
+ * whether they are on the roster. The party is a DnD5e notion (role 'pc'), the only system with
+ * entities; a row whose entity is no longer a PC is left out.
+ */
+export async function getParty(campaignId: number): Promise<CampaignPartyMemberDB[]> {
+  const [rows] = await corePool.execute<PartyRow[]>(
+    `SELECT p.entity_id, c.name,
+       (SELECT JSON_ARRAYAGG(JSON_OBJECT(
+          'userId', u.id,
+          'username', u.username,
+          'member', EXISTS (SELECT 1 FROM core.campaign_members m WHERE m.campaign_id = p.campaign_id AND m.user_id = u.id)))
+        FROM core.user_entities ue JOIN core.users u ON u.id = ue.user_id
+        WHERE ue.entity_id = p.entity_id) AS controllers
+     FROM core.campaign_party p
+     JOIN core.entities c ON c.id = p.entity_id
+     JOIN dnd5e.entities e ON e.id = p.entity_id
+     WHERE p.campaign_id = ? AND e.role = 'pc'
+     ORDER BY c.name, c.id`,
+    [campaignId],
+  );
+  return rows;
+}
+
+/** The entity's role, or null when there is no such entity. */
+export async function getEntityRole(entityId: number): Promise<string | null> {
+  const [rows] = await corePool.execute<RowDataPacket[]>(
+    "SELECT e.role FROM core.entities c JOIN dnd5e.entities e ON e.id = c.id WHERE c.id = ?",
+    [entityId],
+  );
+  return rows[0] ? String(rows[0].role) : null;
+}
+
+/** Resolve the party from the encounter's stored campaign. */
+export async function getEncounterPartyIds(encounterId: number): Promise<number[]> {
+  const [rows] = await corePool.execute<(RowDataPacket & { entity_id: number })[]>(
+    `SELECT p.entity_id
+     FROM core.encounters e
+     JOIN core.campaign_party p ON p.campaign_id = e.campaign_id
+     JOIN core.entities c ON c.id = p.entity_id
+     WHERE e.id = ?
+     ORDER BY c.name, c.id`,
+    [encounterId],
+  );
+  return rows.map(row => row.entity_id);
+}
+
+/** Adding a character already in the party changes nothing. */
+export async function addPartyMember(campaignId: number, entityId: number): Promise<void> {
+  await corePool.execute<ResultSetHeader>(
+    `INSERT INTO core.campaign_party (campaign_id, entity_id) VALUES (?, ?)
+     ON DUPLICATE KEY UPDATE added_at = added_at`,
+    [campaignId, entityId],
+  );
+}
+
+/** False when the character was not in the party. */
+export async function removePartyMember(campaignId: number, entityId: number): Promise<boolean> {
+  const [result] = await corePool.execute<ResultSetHeader>(
+    "DELETE FROM core.campaign_party WHERE campaign_id = ? AND entity_id = ?",
+    [campaignId, entityId],
+  );
+  return result.affectedRows > 0;
+}
+
 export default {
   insertCampaign,
   getCampaignById,
@@ -108,4 +174,8 @@ export default {
   getMembers,
   addMember,
   removeMember,
+  getParty,
+  getEntityRole,
+  addPartyMember,
+  removePartyMember,
 };

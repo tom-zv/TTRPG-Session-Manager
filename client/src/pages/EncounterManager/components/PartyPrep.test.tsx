@@ -1,0 +1,202 @@
+import { act, screen, waitFor, within } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
+import { http } from "msw";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import type { CampaignDTO, CampaignPartyMemberDTO } from "shared/DTO/campaigns/types.js";
+import type { DnD5eEncounterState, DnD5eEncounterSummary } from "shared/domain/encounters/dnd5e/encounter.js";
+import type { DnD5eEntityDetails, DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.js";
+import type { EncounterOperation } from "shared/sockets/encounters/types.js";
+import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
+import { json } from "src/test/msw/handlers.js";
+import { server } from "src/test/msw/server.js";
+import { renderWithProviders, testUser } from "src/test/render.js";
+import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
+import { installLayoutApis } from "src/test/fakes/matchMedia.js";
+import { AppRoutes } from "src/app/router.js";
+
+vi.mock("src/services/SocketService/socket.js", async () => (await import("src/test/fakes/socket.js")).socketModule);
+vi.mock("src/pages/SoundManager/components/SoundManager.js", () => ({ default: () => null }));
+vi.mock("src/pages/Compendium/components/Compendium.js", () => ({ Compendium: () => null }));
+
+const gm = testUser({ id: 1, username: "table-gm", isGm: true });
+const ashes: CampaignDTO = { id: 11, name: "Ashes", description: "" };
+const brine: CampaignDTO = { id: 12, name: "Brine", description: "" };
+
+const template = (templateId: number, name: string, role: DnD5eEntityDetails["role"], hp: number): DnD5eEntityDetails => ({
+  templateId, name, role, controllerUserIds: [], createdAt: "2026-01-01T00:00:00.000Z", source: "homebrew", imported: false,
+  locallyEdited: false, ac: 14, hp, speeds: { walk: 30 }, size: "medium", alignment: "neutral",
+  abilityScores: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 },
+});
+const bram = template(100, "Bram", "pc", 33);
+const aria = template(101, "Aria", "pc", 40);
+const cora = template(102, "Cora", "pc", 28);
+const goblin = template(103, "Goblin", "creature", 7);
+const TEMPLATES = [bram, aria, cora, goblin];
+const toSummary = (entity: DnD5eEntityDetails): DnD5eEntitySummary => ({
+  templateId: entity.templateId, name: entity.name, role: entity.role, hp: entity.hp, size: entity.size,
+  featuredNpc: false, source: entity.source, imported: false, locallyEdited: false,
+});
+const member = (entity: DnD5eEntityDetails): CampaignPartyMemberDTO => ({ entityId: entity.templateId, name: entity.name, controllers: [] });
+
+const ambush: DnD5eEncounterSummary = {
+  id: 301, campaignId: ashes.id, name: "Ambush at the ford", system: "dnd5e", description: "", status: "planned",
+  location: "", difficulty: "medium", createdAt: "2026-11-01T00:00:00.000Z", entityCount: 2,
+};
+
+/** Prep with a copy of Bram already placed, and a goblin. */
+const prep = (): DnD5eEncounterState => state(2, {
+  id: ambush.id,
+  version: 3,
+  phase: "setup",
+  entityStates: [
+    entity({ instanceId: 0, templateId: bram.templateId, maxHp: 33, currentHp: 21 }),
+    entity({ instanceId: 1, templateId: goblin.templateId, maxHp: 7, currentHp: 7 }),
+  ],
+});
+
+type Request = { encounterId: number; requestedEvents: { type: string; values: Record<string, unknown> }[] };
+const requests = () => fakeSocket("/encounter").emitsOf("encounter:request").map(([request]) => request as Request);
+
+beforeEach(() => {
+  installLayoutApis();
+  localStorage.setItem(`ttrpg.lastCampaign.${gm.id}`, String(ashes.id));
+  server.use(
+    http.get("/api/campaigns", () => json({ campaigns: [ashes, brine] })),
+    // Bram and Aria are Ashes' party; Cora is only in Brine's.
+    http.get("/api/campaigns/:id/party", ({ params }) =>
+      json({ party: Number(params.id) === ashes.id ? [member(aria), member(bram)] : [member(cora)] })),
+    http.get("/api/campaigns/:id/current-encounter", () => json({ encounter: null })),
+    http.get("/api/dnd5e/encounters/summaries", () => json({ encounters: [ambush] })),
+    http.get("/api/dnd5e/encounters/:id/details", () => json({ encounterDetails: ambush })),
+    http.get("/api/dnd5e/entities/summary", () => json({ entities: TEMPLATES.map(toSummary) })),
+    http.post("/api/dnd5e/entities/batch", () => json({ entities: TEMPLATES })),
+    http.get("/api/users", () => json({ users: [] })),
+  );
+  const socket = fakeSocket("/encounter");
+  socket.autoAck("campaign:watch", () => ({ success: true }));
+  socket.autoAck("encounter:leave", () => ({ success: true }));
+  socket.autoAck("encounter:join", () => ({ success: true, encounterState: prep() }));
+});
+
+afterEach(() => resetFakeSockets());
+
+const encounterPage = () => within(document.getElementById("encounter-manager-page")!);
+const addPartyButton = () => encounterPage().getByRole("button", { name: "+ Add party" });
+
+describe("Add party in GM prep", () => {
+  test("sends one party request while waiting and applies the returned additions", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<AppRoutes />, { route: `/encounter-manager/${ashes.id}/${ambush.id}`, user: gm, sessionToken: "gm-token" });
+    await waitFor(() => expect(document.getElementById("encounter-manager-page")).not.toBeNull());
+    expect(await encounterPage().findByRole("heading", { name: "Ambush at the ford" })).toBeInTheDocument();
+    await waitFor(() => expect(addPartyButton()).toBeEnabled());
+    expect(addPartyButton()).toHaveAttribute("title", "Add Aria");
+
+    await user.click(addPartyButton());
+    // The second click comes before the server's answer: nothing is sent again.
+    expect(addPartyButton()).toBeDisabled();
+    await user.click(addPartyButton());
+    expect(requests()).toEqual([expect.objectContaining({
+      encounterId: ambush.id,
+      requestedEvents: [{ type: "addParty", values: {} }],
+    })]);
+
+    const added: EncounterOperation = {
+      encounterId: ambush.id, operationId: "op-add-aria", version: 4, createdAt: "2026-11-29T00:00:00.000Z",
+      appliedEvents: [{ type: "addEntity", values: { templateId: aria.templateId, name: "Aria", hp: 40 } }],
+    };
+    await act(async () => {
+      const socket = fakeSocket("/encounter");
+      socket.serverEmit("encounter:operation", added);
+      socket.ack("encounter:request", { success: true });
+    });
+    await waitFor(() => expect(addPartyButton()).toHaveAttribute("title", "Every party member is already here."));
+    expect(addPartyButton()).toBeDisabled();
+    // Bram's existing copy is still the only one, with its HP; Cora (Brine's party) was never offered.
+    expect(encounterPage().getAllByRole("button", { name: /Bram/ }).filter(row => row.hasAttribute("aria-pressed"))).toHaveLength(1);
+    expect(encounterPage().queryByRole("button", { name: /Cora/ })).not.toBeInTheDocument();
+    expect(requests()).toHaveLength(1);
+  });
+
+  test("a refused party request can be retried in the same prep, including a repeated refusal", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<AppRoutes />, { route: `/encounter-manager/${ashes.id}/${ambush.id}`, user: gm, sessionToken: "gm-token" });
+    await waitFor(() => expect(addPartyButton()).toBeEnabled());
+    const socket = fakeSocket("/encounter");
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await user.click(addPartyButton());
+      expect(addPartyButton()).toBeDisabled();
+      await act(async () => socket.ack("encounter:request", { success: false, error: "Too many requests, slow down" }));
+      expect(await encounterPage().findByText(/Action failed/)).toBeInTheDocument();
+      expect(addPartyButton()).toBeEnabled();
+    }
+    await user.click(addPartyButton());
+    await act(async () => {
+      socket.serverEmit("encounter:operation", {
+        encounterId: ambush.id, operationId: "op-retry", version: 4, createdAt: "2026-11-29T00:00:00.000Z",
+        appliedEvents: [{ type: "addEntity", values: { templateId: aria.templateId, name: "Aria", hp: 40 } }],
+      });
+      socket.ack("encounter:request", { success: true });
+    });
+    expect(await encounterPage().findByRole("button", { name: /Initiative value Aria/ })).toBeInTheDocument();
+    expect(addPartyButton()).toBeDisabled();
+  });
+
+  test("a delayed add response does not restore a removed party member on the Campaigns card or in prep", async () => {
+    const user = userEvent.setup();
+    let ashesParty = [member(bram), member(cora)];
+    let putRead = false;
+    let releasePut!: () => void;
+    const heldPut = new Promise<void>(resolve => { releasePut = resolve; });
+    const url = `/api/campaigns/${ashes.id}/party`;
+    server.use(
+      http.get(url, () => json({ party: ashesParty })),
+      http.get("/api/campaigns/:id/members", () => json({ members: [] })),
+      http.get("/api/dnd5e/entities/summary", () =>
+        json({ entities: [...TEMPLATES.map(toSummary), { ...toSummary(bram), templateId: 104, name: "Dax" }] })),
+      http.put(`${url}/${aria.templateId}`, async () => {
+        ashesParty = [...ashesParty, member(aria)];
+        const stale = ashesParty;
+        putRead = true;
+        await heldPut;
+        return json({ party: stale });
+      }),
+      http.delete(`${url}/${cora.templateId}`, () => {
+        ashesParty = ashesParty.filter(current => current.entityId !== cora.templateId);
+        return new Response(null, { status: 204 });
+      }),
+    );
+    renderWithProviders(<AppRoutes />, { route: "/campaigns", user: gm, sessionToken: "gm-token" });
+    const party = within(await screen.findByRole("region", { name: "Ashes party" }));
+    const picker = party.getByRole("combobox", { name: /Add character/ });
+    const removal = { name: /Remove Cora/ };
+    await party.findByRole("button", removal);
+    await waitFor(() => expect(picker).toBeEnabled());
+    try {
+      await user.selectOptions(picker, String(aria.templateId));
+      await waitFor(() => expect(putRead).toBe(true));
+      await user.click(party.getByRole("button", removal));
+      await waitFor(() => expect(party.queryByRole("button", removal)).not.toBeInTheDocument());
+    } finally {
+      releasePut();
+    }
+    await waitFor(() => expect(picker).toBeEnabled());
+    expect(party.queryByRole("button", removal)).not.toBeInTheDocument();
+    expect(party.getByRole("button", { name: /Remove Aria/ })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("link", { name: "Encounter Manager" }));
+    await user.click(await encounterPage().findByRole("button", { name: "Open" }));
+    await waitFor(() => expect(addPartyButton()).toHaveAttribute("title", "Add Aria"));
+  });
+
+  test("a campaign without a party offers nothing to add and says where to set one up", async () => {
+    server.use(http.get("/api/campaigns/:id/party", () => json({ party: [] })));
+    renderWithProviders(<AppRoutes />, { route: `/encounter-manager/${ashes.id}/${ambush.id}`, user: gm, sessionToken: "gm-token" });
+    await waitFor(() => expect(document.getElementById("encounter-manager-page")).not.toBeNull());
+    expect(await encounterPage().findByRole("heading", { name: "Ambush at the ford" })).toBeInTheDocument();
+
+    await waitFor(() => expect(addPartyButton()).toHaveAttribute("title", expect.stringContaining("Campaigns page")));
+    expect(addPartyButton()).toBeDisabled();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+});

@@ -8,7 +8,7 @@ import { dnd5ePool } from '../../../src/db.js';
 import { import5eToolsItems } from '../../../src/services/5etools/5eToolsItemImportService.js';
 import { buildItemImportPlan } from '../../../src/utils/5etools/item-transformer.js';
 import { itemSources } from '../../fixtures/5eToolsItems.js';
-import { createGm, createPlayer } from '../../support/factories.js';
+import { createCampaign, createGm, createPlayer } from '../../support/factories.js';
 import { asToken, createHttpAgent } from '../../support/http.js';
 
 type NewEntity = Omit<DnD5eEntityDetails, 'templateId' | 'createdAt' | EntityProvenanceField>;
@@ -25,7 +25,9 @@ const entity = (name: string, patch: Partial<NewEntity> = {}): NewEntity => ({
   ...patch,
 });
 
-const homebrew = (name: string): ItemInput => ({
+// In every campaign and shown; PUT ignores the placement.
+const homebrew = (name: string): ItemInput & { placement: { campaignIds: number[] | null; hidden: boolean } } => ({
+  placement: { campaignIds: null, hidden: false },
   name,
   source: 'HB',
   category: 'wondrous item',
@@ -45,20 +47,23 @@ async function setup() {
     ((await asToken(http.post('/api/dnd5e/entities'), gm.token).send({ data }).expect(201)).body as { entity: DnD5eEntityDetails }).entity;
   const bram = await create(entity('Bram'));
   await asToken(http.put(`/api/dnd5e/entities/${bram.templateId}/controllers`), gm.token).send({ userIds: [player.user.id] }).expect(200);
+  // The player reads Bram's inventory as their character in this campaign's party.
+  const campaign = await createCampaign(gm.user, { members: [player.user, other.user] });
+  await asToken(http.put(`/api/campaigns/${campaign.id}/party/${bram.templateId}`), gm.token).expect(200);
 
   const createItem = async (name: string): Promise<Item> =>
     ((await asToken(http.post('/api/dnd5e/items'), gm.token).send(homebrew(name)).expect(201)).body as { item: Item }).item;
   const hide = (id: number, hidden = true) =>
-    asToken(http.put(`/api/dnd5e/items/${id}/visibility`), gm.token).send({ hidden }).expect(200);
+    asToken(http.put(`/api/dnd5e/items/${id}/visibility`), gm.token).send({ scope: 'library', hidden }).expect(200);
   const removeItem = (id: number) => asToken(http.delete(`/api/dnd5e/items/${id}`), gm.token).expect(204);
 
   const url = (id: number) => `/api/dnd5e/entities/${id}/inventory`;
-  const read = (token: string, id = bram.templateId) => asToken(http.get(url(id)), token);
+  const read = (token: string, id = bram.templateId) => asToken(http.get(`${url(id)}?campaignId=${campaign.id}`), token);
   const readBody = async (token: string, id = bram.templateId) => (await read(token, id).expect(200)).body as DnD5eInventory;
   const replace = (body: unknown, id = bram.templateId, token = gm.token) => asToken(http.put(url(id)), token).send(body as object);
   const append = (body: unknown, id = bram.templateId, token = gm.token) => asToken(http.post(`${url(id)}/items`), token).send(body as object);
 
-  return { http, gm, player, other, bram, create, createItem, hide, removeItem, read, readBody, replace, append };
+  return { http, gm, player, other, bram, campaign, url, create, createItem, hide, removeItem, read, readBody, replace, append };
 }
 
 // Import the fixture catalog and find an item by name and source, as the GM sees it.
@@ -391,5 +396,59 @@ describe('revision-checked replacement', () => {
 
     await asToken(http.put(`/api/dnd5e/entities/${bram.templateId}`), gm.token).send({ data: { ...bram, ac: 18 } }).expect(200);
     expect(await readBody(gm.token)).toEqual({ items: [{ name: 'Rope', quantity: 1 }], revision: 1 });
+  });
+});
+
+describe('campaign-scoped catalog links', () => {
+  test('GM reads and write responses reflect each campaign, and players see saved labels for unavailable links', async () => {
+    const { http, gm, player, bram, campaign: ashes, url, createItem, replace } = await setup();
+    // Bram is in the party of both campaigns, so his player reads his inventory in either.
+    const brine = await createCampaign(gm.user, { name: 'Brine', members: [player.user] });
+    await asToken(http.put(`/api/campaigns/${brine.id}/party/${bram.templateId}`), gm.token).expect(200);
+    const lantern = await createItem('Whispering Lantern');
+    const ashenKey = ((await asToken(http.post(`/api/dnd5e/items?campaignId=${ashes.id}`), gm.token)
+      .send({ ...homebrew('Ashen Key'), placement: { campaignIds: [ashes.id], hidden: false } }).expect(201)).body as { item: Item }).item;
+    // Brine hides the shared lantern; the key is listed for Ashes only.
+    await asToken(http.put(`/api/dnd5e/items/${lantern.id}/visibility?campaignId=${brine.id}`), gm.token)
+      .send({ scope: 'campaign', hidden: true }).expect(200);
+    await replace({ items: [
+      { name: 'Old lamp', quantity: 1, itemId: lantern.id },
+      { name: 'Small key', quantity: 1, notes: 'From the warden', itemId: ashenKey.id },
+    ] }).expect(200);
+
+    const readIn = async (campaignId: number) =>
+      ((await asToken(http.get(`${url(bram.templateId)}?campaignId=${campaignId}`), player.token).expect(200)).body as DnD5eInventory).items;
+    expect(await readIn(ashes.id)).toEqual([
+      { name: 'Old lamp', quantity: 1, itemId: lantern.id, item: { name: 'Whispering Lantern', source: 'HB' } },
+      { name: 'Small key', quantity: 1, notes: 'From the warden', itemId: ashenKey.id, item: { name: 'Ashen Key', source: 'HB' } },
+    ]);
+    expect(await readIn(brine.id)).toEqual([
+      { name: 'Old lamp', quantity: 1 },
+      { name: 'Small key', quantity: 1, notes: 'From the warden' },
+    ]);
+
+    const gmInventory = (campaignId: number) => `${url(bram.templateId)}?campaignId=${campaignId}`;
+    const rows = [
+      { name: 'Old lamp', quantity: 1, itemId: lantern.id },
+      { name: 'Small key', quantity: 1, notes: 'From the warden', itemId: ashenKey.id },
+    ];
+    const lamp = { name: 'Whispering Lantern', source: 'HB' };
+    const key = { name: 'Ashen Key', source: 'HB' };
+    const inAshes = [{ ...rows[0], item: lamp }, { ...rows[1], item: key }];
+    const inBrine = [{ ...rows[0], item: { ...lamp, hidden: true } }, { ...rows[1], catalogOutOfScope: true }];
+    expect((await asToken(http.get(gmInventory(ashes.id)), gm.token).expect(200)).body.items).toEqual(inAshes);
+    expect((await asToken(http.get(gmInventory(brine.id)), gm.token).expect(200)).body.items).toEqual(inBrine);
+    expect((await asToken(http.get(url(bram.templateId)), gm.token).expect(200)).body.items)
+      .toEqual([inAshes[0], inBrine[1]]);
+
+    const changed = { ...rows[1], quantity: 2 };
+    const saved = await asToken(http.put(gmInventory(brine.id)), gm.token).send({ items: [rows[0], changed], expectedRevision: 1 }).expect(200);
+    expect(saved.body).toEqual({ revision: 2, items: [inBrine[0], { ...inBrine[1], quantity: 2 }] });
+    const rejected = await asToken(http.put(gmInventory(brine.id)), gm.token).send({ items: [], expectedRevision: 1 }).expect(409);
+    expect(rejected.body).toMatchObject(saved.body);
+    expect((await asToken(http.get(gmInventory(ashes.id)), gm.token).expect(200)).body.items[1]).toEqual({ ...changed, item: key });
+    const appended = await asToken(http.post(`${url(bram.templateId)}/items?campaignId=${ashes.id}`), gm.token)
+      .send({ itemId: ashenKey.id, quantity: 1 }).expect(201);
+    expect(appended.body.items[2]).toEqual({ name: 'Ashen Key', quantity: 1, itemId: ashenKey.id, item: key });
   });
 });

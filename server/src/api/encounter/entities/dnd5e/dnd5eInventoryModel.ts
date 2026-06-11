@@ -13,7 +13,7 @@ import type {
   InventoryReplaceResult as EntityInventoryReplaceResult,
   InventoryViewer,
 } from "../entityModel.js";
-import { ASSIGNED_PC_WHERE, HAS_INVENTORY_SQL } from "./dnd5eEntityModel.js";
+import { PARTY_CHARACTER_WHERE, HAS_INVENTORY_SQL } from "./dnd5eEntityModel.js";
 
 // ─── Inventory ────────────────────────────────────────────────────────────────
 // The JSON column dnd5e.entities.inventory and its counter inventory_revision. They are kept out of
@@ -21,18 +21,17 @@ import { ASSIGNED_PC_WHERE, HAS_INVENTORY_SQL } from "./dnd5eEntityModel.js";
 // reads carry no gear and a full template save never replaces it.
 //
 // Rows may link a dnd5e.items catalog item. Every read adds what the viewer may know of it:
-// - a player gets `itemId` and `item` only while the item is visible (not deleted, not hidden,
-//   and its family neither), and otherwise just the saved name, quantity and notes;
-// - a GM always gets `itemId`, and `item` unless the item (or its family) is deleted. A deleted
-//   link stays stored as history and reads as the saved name.
+// - a player gets `itemId` and `item` only while the item is visible in the campaign of the read
+//   (not deleted, in every campaign or listed for that one, not hidden there, and its family neither; see
+//   itemModel.ts), and otherwise just the saved name, quantity and notes;
+// - a GM always gets `itemId`. Out-of-campaign and deleted links read as the saved name and stay
+//   editable. Links available in this scope show its effective hidden flag.
 //
 // Writes lock the entity row FOR UPDATE, then share-lock the linked catalog rows. Item writers lock
 // only catalog rows, so the order cannot deadlock, and appends and replacements on one entity serialize.
 
 
-const GM: InventoryViewer = { isGm: true, assignedUserId: null };
-
-type CatalogLink = { id: number; name: string; source: string; concrete: boolean; hidden: boolean; deleted: boolean };
+type CatalogLink = { id: number; name: string; source: string; concrete: boolean; hidden: boolean; deleted: boolean; inScope: boolean };
 
 type InventoryReplaceResult = EntityInventoryReplaceResult<"dnd5e">;
 type InventoryAppendResult = EntityInventoryAppendResult<"dnd5e">;
@@ -43,18 +42,28 @@ function readInventoryColumn(value: unknown): DnD5eInventoryItem[] {
   return parsed === null || parsed === undefined ? [] : validateInventory(parsed);
 }
 
-// The linked catalog rows, keyed by ID. `lock` share-locks them (and their families) for a write.
-async function fetchCatalogLinks(db: PoolConnection, ids: number[], lock: boolean): Promise<Map<number, CatalogLink>> {
+// The linked catalog rows, keyed by ID, as `campaignId` sees them (null: the library defaults).
+// `lock` share-locks the items and their families for a write.
+async function fetchCatalogLinks(
+  db: PoolConnection,
+  ids: number[],
+  lock: boolean,
+  campaignId: number | null
+): Promise<Map<number, CatalogLink>> {
   const unique = [...new Set(ids)];
   if (unique.length === 0) return new Map();
   const [rows] = await db.execute<RowDataPacket[]>(
     `SELECT i.id, i.name, i.source, i.kind,
-            (i.is_hidden = 1 OR COALESCE(f.is_hidden, 0) = 1) AS hidden,
+            (COALESCE(iv.is_hidden, i.is_hidden) = 1 OR COALESCE(fv.is_hidden, f.is_hidden, 0) = 1) AS hidden,
+            (i.availability = 'all' OR iv.item_id IS NOT NULL) AS in_scope,
             (i.deleted_at IS NOT NULL OR f.deleted_at IS NOT NULL) AS deleted
      FROM dnd5e.items i
+     CROSS JOIN (SELECT CAST(? AS SIGNED) AS id) cs
      LEFT JOIN dnd5e.items f ON f.id = i.family_id
-     WHERE i.id IN (${unique.map(() => "?").join(", ")})${lock ? " FOR SHARE" : ""}`,
-    unique
+     LEFT JOIN dnd5e.item_campaigns iv ON iv.item_id = i.id AND iv.campaign_id = cs.id
+     LEFT JOIN dnd5e.item_campaigns fv ON fv.item_id = f.id AND fv.campaign_id = cs.id
+     WHERE i.id IN (${unique.map(() => "?").join(", ")})${lock ? " FOR SHARE OF i, f" : ""}`,
+    [campaignId, ...unique]
   );
   return new Map(rows.map(row => [row.id as number, {
     id: row.id as number,
@@ -63,6 +72,7 @@ async function fetchCatalogLinks(db: PoolConnection, ids: number[], lock: boolea
     concrete: row.kind === "concrete",
     hidden: Boolean(row.hidden),
     deleted: Boolean(row.deleted),
+    inScope: Boolean(row.in_scope),
   }]));
 }
 
@@ -75,15 +85,16 @@ function toEntries(items: DnD5eInventoryItem[], links: Map<number, CatalogLink>,
     const link = links.get(itemId);
     const available = link !== undefined && !link.deleted;
     if (!viewer.isGm) {
-      return available && !link.hidden ? { ...row, itemId, item: { name: link.name, source: link.source } } : row;
+      return available && link.inScope && !link.hidden ? { ...row, itemId, item: { name: link.name, source: link.source } } : row;
     }
     if (!available) return { ...row, itemId };
+    if (!link.inScope) return { ...row, itemId, catalogOutOfScope: true };
     return { ...row, itemId, item: { name: link.name, source: link.source, ...(link.hidden ? { hidden: true as const } : {}) } };
   });
 }
 
 async function project(db: PoolConnection, items: DnD5eInventoryItem[], revision: number, viewer: InventoryViewer, lock: boolean): Promise<DnD5eInventory> {
-  const links = await fetchCatalogLinks(db, linkedIds(items), lock);
+  const links = await fetchCatalogLinks(db, linkedIds(items), lock, viewer.isGm ? viewer.campaignId : viewer.party.campaignId);
   return { items: toEntries(items, links, viewer), revision };
 }
 
@@ -110,13 +121,13 @@ async function withConnection<T>(work: (connection: PoolConnection) => Promise<T
 
 /**
  * The inventory of an entity that has one, as the viewer may see it, or null when it is missing
- * or ineligible. A player (`assignedUserId`) qualifies only for a player character assigned to them.
+ * or ineligible. A player qualifies only for one of their characters in the campaign's party.
  */
 export async function getInventory(entityId: number, viewer: InventoryViewer): Promise<DnD5eInventory | null> {
-  const where = viewer.assignedUserId === null
+  const where = viewer.isGm
     ? `c.id = ? AND ${HAS_INVENTORY_SQL}`
-    : `c.id = ? AND ${ASSIGNED_PC_WHERE}`;
-  const params = viewer.assignedUserId === null ? [entityId] : [entityId, viewer.assignedUserId];
+    : `c.id = ? AND ${PARTY_CHARACTER_WHERE}`;
+  const params = viewer.isGm ? [entityId] : [entityId, viewer.party.userId, viewer.party.campaignId];
   return withConnection(async connection => {
     const [rows] = await connection.execute<RowDataPacket[]>(
       `SELECT e.inventory, COALESCE(e.inventory_revision, 0) AS revision
@@ -161,16 +172,18 @@ async function writeInventory(connection: PoolConnection, entityId: number, item
 export async function replaceInventory(
   entityId: number,
   items: DnD5eInventoryItem[],
-  expectedRevision: number | undefined
+  expectedRevision: number | undefined,
+  campaignId: number | null
 ): Promise<InventoryReplaceResult | null> {
   return withConnection(async connection => {
+    const gm: InventoryViewer = { isGm: true, campaignId };
     const stored = await lockInventory(connection, entityId);
     if (!stored) return null;
     if (expectedRevision !== undefined && expectedRevision !== stored.revision) {
-      return { status: "conflict", inventory: await project(connection, stored.items, stored.revision, GM, false) };
+      return { status: "conflict", inventory: await project(connection, stored.items, stored.revision, gm, false) };
     }
 
-    const links = await fetchCatalogLinks(connection, linkedIds(items), true);
+    const links = await fetchCatalogLinks(connection, linkedIds(items), true, campaignId);
     // A deleted item may stay linked only as often as the stored list already links it: rows can be
     // edited, moved or detached, but no new row may link it.
     const historical = new Map<number, number>();
@@ -188,7 +201,7 @@ export async function replaceInventory(
     }
 
     const revision = await writeInventory(connection, entityId, items);
-    return { status: "saved", inventory: { items: toEntries(items, links, GM), revision } };
+    return { status: "saved", inventory: { items: toEntries(items, links, gm), revision } };
   });
 }
 
@@ -197,12 +210,14 @@ export async function replaceInventory(
  * The item must be concrete and not deleted; hidden items may be given. Returns null for a missing
  * or ineligible entity.
  */
-export async function appendInventoryItem(entityId: number, append: DnD5eInventoryAppend): Promise<InventoryAppendResult | null> {
+export async function appendInventoryItem(
+  entityId: number, append: DnD5eInventoryAppend, campaignId: number | null
+): Promise<InventoryAppendResult | null> {
   return withConnection(async connection => {
     const stored = await lockInventory(connection, entityId);
     if (!stored) return null;
 
-    const [item] = (await fetchCatalogLinks(connection, [append.itemId], true)).values();
+    const [item] = (await fetchCatalogLinks(connection, [append.itemId], true, campaignId)).values();
     if (!item || item.deleted || !item.concrete) return { status: "itemUnavailable" };
     if (stored.items.length >= INVENTORY_LIMITS.items) return { status: "full" };
 
@@ -211,7 +226,7 @@ export async function appendInventoryItem(entityId: number, append: DnD5eInvento
       { name: item.name, quantity: append.quantity, ...(append.notes !== undefined ? { notes: append.notes } : {}), itemId: item.id },
     ];
     const revision = await writeInventory(connection, entityId, items);
-    return { status: "saved", inventory: await project(connection, items, revision, GM, true) };
+    return { status: "saved", inventory: await project(connection, items, revision, { isGm: true, campaignId }, true) };
   });
 }
 

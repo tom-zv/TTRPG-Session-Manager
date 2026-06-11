@@ -1,8 +1,9 @@
 import { describe, expect, test } from 'vitest';
 import type { DnD5eEntityDetails, DnD5eEntitySummary } from 'shared/domain/encounters/dnd5e/entity.js';
 import type { EntityProvenanceField } from 'shared/domain/encounters/dnd5e/entityValidation.js';
-import { createGm, createPlayer } from '../../support/factories.js';
+import { createCampaign, createGm, createPlayer } from '../../support/factories.js';
 import { asToken, createHttpAgent } from '../../support/http.js';
+import { dnd5ePool } from '../../../src/db.js';
 
 type NewEntity = Omit<DnD5eEntityDetails, 'templateId' | 'createdAt' | EntityProvenanceField>;
 
@@ -31,19 +32,34 @@ async function setup() {
   const assign = (entityId: number, userIds: number[]) =>
     asToken(http.put(`/api/dnd5e/entities/${entityId}/controllers`), gm.token).send({ userIds }).expect(200);
 
-  // The plan's cast: an assigned PC outside the party, an unassigned party PC, an assigned NPC.
+  // The plan's cast, all in Ashes' party except Dax and Mara: the player runs Bram, the PC Dax outside
+  // the party and the NPC Mara; the other player runs Aria. Both players are on the roster.
   const bram = await create(baseEntity('Bram', { role: 'pc', hp: 33 }));
-  const aria = await create(baseEntity('Aria', { role: 'pc', hp: 40, settings: { party: { member: true } } }));
+  const aria = await create(baseEntity('Aria', { role: 'pc', hp: 40 }));
+  const dax = await create(baseEntity('Dax', { role: 'pc', hp: 25 }));
   const mara = await create(baseEntity('Mara', { role: 'npc', cr: '2', creatureType: 'humanoid' }));
   await assign(bram.templateId, [player.user.id]);
+  await assign(dax.templateId, [player.user.id]);
   await assign(mara.templateId, [player.user.id]);
   await assign(aria.templateId, [other.user.id]);
+  const ashes = await createCampaign(gm.user, { name: 'Ashes', members: [player.user, other.user] });
+  const toParty = (campaignId: number, entityId: number) =>
+    asToken(http.put(`/api/campaigns/${campaignId}/party/${entityId}`), gm.token).expect(200);
+  const fromParty = (campaignId: number, entityId: number) =>
+    asToken(http.delete(`/api/campaigns/${campaignId}/party/${entityId}`), gm.token).expect(204);
+  for (const entity of [bram, aria]) await toParty(ashes.id, entity.templateId);
 
-  return { http, gm, player, other, bram, aria, mara, create };
+  // My Characters, by default in Ashes.
+  const mine = (token: string, campaignId = ashes.id) =>
+    asToken(http.get(`/api/dnd5e/entities/mine?campaignId=${campaignId}`), token);
+  const mineById = (token: string, id: number, campaignId = ashes.id) =>
+    asToken(http.get(`/api/dnd5e/entities/mine/${id}?campaignId=${campaignId}`), token);
+
+  return { http, gm, player, other, bram, aria, dax, mara, ashes, create, toParty, fromParty, mine, mineById };
 }
 
 describe('entity summaries', () => {
-  test('a created entity appears in the summary list with its type, size and party flags', async () => {
+  test('a created entity appears in the summary list with its type and size', async () => {
     const { http, gm, aria, create } = await setup();
     const goblin = await create(baseEntity('Goblin', { cr: '1/4', creatureType: 'humanoid', size: 'small', hp: 7 }));
 
@@ -57,13 +73,12 @@ describe('entity summaries', () => {
       cr: '1/4',
       creatureType: 'humanoid',
       size: 'small',
-      inParty: false,
       featuredNpc: false,
       source: 'homebrew',
       imported: false,
       locallyEdited: false,
     });
-    expect(summaries.find(item => item.templateId === aria.templateId)).toMatchObject({ role: 'pc', inParty: true, size: 'medium' });
+    expect(summaries.find(item => item.templateId === aria.templateId)).toMatchObject({ role: 'pc', size: 'medium' });
   });
 
   test('an update is reflected in the next summary read', async () => {
@@ -124,6 +139,23 @@ describe('featured NPCs', () => {
     expect(await summaryOf(http, gm.token, nyx.templateId)).toMatchObject({ featuredNpc: true });
   });
 
+  test('a stored setting the schema no longer has is left out of reads, so the template saves and copies as read', async () => {
+    const { http, gm, bram } = await setup();
+    await dnd5ePool.execute('UPDATE dnd5e.entities SET settings = ? WHERE id = ?',
+      [JSON.stringify({ party: { member: true }, combat: { deathSaves: true } }), bram.templateId]);
+
+    const read = (await asToken(http.get(`/api/dnd5e/entities/${bram.templateId}`), gm.token).expect(200)).body as { entity: DnD5eEntityDetails };
+    expect(read.entity.settings).toEqual({ combat: { deathSaves: true } });
+    await asToken(http.put(`/api/dnd5e/entities/${bram.templateId}`), gm.token).send({ data: read.entity }).expect(200);
+    // A copy is posted with the settings it was read with.
+    const copy: Record<string, unknown> = { ...read.entity, name: 'Bram copy' };
+    for (const key of ['templateId', 'createdAt', 'source', 'page', 'imported', 'locallyEdited', 'controllerUserIds']) delete copy[key];
+    await asToken(http.post('/api/dnd5e/entities'), gm.token).send({ data: copy }).expect(201);
+    const patched = await asToken(http.patch(`/api/dnd5e/entities/${bram.templateId}/settings`), gm.token)
+      .send({ combat: { deathSaves: false } }).expect(200);
+    expect(patched.body).toEqual({ settings: { combat: { deathSaves: false } } });
+  });
+
   test('a setting outside the schema is rejected', async () => {
     const { http, gm, mara } = await setup();
     const response = await asToken(http.put(`/api/dnd5e/entities/${mara.templateId}`), gm.token)
@@ -132,20 +164,22 @@ describe('featured NPCs', () => {
   });
 });
 
-describe('assigned player characters', () => {
-  test('a player lists exactly their assigned PCs, including one outside the party', async () => {
-    const { http, player, bram } = await setup();
+describe('My Characters', () => {
+  const ids = (response: { body: unknown }) => (response.body as { entities: DnD5eEntitySummary[] }).entities.map(item => item.templateId);
 
-    const response = await asToken(http.get('/api/dnd5e/entities/mine'), player.token).expect(200);
+  test("a player lists exactly the PCs they run in the campaign's party, not one outside it", async () => {
+    const { player, bram, mine } = await setup();
+
+    const response = await mine(player.token).expect(200);
     expect((response.body as { entities: DnD5eEntitySummary[] }).entities).toEqual([
-      expect.objectContaining({ templateId: bram.templateId, name: 'Bram', role: 'pc', inParty: false }),
+      expect.objectContaining({ templateId: bram.templateId, name: 'Bram', role: 'pc' }),
     ]);
   });
 
-  test('a player reads their assigned PC in the entity-detail shape', async () => {
-    const { http, player, bram } = await setup();
+  test('a player reads their party character in the entity-detail shape', async () => {
+    const { player, bram, mineById } = await setup();
 
-    const response = await asToken(http.get(`/api/dnd5e/entities/mine/${bram.templateId}`), player.token).expect(200);
+    const response = await mineById(player.token, bram.templateId).expect(200);
     expect((response.body as { entity: DnD5eEntityDetails }).entity).toMatchObject({
       templateId: bram.templateId,
       name: 'Bram',
@@ -155,54 +189,93 @@ describe('assigned player characters', () => {
     });
   });
 
-  test("an assigned NPC, another player's PC and a missing ID are the same 404", async () => {
-    const { http, player, aria, mara } = await setup();
+  test("an assigned NPC, the player's PC outside the party, another player's PC and a missing ID are the same 404", async () => {
+    const { player, aria, dax, mara, mineById } = await setup();
 
-    const responses = await Promise.all([mara.templateId, aria.templateId, 999_999].map(id =>
-      asToken(http.get(`/api/dnd5e/entities/mine/${id}`), player.token).expect(404)));
+    const responses = await Promise.all([mara.templateId, dax.templateId, aria.templateId, 999_999].map(id =>
+      mineById(player.token, id).expect(404)));
     const bodies = responses.map(response => response.body as unknown);
     expect(bodies[0]).toEqual({ message: expect.any(String) });
-    expect(bodies[1]).toEqual(bodies[0]);
-    expect(bodies[2]).toEqual(bodies[0]);
+    for (const body of bodies) expect(body).toEqual(bodies[0]);
   });
 
-  test('the other player sees only their own PC, and a GM with no assignments sees none', async () => {
-    const { http, gm, other, aria, bram } = await setup();
+  test('the other player sees only their own party character, and a GM who runs none sees none', async () => {
+    const { gm, other, aria, bram, mine, mineById } = await setup();
 
-    const mine = await asToken(http.get('/api/dnd5e/entities/mine'), other.token).expect(200);
-    expect((mine.body as { entities: DnD5eEntitySummary[] }).entities.map(item => item.templateId)).toEqual([aria.templateId]);
-    await asToken(http.get(`/api/dnd5e/entities/mine/${bram.templateId}`), other.token).expect(404);
+    expect(ids(await mine(other.token).expect(200))).toEqual([aria.templateId]);
+    await mineById(other.token, bram.templateId).expect(404);
+    expect(ids(await mine(gm.token).expect(200))).toEqual([]);
+  });
 
-    const gmMine = await asToken(http.get('/api/dnd5e/entities/mine'), gm.token).expect(200);
-    expect((gmMine.body as { entities: DnD5eEntitySummary[] }).entities).toEqual([]);
+  test("each campaign shows the player's characters in its own party; another campaign's direct link is a 404", async () => {
+    const { http, gm, player, bram, dax, ashes, toParty, mine, mineById } = await setup();
+    // The same account is in Brine too, where its character is Dax.
+    const brine = await createCampaign(gm.user, { name: 'Brine', members: [player.user] });
+    await toParty(brine.id, dax.templateId);
+
+    expect(ids(await mine(player.token, ashes.id).expect(200))).toEqual([bram.templateId]);
+    expect(ids(await mine(player.token, brine.id).expect(200))).toEqual([dax.templateId]);
+    await mineById(player.token, bram.templateId, brine.id).expect(404);
+    await mineById(player.token, dax.templateId, ashes.id).expect(404);
+    await asToken(http.get(`/api/dnd5e/entities/${bram.templateId}/inventory?campaignId=${brine.id}`), player.token).expect(404);
+    await asToken(http.get(`/api/dnd5e/entities/${dax.templateId}/inventory?campaignId=${brine.id}`), player.token).expect(200);
+  });
+
+  test('taking a character out of the party removes it from the list, its sheet and its inventory; adding it back restores them', async () => {
+    const { http, player, bram, ashes, toParty, fromParty, mine, mineById } = await setup();
+    const inventory = () => asToken(http.get(`/api/dnd5e/entities/${bram.templateId}/inventory?campaignId=${ashes.id}`), player.token);
+
+    await fromParty(ashes.id, bram.templateId);
+    expect(ids(await mine(player.token).expect(200))).toEqual([]);
+    await mineById(player.token, bram.templateId).expect(404);
+    await inventory().expect(404);
+
+    await toParty(ashes.id, bram.templateId);
+    expect(ids(await mine(player.token).expect(200))).toEqual([bram.templateId]);
+    await mineById(player.token, bram.templateId).expect(200);
+    await inventory().expect(200);
+  });
+
+  test('a campaign the player is not in is a 404 for every read, even for a character they run there', async () => {
+    const { http, gm, player, other, bram, ashes, mine, mineById } = await setup();
+    await asToken(http.delete(`/api/campaigns/${ashes.id}/members/${player.user.id}`), gm.token).expect(204);
+
+    await mine(player.token).expect(404);
+    await mineById(player.token, bram.templateId).expect(404);
+    await asToken(http.get(`/api/dnd5e/entities/${bram.templateId}/inventory?campaignId=${ashes.id}`), player.token).expect(404);
+    // The roster change touched nothing else: the party still holds Bram.
+    const party = await asToken(http.get(`/api/campaigns/${ashes.id}/party`), gm.token).expect(200);
+    expect((party.body as { party: { entityId: number }[] }).party.map(member => member.entityId)).toContain(bram.templateId);
+    expect(ids(await mine(other.token).expect(200))).toHaveLength(1);
   });
 
   test('unassigning a PC removes it from the list and its sheet', async () => {
-    const { http, gm, player, bram } = await setup();
+    const { http, gm, player, bram, mine, mineById } = await setup();
     await asToken(http.put(`/api/dnd5e/entities/${bram.templateId}/controllers`), gm.token).send({ userIds: [] }).expect(200);
 
-    const response = await asToken(http.get('/api/dnd5e/entities/mine'), player.token).expect(200);
-    expect((response.body as { entities: DnD5eEntitySummary[] }).entities).toEqual([]);
-    await asToken(http.get(`/api/dnd5e/entities/mine/${bram.templateId}`), player.token).expect(404);
+    expect(ids(await mine(player.token).expect(200))).toEqual([]);
+    await mineById(player.token, bram.templateId).expect(404);
   });
 
-  test('changing an assigned PC to an NPC removes it from the list and its sheet', async () => {
-    const { http, gm, player, bram } = await setup();
+  test('changing a party PC to an NPC removes it from the list and its sheet', async () => {
+    const { http, gm, player, bram, mine, mineById } = await setup();
     await asToken(http.put(`/api/dnd5e/entities/${bram.templateId}`), gm.token)
       .send({ data: { ...bram, role: 'npc' } })
       .expect(200);
 
-    const response = await asToken(http.get('/api/dnd5e/entities/mine'), player.token).expect(200);
-    expect((response.body as { entities: DnD5eEntitySummary[] }).entities).toEqual([]);
-    await asToken(http.get(`/api/dnd5e/entities/mine/${bram.templateId}`), player.token).expect(404);
+    expect(ids(await mine(player.token).expect(200))).toEqual([]);
+    await mineById(player.token, bram.templateId).expect(404);
   });
 
-  test('both reads need a signed-in user, and a malformed ID is a 400', async () => {
-    const { http, player, bram } = await setup();
+  test('both reads need a signed-in user and a campaign, and a malformed ID is a 400', async () => {
+    const { http, player, bram, mine, mineById } = await setup();
 
     expect((await http.get('/api/dnd5e/entities/mine')).status).toBe(401);
     expect((await http.get(`/api/dnd5e/entities/mine/${bram.templateId}`)).status).toBe(401);
-    expect((await asToken(http.get('/api/dnd5e/entities/mine/abc'), player.token)).status).toBe(400);
+    expect((await asToken(http.get('/api/dnd5e/entities/mine'), player.token)).status).toBe(400);
+    expect((await asToken(http.get(`/api/dnd5e/entities/mine/${bram.templateId}`), player.token)).status).toBe(400);
+    expect((await mineById(player.token, Number.NaN)).status).toBe(400);
+    expect((await mine(player.token, 999_999)).status).toBe(404);
   });
 });
 
@@ -213,7 +286,9 @@ describe('inventory', () => {
     { name: 'Potion of healing', quantity: 1 },
   ];
   type Http = ReturnType<typeof createHttpAgent>;
-  const read = (http: Http, token: string, id: number) => asToken(http.get(`/api/dnd5e/entities/${id}/inventory`), token);
+  // A player reads in Ashes; a GM's read ignores the campaign.
+  const read = (http: Http, token: string, id: number, campaignId?: number) =>
+    asToken(http.get(`/api/dnd5e/entities/${id}/inventory${campaignId === undefined ? '' : `?campaignId=${campaignId}`}`), token);
   const write = (http: Http, token: string, id: number, body: unknown) =>
     asToken(http.put(`/api/dnd5e/entities/${id}/inventory`), token).send(body as object);
 
@@ -232,20 +307,22 @@ describe('inventory', () => {
     expect((await read(http, gm.token, bram.templateId).expect(200)).body.items).toEqual(potions);
   });
 
-  test('the assigned player reads their PC inventory; another player and a player PUT cannot reach it', async () => {
-    const { http, gm, player, other, bram } = await setup();
+  test('the controlling player reads their party PC inventory; without the campaign, another player or a player PUT cannot reach it', async () => {
+    const { http, gm, player, other, bram, ashes } = await setup();
     await write(http, gm.token, bram.templateId, { items: potions }).expect(200);
 
-    expect((await read(http, player.token, bram.templateId).expect(200)).body.items).toEqual(potions);
-    const unassigned = await read(http, other.token, bram.templateId).expect(404);
-    const missing = await read(http, other.token, 999_999).expect(404);
+    expect((await read(http, player.token, bram.templateId, ashes.id).expect(200)).body.items).toEqual(potions);
+    const noCampaign = await read(http, player.token, bram.templateId).expect(404);
+    const unassigned = await read(http, other.token, bram.templateId, ashes.id).expect(404);
+    const missing = await read(http, other.token, 999_999, ashes.id).expect(404);
     expect(unassigned.body).toEqual(missing.body);
+    expect(noCampaign.body).toEqual(missing.body);
     await write(http, player.token, bram.templateId, { items: [] }).expect(403);
     expect((await read(http, gm.token, bram.templateId).expect(200)).body.items).toEqual(potions);
   });
 
   test('a featured NPC has an inventory for the GM only, even when the NPC is assigned to a player', async () => {
-    const { http, gm, player, mara } = await setup();
+    const { http, gm, player, mara, ashes } = await setup();
     await write(http, gm.token, mara.templateId, { items: potions }).expect(404);
 
     await asToken(http.put(`/api/dnd5e/entities/${mara.templateId}`), gm.token)
@@ -253,7 +330,7 @@ describe('inventory', () => {
     await write(http, gm.token, mara.templateId, { items: potions }).expect(200);
 
     expect((await read(http, gm.token, mara.templateId).expect(200)).body.items).toEqual(potions);
-    await read(http, player.token, mara.templateId).expect(404);
+    await read(http, player.token, mara.templateId, ashes.id).expect(404);
   });
 
   test('ordinary NPCs, creatures and missing entities have no inventory to read or write', async () => {
@@ -288,7 +365,7 @@ describe('inventory', () => {
   });
 
   test('removing Featured or the PC role hides the inventory, and restoring eligibility brings the same items back', async () => {
-    const { http, gm, player, bram, create } = await setup();
+    const { http, gm, player, bram, ashes, create } = await setup();
     const nyx = await create(baseEntity('Nyx', { role: 'npc', settings: { compendium: { featured: true } } }));
     await write(http, gm.token, nyx.templateId, { items: potions }).expect(200);
     await write(http, gm.token, bram.templateId, { items: potions.slice(0, 1) }).expect(200);
@@ -302,13 +379,13 @@ describe('inventory', () => {
     expect((await read(http, gm.token, nyx.templateId).expect(200)).body.items).toEqual(potions);
 
     await save({ ...bram, role: 'creature' });
-    await read(http, player.token, bram.templateId).expect(404);
+    await read(http, player.token, bram.templateId, ashes.id).expect(404);
     await save(bram);
-    expect((await read(http, player.token, bram.templateId).expect(200)).body.items).toEqual(potions.slice(0, 1));
+    expect((await read(http, player.token, bram.templateId, ashes.id).expect(200)).body.items).toEqual(potions.slice(0, 1));
   });
 
   test('a full template save keeps the inventory, and template reads carry no inventory', async () => {
-    const { http, gm, player, bram } = await setup();
+    const { http, gm, player, bram, mineById } = await setup();
     await write(http, gm.token, bram.templateId, { items: potions }).expect(200);
 
     const updated = await asToken(http.put(`/api/dnd5e/entities/${bram.templateId}`), gm.token)
@@ -321,7 +398,7 @@ describe('inventory', () => {
       await asToken(http.get(`/api/dnd5e/entities/${bram.templateId}`), gm.token).expect(200),
       await asToken(http.post('/api/dnd5e/entities/batch'), gm.token).send({ entityIds: [bram.templateId] }).expect(200),
       await asToken(http.get('/api/dnd5e/entities/summary'), gm.token).expect(200),
-      await asToken(http.get(`/api/dnd5e/entities/mine/${bram.templateId}`), player.token).expect(200),
+      await mineById(player.token, bram.templateId).expect(200),
     ];
     for (const response of reads) {
       expect(JSON.stringify(response.body)).not.toContain('Potion of healing');

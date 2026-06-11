@@ -1,4 +1,5 @@
 import { corePool } from "src/db.js";
+import type { PartyCharacterScope } from "./types.js";
 import type { DnD5eEntityDB, DnD5eEntitySummaryDB, DnD5eEntityUpdateDB, DnD5eEntityWriteDB } from "./dnd5e/types.js";
 import { ExecuteValues, ResultSetHeader, RowDataPacket } from "mysql2";
 import type { PoolConnection } from "mysql2/promise";
@@ -30,8 +31,11 @@ export type EntityInventoryAppend<T extends SystemType> =
   T extends "dnd5e" ? DnD5eInventoryAppend
   : never;
 
-/** Who reads an inventory: GMs see hidden catalog items; a player reads only assigned characters. */
-export type InventoryViewer = { isGm: boolean; assignedUserId: number | null };
+/**
+ * Who reads an inventory: GMs read every eligible inventory and see hidden catalog items; a player
+ * reads only their characters in the party of the campaign they are in.
+ */
+export type InventoryViewer = { isGm: true; campaignId: number | null } | { isGm: false; party: PartyCharacterScope };
 
 export type InventoryReplaceResult<T extends SystemType> =
   | { status: "saved"; inventory: EntityInventory<T> }
@@ -165,26 +169,26 @@ async function getEntitySummaries<T extends SystemType>(
 
 }
 
-async function getAssignedPcSummaries<T extends SystemType>(
+async function getPartyCharacterSummaries<T extends SystemType>(
   system: T,
-  userId: number
+  scope: PartyCharacterScope
 ): Promise<EntitySummaryDB<T>[]> {
   switch (system) {
     case "dnd5e":
-      return (await dnd5eModel.getAssignedPcSummaries(userId)) as EntitySummaryDB<T>[];
+      return (await dnd5eModel.getPartyCharacterSummaries(scope)) as EntitySummaryDB<T>[];
     default:
       throw new ValidationError(`Unsupported system: ${String(system)}`);
   }
 }
 
-async function getAssignedPcById<T extends SystemType>(
+async function getPartyCharacterById<T extends SystemType>(
   system: T,
-  userId: number,
+  scope: PartyCharacterScope,
   entityId: number
 ): Promise<EntityDB<T> | null> {
   switch (system) {
     case "dnd5e":
-      return (await dnd5eModel.getAssignedPcById(userId, entityId)) as EntityDB<T> | null;
+      return (await dnd5eModel.getPartyCharacterById(scope, entityId)) as EntityDB<T> | null;
     default:
       throw new ValidationError(`Unsupported system: ${String(system)}`);
   }
@@ -207,11 +211,12 @@ async function replaceInventory<T extends SystemType>(
   system: T,
   entityId: number,
   items: EntityInventoryItem<T>[],
-  expectedRevision: number | undefined
+  expectedRevision: number | undefined,
+  campaignId: number | null
 ): Promise<InventoryReplaceResult<T> | null> {
   switch (system) {
     case "dnd5e":
-      return (await dnd5eInventoryModel.replaceInventory(entityId, items, expectedRevision)) as InventoryReplaceResult<T> | null;
+      return (await dnd5eInventoryModel.replaceInventory(entityId, items, expectedRevision, campaignId)) as InventoryReplaceResult<T> | null;
     default:
       throw new ValidationError(`Unsupported system: ${String(system)}`);
   }
@@ -220,11 +225,12 @@ async function replaceInventory<T extends SystemType>(
 async function appendInventoryItem<T extends SystemType>(
   system: T,
   entityId: number,
-  append: EntityInventoryAppend<T>
+  append: EntityInventoryAppend<T>,
+  campaignId: number | null
 ): Promise<InventoryAppendResult<T> | null> {
   switch (system) {
     case "dnd5e":
-      return (await dnd5eInventoryModel.appendInventoryItem(entityId, append)) as InventoryAppendResult<T> | null;
+      return (await dnd5eInventoryModel.appendInventoryItem(entityId, append, campaignId)) as InventoryAppendResult<T> | null;
     default:
       throw new ValidationError(`Unsupported system: ${String(system)}`);
   }
@@ -352,8 +358,8 @@ export default {
   getEntitiesByIds,
   getAllEntities,
   getEntitySummaries,
-  getAssignedPcSummaries,
-  getAssignedPcById,
+  getPartyCharacterSummaries,
+  getPartyCharacterById,
   getInventory,
   replaceInventory,
   appendInventoryItem,

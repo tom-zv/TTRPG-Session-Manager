@@ -1,5 +1,12 @@
-import type { CampaignDTO, CampaignMemberDTO, CurrentEncounterDTO } from "shared/DTO/campaigns/types.js";
-import type { CampaignDB, CampaignMemberDB } from "src/api/campaigns/types.js";
+import type {
+  CampaignDTO,
+  CampaignMemberDTO,
+  CampaignPartyControllerDTO,
+  CampaignPartyMemberDTO,
+  CurrentEncounterDTO,
+} from "shared/DTO/campaigns/types.js";
+import type { CampaignDB, CampaignMemberDB, CampaignPartyMemberDB } from "src/api/campaigns/types.js";
+import { isPlainObject } from "shared/domain/encounters/settings.js";
 import type { EncounterDB } from "src/api/encounter/encounters/types.js";
 
 const toIso = (value: string | Date): string => (value instanceof Date ? value.toISOString() : value);
@@ -19,6 +26,19 @@ export function campaignMemberToDto(member: CampaignMemberDB): CampaignMemberDTO
     username: member.username,
     addedAt: toIso(member.added_at),
   };
+}
+
+function readControllers(value: unknown): CampaignPartyControllerDTO[] {
+  const parsed: unknown = typeof value === "string" ? JSON.parse(value) : value;
+  if (!Array.isArray(parsed)) return [];
+  return parsed
+    .filter(isPlainObject)
+    .map((row) => ({ userId: Number(row.userId), username: String(row.username), member: Boolean(row.member) }))
+    .sort((a, b) => a.username.localeCompare(b.username));
+}
+
+export function campaignPartyMemberToDto(member: CampaignPartyMemberDB): CampaignPartyMemberDTO {
+  return { entityId: member.entity_id, name: member.name, controllers: readControllers(member.controllers) };
 }
 
 /** An encounter as its campaign's players see it: no GM notes. */

@@ -23,8 +23,8 @@ const entity = (templateId: number, name: string, patch: Partial<DnD5eEntitySumm
 
 const mara = entity(1, "Mara", { role: "npc", featuredNpc: true, cr: "2", creatureType: "humanoid", hp: 27 });
 const maraTwin = entity(2, "Mara", { role: "npc", cr: "2", creatureType: "humanoid", hp: 27 });
-const aria = entity(3, "Aria", { role: "pc", inParty: true, hp: 40 });
-const bram = entity(4, "Bram", { role: "pc", inParty: false, hp: 33 });
+const aria = entity(3, "Aria", { role: "pc", hp: 40 });
+const bram = entity(4, "Bram", { role: "pc", hp: 33 });
 const rat = entity(5, "Rat", { cr: "0", creatureType: "beast", size: "tiny", hp: 1 });
 const goblin = entity(6, "Goblin", { cr: "1/4", creatureType: "humanoid", size: "small", hp: 7 });
 const imp = entity(7, "Imp", { cr: "1/2", creatureType: "fiend", size: "tiny", hp: 10 });

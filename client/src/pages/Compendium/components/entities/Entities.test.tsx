@@ -5,6 +5,8 @@ import { beforeEach, describe, expect, test } from "vitest";
 import type { SpellSummary } from "shared/domain/dnd5e/spell.js";
 import type { DnD5eEntityDetails, DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.js";
 import { useAuth } from "src/app/contexts/AuthContext.js";
+import { useCampaignSelection } from "src/app/contexts/CampaignSelectionContext.js";
+import type { CampaignDTO } from "shared/DTO/campaigns/types.js";
 import type { User } from "src/api/types.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { apiError, json } from "src/test/msw/handlers.js";
@@ -42,7 +44,6 @@ const toSummary = (entity: DnD5eEntityDetails): DnD5eEntitySummary => ({
   cr: entity.cr,
   creatureType: entity.creatureType,
   size: entity.size,
-  inParty: entity.settings?.party?.member ?? false,
   featuredNpc: entity.role === "npc" && entity.settings?.compendium?.featured === true,
   source: entity.source,
   page: entity.page,
@@ -56,15 +57,15 @@ const magicMissile: SpellSummary = {
   classes: ["wizard"], damageTypes: ["force"], saves: [], aliases: [],
 };
 
-// The plan's cast: a PC assigned to the player but outside the party, a party PC assigned to no
-// one, and an NPC assigned to the player.
+// The plan's cast: a PC run by the player but outside Ashes' party, a party PC run by no one, and an
+// NPC assigned to the player. Which characters a player's My Characters answers with is set per test.
 const bram = template(11, "Bram", {
   role: "pc", hp: 33, ac: 16, hpFormula: "5d10 + 5", skills: { athletics: "+5" },
   abilityScores: { str: 10, dex: 14, con: 12, int: 8, wis: 10, cha: 10 },
   actions: [{ name: "Longsword", description: "Melee attack.", actionType: "action" }],
   spellcasting: [{ name: "Spellcasting", ability: "wis", saveDc: 13, descriptions: [], levels: [{ level: 1, slots: 2, spells: [{ name: "Magic Missile" }] }] }],
 });
-const aria = template(12, "Aria", { role: "pc", hp: 40, settings: { party: { member: true } } });
+const aria = template(12, "Aria", { role: "pc", hp: 40 });
 const mara = template(13, "Mara", {
   role: "npc", hp: 27, cr: "2", creatureType: "humanoid",
   actions: [{ name: "Scimitar", description: "Melee attack.", actionType: "action" }],
@@ -75,7 +76,15 @@ const TEMPLATES = [bram, aria, mara, goblin];
 const gm = testUser({ id: 1, username: "gm", isGm: true });
 const player = testUser({ id: 2, username: "player", isGm: false });
 const otherPlayer = testUser({ id: 3, username: "other", isGm: false });
-const gmViewer = { userId: gm.id, isGm: true };
+const ashes: CampaignDTO = { id: 21, name: "Ashes", description: "" };
+const brine: CampaignDTO = { id: 22, name: "Brine", description: "" };
+const gmViewer = { userId: gm.id, isGm: true, campaignId: ashes.id };
+/** Ashes' party as the GM reads it. */
+const ASHES_PARTY = [aria];
+
+/** My Characters as the server answers it: per campaign, the characters each user runs in its party. */
+type PartyCharacters = Record<number, DnD5eEntityDetails[]>;
+const campaignOf = (request: Request) => Number(new URL(request.url).searchParams.get("campaignId"));
 
 type Requests = { summaries: number; batches: number[][]; mine: number; mineDetails: number[] };
 
@@ -94,12 +103,13 @@ type InventoryServer = {
 };
 
 // The inventory endpoints as the server enforces them: GMs reach PCs and featured NPCs, players
-// only their assigned PCs. `templates` and `assigned` are read on each request, so tests can change them.
+// only their characters in the party of the `campaignId` they send (`assigned` for Ashes, `brineAssigned`
+// for Brine). The maps are read on each request, so tests can change them.
 // A PUT with a stale expectedRevision is a 409 carrying the stored list, as on the server.
 function serveInventory(
   templates: () => DnD5eEntityDetails[],
-  assigned: Record<number, DnD5eEntityDetails[]> = {},
-  options: { failSave?: string; holdSave?: Promise<void> } = {}
+  assigned: PartyCharacters = {},
+  options: { failSave?: string; holdSave?: Promise<void>; brineAssigned?: PartyCharacters } = {}
 ): InventoryServer {
   const inventory: InventoryServer = {
     stored: new Map(), revisions: new Map(), catalog: new Map(), reads: [], writes: [], holdReads: null,
@@ -112,8 +122,10 @@ function serveInventory(
   const signedIn = () => Number(localStorage.getItem("test-user-id"));
   // The role as the server knows it: one account can be a GM, then a player.
   const signedInAsGm = () => localStorage.getItem("test-user-gm") === "true";
-  const reachable = (id: number) => {
-    if (!signedInAsGm()) return (assigned[signedIn()] ?? []).some(entity => entity.templateId === id && entity.role === "pc");
+  const partyIn = (campaignId: number) =>
+    campaignId === ashes.id ? assigned : campaignId === brine.id ? options.brineAssigned ?? {} : {};
+  const reachable = (id: number, campaignId: number) => {
+    if (!signedInAsGm()) return (partyIn(campaignId)[signedIn()] ?? []).some(entity => entity.templateId === id && entity.role === "pc");
     const entity = templates().find(item => item.templateId === id);
     return entity !== undefined && (entity.role === "pc" || (entity.role === "npc" && entity.settings?.compendium?.featured === true));
   };
@@ -125,10 +137,10 @@ function serveInventory(
   });
   const body = (id: number) => ({ items: entries(id), revision: revision(id) });
   server.use(
-    http.get("/api/dnd5e/entities/:id/inventory", async ({ params }) => {
+    http.get("/api/dnd5e/entities/:id/inventory", async ({ params, request }) => {
       const id = Number(params.id);
       inventory.reads.push(id);
-      const response = reachable(id) ? json(body(id)) : json({ message: "Inventory not found" }, 404);
+      const response = reachable(id, campaignOf(request)) ? json(body(id)) : json({ message: "Inventory not found" }, 404);
       await inventory.holdReads;
       return response;
     }),
@@ -173,9 +185,11 @@ function serveItemSearch(items: ItemSummary[]) {
   return searches;
 }
 
-function serveCompendiumApi(assigned: Record<number, DnD5eEntityDetails[]>) {
+// `assigned` is My Characters in Ashes, `brineAssigned` in Brine.
+function serveCompendiumApi(assigned: PartyCharacters, brineAssigned: PartyCharacters = {}) {
   const requests: Requests = { summaries: 0, batches: [], mine: 0, mineDetails: [] };
   const signedIn = () => Number(localStorage.getItem("test-user-id"));
+  const partyIn = (campaignId: number) => campaignId === ashes.id ? assigned : campaignId === brine.id ? brineAssigned : {};
   server.use(
     http.get("/api/dnd5e/spells", () => json({ spells: [magicMissile] })),
     http.get("/api/dnd5e/spells/:id", () =>
@@ -189,17 +203,17 @@ function serveCompendiumApi(assigned: Record<number, DnD5eEntityDetails[]>) {
       requests.batches.push(entityIds);
       return json({ entities: TEMPLATES.filter(entity => entityIds.includes(entity.templateId)) });
     }),
-    http.get("/api/dnd5e/entities/mine", () => {
+    http.get("/api/dnd5e/entities/mine", ({ request }) => {
       requests.mine += 1;
-      return json({ entities: (assigned[signedIn()] ?? []).map(toSummary) });
+      return json({ entities: (partyIn(campaignOf(request))[signedIn()] ?? []).map(toSummary) });
     }),
-    http.get("/api/dnd5e/entities/mine/:id", ({ params }) => {
+    http.get("/api/dnd5e/entities/mine/:id", ({ params, request }) => {
       requests.mineDetails.push(Number(params.id));
-      const entity = (assigned[signedIn()] ?? []).find(item => item.templateId === Number(params.id));
+      const entity = (partyIn(campaignOf(request))[signedIn()] ?? []).find(item => item.templateId === Number(params.id));
       return entity ? json({ entity }) : json({ message: "Character not found" }, 404);
     })
   );
-  serveInventory(() => TEMPLATES, assigned);
+  serveInventory(() => TEMPLATES, assigned, { brineAssigned });
   return requests;
 }
 
@@ -226,16 +240,24 @@ const AccountSwitcher = ({ to }: { to: User }) => {
   );
 };
 
-const renderAs = (user: User, route: string, switchTo?: User) => {
+// The shell's campaign menu, reduced to one button per campaign.
+const CampaignMenu = () => {
+  const { campaigns, select } = useCampaignSelection();
+  return <>{campaigns?.map(campaign => <button key={campaign.id} type="button" onClick={() => select(campaign.id)}>Open {campaign.name}</button>)}</>;
+};
+
+// The account sees only Ashes unless `campaigns` says otherwise; a sole campaign is selected.
+const renderAs = (user: User, route: string, switchTo?: User, campaigns: CampaignDTO[] = [ashes]) => {
   localStorage.setItem("test-user-id", String(user.id));
   localStorage.setItem("test-user-gm", String(user.isGm));
   return renderWithProviders(
     <>
       <Compendium />
       <RouterProbe />
+      <CampaignMenu />
       {switchTo && <AccountSwitcher to={switchTo} />}
     </>,
-    { route, user }
+    { route, user, campaigns, party: { [ashes.id]: ASHES_PARTY.map(entity => ({ entityId: entity.templateId, name: entity.name, controllers: [] })) } }
   );
 };
 
@@ -289,7 +311,7 @@ describe("GM entity browser", () => {
     expect(names()).toHaveLength(4);
   });
 
-  test("a PC's sheet leads with template HP and spells, a Party badge only in the party; traits and actions open on request", async () => {
+  test("a PC's sheet leads with template HP and spells, a Party badge only in the selected campaign's party; traits and actions open on request", async () => {
     const user = userEvent.setup();
     serveCompendiumApi({});
     renderAs(gm, `/compendium?entity=${bram.templateId}`);
@@ -313,7 +335,9 @@ describe("GM entity browser", () => {
     await user.click(facts.getByText("Traits and actions"));
     expect(await facts.findByText("Longsword.")).toBeVisible();
 
-    // Aria is in the party: a badge by the role.
+    // Aria is in Ashes' party: a badge by the role, and on her row.
+    expect(option("Aria")).toHaveTextContent("Party");
+    expect(option("Bram")).not.toHaveTextContent("Party");
     await pressRowInSplitPane(option("Aria"));
     const aria = within(await within(details()).findByRole("article", { name: "Aria" }));
     expect(aria.getByText("Party")).toBeVisible();
@@ -396,7 +420,7 @@ describe("GM entity browser", () => {
     renderAs(gm, `/compendium?entity=${mara.templateId}`);
 
     const dialog = await screen.findByRole("dialog", { name: "Mara" });
-    expect(await within(dialog).findByRole("heading", { name: "Mara" })).toBeVisible();
+    expect(await within(dialog).findByRole("article", { name: "Mara" })).toBeVisible();
     // An NPC's sheet shows its whole stat block, actions included.
     expect(within(dialog).getByRole("heading", { name: "Actions" })).toBeVisible();
     expect(within(dialog).getByText("Scimitar.")).toBeVisible();
@@ -628,7 +652,7 @@ describe("player characters", () => {
 
     expect(await within(details("Character details")).findByText("This character is not available to you.")).toBeVisible();
     expect(within(details("Character details")).queryByRole("article")).not.toBeInTheDocument();
-    expect(await screen.findByText("No characters are assigned to you yet.")).toBeVisible();
+    expect(await screen.findByText("None of your characters are in this campaign's party yet.")).toBeVisible();
     expect(requests.mine).toBe(2);
   });
 
@@ -647,7 +671,50 @@ describe("player characters", () => {
     expect(within(details("Character details")).getByText("Select a character to see their sheet.")).toBeVisible();
     await waitFor(() => expect(currentUrl()).toBe("/compendium?section=entities"));
     expect(queryClient.getQueriesData({ queryKey: MY_CHARACTER_KEYS.user(player.id) })).toEqual([]);
-    expect(queryClient.getQueriesData({ queryKey: INVENTORY_KEYS.viewer({ userId: player.id, isGm: false }) })).toEqual([]);
+    expect(queryClient.getQueriesData({ queryKey: INVENTORY_KEYS.viewer({ userId: player.id, isGm: false, campaignId: null }) })).toEqual([]);
+  });
+
+  test("My Characters follows the selected campaign: after a switch, the other campaign's character and its inventory do not display", async () => {
+    const user = userEvent.setup();
+    // Bram is the player's character in Ashes' party, Aria in Brine's.
+    const requests = serveCompendiumApi({ [player.id]: [bram] }, { [player.id]: [aria] });
+    const inventory = serveInventory(() => TEMPLATES, { [player.id]: [bram] }, { brineAssigned: { [player.id]: [aria] } });
+    inventory.stored.set(bram.templateId, [{ name: "Potion of healing", quantity: 2 }]);
+    inventory.stored.set(aria.templateId, [{ name: "Lute", quantity: 1 }]);
+    localStorage.setItem(`ttrpg.lastCampaign.${player.id}`, String(ashes.id));
+    renderAs(player, `/compendium?entity=${bram.templateId}`, undefined, [ashes, brine]);
+
+    const bramSheet = await within(await screen.findByLabelText("Character details")).findByRole("article", { name: "Bram" });
+    const bramInventory = await openInventory(user, bramSheet);
+    await waitFor(() => expect(inventoryRows(bramInventory)).toEqual([["Potion of healing", "2", ""]]));
+
+    // The same direct link in Brine shows nothing of Bram, neither sheet nor inventory.
+    await user.click(screen.getByRole("button", { name: "Open Brine" }));
+    expect(await within(details("Character details")).findByText("This character is not available to you.")).toBeVisible();
+    expect(screen.queryByRole("article", { name: "Bram" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Inventory" })).not.toBeInTheDocument();
+    const list = await screen.findByRole("listbox", { name: "My characters" });
+    expect(within(list).getAllByRole("option").map(row => row.textContent)).toEqual([expect.stringMatching(/^Aria/)]);
+
+    await pressRowInSplitPane(option("Aria"));
+    const ariaInventory = await openInventory(user, await within(details("Character details")).findByRole("article", { name: "Aria" }));
+    await waitFor(() => expect(inventoryRows(ariaInventory)).toEqual([["Lute", "1", ""]]));
+
+    // Back in Ashes, Aria's link is the unavailable state and Bram's sheet returns.
+    await user.click(screen.getByRole("button", { name: "Open Ashes" }));
+    expect(await within(details("Character details")).findByText("This character is not available to you.")).toBeVisible();
+    await go(`/compendium?entity=${bram.templateId}`);
+    expect(await within(details("Character details")).findByRole("article", { name: "Bram" })).toBeVisible();
+    expect(requests.mineDetails).toEqual([bram.templateId, bram.templateId, aria.templateId, aria.templateId, bram.templateId]);
+  });
+
+  test("a player who has not chosen a campaign is asked to, and no character is read", async () => {
+    const requests = serveCompendiumApi({ [player.id]: [bram] });
+    renderAs(player, `/compendium?entity=${bram.templateId}`, undefined, [ashes, brine]);
+
+    expect(await screen.findByText("Choose a campaign to see your characters.")).toBeVisible();
+    expect(requests.mine).toBe(0);
+    expect(requests.mineDetails).toEqual([]);
   });
 
   test("auth must finish before a browser mounts", async () => {
@@ -713,7 +780,7 @@ describe("inventory", () => {
       { name: "Iron key", quantity: 1, notes: "Opens the crypt" },
     ] }]);
     expect(inventoryRows(region)).toEqual([["Potion of healing", "2", ""], ["Iron key", "1", "Opens the crypt"]]);
-    expect(queryClient.getQueryData(INVENTORY_KEYS.detail(gmViewer, bram.templateId)))
+    expect(queryClient.getQueryData(INVENTORY_KEYS.projection(gmViewer, bram.templateId)))
       .toEqual({ items: inventory.stored.get(bram.templateId), revision: 1 });
     expect(inventory.reads).toEqual([bram.templateId]);
   });
@@ -811,6 +878,35 @@ describe("linked inventory", () => {
     return { region, editor: within(within(region).getByRole("form", { name: "Edit inventory" })) };
   };
 
+  test("a GM sees links in their campaign and keeps the editable inventory row in another campaign", async () => {
+    const user = userEvent.setup();
+    const key = { name: "Saved label", itemId: 17, quantity: 2 };
+    serveCompendiumApi({});
+    server.use(http.get("/api/dnd5e/entities/:id/inventory", ({ request }) => {
+      const row = campaignOf(request) === ashes.id
+        ? { ...key, item: { name: "Ashen Key", source: "HB" } }
+        : { ...key, catalogOutOfScope: true };
+      return json({ items: [row], revision: 1 });
+    }));
+    localStorage.setItem(`ttrpg.lastCampaign.${gm.id}`, String(ashes.id));
+    renderAs(gm, `/compendium?entity=${bram.templateId}`, undefined, [ashes, brine]);
+
+    const region = within(await openInventory(user, await screen.findByLabelText("Entity details")));
+    expect(await region.findByRole("link", { name: "Ashen Key" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Open Brine" }));
+    expect(await region.findByText("Catalog item is in another campaign")).toBeVisible();
+    expect(region.getByRole("rowheader")).toHaveTextContent(key.name);
+    expect(region.queryByRole("link", { name: "Ashen Key" })).not.toBeInTheDocument();
+
+    await user.click(region.getByRole("button", { name: "Add item" }));
+    const editor = within(region.getByRole("form", { name: "Edit inventory" }));
+    expect(editor.getByText("Linked to a catalog item in another campaign")).toBeVisible();
+    await typeInSplitPane(user, editor.getByRole("textbox", { name: "Item 1 notes" }), "Keep this label");
+    await user.click(screen.getByRole("button", { name: "Open Ashes" }));
+    expect(await editor.findByText("Linked to Ashen Key (HB)")).toBeVisible();
+    expect(editor.getByRole("textbox", { name: "Item 1 notes" })).toHaveValue("Keep this label");
+  });
+
   test("a GM links a free-text row to an exact printing; the saved label stays and the row then opens the item", async () => {
     const user = userEvent.setup();
     serveCompendiumApi({});
@@ -902,7 +998,7 @@ describe("linked inventory", () => {
 
     expect(await editor.findByRole("alert")).toHaveTextContent("Someone changed this inventory");
     expect(editor.getByLabelText("Item 2 name")).toHaveValue("Lantern");
-    expect(queryClient.getQueryData(INVENTORY_KEYS.detail(gmViewer, bram.templateId)))
+    expect(queryClient.getQueryData(INVENTORY_KEYS.projection(gmViewer, bram.templateId)))
       .toEqual({ items: [{ name: "Rope", quantity: 1 }, { name: "Torch", quantity: 2 }], revision: 2 });
 
     await user.click(editor.getByRole("button", { name: "Discard mine and load theirs" }));
@@ -972,7 +1068,7 @@ describe("linked inventory", () => {
 
     releaseSave();
     await waitFor(() => expect(queryClient.isMutating()).toBe(0));
-    expect(queryClient.getQueriesData({ queryKey: INVENTORY_KEYS.viewer({ userId: samGm.id, isGm: true }) })).toEqual([]);
+    expect(queryClient.getQueriesData({ queryKey: INVENTORY_KEYS.viewer({ userId: samGm.id, isGm: true, campaignId: null }) })).toEqual([]);
     expect(inventoryRows(playerRegion)).toEqual([["Strange lamp", "1", ""]]);
     expect(screen.queryByText("Whispering Lantern")).not.toBeInTheDocument();
   });

@@ -8,7 +8,7 @@ import { ENTITY_LIMITS, validateDnD5eEntityWrite, type EntityWriteIssue, type Up
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
-import { renderWithProviders, testUser } from "src/test/render.js";
+import { renderWithProviders, testUser, testCampaign } from "src/test/render.js";
 import { Compendium } from "../../Compendium.js";
 
 const template = (templateId: number, name: string, patch: Partial<DnD5eEntityDetails> = {}): DnD5eEntityDetails => ({
@@ -36,7 +36,6 @@ const toSummary = (entity: DnD5eEntityDetails): DnD5eEntitySummary => ({
   cr: entity.cr,
   creatureType: entity.creatureType,
   size: entity.size,
-  inParty: false,
   featuredNpc: false,
   source: entity.source,
   imported: entity.imported,
@@ -129,7 +128,7 @@ const fill = async (user: User, field: HTMLElement, text: string) => {
 const startEditing = async (user: User, entity: DnD5eEntityDetails) => {
   localStorage.setItem("test-user-id", String(gm.id));
   localStorage.setItem("test-user-gm", "true");
-  renderWithProviders(<Compendium />, { route: `/compendium?entity=${entity.templateId}`, user: gm });
+  renderWithProviders(<Compendium />, { route: `/compendium?entity=${entity.templateId}`, user: gm, campaigns: [testCampaign()] });
   const article = await screen.findByRole("article", { name: entity.name });
   await user.click(within(article).getByRole("button", { name: `Actions for ${entity.name}` }));
   await user.click(screen.getByRole("menuitem", { name: "Edit" }));
@@ -760,7 +759,7 @@ describe("spellcasting blocks and the legendary section in edit mode", () => {
     serveCatalog();
     localStorage.setItem("test-user-id", String(gm.id));
     localStorage.setItem("test-user-gm", "true");
-    renderWithProviders(<Compendium />, { route: `/compendium?entity=${mage.templateId}`, user: gm });
+    renderWithProviders(<Compendium />, { route: `/compendium?entity=${mage.templateId}`, user: gm, campaigns: [testCampaign()] });
     const view = within(await screen.findByRole("article", { name: "Mage" }));
     // In view mode the spell list links to the spell.
     expect(await view.findByRole("button", { name: "Magic Missile" })).toBeVisible();

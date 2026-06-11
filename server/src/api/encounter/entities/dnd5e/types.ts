@@ -115,7 +115,6 @@ export interface DnD5eEntitySummaryDB extends CoreEntitySummaryDB {
   hp: number;
   creature_type?: string | null;
   size: DnD5eEntitySize;
-  in_party?: number | boolean;
   featured_npc?: number | boolean;
   source: string;
   page?: number | null;

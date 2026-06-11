@@ -11,6 +11,7 @@ import {
   ITEM_RARITIES,
   validateItemInput,
   validateItemResolveRequest,
+  type ItemCampaignsResult,
   type ItemInput,
   type ItemListResult,
   type ItemMembersResult,
@@ -21,10 +22,22 @@ import {
   itemDbToDomain,
   itemDbToSummary,
 } from "src/utils/format-transformers/encounter-transformers/dnd5e/item-transformer.js";
+import { isCompendiumId, validateCampaignsInput, validatePlacement, validateVisibilityInput } from "shared/domain/compendiumScope.js";
 import type { ItemListFilter, ItemPage } from "./itemModel.js";
 import type { ItemViewer } from "./types.js";
 
-const viewerOf = (req: Request): ItemViewer => ({ isGm: Boolean((req as AuthRequest).userSession?.userDb.is_gm) });
+/**
+ * Every route reads in the campaign `?campaignId=` names (see shared/domain/compendiumScope.ts).
+ * Players must give one they belong to; a GM without one reads the shared library.
+ */
+async function viewerOf(req: Request): Promise<ItemViewer> {
+  const user = (req as AuthRequest).userSession!.userDb;
+  const raw = req.query.campaignId;
+  if (raw === undefined) return itemService.viewerFor(user, null);
+  const id = typeof raw === "string" && /^\d+$/.test(raw) ? Number(raw) : NaN;
+  if (!isCompendiumId(id)) throw new ValidationError("campaignId must be a campaign ID.");
+  return itemService.viewerFor(user, id);
+}
 
 function readItemId(req: Request): number {
   const id = Number(req.params.id);
@@ -142,7 +155,7 @@ function readListFilter(req: Request): ItemListFilter {
 
 async function listItems(req: Request, res: Response, next: NextFunction) {
   try {
-    const viewer = viewerOf(req);
+    const viewer = await viewerOf(req);
     const { rows, ...page } = await itemService.listItems(readListFilter(req), viewer);
     const result: ItemListResult = { items: rows.map(row => itemDbToSummary(row, viewer)), ...page };
     res.status(200).json(result);
@@ -153,7 +166,7 @@ async function listItems(req: Request, res: Response, next: NextFunction) {
 
 async function getItemById(req: Request, res: Response, next: NextFunction) {
   try {
-    const viewer = viewerOf(req);
+    const viewer = await viewerOf(req);
     const item = await itemService.getItem(readItemId(req), viewer);
     res.status(200).json({ item: itemDbToDomain(item, viewer) });
   } catch (err) {
@@ -163,7 +176,7 @@ async function getItemById(req: Request, res: Response, next: NextFunction) {
 
 async function getItemMembers(req: Request, res: Response, next: NextFunction) {
   try {
-    const viewer = viewerOf(req);
+    const viewer = await viewerOf(req);
     const id = readItemId(req);
     const reader = new QueryReader(req.query as Record<string, unknown>);
     const page = reader.page();
@@ -184,7 +197,7 @@ async function getItemMembers(req: Request, res: Response, next: NextFunction) {
 
 async function resolveItems(req: Request, res: Response, next: NextFunction) {
   try {
-    const viewer = viewerOf(req);
+    const viewer = await viewerOf(req);
     const request = validateItemResolveRequest(req.body);
     if (!request.ok) throw new ValidationError(request.errors.join("\n"));
     const resolved = await itemService.resolveItems(request.value.refs, viewer);
@@ -205,8 +218,12 @@ function readItemInput(req: Request): ItemInput {
 
 async function createItem(req: Request, res: Response, next: NextFunction) {
   try {
-    const item = await itemService.createItem(readItemInput(req));
-    res.status(201).json({ item: itemDbToDomain(item, viewerOf(req)) });
+    const viewer = await viewerOf(req);
+    const body: unknown = req.body;
+    const placement = validatePlacement(typeof body === "object" && body !== null && "placement" in body ? body.placement : undefined);
+    if (!placement.ok) throw new ValidationError(placement.error);
+    const item = await itemService.createItem(readItemInput(req), placement.value, viewer);
+    res.status(201).json({ item: itemDbToDomain(item, viewer) });
   } catch (err) {
     next(err);
   }
@@ -214,9 +231,10 @@ async function createItem(req: Request, res: Response, next: NextFunction) {
 
 async function updateItem(req: Request, res: Response, next: NextFunction) {
   try {
+    const viewer = await viewerOf(req);
     const id = readItemId(req);
-    const item = await itemService.updateItem(id, readItemInput(req));
-    res.status(200).json({ item: itemDbToDomain(item, viewerOf(req)) });
+    const item = await itemService.updateItem(id, readItemInput(req), viewer);
+    res.status(200).json({ item: itemDbToDomain(item, viewer) });
   } catch (err) {
     next(err);
   }
@@ -224,12 +242,26 @@ async function updateItem(req: Request, res: Response, next: NextFunction) {
 
 async function setItemVisibility(req: Request, res: Response, next: NextFunction) {
   try {
+    const viewer = await viewerOf(req);
     const id = readItemId(req);
-    const body: unknown = req.body;
-    const hidden = typeof body === "object" && body !== null && "hidden" in body ? body.hidden : undefined;
-    if (typeof hidden !== "boolean") throw new ValidationError("hidden must be true or false.");
-    const item = await itemService.setItemVisibility(id, hidden);
-    res.status(200).json({ item: itemDbToDomain(item, viewerOf(req)) });
+    const change = validateVisibilityInput(req.body);
+    if (!change.ok) throw new ValidationError(change.error);
+    const item = await itemService.setItemVisibility(id, change.value, viewer);
+    res.status(200).json({ item: itemDbToDomain(item, viewer) });
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function setItemCampaigns(req: Request, res: Response, next: NextFunction) {
+  try {
+    const viewer = await viewerOf(req);
+    const id = readItemId(req);
+    const change = validateCampaignsInput(req.body);
+    if (!change.ok) throw new ValidationError(change.error);
+    const item = await itemService.setItemCampaigns(id, change.value, viewer);
+    const result: ItemCampaignsResult = { item: item ? itemDbToDomain(item, viewer) : null };
+    res.status(200).json(result);
   } catch (err) {
     next(err);
   }
@@ -237,7 +269,8 @@ async function setItemVisibility(req: Request, res: Response, next: NextFunction
 
 async function deleteItem(req: Request, res: Response, next: NextFunction) {
   try {
-    await itemService.deleteItem(readItemId(req));
+    const viewer = await viewerOf(req);
+    await itemService.deleteItem(readItemId(req), viewer);
     res.status(204).end();
   } catch (err) {
     next(err);
@@ -252,5 +285,6 @@ export default {
   createItem,
   updateItem,
   setItemVisibility,
+  setItemCampaigns,
   deleteItem,
 };

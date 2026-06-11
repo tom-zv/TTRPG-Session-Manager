@@ -14,7 +14,7 @@ import { updateTemplateCache, removeTemplateCache, updateEntitySettingsCache, re
 import { entityTemplateQuery, loadEntityTemplates } from '../src/pages/EncounterManager/services/dnd5e/entityTemplateLoader.js';
 import DnD5eEntityApi from '../src/pages/EncounterManager/api/dnd5e/entities/dnd5eEntityApi.js';
 
-const entity = (id: number, name = `Entity ${id}`) => ({ templateId: id, name, role: 'pc', hp: 20, settings: { party: { member: true } } }) as DnD5eEntityDetails;
+const entity = (id: number, name = `Entity ${id}`) => ({ templateId: id, name, role: 'pc', hp: 20, settings: { combat: { deathSaves: true } } }) as DnD5eEntityDetails;
 const spell = { id: 1, name: 'Spell', level: 1, components: {}, classes: [], damageTypes: [], saves: [], aliases: [] } as unknown as Spell;
 function client() { return new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, gcTime: Infinity, retry: false } } }); }
 function deferred<T>() {
@@ -24,7 +24,7 @@ function deferred<T>() {
 }
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));
 
-test('mutations never seed absent catalogs; complete catalogs retain party and ordering', () => {
+test('mutations never seed absent catalogs; complete catalogs retain ordering', () => {
   const qc = client();
   updateTemplateCache(qc, entity(1));
   storeSpell(qc, spell);
@@ -35,7 +35,7 @@ test('mutations never seed absent catalogs; complete catalogs retain party and o
   qc.setQueryData(ENTITY_KEYS.summaries(), [{ templateId: 2, name: 'Z' }]);
   updateTemplateCache(qc, entity(1, 'A'));
   assert.deepEqual(qc.getQueryData(ENTITY_KEYS.summaries()), [
-    { templateId: 1, name: 'A', hp: 20, role: 'pc', cr: undefined, inParty: true }, { templateId: 2, name: 'Z' },
+    { templateId: 1, name: 'A', hp: 20, role: 'pc', cr: undefined, featuredNpc: false }, { templateId: 2, name: 'Z' },
   ]);
   qc.clear();
 });
@@ -78,8 +78,8 @@ test('settings update retained encounter maps even after individual template evi
   const qc = client();
   const key = [...ENCOUNTER_KEYS.entityTemplates(1), [1]];
   qc.setQueryData(key, { 1: entity(1) });
-  updateEntitySettingsCache(qc, 1, { party: { member: false } });
-  assert.equal(qc.getQueryData<Record<number, DnD5eEntityDetails>>(key)?.[1].settings?.party?.member, false);
+  updateEntitySettingsCache(qc, 1, { combat: { deathSaves: false } });
+  assert.equal(qc.getQueryData<Record<number, DnD5eEntityDetails>>(key)?.[1].settings?.combat?.deathSaves, false);
   qc.clear();
 });
 

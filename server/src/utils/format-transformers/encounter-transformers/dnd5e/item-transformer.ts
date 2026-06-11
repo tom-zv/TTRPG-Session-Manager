@@ -55,10 +55,16 @@ function summaryFields(row: ItemSummaryDB): Omit<ItemSummary, "gm"> {
   };
 }
 
+const gmVisibility = (row: ItemSummaryDB) => ({
+  hidden: row.is_hidden,
+  hiddenByFamily: row.family_hidden,
+  ...(row.campaign_ids !== null ? { campaignIds: row.campaign_ids } : {}),
+});
+
 export function itemDbToSummary(row: ItemSummaryDB, viewer: ItemViewer): ItemSummary {
   return {
     ...summaryFields(row),
-    ...(viewer.isGm ? { gm: { hidden: row.is_hidden, hiddenByFamily: row.family_hidden } } : {}),
+    ...(viewer.isGm ? { gm: gmVisibility(row) } : {}),
   };
 }
 
@@ -70,8 +76,9 @@ export function itemDbToDomain(row: ItemDB, viewer: ItemViewer): Item {
     ...(viewer.isGm
       ? {
           gm: {
-            hidden: row.is_hidden,
-            hiddenByFamily: row.family_hidden,
+            ...gmVisibility(row),
+            ...(row.campaign_ids === null ? { libraryHidden: row.library_hidden } : {}),
+            ...(row.overridden ? { overridden: true as const } : {}),
             locallyEdited: row.locally_edited,
             ...(row.import_key !== null ? { importKey: row.import_key } : {}),
             ...(row.import_revision !== null ? { importRevision: row.import_revision } : {}),

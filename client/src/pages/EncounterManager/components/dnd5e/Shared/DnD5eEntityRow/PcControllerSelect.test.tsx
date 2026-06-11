@@ -41,13 +41,13 @@ describe("PcControllerSelect", () => {
       })
     );
     const { queryClient } = renderWithProviders(<PcControllerSelect entity={bram} />);
-    queryClient.setQueryData(MY_CHARACTER_KEYS.list(2), []);
-    queryClient.setQueryData(MY_CHARACTER_KEYS.detail(2, bram.templateId), null);
+    queryClient.setQueryData(MY_CHARACTER_KEYS.list(2, 7), []);
+    queryClient.setQueryData(MY_CHARACTER_KEYS.detail(2, 7, bram.templateId), null);
 
     await user.selectOptions(await screen.findByLabelText("Played by"), await screen.findByRole("option", { name: "player" }));
 
     await waitFor(() => expect(assignments).toEqual([[2]]));
-    await waitFor(() => expect(queryClient.getQueryState(MY_CHARACTER_KEYS.list(2))?.isInvalidated).toBe(true));
-    expect(queryClient.getQueryState(MY_CHARACTER_KEYS.detail(2, bram.templateId))?.isInvalidated).toBe(true);
+    await waitFor(() => expect(queryClient.getQueryState(MY_CHARACTER_KEYS.list(2, 7))?.isInvalidated).toBe(true));
+    expect(queryClient.getQueryState(MY_CHARACTER_KEYS.detail(2, 7, bram.templateId))?.isInvalidated).toBe(true);
   });
 });

@@ -1,7 +1,7 @@
 import campaignModel from "./campaignModel.js";
 import userModel from "../users/userModel.js";
 import type { UserDB } from "../users/types.js";
-import { CampaignDB, CampaignMemberDB, CampaignUpdateDB } from "./types.js";
+import { CampaignDB, CampaignMemberDB, CampaignPartyMemberDB, CampaignUpdateDB } from "./types.js";
 import { NotFoundError, ValidationError } from "../HttpErrors.js";
 
 export const CAMPAIGN_NOT_FOUND = "Campaign not found";
@@ -59,6 +59,29 @@ async function removeMember(campaignId: number, userId: number): Promise<void> {
   if (!(await campaignModel.removeMember(campaignId, userId))) throw new NotFoundError("Member not found");
 }
 
+async function listParty(campaignId: number): Promise<CampaignPartyMemberDB[]> {
+  await requireCampaign(campaignId);
+  return campaignModel.getParty(campaignId);
+}
+
+/**
+ * Put a player character in the party. Nothing else changes: the roster and the character's
+ * controllers are managed on their own.
+ */
+async function addPartyMember(campaignId: number, entityId: number): Promise<CampaignPartyMemberDB[]> {
+  await requireCampaign(campaignId);
+  const role = await campaignModel.getEntityRole(entityId);
+  if (role === null) throw new NotFoundError("Character not found");
+  if (role !== "pc") throw new ValidationError("Only player characters join a party");
+  await campaignModel.addPartyMember(campaignId, entityId);
+  return campaignModel.getParty(campaignId);
+}
+
+async function removePartyMember(campaignId: number, entityId: number): Promise<void> {
+  await requireCampaign(campaignId);
+  if (!(await campaignModel.removePartyMember(campaignId, entityId))) throw new NotFoundError("Character not in the party");
+}
+
 export default {
   assertCampaignAccess,
   listCampaigns,
@@ -67,4 +90,7 @@ export default {
   listMembers,
   addMember,
   removeMember,
+  listParty,
+  addPartyMember,
+  removePartyMember,
 };

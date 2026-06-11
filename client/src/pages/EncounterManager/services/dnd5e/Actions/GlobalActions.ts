@@ -1,15 +1,21 @@
 import { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import type { EncounterSettingsPatch } from "shared/domain/encounters/dnd5e/settings.js";
 
-type EmitEvent = (event: DnD5eEncounterEvent) => void;
+type SendEvent = (event: DnD5eEncounterEvent) => Promise<boolean>;
 
 export class DnD5eGlobalActions {
   updateEncounterSettings = (patch: EncounterSettingsPatch): void => {
     this.emitEvent({ type: "updateEncounterSettings", values: { patch } });
   };
   constructor(
-    private emitEvent: EmitEvent,
+    private readonly sendEvent: SendEvent,
   ) {}
+
+  private emitEvent(event: DnD5eEncounterEvent): void {
+    void this.sendEvent(event);
+  }
+
+  addParty = (): Promise<boolean> => this.sendEvent({ type: "addParty", values: {} });
 
   /** `hidden` adds the entity without showing it to players, for example waiting reinforcements. */
   addEntity = (templateId: number, name: string, hp: number, hidden = false): void => {
