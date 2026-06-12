@@ -4,12 +4,20 @@ import { userAuth, requireGm } from "src/middleware/userAuth.js";
 import { trimBodyStrings } from "src/middleware/trimBodyStrings.js";
 
 // Base route - /api/campaigns
-// Every GM administers every campaign. A player lists only the campaigns they are a member of.
+// Every GM administers every campaign. A player lists only the campaigns they are a member of, and
+// can join any other campaign themselves.
 const router = express.Router();
 router.use(userAuth());
 
 // GET /campaigns - { campaigns: CampaignDTO[] }: every campaign for a GM, memberships for a player
 router.get("/", campaignController.listCampaigns);
+
+// GET /campaigns/joinable - { campaigns }: the campaigns a player can join (not a member of yet). Players only.
+router.get("/joinable", campaignController.listJoinableCampaigns);
+
+// PUT /campaigns/:id/membership - The signed-in player joins the campaign; { campaign }. Idempotent.
+// Players choose their own campaigns for now; a GM approval step may come later.
+router.put("/:id/membership", campaignController.joinCampaign);
 
 // POST /campaigns - Create (body: CreateCampaignDTO); 201 { campaign }
 router.post("/", requireGm, trimBodyStrings, campaignController.createCampaign);

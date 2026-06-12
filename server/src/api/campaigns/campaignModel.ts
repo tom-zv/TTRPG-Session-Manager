@@ -47,6 +47,18 @@ export async function getCampaignsForMember(userId: number): Promise<CampaignDB[
   return rows;
 }
 
+/** The campaigns a player is not a member of yet, by name: what they can join. */
+export async function getCampaignsNotJoinedBy(userId: number): Promise<CampaignDB[]> {
+  const [rows] = await corePool.execute<CampaignRow[]>(
+    `SELECT c.id, c.name, c.description, c.created_by, c.created_at
+     FROM core.campaigns c
+     WHERE NOT EXISTS (SELECT 1 FROM core.campaign_members m WHERE m.campaign_id = c.id AND m.user_id = ?)
+     ORDER BY c.name, c.id`,
+    [userId],
+  );
+  return rows;
+}
+
 export async function isMember(campaignId: number, userId: number): Promise<boolean> {
   const [rows] = await corePool.execute<RowDataPacket[]>(
     "SELECT 1 FROM core.campaign_members WHERE campaign_id = ? AND user_id = ?",
@@ -169,6 +181,7 @@ export default {
   getCampaignById,
   getAllCampaigns,
   getCampaignsForMember,
+  getCampaignsNotJoinedBy,
   isMember,
   updateCampaign,
   getMembers,

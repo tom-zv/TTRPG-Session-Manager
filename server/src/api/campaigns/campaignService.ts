@@ -5,6 +5,7 @@ import { CampaignDB, CampaignMemberDB, CampaignPartyMemberDB, CampaignUpdateDB }
 import { NotFoundError, ValidationError } from "../HttpErrors.js";
 
 export const CAMPAIGN_NOT_FOUND = "Campaign not found";
+const GM_NOT_MEMBER = "GMs have access to every campaign; only players are added";
 
 async function requireCampaign(id: number): Promise<CampaignDB> {
   const campaign = await campaignModel.getCampaignById(id);
@@ -29,6 +30,24 @@ async function listCampaigns(user: Pick<UserDB, "id" | "is_gm">): Promise<Campai
   return user.is_gm ? campaignModel.getAllCampaigns() : campaignModel.getCampaignsForMember(user.id);
 }
 
+/**
+ * Players choose their own campaigns: any campaign they are not a member of yet can be joined
+ * without a GM's approval. GMs already reach every campaign.
+ */
+async function listJoinableCampaigns(user: Pick<UserDB, "id" | "is_gm">): Promise<CampaignDB[]> {
+  if (user.is_gm) throw new ValidationError(GM_NOT_MEMBER);
+  return campaignModel.getCampaignsNotJoinedBy(user.id);
+}
+
+/** The player joins the campaign themselves. Joining again changes nothing. */
+async function joinCampaign(user: Pick<UserDB, "id" | "is_gm">, campaignId: number): Promise<CampaignDB> {
+  if (user.is_gm) throw new ValidationError(GM_NOT_MEMBER);
+  const campaign = await requireCampaign(campaignId);
+  await campaignModel.addMember(campaignId, user.id);
+  // Roster sizes are for GMs.
+  return { ...campaign, member_count: undefined };
+}
+
 async function createCampaign(name: string, description: string | null, createdBy: number): Promise<CampaignDB> {
   const id = await campaignModel.insertCampaign(name, description, createdBy);
   return requireCampaign(id);
@@ -49,7 +68,7 @@ async function addMember(campaignId: number, userId: number): Promise<CampaignMe
   await requireCampaign(campaignId);
   const user = await userModel.getUserById(userId);
   if (!user) throw new NotFoundError("User not found");
-  if (user.is_gm) throw new ValidationError("GMs have access to every campaign; only players are added");
+  if (user.is_gm) throw new ValidationError(GM_NOT_MEMBER);
   await campaignModel.addMember(campaignId, userId);
   return campaignModel.getMembers(campaignId);
 }
@@ -85,6 +104,8 @@ async function removePartyMember(campaignId: number, entityId: number): Promise<
 export default {
   assertCampaignAccess,
   listCampaigns,
+  listJoinableCampaigns,
+  joinCampaign,
   createCampaign,
   updateCampaign,
   listMembers,

@@ -39,11 +39,22 @@ const encountersByCampaign: Record<number, DnD5eEncounterSummary[]> = {
 
 let campaignsByUser: Record<number, CampaignDTO[]>;
 let summaryRequests: number[];
+let joinRequests: number[];
 
 beforeEach(() => {
   campaignsByUser = { [gm.id]: [ashes, brine], [otherGm.id]: [ashes, brine], [player.id]: [brine] };
   summaryRequests = [];
+  joinRequests = [];
   server.use(
+    // The player's campaigns to join, and joining one: every campaign they are not a member of yet.
+    http.get("/api/campaigns/joinable", () =>
+      json({ campaigns: [ashes, brine].filter((campaign) => !campaignsByUser[player.id].some(({ id }) => id === campaign.id)) })),
+    http.put("/api/campaigns/:id/membership", ({ params }) => {
+      const campaign = [ashes, brine].find(({ id }) => id === Number(params.id))!;
+      joinRequests.push(campaign.id);
+      campaignsByUser[player.id] = [...campaignsByUser[player.id], campaign];
+      return json({ campaign });
+    }),
     http.get("/api/campaigns", ({ request }) => {
       const token = request.headers.get("Authorization")?.replace("Bearer ", "");
       const user = token === "player-token" ? player : token === "other-gm-token" ? otherGm : gm;
@@ -137,13 +148,30 @@ describe("campaign selection", () => {
     expect(summaryRequests).toEqual([]);
   });
 
-  test("a player without a membership waits to be added and keeps Compendium", async () => {
+  test("a player without a membership joins a campaign from the chooser and lands on it", async () => {
     const user = userEvent.setup();
     campaignsByUser[player.id] = [];
     renderShell("/encounter-manager", player);
 
-    expect(await (await encounterPage()).findByRole("status")).toHaveTextContent("Waiting for your GM to add you to a campaign.");
-    expect(within(screen.getByRole("navigation")).getByText("No campaign")).toBeInTheDocument();
+    const page = await encounterPage();
+    expect(await page.findByRole("heading", { name: "Join a campaign" })).toBeInTheDocument();
+    expect(page.queryByRole("heading", { name: "Choose a campaign" })).not.toBeInTheDocument();
+    await user.click(page.getByRole("button", { name: "Join Brine" }));
+
+    expect(joinRequests).toEqual([brine.id]);
+    await waitFor(() => expect(currentUrl()).toBe(`/encounter-manager/${brine.id}`));
+    expect(await page.findByRole("status")).toHaveTextContent("Waiting for the GM to start an encounter.");
+    expect(switcher()).toHaveAccessibleName("Campaign Brine");
+    expect(stored(player)).toBe(String(brine.id));
+  });
+
+  test("a player with no campaign to join waits for the GM and keeps Compendium", async () => {
+    const user = userEvent.setup();
+    campaignsByUser[player.id] = [];
+    server.use(http.get("/api/campaigns/joinable", () => json({ campaigns: [] })));
+    renderShell("/encounter-manager", player);
+
+    expect(await (await encounterPage()).findByRole("status")).toHaveTextContent("Waiting for your GM to create one.");
     await user.click(within(screen.getByRole("navigation")).getByRole("link", { name: "Compendium" }));
     expect(currentUrl()).toBe("/compendium");
     expect(screen.getByText("Compendium section")).toBeInTheDocument();
@@ -165,7 +193,7 @@ describe("campaign menu", () => {
     expect(await within(document.getElementById("campaigns-page")!).findByRole("heading", { name: "Brine" })).toBeInTheDocument();
   });
 
-  test("a player's campaign menu only switches campaigns", async () => {
+  test("a player's campaign menu switches campaigns and offers none to manage", async () => {
     const user = userEvent.setup();
     campaignsByUser[player.id] = [ashes, brine];
     server.use(http.get("/api/campaigns/:id/encounter-history", () => json({ encounters: [] })));
@@ -175,11 +203,31 @@ describe("campaign menu", () => {
     await user.click(switcher());
     expect(screen.getByRole("menuitemradio", { name: "Ashes" })).toBeChecked();
     expect(screen.getByRole("menuitemradio", { name: "Brine" })).not.toBeChecked();
+    expect(await screen.findByText("No other campaigns.")).toBeInTheDocument();
     expect(screen.queryByRole("menuitem")).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("menuitemradio", { name: /^Brine/ }));
     expect(currentUrl()).toBe(`/encounter-manager/${brine.id}`);
     expect(switcher()).toHaveAccessibleName("Campaign Brine");
+  });
+
+  test("a player joins another campaign from the campaign menu and switches to it", async () => {
+    const user = userEvent.setup();
+    server.use(http.get("/api/campaigns/:id/encounter-history", () => json({ encounters: [] })));
+    renderShell(`/encounter-manager/${brine.id}`, player);
+
+    await waitFor(() => expect(switcher()).toHaveAccessibleName("Campaign Brine"));
+    await user.click(switcher());
+    expect(screen.queryByRole("menuitem", { name: "Join Brine" })).not.toBeInTheDocument();
+    await user.click(await screen.findByRole("menuitem", { name: "Join Ashes" }));
+
+    expect(joinRequests).toEqual([ashes.id]);
+    await waitFor(() => expect(currentUrl()).toBe(`/encounter-manager/${ashes.id}`));
+    expect(switcher()).toHaveAccessibleName("Campaign Ashes");
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    await user.click(switcher());
+    expect(screen.getByRole("menuitemradio", { name: "Ashes" })).toBeChecked();
+    expect(screen.getByRole("menuitemradio", { name: "Brine" })).not.toBeChecked();
   });
 
   test("Escape closes the campaign menu without switching and returns focus to it", async () => {

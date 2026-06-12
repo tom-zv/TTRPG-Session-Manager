@@ -2,6 +2,10 @@
   max-width: 32rem;
 }
 
+.chooser + .chooser {
+  margin-top: 1.5rem;
+}
+
 .list {
   display: flex;
   flex-direction: column;

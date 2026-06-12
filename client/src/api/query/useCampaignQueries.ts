@@ -7,9 +7,11 @@ import {
   createCampaign,
   getCurrentEncounter,
   getEncounterHistory,
+  joinCampaign,
   listCampaignMembers,
   listCampaignParty,
   listCampaigns,
+  listJoinableCampaigns,
   removeCampaignMember,
   removeCampaignPartyMember,
   updateCampaign,
@@ -24,6 +26,29 @@ export function useCampaigns() {
     queryFn: ({ signal }) => listCampaigns(signal),
     enabled: userId !== undefined,
     refetchOnMount: "always",
+  });
+}
+
+/** A player's campaigns to join. Read again whenever it is shown: a GM may create one meanwhile. */
+export function useJoinableCampaigns(enabled = true) {
+  const userId = useAuth().currentUser?.id;
+  return useQuery({
+    queryKey: CAMPAIGN_KEYS.joinable(userId ?? 0),
+    queryFn: ({ signal }) => listJoinableCampaigns(signal),
+    enabled: userId !== undefined && enabled,
+    refetchOnMount: "always",
+  });
+}
+
+/**
+ * The player joins a campaign. Resolves once the account's campaign list has been read again, so
+ * the joined campaign can be selected straight away.
+ */
+export function useJoinCampaign() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (campaignId: number) => joinCampaign(campaignId),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: CAMPAIGN_KEYS.all }),
   });
 }
 

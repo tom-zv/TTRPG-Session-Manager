@@ -9,6 +9,8 @@ export const USER_KEYS = {
 export const CAMPAIGN_KEYS = {
   all: ['campaigns'] as const,
   list: (userId: number) => [...CAMPAIGN_KEYS.all, userId, 'list'] as const,
+  /** A player's campaigns to join. */
+  joinable: (userId: number) => [...CAMPAIGN_KEYS.all, userId, 'joinable'] as const,
   members: (userId: number, campaignId: number) => [...CAMPAIGN_KEYS.all, userId, 'members', campaignId] as const,
   /** The party's player characters (GM). Template, controller and roster changes invalidate it. */
   party: (userId: number, campaignId: number) => [...CAMPAIGN_KEYS.all, userId, 'party', campaignId] as const,

@@ -5,7 +5,7 @@ import { campaignMemberToDto, campaignPartyMemberToDto, campaignToDto } from "sr
 import { ValidationError } from "../HttpErrors.js";
 import campaignService from "./campaignService.js";
 import encounterService from "../encounter/encounters/encounterService.js";
-import type { CampaignPartyResponse, CurrentEncounterResponse, EncounterHistoryResponse } from "shared/DTO/campaigns/types.js";
+import type { CampaignListResponse, CampaignPartyResponse, CampaignResponse, CurrentEncounterResponse, EncounterHistoryResponse } from "shared/DTO/campaigns/types.js";
 import { CampaignUpdateDB } from "./types.js";
 
 export function parseId(value: unknown, label: string): number {
@@ -39,6 +39,24 @@ async function listCampaigns(req: Request, res: Response, next: NextFunction) {
     const user = (req as AuthRequest).userSession!.userDb;
     const campaigns = await campaignService.listCampaigns(user);
     res.json({ campaigns: campaigns.map(campaignToDto) });
+  } catch (error) { next(error); }
+}
+
+async function listJoinableCampaigns(req: Request, res: Response, next: NextFunction) {
+  try {
+    const user = (req as AuthRequest).userSession!.userDb;
+    const campaigns = await campaignService.listJoinableCampaigns(user);
+    const body: CampaignListResponse = { campaigns: campaigns.map(campaignToDto) };
+    res.json(body);
+  } catch (error) { next(error); }
+}
+
+async function joinCampaign(req: Request, res: Response, next: NextFunction) {
+  try {
+    const user = (req as AuthRequest).userSession!.userDb;
+    const campaign = await campaignService.joinCampaign(user, parseId(req.params.id, "campaign ID"));
+    const body: CampaignResponse = { campaign: campaignToDto(campaign) };
+    res.json(body);
   } catch (error) { next(error); }
 }
 
@@ -137,6 +155,8 @@ async function removePartyMember(req: Request, res: Response, next: NextFunction
 
 export default {
   listCampaigns,
+  listJoinableCampaigns,
+  joinCampaign,
   createCampaign,
   updateCampaign,
   getCurrentEncounter,
