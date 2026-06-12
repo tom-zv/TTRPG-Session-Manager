@@ -26,7 +26,7 @@ async function setup() {
   const other = await createPlayer();
 
   const create = async (entity: NewEntity): Promise<DnD5eEntityDetails> => {
-    const response = await asToken(http.post('/api/dnd5e/entities'), gm.token).send({ data: entity }).expect(201);
+    const response = await asToken(http.post('/api/dnd5e/entities'), gm.token).send({ data: entity, placement: { campaignIds: null, hidden: false } }).expect(201);
     return (response.body as { entity: DnD5eEntityDetails }).entity;
   };
   const assign = (entityId: number, userIds: number[]) =>
@@ -77,6 +77,7 @@ describe('entity summaries', () => {
       source: 'homebrew',
       imported: false,
       locallyEdited: false,
+      gm: { hidden: false, libraryHidden: false },
     });
     expect(summaries.find(item => item.templateId === aria.templateId)).toMatchObject({ role: 'pc', size: 'medium' });
   });
@@ -150,7 +151,7 @@ describe('featured NPCs', () => {
     // A copy is posted with the settings it was read with.
     const copy: Record<string, unknown> = { ...read.entity, name: 'Bram copy' };
     for (const key of ['templateId', 'createdAt', 'source', 'page', 'imported', 'locallyEdited', 'controllerUserIds']) delete copy[key];
-    await asToken(http.post('/api/dnd5e/entities'), gm.token).send({ data: copy }).expect(201);
+    await asToken(http.post('/api/dnd5e/entities'), gm.token).send({ data: copy, placement: { campaignIds: null, hidden: false } }).expect(201);
     const patched = await asToken(http.patch(`/api/dnd5e/entities/${bram.templateId}/settings`), gm.token)
       .send({ combat: { deathSaves: false } }).expect(200);
     expect(patched.body).toEqual({ settings: { combat: { deathSaves: false } } });

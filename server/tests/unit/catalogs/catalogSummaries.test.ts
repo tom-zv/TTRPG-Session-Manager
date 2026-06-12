@@ -24,8 +24,9 @@ test('spell catalog selects summary columns and relevant tags, retaining filters
       { spell_id: 1, tag_type: 'save', tag: 'dexterity' },
     ]];
   }) as unknown as typeof dnd5ePool.query);
-  const [result] = await fetchAllSpells(dnd5ePool);
-  const summary = spellDbToSummary(result.spell, result.tags);
+  const viewer = { isGm: false, campaignId: 1 };
+  const [result] = await fetchAllSpells(dnd5ePool, viewer);
+  const summary = spellDbToSummary(result.spell, result.tags, viewer);
   assert.equal(queries.length, 2);
   assert.doesNotMatch(queries[0], /SELECT \*|description|higher_levels/);
   assert.match(queries[1], /tag_type IN \('class', 'damage', 'save', 'alias'\)/);

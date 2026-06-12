@@ -1,4 +1,4 @@
-// Campaign scope for Compendium records (items now; spells and entities follow the same contract).
+// Campaign scope for Compendium records: items, spells and entities follow the same contract.
 //
 // - A record is in every campaign, or only in the campaigns listed for it. The GM can change the
 //   list at any time; a campaign taken off the list no longer has the record at all, for the GM too.
@@ -30,6 +30,20 @@ function readCampaigns(value: unknown, path: string): { ok: true; value: Compend
     return { ok: false, error: `${path} must be null (every campaign) or a list of 1 to ${COMPENDIUM_CAMPAIGN_LIMIT} campaign IDs.` };
   }
   return { ok: true, value: [...new Set(value)].sort((a, b) => a - b) };
+}
+
+/**
+ * GM-only state of a record as the read's campaign sees it, or the library defaults for a read
+ * without a campaign. Player responses never carry it.
+ */
+export interface CompendiumGmState {
+  hidden: boolean;
+  /** A listed record's campaigns, ascending; absent for an every-campaign record. */
+  campaignIds?: number[];
+  /** Every-campaign records: the library default, which `hidden` differs from only through an override. */
+  libraryHidden?: boolean;
+  /** Every-campaign records read in a campaign: that campaign overrides the library default. */
+  overridden?: true;
 }
 
 /** Where a created record is and whether players there see it at first. */

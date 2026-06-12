@@ -1,10 +1,29 @@
-import type { SpellDB, SpellSummaryDB, SpellTagDB, SpellWriteDB } from "src/api/encounter/spells/types.js";
-import type { Spell, SpellAttackKind, SpellInput, SpellSummary } from "shared/domain/dnd5e/spell.js";
+import type { SpellDB, SpellScopeDB, SpellSummaryDB, SpellTagDB, SpellViewer, SpellWriteDB } from "src/api/encounter/spells/types.js";
+import type { Spell, SpellAttackKind, SpellGmState, SpellInput, SpellSummary, SpellVisibility } from "shared/domain/dnd5e/spell.js";
 
 const tagValues = (tags: SpellTagDB[], type: SpellTagDB["tag_type"]): string[] =>
   tags.filter(tag => tag.tag_type === type).map(tag => tag.tag);
 
-export function spellDbToSummary(spell: SpellSummaryDB, tags: SpellTagDB[]): SpellSummary {
+const gmVisibility = (spell: SpellScopeDB): SpellVisibility => ({
+  hidden: spell.is_hidden,
+  ...(spell.campaign_ids !== null ? { campaignIds: spell.campaign_ids } : {}),
+});
+
+const gmState = (spell: SpellScopeDB): SpellGmState => ({
+  ...gmVisibility(spell),
+  ...(spell.campaign_ids === null ? { libraryHidden: spell.library_hidden } : {}),
+  ...(spell.overridden ? { overridden: true as const } : {}),
+});
+
+// GM state only for a GM viewer; player answers never carry it.
+export function spellDbToSummary(spell: SpellSummaryDB, tags: SpellTagDB[], viewer: SpellViewer): SpellSummary {
+  return {
+    ...baseSummary(spell, tags),
+    ...(viewer.isGm ? { gm: gmVisibility(spell) } : {}),
+  };
+}
+
+function baseSummary(spell: SpellSummaryDB, tags: SpellTagDB[]): Omit<SpellSummary, "gm"> {
   return {
     id: spell.id,
     name: spell.name,
@@ -23,10 +42,10 @@ export function spellDbToSummary(spell: SpellSummaryDB, tags: SpellTagDB[]): Spe
   };
 }
 
-export function spellDbToDomain(spell: SpellDB, tags: SpellTagDB[]): Spell {
+export function spellDbToDomain(spell: SpellDB, tags: SpellTagDB[], viewer: SpellViewer): Spell {
   const attacks = tagValues(tags, "attack");
   return {
-    ...spellDbToSummary(spell, tags),
+    ...baseSummary(spell, tags),
     ...(spell.page !== null ? { page: spell.page } : {}),
     ...(spell.casting_trigger ? { castingTrigger: spell.casting_trigger } : {}),
     range: spell.range_text,
@@ -40,6 +59,7 @@ export function spellDbToDomain(spell: SpellDB, tags: SpellTagDB[]): Spell {
     conditions: tagValues(tags, "condition"),
     ...(attacks.length > 0 ? { attack: attacks[0] as SpellAttackKind } : {}),
     locallyEdited: spell.locally_edited,
+    ...(viewer.isGm ? { gm: gmState(spell) } : {}),
   };
 }
 

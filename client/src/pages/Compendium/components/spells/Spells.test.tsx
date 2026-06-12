@@ -9,7 +9,7 @@ import type { WriteIssue } from "shared/domain/writeValidation.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
-import { renderWithProviders, testUser } from "src/test/render.js";
+import { renderWithProviders, testUser, testCampaign } from "src/test/render.js";
 import { RouterProbe, currentUrl } from "src/test/routerProbe.js";
 import { Compendium } from "../Compendium.js";
 
@@ -141,7 +141,7 @@ const renderAsGm = (route: string, strict = false) =>
       <Compendium />
       <RouterProbe />
     </StrictModeMount>,
-    { route, user: gm },
+    { route, user: gm, campaigns: [testCampaign()] },
   );
 
 const StrictModeMount = ({ strict, children }: { strict: boolean; children: React.ReactNode }) =>
@@ -381,7 +381,11 @@ describe("GM editing on the spell sheet", () => {
 
     await waitFor(() => expect(currentUrl()).toBe("/compendium?spell=100"));
     expect(library.writes).toHaveLength(1);
-    expect(library.writes[0]).toEqual({ method: "POST", body: fireballInput({ name: "Ember Ball", source: "homebrew", page: undefined }) });
+    // A duplicate defaults to the current campaign only, hidden.
+    expect(library.writes[0]).toEqual({
+      method: "POST",
+      body: { ...fireballInput({ name: "Ember Ball", source: "homebrew", page: undefined }), placement: { campaignIds: [1], hidden: true } },
+    });
     expect(library.writes[0].body).not.toHaveProperty("page");
     expect(await card("Ember Ball")).toBeVisible();
     await waitFor(() => expect(within(list).getByRole("option", { name: /^Ember Ball/ })).toBeVisible());

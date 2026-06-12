@@ -7,10 +7,14 @@ import type {
 import type { SystemType } from "shared/domain/encounters/coreEncounter.js";
 
 import type {
+  CreateEntityBody,
   CreateEntityRequest,
+  CreateEntityResponse,
+  EntityScopeResult,
   UpdateEntityBody,
   UpdateEntityRequest,
 } from "shared/domain/encounters/dnd5e/entityValidation.js";
+import type { CompendiumCampaigns, CompendiumPlacement, CompendiumVisibilityInput } from "shared/domain/compendiumScope.js";
 
 interface EntityDetailsResponse<T = EntityDetailsBySystem<SystemType>> {
   entity: T;
@@ -24,12 +28,31 @@ interface EntitySummariesResponse<T = EntitySummaryBySystem<SystemType>> {
   entities: T[];
 }
 
-interface InsertEntityResponse {
-  insertId: number;
-  entity: EntityDetailsBySystem<SystemType>;
+/** Compendium reads and GM writes name the campaign they are in; none is a GM's library read. */
+const inCampaign = (campaignId: number | null) => campaignId === null ? '' : `?campaignId=${campaignId}`;
+
+async function scopeWrite(url: string, body: unknown, fallback: string): Promise<EntityScopeResult> {
+  const response = await fetch(url, {
+    method: 'PUT',
+    headers: authenticatedJsonHeaders(),
+    credentials: 'include',
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) throw await writeFailure(response, fallback);
+  return await response.json() as EntityScopeResult;
 }
 
 export class EntityApi {
+  /** GM: hide or show in the campaign or the library; answers the summary as the campaign sees it. */
+  static async setVisibility(system: 'dnd5e', id: number, change: CompendiumVisibilityInput, campaignId: number | null): Promise<EntityScopeResult> {
+    return scopeWrite(`/api/${system}/entities/${id}/visibility${inCampaign(campaignId)}`, change, 'Failed to change who sees the entity');
+  }
+
+  /** GM: every campaign or only the listed ones; the summary is null once the campaign no longer has it. */
+  static async setCampaigns(system: 'dnd5e', id: number, campaignIds: CompendiumCampaigns, campaignId: number | null): Promise<EntityScopeResult> {
+    return scopeWrite(`/api/${system}/entities/${id}/campaigns${inCampaign(campaignId)}`, { campaignIds }, 'Failed to change the campaigns');
+  }
+
   /**
    * Get all entity details for a specific system
    */
@@ -55,9 +78,9 @@ export class EntityApi {
    * Get entity summaries for a specific system (lightweight data for lists)
    */
   static async getEntitySummaries<T extends SystemType>(
-    system: T, signal?: AbortSignal
+    system: T, campaignId: number | null, signal?: AbortSignal
   ): Promise<EntitySummaryBySystem<T>[]> {
-    const response = await fetch(`/api/${system}/entities/summary`, {
+    const response = await fetch(`/api/${system}/entities/summary${inCampaign(campaignId)}`, {
       method: 'GET',
       headers: authenticatedJsonHeaders(),
       credentials: 'include',
@@ -76,17 +99,22 @@ export class EntityApi {
   /**
    * Get a specific entity by ID
    */
+  /**
+   * One entity: a GM's whole template, or a player's reference sheet of an entity visible in the
+   * campaign. A player's 404 (hidden, not in the campaign, missing) answers null.
+   */
   static async getEntityById<T extends SystemType>(
     system: T,
-    id: number, signal?: AbortSignal
-  ): Promise<EntityDetailsBySystem<T>> {
-    const response = await fetch(`/api/${system}/entities/${id}`, {
+    id: number, campaignId: number | null, signal?: AbortSignal
+  ): Promise<EntityDetailsBySystem<T> | null> {
+    const response = await fetch(`/api/${system}/entities/${id}${inCampaign(campaignId)}`, {
       method: 'GET',
       headers: authenticatedJsonHeaders(),
       credentials: 'include',
       signal,
     });
 
+    if (response.status === 404) return null;
     if (!response.ok) {
       const error = await response.json().catch(() => ({ message: 'Failed to fetch entity' }));
       throw new Error(error.message || 'Failed to fetch entity');
@@ -127,24 +155,23 @@ export class EntityApi {
   /**
    * Create a new entity
    */
-  static async createEntity<T extends SystemType>(
-    system: T,
-    entityData: CreateEntityRequest
-  ): Promise<{ insertId: number; entity: EntityDetailsBySystem<T> }> {
-    const response = await fetch(`/api/${system}/entities`, {
+  static async createEntity(
+    system: 'dnd5e',
+    entityData: CreateEntityRequest,
+    placement: CompendiumPlacement,
+    campaignId: number | null
+  ): Promise<CreateEntityResponse> {
+    const body: CreateEntityBody = { data: entityData, placement };
+    const response = await fetch(`/api/${system}/entities${inCampaign(campaignId)}`, {
       method: 'POST',
       headers: authenticatedJsonHeaders(),
       credentials: 'include',
-      body: JSON.stringify({ data: entityData }),
+      body: JSON.stringify(body),
     });
 
     if (!response.ok) throw await writeFailure(response, 'Failed to create entity');
 
-    const data: InsertEntityResponse = await response.json();
-    return {
-      insertId: data.insertId,
-      entity: data.entity as EntityDetailsBySystem<T>
-    };
+    return await response.json() as CreateEntityResponse;
   }
 
   /**
@@ -156,10 +183,11 @@ export class EntityApi {
     system: T,
     id: number,
     updateData: UpdateEntityRequest,
+    campaignId: number | null,
     options: { overwriteImported?: true } = {}
   ): Promise<EntityDetailsBySystem<T>> {
     const body: UpdateEntityBody = { data: updateData, ...options };
-    const response = await fetch(`/api/${system}/entities/${id}`, {
+    const response = await fetch(`/api/${system}/entities/${id}${inCampaign(campaignId)}`, {
       method: 'PUT',
       headers: authenticatedJsonHeaders(),
       credentials: 'include',
@@ -177,9 +205,10 @@ export class EntityApi {
    */
   static async deleteEntity<T extends SystemType>(
     system: T,
-    id: number
+    id: number,
+    campaignId: number | null
   ): Promise<boolean> {
-    const response = await fetch(`/api/${system}/entities/${id}`, {
+    const response = await fetch(`/api/${system}/entities/${id}${inCampaign(campaignId)}`, {
       method: 'DELETE',
       headers: authenticatedJsonHeaders(),
       credentials: 'include',

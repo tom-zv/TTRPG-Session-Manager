@@ -1,4 +1,4 @@
-import { ITEM_LIMITS, OPTIONAL_ITEM_ATTUNEMENT, type ItemKind, type ItemLink, type ItemSummary } from "shared/domain/dnd5e/item.js";
+import { ITEM_LIMITS, OPTIONAL_ITEM_ATTUNEMENT, type ItemGmState, type ItemKind, type ItemLink, type ItemSummary, type ItemVisibility } from "shared/domain/dnd5e/item.js";
 
 export const capitalize = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
 
@@ -31,4 +31,27 @@ export function formatAttunement(item: Pick<ItemSummary, "requiresAttunement" | 
 export function formatItemType(item: Pick<ItemSummary, "kind" | "category" | "rarity">): string {
   const type = item.kind === "concrete" ? capitalize(item.category ?? "item") : KIND_LABELS[item.kind];
   return item.rarity === "none" || item.rarity === "unknown" ? type : `${type}, ${item.rarity}`;
+}
+
+/** "A", "A and B", "A, B and C". */
+export const formatList = (names: readonly string[]): string =>
+  names.length <= 1 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+
+/**
+ * The GM's line about an item's scope and visibility in the campaign read (see
+ * shared/domain/compendiumScope.ts), or null for a shared item that players see as the library does.
+ */
+export function itemScopeLine(
+  gm: ItemVisibility & Partial<Pick<ItemGmState, "libraryHidden" | "overridden">>,
+  campaignName: (id: number) => string,
+): string | null {
+  const parts: string[] = [];
+  if (gm.campaignIds !== undefined) parts.push(`Only in ${formatList(gm.campaignIds.map(campaignName))}.`);
+  if (gm.overridden) {
+    parts.push(`${gm.hidden ? "Hidden from" : "Shown to"} players in this campaign (library default: ${gm.libraryHidden ? "hidden" : "shown"}).`);
+  } else if (gm.hidden) {
+    parts.push("Hidden from players.");
+  }
+  if (!gm.hidden && gm.hiddenByFamily) parts.push("Hidden from players with its family.");
+  return parts.length > 0 ? parts.join(" ") : null;
 }

@@ -4,15 +4,39 @@ import { ValidationError } from "../../HttpErrors.js";
 import type { AuthRequest } from "src/middleware/userAuth.js";
 import { parseId } from "src/api/campaigns/campaignController.js";
 import { isSupportedSystem } from "shared/domain/encounters/coreEncounter.js";
-import { validateDnD5eEntityWrite } from "shared/domain/encounters/dnd5e/entityValidation.js";
+import {
+  validateDnD5eEntityWrite,
+  type CreateEntityResponse,
+  type EntityScopeResult,
+} from "shared/domain/encounters/dnd5e/entityValidation.js";
+import { isCompendiumId, validateCampaignsInput, validatePlacement, validateVisibilityInput } from "shared/domain/compendiumScope.js";
+import type { EntityViewer } from "./entityScope.js";
 import { validateExpectedRevision, validateInventory, validateInventoryAppend } from "shared/domain/encounters/dnd5e/inventory.js";
 import { notifyEntityTemplateUpdated } from "src/socket/namespaces/encounters/entityTemplateUpdates.js";
 import {
   dnd5eEntityToWriteDb,
   dnd5eEntitySummaryDbToDomain,
   dnd5eEntityDbToDomain,
+  dnd5eEntityDbToReference,
 } from "src/utils/format-transformers/encounter-transformers/dnd5e/entity-transformer.js";
 
+/**
+ * Compendium reads name the campaign in `?campaignId=` (see shared/domain/compendiumScope.ts).
+ * Players must give one they belong to; a GM without one reads the library.
+ */
+async function viewerOf(req: Request): Promise<EntityViewer> {
+  const user = (req as AuthRequest).userSession!.userDb;
+  const raw = req.query.campaignId;
+  if (raw === undefined) return entityService.viewerFor(user, null);
+  const id = typeof raw === "string" && /^\d+$/.test(raw) ? Number(raw) : NaN;
+  if (!isCompendiumId(id)) throw new ValidationError("campaignId must be a campaign ID.");
+  return entityService.viewerFor(user, id);
+}
+
+/**
+ * GET /entities/:id. Scoped requests check campaign availability. GMs read whole templates and may
+ * also read unscoped by ID. Players read the reference sheet of a visible entity.
+ */
 async function getEntityById(
   req: Request,
   res: Response,
@@ -22,23 +46,15 @@ async function getEntityById(
 
   try {
     const entityId = parseEntityId(id);
-    
     if (!isSupportedSystem(system)) {
       throw new ValidationError("Unsupported system.");
     }
-    
-    const entity = await entityService.getEntityById(system, entityId);
-    // Apply transform function for dnd5e
-    let transformedEntity;
-    switch (system) {
-      case 'dnd5e':
-        transformedEntity = dnd5eEntityDbToDomain(entity);
-        break;
-      default:
-        throw new ValidationError("Unsupported system.");
-    }
-    res.status(200).json({ entity: transformedEntity });
-    
+
+    const user = (req as AuthRequest).userSession!.userDb;
+    const entity = user.is_gm && req.query.campaignId === undefined
+      ? await entityService.getEntityById(system, entityId)
+      : await entityService.getBrowsableEntity(system, await viewerOf(req), entityId);
+    res.status(200).json({ entity: user.is_gm ? dnd5eEntityDbToDomain(entity) : dnd5eEntityDbToReference(entity) });
   } catch (error) {
     next(error);
   }
@@ -114,12 +130,9 @@ async function getEntitySummaries(
       throw new ValidationError("Unsupported system.");
     }
     
-    const summaries = await entityService.getEntitySummaries(system);
-    
-    // Transform DB format to domain format
-    const transformedSummaries = summaries.map(summary => 
-      dnd5eEntitySummaryDbToDomain(summary)
-    );
+    const viewer = await viewerOf(req);
+    const summaries = await entityService.getEntitySummaries(system, viewer);
+    const transformedSummaries = summaries.map(summary => dnd5eEntitySummaryDbToDomain(summary, viewer));
     
     res.status(200).json({ entities: transformedSummaries });
     
@@ -139,7 +152,7 @@ async function getMyEntitySummaries(req: Request, res: Response, next: NextFunct
     const user = (req as AuthRequest).userSession!.userDb;
     const campaignId = parseId(req.query.campaignId, "campaign ID");
     const summaries = await entityService.getPartyCharacterSummaries(system, user, campaignId);
-    res.status(200).json({ entities: summaries.map(dnd5eEntitySummaryDbToDomain) });
+    res.status(200).json({ entities: summaries.map(summary => dnd5eEntitySummaryDbToDomain(summary)) });
   } catch (error) {
     next(error);
   }
@@ -271,12 +284,20 @@ async function insertEntity(req: Request, res: Response, next: NextFunction) {
       throw new ValidationError("Unsupported system.");
     }
 
+    const viewer = await viewerOf(req);
     const result = validateDnD5eEntityWrite(req.body?.data);
     if (!result.ok) throw new ValidationError("Invalid entity data.", result.issues);
+    const placement = validatePlacement(req.body?.placement);
+    if (!placement.ok) throw new ValidationError(placement.error);
 
-    const insertId = await entityService.insertEntity(system, dnd5eEntityToWriteDb(result.value));
+    const { insertId, summary } = await entityService.insertEntity(system, dnd5eEntityToWriteDb(result.value), placement.value, viewer);
     const entity = await entityService.getEntityById(system, insertId);
-    res.status(201).json({ insertId, entity: dnd5eEntityDbToDomain(entity) });
+    const answer: CreateEntityResponse = {
+      insertId,
+      entity: dnd5eEntityDbToDomain(entity),
+      summary: dnd5eEntitySummaryDbToDomain(summary, viewer),
+    };
+    res.status(201).json(answer);
   } catch (error) {
     next(error);
   }
@@ -298,7 +319,8 @@ async function updateEntity(req: Request, res: Response, next: NextFunction) {
       throw new ValidationError("overwriteImported must be true or false.");
     }
 
-    const entity = await entityService.updateEntity(system, entityId, dnd5eEntityToWriteDb(result.value), {
+    const viewer = await viewerOf(req);
+    const entity = await entityService.updateEntity(system, entityId, dnd5eEntityToWriteDb(result.value), viewer, {
       overwriteImported: overwriteImported === true,
     });
     notifyEntityTemplateUpdated(entityId);
@@ -344,13 +366,12 @@ async function deleteEntity(
   const { id, system } = req.params as { id: string; system?: string };
 
   try {
-    if (!id) {
-      throw new ValidationError("Entity ID is required");
-    }
+    const entityId = parseEntityId(id);
     if (!isSupportedSystem(system)) {
       throw new ValidationError("Unsupported system.");
     }
-    const result = await entityService.deleteEntity(Number(id));
+    const viewer = await viewerOf(req);
+    const result = await entityService.deleteEntity(entityId, viewer);
     res.status(200).json({ success: result });
     
   } catch (error) {
@@ -358,7 +379,46 @@ async function deleteEntity(
   }
 }
 
+/** PUT /entities/:id/visibility?campaignId= (GM): see CompendiumVisibilityInput. Answers EntityScopeResult. */
+async function setEntityVisibility(req: Request, res: Response, next: NextFunction) {
+  const { id, system } = req.params as { id: string; system?: string };
+  try {
+    const entityId = parseEntityId(id);
+    if (!isSupportedSystem(system)) throw new ValidationError("Unsupported system.");
+    const viewer = await viewerOf(req);
+    const change = validateVisibilityInput(req.body);
+    if (!change.ok) throw new ValidationError(change.error);
+    const summary = await entityService.setEntityVisibility(system, entityId, change.value, viewer);
+    const answer: EntityScopeResult = { entity: dnd5eEntitySummaryDbToDomain(summary, viewer) };
+    res.status(200).json(answer);
+  } catch (error) {
+    next(error);
+  }
+}
+
+/**
+ * PUT /entities/:id/campaigns?campaignId= (GM): see CompendiumCampaignsInput. Answers
+ * EntityScopeResult, whose entity is null once the read's campaign no longer has it.
+ */
+async function setEntityCampaigns(req: Request, res: Response, next: NextFunction) {
+  const { id, system } = req.params as { id: string; system?: string };
+  try {
+    const entityId = parseEntityId(id);
+    if (!isSupportedSystem(system)) throw new ValidationError("Unsupported system.");
+    const viewer = await viewerOf(req);
+    const change = validateCampaignsInput(req.body);
+    if (!change.ok) throw new ValidationError(change.error);
+    const summary = await entityService.setEntityCampaigns(system, entityId, change.value, viewer);
+    const answer: EntityScopeResult = { entity: summary ? dnd5eEntitySummaryDbToDomain(summary, viewer) : null };
+    res.status(200).json(answer);
+  } catch (error) {
+    next(error);
+  }
+}
+
 export default {
+  setEntityVisibility,
+  setEntityCampaigns,
   getEntityById,
   getEntitiesByIds,
   getAllEntities,

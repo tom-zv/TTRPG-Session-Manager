@@ -15,6 +15,19 @@ import { ConflictError, HttpError, NotFoundError, ValidationError } from "src/ap
 import userModel from "src/api/users/userModel.js";
 import type { UserDB } from "src/api/users/types.js";
 import campaignService from "src/api/campaigns/campaignService.js";
+import type { PoolConnection } from "mysql2/promise";
+import { corePool } from "src/db.js";
+import type { CompendiumCampaignsInput, CompendiumPlacement, CompendiumVisibilityInput } from "shared/domain/compendiumScope.js";
+import { findCampaigns } from "../items/itemModel.js";
+import {
+  isInScope,
+  lockEntityScope,
+  replaceEntityCampaigns,
+  setCampaignEntityHidden,
+  setEntityHidden,
+  type EntityLockDB,
+  type EntityViewer,
+} from "./entityScope.js";
 
 async function getEntityById<T extends SystemType>(system: T, id: number): Promise<EntityDB<T>> {
   return getEntityByIdFromModel(system, id);
@@ -47,14 +60,124 @@ async function getAllEntities<T extends SystemType>(system: T): Promise<EntityDB
   return entities;
 }
 
-async function getEntitySummaries<T extends SystemType>(system: T): Promise<EntitySummaryDB<T>[]> {
-  const entities = await entityModel.getEntitySummaries(system);
-  
-  if (!entities) {
-    throw new Error(`Failed to retrieve entity summaries for system ${system}`);
+// The same answer for a hidden entity (to a player), one not in the read's campaign and one that
+// never existed.
+const notFound = () => new NotFoundError("Entity not found");
+
+/**
+ * The Compendium viewer for a request in `campaignId`. Players must name a campaign they belong to;
+ * a GM may name any campaign, or none for the library. An inaccessible campaign is a 404.
+ */
+async function viewerFor(user: Pick<UserDB, "id" | "is_gm">, campaignId: number | null): Promise<EntityViewer> {
+  if (campaignId === null) {
+    if (!user.is_gm) throw new ValidationError("campaignId is required.");
+    return { isGm: true, campaignId: null };
   }
-  
-  return entities;
+  await campaignService.assertCampaignAccess(user, campaignId);
+  return { isGm: user.is_gm, campaignId };
+}
+
+/** The Compendium list in the viewer's campaign. */
+async function getEntitySummaries<T extends SystemType>(system: T, viewer: EntityViewer): Promise<EntitySummaryDB<T>[]> {
+  return entityModel.getEntitySummaries(system, viewer);
+}
+
+/** One entity as the viewer may browse it in the read's campaign. */
+async function getBrowsableEntity<T extends SystemType>(system: T, viewer: EntityViewer, id: number): Promise<EntityDB<T>> {
+  const entity = await entityModel.getBrowsableEntityById(system, viewer, id);
+  if (!entity) throw notFound();
+  return entity;
+}
+
+async function inCoreTransaction<R>(work: (connection: PoolConnection) => Promise<R>): Promise<R> {
+  const connection = await corePool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const result = await work(connection);
+    await connection.commit();
+    return result;
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+}
+
+/** A GM write reaches only entities available in its campaign; returns the locked scope. */
+async function lockInScope(connection: PoolConnection, id: number, viewer: EntityViewer): Promise<EntityLockDB> {
+  const locked = await lockEntityScope(connection, id);
+  if (!locked || !isInScope(locked, viewer)) throw notFound();
+  return locked;
+}
+
+async function requireSummary<T extends SystemType>(system: T, viewer: EntityViewer, id: number, connection: PoolConnection) {
+  const summary = await entityModel.getEntitySummaryById(system, viewer, id, connection);
+  if (!summary) throw notFound();
+  return summary;
+}
+
+/**
+ * See CompendiumVisibilityInput. A listed entity has its flag in each of its campaigns, changed
+ * through the campaign scope; an every-campaign entity has its library default and one override per
+ * campaign. Answers with the summary as the read's campaign sees it.
+ */
+async function setEntityVisibility<T extends SystemType>(
+  system: T,
+  id: number,
+  change: CompendiumVisibilityInput,
+  viewer: EntityViewer
+): Promise<EntitySummaryDB<T>> {
+  if (change.scope === "campaign" && viewer.campaignId === null) {
+    throw new ValidationError("A campaign visibility change needs a campaignId.");
+  }
+  return inCoreTransaction(async connection => {
+    const locked = await lockInScope(connection, id, viewer);
+    if (locked.availability === "listed") {
+      if (change.scope !== "campaign" || change.hidden === null) {
+        throw new ValidationError("An entity listed for some campaigns has no library default.");
+      }
+      await setCampaignEntityHidden(connection, id, viewer.campaignId!, change.hidden);
+    } else if (change.scope === "campaign") {
+      await setCampaignEntityHidden(connection, id, viewer.campaignId!, change.hidden);
+    } else {
+      await setEntityHidden(connection, id, change.hidden);
+    }
+    return requireSummary(system, viewer, id, connection);
+  });
+}
+
+/**
+ * See CompendiumCampaignsInput. A newly listed campaign keeps the visibility the entity had there;
+ * an every-campaign entity keeps a listed entity's rows as its campaign overrides. Null: the read's
+ * campaign no longer has the entity.
+ */
+async function setEntityCampaigns<T extends SystemType>(
+  system: T,
+  id: number,
+  change: CompendiumCampaignsInput,
+  viewer: EntityViewer
+): Promise<EntitySummaryDB<T> | null> {
+  return inCoreTransaction(async connection => {
+    const locked = await lockInScope(connection, id, viewer);
+    if (change.campaignIds === null) {
+      if (locked.availability === "listed") {
+        await replaceEntityCampaigns(connection, id, "all", [...locked.rows].map(([campaignId, hidden]) => ({ campaignId, hidden })));
+      }
+    } else {
+      await checkCampaigns(connection, change.campaignIds);
+      const listed = change.campaignIds.map(campaignId => ({ campaignId, hidden: locked.rows.get(campaignId) ?? locked.libraryHidden }));
+      await replaceEntityCampaigns(connection, id, "listed", listed);
+    }
+    return entityModel.getEntitySummaryById(system, viewer, id, connection);
+  });
+}
+
+// Every listed campaign must exist.
+async function checkCampaigns(connection: PoolConnection, campaignIds: number[]): Promise<void> {
+  const found = new Set(await findCampaigns(connection, campaignIds));
+  const missing = campaignIds.filter(id => !found.has(id));
+  if (missing.length > 0) throw new ValidationError(`Campaign ${missing.join(", ")} does not exist.`);
 }
 
 /**
@@ -168,17 +291,31 @@ async function appendInventoryItem<T extends SystemType>(
   }
 }
 
+/**
+ * Create an entity template (GM) in every campaign or in the listed ones, which include the campaign
+ * it is created in. Returns its ID and its summary as that campaign sees it.
+ */
 async function insertEntity<T extends SystemType>(
-  system: T, 
-  data: DnD5eEntityWriteDB
-): Promise<number> {
-  const insertId = await entityModel.insertEntity(system, data);
+  system: T,
+  data: DnD5eEntityWriteDB,
+  placement: CompendiumPlacement,
+  viewer: EntityViewer
+): Promise<{ insertId: number; summary: EntitySummaryDB<T> }> {
+  if (placement.campaignIds !== null && (viewer.campaignId === null || !placement.campaignIds.includes(viewer.campaignId))) {
+    throw new ValidationError("A new entity's campaigns must include the campaign it is created in.");
+  }
+  if (placement.campaignIds !== null) {
+    const campaignIds = placement.campaignIds;
+    await inCoreTransaction(connection => checkCampaigns(connection, campaignIds));
+  }
+  const insertId = await entityModel.insertEntity(system, data, placement);
 
   if (!insertId) {
     throw new Error(`Failed to insert entity for system ${system}`);
   }
 
-  return insertId;
+  const summary = await inCoreTransaction(connection => requireSummary(system, viewer, insertId, connection));
+  return { insertId, summary };
 }
 
 /**
@@ -189,9 +326,11 @@ async function updateEntity<T extends SystemType>(
   system: T,
   id: number,
   data: DnD5eEntityUpdateDB,
+  viewer: EntityViewer,
   options: { overwriteImported?: boolean } = {}
 ): Promise<EntityDB<T>> {
-  const result = await entityModel.updateEntity(system, id, data, options);
+  const result = await entityModel.updateEntity(system, id, data, viewer, options);
+  if (result === "outOfScope") throw notFound();
   if (result === "imported") {
     throw new HttpError(409, "This entity was imported. Save the changes as a homebrew copy, or confirm overwriting the imported original.");
   }
@@ -215,27 +354,29 @@ async function setEntityControllers(entityId: number, userIds: number[]): Promis
   return uniqueIds;
 }
 
-async function deleteEntity(id: number): Promise<boolean> {
-  // Encounters refer to entities by ID, so one that is still in use must stay. The foreign key on
-  // core.encounter_entities enforces this; checking first gives the user a usable message.
-  const encounterIds = await encounterModel.getEncounterIdsUsingEntity(id);
-  if (encounterIds.length > 0) {
-    throw new HttpError(
-      409,
-      `This entity is used in ${encounterIds.length} encounter${encounterIds.length === 1 ? "" : "s"}. Remove it from them first.`
-    );
-  }
+/** Delete an entity (GM) in the viewer's campaign; one not in it is a 404. */
+async function deleteEntity(id: number, viewer: EntityViewer): Promise<boolean> {
+  return inCoreTransaction(async connection => {
+    await lockInScope(connection, id, viewer);
+    // The core row lock keeps scope and encounter references consistent through the delete.
+    const encounterIds = await encounterModel.getEncounterIdsUsingEntity(id, connection);
+    if (encounterIds.length > 0) {
+      throw new HttpError(
+        409,
+        `This entity is used in ${encounterIds.length} encounter${encounterIds.length === 1 ? "" : "s"}. Remove it from them first.`
+      );
+    }
 
-  const result = await entityModel.deleteEntity(id);
-  
-  if (!result) {
-    throw new Error(`Failed to delete entity with ID ${id}`);
-  }
-  
-  return result;
+    if (!await entityModel.deleteEntity(id, connection)) throw notFound();
+    return true;
+  });
 }
 
 export default {
+  viewerFor,
+  getBrowsableEntity,
+  setEntityVisibility,
+  setEntityCampaigns,
   getEntityById,
   getEntitiesByIds,
   getAllEntities,

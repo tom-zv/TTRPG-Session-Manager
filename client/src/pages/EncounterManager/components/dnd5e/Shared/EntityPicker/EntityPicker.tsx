@@ -7,6 +7,8 @@ import { Badge, type BadgeTone } from 'src/components/Badge/Badge.js';
 const ROLE_TONE: Record<DnD5eEntitySummary['role'], BadgeTone> = { pc: 'accent', npc: 'warning', creature: 'danger' };
 
 interface EntityPickerProps {
+  /** The encounter's campaign: the picker offers the entities it has. */
+  campaignId: number;
   onSelect: (templateId: number, name: string, hp: number) => void;
   onCancel?: () => void;
   excludeIds?: number[];
@@ -14,6 +16,7 @@ interface EntityPickerProps {
 }
 
 export const EntityPicker: React.FC<EntityPickerProps> = ({ 
+  campaignId,
   onSelect, 
   onCancel,
   title = 'Select Entity'
@@ -21,7 +24,7 @@ export const EntityPicker: React.FC<EntityPickerProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedType, setSelectedType] = useState<'all' | 'pc' | 'npc' | 'creature'>('all');
   
-  const { data: entitySummaries, isLoading, error } = useDnD5eEntitySummaries();
+  const { data: entitySummaries, isLoading, error } = useDnD5eEntitySummaries(campaignId);
 
   const filteredEntities = useMemo(() => {
     if (!entitySummaries) return [];

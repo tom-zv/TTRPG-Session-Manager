@@ -24,6 +24,7 @@ import { mergeSettings } from "shared/domain/encounters/settings.js";
 import { readJsonNumberArrayColumn, readJsonObjectColumn } from "src/utils/jsonColumn.js";
 import { NotFoundError } from "src/api/HttpErrors.js";
 import type { PartyCharacterScope } from "../types.js";
+import { ENTITY_SCOPE_COLUMNS, ENTITY_SCOPE_JOIN, entityVisibleTo, mapEntityScope, type EntityViewer } from "../entityScope.js";
 
 // Extract only the columns that live on the dnd5e.entities main row
 function extractDnD5eTableFields(data: DnD5eEntityUpdateDB) {
@@ -508,10 +509,11 @@ const FEATURED_NPC_SQL = "(e.role = 'npc' AND COALESCE(JSON_EXTRACT(e.settings, 
 export const HAS_INVENTORY_SQL = `(e.role = 'pc' OR ${FEATURED_NPC_SQL})`;
 
 // One summary projection for every list, so the general and the party-character lists agree.
-const SUMMARY_SELECT = `
-  SELECT c.id, c.name, e.role, e.cr, e.hp, e.creature_type, e.size,
+const SUMMARY_COLUMNS = `c.id, c.name, e.role, e.cr, e.hp, e.creature_type, e.size,
          ${FEATURED_NPC_SQL} AS featured_npc,
-         ${PROVENANCE_SELECT}
+         ${PROVENANCE_SELECT}`;
+const SUMMARY_SELECT = `
+  SELECT ${SUMMARY_COLUMNS}
   FROM core.entities c
   JOIN dnd5e.entities e ON c.id = e.id`;
 
@@ -525,9 +527,51 @@ export const PARTY_CHARACTER_WHERE = `
   AND EXISTS (SELECT 1 FROM core.user_entities ue WHERE ue.entity_id = c.id AND ue.user_id = ?)
   AND EXISTS (SELECT 1 FROM core.campaign_party cp WHERE cp.entity_id = c.id AND cp.campaign_id = ?)`;
 
-export async function getEntitySummaries(): Promise<DnD5eEntitySummaryDB[]> {
-  const [rows] = await dnd5ePool.execute<RowDataPacket[]>(`${SUMMARY_SELECT} ORDER BY c.name`);
-  return rows as DnD5eEntitySummaryDB[];
+/**
+ * The Compendium list in the viewer's campaign (see EntityViewer): GMs every entity available there
+ * with its campaign state, players only the visible ones.
+ */
+const SCOPED_SUMMARY_SELECT = `
+  SELECT ${SUMMARY_COLUMNS}, ${ENTITY_SCOPE_COLUMNS}
+  FROM core.entities c
+  JOIN dnd5e.entities e ON c.id = e.id
+  ${ENTITY_SCOPE_JOIN}`;
+
+const mapScopedSummary = (row: RowDataPacket): DnD5eEntitySummaryDB =>
+  ({ ...(row as DnD5eEntitySummaryDB), scope: mapEntityScope(row) });
+
+export async function getEntitySummaries(viewer: EntityViewer): Promise<DnD5eEntitySummaryDB[]> {
+  const [rows] = await dnd5ePool.query<RowDataPacket[]>(
+    `${SCOPED_SUMMARY_SELECT} WHERE ${entityVisibleTo(viewer)} ORDER BY c.name`,
+    [viewer.campaignId]
+  );
+  return rows.map(mapScopedSummary);
+}
+
+/** One summary as the viewer browses it, or null when it is not available to them there. */
+export async function getEntitySummaryById(
+  viewer: EntityViewer,
+  entityId: number,
+  db: PoolConnection | typeof dnd5ePool = dnd5ePool
+): Promise<DnD5eEntitySummaryDB | null> {
+  const [rows] = await db.query<RowDataPacket[]>(
+    `${SCOPED_SUMMARY_SELECT} WHERE c.id = ? AND ${entityVisibleTo(viewer)}`,
+    [viewer.campaignId, entityId]
+  );
+  return rows[0] ? mapScopedSummary(rows[0]) : null;
+}
+
+/** One entity as the viewer may browse it in the read's campaign, or null when it is not available to them there. */
+export async function getBrowsableEntityById(viewer: EntityViewer, entityId: number): Promise<DnD5eEntityDB | null> {
+  const [rows] = await dnd5ePool.query<RowDataPacket[]>(
+    `${ENTITY_SELECT} ${ENTITY_SCOPE_JOIN} WHERE c.id = ? AND ${entityVisibleTo(viewer)}`,
+    [viewer.campaignId, entityId]
+  );
+  if (rows.length === 0) return null;
+
+  const entity = rows[0] as DnD5eEntityDB;
+  await hydrateEntity(dnd5ePool, entity);
+  return entity;
 }
 
 /** Summaries of the user's player characters in the campaign's party. */
@@ -600,6 +644,8 @@ export default {
   getEntityById,
   getEntitiesByIds,
   getEntitySummaries,
+  getBrowsableEntityById,
+  getEntitySummaryById,
   getPartyCharacterSummaries,
   getPartyCharacterById,
   updateEntity,

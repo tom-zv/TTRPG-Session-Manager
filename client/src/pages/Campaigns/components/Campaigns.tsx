@@ -232,7 +232,7 @@ const controllerText = (member: CampaignPartyMemberDTO): string =>
  */
 const Party: React.FC<{ campaign: CampaignDTO }> = ({ campaign }) => {
   const { data: party, error } = useCampaignParty(campaign.id, { refetchOnMount: true });
-  const { data: summaries } = useDnD5eEntitySummaries();
+  const { data: summaries } = useDnD5eEntitySummaries(campaign.id);
   const add = useAddCampaignPartyMember(campaign.id);
   const remove = useRemoveCampaignPartyMember(campaign.id);
 

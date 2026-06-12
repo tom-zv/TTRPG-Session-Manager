@@ -1,19 +1,32 @@
+import type { CompendiumPlacement } from "shared/domain/compendiumScope.js";
+import type { CompendiumCampaigns } from "shared/domain/compendiumScope.js";
 import type {
   Item,
+  ItemCampaignsResult,
   ItemInput,
   ItemListParams,
   ItemListResult,
   ItemMembersResult,
   ItemRef,
   ItemResolveResult,
+  ItemVisibilityInput,
 } from "shared/domain/dnd5e/item.js";
 import { authenticatedJsonHeaders } from "src/api/requestHeaders.js";
 import { writeFailure } from "src/api/writeFailure.js";
 
-// The D&D 5e item catalog (/api/dnd5e/items). Every route needs a signed-in user; the server
-// answers each viewer with what they may see, and a hidden item reads like a missing one.
+// The D&D 5e item catalog (/api/dnd5e/items). Every route needs a signed-in user and reads in the
+// campaign it names (a player must name one; a GM without one reads the shared library). The
+// server answers each viewer with what they may see there, and a hidden item reads like a missing one.
 
 const BASE = "/api/dnd5e/items";
+
+/** The campaign of a read or write, as every item route takes it. */
+const scoped = (path: string, campaignId: number | null, search = "") => {
+  const params = new URLSearchParams(search);
+  if (campaignId !== null) params.set("campaignId", String(campaignId));
+  const text = params.toString();
+  return `${path}${text ? `?${text}` : ""}`;
+};
 
 async function request(url: string, init: RequestInit = {}): Promise<Response> {
   return fetch(url, { method: "GET", ...init, headers: authenticatedJsonHeaders(), credentials: "include" });
@@ -32,6 +45,7 @@ async function itemFrom(response: Response, failure: string): Promise<Item> {
 /** The query string the server reads: one key per selected value, so a source keeps its commas. */
 export function itemListSearch(params: ItemListParams): string {
   const search = new URLSearchParams();
+  if (params.campaignId !== undefined) search.set("campaignId", String(params.campaignId));
   if (params.q) search.set("q", params.q);
   for (const key of ["kinds", "categories", "origins", "rarities", "sources"] as const) {
     params[key]?.forEach(value => search.append(key, value));
@@ -44,50 +58,68 @@ export function itemListSearch(params: ItemListParams): string {
   return text ? `?${text}` : "";
 }
 
+const withCampaign = (params: ItemListParams, campaignId: number | null): ItemListParams =>
+  (campaignId === null ? params : { ...params, campaignId });
+
 export const ItemApi = {
-  async list(params: ItemListParams, signal?: AbortSignal): Promise<ItemListResult> {
-    const response = await request(`${BASE}${itemListSearch(params)}`, { signal });
+  async list(params: ItemListParams, campaignId: number | null, signal?: AbortSignal): Promise<ItemListResult> {
+    const response = await request(`${BASE}${itemListSearch(withCampaign(params, campaignId))}`, { signal });
     if (!response.ok) return failWith(response, "Failed to load items");
     return (await response.json()) as ItemListResult;
   },
 
-  /** The item, or null when it is not available to this viewer (hidden, deleted or missing). */
-  async get(id: number, signal?: AbortSignal): Promise<Item | null> {
-    const response = await request(`${BASE}/${id}`, { signal });
+  /** The item, or null when it is not available to this viewer in the campaign (hidden, deleted, another campaign's or missing). */
+  async get(id: number, campaignId: number | null, signal?: AbortSignal): Promise<Item | null> {
+    const response = await request(scoped(`${BASE}/${id}`, campaignId), { signal });
     if (response.status === 404) return null;
     return itemFrom(response, "Failed to load the item");
   },
 
   /** A page of a family's specifics, a group's members or a pack's contents; null when unavailable. */
-  async members(id: number, page: { offset: number; limit: number }, signal?: AbortSignal): Promise<ItemMembersResult | null> {
-    const response = await request(`${BASE}/${id}/members?offset=${page.offset}&limit=${page.limit}`, { signal });
+  async members(
+    id: number,
+    page: { offset: number; limit: number },
+    campaignId: number | null,
+    signal?: AbortSignal,
+  ): Promise<ItemMembersResult | null> {
+    const response = await request(scoped(`${BASE}/${id}/members`, campaignId, `offset=${page.offset}&limit=${page.limit}`), { signal });
     if (response.status === 404) return null;
     if (!response.ok) return failWith(response, "Failed to load related items");
     return (await response.json()) as ItemMembersResult;
   },
 
   /** One visible summary or null per reference, in order (at most ITEM_RESOLVE_LIMIT per call). */
-  async resolve(refs: ItemRef[], signal?: AbortSignal): Promise<ItemResolveResult> {
-    const response = await request(`${BASE}/resolve`, { method: "POST", body: JSON.stringify({ refs }), signal });
+  async resolve(refs: ItemRef[], campaignId: number | null, signal?: AbortSignal): Promise<ItemResolveResult> {
+    const response = await request(scoped(`${BASE}/resolve`, campaignId), { method: "POST", body: JSON.stringify({ refs }), signal });
     if (!response.ok) return failWith(response, "Failed to look up items");
     return (await response.json()) as ItemResolveResult;
   },
 
-  async create(input: ItemInput): Promise<Item> {
-    return itemFrom(await request(BASE, { method: "POST", body: JSON.stringify(input) }), "Failed to create the item");
+  /** Created in `campaignId`, in the campaigns `placement` lists (or every one); answered as that campaign sees it. */
+  async create(input: ItemInput, placement: CompendiumPlacement, campaignId: number | null): Promise<Item> {
+    const response = await request(scoped(BASE, campaignId), { method: "POST", body: JSON.stringify({ ...input, placement }) });
+    return itemFrom(response, "Failed to create the item");
   },
 
-  async update(id: number, input: ItemInput): Promise<Item> {
-    return itemFrom(await request(`${BASE}/${id}`, { method: "PUT", body: JSON.stringify(input) }), "Failed to save the item");
+  async update(id: number, input: ItemInput, campaignId: number | null): Promise<Item> {
+    const response = await request(scoped(`${BASE}/${id}`, campaignId), { method: "PUT", body: JSON.stringify(input) });
+    return itemFrom(response, "Failed to save the item");
   },
 
-  async setVisibility(id: number, hidden: boolean): Promise<Item> {
-    const response = await request(`${BASE}/${id}/visibility`, { method: "PUT", body: JSON.stringify({ hidden }) });
+  async setVisibility(id: number, change: ItemVisibilityInput, campaignId: number | null): Promise<Item> {
+    const response = await request(scoped(`${BASE}/${id}/visibility`, campaignId), { method: "PUT", body: JSON.stringify(change) });
     return itemFrom(response, "Failed to change the item's visibility");
   },
 
-  async remove(id: number): Promise<void> {
-    const response = await request(`${BASE}/${id}`, { method: "DELETE" });
+  /** Every campaign (null) or only the listed ones; null answer: `campaignId` no longer has the item. */
+  async setCampaigns(id: number, campaignIds: CompendiumCampaigns, campaignId: number | null): Promise<Item | null> {
+    const response = await request(scoped(`${BASE}/${id}/campaigns`, campaignId), { method: "PUT", body: JSON.stringify({ campaignIds }) });
+    if (!response.ok) return failWith(response, "Failed to change the item's campaigns");
+    return ((await response.json()) as ItemCampaignsResult).item;
+  },
+
+  async remove(id: number, campaignId: number | null): Promise<void> {
+    const response = await request(scoped(`${BASE}/${id}`, campaignId), { method: "DELETE" });
     if (!response.ok) await failWith(response, "Failed to delete the item");
   },
 };

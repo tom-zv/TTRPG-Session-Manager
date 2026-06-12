@@ -5,6 +5,7 @@ import { isFeaturedNpc, type EntitySettings } from "shared/domain/encounters/dnd
 import { MY_CHARACTER_KEYS } from "src/pages/Compendium/api/query/myCharacterKeys.js";
 import { isCampaignPartyKey } from "src/api/query/keys.js";
 import { ENTITY_KEYS } from "../../api/dnd5e/entities/query/keys.js";
+import type { ItemViewer } from "src/pages/Compendium/api/query/itemKeys.js";
 import { ENCOUNTER_KEYS } from "../../api/dnd5e/encounters/query/keys.js";
 import { loadEntityTemplates } from "./entityTemplateLoader.js";
 
@@ -18,16 +19,70 @@ export const entityToSummary = (entity: DnD5eEntityDetails): DnD5eEntitySummary 
   source: entity.source, page: entity.page, imported: entity.imported, locallyEdited: entity.locallyEdited,
 });
 
+const byName = (a: DnD5eEntitySummary, b: DnD5eEntitySummary) => a.name.localeCompare(b.name);
+
+/**
+ * Patches the entries these templates already have in the GM's summary lists, keeping each entry's
+ * campaign state. A template never enters a list this way: each list holds only what its campaign
+ * has, and the live board loads templates the Compendium may not list (see entityScope on the server).
+ */
 function updateSummaries(queryClient: QueryClient, templates: DnD5eEntityDetails[]): void {
   const summaries = new Map(templates.map(template => [template.templateId, entityToSummary(template)]));
-  void queryClient.cancelQueries({ queryKey: ENTITY_KEYS.summaries() });
-  queryClient.setQueryData<DnD5eEntitySummary[]>(ENTITY_KEYS.summaries(), current => current &&
-    [...current.filter(item => !summaries.has(item.templateId)), ...summaries.values()]
-      .sort((a, b) => a.name.localeCompare(b.name)));
-  if (!queryClient.getQueryData(ENTITY_KEYS.summaries())) {
-    void queryClient.invalidateQueries({ queryKey: ENTITY_KEYS.summaries() });
-  }
+  void queryClient.cancelQueries({ queryKey: ENTITY_KEYS.summaryLists() });
+  queryClient.setQueriesData<DnD5eEntitySummary[]>({ queryKey: ENTITY_KEYS.summaryLists() }, current => {
+    if (!current?.some(item => summaries.has(item.templateId))) return current;
+    return current.map(item => {
+      const next = summaries.get(item.templateId);
+      return next ? { ...next, ...(item.gm ? { gm: item.gm } : {}) } : item;
+    }).sort(byName);
+  });
+  // Restart lists whose read the cancel interrupted.
+  void queryClient.invalidateQueries({ queryKey: ENTITY_KEYS.summaryLists(), predicate: query => query.state.data === undefined });
 }
+
+/**
+ * A created entity: added to the list of the campaign it was created in; other lists read again,
+ * since the entity may be in their campaigns too.
+ */
+export function addCreatedSummary(queryClient: QueryClient, viewer: ItemViewer, summary: DnD5eEntitySummary): void {
+  const origin = ENTITY_KEYS.summaries(viewer);
+  void queryClient.cancelQueries({ queryKey: origin, exact: true });
+  queryClient.setQueryData<DnD5eEntitySummary[]>(origin, current => current &&
+    [...current.filter(item => item.templateId !== summary.templateId), summary].sort(byName));
+  void queryClient.invalidateQueries({
+    queryKey: ENTITY_KEYS.summaryLists(),
+    predicate: query => !sameKey(query.queryKey, origin) || query.state.data === undefined,
+  });
+}
+
+/**
+ * A visibility or campaign-list answer: the entity's entry in the list of the campaign the write was
+ * made in (none once that campaign no longer has it). An overlapping write to the same entity reads
+ * the list again instead, since an older answer could undo a later one. Other lists read again.
+ */
+export function reconcileScopeWrite(
+  queryClient: QueryClient,
+  viewer: ItemViewer,
+  id: number,
+  summary: DnD5eEntitySummary | null,
+  overlapped: boolean
+): void {
+  const origin = ENTITY_KEYS.summaries(viewer);
+  void queryClient.cancelQueries({ queryKey: ENTITY_KEYS.summaryLists() });
+  if (!overlapped) {
+    queryClient.setQueryData<DnD5eEntitySummary[]>(origin, current => current &&
+      (summary
+        ? [...current.filter(item => item.templateId !== id), summary].sort(byName)
+        : current.filter(item => item.templateId !== id)));
+  }
+  void queryClient.invalidateQueries({
+    queryKey: ENTITY_KEYS.summaryLists(),
+    predicate: query => overlapped || !sameKey(query.queryKey, origin) || query.state.data === undefined,
+  });
+}
+
+const sameKey = (left: readonly unknown[], right: readonly unknown[]) =>
+  left.length === right.length && left.every((part, index) => part === right[index]);
 
 /**
  * A player's characters and the campaign parties are read through their own keys, so a change to a
@@ -49,7 +104,7 @@ export function updateEntitySettingsCache(queryClient: QueryClient, templateId: 
   const existing = cachedTemplate(queryClient, templateId);
   if (existing) updateTemplateCache(queryClient, { ...existing, settings });
   else {
-    void queryClient.invalidateQueries({ queryKey: ENTITY_KEYS.summaries() });
+    void queryClient.invalidateQueries({ queryKey: ENTITY_KEYS.summaryLists() });
     invalidateAssignedPcs(queryClient);
   }
 }
@@ -78,13 +133,11 @@ export function updateTemplateCache(queryClient: QueryClient, template: DnD5eEnt
 }
 
 export function removeTemplateCache(queryClient: QueryClient, id: number): void {
-  void queryClient.cancelQueries({ queryKey: ENTITY_KEYS.summaries() });
+  void queryClient.cancelQueries({ queryKey: ENTITY_KEYS.summaryLists() });
   queryClient.removeQueries({ queryKey: ENTITY_KEYS.template(id) });
-  queryClient.setQueryData<DnD5eEntitySummary[]>(ENTITY_KEYS.summaries(), current =>
-    current?.filter(item => item.templateId !== id));
-  if (!queryClient.getQueryData(ENTITY_KEYS.summaries())) {
-    void queryClient.invalidateQueries({ queryKey: ENTITY_KEYS.summaries() });
-  }
+  queryClient.setQueriesData<DnD5eEntitySummary[]>({ queryKey: ENTITY_KEYS.summaryLists() }, current =>
+    current?.some(item => item.templateId === id) ? current.filter(item => item.templateId !== id) : current);
+  void queryClient.invalidateQueries({ queryKey: ENTITY_KEYS.summaryLists(), predicate: query => query.state.data === undefined });
   invalidateAssignedPcs(queryClient);
 }
 

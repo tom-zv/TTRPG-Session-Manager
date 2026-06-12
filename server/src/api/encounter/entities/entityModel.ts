@@ -1,5 +1,7 @@
 import { corePool } from "src/db.js";
 import type { PartyCharacterScope } from "./types.js";
+import type { CompendiumPlacement } from "shared/domain/compendiumScope.js";
+import { isInScope, lockEntityScope, replaceEntityCampaigns, type EntityViewer } from "./entityScope.js";
 import type { DnD5eEntityDB, DnD5eEntitySummaryDB, DnD5eEntityUpdateDB, DnD5eEntityWriteDB } from "./dnd5e/types.js";
 import { ExecuteValues, ResultSetHeader, RowDataPacket } from "mysql2";
 import type { PoolConnection } from "mysql2/promise";
@@ -159,14 +161,43 @@ async function getAllEntities<T extends SystemType>(
 }
 
 async function getEntitySummaries<T extends SystemType>(
-  system: T
+  system: T,
+  viewer: EntityViewer
 ): Promise<EntitySummaryDB<T>[]> {
-
   switch (system) {
     case "dnd5e":
-      return (await dnd5eModel.getEntitySummaries()) as EntitySummaryDB<T>[];
+      return (await dnd5eModel.getEntitySummaries(viewer)) as EntitySummaryDB<T>[];
+    default:
+      throw new ValidationError(`Unsupported system: ${String(system)}`);
   }
+}
 
+async function getBrowsableEntityById<T extends SystemType>(
+  system: T,
+  viewer: EntityViewer,
+  entityId: number
+): Promise<EntityDB<T> | null> {
+  switch (system) {
+    case "dnd5e":
+      return (await dnd5eModel.getBrowsableEntityById(viewer, entityId)) as EntityDB<T> | null;
+    default:
+      throw new ValidationError(`Unsupported system: ${String(system)}`);
+  }
+}
+
+/** One summary as the viewer browses it, read on the given connection (a write's own transaction). */
+async function getEntitySummaryById<T extends SystemType>(
+  system: T,
+  viewer: EntityViewer,
+  entityId: number,
+  connection: PoolConnection
+): Promise<EntitySummaryDB<T> | null> {
+  switch (system) {
+    case "dnd5e":
+      return (await dnd5eModel.getEntitySummaryById(viewer, entityId, connection)) as EntitySummaryDB<T> | null;
+    default:
+      throw new ValidationError(`Unsupported system: ${String(system)}`);
+  }
 }
 
 async function getPartyCharacterSummaries<T extends SystemType>(
@@ -236,9 +267,14 @@ async function appendInventoryItem<T extends SystemType>(
   }
 }
 
+/**
+ * Inserts an entity template with its campaigns and first visibility, in one transaction, so it is
+ * never readable without them.
+ */
 async function insertEntity<T extends SystemType>(
   system: T,
-  data: DnD5eEntityWriteDB
+  data: DnD5eEntityWriteDB,
+  placement: CompendiumPlacement
 ): Promise<number | null> {
   // Extract only core entity fields for core.entities table
   const coreData = extractCoreEntityFields(data);
@@ -248,6 +284,13 @@ async function insertEntity<T extends SystemType>(
 
   try{
     const entityId = await insertCoreEntity(connection, coreData);
+    await replaceEntityCampaigns(
+      connection,
+      entityId,
+      placement.campaignIds === null ? "all" : "listed",
+      (placement.campaignIds ?? []).map(campaignId => ({ campaignId, hidden: placement.hidden })),
+      placement.hidden
+    );
 
     switch (system) {
       case "dnd5e":
@@ -279,8 +322,9 @@ async function updateEntity<T extends SystemType>(
   system: T,
   id: number,
   data: DnD5eEntityUpdateDB,
+  viewer: EntityViewer,
   options: { overwriteImported?: boolean } = {}
-): Promise<"updated" | "imported"> {
+): Promise<"updated" | "imported" | "outOfScope"> {
   await getEntityById(system, id);
 
   // Start transaction
@@ -288,6 +332,13 @@ async function updateEntity<T extends SystemType>(
   await connection.beginTransaction();
 
   try {
+    // A GM edits only the entities in the campaign they read in. Locks the core row first, as the
+    // template claim below does.
+    const locked = await lockEntityScope(connection, id);
+    if (!locked || !isInScope(locked, viewer)) {
+      await connection.rollback();
+      return "outOfScope";
+    }
     // Handle system-specific updates
     switch (system) {
       case "dnd5e":
@@ -344,12 +395,9 @@ export async function setEntityControllers(entityId: number, userIds: number[]):
   }
 }
 
-async function deleteEntity(id: number): Promise<boolean> {
-  const [result] = await corePool.execute<ResultSetHeader>(
-    "DELETE FROM entities WHERE id = ?",
-    [id]
-  );
-
+/** Deletes the entity in the caller's transaction, which already locked its scope. */
+async function deleteEntity(id: number, connection: PoolConnection): Promise<boolean> {
+  const [result] = await connection.execute<ResultSetHeader>("DELETE FROM core.entities WHERE id = ?", [id]);
   return result.affectedRows > 0;
 }
 
@@ -358,6 +406,8 @@ export default {
   getEntitiesByIds,
   getAllEntities,
   getEntitySummaries,
+  getBrowsableEntityById,
+  getEntitySummaryById,
   getPartyCharacterSummaries,
   getPartyCharacterById,
   getInventory,

@@ -32,7 +32,7 @@ async function createEntity(agent: Agent, gm: Account, name: string, role: "pc" 
   const response = await asToken(agent.post("/api/dnd5e/entities"), gm.token)
     .send({ data: { name: `${name} ${randomUUID().slice(0, 6)}`, role, hp: 20,
       ...(role === "npc" && { settings: { combat: { deathSaves: true } } }),
-    } })
+    }, placement: { campaignIds: null, hidden: false } })
     .expect(201);
   const entity = (response.body as { entity: DnD5eEntityDetails }).entity;
   if (controllers.length) {

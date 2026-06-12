@@ -1,5 +1,11 @@
 import EntityApi from "../../entityApi.js";
-import type { CreateEntityRequest, UpdateEntityRequest } from "shared/domain/encounters/dnd5e/entityValidation.js";
+import type {
+  CreateEntityRequest,
+  CreateEntityResponse,
+  EntityScopeResult,
+  UpdateEntityRequest,
+} from "shared/domain/encounters/dnd5e/entityValidation.js";
+import type { CompendiumCampaigns, CompendiumPlacement, CompendiumVisibilityInput } from "shared/domain/compendiumScope.js";
 import type { DnD5eEntityDetails, DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.js";
 import type { EntitySettings } from "shared/domain/encounters/dnd5e/settings.js";
 import { authenticatedJsonHeaders } from "src/api/requestHeaders.js";
@@ -36,15 +42,15 @@ export class DnD5eEntityApi {
   /**
    * Get entity summaries for DnD5e (lightweight for lists)
    */
-  static async getEntitySummaries(signal?: AbortSignal): Promise<DnD5eEntitySummary[]> {
-    return EntityApi.getEntitySummaries('dnd5e', signal);
+  static async getEntitySummaries(campaignId: number | null, signal?: AbortSignal): Promise<DnD5eEntitySummary[]> {
+    return EntityApi.getEntitySummaries('dnd5e', campaignId, signal);
   }
 
   /**
    * Get a specific entity's details by ID
    */
-  static async getEntityById(id: number, signal?: AbortSignal): Promise<DnD5eEntityDetails> {
-    return EntityApi.getEntityById('dnd5e', id, signal);
+  static async getEntityById(id: number, campaignId: number | null, signal?: AbortSignal): Promise<DnD5eEntityDetails | null> {
+    return EntityApi.getEntityById('dnd5e', id, campaignId, signal);
   }
 
   /**
@@ -55,33 +61,35 @@ export class DnD5eEntityApi {
     return EntityApi.getEntityTemplatesByIds('dnd5e', ids, signal);
   }
 
-  /**
-   * Create a new entity
-   * @returns Object containing insertId and the created entity
-   */
+  /** Create an entity in every campaign or the listed ones (see shared/domain/compendiumScope.ts). */
   static async createEntity(
-    entityData: CreateEntityRequest
-  ): Promise<{ insertId: number; entity: DnD5eEntityDetails }> {
-    return EntityApi.createEntity('dnd5e', entityData);
+    entityData: CreateEntityRequest,
+    placement: CompendiumPlacement,
+    campaignId: number | null
+  ): Promise<CreateEntityResponse> {
+    return EntityApi.createEntity('dnd5e', entityData, placement, campaignId);
   }
 
-  /**
-   * Update an existing entity
-   * @returns The updated entity
-   */
+  /** Update an entity in the GM's campaign; one not in it is a 404. */
   static async updateEntity(
     id: number,
     updateData: UpdateEntityRequest,
+    campaignId: number | null,
     options: { overwriteImported?: true } = {}
   ): Promise<DnD5eEntityDetails> {
-    return EntityApi.updateEntity('dnd5e', id, updateData, options);
+    return EntityApi.updateEntity('dnd5e', id, updateData, campaignId, options);
   }
 
-  /**
-   * Delete an entity by ID
-   */
-  static async deleteEntity(id: number): Promise<boolean> {
-    return EntityApi.deleteEntity('dnd5e', id);
+  static async deleteEntity(id: number, campaignId: number | null): Promise<boolean> {
+    return EntityApi.deleteEntity('dnd5e', id, campaignId);
+  }
+
+  static async setVisibility(id: number, change: CompendiumVisibilityInput, campaignId: number | null): Promise<EntityScopeResult> {
+    return EntityApi.setVisibility('dnd5e', id, change, campaignId);
+  }
+
+  static async setCampaigns(id: number, campaignIds: CompendiumCampaigns, campaignId: number | null): Promise<EntityScopeResult> {
+    return EntityApi.setCampaigns('dnd5e', id, campaignIds, campaignId);
   }
 }
 

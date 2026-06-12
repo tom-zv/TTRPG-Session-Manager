@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useId, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { Group, Panel, Separator } from "react-resizable-panels";
@@ -8,15 +8,18 @@ import { useMediaQuery } from "src/hooks/useMediaQuery.js";
 import { MY_CHARACTER_KEYS } from "../api/query/myCharacterKeys.js";
 import { INVENTORY_KEYS } from "../api/query/inventoryKeys.js";
 import { forgetOtherViewers } from "../api/query/itemCache.js";
+import { forgetOtherSpellScopes } from "../api/query/spellCache.js";
+import { forgetOtherEntityCatalogs } from "../api/query/useEntityCatalogQueries.js";
+import { ENTITY_KEYS } from "src/pages/EncounterManager/api/dnd5e/entities/query/keys.js";
 import { ITEM_KEYS, type ItemViewer } from "../api/query/itemKeys.js";
+import { ReferenceVisit, type ReferenceVisitKey } from "../hooks/ReferenceVisit.js";
 import { useCompendiumUrl, type CompendiumSection } from "../hooks/useCompendiumUrl.js";
 import { useItemViewer } from "../hooks/useItemViewer.js";
 import { BrowserDetailSlot, NARROW_BROWSER_QUERY } from "./browser/BrowserLayout.js";
 import { CompendiumModeSwitch, type CompendiumMode } from "./CompendiumModeSwitch.js";
 import { EntityBrowser } from "./entities/EntityBrowser.js";
 import { ItemBrowser } from "./items/ItemBrowser.js";
-import { ItemReferenceVisit } from "./items/ItemLink.js";
-import { MyCharactersBrowser } from "./entities/MyCharactersBrowser.js";
+import { PlayerEntities } from "./entities/PlayerEntities.js";
 import { SpellBrowser } from "./spells/SpellBrowser.js";
 import styles from "./Compendium.module.css";
 import browserStyles from "./browser/Browser.module.css";
@@ -40,7 +43,7 @@ export const Compendium: React.FC = () => {
   const isActive = useLocation().pathname === COMPENDIUM_PATH;
   const { section, selection, edits, showSection, select, editRecord, endEdit } = useCompendiumUrl(isActive);
   const { isLoading: authLoading } = useAuth();
-  // Item reads, My Characters and the GM's Party badges follow the campaign selected in the shell.
+  // Item, spell and entity reads, My Characters and the GM's Party badges follow the campaign selected in the shell.
   const viewer = useItemViewer();
   const campaignId = viewer?.campaignId ?? null;
   useViewerScope(viewer, () => {
@@ -70,7 +73,7 @@ export const Compendium: React.FC = () => {
               hidden={section !== "spells"}
             >
               <BrowserDetailSlot.Provider value={isNarrow ? null : spellsReader}>
-                <ItemReferenceVisit.Provider value={visits.spells}>
+                <ReferenceVisit.Provider value={visits.spells}>
                   <SpellBrowser
                     isActive={isActive && section === "spells"}
                     // A new spell's draft is not a selection; the previous one returns when it closes.
@@ -80,7 +83,7 @@ export const Compendium: React.FC = () => {
                     onEdit={edit => editRecord("spells", edit)}
                     onEditEnd={selected => endEdit("spells", selected)}
                   />
-                </ItemReferenceVisit.Provider>
+                </ReferenceVisit.Provider>
               </BrowserDetailSlot.Provider>
             </section>
             <section
@@ -90,11 +93,11 @@ export const Compendium: React.FC = () => {
               className={styles.panel}
               hidden={section !== "entities"}
             >
-              {/* Wait for the user: GMs browse every template, players only their characters in the
-                  selected campaign's party. Keyed by viewer (account and role), and My Characters
-                  also by campaign, so a switch starts fresh. */}
+              {/* Wait for the user: GMs browse the templates in the selected campaign, players their
+                  characters in its party or the entities shown there. Keyed by viewer (account and
+                  role); the player's browsers also by campaign, so a switch starts fresh. */}
               <BrowserDetailSlot.Provider value={isNarrow ? null : entitiesReader}>
-                <ItemReferenceVisit.Provider value={visits.entities}>
+                <ReferenceVisit.Provider value={visits.entities}>
                   {authLoading || !viewer ? (
                     <p className={browserStyles.status}>Loading…</p>
                   ) : viewer.isGm ? (
@@ -113,16 +116,15 @@ export const Compendium: React.FC = () => {
                   ) : campaignId === null ? (
                     <p className={browserStyles.status}>Choose a campaign to see your characters.</p>
                   ) : (
-                    <MyCharactersBrowser
-                      key={`${ITEM_KEYS.viewerSegment(viewer)}:${campaignId}`}
-                      viewer={viewer}
-                      campaignId={campaignId}
+                    <PlayerEntities
+                      key={ITEM_KEYS.viewerSegment(viewer)}
+                      viewer={{ ...viewer, campaignId }}
                       isActive={entitiesActive}
                       selectedId={selection.entities}
                       onSelect={id => select("entities", id)}
                     />
                   )}
-                </ItemReferenceVisit.Provider>
+                </ReferenceVisit.Provider>
               </BrowserDetailSlot.Provider>
             </section>
             <section
@@ -136,7 +138,7 @@ export const Compendium: React.FC = () => {
                   the user, and start fresh per viewer. A campaign switch keeps the browser (and a
                   GM's draft); its reads are keyed by campaign. */}
               <BrowserDetailSlot.Provider value={isNarrow ? null : itemsReader}>
-                <ItemReferenceVisit.Provider value={visits.items}>
+                <ReferenceVisit.Provider value={visits.items}>
                   {authLoading || !viewer ? (
                     <p className={browserStyles.status}>Loading…</p>
                   ) : !viewer.isGm && campaignId === null ? (
@@ -154,7 +156,7 @@ export const Compendium: React.FC = () => {
                       onEditEnd={selected => endEdit("items", selected)}
                     />
                   )}
-                </ItemReferenceVisit.Provider>
+                </ReferenceVisit.Provider>
               </BrowserDetailSlot.Provider>
             </section>
           </div>
@@ -174,20 +176,24 @@ export const Compendium: React.FC = () => {
   );
 };
 
-/**
- * How many times a player has come back to each tab (or to the page on it). The count changes in
- * the render that shows the tab again, so its item links and previews ask again before anything is
- * painted (see ItemReferenceVisit). A GM's counts stay 0: their documents keep their answers, and
- * the GM's own catalog changes refresh them.
- */
-function useSectionVisits(shown: CompendiumSection | null, counts: boolean): Readonly<Record<CompendiumSection, number>> {
-  const [visits, setVisits] = useState<Readonly<Record<CompendiumSection, number>>>({ spells: 0, entities: 0, items: 0 });
-  const [lastShown, setLastShown] = useState(shown);
-  if (shown !== lastShown) {
-    setLastShown(shown);
-    if (shown !== null && counts) setVisits(current => ({ ...current, [shown]: current[shown] + 1 }));
+const initialVisits = { spells: 0, entities: 0, items: 0 } as const;
+
+/** Give each player tab visit a fresh key in the render that shows it. Tabs share the spell index. */
+function useSectionVisits(shown: CompendiumSection | null, counts: boolean): Readonly<Record<CompendiumSection, ReferenceVisitKey>> {
+  const instance = useId();
+  const [visits, setVisits] = useState<Record<CompendiumSection, number>>(initialVisits);
+  const [lastShown, setLastShown] = useState<CompendiumSection | null>(null);
+  const playerTab = counts ? shown : null;
+  if (playerTab !== lastShown) {
+    setLastShown(playerTab);
+    if (playerTab !== null) {
+      setVisits(current => ({ ...current, [playerTab]: Math.max(...Object.values(current)) + 1 }));
+    }
   }
-  return visits;
+  if (!counts) return initialVisits;
+  // The query client can outlive this Compendium when the player signs out and back in.
+  const key = (tab: CompendiumSection): ReferenceVisitKey => visits[tab] ? `${instance}:${visits[tab]}` : 0;
+  return { spells: key("spells"), entities: key("entities"), items: key("items") };
 }
 
 /**
@@ -224,5 +230,12 @@ function useViewerScope(viewer: ItemViewer | null, clearSelection: () => void) {
         || INVENTORY_KEYS.campaignOf(query.queryKey) !== campaignId,
     });
     forgetOtherViewers(queryClient, { userId, isGm, campaignId });
+    forgetOtherSpellScopes(queryClient, { userId, isGm, campaignId });
+    forgetOtherEntityCatalogs(queryClient, { userId, isGm, campaignId });
+    // A GM's entity lists are per campaign; only another account's are dropped.
+    queryClient.removeQueries({
+      queryKey: ENTITY_KEYS.summaryLists(),
+      predicate: query => !String(query.queryKey[ENTITY_KEYS.summaryLists().length]).startsWith(`${segment}@`),
+    });
   }, [queryClient, userId, isGm, campaignId]);
 }

@@ -2,6 +2,7 @@ import {
   SPELLCASTING_DISPLAYS,
   SPELL_FREQUENCIES,
   type DnD5eEntityDetails,
+  type DnD5eEntitySummary,
   type EntitySpellcasting,
   type SpellcastingLevel,
   type SpellEntry,
@@ -10,11 +11,36 @@ import {
 import { isPlainObject } from "../settings.js";
 import { validateEntitySettingsPatch } from "./settings.js";
 import type { WriteIssue, WriteValidation } from "../../writeValidation.js";
+import type { CompendiumPlacement } from "../../compendiumScope.js";
 
 /** Read-only provenance columns. A write never sets them: POST stores homebrew, the importer owns the rest. */
 export type EntityProvenanceField = "source" | "page" | "imported" | "locallyEdited";
 export type DnD5eEntityWrite = Omit<DnD5eEntityDetails, "templateId" | "createdAt" | "controllerUserIds" | EntityProvenanceField>;
 export type CreateEntityRequest = DnD5eEntityWrite;
+
+/**
+ * POST /api/dnd5e/entities?campaignId=: the template and where it lives (see
+ * shared/domain/compendiumScope.ts). The answer carries the template and its summary as the read's
+ * campaign sees it.
+ */
+export interface CreateEntityBody {
+  data: CreateEntityRequest;
+  placement: CompendiumPlacement;
+}
+
+export interface CreateEntityResponse {
+  insertId: number;
+  entity: DnD5eEntityDetails;
+  summary: DnD5eEntitySummary;
+}
+
+/**
+ * PUT /entities/:id/visibility and /entities/:id/campaigns (GM): the entity's summary as the read's
+ * campaign sees it, or null once that campaign no longer has it (campaigns only).
+ */
+export interface EntityScopeResult {
+  entity: DnD5eEntitySummary | null;
+}
 
 const NULLABLE_COLUMNS = [
   "imageUrl", "creatureType", "typeTags", "cr", "hpFormula", "speeds", "saves", "skills",

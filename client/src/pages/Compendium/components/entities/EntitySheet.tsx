@@ -96,7 +96,9 @@ export const EntitySheet: React.FC<{
   children?: React.ReactNode;
   /** A PC in the selected campaign's party. */
   inParty?: boolean;
-}> = ({ entity, headerAction, renderEditHeading, saveDestination, children, inParty: partyMember = false }) => {
+  /** Under the header: the GM's campaign and visibility line, a new entity's campaign fields, or an error. */
+  notice?: React.ReactNode;
+}> = ({ entity, headerAction, renderEditHeading, saveDestination, children, inParty: partyMember = false, notice }) => {
   const headingId = useId();
   const edit = useEntityEdit();
   const editing = edit !== null;
@@ -190,6 +192,7 @@ export const EntitySheet: React.FC<{
         )}
         {headerAction && <div className={styles.sheetActions}>{headerAction}</div>}
       </header>
+      {notice}
 
       {editing && <SettingsStrip />}
 

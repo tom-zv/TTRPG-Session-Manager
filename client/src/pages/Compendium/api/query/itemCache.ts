@@ -7,6 +7,8 @@ export type ItemMutationScope = {
   viewer: ItemViewer;
   /** The viewer's browser is still mounted, even if another tab is showing. */
   isCurrent: () => boolean;
+  /** Whether the originating campaign is still selected. */
+  isCampaignCurrent?: () => boolean;
 };
 
 type IndexData = ItemListResult;
@@ -27,8 +29,23 @@ export const itemToSummary = (item: Item): ItemSummary => ({
   aliases: item.aliases,
   family: item.family,
   base: item.base,
-  ...(item.gm ? { gm: { hidden: item.gm.hidden, hiddenByFamily: item.gm.hiddenByFamily } } : {}),
+  ...(item.gm
+    ? {
+      gm: {
+        hidden: item.gm.hidden,
+        hiddenByFamily: item.gm.hiddenByFamily,
+        ...(item.gm.campaignIds !== undefined ? { campaignIds: item.gm.campaignIds } : {}),
+      },
+    }
+    : {}),
 });
+
+/**
+ * Whether a write to this item changes what another campaign reads: it is in every campaign, or
+ * listed for more than one. Such writes also refresh the other campaigns' cached reads.
+ */
+export const reachesOtherCampaigns = (campaignIds: readonly number[] | null | undefined): boolean =>
+  campaignIds === null || campaignIds === undefined || campaignIds.length > 1;
 
 const mapIndexes = (queryClient: QueryClient, viewer: ItemViewer, map: (page: ItemListResult) => ItemListResult) =>
   queryClient.setQueriesData<IndexData>({ queryKey: ITEM_KEYS.indexes(viewer) }, old =>
@@ -51,8 +68,6 @@ function refreshLists(queryClient: QueryClient, viewer: ItemViewer, exceptDetail
   // Text references resolve by name and visibility, which an edit, hide or delete can change; their
   // previews show the item's page.
   void queryClient.invalidateQueries({ queryKey: ITEM_KEYS.references(viewer) });
-  // Inventory rows carry their linked item's name and visibility as this viewer may see them.
-  void queryClient.invalidateQueries({ queryKey: INVENTORY_KEYS.viewer(viewer) });
   // Other pages name this item (a specific's family or base); a family's visibility reaches its specifics.
   void queryClient.invalidateQueries({
     queryKey: [...ITEM_KEYS.viewer(viewer), "detail"],
@@ -64,43 +79,84 @@ async function cancelReads(queryClient: QueryClient, viewer: ItemViewer) {
   await queryClient.cancelQueries({ queryKey: ITEM_KEYS.viewer(viewer) });
 }
 
-/** Stores the server's answer to a create, edit or visibility change. */
-export async function storeItem(queryClient: QueryClient, { viewer, isCurrent }: ItemMutationScope, item: Item): Promise<void> {
+async function refreshRelatedReads(queryClient: QueryClient, scope: ItemMutationScope, shared: boolean) {
+  const { viewer, isCurrent, isCampaignCurrent } = scope;
+  const segmentIndex = ITEM_KEYS.all.length;
+  const account = `${ITEM_KEYS.viewerSegment(viewer)}@`;
+  const source = ITEM_KEYS.scopeSegment(viewer);
+  const items = {
+    queryKey: ITEM_KEYS.all,
+    predicate: ({ queryKey }: { queryKey: readonly unknown[] }) => {
+      const segment = queryKey[segmentIndex];
+      return segment === source ? isCampaignCurrent?.() === false
+        : shared && typeof segment === "string" && segment.startsWith(account);
+    },
+  };
+  const inventory = {
+    queryKey: INVENTORY_KEYS.viewer(viewer),
+    predicate: ({ queryKey }: { queryKey: readonly unknown[] }) => shared || INVENTORY_KEYS.campaignOf(queryKey) === viewer.campaignId,
+  };
+  await Promise.all([queryClient.cancelQueries(items), queryClient.cancelQueries(inventory)]);
   if (!isCurrent()) return;
-  await cancelReads(queryClient, viewer);
-  if (!isCurrent()) return;
-  queryClient.setQueryData<Item | null>(ITEM_KEYS.detail(viewer, item.id), item);
-  const summary = itemToSummary(item);
-  const replace = <Row extends { id: number }>(row: Row, next: () => Row) => (row.id === item.id ? next() : row);
-  mapIndexes(queryClient, viewer, page => ({ ...page, items: page.items.map(row => replace(row, () => summary)) }));
-  mapMembers(queryClient, viewer, page => ({
-    ...page,
-    members: page.members.map(member => (member.item.id === item.id ? { ...member, item: summary } : member)),
-  }));
-  refreshLists(queryClient, viewer, item.id);
+  void queryClient.invalidateQueries(items);
+  void queryClient.invalidateQueries(inventory);
 }
 
-/** After a delete: the item leaves every list and its own entries are dropped. */
-export async function forgetItem(queryClient: QueryClient, { viewer, isCurrent }: ItemMutationScope, id: number): Promise<void> {
+/**
+ * Stores the server's answer in the originating campaign, then refreshes related campaign
+ * projections. When writes to the item overlapped, the detail is re-read instead of stored, since
+ * an older answer could restore an item a later write removed from this campaign.
+ */
+export async function reconcileItemWrite(
+  queryClient: QueryClient,
+  scope: ItemMutationScope,
+  result: { id: number; item: Item | null; shared: boolean },
+  hasOverlap?: () => boolean,
+): Promise<void> {
+  const { viewer, isCurrent, isCampaignCurrent } = scope;
+  const { id, item, shared } = result;
   if (!isCurrent()) return;
   await cancelReads(queryClient, viewer);
   if (!isCurrent()) return;
-  mapIndexes(queryClient, viewer, page => {
-    const items = page.items.filter(row => row.id !== id);
-    return { ...page, items, total: page.total - (page.items.length - items.length) };
-  });
-  mapMembers(queryClient, viewer, page => {
-    const members = page.members.filter(member => member.item.id !== id);
-    return { ...page, members, total: page.total - (page.members.length - members.length) };
-  });
-  queryClient.removeQueries({ queryKey: ITEM_KEYS.detail(viewer, id) });
-  queryClient.removeQueries({ queryKey: ITEM_KEYS.members(viewer, id) });
+  if (isCampaignCurrent?.() === false) return refreshRelatedReads(queryClient, scope, shared);
+
+  const detail = ITEM_KEYS.detail(viewer, id);
+  if (hasOverlap?.()) {
+    // Reset cached data too: Back can reopen an inactive detail after its campaign lost the item.
+    void queryClient.resetQueries({ queryKey: detail, exact: true });
+  } else if (item) {
+    queryClient.setQueryData<Item | null>(detail, item);
+    const summary = itemToSummary(item);
+    mapIndexes(queryClient, viewer, page => ({
+      ...page,
+      items: page.items.map(row => row.id === id ? summary : row),
+    }));
+    mapMembers(queryClient, viewer, page => ({
+      ...page,
+      members: page.members.map(member => member.item.id === id ? { ...member, item: summary } : member),
+    }));
+  } else {
+    mapIndexes(queryClient, viewer, page => {
+      const items = page.items.filter(row => row.id !== id);
+      return { ...page, items, total: page.total - (page.items.length - items.length) };
+    });
+    mapMembers(queryClient, viewer, page => {
+      const members = page.members.filter(member => member.item.id !== id);
+      return { ...page, members, total: page.total - (page.members.length - members.length) };
+    });
+    queryClient.removeQueries({ queryKey: detail });
+    queryClient.removeQueries({ queryKey: ITEM_KEYS.members(viewer, id) });
+  }
   refreshLists(queryClient, viewer, id);
+  await refreshRelatedReads(queryClient, scope, shared);
 }
 
-/** Drops every other viewer's item entries, after an account or role change. */
+/**
+ * Drops every other viewer's and every other campaign's item entries, after an account, role or
+ * campaign change: a return to a campaign reads its visibility again.
+ */
 export function forgetOtherViewers(queryClient: QueryClient, viewer: ItemViewer): void {
-  const segment = ITEM_KEYS.viewerSegment(viewer);
+  const segment = ITEM_KEYS.scopeSegment(viewer);
   queryClient.removeQueries({
     queryKey: ITEM_KEYS.all,
     predicate: query => query.queryKey[ITEM_KEYS.all.length] !== segment,

@@ -1,5 +1,6 @@
 import React from "react";
 import type { SpellSummary } from "shared/domain/dnd5e/spell.js";
+import { Badge } from "src/components/Badge/Badge.js";
 import { BrowserList, type SelectVia } from "../browser/BrowserList.js";
 import { capitalize, formatSpellLevelShort } from "./spellFilters.js";
 import browserStyles from "../browser/Browser.module.css";
@@ -21,6 +22,8 @@ const renderSpellRow = (spell: SpellSummary) => (
       {spell.name}
       {spell.concentration && <abbr className={styles.badge} title="Concentration">C</abbr>}
       {spell.ritual && <abbr className={styles.badge} title="Ritual">R</abbr>}
+      {spell.gm?.campaignIds !== undefined && <Badge appearance="outline">Some campaigns</Badge>}
+      {spell.gm?.hidden && <Badge appearance="outline">Hidden</Badge>}
     </span>
     <span className={browserStyles.rowMeta}>
       <span>{formatSpellLevelShort(spell.level)}</span>

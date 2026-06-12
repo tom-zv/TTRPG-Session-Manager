@@ -1,4 +1,5 @@
 import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { defaultPlacement, type CompendiumPlacement } from "shared/domain/compendiumScope.js";
 import { validateItemInput, type Item, type ItemDetails, type ItemInput } from "shared/domain/dnd5e/item.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
 import { WriteValidationError } from "src/api/writeFailure.js";
@@ -61,6 +62,8 @@ type ItemEditorProps = {
   /** The stored charges; unchanged text keeps them exactly (a formula stays text). */
   originalCharges: ItemDetails["charges"];
   mutationScope: ItemMutationScope;
+  /** A new item's ownership and first visibility; by default the campaign's own and hidden. */
+  placement?: CompendiumPlacement;
   /** The item's actions outside the draft (Give, Hide from players), beside the toolbar. */
   actions?: React.ReactNode;
   /** Shown under the header, e.g. a failed visibility change. */
@@ -104,7 +107,7 @@ type CheckedDraft = { ok: true; value: ItemInput } | { ok: false; issues: WriteI
  * generated specific's base is never sent. The item caches update through the item mutations.
  */
 export const ItemEditor = forwardRef<ItemEditorHandle, ItemEditorProps>(function ItemEditor(
-  { record, state, onChange, saveProgress, onSaveProgress, buffer, originalCharges, mutationScope, actions, notice, onSelect, onCancel, onSaved },
+  { record, state, onChange, saveProgress, onSaveProgress, buffer, originalCharges, mutationScope, placement, actions, notice, onSelect, onCancel, onSaved },
   ref,
 ) {
   const latestRef = useRef(state);
@@ -113,11 +116,12 @@ export const ItemEditor = forwardRef<ItemEditorHandle, ItemEditorProps>(function
   }, [state]);
   const narrow = useMediaQuery(NARROW_BROWSER_QUERY);
   const presentation = usePresentation();
-  const create = useCreateItem(mutationScope);
-  const update = useUpdateItem(mutationScope);
+  const create = useCreateItem();
+  const update = useUpdateItem();
   const [savingLocally, setSavingLocally] = useState(false);
   const saving = savingLocally || saveProgress.pending;
   const isNew = record.id === 0;
+  const createPlacement = placement ?? defaultPlacement(mutationScope.viewer.campaignId);
   const {
     activeId, open, close, closeTo, switchTo, commitRef, takeFocus, focusOpenRef, editorFocusId, claim, registerLive, requestLiveFocus, focusLive, jumpToEditor,
     pendingLive, carriedId, bufferApi, reopen, settle, unapplied, settleLive, pruneLive,
@@ -249,8 +253,8 @@ export const ItemEditor = forwardRef<ItemEditorHandle, ItemEditorProps>(function
     setSavingLocally(true);
     try {
       const saved = isNew
-        ? await create.mutateAsync(checked.value)
-        : await update.mutateAsync({ id: record.id, input: checked.value });
+        ? await create.mutateAsync({ input: checked.value, placement: createPlacement, scope: mutationScope })
+        : await update.mutateAsync({ id: record.id, input: checked.value, scope: mutationScope });
       onSaved(saved);
     } catch (error) {
       if (error instanceof WriteValidationError) {

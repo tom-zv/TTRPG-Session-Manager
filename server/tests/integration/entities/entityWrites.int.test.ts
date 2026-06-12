@@ -10,7 +10,7 @@ const entitiesUrl = '/api/dnd5e/entities';
 async function setup() {
   const http = createHttpAgent();
   const { token } = await createGm();
-  const post = (data: unknown) => asToken(http.post(entitiesUrl), token).send({ data });
+  const post = (data: unknown) => asToken(http.post(entitiesUrl), token).send({ data, placement: { campaignIds: null, hidden: false } });
   const put = (id: number, data: unknown) => asToken(http.put(`${entitiesUrl}/${id}`), token).send({ data });
   const get = (id: number) => asToken(http.get(`${entitiesUrl}/${id}`), token);
   const create = async (data: Pick<CreateEntityRequest, 'name'> & Partial<CreateEntityRequest>) => {

@@ -108,7 +108,7 @@ function serveCatalog(
         ...data, templateId: nextId++, createdAt: "2026-02-01T00:00:00.000Z", source: "homebrew", imported: false, locallyEdited: false,
       };
       store.set(entity.templateId, entity);
-      return json({ insertId: entity.templateId, entity }, 201);
+      return json({ insertId: entity.templateId, entity, summary: toSummary(entity) }, 201);
     }),
     http.put("/api/dnd5e/entities/:id", async ({ params, request }) => {
       const id = Number(params.id);

@@ -6,8 +6,10 @@ import {
   type Spell,
   type SpellSummary,
 } from "shared/domain/dnd5e/spell.js";
+import { useCampaignList } from "src/app/contexts/CampaignSelectionContext.js";
 import { RichText, type SpellTokenRenderer } from "../RichText/RichText.js";
 import { useItemLinks } from "../items/ItemLink.js";
+import { itemScopeLine } from "../items/itemFormat.js";
 import { capitalize } from "./spellFilters.js";
 import { useSpellEdit } from "./editor/SpellEditContext.js";
 import {
@@ -67,6 +69,11 @@ export const SpellCard: React.FC<SpellCardProps> = ({
   const title = <HeadingTag id={headingId} className={styles.name}>{editing ? <SpellNameField name={summary.name} /> : summary.name}</HeadingTag>;
   // Blocks while editing: a narrow editor expands inside the line, which a paragraph cannot hold.
   const Line = editing ? "div" : "p";
+  // The GM's campaigns and visibility line, worded as for items.
+  const campaigns = useCampaignList();
+  const campaignName = (id: number) => campaigns.find(campaign => campaign.id === id)?.name ?? `campaign ${id}`;
+  const gm = spell?.gm ?? summary.gm;
+  const scopeLine = gm ? itemScopeLine({ ...gm, hiddenByFamily: false }, campaignName) : null;
 
   return (
     <article className={`${styles.spellCard} ${compact ? styles.compact : ""}`} aria-labelledby={headingId}>
@@ -82,6 +89,7 @@ export const SpellCard: React.FC<SpellCardProps> = ({
             {spell?.locallyEdited && summary.source !== HOMEBREW_SPELL_SOURCE && " · edited"}
           </Line>
         )}
+        {scopeLine && <p className={styles.visibility} role="status">{scopeLine}</p>}
       </header>
       {notice}
 

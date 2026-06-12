@@ -127,8 +127,8 @@ export async function replaceEncounterEntities(
 }
 
 /** Encounters that contain at least one copy of this entity. */
-export async function getEncounterIdsUsingEntity(entityId: number): Promise<number[]> {
-  const [rows] = await corePool.execute<RowDataPacket[]>(
+export async function getEncounterIdsUsingEntity(entityId: number, executor: SqlExecutor = corePool): Promise<number[]> {
+  const [rows] = await executor.execute<RowDataPacket[]>(
     "SELECT encounter_id FROM core.encounter_entities WHERE entity_id = ?",
     [entityId]
   );

@@ -1,9 +1,10 @@
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { defaultPlacement, type CompendiumPlacement } from "shared/domain/compendiumScope.js";
 import { HOMEBREW_SPELL_SOURCE, validateSpellInput, type Spell, type SpellInput } from "shared/domain/dnd5e/spell.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
 import { WriteValidationError } from "src/api/writeFailure.js";
 import { useMediaQuery } from "src/hooks/useMediaQuery.js";
-import type { ItemViewer } from "../../../api/query/itemKeys.js";
+import type { SpellMutationScope } from "../../../api/query/spellCache.js";
 import { useCreateSpell, useSpellCasters, useUpdateSpell } from "../../../api/query/useSpellQueries.js";
 import { NARROW_BROWSER_QUERY } from "../../browser/BrowserLayout.js";
 import type { SpellTokenRenderer } from "../../RichText/RichText.js";
@@ -84,8 +85,14 @@ type SpellEditorProps = {
   onSaveProgress: (progress: SpellSaveProgress) => void;
   /** The open editor and live text, owned by the draft slot so a remount restores them. */
   buffer: EditorBuffer;
-  /** The signed-in viewer, for the item search in the `{` reference menu. */
-  viewer?: ItemViewer;
+  /** The viewer and campaign the save is made in; also the item search of the `{` reference menu. */
+  mutationScope: SpellMutationScope;
+  /** A new spell's campaigns and first visibility (default: this campaign only, hidden). */
+  placement?: CompendiumPlacement;
+  /** Shown under the header: the new spell's campaign fields, or a visibility error. */
+  notice?: ReactNode;
+  /** The stored spell's actions (visibility, campaigns), which act at once and are not part of the draft. */
+  actions?: ReactNode;
   renderSpell?: SpellTokenRenderer;
   /** Leave edit mode without saving (after a confirm when there are changes). */
   onCancel: () => void;
@@ -136,7 +143,7 @@ const firstTarget = (issues: readonly WriteIssue[], draft: SpellDraft, shown: Sh
  * spell mutations.
  */
 export const SpellEditor = forwardRef<SpellEditorHandle, SpellEditorProps>(function SpellEditor(
-  { record, state, onChange, saveProgress, onSaveProgress, buffer, viewer, renderSpell, onCancel, onSaved },
+  { record, state, onChange, saveProgress, onSaveProgress, buffer, mutationScope, placement, notice, actions, renderSpell, onCancel, onSaved },
   ref,
 ) {
   const latestRef = useRef(state);
@@ -145,6 +152,8 @@ export const SpellEditor = forwardRef<SpellEditorHandle, SpellEditorProps>(funct
   }, [state]);
   const narrow = useMediaQuery(NARROW_BROWSER_QUERY);
   const presentation = usePresentation();
+  const viewer = mutationScope.viewer;
+  const createPlacement = placement ?? defaultPlacement(viewer.campaignId);
   const create = useCreateSpell();
   const update = useUpdateSpell();
   const [savingLocally, setSavingLocally] = useState(false);
@@ -212,12 +221,14 @@ export const SpellEditor = forwardRef<SpellEditorHandle, SpellEditorProps>(funct
   const sheetSpell = useMemo(() => toSheetSpell(record, state.draft), [record, state.draft]);
 
   // Creatures name spells, so renaming one leaves their lists showing the old name as plain text.
-  const { data: casters } = useSpellCasters(isNew ? null : record.id);
-  const renamed = !isNew && state.draft.name.trim().toLowerCase() !== record.name.toLowerCase();
+  const { data: casters, isLoading: checkingCasters, error: casterError } =
+    useSpellCasters(isNew ? null : record.id, { scope: "affected" });
+  const changesName = (name: string) => !isNew && name.trim().toLowerCase() !== record.name.toLowerCase();
+  const renamed = changesName(state.draft.name);
   const casterCount = casters?.length ?? 0;
   const renameWarning = renamed && casterCount > 0 && (
     <p className={styles.warning} role="status">
-      {casterCount} creature{casterCount === 1 ? "" : "s"} name this spell as &ldquo;{record.name}&rdquo;. They link to spells
+      {casterCount} {casterCount === 1 ? "creature names" : "creatures name"} this spell as &ldquo;{record.name}&rdquo;. They link to spells
       by name, so after the rename they show it as plain text until their spell lists are updated.
     </p>
   );
@@ -262,6 +273,7 @@ export const SpellEditor = forwardRef<SpellEditorHandle, SpellEditorProps>(funct
     if (applyLiveText() > 0) return;
     const current = latestRef.current;
     if (!current.dirty && !isNew) return;
+    if (checkingCasters && changesName(current.draft.name)) return;
     const checked = validateDraft(current.draft);
     if (!checked.ok) {
       setClientIssues(true);
@@ -273,8 +285,8 @@ export const SpellEditor = forwardRef<SpellEditorHandle, SpellEditorProps>(funct
     setSavingLocally(true);
     try {
       const saved = isNew
-        ? await create.mutateAsync(checked.value)
-        : await update.mutateAsync({ id: record.id, input: checked.value });
+        ? await create.mutateAsync({ input: checked.value, placement: createPlacement, scope: mutationScope })
+        : await update.mutateAsync({ id: record.id, input: checked.value, scope: mutationScope });
       onSaved(saved);
     } catch (error) {
       if (error instanceof WriteValidationError) {
@@ -296,7 +308,8 @@ export const SpellEditor = forwardRef<SpellEditorHandle, SpellEditorProps>(funct
     if (latestRef.current.dirty) setConfirming(true);
     else onCancel();
   };
-  const canSave = (state.dirty || activeId !== null || pendingLive.length > 0 || isNew) && !saving && unapplied === 0;
+  const canSave = (state.dirty || activeId !== null || pendingLive.length > 0 || isNew)
+    && !saving && unapplied === 0 && !(renamed && checkingCasters);
   const dismissConfirm = () => {
     setConfirming(false);
     window.requestAnimationFrame(() => cancelRef.current?.focus());
@@ -320,7 +333,14 @@ export const SpellEditor = forwardRef<SpellEditorHandle, SpellEditorProps>(funct
           spell={sheetSpell}
           renderSpell={renderSpell}
           headingId={`spell-heading-${isNew ? "new" : record.id}`}
-          notice={renameWarning}
+          notice={
+            <>
+              {notice}
+              {renameWarning}
+              {renamed && checkingCasters && <p className={styles.warning} role="status">Checking affected creatures…</p>}
+              {renamed && casterError && <p className={styles.warning} role="status">Could not check which creatures name this spell.</p>}
+            </>
+          }
           renderEditHeading={title => (
             <SheetEditorToolbar
               title={title}
@@ -350,7 +370,9 @@ export const SpellEditor = forwardRef<SpellEditorHandle, SpellEditorProps>(funct
                 ? { name: state.draft.name.trim() || (isNew ? "the new spell" : record.name), onDiscard: onCancel, onKeep: dismissConfirm }
                 : null}
               keepRef={keepRef}
-            />
+            >
+              {actions}
+            </SheetEditorToolbar>
           )}
         />
       </div>
