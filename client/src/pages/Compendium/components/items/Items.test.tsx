@@ -1911,7 +1911,7 @@ describe("Item references in text", () => {
     catalog.holds.resolve = resolve.promise;
     await user.click(screen.getByRole("tab", { name: "Spells" }));
 
-    // The player's spells are read again on return (S6b), so the card is drawn afresh.
+    // The player's spells are read again on return, so the card is drawn afresh.
     const returned = await spellCard();
     await waitFor(() => expect(returned).toHaveTextContent("You seal a bag."));
     expect(within(returned).queryByRole("button", { name: "bag" })).not.toBeInTheDocument();

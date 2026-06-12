@@ -10,10 +10,6 @@ import {
 } from "src/utils/format-transformers/encounter-transformers/dnd5e/spell-transformer.js";
 import type { SpellViewer } from "./types.js";
 
-/**
- * Every route reads in the campaign `?campaignId=` names (see shared/domain/compendiumScope.ts).
- * Players must give one they belong to; a GM without one reads the shared library.
- */
 async function viewerOf(req: Request): Promise<SpellViewer> {
   const user = (req as AuthRequest).userSession!.userDb;
   const raw = req.query.campaignId;

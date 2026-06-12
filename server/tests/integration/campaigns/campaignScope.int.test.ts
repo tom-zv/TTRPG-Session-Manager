@@ -99,7 +99,7 @@ test("only GMs administer campaigns; players see their memberships", async () =>
   await asToken(agent.post("/api/campaigns"), gm.token).send({ name: "   " }).expect(400);
 
   const mine = await asToken(agent.get("/api/campaigns"), player.token).expect(200);
-  expect(mine.body.campaigns).toEqual([{ id, name: "Cinders", description: "Ash and ember" }]);
+  expect(mine.body.campaigns).toEqual([{ id, name: "Cinders", description: "Ash and ember", driveUrl: null, archived: false }]);
   const none = await asToken(agent.get("/api/campaigns"), lonely.token).expect(200);
   expect(none.body.campaigns).toEqual([]);
 });
@@ -118,7 +118,7 @@ test("a player joins a campaign themselves and reaches it on the next request", 
 
   // Joining answers with the campaign as a player lists it, without the roster size.
   const joined = await asToken(agent.put(`/api/campaigns/${a}/membership`), player.token).expect(200);
-  expect(joined.body.campaign).toEqual({ id: a, name: "Embers", description: "" });
+  expect(joined.body.campaign).toEqual({ id: a, name: "Embers", description: "", driveUrl: null, archived: false });
   await asToken(agent.put(`/api/campaigns/${a}/membership`), player.token).expect(200);
 
   expect((await asToken(agent.get("/api/campaigns"), player.token).expect(200)).body.campaigns).toEqual([joined.body.campaign]);

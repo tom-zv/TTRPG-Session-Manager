@@ -72,8 +72,9 @@ export function validatePlacement(input: unknown): { ok: true; value: Compendium
 /**
  * PUT .../:id/campaigns (GM): `{ campaignIds }` replaces the record's campaigns. A newly listed
  * campaign starts with the visibility the record had there (its override, else the library
- * default); a campaign taken off loses the record. Answers with the record as the read's campaign
- * sees it, or `{ item: null }` once that campaign no longer has it.
+ * default); a campaign taken off loses the record. Changing to every campaign keeps the listed
+ * flags as overrides. Answers with the record as the read's campaign sees it, or null once that
+ * campaign no longer has it.
  */
 export interface CompendiumCampaignsInput {
   campaignIds: CompendiumCampaigns;

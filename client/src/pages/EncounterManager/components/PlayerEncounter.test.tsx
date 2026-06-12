@@ -9,7 +9,7 @@ import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.j
 import type { EncounterOperation } from "shared/sockets/encounters/types.js";
 import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { resolveEncounterSettings } from "shared/domain/encounters/dnd5e/settings.js";
-import { json } from "src/test/msw/handlers.js";
+import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testUser } from "src/test/render.js";
 import { currentUrl, RouterProbe } from "src/test/routerProbe.js";
@@ -27,8 +27,8 @@ function BrowsingCompendium() {
 vi.mock("src/pages/Compendium/components/Compendium.js", () => ({ Compendium: BrowsingCompendium }));
 
 const player = testUser({ id: 2, username: "table-player", isGm: false });
-const ashes: CampaignDTO = { id: 11, name: "Ashes", description: "" };
-const brine: CampaignDTO = { id: 12, name: "Brine", description: "" };
+const ashes: CampaignDTO = { id: 11, name: "Ashes", description: "", driveUrl: null, archived: false };
+const brine: CampaignDTO = { id: 12, name: "Brine", description: "", driveUrl: null, archived: false };
 
 const details = (id: number, campaignId: number, name: string): CurrentEncounterDTO => ({
   id, system: "dnd5e", campaignId, name, description: "", location: "", difficulty: "", status: "active",
@@ -591,5 +591,61 @@ describe("player actions and history", () => {
     }));
     expect(await encounterPage().findByText("This encounter is not one of Ashes's past fights.")).toBeInTheDocument();
     expect(encounterPage().queryByRole("button", { name: /Bram/ })).not.toBeInTheDocument();
+  });
+});
+
+describe("archive and Drive link", () => {
+  test.each(["an archive signal", "a denied reconnect watch"])("%s closes the archived board and switches the shell to the other campaign", async (source) => {
+    const driveUrl = "https://drive.google.com/drive/folders/1Synthetic";
+    server.use(http.get("/api/campaigns", () => json({ campaigns: [{ ...ashes, driveUrl }, brine] })));
+    current[ashes.id] = ambush;
+    renderShell("/encounter-manager");
+    expect(await screen.findByRole("heading", { name: "Ambush at the ford" })).toBeInTheDocument();
+    expect(await encounterPage().findByRole("button", { name: "Deal damage to Bram" })).toBeInTheDocument();
+    expect(currentUrl()).toBe(`/encounter-manager/${ashes.id}`);
+    expect(navBar().getByRole("link", { name: /Ashes Drive folder/ })).toHaveAttribute("href", driveUrl);
+
+    const socket = fakeSocket("/encounter");
+    if (source === "a denied reconnect watch") act(() => socket.serverDisconnect());
+
+    // The GM archives Ashes: its reads are refused and the player's list no longer has it.
+    server.use(
+      http.get("/api/campaigns", () => json({ campaigns: [brine] })),
+      http.get(`/api/campaigns/${ashes.id}/current-encounter`, () => apiError(404, "Campaign not found")),
+    );
+    if (source === "a denied reconnect watch") {
+      socket.autoAck("campaign:watch", (payload) => (payload as { campaignId: number }).campaignId === ashes.id
+        ? { success: false, error: "Campaign not found" }
+        : { success: true });
+      socket.autoAck("encounter:join", () => ({ success: false, error: "Encounter not found" }));
+      act(() => socket.serverConnect());
+    } else {
+      await signal(ashes.id);
+    }
+
+    const openBrine = await encounterPage().findByRole("link", { name: "Open Brine" });
+    expect(encounterPage().getByRole("alert")).toHaveTextContent("This campaign is not available to you.");
+    expect(screen.queryByRole("heading", { name: "Ambush at the ford" })).not.toBeInTheDocument();
+    expect(navBar().getByRole("button", { name: /^Campaign\b/ })).toHaveAccessibleName("Campaign Brine");
+    expect(navBar().queryByRole("link", { name: /Drive folder/ })).not.toBeInTheDocument();
+    await userEvent.setup().click(openBrine);
+    expect(await encounterPage().findByText("Waiting for the GM to start an encounter.")).toBeInTheDocument();
+  });
+
+  test("the selected campaign's Drive link opens Drive in a new tab, and a switch shows the other campaign's link or none", async () => {
+    const user = userEvent.setup();
+    const link = "https://drive.google.com/drive/folders/1Synthetic?usp=sharing";
+    server.use(http.get("/api/campaigns", () => json({ campaigns: [{ ...ashes, driveUrl: link }, brine] })));
+    renderShell(`/encounter-manager/${ashes.id}`);
+
+    const drive = await screen.findByRole("link", { name: "Ashes Drive folder (opens in a new tab)" });
+    expect(drive).toHaveAttribute("href", link);
+    expect(drive).toHaveAttribute("target", "_blank");
+    expect(drive).toHaveAttribute("rel", "noopener noreferrer");
+
+    await user.click(navBar().getByRole("button", { name: /^Campaign\b/ }));
+    await user.click(screen.getByRole("menuitemradio", { name: /^Brine/ }));
+    await waitFor(() => expect(currentUrl()).toBe(`/encounter-manager/${brine.id}`));
+    expect(navBar().queryByRole("link", { name: /Drive folder/ })).not.toBeInTheDocument();
   });
 });

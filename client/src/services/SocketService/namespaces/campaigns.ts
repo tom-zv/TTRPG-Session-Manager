@@ -7,8 +7,8 @@ const ACK_TIMEOUT_MS = 10_000;
 
 /**
  * Watch one campaign for changes of its current encounter on the `/encounter` socket. `onChange`
- * runs on every change signal for this campaign and after every successful watch, including the
- * one after a reconnect, so a change missed while disconnected is recovered. Returns the cleanup.
+ * runs on every change signal and after the server answers a watch. A refused watch also triggers
+ * a read, so the client can discover lost access after a reconnect. Returns the cleanup.
  */
 export function watchCampaign(campaignId: number, onChange: () => void): () => void {
   const socket: Socket = getSocket("/encounter");
@@ -19,7 +19,7 @@ export function watchCampaign(campaignId: number, onChange: () => void): () => v
       CampaignSocketEvents.WATCH,
       { campaignId },
       (error: Error | null, ack?: SocketAck) => {
-        if (active && !error && ack?.success) onChange();
+        if (active && !error && ack) onChange();
       },
     );
   };

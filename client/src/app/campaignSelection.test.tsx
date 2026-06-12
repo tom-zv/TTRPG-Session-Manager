@@ -25,8 +25,8 @@ const gm = testUser({ id: 1, username: "table-gm", isGm: true });
 const otherGm = testUser({ id: 3, username: "second-gm", isGm: true });
 const player = testUser({ id: 2, username: "table-player", isGm: false });
 
-const ashes: CampaignDTO = { id: 11, name: "Ashes", description: "" };
-const brine: CampaignDTO = { id: 12, name: "Brine", description: "" };
+const ashes: CampaignDTO = { id: 11, name: "Ashes", description: "", driveUrl: null, archived: false };
+const brine: CampaignDTO = { id: 12, name: "Brine", description: "", driveUrl: null, archived: false };
 
 const encounter = (id: number, campaignId: number, name: string): DnD5eEncounterSummary => ({
   id, campaignId, name, system: "dnd5e", description: "", status: "planned", location: "", difficulty: "medium",
@@ -175,6 +175,18 @@ describe("campaign selection", () => {
     await user.click(within(screen.getByRole("navigation")).getByRole("link", { name: "Compendium" }));
     expect(currentUrl()).toBe("/compendium");
     expect(screen.getByText("Compendium section")).toBeInTheDocument();
+  });
+  test("a GM's archived campaign is never selected: the stored choice falls back and the menu omits it", async () => {
+    const user = userEvent.setup();
+    campaignsByUser[gm.id] = [{ ...ashes, archived: true }, brine];
+    localStorage.setItem(`ttrpg.lastCampaign.${gm.id}`, String(ashes.id));
+    renderShell("/encounter-manager", gm);
+
+    expect(await (await encounterPage()).findByText("Wreck of the Gull")).toBeInTheDocument();
+    expect(currentUrl()).toBe(`/encounter-manager/${brine.id}`);
+    await user.click(switcher());
+    expect(screen.getAllByRole("menuitemradio").map((item) => item.textContent)).toEqual([expect.stringMatching(/^Brine/)]);
+    expect(summaryRequests).toEqual([brine.id]);
   });
 });
 

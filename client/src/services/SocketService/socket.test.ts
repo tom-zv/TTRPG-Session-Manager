@@ -17,7 +17,7 @@ afterEach(() => {
   created.length = 0;
 });
 
-test("a cached socket is reused for its own session and replaced, disconnected, when another account signs in (S1-R1)", () => {
+test("a cached socket is reused for its own session and replaced, disconnected, when another account signs in", () => {
   localStorage.setItem("sessionToken", "gm-token");
   const gmSocket = getSocket("/encounter");
   expect(getSocket("/encounter")).toBe(gmSocket);

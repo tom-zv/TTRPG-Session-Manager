@@ -32,7 +32,7 @@ async function setup() {
   const assign = (entityId: number, userIds: number[]) =>
     asToken(http.put(`/api/dnd5e/entities/${entityId}/controllers`), gm.token).send({ userIds }).expect(200);
 
-  // The plan's cast, all in Ashes' party except Dax and Mara: the player runs Bram, the PC Dax outside
+  // All in Ashes' party except Dax and Mara: the player runs Bram, the PC Dax outside
   // the party and the NPC Mara; the other player runs Aria. Both players are on the roster.
   const bram = await create(baseEntity('Bram', { role: 'pc', hp: 33 }));
   const aria = await create(baseEntity('Aria', { role: 'pc', hp: 40 }));

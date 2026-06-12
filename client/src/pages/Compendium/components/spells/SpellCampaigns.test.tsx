@@ -15,7 +15,7 @@ import { renderWithProviders, testCampaign, testUser } from "src/test/render.js"
 import { RouterProbe, currentUrl } from "src/test/routerProbe.js";
 import { Compendium } from "../Compendium.js";
 
-// Campaign scope for spells (S6b, shared/domain/compendiumScope.ts): every read and write names the
+// Campaign scope for spells (shared/domain/compendiumScope.ts): every read and write names the
 // selected campaign, a shared spell can be revealed or hidden per campaign, a new spell starts in
 // the campaign only and hidden, and a mention of a spell a campaign lacks keeps its authored label.
 

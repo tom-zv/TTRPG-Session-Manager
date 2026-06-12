@@ -26,7 +26,7 @@ export function isVisibleTo(viewer: EncounterViewer, entity: { hidden: boolean }
 }
 
 /**
- * The table policy for players (S4). A GM may do anything; a player only acts on the current
+ * The table policy for players. A GM may do anything; a player only acts on the current
  * encounter while its combat runs (the server checks "current"; `running` here is the phase), and
  * only on entities in play: neither hidden nor in the grave. A buried entity is out of the fight
  * for players until the GM restores it.

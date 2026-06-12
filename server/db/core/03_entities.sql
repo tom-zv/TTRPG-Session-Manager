@@ -1,7 +1,5 @@
--- Campaigns: an entity with availability 'all' is in every campaign; its is_hidden is the library
--- default, which a core.entity_campaigns row may override per campaign. A 'listed' entity is in
--- exactly the campaigns its entity_campaigns rows name, each with its own visibility. Players browse
--- only the visible ones; encounters, My Characters and inventories do not consult these columns.
+-- Campaign availability and visibility (see entity_campaigns below) filter Compendium browsing only;
+-- encounters, My Characters and inventories ignore them.
 CREATE TABLE
   IF NOT EXISTS core.entities (
     id INT AUTO_INCREMENT PRIMARY KEY,

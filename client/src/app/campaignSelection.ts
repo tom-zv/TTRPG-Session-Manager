@@ -1,6 +1,6 @@
 /**
- * Campaign selection rules for the shell. The selected campaign scopes encounter prep now, and the
- * player board (S3) and Compendium (S6) later.
+ * Campaign selection rules for the shell. The selected campaign scopes encounter prep, the player
+ * board and the Compendium.
  *
  * Order: a valid campaign in the URL, then the account's last valid choice in this browser, then
  * the only campaign the account can open, then nothing (the shell shows a chooser). A stored or

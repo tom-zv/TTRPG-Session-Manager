@@ -1,11 +1,13 @@
 import { Request, Response, NextFunction } from "express";
 import { CAMPAIGN_LIMITS } from "shared/DTO/campaigns/types.js";
+import { driveFolderUrlProblem } from "shared/domain/campaigns/driveLink.js";
+import { notifyCurrentEncounterChanged } from "src/socket/namespaces/encounters/encounterDeleted.js";
 import { AuthRequest } from "src/middleware/userAuth.js";
 import { campaignMemberToDto, campaignPartyMemberToDto, campaignToDto } from "src/utils/format-transformers/campaign-transformer.js";
 import { ValidationError } from "../HttpErrors.js";
 import campaignService from "./campaignService.js";
 import encounterService from "../encounter/encounters/encounterService.js";
-import type { CampaignListResponse, CampaignPartyResponse, CampaignResponse, CurrentEncounterResponse, EncounterHistoryResponse } from "shared/DTO/campaigns/types.js";
+import type { CampaignListResponse, CampaignMembersResponse, CampaignPartyResponse, CampaignResponse, CurrentEncounterResponse, EncounterHistoryResponse } from "shared/DTO/campaigns/types.js";
 import { CampaignUpdateDB } from "./types.js";
 
 export function parseId(value: unknown, label: string): number {
@@ -25,6 +27,15 @@ function readDescription(value: unknown): string {
   if (value.length > CAMPAIGN_LIMITS.description) {
     throw new ValidationError(`Description is limited to ${CAMPAIGN_LIMITS.description} characters`);
   }
+  return value;
+}
+
+/** An empty link or null clears it; anything else must be a Drive folder link, kept as entered. */
+function readDriveUrl(value: unknown): string | null {
+  if (value === null || value === "") return null;
+  if (typeof value !== "string") throw new ValidationError("The Drive link must be text");
+  const problem = driveFolderUrlProblem(value);
+  if (problem) throw new ValidationError(problem);
   return value;
 }
 
@@ -62,11 +73,12 @@ async function joinCampaign(req: Request, res: Response, next: NextFunction) {
 
 async function createCampaign(req: Request, res: Response, next: NextFunction) {
   try {
-    const { name, description } = readBody(req);
+    const { name, description, driveUrl } = readBody(req);
     const user = (req as AuthRequest).userSession!.userDb;
     const campaign = await campaignService.createCampaign(
       readName(name),
       description === undefined || description === "" ? null : readDescription(description),
+      driveUrl === undefined ? null : readDriveUrl(driveUrl),
       user.id,
     );
     res.status(201).json({ campaign: campaignToDto(campaign) });
@@ -76,12 +88,32 @@ async function createCampaign(req: Request, res: Response, next: NextFunction) {
 async function updateCampaign(req: Request, res: Response, next: NextFunction) {
   try {
     const id = parseId(req.params.id, "campaign ID");
-    const { name, description } = readBody(req);
+    const { name, description, driveUrl } = readBody(req);
     const data: CampaignUpdateDB = {};
     if (name !== undefined) data.name = readName(name);
     if (description !== undefined) data.description = readDescription(description);
+    if (driveUrl !== undefined) data.drive_url = readDriveUrl(driveUrl);
     if (Object.keys(data).length === 0) throw new ValidationError("Nothing to update");
     res.json({ campaign: campaignToDto(await campaignService.updateCampaign(id, data)) });
+  } catch (error) { next(error); }
+}
+
+async function archiveCampaign(req: Request, res: Response, next: NextFunction) {
+  try {
+    const id = parseId(req.params.id, "campaign ID");
+    const campaign = await campaignService.archiveCampaign(id);
+    // Watching players re-read the current encounter, which the archive refuses from now on.
+    notifyCurrentEncounterChanged(id);
+    const body: CampaignResponse = { campaign: campaignToDto(campaign) };
+    res.json(body);
+  } catch (error) { next(error); }
+}
+
+async function restoreCampaign(req: Request, res: Response, next: NextFunction) {
+  try {
+    const campaign = await campaignService.restoreCampaign(parseId(req.params.id, "campaign ID"));
+    const body: CampaignResponse = { campaign: campaignToDto(campaign) };
+    res.json(body);
   } catch (error) { next(error); }
 }
 
@@ -106,7 +138,8 @@ async function getEncounterHistory(req: Request, res: Response, next: NextFuncti
 async function listMembers(req: Request, res: Response, next: NextFunction) {
   try {
     const members = await campaignService.listMembers(parseId(req.params.id, "campaign ID"));
-    res.json({ members: members.map(campaignMemberToDto) });
+    const body: CampaignMembersResponse = { members: members.map(campaignMemberToDto) };
+    res.json(body);
   } catch (error) { next(error); }
 }
 
@@ -116,7 +149,8 @@ async function addMember(req: Request, res: Response, next: NextFunction) {
       parseId(req.params.id, "campaign ID"),
       parseId(req.params.userId, "user ID"),
     );
-    res.json({ members: members.map(campaignMemberToDto) });
+    const body: CampaignMembersResponse = { members: members.map(campaignMemberToDto) };
+    res.json(body);
   } catch (error) { next(error); }
 }
 
@@ -159,6 +193,8 @@ export default {
   joinCampaign,
   createCampaign,
   updateCampaign,
+  archiveCampaign,
+  restoreCampaign,
   getCurrentEncounter,
   getEncounterHistory,
   listMembers,

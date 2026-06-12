@@ -117,11 +117,7 @@ async function requireSummary<T extends SystemType>(system: T, viewer: EntityVie
   return summary;
 }
 
-/**
- * See CompendiumVisibilityInput. A listed entity has its flag in each of its campaigns, changed
- * through the campaign scope; an every-campaign entity has its library default and one override per
- * campaign. Answers with the summary as the read's campaign sees it.
- */
+/** See CompendiumVisibilityInput. Answers with the summary as the read's campaign sees it. */
 async function setEntityVisibility<T extends SystemType>(
   system: T,
   id: number,
@@ -147,11 +143,7 @@ async function setEntityVisibility<T extends SystemType>(
   });
 }
 
-/**
- * See CompendiumCampaignsInput. A newly listed campaign keeps the visibility the entity had there;
- * an every-campaign entity keeps a listed entity's rows as its campaign overrides. Null: the read's
- * campaign no longer has the entity.
- */
+/** See CompendiumCampaignsInput. Null: the read's campaign no longer has the entity. */
 async function setEntityCampaigns<T extends SystemType>(
   system: T,
   id: number,

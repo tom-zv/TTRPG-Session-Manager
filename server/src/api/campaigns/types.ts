@@ -2,6 +2,9 @@ export type CampaignDB = {
   id: number;
   name: string;
   description: string | null;
+  drive_url: string | null;
+  /** Null while the campaign is active. */
+  archived_at: string | Date | null;
   created_by: number | null;
   created_at: string | Date;
   /** Selected by the GM list only. COUNT() can arrive as a string. */
@@ -18,6 +21,8 @@ export type CampaignMemberDB = {
 export type CampaignUpdateDB = {
   name?: string;
   description?: string;
+  /** null clears the link. */
+  drive_url?: string | null;
 };
 
 export type CampaignPartyMemberDB = {

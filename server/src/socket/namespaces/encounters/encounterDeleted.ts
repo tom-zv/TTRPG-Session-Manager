@@ -10,3 +10,8 @@ export function notifyEncounterDeleted(encounterId: number, campaignId: number):
   emitEncounterEnded(namespace, encounterId);
   emitCurrentEncounterChanged(namespace, campaignId);
 }
+
+/** Tells the campaign's watchers to re-read its current encounter (for example after an archive). */
+export function notifyCurrentEncounterChanged(campaignId: number): void {
+  emitCurrentEncounterChanged(getSocketIO().of("/encounter"), campaignId);
+}

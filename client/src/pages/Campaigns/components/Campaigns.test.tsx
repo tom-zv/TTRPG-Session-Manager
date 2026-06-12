@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { http } from "msw";
+import { http, type JsonBodyType } from "msw";
 import { beforeEach, describe, expect, test } from "vitest";
 import type { CampaignDTO, CampaignMemberDTO, CampaignPartyMemberDTO } from "shared/DTO/campaigns/types.js";
 import type { DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.js";
@@ -10,7 +10,7 @@ import { renderWithProviders, testUser } from "src/test/render.js";
 import { Campaigns } from "./Campaigns.js";
 
 const gm = testUser({ id: 1, username: "table-gm", isGm: true });
-const ashes: CampaignDTO = { id: 11, name: "Ashes", description: "", memberCount: 1 };
+const ashes: CampaignDTO = { id: 11, name: "Ashes", description: "", driveUrl: null, archived: false, memberCount: 1 };
 
 const pc = (templateId: number, name: string): DnD5eEntitySummary => ({
   templateId, name, role: "pc", hp: 30, size: "medium", featuredNpc: false, source: "homebrew", imported: false, locallyEdited: false,
@@ -94,5 +94,88 @@ describe("campaign party", () => {
     await waitFor(() => expect(players().queryByText("bram-player")).not.toBeInTheDocument());
     expect(partyNames()).toEqual(["AAriano player", "CCoracora-player (not a player here)"]);
     expect(partyWrites).toEqual(["PUT 101", "DELETE 100"]);
+  });
+});
+
+describe("archive and Drive link", () => {
+  let campaigns: CampaignDTO[];
+  let writes: { method: string; path: string; body?: JsonBodyType }[];
+
+  beforeEach(() => {
+    campaigns = [ashes];
+    writes = [];
+    const setArchived = (id: number, archived: boolean) => {
+      campaigns = campaigns.map(campaign => campaign.id === id ? { ...campaign, archived } : campaign);
+      return json({ campaign: campaigns.find(campaign => campaign.id === id)! });
+    };
+    server.use(
+      http.get("/api/campaigns", () => json({ campaigns })),
+      http.post("/api/campaigns/:id/archive", ({ params, request }) => {
+        writes.push({ method: "POST", path: new URL(request.url).pathname });
+        return setArchived(Number(params.id), true);
+      }),
+      http.post("/api/campaigns/:id/restore", ({ params, request }) => {
+        writes.push({ method: "POST", path: new URL(request.url).pathname });
+        return setArchived(Number(params.id), false);
+      }),
+      http.patch("/api/campaigns/:id", async ({ params, request }) => {
+        const body = await request.json() as { driveUrl?: string | null };
+        writes.push({ method: "PATCH", path: new URL(request.url).pathname, body });
+        campaigns = campaigns.map(campaign => campaign.id === Number(params.id) ? { ...campaign, driveUrl: body.driveUrl ?? null } : campaign);
+        return json({ campaign: campaigns[0] });
+      }),
+    );
+  });
+
+  test("archiving asks first, moves the campaign to Archived read-only, and Restore brings it back", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<Campaigns />, { user: gm, campaigns: [ashes] });
+
+    await user.click(await screen.findByRole("button", { name: "Archive Ashes" }));
+    const dialog = screen.getByRole("dialog", { name: "Archive Ashes?" });
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(writes).toEqual([]);
+
+    await user.click(screen.getByRole("button", { name: "Archive Ashes" }));
+    await user.click(within(screen.getByRole("dialog", { name: "Archive Ashes?" })).getByRole("button", { name: "Archive campaign" }));
+    const archived = within(await screen.findByRole("region", { name: "Archived" }));
+    expect(writes).toEqual([{ method: "POST", path: "/api/campaigns/11/archive" }]);
+    // Its roster and party are still listed, without controls to change them.
+    expect(await within(archived.getByRole("region", { name: "Ashes players" })).findByText("bram-player")).toBeInTheDocument();
+    expect(await within(archived.getByRole("region", { name: "Ashes party" })).findByText("Bram")).toBeInTheDocument();
+    expect(archived.queryByRole("button", { name: /Remove/ })).not.toBeInTheDocument();
+    expect(archived.queryByRole("combobox")).not.toBeInTheDocument();
+    expect(archived.queryByRole("button", { name: "Edit Ashes" })).not.toBeInTheDocument();
+
+    await user.click(archived.getByRole("button", { name: "Restore" }));
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Archived" })).not.toBeInTheDocument());
+    expect(writes.at(-1)).toEqual({ method: "POST", path: "/api/campaigns/11/restore" });
+    expect(screen.getByRole("button", { name: "Archive Ashes" })).toBeInTheDocument();
+  });
+
+  test("the Drive folder link is checked before saving, kept as entered, shown on the card and cleared when emptied", async () => {
+    const user = userEvent.setup();
+    const link = "https://drive.google.com/drive/folders/1Synthetic?usp=sharing";
+    renderWithProviders(<Campaigns />, { user: gm, campaigns: [ashes] });
+
+    await user.click(await screen.findByRole("button", { name: "Edit Ashes" }));
+    const field = screen.getByRole("textbox", { name: "Drive folder link" });
+    await user.type(field, "https://docs.google.com/document/d/1Abc");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("The link must be on drive.google.com");
+    expect(field).toBeInvalid();
+    expect(writes).toEqual([]);
+
+    await user.clear(field);
+    await user.type(field, link);
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByRole("link", { name: "Drive folder" })).toHaveAttribute("href", link);
+    expect(writes).toEqual([{ method: "PATCH", path: "/api/campaigns/11", body: { name: "Ashes", description: "", driveUrl: link } }]);
+
+    await user.click(screen.getByRole("button", { name: "Edit Ashes" }));
+    await user.clear(screen.getByRole("textbox", { name: "Drive folder link" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.queryByRole("link", { name: "Drive folder" })).not.toBeInTheDocument());
+    expect(writes.at(-1)?.body).toEqual({ name: "Ashes", description: "", driveUrl: null });
   });
 });

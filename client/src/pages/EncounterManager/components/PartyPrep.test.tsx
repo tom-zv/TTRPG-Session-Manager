@@ -19,8 +19,8 @@ vi.mock("src/pages/SoundManager/components/SoundManager.js", () => ({ default: (
 vi.mock("src/pages/Compendium/components/Compendium.js", () => ({ Compendium: () => null }));
 
 const gm = testUser({ id: 1, username: "table-gm", isGm: true });
-const ashes: CampaignDTO = { id: 11, name: "Ashes", description: "" };
-const brine: CampaignDTO = { id: 12, name: "Brine", description: "" };
+const ashes: CampaignDTO = { id: 11, name: "Ashes", description: "", driveUrl: null, archived: false };
+const brine: CampaignDTO = { id: 12, name: "Brine", description: "", driveUrl: null, archived: false };
 
 const template = (templateId: number, name: string, role: DnD5eEntityDetails["role"], hp: number): DnD5eEntityDetails => ({
   templateId, name, role, controllerUserIds: [], createdAt: "2026-01-01T00:00:00.000Z", source: "homebrew", imported: false,

@@ -3,8 +3,8 @@ import type { CompendiumCampaigns } from "shared/domain/compendiumScope.js";
 import styles from "./SheetEditor.module.css";
 
 type CampaignListFieldsProps = {
-  /** The campaigns that can be listed. */
-  campaigns: ReadonlyArray<{ id: number; name: string }>;
+  /** The campaigns that can be listed. An archived one stays here so a list keeps it. */
+  campaigns: ReadonlyArray<{ id: number; name: string; archived?: boolean }>;
   /** null: every campaign; otherwise the listed campaign IDs. */
   value: CompendiumCampaigns;
   onChange: (value: CompendiumCampaigns) => void;
@@ -50,7 +50,7 @@ export const CampaignListFields: React.FC<CampaignListFieldsProps> = ({ campaign
                           ? [...listed, campaign.id]
                           : listed.filter(id => id !== campaign.id)))}
                       />
-                      {campaign.name}
+                      {campaign.name}{campaign.archived ? " (archived)" : ""}
                     </label>
                   </li>
                 );

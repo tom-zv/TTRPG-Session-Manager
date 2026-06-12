@@ -36,8 +36,8 @@ const template = (templateId: number, name: string, patch: Partial<DnD5eEntityDe
 
 const gm = testUser({ id: 1, username: "gm", isGm: true });
 const ann = testUser({ id: 2, username: "ann", isGm: false });
-const ashes: CampaignDTO = { id: 21, name: "Ashes", description: "" };
-const brine: CampaignDTO = { id: 22, name: "Brine", description: "" };
+const ashes: CampaignDTO = { id: 21, name: "Ashes", description: "", driveUrl: null, archived: false };
+const brine: CampaignDTO = { id: 22, name: "Brine", description: "", driveUrl: null, archived: false };
 
 // Goblin is in every campaign and shown. Mayor Hale is hidden in Ashes. Wren is Ann's PC in the
 // Ashes party, hidden from browsing in Ashes. The Kraken is only in Brine.

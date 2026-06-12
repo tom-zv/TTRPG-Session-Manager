@@ -1,9 +1,6 @@
--- The encounter a campaign's players are shown: the one whose combat the GM last started there.
--- It stays after combat ends. A reset of that encounter removes the row, a deletion removes it
--- through the cascade, and the next start in the campaign replaces it; a reset or deletion of
--- another encounter leaves it alone. Opening prep or editing an encounter's status never changes
--- it. No row means the players are waiting. The engine writes it in the same transaction as the
--- snapshot of the start or reset, and copies campaign_id from the encounter row.
+-- The encounter a campaign's players are shown: the one whose combat the GM last started there,
+-- kept after combat ends until the next start replaces it or it is reset or deleted. No row means
+-- the players are waiting. Written in the same transaction as the start or reset snapshot.
 CREATE TABLE
   IF NOT EXISTS core.campaign_current_encounters (
     campaign_id INT PRIMARY KEY,

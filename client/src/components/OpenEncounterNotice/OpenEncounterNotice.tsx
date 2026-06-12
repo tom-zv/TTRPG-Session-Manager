@@ -13,8 +13,8 @@ interface ObservedSelection {
 
 /**
  * For a player: watches the selected campaign's current encounter and, when the GM starts a new one
- * while the player is in another section or viewing a past fight, offers to open it. The other section is left as it is;
- * nothing navigates on its own. Following Encounter already shows the new board.
+ * while the player is in another section or viewing a past fight, offers to open it. Nothing
+ * navigates on its own.
  */
 export const OpenEncounterNotice: React.FC = () => {
   const { selected } = useCampaignSelection();
@@ -32,7 +32,7 @@ export const OpenEncounterNotice: React.FC = () => {
   const currentId = current.data === undefined ? undefined : current.data?.id ?? null;
   // A different answer, waiting included, starts a new observation, so an encounter that was
   // replaced or reset is new when it returns. The first answer for a campaign and anything seen on
-  // the Encounter page count as seen (React's "adjust state on change" pattern).
+  // the Encounter page count as seen.
   if (campaignId !== null && currentId !== undefined) {
     const last = observed[campaignId];
     const unchanged = last?.encounterId === currentId;

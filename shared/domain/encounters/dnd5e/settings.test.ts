@@ -15,7 +15,7 @@ test("Encounter and entity settings writes accept sparse supported values and re
     { automation: { zeroHpTransfer: 'sometimes' } }, { automation: { zeroHpTransfer: null } }]) expect(() => validateEncounterSettingsPatch(value)).toThrow();
   for (const value of [{ combat: null }, { combat: [] }, { compendium: false }, { combat: { other: true } },
     { combat: { deathSaves: 'false' } }, { combat: { deathSaves: 0 } }, { compendium: { featured: null } },
-    // The retired global party flag: a campaign's party is its own list now.
+    // Party membership is per campaign, not an entity setting.
     { party: { member: true } }]) expect(() => validateEntitySettingsPatch(value)).toThrow();
 });
 
@@ -44,7 +44,7 @@ test("PCs always use death saves, NPCs use them only when enabled, and creatures
 });
 
 
-test("Reading stored entity settings keeps valid known leaves sparse and drops retired or invalid ones, so the read can be saved back.", () => {
+test("Reading stored entity settings keeps valid known leaves sparse and drops unknown or invalid ones, so the read can be saved back.", () => {
   const stored = { party: { member: true }, combat: { deathSaves: true, other: 1 }, compendium: { featured: 'yes' }, extra: 5 };
   const read = readEntitySettings(stored);
   expect(read).toEqual({ combat: { deathSaves: true } });

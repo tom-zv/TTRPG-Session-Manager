@@ -30,7 +30,7 @@ export const EncounterManager: React.FC = () => {
   const [system, setSystem] = useState<SystemType>(supportedSystems[0]);
   const [remembered, setRemembered] = useState<OpenView | null>(null);
 
-  // While this section is shown, a valid URL is what is open (React's "adjust state on change").
+  // While this section is shown, a valid URL is what is open.
   const fromUrl: OpenView | null = route && route.campaignId !== null && !urlUnavailable && selected?.id === route.campaignId
     ? { campaignId: route.campaignId, encounterId: route.encounterId }
     : null;

@@ -26,10 +26,6 @@ import { isCompendiumId, validateCampaignsInput, validatePlacement, validateVisi
 import type { ItemListFilter, ItemPage } from "./itemModel.js";
 import type { ItemViewer } from "./types.js";
 
-/**
- * Every route reads in the campaign `?campaignId=` names (see shared/domain/compendiumScope.ts).
- * Players must give one they belong to; a GM without one reads the shared library.
- */
 async function viewerOf(req: Request): Promise<ItemViewer> {
   const user = (req as AuthRequest).userSession!.userDb;
   const raw = req.query.campaignId;
