@@ -1,21 +1,32 @@
 /* eslint-disable @tanstack/query/exhaustive-deps -- Deferred responses deliberately change for a fixed key to simulate races. */
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { setImmediate } from 'node:timers';
+import { act, waitFor } from '@testing-library/react';
 import { QueryClient, QueryObserver, focusManager } from '@tanstack/react-query';
-import type { DnD5eEntityDetails } from '../../shared/domain/encounters/dnd5e/entity.js';
-import type { DnD5eEncounterState } from '../../shared/domain/encounters/dnd5e/encounter.js';
-import type { Spell } from '../../shared/domain/dnd5e/spell.js';
-import { ENTITY_KEYS } from '../src/pages/EncounterManager/api/dnd5e/entities/query/keys.js';
-import { ENCOUNTER_KEYS } from '../src/pages/EncounterManager/api/dnd5e/encounters/query/keys.js';
-import { SPELL_KEYS } from '../src/pages/Compendium/api/query/keys.js';
-import { spellDetailQuery } from '../src/pages/Compendium/api/query/useSpellQueries.js';
-import { storeSpell } from '../src/pages/Compendium/api/query/spellCache.js';
-import { updateTemplateCache, removeTemplateCache, updateEntitySettingsCache, refreshDnD5eEncounterTemplates } from '../src/pages/EncounterManager/services/dnd5e/entityTemplateCache.js';
-import { entityTemplateQuery, loadEntityTemplates } from '../src/pages/EncounterManager/services/dnd5e/entityTemplateLoader.js';
-import DnD5eEntityApi from '../src/pages/EncounterManager/api/dnd5e/entities/dnd5eEntityApi.js';
+import { http } from 'msw';
+import { test, vi } from 'vitest';
+import type { DnD5eEntityDetails, DnD5eEntitySummary } from 'shared/domain/encounters/dnd5e/entity.js';
+import type { DnD5eEncounterState } from 'shared/domain/encounters/dnd5e/encounter.js';
+import type { Spell } from 'shared/domain/dnd5e/spell.js';
+import { SPELL_KEYS } from 'src/pages/Compendium/api/query/keys.js';
+import { useSpell } from 'src/pages/Compendium/api/query/useSpellQueries.js';
+import { reconcileSpellWrite } from 'src/pages/Compendium/api/query/spellCache.js';
+import { json } from 'src/test/msw/handlers.js';
+import { server } from 'src/test/msw/server.js';
+import { renderHookWithProviders, testUser } from 'src/test/render.js';
+import { ENTITY_KEYS } from '../../api/dnd5e/entities/query/keys.js';
+import { ENCOUNTER_KEYS } from '../../api/dnd5e/encounters/query/keys.js';
+import DnD5eEntityApi from '../../api/dnd5e/entities/dnd5eEntityApi.js';
+import { updateTemplateCache, removeTemplateCache, updateEntitySettingsCache, refreshDnD5eEncounterTemplates } from './entityTemplateCache.js';
+import { entityTemplateQuery, loadEntityTemplates } from './entityTemplateLoader.js';
 
 const entity = (id: number, name = `Entity ${id}`) => ({ templateId: id, name, role: 'pc', hp: 20, settings: { combat: { deathSaves: true } } }) as DnD5eEntityDetails;
 const spell = { id: 1, name: 'Spell', level: 1, components: {}, classes: [], damageTypes: [], saves: [], aliases: [] } as unknown as Spell;
+const viewer = { userId: 1, isGm: true, campaignId: null };
+const scope = { viewer, isCurrent: () => true };
+const entitySummaries = ENTITY_KEYS.summaries(viewer);
+const spellIndex = SPELL_KEYS.index(viewer);
+const spellDetail = SPELL_KEYS.detail(viewer, spell.id);
 function client() { return new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, gcTime: Infinity, retry: false } } }); }
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -24,18 +35,20 @@ function deferred<T>() {
 }
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));
 
-test('mutations never seed absent catalogs; complete catalogs retain ordering', () => {
+test('mutations leave absent catalogs unseeded and keep existing entity summaries sorted', async () => {
   const qc = client();
   updateTemplateCache(qc, entity(1));
-  storeSpell(qc, spell);
-  assert.equal(qc.getQueryData(ENTITY_KEYS.summaries()), undefined);
-  assert.equal(qc.getQueryData(SPELL_KEYS.index()), undefined);
+  await reconcileSpellWrite(qc, scope, { id: spell.id, spell, shared: false });
+  assert.equal(qc.getQueryData(entitySummaries), undefined);
+  assert.equal(qc.getQueryData(spellIndex), undefined);
   removeTemplateCache(qc, 1);
-  assert.equal(qc.getQueryData(ENTITY_KEYS.summaries()), undefined);
-  qc.setQueryData(ENTITY_KEYS.summaries(), [{ templateId: 2, name: 'Z' }]);
+  assert.equal(qc.getQueryData(entitySummaries), undefined);
+  qc.setQueryData(entitySummaries, [{ templateId: 2, name: 'Z' }, { templateId: 1, name: 'ZZ' }]);
   updateTemplateCache(qc, entity(1, 'A'));
-  assert.deepEqual(qc.getQueryData(ENTITY_KEYS.summaries()), [
-    { templateId: 1, name: 'A', hp: 20, role: 'pc', cr: undefined, featuredNpc: false }, { templateId: 2, name: 'Z' },
+  updateTemplateCache(qc, entity(3, 'B'));
+  const summaries = qc.getQueryData<DnD5eEntitySummary[]>(entitySummaries);
+  assert.deepEqual(summaries?.map(({ templateId, name }) => ({ templateId, name })), [
+    { templateId: 1, name: 'A' }, { templateId: 2, name: 'Z' },
   ]);
   qc.clear();
 });
@@ -43,20 +56,20 @@ test('mutations never seed absent catalogs; complete catalogs retain ordering', 
 test('older catalog and spell detail responses cannot undo authoritative writes', async () => {
   const qc = client();
   const old = deferred<unknown[]>();
-  const read = qc.fetchQuery({ queryKey: ENTITY_KEYS.summaries(), queryFn: () => old.promise }).catch(() => {});
+  const read = qc.fetchQuery({ queryKey: entitySummaries, queryFn: () => old.promise }).catch(() => {});
   updateTemplateCache(qc, entity(1));
   old.resolve([{ templateId: 99 }]);
   await read;
-  assert.equal(qc.getQueryData(ENTITY_KEYS.summaries()), undefined);
+  assert.equal(qc.getQueryData(entitySummaries), undefined);
   const index = deferred<unknown[]>();
   const detail = deferred<Spell>();
-  const reads = [qc.fetchQuery({ queryKey: SPELL_KEYS.index(), queryFn: () => index.promise }).catch(() => {}),
-    qc.fetchQuery({ queryKey: SPELL_KEYS.detail(1), queryFn: () => detail.promise }).catch(() => {})];
-  storeSpell(qc, spell);
+  const reads = [qc.fetchQuery({ queryKey: spellIndex, queryFn: () => index.promise }).catch(() => {}),
+    qc.fetchQuery({ queryKey: spellDetail, queryFn: () => detail.promise }).catch(() => {})];
+  await reconcileSpellWrite(qc, scope, { id: spell.id, spell, shared: false });
   index.resolve([{ id: 99 }]); detail.resolve({ ...spell, name: 'Old' });
   await Promise.all(reads);
-  assert.equal(qc.getQueryData(SPELL_KEYS.index()), undefined);
-  assert.equal(qc.getQueryData<Spell>(SPELL_KEYS.detail(1))?.name, 'Spell');
+  assert.equal(qc.getQueryData(spellIndex), undefined);
+  assert.equal(qc.getQueryData<Spell>(spellDetail)?.name, 'Spell');
   qc.clear();
 });
 
@@ -64,7 +77,7 @@ test('a canceled initial catalog load restarts for active consumers', async () =
   const qc = client();
   const old = deferred<DnD5eEntityDetails[]>();
   let calls = 0;
-  const observer = new QueryObserver(qc, { queryKey: ENTITY_KEYS.summaries(), queryFn: () => ++calls === 1 ? old.promise : Promise.resolve([entity(1), entity(2)]) });
+  const observer = new QueryObserver(qc, { queryKey: entitySummaries, queryFn: () => ++calls === 1 ? old.promise : Promise.resolve([entity(1), entity(2)]) });
   const unsubscribe = observer.subscribe(() => {});
   updateTemplateCache(qc, entity(1));
   old.resolve([]);
@@ -157,25 +170,36 @@ test('canceling a pending map for an edit restarts it without hanging', async ()
 
 
 test('time and focus do not refresh cached details; eviction makes the next reader fetch', async () => {
-  const qc = client();
-  qc.mount();
-  const originalNow = Date.now;
-  const key = SPELL_KEYS.detail(1);
   let calls = 0;
-  const options = { ...spellDetailQuery(1), queryFn: async () => { calls++; return spell; } };
+  server.use(http.get('/api/dnd5e/spells/1', () => {
+    calls++;
+    return json({ spell });
+  }));
+  const initialProps: { id: number | null } = { id: spell.id };
+  const { result, rerender, queryClient } = renderHookWithProviders(({ id }) => useSpell(id), {
+    user: testUser(), initialProps,
+  });
+  queryClient.setDefaultOptions({ queries: { refetchOnWindowFocus: true, retry: false } });
+  await waitFor(() => assert.equal(result.current.data?.name, spell.name));
+  const later = Date.now() + 60 * 60 * 1000;
+  const now = vi.spyOn(Date, 'now').mockReturnValue(later);
   try {
-    await qc.fetchQuery(options);
-    Date.now = () => originalNow() + 60 * 60 * 1000;
-    const observer = new QueryObserver(qc, options);
-    const unsubscribe = observer.subscribe(() => {});
-    focusManager.setFocused(false); focusManager.setFocused(true);
-    await tick();
+    await act(async () => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+      await tick();
+    });
+    assert.equal(result.current.isStale, false);
     assert.equal(calls, 1);
-    unsubscribe();
-    qc.removeQueries({ queryKey: key });
-    await qc.fetchQuery(options);
+    rerender({ id: null });
+    queryClient.removeQueries({ queryKey: spellDetail });
+    rerender(initialProps);
+    await waitFor(() => assert.equal(result.current.data?.name, spell.name));
     assert.equal(calls, 2);
-  } finally { Date.now = originalNow; focusManager.setFocused(undefined); qc.unmount(); qc.clear(); }
+  } finally {
+    now.mockRestore();
+    focusManager.setFocused(undefined);
+  }
 });
 
 
