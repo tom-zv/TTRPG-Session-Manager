@@ -243,11 +243,11 @@ async function replaceInventory<T extends SystemType>(
   entityId: number,
   items: EntityInventoryItem<T>[],
   expectedRevision: number | undefined,
-  campaignId: number | null
+  writer: InventoryViewer
 ): Promise<InventoryReplaceResult<T> | null> {
   switch (system) {
     case "dnd5e":
-      return (await dnd5eInventoryModel.replaceInventory(entityId, items, expectedRevision, campaignId)) as InventoryReplaceResult<T> | null;
+      return (await dnd5eInventoryModel.replaceInventory(entityId, items, expectedRevision, writer)) as InventoryReplaceResult<T> | null;
     default:
       throw new ValidationError(`Unsupported system: ${String(system)}`);
   }
@@ -257,11 +257,11 @@ async function appendInventoryItem<T extends SystemType>(
   system: T,
   entityId: number,
   append: EntityInventoryAppend<T>,
-  campaignId: number | null
+  writer: InventoryViewer
 ): Promise<InventoryAppendResult<T> | null> {
   switch (system) {
     case "dnd5e":
-      return (await dnd5eInventoryModel.appendInventoryItem(entityId, append, campaignId)) as InventoryAppendResult<T> | null;
+      return (await dnd5eInventoryModel.appendInventoryItem(entityId, append, writer)) as InventoryAppendResult<T> | null;
     default:
       throw new ValidationError(`Unsupported system: ${String(system)}`);
   }
@@ -367,6 +367,79 @@ async function updateEntity<T extends SystemType>(
   }
 }
 
+/**
+ * A player's new character: a player character template listed only in the scope's campaign and
+ * hidden from browsing there, run by the player and in that campaign's party, all in one
+ * transaction so it never exists without them. The caller checks campaign access.
+ */
+async function insertPartyCharacter<T extends SystemType>(
+  system: T,
+  data: DnD5eEntityWriteDB,
+  scope: PartyCharacterScope
+): Promise<number> {
+  const connection = await corePool.getConnection();
+  await connection.beginTransaction();
+  try {
+    const entityId = await insertCoreEntity(connection, extractCoreEntityFields(data));
+    await replaceEntityCampaigns(connection, entityId, "listed", [{ campaignId: scope.campaignId, hidden: true }], true);
+    switch (system) {
+      case "dnd5e":
+        await dnd5eModel.insertEntity(connection, entityId, data);
+        break;
+      default:
+        throw new ValidationError(`Unsupported system: ${String(system)}`);
+    }
+    await connection.execute("INSERT INTO core.user_entities (user_id, entity_id) VALUES (?, ?)", [scope.userId, entityId]);
+    await connection.execute("INSERT INTO core.campaign_party (campaign_id, entity_id) VALUES (?, ?)", [scope.campaignId, entityId]);
+    await connection.commit();
+    return entityId;
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+}
+
+/**
+ * A player's edit of one of their party characters: the same template write as a GM's, after
+ * locking the core row and checking the character is still theirs in this party. An imported
+ * character is marked locally edited, as a GM's confirmed overwrite would be. False, writing
+ * nothing, when it is not theirs.
+ */
+async function updatePartyCharacter<T extends SystemType>(
+  system: T,
+  scope: PartyCharacterScope,
+  entityId: number,
+  data: DnD5eEntityUpdateDB
+): Promise<boolean> {
+  const connection = await corePool.getConnection();
+  await connection.beginTransaction();
+  try {
+    const [locked] = await connection.execute<RowDataPacket[]>("SELECT id FROM core.entities WHERE id = ? FOR UPDATE", [entityId]);
+    let updated = false;
+    switch (system) {
+      case "dnd5e":
+        if (locked.length > 0 && await dnd5eModel.isPartyCharacter(connection, scope, entityId)) {
+          await dnd5eModel.claimTemplateEdit(connection, entityId, true);
+          await updateCoreEntity(connection, entityId, data);
+          await dnd5eModel.updateEntity(connection, entityId, data);
+          updated = true;
+        }
+        break;
+      default:
+        throw new ValidationError(`Unsupported system: ${String(system)}`);
+    }
+    await connection.commit();
+    return updated;
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+}
+
 /** Replace the users who control an entity. Returns false when the entity does not exist. */
 export async function setEntityControllers(entityId: number, userIds: number[]): Promise<boolean> {
   const connection = await corePool.getConnection();
@@ -417,6 +490,8 @@ export default {
   updateCoreEntity,
   insertEntity,
   updateEntity,
+  insertPartyCharacter,
+  updatePartyCharacter,
   setEntityControllers,
   deleteEntity
 };

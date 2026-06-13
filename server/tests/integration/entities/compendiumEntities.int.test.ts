@@ -308,7 +308,7 @@ describe('inventory', () => {
     expect((await read(http, gm.token, bram.templateId).expect(200)).body.items).toEqual(potions);
   });
 
-  test('the controlling player reads their party PC inventory; without the campaign, another player or a player PUT cannot reach it', async () => {
+  test('the controlling player reads their party PC inventory; without the campaign, or as another player, neither a read nor a write reaches it', async () => {
     const { http, gm, player, other, bram, ashes } = await setup();
     await write(http, gm.token, bram.templateId, { items: potions }).expect(200);
 
@@ -318,7 +318,7 @@ describe('inventory', () => {
     const missing = await read(http, other.token, 999_999, ashes.id).expect(404);
     expect(unassigned.body).toEqual(missing.body);
     expect(noCampaign.body).toEqual(missing.body);
-    await write(http, player.token, bram.templateId, { items: [] }).expect(403);
+    expect((await write(http, player.token, bram.templateId, { items: [] }).expect(404)).body).toEqual(missing.body);
     expect((await read(http, gm.token, bram.templateId).expect(200)).body.items).toEqual(potions);
   });
 

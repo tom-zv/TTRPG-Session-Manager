@@ -1,0 +1,177 @@
+/* A player's character form (create or edit), in the Compendium's finder column. */
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.heading {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.title {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: var(--fs-xl);
+  line-height: var(--lh-tight);
+}
+
+.intro {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  min-width: 0;
+}
+
+.label {
+  padding: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+}
+
+.optional {
+  color: var(--text-tertiary);
+  font-weight: var(--fw-regular);
+}
+
+.form input,
+.form select {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: var(--control-h);
+  padding: 0 0.6rem;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--input-bg);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--fs-md);
+}
+
+.form input:focus,
+.form select:focus {
+  border-color: var(--accent-primary);
+  outline: none;
+  box-shadow: 0 0 0 2px var(--focus-ring);
+}
+
+.form input[aria-invalid] {
+  border-color: var(--danger);
+}
+
+/* Size, AC, HP, speed: four across, two by two when the column is narrow. */
+.vitals {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(6.5rem, 1fr));
+  gap: 0.6rem;
+}
+
+.withSuffix {
+  position: relative;
+  display: block;
+}
+
+.withSuffix:has(.suffix) input {
+  padding-right: 2rem;
+}
+
+.suffix {
+  position: absolute;
+  top: 50%;
+  right: 0.6rem;
+  transform: translateY(-50%);
+  color: var(--text-tertiary);
+  font-size: var(--fs-sm);
+  pointer-events: none;
+}
+
+.abilities {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 0.4rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.abilities legend {
+  margin-bottom: 0.3rem;
+}
+
+.ability {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.2rem;
+  padding: 0.4rem 0.3rem;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--bg-secondary) 60%, transparent);
+}
+
+.abilityKey {
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  letter-spacing: 0.04em;
+}
+
+.abilityKey abbr {
+  text-decoration: none;
+}
+
+.ability input {
+  padding: 0 0.2rem;
+  text-align: center;
+  appearance: textfield;
+}
+
+.ability input::-webkit-inner-spin-button {
+  appearance: none;
+}
+
+.modifier {
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.issue {
+  color: var(--danger-text);
+  font-size: var(--fs-xs);
+}
+
+.abilityIssue {
+  grid-column: 1 / -1;
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  padding-top: 0.25rem;
+}
+
+.error {
+  margin: 0 auto 0 0;
+  color: var(--danger-text);
+  font-size: var(--fs-sm);
+}
+
+@media (max-width: 420px) {
+  .abilities {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}

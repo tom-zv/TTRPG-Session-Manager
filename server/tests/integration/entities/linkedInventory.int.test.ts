@@ -260,13 +260,15 @@ describe('appending a catalog item', () => {
     expect((await readBody(gm.token)).revision).toBe(1);
   });
 
-  test('only a GM appends, only to a PC or featured NPC, with a valid body, below the list limit', async () => {
-    const { gm, player, bram, create, createItem, append, replace, readBody } = await setup();
+  test('appends reach only a PC or featured NPC (for a player, theirs in the named campaign), with a valid body, below the list limit', async () => {
+    const { gm, player, other, bram, create, createItem, append, replace, readBody } = await setup();
     const lantern = await createItem('Whispering Lantern');
     const wolf = await create(entity('Wolf', { role: 'creature' }));
     const mara = await create(entity('Mara', { role: 'npc' }));
 
-    await append({ itemId: lantern.id, quantity: 1 }, bram.templateId, player.token).expect(403);
+    // A player's write names the campaign whose party holds their character; another player's never reaches it.
+    await append({ itemId: lantern.id, quantity: 1 }, bram.templateId, player.token).expect(404);
+    await append({ itemId: lantern.id, quantity: 1 }, bram.templateId, other.token).expect(404);
     for (const id of [wolf.templateId, mara.templateId, 999_999]) {
       expect((await append({ itemId: lantern.id, quantity: 1 }, id).expect(404)).body).toEqual({ message: 'Inventory not found' });
     }
@@ -386,13 +388,13 @@ describe('revision-checked replacement', () => {
     expect(final.revision).toBe(2);
   });
 
-  test('a malformed expectedRevision is a 400; a player cannot replace; a template save keeps list and revision', async () => {
+  test('a malformed expectedRevision is a 400; a player replaces only with their campaign named; a template save keeps list and revision', async () => {
     const { http, gm, player, bram, readBody, replace } = await setup();
     await replace({ items: [{ name: 'Rope', quantity: 1 }] }).expect(200);
     for (const expectedRevision of [null, -1, '1', 1.5]) {
       await replace({ items: [], expectedRevision }).expect(400);
     }
-    await replace({ items: [], expectedRevision: 1 }, bram.templateId, player.token).expect(403);
+    await replace({ items: [], expectedRevision: 1 }, bram.templateId, player.token).expect(404);
 
     await asToken(http.put(`/api/dnd5e/entities/${bram.templateId}`), gm.token).send({ data: { ...bram, ac: 18 } }).expect(200);
     expect(await readBody(gm.token)).toEqual({ items: [{ name: 'Rope', quantity: 1 }], revision: 1 });

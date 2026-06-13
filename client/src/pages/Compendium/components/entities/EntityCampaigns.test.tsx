@@ -356,7 +356,7 @@ describe("player browsing", () => {
     serveEntities();
     renderAs(ann, "/compendium?section=entities");
 
-    expect(await within(await screen.findByRole("listbox", { name: "My characters" })).findByRole("option", { name: /^Wren/ })).toBeVisible();
+    expect(await within(await screen.findByLabelText("Character details")).findByRole("article", { name: "Wren" })).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Browse" }));
     await waitFor(async () => expect(await names()).toEqual(["Goblin"]));
     await pressRow("Goblin");
@@ -365,8 +365,6 @@ describe("player browsing", () => {
     expect(within(sheet).queryByRole("button", { name: /^Actions for/ })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "My characters" }));
-    const mine = await screen.findByRole("listbox", { name: "My characters" });
-    act(() => void fireEvent.mouseDown(within(mine).getByRole("option", { name: /^Wren/ })));
     const character = within(screen.getByLabelText("Character details"));
     const region = await within(await character.findByRole("article", { name: "Wren" })).findByRole("region", { name: "Inventory" });
     await user.click(within(region).getByText("Inventory"));

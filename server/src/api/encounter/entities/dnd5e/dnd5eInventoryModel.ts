@@ -13,7 +13,7 @@ import type {
   InventoryReplaceResult as EntityInventoryReplaceResult,
   InventoryViewer,
 } from "../entityModel.js";
-import { PARTY_CHARACTER_WHERE, HAS_INVENTORY_SQL } from "./dnd5eEntityModel.js";
+import { PARTY_CHARACTER_WHERE, HAS_INVENTORY_SQL, isPartyCharacter } from "./dnd5eEntityModel.js";
 
 // ─── Inventory ────────────────────────────────────────────────────────────────
 // The JSON column dnd5e.entities.inventory and its counter inventory_revision. They are kept out of
@@ -29,6 +29,10 @@ import { PARTY_CHARACTER_WHERE, HAS_INVENTORY_SQL } from "./dnd5eEntityModel.js"
 //
 // Writes lock the entity row FOR UPDATE, then share-lock the linked catalog rows. Item writers lock
 // only catalog rows, so the order cannot deadlock, and appends and replacements on one entity serialize.
+//
+// GMs write any eligible inventory. A player writes only their characters in the campaign's party,
+// and may link only items they can see there. A player's read leaves out links they cannot see, so
+// their save keeps those: an unlinked row named like a stored row with such a link gets it back.
 
 
 type CatalogLink = { id: number; name: string; source: string; concrete: boolean; hidden: boolean; deleted: boolean; inScope: boolean };
@@ -79,6 +83,27 @@ async function fetchCatalogLinks(
 const linkedIds = (items: DnD5eInventoryItem[]) =>
   items.flatMap(item => (item.itemId === undefined ? [] : [item.itemId]));
 
+const campaignOf = (viewer: InventoryViewer) => (viewer.isGm ? viewer.campaignId : viewer.party.campaignId);
+
+/** Whether a player's read shows this link (see toEntries). */
+const playerSees = (link: CatalogLink | undefined) => link !== undefined && !link.deleted && link.inScope && !link.hidden;
+
+/**
+ * A player's replacement with the stored links they could not see put back: each unlinked incoming
+ * row takes the link of the first unused stored row of the same name whose link the player's read
+ * left out.
+ */
+function keepUnseenLinks(stored: DnD5eInventoryItem[], storedLinks: Map<number, CatalogLink>, items: DnD5eInventoryItem[]): DnD5eInventoryItem[] {
+  const unseen = stored.filter(row => row.itemId !== undefined && !playerSees(storedLinks.get(row.itemId)));
+  return items.map(row => {
+    if (row.itemId !== undefined) return row;
+    const index = unseen.findIndex(candidate => candidate.name === row.name);
+    if (index === -1) return row;
+    const [match] = unseen.splice(index, 1);
+    return { ...row, itemId: match.itemId };
+  });
+}
+
 function toEntries(items: DnD5eInventoryItem[], links: Map<number, CatalogLink>, viewer: InventoryViewer): DnD5eInventoryEntry[] {
   return items.map(({ itemId, ...row }) => {
     if (itemId === undefined) return row;
@@ -94,7 +119,7 @@ function toEntries(items: DnD5eInventoryItem[], links: Map<number, CatalogLink>,
 }
 
 async function project(db: PoolConnection, items: DnD5eInventoryItem[], revision: number, viewer: InventoryViewer, lock: boolean): Promise<DnD5eInventory> {
-  const links = await fetchCatalogLinks(db, linkedIds(items), lock, viewer.isGm ? viewer.campaignId : viewer.party.campaignId);
+  const links = await fetchCatalogLinks(db, linkedIds(items), lock, campaignOf(viewer));
   return { items: toEntries(items, links, viewer), revision };
 }
 
@@ -139,15 +164,22 @@ export async function getInventory(entityId: number, viewer: InventoryViewer): P
   }, true);
 }
 
-// Locks an eligible entity's row and returns its stored list, or null when it is missing or ineligible.
-async function lockInventory(connection: PoolConnection, entityId: number): Promise<{ items: DnD5eInventoryItem[]; revision: number } | null> {
+// Locks an eligible entity's row and returns its stored list, or null when it is missing or ineligible
+// (for a player: not one of their characters in the campaign's party).
+async function lockInventory(
+  connection: PoolConnection,
+  entityId: number,
+  writer: InventoryViewer
+): Promise<{ items: DnD5eInventoryItem[]; revision: number } | null> {
   // The lock also keeps a concurrent role or Featured change from slipping between the check and the write.
   const [rows] = await connection.execute<RowDataPacket[]>(
     `SELECT e.inventory, COALESCE(e.inventory_revision, 0) AS revision
      FROM dnd5e.entities e WHERE e.id = ? AND ${HAS_INVENTORY_SQL} FOR UPDATE`,
     [entityId]
   );
-  return rows[0] ? { items: readInventoryColumn(rows[0].inventory), revision: Number(rows[0].revision) } : null;
+  if (!rows[0]) return null;
+  if (!writer.isGm && !await isPartyCharacter(connection, writer.party, entityId)) return null;
+  return { items: readInventoryColumn(rows[0].inventory), revision: Number(rows[0].revision) };
 }
 
 async function writeInventory(connection: PoolConnection, entityId: number, items: DnD5eInventoryItem[]): Promise<number> {
@@ -163,36 +195,41 @@ async function writeInventory(connection: PoolConnection, entityId: number, item
 }
 
 /**
- * Replace a whole inventory (GM). With `expectedRevision`, only while the stored revision matches;
- * otherwise nothing is written and the result carries the stored list. Each link must name a
- * concrete catalog item that is not deleted, except a deleted one the stored list already links
- * (at most as many times as it does), so an editor round trip keeps its history. Returns null, writing nothing, for a missing or
- * ineligible entity.
+ * Replace a whole inventory (see the writers above). With `expectedRevision`, only while the stored
+ * revision matches; otherwise nothing is written and the result carries the stored list as the
+ * writer reads it. Each link must name a concrete catalog item that is not deleted (and, for a
+ * player, that they can see), except a link the stored list already has (at most as many times as
+ * it does), so an editor round trip keeps its history. Returns null, writing nothing, for a missing
+ * or ineligible entity.
  */
 export async function replaceInventory(
   entityId: number,
-  items: DnD5eInventoryItem[],
+  replacement: DnD5eInventoryItem[],
   expectedRevision: number | undefined,
-  campaignId: number | null
+  writer: InventoryViewer
 ): Promise<InventoryReplaceResult | null> {
   return withConnection(async connection => {
-    const gm: InventoryViewer = { isGm: true, campaignId };
-    const stored = await lockInventory(connection, entityId);
+    const campaignId = campaignOf(writer);
+    const stored = await lockInventory(connection, entityId, writer);
     if (!stored) return null;
     if (expectedRevision !== undefined && expectedRevision !== stored.revision) {
-      return { status: "conflict", inventory: await project(connection, stored.items, stored.revision, gm, false) };
+      return { status: "conflict", inventory: await project(connection, stored.items, stored.revision, writer, false) };
     }
 
+    const items = writer.isGm
+      ? replacement
+      : keepUnseenLinks(stored.items, await fetchCatalogLinks(connection, linkedIds(stored.items), true, campaignId), replacement);
     const links = await fetchCatalogLinks(connection, linkedIds(items), true, campaignId);
-    // A deleted item may stay linked only as often as the stored list already links it: rows can be
-    // edited, moved or detached, but no new row may link it.
+    // A link the writer could not add now (deleted, or for a player one they cannot see) may stay
+    // only as often as the stored list already has it: rows can be edited, moved or detached, but no
+    // new row may link it.
     const historical = new Map<number, number>();
     for (const id of linkedIds(stored.items)) historical.set(id, (historical.get(id) ?? 0) + 1);
     for (const [index, item] of items.entries()) {
       if (item.itemId === undefined) continue;
       const link = links.get(item.itemId);
       if (!link) return { status: "invalidLink", row: index + 1, reason: "unavailable" };
-      if (link.deleted) {
+      if (link.deleted || (!writer.isGm && !playerSees(link))) {
         const remaining = historical.get(item.itemId) ?? 0;
         if (remaining === 0) return { status: "invalidLink", row: index + 1, reason: "unavailable" };
         historical.set(item.itemId, remaining - 1);
@@ -201,24 +238,24 @@ export async function replaceInventory(
     }
 
     const revision = await writeInventory(connection, entityId, items);
-    return { status: "saved", inventory: { items: toEntries(items, links, gm), revision } };
+    return { status: "saved", inventory: { items: toEntries(items, links, writer), revision } };
   });
 }
 
 /**
- * Append one catalog item to the latest stored list (GM), saved under the item's current name.
- * The item must be concrete and not deleted; hidden items may be given. Returns null for a missing
- * or ineligible entity.
+ * Append one catalog item to the latest stored list, saved under the item's current name. The item
+ * must be concrete and not deleted; a GM may give a hidden one, a player only one they can see.
+ * Returns null for a missing or ineligible entity.
  */
 export async function appendInventoryItem(
-  entityId: number, append: DnD5eInventoryAppend, campaignId: number | null
+  entityId: number, append: DnD5eInventoryAppend, writer: InventoryViewer
 ): Promise<InventoryAppendResult | null> {
   return withConnection(async connection => {
-    const stored = await lockInventory(connection, entityId);
+    const stored = await lockInventory(connection, entityId, writer);
     if (!stored) return null;
 
-    const [item] = (await fetchCatalogLinks(connection, [append.itemId], true, campaignId)).values();
-    if (!item || item.deleted || !item.concrete) return { status: "itemUnavailable" };
+    const [item] = (await fetchCatalogLinks(connection, [append.itemId], true, campaignOf(writer))).values();
+    if (!item || item.deleted || !item.concrete || (!writer.isGm && !playerSees(item))) return { status: "itemUnavailable" };
     if (stored.items.length >= INVENTORY_LIMITS.items) return { status: "full" };
 
     const items: DnD5eInventoryItem[] = [
@@ -226,7 +263,7 @@ export async function appendInventoryItem(
       { name: item.name, quantity: append.quantity, ...(append.notes !== undefined ? { notes: append.notes } : {}), itemId: item.id },
     ];
     const revision = await writeInventory(connection, entityId, items);
-    return { status: "saved", inventory: await project(connection, items, revision, { isGm: true, campaignId }, true) };
+    return { status: "saved", inventory: await project(connection, items, revision, writer, true) };
   });
 }
 

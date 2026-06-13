@@ -203,6 +203,39 @@ async function getPartyCharacter<T extends SystemType>(
 }
 
 /**
+ * A user's new character in the campaign's party (My characters), run by them. A campaign the user
+ * cannot reach is the campaign 404. Returns the new entity's ID.
+ */
+async function createPartyCharacter<T extends SystemType>(
+  system: T,
+  user: Pick<UserDB, "id" | "is_gm">,
+  campaignId: number,
+  data: DnD5eEntityWriteDB
+): Promise<number> {
+  await campaignService.assertCampaignAccess(user, campaignId);
+  return entityModel.insertPartyCharacter(system, data, { userId: user.id, campaignId });
+}
+
+/**
+ * A user's edit of one of their characters in the campaign's party (the whole template, as a GM
+ * edits it); anything else is the same 404 as the read. Returns the updated sheet.
+ */
+async function updatePartyCharacter<T extends SystemType>(
+  system: T,
+  user: Pick<UserDB, "id" | "is_gm">,
+  campaignId: number,
+  entityId: number,
+  data: DnD5eEntityUpdateDB
+): Promise<EntityDB<T>> {
+  await campaignService.assertCampaignAccess(user, campaignId);
+  const scope = { userId: user.id, campaignId };
+  if (!await entityModel.updatePartyCharacter(system, scope, entityId, data)) {
+    throw new NotFoundError("Character not found");
+  }
+  return getPartyCharacter(system, user, campaignId, entityId);
+}
+
+/**
  * An entity's inventory, with what the viewer may know of linked catalog items. GMs read any player
  * character or featured NPC. Other users read only their characters in the party of `campaignId`,
  * a campaign they can reach; without one there is nothing to read. Anything else, including an
@@ -215,10 +248,7 @@ async function getInventory<T extends SystemType>(
   campaignId: number | null
 ): Promise<EntityInventory<T>> {
   if (campaignId !== null) await campaignService.assertCampaignAccess(viewer, campaignId);
-  const inventoryViewer: InventoryViewer = viewer.is_gm
-    ? { isGm: true, campaignId }
-    : { isGm: false, party: { userId: viewer.id, campaignId: requireInventoryCampaign(campaignId) } };
-  const inventory = await entityModel.getInventory(system, entityId, inventoryViewer);
+  const inventory = await entityModel.getInventory(system, entityId, inventoryViewerOf(viewer, campaignId));
   if (!inventory) throw new NotFoundError("Inventory not found");
   return inventory;
 }
@@ -228,8 +258,16 @@ function requireInventoryCampaign(campaignId: number | null): number {
   return campaignId;
 }
 
+/** GMs reach every eligible inventory; other users only their characters in the party of `campaignId`. */
+function inventoryViewerOf(user: Pick<UserDB, "id" | "is_gm">, campaignId: number | null): InventoryViewer {
+  return user.is_gm
+    ? { isGm: true, campaignId }
+    : { isGm: false, party: { userId: user.id, campaignId: requireInventoryCampaign(campaignId) } };
+}
+
 /**
- * Replace a player character's or featured NPC's whole inventory (GM). A stale `expectedRevision`
+ * Replace a player character's or featured NPC's whole inventory: GMs any, players their characters
+ * in the party of `campaignId` (see dnd5eInventoryModel). A stale `expectedRevision`
  * is a 409 carrying the stored list and revision; an unavailable link is a 400 naming the row;
  * a missing or ineligible entity is a 404.
  */
@@ -242,7 +280,7 @@ async function replaceInventory<T extends SystemType>(
   campaignId: number | null
 ): Promise<EntityInventory<T>> {
   if (campaignId !== null) await campaignService.assertCampaignAccess(viewer, campaignId);
-  const result = await entityModel.replaceInventory(system, entityId, items, expectedRevision, campaignId);
+  const result = await entityModel.replaceInventory(system, entityId, items, expectedRevision, inventoryViewerOf(viewer, campaignId));
   if (!result) throw new NotFoundError("Inventory not found");
   switch (result.status) {
     case "saved":
@@ -260,8 +298,9 @@ async function replaceInventory<T extends SystemType>(
 }
 
 /**
- * Append one catalog item to the latest inventory (GM), under the entity's row lock. A missing or
- * ineligible entity is a 404 ("Inventory not found"), as is an unavailable item ("Item not found").
+ * Append one catalog item to the latest inventory (GMs any, players their party characters'), under
+ * the entity's row lock. A missing or ineligible entity is a 404 ("Inventory not found"), as is an
+ * unavailable item ("Item not found").
  */
 async function appendInventoryItem<T extends SystemType>(
   system: T,
@@ -271,7 +310,7 @@ async function appendInventoryItem<T extends SystemType>(
   campaignId: number | null
 ): Promise<EntityInventory<T>> {
   if (campaignId !== null) await campaignService.assertCampaignAccess(viewer, campaignId);
-  const result = await entityModel.appendInventoryItem(system, entityId, append, campaignId);
+  const result = await entityModel.appendInventoryItem(system, entityId, append, inventoryViewerOf(viewer, campaignId));
   if (!result) throw new NotFoundError("Inventory not found");
   switch (result.status) {
     case "saved":
@@ -375,6 +414,8 @@ export default {
   getEntitySummaries,
   getPartyCharacterSummaries,
   getPartyCharacter,
+  createPartyCharacter,
+  updatePartyCharacter,
   getInventory,
   replaceInventory,
   appendInventoryItem,
