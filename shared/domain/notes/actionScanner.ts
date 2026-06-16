@@ -1,0 +1,223 @@
+import { parseActionBody } from "./actionMarker.js";
+import type { NoteAction, NoteActionForm } from "./types.js";
+
+/** Half-open offsets in the source text, including any BOM and original line endings. */
+export interface SourceRange { start: number; end: number }
+
+export interface FoundAction {
+  form: NoteActionForm;
+  action: NoteAction;
+  /** Whole marker, or the whole link from open marker to close marker. */
+  range: SourceRange;
+  open?: SourceRange;
+  wrapped?: SourceRange;
+  close?: SourceRange;
+}
+
+export interface MarkerProblem {
+  range: SourceRange;
+  reason: string;
+}
+
+export interface Heading {
+  level: number;
+  text: string;
+  /** One-based source line number. */
+  line: number;
+  /** Offset just after the heading line's line break, or text.length. */
+  insertOffset: number;
+}
+
+type ObsidianSpan = SourceRange & (
+  | { kind: "frontmatter" | "fence" | "code" | "unclosedComment" }
+  | { kind: "comment"; standalone: boolean; singleLine: boolean }
+);
+
+function* sourceLines(text: string) {
+  for (const match of text.matchAll(/[^\r\n]*(?:\r\n|[\r\n]|$)/g)) {
+    const raw = match[0];
+    if (!raw) break;
+    const bom = Number(match.index === 0 && raw.startsWith("\uFEFF"));
+    yield {
+      start: match.index + bom,
+      end: match.index + raw.length,
+      content: raw.slice(bom).replace(/(?:\r\n|[\r\n])$/, ""),
+    };
+  }
+}
+
+function frontmatterEnd(text: string): number {
+  const lines = sourceLines(text);
+  if (lines.next().value?.content !== "---") return 0;
+  for (const line of lines) {
+    if (line.content === "---") return line.end;
+  }
+  return 0;
+}
+
+/** Index the next backtick run of the same length for each potential code-span opener. */
+function codeEnds(line: string): Map<number, number> {
+  const ends = new Map<number, number>();
+  const previous = new Map<number, number>();
+  for (const run of line.matchAll(/`+/g)) {
+    const length = run[0].length;
+    const start = previous.get(length);
+    if (start !== undefined) ends.set(start, run.index + length);
+    previous.set(length, run.index);
+  }
+  return ends;
+}
+
+/** Source spans whose contents Markdown preprocessing must skip or handle as a unit. */
+export function scanObsidianSpans(text: string): ObsidianSpan[] {
+  const spans: ObsidianSpan[] = [];
+  const frontmatter = frontmatterEnd(text);
+  if (frontmatter) spans.push({ kind: "frontmatter", start: 0, end: frontmatter });
+
+  let fence: { start: number; delimiter: string } | undefined;
+  let commentStart: number | undefined;
+  for (const { start, end, content } of sourceLines(text)) {
+    if (start < frontmatter) continue;
+    const fenceLine = commentStart === undefined ? /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(content) : null;
+    if (fence) {
+      if (fenceLine && fenceLine[1].startsWith(fence.delimiter) && !fenceLine[2].trim()) {
+        spans.push({ kind: "fence", start: fence.start, end });
+        fence = undefined;
+      }
+      continue;
+    }
+    if (fenceLine && (fenceLine[1][0] === "~" || !fenceLine[2].includes("`"))) {
+      fence = { start, delimiter: fenceLine[1] };
+      continue;
+    }
+
+    const delimiters = /%%|`+/g;
+    if (commentStart !== undefined) {
+      const close = content.indexOf("%%");
+      if (close < 0) continue;
+      delimiters.lastIndex = close + 2;
+      spans.push({ kind: "comment", start: commentStart, end: start + delimiters.lastIndex, standalone: false, singleLine: false });
+      commentStart = undefined;
+    }
+
+    const inlineEnds = codeEnds(content);
+    const firstText = content.search(/\S/);
+    const lastTextEnd = content.trimEnd().length;
+    for (let match = delimiters.exec(content); match; match = delimiters.exec(content)) {
+      if (match[0] !== "%%") {
+        const codeEnd = inlineEnds.get(match.index);
+        if (codeEnd !== undefined) {
+          spans.push({ kind: "code", start: start + match.index, end: start + codeEnd });
+          delimiters.lastIndex = codeEnd;
+        }
+        continue;
+      }
+
+      const close = content.indexOf("%%", delimiters.lastIndex);
+      if (close < 0) {
+        commentStart = start + match.index;
+        break;
+      }
+      delimiters.lastIndex = close + 2;
+      spans.push({
+        kind: "comment",
+        start: start + match.index,
+        end: start + delimiters.lastIndex,
+        standalone: match.index === firstText && delimiters.lastIndex === lastTextEnd,
+        singleLine: true,
+      });
+    }
+  }
+
+  if (fence) spans.push({ kind: "fence", start: fence.start, end: text.length });
+  if (commentStart !== undefined) spans.push({ kind: "unclosedComment", start: commentStart, end: text.length });
+  return spans;
+}
+
+/**
+ * A line break followed by a line that ends the paragraph: a blank line, or a line that starts a
+ * block able to interrupt a paragraph (ATX heading, non-empty bullet item, ordered item `1.`/`1)`,
+ * blockquote, thematic break or setext underline). Indentation is not limited, so a nested item
+ * also counts: a false "not closed" shows a chip, a missed break would lose the link silently.
+ */
+const PARAGRAPH_BREAK = /(?:\r\n|\n|\r(?!\n))[^\S\r\n]*(?:\r\n|[\r\n]|#{1,6}[ \t\r\n]|[-*+][ \t]+\S|1[.)][ \t]+\S|>|(?:(?:\*[ \t]*){3,}|(?:_[ \t]*){3,}|=+[ \t]*|-+[ \t]*)[\r\n])/;
+const ACTION_MARKER = /^%%ttrpg(?=\[%%$|\]|\s|%%$)/;
+
+export function scanActions(text: string): { actions: FoundAction[]; problems: MarkerProblem[] } {
+  const actions: FoundAction[] = [];
+  const problems: MarkerProblem[] = [];
+  let open: { range: SourceRange; nested: boolean } | undefined;
+
+  for (const span of scanObsidianSpans(text)) {
+    if (span.kind === "fence" && open) {
+      problems.push({ range: open.range, reason: "Link is not closed" });
+      open = undefined;
+    }
+    if (span.kind !== "comment" || !span.singleLine) continue;
+
+    const range = { start: span.start, end: span.end };
+    const marker = text.slice(range.start, range.end);
+    if (!ACTION_MARKER.test(marker)) continue;
+    if (open && PARAGRAPH_BREAK.test(text.slice(open.range.end, range.start))) {
+      problems.push({ range: open.range, reason: "Link is not closed" });
+      open = undefined;
+    }
+    if (marker === "%%ttrpg[%%") {
+      if (open) problems.push({ range: open.range, reason: "Links cannot be nested" });
+      open = { range, nested: open !== undefined };
+    } else if (marker.startsWith("%%ttrpg]")) {
+      if (!open) {
+        problems.push({ range, reason: "Link was never opened" });
+        continue;
+      }
+      const wrapped = { start: open.range.end, end: range.start };
+      const phrase = text.slice(wrapped.start, wrapped.end).trim();
+      const parsed = parseActionBody(marker.slice("%%ttrpg]".length, -2), { labelOptional: true });
+      if (open.nested || !phrase || !parsed.ok) {
+        const reason = open.nested ? "Links cannot be nested" : parsed.ok ? "Link text is empty" : parsed.error;
+        problems.push({ range: open.range, reason }, { range, reason });
+      } else {
+        actions.push({
+          form: "link",
+          action: { ...parsed.value, label: parsed.value.label || phrase },
+          range: { start: open.range.start, end: range.end },
+          open: open.range,
+          wrapped,
+          close: range,
+        });
+      }
+      open = undefined;
+    } else {
+      if (open) {
+        problems.push({ range: open.range, reason: "Links cannot contain another action" });
+        open = undefined;
+      }
+      const parsed = parseActionBody(marker.slice("%%ttrpg".length, -2), { labelOptional: false });
+      if (parsed.ok) {
+        actions.push({ form: span.standalone ? "block" : "inline", action: parsed.value, range });
+      } else {
+        problems.push({ range, reason: parsed.error });
+      }
+    }
+  }
+  if (open) problems.push({ range: open.range, reason: "Link is not closed" });
+
+  return { actions, problems };
+}
+
+export function listHeadings(text: string): Heading[] {
+  const spans = scanObsidianSpans(text);
+  const headings: Heading[] = [];
+  let spanIndex = 0;
+  let line = 0;
+  for (const { start, end, content } of sourceLines(text)) {
+    line++;
+    while (spans[spanIndex] && spans[spanIndex].end <= start) spanIndex++;
+    if (spans[spanIndex] && spans[spanIndex].start <= start) continue;
+    const heading = /^ {0,3}(#{1,6}) (.*)$/.exec(content);
+    if (!heading) continue;
+    const title = heading[2].replace(/(?:^|[ \t]+)#+[ \t]*$/, "").trim();
+    headings.push({ level: heading[1].length, text: title, line, insertOffset: end });
+  }
+  return headings;
+}

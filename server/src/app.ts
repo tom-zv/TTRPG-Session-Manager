@@ -12,6 +12,7 @@ import itemRoutes from './api/encounter/items/itemRoutes.js';
 import { HttpError } from './api/HttpErrors.js';
 import { INVENTORY_LIMITS } from 'shared/domain/encounters/dnd5e/inventory.js';
 import encounterRoutes from './api/encounter/encounters/encounterRoutes.js';
+import notesRoutes from './api/notes/notesRoutes.js';
 import path from 'path';
 import { initSocketServer } from './socket/index.js';
 import { errorHandler } from './middleware/errorHandler.js';
@@ -85,6 +86,7 @@ export function createApp() {
   app.use('/api/dnd5e/items', itemRoutes);
   app.use('/api/:system/entities', entityRoutes);
   app.use('/api/:system/encounters', encounterRoutes);
+  app.use('/api/notes', notesRoutes);
 
   // Production Configuration
   // ----------------------
