@@ -7,7 +7,7 @@ interface EqualizerProps {
   className?: string;
 }
 
-/** Three bouncing bars that mark what is sounding. Decorative: the caller names the state. */
+/** Three decorative bars that indicate playback. The caller provides the accessible label. */
 export const Equalizer: React.FC<EqualizerProps> = ({ paused = false, className }) => (
   <span
     className={[styles.equalizer, className].filter(Boolean).join(" ")}

@@ -1,58 +1,77 @@
-import { useQueryClient, useMutation } from "@tanstack/react-query";
+import { useQueryClient, useMutation, type QueryClient } from "@tanstack/react-query";
 import { collectionKeys } from "./useCollectionQueries.js";
 import { macroApi } from "./collectionApi.js"; 
-import { AudioMacro } from "../../types/AudioItem.js";
+import { AudioCollection, AudioMacro, isAudioCollection, isAudioMacro } from "../../types/AudioItem.js";
 
-// Mutation hook for updating macro volume
+/** Does this cached sfx entry (a collection, or the list of all of them) contain the macro? */
+const containsMacro = (data: unknown, macroId: number): boolean => {
+  const items = (data as AudioCollection | undefined)?.items ?? [];
+  return items.some(
+    (item) =>
+      (isAudioMacro(item) && item.id === macroId) ||
+      (isAudioCollection(item) && !isAudioMacro(item) && !!item.items?.some((inner) => isAudioMacro(inner) && inner.id === macroId))
+  );
+};
+
+const latestMacroVolumeEdit = new Map<number, number>();
+let macroVolumeEditCounter = 0;
+
+function setCachedMacroVolume(
+  queryClient: QueryClient,
+  macroId: number,
+  detailVolume?: number,
+  listVolume?: number,
+): void {
+  if (detailVolume !== undefined) {
+    queryClient.setQueryData<AudioMacro>(collectionKeys.collection('macro', macroId), (current) =>
+      current ? { ...current, volume: detailVolume } : current
+    );
+  }
+  if (listVolume !== undefined) {
+    queryClient.setQueryData<AudioCollection<AudioMacro>>(collectionKeys.type('macro'), (current) =>
+      current ? {
+        ...current,
+        items: current.items?.map((macro) => (macro.id === macroId ? { ...macro, volume: listVolume } : macro)),
+      } : current
+    );
+  }
+}
+
+/**
+ * Save a macro's volume. The macro's detail and its copy in the macro list change at once; on
+ * failure its volume is restored unless a newer volume was sent since. Afterwards the macro and every
+ * cached sfx collection that contains it are refreshed.
+ */
 export const useUpdateMacroVolume = () => {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async ({
-      macroId,
-      volume,
-    }: {
-      macroId: number;
-      volume: number;
-    }) => {
+    mutationFn: async ({ macroId, volume }: { macroId: number; volume: number }) => {
       return await macroApi.updateCollection(macroId, undefined, undefined, undefined, volume);
     },
     onMutate: async ({ macroId, volume }) => {
-      // Optimistically update the cache
-      await queryClient.cancelQueries({ queryKey: collectionKeys.collection('macro', macroId) });
+      const edit = ++macroVolumeEditCounter;
+      latestMacroVolumeEdit.set(macroId, edit);
       await queryClient.cancelQueries({ queryKey: collectionKeys.type('macro') });
 
-      const previousMacro = queryClient.getQueryData<AudioMacro>(collectionKeys.collection('macro', macroId));
-      const previousMacroList = queryClient.getQueryData<AudioMacro[]>(collectionKeys.type('macro'));
+      const previousDetailVolume = queryClient.getQueryData<AudioMacro>(collectionKeys.collection('macro', macroId))?.volume;
+      const list = queryClient.getQueryData<AudioCollection<AudioMacro>>(collectionKeys.type('macro'));
+      const previousListVolume = list?.items?.find((macro) => macro.id === macroId)?.volume;
+      setCachedMacroVolume(queryClient, macroId, volume, volume);
 
-      if (previousMacro) {
-        queryClient.setQueryData<AudioMacro>(
-          collectionKeys.collection('macro', macroId),
-          { ...previousMacro, volume }
-        );
-      }
-      if (previousMacroList) {
-        queryClient.setQueryData<AudioMacro[]>(
-          collectionKeys.type('macro'),
-          previousMacroList.map(macro =>
-            macro.id === macroId ? { ...macro, volume } : macro
-          )
-        );
-      }
-
-      return { previousMacro, previousMacroList };
+      return { edit, previousDetailVolume, previousListVolume };
     },
     onError: (_err, { macroId }, context) => {
-      if (context?.previousMacro) {
-        queryClient.setQueryData(collectionKeys.collection('macro', macroId), context.previousMacro);
-      }
-      if (context?.previousMacroList) {
-        queryClient.setQueryData(collectionKeys.type('macro'), context.previousMacroList);
-      }
+      if (!context || latestMacroVolumeEdit.get(macroId) !== context.edit) return;
+      setCachedMacroVolume(queryClient, macroId, context.previousDetailVolume, context.previousListVolume);
     },
-    onSettled: (_data, _error, { macroId }) => {
-      queryClient.invalidateQueries({ queryKey: collectionKeys.collection('macro', macroId) });
-      queryClient.invalidateQueries({ queryKey: collectionKeys.type('macro') });
+    onSettled: (_data, _error, { macroId }, context) => {
+      if (context && latestMacroVolumeEdit.get(macroId) === context.edit) latestMacroVolumeEdit.delete(macroId);
+      void queryClient.invalidateQueries({ queryKey: collectionKeys.type('macro') });
+      void queryClient.invalidateQueries({
+        queryKey: collectionKeys.type('sfx'),
+        predicate: (query) => containsMacro(query.state.data, macroId),
+      });
     },
   });
 };

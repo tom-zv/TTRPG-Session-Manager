@@ -2,14 +2,11 @@ import React, {
   createContext,
   useContext,
   useCallback,
-  useEffect,
   useMemo,
 } from "react";
-import { useQueryClient } from "@tanstack/react-query";
 import { usePlaylistModule } from "./hooks/usePlaylistModule.js";
 import { useAmbienceModule } from "./hooks/useAmbienceModule.js";
 import { useSfxModule } from "./hooks/useSfxModule.js";
-import { initQueryClient } from "./queryClient.js";
 import {
   AudioCollection,
   AudioItem,
@@ -21,10 +18,11 @@ import {
 export type AudioItemPlayState = "unsupported" | "off" | "active" | "playing";
 
 interface AudioItemControlsContextType {
+  /** Play, pause or stop by item kind. Components render from subscribed state, not a result. */
   toggleAudioItem: (
     item: AudioItem,
     parentCollection?: AudioCollection
-  ) => Promise<boolean>;
+  ) => void;
   updateAudioItemVolume: (
     item: AudioItem,
     volume: number,
@@ -79,15 +77,9 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
   const ambience = useAmbienceModule();
   const sfx = useSfxModule();
 
-  const queryClient = useQueryClient();
-
-  useEffect(() => {
-    initQueryClient(queryClient);
-  }, [queryClient]);
-
   const {
     currentPlaylistId,
-    currentIndex,
+    currentTrackId,
     isPlaying: isPlaylistPlaying,
     togglePlaylist,
     setVolume: setPlaylistVolume,
@@ -111,42 +103,40 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
   } = sfx;
 
   const toggleAudioItem = useCallback(
-    async (
-      item: AudioItem,
-      parentCollection?: AudioCollection
-    ): Promise<boolean> => {
+    (item: AudioItem, parentCollection?: AudioCollection): void => {
       if (isAudioMacro(item)) {
-        return toggleMacro(item);
+        toggleMacro(item);
+        return;
       }
 
       if (isAudioCollection(item)) {
         switch (item.audioType) {
           case "playlist":
-            return togglePlaylist(item.id, 0);
+            togglePlaylist(item);
+            return;
           case "ambience":
-            return toggleCollection(item);
+            toggleCollection(item);
+            return;
           case "sfx":
-            return false;
+            return;
         }
       }
 
       if (isAudioFile(item)) {
-        if (!parentCollection) {
-          return toggleFile(item);
-        }
-
-        switch (parentCollection.audioType) {
+        switch (parentCollection?.audioType) {
           case "playlist":
-            return togglePlaylist(parentCollection.id, item.position);
+            togglePlaylist(parentCollection, item.id);
+            return;
           case "ambience":
-            return toggleFileActivation(parentCollection, item);
-          case "sfx":
-            return toggleFile(item);
+            toggleFileActivation(parentCollection, item);
+            return;
+          default:
+            toggleFile(item);
+            return;
         }
       }
 
       console.warn("Invalid audio item type:", item);
-      return false;
     },
     [
       toggleMacro,
@@ -189,7 +179,7 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
             case "playlist":
               return currentPlaylistId === parentCollection.id &&
                 isPlaylistPlaying &&
-                currentIndex === item.position
+                currentTrackId === item.id
                 ? "playing"
                 : "off";
             case "ambience": {
@@ -219,7 +209,7 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
     [
       currentPlaylistId,
       isPlaylistPlaying,
-      currentIndex,
+      currentTrackId,
       playingCollectionId,
       playingFileIds,
       playingSoundIds,
@@ -233,10 +223,10 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
         isAudioFile(item) &&
         parentCollection.audioType === "playlist" &&
         currentPlaylistId === parentCollection.id &&
-        currentIndex === item.position
+        currentTrackId === item.id
       );
     },
-    [currentPlaylistId, currentIndex]
+    [currentPlaylistId, currentTrackId]
   );
 
   const updateAudioItemVolume = useCallback(

@@ -1,7 +1,6 @@
 import { useCallback, useMemo, useSyncExternalStore } from "react";
-import { sfxModule } from "../modules/sfxModule.js";
+import { pendingVolumeSaves, sfxModule, VOLUME_SAVE_DELAY_MS } from "../playback.js";
 import { AudioEventTypes, on, off } from "../events.js";
-import { useDebounce } from "src/hooks/useDebounce.js";
 import { useUpdateFileVolume } from "src/pages/SoundManager/api/collections/mutations/useCollectionItemMutations.js";
 import { useUpdateMacroVolume } from "src/pages/SoundManager/api/collections/useSfxMutations.js";
 import type { AudioFile, AudioMacro } from "../../../types/AudioItem.js";
@@ -55,6 +54,7 @@ const subscribeToSfxSnapshot = (onStoreChange: () => void) => {
   };
 };
 
+/** Called once, by `AudioProvider`. Components read it through `useSfxAudio`. */
 export function useSfxModule() {
   const {
     volume: masterVolume,
@@ -66,52 +66,43 @@ export function useSfxModule() {
     getSfxSnapshot
   );
 
-  const updateVolumeMutation = useUpdateFileVolume("sfx");
-  const updateMacroVolumeMutation = useUpdateMacroVolume();
+  const { mutate: saveFileVolume } = useUpdateFileVolume("sfx");
+  const { mutate: saveMacroVolume } = useUpdateMacroVolume();
 
-  // Debounce volume updates to avoid excessive API calls
-  const debouncedUpdateVolume = useDebounce(
-    (collectionId: number, fileId: number, volume: number) => {
-      updateVolumeMutation.mutate({ collectionId, fileId, volume });
-    },
-    800
-  );
-  const debouncedUpdateMacroVolume = useDebounce(
-    (macroId: number, volume: number) => {
-      updateMacroVolumeMutation.mutate({ macroId, volume });
-    },
-    800
-  );
-
-  // SFX methods
+  // A second toggle stops the file or macro, also while it is still loading.
   const toggleFile = useCallback((sound: AudioFile) => {
-    return sfxModule.toggleFile(sound);
+    void sfxModule.toggleFile(sound);
   }, []);
 
   const toggleMacro = useCallback((macro: AudioMacro) => {
-    return sfxModule.toggleMacro(macro);
+    void sfxModule.toggleMacro(macro);
   }, []);
 
   const setMasterVolume = useCallback((volume: number) => {
     sfxModule.setMasterVolume(volume);
   }, []);
 
+  // Volumes apply at once and save per target after its last change.
   const setSoundVolume = useCallback(
     (parentCollectionId: number, id: number, volume: number) => {
       sfxModule.setSfxFileVolume(id, volume);
-      debouncedUpdateVolume(parentCollectionId, id, volume);
+      pendingVolumeSaves.schedule(`sfx:${parentCollectionId}:${id}`, VOLUME_SAVE_DELAY_MS, () =>
+        saveFileVolume({ collectionId: parentCollectionId, fileId: id, volume })
+      );
     },
-    [debouncedUpdateVolume]
+    [saveFileVolume]
   );
 
   const setMacroVolume = useCallback(
     (id: number, volume: number) => {
       sfxModule.setMacroVolume(id, volume);
-      debouncedUpdateMacroVolume(id, volume);
+      pendingVolumeSaves.schedule(`macro:${id}`, VOLUME_SAVE_DELAY_MS, () =>
+        saveMacroVolume({ macroId: id, volume })
+      );
     },
-    [debouncedUpdateMacroVolume]
+    [saveMacroVolume]
   );
-  
+
   const getFilePosition = useCallback(
     (id: number): number | null => {
       return sfxModule.getFilePosition(id);

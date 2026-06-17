@@ -5,6 +5,8 @@
  *
  * Every constructed instance is kept in `FakeHowl.instances` (cleared by `resetFakeHowls()`).
  * Tests drive the lifecycle with `fireLoad()`, `fireEnd()`, `fireLoadError()` and `firePlayError()`.
+ * A `play()` call before loading is queued until `fireLoad()` starts playback and emits `play`.
+ * The fake drops that queued start on `pause()`, `stop()` or a load error.
  */
 import type { HowlOptions } from "howler";
 
@@ -27,6 +29,7 @@ export class FakeHowl {
   private nextId = 1;
   private loadState: "unloaded" | "loading" | "loaded" = "loading";
   private isPlaying = false;
+  private queuedPlay = false;
   private currentVolume: number;
   private position = 0;
   private looping: boolean;
@@ -48,14 +51,19 @@ export class FakeHowl {
 
   play(): number {
     const id = this.nextId++;
-    this.isPlaying = true;
     this.calls.push({ method: "play", id });
+    if (this.loadState !== "loaded") {
+      this.queuedPlay = true;
+      return id;
+    }
+    this.isPlaying = true;
     this.emit("play", id);
     return id;
   }
 
   pause(): this {
     this.isPlaying = false;
+    this.queuedPlay = false;
     this.calls.push({ method: "pause" });
     this.emit("pause");
     return this;
@@ -63,6 +71,7 @@ export class FakeHowl {
 
   stop(): this {
     this.isPlaying = false;
+    this.queuedPlay = false;
     this.position = 0;
     this.calls.push({ method: "stop" });
     this.emit("stop");
@@ -116,6 +125,7 @@ export class FakeHowl {
 
   unload(): null {
     this.isPlaying = false;
+    this.queuedPlay = false;
     this.loadState = "unloaded";
     this.calls.push({ method: "unload" });
     this.listeners = [];
@@ -145,6 +155,11 @@ export class FakeHowl {
     this.loadState = "loaded";
     this.durationSeconds = durationSeconds;
     this.emit("load");
+    if (this.queuedPlay) {
+      this.queuedPlay = false;
+      this.isPlaying = true;
+      this.emit("play", this.nextId - 1);
+    }
   }
 
   fireEnd(): void {
@@ -158,6 +173,7 @@ export class FakeHowl {
 
   fireLoadError(error: unknown = "load failed"): void {
     this.loadState = "unloaded";
+    this.queuedPlay = false;
     this.emit("loaderror", undefined, error);
   }
 
