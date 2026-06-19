@@ -1,0 +1,39 @@
+import { queryOptions, skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback } from "react";
+import { NotesApi } from "../notesApi.js";
+import { NOTE_KEYS } from "./keys.js";
+
+type QueryControl = { enabled: boolean };
+
+const noteQuery = (path: string | null) => queryOptions({
+  queryKey: path === null ? [...NOTE_KEYS.all, "note", null] as const : NOTE_KEYS.note(path),
+  queryFn: path === null ? skipToken : ({ signal }) => NotesApi.getNote(path, signal),
+  staleTime: 0,
+});
+
+export function useNoteTree({ enabled }: QueryControl) {
+  return useQuery({
+    queryKey: NOTE_KEYS.tree(),
+    queryFn: ({ signal }) => NotesApi.getTree(signal),
+    staleTime: Infinity,
+    enabled,
+  });
+}
+
+export function useNote(path: string | null, { enabled }: QueryControl) {
+  return useQuery({ ...noteQuery(path), enabled: enabled && path !== null });
+}
+
+/** The query key stays the same when the GM clicks the open note. Check its freshness explicitly. */
+export function useOpenNote() {
+  const queryClient = useQueryClient();
+  return (path: string) => queryClient.fetchQuery(noteQuery(path)).catch(() => {});
+}
+
+export function useRefreshNotes() {
+  const queryClient = useQueryClient();
+  return useCallback(
+    () => queryClient.invalidateQueries({ queryKey: NOTE_KEYS.all }, { cancelRefetch: false }),
+    [queryClient],
+  );
+}
