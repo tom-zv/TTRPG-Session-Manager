@@ -4,6 +4,7 @@ import type { ReactElement, ReactNode } from "react";
 import { http, HttpHandler } from "msw";
 import { MemoryRouter } from "react-router-dom";
 import { AuthProvider, useAuth } from "src/app/contexts/AuthContext.js";
+import { setActiveQueryClient } from "src/QueryProvider.js";
 import { CampaignSelectionProvider } from "src/app/contexts/CampaignSelectionContext.js";
 import type { CampaignDTO, CampaignPartyMemberDTO } from "shared/DTO/campaigns/types.js";
 import type { User } from "src/api/types.js";
@@ -87,6 +88,8 @@ function makeWrapper({ route = "/", sessionToken, user, campaigns, party = {} }:
     if (defaults.length > 0) server.use(...defaults);
   }
   const queryClient = createTestQueryClient();
+  // Code outside React reads the cache through the active client; point it at this one.
+  setActiveQueryClient(queryClient);
   const Wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={[route]}>
