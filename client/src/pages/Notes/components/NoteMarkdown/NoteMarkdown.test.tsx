@@ -1,0 +1,213 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
+import { afterEach, expect, test, vi } from "vitest";
+import { apiError } from "src/test/msw/handlers.js";
+import { server } from "src/test/msw/server.js";
+import { renderWithProviders } from "src/test/render.js";
+import { currentUrl, RouterProbe } from "src/test/routerProbe.js";
+import { NoteMarkdown } from "./NoteMarkdown.js";
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+interface Vault {
+  notePaths?: string[];
+  assetPaths?: string[];
+}
+
+const renderNote = (content: string, { notePaths = [], assetPaths = [] }: Vault = {}) =>
+  renderWithProviders(
+    <>
+      <NoteMarkdown path="Campaign/Session.md" content={content} notePaths={notePaths} assetPaths={assetPaths} />
+      <RouterProbe />
+    </>,
+    { route: "/notes", sessionToken: "gm-token" },
+  );
+
+/** jsdom has no blob URLs. The stub keeps the real `URL` constructor, which MSW and fetch need. */
+function stubBlobUrls() {
+  const createObjectURL = vi.fn<(blob: Blob) => string>(() => "blob:vault-image");
+  const revokeObjectURL = vi.fn<(url: string) => void>();
+  vi.stubGlobal("URL", Object.assign(class extends URL {}, { createObjectURL, revokeObjectURL }));
+  return { createObjectURL, revokeObjectURL };
+}
+
+test("Headings, lists, tables and task lists are rendered as such.", () => {
+  renderNote(
+    [
+      "# Session",
+      "## Scene",
+      "",
+      "- rope",
+      "- torch",
+      "",
+      "1. arrive",
+      "",
+      "| Name | HP |",
+      "| --- | --- |",
+      "| Ogre | 59 |",
+      "",
+      "- [x] map drawn",
+      "- [ ] loot rolled",
+    ].join("\n"),
+  );
+
+  expect(screen.getByRole("heading", { level: 1, name: "Session" })).toBeVisible();
+  expect(screen.getByRole("heading", { level: 2, name: "Scene" })).toBeVisible();
+  expect(screen.getAllByRole("list")).toHaveLength(3);
+  expect(screen.getAllByRole("listitem").map(item => item.textContent?.trim())).toEqual([
+    "rope",
+    "torch",
+    "arrive",
+    "map drawn",
+    "loot rolled",
+  ]);
+  const table = within(screen.getByRole("table"));
+  expect(table.getByRole("columnheader", { name: "HP" })).toBeVisible();
+  expect(table.getByRole("cell", { name: "Ogre" })).toBeVisible();
+  const [done, open] = screen.getAllByRole("checkbox");
+  expect(done).toBeChecked();
+  expect(open).not.toBeChecked();
+  expect(done).toBeDisabled();
+});
+
+test("Raw HTML in a note appears as text and creates no script, image or other element.", () => {
+  const { container } = renderNote(
+    ['<script>alert("boo")</script>', "", 'Before <img src="x" onerror="alert(1)"> after', "", "<button>Press</button>"].join("\n"),
+  );
+
+  expect(container).toHaveTextContent('<script>alert("boo")</script>');
+  expect(container).toHaveTextContent('Before <img src="x" onerror="alert(1)"> after');
+  expect(container).toHaveTextContent("<button>Press</button>");
+  expect(container.querySelector("script, img, button")).toBeNull();
+});
+
+test("A link to another website opens in a new tab without giving it the opener.", () => {
+  renderNote("[Rules](https://example.com/rules)");
+
+  const link = screen.getByRole("link", { name: "Rules" });
+  expect(link).toHaveAttribute("href", "https://example.com/rules");
+  expect(link).toHaveAttribute("target", "_blank");
+  expect(link.getAttribute("rel")?.split(" ")).toEqual(expect.arrayContaining(["noopener", "noreferrer"]));
+});
+
+test("A javascript: link is not clickable.", () => {
+  const { container } = renderNote("[Trap](javascript:alert(1)) and [Data](data:text/html,boo)");
+
+  expect(screen.getByText("Trap")).toBeVisible();
+  expect(screen.getByText("Data")).toBeVisible();
+  expect(screen.queryByRole("link")).not.toBeInTheDocument();
+  expect(container.querySelector("a")).toBeNull();
+});
+
+test("A wikilink to an existing note is a link that selects that note without reloading the page; one to a missing note is plain text.", async () => {
+  const user = userEvent.setup();
+  const target = "Places/Keep (old) & Moat.md";
+  renderNote("Go to [[Keep (old) & Moat|the keep]] or [[Nowhere]].", { notePaths: [target] });
+
+  expect(screen.getByText(/or Nowhere\./)).toBeVisible();
+  expect(screen.queryByRole("link", { name: "Nowhere" })).not.toBeInTheDocument();
+  const link = screen.getByRole("link", { name: "the keep" });
+  expect(link).not.toHaveAttribute("target");
+  await user.click(link);
+
+  const url = new URL(currentUrl(), "http://app.test");
+  expect(url.pathname).toBe("/notes");
+  expect(url.searchParams.get("note")).toBe(target);
+});
+
+test("An embedded image is loaded with the user's session token and shown with its alt text.", async () => {
+  const { createObjectURL, revokeObjectURL } = stubBlobUrls();
+  const requests: { authorization: string | null; path: string | null }[] = [];
+  server.use(
+    http.get("/api/notes/asset", ({ request }) => {
+      requests.push({
+        authorization: request.headers.get("Authorization"),
+        path: new URL(request.url).searchParams.get("path"),
+      });
+      return new HttpResponse("png-bytes", { headers: { "Content-Type": "image/png" } });
+    }),
+  );
+  const path = "Campaign/Maps/cave (1).png";
+  const view = renderNote("![[cave (1).png]]", { assetPaths: [path] });
+
+  const image = await screen.findByRole("img", { name: "cave (1).png" });
+  await waitFor(() => expect(image).toHaveAttribute("src", "blob:vault-image"));
+  expect(requests).toEqual([{ authorization: "Bearer gm-token", path }]);
+  expect(createObjectURL).toHaveBeenCalledOnce();
+  expect(revokeObjectURL).not.toHaveBeenCalled();
+  view.unmount();
+  expect(revokeObjectURL).toHaveBeenCalledWith("blob:vault-image");
+});
+
+test("An image that fails to load shows its name instead.", async () => {
+  server.use(http.get("/api/notes/asset", () => apiError(404, "Asset not found")));
+  const { container } = renderNote("![[lost.png]]\n\n![old sketch](missing.png)", { assetPaths: ["lost.png"] });
+
+  expect(await screen.findByRole("img", { name: "lost.png (image unavailable)" })).toHaveTextContent("lost.png");
+  // An unresolved relative image never reaches the app's own origin.
+  expect(screen.getByRole("img", { name: "old sketch (image unavailable)" })).toHaveTextContent("old sketch");
+  expect(container.querySelector("img")).toBeNull();
+});
+
+test("A callout shows its title and keeps its type.", () => {
+  renderNote(
+    [
+      "> [!warning] Careful",
+      "> The floor is *wet*.",
+      "",
+      "> [!tip]-",
+      "",
+      "> [!note] See [the rules](https://example.com) %%ttrpg Bell :: sfx:1%%",
+      ">",
+      "> Ring it.",
+      "",
+      "> Just a quote",
+    ].join("\n"),
+  );
+
+  const [warning, tip, note] = screen.getAllByRole("complementary");
+  expect(warning).toHaveAttribute("data-callout", "warning");
+  expect(within(warning).getByText("Careful", { selector: "strong" })).toBeVisible();
+  expect(warning).toHaveTextContent("The floor is wet.");
+  expect(warning).not.toHaveTextContent("[!warning]");
+  expect(tip).toHaveAttribute("data-callout", "tip");
+  expect(within(tip).getByText("Tip", { selector: "strong" })).toBeVisible();
+  // Links and actions written on the title line stay in the title.
+  const title = note.querySelector("strong")!;
+  expect(within(title).getByRole("link", { name: "the rules" })).toBeVisible();
+  expect(within(title).getByRole("button", { name: "Bell" })).toBeDisabled();
+  expect(note).toHaveTextContent("Ring it.");
+  expect(screen.getByText("Just a quote").closest("blockquote")).not.toBeNull();
+});
+
+test("An action marker shows as a button with its label, and an invalid marker shows its reason.", () => {
+  renderNote(
+    [
+      "%%ttrpg Tavern :: playlist:3%%",
+      "",
+      "Listen %%ttrpg Wind :: ambience:5%% and open %%ttrpg[%%the old gate%%ttrpg] Gate :: encounter:dnd5e/12%%.",
+      "",
+      "%%ttrpg Broken :: playlist:three%%",
+    ].join("\n"),
+  );
+
+  for (const name of ["Tavern", "Wind", "the old gate"]) {
+    expect(screen.getByRole("button", { name })).toBeDisabled();
+  }
+  expect(screen.getAllByRole("button")).toHaveLength(3);
+  expect(screen.getByRole("note")).toHaveTextContent(/^Invalid action: .*'three'/);
+  expect(screen.queryByRole("link")).not.toBeInTheDocument();
+});
+
+test("Frontmatter and ordinary comments do not appear on the page.", () => {
+  const { container } = renderNote(
+    ["---", "secret: dragon", "---", "Visible %%hidden aside%% text.", "", "%%", "multi-line secret", "%%", "The end."].join("\n"),
+  );
+
+  expect(container).toHaveTextContent("Visible text.");
+  expect(container).toHaveTextContent("The end.");
+  expect(container).not.toHaveTextContent(/dragon|secret|hidden aside|%%/);
+});

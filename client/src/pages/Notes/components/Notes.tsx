@@ -1,4 +1,4 @@
-import { useEffect, useRef, type FC } from "react";
+import { useEffect, useMemo, useRef, type FC } from "react";
 import { useLocation } from "react-router-dom";
 import { useAuth } from "src/app/contexts/AuthContext.js";
 import { Button } from "src/components/Button/Button.js";
@@ -19,6 +19,8 @@ export const Notes: FC = () => {
   const openNote = useOpenNote();
   const refresh = useRefreshNotes();
   const wasEnabled = useRef(false);
+  const notes = tree.data?.notes;
+  const notePaths = useMemo(() => notes?.map(note => note.path) ?? [], [notes]);
 
   useEffect(() => {
     if (enabled && !wasEnabled.current) void refresh();
@@ -54,7 +56,7 @@ export const Notes: FC = () => {
             selectedPath={selectedPath}
             onSelect={selectNote}
           />
-          <NoteView path={selectedPath} />
+          <NoteView path={selectedPath} notePaths={notePaths} assetPaths={tree.data.assets} />
         </div>
       )}
     </div>
