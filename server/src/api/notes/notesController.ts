@@ -10,6 +10,17 @@ function readPathQuery(req: Request): string {
   return value;
 }
 
+/** The content hash from `If-Match: "<hash>"` (quotes optional); a save without it is a 428. */
+function readIfMatch(req: Request): string {
+  const ifMatch = req.header("If-Match");
+  if (ifMatch === undefined) throw new HttpError(428, "If-Match is required");
+  const hash = ifMatch.trim().replace(/^"(.*)"$/, "$1").trim();
+  if (!/^[a-f0-9]{64}$/.test(hash)) {
+    throw new ValidationError("If-Match must be the note's content hash");
+  }
+  return hash;
+}
+
 async function getTree(_req: Request, res: Response, next: NextFunction) {
   try {
     res.status(200).json(await notesService.getTree());
@@ -57,4 +68,17 @@ async function getAsset(req: Request, res: Response, next: NextFunction) {
   }
 }
 
-export default { getTree, getNote, getAsset };
+async function putNote(req: Request, res: Response, next: NextFunction) {
+  try {
+    const path = readPathQuery(req);
+    const expectedHash = readIfMatch(req);
+    const body: unknown = req.body;
+    if (!Buffer.isBuffer(body)) throw new ValidationError("Send the note as text/markdown");
+    const content = body.toString("utf8");
+    res.status(200).json(await notesService.saveNote(path, content, expectedHash));
+  } catch (err) {
+    next(err);
+  }
+}
+
+export default { getTree, getNote, getAsset, putNote };

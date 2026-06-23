@@ -35,9 +35,12 @@ async function runCommand(target: string, command: () => Promise<CommandResult>)
   }
 }
 
-/** The cached collection, fetched first if the Sound Manager never opened it. */
+/**
+ * The cached collection, fetched first if the Sound Manager never opened it or an edit has
+ * invalidated it since (`fetchQuery`, not `ensureQueryData`, which returns invalidated data as is).
+ */
 const ensureCollection = (type: "playlist" | "ambience" | "macro", id: number) =>
-  getActiveQueryClient().ensureQueryData({
+  getActiveQueryClient().fetchQuery({
     queryKey: collectionKeys.collection(type, id),
     queryFn: () => getApiForType(type).getCollectionById(id, true),
   });

@@ -11,7 +11,7 @@ import ReactMarkdown, { type Components, type ExtraProps } from "react-markdown"
 import { Link } from "react-router-dom";
 import remarkGfm from "remark-gfm";
 import { prepareObsidianMarkdown } from "shared/domain/notes/obsidian.js";
-import { ActionPlaceholder } from "./ActionPlaceholder.js";
+import { ActionControl } from "./ActionControl.js";
 import { AuthImage } from "./AuthImage.js";
 import { Callout } from "./Callout.js";
 import styles from "./NoteMarkdown.module.css";
@@ -36,6 +36,12 @@ function encodePath(path: string): string {
 const assetUrl = (path: string) => ASSET_PREFIX + "path=" + encodePath(path);
 // The heading is dropped: scrolling to a heading is out of scope for now.
 const noteUrl = (path: string) => NOTE_PREFIX + encodePath(path);
+
+/**
+ * Only a marker makes an action. The preparer writes `ttrpg-action:` links for markers, so the same
+ * scheme typed in a note is broken first. The look-alike hyphen keeps the text and every offset.
+ */
+const disarmTypedActionLinks = (content: string) => content.replace(/(ttrpg)-(?=action:)/gi, "$1\u2010");
 
 /** The allow-list: web links, mail, action markers and the app's own note and asset URLs. Everything else is dropped. */
 function urlTransform(url: string): string {
@@ -114,7 +120,14 @@ const NoteBlockquote: FC<{ node?: ExtraProps["node"]; children?: ReactNode }> = 
 
 export const NoteMarkdown: FC<NoteMarkdownProps> = ({ path, content, notePaths, assetPaths }) => {
   const { markdown, actions } = useMemo(
-    () => prepareObsidianMarkdown(content, { notePath: path, notePaths, assetPaths, assetUrl, noteUrl }),
+    () =>
+      prepareObsidianMarkdown(disarmTypedActionLinks(content), {
+        notePath: path,
+        notePaths,
+        assetPaths,
+        assetUrl,
+        noteUrl,
+      }),
     [path, content, notePaths, assetPaths],
   );
 
@@ -126,7 +139,7 @@ export const NoteMarkdown: FC<NoteMarkdownProps> = ({ path, content, notePaths, 
         if (href.startsWith(ACTION_SCHEME)) {
           const action = actions[Number(href.slice(ACTION_SCHEME.length))];
           return action ? (
-            <ActionPlaceholder action={action}>{children}</ActionPlaceholder>
+            <ActionControl action={action}>{children}</ActionControl>
           ) : (
             <span role="note" className={styles.actionInvalid}>Invalid action: marker not found</span>
           );

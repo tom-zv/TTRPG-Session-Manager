@@ -7,6 +7,7 @@ import { findHowl, FakeHowl, resetFakeHowls } from "src/test/fakes/howler.js";
 import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders } from "src/test/render.js";
+import { collectionKeys } from "../../api/collections/useCollectionQueries.js";
 import {
   ensureAmbiencePlaying,
   ensurePlaylistPlaying,
@@ -65,10 +66,12 @@ const sounding = () =>
 
 const sources = (...ids: number[]) => ids.map((id) => `/audio/test/sound-${id}.mp3`);
 
+let queryClient: ReturnType<typeof renderWithProviders>["queryClient"];
+
 beforeEach(() => {
   resetFakeHowls();
   // Hands the audio commands this test's query client.
-  renderWithProviders(createElement("div"));
+  ({ queryClient } = renderWithProviders(createElement("div")));
 });
 
 afterEach(() => {
@@ -106,6 +109,19 @@ test("Asking for a track of the playlist that is playing switches to that track.
 
   expect(sounding()).toEqual(sources(2));
   expect(liveHowls()).toHaveLength(1);
+});
+
+// Review 07-R1: an edit elsewhere invalidates the cached playlist; the next command must not play the old one.
+test("A playlist edited since it was cached plays its new tracks.", async () => {
+  server.use(serveCollection("playlist", 3, [fileDto(1), fileDto(2)]));
+  await settle(ensurePlaylistPlaying(3));
+  playlistModule.stopPlaylist();
+
+  server.use(serveCollection("playlist", 3, [fileDto(1), fileDto(5)]));
+  await queryClient.invalidateQueries({ queryKey: collectionKeys.collection("playlist", 3) });
+
+  await expect(settle(ensurePlaylistPlaying(3, 1))).resolves.toEqual({ ok: true });
+  expect(sounding()).toEqual(sources(5));
 });
 
 test("A playlist that does not exist is reported as missing; an empty one, or a track number beyond the end, is reported as unavailable.", async () => {

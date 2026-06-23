@@ -4,7 +4,7 @@ import { http, HttpResponse } from "msw";
 import { afterEach, expect, test, vi } from "vitest";
 import { apiError } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
-import { renderWithProviders } from "src/test/render.js";
+import { renderWithProviders, testUser } from "src/test/render.js";
 import { currentUrl, RouterProbe } from "src/test/routerProbe.js";
 import { NoteMarkdown } from "./NoteMarkdown.js";
 
@@ -23,7 +23,8 @@ const renderNote = (content: string, { notePaths = [], assetPaths = [] }: Vault 
       <NoteMarkdown path="Campaign/Session.md" content={content} notePaths={notePaths} assetPaths={assetPaths} />
       <RouterProbe />
     </>,
-    { route: "/notes", sessionToken: "gm-token" },
+    // Action buttons read the signed-in user.
+    { route: "/notes", sessionToken: "gm-token", user: testUser() },
   );
 
 /** jsdom has no blob URLs. The stub keeps the real `URL` constructor, which MSW and fetch need. */
@@ -178,7 +179,7 @@ test("A callout shows its title and keeps its type.", () => {
   // Links and actions written on the title line stay in the title.
   const title = note.querySelector("strong")!;
   expect(within(title).getByRole("link", { name: "the rules" })).toBeVisible();
-  expect(within(title).getByRole("button", { name: "Bell" })).toBeDisabled();
+  expect(within(title).getByRole("button", { name: "Bell" })).toBeVisible();
   expect(note).toHaveTextContent("Ring it.");
   expect(screen.getByText("Just a quote").closest("blockquote")).not.toBeNull();
 });
@@ -194,8 +195,8 @@ test("An action marker shows as a button with its label, and an invalid marker s
     ].join("\n"),
   );
 
-  for (const name of ["Tavern", "Wind", "the old gate"]) {
-    expect(screen.getByRole("button", { name })).toBeDisabled();
+  for (const name of ["Tavern", "Wind", "Gate"]) {
+    expect(screen.getByRole("button", { name })).toBeVisible();
   }
   expect(screen.getAllByRole("button")).toHaveLength(3);
   expect(screen.getByRole("note")).toHaveTextContent(/^Invalid action: .*'three'/);

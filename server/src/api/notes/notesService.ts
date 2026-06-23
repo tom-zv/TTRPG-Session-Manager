@@ -1,5 +1,5 @@
 import type { NoteDTO, NoteTreeDTO } from "shared/DTO/notes/types.js";
-import { listVault, readNote, resolveAsset } from "./vaultStore.js";
+import { listVault, readNote, resolveAsset, writeNote } from "./vaultStore.js";
 
 // The vault store plays the model's role (filesystem instead of SQL); the service adds no rules yet.
 
@@ -15,4 +15,8 @@ async function getAsset(assetPath: string): Promise<{ absolutePath: string; cont
   return resolveAsset(assetPath);
 }
 
-export default { getTree, getNote, getAsset };
+async function saveNote(notePath: string, content: string, expectedHash: string): Promise<NoteDTO> {
+  return writeNote(notePath, content, expectedHash);
+}
+
+export default { getTree, getNote, getAsset, saveNote };

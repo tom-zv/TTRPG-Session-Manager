@@ -165,3 +165,97 @@ test("asking for a note as an asset, or an svg, is a 400", async () => {
     expect(response.body).toEqual({ message: expect.any(String) });
   }
 });
+
+const hashOf = (content: string) => createHash("sha256").update(content).digest("hex");
+
+const readIndex = () => fs.readFile(path.join(vault, "Index.md"), "utf8");
+
+test("a GM saves a note over HTTP and reads the new text back", async () => {
+  const agent = createHttpAgent();
+  const gm = await createGm();
+  const read = await asToken(agent.get("/api/notes/note"), gm.token)
+    .query({ path: "Campaign/Session 1.md" })
+    .expect(200);
+  // Leading and trailing whitespace is content: it must arrive untrimmed.
+  const content = "  # Session 1\r\n\r\nThe party arrives — late.  \r\n";
+
+  const saved = await asToken(agent.put("/api/notes/note"), gm.token)
+    .query({ path: "Campaign/Session 1.md" })
+    .set("Content-Type", "text/markdown; charset=utf-8")
+    .set("If-Match", `"${read.body.hash}"`)
+    .send(content)
+    .expect(200);
+  expect(saved.body).toEqual({ path: "Campaign/Session 1.md", content, hash: hashOf(content) });
+
+  const reread = await asToken(agent.get("/api/notes/note"), gm.token)
+    .query({ path: "Campaign/Session 1.md" })
+    .expect(200);
+  expect(reread.body).toEqual(saved.body);
+});
+
+test("a save without If-Match is refused with 428, and a save sent as JSON instead of text/markdown is a 400", async () => {
+  const agent = createHttpAgent();
+  const gm = await createGm();
+
+  const unguarded = await asToken(agent.put("/api/notes/note"), gm.token)
+    .query({ path: "Index.md" })
+    .set("Content-Type", "text/markdown")
+    .send("overwritten")
+    .expect(428);
+  expect(unguarded.body).toEqual({ message: expect.any(String) });
+
+  const json = await asToken(agent.put("/api/notes/note"), gm.token)
+    .query({ path: "Index.md" })
+    .set("If-Match", `"${hashOf("# Index\n")}"`)
+    .send({ content: "overwritten" })
+    .expect(400);
+  expect(json.body).toEqual({ message: expect.any(String) });
+
+  await expect(readIndex()).resolves.toBe("# Index\n");
+});
+
+test("a player cannot save (403)", async () => {
+  const agent = createHttpAgent();
+  const player = await createPlayer();
+
+  const response = await asToken(agent.put("/api/notes/note"), player.token)
+    .query({ path: "Index.md" })
+    .set("Content-Type", "text/markdown")
+    .set("If-Match", `"${hashOf("# Index\n")}"`)
+    .send("overwritten")
+    .expect(403);
+  expect(response.body).toEqual({ message: expect.any(String) });
+
+  await expect(readIndex()).resolves.toBe("# Index\n");
+});
+
+test("a note saved over HTTP keeps its leading BOM byte for byte", async () => {
+  const agent = createHttpAgent();
+  const gm = await createGm();
+  const content = "\uFEFF# Index\r\nWith a BOM.\r\n";
+
+  await asToken(agent.put("/api/notes/note"), gm.token)
+    .query({ path: "Index.md" })
+    .set("Content-Type", "text/markdown; charset=utf-8")
+    .set("If-Match", `"${hashOf("# Index\n")}"`)
+    .send(content)
+    .expect(200);
+
+  const bytes = await fs.readFile(path.join(vault, "Index.md"));
+  expect(bytes.equals(Buffer.from(content, "utf8"))).toBe(true);
+});
+
+test("a save over 1 MB is refused with 413 and the note is unchanged", async () => {
+  const agent = createHttpAgent();
+  const gm = await createGm();
+
+  const response = await asToken(agent.put("/api/notes/note"), gm.token)
+    .query({ path: "Index.md" })
+    .set("Content-Type", "text/markdown")
+    .set("If-Match", `"${hashOf("# Index\n")}"`)
+    .send("x".repeat(1024 * 1024 + 1))
+    .expect(413);
+  expect(response.body).toEqual({ message: expect.any(String) });
+
+  await expect(readIndex()).resolves.toBe("# Index\n");
+});
