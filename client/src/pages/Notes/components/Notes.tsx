@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, type FC } from "react";
+import { useEffect, useMemo, useRef, useState, type FC } from "react";
 import { useLocation } from "react-router-dom";
 import { useAuth } from "src/app/contexts/AuthContext.js";
 import { Button } from "src/components/Button/Button.js";
@@ -14,7 +14,8 @@ export const Notes: FC = () => {
   const isGm = currentUser?.isGm === true;
   const isActive = useLocation().pathname === "/notes";
   const enabled = isActive && isGm;
-  const { selectedPath, select } = useSelectedNote();
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const { selectedPath, select } = useSelectedNote(hasUnsavedChanges);
   const tree = useNoteTree({ enabled });
   const openNote = useOpenNote();
   const refresh = useRefreshNotes();
@@ -26,6 +27,13 @@ export const Notes: FC = () => {
     if (enabled && !wasEnabled.current) void refresh();
     wasEnabled.current = enabled;
   }, [enabled, refresh]);
+
+  useEffect(() => {
+    if (!hasUnsavedChanges) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [hasUnsavedChanges]);
 
   const selectNote = (path: string) => {
     if (path === selectedPath) void openNote(path);
@@ -44,19 +52,25 @@ export const Notes: FC = () => {
         <p className={styles.status}>Notes are for the GM.</p>
       ) : tree.isPending ? (
         <p className={styles.status} role="status">Loading notes…</p>
-      ) : tree.isError ? (
+      ) : tree.isError && !hasUnsavedChanges ? (
         <p className={styles.error} role="alert">{tree.error.message}</p>
-      ) : !tree.data.configured ? (
+      // A failed or changed tree must not take an unsaved draft off the page.
+      ) : !tree.data?.configured && !hasUnsavedChanges ? (
         <p className={styles.status}>Set <code>NOTES_VAULT_DIR</code> in <code>server/.env</code> to the path of your Obsidian vault, then restart the server.</p>
       ) : (
         <div className={styles.columns}>
           <NoteTree
-            notes={tree.data.notes}
-            truncated={tree.data.truncated}
+            notes={tree.data?.notes ?? []}
+            truncated={tree.data?.truncated ?? false}
             selectedPath={selectedPath}
             onSelect={selectNote}
           />
-          <NoteView path={selectedPath} notePaths={notePaths} assetPaths={tree.data.assets} />
+          <NoteView
+            path={selectedPath}
+            notePaths={notePaths}
+            assetPaths={tree.data?.assets ?? []}
+            onUnsavedChange={setHasUnsavedChanges}
+          />
         </div>
       )}
     </div>

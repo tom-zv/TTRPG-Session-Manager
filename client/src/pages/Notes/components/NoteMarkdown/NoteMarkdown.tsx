@@ -1,16 +1,27 @@
 import {
   Children,
   cloneElement,
+  createContext,
   isValidElement,
+  useContext,
   useMemo,
   type FC,
+  type JSX,
   type ReactElement,
   type ReactNode,
 } from "react";
 import ReactMarkdown, { type Components, type ExtraProps } from "react-markdown";
 import { Link } from "react-router-dom";
 import remarkGfm from "remark-gfm";
-import { prepareObsidianMarkdown } from "shared/domain/notes/obsidian.js";
+import {
+  listHeadings,
+  scanActions,
+  scanObsidianSpans,
+  type FoundAction,
+  type MarkerProblem,
+} from "shared/domain/notes/actionScanner.js";
+import { prepareObsidianMarkdown, type PreparedAction } from "shared/domain/notes/obsidian.js";
+import { Button } from "src/components/Button/Button.js";
 import { ActionControl } from "./ActionControl.js";
 import { AuthImage } from "./AuthImage.js";
 import { Callout } from "./Callout.js";
@@ -22,6 +33,64 @@ interface NoteMarkdownProps {
   content: string;
   notePaths: string[];
   assetPaths: string[];
+  /** Shows the controls that add, edit and delete actions. */
+  editable?: boolean;
+  /** A change is being saved. */
+  editsDisabled?: boolean;
+  /** `offset` is a line start in `content`, as is every target's range. */
+  onAddAction?: (offset: number) => void;
+  onEditAction?: (target: FoundAction | MarkerProblem) => void;
+  onDeleteAction?: (target: FoundAction | MarkerProblem) => void;
+}
+
+type Editing = Pick<NoteMarkdownProps, "editable" | "editsDisabled" | "onAddAction" | "onEditAction" | "onDeleteAction">;
+
+// A context, so a change of handlers does not remount the actions and lose their run state.
+const EditingContext = createContext<Editing>({});
+
+const AddActionButton: FC<{ offset: number; name: string }> = ({ offset, name }) => {
+  const { editable, editsDisabled, onAddAction } = useContext(EditingContext);
+  if (!editable) return null;
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      aria-label={name}
+      disabled={editsDisabled}
+      onClick={() => onAddAction?.(offset)}
+    >
+      + Add action
+    </Button>
+  );
+};
+
+interface MarkedActionProps {
+  action: PreparedAction;
+  /** The same marker as the note's own text reads; what an edit works on. */
+  target: FoundAction | MarkerProblem | undefined;
+  children?: ReactNode;
+}
+
+const MarkedAction: FC<MarkedActionProps> = ({ action, target, children }) => {
+  const { editable, editsDisabled, onEditAction, onDeleteAction } = useContext(EditingContext);
+  return (
+    <ActionControl
+      // Edits are named and made from the original text, not the disarmed text that is rendered.
+      action={target && "form" in target ? { kind: "action", ...target } : action}
+      editable={editable && target !== undefined}
+      editsDisabled={editsDisabled}
+      onEdit={() => target && onEditAction?.(target)}
+      onDelete={() => target && onDeleteAction?.(target)}
+    >
+      {children}
+    </ActionControl>
+  );
+};
+
+/** Where an action added at the top goes: after the frontmatter, which must stay first. */
+function topOffset(content: string): number {
+  const first = scanObsidianSpans(content)[0];
+  return first?.kind === "frontmatter" ? first.end : Number(content.startsWith("\uFEFF"));
 }
 
 const ACTION_SCHEME = "ttrpg-action:";
@@ -118,7 +187,15 @@ const NoteBlockquote: FC<{ node?: ExtraProps["node"]; children?: ReactNode }> = 
   );
 };
 
-export const NoteMarkdown: FC<NoteMarkdownProps> = ({ path, content, notePaths, assetPaths }) => {
+/** Visible text of a heading, without the labels of the actions in it. */
+function headingText(node: HastChild): string {
+  if (node.type !== "element") return textOf(node);
+  const href = node.properties.href;
+  if (typeof href === "string" && href.startsWith(ACTION_SCHEME)) return "";
+  return node.children.map(headingText).join("");
+}
+
+export const NoteMarkdown: FC<NoteMarkdownProps> = ({ path, content, notePaths, assetPaths, ...editing }) => {
   const { markdown, actions } = useMemo(
     () =>
       prepareObsidianMarkdown(disarmTypedActionLinks(content), {
@@ -131,15 +208,44 @@ export const NoteMarkdown: FC<NoteMarkdownProps> = ({ path, content, notePaths, 
     [path, content, notePaths, assetPaths],
   );
 
-  const components = useMemo<Components>(
-    () => ({
+  // The original text: disarming keeps every offset, but not every character.
+  const source = useMemo(() => {
+    const { actions: found, problems } = scanActions(content);
+    return {
+      markers: new Map([...found, ...problems].map(marker => [marker.range.start, marker])),
+      // By line, not by order: a quoted or underlined heading is rendered but takes no block marker.
+      headings: new Map(listHeadings(content).map(heading => [heading.line, heading.insertOffset])),
+    };
+  }, [content]);
+
+  const components = useMemo<Components>(() => {
+    const Heading = ({ node, children, ...props }: JSX.IntrinsicElements["h1"] & ExtraProps) => {
+      const Tag = node?.tagName as "h1" | "h2" | "h3" | "h4" | "h5" | "h6";
+      const offset = source.headings.get(node?.position?.start.line ?? 0);
+      return (
+        <>
+          <Tag {...props}>{children}</Tag>
+          {node && offset !== undefined && (
+            <AddActionButton offset={offset} name={`Add action under ${headingText(node).trim()}`} />
+          )}
+        </>
+      );
+    };
+
+    return {
+      h1: Heading,
+      h2: Heading,
+      h3: Heading,
+      h4: Heading,
+      h5: Heading,
+      h6: Heading,
       a: ({ href, children }) => {
         // The URL filter turns a blocked link into "": keep its text, drop the link.
         if (!href) return <span>{children}</span>;
         if (href.startsWith(ACTION_SCHEME)) {
           const action = actions[Number(href.slice(ACTION_SCHEME.length))];
           return action ? (
-            <ActionControl action={action}>{children}</ActionControl>
+            <MarkedAction action={action} target={source.markers.get(action.range.start)}>{children}</MarkedAction>
           ) : (
             <span role="note" className={styles.actionInvalid}>Invalid action: marker not found</span>
           );
@@ -153,15 +259,17 @@ export const NoteMarkdown: FC<NoteMarkdownProps> = ({ path, content, notePaths, 
       },
       img: ({ src, alt }) => <AuthImage src={typeof src === "string" ? src : undefined} alt={alt} />,
       blockquote: NoteBlockquote,
-    }),
-    [actions],
-  );
+    };
+  }, [actions, source]);
 
   return (
-    <div className={styles.markdown}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]} urlTransform={urlTransform} components={components}>
-        {markdown}
-      </ReactMarkdown>
-    </div>
+    <EditingContext.Provider value={editing}>
+      <div className={styles.markdown}>
+        <AddActionButton offset={topOffset(content)} name="Add action at the top of the note" />
+        <ReactMarkdown remarkPlugins={[remarkGfm]} urlTransform={urlTransform} components={components}>
+          {markdown}
+        </ReactMarkdown>
+      </div>
+    </EditingContext.Provider>
   );
 };

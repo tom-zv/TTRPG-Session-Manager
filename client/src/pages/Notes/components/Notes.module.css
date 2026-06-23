@@ -73,6 +73,11 @@
   font-size: var(--fs-xs);
 }
 
+.readerActions {
+  display: flex;
+  justify-content: flex-end;
+}
+
 .content {
   white-space: pre-wrap;
   overflow-wrap: anywhere;

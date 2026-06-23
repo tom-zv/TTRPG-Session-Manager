@@ -38,11 +38,28 @@ export function useRefreshNotes() {
   );
 }
 
+/** The file as it is now, replacing the cached note. */
+export function useReloadNote() {
+  const queryClient = useQueryClient();
+  return async (path: string) => {
+    // A read already on its way may be older than this request.
+    await queryClient.cancelQueries({ queryKey: NOTE_KEYS.note(path), exact: true });
+    return queryClient.fetchQuery(noteQuery(path));
+  };
+}
+
 export function useSaveNote() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ path, content, baseHash }: { path: string; content: string; baseHash: string }) =>
-      NotesApi.saveNote(path, content, baseHash),
+    mutationFn: async ({ path, content, baseHash }: { path: string; content: string; baseHash: string }) => {
+      const filter = { queryKey: NOTE_KEYS.note(path), exact: true };
+      // A read already on its way would put the older text and hash back after the save.
+      await queryClient.cancelQueries(filter);
+      const saved = await NotesApi.saveNote(path, content, baseHash);
+      // The same for a read started while saving; cancelling it restores what it started from.
+      await queryClient.cancelQueries(filter);
+      return saved;
+    },
     // The tree holds only paths, which a save does not change.
     onSuccess: (note) => {
       queryClient.setQueryData(NOTE_KEYS.note(note.path), note);

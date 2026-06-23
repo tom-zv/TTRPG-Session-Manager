@@ -1,0 +1,54 @@
+.editor {
+  display: grid;
+  gap: var(--spacing-sm);
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-sm);
+}
+
+.close {
+  margin-left: auto;
+}
+
+.status,
+.problem p {
+  margin-bottom: 0;
+}
+
+.status {
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
+.status:empty {
+  display: none;
+}
+
+.problem {
+  display: grid;
+  gap: var(--spacing-sm);
+  margin-bottom: 0;
+  color: var(--danger-text);
+}
+
+.fallback {
+  display: grid;
+  gap: var(--spacing-xs);
+}
+
+.text {
+  box-sizing: border-box;
+  width: 100%;
+  font-family: monospace;
+  font-size: var(--fs-md);
+  resize: vertical;
+}
+
+.main {
+  height: 70vh;
+  min-height: 16rem;
+}
