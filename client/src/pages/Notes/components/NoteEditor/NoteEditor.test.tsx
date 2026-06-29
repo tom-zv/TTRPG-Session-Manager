@@ -253,6 +253,46 @@ function catalogs() {
 /** The dialog takes focus a frame after it opens; typing before that would lose the field. */
 const dialogReady = () => waitFor(() => expect(screen.getByRole("dialog")).toHaveFocus());
 
+test("Back to another tab closes the editor dialog and keeps the draft and its original save hash.", async () => {
+  const user = userEvent.setup();
+  const state = vault("Loaded.");
+  catalogs();
+  const tree: NoteTreeDTO = { configured: true, notes: [{ path: other }, { path }], assets: [], truncated: false };
+  server.use(http.get("/api/notes/tree", () => json(tree)));
+  const { queryClient } = renderWithProviders(
+    <>
+      <Notes />
+      <RouterProbe />
+    </>,
+    { route: noteUrl(path), user: testUser() },
+  );
+
+  const edit = await screen.findByRole("button", { name: "Edit" });
+  await waitFor(() => expect(edit).toBeEnabled());
+  await user.click(edit);
+  await user.type(screen.getByRole("textbox", { name: "Note text" }), " My draft.");
+
+  await user.keyboard("{Control>}");
+  await user.click(button("Other"));
+  await user.keyboard("{/Control}");
+  await user.click(screen.getByRole("tab", { name: "Session" }));
+  await user.click(button("Insert action"));
+  await dialogReady();
+
+  await go(-1);
+  expect(screen.getByRole("tab", { name: "Other" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+  state.file = { path, content: "Changed on disk.", hash: "hash-2" };
+  queryClient.setQueryData(NOTE_KEYS.note(path), state.file);
+  await go(1);
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(screen.getByRole("textbox", { name: "Note text" })).toHaveValue("Loaded. My draft.");
+  await user.click(button("Save and view"));
+  expect(await screen.findByRole("alert")).toHaveTextContent("This note changed on disk.");
+  expect(sent(state)).toEqual([{ ifMatch: '"hash-1"', body: bytes("Loaded. My draft.") }]);
+});
+
 /** Searches in the open dialog, picks the result and saves. */
 async function pickTarget(user: UserEvent, type: string, search: string, query: string, option: string) {
   const dialog = within(screen.getByRole("dialog"));

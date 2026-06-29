@@ -1,7 +1,7 @@
-import { screen, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import type { NoteDTO, NoteTreeDTO } from "shared/DTO/notes/types.js";
 import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
@@ -178,4 +178,79 @@ test("After going to another page and back, the page shows the same note.", asyn
   expect(await screen.findByRole("button", { name: "New note" })).toBeVisible();
   expect(screen.getByRole("button", { name: "Overview" })).toHaveAttribute("aria-current", "true");
   expect(currentUrl()).toBe(noteUrl(overview));
+});
+
+test("Ctrl-click opens another tab, and switching tabs preserves the dirty draft until its close is accepted.", async () => {
+  const user = userEvent.setup();
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  try {
+    server.use(
+      treeResponse(),
+      http.get("/api/notes/note", ({ request }) => {
+        const path = new URL(request.url).searchParams.get("path")!;
+        return json(noteDto(path, path === overview ? "Original." : "The primer."));
+      }),
+    );
+    renderNotes(noteUrl(overview));
+
+    const edit = await screen.findByRole("button", { name: "Edit" });
+    await waitFor(() => expect(edit).toBeEnabled());
+    await user.click(edit);
+    await user.type(screen.getByRole("textbox", { name: "Note text" }), " My draft.");
+
+    const explorer = within(screen.getByRole("region", { name: "Vault notes" }));
+    await user.keyboard("{Control>}");
+    await user.click(explorer.getByRole("button", { name: "Atlas Primer" }));
+    await user.keyboard("{/Control}");
+    expect(await reader().findByText("The primer.")).toBeVisible();
+    expect(currentUrl()).toBe(noteUrl("Atlas Primer.md"));
+    expect(screen.queryByRole("textbox", { name: "Note text" })).toBeNull();
+    const overviewTab = screen.getByRole("tab", { name: "Overview" });
+    expect(overviewTab).toHaveAttribute("data-dirty", "true");
+    expect(confirm).not.toHaveBeenCalled();
+
+    expect(fireEvent(window, new Event("beforeunload", { cancelable: true }))).toBe(false);
+    await user.click(overviewTab);
+    expect(screen.getByRole("textbox", { name: "Note text" })).toHaveValue("Original. My draft.");
+
+    const close = screen.getByRole("button", { name: "Close Overview" });
+    await user.click(close);
+    expect(confirm).toHaveBeenCalledWith("Discard your unsaved changes to this note?");
+    expect(overviewTab).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("textbox", { name: "Note text" })).toHaveValue("Original. My draft.");
+
+    confirm.mockReturnValue(true);
+    await user.click(close);
+    expect(screen.queryByRole("tab", { name: "Overview" })).toBeNull();
+    expect(screen.getByRole("tab", { name: "Atlas Primer" })).toHaveAttribute("aria-selected", "true");
+    expect(fireEvent(window, new Event("beforeunload", { cancelable: true }))).toBe(true);
+  } finally {
+    confirm.mockRestore();
+  }
+});
+
+test("New tab shows the welcome screen and picking a note in the explorer fills that tab.", async () => {
+  const user = userEvent.setup();
+  server.use(
+    treeResponse(),
+    http.get("/api/notes/note", ({ request }) => {
+      const path = new URL(request.url).searchParams.get("path")!;
+      return json(noteDto(path, "From the vault."));
+    }),
+  );
+  renderNotes(noteUrl(overview));
+
+  await user.click(await screen.findByRole("button", { name: "New tab" }));
+  expect(reader().getByRole("heading", { name: "Select a note" })).toBeVisible();
+  expect(currentUrl()).toBe("/notes");
+  expect(screen.getByRole("tab", { name: "New tab" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.getAllByRole("tab")).toHaveLength(2);
+
+  const explorer = within(screen.getByRole("region", { name: "Vault notes" }));
+  await user.click(explorer.getByRole("button", { name: "Atlas Primer" }));
+  expect(await reader().findByText("From the vault.")).toBeVisible();
+  expect(currentUrl()).toBe(noteUrl("Atlas Primer.md"));
+  expect(screen.getByRole("tab", { name: "Atlas Primer" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.queryByRole("tab", { name: "New tab" })).toBeNull();
+  expect(screen.getAllByRole("tab")).toHaveLength(2);
 });
