@@ -274,7 +274,10 @@ const ActionForm: FC<Omit<ActionDialogProps, "isOpen">> = ({ initial, labelOptio
             type={row.type}
             selectedId={row.effect?.id ?? null}
             // A playlist keeps its typed start track; `withTrack` applies it on the way out.
-            onPick={id => update(row.key, { effect: effectFor(row.type, id) })}
+            onPick={id =>
+              // Choosing the collection an ambience mix already belongs to keeps that mix.
+              update(row.key, { effect: row.effect?.type === "ambience" && row.effect.id === id ? row.effect : effectFor(row.type, id) })
+            }
           />
           {row.type === "playlist" && (
             <label className={styles.field}>

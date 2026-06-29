@@ -74,15 +74,85 @@ test("Headings, lists, tables and task lists are rendered as such.", () => {
   expect(done).toBeDisabled();
 });
 
-test("Raw HTML in a note appears as text and creates no script, image or other element.", () => {
+test("Legacy HTML columns show a nested profile and its authenticated image between Markdown sections.", async () => {
+  stubBlobUrls();
+  const requests: { authorization: string | null; path: string | null }[] = [];
+  server.use(http.get("/api/notes/asset", ({ request }) => {
+    requests.push({
+      authorization: request.headers.get("Authorization"),
+      path: new URL(request.url).searchParams.get("path"),
+    });
+    return new HttpResponse("png-bytes", { headers: { "Content-Type": "image/png" } });
+  }));
+  const asset = "Campaign/Portraits/Guide.png";
+  renderNote([
+    "**Meet the guide.**",
+    "",
+    '<div class="column-layout">',
+    '<div class="left-column">',
+    "<h2>Profile</h2>",
+    '<ul><li><strong>Role</strong><ul><li><font color="#9BC4E2">Guide</font></li></ul></li></ul>',
+    '<p><font color="#ABC985">Allied</font></p>',
+    "</div>",
+    '<div class="right-column"><img src="Guide.png" width=200px></div>',
+    "</div>",
+    "",
+    "> [!tip] Visit [[Trail|the trail]]",
+    "",
+    "```html",
+    '<img src="Guide.png" width=200px>',
+    "%%ttrpg Example :: sfx:4%%",
+    "```",
+    "",
+    "%%ttrpg Bell :: sfx:5%%",
+  ].join("\n"), { notePaths: ["Campaign/Trail.md"], assetPaths: [asset] });
+
+  expect(screen.getByText("Meet the guide.", { selector: "strong" })).toBeVisible();
+  expect(screen.getByRole("heading", { level: 2, name: "Profile" })).toBeVisible();
+  const [outerList, innerList] = screen.getAllByRole("list");
+  expect(outerList).toContainElement(innerList);
+  expect(within(outerList).getByText("Role", { selector: "strong" })).toBeVisible();
+  expect(within(innerList).getByText("Guide")).toHaveStyle({ color: "rgb(155, 196, 226)" });
+  expect(screen.getByText("Allied")).toHaveStyle({ color: "rgb(171, 201, 133)" });
+  expect(await screen.findByRole("img", { name: "Guide.png" })).toHaveAttribute("width", "200");
+  expect(requests).toEqual([{ authorization: "Bearer gm-token", path: asset }]);
+  const callout = screen.getByRole("complementary");
+  expect(within(callout).getByRole("link", { name: "the trail" })).toHaveAttribute("href", "/notes?note=Campaign%2FTrail.md");
+  expect(screen.getByText(/<img src="Guide.png" width=200px>/, { selector: "code" })).toHaveTextContent("%%ttrpg Example :: sfx:4%%");
+  expect(screen.getAllByRole("button")).toEqual([screen.getByRole("button", { name: "Bell" })]);
+});
+
+test("HTML keeps allowed links and images while dropping executable tags, unsafe attributes and forged actions.", () => {
   const { container } = renderNote(
-    ['<script>alert("boo")</script>', "", 'Before <img src="x" onerror="alert(1)"> after', "", "<button>Press</button>"].join("\n"),
+    [
+      "%%ttrpg Bell :: sfx:5%%",
+      "",
+      '<div class="foreign-class" onclick="alert(1)" style="display:none">',
+      '<script>alert("boo")</script>',
+      '<a href="javascript:alert(1)">Unsafe link</a>',
+      '<a href="ttrpg&#45;action:0" data-action="0">Raw copy</a>',
+      '<a href="HTTPS://example.com/rules" target="self" onclick="alert(1)">Rules</a>',
+      '<img alt="Unsafe image" src="javascript:alert(1)" onerror="alert(1)">',
+      '<img alt="Remote image" src="https://example.com/portrait.png" srcset="https://example.com/other.png" width="50%">',
+      '<font color="red" face="serif">Unsupported color</font>',
+      "<button>Press</button>",
+      "</div>",
+      "",
+      "[Escaped copy](ttrpg\\-action:0) and [Entity copy](ttrpg&#45;action:0).",
+    ].join("\n"),
   );
 
-  expect(container).toHaveTextContent('<script>alert("boo")</script>');
-  expect(container).toHaveTextContent('Before <img src="x" onerror="alert(1)"> after');
-  expect(container).toHaveTextContent("<button>Press</button>");
-  expect(container.querySelector("script, img, button")).toBeNull();
+  expect(container).not.toHaveTextContent('alert("boo")');
+  expect(container.querySelector("script, [onclick], [onerror], [style], [data-action], [srcset]")).toBeNull();
+  for (const text of ["Unsafe link", "Raw copy", "Escaped copy", "Entity copy", "Unsupported color", "Press"]) {
+    expect(screen.getByText(text)).toBeVisible();
+  }
+  expect(screen.getByRole("img", { name: "Unsafe image (image unavailable)" })).toBeVisible();
+  expect(screen.getByRole("img", { name: "Remote image" })).not.toHaveAttribute("width");
+  expect(screen.getAllByRole("button")).toEqual([screen.getByRole("button", { name: "Bell" })]);
+  expect(screen.getAllByRole("link")).toEqual([screen.getByRole("link", { name: "Rules" })]);
+  expect(screen.getByRole("link", { name: "Rules" })).toHaveAttribute("href", "HTTPS://example.com/rules");
+  expect(screen.getByRole("link", { name: "Rules" })).toHaveAttribute("target", "_blank");
 });
 
 test("A link to another website opens in a new tab without giving it the opener.", () => {

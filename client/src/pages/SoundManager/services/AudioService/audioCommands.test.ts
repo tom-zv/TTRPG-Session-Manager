@@ -171,6 +171,76 @@ test("Asking for an ambience collection starts its active sounds; asking again c
   expect(sounding()).toEqual(sources(1, 3));
 });
 
+const rainBirdsWind = [
+  fileDto(1, { active: true }),
+  fileDto(2, { active: true }),
+  fileDto(3, { active: false }),
+];
+
+test("Applying Rain + Wind over Rain + Birds keeps Rain continuous, stops Birds and starts Wind.", async () => {
+  server.use(serveCollection("ambience", 5, rainBirdsWind));
+  await settle(ensureAmbiencePlaying(5, [1, 2]));
+  const rain = howlFor(1);
+
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  await expect(settle(ensureAmbiencePlaying(5, [1, 3]))).resolves.toEqual({ ok: true });
+  await vi.runOnlyPendingTimersAsync();
+
+  expect(howlFor(1)).toBe(rain);
+  expect(sounding()).toEqual(sources(1, 3));
+  expect(ambienceModule.mixFileIds).toEqual([1, 3]);
+
+  const running = [...FakeHowl.instances];
+  await expect(settle(ensureAmbiencePlaying(5, [1, 3]))).resolves.toEqual({ ok: true });
+  expect(FakeHowl.instances).toEqual(running);
+});
+
+test("A mix writes no saved defaults, and a plain cue afterwards plays the defaults again.", async () => {
+  let writes = 0;
+  server.use(
+    serveCollection("ambience", 5, rainBirdsWind),
+    http.patch("*/api/audio/*", () => {
+      writes += 1;
+      return json({});
+    })
+  );
+  await settle(ensureAmbiencePlaying(5, [3]));
+  expect(sounding()).toEqual(sources(3));
+
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  await expect(settle(ensureAmbiencePlaying(5))).resolves.toEqual({ ok: true });
+  await vi.runOnlyPendingTimersAsync();
+
+  expect(sounding()).toEqual(sources(1, 2));
+  expect(ambienceModule.mixFileIds).toBeNull();
+  expect(writes).toBe(0);
+});
+
+test("A mix with a file that left the collection is reported before the running scene changes.", async () => {
+  server.use(serveCollection("ambience", 5, rainBirdsWind));
+  await settle(ensureAmbiencePlaying(5));
+  const running = [...FakeHowl.instances];
+
+  await expect(ensureAmbiencePlaying(5, [1, 99])).resolves.toEqual({
+    ok: false,
+    reason: "missing",
+    message: "Ambience #5 no longer has sound #99",
+  });
+
+  expect(FakeHowl.instances).toEqual(running);
+  expect(sounding()).toEqual(sources(1, 2));
+});
+
+test("Music and sound effects keep playing while a mix is applied.", async () => {
+  server.use(serveCollection("ambience", 5, rainBirdsWind), serveCollection("playlist", 3, [fileDto(7)]), serveFile(41));
+  await settle(ensurePlaylistPlaying(3));
+  await settle(retriggerSfxFile(41));
+
+  await settle(ensureAmbiencePlaying(5, [3]));
+
+  expect(sounding()).toEqual(sources(3, 41, 7).sort());
+});
+
 test("Another ambience collection replaces the running one.", async () => {
   server.use(
     serveCollection("ambience", 5, [fileDto(1, { active: true })]),

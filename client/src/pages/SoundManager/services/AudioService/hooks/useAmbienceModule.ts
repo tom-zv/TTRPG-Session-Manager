@@ -15,6 +15,8 @@ import { useUpdateFileVolume } from "src/pages/SoundManager/api/collections/muta
 type AmbienceSnapshot = {
   playingCollectionId: number | undefined;
   playingFileIds: number[];
+  /** The custom mix a Notes cue applied to the running collection; null on its saved defaults. */
+  mixFileIds: number[] | null;
   volume: number;
 };
 
@@ -27,6 +29,7 @@ const getAmbienceSnapshot = (): AmbienceSnapshot => {
   const nextSnapshot: AmbienceSnapshot = {
     playingCollectionId: ambienceModule.currentCollectionId,
     playingFileIds: ambienceModule.playingFileIds,
+    mixFileIds: ambienceModule.mixFileIds,
     volume: getVolume("ambience"),
   };
 
@@ -37,7 +40,11 @@ const getAmbienceSnapshot = (): AmbienceSnapshot => {
     areNumberArraysEqual(
       cachedAmbienceSnapshot.playingFileIds,
       nextSnapshot.playingFileIds
-    )
+    ) &&
+    (cachedAmbienceSnapshot.mixFileIds === null
+      ? nextSnapshot.mixFileIds === null
+      : nextSnapshot.mixFileIds !== null &&
+        areNumberArraysEqual(cachedAmbienceSnapshot.mixFileIds, nextSnapshot.mixFileIds))
   ) {
     return cachedAmbienceSnapshot;
   }
@@ -69,7 +76,7 @@ const reconcileReverted = ({ collectionId, file }: SetAmbienceFileActiveVars, ac
 
 /** Called once, by `AudioProvider`. Components read it through `useAmbienceAudio`. */
 export function useAmbienceModule() {
-  const { playingCollectionId, playingFileIds, volume } = useSyncExternalStore(
+  const { playingCollectionId, playingFileIds, mixFileIds, volume } = useSyncExternalStore(
     subscribeToAmbienceSnapshot,
     getAmbienceSnapshot,
     getAmbienceSnapshot
@@ -91,7 +98,8 @@ export function useAmbienceModule() {
   // Flip whether a file plays when its collection runs, and save it.
   const toggleFileActivation = useCallback(
     (collection: AudioCollection, file: AudioFile) => {
-      const current = getCachedAmbienceActive(queryClient, collection.id, file.id) ?? !!file.active;
+      const mix = ambienceModule.currentCollectionId === collection.id ? ambienceModule.mixFileIds : null;
+      const current = mix ? mix.includes(file.id) : getCachedAmbienceActive(queryClient, collection.id, file.id) ?? !!file.active;
       const active = !current;
       applyActivation(collection.id, file, active);
       setFileActive({ collectionId: collection.id, file, active });
@@ -119,6 +127,7 @@ export function useAmbienceModule() {
       // State
       playingCollectionId,
       playingFileIds,
+      mixFileIds,
       volume,
       // Methods
       toggleCollection,
@@ -129,6 +138,7 @@ export function useAmbienceModule() {
     [
       playingCollectionId,
       playingFileIds,
+      mixFileIds,
       volume,
       toggleCollection,
       toggleFileActivation,

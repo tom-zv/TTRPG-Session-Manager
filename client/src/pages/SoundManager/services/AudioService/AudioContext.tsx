@@ -87,6 +87,7 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
   const {
     playingCollectionId,
     playingFileIds,
+    mixFileIds,
     toggleCollection,
     toggleFileActivation,
     setFileVolume,
@@ -183,11 +184,12 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
                 ? "playing"
                 : "off";
             case "ambience": {
-              const isFilePlaying = playingFileIds.includes(item.id);
+              const running = playingCollectionId === parentCollection.id;
+              const isFilePlaying = running && playingFileIds.includes(item.id);
               if (isFilePlaying) {
                 return "playing";
               }
-              if (item.active) {
+              if (running && mixFileIds ? mixFileIds.includes(item.id) : item.active) {
                 return "active";
               }
               return "off";
@@ -212,6 +214,7 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
       currentTrackId,
       playingCollectionId,
       playingFileIds,
+      mixFileIds,
       playingSoundIds,
       playingMacroIds,
     ]
