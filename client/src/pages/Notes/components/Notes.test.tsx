@@ -77,8 +77,9 @@ async function renderDragWorkspace(width = 1280) {
       return json(noteDto(path, `Text of ${path}`));
     }),
   );
-  renderNotes(noteUrl(overview));
+  const view = renderNotes(noteUrl(overview));
   await screen.findByText("Text of Overview.md");
+  return view;
 }
 
 test("An Explorer drop on the right edge previews a split and opens the note in the new pane.", async () => {
@@ -392,6 +393,100 @@ test("Ctrl-click opens another tab, and switching tabs preserves the dirty draft
     expect(fireEvent(window, new Event("beforeunload", { cancelable: true }))).toBe(true);
   } finally {
     confirm.mockRestore();
+  }
+});
+
+test("The Columns preference applies to already-open tabs and survives reopening Notes.", async () => {
+  const view = await renderDragWorkspace();
+  const name = "Toggle two-column reading";
+  const columns = () => pane(1).getByRole("button", { name });
+  const selectTab = (name: string) => fireEvent.click(pane(1).getByRole("tab", { name }));
+  expect(columns()).toHaveAttribute("aria-pressed", "false");
+  expect(pane(1).getByText("Text of Overview.md").closest("[data-columns]")).toHaveAttribute("data-columns", "1");
+
+  fireEvent.click(vault().getByRole("button", { name: "Atlas Primer" }), { ctrlKey: true });
+  await pane(1).findByText("Text of Atlas Primer.md");
+  selectTab("Overview");
+  fireEvent.click(columns());
+  expect(columns()).toHaveAttribute("aria-pressed", "true");
+
+  selectTab("Atlas Primer");
+  expect(columns()).toHaveAttribute("aria-pressed", "true");
+  expect(pane(1).getByText("Text of Atlas Primer.md").closest("[data-columns]")).toHaveAttribute("data-columns", "2");
+
+  view.unmount();
+  renderNotes(noteUrl(overview));
+  expect(await screen.findByRole("button", { name })).toHaveAttribute("aria-pressed", "true");
+});
+
+test("Editing hides the column toggle without losing the reader's selected layout.", async () => {
+  const user = userEvent.setup();
+  await renderDragWorkspace();
+  const name = "Toggle two-column reading";
+  await user.click(screen.getByRole("button", { name }));
+
+  await user.click(screen.getByRole("button", { name: "Edit" }));
+  expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+  expect(screen.getByRole("textbox", { name: "Note text" }).closest("[data-columns]")).toBeNull();
+
+  await user.click(screen.getByRole("button", { name: "Back to note" }));
+  expect(screen.getByRole("button", { name })).toHaveAttribute("aria-pressed", "true");
+});
+
+test("A narrow reader moves its controls into Note actions and returns focus when it closes.", async () => {
+  const user = userEvent.setup();
+  const measureHeader = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    return this.tagName === "HEADER" ? new DOMRect(0, 0, 360, 52) : new DOMRect();
+  });
+  try {
+    await renderDragWorkspace();
+    const trigger = screen.getByRole("button", { name: "Note actions" });
+    expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
+    await user.click(trigger);
+
+    const menu = screen.getByRole("dialog", { name: "Note actions" });
+    expect(within(menu).getByRole("button", { name: "Edit" })).toHaveFocus();
+    const columns = within(menu).getByRole("button", { name: "Toggle two-column reading", pressed: false });
+    await user.click(columns);
+    expect(menu).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+
+    await user.click(trigger);
+    expect(within(screen.getByRole("dialog", { name: "Note actions" }))
+      .getByRole("button", { name: "Toggle two-column reading", pressed: true })).toBeVisible();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Note actions" })).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+  } finally {
+    measureHeader.mockRestore();
+  }
+});
+
+test("A narrow tab strip lets the user switch to and close a tab from its options.", async () => {
+  const user = userEvent.setup();
+  const measureBar = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    return this.querySelector(':scope > [role="tablist"]') ? new DOMRect(0, 0, 240, 36) : new DOMRect();
+  });
+  try {
+    await renderDragWorkspace();
+    fireEvent.click(vault().getByRole("button", { name: "Atlas Primer" }), { ctrlKey: true });
+    await pane(1).findByText("Text of Atlas Primer.md");
+
+    const options = pane(1).getByRole("button", { name: "Tabs and pane options" });
+    await user.click(options);
+    const dialog = () => screen.getByRole("dialog", { name: "Tabs and pane options" });
+    expect(within(dialog()).getByRole("button", { name: "Atlas Primer", current: true })).toHaveFocus();
+    await user.click(within(dialog()).getByRole("button", { name: "Overview" }));
+    expect(pane(1).getByRole("tab", { name: "Overview", selected: true })).toHaveFocus();
+    expect(screen.queryByRole("dialog", { name: "Tabs and pane options" })).toBeNull();
+
+    await user.click(options);
+    await user.click(within(dialog()).getByRole("button", { name: "Close active tab" }));
+    expect(pane(1).queryByRole("tab", { name: "Overview" })).toBeNull();
+    expect(pane(1).getByRole("tab", { name: "Atlas Primer", selected: true })).toBeVisible();
+    expect(options).toHaveFocus();
+  } finally {
+    measureBar.mockRestore();
   }
 });
 

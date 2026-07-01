@@ -1,9 +1,16 @@
-import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
-import { FiColumns, FiFileText, FiPlus, FiX } from "react-icons/fi";
+import { useId, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
+import { FiChevronDown, FiColumns, FiFileText, FiPlus, FiX } from "react-icons/fi";
+import { useLocation } from "react-router-dom";
 import { Button } from "src/components/Button/Button.js";
+import { Popover } from "src/components/Popover/Popover.js";
 import { allowNoteDrop, NOTE_TAB_MIME, readNoteDragPayload, type NoteDragPayload } from "../services/noteDrag.js";
 import type { NotePane } from "../services/workspaceState.js";
 import styles from "./Notes.module.css";
+
+const COMPACT_TAB_BAR_WIDTH = 320;
+
+const tabNameOf = (path: string | null) =>
+  path === null ? "New tab" : path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/, "");
 
 interface NoteTabBarProps {
   pane: NotePane;
@@ -21,9 +28,60 @@ interface NoteTabBarProps {
 export function NoteTabBar({
   pane, dirtyTabIds, onSelectTab, onCloseTab, onNewTab, isActivePane, onSplitRight, onClosePane, onNoteDrop,
 }: NoteTabBarProps) {
+  const tabBar = useRef<HTMLDivElement>(null);
   const activeTab = useRef<HTMLButtonElement>(null);
   const tabList = useRef<HTMLDivElement>(null);
+  const overflowTrigger = useRef<HTMLButtonElement>(null);
+  const overflowOptions = useRef<HTMLDivElement>(null);
+  const overflowId = useId();
+  const isNotesPage = useLocation().pathname === "/notes";
+  const [compact, setCompact] = useState(false);
+  const [overflowing, setOverflowing] = useState(false);
+  const [overflowOpen, setOverflowOpen] = useState(false);
   const [dropIndex, setDropIndex] = useState<number | null>(null);
+  const showOverflow = compact || overflowing;
+  if (overflowOpen && (!isNotesPage || !showOverflow)) setOverflowOpen(false);
+
+  useLayoutEffect(() => {
+    const bar = tabBar.current;
+    const list = tabList.current;
+    if (!bar || !list) return;
+    const measure = () => {
+      const { width } = bar.getBoundingClientRect();
+      if (width === 0) return;
+      setCompact(width <= COMPACT_TAB_BAR_WIDTH);
+      // Count the trigger's space back so widening a pane can remove it as soon as the tabs fit.
+      const availableWidth = list.clientWidth + (overflowTrigger.current?.offsetWidth ?? 0);
+      setOverflowing(list.scrollWidth > availableWidth);
+
+      // Scroll the tab strip only, even if a pane resize or keyboard shortcut clips the selection.
+      const tab = activeTab.current?.parentElement?.getBoundingClientRect();
+      if (!tab) return;
+      const viewport = list.getBoundingClientRect();
+      if (tab.left < viewport.left) list.scrollLeft += tab.left - viewport.left;
+      else if (tab.right > viewport.right) list.scrollLeft += tab.right - viewport.right;
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(bar);
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [pane.activeTabId, pane.tabs]);
+
+  useLayoutEffect(() => {
+    if (!overflowOpen) return;
+    const options = overflowOptions.current;
+    (options?.querySelector<HTMLButtonElement>('[aria-current="true"]')
+      ?? options?.querySelector<HTMLButtonElement>("button")
+      ?? options)?.focus();
+  }, [overflowOpen]);
+
+  const runPaneAction = (action: () => void) => {
+    setOverflowOpen(false);
+    overflowTrigger.current?.focus();
+    action();
+  };
 
   const insertionIndexAt = (clientX: number) => {
     const items = Array.from(tabList.current?.children ?? []);
@@ -40,10 +98,6 @@ export function NoteTabBar({
     const payload = readNoteDragPayload(event.dataTransfer);
     if (payload) onNoteDrop(payload, insertionIndexAt(event.clientX));
   };
-  useEffect(() => {
-    activeTab.current?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-  }, [pane.activeTabId]);
-
   const onTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
     const { tabs } = pane;
     let next: number;
@@ -60,14 +114,16 @@ export function NoteTabBar({
     }
     event.preventDefault();
     const tabId = tabs[next]!.id;
-    document.getElementById(`notes-tab-${tabId}`)?.focus();
+    document.getElementById(`notes-tab-${tabId}`)?.focus({ preventScroll: true });
     onSelectTab(tabId, true);
   };
 
   return (
     <div
+      ref={tabBar}
       className={styles.tabBar}
       data-active-pane={isActivePane}
+      data-compact={compact || undefined}
       onDragOver={event => {
         if (allowNoteDrop(event)) setDropIndex(insertionIndexAt(event.clientX));
       }}
@@ -86,7 +142,7 @@ export function NoteTabBar({
         data-drop-empty={(dropIndex === 0 && pane.tabs.length === 0) || undefined}
       >
         {pane.tabs.map((tab, index) => {
-          const name = tab.path === null ? "New tab" : tab.path.slice(tab.path.lastIndexOf("/") + 1).replace(/\.md$/, "");
+          const name = tabNameOf(tab.path);
           const selected = tab.id === pane.activeTabId;
           const dirty = dirtyTabIds.has(tab.id);
           return (
@@ -131,6 +187,7 @@ export function NoteTabBar({
                 variant="ghost"
                 size="sm"
                 iconOnly
+                className={styles.tabCloseButton}
                 icon={<FiX aria-hidden="true" />}
                 aria-label={`Close ${name}`}
                 // One Tab stop per tab list: only the selected tab's close button; Delete closes any focused tab.
@@ -142,37 +199,101 @@ export function NoteTabBar({
           );
         })}
       </div>
+      <Button
+        variant="ghost"
+        size="sm"
+        iconOnly
+        icon={<FiPlus aria-hidden="true" />}
+        aria-label="New tab"
+        title="New tab"
+        onClick={onNewTab}
+      />
       <div className={styles.paneActions}>
-        <Button
-          variant="ghost"
-          size="sm"
-          iconOnly
-          icon={<FiPlus aria-hidden="true" />}
-          aria-label="New tab"
-          title="New tab"
-          onClick={onNewTab}
-        />
-        <Button
-          variant="ghost"
-          size="sm"
-          iconOnly
-          icon={<FiColumns aria-hidden="true" />}
-          aria-label="Split pane right"
-          title="Split pane right"
-          disabled={onSplitRight === undefined}
-          onClick={onSplitRight}
-        />
-        {onClosePane && (
+        {showOverflow && (
           <Button
+            ref={overflowTrigger}
             variant="ghost"
             size="sm"
             iconOnly
-            icon={<FiX aria-hidden="true" />}
-            aria-label="Close pane"
-            title="Close pane"
+            icon={<FiChevronDown aria-hidden="true" />}
+            aria-label="Tabs and pane options"
+            aria-haspopup="dialog"
+            aria-expanded={overflowOpen}
+            aria-controls={overflowOpen ? overflowId : undefined}
+            title="Tabs and pane options"
             data-keep-active-pane
-            onClick={onClosePane}
+            onClick={() => setOverflowOpen(open => !open)}
           />
+        )}
+        {overflowOpen && isNotesPage && (
+          <Popover
+            id={overflowId}
+            label="Tabs and pane options"
+            anchorRef={overflowTrigger}
+            className={styles.tabOverflow}
+            onClose={() => setOverflowOpen(false)}
+          >
+            <div ref={overflowOptions} className={styles.tabOverflowOptions} tabIndex={-1}>
+              {pane.tabs.map(tab => (
+                <Button
+                  key={tab.id}
+                  variant="ghost"
+                  size="sm"
+                  title={tab.path ?? undefined}
+                  aria-current={tab.id === pane.activeTabId || undefined}
+                  onClick={() => {
+                    setOverflowOpen(false);
+                    document.getElementById(`notes-tab-${tab.id}`)?.focus({ preventScroll: true });
+                    onSelectTab(tab.id);
+                  }}
+                >
+                  <span>{tabNameOf(tab.path)}</span>
+                  {dirtyTabIds.has(tab.id) && <span className={styles.dirtyDot} role="img" aria-label="Unsaved changes" />}
+                </Button>
+              ))}
+              {compact && (
+                <div role="group" aria-label="Pane actions" className={styles.tabOverflowCommands}>
+                  {pane.activeTabId !== null && (
+                    <Button variant="ghost" size="sm" onClick={() => runPaneAction(() => onCloseTab(pane.activeTabId!))}>
+                      Close active tab
+                    </Button>
+                  )}
+                  {onSplitRight && (
+                    <Button variant="ghost" size="sm" onClick={() => runPaneAction(onSplitRight)}>Split pane right</Button>
+                  )}
+                  {onClosePane && (
+                    <Button variant="ghost" size="sm" onClick={() => runPaneAction(onClosePane)}>Close pane</Button>
+                  )}
+                </div>
+              )}
+            </div>
+          </Popover>
+        )}
+        {!compact && (
+          <>
+            <Button
+              variant="ghost"
+              size="sm"
+              iconOnly
+              icon={<FiColumns aria-hidden="true" />}
+              aria-label="Split pane right"
+              title="Split pane right"
+              disabled={onSplitRight === undefined}
+              onClick={onSplitRight}
+            />
+            {onClosePane && (
+              <Button
+                variant="ghost"
+                size="sm"
+                iconOnly
+                icon={<FiX aria-hidden="true" />}
+                aria-label="Close pane"
+                title="Close pane"
+                data-keep-active-pane
+                onClick={onClosePane}
+              />
+            )}
+          </>
         )}
       </div>
     </div>

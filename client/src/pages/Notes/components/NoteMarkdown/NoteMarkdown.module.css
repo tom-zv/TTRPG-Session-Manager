@@ -627,7 +627,7 @@
   min-height: 1rem;
 }
 
-@container note-reader (min-width: 58rem) {
+@container note-reader (min-width: 46rem) {
   [data-columns="2"] > .markdown {
     column-count: 2;
     column-gap: var(--spacing-2xl);

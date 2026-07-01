@@ -351,6 +351,8 @@
 
 /* ===== Document Reader Pane ===== */
 .tabWorkspace {
+  --notes-tab-bar-height: calc(var(--control-h-sm) + 2 * var(--spacing-xs));
+  --note-reader-header-bg: color-mix(in srgb, var(--bg-secondary) 72%, var(--bg-primary));
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -367,8 +369,10 @@
 .notePane {
   position: relative;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
   height: 100%;
+  container: note-pane / inline-size;
 }
 
 .paneDropPreview {
@@ -390,8 +394,18 @@
 
 .resizeHandle {
   --handle-line: var(--border-color);
+  --notes-chrome-height: calc(var(--notes-tab-bar-height) + var(--panel-header-height));
   width: 10px;
-  background: linear-gradient(var(--handle-line), var(--handle-line)) center / 2px 100% no-repeat;
+  background:
+    linear-gradient(var(--handle-line), var(--handle-line)) center / 2px 100% no-repeat,
+    linear-gradient(
+      to bottom,
+      var(--bg-secondary) 0 calc(var(--notes-tab-bar-height) - 1px),
+      var(--border-color-dark) calc(var(--notes-tab-bar-height) - 1px) var(--notes-tab-bar-height),
+      var(--note-reader-header-bg) var(--notes-tab-bar-height) calc(var(--notes-chrome-height) - 1px),
+      var(--border-color-dark) calc(var(--notes-chrome-height) - 1px) var(--notes-chrome-height),
+      var(--bg-primary) var(--notes-chrome-height)
+    );
   cursor: col-resize;
 }
 
@@ -422,17 +436,22 @@
 }
 
 .tabBar {
+  --note-tab-bar-surface: var(--bg-secondary);
   display: flex;
   align-items: center;
   gap: var(--spacing-xs);
-  min-height: var(--control-h);
+  min-width: 0;
+  height: var(--notes-tab-bar-height);
   padding-inline: var(--spacing-xs);
-  border-bottom: 1px solid var(--border-color-dark);
-  background: var(--bg-secondary);
+  background:
+    linear-gradient(var(--border-color-dark), var(--border-color-dark)) bottom / 100% 1px no-repeat,
+    var(--note-tab-bar-surface);
 }
 
 .tabBar[data-active-pane="true"] {
-  box-shadow: inset 0 2px var(--accent-primary);
+  --note-tab-bar-surface:
+    linear-gradient(to right, transparent, rgba(var(--accent-primary-rgb), 0.06) 14% 86%, transparent),
+    var(--bg-secondary);
 }
 
 .paneActions {
@@ -443,10 +462,13 @@
 
 .tabList {
   display: flex;
-  align-items: center;
+  align-self: stretch;
   gap: var(--spacing-xs);
   min-width: 0;
+  overflow-y: hidden;
   overflow-x: auto;
+  scrollbar-width: none;
+  padding-block-start: var(--spacing-xs);
 }
 
 .tabItem {
@@ -454,8 +476,10 @@
   display: flex;
   flex: 0 0 auto;
   align-items: center;
-  max-width: min(15rem, 100%);
-  border-radius: var(--radius-sm);
+  max-inline-size: min(15rem, 100%);
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: var(--radius-md) var(--radius-md) 0 0;
   color: var(--text-secondary);
 }
 
@@ -464,8 +488,23 @@
 }
 
 .tabItem[data-selected="true"] {
-  background: var(--selected-bg);
+  border-color: var(--border-color);
+  background: var(--note-reader-header-bg);
+  color: var(--text-primary);
+}
+
+.tabBar:not([data-active-pane="false"]) .tabItem[data-selected="true"] {
   color: var(--accent-text);
+}
+
+.tabBar:not([data-active-pane="false"]) .tabItem[data-selected="true"]::before {
+  content: "";
+  position: absolute;
+  inset: 0 var(--spacing-sm) auto;
+  height: 1px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-text);
+  pointer-events: none;
 }
 
 .tabButton {
@@ -478,6 +517,49 @@
   color: inherit;
   font-size: var(--fs-sm);
   user-select: none;
+}
+
+.tabCloseButton {
+  flex-shrink: 0;
+}
+
+.tabBar[data-compact] .tabCloseButton,
+.tabBar[data-compact] .tabButton > svg {
+  display: none;
+}
+
+.tabBar[data-compact] .tabButton {
+  padding-inline: var(--spacing-xs);
+}
+
+.tabOverflow {
+  width: min(18rem, calc(100vw - 1rem));
+  padding: var(--spacing-xs);
+}
+
+.tabOverflowOptions {
+  display: grid;
+  gap: 2px;
+}
+
+.tabOverflowOptions button {
+  justify-content: space-between;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
+.tabOverflowOptions button[aria-current="true"] {
+  background: var(--selected-bg);
+  color: var(--accent-text);
+}
+
+.tabOverflowCommands {
+  display: grid;
+  grid-column: 1 / -1;
+  gap: 2px;
+  margin-block-start: var(--spacing-xs);
+  padding-block-start: var(--spacing-xs);
+  border-top: 1px solid var(--border-color);
 }
 
 .tabList[data-drop-empty] {
@@ -548,27 +630,40 @@
 
 .readerHeader {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   justify-content: space-between;
-  flex-wrap: wrap;
   gap: var(--spacing-sm);
-  min-height: var(--panel-header-height);
+  height: var(--panel-header-height);
   padding: var(--spacing-sm) var(--spacing-lg);
   border-bottom: 1px solid var(--border-color-dark);
-  background: color-mix(in srgb, var(--bg-secondary) 72%, var(--bg-primary));
+  background: var(--note-reader-header-bg, var(--bg-secondary));
   backdrop-filter: blur(8px);
+}
+
+.readerHeader[data-blank] {
+  display: none;
+}
+
+.paneGroup .readerHeader[data-blank] {
+  display: flex;
 }
 
 .readerHeaderLead {
   display: flex;
   align-items: center;
   gap: var(--spacing-sm);
-  flex: 1 1 12rem;
+  flex: 1;
   min-width: 0;
+}
+
+.readerHeaderLead > button {
+  flex-shrink: 0;
 }
 
 .readerHeaderActions {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   gap: var(--spacing-xs);
 }
@@ -577,107 +672,53 @@
   padding-inline: var(--spacing-sm);
 }
 
-.paneGroup .readerHeaderActions {
-  flex-wrap: wrap;
-  min-width: 0;
+.readerActionsPopover {
+  width: min(11rem, calc(100vw - 1rem));
+  padding: var(--spacing-xs);
 }
 
-.headerDivider {
-  width: 1px;
-  height: 1.25rem;
-  margin: 0 2px;
-  background: var(--border-color-dark);
+.readerActionsOptions {
+  display: grid;
+  gap: 2px;
 }
 
-.readerToggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  height: var(--control-h-sm);
-  padding: 0 0.65rem;
-  border: 1px solid var(--border-color-dark);
-  border-radius: var(--radius-md);
-  background: transparent;
-  color: var(--text-tertiary);
-  font-size: var(--fs-xs);
-  font-weight: var(--fw-medium);
-  transition:
-    background-color var(--transition-fast) ease,
-    border-color var(--transition-fast) ease,
-    color var(--transition-fast) ease;
+.readerActionsOptions .readerAction {
+  justify-content: flex-start;
 }
 
-.readerToggle svg {
-  width: 0.85rem;
-  height: 0.85rem;
-}
-
-.readerToggle:hover {
-  background: var(--bg-hover);
-  color: var(--text-primary);
-}
-
-.readerToggle[data-active="true"] {
-  border-color: var(--selected-border);
+.readerAction[aria-pressed="true"] {
   background: var(--selected-bg);
   color: var(--accent-text);
 }
 
-.readerToggle[data-active="true"]:hover {
-  background: rgba(var(--accent-primary-rgb), 0.24);
-  color: var(--text-primary);
-}
-
 .documentName {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  gap: var(--spacing-xs);
   min-width: 0;
-}
-
-.breadcrumbs {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 2px;
-  color: var(--text-tertiary);
-  font-size: var(--fs-xs);
-  line-height: 1.2;
-}
-
-.breadcrumbSegment {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-}
-
-.breadcrumbSep {
-  width: 0.75rem;
-  height: 0.75rem;
-  opacity: 0.7;
-}
-
-.titleRow {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--spacing-sm);
-  min-width: 0;
-}
-
-.documentName h2 {
   margin: 0;
-  font-size: var(--fs-lg);
-  font-weight: var(--fw-semibold);
-  letter-spacing: -0.015em;
-  color: var(--text-primary);
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  color: var(--text-tertiary);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+  white-space: nowrap;
+}
+
+.documentFolder,
+.documentFilename {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.documentFolder {
+  flex-shrink: 100;
 }
 
 .cueBadge {
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;
+  flex-shrink: 0;
 }
 
 .cueBadge svg {
@@ -688,6 +729,7 @@
 /* ===== Failure & Saving Bars ===== */
 .failureBanner {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   gap: var(--spacing-sm);
   padding: var(--spacing-sm) var(--spacing-lg);
@@ -709,6 +751,7 @@
   min-width: 0;
   display: grid;
   gap: var(--spacing-xs);
+  overflow-wrap: anywhere;
 }
 
 .failureMessage,
@@ -770,7 +813,7 @@
   padding-bottom: var(--spacing-2xl);
 }
 
-@container note-reader (min-width: 58rem) {
+@container note-reader (min-width: 46rem) {
   .documentSheet[data-columns="2"] {
     max-width: 86rem;
   }
@@ -924,7 +967,7 @@
 
 .quickGrid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(12rem, 100%), 1fr));
   gap: var(--spacing-sm);
 }
 
@@ -1038,10 +1081,25 @@
 }
 
 /* ===== Responsive ===== */
+@container note-pane (max-width: 420px) {
+  .documentFolder,
+  .cueBadge {
+    display: none;
+  }
+
+  .welcomeHero {
+    padding: var(--spacing-sm);
+  }
+
+  .welcomeTitle,
+  .quickHeading {
+    overflow-wrap: anywhere;
+  }
+}
+
 @media (max-width: 1080px) {
   .outlineRail,
-  .outlineToggle,
-  .headerDivider {
+  .outlineToggle {
     display: none;
   }
 }

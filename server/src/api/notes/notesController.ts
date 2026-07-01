@@ -51,7 +51,8 @@ async function getAsset(req: Request, res: Response, next: NextFunction) {
     // The vault root itself may sit under a dot folder; the store has already refused any dot
     // segment inside the vault.
     res.sendFile(absolutePath, { dotfiles: "allow" }, (err) => {
-      if (!err) return;
+      // Moving or closing a tab can cancel its in-flight image requests.
+      if (!err || ("code" in err && err.code === "ECONNABORTED")) return;
       if (res.headersSent) return next(err);
 
       // Let the error handler set the JSON type and keep any Content-Range set by sendFile.

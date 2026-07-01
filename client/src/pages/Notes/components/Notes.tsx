@@ -15,6 +15,7 @@ import { NoteTree } from "./NoteTree.js";
 import styles from "./Notes.module.css";
 
 const RECENT_STORAGE_KEY = "ttrpg:notes:recent";
+const READER_COLUMNS_KEY = "ttrpg:notes:readerColumns";
 const MAX_RECENT = 6;
 const NARROW_PANES_QUERY = "(max-width: 768px)";
 
@@ -93,6 +94,13 @@ export const Notes: FC = () => {
   const dirtyTabIds = useSyncExternalStore(sessionStore.subscribeToDirtyTabIds, sessionStore.getDirtyTabIds);
   const hasUnsavedChanges = dirtyTabIds.size > 0;
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [twoColumns, setTwoColumns] = useState(() => {
+    try {
+      return localStorage.getItem(READER_COLUMNS_KEY) === "2";
+    } catch {
+      return false;
+    }
+  });
   const [recentPaths, setRecentPaths] = useState<string[]>(readRecentPaths);
   const workspace = useNotesWorkspace(dirtyTabIds);
   const { panes, activePaneId } = workspace.state;
@@ -132,6 +140,14 @@ export const Notes: FC = () => {
   useEffect(() => {
     writeRecentPaths(recentPaths);
   }, [recentPaths]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(READER_COLUMNS_KEY, twoColumns ? "2" : "1");
+    } catch {
+      // The workspace still shares the preference when storage is unavailable.
+    }
+  }, [twoColumns]);
 
   const validRecentPaths = useMemo(() => {
     if (notePaths.length === 0) return [];
@@ -208,6 +224,8 @@ export const Notes: FC = () => {
     recentPaths: validRecentPaths,
     sidebarCollapsed,
     onToggleSidebar: () => setSidebarCollapsed(value => !value),
+    twoColumns,
+    onToggleColumns: () => setTwoColumns(value => !value),
   };
   const hasSplit = panes.length > 1;
   const renderPane = (owner: Pane, index: number) => {

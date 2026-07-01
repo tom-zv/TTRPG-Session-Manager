@@ -102,10 +102,7 @@ export function openNoteInPane(
 }
 
 export function openBlankTab(state: NotesWorkspaceState, paneId: string): NotesWorkspaceState {
-  const pane = findPane(state, paneId);
-  if (!pane) return state;
-  const existing = pane.tabs.find(tab => tab.path === null);
-  if (existing) return activateTab(state, paneId, existing.id);
+  if (!findPane(state, paneId)) return state;
 
   const tab: NoteTab = { id: `tab-${state.nextId}`, path: null };
   return {
