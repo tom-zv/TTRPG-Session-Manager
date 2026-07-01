@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type SetStateAction } from "react";
 import {
   FiAlertTriangle,
   FiBookOpen,
@@ -18,13 +18,14 @@ import { useLocation } from "react-router-dom";
 import { formatActionMarker, formatLinkCloseMarker } from "shared/domain/notes/actionMarker.js";
 import { listHeadings, scanActions, type FoundAction, type MarkerProblem } from "shared/domain/notes/actionScanner.js";
 import type { NoteAction } from "shared/domain/notes/types.js";
-import type { NoteDTO } from "shared/DTO/notes/types.js";
 import { useAuth } from "src/app/contexts/AuthContext.js";
 import { Badge } from "src/components/Badge/Badge.js";
 import { Button } from "src/components/Button/Button.js";
 import { NOTE_KEYS } from "../api/query/keys.js";
 import { useNote } from "../api/query/useNoteQueries.js";
+import { isNoteDraftDirty } from "../hooks/useNoteDraft.js";
 import { useNoteEdits, type EditStatus } from "../hooks/useNoteEdits.js";
+import { startNoteEdit, type ActionEditFailure, type NoteEditSession, type NoteTabSessionControl } from "../services/noteTabSession.js";
 import { ActionDialog } from "./ActionDialog/ActionDialog.js";
 import { NoteEditor } from "./NoteEditor/NoteEditor.js";
 import styles from "./Notes.module.css";
@@ -42,6 +43,7 @@ interface NoteViewProps {
   isVisible?: boolean;
   /** Told when the editor starts or stops holding changes that are not saved. */
   onUnsavedChange?: (hasUnsavedChanges: boolean) => void;
+  tabSession?: NoteTabSessionControl;
 }
 
 /** An open action dialog, with the note version its offset or target was read from. */
@@ -49,13 +51,6 @@ type DialogState = { path: string; hash: string } & (
   | { offset: number }
   | { target: FoundAction | MarkerProblem }
 );
-
-interface Failure {
-  path: string;
-  error: NonNullable<EditStatus["error"]>;
-  /** The action the GM wrote and that was not saved, as marker text. */
-  unsaved?: string;
-}
 
 /** A link's own label is optional: its phrase is the label when it has none. */
 function dialogAction(target: FoundAction, content: string): { initial: NoteAction; labelOptional: boolean } {
@@ -90,12 +85,20 @@ export function NoteView({
   onToggleSidebar,
   isVisible = true,
   onUnsavedChange,
+  tabSession,
 }: NoteViewProps) {
   const titleRef = useRef<HTMLHeadingElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const isActive = useLocation().pathname === "/notes" && isVisible;
-  const [unsaved, setUnsaved] = useState(false);
-  const [outlineOpen, setOutlineOpen] = useState(true);
+  const [localEdit, setLocalEdit] = useState<NoteEditSession | null>(null);
+  const editSession = tabSession ? tabSession.state.edit : localEdit;
+  const updateEdit = tabSession?.updateEdit ?? setLocalEdit;
+  const currentEdit = editSession?.path === path ? editSession : null;
+  if (localEdit && !currentEdit) setLocalEdit(null);
+  const unsaved = currentEdit !== null && isNoteDraftDirty(currentEdit.draft);
+  const [localOutlineOpen, setLocalOutlineOpen] = useState(true);
+  const outlineOpen = tabSession?.state.outlineOpen ?? localOutlineOpen;
+  const toggleOutline = tabSession?.toggleOutline ?? (() => setLocalOutlineOpen(open => !open));
   const [twoColumns, setTwoColumns] = useState(() => {
     try {
       return localStorage.getItem(READER_COLUMNS_KEY) === "2";
@@ -133,19 +136,31 @@ export function NoteView({
   const queryClient = useQueryClient();
   const editable = useAuth().currentUser?.isGm === true;
   const [dialog, setDialog] = useState<DialogState | null>(null);
-  const [failure, setFailure] = useState<Failure | null>(null);
+  const [localFailure, setLocalFailure] = useState<ActionEditFailure | null>(null);
+  const failure = tabSession ? tabSession.state.failure : localFailure;
+  const setFailure = tabSession?.updateFailure ?? setLocalFailure;
   const edits = useNoteEdits(dialog?.path ?? path, dialog?.hash ?? note.data?.hash);
 
-  /** The note as it was when Edit was pressed; non-null while editing. */
-  const [editSession, setEditSession] = useState<NoteDTO | null>(null);
-  if (editSession && editSession.path !== path) setEditSession(null);
-  // The editor stays open, with its draft, when the note can no longer be read.
-  const editorNote = editSession && editSession.path === path ? note.data ?? editSession : null;
+  const editId = currentEdit?.id;
+  const updateCurrentEdit = useCallback((update: SetStateAction<NoteEditSession>) => {
+    updateEdit(current => current && current.id === editId
+      ? (typeof update === "function" ? update(current) : update)
+      : current);
+  }, [editId, updateEdit]);
+  const closeEditor = () => {
+    updateEdit(current => current?.id === editId ? null : current);
+    if (bodyRef.current?.contains(document.activeElement)) titleRef.current?.focus();
+  };
 
-  const reportUnsaved = useCallback((value: boolean) => {
-    setUnsaved(value);
-    onUnsavedChange?.(value);
-  }, [onUnsavedChange]);
+  useLayoutEffect(() => onUnsavedChange?.(unsaved), [onUnsavedChange, unsaved]);
+  useLayoutEffect(() => () => onUnsavedChange?.(false), [onUnsavedChange]);
+
+  const readerPosition = tabSession?.reader;
+  const hasNote = note.data !== undefined;
+  useLayoutEffect(() => {
+    const body = bodyRef.current;
+    if (isActive && hasNote && !editId && body) readerPosition?.restore(body);
+  }, [editId, hasNote, isActive, path, readerPosition]);
 
   // Leaving the note closes its dialog: it must not float over another note or page.
   if (dialog && (!isActive || dialog.path !== path)) setDialog(null);
@@ -208,7 +223,7 @@ export function NoteView({
     [notePaths],
   );
 
-  const isReading = !editorNote && Boolean(note.data) && !note.isError;
+  const isReading = !currentEdit && Boolean(note.data) && !note.isError;
   const showColumnsToggle = isReading && readerIsWide;
   const showOutlineToggle = isReading && noteMeta.headings.length >= 2;
   const showOutline = showOutlineToggle && outlineOpen;
@@ -282,7 +297,7 @@ export function NoteView({
               )}
               <div className={styles.titleRow}>
                 <h2 tabIndex={-1} ref={titleRef}>{noteTitleOf(path)}</h2>
-                {!editorNote && noteMeta.actionCount > 0 && (
+                {!currentEdit && noteMeta.actionCount > 0 && (
                   <Badge tone="accent" appearance="soft" className={styles.cueBadge}>
                     <FiZap aria-hidden="true" />
                     {noteMeta.actionCount} {noteMeta.actionCount === 1 ? "cue" : "cues"}
@@ -293,7 +308,7 @@ export function NoteView({
           </div>
 
           <div className={styles.readerHeaderActions}>
-            {editable && !editorNote && (
+            {editable && !currentEdit && (
               <>
                 <Button
                   size="sm"
@@ -309,7 +324,7 @@ export function NoteView({
                   size="sm"
                   icon={<FiEdit3 aria-hidden="true" />}
                   disabled={!note.data || note.isError || edits.pending}
-                  onClick={() => note.data && setEditSession(note.data)}
+                  onClick={() => note.data && updateEdit(startNoteEdit(note.data))}
                 >
                   Edit
                 </Button>
@@ -339,7 +354,7 @@ export function NoteView({
                 aria-label={outlineOpen ? "Hide note outline" : "Show note outline"}
                 aria-pressed={outlineOpen}
                 title={outlineOpen ? "Hide outline panel" : "Show outline panel"}
-                onClick={() => setOutlineOpen(value => !value)}
+                onClick={toggleOutline}
               >
                 <FiList aria-hidden="true" />
                 <span>Outline</span>
@@ -365,16 +380,25 @@ export function NoteView({
       )}
 
       <div className={styles.readerStage}>
-        <div ref={observeBody} className={styles.documentBody} key={path} data-editing={Boolean(editorNote)}>
-          {editorNote ? (
+        <div
+          ref={observeBody}
+          className={styles.documentBody}
+          key={path}
+          data-editing={Boolean(currentEdit)}
+          onScroll={event => {
+            if (isActive && path !== null && !currentEdit) readerPosition?.remember(event.currentTarget);
+          }}
+        >
+          {currentEdit ? (
             <>
               {note.isError && <p className={styles.error} role="alert">{note.error.message}</p>}
               <NoteEditor
-                key={editorNote.path}
-                note={editorNote}
+                key={currentEdit.path}
+                note={note.data}
+                session={currentEdit}
+                updateSession={updateCurrentEdit}
                 isVisible={isVisible}
-                onClose={() => { setEditSession(null); titleRef.current?.focus(); }}
-                onUnsavedChange={reportUnsaved}
+                onClose={closeEditor}
               />
             </>
           ) : path === null ? (
