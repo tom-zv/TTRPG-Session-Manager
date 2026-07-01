@@ -122,14 +122,14 @@ export function useNotesWorkspace(dirtyTabIds: ReadonlySet<string> = new Set()) 
   };
 
   /** Open a note in a pane (the active one by default). `replace-active` is the plain click. */
-  const openNote = (path: string, mode: OpenMode = "replace-active", paneId?: string) => {
+  const openNote = (path: string, mode: OpenMode = "replace-active", paneId?: string, toIndex?: number) => {
     const current = latest.current;
     const pane = current.panes.find(p => p.id === (paneId ?? current.activePaneId));
     if (!pane) return;
     const replaced = pane.tabs.find(tab => tab.id === pane.activeTabId);
     const replacesDraft = mode === "replace-active" && !findTabByPath(pane, path) && hasDraft(replaced);
     if (replacesDraft && !confirmDiscard()) return;
-    commit(s => openNoteInPane(s, pane.id, path, mode));
+    commit(s => openNoteInPane(s, pane.id, path, mode, toIndex));
   };
 
   const closeNoteTab = (paneId: string, tabId: string) => {
@@ -155,7 +155,8 @@ export function useNotesWorkspace(dirtyTabIds: ReadonlySet<string> = new Set()) 
     splitWithNote: (targetPaneId: string, side: SplitSide, path: string) =>
       commit(s => splitPaneWithNote(s, targetPaneId, side, path)),
     activatePane: (paneId: string) => commit(s => activatePane(s, paneId), true),
-    activateTab: (paneId: string, tabId: string) => commit(s => activateTab(s, paneId, tabId)),
+    /** Select a tab; `replace` keeps keyboard scrubbing through tabs to one history entry. */
+    activateTab: (paneId: string, tabId: string, replace = false) => commit(s => activateTab(s, paneId, tabId), replace),
     closeTab: closeNoteTab,
     closePane: closeNotePane,
     reorderTab: (paneId: string, fromIndex: number, toIndex: number) =>

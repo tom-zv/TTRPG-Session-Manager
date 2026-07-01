@@ -78,6 +78,7 @@ export function openNoteInPane(
   paneId: string,
   path: string,
   mode: OpenMode,
+  toIndex?: number,
 ): NotesWorkspaceState {
   const pane = findPane(state, paneId);
   if (!pane) return state;
@@ -88,7 +89,10 @@ export function openNoteInPane(
   // Filling a blank keeps its id. Replacing a note gets a fresh editor.
   const fillsBlank = replaced?.path === null;
   const tab: NoteTab = { id: fillsBlank ? replaced.id : `tab-${state.nextId}`, path };
-  const tabs = replaced ? pane.tabs.map(t => (t.id === replaced.id ? tab : t)) : [...pane.tabs, tab];
+  const index = clamp(toIndex ?? pane.tabs.length, 0, pane.tabs.length);
+  const tabs = replaced
+    ? pane.tabs.map(t => (t.id === replaced.id ? tab : t))
+    : [...pane.tabs.slice(0, index), tab, ...pane.tabs.slice(index)];
   return {
     ...state,
     activePaneId: paneId,

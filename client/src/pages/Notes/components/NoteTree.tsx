@@ -12,6 +12,7 @@ import {
 import { MdExpandMore } from "react-icons/md";
 import type { NoteTreeEntryDTO } from "shared/DTO/notes/types.js";
 import { Button } from "src/components/Button/Button.js";
+import { NOTE_PATH_MIME } from "../services/noteDrag.js";
 import styles from "./Notes.module.css";
 
 type Folder = {
@@ -141,6 +142,11 @@ export function NoteTree({
           className={styles.noteButton}
           aria-label={folder ? `${name}, ${folder}` : undefined}
           aria-current={isSelected ? "true" : undefined}
+          draggable
+          onDragStart={event => {
+            event.dataTransfer.setData(NOTE_PATH_MIME, path);
+            event.dataTransfer.effectAllowed = "copy";
+          }}
           onClick={event => {
             if (onOpenNewTab && (event.ctrlKey || event.metaKey)) onOpenNewTab(path);
             else onSelect(path);
