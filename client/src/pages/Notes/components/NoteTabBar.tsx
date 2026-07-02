@@ -1,10 +1,10 @@
 import { useId, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
-import { FiChevronDown, FiColumns, FiFileText, FiPlus, FiX } from "react-icons/fi";
+import { FiArrowLeft, FiArrowRight, FiChevronDown, FiColumns, FiFileText, FiPlus, FiX } from "react-icons/fi";
 import { useLocation } from "react-router-dom";
 import { Button } from "src/components/Button/Button.js";
 import { Popover } from "src/components/Popover/Popover.js";
 import { allowNoteDrop, NOTE_TAB_MIME, readNoteDragPayload, type NoteDragPayload } from "../services/noteDrag.js";
-import type { NotePane } from "../services/workspaceState.js";
+import type { NoteHistoryDirection, NotePane } from "../services/workspaceState.js";
 import styles from "./Notes.module.css";
 
 const COMPACT_TAB_BAR_WIDTH = 320;
@@ -17,6 +17,7 @@ interface NoteTabBarProps {
   dirtyTabIds: ReadonlySet<string>;
   /** `replace` is set for keyboard selection, which should not add a history entry per tab. */
   onSelectTab: (tabId: string, replace?: boolean) => void;
+  onNavigateHistory: (direction: NoteHistoryDirection) => void;
   onCloseTab: (tabId: string) => void;
   onNewTab: () => void;
   onNoteDrop: (payload: NoteDragPayload, toIndex: number) => void;
@@ -26,7 +27,7 @@ interface NoteTabBarProps {
 }
 
 export function NoteTabBar({
-  pane, dirtyTabIds, onSelectTab, onCloseTab, onNewTab, isActivePane, onSplitRight, onClosePane, onNoteDrop,
+  pane, dirtyTabIds, onSelectTab, onNavigateHistory, onCloseTab, onNewTab, isActivePane, onSplitRight, onClosePane, onNoteDrop,
 }: NoteTabBarProps) {
   const tabBar = useRef<HTMLDivElement>(null);
   const activeTab = useRef<HTMLButtonElement>(null);
@@ -39,6 +40,7 @@ export function NoteTabBar({
   const [overflowing, setOverflowing] = useState(false);
   const [overflowOpen, setOverflowOpen] = useState(false);
   const [dropIndex, setDropIndex] = useState<number | null>(null);
+  const selectedTab = pane.tabs.find(tab => tab.id === pane.activeTabId);
   const showOverflow = compact || overflowing;
   if (overflowOpen && (!isNotesPage || !showOverflow)) setOverflowOpen(false);
 
@@ -134,6 +136,30 @@ export function NoteTabBar({
       onDragEnd={() => setDropIndex(null)}
       onDrop={onDrop}
     >
+      <div className={styles.tabHistory} role="group" aria-label="Active tab history">
+        <Button
+          variant="ghost"
+          size="sm"
+          iconOnly
+          icon={<FiArrowLeft aria-hidden="true" />}
+          aria-label="Back"
+          title="Back in this tab"
+          disabled={!selectedTab?.back.length}
+          data-keep-active-pane
+          onClick={() => onNavigateHistory("back")}
+        />
+        <Button
+          variant="ghost"
+          size="sm"
+          iconOnly
+          icon={<FiArrowRight aria-hidden="true" />}
+          aria-label="Forward"
+          title="Forward in this tab"
+          disabled={!selectedTab?.forward.length}
+          data-keep-active-pane
+          onClick={() => onNavigateHistory("forward")}
+        />
+      </div>
       <div
         className={styles.tabList}
         ref={tabList}

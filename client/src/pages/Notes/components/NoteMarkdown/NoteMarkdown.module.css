@@ -646,3 +646,18 @@
     break-inside: avoid;
   }
 }
+
+@supports (column-wrap: wrap) and (column-height: 100cqb) {
+  @container note-reader (min-width: 46rem) {
+    [data-columns="2"] > .markdown {
+      column-height: 100cqb;
+      column-wrap: wrap;
+      column-fill: auto;
+      row-gap: var(--spacing-2xl);
+    }
+
+    [data-columns="2"] > .markdown .sectionHeading:has(> h1) {
+      column-span: none;
+    }
+  }
+}

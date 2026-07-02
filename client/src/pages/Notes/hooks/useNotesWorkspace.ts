@@ -14,6 +14,8 @@ import {
   openNoteInPane,
   reorderTab,
   splitPaneWithNote,
+  stepNoteHistory,
+  type NoteHistoryDirection,
   type NotesWorkspaceState,
   type NoteTab,
   type OpenMode,
@@ -132,6 +134,14 @@ export function useNotesWorkspace(dirtyTabIds: ReadonlySet<string> = new Set()) 
     commit(s => openNoteInPane(s, pane.id, path, mode, toIndex));
   };
 
+  const navigateNoteHistory = (paneId: string, direction: NoteHistoryDirection) => {
+    const current = latest.current;
+    const pane = current.panes.find(p => p.id === paneId);
+    const tab = pane?.tabs.find(t => t.id === pane.activeTabId);
+    if (!tab?.[direction].length || (hasDraft(tab) && !confirmDiscard())) return;
+    commit(s => stepNoteHistory(s, paneId, direction), true);
+  };
+
   const closeNoteTab = (paneId: string, tabId: string) => {
     const tab = latest.current.panes.find(pane => pane.id === paneId)?.tabs.find(tab => tab.id === tabId);
     if (hasDraft(tab) && !confirmDiscard()) return;
@@ -151,6 +161,7 @@ export function useNotesWorkspace(dirtyTabIds: ReadonlySet<string> = new Set()) 
     /** The note shown in the active pane, which `?note=` mirrors. */
     activePath,
     openNote,
+    navigateNoteHistory,
     openBlankTab: (paneId?: string) => commit(s => openBlankTab(s, paneId ?? s.activePaneId)),
     splitWithNote: (targetPaneId: string, side: SplitSide, path: string) =>
       commit(s => splitPaneWithNote(s, targetPaneId, side, path)),

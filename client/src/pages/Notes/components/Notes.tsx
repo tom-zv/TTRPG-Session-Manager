@@ -103,6 +103,7 @@ export const Notes: FC = () => {
   });
   const [recentPaths, setRecentPaths] = useState<string[]>(readRecentPaths);
   const workspace = useNotesWorkspace(dirtyTabIds);
+  const { navigateNoteHistory } = workspace;
   const { panes, activePaneId } = workspace.state;
   const openTabIds = useMemo(() => isGm ? panes.flatMap(pane => pane.tabs.map(tab => tab.id)) : [], [isGm, panes]);
   if (openTabIds.length !== tabSessions.size || openTabIds.some(id => !tabSessions.has(id))) {
@@ -124,6 +125,18 @@ export const Notes: FC = () => {
   const wasEnabled = useRef(false);
   const notes = tree.data?.notes;
   const notePaths = useMemo(() => notes?.map(note => note.path) ?? [], [notes]);
+
+  useEffect(() => {
+    if (!enabled) return;
+    const onSideButton = (event: MouseEvent) => {
+      if (!event.cancelable || (event.button !== 3 && event.button !== 4)) return;
+      // Chromium handles browser history on an unhandled mouse release.
+      event.preventDefault();
+      navigateNoteHistory(activePaneId, event.button === 3 ? "back" : "forward");
+    };
+    window.addEventListener("mouseup", onSideButton, true);
+    return () => window.removeEventListener("mouseup", onSideButton, true);
+  }, [activePaneId, enabled, navigateNoteHistory]);
 
   useEffect(() => {
     if (enabled && !wasEnabled.current) void refresh();
@@ -241,6 +254,7 @@ export const Notes: FC = () => {
         isActivePane={hasSplit ? owner.id === activePaneId : undefined}
         onActivatePane={() => workspace.activatePane(owner.id)}
         onSelectTab={(tabId, replace) => workspace.activateTab(owner.id, tabId, replace)}
+        onNavigateHistory={direction => navigateNoteHistory(owner.id, direction)}
         onCloseTab={tabId => workspace.closeTab(owner.id, tabId)}
         onNewTab={() => workspace.openBlankTab(owner.id)}
         canSplitOnDrop={() => panes.length < MAX_NOTE_PANES && !window.matchMedia(NARROW_PANES_QUERY).matches}

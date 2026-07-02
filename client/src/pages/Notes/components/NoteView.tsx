@@ -14,7 +14,7 @@ import {
 import { LuNewspaper } from "react-icons/lu";
 import { useLocation } from "react-router-dom";
 import { formatActionMarker, formatLinkCloseMarker } from "shared/domain/notes/actionMarker.js";
-import { listHeadings, scanActions, type FoundAction, type MarkerProblem } from "shared/domain/notes/actionScanner.js";
+import { scanActions, type FoundAction, type MarkerProblem } from "shared/domain/notes/actionScanner.js";
 import type { NoteAction } from "shared/domain/notes/types.js";
 import { useAuth } from "src/app/contexts/AuthContext.js";
 import { Badge } from "src/components/Badge/Badge.js";
@@ -47,11 +47,17 @@ interface NoteViewProps {
   tabSession?: NoteTabSessionControl;
 }
 
+type DialogTarget = { offset: number; headingLabel: string } | { target: FoundAction | MarkerProblem };
+
 /** An open action dialog, with the note version its offset or target was read from. */
-type DialogState = { path: string; hash: string } & (
-  | { offset: number }
-  | { target: FoundAction | MarkerProblem }
-);
+type DialogState = { path: string; hash: string } & DialogTarget;
+
+interface OutlineHeading {
+  line: string;
+  label: string;
+  level: number;
+  children: OutlineHeading[];
+}
 
 /** A link's own label is optional: its phrase is the label when it has none. */
 function dialogAction(target: FoundAction, content: string): { initial: NoteAction; labelOptional: boolean } {
@@ -61,13 +67,41 @@ function dialogAction(target: FoundAction, content: string): { initial: NoteActi
   return { initial: { ...target.action, label }, labelOptional: true };
 }
 
-function cleanHeadingLabel(raw: string): string {
-  return raw
-    .replace(/%%ttrpg[\s\S]*?%%/g, "")
-    .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, "$2")
-    .replace(/\[\[([^\]]+)\]\]/g, "$1")
-    .replace(/[*_`~]/g, "")
-    .trim();
+function readOutline(container: HTMLElement) {
+  const sections: OutlineHeading[] = [];
+  const parents: OutlineHeading[] = [];
+  const headings = container.querySelectorAll<HTMLHeadingElement>("[data-heading-label]");
+  let count = 0;
+  for (const target of headings) {
+    const { headingLabel: label, headingLine: line } = target.dataset;
+    if (!label || !line) continue;
+    const level = Number(target.tagName.slice(1));
+    const heading: OutlineHeading = { line, label, level, children: [] };
+    while (parents.length && parents[parents.length - 1].level >= level) parents.pop();
+    (parents.at(-1)?.children ?? sections).push(heading);
+    parents.push(heading);
+    count++;
+  }
+  return { sections, count };
+}
+
+function OutlineList({ headings, onSelect }: { headings: OutlineHeading[]; onSelect: (line: string) => void }) {
+  return (
+    <ul className={styles.outlineList}>
+      {headings.map(({ line, label, children }) => (
+        <li key={line}>
+          <button
+            type="button"
+            className={styles.outlineItem}
+            onClick={() => onSelect(line)}
+          >
+            {label}
+          </button>
+          {children.length > 0 && <OutlineList headings={children} onSelect={onSelect} />}
+        </li>
+      ))}
+    </ul>
+  );
 }
 
 const noteTitleOf = (notePath: string) => notePath.split("/").at(-1)?.replace(/\.md$/, "") ?? notePath;
@@ -97,10 +131,12 @@ export function NoteView({
   if (localEdit && !currentEdit) setLocalEdit(null);
   const unsaved = currentEdit !== null && isNoteDraftDirty(currentEdit.draft);
   const [localOutlineOpen, setLocalOutlineOpen] = useState(true);
+  const [outline, setOutline] = useState<{ sections: OutlineHeading[]; count: number }>({ sections: [], count: 0 });
   const outlineOpen = tabSession?.state.outlineOpen ?? localOutlineOpen;
   const toggleOutline = tabSession?.toggleOutline ?? (() => setLocalOutlineOpen(open => !open));
   // A draft with changes keeps its own text: activating the page or Refresh does not read the note.
   const note = useNote(path, { enabled: isActive && !unsaved });
+  const isReading = !currentEdit && Boolean(note.data) && !note.isError;
   const queryClient = useQueryClient();
   const editable = useAuth().currentUser?.isGm === true;
   const [dialog, setDialog] = useState<DialogState | null>(null);
@@ -135,10 +171,17 @@ export function NoteView({
     if (isActive && hasNote && !editId && body) readerPosition?.restore(body);
   }, [editId, hasNote, isActive, path, readerPosition]);
 
+  const updateOutline = useCallback((sheet: HTMLDivElement) => setOutline(readOutline(sheet)), []);
+
+  const scrollToHeading = (line: string) => {
+    const target = bodyRef.current?.querySelector(`[data-heading-line="${line}"]`);
+    target?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
   // Leaving the note closes its dialog: it must not float over another note or page.
   if (dialog && (!isActive || dialog.path !== path)) setDialog(null);
 
-  const open = (at: { offset: number } | { target: FoundAction | MarkerProblem }) => {
+  const open = (at: DialogTarget) => {
     if (note.data) setDialog({ path: note.data.path, hash: note.data.hash, ...at });
   };
 
@@ -181,20 +224,10 @@ export function NoteView({
     ? dialogAction(dialog.target, note.data.content)
     : null;
 
-  const noteMeta = useMemo(() => {
-    if (!note.data) return { headings: [], actionCount: 0, minLevel: 1 };
-    const headings = listHeadings(note.data.content)
-      .map(heading => ({ ...heading, label: cleanHeadingLabel(heading.text) }))
-      .filter(heading => heading.label.length > 0);
-    const minLevel = headings.reduce((min, heading) => Math.min(min, heading.level), 6);
-    const actionCount = scanActions(note.data.content).actions.length;
-    return { headings, actionCount, minLevel };
-  }, [note.data]);
-
-  const dialogHeadingLabel = dialog && "offset" in dialog
-    ? noteMeta.headings.find(heading => heading.insertOffset === dialog.offset)?.label
+  const actionCount = useMemo(() => note.data ? scanActions(note.data.content).actions.length : 0, [note.data]);
+  const dialogSubtitle = dialog && "offset" in dialog && dialog.headingLabel
+    ? `Under ${dialog.headingLabel}`
     : undefined;
-  const dialogSubtitle = dialogHeadingLabel ? `Under ${dialogHeadingLabel}` : undefined;
   const dialogLinkText = dialog && "target" in dialog && "form" in dialog.target && dialog.target.wrapped && note.data
     ? note.data.content.slice(dialog.target.wrapped.start, dialog.target.wrapped.end).trim()
     : undefined;
@@ -204,10 +237,9 @@ export function NoteView({
     [notePaths],
   );
 
-  const isReading = !currentEdit && Boolean(note.data) && !note.isError;
   const showEdit = editable && !currentEdit;
   const showColumnsToggle = isReading && onToggleColumns !== undefined;
-  const showOutlineToggle = isReading && noteMeta.headings.length >= 2;
+  const showOutlineToggle = isReading && outline.count >= 2;
   const showOutline = showOutlineToggle && outlineOpen;
   const readerActions: NoteReaderAction[] = [
     ...(showEdit ? [{
@@ -235,11 +267,6 @@ export function NoteView({
     }] : []),
   ];
 
-  const scrollToHeading = (line: number) => {
-    const target = bodyRef.current?.querySelector<HTMLElement>(`[data-heading-line="${line}"]`);
-    target?.scrollIntoView?.({ behavior: "smooth", block: "start" });
-  };
-
   const documentFolder = path === null ? "" : noteFolderOf(path).replaceAll("/", " › ");
   const documentFilename = path === null ? "" : noteTitleOf(path);
   const documentName = documentFolder ? `${documentFolder} › ${documentFilename}` : documentFilename;
@@ -266,10 +293,10 @@ export function NoteView({
               <span className={styles.documentFilename}>{documentFilename}</span>
             </h2>
           )}
-          {!currentEdit && noteMeta.actionCount > 0 && (
+          {!currentEdit && actionCount > 0 && (
             <Badge appearance="outline" className={styles.cueBadge}>
               <FiZap aria-hidden="true" />
-              {noteMeta.actionCount} {noteMeta.actionCount === 1 ? "cue" : "cues"}
+              {actionCount} {actionCount === 1 ? "cue" : "cues"}
             </Badge>
           )}
         </div>
@@ -420,7 +447,8 @@ export function NoteView({
                 assetPaths={assetPaths}
                 editable={editable}
                 editsDisabled={edits.pending}
-                onAddAction={offset => open({ offset })}
+                onRendered={updateOutline}
+                onAddAction={(offset, headingLabel) => open({ offset, headingLabel })}
                 onEditAction={target => open({ target })}
                 onDeleteAction={target => void remove(target)}
               />
@@ -431,22 +459,7 @@ export function NoteView({
         {showOutline && (
           <nav className={styles.outlineRail} aria-label="On this page">
             <p className={styles.outlineTitle}>On this page</p>
-            <ul className={styles.outlineList}>
-              {noteMeta.headings.map(heading => {
-                const depth = Math.min(heading.level - noteMeta.minLevel, 3);
-                return (
-                  <li key={heading.line} data-depth={depth}>
-                    <button
-                      type="button"
-                      className={styles.outlineItem}
-                      onClick={() => scrollToHeading(heading.line)}
-                    >
-                      {heading.label}
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
+            <OutlineList headings={outline.sections} onSelect={scrollToHeading} />
           </nav>
         )}
       </div>
