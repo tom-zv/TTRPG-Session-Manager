@@ -349,6 +349,171 @@
   text-align: center;
 }
 
+/* ===== New note and Find ===== */
+.newNoteForm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  padding: var(--spacing-sm);
+  border: 1px solid var(--border-color-dark);
+  border-radius: var(--radius-md);
+  background: var(--bg-primary);
+}
+
+.newNoteField {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-medium);
+}
+
+.newNoteField select,
+.newNoteField input {
+  height: var(--control-h-sm);
+  font-size: var(--fs-sm);
+}
+
+.newNotePath,
+.newNoteError,
+.findHint {
+  margin: 0;
+  font-size: var(--fs-xs);
+  overflow-wrap: anywhere;
+}
+
+.newNotePath,
+.findHint {
+  color: var(--text-tertiary);
+}
+
+.findHint {
+  padding: 0 var(--spacing-xs);
+}
+
+.newNoteError {
+  color: var(--danger-text);
+}
+
+.newNoteActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--spacing-xs);
+}
+
+.findPanel {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  gap: var(--spacing-xs);
+}
+
+.findError,
+.findPartial {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  margin: 0;
+  padding: var(--spacing-xs);
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-xs);
+}
+
+.findError {
+  background: rgba(var(--danger-rgb), 0.12);
+  color: var(--danger-text);
+}
+
+.findError > span {
+  flex: 1;
+}
+
+.findPartial {
+  background: rgba(var(--warning-rgb), 0.12);
+  color: var(--text-secondary);
+}
+
+.findError svg,
+.findPartial svg {
+  flex-shrink: 0;
+}
+
+.findResults {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  padding-bottom: var(--spacing-md);
+}
+
+.findHit {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--spacing-xs) var(--spacing-sm);
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+
+.findHit:hover {
+  background: var(--bg-hover);
+}
+
+.findHit[aria-selected="true"] {
+  background: var(--selected-bg);
+  color: var(--text-primary);
+}
+
+.findHitHead {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+}
+
+.findHitTitle {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  font-weight: var(--fw-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.findHitLine {
+  flex-shrink: 0;
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+}
+
+.findHitExcerpt {
+  padding-left: 1.3rem;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  overflow-wrap: anywhere;
+}
+
+/* A passage revealed from Find. */
+@keyframes revealPassage {
+  from {
+    background-color: rgba(var(--accent-primary-rgb), 0.28);
+  }
+
+  to {
+    background-color: transparent;
+  }
+}
+
+.documentBody [data-revealed] {
+  border-radius: var(--radius-sm);
+  animation: revealPassage 1.6s ease-out;
+}
+
 /* ===== Document Reader Pane ===== */
 .tabWorkspace {
   --notes-tab-bar-height: calc(var(--control-h-sm) + 2 * var(--spacing-xs));

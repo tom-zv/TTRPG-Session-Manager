@@ -905,3 +905,314 @@ test("At 768 pixels panes switch without losing an editor draft or the result of
   expect(screen.getAllByRole("tablist")).toHaveLength(2);
   expect(pane(1).getByRole("textbox", { name: "Note text" })).toHaveValue(draft);
 });
+
+/** A vault the create tests can add to: POST /note answers from `refuse` first, then creates. */
+function creatableVault(initial: string[] = [overview, atlas]) {
+  const state = {
+    paths: [...initial],
+    contents: new Map<string, string>([[overview, "Original."], [atlas, "The atlas."]]),
+    created: [] as string[],
+    refuse: [] as Array<{ status: number; message: string }>,
+  };
+  server.use(
+    http.get("/api/notes/tree", () => json({ ...tree, notes: state.paths.map(path => ({ path })) })),
+    http.get("/api/notes/note", ({ request }) => {
+      const path = new URL(request.url).searchParams.get("path")!;
+      return json(noteDto(path, state.contents.get(path) ?? ""));
+    }),
+    http.post("/api/notes/note", async ({ request }) => {
+      const { path } = await request.json() as { path: string };
+      const refusal = state.refuse.shift();
+      if (refusal) return apiError(refusal.status, refusal.message);
+      if (state.paths.includes(path)) return apiError(409, "Note already exists");
+      state.paths.push(path);
+      state.contents.set(path, "");
+      state.created.push(path);
+      return json(noteDto(path, ""), 201);
+    }),
+  );
+  return state;
+}
+
+const newNoteForm = () => within(screen.getByRole("form", { name: "New note" }));
+const loadedVault = async () => within(await screen.findByRole("region", { name: "Vault notes" }));
+
+test("New note from a blank tab creates the file in the chosen folder, lists it and opens it ready to type.", async () => {
+  const user = userEvent.setup();
+  const vaultState = creatableVault();
+  renderNotes();
+  await (await loadedVault()).findByRole("button", { name: "Overview" });
+
+  await user.click(vault().getByRole("button", { name: "New note…" }));
+  const form = newNoteForm();
+  expect(form.getByRole("combobox", { name: "Folder" })).toHaveValue("");
+  await user.selectOptions(form.getByRole("combobox", { name: "Folder" }), "Campaign");
+  await user.type(form.getByRole("textbox", { name: "Name" }), "Finals");
+  await user.click(form.getByRole("button", { name: "Create" }));
+
+  const editor = await screen.findByRole("textbox", { name: "Note text" });
+  expect(vaultState.created).toEqual(["Campaign/Finals.md"]);
+  expect(editor).toHaveValue("");
+  expect(editor).toHaveFocus();
+  expect(currentUrl()).toBe(noteUrl("Campaign/Finals.md"));
+  expect(await vault().findByRole("button", { name: "Finals" })).toHaveAttribute("aria-current", "true");
+  expect(screen.queryByRole("form", { name: "New note" })).toBeNull();
+
+  await user.type(editor, "Round one");
+  expect(editor).toHaveValue("Round one");
+});
+
+test("A refused name stays in the field to correct, the corrected note opens in the same tab, and Back returns.", async () => {
+  const user = userEvent.setup();
+  const vaultState = creatableVault();
+  renderNotes(noteUrl(atlas));
+  expect(await screen.findByText("The atlas.")).toBeVisible();
+
+  await user.click(vault().getByRole("button", { name: "New note…" }));
+  // The open note's folder is the default.
+  expect(newNoteForm().getByRole("combobox", { name: "Folder" })).toHaveValue("Campaign");
+  await user.selectOptions(newNoteForm().getByRole("combobox", { name: "Folder" }), "");
+  const name = newNoteForm().getByRole("textbox", { name: "Name" });
+  await user.type(name, "Overview.md");
+  await user.click(newNoteForm().getByRole("button", { name: "Create" }));
+
+  expect(await newNoteForm().findByRole("alert")).toHaveTextContent("Note already exists");
+  expect(name).toHaveValue("Overview.md");
+  expect(currentUrl()).toBe(noteUrl(atlas));
+  expect(vaultState.contents.get(overview)).toBe("Original.");
+
+  await user.clear(name);
+  await user.type(name, "Overview 2");
+  await user.click(newNoteForm().getByRole("button", { name: "Create" }));
+  expect(await screen.findByRole("textbox", { name: "Note text" })).toHaveValue("");
+  expect(vaultState.created).toEqual(["Overview 2.md"]);
+  expect(currentUrl()).toBe(noteUrl("Overview 2.md"));
+  expect(pane(1).getAllByRole("tab")).toHaveLength(1);
+
+  await user.click(pane(1).getByRole("button", { name: "Back" }));
+  expect(currentUrl()).toBe(noteUrl(atlas));
+  expect(await reader().findByText("The atlas.")).toBeVisible();
+  await user.click(pane(1).getByRole("button", { name: "Forward" }));
+  expect(currentUrl()).toBe(noteUrl("Overview 2.md"));
+});
+
+test("Declining to replace a dirty tab after creating keeps the draft and still lists the new note.", async () => {
+  const user = userEvent.setup();
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  try {
+    const vaultState = creatableVault();
+    renderNotes(noteUrl(overview));
+    const edit = await screen.findByRole("button", { name: "Edit" });
+    await waitFor(() => expect(edit).toBeEnabled());
+    await user.click(edit);
+    await user.type(screen.getByRole("textbox", { name: "Note text" }), " My draft.");
+
+    await user.click(vault().getByRole("button", { name: "New note…" }));
+    await user.type(newNoteForm().getByRole("textbox", { name: "Name" }), "Later");
+    await user.click(newNoteForm().getByRole("button", { name: "Create" }));
+
+    expect(await vault().findByRole("button", { name: "Later" })).toBeVisible();
+    expect(confirm).toHaveBeenCalledWith("Discard your unsaved changes to this note?");
+    expect(vaultState.created).toEqual(["Later.md"]);
+    expect(currentUrl()).toBe(noteUrl(overview));
+    expect(screen.getByRole("textbox", { name: "Note text" })).toHaveValue("Original. My draft.");
+  } finally {
+    confirm.mockRestore();
+  }
+});
+
+const longPath = "Prep/Finals.md";
+const longNote = [
+  "---",
+  "title: Finals",
+  "---",
+  "Intro before any heading.",
+  "",
+  "# Round one",
+  "",
+  ...Array.from({ length: 20 }, (_, index) => [`Filler paragraph ${index + 1}.`, ""]).flat(),
+  "## Round two",
+  "",
+  "The referee whistles twice.",
+].map((line, index) => line + (index % 3 === 0 ? "\r\n" : "\n")).join("");
+const refereeLine = 50;
+const roundTwoLine = 48;
+
+/** Serves the long note and answers each search from `answers` (by trimmed query). */
+function searchableVault(answers: Record<string, () => Response | Promise<Response>>) {
+  const searches: string[] = [];
+  server.use(
+    http.get("/api/notes/tree", () => json({ ...tree, notes: [...tree.notes, { path: longPath }] })),
+    http.get("/api/notes/note", ({ request }) => {
+      const path = new URL(request.url).searchParams.get("path")!;
+      return json(noteDto(path, path === longPath ? longNote : path === overview ? "Original." : `Text of ${path}`));
+    }),
+    http.get("/api/notes/search", ({ request }) => {
+      const query = new URL(request.url).searchParams.get("q")!;
+      searches.push(query);
+      return answers[query]?.() ?? json({ hits: [], truncated: false, skipped: 0 });
+    }),
+  );
+  return searches;
+}
+
+const hit = (path: string, line: number, excerpt: string) => ({ path, line, excerpt });
+const findPanel = () => within(screen.getByRole("region", { name: "Vault notes" }));
+
+/** Records which element each reader reveal scrolled to. */
+function watchReveals() {
+  const revealed: Element[] = [];
+  installLayoutApis();
+  const spy = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element, options) {
+    if (typeof options === "object" && options.block === "center") revealed.push(this);
+  });
+  return { revealed, restore: () => spy.mockRestore() };
+}
+
+test("Find sends nothing for one character, and Enter then a click reveal two passages in the same note.", async () => {
+  const user = userEvent.setup();
+  const { revealed, restore } = watchReveals();
+  try {
+    const searches = searchableVault({
+      referee: () => json({ hits: [hit(longPath, refereeLine, "The referee whistles twice.")], truncated: false, skipped: 0 }),
+      "round two": () => json({
+        hits: [hit(longPath, roundTwoLine, "## Round two"), hit(overview, 1, "Original.")],
+        truncated: false,
+        skipped: 0,
+      }),
+    });
+    renderNotes();
+    await user.click((await loadedVault()).getByRole("button", { name: "Find in notes" }));
+    const field = findPanel().getByRole("combobox", { name: "Find in notes" });
+    expect(field).toHaveFocus();
+
+    await user.type(field, " r ");
+    expect(await findPanel().findByText("Type at least 2 characters.")).toBeVisible();
+    await user.clear(field);
+    await user.type(field, "referee");
+    const option = await findPanel().findByRole("option", { name: /Finals.*referee whistles/ });
+    expect(option).toHaveAttribute("aria-selected", "true");
+    await user.keyboard("{Enter}");
+
+    await waitFor(() => expect(revealed).toHaveLength(1));
+    expect(revealed[0]).toHaveTextContent("The referee whistles twice.");
+    expect(revealed[0]).toHaveAttribute("data-source-line", String(refereeLine));
+    expect(currentUrl()).toBe(noteUrl(longPath));
+    expect(field).toHaveFocus();
+
+    await user.clear(field);
+    await user.type(field, "round two");
+    await findPanel().findByRole("option", { name: /Overview/ });
+    await user.keyboard("{ArrowDown}{ArrowUp}");
+    await user.click(findPanel().getByRole("option", { name: /Finals/ }));
+
+    await waitFor(() => expect(revealed).toHaveLength(2));
+    expect(revealed[1]).toHaveRole("heading");
+    expect(revealed[1]).toHaveTextContent("Round two");
+    expect(searches).toEqual(["referee", "round two"]);
+    expect(pane(1).getAllByRole("tab")).toHaveLength(1);
+  } finally {
+    restore();
+  }
+});
+
+test("A slow answer to an older query never replaces the newer query's results.", async () => {
+  const user = userEvent.setup();
+  let answerOld: () => void = () => {};
+  const oldAnswered = new Promise<void>(resolve => { answerOld = resolve; });
+  const searches = searchableVault({
+    rou: async () => {
+      await oldAnswered;
+      return json({ hits: [hit(overview, 1, "Old result")], truncated: false, skipped: 0 });
+    },
+    round: () => json({ hits: [hit(longPath, roundTwoLine, "## Round two")], truncated: false, skipped: 0 }),
+  });
+  renderNotes();
+  await user.click((await loadedVault()).getByRole("button", { name: "Find in notes" }));
+  const field = findPanel().getByRole("combobox", { name: "Find in notes" });
+  await user.type(field, "rou");
+  await waitFor(() => expect(searches).toEqual(["rou"]));
+  expect(findPanel().getByRole("status")).toHaveTextContent("Searching…");
+
+  await user.type(field, "nd");
+  expect(await findPanel().findByRole("option", { name: /Finals/ })).toBeVisible();
+  answerOld();
+  await act(() => oldAnswered);
+  await new Promise(resolve => setTimeout(resolve, 0));
+
+  expect(findPanel().getAllByRole("option")).toHaveLength(1);
+  expect(findPanel().queryByText(/Old result/)).toBeNull();
+});
+
+test("Find tells no matches, incomplete results and a failed search apart, and Retry searches again.", async () => {
+  const user = userEvent.setup();
+  let fail = true;
+  searchableVault({
+    nothing: () => json({ hits: [], truncated: false, skipped: 0 }),
+    partial: () => json({ hits: [hit(overview, 1, "partial")], truncated: true, skipped: 2 }),
+    broken: () => (fail ? apiError(500, "The vault is unavailable") : json({ hits: [hit(overview, 1, "broken")], truncated: false, skipped: 0 })),
+  });
+  renderNotes();
+  await user.click((await loadedVault()).getByRole("button", { name: "Find in notes" }));
+  const field = findPanel().getByRole("combobox", { name: "Find in notes" });
+
+  await user.type(field, "nothing");
+  expect(await findPanel().findByText(/No saved notes contain/)).toBeVisible();
+  expect(findPanel().queryByText(/incomplete/)).toBeNull();
+
+  await user.clear(field);
+  await user.type(field, "partial");
+  expect(await findPanel().findByText(/Results may be incomplete: 2 notes could not be read/)).toBeVisible();
+  expect(findPanel().getByRole("option", { name: /Overview/ })).toBeVisible();
+
+  await user.clear(field);
+  await user.type(field, "broken");
+  const alert = await findPanel().findByRole("alert");
+  expect(alert).toHaveTextContent("The vault is unavailable");
+  fail = false;
+  await user.click(within(alert).getByRole("button", { name: "Retry" }));
+  expect(await findPanel().findByRole("option", { name: /Overview/ })).toBeVisible();
+  expect(findPanel().queryByRole("alert")).toBeNull();
+});
+
+test("Escape leaves Find and returns focus to its button.", async () => {
+  const user = userEvent.setup();
+  searchableVault({});
+  renderNotes();
+  const toggle = (await loadedVault()).getByRole("button", { name: "Find in notes" });
+  await user.click(toggle);
+  await user.type(findPanel().getByRole("combobox", { name: "Find in notes" }), "ro{Escape}");
+  expect(findPanel().queryByRole("combobox", { name: "Find in notes" })).toBeNull();
+  expect(toggle).toHaveFocus();
+  expect(toggle).toHaveAttribute("aria-pressed", "false");
+});
+
+test("Declining to replace a dirty tab for a search hit stays in that tab with its text untouched.", async () => {
+  const user = userEvent.setup();
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  const { revealed, restore } = watchReveals();
+  try {
+    searchableVault({
+      referee: () => json({ hits: [hit(longPath, refereeLine, "The referee whistles twice.")], truncated: false, skipped: 0 }),
+    });
+    renderNotes(noteUrl(overview));
+    const edit = await screen.findByRole("button", { name: "Edit" });
+    await waitFor(() => expect(edit).toBeEnabled());
+    await user.click(edit);
+    await user.type(screen.getByRole("textbox", { name: "Note text" }), " My draft.");
+
+    await user.click(findPanel().getByRole("button", { name: "Find in notes" }));
+    await user.type(findPanel().getByRole("combobox", { name: "Find in notes" }), "referee");
+    await findPanel().findByRole("option", { name: /Finals/ });
+    await user.keyboard("{Enter}");
+
+    expect(confirm).toHaveBeenCalledWith("Discard your unsaved changes to this note?");
+    expect(currentUrl()).toBe(noteUrl(overview));
+    expect(screen.getByRole("textbox", { name: "Note text" })).toHaveValue("Original. My draft.");
+    expect(pane(1).getAllByRole("tab")).toHaveLength(1);
+    expect(revealed).toHaveLength(0);
+  } finally {
+    restore();
+    confirm.mockRestore();
+  }
+});

@@ -71,3 +71,51 @@ export function useSaveNote() {
 export function isNoteChangedError(error: unknown): boolean {
   return error instanceof NotesApiError && error.status === 412;
 }
+
+/**
+ * Creates an empty note. The returned note goes straight into its cache entry, so it opens without
+ * a read, and the tree is refetched to list it. Never retried: a repeat would only answer 409.
+ */
+export function useCreateNote() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (path: string) => NotesApi.createNote(path),
+    retry: false,
+    onSuccess: (created) => {
+      queryClient.setQueryData(NOTE_KEYS.note(created.path), created);
+      void queryClient.invalidateQueries({ queryKey: NOTE_KEYS.tree(), exact: true });
+    },
+  });
+}
+
+export const MIN_SEARCH_LENGTH = 2;
+export const MAX_SEARCH_LENGTH = 200;
+
+/** The query the server would search for, or null when it is too short or too long to send. */
+export function searchableQuery(text: string): string | null {
+  const query = text.trim();
+  return query.length >= MIN_SEARCH_LENGTH && query.length <= MAX_SEARCH_LENGTH ? query : null;
+}
+
+/**
+ * Searches the saved notes. Nothing is sent for a query the server would refuse. Each query has its
+ * own cache entry and its request is aborted once a newer query replaces it, so a slow older answer
+ * never shows under a newer query.
+ */
+export function useNoteSearch(text: string, { enabled }: QueryControl) {
+  const query = searchableQuery(text);
+  return useQuery({
+    queryKey: NOTE_KEYS.search(query ?? ""),
+    queryFn: query === null ? skipToken : ({ signal }) => NotesApi.searchNotes(query, signal),
+    enabled: enabled && query !== null,
+    // Results reflect the files at the time of the search; repeating a query searches again.
+    staleTime: 0,
+    gcTime: 30_000,
+    retry: false,
+  });
+}
+
+/** Results that may miss matches: the vault listing or the result list was cut, or notes could not be read. */
+export function isPartialSearch(result: { truncated: boolean; skipped: number }): boolean {
+  return result.truncated || result.skipped > 0;
+}
