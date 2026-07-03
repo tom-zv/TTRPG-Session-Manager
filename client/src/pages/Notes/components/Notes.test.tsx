@@ -17,6 +17,7 @@ const session = "Campaign/Archive/Session One.md";
 const overview = "Overview.md";
 const tree: NoteTreeDTO = {
   configured: true,
+  vaultId: "fixture-vault",
   notes: ["Atlas Primer.md", session, atlas, overview, "Vault Atlas/Sidebar.md"].map(path => ({ path })),
   assets: [],
   truncated: false,
@@ -220,7 +221,7 @@ test("A player sees that notes are GM only and no notes request is made.", async
 });
 
 test("When no vault is configured the page explains how to set one up.", async () => {
-  server.use(http.get("/api/notes/tree", () => json({ ...tree, configured: false, notes: [] })));
+  server.use(http.get("/api/notes/tree", () => json({ ...tree, configured: false, vaultId: null, notes: [] })));
   renderNotes();
 
   expect(await screen.findByText("NOTES_VAULT_DIR")).toBeVisible();

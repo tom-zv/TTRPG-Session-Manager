@@ -175,7 +175,7 @@ test("Selecting another note with unsaved changes asks first, and declining keep
   const confirm = vi.fn(() => false);
   vi.stubGlobal("confirm", confirm);
   vault("Loaded.");
-  const tree: NoteTreeDTO = { configured: true, notes: [{ path: other }, { path }], assets: [], truncated: false };
+  const tree: NoteTreeDTO = { configured: true, vaultId: "fixture-vault", notes: [{ path: other }, { path }], assets: [], truncated: false };
   server.use(http.get("/api/notes/tree", () => json(tree)));
   renderWithProviders(
     <>
@@ -208,6 +208,7 @@ test("Navigating the address to another note with unsaved changes asks first, an
   vault("Loaded.");
   server.use(http.get("/api/notes/tree", () => json({
     configured: true,
+    vaultId: "fixture-vault",
     notes: [{ path }, { path: other }],
     assets: [],
     truncated: false,
@@ -260,7 +261,7 @@ test("Back to another tab closes the editor dialog and keeps the draft and its o
   const user = userEvent.setup();
   const state = vault("Loaded.");
   catalogs();
-  const tree: NoteTreeDTO = { configured: true, notes: [{ path: other }, { path }], assets: [], truncated: false };
+  const tree: NoteTreeDTO = { configured: true, vaultId: "fixture-vault", notes: [{ path: other }, { path }], assets: [], truncated: false };
   server.use(http.get("/api/notes/tree", () => json(tree)));
   const { queryClient } = renderWithProviders(
     <>
