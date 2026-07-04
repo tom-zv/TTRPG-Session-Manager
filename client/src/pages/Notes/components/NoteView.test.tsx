@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { userEvent, type UserEvent } from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -410,4 +410,56 @@ test("Each request reveals once: the same line asked again scrolls again, an unr
   } finally {
     restore();
   }
+});
+
+test.each([
+  ["the file is unchanged", "hash-1", 200, null],
+  ["another writer changed the file", "hash-2", 200, "changed"],
+  ["the file is gone", "hash-1", 404, "missing"],
+] as const)("A restored draft opens in the editor with its own text and base, and is checked against the vault before any write: %s.", async (_case, diskHash, status, warning) => {
+  const user = userEvent.setup();
+  const state = vault("Disk text.");
+  state.file = { ...state.file, hash: diskHash };
+  if (status === 404) server.use(http.get("/api/notes/note", () => apiError(404, "Note not found")));
+  const record = {
+    version: 1 as const,
+    accountId: "1",
+    vaultId: "fixture-vault",
+    draftId: "draft-7",
+    path,
+    saved: "Saved text.",
+    baseHash: "hash-1",
+    draft: "\uFEFFRecovered\r\ntext.",
+    revision: 7,
+    updatedAt: 0,
+  };
+  const intent: NoteIntent = { token: 1, path, kind: "restore", record };
+  const done = vi.fn();
+  const { queryClient } = renderWithProviders(<NoteView path={path} notePaths={[path]} assetPaths={[]} intent={intent} onIntentDone={done} />, {
+    route: "/notes",
+    user: testUser(),
+  });
+
+  const text = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Note text" });
+  expect(text).toHaveValue("Recovered\ntext.");
+  expect(done).toHaveBeenCalledWith(1);
+  // The check has finished once the note's read has settled.
+  await waitFor(() => expect(queryClient.getQueryState(NOTE_KEYS.note(path))).toMatchObject({
+    fetchStatus: "idle",
+    status: status === 404 ? "error" : "success",
+  }));
+  await act(() => new Promise(resolve => setTimeout(resolve, 0)));
+  const shown = screen.queryByText(/changed on disk after this draft was started/)
+    ? "changed"
+    : screen.queryByText(/no longer in the vault/) ? "missing" : null;
+  expect(shown).toBe(warning);
+  expect(screen.getByText("Unsaved changes")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Reload" }) !== null).toBe(diskHash !== "hash-1");
+  expect(state.saves).toEqual([]);
+
+  if (status === 404) return;
+  await user.keyboard("{Control>}s{/Control}");
+  await waitFor(() => expect(state.saves).toHaveLength(1));
+  // The draft's own base goes with the save, never the hash just read.
+  expect(state.saves[0]).toMatchObject({ ifMatch: '"hash-1"', body: "Recovered\r\ntext." });
 });

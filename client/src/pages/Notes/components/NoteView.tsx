@@ -19,11 +19,20 @@ import type { NoteAction } from "shared/domain/notes/types.js";
 import { useAuth } from "src/app/contexts/AuthContext.js";
 import { Badge } from "src/components/Badge/Badge.js";
 import { Button } from "src/components/Button/Button.js";
+import { NotesApiError } from "../api/notesApi.js";
 import { NOTE_KEYS } from "../api/query/keys.js";
-import { useNote } from "../api/query/useNoteQueries.js";
+import { useNote, useReloadNote } from "../api/query/useNoteQueries.js";
+import { useDraftRecoveryContext } from "../hooks/useDraftRecovery.js";
 import { isNoteDraftDirty } from "../hooks/useNoteDraft.js";
 import { useNoteEdits, type EditStatus } from "../hooks/useNoteEdits.js";
-import { startNoteEdit, type ActionEditFailure, type NoteEditSession, type NoteTabSessionControl } from "../services/noteTabSession.js";
+import type { DraftRecoveryRecord } from "../services/draftRecovery.js";
+import {
+  startNoteEdit,
+  startRestoredNoteEdit,
+  type ActionEditFailure,
+  type NoteEditSession,
+  type NoteTabSessionControl,
+} from "../services/noteTabSession.js";
 import { ActionDialog } from "./ActionDialog/ActionDialog.js";
 import { NoteEditor } from "./NoteEditor/NoteEditor.js";
 import { NoteReaderActions, type NoteReaderAction } from "./NoteReaderActions.js";
@@ -31,12 +40,17 @@ import styles from "./Notes.module.css";
 import { NoteMarkdown } from "./NoteMarkdown/NoteMarkdown.js";
 
 /**
- * A one-time request for the tab that shows `path`: reveal a source line in the rendered note, or
- * start editing a note that was just created. `token` tells repeated requests apart, so a second
- * jump within the open note runs again while an unrelated render never repeats one.
+ * A one-time request for the tab that shows `path`: reveal a source line in the rendered note,
+ * start editing a note that was just created, or continue a recovered draft in the editor.
+ * `token` tells repeated requests apart, so a second jump within the open note runs again while an
+ * unrelated render never repeats one.
  */
 export type NoteIntent = NoteIntentRequest & { token: number };
-export type NoteIntentRequest = { path: string } & ({ kind: "reveal"; line: number } | { kind: "edit" });
+export type NoteIntentRequest = { path: string } & (
+  | { kind: "reveal"; line: number }
+  | { kind: "edit" }
+  | { kind: "restore"; record: DraftRecoveryRecord }
+);
 
 /** How long a revealed passage stays marked. */
 const REVEAL_MARK_MS = 1600;
@@ -181,6 +195,9 @@ export function NoteView({
   const note = useNote(path, { enabled: isActive && !unsaved });
   const isReading = !currentEdit && Boolean(note.data) && !note.isError;
   const queryClient = useQueryClient();
+  const reloadNote = useReloadNote();
+  // A new edit belongs to the vault the workspace shows now.
+  const vaultId = useDraftRecoveryContext()?.currentVaultId ?? null;
   const editable = useAuth().currentUser?.isGm === true;
   const [dialog, setDialog] = useState<DialogState | null>(null);
   const [localFailure, setLocalFailure] = useState<ActionEditFailure | null>(null);
@@ -197,7 +214,7 @@ export function NoteView({
   const openEditor = () => {
     if (!note.data) return;
     titleRef.current?.focus();
-    updateEdit(startNoteEdit(note.data));
+    updateEdit(startNoteEdit(note.data, vaultId));
   };
   const closeEditor = () => {
     updateEdit(current => current?.id === editId ? null : current);
@@ -258,11 +275,48 @@ export function NoteView({
     const pendingIntent = pendingIntentFor("edit");
     if (!pendingIntent || (!note.data && !note.isError)) return;
     if (note.data && !currentEdit) {
-      const started = startNoteEdit(note.data);
+      const started = startNoteEdit(note.data, vaultId);
       focusEditorFor.current = started.id;
       updateEdit(started);
     }
     finishIntent(pendingIntent.token);
+  });
+
+  /**
+   * Before any save, tells the GM whether the file moved on from the draft's base or is gone. The
+   * editor refuses to save until this settles.
+   */
+  const checkRestoredDraft = async (restored: NoteEditSession) => {
+    let found: Partial<Pick<NoteEditSession, "restoreWarning" | "error">>;
+    try {
+      const current = await reloadNote(restored.path);
+      found = { restoreWarning: current.hash === restored.draft.baseHash ? null : "changed" };
+    } catch (failure) {
+      if (failure instanceof NotesApiError && failure.status === 404) {
+        found = { restoreWarning: "missing" };
+      } else {
+        const reason = failure instanceof Error ? failure.message : "Failed to load the note";
+        found = { error: "Could not check this note on disk: " + reason };
+      }
+    }
+    // A warning only while the draft still starts from the same base: a reload in the meantime decides.
+    updateEdit(current => {
+      if (current?.id !== restored.id) return current;
+      const sameBase = current.draft.baseHash === restored.draft.baseHash;
+      return { ...current, ...(sameBase || found.error ? found : {}), restoreChecking: false };
+    });
+  };
+
+  // A recovered draft replaces whatever this tab holds (Notes picks a tab without other changes or
+  // asks first) and keeps its own text and base hash; nothing is written until the GM saves.
+  useEffect(() => {
+    const pendingIntent = pendingIntentFor("restore");
+    if (pendingIntent?.kind !== "restore") return;
+    const restored = startRestoredNoteEdit(pendingIntent.record);
+    focusEditorFor.current = restored.id;
+    updateEdit(restored);
+    finishIntent(pendingIntent.token);
+    void checkRestoredDraft(restored);
   });
 
   useLayoutEffect(() => {

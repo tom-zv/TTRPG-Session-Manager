@@ -56,6 +56,10 @@ const loaded = (note: NoteDTO, seen: NoteDTO | null): DraftState =>
   ({ draft: note.content, saved: note.content, baseHash: note.hash, seen });
 
 export const createNoteDraft = (note: NoteDTO) => loaded(note, note);
+
+/** A recovered draft. The next fetched note is only marked as seen, so the draft keeps its own base. */
+export const restoredNoteDraft = ({ draft, saved, baseHash }: Pick<DraftState, "draft" | "saved" | "baseHash">): DraftState =>
+  ({ draft, saved, baseHash, seen: null });
 export const isNoteDraftDirty = (state: DraftState) => state.draft !== state.saved;
 
 function reconcileDraft(state: DraftState, note: NoteDTO): DraftState {
