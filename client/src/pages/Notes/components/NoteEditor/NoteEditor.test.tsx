@@ -909,3 +909,35 @@ test("Each draft change is a new revision of one draft id through remounts; Save
   expect(latest!.draftId).toBe(draftId);
   expect(latest!.revision).toBeGreaterThan(6);
 });
+
+test("Editing commands shown in the note's header still save in place with Ctrl+S, and Save and view closes the editor.", async () => {
+  const user = userEvent.setup();
+  const state = vault("Round one.\nRound two.\n");
+  const note = state.file;
+  const header = document.body.appendChild(document.createElement("header"));
+  const closed = vi.fn();
+  function HeaderEditor() {
+    const [session, setSession] = useState(() => startNoteEdit(note));
+    return <NoteEditor note={note} session={session} updateSession={setSession} onClose={closed} commandsSlot={header} />;
+  }
+  try {
+    renderWithProviders(<HeaderEditor />, { route: "/notes", user: testUser() });
+    const commands = within(header).getByRole("group", { name: "Editing commands" });
+    const text = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Note text" });
+    expect(header).not.toContainElement(text);
+
+    await typeOver(user, text, 10, 10, " Revised.");
+    within(commands).getByRole("button", { name: "Insert action" }).focus();
+    await user.keyboard("{Control>}s{/Control}");
+
+    await waitFor(() => expect(state.saves).toHaveLength(1));
+    expect(await within(commands).findByText("Saved")).toBeVisible();
+    expect(closed).not.toHaveBeenCalled();
+    expect(sent(state)[0].body).toEqual(bytes("Round one. Revised.\nRound two.\n"));
+
+    await user.click(within(commands).getByRole("button", { name: "Save and view" }));
+    await waitFor(() => expect(closed).toHaveBeenCalledOnce());
+  } finally {
+    header.remove();
+  }
+});
