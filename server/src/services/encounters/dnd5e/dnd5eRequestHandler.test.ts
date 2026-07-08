@@ -34,7 +34,64 @@ function expectNoWrites(engine: RecordingEncounterEngine, before: ReturnType<Rec
   expect(engine.memberships).toEqual([]);
   expect(engine.statuses).toEqual([]);
   expect(engine.carriedHp).toEqual([]);
+  expect(engine.combatEvents).toEqual([]);
 }
+
+test("HP requests accept explicit combatant, environment and unknown sources and may omit both source fields.", async () => {
+  const engine = new RecordingEncounterEngine();
+  const events: DnD5eEncounterEvent[] = [
+    { type: "damage", values: { targetId: 0, amount: 2, source: { kind: "combatant", instanceId: 1 } } },
+    { type: "heal", values: { targetId: 0, amount: 1, source: { kind: "environment" } } },
+    { type: "setTempHp", values: { targetId: 0, tempHp: 2, source: { kind: "unknown" } } },
+    { type: "damage", values: { targetId: 0, amount: 1 } },
+  ];
+
+  expect((await engine.dispatch(encounterRequest(events), gm)).appliedEvents).toEqual(events);
+  expect(engine.snapshot().entityStates[0]).toMatchObject({ currentHp: 9, tempHp: 1 });
+  expect(engine.combatEvents.map(row => row.source_kind)).toEqual(["combatant", "environment", "unknown", "unknown"]);
+});
+
+test("An invalid source shape or legacy source ID rejects the whole HP batch before it can write.", async () => {
+  const engine = new RecordingEncounterEngine();
+  const before = engine.snapshot();
+  const invalidSources = [
+    null, 1, [], "environment", {}, { kind: "spell" }, { kind: "combatant" },
+    { kind: "combatant", instanceId: -1 }, { kind: "combatant", instanceId: 1.5 },
+    { kind: "combatant", instanceId: "1" }, { kind: "combatant", instanceId: 1, extra: true },
+    { kind: "unknown", instanceId: 1 }, { kind: "environment", extra: false },
+  ];
+  const hpEvents: DnD5eEncounterEvent[] = [
+    damage(0, 1),
+    { type: "heal", values: { targetId: 0, amount: 1 } },
+    { type: "setTempHp", values: { targetId: 0, tempHp: 1 } },
+  ];
+  for (const event of hpEvents) {
+    for (const values of [...invalidSources.map(source => ({ source })), { sourceId: -1 }, { sourceId: 1.5 }]) {
+      const malformed = { ...event, values: { ...event.values, ...values } } as DnD5eEncounterEvent;
+      await expect(engine.dispatch(encounterRequest([damage(0, 2), malformed]), gm)).rejects.toThrow("Invalid DnD5e event");
+      expectNoWrites(engine, before);
+    }
+  }
+});
+
+test("Fractional and out-of-range HP amounts are refused with no snapshot or log writes.", async () => {
+  const engine = new RecordingEncounterEngine();
+  const before = engine.snapshot();
+  for (const amount of [0.5, 2_147_483_648]) {
+    const events: DnD5eEncounterEvent[] = [
+      damage(0, amount),
+      { type: "heal", values: { targetId: 0, amount } },
+      { type: "setTempHp", values: { targetId: 0, tempHp: amount, sourceId: 1 } },
+      { type: "setHp", values: { targetId: 0, hp: amount } },
+      { type: "setCurrentHp", values: { targetId: 0, hp: amount } },
+      { type: "restoreFromGrave", values: { targetId: 0, hp: amount } },
+    ];
+    for (const event of events) {
+      await expect(engine.dispatch(encounterRequest([damage(0, 2), event]), gm)).rejects.toThrow("Invalid DnD5e event");
+      expectNoWrites(engine, before);
+    }
+  }
+});
 
 test("Adding an entity replaces client name and HP with the template values while retaining its hidden flag and leaving the request unchanged.", async () => {
   const draft = structuredClone(encounterState([]));
@@ -494,7 +551,7 @@ test("Malformed event shapes, unknown event types and missing required fields re
   const invalid: unknown[] = [
     null, 1, {}, { type: "damage" }, { type: "damage", values: null },
     { type: "damage", values: [] }, { type: "damage", values: 1 },
-    { type: "unknownAction", values: {} }, { type: "damage", values: { targetId: 0, amount: 1 } },
+    { type: "unknownAction", values: {} }, { type: "damage", values: { targetId: 0 } },
     { type: "addEntity", values: { templateId: 100, hp: 1 } },
   ];
   for (const event of invalid) {
@@ -534,15 +591,14 @@ test("Invalid numeric values, counter bounds, hidden flags and unsupported setti
     expectNoWrites(engine, before);
   }
 
-  const fractional: DnD5eEncounterEvent[] = [
-    { type: "setHp", values: { targetId: 0, hp: 8.5 } },
-    { type: "damage", values: { targetId: 0, sourceId: 0, amount: 0.5 } },
-    { type: "setTempHp", values: { targetId: 0, sourceId: 0, tempHp: 1.5 } },
+  const valid: DnD5eEncounterEvent[] = [
+    { type: "setHp", values: { targetId: 0, hp: 8 } },
+    { type: "damage", values: { targetId: 0, sourceId: 0, amount: 0 } },
+    { type: "setTempHp", values: { targetId: 0, sourceId: 0, tempHp: 2 } },
     { type: "setInitiative", values: { targetId: 0, initiative: -2.5 } },
   ];
-  expect((await engine.dispatch(encounterRequest(fractional), gm)).appliedEvents).toEqual(fractional);
-  expect(engine.snapshot().entityStates).toMatchObject([{ maxHp: 8.5, currentHp: 8, tempHp: 1.5, initiative: -2.5 }]);
-
+  expect((await engine.dispatch(encounterRequest(valid), gm)).appliedEvents).toEqual(valid);
+  expect(engine.snapshot().entityStates).toMatchObject([{ maxHp: 8, currentHp: 8, tempHp: 2, initiative: -2.5 }]);
   const zero: DnD5eEncounterEvent[] = [
     { type: "setTempHp", values: { targetId: 0, sourceId: 0, tempHp: 0 } },
     { type: "damage", values: { targetId: 0, sourceId: 0, amount: 0 } },

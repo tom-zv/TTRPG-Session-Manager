@@ -1,5 +1,6 @@
 import express from "express";
 import encounterController from "./encounterController.js";
+import combatStatsController from "../stats/combatStatsController.js";
 import { userAuth, requireGm } from "src/middleware/userAuth.js";
 
 const router = express.Router({ mergeParams: true });
@@ -18,6 +19,14 @@ router.get("/summaries", encounterController.getAllEncounterSummaries)
 
 // GET /encounters/:id/details?campaignId= - One encounter of that campaign
 router.get("/:id/details", encounterController.getEncounterDetails);
+
+// GET /encounters/:encounterId/stats - EncounterCombatStats. A GM in any phase (voided events
+// included); a player of the campaign only once combat has ended (403 before).
+router.get("/:encounterId/stats", combatStatsController.getEncounterStats);
+
+// PATCH /encounters/:encounterId/combat-events/:eventId - Re-attribute, void or restore an event
+// (body: UpdateCombatEventRequest); CombatEventRecord.
+router.patch("/:encounterId/combat-events/:eventId", requireGm, combatStatsController.updateCombatEvent);
 
 // PUT /encounters/:id - Update an encounter
 router.put("/:id", requireGm, encounterController.updateEncounter);

@@ -188,3 +188,24 @@ test("Campaign rollups merge copies, count each encounter once, and keep a name 
     { key: "ent:100", instanceId: null, entityId: 100, damageDealt: 9, biggestHit: 4, encountersParticipated: 2 },
   ]);
 });
+
+test("A role filter credits each contribution to the side its recorded role was on", () => {
+  const asNpc = derive(state(2, {
+    entityStates: [entity({ templateId: 103 }), entity({ instanceId: 1, templateId: 101 })],
+  }), { type: "damage", values: { targetId: 1, amount: 3, source: aria } });
+  const asPc = derive(state(2, { id: 43 }), { type: "damage", values: { targetId: 1, amount: 5, source: aria } });
+  // The same template (100) was an NPC in the first encounter and a player character in the second.
+  const rows = [
+    ...asNpc.map(row => ({ ...row, sourceEntityId: 100, sourceName: "Aria" })),
+    ...asPc,
+  ];
+  const party = aggregateCombatEvents(rows, "campaign", { includeRole: role => role === "pc" });
+  const enemies = aggregateCombatEvents(rows, "campaign", { includeRole: role => role !== "pc" });
+
+  expect(party).toMatchObject([{ key: "ent:100", role: "pc", damageDealt: 5, encountersParticipated: 1 }]);
+  expect(party.some(row => row.damageTaken > 0)).toBe(false);
+  expect(new Map(enemies.map(row => [row.key, row]))).toEqual(new Map([
+    ["ent:100", expect.objectContaining({ role: "npc", damageDealt: 3, encountersParticipated: 1 })],
+    ["ent:101", expect.objectContaining({ damageTaken: 8, encountersParticipated: 2 })],
+  ]));
+});

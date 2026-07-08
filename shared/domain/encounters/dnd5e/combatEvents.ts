@@ -147,15 +147,26 @@ export function deriveCombatEventsFromStep(
 
 type CombatantIdentity = Pick<CombatantStatsRow, "instanceId" | "entityId" | "name" | "role">;
 
+export interface AggregateCombatEventsOptions {
+  /**
+   * Credits only the source and target contributions whose recorded role passes, for one side of a
+   * fight. A character whose role changed between events keeps each contribution on the side it was
+   * recorded on, and participation counts only that side's encounters.
+   */
+  includeRole?: (role: CombatantStatsRow["role"]) => boolean;
+}
+
 /** Encounter mode expects rows from one encounter. Campaign mode merges copies across encounters. */
 export function aggregateCombatEvents(
   events: readonly CombatEventRecord[],
   mode: "encounter" | "campaign",
+  options: AggregateCombatEventsOptions = {},
 ): CombatantStatsRow[] {
   const rows = new Map<string, CombatantStatsRow>();
   const encountersByKey = new Map<string, Set<number>>();
 
-  function getRow(identity: CombatantIdentity, encounterId: number): CombatantStatsRow {
+  function getRow(identity: CombatantIdentity, encounterId: number): CombatantStatsRow | undefined {
+    if (options.includeRole && !options.includeRole(identity.role)) return undefined;
     const { instanceId, entityId, name } = identity;
     const key = mode === "encounter" ? `inst:${instanceId}` : entityId === null ? `name:${name}` : `ent:${entityId}`;
     let row = rows.get(key);
@@ -214,11 +225,13 @@ export function aggregateCombatEvents(
 
     switch (event.eventType) {
       case "damage":
-        target.damageTaken += event.effectiveAmount;
-        target.tempHpAbsorbed += event.tempHpAbsorbed;
-        target.hitsTaken++;
-        if (event.causedDown) target.timesDowned++;
-        if (event.causedKill) target.deaths++;
+        if (target) {
+          target.damageTaken += event.effectiveAmount;
+          target.tempHpAbsorbed += event.tempHpAbsorbed;
+          target.hitsTaken++;
+          if (event.causedDown) target.timesDowned++;
+          if (event.causedKill) target.deaths++;
+        }
         if (source) {
           source.damageDealt += event.effectiveAmount;
           source.overkillDamage += event.overkillAmount;
@@ -228,7 +241,7 @@ export function aggregateCombatEvents(
         }
         break;
       case "heal":
-        target.healingReceived += event.effectiveAmount;
+        if (target) target.healingReceived += event.effectiveAmount;
         if (source) {
           source.healingDone += event.effectiveAmount;
           source.overhealing += event.overkillAmount;
@@ -241,14 +254,14 @@ export function aggregateCombatEvents(
         if (source) source.revivesGiven++;
         break;
       case "downed":
-        target.timesDowned++;
+        if (target) target.timesDowned++;
         break;
       case "killed":
-        target.deaths++;
+        if (target) target.deaths++;
         break;
       case "death_save":
-        if (event.deathSaveOutcome === "success") target.deathSavesPassed++;
-        if (event.deathSaveOutcome === "failure") target.deathSavesFailed++;
+        if (event.deathSaveOutcome === "success" && target) target.deathSavesPassed++;
+        if (event.deathSaveOutcome === "failure" && target) target.deathSavesFailed++;
         break;
     }
   }

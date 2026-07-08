@@ -24,7 +24,7 @@ export type EncounterCommit = {
 
 /** How an operation changes its campaign's current encounter. */
 type SelectionChange = "select" | "clearIfCurrent" | null;
-type CheckBeforeCommit = (transaction: SqlExecutor) => Promise<void>;
+type TransactionStep = (transaction: SqlExecutor) => Promise<void>;
 
 const selectionChange = (previous: BaseEncounterState["phase"], next: BaseEncounterState["phase"]): SelectionChange => {
     if (previous === "setup" && next === "running") return "select";
@@ -36,13 +36,14 @@ export interface IEncounterEngine<TState extends AnySystemEncounterState = AnySy
     /** `commit`, returning only the operation. */
     dispatch(request: EncounterRequest, user: UserDB): Promise<EncounterOperation>;
     /** A supplied check runs in the write transaction and may reject the whole operation. */
-    commit(request: EncounterRequest, user: UserDB, checkBeforeCommit?: CheckBeforeCommit): Promise<EncounterCommit>;
+    commit(request: EncounterRequest, user: UserDB, checkBeforeCommit?: TransactionStep): Promise<EncounterCommit>;
     snapshot(): TState;
     cleanup(): Promise<void>;
 }
 
 export abstract class BaseEncounterEngine<
-    TState extends AnySystemEncounterState & BaseEncounterState
+    TState extends AnySystemEncounterState & BaseEncounterState,
+    TRequestHandler extends IRequestHandler = IRequestHandler,
 > implements IEncounterEngine<TState> {
     protected state: TState;
     private operationsByRequestId = new Map<string, EncounterOperation>();
@@ -50,7 +51,7 @@ export abstract class BaseEncounterEngine<
     
     constructor(
         initialState: TState,
-        private readonly createRequestHandler: (state: TState) => IRequestHandler
+        private readonly createRequestHandler: (state: TState) => TRequestHandler
     ) {
         this.state = structuredClone(initialState);
     }
@@ -59,7 +60,7 @@ export abstract class BaseEncounterEngine<
         return (await this.commit(request, user)).operation;
     }
 
-    async commit(request: EncounterRequest, user: UserDB, checkBeforeCommit?: CheckBeforeCommit): Promise<EncounterCommit> {
+    async commit(request: EncounterRequest, user: UserDB, checkBeforeCommit?: TransactionStep): Promise<EncounterCommit> {
         const existingOperation = this.operationsByRequestId.get(request.requestId);
         if (existingOperation) {
             if (checkBeforeCommit) await this.inTransaction(checkBeforeCommit);
@@ -81,8 +82,9 @@ export abstract class BaseEncounterEngine<
 
         // Every operation is stored before it takes effect: a failed write leaves the engine
         // unchanged, and a restart never loses an acknowledged change.
-        const currentEncounterChangedIn = await this.persistOperation(this.state, draft, checkBeforeCommit);
         const previous = this.state;
+        const persistArtifacts = this.prepareCommitArtifacts(previous, operation, user, requestHandler);
+        const currentEncounterChangedIn = await this.persistOperation(previous, draft, persistArtifacts, checkBeforeCommit);
         this.state = draft;
         this.rememberOperation(request.requestId, operation);
 
@@ -101,12 +103,11 @@ export abstract class BaseEncounterEngine<
     }
 
     /**
-     * Store the new state. A start or reset also changes the campaign's current encounter: the
-     * snapshot, the membership and the selection then commit in one transaction, so a failed start
-     * leaves the encounter in setup and the players on what they were shown before.
+     * Store the new state. When an operation writes system artifacts, rechecks player access, or
+     * changes the campaign's current encounter, those steps share the snapshot transaction.
      */
     private async persistOperation(
-        previous: TState, draft: TState, checkBeforeCommit?: CheckBeforeCommit,
+        previous: TState, draft: TState, persistArtifacts?: TransactionStep, checkBeforeCommit?: TransactionStep,
     ): Promise<number | null> {
         const change = selectionChange(previous.phase, draft.phase);
         const store = async (transaction?: SqlExecutor) => {
@@ -115,12 +116,13 @@ export abstract class BaseEncounterEngine<
                 await this.persistMembership(draft, transaction);
             }
         };
-        if (change === null && !checkBeforeCommit) {
+        if (change === null && !persistArtifacts && !checkBeforeCommit) {
             await store();
             return null;
         }
         return this.inTransaction(async (transaction) => {
             await store(transaction);
+            await persistArtifacts?.(transaction);
             // Take the selection lock after the snapshot write. Start/reset use the same lock
             // order, and a replacement that already committed makes this provisional write roll back.
             await checkBeforeCommit?.(transaction);
@@ -161,6 +163,13 @@ export abstract class BaseEncounterEngine<
     /** Keep core.encounter_entities in step with the state's membership. */
     protected async persistMembership(state: TState, transaction?: SqlExecutor): Promise<void> {
         await encounterModel.replaceEncounterEntities(state.id, this.entityCopies(state), transaction);
+    }
+
+    /** Prepare any system-specific writes that must commit with the snapshot. */
+    protected prepareCommitArtifacts(
+        _previous: TState, _operation: EncounterOperation, _user: UserDB, _requestHandler: TRequestHandler,
+    ): TransactionStep | undefined {
+        return undefined;
     }
 
     /** One transaction on the core pool; the system schemas are on the same server. */

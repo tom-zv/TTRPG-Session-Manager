@@ -7,6 +7,8 @@ import { campaignMemberToDto, campaignPartyMemberToDto, campaignToDto } from "sr
 import { ValidationError } from "../HttpErrors.js";
 import campaignService from "./campaignService.js";
 import encounterService from "../encounter/encounters/encounterService.js";
+import combatStatsService from "../encounter/stats/combatStatsService.js";
+import type { CampaignCombatStats } from "shared/DTO/combatStats.js";
 import type { CampaignListResponse, CampaignMembersResponse, CampaignPartyResponse, CampaignResponse, CurrentEncounterResponse, EncounterHistoryResponse } from "shared/DTO/campaigns/types.js";
 import { CampaignUpdateDB } from "./types.js";
 
@@ -135,6 +137,24 @@ async function getEncounterHistory(req: Request, res: Response, next: NextFuncti
   } catch (error) { next(error); }
 }
 
+/** `?includeRunning=true|false`; absent means false. */
+function readIncludeRunning(value: unknown): boolean {
+  if (value === undefined || value === "false") return false;
+  if (value === "true") return true;
+  throw new ValidationError("includeRunning must be true or false");
+}
+
+async function getCombatStats(req: Request, res: Response, next: NextFunction) {
+  try {
+    const user = (req as AuthRequest).userSession!.userDb;
+    const campaignId = parseId(req.params.id, "campaign ID");
+    const body: CampaignCombatStats = await combatStatsService.getCampaignStats(user, campaignId, {
+      includeRunning: readIncludeRunning(req.query.includeRunning),
+    });
+    res.json(body);
+  } catch (error) { next(error); }
+}
+
 async function listMembers(req: Request, res: Response, next: NextFunction) {
   try {
     const members = await campaignService.listMembers(parseId(req.params.id, "campaign ID"));
@@ -197,6 +217,7 @@ export default {
   restoreCampaign,
   getCurrentEncounter,
   getEncounterHistory,
+  getCombatStats,
   listMembers,
   addMember,
   removeMember,

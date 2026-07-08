@@ -41,6 +41,10 @@ router.get("/:id/current-encounter", campaignController.getCurrentEncounter);
 // Any user who can reach the campaign.
 router.get("/:id/encounter-history", campaignController.getEncounterHistory);
 
+// GET /campaigns/:id/stats?includeRunning= - Combat statistics of encounters whose combat ended;
+// CampaignCombatStats. Any user who can reach the campaign; only a GM may add running encounters.
+router.get("/:id/stats", campaignController.getCombatStats);
+
 // GET /campaigns/:id/members - The roster; { members }
 router.get("/:id/members", requireGm, campaignController.listMembers);
 

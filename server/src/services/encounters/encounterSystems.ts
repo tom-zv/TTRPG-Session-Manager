@@ -14,7 +14,7 @@ export class EncounterNotFoundError extends Error {
 /** What the generic layers need from a game system. A new system is one entry here. */
 type EncounterSystem = {
   /** Builds an engine from the stored state, or returns null when the encounter has none. */
-  loadEngine(encounterId: number): Promise<IEncounterEngine | null>;
+  loadEngine(encounterId: number, campaignId: number): Promise<IEncounterEngine | null>;
   /** The stored combat phase, or null without stored state. */
   readPhase(encounterId: number): Promise<EncounterPhase | null>;
   /** A campaign's encounters of this system whose combat has ended, most recently changed first. */
@@ -23,9 +23,9 @@ type EncounterSystem = {
 
 const ENCOUNTER_SYSTEMS: Record<SystemType, EncounterSystem> = {
   dnd5e: {
-    async loadEngine(encounterId) {
+    async loadEngine(encounterId, campaignId) {
       const state = await dnd5eEncounterSnapshotsModel.getSnapshot(encounterId);
-      return state ? new DnD5eEncounterEngine(state) : null;
+      return state ? new DnD5eEncounterEngine(state, campaignId) : null;
     },
     readPhase: (encounterId) => dnd5eEncounterSnapshotsModel.getPhase(encounterId),
     listEndedEncounterIds: (campaignId) => dnd5eEncounterSnapshotsModel.getEndedEncounterIds(campaignId),
@@ -35,7 +35,7 @@ const ENCOUNTER_SYSTEMS: Record<SystemType, EncounterSystem> = {
 /** The game system comes from the stored encounter, never from the client. */
 export async function loadEncounterEngine(encounterId: number): Promise<IEncounterEngine> {
   const details = await encounterModel.getEncounterDetailsById(encounterId);
-  const engine = details ? await ENCOUNTER_SYSTEMS[details.system]?.loadEngine(encounterId) : null;
+  const engine = details ? await ENCOUNTER_SYSTEMS[details.system]?.loadEngine(encounterId, details.campaign_id) : null;
   if (!engine) throw new EncounterNotFoundError(encounterId);
   return engine;
 }

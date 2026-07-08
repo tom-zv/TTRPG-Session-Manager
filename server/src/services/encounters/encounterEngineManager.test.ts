@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import snapshotModel from "src/api/encounter/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
 import encounterModel from "src/api/encounter/encounters/encounterModel.js";
+import { corePool, dnd5ePool } from "src/db.js";
 import { encounterRequest, encounterState, encounterUser } from "../../../tests/fixtures/encounters.js";
 import connections from "./encounterConnectionManager.js";
 import type { IEncounterEngine } from "./encounterEngine.js";
@@ -15,6 +16,15 @@ const gm = encounterUser();
 let manager: EncounterEngineManager;
 
 function modelStorage() {
+  vi.spyOn(dnd5ePool, "execute").mockResolvedValue([
+    [{ id: 100, name: "Template 100", hp: 10, role: "creature" }],
+    [],
+  ] as Awaited<ReturnType<typeof dnd5ePool.execute>>);
+  const connection = {
+    beginTransaction: async () => {}, commit: async () => {}, rollback: async () => {}, release: () => {},
+    execute: async () => [{}],
+  };
+  vi.spyOn(corePool, "getConnection").mockResolvedValue(connection as unknown as Awaited<ReturnType<typeof corePool.getConnection>>);
   let stored = encounterState(undefined, { id: encounterId });
   const metadata = vi.spyOn(encounterModel, "getEncounterDetailsById").mockResolvedValue({
     id: encounterId,
