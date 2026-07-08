@@ -1,3 +1,4 @@
+import type { CombatEventSource } from "shared/DTO/combatStats.js";
 import React, { useCallback, useEffect, useState } from "react";
 import { GiTombstone } from "react-icons/gi";
 import { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
@@ -15,7 +16,8 @@ type EntityRowLiveActionsProps = {
   canAdjustHp: boolean;
   /** How much of the HP this viewer is shown. Below exact, a change is confirmed by its amount only. */
   hpDisplay?: HpDisplay;
-  sourceId?: number;
+  actionSource: CombatEventSource;
+  guardSelfDamage: boolean;
   actions: DnD5eEncounterActions;
   /** Show the Bury button in the primary actions (the entity is waiting for the DM's decision). */
   offerBurial: boolean;
@@ -26,7 +28,8 @@ export const EntityRowLiveActions: React.FC<EntityRowLiveActionsProps> = ({
   canMutate,
   canAdjustHp,
   hpDisplay = "exact",
-  sourceId,
+  actionSource,
+  guardSelfDamage,
   actions,
   offerBurial,
 }) => {
@@ -44,29 +47,29 @@ export const EntityRowLiveActions: React.FC<EntityRowLiveActionsProps> = ({
 
   const handleQuickDamage = useCallback(
     (amount: number) => {
-      if (!canAdjustHp || sourceId === undefined) return;
-      void actions.hp.damage(sourceId, entity.instanceId, amount).then((applied) => {
+      if (!canAdjustHp) return;
+      void actions.hp.damage(guardSelfDamage ? { kind: "unknown" } : actionSource, entity.instanceId, amount).then((applied) => {
         if (applied && concealed) setFeedback(`Dealt ${amount} damage to ${entityName}.`);
       });
     },
-    [actions.hp, canAdjustHp, concealed, entity.instanceId, entityName, sourceId]
+    [actions.hp, canAdjustHp, concealed, entity.instanceId, entityName, actionSource, guardSelfDamage]
   );
 
   const handleQuickHeal = useCallback(
     (amount: number) => {
-      if (!canAdjustHp || sourceId === undefined) return;
-      void actions.hp.heal(sourceId, entity.instanceId, amount).then((applied) => {
+      if (!canAdjustHp) return;
+      void actions.hp.heal(actionSource, entity.instanceId, amount).then((applied) => {
         if (applied && concealed) setFeedback(`Healed ${entityName} by ${amount}.`);
       });
     },
-    [actions.hp, canAdjustHp, concealed, entity.instanceId, entityName, sourceId]
+    [actions.hp, canAdjustHp, concealed, entity.instanceId, entityName, actionSource]
   );
 
   return (
     <div className={styles.entityActionsPrimary}>
       <LiveHpActionControl
         entityName={entityName}
-        disabled={!canAdjustHp || sourceId === undefined}
+        disabled={!canAdjustHp}
         onDamage={handleQuickDamage}
         onHeal={handleQuickHeal}
       />

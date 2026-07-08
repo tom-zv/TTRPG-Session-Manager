@@ -6,6 +6,7 @@ import { useCampaignSelection } from "src/app/contexts/CampaignSelectionContext.
 import { encounterPaths } from "src/app/campaignSelection.js";
 import { useCampaignMembers, useCurrentEncounter } from "src/api/query/useCampaignQueries.js";
 import { useDnD5eEncounterSummaries } from "src/pages/EncounterManager/api/dnd5e/encounters/query/useDnD5eEncounterQueries.js";
+import { useCampaignStats } from "src/pages/EncounterManager/api/dnd5e/stats/hooks/useCampaignStats.js";
 import { Badge, type BadgeTone } from "src/components/Badge/Badge.js";
 import { EmptyState } from "src/components/EmptyState/EmptyState.js";
 import { PageHeader } from "src/components/PageHeader/PageHeader.js";
@@ -119,6 +120,7 @@ const CampaignOverview: React.FC<{ campaign: CampaignDTO }> = ({ campaign }) => 
             <p className={styles.muted}>No encounter yet. Players see the one whose combat you start.</p>
           )}
         </section>
+        <CampaignCombatHighlights campaignId={campaign.id} />
 
         <section className={styles.card} aria-labelledby="home-recent-encounters">
           <div className={styles.cardHead}>
@@ -178,3 +180,31 @@ const CampaignOverview: React.FC<{ campaign: CampaignDTO }> = ({ campaign }) => 
     </>
   );
 };
+
+function CampaignCombatHighlights({ campaignId }: { campaignId: number }) {
+  const stats = useCampaignStats(campaignId);
+  const topDamageDealer = stats.data?.partyStats
+    .filter((row) => row.damageDealt > 0)
+    .sort((a, b) => b.damageDealt - a.damageDealt || a.name.localeCompare(b.name))[0];
+
+  return (
+    <section className={`${styles.card} ${styles.combatCard}`} aria-labelledby="home-campaign-stats">
+      <div className={styles.cardHead}>
+        <h2 id="home-campaign-stats" className={styles.cardTitle}>Combat highlights</h2>
+        <Link to={encounterPaths.campaignStats(campaignId)} className={styles.cardLink}>Campaign statistics</Link>
+      </div>
+      {stats.isPending ? (
+        <span className={`skeleton ${styles.skeletonLine}`} />
+      ) : stats.isError ? (
+        <p className={styles.muted} role="alert">Could not load combat highlights.</p>
+      ) : (
+        <dl className={styles.combatMetrics}>
+          <div><dt>Encounters completed</dt><dd>{stats.data.encountersCompleted}</dd></div>
+          <div><dt>Party damage dealt</dt><dd>{stats.data.encounterTimeline.reduce((sum, row) => sum + row.partyDamageDealt, 0)}</dd></div>
+          <div><dt>Top damage dealer</dt><dd>{topDamageDealer ? `${topDamageDealer.name} · ${topDamageDealer.damageDealt}` : "—"}</dd></div>
+          <div><dt>Party downs</dt><dd>{stats.data.encounterTimeline.reduce((sum, row) => sum + row.partyDowns, 0)}</dd></div>
+        </dl>
+      )}
+    </section>
+  );
+}

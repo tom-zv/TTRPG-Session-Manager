@@ -95,18 +95,18 @@ test("a player damages and heals other visible targets, runs only their own char
 
   // Damage to another player's character reaches every board as an ordinary operation.
   const seenByGm = waitForEvent(gmSocket, "encounter:operation");
-  const hit: DnD5eEncounterEvent = { type: "damage", values: { targetId: ids.cora, sourceId: ids.bram, amount: 6 } };
+  const hit: DnD5eEncounterEvent = { type: "damage", values: { targetId: ids.cora, source: { kind: "combatant", instanceId: ids.bram }, amount: 6 } };
   expect(await send(playerSocket, ambush, hit)).toEqual({ success: true });
   expect(((await seenByGm)[0] as EncounterOperation).appliedEvents).toEqual([hit]);
-  expect(await send(playerSocket, ambush, { type: "damage", values: { targetId: ids.goblin, sourceId: ids.bram, amount: 5 } }))
+  expect(await send(playerSocket, ambush, { type: "damage", values: { targetId: ids.goblin, source: { kind: "combatant", instanceId: ids.bram }, amount: 5 } }))
     .toEqual({ success: true });
-  expect(await send(playerSocket, ambush, { type: "heal", values: { targetId: ids.cora, sourceId: ids.bram, amount: 2 } }))
+  expect(await send(playerSocket, ambush, { type: "heal", values: { targetId: ids.cora, source: { kind: "combatant", instanceId: ids.bram }, amount: 2 } }))
     .toEqual({ success: true });
 
   // Own character: absolute HP, initiative and, once at 0 HP, death saves.
   for (const event of [
     { type: "setInitiative", values: { targetId: ids.bram, initiative: 25 } },
-    { type: "setTempHp", values: { targetId: ids.bram, sourceId: ids.bram, tempHp: 3 } },
+    { type: "setTempHp", values: { targetId: ids.bram, source: { kind: "combatant", instanceId: ids.bram }, tempHp: 3 } },
     { type: "setCurrentHp", values: { targetId: ids.bram, hp: 0 } },
     { type: "setDeathSaves", values: { targetId: ids.bram, successes: 1, failures: 2 } },
   ] satisfies DnD5eEncounterEvent[]) {
@@ -126,15 +126,15 @@ test("a player damages and heals other visible targets, runs only their own char
   const recordOperation = (operation: EncounterOperation) => refusedOperations.push(operation);
   playerSocket.on("encounter:operation", recordOperation);
   const refused: [Socket, DnD5eEncounterEvent][] = [
-    [playerSocket, { type: "damage", values: { targetId: ids.lurker, sourceId: ids.bram, amount: 1 } }],
+    [playerSocket, { type: "damage", values: { targetId: ids.lurker, amount: 1 } }],
     [playerSocket, { type: "setCurrentHp", values: { targetId: ids.lurker, hp: 1 } }],
     [playerSocket, { type: "setCurrentHp", values: { targetId: ids.cora, hp: 1 } }],
     [playerSocket, { type: "setInitiative", values: { targetId: ids.cora, initiative: 1 } }],
     [playerSocket, { type: "setHp", values: { targetId: ids.bram, hp: 40 } }],
     [playerSocket, { type: "setCurrentHp", values: { targetId: ids.bram, hp: 40 } }],
     [playerSocket, { type: "nextTurn", values: {} }],
-    [observerSocket, { type: "damage", values: { targetId: ids.goblin, sourceId: ids.goblin, amount: 1 } }],
-    [observerSocket, { type: "heal", values: { targetId: ids.cora, sourceId: ids.cora, amount: 1 } }],
+    [observerSocket, { type: "damage", values: { targetId: ids.goblin, amount: 1 } }],
+    [observerSocket, { type: "heal", values: { targetId: ids.cora, amount: 1 } }],
   ];
   for (const [socket, event] of refused) {
     expect(await send(socket, ambush, event)).toEqual({ success: false, error: `Not authorized to perform event: ${event.type}` });
@@ -164,7 +164,7 @@ test("a player write waiting on its snapshot is rolled back when another fight b
   const before = await stored(ambush);
   const operations: EncounterOperation[] = [];
   gmSocket.on("encounter:operation", (operation: EncounterOperation) => operations.push(operation));
-  const event: DnD5eEncounterEvent = { type: "damage", values: { targetId: ids.goblin, sourceId: ids.bram, amount: 4 } };
+  const event: DnD5eEncounterEvent = { type: "damage", values: { targetId: ids.goblin, amount: 4 } };
   const pending = await withTransaction(dnd5ePool, async (blocker) => {
     await blocker.execute("SELECT encounter_id FROM dnd5e.encounter_snapshots WHERE encounter_id = ? FOR UPDATE", [ambush]);
     const result = send(playerSocket, ambush, event);
@@ -275,7 +275,7 @@ test("one Add party request adds a large current party and respects campaign and
 
 test("buried targets and a player with only buried or hidden combatants must wait for the GM to restore a combatant", async () => {
   const { ambush, gmSocket, playerSocket, ids } = await runningAmbush();
-  const amount = { sourceId: ids.bram, amount: 1 };
+  const amount = { amount: 1 };
   expect(await send(gmSocket, ambush, { type: "moveToGrave", values: { targetId: ids.goblin } })).toEqual({ success: true });
   for (const type of ["damage", "heal"] as const) {
     expect(await send(playerSocket, ambush, { type, values: { ...amount, targetId: ids.goblin } }))
@@ -287,7 +287,7 @@ test("buried targets and a player with only buried or hidden combatants must wai
     { type: "damage", values: { ...amount, targetId: ids.cora } },
     { type: "heal", values: { ...amount, targetId: ids.cora } },
     { type: "setCurrentHp", values: { targetId: ids.bram, hp: 1 } },
-    { type: "setTempHp", values: { targetId: ids.bram, sourceId: ids.bram, tempHp: 1 } },
+    { type: "setTempHp", values: { targetId: ids.bram, tempHp: 1 } },
     { type: "setInitiative", values: { targetId: ids.bram, initiative: 25 } },
     { type: "setDeathSaves", values: { targetId: ids.bram, successes: 0, failures: 0 } },
   ] satisfies DnD5eEncounterEvent[]) {
@@ -299,11 +299,11 @@ test("buried targets and a player with only buried or hidden combatants must wai
 });
 
 test("a controlled NPC with concealed HP takes values and death saves only from the GM, while initiative and amount changes stay available", async () => {
-  const { agent, gm, player, ambush, gmSocket, playerSocket, ids } = await runningAmbush();
+  const { agent, gm, player, ambush, gmSocket, playerSocket } = await runningAmbush();
   const companion = await createEntity(agent, gm, "Companion", "npc", [player.user.id]);
   expect(await send(gmSocket, ambush, add(companion))).toEqual({ success: true });
   const targetId = 4;
-  const setTemp = (tempHp: number): DnD5eEncounterEvent => ({ type: "setTempHp", values: { targetId, tempHp, sourceId: ids.bram } });
+  const setTemp = (tempHp: number): DnD5eEncounterEvent => ({ type: "setTempHp", values: { targetId, tempHp } });
   const setCurrentHp = { type: "setCurrentHp", values: { targetId, hp: 0 } } as const;
   const setSaves = { type: "setDeathSaves", values: { targetId, successes: 1, failures: 0 } } as const;
 
@@ -322,7 +322,7 @@ test("a controlled NPC with concealed HP takes values and death saves only from 
     expect((await stored(ambush)).entityStates[targetId]).toMatchObject({ currentHp: 0, tempHp: 4, deathSaveSuccesses: 1 });
     expect(await send(gmSocket, ambush, setTemp(0))).toEqual({ success: true });
     expect(await send(playerSocket, ambush, { type: "setInitiative", values: { targetId, initiative: 24 } })).toEqual({ success: true });
-    const amount = { targetId, sourceId: ids.bram, amount: 2 };
+    const amount = { targetId, amount: 2 };
     expect(await send(playerSocket, ambush, { type: "heal", values: amount })).toEqual({ success: true });
     expect(await send(playerSocket, ambush, { type: "damage", values: { ...amount, amount: 1 } })).toEqual({ success: true });
     expect((await stored(ambush)).entityStates[targetId]).toMatchObject({ currentHp: 1, tempHp: 0, initiative: 24 });
@@ -345,16 +345,16 @@ test("a request sent from a board that another start has replaced changes nothin
 
   // The player is still in Ambush's room; their damage arrives after Bridge became current.
   const hpBefore = await hpOf(ambush);
-  expect(await send(playerSocket, ambush, { type: "damage", values: { targetId: ids.goblin, sourceId: ids.bram, amount: 4 } }))
+  expect(await send(playerSocket, ambush, { type: "damage", values: { targetId: ids.goblin, amount: 4 } }))
     .toEqual({ success: false, error: "This encounter is no longer the campaign's current encounter" });
   expect(await hpOf(ambush)).toEqual(hpBefore);
 
   // Bridge ends and stays the board, read-only for players; the GM still edits it.
   expect(await join(playerSocket, bridge)).toMatchObject({ success: true });
   expect(await send(gmOnBridge, bridge, phase("endCombat"))).toEqual({ success: true });
-  expect(await send(playerSocket, bridge, { type: "damage", values: { targetId: 0, sourceId: 0, amount: 1 } }))
+  expect(await send(playerSocket, bridge, { type: "damage", values: { targetId: 0, amount: 1 } }))
     .toMatchObject({ success: false });
-  expect(await send(gmOnBridge, bridge, { type: "damage", values: { targetId: 0, sourceId: 0, amount: 1 } }))
+  expect(await send(gmOnBridge, bridge, { type: "damage", values: { targetId: 0, amount: 1 } }))
     .toEqual({ success: true });
   expect((await asToken(agent.get(`/api/campaigns/${campaign.id}/current-encounter`), gm.token).expect(200)).body)
     .toMatchObject({ encounter: { id: bridge } });
@@ -388,7 +388,7 @@ test("history lists ended fights by phase only; players open them read-only; res
   expect(await send(gmSocket, third, add(goblin))).toEqual({ success: true });
   expect(await send(gmSocket, third, phase("startCombat"))).toEqual({ success: true });
   expect(await join(playerSocket, ambush)).toMatchObject({ success: true, encounterState: { phase: "ended" } });
-  expect(await send(playerSocket, ambush, { type: "damage", values: { targetId: ids.goblin, sourceId: ids.bram, amount: 1 } }))
+  expect(await send(playerSocket, ambush, { type: "damage", values: { targetId: ids.goblin, amount: 1 } }))
     .toEqual({ success: false, error: "This encounter is no longer the campaign's current encounter" });
   // Neither the label nor membership opens prep; an outsider opens no history.
   expect(await join(playerSocket, labelled)).toMatchObject({ success: false, error: "Encounter not found" });
@@ -432,7 +432,7 @@ test("opening and unloading an older past fight preserves its place until its sn
   expect(await historyOf(agent, player, campaign.id)).toEqual([bridge, ambush]);
 
   expect(await join(gmSocket, ambush)).toMatchObject({ success: true });
-  expect(await send(gmSocket, ambush, { type: "damage", values: { targetId: ids.goblin, sourceId: ids.bram, amount: 1 } }))
+  expect(await send(gmSocket, ambush, { type: "damage", values: { targetId: ids.goblin, amount: 1 } }))
     .toEqual({ success: true });
   expect(await historyOf(agent, player, campaign.id)).toEqual([ambush, bridge]);
 });

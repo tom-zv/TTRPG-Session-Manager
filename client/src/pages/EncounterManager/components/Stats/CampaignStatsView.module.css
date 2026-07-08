@@ -1,0 +1,81 @@
+.view,
+.section {
+  display: grid;
+  min-width: 0;
+  gap: var(--spacing-md);
+}
+
+.view {
+  gap: var(--spacing-lg);
+}
+
+.section :is(h2, h3) {
+  margin: 0;
+}
+
+.toggle {
+  display: flex;
+  align-items: center;
+  justify-self: start;
+  gap: var(--spacing-sm);
+}
+
+.totals {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(8rem, 100%), 1fr));
+  gap: var(--spacing-sm);
+  margin: 0;
+}
+
+.totals div {
+  padding: var(--spacing-sm) var(--spacing-md);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--bg-secondary);
+}
+
+.totals dt {
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
+.totals dd {
+  margin: 0;
+  font-size: var(--fs-lg);
+  font-weight: var(--fw-semibold);
+  font-variant-numeric: tabular-nums;
+}
+
+.threats {
+  margin: 0;
+  padding-inline-start: var(--spacing-lg);
+  overflow-wrap: anywhere;
+}
+
+.tableScroll {
+  overflow: auto;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+}
+
+.timeline {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: start;
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.timeline :is(th, td) {
+  padding: var(--spacing-sm);
+  border-bottom: 1px solid var(--border-color);
+  text-align: start;
+}
+
+.timeline thead th {
+  background: var(--bg-tertiary);
+}
+
+.timeline tbody tr:last-child :is(th, td) {
+  border-bottom: 0;
+}

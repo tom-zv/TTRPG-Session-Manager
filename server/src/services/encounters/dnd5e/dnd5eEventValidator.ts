@@ -8,8 +8,7 @@ const id = (value: unknown): value is number => nonNegative(value) && Number.isI
 const hpAmount = (value: unknown): value is number => id(value) && value <= 2_147_483_647;
 const counter = (value: unknown): value is number => id(value) && value <= 3;
 
-function validSource({ source, sourceId }: Record<string, unknown>): boolean {
-  if (sourceId !== undefined && !id(sourceId)) return false;
+function validSource({ source }: Record<string, unknown>): boolean {
   if (source === undefined) return true;
   if (!source || typeof source !== "object" || Array.isArray(source) || !Object.hasOwn(source, "kind")) return false;
   const { kind, instanceId } = source as Record<string, unknown>;

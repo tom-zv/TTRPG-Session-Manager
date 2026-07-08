@@ -57,7 +57,7 @@ test.each([
 ])("Death-save eligibility determines whether combatant $target is downed or killed by a hit", ({ target, downed }) => {
   const rows = derive(state(4),
     { type: "damage", values: { targetId: target, amount: 10, source: { kind: "environment" } } },
-    { type: "damage", values: { targetId: target, amount: 3, sourceId: 1 } },
+    { type: "damage", values: { targetId: target, amount: 3 } },
   );
   expect(rows).toMatchObject([
     { sourceKind: "environment", causedDown: downed, causedKill: !downed },

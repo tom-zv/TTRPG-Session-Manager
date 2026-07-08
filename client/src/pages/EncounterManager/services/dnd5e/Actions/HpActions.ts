@@ -1,3 +1,4 @@
+import type { CombatEventSource } from "shared/DTO/combatStats.js";
 import { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 
 /** Resolves true once the server applied the event, false when it was rejected (already reported). */
@@ -13,17 +14,17 @@ export class DnD5eHpActions {
   }
 
   /** Resolves whether the damage applied, for feedback that does not depend on seeing the HP. */
-  damage(sourceId: number, entityId: number, amount: number): Promise<boolean> {
+  damage(source: CombatEventSource, entityId: number, amount: number): Promise<boolean> {
     return this.sendEvent({
       type: "damage",
-      values: { targetId: entityId, amount, sourceId}
+      values: { targetId: entityId, amount, source }
     });
   }
 
-  heal(sourceId: number, entityId: number, amount: number): Promise<boolean> {
+  heal(source: CombatEventSource, entityId: number, amount: number): Promise<boolean> {
     return this.sendEvent({
       type: "heal",
-      values: { targetId: entityId, amount, sourceId},
+      values: { targetId: entityId, amount, source },
     });
   }
 
@@ -41,10 +42,10 @@ export class DnD5eHpActions {
     });
   }
 
-  setTempHp(sourceId: number, entityId: number, tempHp: number): void {
+  setTempHp(source: CombatEventSource, entityId: number, tempHp: number): void {
     this.emitEvent({
       type: "setTempHp",
-      values: { targetId: entityId, tempHp, sourceId },
+      values: { targetId: entityId, tempHp, source },
     });
   }
 }

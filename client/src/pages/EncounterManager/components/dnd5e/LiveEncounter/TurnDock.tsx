@@ -1,4 +1,7 @@
-import React from "react";
+import React, { useId, useRef, useState } from "react";
+import { FiChevronDown } from "react-icons/fi";
+import type { CombatEventSource } from "shared/DTO/combatStats.js";
+import { Popover } from "src/components/Popover/Popover.js";
 import styles from "./TurnDock.module.css";
 
 type TurnDockProps = {
@@ -8,6 +11,7 @@ type TurnDockProps = {
   onNextTurn?: () => void;
   disabled: boolean;
   canMutate: boolean;
+  sourceSelector?: SourceSelectorProps & { scope: string };
 };
 
 export const TurnDock: React.FC<TurnDockProps> = ({
@@ -16,12 +20,14 @@ export const TurnDock: React.FC<TurnDockProps> = ({
   onNextTurn,
   disabled,
   canMutate,
+  sourceSelector,
 }) => {
   return (
     <div className={styles.turnDock}>
       <div className={styles.turnInfoColumn}>
         <span className={styles.roundBadge}>Round {currentRound}</span>
         <span className={styles.turnContext}>Current turn: {activeEntityName}</span>
+        {sourceSelector && <SourceSelector key={sourceSelector.scope} {...sourceSelector} />}
       </div>
       {onNextTurn && (
         <button
@@ -34,5 +40,59 @@ export const TurnDock: React.FC<TurnDockProps> = ({
         </button>
       )}
     </div>
+  );
+};
+export type SourceOption = { key: string; label: string; source: CombatEventSource };
+
+type SourceSelectorProps = {
+  label: string;
+  options: SourceOption[];
+  selectedKey: string;
+  onSelect: (key: string) => void;
+};
+
+const SourceSelector = ({ label, options, selectedKey, onSelect }: SourceSelectorProps) => {
+  const id = useId();
+  const anchorRef = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+
+  return (
+    <>
+      <button
+        type="button"
+        ref={anchorRef}
+        className={styles.sourcePill}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-controls={open ? id : undefined}
+        title={`Acting as: ${label}`}
+        onClick={() => setOpen(!open)}
+      >
+        <span>Acting as: {label}</span>
+        <FiChevronDown aria-hidden="true" />
+      </button>
+      {open && (
+        <Popover id={id} label="Choose acting combatant" anchorRef={anchorRef} onClose={() => setOpen(false)}>
+          <div className={styles.sourceOptions} role="group" aria-label="Action source">
+            {options.map((option) => (
+              <button
+                key={option.key}
+                type="button"
+                className={styles.sourceOption}
+                aria-pressed={option.key === selectedKey}
+                ref={option.key === selectedKey ? (button) => button?.focus() : undefined}
+                onClick={() => {
+                  onSelect(option.key);
+                  setOpen(false);
+                  anchorRef.current?.focus();
+                }}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+        </Popover>
+      )}
+    </>
   );
 };

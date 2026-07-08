@@ -10,6 +10,7 @@ import type {
   EncounterHistoryResponse,
   UpdateCampaignDTO,
 } from "shared/DTO/campaigns/types.js";
+import type { CampaignCombatStats } from "shared/DTO/combatStats.js";
 import { authenticatedJsonHeaders } from "./requestHeaders.js";
 
 /** A failed campaign request; `status` tells a missing (or archived) campaign (404) from others. */
@@ -100,4 +101,9 @@ export async function getCurrentEncounter(id: number, signal?: AbortSignal): Pro
 /** The campaign's encounters whose combat has ended, most recently changed first. */
 export async function getEncounterHistory(id: number, signal?: AbortSignal): Promise<CurrentEncounterDTO[]> {
   return (await request<EncounterHistoryResponse>(`/${id}/encounter-history`, { signal }, "Failed to load past encounters")).encounters;
+}
+
+export function getCampaignStats(id: number, includeRunning: boolean, signal: AbortSignal) {
+  const query = includeRunning ? "?includeRunning=true" : "";
+  return request<CampaignCombatStats>(`/${id}/stats${query}`, { signal }, "Failed to load campaign statistics");
 }

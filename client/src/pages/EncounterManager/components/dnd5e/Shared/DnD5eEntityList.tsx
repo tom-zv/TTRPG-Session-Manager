@@ -1,3 +1,4 @@
+import type { CombatEventSource } from "shared/DTO/combatStats.js";
 import { useOrderedEntities } from "../../../hooks/dnd5e/useOrderedEntities.js";
 import React, { useCallback } from "react";
 import { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
@@ -21,7 +22,8 @@ type EntityListProps = {
   hpDisplayFor?: (entity: DnD5eEntity) => HpDisplay;
   /** A board that only follows the fight: rows show no HP actions at all. */
   readOnly?: boolean;
-  sourceId?: number;
+  actionSource: CombatEventSource;
+  guardedDamageTargetId?: number;
   selectedEntityId?: number;
   onSelectEntity?: (entityId: number) => void;
   isPinned?: boolean;
@@ -42,7 +44,8 @@ const DnD5eEntityListComponent: React.FC<EntityListProps> = ({
   canAdjustHpOf,
   hpDisplayFor,
   readOnly = false,
-  sourceId,
+  actionSource,
+  guardedDamageTargetId,
   selectedEntityId,
   onSelectEntity,
   isPinned,
@@ -85,7 +88,8 @@ const DnD5eEntityListComponent: React.FC<EntityListProps> = ({
               canAdjustHp={canAdjustHpOf?.(entity)}
               hpDisplay={hpDisplayFor?.(entity)}
               readOnly={readOnly}
-              sourceId={sourceId}
+              actionSource={actionSource}
+              guardSelfDamage={entity.instanceId === guardedDamageTargetId}
               onSelect={onSelectEntity}
               isPinned={entity.instanceId === selectedEntityId ? isPinned : undefined}
               onTogglePin={entity.instanceId === selectedEntityId ? onTogglePin : undefined}

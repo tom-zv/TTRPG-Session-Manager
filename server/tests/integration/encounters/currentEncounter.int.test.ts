@@ -96,7 +96,7 @@ test("a start selects the board after commit, end keeps it, another campaign is 
   // The player joins the current board and receives ordinary operations on the existing stream.
   expect(await join(playerSocket, a)).toMatchObject({ success: true, encounterState: { phase: "running" } });
   const operation = waitForEvent(playerSocket, "encounter:operation");
-  expect(await send(gmSocket, a, { type: "damage", values: { targetId: 0, sourceId: 0, amount: 2 } })).toEqual({ success: true });
+  expect(await send(gmSocket, a, { type: "damage", values: { targetId: 0, amount: 2 } })).toEqual({ success: true });
   expect(((await operation)[0] as EncounterOperation).encounterId).toBe(a);
 
   // A start in another campaign leaves this board; End keeps it.
@@ -196,8 +196,8 @@ test("joins and watches check campaign access, and a delayed join of an old boar
   const received: number[] = [];
   playerSocket.on("encounter:operation", (operation: EncounterOperation) => received.push(operation.encounterId));
   const onB = waitForEvent(playerSocket, "encounter:operation");
-  expect(await send(gmOnA, a, { type: "damage", values: { targetId: 0, sourceId: 0, amount: 1 } })).toEqual({ success: true });
-  expect(await send(gmSocket, b, { type: "damage", values: { targetId: 0, sourceId: 0, amount: 1 } })).toEqual({ success: true });
+  expect(await send(gmOnA, a, { type: "damage", values: { targetId: 0, amount: 1 } })).toEqual({ success: true });
+  expect(await send(gmSocket, b, { type: "damage", values: { targetId: 0, amount: 1 } })).toEqual({ success: true });
   await onB;
   expect(received).toEqual([b]);
 });
@@ -284,7 +284,7 @@ test.each(["access check", "engine load"])("a superseded join whose %s fails ans
 
   expect(await oldJoin).toMatchObject({ success: false, error: "storage unavailable" });
   const onB = waitForEvent(playerSocket, "encounter:operation");
-  expect(await send(gmOnB, b, { type: "damage", values: { targetId: 0, sourceId: 0, amount: 1 } })).toEqual({ success: true });
+  expect(await send(gmOnB, b, { type: "damage", values: { targetId: 0, amount: 1 } })).toEqual({ success: true });
   expect(((await onB)[0] as EncounterOperation).encounterId).toBe(b);
   expect(socketErrors).toEqual([]);
 });

@@ -25,6 +25,7 @@ type NumberEditableProps = {
   type: "number";
   min?: number;
   max?: number;
+  wholeNumber?: boolean;
   label?: string;
   placeholder?: string;
   className?: string;
@@ -71,11 +72,14 @@ export const EditableField: React.FC<EditableFieldProps> = (props) => {
     }
   }, [isEditing]);
 
+  const invalidWholeNumber = props.type === "number" && props.wholeNumber === true
+    && (!draft.trim() || !Number.isInteger(parseNumber(draft)));
+
   const commit = () => {
     if (isNumber) {
       const p = props as NumberEditableProps;
       const parsed = parseNumber(draft);
-      if (parsed != null) {
+      if (parsed != null && !invalidWholeNumber) {
         p.onChange(clampNumber(parsed, p.min, p.max));
       }
     } else {
@@ -97,7 +101,7 @@ export const EditableField: React.FC<EditableFieldProps> = (props) => {
     }
     const isMultiline = !isNumber && (props as StringEditableProps).multiline;
     if (e.key === "Enter" && !isMultiline) {
-      commit();
+      if (!invalidWholeNumber) commit();
     }
   };
 
@@ -134,6 +138,8 @@ export const EditableField: React.FC<EditableFieldProps> = (props) => {
           ) : (
             <input
               aria-label={ariaLabel}
+              aria-invalid={invalidWholeNumber || undefined}
+              title={invalidWholeNumber ? "Enter a whole number" : undefined}
               ref={inputRef as React.RefObject<HTMLInputElement>}
               type={isNumber ? "text" : (props as StringEditableProps).type ?? "text"}
               inputMode={isNumber ? "numeric" : undefined}

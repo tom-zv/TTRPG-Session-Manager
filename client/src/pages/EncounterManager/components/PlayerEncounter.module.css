@@ -6,10 +6,15 @@
   position: relative;
   z-index: calc(var(--z-raised) + 1);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: 0.75rem;
   padding: 0.5rem 1rem 0;
+}
+
+.statsDialog {
+  width: min(68rem, 100%);
 }
 
 .backLink {

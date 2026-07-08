@@ -4,6 +4,7 @@ import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { CampaignDTO, CurrentEncounterDTO } from "shared/DTO/campaigns/types.js";
+import type { CampaignCombatStats } from "shared/DTO/combatStats.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import type { EncounterOperation } from "shared/sockets/encounters/types.js";
@@ -114,10 +115,49 @@ const row = (name: string) => {
 const navBar = () => within(screen.getByRole("navigation", { name: "Main" }));
 const damage = (encounterId: number, version: number, targetId: number, amount: number): EncounterOperation => ({
   encounterId, operationId: `op-${encounterId}-${version}`, version, createdAt: "2026-11-26T00:00:00.000Z",
-  appliedEvents: [{ type: "damage", values: { targetId, sourceId: 0, amount } }],
+  appliedEvents: [{ type: "damage", values: { targetId, amount } }],
 });
 
 describe("player board", () => {
+  test("campaign statistics stay read-only and refresh while open when the current fight ends or resets", async () => {
+    const user = userEvent.setup();
+    current[ashes.id] = ambush;
+    let timeline: CampaignCombatStats["encounterTimeline"] = [];
+    server.use(http.get(`/api/campaigns/${ashes.id}/stats`, ({ request }) => {
+      if (new URL(request.url).searchParams.has("includeRunning")) return apiError(403, "Only GMs can include running fights");
+      return json({
+        campaignId: ashes.id, campaignName: ashes.name, encountersCompleted: timeline.length,
+        totalRounds: timeline.length, includesRunning: false, partyStats: [],
+        enemySummary: { totalDamageDealt: 0, totalDamageTaken: 5, totalKilled: 0, topThreats: [] },
+        encounterTimeline: timeline,
+        attribution: { totalDamageEvents: 1, attributedDamageEvents: 1, environmentDamageEvents: 0, unattributedDamageEvents: 0, coveragePercent: 100 },
+      } satisfies CampaignCombatStats);
+    }));
+
+    renderShell(`/encounter-manager/${ashes.id}`);
+    await screen.findByRole("heading", { name: ambush.name });
+    await user.click(screen.getByRole("button", { name: "Campaign Stats" }));
+    const stats = within(screen.getByRole("dialog", { name: /Campaign Statistics/ }));
+    expect(await stats.findByText("No completed encounters yet")).toBeInTheDocument();
+    expect(stats.queryByRole("checkbox")).not.toBeInTheDocument();
+
+    timeline = [{
+      encounterId: ambush.id, encounterName: ambush.name, totalRounds: 1,
+      partyDamageDealt: 5, partyDamageTaken: 0, partyDowns: 0, createdAt: ambush.createdAt,
+    }];
+    const operation = (version: number, type: "endCombat" | "resetEncounter") =>
+      act(() => fakeSocket("/encounter").serverEmit("encounter:operation", {
+        ...damage(ambush.id, version, 0, 0), appliedEvents: [{ type, values: {} }],
+      }));
+    operation(5, "endCombat");
+    expect(await stats.findByRole("rowheader", { name: ambush.name })).toBeInTheDocument();
+    expect(stats.queryByRole("link", { name: ambush.name })).not.toBeInTheDocument();
+
+    timeline = [];
+    operation(6, "resetEncounter");
+    expect(await stats.findByText("No completed encounters yet")).toBeInTheDocument();
+  });
+
   test("a start switches a player following Encounter from waiting to the board, with player visibility and the table's controls", async () => {
     renderShell(`/encounter-manager/${ashes.id}`);
     await waitFor(() => expect(document.getElementById("encounter-manager-page")).not.toBeNull());
@@ -356,20 +396,20 @@ describe("player actions and history", () => {
     await user.click(vex.getByRole("button", { name: "Deal damage to Captain Vex" }));
     expect(requests().at(-1)).toEqual(expect.objectContaining({
       encounterId: ambush.id,
-      requestedEvents: [{ type: "damage", values: { targetId: 1, amount: 12, sourceId: player.id } }],
+      requestedEvents: [{ type: "damage", values: { targetId: 1, amount: 12, source: { kind: "combatant", instanceId: 0 } } }],
     }));
     expect(await vex.findByText("Dealt 12 damage to Captain Vex.")).toBeInTheDocument();
 
     // The resulting operation changes the status at most; no number of the NPC is drawn.
     act(() => fakeSocket("/encounter").serverEmit("encounter:operation", {
-      ...damage(ambush.id, 5, 1, 12), appliedEvents: [{ type: "damage", values: { targetId: 1, sourceId: player.id, amount: 12 } }],
+      ...damage(ambush.id, 5, 1, 12), appliedEvents: [{ type: "damage", values: { targetId: 1, source: { kind: "combatant", instanceId: 0 }, amount: 12 } }],
     }));
     await waitFor(() => expect(within(row("Captain Vex")).getByText("Bloodied")).toBeInTheDocument());
     for (const hidden of ["19", "31", "40"]) expect(within(row("Captain Vex")).queryByText(hidden)).not.toBeInTheDocument();
 
     // Exact HP needs no confirmation: the row shows the new numbers.
     await user.click(within(row("Bram")).getByRole("button", { name: "Heal Bram" }));
-    expect(requests().at(-1)?.requestedEvents).toEqual([{ type: "heal", values: { targetId: 0, amount: 5, sourceId: player.id } }]);
+    expect(requests().at(-1)?.requestedEvents).toEqual([{ type: "heal", values: { targetId: 0, amount: 5, source: { kind: "combatant", instanceId: 0 } } }]);
     expect(within(row("Bram")).queryByRole("status")).not.toBeInTheDocument();
   });
 
@@ -383,6 +423,33 @@ describe("player actions and history", () => {
     expect(within(row("Captain Vex")).queryByText(/Dealt/)).not.toBeInTheDocument();
   });
 
+  test("a player with several combatants can select one of them and auto-source returns on the next turn", async () => {
+    const user = userEvent.setup();
+    fakeSocket("/encounter").autoAck("encounter:request", () => ({ success: true }));
+    states[ambush.id] = fight(ambush.id, { currentTurn: 1 });
+    await openBoard();
+
+    await user.click(encounterPage().getByRole("button", { name: "Acting as: Captain Vex (Turn)" }));
+    const choices = within(screen.getByRole("dialog", { name: "Choose acting combatant" }));
+    expect(choices.queryByRole("button", { name: /Environment|Unattributed|Lurker/ })).not.toBeInTheDocument();
+    await user.click(choices.getByRole("button", { name: "Bram" }));
+    await user.click(within(row("Captain Vex")).getByRole("button", { name: "Heal Captain Vex" }));
+    expect(requests().at(-1)?.requestedEvents).toEqual([
+      { type: "heal", values: { targetId: 1, amount: 5, source: { kind: "combatant", instanceId: 0 } } },
+    ]);
+
+    act(() => fakeSocket("/encounter").serverEmit("encounter:operation", {
+      ...damage(ambush.id, 5, 1, 0), appliedEvents: [{ type: "nextTurn", values: {} }],
+    }));
+    expect(await encounterPage().findByRole("button", { name: "Acting as: Bram" })).toBeInTheDocument();
+    await user.click(within(row("Captain Vex")).getByRole("button", { name: "Heal Captain Vex" }));
+    expect(requests().at(-1)?.requestedEvents[0]?.values.source).toEqual({ kind: "combatant", instanceId: 0 });
+    act(() => fakeSocket("/encounter").serverEmit("encounter:operation", {
+      ...damage(ambush.id, 6, 1, 0), appliedEvents: [{ type: "nextTurn", values: {} }],
+    }));
+    expect(await encounterPage().findByRole("button", { name: "Acting as: Bram (Turn)" })).toBeInTheDocument();
+  });
+
   test("a player sets their own character's current HP and initiative and nobody else's", async () => {
     fakeSocket("/encounter").autoAck("encounter:request", () => ({ success: true }));
     templates.push(template(103, "Cora", "pc", [7]));
@@ -394,7 +461,7 @@ describe("player actions and history", () => {
       await openBoard();
 
       // Bram's initiative (20) and current HP (33) are editable; Cora's are plain text.
-      fireEvent.keyDown(within(row("Bram")).getByRole("button", { name: "33" }), { key: "Enter" });
+      fireEvent.keyDown(within(row("Bram")).getByRole("button", { name: "Current HP: 33" }), { key: "Enter" });
       const input = await within(row("Bram")).findByRole("textbox");
       fireEvent.change(input, { target: { value: "50" } });
       fireEvent.keyDown(input, { key: "Enter" });
@@ -409,7 +476,7 @@ describe("player actions and history", () => {
       fireEvent.change(initiative, { target: { value: "18" } });
       fireEvent.keyDown(initiative, { key: "Enter" });
       expect(requests().at(-1)?.requestedEvents).toEqual([{ type: "setInitiative", values: { targetId: 0, initiative: 18 } }]);
-      expect(within(row("Cora")).queryByRole("button", { name: "30" })).not.toBeInTheDocument();
+      expect(within(row("Cora")).queryByRole("button", { name: "Current HP: 30" })).not.toBeInTheDocument();
       expect(within(row("Cora")).queryByRole("button", { name: "20" })).not.toBeInTheDocument();
       expect(within(row("Cora")).getByText("20")).toBeInTheDocument();
       expect(within(row("Cora")).getAllByText("30")).toHaveLength(2);
@@ -429,7 +496,7 @@ describe("player actions and history", () => {
       const input = within(row("Bram")).getByRole("textbox", { name: "Temporary HP" });
       fireEvent.change(input, { target: { value: String(value) } });
       await user.keyboard("{Enter}");
-      const event = { type: "setTempHp", values: { targetId: 0, tempHp: value, sourceId: player.id } } as const;
+      const event = { type: "setTempHp", values: { targetId: 0, tempHp: value, source: { kind: "combatant", instanceId: 0 } } } as const;
       expect(requests().at(-1)?.requestedEvents).toEqual([event]);
       act(() => fakeSocket("/encounter").serverEmit("encounter:operation", {
         ...damage(ambush.id, version, 0, 0), appliedEvents: [event],

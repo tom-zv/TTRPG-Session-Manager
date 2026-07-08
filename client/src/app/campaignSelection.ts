@@ -10,6 +10,7 @@
 export const encounterPaths = {
   section: "/encounter-manager",
   campaign: (campaignId: number) => `/encounter-manager/${campaignId}`,
+  campaignStats: (campaignId: number) => `/encounter-manager/${campaignId}?tab=stats`,
   encounter: (campaignId: number, encounterId: number) => `/encounter-manager/${campaignId}/${encounterId}`,
 };
 

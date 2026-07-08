@@ -21,6 +21,8 @@ export const CAMPAIGN_KEYS = {
    * of this campaign sees a phase change.
    */
   encounterHistory: (userId: number, campaignId: number) => [...CAMPAIGN_KEYS.all, userId, 'encounterHistory', campaignId] as const,
+  stats: (userId: number, campaignId: number, includeRunning = false) =>
+    [...CAMPAIGN_KEYS.all, userId, 'stats', campaignId, includeRunning] as const,
 };
 
 /** Every account's party keys, for entity template changes that can rename or retire a party character. */
@@ -30,3 +32,8 @@ export const isCampaignPartyKey = (queryKey: readonly unknown[]): boolean =>
 /** Every account's history key of one campaign, for code that does not know the account. */
 export const isEncounterHistoryKey = (queryKey: readonly unknown[], campaignId: number): boolean =>
   queryKey[0] === CAMPAIGN_KEYS.all[0] && queryKey[2] === 'encounterHistory' && queryKey[3] === campaignId;
+
+/** Both includeRunning variants for each account that has read this campaign. */
+export const isCampaignStatsKey = (queryKey: readonly unknown[], campaignId: number, includeRunning?: boolean): boolean =>
+  queryKey[0] === CAMPAIGN_KEYS.all[0] && queryKey[2] === 'stats' && queryKey[3] === campaignId
+  && (includeRunning === undefined || queryKey[4] === includeRunning);

@@ -41,6 +41,28 @@
   gap: var(--spacing-sm);
 }
 
+.combatCard {
+  grid-column: 1 / -1;
+}
+
+.combatMetrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(9rem, 100%), 1fr));
+  gap: var(--spacing-md);
+  margin: 0;
+}
+
+.combatMetrics dt {
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
+.combatMetrics dd {
+  margin: 0;
+  font-weight: var(--fw-semibold);
+  overflow-wrap: anywhere;
+}
+
 .cardTitle {
   margin: 0;
   color: var(--text-tertiary);

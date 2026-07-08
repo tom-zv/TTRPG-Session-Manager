@@ -4,11 +4,13 @@ import { BsPinAngle, BsPinAngleFill } from "react-icons/bs";
 import { SystemType } from "shared/domain/encounters/coreEncounter.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import type { DnD5eEncounterDetails } from "shared/domain/encounters/dnd5e/encounter.js";
+import type { CombatEventSource } from "shared/DTO/combatStats.js";
 import {
   type ActingContext,
   controlsEntity,
   hasControlledCombatant,
   hpDisplayFor,
+  isInPlay,
   isVisibleTo,
   mayAdjustHp,
   mayRunEntity,
@@ -19,7 +21,8 @@ import { useAuth } from "src/app/contexts/AuthContext.js";
 import { useCampaignParty } from "src/api/query/useCampaignQueries.js";
 import { useOrderedEntities } from "src/pages/EncounterManager/hooks/dnd5e/useOrderedEntities.js";
 import { useEntitySelection } from "src/pages/EncounterManager/hooks/dnd5e/useEntitySelection.js";
-import { TurnDock } from "./TurnDock.js";
+import { TurnDock, type SourceOption } from "./TurnDock.js";
+import { EncounterStatsModal } from "../../Stats/EncounterStatsModal.js";
 import { EncounterSettingsPanel } from "./EncounterSettingsPanel.js";
 import { GraveSection } from "../Shared/GraveSection/GraveSection.js";
 import { InlineConfirm } from "../Shared/DnD5eEntityRow/InlineConfirm.js";
@@ -80,7 +83,6 @@ export const LiveEncounter: React.FC<LiveEncounterProps> = ({
   const isWritable = !isHistory && isLifecycleReady && !encounterEnded;
   // GM powers: membership, phases, turns, settings, the grave.
   const canMutate = isGm && isWritable;
-  const sourceId = currentUser?.id;
   const viewer = useMemo(() => ({ userId: currentUser?.id, isGm }), [currentUser?.id, isGm]);
   const settings = encounter?.settings;
   const hpDisplayForEntity = useCallback(
@@ -141,6 +143,44 @@ export const LiveEncounter: React.FC<LiveEncounterProps> = ({
     : undefined;
   const currentTurnIndex = encounter?.currentTurn;
   const currentRound = encounter?.currentRound;
+  const sourceScope = `${encounterId}:${currentUser?.id}:${phase}:${currentRound}:${currentTurnIndex}:${activeEntity?.instanceId}`;
+  const [sourceOverride, setSourceOverride] = useState<{ scope: string; key: string }>();
+  const sourceCombatants = orderedEntities.filter((entity) => canMutate || (isInPlay(entity) && acting.controls(entity)));
+  const autoCombatant = sourceCombatants.find((entity) => entity.instanceId === activeEntity?.instanceId)
+    ?? (isGm ? undefined : sourceCombatants[0]);
+  const autoSource: CombatEventSource = autoCombatant
+    ? { kind: "combatant", instanceId: autoCombatant.instanceId }
+    : { kind: "unknown" };
+  const sourceOptions: SourceOption[] = [
+    { key: "auto", label: isGm ? "Current Turn (Auto)" : "Automatic", source: autoSource },
+    ...sourceCombatants.map((entity): SourceOption => ({
+      key: String(entity.instanceId),
+      label: entity.displayName ?? entity.name,
+      source: { kind: "combatant", instanceId: entity.instanceId },
+    })),
+    ...(canMutate ? [
+      { key: "environment", label: "Environment / Hazard", source: { kind: "environment" } },
+      { key: "unknown", label: "Unattributed", source: { kind: "unknown" } },
+    ] satisfies SourceOption[] : []),
+  ];
+  const selectedSource = sourceOverride?.scope === sourceScope
+    ? sourceOptions.find((option) => option.key === sourceOverride.key)
+    : undefined;
+  if (sourceOverride && !selectedSource) setSourceOverride(undefined);
+  const sourceKey = selectedSource?.key ?? "auto";
+  const actionSource = selectedSource?.source ?? autoSource;
+  const actingAs = sourceKey === "auto"
+    ? autoCombatant
+      ? `${autoCombatant.displayName ?? autoCombatant.name}${autoCombatant === activeEntity ? " (Turn)" : ""}`
+      : "Unattributed"
+    : selectedSource?.label;
+
+  const canViewStats = !encounterEnded && (phase === "ended" || (isGm && isRunning));
+  const [statsEncounterId, setStatsEncounterId] = useState<number | null>(null);
+  if (statsEncounterId !== null && (!canViewStats || statsEncounterId !== encounterId)) {
+    setStatsEncounterId(null);
+  }
+  const openStats = () => setStatsEncounterId(encounterId);
 
   // Peek is valid only for the exact round+turn at which the user clicked.
   // Using both values ensures wrap-around (same turn index, later round) doesn't
@@ -267,6 +307,9 @@ export const LiveEncounter: React.FC<LiveEncounterProps> = ({
             </h1>
           </div>
           <div className={layoutStyles.encounterHeaderActions}>
+            {canViewStats && (
+              <button type="button" className="btn btn-secondary" onClick={openStats}>Stats &amp; Log</button>
+            )}
             {isGm && encounter && actions && (
               <EncounterSettingsPanel settings={encounter.settings} actions={actions} canMutate={canMutate} />
             )}
@@ -360,9 +403,12 @@ export const LiveEncounter: React.FC<LiveEncounterProps> = ({
         )}
 
         {phase === "ended" && !encounterEnded && (
-          <p role="status" className={styles.liveMessageStatus}>
-            Combat has ended.{isGm ? " Reset the encounter to run it again." : isHistory ? " This is a past fight; nothing here can be changed." : ""}
-          </p>
+          <div className={`${styles.liveMessageStatus} ${styles.endedBanner}`}>
+            <span role="status">
+              Combat has ended.{isGm ? " Reset the encounter to run it again." : isHistory ? " This is a past fight; nothing here can be changed." : ""}
+            </span>
+            <button type="button" className="btn btn-secondary" onClick={openStats}>View Combat Summary</button>
+          </div>
         )}
 
         {isHistory && phase !== undefined && phase !== "ended" && (
@@ -404,7 +450,8 @@ export const LiveEncounter: React.FC<LiveEncounterProps> = ({
                 canAdjustHpOf={canAdjustHpOf}
                 hpDisplayFor={hpDisplayForEntity}
                 readOnly={hideHpActions}
-                sourceId={sourceId}
+                actionSource={actionSource}
+                guardedDamageTargetId={canMutate && sourceKey === "auto" ? autoCombatant?.instanceId : undefined}
                 selectedEntityId={selectedEntityId}
                 onSelectEntity={handleSelectEntity}
                 isPinned={effectiveIsPinned}
@@ -416,6 +463,15 @@ export const LiveEncounter: React.FC<LiveEncounterProps> = ({
                     onNextTurn={isPlayerBoard ? undefined : handleNextTurn}
                     disabled={nextTurnDisabled}
                     canMutate={canEndTurn}
+                    sourceSelector={canMutate || (isWritable && sourceCombatants.length > 1)
+                      ? {
+                        scope: sourceScope,
+                        label: actingAs ?? "Unattributed",
+                        options: sourceOptions,
+                        selectedKey: sourceKey,
+                        onSelect: (key) => setSourceOverride(key === "auto" ? undefined : { scope: sourceScope, key }),
+                      }
+                      : undefined}
                   />
                 }
                 bottomAdornment={
@@ -492,6 +548,15 @@ export const LiveEncounter: React.FC<LiveEncounterProps> = ({
           </Group>
         )}
 
+        {canViewStats && statsEncounterId === encounterId && (
+          <EncounterStatsModal
+            system={system}
+            encounterId={encounterId}
+            isGm={isGm}
+            combatants={visibleEntities}
+            onClose={() => setStatsEncounterId(null)}
+          />
+        )}
         <Dialog
           isOpen={isEntityPickerOpen}
           onClose={() => setIsEntityPickerOpen(false)}

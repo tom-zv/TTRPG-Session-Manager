@@ -1,3 +1,5 @@
+import type { SystemType } from "shared/domain/encounters/coreEncounter.js";
+
 // Query keys
 export const ENCOUNTER_KEYS = {
   all: ['encounters', 'dnd5e'] as const,
@@ -10,4 +12,6 @@ export const ENCOUNTER_KEYS = {
     [...ENCOUNTER_KEYS.all, 'details', userId, campaignId, encounterId] as const,
   state: (id: number) => [...ENCOUNTER_KEYS.all, 'state', id] as const,
   entityTemplates: (encounterId: number) => [...ENCOUNTER_KEYS.all, 'entityTemplates', encounterId] as const,
-}; 
+  stats: (encounterId: number, system: SystemType = 'dnd5e') => [ENCOUNTER_KEYS.all[0], system, 'stats', encounterId] as const,
+  statsForUser: (encounterId: number, userId: number, system?: SystemType) => [...ENCOUNTER_KEYS.stats(encounterId, system), userId] as const,
+};

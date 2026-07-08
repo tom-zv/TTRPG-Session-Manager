@@ -19,7 +19,7 @@ export const state = (count = 3, overrides: Partial<DnD5eEncounterState> = {}): 
 });
 
 export const damage = (targetId: number, amount = 10): DnD5eEncounterEvent =>
-  ({ type: 'damage', values: { targetId, sourceId: 0, amount } });
+  ({ type: 'damage', values: { targetId, amount } });
 export const bury = (targetId: number): DnD5eEncounterEvent =>
   ({ type: 'moveToGrave', values: { targetId } });
 export const add = (overrides: Partial<Extract<DnD5eEncounterEvent, { type: 'addEntity' }>['values']> = {}): DnD5eEncounterEvent =>

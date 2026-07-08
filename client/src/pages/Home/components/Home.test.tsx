@@ -1,12 +1,13 @@
-import { screen, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { http } from "msw";
-import { beforeEach, describe, expect, test } from "vitest";
+import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { CampaignDTO, CurrentEncounterDTO } from "shared/DTO/campaigns/types.js";
 import type { DnD5eEncounterSummary } from "shared/domain/encounters/dnd5e/encounter.js";
 import { CampaignSelectionProvider } from "src/app/contexts/CampaignSelectionContext.js";
 import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testUser } from "src/test/render.js";
+import { EncounterListView } from "src/pages/EncounterManager/components/EncounterListView/EncounterListView.js";
 import { Home } from "./Home.js";
 
 const gm = testUser({ id: 1, username: "table-gm", isGm: true });
@@ -73,6 +74,38 @@ describe("GM home", () => {
     const spotlight = await screen.findByRole("region", { name: "Shown to players" });
     expect(await within(spotlight).findByText(/No encounter yet/)).toBeInTheDocument();
     expect(within(spotlight).queryByRole("link")).not.toBeInTheDocument();
+  });
+
+  test("deleting a completed encounter refreshes combat highlights on the mounted Home page", async () => {
+    let deleted = false;
+    server.use(
+      http.get("/api/campaigns/:id/stats", () => json({
+        encountersCompleted: deleted ? 0 : 1,
+        encounterTimeline: deleted ? [] : [{ partyDamageDealt: 14, partyDowns: 0 }],
+        partyStats: [],
+      })),
+      http.delete("/api/dnd5e/encounters/:id", () => {
+        deleted = true;
+        return json({ success: true });
+      }),
+    );
+    renderWithProviders(
+      <>
+        <Home />
+        <EncounterListView campaign={ashes} encounterSummaries={[{ ...ford, status: "completed" }]}
+          system="dnd5e" isGm showStats={false} setSystem={vi.fn()} onOpen={vi.fn()} />
+      </>,
+      { route: "/", user: gm, campaigns: [ashes], sessionToken: "gm-token" },
+    );
+    const highlights = within(await screen.findByRole("region", { name: "Combat highlights" }));
+    expect(await highlights.findByText("14")).toBeInTheDocument();
+    const confirmation = vi.spyOn(window, "confirm").mockReturnValue(true);
+    try {
+      fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+      await waitFor(() => expect(highlights.getAllByText("0")).toHaveLength(3));
+    } finally {
+      confirmation.mockRestore();
+    }
   });
 
   test("recent encounters are listed newest first, each opening its encounter", async () => {

@@ -51,7 +51,7 @@ test("HP requests accept explicit combatant, environment and unknown sources and
   expect(engine.combatEvents.map(row => row.source_kind)).toEqual(["combatant", "environment", "unknown", "unknown"]);
 });
 
-test("An invalid source shape or legacy source ID rejects the whole HP batch before it can write.", async () => {
+test("An invalid source shape rejects the whole HP batch before it can write.", async () => {
   const engine = new RecordingEncounterEngine();
   const before = engine.snapshot();
   const invalidSources = [
@@ -66,8 +66,8 @@ test("An invalid source shape or legacy source ID rejects the whole HP batch bef
     { type: "setTempHp", values: { targetId: 0, tempHp: 1 } },
   ];
   for (const event of hpEvents) {
-    for (const values of [...invalidSources.map(source => ({ source })), { sourceId: -1 }, { sourceId: 1.5 }]) {
-      const malformed = { ...event, values: { ...event.values, ...values } } as DnD5eEncounterEvent;
+    for (const source of invalidSources) {
+      const malformed = { ...event, values: { ...event.values, source } } as DnD5eEncounterEvent;
       await expect(engine.dispatch(encounterRequest([damage(0, 2), malformed]), gm)).rejects.toThrow("Invalid DnD5e event");
       expectNoWrites(engine, before);
     }
@@ -81,7 +81,7 @@ test("Fractional and out-of-range HP amounts are refused with no snapshot or log
     const events: DnD5eEncounterEvent[] = [
       damage(0, amount),
       { type: "heal", values: { targetId: 0, amount } },
-      { type: "setTempHp", values: { targetId: 0, tempHp: amount, sourceId: 1 } },
+      { type: "setTempHp", values: { targetId: 0, tempHp: amount } },
       { type: "setHp", values: { targetId: 0, hp: amount } },
       { type: "setCurrentHp", values: { targetId: 0, hp: amount } },
       { type: "restoreFromGrave", values: { targetId: 0, hp: amount } },
@@ -181,7 +181,7 @@ test("Automation never buries PCs, death-save NPCs, already buried members, manu
 
   const buried = new RecordingEncounterEngine(encounterState([encounterEntity(0, { inGrave: true })], { settings: auto }));
   const hit = damage(0, 10);
-  const heal = { type: "heal", values: { targetId: 0, sourceId: 1, amount: 5 } } satisfies DnD5eEncounterEvent;
+  const heal = { type: "heal", values: { targetId: 0, amount: 5 } } satisfies DnD5eEncounterEvent;
   expect((await buried.dispatch(encounterRequest([hit]), gm)).appliedEvents).toEqual([hit]);
   expect(buried.snapshot()).toMatchObject({ initiativeOrder: [], entityStates: [{ currentHp: 0, inGrave: true }] });
   expect((await buried.dispatch(encounterRequest([heal]), gm)).appliedEvents).toEqual([heal]);
@@ -214,7 +214,7 @@ test("New requests consult current NPC settings and controllers across copies an
   const firstHit = damage(0, 10);
   expect((await first.dispatch(encounterRequest([firstHit]), player)).appliedEvents).toEqual([firstHit]);
   expect(first.snapshot().entityStates[0]).toMatchObject({ currentHp: 0, inGrave: false });
-  const tempHp = { type: "setTempHp", values: { targetId: 1, sourceId: 0, tempHp: 1 } } satisfies DnD5eEncounterEvent;
+  const tempHp = { type: "setTempHp", values: { targetId: 1, tempHp: 1 } } satisfies DnD5eEncounterEvent;
   expect((await second.dispatch(encounterRequest([tempHp], { encounterId: 13 }), player)).appliedEvents).toEqual([tempHp]);
 
   profile = combatProfile(100, {
@@ -397,7 +397,7 @@ test("During a running fight, a player with a visible combatant of their own may
     role: id === 102 ? "creature" : "pc",
     controllerUserIds: id === 100 ? [otherPlayer.id] : id === 101 ? [player.id] : [],
   }));
-  const heal = { type: "heal", values: { targetId: 2, sourceId: 1, amount: 2 } } satisfies DnD5eEncounterEvent;
+  const heal = { type: "heal", values: { targetId: 2, amount: 2 } } satisfies DnD5eEncounterEvent;
   for (const user of [gm, player, otherPlayer]) {
     const engine = new RecordingEncounterEngine(
       encounterState([encounterEntity(0), encounterEntity(1), encounterEntity(2, { currentHp: 5 })]), loadProfiles,
@@ -409,7 +409,7 @@ test("During a running fight, a player with a visible combatant of their own may
 });
 
 test("Damage and healing are refused to an observer, for a hidden target, with only a hidden combatant of one's own, and outside a running fight.", async () => {
-  const heal = (targetId: number) => ({ type: "heal", values: { targetId, sourceId: 0, amount: 1 } }) satisfies DnD5eEncounterEvent;
+  const heal = (targetId: number) => ({ type: "heal", values: { targetId, amount: 1 } }) satisfies DnD5eEncounterEvent;
   const ownedBy = (owners: Record<number, number[]>) => async (ids: number[]) =>
     ids.map((id) => combatProfile(id, { controllerUserIds: owners[id] ?? [] }));
   const cases: { user: typeof player; entities: DnD5eEntityState[]; owners: Record<number, number[]>; phase?: "setup" | "ended"; targetId: number }[] = [
@@ -438,7 +438,7 @@ test("Damage and healing are refused to an observer, for a hidden target, with o
 test("A player's absolute changes, current HP, temporary HP, initiative and death saves, are refused outside a running fight and for a hidden own entity.", async () => {
   const events: DnD5eEncounterEvent[] = [
     { type: "setCurrentHp", values: { targetId: 0, hp: 0 } },
-    { type: "setTempHp", values: { targetId: 0, sourceId: 0, tempHp: 4 } },
+    { type: "setTempHp", values: { targetId: 0, tempHp: 4 } },
     { type: "setInitiative", values: { targetId: 0, initiative: 26 } },
   ];
   const loadProfiles = async (ids: number[]) => ids.map((id) => combatProfile(id, { role: "pc", controllerUserIds: [player.id] }));
@@ -462,7 +462,7 @@ test("Auto-burial within a batch blocks later player events against the new grav
     const engine = new RecordingEncounterEngine(encounterState([encounterEntity(0), encounterEntity(1)], { settings: auto }), loadProfiles);
     const before = engine.snapshot();
     const hit = damage(0, 10);
-    const heal: DnD5eEncounterEvent = { type: "heal", values: { targetId: secondTarget, sourceId: 0, amount: 2 } };
+    const heal: DnD5eEncounterEvent = { type: "heal", values: { targetId: secondTarget, amount: 2 } };
     await expect(engine.dispatch(encounterRequest([hit, heal]), player)).rejects.toThrow(EncounterAuthorizationError);
     expectNoWrites(engine, before);
     expect((await engine.dispatch(encounterRequest([hit]), player)).appliedEvents).toEqual([hit, bury(0)]);
@@ -492,7 +492,7 @@ test("Current HP assignment is allowed for the GM or target controller and rejec
 
 test("Temporary HP assignment is allowed for the GM or target controller and rejected for other players.", async () => {
   const targets = await dispatchAsGmAndTargetController(
-    { type: "setTempHp", values: { targetId: 0, sourceId: 1, tempHp: 4 } }, encounterEntity(0),
+    { type: "setTempHp", values: { targetId: 0, tempHp: 4 } }, encounterEntity(0),
   );
   for (const target of targets) expect(target.tempHp).toBe(4);
 });
@@ -569,13 +569,13 @@ test("Invalid numeric values, counter bounds, hidden flags and unsupported setti
   const before = engine.snapshot();
   const invalid: unknown[] = [
     ...[-1, NaN, Infinity].flatMap((value) => [
-      { type: "damage", values: { targetId: 0, sourceId: 0, amount: value } },
+      { type: "damage", values: { targetId: 0, amount: value } },
       { type: "setCurrentHp", values: { targetId: 0, hp: value } },
       { type: "setHp", values: { targetId: 0, hp: value } },
-      { type: "setTempHp", values: { targetId: 0, sourceId: 0, tempHp: value } },
+      { type: "setTempHp", values: { targetId: 0, tempHp: value } },
     ]),
     ...[-1, 0.5, NaN, Infinity].flatMap((id) => [
-      { type: "damage", values: { targetId: 0, sourceId: id, amount: 1 } },
+      { type: "damage", values: { targetId: 0, source: { kind: "combatant", instanceId: id }, amount: 1 } },
       { type: "removeEntity", values: { instanceId: id } },
     ]),
     ...[NaN, Infinity, -Infinity].map((initiative) => ({ type: "setInitiative", values: { targetId: 0, initiative } })),
@@ -593,15 +593,15 @@ test("Invalid numeric values, counter bounds, hidden flags and unsupported setti
 
   const valid: DnD5eEncounterEvent[] = [
     { type: "setHp", values: { targetId: 0, hp: 8 } },
-    { type: "damage", values: { targetId: 0, sourceId: 0, amount: 0 } },
-    { type: "setTempHp", values: { targetId: 0, sourceId: 0, tempHp: 2 } },
+    { type: "damage", values: { targetId: 0, amount: 0 } },
+    { type: "setTempHp", values: { targetId: 0, tempHp: 2 } },
     { type: "setInitiative", values: { targetId: 0, initiative: -2.5 } },
   ];
   expect((await engine.dispatch(encounterRequest(valid), gm)).appliedEvents).toEqual(valid);
   expect(engine.snapshot().entityStates).toMatchObject([{ maxHp: 8, currentHp: 8, tempHp: 2, initiative: -2.5 }]);
   const zero: DnD5eEncounterEvent[] = [
-    { type: "setTempHp", values: { targetId: 0, sourceId: 0, tempHp: 0 } },
-    { type: "damage", values: { targetId: 0, sourceId: 0, amount: 0 } },
+    { type: "setTempHp", values: { targetId: 0, tempHp: 0 } },
+    { type: "damage", values: { targetId: 0, amount: 0 } },
     { type: "setHp", values: { targetId: 0, hp: 0 } },
   ];
   expect((await engine.dispatch(encounterRequest(zero), gm)).appliedEvents).toEqual(zero);
