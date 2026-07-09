@@ -1,0 +1,287 @@
+import type {
+  PcAttack, PcBuild, PcBuildSave, PcCastingPayment, PcClass, PcCondition, PcFeatureGrant,
+  PcModifierInput, PcOrigin, PcRecoveryRule, PcRest, PcSheetCommand, PcSheetCommandKind,
+  PcSpellGrant, PcSpellSource,
+} from "shared/DTO/pcSheets/types.js";
+import type { WriteIssue, WriteValidation } from "../../writeValidation.js";
+import { isPlainObject } from "../settings.js";
+import { validateDnD5eEntityWrite } from "./entityValidation.js";
+import { ABILITY_KEYS } from "./playerCharacter.js";
+import { expectedPcCommandDomains } from "./pcResources.js";
+import {
+  isPcInteger, isPcManualPoolId, isPcStructuredGrantId, pcConditionExpiry, PC_COIN_VALUES, PC_LIMITS,
+  PC_SKILL_ABILITIES, PC_SHEET_VERSION,
+} from "./pcSheet.js";
+
+type Check = (value: unknown, path: string) => WriteIssue | undefined;
+
+function isInput(value: unknown): value is Record<string, unknown> {
+  if (!isPlainObject(value)) return false;
+  const prototype: unknown = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
+const issue = (path: string, message: string): WriteIssue => ({ path, message });
+const matches = (test: (value: unknown) => boolean, message: string): Check =>
+  (value, path) => test(value) ? undefined : issue(path, message);
+const choices = (...allowed: (string | number | boolean | null)[]): Check =>
+  matches(value => allowed.some(choice => choice === value), `Expected one of: ${allowed.join(", ")}.`);
+const optional = (check: Check): Check => (value, path) => value === undefined ? undefined : check(value, path);
+const integer = (min = 0, max: number = PC_LIMITS.amount): Check =>
+  matches(value => isPcInteger(value, min, max), `Expected a whole number from ${min} to ${max}.`);
+const text = (max: number, required = false): Check =>
+  matches(value => typeof value === "string" && value.length <= max && (!required || value.trim().length > 0),
+    `Expected ${required ? "nonempty " : ""}text of at most ${max} characters.`);
+
+function fields(value: unknown, path: string, shape: Record<string, Check>): WriteIssue | undefined {
+  if (!isInput(value)) return issue(path, "Expected an object.");
+  for (const [key, check] of Object.entries(shape)) {
+    const error = check(Object.hasOwn(value, key) ? value[key] : undefined, path ? `${path}.${key}` : key);
+    if (error) return error;
+  }
+  const unknownKey = Object.keys(value).find(key => !Object.hasOwn(shape, key));
+  if (unknownKey !== undefined) return issue(path ? `${path}.${unknownKey}` : unknownKey, "Unknown field.");
+}
+
+const object = <T extends object>(shape: { [K in keyof T]-?: Check }): Check =>
+  (value, path) => fields(value, path, shape);
+const list = (check: Check, max: number = PC_LIMITS.entries): Check => (value, path) => {
+  if (!Array.isArray(value) || value.length > max) return issue(path, `Expected an array of at most ${max} entries.`);
+  for (const [index, entry] of value.entries()) {
+    const error = check(entry, `${path}.${index}`);
+    if (error) return error;
+  }
+};
+
+function taggedVariant<T extends string>(key: string, variants: Record<T, Check>): Check {
+  return (value, path) => {
+    const tag = isInput(value) && Object.hasOwn(value, key) ? value[key] : undefined;
+    if (typeof tag !== "string" || !Object.hasOwn(variants, tag)) return issue(`${path}.${key}`, "Unknown kind.");
+    return variants[tag as T](value, path);
+  };
+}
+
+const flag = choices(true, false);
+const confirmed = choices(true);
+const amount = integer();
+const positive = integer(1);
+const label = text(PC_LIMITS.label, true);
+const shortText = text(PC_LIMITS.label);
+const longText = text(PC_LIMITS.text);
+const paragraphs = list(longText);
+const combatBonus = integer(-PC_LIMITS.combatBonus, PC_LIMITS.combatBonus);
+const combatTotal = integer(0, PC_LIMITS.combatBonus);
+const ability = choices(...ABILITY_KEYS);
+const timing = choices("action", "bonus action", "reaction", "other");
+const restKind = choices("short", "long");
+const localId = (value: unknown): value is string => typeof value === "string"
+  && value.length > 0 && value.length <= PC_LIMITS.localId && value.trim() === value && !/[\p{Cc}]/u.test(value);
+const id = matches(localId, "Expected a bounded character-local ID.");
+const poolId = matches(value => {
+  if (typeof value !== "string") return false;
+  if (!localId(value)) return false;
+  if (/^slot:[1-9]$/.test(value)) return true;
+  const generated = /^(?:hd|pact|arcane-recovery):(.+)$/.exec(value);
+  if (generated) return localId(generated[1]);
+  return isPcManualPoolId(value);
+}, "Expected a manual or generated pool ID.");
+const manualPoolId = matches(value => localId(value) && isPcManualPoolId(value), "Expected an unreserved manual pool ID.");
+const grantId = matches(value => localId(value) && isPcStructuredGrantId(value), "Expected an unreserved grant ID.");
+const rowId = matches(value => typeof value === "string" && value.length <= PC_LIMITS.rowId
+  && value.length > 0 && !/[^A-Za-z0-9_-]/.test(value), "Expected a carried row ID.");
+
+const origin = object<PcOrigin>({
+  name: label, book: optional(shortText), page: optional(amount), catalogId: optional(integer(1, PC_LIMITS.revision)),
+});
+const pcClass = object<PcClass>({
+  id, origin, subclass: optional(origin), level: integer(1, PC_LIMITS.level), hitDie: choices(6, 8, 10, 12),
+  rulesClass: optional(choices("bard", "cleric", "druid", "fighter", "paladin", "ranger", "rogue", "sorcerer", "warlock", "wizard", "custom")),
+  preparedByLevel: optional(list(amount, PC_LIMITS.level)), spellcasting: optional(choices("full", "half", "third", "pact", "none")),
+});
+const modifier = object<PcModifierInput>({
+  rank: optional(choices("none", "half", "proficient", "expertise")),
+  adjustment: optional(combatBonus),
+  conditional: optional(list(object({ amount: combatBonus, condition: label, source: label }))),
+  totalOverride: optional((value, path) => value === null ? undefined
+    : typeof value === "string" ? shortText(value, path) : combatBonus(value, path)),
+});
+const feature = object<PcFeatureGrant>({
+  id: grantId, name: label, source: origin, category: choices("class", "subclass", "species", "background", "feat", "item", "other"),
+  level: optional(integer(1, PC_LIMITS.level)),
+  choices: list(object({ key: id, selections: list(object({ key: id, label, paragraphs: optional(paragraphs) })) })),
+  timing: optional(timing), actionLabel: optional(shortText), paragraphs, poolIds: optional(list(poolId)), pinned: optional(flag),
+});
+const spellGrant = object<PcSpellGrant>({
+  id: grantId, name: label, source: optional(shortText), note: optional(longText), level: integer(0, 9),
+  availability: choices("learned", "preparable", "alwaysPrepared"),
+  inSpellbook: optional(flag), ritual: optional(flag), withSlot: optional(flag), atWill: optional(flag),
+  freeUsePoolId: optional(poolId), ability: optional(ability), attackOverride: optional(combatBonus), dcOverride: optional(combatTotal),
+  details: optional(object({
+    castingTime: shortText, range: shortText, duration: shortText, concentration: optional(flag), components: shortText,
+    materialCost: optional(shortText), paragraphs, higherLevels: optional(paragraphs),
+  })),
+});
+const spellSource = object<PcSpellSource>({
+  id, origin, classId: optional(id), grantId: optional(grantId), ability: optional(ability),
+  attackOverride: optional(combatBonus), dcOverride: optional(combatTotal), preparedLimit: optional(amount),
+  ritualFromSpellbook: optional(flag), spells: list(spellGrant),
+});
+const recovery = taggedVariant<PcRecoveryRule["kind"]>("kind", {
+  all: object({ kind: choices("all"), on: restKind }),
+  fixed: object({ kind: choices("fixed"), on: restKind, amount: positive, condition: optional(label) }),
+  choice: object({ kind: choices("choice"), on: restKind, amount: positive, condition: optional(label) }),
+  manual: object({ kind: choices("manual"), on: choices("dawn", "manual"), description: optional(longText) }),
+});
+const attackRoll = taggedVariant<PcAttack["roll"]["kind"]>("kind", {
+  attack: object({ kind: choices("attack"), ability, proficient: flag, adjustment: optional(combatBonus), override: optional(combatBonus) }),
+  save: object({ kind: choices("save"), ability, adjustment: optional(combatBonus), override: optional(combatTotal) }),
+  spell: object({ kind: choices("spell"), sourceId: id, spellId: grantId, roll: choices("attack", "save") }),
+  manual: object({ kind: choices("manual"), text: longText }),
+});
+const attack = object<PcAttack>({
+  id: grantId, name: label, timing, roll: attackRoll,
+  damage: list(object({
+    type: label, dice: optional(object({
+      count: integer(1, PC_LIMITS.combatBonus), sides: integer(2, PC_LIMITS.combatBonus), cantripScaling: optional(choices("dice", "beams")),
+    })),
+    flat: optional(combatBonus), ability: optional(ability), expression: optional(shortText),
+  })),
+  range: optional(shortText), mastery: optional(shortText), properties: optional(list(shortText)),
+  ammunition: optional(shortText), notes: optional(longText),
+});
+const modifierMap = (keys: readonly string[]): Check =>
+  object(Object.fromEntries(keys.map(key => [key, optional(modifier)])));
+const build = object<PcBuild>({
+  version: choices(PC_SHEET_VERSION), startingClassId: optional(id), classes: list(pcClass, PC_LIMITS.level),
+  species: optional(origin), lineage: optional(shortText), background: optional(origin),
+  advancement: choices("xp", "milestone"), progressionNotes: optional(longText),
+  training: object({ armor: list(shortText), weapons: list(shortText), tools: list(shortText), languages: list(shortText) }),
+  story: object<PcBuild["story"]>({
+    appearance: optional(longText), alignment: optional(shortText), personality: optional(longText),
+    ideals: optional(longText), bonds: optional(longText), flaws: optional(longText), allies: optional(longText),
+    backstory: optional(longText), notes: optional(longText),
+  }),
+  features: list(feature), spellSources: list(spellSource),
+  pools: list(object({ id: manualPoolId, label, capacity: amount, source: origin, recovery: list(recovery), pinned: optional(flag) })),
+  attacks: list(attack), skills: modifierMap(Object.keys(PC_SKILL_ABILITIES)), saves: modifierMap(ABILITY_KEYS),
+  jackOfAllTrades: optional(flag), proficiencyOverride: optional(integer(0, PC_LIMITS.proficiency)),
+  initiative: optional(modifier),
+  passivePerceptionOverride: optional((value, path) => value === null ? undefined : combatTotal(value, path)),
+  armor: object({
+    options: list(object({
+      id, label, base: combatTotal, ability: optional(ability), maximumAbilityBonus: optional(combatBonus),
+      shieldBonus: optional(combatTotal), adjustment: optional(combatBonus), condition: optional(label),
+    })),
+    selectedId: optional(id), manual: optional(combatTotal),
+  }),
+  attunementLimit: optional(integer(0, PC_LIMITS.combatBonus)),
+  rest: optional(object({ keepExhaustion: optional(flag), keepTempHp: optional(flag) })),
+});
+
+type EntityPatch = NonNullable<PcBuildSave["entity"]>;
+const entityFields = {
+  name: true, imageUrl: true, abilityScores: true, hp: true, ac: true, speeds: true, size: true, alignment: true,
+  passivePerception: true, saves: true, skills: true, senses: true, languages: true,
+  resistances: true, immunities: true, vulnerabilities: true, conditionImmunities: true, traits: true, actions: true, spellcasting: true,
+} satisfies Record<keyof EntityPatch, true>;
+
+function boundedEntityValue(value: unknown, path: string, depth: number): WriteIssue | undefined {
+  if (depth === 0) return issue(path, "Entity data is nested too deeply.");
+  if (typeof value === "string") return longText(value, path);
+  if (typeof value === "number") return integer(-PC_LIMITS.amount)(value, path);
+  if (typeof value === "boolean") return undefined;
+  if (Array.isArray(value)) return list((entry, entryPath) => boundedEntityValue(entry, entryPath, depth - 1))(value, path);
+  if (!isInput(value)) return issue(path, "Expected an entity field value.");
+  const entries = Object.entries(value);
+  if (entries.length > PC_LIMITS.entries) return issue(path, "Too many entity fields.");
+  for (const [key, entry] of entries) {
+    const error = label(key, path) ?? boundedEntityValue(entry, `${path}.${key}`, depth - 1);
+    if (error) return error;
+  }
+}
+
+function validateEntityPatch(value: unknown): WriteValidation<EntityPatch> {
+  const path = "entity";
+  if (!isInput(value)) return { ok: false, issues: [issue(path, "Expected an object.")] };
+  for (const key of Object.keys(value)) {
+    if (!Object.hasOwn(entityFields, key)) return { ok: false, issues: [issue(`entity.${key}`, "Unknown field.")] };
+  }
+  if (Object.keys(value).length === 0) return { ok: true, value: {} };
+  const invalid = boundedEntityValue(value, path, 10);
+  if (invalid) return { ok: false, issues: [invalid] };
+  if (Object.keys(value).length === 0) return { ok: true, value: {} };
+  const parsed = validateDnD5eEntityWrite(value, "update");
+  if (!parsed.ok) {
+    return { ok: false, issues: parsed.issues.map(error => issue(error.path ? `entity.${error.path}` : path, error.message)) };
+  }
+  const patch = Object.fromEntries(Object.keys(entityFields)
+    .filter(key => Object.hasOwn(value, key))
+    .map(key => [key, parsed.value[key as keyof EntityPatch]])) as EntityPatch;
+  return { ok: true, value: patch };
+}
+
+/** Decode transport fields. Resolve scoped catalog references and validate the resulting build before saving. */
+export function validatePcBuildSave(value: unknown): WriteValidation<PcBuildSave> {
+  const invalid = fields(value, "", { expectedRevision: integer(0, PC_LIMITS.revision), build, entity: () => undefined });
+  if (invalid) return { ok: false, issues: [invalid] };
+  const { expectedRevision, build: decodedBuild, entity } = value as PcBuildSave;
+  if (entity === undefined) return { ok: true, value: { expectedRevision, build: decodedBuild } };
+  const parsed = validateEntityPatch(entity);
+  return parsed.ok ? { ok: true, value: { expectedRevision, build: decodedBuild, entity: parsed.value } } : parsed;
+}
+
+const payment = taggedVariant<PcCastingPayment["kind"]>("kind", {
+  slot: object({ kind: choices("slot"), poolId }),
+  freeUse: object({ kind: choices("freeUse"), poolId }),
+  atWill: object({ kind: choices("atWill") }),
+  ritual: object({ kind: choices("ritual") }),
+});
+const recoveries = optional(list(object({ poolId, amount: positive, conditionMet: optional(confirmed) })));
+const shortRestSelection = {
+  hitDice: optional(list(object({ poolId, roll: integer(1, 12) }), PC_LIMITS.level)),
+  recoveries,
+  arcaneRecovery: optional(object({ classId: id, slots: list(object({ poolId, amount: positive }), 5) })),
+};
+const rest = taggedVariant<PcRest["kind"]>("kind", {
+  short: (value, path) => fields(value, path, {
+    kind: choices("short"), completed: flag,
+    ...(isInput(value) && value.completed === true ? shortRestSelection : {}),
+  }),
+  long: (value, path) => fields(value, path, {
+    kind: choices("long"), completed: flag,
+    ...(isInput(value) && value.completed === true ? { recoveries }
+      : { completedShortRest: optional(object(shortRestSelection)) }),
+  }),
+});
+const condition = object<PcCondition>({
+  id, name: label, source: optional(shortText), expiresOn: optional(restKind),
+  expiresAt: optional(matches(value => typeof value === "string" && value.length <= PC_LIMITS.label
+    && Number.isFinite(pcConditionExpiry(value)), "Expected a valid expiration time.")),
+});
+const coin = choices(...Object.keys(PC_COIN_VALUES));
+const spellIds = { sourceId: id, spellId: grantId };
+const commandFields = {
+  setHp: { hp: amount }, setTempHp: { hp: amount }, setConditions: { conditions: list(condition) },
+  setExhaustion: { level: integer(0, PC_LIMITS.exhaustion) }, setInspiration: { inspired: flag }, setXp: { xp: amount },
+  setPrepared: { ...spellIds, prepared: flag }, cast: { ...spellIds, payment }, rest: { rest },
+  spendPool: { poolId, amount: positive }, restorePool: { poolId, amount: positive }, correctPool: { poolId, amount },
+  addCoin: { coin, amount: positive }, spendCoin: { coin, amount: positive }, transferCoin: { coin, amount: positive, rowId },
+  consumeItem: { rowId, amount: positive },
+  spendCharge: { rowId, amount: integer(1, PC_LIMITS.charges) }, setCharges: { rowId, current: integer(0, PC_LIMITS.charges) },
+  equip: { rowId, equipped: flag }, endAttunement: { rowId, completedRest: confirmed },
+  attune: { rowId, completedRest: confirmed, prerequisiteMet: optional(confirmed) },
+} satisfies Record<PcSheetCommandKind, Record<string, Check>>;
+
+/** Decode shape and bounds before checking capability, revisions and state-dependent constraints. */
+export function validatePcSheetCommand(value: unknown): WriteValidation<PcSheetCommand> {
+  if (!isInput(value)) return { ok: false, issues: [issue("", "Expected an object.")] };
+  if (!Object.hasOwn(value, "kind") || typeof value.kind !== "string" || !Object.hasOwn(commandFields, value.kind)) {
+    return { ok: false, issues: [issue("kind", "Unknown command.")] };
+  }
+  const kind = value.kind as PcSheetCommandKind;
+  const revision = integer(0, PC_LIMITS.revision);
+  const revisions = { build: optional(revision), play: optional(revision), inventory: optional(revision) };
+  for (const domain of expectedPcCommandDomains(kind)) revisions[domain] = revision;
+  const invalid = fields(value, "", { kind: choices(kind), expected: object(revisions), ...commandFields[kind] });
+  return invalid ? { ok: false, issues: [invalid] } : { ok: true, value: value as unknown as PcSheetCommand };
+}
