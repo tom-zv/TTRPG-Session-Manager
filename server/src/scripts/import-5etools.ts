@@ -1,25 +1,25 @@
 import { COMMON_USAGE, parseForce, runCommand, type CommonOptions, type ImportCommand } from "./5etools/cli.js";
 import { entityCommand } from "./5etools/entities.js";
 import { itemCommand } from "./5etools/items.js";
+import { pcCatalogCommand } from "./5etools/pcCatalog.js";
 import { spellCommand } from "./5etools/spells.js";
 
-// Full import from one 5etools commit: spells, then items, then entities (so --check-spells sees the
-// new spells). Stops at the first step that fails.
+// Keep spells before entities so --check-spells sees the new spells.
+const COMMANDS = { spells: spellCommand, items: itemCommand, entities: entityCommand, "pc-catalog": pcCatalogCommand };
+const STEPS = Object.keys(COMMANDS) as Array<keyof typeof COMMANDS>;
 
 interface AllOptions extends CommonOptions {
   checkSpells: boolean;
-  steps: Array<"spells" | "items" | "entities">;
+  steps: typeof STEPS;
 }
-
-const STEPS = ["spells", "items", "entities"] as const;
 
 const allCommand: ImportCommand<AllOptions> = {
   usage: `
 Usage:
   npm run import:5etools -- [options]
 
-Imports spells, items and entities (monsters) from one 5etools commit, downloading what the local
-mirror lacks. Each step also runs alone: import:5etools:spells, :items, :entities.
+Imports spells, items, entities (monsters) and PC options from one 5etools commit, downloading
+what the local mirror lacks. Spells, items and entities also have standalone scripts.
 
 Steps:
   --only <steps>           Comma-separated subset of ${STEPS.join(", ")}.
@@ -44,9 +44,7 @@ ${COMMON_USAGE}
   async run(options, context) {
     for (const step of options.steps) {
       console.log(`\n== ${step} ==`);
-      const ok = step === "spells" ? await spellCommand.run({ ...options }, context)
-        : step === "items" ? await itemCommand.run({ ...options }, context)
-          : await entityCommand.run({ ...options }, context);
+      const ok = await COMMANDS[step].run({ ...options }, context);
       if (!ok) {
         console.error(`The ${step} step failed; later steps were not run.`);
         return false;
