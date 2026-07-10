@@ -2,7 +2,7 @@ import type { PoolConnection, RowDataPacket } from 'mysql2/promise';
 import { describe, expect, test, vi } from 'vitest';
 import type { DnD5eEntityDetails } from 'shared/domain/encounters/dnd5e/entity.js';
 import type { EntityProvenanceField } from 'shared/domain/encounters/dnd5e/entityValidation.js';
-import type { DnD5eInventory, DnD5eInventoryConflict } from 'shared/domain/encounters/dnd5e/inventory.js';
+import { INVENTORY_LIMITS, type DnD5eIdentifiedInventory, type DnD5eInventory, type DnD5eInventoryConflict } from 'shared/domain/encounters/dnd5e/inventory.js';
 import type { Item, ItemInput, ItemListResult } from 'shared/domain/dnd5e/item.js';
 import { dnd5ePool } from '../../../src/db.js';
 import { import5eToolsItems } from '../../../src/services/5etools/5eToolsItemImportService.js';
@@ -10,6 +10,10 @@ import { buildItemImportPlan } from '../../../src/utils/5etools/item-transformer
 import { itemSources } from '../../fixtures/5eToolsItems.js';
 import { createCampaign, createGm, createPlayer } from '../../support/factories.js';
 import { asToken, createHttpAgent } from '../../support/http.js';
+
+// Row IDs are covered by the 'row identity' tests; the other cases compare rows without them.
+const withoutIds = <T extends { rowId?: string }>(rows: T[]) => rows.map(({ rowId: _rowId, ...row }) => row);
+const plain = (inventory: DnD5eInventory) => ({ ...inventory, items: withoutIds(inventory.items) });
 
 type NewEntity = Omit<DnD5eEntityDetails, 'templateId' | 'createdAt' | EntityProvenanceField>;
 
@@ -59,11 +63,12 @@ async function setup() {
 
   const url = (id: number) => `/api/dnd5e/entities/${id}/inventory`;
   const read = (token: string, id = bram.templateId) => asToken(http.get(`${url(id)}?campaignId=${campaign.id}`), token);
-  const readBody = async (token: string, id = bram.templateId) => (await read(token, id).expect(200)).body as DnD5eInventory;
+  const readIdentified = async (token: string, id = bram.templateId) => (await read(token, id).expect(200)).body as DnD5eIdentifiedInventory;
+  const readBody = async (token: string, id = bram.templateId) => plain(await readIdentified(token, id));
   const replace = (body: unknown, id = bram.templateId, token = gm.token) => asToken(http.put(url(id)), token).send(body as object);
   const append = (body: unknown, id = bram.templateId, token = gm.token) => asToken(http.post(`${url(id)}/items`), token).send(body as object);
 
-  return { http, gm, player, other, bram, campaign, url, create, createItem, hide, removeItem, read, readBody, replace, append };
+  return { http, gm, player, other, bram, campaign, url, create, createItem, hide, removeItem, read, readBody, readIdentified, replace, append };
 }
 
 // Import the fixture catalog and find an item by name and source, as the GM sees it.
@@ -127,7 +132,7 @@ describe('legacy and linked rows', () => {
     expect(await readBody(gm.token)).toEqual({ items: legacy, revision: 0 });
     expect(await readBody(player.token)).toEqual({ items: legacy, revision: 0 });
     const saved = (await replace({ items: legacy }).expect(200)).body as DnD5eInventory;
-    expect(saved).toEqual({ items: legacy, revision: 1 });
+    expect(plain(saved)).toEqual({ items: legacy, revision: 1 });
   });
 
   test('a GM links a row to a concrete item; both viewers see its current name while the saved label stays', async () => {
@@ -202,7 +207,7 @@ describe('hidden and deleted catalog items', () => {
 
     // The GM's editor sends back what it read, with a quantity change.
     const saved = (await replace({ items: [{ ...gmView.items[0], quantity: 3 }], expectedRevision: gmView.revision }).expect(200)).body as DnD5eInventory;
-    expect(saved.items).toEqual([{ name: 'Ring', quantity: 3, itemId: ring.id }]);
+    expect(withoutIds(saved.items)).toEqual([{ name: 'Ring', quantity: 3, itemId: ring.id }]);
   });
 
   // 06-F001
@@ -227,6 +232,30 @@ describe('hidden and deleted catalog items', () => {
     expect(relink.body).toEqual({ message: 'Item 3: the linked catalog item is not available' });
     expect((await readBody(gm.token)).revision).toBe(3);
   });
+
+  // 03-R4
+  test('a row named by its ID keeps only its own deleted link: handing it to another named row is a 400', async () => {
+    const { gm, createItem, removeItem, readIdentified, replace } = await setup();
+    const lamp = await createItem('Old Lamp');
+    await replace({ items: [{ name: 'Lamp', quantity: 1, itemId: lamp.id }, { name: 'Rope', quantity: 1 }] }).expect(200);
+    await removeItem(lamp.id);
+    const before = await readIdentified(gm.token);
+    const [lampRow, ropeRow] = before.items;
+    expect(lampRow.itemId).toBe(lamp.id);
+
+    const handedOver = await replace({
+      items: [{ ...lampRow, itemId: undefined }, { ...ropeRow, itemId: lamp.id }],
+      expectedRevision: before.revision,
+    }).expect(400);
+    expect(handedOver.body).toEqual({ message: 'Item 2: the linked catalog item is not available' });
+    expect(await readIdentified(gm.token)).toEqual(before);
+
+    // The row itself may still move and then detach.
+    const moved = (await replace({ items: [ropeRow, lampRow], expectedRevision: before.revision }).expect(200)).body as DnD5eIdentifiedInventory;
+    expect(moved.items).toEqual([ropeRow, lampRow]);
+    await replace({ items: [ropeRow, { ...lampRow, itemId: undefined }], expectedRevision: moved.revision }).expect(200);
+    expect((await readIdentified(gm.token)).items).toEqual([ropeRow, { name: 'Lamp', quantity: 1, rowId: lampRow.rowId }]);
+  });
 });
 
 describe('appending a catalog item', () => {
@@ -240,7 +269,7 @@ describe('appending a catalog item', () => {
       items: [{ name: 'Rope', quantity: 1 }, { name: 'Whispering Lantern', quantity: 2, notes: 'Lit', itemId: lantern.id, item: { name: 'Whispering Lantern', source: 'HB' } }],
       revision: 2,
     };
-    expect(response.body).toEqual(expected);
+    expect(plain(response.body as DnD5eInventory)).toEqual(expected);
     expect(await readBody(gm.token)).toEqual(expected);
   });
 
@@ -306,12 +335,15 @@ describe('appending a catalog item', () => {
 
 describe('revision-checked replacement', () => {
   // 06-F002. A client may send any text escaped as \uXXXX, which is the largest encoding of a valid row.
-  const escaped = (body: unknown) => JSON.stringify(body).replace(/[\u0080-\uffff]/g, char => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
+  const escapeChar = (char: string) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`;
+  const escaped = (body: unknown) => JSON.stringify(body).replace(/[\u0080-\uffff]/g, escapeChar)
+    // 03-R5. Row IDs are plain ASCII, but a client may escape them, and their key, all the same.
+    .replace(/"rowId":"([A-Za-z0-9_-]+)"/g, (_, id: string) => `"${'rowId'.replace(/./g, escapeChar)}":"${id.replace(/./g, escapeChar)}"`);
   const sendRaw = (request: ReturnType<ReturnType<typeof createHttpAgent>['put']>, body: string) =>
     request.set('Content-Type', 'application/json').send(body);
 
   test('a full inventory grown through appends round-trips through a revision-checked replacement; a larger body is a 413', async () => {
-    const { http, gm, bram, createItem, readBody, append } = await setup();
+    const { http, gm, bram, createItem, readBody, readIdentified, append } = await setup();
     const lantern = await createItem('Whispering Lantern');
     const url = `/api/dnd5e/entities/${bram.templateId}/inventory`;
     const row = (index: number) => ({ name: `${index}`.padEnd(255, 'é'), quantity: 1, notes: 'é'.repeat(2000) });
@@ -321,16 +353,19 @@ describe('revision-checked replacement', () => {
     await append({ itemId: lantern.id, quantity: 1, notes: 'é'.repeat(2000) }).expect(201);
     await append({ itemId: lantern.id, quantity: 2 }).expect(201);
 
-    const grown = await readBody(gm.token);
+    const grown = await readIdentified(gm.token);
     expect(grown.items).toHaveLength(500);
     expect(grown.revision).toBe(3);
-    // The editor sends every row back, links included, under the revision it read.
-    const writeShaped = grown.items.map(({ item: _item, ...entry }) => entry);
+    // The editor sends every row back at the name and notes limits, links and row IDs included,
+    // under the revision it read. With the IDs, that is more than rows without them could need.
+    const writeShaped = grown.items.map(({ item: _item, ...entry }, index) => ({ ...entry, name: row(index + 1).name, notes: row(index + 1).notes }));
     const body = escaped({ items: writeShaped, expectedRevision: 3 });
-    expect(body.length).toBeGreaterThan(6_000_000);
+    expect(body).not.toContain('"rowId"');
+    expect(body.length).toBeGreaterThan(INVENTORY_LIMITS.items * ((INVENTORY_LIMITS.name + INVENTORY_LIMITS.notes) * 6 + 256) + 1024);
     const saved = (await sendRaw(asToken(http.put(url), gm.token), body).expect(200)).body as DnD5eInventory;
     expect(saved.revision).toBe(4);
     expect(saved.items.slice(-2).map(entry => entry.itemId)).toEqual([lantern.id, lantern.id]);
+    expect(saved.items.map(entry => entry.rowId)).toEqual(grown.items.map(entry => entry.rowId));
 
     const tooLarge = await sendRaw(asToken(http.put(url), gm.token), body + ' '.repeat(1_000_000)).expect(413);
     expect(tooLarge.body).toEqual({ message: 'Inventory request body is too large.' });
@@ -360,15 +395,15 @@ describe('revision-checked replacement', () => {
     expect(current.items.map(row => row.name)).toEqual(['Rope', 'Whispering Lantern']);
     const conflict = stale.body as DnD5eInventoryConflict;
     expect(conflict.message).toEqual(expect.any(String));
-    expect({ items: conflict.items, revision: conflict.revision }).toEqual(current);
+    expect({ items: withoutIds(conflict.items), revision: conflict.revision }).toEqual(current);
   });
 
   test('a matching expectedRevision replaces the list and increments the revision', async () => {
     const { gm, readBody, replace } = await setup();
     await replace({ items: [{ name: 'Rope', quantity: 1 }] }).expect(200);
     const saved = (await replace({ items: [{ name: 'Torch', quantity: 3 }], expectedRevision: 1 }).expect(200)).body as DnD5eInventory;
-    expect(saved).toEqual({ items: [{ name: 'Torch', quantity: 3 }], revision: 2 });
-    expect(await readBody(gm.token)).toEqual(saved);
+    expect(plain(saved)).toEqual({ items: [{ name: 'Torch', quantity: 3 }], revision: 2 });
+    expect(await readBody(gm.token)).toEqual(plain(saved));
   });
 
   test('an append that waits on a replacement lands after it, so the replacement cannot erase it', async () => {
@@ -419,7 +454,7 @@ describe('campaign-scoped catalog links', () => {
     ] }).expect(200);
 
     const readIn = async (campaignId: number) =>
-      ((await asToken(http.get(`${url(bram.templateId)}?campaignId=${campaignId}`), player.token).expect(200)).body as DnD5eInventory).items;
+      withoutIds(((await asToken(http.get(`${url(bram.templateId)}?campaignId=${campaignId}`), player.token).expect(200)).body as DnD5eInventory).items);
     expect(await readIn(ashes.id)).toEqual([
       { name: 'Old lamp', quantity: 1, itemId: lantern.id, item: { name: 'Whispering Lantern', source: 'HB' } },
       { name: 'Small key', quantity: 1, notes: 'From the warden', itemId: ashenKey.id, item: { name: 'Ashen Key', source: 'HB' } },
@@ -438,19 +473,125 @@ describe('campaign-scoped catalog links', () => {
     const key = { name: 'Ashen Key', source: 'HB' };
     const inAshes = [{ ...rows[0], item: lamp }, { ...rows[1], item: key }];
     const inBrine = [{ ...rows[0], item: { ...lamp, hidden: true } }, { ...rows[1], catalogOutOfScope: true }];
-    expect((await asToken(http.get(gmInventory(ashes.id)), gm.token).expect(200)).body.items).toEqual(inAshes);
-    expect((await asToken(http.get(gmInventory(brine.id)), gm.token).expect(200)).body.items).toEqual(inBrine);
-    expect((await asToken(http.get(url(bram.templateId)), gm.token).expect(200)).body.items)
-      .toEqual([inAshes[0], inBrine[1]]);
+    const gmRows = async (path: string) => withoutIds(((await asToken(http.get(path), gm.token).expect(200)).body as DnD5eInventory).items);
+    expect(await gmRows(gmInventory(ashes.id))).toEqual(inAshes);
+    expect(await gmRows(gmInventory(brine.id))).toEqual(inBrine);
+    expect(await gmRows(url(bram.templateId))).toEqual([inAshes[0], inBrine[1]]);
 
     const changed = { ...rows[1], quantity: 2 };
     const saved = await asToken(http.put(gmInventory(brine.id)), gm.token).send({ items: [rows[0], changed], expectedRevision: 1 }).expect(200);
-    expect(saved.body).toEqual({ revision: 2, items: [inBrine[0], { ...inBrine[1], quantity: 2 }] });
+    expect(plain(saved.body as DnD5eInventory)).toEqual({ revision: 2, items: [inBrine[0], { ...inBrine[1], quantity: 2 }] });
     const rejected = await asToken(http.put(gmInventory(brine.id)), gm.token).send({ items: [], expectedRevision: 1 }).expect(409);
     expect(rejected.body).toMatchObject(saved.body);
-    expect((await asToken(http.get(gmInventory(ashes.id)), gm.token).expect(200)).body.items[1]).toEqual({ ...changed, item: key });
+    expect((await gmRows(gmInventory(ashes.id)))[1]).toEqual({ ...changed, item: key });
     const appended = await asToken(http.post(`${url(bram.templateId)}/items?campaignId=${ashes.id}`), gm.token)
       .send({ itemId: ashenKey.id, quantity: 1 }).expect(201);
-    expect(appended.body.items[2]).toEqual({ name: 'Ashen Key', quantity: 1, itemId: ashenKey.id, item: key });
+    expect(withoutIds((appended.body as DnD5eInventory).items)[2]).toEqual({ name: 'Ashen Key', quantity: 1, itemId: ashenKey.id, item: key });
   });
 });
+
+describe('row identity', () => {
+  const ids = (inventory: DnD5eIdentifiedInventory) => inventory.items.map(row => row.rowId);
+
+  test('rows stored before IDs read with the same IDs every time and for every viewer, and the next save keeps them', async () => {
+    const { bram, gm, player, readIdentified, replace } = await setup();
+    const legacy = [{ name: 'Rope', quantity: 1 }, { name: 'Rope', quantity: 1 }, { name: 'Iron key', quantity: 1, notes: 'Crypt' }];
+    await dnd5ePool.execute('UPDATE dnd5e.entities SET inventory = ?, inventory_revision = 4 WHERE id = ?', [JSON.stringify(legacy), bram.templateId]);
+
+    const first = await readIdentified(gm.token);
+    expect(new Set(ids(first)).size).toBe(3);
+    expect(ids(await readIdentified(gm.token))).toEqual(ids(first));
+    expect(ids(await readIdentified(player.token))).toEqual(ids(first));
+
+    // An older editor sends the list back without IDs, the key moved first: every row keeps its ID.
+    const saved = (await replace({ items: [legacy[2], legacy[0], legacy[1]], expectedRevision: 4 }).expect(200)).body as DnD5eIdentifiedInventory;
+    expect(ids(saved)).toEqual([first.items[2].rowId, first.items[0].rowId, first.items[1].rowId]);
+    expect(ids(await readIdentified(player.token))).toEqual(ids(saved));
+    const [stored] = await dnd5ePool.query<RowDataPacket[]>('SELECT inventory FROM dnd5e.entities WHERE id = ?', [bram.templateId]);
+    expect((stored[0].inventory as Array<{ rowId?: string }>).map(row => row.rowId)).toEqual(ids(saved));
+  });
+
+  test('a row named by ID keeps its identity through reorders and edits, even among repeated names with different links', async () => {
+    const { gm, createItem, readIdentified, replace } = await setup();
+    const [silver, gold] = [await createItem('Silver Ring'), await createItem('Gold Ring')];
+    await replace({ items: [
+      { name: 'Ring', quantity: 1, itemId: silver.id }, { name: 'Ring', quantity: 1, itemId: gold.id }, { name: 'Rope', quantity: 1 },
+    ] }).expect(200);
+    const [silverRow, goldRow, ropeRow] = (await readIdentified(gm.token)).items;
+
+    const saved = (await replace({ items: [
+      { rowId: goldRow.rowId, name: 'Ring', quantity: 1, itemId: gold.id, notes: 'Engraved' },
+      { name: 'Torch', quantity: 2 },
+      { rowId: ropeRow.rowId, name: 'Silk rope', quantity: 3 },
+      { rowId: silverRow.rowId, name: 'Ring', quantity: 1 },
+    ], expectedRevision: 1 }).expect(200)).body as DnD5eIdentifiedInventory;
+
+    expect(saved.items.map(({ rowId, name, itemId, notes }) => ({ rowId, name, itemId, notes }))).toEqual([
+      { rowId: goldRow.rowId, name: 'Ring', itemId: gold.id, notes: 'Engraved' },
+      { rowId: expect.stringMatching(/^r-/), name: 'Torch', itemId: undefined, notes: undefined },
+      { rowId: ropeRow.rowId, name: 'Silk rope', itemId: undefined, notes: undefined },
+      // The GM detached the silver ring's link; the row is still the same carried row.
+      { rowId: silverRow.rowId, name: 'Ring', itemId: undefined, notes: undefined },
+    ]);
+    expect(new Set(ids(saved)).size).toBe(4);
+    expect(await readIdentified(gm.token)).toEqual(saved);
+  });
+
+  test('a row ID from another inventory, a forged one or a repeated one is a 400, and nothing is written', async () => {
+    const { gm, bram, create, readIdentified, replace } = await setup();
+    const mara = await create(entity('Mara', { role: 'npc', settings: { compendium: { featured: true } } }));
+    await replace({ items: [{ name: 'Lute', quantity: 1 }] }, mara.templateId).expect(200);
+    await replace({ items: [{ name: 'Rope', quantity: 1 }, { name: 'Torch', quantity: 1 }] }).expect(200);
+    const before = await readIdentified(gm.token);
+    const [maraLute] = (await readIdentified(gm.token, mara.templateId)).items;
+    const [rope, torch] = before.items;
+
+    for (const rowId of [maraLute.rowId, `l-${bram.templateId}-1-0`, 'r-0000']) {
+      const response = await replace({ items: [{ ...rope }, { name: 'Torch', quantity: 1, rowId }], expectedRevision: 1 }).expect(400);
+      expect((response.body as { message: string }).message).toMatch(/^Item 2: rowId/);
+    }
+    await replace({ items: [{ ...rope }, { ...torch, rowId: rope.rowId }], expectedRevision: 1 }).expect(400);
+    expect(await readIdentified(gm.token)).toEqual(before);
+  });
+
+  test('a stale replacement is a 409 carrying the identified rows; an append keeps every ID and adds a new one', async () => {
+    const { gm, createItem, readIdentified, replace, append } = await setup();
+    const lantern = await createItem('Whispering Lantern');
+    await replace({ items: [{ name: 'Rope', quantity: 1 }] }).expect(200);
+    const loaded = await readIdentified(gm.token);
+
+    const appended = (await append({ itemId: lantern.id, quantity: 1 }).expect(201)).body as DnD5eIdentifiedInventory;
+    expect(appended.items[0].rowId).toBe(loaded.items[0].rowId);
+    expect(appended.items[1].rowId).toMatch(/^r-/);
+    expect(appended.items[1].rowId).not.toBe(loaded.items[0].rowId);
+
+    const stale = await replace({ items: [{ ...loaded.items[0], quantity: 5 }], expectedRevision: loaded.revision }).expect(409);
+    expect({ items: (stale.body as DnD5eInventoryConflict).items, revision: (stale.body as DnD5eInventoryConflict).revision }).toEqual(appended);
+    expect(await readIdentified(gm.token)).toEqual(appended);
+  });
+
+  test('a featured NPC keeps the same inventory API, with or without row IDs', async () => {
+    const { gm, create, readBody, readIdentified, replace, append, createItem } = await setup();
+    const mara = await create(entity('Mara', { role: 'npc', settings: { compendium: { featured: true } } }));
+    const lantern = await createItem('Whispering Lantern');
+
+    await replace({ items: [{ name: 'Lute', quantity: 1 }, { name: 'Coin purse', quantity: 1, notes: '12 gp' }] }, mara.templateId).expect(200);
+    await append({ itemId: lantern.id, quantity: 1 }, mara.templateId).expect(201);
+    const read = await readIdentified(gm.token, mara.templateId);
+    await replace({ items: [{ name: 'Lute', quantity: 2 }, ...read.items.slice(1).map(asOldClientRow)], expectedRevision: 2 }, mara.templateId).expect(200);
+
+    expect(await readBody(gm.token, mara.templateId)).toEqual({ revision: 3, items: [
+      { name: 'Lute', quantity: 2 },
+      { name: 'Coin purse', quantity: 1, notes: '12 gp' },
+      { name: 'Whispering Lantern', quantity: 1, itemId: lantern.id, item: { name: 'Whispering Lantern', source: 'HB' } },
+    ] });
+    expect(ids(await readIdentified(gm.token, mara.templateId))).toEqual(ids(read));
+    // A coin-like label is just a label: no transfer marker is projected from a name.
+    expect(read.items.some(row => 'coinTransfer' in row)).toBe(false);
+  });
+});
+
+// What an editor that predates row IDs sends back for a read row.
+function asOldClientRow<T extends { rowId?: string; item?: unknown }>({ rowId: _rowId, item: _item, ...row }: T) {
+  return row;
+}

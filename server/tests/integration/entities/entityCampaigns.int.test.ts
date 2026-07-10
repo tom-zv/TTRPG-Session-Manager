@@ -213,7 +213,8 @@ describe('paths that do not follow the catalog', () => {
     expect(mine.entities.map(entity => entity.name)).toEqual(['Wren']);
     await asToken(http.get(`${path}/mine/${wren.templateId}?campaignId=${ashes.id}`), ann.token).expect(200);
     const inventory = await asToken(http.get(`${path}/${wren.templateId}/inventory?campaignId=${ashes.id}`), ann.token).expect(200);
-    expect(inventory.body.items).toEqual([{ name: 'Rope', quantity: 1 }]);
+    // Reads add each row's server-owned rowId (covered in linkedInventory).
+    expect(inventory.body.items).toEqual([{ name: 'Rope', quantity: 1, rowId: expect.any(String) }]);
   });
 
   test('an encounter keeps its template after a campaign removal and only an in-scope delete reports the usage', async () => {

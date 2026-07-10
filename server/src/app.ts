@@ -63,9 +63,10 @@ export function createApp() {
   // A full item snapshot can contain a 65,535-character description plus bounded lists.
   // 1 MiB covers those fields even when JSON escapes each UTF-16 code unit as six bytes.
   app.use('/api/dnd5e/items', boundedJson('1mb', 'Item request body exceeds 1 MiB.'));
-  // A full inventory replacement: every row at its name and notes limits, each code unit escaped
-  // as six bytes (\uXXXX), plus room for the keys, numbers and link of each row.
-  const inventoryBodyLimit = INVENTORY_LIMITS.items * ((INVENTORY_LIMITS.name + INVENTORY_LIMITS.notes) * 6 + 256) + 1024;
+  // A full inventory replacement: every row at its name, notes and row ID limits, each code unit
+  // escaped as six bytes (\uXXXX), plus room for the keys (escaped too), numbers and link of each row.
+  const inventoryBodyLimit =
+    INVENTORY_LIMITS.items * ((INVENTORY_LIMITS.name + INVENTORY_LIMITS.notes + INVENTORY_LIMITS.rowId) * 6 + 256) + 1024;
   app.put('/api/dnd5e/entities/:id/inventory', boundedJson(inventoryBodyLimit, 'Inventory request body is too large.'));
   // Notes parse their own bodies after the GM check, so they come before the app-wide parsers.
   app.use('/api/notes', notesRoutes);

@@ -280,6 +280,9 @@ describe('My Characters', () => {
   });
 });
 
+// Reads add each row's server-owned rowId (covered in linkedInventory); these cases compare the rest.
+const withoutIds = <T extends { rowId?: string }>(rows: T[]) => rows.map(({ rowId: _rowId, ...row }) => row);
+
 describe('inventory', () => {
   const potions = [
     { name: 'Potion of healing', quantity: 2, notes: 'From the temple' },
@@ -304,22 +307,22 @@ describe('inventory', () => {
     const sent = [{ ...potions[0], name: '  Potion of healing ', notes: ' From the temple ' }, potions[1], { ...potions[2], notes: '   ' }];
 
     const saved = await write(http, gm.token, bram.templateId, { items: sent }).expect(200);
-    expect(saved.body).toEqual({ items: potions, revision: 1 });
-    expect((await read(http, gm.token, bram.templateId).expect(200)).body.items).toEqual(potions);
+    expect({ ...saved.body, items: withoutIds(saved.body.items) }).toEqual({ items: potions, revision: 1 });
+    expect(withoutIds((await read(http, gm.token, bram.templateId).expect(200)).body.items)).toEqual(potions);
   });
 
   test('the controlling player reads their party PC inventory; without the campaign, or as another player, neither a read nor a write reaches it', async () => {
     const { http, gm, player, other, bram, ashes } = await setup();
     await write(http, gm.token, bram.templateId, { items: potions }).expect(200);
 
-    expect((await read(http, player.token, bram.templateId, ashes.id).expect(200)).body.items).toEqual(potions);
+    expect(withoutIds((await read(http, player.token, bram.templateId, ashes.id).expect(200)).body.items)).toEqual(potions);
     const noCampaign = await read(http, player.token, bram.templateId).expect(404);
     const unassigned = await read(http, other.token, bram.templateId, ashes.id).expect(404);
     const missing = await read(http, other.token, 999_999, ashes.id).expect(404);
     expect(unassigned.body).toEqual(missing.body);
     expect(noCampaign.body).toEqual(missing.body);
     expect((await write(http, player.token, bram.templateId, { items: [] }).expect(404)).body).toEqual(missing.body);
-    expect((await read(http, gm.token, bram.templateId).expect(200)).body.items).toEqual(potions);
+    expect(withoutIds((await read(http, gm.token, bram.templateId).expect(200)).body.items)).toEqual(potions);
   });
 
   test('a featured NPC has an inventory for the GM only, even when the NPC is assigned to a player', async () => {
@@ -330,7 +333,7 @@ describe('inventory', () => {
       .send({ data: { ...mara, settings: { compendium: { featured: true } } } }).expect(200);
     await write(http, gm.token, mara.templateId, { items: potions }).expect(200);
 
-    expect((await read(http, gm.token, mara.templateId).expect(200)).body.items).toEqual(potions);
+    expect(withoutIds((await read(http, gm.token, mara.templateId).expect(200)).body.items)).toEqual(potions);
     await read(http, player.token, mara.templateId, ashes.id).expect(404);
   });
 
@@ -362,7 +365,7 @@ describe('inventory', () => {
     for (const body of invalid) {
       await write(http, gm.token, bram.templateId, body).expect(400);
     }
-    expect((await read(http, gm.token, bram.templateId).expect(200)).body.items).toEqual(potions);
+    expect(withoutIds((await read(http, gm.token, bram.templateId).expect(200)).body.items)).toEqual(potions);
   });
 
   test('removing Featured or the PC role hides the inventory, and restoring eligibility brings the same items back', async () => {
@@ -377,12 +380,12 @@ describe('inventory', () => {
     await read(http, gm.token, nyx.templateId).expect(404);
     await write(http, gm.token, nyx.templateId, { items: [] }).expect(404);
     await save(nyx);
-    expect((await read(http, gm.token, nyx.templateId).expect(200)).body.items).toEqual(potions);
+    expect(withoutIds((await read(http, gm.token, nyx.templateId).expect(200)).body.items)).toEqual(potions);
 
     await save({ ...bram, role: 'creature' });
     await read(http, player.token, bram.templateId, ashes.id).expect(404);
     await save(bram);
-    expect((await read(http, player.token, bram.templateId, ashes.id).expect(200)).body.items).toEqual(potions.slice(0, 1));
+    expect(withoutIds((await read(http, player.token, bram.templateId, ashes.id).expect(200)).body.items)).toEqual(potions.slice(0, 1));
   });
 
   test('a full template save keeps the inventory, and template reads carry no inventory', async () => {
@@ -392,7 +395,7 @@ describe('inventory', () => {
     const updated = await asToken(http.put(`/api/dnd5e/entities/${bram.templateId}`), gm.token)
       .send({ data: { ...bram, ac: 17 } }).expect(200);
     expect((updated.body as { entity: DnD5eEntityDetails }).entity.ac).toBe(17);
-    expect((await read(http, gm.token, bram.templateId).expect(200)).body.items).toEqual(potions);
+    expect(withoutIds((await read(http, gm.token, bram.templateId).expect(200)).body.items)).toEqual(potions);
 
     const reads = [
       updated,
