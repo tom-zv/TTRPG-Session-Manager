@@ -9,6 +9,7 @@ import audioRoutes from './api/audio/audioRoutes.js';
 import entityRoutes from './api/encounter/entities/entityRoutes.js';
 import spellRoutes from './api/encounter/spells/spellRoutes.js';
 import itemRoutes from './api/encounter/items/itemRoutes.js';
+import pcCatalogRoutes from './api/pcCatalog/pcCatalogRoutes.js';
 import { HttpError } from './api/HttpErrors.js';
 import { INVENTORY_LIMITS } from 'shared/domain/encounters/dnd5e/inventory.js';
 import encounterRoutes from './api/encounter/encounters/encounterRoutes.js';
@@ -70,6 +71,7 @@ export function createApp() {
   app.put('/api/dnd5e/entities/:id/inventory', boundedJson(inventoryBodyLimit, 'Inventory request body is too large.'));
   // Notes parse their own bodies after the GM check, so they come before the app-wide parsers.
   app.use('/api/notes', notesRoutes);
+  app.use('/api/dnd5e/pc-options', pcCatalogRoutes);
   app.use(express.json());
   app.use(express.urlencoded({ extended: true }));
 
