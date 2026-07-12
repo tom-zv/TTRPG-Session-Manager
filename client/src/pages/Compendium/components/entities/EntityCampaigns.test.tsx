@@ -15,6 +15,7 @@ import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testUser } from "src/test/render.js";
 import { RouterProbe, currentUrl, go } from "src/test/routerProbe.js";
+import { PC_CATALOG_KEYS } from "../../api/query/pcSheetKeys.js";
 import { Compendium } from "../Compendium.js";
 
 const template = (templateId: number, name: string, patch: Partial<DnD5eEntityDetails> = {}): DnD5eEntityDetails => ({
@@ -389,6 +390,32 @@ describe("player browsing", () => {
     expect(await details().findByText("That entity is not available.")).toBeVisible();
     await waitFor(async () => expect(await names()).toEqual(["Goblin"]));
     expect(screen.queryByRole("article", { name: "Mayor Hale" })).not.toBeInTheDocument();
+  });
+
+  test("switching campaigns discards the previous campaign's PC catalog lists and previews", async () => {
+    const user = userEvent.setup();
+    serveEntities();
+    const { queryClient } = renderAs(ann, "/compendium?section=entities");
+    await screen.findByRole("button", { name: "Open Brine" });
+    const oldViewer = { userId: ann.id, isGm: false, campaignId: ashes.id };
+    const nextViewer = { ...oldViewer, campaignId: brine.id };
+    const oldList = PC_CATALOG_KEYS.list(oldViewer, {});
+    const oldDetail = PC_CATALOG_KEYS.detail(oldViewer, 1);
+    const nextList = PC_CATALOG_KEYS.list(nextViewer, {});
+    const nextDetail = PC_CATALOG_KEYS.detail(nextViewer, 1);
+    const oldPage = { rows: [], total: 0, offset: 0, limit: 25 };
+    const nextPage = { ...oldPage, total: 1 };
+    queryClient.setQueryData(oldList, oldPage);
+    queryClient.setQueryData(oldDetail, { id: 1, name: "Ward in Ashes" });
+    queryClient.setQueryData(nextList, nextPage);
+    queryClient.setQueryData(nextDetail, { id: 1, name: "Ward in Brine" });
+
+    await user.click(screen.getByRole("button", { name: "Open Brine" }));
+
+    await waitFor(() => expect(queryClient.getQueryData(oldList)).toBeUndefined());
+    expect(queryClient.getQueryData(oldDetail)).toBeUndefined();
+    expect(queryClient.getQueryData(nextList)).toEqual(nextPage);
+    expect(queryClient.getQueryData(nextDetail)).toMatchObject({ name: "Ward in Brine" });
   });
 
   test("a campaign switch with an earlier campaign's list still on the way shows only the new campaign's", async () => {

@@ -4,6 +4,7 @@ import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.j
 import type { UpdateEntityRequest } from "shared/domain/encounters/dnd5e/entityValidation.js";
 import { MyCharacterApi } from "../myCharacterApi.js";
 import { MY_CHARACTER_KEYS } from "./myCharacterKeys.js";
+import { invalidatePcSheetsForEntity } from "./usePcSheet.js";
 
 // Refreshed on demand (when the player reopens Entities), like the rest of the app's queries.
 
@@ -40,6 +41,7 @@ function useMyCharacterWrite<V>(userId: number, campaignId: number, write: (vari
     mutationFn: write,
     onSuccess: entity => {
       queryClient.setQueryData(MY_CHARACTER_KEYS.detail(userId, campaignId, entity.templateId), entity);
+      invalidatePcSheetsForEntity(queryClient, entity.templateId);
       return queryClient.invalidateQueries({ queryKey: MY_CHARACTER_KEYS.list(userId, campaignId) });
     },
   });

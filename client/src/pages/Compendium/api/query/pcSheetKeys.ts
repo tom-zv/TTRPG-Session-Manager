@@ -1,0 +1,18 @@
+import type { PcCatalogQuery } from "shared/DTO/pcCatalog/types.js";
+import { ITEM_KEYS, type ItemViewer } from "./itemKeys.js";
+
+export const PC_SHEET_KEYS = {
+  all: ["compendium", "dnd5e", "pcSheets"] as const,
+  viewer: (viewer: ItemViewer) => [...PC_SHEET_KEYS.all, ITEM_KEYS.scopeSegment(viewer)] as const,
+  detail: (viewer: ItemViewer, entityId: number) => [...PC_SHEET_KEYS.viewer(viewer), entityId] as const,
+  none: () => [...PC_SHEET_KEYS.all, "none"] as const,
+};
+
+export const PC_CATALOG_KEYS = {
+  all: ["compendium", "dnd5e", "pcCatalog"] as const,
+  viewer: (viewer: ItemViewer) => [...PC_CATALOG_KEYS.all, ITEM_KEYS.scopeSegment(viewer)] as const,
+  list: (viewer: ItemViewer, query: Omit<PcCatalogQuery, "campaignId">) =>
+    [...PC_CATALOG_KEYS.viewer(viewer), "list", query] as const,
+  detail: (viewer: ItemViewer, id: number) => [...PC_CATALOG_KEYS.viewer(viewer), "detail", id] as const,
+  none: () => [...PC_CATALOG_KEYS.all, "none"] as const,
+};
