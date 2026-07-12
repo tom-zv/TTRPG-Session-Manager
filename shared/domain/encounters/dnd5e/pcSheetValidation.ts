@@ -1,5 +1,5 @@
 import type {
-  PcAttack, PcBuild, PcBuildSave, PcCastingPayment, PcClass, PcCondition, PcFeatureGrant,
+  PcAttack, PcBuild, PcBuildSave, PcCastingPayment, PcClass, PcCondition, PcFeatureChoice, PcFeatureChoiceSelection, PcFeatureGrant,
   PcModifierInput, PcOrigin, PcRecoveryRule, PcRest, PcSheetCommand, PcSheetCommandKind,
   PcSpellGrant, PcSpellSource,
 } from "shared/DTO/pcSheets/types.js";
@@ -90,8 +90,9 @@ const grantId = matches(value => localId(value) && isPcStructuredGrantId(value),
 const rowId = matches(value => typeof value === "string" && value.length <= PC_LIMITS.rowId
   && value.length > 0 && !/[^A-Za-z0-9_-]/.test(value), "Expected a carried row ID.");
 
+const catalogId = integer(1, PC_LIMITS.revision);
 const origin = object<PcOrigin>({
-  name: label, book: optional(shortText), page: optional(amount), catalogId: optional(integer(1, PC_LIMITS.revision)),
+  name: label, book: optional(shortText), page: optional(amount), catalogId: optional(catalogId),
 });
 const pcClass = object<PcClass>({
   id, origin, subclass: optional(origin), level: integer(1, PC_LIMITS.level), hitDie: choices(6, 8, 10, 12),
@@ -108,7 +109,13 @@ const modifier = object<PcModifierInput>({
 const feature = object<PcFeatureGrant>({
   id: grantId, name: label, source: origin, category: choices("class", "subclass", "species", "background", "feat", "item", "other"),
   level: optional(integer(1, PC_LIMITS.level)),
-  choices: list(object({ key: id, selections: list(object({ key: id, label, paragraphs: optional(paragraphs) })) })),
+  choices: list(object<PcFeatureChoice>({
+    key: id, distribution: optional(list(integer(1, PC_LIMITS.combatBonus), ABILITY_KEYS.length)),
+    selections: list(object<PcFeatureChoiceSelection>({
+      key: id, label, paragraphs: optional(paragraphs), catalogId: optional(catalogId), spellId: optional(catalogId),
+      weight: optional(integer(1, PC_LIMITS.combatBonus)),
+    })),
+  })),
   timing: optional(timing), actionLabel: optional(shortText), paragraphs, poolIds: optional(list(poolId)), pinned: optional(flag),
 });
 const spellGrant = object<PcSpellGrant>({
@@ -179,7 +186,8 @@ const build = object<PcBuild>({
 });
 
 type EntityPatch = NonNullable<PcBuildSave["entity"]>;
-const entityFields = {
+/** The template fields a build save may replace: a legacy write changing one advances the build revision. */
+export const PC_BUILD_ENTITY_FIELDS = {
   name: true, imageUrl: true, abilityScores: true, hp: true, ac: true, speeds: true, size: true, alignment: true,
   passivePerception: true, saves: true, skills: true, senses: true, languages: true,
   resistances: true, immunities: true, vulnerabilities: true, conditionImmunities: true, traits: true, actions: true, spellcasting: true,
@@ -204,7 +212,7 @@ function validateEntityPatch(value: unknown): WriteValidation<EntityPatch> {
   const path = "entity";
   if (!isInput(value)) return { ok: false, issues: [issue(path, "Expected an object.")] };
   for (const key of Object.keys(value)) {
-    if (!Object.hasOwn(entityFields, key)) return { ok: false, issues: [issue(`entity.${key}`, "Unknown field.")] };
+    if (!Object.hasOwn(PC_BUILD_ENTITY_FIELDS, key)) return { ok: false, issues: [issue(`entity.${key}`, "Unknown field.")] };
   }
   if (Object.keys(value).length === 0) return { ok: true, value: {} };
   const invalid = boundedEntityValue(value, path, 10);
@@ -214,7 +222,7 @@ function validateEntityPatch(value: unknown): WriteValidation<EntityPatch> {
   if (!parsed.ok) {
     return { ok: false, issues: parsed.issues.map(error => issue(error.path ? `entity.${error.path}` : path, error.message)) };
   }
-  const patch = Object.fromEntries(Object.keys(entityFields)
+  const patch = Object.fromEntries(Object.keys(PC_BUILD_ENTITY_FIELDS)
     .filter(key => Object.hasOwn(value, key))
     .map(key => [key, parsed.value[key as keyof EntityPatch]])) as EntityPatch;
   return { ok: true, value: patch };

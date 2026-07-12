@@ -78,12 +78,37 @@ export interface PcFeatureGrant {
   source: PcOrigin;
   category: "class" | "subclass" | "species" | "background" | "feat" | "item" | "other";
   level?: number;
-  choices: { key: string; selections: { key: string; label: string; paragraphs?: string[] }[] }[];
+  choices: PcFeatureChoice[];
   timing?: PcTiming;
   actionLabel?: string;
   paragraphs: string[];
   poolIds?: PcPoolId[];
   pinned?: boolean;
+}
+
+/**
+ * One answered catalog choice, a character-owned snapshot. Linked picks carry their live link
+ * (`catalogId` or `spellId`) apart from the readable label and paragraphs; a sheet response leaves
+ * the link out when the target is outside the viewer's campaign scope, and saving that redacted
+ * selection back under the same key keeps the stored one.
+ */
+export interface PcFeatureChoice {
+  key: string;
+  /** weightedAbility: the chosen distribution, whose ordered weights the selections take. */
+  distribution?: number[];
+  selections: PcFeatureChoiceSelection[];
+}
+
+export interface PcFeatureChoiceSelection {
+  key: string;
+  label: string;
+  paragraphs?: string[];
+  /** Lineage, variant, catalog, feat and optional-feature picks: the selected catalog option. */
+  catalogId?: PcCatalogOptionId;
+  /** Spell picks: the selected compendium spell. */
+  spellId?: number;
+  /** weightedAbility picks: the weight from `distribution` at the same position. */
+  weight?: number;
 }
 
 export interface PcSpellSource {

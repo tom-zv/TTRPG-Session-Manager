@@ -23,6 +23,18 @@ describe("PC sheet write decoding", () => {
       .toMatchObject({ ok: false, issues: [{ path: "entity.role" }] });
   });
 
+  test("decodes linked and weighted choice selections", () => {
+    const features = [{
+      id: "origin", name: "Origin", source: { name: "Origin", catalogId: 3 }, category: "feat", paragraphs: [],
+      choices: [
+        { key: "bonus", selections: [{ key: "pick-1", label: "Tough", catalogId: 9 }] },
+        { key: "cantrip", selections: [{ key: "pick-1", label: "Light", spellId: 41 }] },
+        { key: "scores", distribution: [2, 1], selections: [{ key: "int", label: "Int", weight: 2 }, { key: "wis", label: "Wis", weight: 1 }] },
+      ],
+    }];
+    expect(validatePcBuildSave({ ...save, build: { ...build, features } })).toMatchObject({ ok: true });
+  });
+
   test.each([
     ["expectedRevision", { ...save, expectedRevision: undefined }],
     ["build.classes.0.hitDie", { ...save, build: { ...build, classes: [{ ...wizard, hitDie: 7 }] } }],
@@ -37,6 +49,10 @@ describe("PC sheet write decoding", () => {
     ["build.pools.0.recovery.0.on", { ...save, build: {
       ...build, pools: [{ id: "ward", label: "Ward", source: { name: "Ward" }, capacity: 1, recovery: [{ kind: "all", on: "dawn" }] }],
     } }],
+    ["build.features.0.choices.0.selections.0.weight", { ...save, build: { ...build, features: [{
+      id: "acolyte", name: "Acolyte", source: { name: "Acolyte" }, category: "background", paragraphs: [],
+      choices: [{ key: "scores", distribution: [2, 1], selections: [{ key: "int", label: "Int", weight: 0 }] }],
+    }] } }],
   ] as const)("reports malformed build data at %s", (path, body) => {
     expect(validatePcBuildSave(body)).toMatchObject({ ok: false, issues: [{ path }] });
   });

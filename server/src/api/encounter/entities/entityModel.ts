@@ -10,6 +10,7 @@ import { ValidationError } from "src/api/HttpErrors.js";
 import type { SystemType } from "shared/domain/encounters/coreEncounter.js";
 import type { DnD5eInventory, DnD5eInventoryAppend, DnD5eInventoryItem } from "shared/domain/encounters/dnd5e/inventory.js";
 import dnd5eInventoryModel from "./dnd5e/dnd5eInventoryModel.js";
+import { syncPcBuildWithTemplateWrite } from "./dnd5e/pcSheetModel.js";
 
 // Map systems to their entity types
 export type EntityDB<T extends SystemType> = 
@@ -346,12 +347,14 @@ async function updateEntity<T extends SystemType>(
           await connection.rollback();
           return "imported";
         }
-        await updateCoreEntity(connection, id, data);
-        await dnd5eModel.updateEntity(
-          connection,
-          id,
-          data
-        );
+        {
+          // A PC: overlapping fields update its build, which writes its own through, and the
+          // sheet's revisions advance for what changed.
+          const pc = await syncPcBuildWithTemplateWrite(connection, id, data);
+          await updateCoreEntity(connection, id, pc.data);
+          await dnd5eModel.updateEntity(connection, id, pc.data);
+          await pc.finish();
+        }
         break;
       default:
         throw new ValidationError(`Unsupported system: ${String(system)}`);
@@ -422,8 +425,10 @@ async function updatePartyCharacter<T extends SystemType>(
       case "dnd5e":
         if (locked.length > 0 && await dnd5eModel.isPartyCharacter(connection, scope, entityId)) {
           await dnd5eModel.claimTemplateEdit(connection, entityId, true);
-          await updateCoreEntity(connection, entityId, data);
-          await dnd5eModel.updateEntity(connection, entityId, data);
+          const pc = await syncPcBuildWithTemplateWrite(connection, entityId, data);
+          await updateCoreEntity(connection, entityId, pc.data);
+          await dnd5eModel.updateEntity(connection, entityId, pc.data);
+          await pc.finish();
           updated = true;
         }
         break;

@@ -480,6 +480,19 @@ export function validatePcBuild(build: PcBuild): PcFieldIssue[] {
       }
     }
   }
+  for (const grant of build.features) {
+    for (const choice of grant.choices) {
+      // A weighted allocation is complete: one distinct pick per weight of the chosen distribution, in order.
+      const weights = choice.selections.map(selection => selection.weight);
+      const { distribution } = choice;
+      if (distribution === undefined
+        ? weights.some(weight => weight !== undefined)
+        : distribution.length !== weights.length || distribution.some((weight, index) => weights[index] !== weight)
+          || new Set(choice.selections.map(selection => selection.key)).size !== weights.length) {
+        issue("features.choices.distribution", "Each weight of the chosen distribution needs exactly one distinct selection.");
+      }
+    }
+  }
   for (const attack of build.attacks) {
     const roll = attack.roll;
     if (roll.kind === "spell" && !build.spellSources.some(source => source.id === roll.sourceId && source.spells.some(spell => spell.id === roll.spellId))) {

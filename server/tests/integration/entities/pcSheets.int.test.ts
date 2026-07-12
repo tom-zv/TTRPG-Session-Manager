@@ -1,0 +1,719 @@
+import type { ResultSetHeader, RowDataPacket } from 'mysql2/promise';
+import { describe, expect, test } from 'vitest';
+import type { DnD5eEntityDetails } from 'shared/domain/encounters/dnd5e/entity.js';
+import type { DnD5eIdentifiedInventory } from 'shared/domain/encounters/dnd5e/inventory.js';
+import type { Item, ItemInput } from 'shared/domain/dnd5e/item.js';
+import type { Spell, SpellCreateRequest } from 'shared/domain/dnd5e/spell.js';
+import type { PcBuild, PcClassId, PcFeatureGrant, PcGrantId, PcSheet, PcSheetConflict } from 'shared/DTO/pcSheets/types.js';
+import campaignService from 'src/api/campaigns/campaignService.js';
+import { setPcSheetRuntime } from 'src/api/encounter/entities/dnd5e/pcSheetService.js';
+import { dnd5ePool } from 'src/db.js';
+import { createCampaign, createGm, createPlayer } from '../../support/factories.js';
+import { asToken, createHttpAgent } from '../../support/http.js';
+
+const WIZARD = 'wiz' as PcClassId;
+
+const pcInput = (name: string) => ({
+  name, size: 'medium', ac: 12, hp: 20, speed: 30, imageUrl: null,
+  abilityScores: { str: 8, dex: 14, con: 12, int: 16, wis: 10, cha: 10 },
+});
+
+const wizard = (build: PcBuild, level = 3): PcBuild => ({
+  ...build, startingClassId: WIZARD, classes: [{ id: WIZARD, origin: { name: 'Wizard' }, level, hitDie: 6 }],
+});
+
+async function catalogOption(
+  kind: string, name: string, options: { hidden?: boolean; campaignId?: number; text?: string; choices?: unknown[] } = {},
+) {
+  const content = JSON.stringify({ sections: [{ text: options.text ?? `${name} rules.` }], metadata: {}, choices: options.choices ?? [] });
+  const [result] = await dnd5ePool.execute<ResultSetHeader>(
+    `INSERT INTO dnd5e.pc_catalog_options (kind, name, source, families, search_text, content, campaign_id, is_hidden)
+     VALUES (?, ?, 'HB', '[]', '', ?, ?, ?)`,
+    [kind, name, content, options.campaignId ?? null, options.hidden ? 1 : 0],
+  );
+  return result.insertId;
+}
+
+async function sheetRow(entityId: number) {
+  const [rows] = await dnd5ePool.execute<RowDataPacket[]>(
+    'SELECT build_revision, play_revision, carry_revision FROM dnd5e.pc_sheets WHERE entity_id = ?', [entityId],
+  );
+  return rows[0] ?? null;
+}
+
+async function storedBuild(entityId: number) {
+  const [rows] = await dnd5ePool.execute<RowDataPacket[]>('SELECT build FROM dnd5e.pc_sheets WHERE entity_id = ?', [entityId]);
+  return rows[0]?.build as PcBuild;
+}
+
+async function currentHp(entityId: number) {
+  const [rows] = await dnd5ePool.execute<RowDataPacket[]>('SELECT current_hp FROM dnd5e.entities WHERE id = ?', [entityId]);
+  return rows[0]?.current_hp as number | null;
+}
+
+/** Run `revoke` on its own connection once the write has locked the character, then let it finish. */
+async function revokedMidWrite<T>(revoke: () => Promise<unknown>, request: () => PromiseLike<T>): Promise<T> {
+  let pending: (() => Promise<unknown>) | undefined = revoke;
+  const restore = setPcSheetRuntime({
+    authority: async () => {
+      const run = pending;
+      pending = undefined;
+      if (run) await run();
+      return { authority: { kind: 'persistent' }, liveActions: false };
+    },
+  });
+  try {
+    return await request();
+  } finally {
+    restore();
+  }
+}
+
+const grant = (id: string, catalogId: number, choices: PcFeatureGrant['choices'] = [], category: PcFeatureGrant['category'] = 'feat'): PcFeatureGrant => ({
+  id: id as PcGrantId, name: 'Client name', source: { name: 'Client origin', catalogId }, category, choices, paragraphs: ['Client text.'],
+});
+
+async function setup() {
+  const http = createHttpAgent();
+  const gm = await createGm();
+  const owner = await createPlayer();
+  const other = await createPlayer();
+  const outsider = await createPlayer();
+  const campaign = await createCampaign(gm.user, { members: [owner.user, other.user] });
+  const elsewhere = await createCampaign(gm.user, { members: [owner.user] });
+
+  const pc = ((await asToken(http.post(`/api/dnd5e/entities/mine?campaignId=${campaign.id}`), owner.token)
+    .send(pcInput('Lin')).expect(201)).body as { entity: DnD5eEntityDetails }).entity;
+  const id = pc.templateId;
+
+  const sheetUrl = (path = '', campaignId = campaign.id, entityId = id) =>
+    `/api/dnd5e/entities/${entityId}/pc-sheet${path}?campaignId=${campaignId}`;
+  const get = (token: string, campaignId?: number, entityId?: number) =>
+    asToken(http.get(sheetUrl('', campaignId, entityId)), token);
+  const read = async (token = owner.token) => (await get(token).expect(200)).body as PcSheet;
+  const saveBuild = (token: string, body: unknown, campaignId?: number, entityId?: number) =>
+    asToken(http.put(sheetUrl('/build', campaignId, entityId)), token).send(body as object);
+  const command = (token: string, body: unknown, campaignId?: number, entityId?: number) =>
+    asToken(http.post(sheetUrl('/commands', campaignId, entityId)), token).send(body as object);
+  const legacy = async (token = owner.token) =>
+    ((await asToken(http.get(`/api/dnd5e/entities/mine/${id}?campaignId=${campaign.id}`), token).expect(200)).body as { entity: DnD5eEntityDetails }).entity;
+  const updateMine = (data: unknown) =>
+    asToken(http.put(`/api/dnd5e/entities/mine/${id}?campaignId=${campaign.id}`), owner.token).send({ data });
+  const inventoryUrl = `/api/dnd5e/entities/${id}/inventory?campaignId=${campaign.id}`;
+  const inventory = async (token = owner.token) =>
+    (await asToken(http.get(inventoryUrl), token).expect(200)).body as DnD5eIdentifiedInventory;
+  const replaceInventory = (items: unknown[], token = owner.token) =>
+    asToken(http.put(inventoryUrl), token).send({ items }).expect(200);
+  const revisions = (sheet: PcSheet) => sheet.revisions;
+
+  return {
+    http, gm, owner, other, outsider, campaign, elsewhere, id, sheetUrl, get, read, saveBuild, command, legacy, updateMine,
+    inventory, replaceInventory, revisions,
+  };
+}
+
+describe('who can read and write a character sheet', () => {
+  test('the owner and the GM read it; other players, another campaign, a character outside the party and an NPC are the same 404, and nothing is written', async () => {
+    const { http, gm, owner, other, outsider, campaign, elsewhere, id, get, read, saveBuild, command, updateMine } = await setup();
+    await updateMine({ skills: { stealth: '+7' }, languages: ['Common', 'Elvish'], alignment: 'CG' }).expect(200);
+
+    const sheet = await read();
+    // A legacy edit of build-owned fields advances the build revision, before any build exists.
+    expect(sheet.revisions).toEqual({ build: 1, play: 0, inventory: 0 });
+    const stored = await sheetRow(id);
+    expect(sheet.build.training.languages).toEqual(['Common', 'Elvish']);
+    expect(sheet.build.story.alignment).toBe('CG');
+    expect(sheet.calculated.skills.stealth.total).toBe(7);
+    expect(sheet.vitals).toMatchObject({ currentHp: 20, maxHp: 20, tempHp: 0, conditions: [] });
+    expect(sheet.context).toMatchObject({ campaignId: campaign.id, authority: { kind: 'persistent' }, capabilities: { editBuild: true } });
+    expect(sheet.context.capabilities.commands).toEqual(expect.arrayContaining(['setCharges', 'spendCharge', 'rest', 'transferCoin']));
+    expect((await read(gm.token)).entity.name).toBe('Lin');
+
+    const npc = ((await asToken(http.post('/api/dnd5e/entities'), gm.token).send({
+      data: { name: 'Goblin', role: 'npc', ac: 15, hp: 7, speeds: { walk: 30 }, size: 'small', alignment: 'NE', abilityScores: { str: 8, dex: 14, con: 10, int: 10, wis: 8, cha: 8 } },
+      placement: { campaignIds: null, hidden: false },
+    }).expect(201)).body as { insertId: number }).insertId;
+    const save = { expectedRevision: 1, build: sheet.build };
+    const spend = { kind: 'setInspiration', inspired: true, expected: { play: 0 } };
+    for (const [token, campaignId, entityId] of [
+      [other.token, campaign.id, id], [outsider.token, campaign.id, id], [owner.token, elsewhere.id, id], [gm.token, campaign.id, npc],
+    ] as const) {
+      await get(token, campaignId, entityId).expect(404);
+      await saveBuild(token, save, campaignId, entityId).expect(404);
+      await command(token, spend, campaignId, entityId).expect(404);
+    }
+
+    // Out of the party: the owner loses the sheet, the GM keeps it.
+    await asToken(http.delete(`/api/campaigns/${campaign.id}/party/${id}`), gm.token).expect(204);
+    await get(owner.token).expect(404);
+    await command(owner.token, spend).expect(404);
+    await read(gm.token);
+    expect(await sheetRow(id)).toEqual(stored);
+  });
+});
+
+describe('the build owns the stat-block fields it shares with the entity', () => {
+  test('a build save writes them through, and legacy saves of them update the build and its revision', async () => {
+    const { http, gm, owner, campaign, id, read, saveBuild, legacy, updateMine } = await setup();
+    await updateMine({ skills: { stealth: '+7' } }).expect(200);
+    const { build: base, revisions: { build: rev } } = await read();
+    expect(rev).toBe(1);
+
+    const build: PcBuild = {
+      ...wizard(base), training: { ...base.training, languages: ['Common', 'Draconic'] },
+      story: { ...base.story, alignment: 'CG' }, skills: { arcana: { rank: 'proficient' } }, saves: { int: { rank: 'proficient' } },
+    };
+    const saved = (await saveBuild(owner.token, { expectedRevision: 1, build, entity: { hp: 24 } }).expect(200)).body as PcSheet;
+    expect(saved.revisions.build).toBe(2);
+    expect(saved.calculated.skills.arcana.total).toBe(5);
+    // The legacy Stealth total stays a manual override until someone derives it.
+    expect(saved.calculated.skills.stealth.total).toBe(7);
+
+    const statBlock = await legacy();
+    expect(statBlock).toMatchObject({
+      hp: 24, languages: ['Common', 'Draconic'], alignment: 'CG', ac: 12, passivePerception: 10, controllerUserIds: [owner.user.id],
+    });
+    expect(statBlock.skills).toEqual({ arcana: '+5', stealth: '+7' });
+    expect(statBlock.saves).toEqual({ int: '+5' });
+
+    // An unchanged legacy round trip of written-through values is not a build change.
+    await updateMine({ skills: statBlock.skills, saves: statBlock.saves, languages: statBlock.languages }).expect(200);
+    expect((await read()).revisions.build).toBe(2);
+
+    await updateMine({ languages: ['Common', 'Elvish'], skills: { ...statBlock.skills, arcana: '+9' } }).expect(200);
+    let sheet = await read();
+    expect(sheet.revisions.build).toBe(3);
+    expect(sheet.build.training.languages).toEqual(['Common', 'Elvish']);
+    expect(sheet.calculated.skills.arcana.total).toBe(9);
+
+    await asToken(http.put(`/api/dnd5e/entities/${id}?campaignId=${campaign.id}`), gm.token).send({ data: { ac: 17 } }).expect(200);
+    sheet = await read(gm.token);
+    expect(sheet.revisions.build).toBe(4);
+    expect(sheet.build.armor.manual).toBe(17);
+    expect(sheet.calculated.ac.total).toBe(17);
+    expect((await legacy()).languages).toEqual(['Common', 'Elvish']);
+
+    const derived = (await saveBuild(gm.token, {
+      expectedRevision: 4, build: { ...sheet.build, skills: { ...sheet.build.skills, arcana: { rank: 'expertise', totalOverride: null } } },
+    }).expect(200)).body as PcSheet;
+    expect(derived.calculated.skills.arcana.total).toBe(7);
+    // A client that leaves overrides out keeps the stored choices: the written-through +7 is not pinned.
+    const raised = (await saveBuild(gm.token, {
+      expectedRevision: 5, build: { ...derived.build, skills: { arcana: { rank: 'expertise' } } },
+      entity: { abilityScores: { ...derived.entity.abilityScores, int: 18 } },
+    }).expect(200)).body as PcSheet;
+    expect(raised.calculated.skills.arcana.total).toBe(8);
+    expect(raised.calculated.skills.stealth.total).toBe(7);
+  });
+});
+
+describe('build and play revisions are independent', () => {
+  test('a slot spent and a later build save both survive, and of two saves from one revision exactly one wins', async () => {
+    const { owner, gm, read, saveBuild, command } = await setup();
+    const built = (await saveBuild(owner.token, { expectedRevision: 0, build: wizard((await read()).build) }).expect(200)).body as PcSheet;
+
+    const spent = (await command(owner.token, { kind: 'spendPool', poolId: 'slot:1', amount: 1, expected: { build: 1, play: 0 } }).expect(200)).body as PcSheet;
+    expect(spent.revisions).toMatchObject({ build: 1, play: 1 });
+    await saveBuild(gm.token, { expectedRevision: 1, build: { ...built.build, story: { ...built.build.story, backstory: 'Raised by owls.' } } }).expect(200);
+
+    const fresh = await read();
+    expect(fresh.calculated.pools.find(pool => pool.id === 'slot:1')).toMatchObject({ capacity: 4, current: 3 });
+    expect(fresh.build.story.backstory).toBe('Raised by owls.');
+
+    const race = await Promise.all(['First', 'Second'].map(name =>
+      saveBuild(owner.token, { expectedRevision: 2, build: { ...fresh.build, story: { ...fresh.build.story, notes: name } } })));
+    expect(race.map(response => response.status).sort()).toEqual([200, 409]);
+    const lost = race.find(response => response.status === 409)!.body as PcSheetConflict;
+    expect(lost).toMatchObject({ reason: 'stale', domain: 'build', sheet: { revisions: { build: 3, play: 1 } } });
+    const winner = (race.find(response => response.status === 200)!.body as PcSheet).build.story.notes;
+    expect((await read()).build.story.notes).toBe(winner);
+
+    const stale = (await command(owner.token, { kind: 'setXp', xp: 300, expected: { play: 0 } }).expect(409)).body as PcSheetConflict;
+    expect(stale).toMatchObject({ reason: 'stale', domain: 'play', sheet: { play: { xp: 0 }, revisions: { play: 1 } } });
+  });
+});
+
+describe('catalog references resolve on the server', () => {
+  test('an unassignable option or an invalid class leaves entity and sheet rows unchanged; an accepted one keeps its approved text', async () => {
+    const { owner, campaign, elsewhere, id, read, saveBuild, legacy } = await setup();
+    const alert = await catalogOption('feat', 'Alert', {
+      text: 'Add your proficiency bonus to initiative.',
+      choices: [{ key: 'skill', label: 'Skill', kind: 'skill', count: 1, values: [{ value: 'arcana', label: 'Arcana' }, { value: 'history', label: 'History' }] }],
+    });
+    const hidden = await catalogOption('feat', 'Secret Feat', { hidden: true });
+    const scopedAway = await catalogOption('feat', 'Away Feat', { campaignId: elsewhere.id });
+    const base = (await read()).build;
+    const feature = (catalogId: number, skill = 'arcana') => ({
+      id: 'feat-1' as PcGrantId, name: 'Whatever', source: { name: 'Forged', catalogId }, category: 'feat' as const,
+      choices: [{ key: 'skill', selections: [{ key: skill, label: 'Forged label' }] }], paragraphs: ['Forged text.'],
+    });
+
+    const classAsFeat = { ...wizard(base), classes: [{ id: WIZARD, origin: { name: 'Wizard', catalogId: alert }, level: 3, hitDie: 6 as const }] };
+    const refused = await saveBuild(owner.token, { expectedRevision: 0, build: classAsFeat, entity: { name: 'Renamed' } }).expect(400);
+    expect(refused.body.details).toEqual([expect.objectContaining({ path: 'build.classes.0.origin.catalogId' })]);
+    for (const optionId of [hidden, scopedAway, 999_999]) {
+      await saveBuild(owner.token, { expectedRevision: 0, build: { ...base, features: [feature(optionId)] } }).expect(400);
+    }
+    await saveBuild(owner.token, { expectedRevision: 0, build: wizard(base, 21) }).expect(400);
+    const badChoice = await saveBuild(owner.token, { expectedRevision: 0, build: { ...base, features: [feature(alert, 'stealth')] } }).expect(400);
+    expect(badChoice.body.details).toEqual([expect.objectContaining({ path: 'build.features.0.choices.0.selections.0.key' })]);
+    expect(await sheetRow(id)).toBeNull();
+    expect((await legacy()).name).toBe('Lin');
+
+    const saved = (await saveBuild(owner.token, { expectedRevision: 0, build: { ...base, features: [feature(alert)] } }).expect(200)).body as PcSheet;
+    expect(saved.build.features[0]).toMatchObject({
+      name: 'Alert', source: { name: 'Alert', book: 'HB', catalogId: alert }, paragraphs: ['Add your proficiency bonus to initiative.'],
+      choices: [{ key: 'skill', selections: [{ key: 'arcana', label: 'Arcana' }] }],
+    });
+
+    // A later catalog edit does not rewrite the acquired text, nor can the client.
+    await dnd5ePool.execute(
+      "UPDATE dnd5e.pc_catalog_options SET content = JSON_SET(content, '$.sections[0].text', 'Changed.') WHERE id = ?", [alert]);
+    const resaved = (await saveBuild(owner.token, {
+      expectedRevision: 1, build: { ...saved.build, features: [{ ...saved.build.features[0], name: 'Ever Ready', paragraphs: ['Forged.'] }] },
+    }).expect(200)).body as PcSheet;
+    expect(resaved.build.features[0]).toMatchObject({ name: 'Ever Ready', paragraphs: ['Add your proficiency bonus to initiative.'] });
+    expect(campaign.id).toBeGreaterThan(0);
+  });
+});
+
+describe('play commands', () => {
+  test('pools spend to zero, refuse overuse and recover through short and long rests', async () => {
+    const { owner, read, saveBuild, command } = await setup();
+    await saveBuild(owner.token, { expectedRevision: 0, build: wizard((await read()).build) }).expect(200);
+    const run = async (body: Record<string, unknown>, status = 200) => {
+      const sheet = await read();
+      return (await command(owner.token, { ...body, expected: { build: sheet.revisions.build, play: sheet.revisions.play } }).expect(status)).body as PcSheet & PcSheetConflict;
+    };
+
+    await run({ kind: 'spendPool', poolId: 'slot:1', amount: 4 });
+    const overuse = await run({ kind: 'spendPool', poolId: 'slot:1', amount: 1 }, 409);
+    expect(overuse.reason).toBe('resource');
+    await run({ kind: 'setHp', hp: 5 });
+
+    const short = await run({ kind: 'rest', rest: { kind: 'short', completed: true, hitDice: [{ poolId: `hd:${WIZARD}`, roll: 4 }] } });
+    expect(short.vitals.currentHp).toBe(10);
+    expect(short.calculated.pools.find(pool => pool.id === `hd:${WIZARD}`)).toMatchObject({ current: 2 });
+    expect(short.calculated.pools.find(pool => pool.id === 'slot:1')).toMatchObject({ current: 0 });
+
+    await run({ kind: 'rest', rest: { kind: 'long', completed: true } });
+    const rested = await read();
+    expect(rested.vitals.currentHp).toBe(20);
+    expect(rested.calculated.pools.find(pool => pool.id === 'slot:1')).toMatchObject({ current: 4 });
+    expect(rested.calculated.pools.find(pool => pool.id === `hd:${WIZARD}`)).toMatchObject({ current: 3 });
+    expect(rested.revisions.play).toBe(4);
+  });
+
+  test('two calls consuming the last item store one decrement', async () => {
+    const { owner, command, inventory, replaceInventory } = await setup();
+    await replaceInventory([{ name: 'Potion of Healing', quantity: 1 }]);
+    const { items: [potion], revision } = await inventory();
+
+    const race = await Promise.all([1, 2].map(() =>
+      command(owner.token, { kind: 'consumeItem', rowId: potion.rowId, amount: 1, expected: { inventory: revision } })));
+    expect(race.map(response => response.status).sort()).toEqual([200, 409]);
+    expect(await inventory()).toEqual({ items: [], revision: revision + 1 });
+  });
+
+  test('a coin transfer moves gear and purse together, and a failure after the gear write stores neither', async () => {
+    const { owner, id, read, command, inventory, replaceInventory } = await setup();
+    await replaceInventory([{ name: 'Gold idol', quantity: 1 }, { name: 'Coin pouch', quantity: 10 }]);
+    // The marker is server-owned and has no HTTP producer yet: classify the row as a GM import would.
+    await dnd5ePool.execute(
+      "UPDATE dnd5e.entities SET inventory = JSON_SET(inventory, '$[1].coinTransfer', JSON_OBJECT('denomination', 'gp')) WHERE id = ?", [id]);
+    const { items: [idol, pouch] } = await inventory();
+    const transfer = async (rowId: string, amount: number, status: number) => {
+      const sheet = await read();
+      return (await command(owner.token, { kind: 'transferCoin', coin: 'gp', amount, rowId, expected: { play: sheet.revisions.play, inventory: sheet.revisions.inventory } })
+        .expect(status)).body as PcSheet & PcSheetConflict;
+    };
+
+    expect((await transfer(idol.rowId, 1, 409)).reason).toBe('eligibility');
+    const moved = await transfer(pouch.rowId, 4, 200);
+    expect(moved.play.coins.gp).toBe(4);
+    expect(moved.inventory.items.find(row => row.rowId === pouch.rowId)?.quantity).toBe(6);
+
+    const before = await read();
+    await dnd5ePool.query(`CREATE TRIGGER pc_sheet_write_fails BEFORE INSERT ON dnd5e.pc_sheets FOR EACH ROW
+      BEGIN IF NEW.entity_id = ${id} THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'injected'; END IF; END`);
+    try {
+      await transfer(pouch.rowId, 2, 500);
+    } finally {
+      await dnd5ePool.query('DROP TRIGGER IF EXISTS pc_sheet_write_fails');
+    }
+    const after = await read();
+    expect(after.revisions).toEqual(before.revisions);
+    expect(after.play.coins.gp).toBe(4);
+    expect(after.inventory.items.find(row => row.rowId === pouch.rowId)?.quantity).toBe(6);
+  });
+
+  test('gear commands split a tracked copy out of a stack, keep custom attunement server-owned, and set charges within capacity', async () => {
+    const { http, gm, owner, id, campaign, read, command, inventory, replaceInventory } = await setup();
+    await replaceInventory([{ name: 'Lucky charm', quantity: 2 }]);
+    const { items: [stack] } = await inventory();
+    const gear = async (body: Record<string, unknown>, status = 200) => {
+      const sheet = await read();
+      return (await command(owner.token, { ...body, expected: { build: sheet.revisions.build, inventory: sheet.revisions.inventory } })
+        .expect(status)).body as PcSheet & PcSheetConflict;
+    };
+
+    const attuned = await gear({ kind: 'attune', rowId: stack.rowId, completedRest: true });
+    const [rest, copy] = attuned.inventory.items;
+    expect(rest).toMatchObject({ rowId: stack.rowId, quantity: 1 });
+    expect(rest.copy).toBeUndefined();
+    expect(copy).toMatchObject({ quantity: 1, copy: { attuned: true, customAttunement: { identity: stack.rowId } } });
+    expect(copy.rowId).not.toBe(stack.rowId);
+    // The other charm is the same custom item: one attuned copy per item.
+    expect((await gear({ kind: 'attune', rowId: stack.rowId, completedRest: true }, 409)).reason).toBe('eligibility');
+    await gear({ kind: 'attune', rowId: copy.rowId, completedRest: true, customAttunement: { identity: 'forged' } }, 400);
+
+    const wand = ((await asToken(http.post('/api/dnd5e/items'), gm.token).send({
+      placement: { campaignIds: null, hidden: false }, name: 'Wand of Sparks', source: 'HB', category: 'wand', rarity: 'uncommon',
+      requiresAttunement: false, aliases: [], details: { description: 'Sparks.', charges: 3 },
+    } satisfies ItemInput & { placement: unknown }).expect(201)).body as { item: Item }).item;
+    await asToken(http.post(`/api/dnd5e/entities/${id}/inventory/items?campaignId=${campaign.id}`), owner.token)
+      .send({ itemId: wand.id, quantity: 1 }).expect(201);
+    const wandRow = (await inventory()).items.find(row => row.itemId === wand.id)!;
+    const charges = async (body: Record<string, unknown>, status = 200) => {
+      const sheet = await read();
+      return (await command(owner.token, { ...body, rowId: wandRow.rowId, expected: { inventory: sheet.revisions.inventory } })
+        .expect(status)).body as PcSheet & PcSheetConflict;
+    };
+    await charges({ kind: 'spendCharge', amount: 2 });
+    expect((await inventory()).items.find(row => row.rowId === wandRow.rowId)?.copy).toEqual({ charges: { current: 1, max: 3 } });
+    expect((await charges({ kind: 'spendCharge', amount: 2 }, 409)).reason).toBe('resource');
+    await charges({ kind: 'setCharges', current: 4 }, 400);
+    await charges({ kind: 'setCharges', current: 3 });
+    expect((await inventory()).items.find(row => row.rowId === wandRow.rowId)?.copy).toEqual({ charges: { current: 3, max: 3 } });
+  });
+
+  test("a player's conflict carries only what their read shows", async () => {
+    const { http, gm, owner, id, campaign, read, command } = await setup();
+    const relic = ((await asToken(http.post('/api/dnd5e/items'), gm.token).send({
+      placement: { campaignIds: null, hidden: true }, name: 'Sealed Relic', source: 'HB', category: 'wondrous item', rarity: 'rare',
+      requiresAttunement: false, aliases: [], details: { description: 'Secret.' },
+    } satisfies ItemInput & { placement: unknown }).expect(201)).body as { item: Item }).item;
+    await asToken(http.post(`/api/dnd5e/entities/${id}/inventory/items?campaignId=${campaign.id}`), gm.token)
+      .send({ itemId: relic.id, quantity: 1 }).expect(201);
+
+    const sheet = await read();
+    const stale = (await command(owner.token, { kind: 'consumeItem', rowId: sheet.inventory.items[0].rowId, amount: 1, expected: { inventory: 0 } })
+      .expect(409)).body as PcSheetConflict;
+    expect(stale.sheet.inventory.items).toEqual([expect.objectContaining({ name: 'Sealed Relic', quantity: 1 })]);
+    expect(stale.sheet.inventory.items[0].itemId).toBeUndefined();
+    expect(JSON.stringify(stale)).not.toContain('Secret');
+    expect((await read(gm.token)).inventory.items[0].itemId).toBe(relic.id);
+  });
+});
+
+describe('campaign access is checked again inside the write', () => {
+  test('membership, party placement or an active campaign lost after the request began is the same 404 and writes nothing', async () => {
+    const cases = [
+      { label: 'membership', gm: false, write: 'command', revoke: (c: number, user: number) => campaignService.removeMember(c, user) },
+      { label: 'party', gm: false, write: 'build', revoke: (c: number, _user: number, entity: number) => campaignService.removePartyMember(c, entity) },
+      { label: 'archive (player)', gm: false, write: 'build', revoke: (c: number) => campaignService.archiveCampaign(c) },
+      { label: 'archive (GM)', gm: true, write: 'command', revoke: (c: number) => campaignService.archiveCampaign(c) },
+    ] as const;
+    for (const { label, gm: asGm, write, revoke } of cases) {
+      const { gm, owner, campaign, id, read, saveBuild, command } = await setup();
+      const { build } = await read();
+      const token = asGm ? gm.token : owner.token;
+      const response = await revokedMidWrite(() => revoke(campaign.id, owner.user.id, id), () => write === 'command'
+        ? command(token, { kind: 'setXp', xp: 300, expected: { play: 0 } })
+        : saveBuild(token, { expectedRevision: 0, build: wizard(build), entity: { name: 'Changed' } }));
+      expect({ label, status: response.status }).toEqual({ label, status: 404 });
+      expect(await sheetRow(id)).toBeNull();
+      const [rows] = await dnd5ePool.execute<RowDataPacket[]>('SELECT name FROM core.entities WHERE id = ?', [id]);
+      expect(rows[0].name).toBe('Lin');
+    }
+  });
+});
+
+describe('acquired catalog and spell links follow the viewer\'s campaign scope', () => {
+  test('hidden, out-of-campaign and deleted targets lose their link but keep the snapshot, and a redacted round trip keeps the stored links', async () => {
+    const { http, gm, owner, campaign, elsewhere, id, read, saveBuild, command } = await setup();
+    const classOption = await catalogOption('class', 'Arcanist', { text: 'Class rules.' });
+    const background = await catalogOption('background', 'Sage', { text: 'Background rules.' });
+    const tough = await catalogOption('feat', 'Tough', { text: 'Hit point maximum increases.' });
+    const origin = await catalogOption('feat', 'Magic Origin', {
+      text: 'Pick a feat and a cantrip.',
+      choices: [
+        { key: 'bonus', label: 'Bonus feat', kind: 'feat', count: 1, filter: { families: [] } },
+        { key: 'cantrip', label: 'Cantrip', kind: 'spell', count: 1, filter: { levels: [0] } },
+      ],
+    });
+    const spell = ((await asToken(http.post('/api/dnd5e/spells'), gm.token).send({
+      ...spellInput('Ember Mote', 0, ['Wizard']), placement: { campaignIds: null, hidden: false },
+    }).expect(201)).body as { spell: Spell }).spell;
+
+    const base = (await read()).build;
+    const acquired: PcBuild = {
+      ...base, startingClassId: WIZARD,
+      classes: [{ id: WIZARD, origin: { name: 'x', catalogId: classOption }, level: 3, hitDie: 6 }],
+      background: { name: 'x', catalogId: background },
+      features: [grant('origin-1', origin, [
+        { key: 'bonus', selections: [{ key: 'new', label: 'x', catalogId: tough }] },
+        { key: 'cantrip', selections: [{ key: 'new', label: 'x', spellId: spell.id }] },
+      ])],
+    };
+    const saved = (await saveBuild(owner.token, { expectedRevision: 0, build: acquired }).expect(200)).body as PcSheet;
+    const [bonus, cantrip] = saved.build.features[0].choices;
+    expect(bonus.selections).toEqual([{ key: 'pick-1', label: 'Tough', paragraphs: ['Hit point maximum increases.'], catalogId: tough }]);
+    expect(cantrip.selections).toEqual([expect.objectContaining({ key: 'pick-1', label: 'Ember Mote', spellId: spell.id })]);
+    const full = await storedBuild(id);
+
+    // Hidden (class, Tough, the spell in this campaign), moved to another campaign (Magic Origin), deleted (Sage).
+    await dnd5ePool.execute('UPDATE dnd5e.pc_catalog_options SET is_hidden = 1 WHERE id IN (?, ?)', [classOption, tough]);
+    await dnd5ePool.execute('UPDATE dnd5e.pc_catalog_options SET campaign_id = ? WHERE id = ?', [elsewhere.id, origin]);
+    await dnd5ePool.execute('DELETE FROM dnd5e.pc_catalog_options WHERE id = ?', [background]);
+    await asToken(http.put(`/api/dnd5e/spells/${spell.id}/visibility?campaignId=${campaign.id}`), gm.token)
+      .send({ scope: 'campaign', hidden: true }).expect(200);
+
+    const player = await read();
+    expect(JSON.stringify(player.build)).not.toMatch(/catalogId|spellId/);
+    expect(player.build.classes[0].origin).toEqual({ name: 'Arcanist', book: 'HB' });
+    expect(player.build.background).toEqual({ name: 'Sage', book: 'HB' });
+    expect(player.build.features[0]).toMatchObject({
+      name: 'Magic Origin', source: { name: 'Magic Origin', book: 'HB' }, paragraphs: ['Pick a feat and a cantrip.'],
+      choices: [
+        { key: 'bonus', selections: [{ key: 'pick-1', label: 'Tough', paragraphs: ['Hit point maximum increases.'] }] },
+        { key: 'cantrip', selections: [expect.objectContaining({ key: 'pick-1', label: 'Ember Mote' })] },
+      ],
+    });
+    const conflict = (await command(owner.token, { kind: 'setXp', xp: 1, expected: { play: 7 } }).expect(409)).body as PcSheetConflict;
+    expect(JSON.stringify(conflict.sheet.build)).not.toMatch(/catalogId|spellId/);
+
+    // The GM sees hidden links in this campaign, not out-of-campaign or deleted ones.
+    const gmView = await read(gm.token);
+    expect(gmView.build.classes[0].origin.catalogId).toBe(classOption);
+    expect(gmView.build.features[0].choices[0].selections[0].catalogId).toBe(tough);
+    expect(gmView.build.features[0].choices[1].selections[0].spellId).toBe(spell.id);
+    expect(gmView.build.features[0].source.catalogId).toBeUndefined();
+    expect(gmView.build.background?.catalogId).toBeUndefined();
+
+    // Saving either redacted view back keeps every stored link and snapshot.
+    await saveBuild(owner.token, { expectedRevision: 1, build: player.build }).expect(200);
+    expect(await storedBuild(id)).toEqual(full);
+    await saveBuild(gm.token, { expectedRevision: 2, build: gmView.build }).expect(200);
+    expect(await storedBuild(id)).toEqual(full);
+  });
+
+  test('only the unchanged redacted selection keeps its stored link; a changed one without a link is refused and nothing is written', async () => {
+    const { gm, owner, id, read, saveBuild } = await setup();
+    const tough = await catalogOption('feat', 'Tough', { text: 'Hit point maximum increases.' });
+    const origin = await catalogOption('feat', 'Magic Origin', {
+      choices: [{ key: 'bonus', label: 'Bonus feat', kind: 'feat', count: 1, filter: { families: [] } }],
+    });
+    const base = (await read()).build;
+    await saveBuild(owner.token, {
+      expectedRevision: 0,
+      build: { ...base, features: [grant('origin-1', origin, [{ key: 'bonus', selections: [{ key: 'new', label: 'x', catalogId: tough }] }])] },
+    }).expect(200);
+    const full = await storedBuild(id);
+    await dnd5ePool.execute('UPDATE dnd5e.pc_catalog_options SET is_hidden = 1 WHERE id = ?', [tough]);
+
+    const changedLabel = (sheet: PcSheet): PcBuild => ({
+      ...sheet.build,
+      features: [{ ...sheet.build.features[0], choices: [{ key: 'bonus', selections: [{ key: 'pick-1', label: 'Tougher', paragraphs: ['Hit point maximum increases.'] }] }] }],
+    });
+    // The player's view has no link; the GM's keeps the hidden link. Either way, a changed pick
+    // without a link is a new pick that names no option.
+    const player = await read();
+    expect(player.build.features[0].choices[0].selections).toEqual([{ key: 'pick-1', label: 'Tough', paragraphs: ['Hit point maximum increases.'] }]);
+    for (const [token, sheet] of [[owner.token, player], [gm.token, await read(gm.token)]] as const) {
+      const refused = await saveBuild(token, { expectedRevision: 1, build: changedLabel(sheet) }).expect(400);
+      expect(refused.body.details).toEqual([expect.objectContaining({ path: 'build.features.0.choices.0.selections.0.catalogId' })]);
+      expect(await storedBuild(id)).toEqual(full);
+      expect((await read()).revisions.build).toBe(1);
+    }
+
+    await saveBuild(owner.token, { expectedRevision: 1, build: player.build }).expect(200);
+    expect(await storedBuild(id)).toEqual(full);
+  });
+});
+
+describe('legacy template writes and the build revision', () => {
+  test('a legacy edit of a field a build save replaces makes an older build save stale, with or without a stored build, and play stays free', async () => {
+    const { http, gm, owner, campaign, id, read, saveBuild, command, updateMine } = await setup();
+    // No build yet: a GM rename advances the build revision.
+    const before = await read();
+    await asToken(http.put(`/api/dnd5e/entities/${id}?campaignId=${campaign.id}`), gm.token).send({ data: { name: 'Lin the Bold' } }).expect(200);
+    expect((await read()).revisions).toEqual({ ...before.revisions, build: 1 });
+    const staleFirst = (await saveBuild(owner.token, { expectedRevision: 0, build: before.build, entity: { name: 'Lin' } }).expect(409)).body as PcSheetConflict;
+    expect(staleFirst).toMatchObject({ reason: 'stale', domain: 'build', sheet: { entity: { name: 'Lin the Bold' } } });
+
+    const built = (await saveBuild(owner.token, { expectedRevision: 1, build: wizard(before.build) }).expect(200)).body as PcSheet;
+    const scores = built.entity.abilityScores;
+    await updateMine({ abilityScores: { ...scores, int: 18 } }).expect(200);
+    const after = await read();
+    expect(after.revisions).toEqual({ ...built.revisions, build: built.revisions.build + 1 });
+    await saveBuild(owner.token, { expectedRevision: built.revisions.build, build: built.build, entity: { abilityScores: scores } }).expect(409);
+    expect((await read()).entity.abilityScores.int).toBe(18);
+
+    // Play commands only check the play revision.
+    await command(owner.token, { kind: 'setXp', xp: 300, expected: { play: after.revisions.play } }).expect(200);
+  });
+
+  test('maximum HP changes clamp current HP and advance play and carry, through the sheet and legacy writes', async () => {
+    const { owner, id, read, saveBuild, command, updateMine } = await setup();
+    // Null means full: lowering the maximum keeps it full and still advances the vitals revisions.
+    await updateMine({ hp: 18 }).expect(200);
+    expect(await currentHp(id)).toBeNull();
+    expect(await sheetRow(id)).toMatchObject({ play_revision: 1, carry_revision: 1 });
+    expect((await read()).vitals).toMatchObject({ currentHp: 18, maxHp: 18 });
+
+    // Sheet: lower below current HP, then raise again; the old current HP never returns.
+    let sheet = await read();
+    sheet = (await command(owner.token, { kind: 'setHp', hp: 15, expected: { build: sheet.revisions.build, play: sheet.revisions.play } }).expect(200)).body as PcSheet;
+    let row = await sheetRow(id);
+    sheet = (await saveBuild(owner.token, { expectedRevision: sheet.revisions.build, build: sheet.build, entity: { hp: 10 } }).expect(200)).body as PcSheet;
+    expect(sheet.vitals).toMatchObject({ currentHp: 10, maxHp: 10 });
+    expect(await currentHp(id)).toBe(10);
+    expect(await sheetRow(id)).toMatchObject({ play_revision: row.play_revision + 1, carry_revision: row.carry_revision + 1 });
+    sheet = (await saveBuild(owner.token, { expectedRevision: sheet.revisions.build, build: sheet.build, entity: { hp: 20 } }).expect(200)).body as PcSheet;
+    expect(sheet.vitals).toMatchObject({ currentHp: 10, maxHp: 20 });
+
+    // Legacy: the same through PUT /mine/:id.
+    sheet = (await command(owner.token, { kind: 'setHp', hp: 15, expected: { build: sheet.revisions.build, play: sheet.revisions.play } }).expect(200)).body as PcSheet;
+    row = await sheetRow(id);
+    await updateMine({ hp: 10 }).expect(200);
+    expect(await currentHp(id)).toBe(10);
+    expect(await sheetRow(id)).toMatchObject({ play_revision: row.play_revision + 1, carry_revision: row.carry_revision + 1 });
+    await updateMine({ hp: 20 }).expect(200);
+    expect((await read()).vitals).toMatchObject({ currentHp: 10, maxHp: 20 });
+    // A stale play command from before the change is refused.
+    await command(owner.token, { kind: 'setHp', hp: 20, expected: { build: sheet.revisions.build, play: sheet.revisions.play } }).expect(409);
+  });
+
+  test('a legacy save that leaves out a skill or save the stat block listed clears it from the build, for the player and the GM', async () => {
+    const { http, gm, owner, campaign, id, read, saveBuild, legacy, updateMine } = await setup();
+    const base = await read();
+    const build: PcBuild = { ...wizard(base.build), skills: { arcana: { rank: 'proficient' }, history: { rank: 'proficient' } }, saves: { int: { rank: 'proficient' }, wis: { rank: 'proficient' } } };
+    await saveBuild(owner.token, { expectedRevision: base.revisions.build, build }).expect(200);
+    expect(await legacy()).toMatchObject({ skills: { arcana: '+5', history: '+5' }, saves: { int: '+5', wis: '+2' } });
+
+    // Omitting the whole field in a partial patch clears nothing.
+    await updateMine({ name: 'Lin II' }).expect(200);
+    expect(await legacy()).toMatchObject({ skills: { arcana: '+5', history: '+5' }, saves: { int: '+5', wis: '+2' } });
+
+    let rev = (await read()).revisions.build;
+    await updateMine({ skills: { history: '+5' } }).expect(200);
+    let sheet = await read();
+    expect(sheet.revisions.build).toBe(rev + 1);
+    expect(sheet.calculated.skills.arcana).toMatchObject({ rank: 'none', total: 3 });
+    expect((await legacy()).skills).toEqual({ history: '+5' });
+
+    rev = sheet.revisions.build;
+    await asToken(http.put(`/api/dnd5e/entities/${id}?campaignId=${campaign.id}`), gm.token).send({ data: { saves: { int: '+5' } } }).expect(200);
+    sheet = await read(gm.token);
+    expect(sheet.revisions.build).toBe(rev + 1);
+    expect(sheet.calculated.saves.wis).toMatchObject({ rank: 'none', total: 0 });
+    expect((await legacy()).saves).toEqual({ int: '+5' });
+  });
+});
+
+describe('catalog choices are typed and validated on the server', () => {
+  test('spell picks resolve against the campaign-visible spells and the choice filter; manual answers stay free text', async () => {
+    const { http, gm, owner, campaign, id, read, saveBuild } = await setup();
+    const learned = await catalogOption('feat', 'Acolyte Rite', {
+      choices: [
+        { key: 'cantrip', label: 'Cleric cantrip', kind: 'spell', count: 1, filter: { levels: [0], classes: ['Cleric'] } },
+        { key: 'note', label: 'Patron', kind: 'manual', text: 'Name your patron.' },
+      ],
+    });
+    const create = async (name: string, level: number, classes: string[], hidden = false) =>
+      ((await asToken(http.post('/api/dnd5e/spells'), gm.token).send({
+        ...spellInput(name, level, classes), placement: { campaignIds: null, hidden },
+      } satisfies SpellCreateRequest).expect(201)).body as { spell: Spell }).spell.id;
+    const flame = await create('Holy Spark', 0, ['Cleric']);
+    const bolt = await create('Arc Spark', 0, ['Wizard']);
+    const bless = await create('Small Blessing', 1, ['Cleric']);
+    const secret = await create('Secret Prayer', 0, ['Cleric'], true);
+    const base = (await read()).build;
+    const save = (selection: Record<string, unknown>) => saveBuild(owner.token, {
+      expectedRevision: 0,
+      build: { ...base, features: [grant('rite-1', learned, [
+        { key: 'cantrip', selections: [{ key: 'pick', label: 'Invented', ...selection }] },
+        { key: 'note', selections: [{ key: 'patron', label: 'The Lantern Saint' }] },
+      ])] },
+    });
+
+    for (const selection of [{ spellId: 999_999_999 }, { spellId: bolt }, { spellId: bless }, { spellId: secret }, {}, { catalogId: learned }]) {
+      const refused = await save(selection).expect(400);
+      expect(refused.body.details).toEqual([expect.objectContaining({ path: expect.stringMatching(/^build\.features\.0\.choices\.0\.selections\.0/) })]);
+    }
+    expect(await sheetRow(id)).toBeNull();
+
+    const saved = (await save({ spellId: flame }).expect(200)).body as PcSheet;
+    expect(saved.build.features[0].choices).toEqual([
+      { key: 'cantrip', selections: [{ key: 'pick-1', label: 'Holy Spark', paragraphs: ['Holy Spark rules.'], spellId: flame }] },
+      { key: 'note', selections: [{ key: 'patron', label: 'The Lantern Saint' }] },
+    ]);
+    expect(campaign.id).toBeGreaterThan(0);
+
+    // A changed pick under the held key, without a spell, is not the stored Holy Spark.
+    const held = await storedBuild(id);
+    const replaced = await saveBuild(owner.token, {
+      expectedRevision: 1,
+      build: { ...saved.build, features: [{ ...saved.build.features[0], choices: [
+        { key: 'cantrip', selections: [{ key: 'pick-1', label: 'Invented replacement' }] },
+        saved.build.features[0].choices[1],
+      ] }] },
+    }).expect(400);
+    expect(replaced.body.details).toEqual([expect.objectContaining({ path: 'build.features.0.choices.0.selections.0.spellId' })]);
+    expect(await storedBuild(id)).toEqual(held);
+    expect((await read()).revisions.build).toBe(1);
+  });
+
+  test('a weighted ability choice stores its distribution and weights, refuses illegal allocations and keeps answers through a reimport', async () => {
+    const { owner, id, read, saveBuild } = await setup();
+    const values = [{ value: 'int', label: 'Intelligence' }, { value: 'wis', label: 'Wisdom' }, { value: 'cha', label: 'Charisma' }];
+    const acolyte = await catalogOption('background', 'Acolyte', {
+      choices: [{ key: 'scores', label: 'Ability scores', kind: 'weightedAbility', values, distributions: [[2, 1], [1, 1, 1]] }],
+    });
+    const base = (await read()).build;
+    const pick = (key: string, weight?: number) => ({ key, label: key, ...(weight !== undefined ? { weight } : {}) });
+    const save = (choice: Record<string, unknown>, expectedRevision = 0) => saveBuild(owner.token, {
+      expectedRevision, build: { ...base, features: [grant('acolyte-1', acolyte, [{ key: 'scores', ...choice } as PcFeatureGrant['choices'][number]], 'background')] },
+    });
+
+    for (const illegal of [
+      { distribution: [2, 2], selections: [pick('int', 2), pick('wis', 2)] },
+      { distribution: [2, 1], selections: [pick('int', 2)] },
+      { distribution: [2, 1], selections: [pick('int', 1), pick('wis', 2)] },
+      { distribution: [2, 1], selections: [pick('int', 2), pick('int', 1)] },
+      { distribution: [2, 1], selections: [pick('str', 2), pick('wis', 1)] },
+      { selections: [pick('int', 2), pick('wis', 1)] },
+      { selections: [pick('int'), pick('wis')] },
+    ]) {
+      await save(illegal).expect(400);
+    }
+    expect(await sheetRow(id)).toBeNull();
+
+    const saved = (await save({ distribution: [2, 1], selections: [pick('wis', 2), pick('int', 1)] }).expect(200)).body as PcSheet;
+    const answer = {
+      key: 'scores', distribution: [2, 1],
+      selections: [{ key: 'wis', label: 'Wisdom', weight: 2 }, { key: 'int', label: 'Intelligence', weight: 1 }],
+    };
+    expect(saved.build.features[0].choices).toEqual([answer]);
+
+    // A reimport drops the +2/+1 distribution: the acquired answer stays, and a new answer must fit the new rules.
+    await dnd5ePool.execute(
+      "UPDATE dnd5e.pc_catalog_options SET content = JSON_SET(content, '$.choices[0].distributions', JSON_ARRAY(JSON_ARRAY(1, 1, 1))) WHERE id = ?",
+      [acolyte]);
+    const kept = (await saveBuild(owner.token, { expectedRevision: 1, build: saved.build }).expect(200)).body as PcSheet;
+    expect(kept.build.features[0].choices).toEqual([answer]);
+    await save({ distribution: [2, 1], selections: [pick('cha', 2), pick('int', 1)] }, 2).expect(400);
+    const rechosen = (await save({ distribution: [1, 1, 1], selections: [pick('int', 1), pick('wis', 1), pick('cha', 1)] }, 2).expect(200)).body as PcSheet;
+    expect(rechosen.build.features[0].choices[0].selections.map(selection => selection.weight)).toEqual([1, 1, 1]);
+  });
+});
+
+function spellInput(name: string, level: number, classes: string[]) {
+  return {
+    name, source: 'homebrew', level, school: 'evocation' as const, ritual: false, concentration: false,
+    castingTime: '1 action', castingUnit: 'action' as const, range: '60 feet', rangeFeet: 60,
+    components: { v: true, s: true, m: false }, materialConsumed: false, duration: 'Instantaneous',
+    description: `${name} rules.`, classes, damageTypes: [], saves: [], conditions: [], aliases: [],
+  };
+}

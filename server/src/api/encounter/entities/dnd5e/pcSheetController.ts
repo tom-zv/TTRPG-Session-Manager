@@ -1,0 +1,55 @@
+import type { NextFunction, Request, Response } from "express";
+import { ValidationError } from "src/api/HttpErrors.js";
+import type { AuthRequest } from "src/middleware/userAuth.js";
+import { parseId } from "src/api/campaigns/campaignController.js";
+import { validatePcBuildSave, validatePcSheetCommand } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
+import { notifyEntityTemplateUpdated } from "src/socket/namespaces/encounters/entityTemplateUpdates.js";
+import { parseEntityId } from "../entityController.js";
+import pcSheetService from "./pcSheetService.js";
+
+// Character sheets are D&D 5e only. Every route needs ?campaignId=; see pcSheetService for access.
+function sheetRequest(req: Request) {
+  const { id, system } = req.params as { id: string; system?: string };
+  const entityId = parseEntityId(id);
+  if (system !== "dnd5e") throw new ValidationError("Unsupported system.");
+  const campaignId = parseId(req.query.campaignId, "campaign ID");
+  return { user: (req as AuthRequest).userSession!.userDb, campaignId, entityId };
+}
+
+/** GET /entities/:id/pc-sheet?campaignId=: the scoped PcSheet. */
+async function getPcSheet(req: Request, res: Response, next: NextFunction) {
+  try {
+    const { user, campaignId, entityId } = sheetRequest(req);
+    res.status(200).json(await pcSheetService.getPcSheet(user, campaignId, entityId));
+  } catch (error) {
+    next(error);
+  }
+}
+
+/** PUT /entities/:id/pc-sheet/build?campaignId=: body PcBuildSave; answers the saved PcSheet. */
+async function savePcBuild(req: Request, res: Response, next: NextFunction) {
+  try {
+    const { user, campaignId, entityId } = sheetRequest(req);
+    const save = validatePcBuildSave(req.body);
+    if (!save.ok) throw new ValidationError("Invalid character build.", save.issues);
+    const sheet = await pcSheetService.savePcBuild(user, campaignId, entityId, save.value);
+    notifyEntityTemplateUpdated(entityId);
+    res.status(200).json(sheet);
+  } catch (error) {
+    next(error);
+  }
+}
+
+/** POST /entities/:id/pc-sheet/commands?campaignId=: body PcSheetCommand; answers the resulting PcSheet. */
+async function runPcSheetCommand(req: Request, res: Response, next: NextFunction) {
+  try {
+    const { user, campaignId, entityId } = sheetRequest(req);
+    const command = validatePcSheetCommand(req.body);
+    if (!command.ok) throw new ValidationError("Invalid command.", command.issues);
+    res.status(200).json(await pcSheetService.runPcSheetCommand(user, campaignId, entityId, command.value));
+  } catch (error) {
+    next(error);
+  }
+}
+
+export default { getPcSheet, savePcBuild, runPcSheetCommand };

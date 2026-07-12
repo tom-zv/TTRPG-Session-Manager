@@ -123,6 +123,24 @@ describe("PC sheet projection", () => {
     expect(restored.calculated.pools[0].current).toBe(1);
   });
 
+  test("a weighted allocation needs one distinct selection per weight of its distribution, in order", () => {
+    const build = (choice: PcFeatureGrant["choices"][number]): PcBuild => ({
+      ...initialPcBuild(entity),
+      features: [{ id: "acolyte" as PcFeatureGrant["id"], name: "Acolyte", source: { name: "Acolyte", catalogId: 4 }, category: "background", choices: [choice], paragraphs: [] }],
+    });
+    const pick = (key: string, weight?: number) => ({ key, label: key, ...(weight !== undefined ? { weight } : {}) });
+    expect(validatePcBuild(build({ key: "scores", distribution: [2, 1], selections: [pick("int", 2), pick("wis", 1)] }))).toEqual([]);
+    expect(validatePcBuild(build({ key: "scores", selections: [pick("int"), pick("wis")] }))).toEqual([]);
+    for (const choice of [
+      { key: "scores", selections: [pick("int", 2), pick("wis", 1)] },
+      { key: "scores", distribution: [2, 1], selections: [pick("int", 2)] },
+      { key: "scores", distribution: [2, 1], selections: [pick("int", 1), pick("wis", 2)] },
+      { key: "scores", distribution: [2, 1], selections: [pick("int", 2), pick("int", 1)] },
+    ]) {
+      expect(validatePcBuild(build(choice))).toEqual([expect.objectContaining({ field: "features.choices.distribution" })]);
+    }
+  });
+
   test("a structured feature cannot reuse a legacy feature ID or a pool use a prototype key", () => {
     const legacy = project(undefined, { ...entity, traits: [{ name: "Rune", description: "A legacy feature" }] });
     const grant = legacy.legacyFeatures[0];
