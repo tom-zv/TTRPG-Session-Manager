@@ -1,3 +1,4 @@
+import { readLivePc } from "src/services/encounters/dnd5e/pcEncounterAuthority.js";
 import type { PoolConnection, RowDataPacket } from "mysql2/promise";
 import type { SqlExecutor } from "src/db.js";
 import { ConflictError, ValidationError } from "src/api/HttpErrors.js";
@@ -89,7 +90,7 @@ export async function readPcSheetRow(db: SqlExecutor, entityId: number, lock = f
 }
 
 /** readPcSheetRow FOR UPDATE: call after locking the character's dnd5e.entities row. */
-export const lockPcSheetRow = (connection: PoolConnection, entityId: number): Promise<PcSheetRow> =>
+export const lockPcSheetRow = (connection: SqlExecutor, entityId: number): Promise<PcSheetRow> =>
   readPcSheetRow(connection, entityId, true);
 
 /** Store the build document under `revision` (the locked revision plus one). */
@@ -106,7 +107,7 @@ export async function storePcBuild(connection: PoolConnection, entityId: number,
  * keeps the stored document (a change to current HP alone still advances the play revision).
  */
 export async function storePcPlay(
-  connection: PoolConnection,
+  connection: SqlExecutor,
   entityId: number,
   play: PcPlayState | null,
   revisions: { play: number; carry: number }
@@ -124,7 +125,7 @@ export async function storePcPlay(
  * records the one-time recovery marker, which a release keeps.
  */
 export async function storePcBinding(
-  connection: PoolConnection,
+  connection: SqlExecutor,
   entityId: number,
   binding: PcSheetBinding | null,
   playRevision: number,
@@ -141,7 +142,7 @@ export async function storePcBinding(
 }
 
 /** Current HP outside combat on the locked entity row; null means full. */
-export async function storePcCurrentHp(connection: PoolConnection, entityId: number, currentHp: number | null): Promise<void> {
+export async function storePcCurrentHp(connection: SqlExecutor, entityId: number, currentHp: number | null): Promise<void> {
   await connection.execute("UPDATE dnd5e.entities SET current_hp = ? WHERE id = ?", [currentHp, entityId]);
 }
 
@@ -280,7 +281,7 @@ function adoptLegacyTotals<K extends string>(
 }
 
 /** Store only a new build revision: a legacy PC without a build had a build-owned template field changed. */
-async function storePcBuildRevision(connection: PoolConnection, entityId: number, revision: number): Promise<void> {
+export async function storePcBuildRevision(connection: SqlExecutor, entityId: number, revision: number): Promise<void> {
   await connection.execute(
     `INSERT INTO dnd5e.pc_sheets (entity_id, build_revision) VALUES (?, ?)
      ON DUPLICATE KEY UPDATE build_revision = VALUES(build_revision)`,
@@ -314,9 +315,15 @@ export interface PcTemplateWrite {
 export async function syncPcBuildWithTemplateWrite(
   connection: PoolConnection, entityId: number, data: DnD5eEntityUpdateDB,
 ): Promise<PcTemplateWrite> {
-  const row = await lockPcSheetRow(connection, entityId);
   const stored = await readEntity(connection, entityId);
-  if (!stored || stored.role !== "pc" || (data.role !== undefined && data.role !== "pc")) {
+  if (!stored || stored.role !== "pc") return { data, finish: () => Promise.resolve() };
+  const row = await lockPcSheetRow(connection, entityId);
+  const demoting = data.role !== undefined && data.role !== "pc";
+  if ((demoting || (data.hp !== undefined && data.hp !== stored.hp)) && await readLivePc(connection, entityId, row)) {
+    throw new ConflictError(demoting ? "End the live encounter before changing the character's role."
+      : "Change maximum HP on the live encounter board.");
+  }
+  if (demoting) {
     return { data, finish: () => Promise.resolve() };
   }
 

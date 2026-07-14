@@ -154,7 +154,7 @@ test("a player damages and heals other visible targets, runs only their own char
   expect((await stored(ambush)).entityStates[ids.bram]).toMatchObject({ currentHp: 40, maxHp: 40 });
 });
 
-test("a player write waiting on its snapshot is rolled back when another fight becomes current", async () => {
+test("a player write waiting behind a replacement fails when another fight becomes current", async () => {
   const { agent, gm, campaign, ambush, goblin, server, gmSocket, playerSocket, ids } = await runningAmbush();
   const bridge = await createEncounter(gm, campaign.id, "Bridge");
   const gmOnBridge = await server.connect("/encounter", gm.token);
@@ -166,29 +166,26 @@ test("a player write waiting on its snapshot is rolled back when another fight b
   gmSocket.on("encounter:operation", (operation: EncounterOperation) => operations.push(operation));
   const event: DnD5eEncounterEvent = { type: "damage", values: { targetId: ids.goblin, amount: 4 } };
   const pending = await withTransaction(dnd5ePool, async (blocker) => {
-    await blocker.execute("SELECT encounter_id FROM dnd5e.encounter_snapshots WHERE encounter_id = ? FOR UPDATE", [ambush]);
+    await blocker.execute("SELECT encounter_id FROM dnd5e.encounter_snapshots WHERE encounter_id = ? FOR UPDATE", [bridge]);
+    const start = send(gmOnBridge, bridge, phase("startCombat"));
+    void start.catch(() => {});
+    await vi.waitFor(async () => {
+      const [waits] = await dnd5ePool.execute<RowDataPacket[]>(
+        `SELECT 1 FROM performance_schema.data_lock_waits w
+         JOIN performance_schema.data_locks l ON l.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID
+         WHERE l.OBJECT_SCHEMA = 'dnd5e' AND l.OBJECT_NAME = 'encounter_snapshots'`,
+      );
+      expect(waits).not.toHaveLength(0);
+    });
     const result = send(playerSocket, ambush, event);
-    try {
-      await vi.waitFor(async () => {
-        const [waits] = await dnd5ePool.execute<RowDataPacket[]>(
-          `SELECT 1 FROM performance_schema.data_lock_waits w
-           JOIN performance_schema.data_locks l ON l.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID
-           WHERE l.OBJECT_SCHEMA = 'dnd5e' AND l.OBJECT_NAME = 'encounter_snapshots'`,
-        );
-        expect(waits).not.toHaveLength(0);
-      });
-      expect(await send(gmOnBridge, bridge, phase("startCombat"))).toEqual({ success: true });
-      expect((await asToken(agent.get(`/api/campaigns/${campaign.id}/current-encounter`), gm.token).expect(200)).body)
-        .toMatchObject({ encounter: { id: bridge } });
-      expect(await stored(ambush)).toEqual(before);
-      return { result };
-    } catch (error) {
-      void result.catch(() => {});
-      throw error;
-    }
+    void result.catch(() => {});
+    return { start, result };
   });
 
+  expect(await pending.start).toEqual({ success: true });
   expect(await pending.result).toEqual({ success: false, error: "This encounter is no longer the campaign's current encounter" });
+  expect((await asToken(agent.get(`/api/campaigns/${campaign.id}/current-encounter`), gm.token).expect(200)).body)
+    .toMatchObject({ encounter: { id: bridge } });
   expect(await stored(ambush)).toEqual(before);
   // A fresh join flushes earlier room packets on this socket and also checks the in-memory engine.
   expect(await join(gmSocket, ambush)).toMatchObject({ success: true, encounterState: before });
@@ -230,7 +227,7 @@ test("Add party waits behind a manual add and preserves deliberate copies", asyn
     }
   });
   expect(await pending.results).toEqual([{ success: true }, { success: true }]);
-  expect(operations.map(op => op.appliedEvents)).toEqual([[add(bram)], [add(dax)]]);
+  expect(operations.map(op => op.appliedEvents.filter(event => event.type === "addEntity"))).toEqual([[add(bram)], [add(dax)]]);
   const ids = async () => (await stored(encounterId)).entityStates.map(entity => entity.templateId);
   expect(await ids()).toEqual([bram.templateId, dax.templateId]);
 

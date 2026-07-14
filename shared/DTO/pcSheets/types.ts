@@ -354,6 +354,7 @@ export type PcSheetAuthority =
       kind: "live";
       encounterId: PcEncounterId;
       instanceId: PcEncounterInstanceId;
+      encounterName?: string;
       operationVersion: number;
       vitals: PcVitals;
       combat: Pick<DnD5eEntityState, "conditions" | "deathSaveSuccesses" | "deathSaveFailures" | "reactionUsed" | "isConcentrating">;
@@ -408,6 +409,7 @@ export type PcCastingPayment =
 export type PcSheetCommand =
   | (PcExpected<"build" | "play"> & (
     | { kind: "setHp"; hp: number }
+    | { kind: "damage"; amount: number }
     | { kind: "setPrepared"; sourceId: PcSpellSourceId; spellId: PcSpellGrantId; prepared: boolean }
     | { kind: "spendPool" | "restorePool" | "correctPool"; poolId: PcPoolId; amount: number }
     | { kind: "cast"; sourceId: PcSpellSourceId; spellId: PcSpellGrantId; payment: PcCastingPayment }

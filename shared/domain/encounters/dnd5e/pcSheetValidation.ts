@@ -266,10 +266,16 @@ const condition = object<PcCondition>({
   expiresAt: optional(matches(value => typeof value === "string" && value.length <= PC_LIMITS.label
     && Number.isFinite(pcConditionExpiry(value)), "Expected a valid expiration time.")),
 });
+/** Validate the same durable conditions in sheet and GM encounter writes. */
+export function validPcConditions(value: unknown): value is PcCondition[] {
+  return list(condition)(value, "conditions") === undefined
+    && Array.isArray(value) && new Set(value.map((entry: PcCondition) => entry.id)).size === value.length;
+}
+
 const coin = choices(...Object.keys(PC_COIN_VALUES));
 const spellIds = { sourceId: id, spellId: grantId };
 const commandFields = {
-  setHp: { hp: amount }, setTempHp: { hp: amount }, setConditions: { conditions: list(condition) },
+  setHp: { hp: amount }, damage: { amount }, setTempHp: { hp: amount }, setConditions: { conditions: list(condition) },
   setExhaustion: { level: integer(0, PC_LIMITS.exhaustion) }, setInspiration: { inspired: flag }, setXp: { xp: amount },
   setPrepared: { ...spellIds, prepared: flag }, cast: { ...spellIds, payment }, rest: { rest },
   spendPool: { poolId, amount: positive }, restorePool: { poolId, amount: positive }, correctPool: { poolId, amount },

@@ -2,7 +2,7 @@ import type { CoreEncounter } from "shared/domain/encounters/coreEncounter.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { SqlExecutor } from "src/db.js";
 import type { InsertCombatEventRow } from "src/api/encounter/stats/combatEventsModel.js";
-import { DnD5eEncounterEngine, type CarriedHp } from "src/services/encounters/dnd5e/dnd5eEncounterEngine.js";
+import { DnD5eEncounterEngine } from "src/services/encounters/dnd5e/dnd5eEncounterEngine.js";
 import type { CombatProfileLoader } from "src/services/encounters/dnd5e/dnd5eRequestHandler.js";
 import { combatProfile, encounterState } from "../fixtures/encounters.js";
 
@@ -10,7 +10,6 @@ export class RecordingEncounterEngine extends DnD5eEncounterEngine {
   readonly snapshots: DnD5eEncounterState[] = [];
   readonly memberships: Map<number, number>[] = [];
   readonly statuses: CoreEncounter["status"][] = [];
-  readonly carriedHp: CarriedHp[][] = [];
   /** Selection changes in commit order: what a start or reset asked of the campaign's current encounter. */
   readonly selections: Array<"select" | "clearIfCurrent"> = [];
   /** Outcomes of snapshot transactions. */
@@ -36,7 +35,6 @@ export class RecordingEncounterEngine extends DnD5eEncounterEngine {
   beforeSnapshotSave?: (snapshot: DnD5eEncounterState) => Promise<void>;
   membershipSaveError?: Error;
   statusSaveError?: Error;
-  carriedHpSaveError?: Error;
 
   constructor(
     initialState = encounterState(),
@@ -95,8 +93,6 @@ export class RecordingEncounterEngine extends DnD5eEncounterEngine {
     this.statuses.push(status);
   }
 
-  protected override async persistCarriedHp(carried: CarriedHp[]): Promise<void> {
-    if (this.carriedHpSaveError) throw this.carriedHpSaveError;
-    this.carriedHp.push(structuredClone(carried));
-  }
+  /** Authority is tested through the real database and socket transaction. */
+  protected override async prepareReplay(): Promise<void> {}
 }

@@ -33,7 +33,6 @@ function expectNoWrites(engine: RecordingEncounterEngine, before: ReturnType<Rec
   expect(engine.snapshots).toEqual([]);
   expect(engine.memberships).toEqual([]);
   expect(engine.statuses).toEqual([]);
-  expect(engine.carriedHp).toEqual([]);
   expect(engine.combatEvents).toEqual([]);
 }
 

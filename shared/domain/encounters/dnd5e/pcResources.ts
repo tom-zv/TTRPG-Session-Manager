@@ -3,6 +3,7 @@ import type {
   PcItemCopyState, PcItemRules, PcPlayState, PcPoolId, PcPoolView, PcRest, PcRestKind,
   PcRevisions, PcSheet, PcSheetCommand, PcSheetCommandKind, PcSpellGrantId, PcSpellSourceId,
 } from "shared/DTO/pcSheets/types.js";
+import { applyDamage } from "./entity.js";
 import { INVENTORY_LIMITS } from "./inventory.js";
 import { calculatePcSheet, hasPcConditionExpired, isPcInteger, pcConditionExpiry, pcPoolSpent, PC_COIN_VALUES, PC_LIMITS } from "./pcSheet.js";
 
@@ -10,7 +11,7 @@ type Domain = keyof PcRevisions;
 type ExpectedDomains = readonly Domain[];
 
 const EXPECTED_DOMAINS: Readonly<Record<PcSheetCommandKind, ExpectedDomains>> = {
-  setHp: ["build", "play"], setPrepared: ["build", "play"], spendPool: ["build", "play"],
+  setHp: ["build", "play"], damage: ["build", "play"], setPrepared: ["build", "play"], spendPool: ["build", "play"],
   restorePool: ["build", "play"], correctPool: ["build", "play"], cast: ["build", "play"], rest: ["build", "play"],
   setTempHp: ["play"], setConditions: ["play"], setExhaustion: ["play"], setInspiration: ["play"],
   setXp: ["play"], addCoin: ["play"], spendCoin: ["play"], transferCoin: ["play", "inventory"],
@@ -19,7 +20,7 @@ const EXPECTED_DOMAINS: Readonly<Record<PcSheetCommandKind, ExpectedDomains>> = 
 };
 
 const PERSISTENT_VITALS_COMMANDS: ReadonlySet<PcSheetCommandKind> = new Set([
-  "setHp", "setTempHp", "setConditions", "setExhaustion", "rest",
+  "setHp", "damage", "setTempHp", "setConditions", "setExhaustion", "rest",
 ]);
 
 export function expectedPcCommandDomains(kind: PcSheetCommandKind): ExpectedDomains {
@@ -380,6 +381,14 @@ function planCommand(sheet: PcSheet, command: PcSheetCommand, options: PcCommand
     case "setHp":
       if (!isPcInteger(command.hp, 0, sheet.vitals.maxHp)) return invalid("hp", "HP must fit the current maximum.");
       return { change: command.hp === sheet.vitals.currentHp ? {} : { currentHp: command.hp } };
+    case "damage": {
+      if (!isPcInteger(command.amount)) return invalid("amount", "Expected bounded damage.");
+      const { currentHp, tempHp } = applyDamage(sheet.vitals, command.amount);
+      return { change: {
+        ...(currentHp !== sheet.vitals.currentHp ? { currentHp } : {}),
+        ...(tempHp !== play.tempHp ? { play: { ...play, tempHp } } : {}),
+      } };
+    }
     case "setTempHp":
       if (!isPcInteger(command.hp)) return invalid("hp", "Expected bounded temporary HP.");
       return { change: { play: { ...play, tempHp: command.hp } } };

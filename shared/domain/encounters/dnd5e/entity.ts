@@ -1,3 +1,4 @@
+import type { PcCondition } from "shared/DTO/pcSheets/types.js";
 import type { CompendiumGmState } from "../../compendiumScope.js";
 import { CoreEntity } from "../coreEntity.js";
 import type { EntitySettings } from "./settings.js";
@@ -157,7 +158,18 @@ export interface DnD5eEntitySummary {
   gm?: CompendiumGmState;
 }
 
+export interface DnD5eCombatCondition {
+  name: string;
+  duration: number | null;
+  startedOnRound: number | null;
+  /** Explicit between-encounter effect; round-limited conditions never carry. */
+  carry?: PcCondition;
+}
+
 export interface DnD5eEntityState {
+  /** Carry revision used to stage this PC. Reset discards the baseline. */
+  pcCarryRevision?: number;
+  exhaustion?: number;
   inGrave: boolean;
   /** Not shown to players. The GM sees and runs it as usual. */
   hidden: boolean;
@@ -174,12 +186,14 @@ export interface DnD5eEntityState {
   deathSaveSuccesses: number;
   deathSaveFailures: number;
   reactionUsed: boolean;
-  conditions: Array<{
-    name: string;
-    duration: number | null;
-    startedOnRound: number | null;
-  }> | null; // poisoned, charmed, etc.
+  conditions: DnD5eCombatCondition[] | null;
 }
 
 // Full entity type - combines details + state 
 export interface DnD5eEntity extends DnD5eEntityDetails, DnD5eEntityState {}
+
+/** Damage consumes temporary HP before it reduces current HP. */
+export function applyDamage({ currentHp, tempHp }: { currentHp: number; tempHp: number }, amount: number) {
+  const absorbed = Math.min(tempHp, amount);
+  return { currentHp: Math.max(0, currentHp - (amount - absorbed)), tempHp: tempHp - absorbed };
+}

@@ -20,6 +20,8 @@ import { corePool, type SqlExecutor, withTransaction } from "src/db.js";
 export type EncounterCommit = {
     operation: EncounterOperation;
     currentEncounterChangedIn: number | null;
+    /** Called after the committed operation is broadcast. Empty on deduplicated requests. */
+    publishChanges?: () => void;
 };
 
 /** How an operation changes its campaign's current encounter. */
@@ -57,7 +59,9 @@ export abstract class BaseEncounterEngine<
     }
     
     async dispatch(request: EncounterRequest, user: UserDB): Promise<EncounterOperation> {
-        return (await this.commit(request, user)).operation;
+        const commit = await this.commit(request, user);
+        commit.publishChanges?.();
+        return commit.operation;
     }
 
     async commit(request: EncounterRequest, user: UserDB, checkBeforeCommit?: TransactionStep): Promise<EncounterCommit> {
@@ -67,69 +71,62 @@ export abstract class BaseEncounterEngine<
             return { operation: existingOperation, currentEncounterChangedIn: null };
         }
 
-        const draft = structuredClone(this.state);
-        const requestHandler = this.createRequestHandler(draft);
-        const appliedEvents = await requestHandler.parseRequest(request, user);
-        draft.version = this.state.version + 1;
-        const operation: EncounterOperation = {
-            encounterId: request.encounterId,
-            operationId: crypto.randomUUID(),
-            causedByRequestId: request.requestId,
-            version: draft.version,
-            createdAt: new Date().toISOString(),
-            appliedEvents,
-        };
-
-        // Every operation is stored before it takes effect: a failed write leaves the engine
-        // unchanged, and a restart never loses an acknowledged change.
         const previous = this.state;
-        const persistArtifacts = this.prepareCommitArtifacts(previous, operation, user, requestHandler);
-        const currentEncounterChangedIn = await this.persistOperation(previous, draft, persistArtifacts, checkBeforeCommit);
-        this.state = draft;
-        this.rememberOperation(request.requestId, operation);
+        const draft = structuredClone(previous);
+        const requestHandler = this.createRequestHandler(draft);
+        const result = await this.inTransaction(async transaction => {
+            await this.prepareReplay(transaction, requestHandler);
+            await checkBeforeCommit?.(transaction);
+            const appliedEvents = await requestHandler.parseRequest(request, user);
+            draft.version = previous.version + 1;
+            const operation: EncounterOperation = {
+                encounterId: request.encounterId,
+                operationId: crypto.randomUUID(),
+                causedByRequestId: request.requestId,
+                version: draft.version,
+                createdAt: new Date().toISOString(),
+                appliedEvents,
+            };
 
-        // What follows is derived from the stored state (list status, carried-over values), so a
-        // failure here must not undo an operation that is already stored and acknowledged.
-        try {
-            if (draft.phase !== previous.phase) {
-                await this.persistStatus(STATUS_BY_PHASE[draft.phase]);
-            }
-            await this.afterCommit(previous, draft);
-        } catch (error) {
-            console.error(`Follow-up work failed for encounter ${draft.id}`, error);
-        }
-
-        return { operation, currentEncounterChangedIn };
-    }
-
-    /**
-     * Store the new state. When an operation writes system artifacts, rechecks player access, or
-     * changes the campaign's current encounter, those steps share the snapshot transaction.
-     */
-    private async persistOperation(
-        previous: TState, draft: TState, persistArtifacts?: TransactionStep, checkBeforeCommit?: TransactionStep,
-    ): Promise<number | null> {
-        const change = selectionChange(previous.phase, draft.phase);
-        const store = async (transaction?: SqlExecutor) => {
             await this.persistSnapshot(draft, transaction);
             if (!sameCopies(this.entityCopies(previous), this.entityCopies(draft))) {
                 await this.persistMembership(draft, transaction);
             }
-        };
-        if (change === null && !persistArtifacts && !checkBeforeCommit) {
-            await store();
-            return null;
-        }
-        return this.inTransaction(async (transaction) => {
-            await store(transaction);
-            await persistArtifacts?.(transaction);
-            // Take the selection lock after the snapshot write. Start/reset use the same lock
-            // order, and a replacement that already committed makes this provisional write roll back.
-            await checkBeforeCommit?.(transaction);
-            return change === null ? null : this.persistSelection(change, draft.id, transaction);
+            await this.prepareCommitArtifacts(previous, operation, user, requestHandler)?.(transaction);
+            const publishChanges = await this.finishReplay(transaction, draft, requestHandler);
+            const currentEncounterChangedIn = await this.persistReplaySelection(transaction, previous, draft, requestHandler);
+            return { operation, currentEncounterChangedIn, publishChanges };
         });
+        this.state = draft;
+        this.rememberOperation(request.requestId, result.operation);
+
+        if (draft.phase !== previous.phase) {
+            try {
+                await this.persistStatus(STATUS_BY_PHASE[draft.phase]);
+            } catch (error) {
+                console.error(`Status update failed for encounter ${draft.id}`, error);
+            }
+        }
+        return result;
     }
-    
+
+    /** Prepare to replay against the same transaction that will store the result. */
+    protected async prepareReplay(_db: SqlExecutor, _handler: TRequestHandler): Promise<void> {}
+
+    /** Finish system-specific writes and collect any post-commit signals. */
+    protected async finishReplay(
+        _db: SqlExecutor, _draft: TState, _handler: TRequestHandler,
+    ): Promise<(() => void) | undefined> {
+        return undefined;
+    }
+
+    protected async persistReplaySelection(
+        db: SqlExecutor, previous: TState, draft: TState, _handler: TRequestHandler,
+    ): Promise<number | null> {
+        const change = selectionChange(previous.phase, draft.phase);
+        return change === null ? null : this.persistSelection(change, draft.id, db);
+    }
+
     snapshot(): TState {
         return structuredClone(this.state);
     }
@@ -174,7 +171,7 @@ export abstract class BaseEncounterEngine<
 
     /** One transaction on the core pool; the system schemas are on the same server. */
     protected inTransaction<T>(task: (transaction: SqlExecutor) => Promise<T>): Promise<T> {
-        return withTransaction(corePool, task);
+        return withTransaction(corePool, task, "READ COMMITTED");
     }
 
     /** Returns the campaign whose selection changed, or null. */
@@ -187,9 +184,6 @@ export abstract class BaseEncounterEngine<
             ? currentEncounterModel.setCurrentEncounter(transaction, encounterId)
             : currentEncounterModel.clearIfCurrent(transaction, encounterId);
     }
-
-    /** System-specific follow-up after an operation is stored, for example carrying values over. */
-    protected async afterCommit(_previous: TState, _next: TState): Promise<void> {}
 
     protected async persistStatus(status: CoreEncounter["status"]): Promise<void> {
         await encounterModel.updateEncounter(this.state.id, { status });

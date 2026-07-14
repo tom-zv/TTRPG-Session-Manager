@@ -1,4 +1,9 @@
+import { corePool, withTransaction } from "src/db.js";
+import { finalizeEncounterSelection } from "src/services/encounters/encounterSystems.js";
+import { notifyPcSheetCampaignChanged } from "src/socket/namespaces/encounters/pcSheetUpdates.js";
+import { notifyPcSheetChanged } from "src/api/encounter/entities/dnd5e/pcSheetService.js";
 import campaignModel from "./campaignModel.js";
+import { lockEncounterSelection } from "./currentEncounterModel.js";
 import userModel from "../users/userModel.js";
 import type { UserDB } from "../users/types.js";
 import { CampaignDB, CampaignMemberDB, CampaignPartyMemberDB, CampaignUpdateDB } from "./types.js";
@@ -80,7 +85,16 @@ async function updateCampaign(id: number, data: CampaignUpdateDB): Promise<Campa
  * encounter is cleared. Everything else is kept for a restore. Archiving again changes nothing.
  */
 async function archiveCampaign(id: number): Promise<CampaignDB> {
-  if (!(await campaignModel.archiveCampaign(id))) throw new NotFoundError(CAMPAIGN_NOT_FOUND);
+  const { found, afterCommit } = await withTransaction(corePool, async db => {
+    const { selected } = await lockEncounterSelection(db, id);
+    const afterCommit = selected === null ? undefined : await finalizeEncounterSelection(db, selected);
+    const found = await campaignModel.archiveCampaign(id, db);
+    return { found, afterCommit };
+  }, "READ COMMITTED");
+
+  afterCommit?.();
+  if (!found) throw new NotFoundError(CAMPAIGN_NOT_FOUND);
+  notifyPcSheetCampaignChanged(id);
   return requireCampaign(id);
 }
 
@@ -108,6 +122,7 @@ async function addMember(campaignId: number, userId: number): Promise<CampaignMe
 async function removeMember(campaignId: number, userId: number): Promise<void> {
   await requireActiveCampaign(campaignId);
   if (!(await campaignModel.removeMember(campaignId, userId))) throw new NotFoundError("Member not found");
+  notifyPcSheetCampaignChanged(campaignId, userId);
 }
 
 async function listParty(campaignId: number): Promise<CampaignPartyMemberDB[]> {
@@ -131,6 +146,7 @@ async function addPartyMember(campaignId: number, entityId: number): Promise<Cam
 async function removePartyMember(campaignId: number, entityId: number): Promise<void> {
   await requireActiveCampaign(campaignId);
   if (!(await campaignModel.removePartyMember(campaignId, entityId))) throw new NotFoundError("Character not in the party");
+  notifyPcSheetChanged(entityId);
 }
 
 export default {

@@ -1,7 +1,7 @@
 import { afterEach, expect, test, vi } from "vitest";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import {
-  addEntity, combatProfile, damage, encounterEntity, encounterRequest, encounterState, encounterUser, removeEntity,
+  addEntity, damage, encounterEntity, encounterRequest, encounterState, encounterUser, removeEntity,
 } from "../../../tests/fixtures/encounters.js";
 import { RecordingEncounterEngine } from "../../../tests/support/encounterEngine.js";
 
@@ -240,7 +240,7 @@ test("Only starting combat selects the campaign's current encounter and only a r
   expect((await commit(phaseEvent("resetEncounter"))).currentEncounterChangedIn).toBe(1);
 
   expect(engine.selections).toEqual(["select", "clearIfCurrent", "select", "clearIfCurrent"]);
-  expect(engine.transactions).toEqual(["committed", "committed", "committed", "committed", "committed"]);
+  expect(engine.transactions).toEqual(Array.from({ length: 8 }, () => "committed"));
 });
 
 test("A failed selection write fails the start: the encounter stays in setup with its version, nothing is stored and the same request succeeds once on retry.", async () => {
@@ -279,29 +279,6 @@ test("A status mirror failure still returns the committed operation and dedupes 
   expect(await engine.dispatch(request, gm)).toEqual(operation);
   expect(engine.snapshots).toEqual([engine.snapshot()]);
   expect(engine.statuses).toEqual([]);
-});
-
-test("An HP follow-up failure still returns the committed operation and dedupes its retry.", async () => {
-  const log = vi.spyOn(console, "error").mockImplementation(() => {});
-  const engine = new RecordingEncounterEngine(
-    encounterState([encounterEntity(0, { currentHp: 6 })]),
-    async (ids) => ids.map((id) => combatProfile(id, { role: "pc" })),
-  );
-  const failure = new Error("Carried HP unavailable");
-  engine.carriedHpSaveError = failure;
-  const request = encounterRequest([phaseEvent("endCombat")]);
-
-  const operation = await engine.dispatch(request, gm);
-  expect(operation).toMatchObject({ version: 1, appliedEvents: request.requestedEvents });
-  expect(engine.snapshot()).toMatchObject({ phase: "ended", entityStates: [{ currentHp: 6 }] });
-  expect(engine.snapshots).toEqual([engine.snapshot()]);
-  expect(engine.statuses).toEqual(["completed"]);
-  expect(log).toHaveBeenCalledWith(expect.any(String), failure);
-
-  engine.carriedHpSaveError = undefined;
-  expect(await engine.dispatch(request, gm)).toEqual(operation);
-  expect(engine.snapshots).toEqual([engine.snapshot()]);
-  expect(engine.carriedHp).toEqual([]);
 });
 
 test("Cleanup persists the current state and complete membership without advancing its version.", async () => {

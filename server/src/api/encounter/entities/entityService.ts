@@ -1,3 +1,4 @@
+import { notifyPcSheetChanged } from "./dnd5e/pcSheetService.js";
 import type { SystemType } from "shared/domain/encounters/coreEncounter.js";
 import {
   getEntityById as getEntityByIdFromModel,
@@ -15,8 +16,9 @@ import { ConflictError, HttpError, NotFoundError, ValidationError } from "src/ap
 import userModel from "src/api/users/userModel.js";
 import type { UserDB } from "src/api/users/types.js";
 import campaignService from "src/api/campaigns/campaignService.js";
-import type { PoolConnection } from "mysql2/promise";
-import { corePool } from "src/db.js";
+import type { PoolConnection, RowDataPacket } from "mysql2/promise";
+import { corePool, withTransaction } from "src/db.js";
+import { lockTemplateAuthority } from "src/services/encounters/dnd5e/pcEncounterAuthority.js";
 import type { CompendiumCampaignsInput, CompendiumPlacement, CompendiumVisibilityInput } from "shared/domain/compendiumScope.js";
 import { findCampaigns } from "../items/itemModel.js";
 import {
@@ -128,6 +130,9 @@ async function setEntityVisibility<T extends SystemType>(
     throw new ValidationError("A campaign visibility change needs a campaignId.");
   }
   return inCoreTransaction(async connection => {
+    if (change.scope === "campaign" && viewer.campaignId !== null) {
+      await connection.execute("SELECT id FROM core.campaigns WHERE id = ? FOR SHARE", [viewer.campaignId]);
+    }
     const locked = await lockInScope(connection, id, viewer);
     if (locked.availability === "listed") {
       if (change.scope !== "campaign" || change.hidden === null) {
@@ -150,19 +155,34 @@ async function setEntityCampaigns<T extends SystemType>(
   change: CompendiumCampaignsInput,
   viewer: EntityViewer
 ): Promise<EntitySummaryDB<T> | null> {
-  return inCoreTransaction(async connection => {
+  const result = await withTransaction(corePool, async connection => {
+    // Inserts reference these campaigns. Lock them before locking the character, as archive does.
+    if (change.campaignIds?.length) {
+      const ids = [...new Set(change.campaignIds)].sort((a, b) => a - b);
+      const [rows] = await connection.execute<RowDataPacket[]>(
+        `SELECT id FROM core.campaigns WHERE id IN (${ids.map(() => "?").join(",")}) ORDER BY id FOR SHARE`, ids,
+      );
+      const found = new Set(rows.map(row => Number(row.id)));
+      const missing = ids.filter(campaignId => !found.has(campaignId));
+      if (missing.length) throw new ValidationError(`Campaign ${missing.join(", ")} does not exist.`);
+    }
     const locked = await lockInScope(connection, id, viewer);
     if (change.campaignIds === null) {
       if (locked.availability === "listed") {
-        await replaceEntityCampaigns(connection, id, "all", [...locked.rows].map(([campaignId, hidden]) => ({ campaignId, hidden })));
+        await connection.execute("UPDATE core.entities SET availability = 'all' WHERE id = ?", [id]);
       }
     } else {
-      await checkCampaigns(connection, change.campaignIds);
+      const live = await lockTemplateAuthority(connection, id);
+      if (live && isInScope(locked, { isGm: true, campaignId: live.campaignId }) && !change.campaignIds.includes(live.campaignId)) {
+        throw new ConflictError("End the live encounter before removing the character from its campaign.");
+      }
       const listed = change.campaignIds.map(campaignId => ({ campaignId, hidden: locked.rows.get(campaignId) ?? locked.libraryHidden }));
       await replaceEntityCampaigns(connection, id, "listed", listed);
     }
     return entityModel.getEntitySummaryById(system, viewer, id, connection);
-  });
+  }, "READ COMMITTED");
+  notifyPcSheetChanged(id);
+  return result;
 }
 
 // Every listed campaign must exist.
@@ -284,6 +304,7 @@ async function replaceInventory<T extends SystemType>(
   if (!result) throw new NotFoundError("Inventory not found");
   switch (result.status) {
     case "saved":
+      notifyPcSheetChanged(entityId);
       return result.inventory;
     case "conflict":
       throw new ConflictError("The inventory changed since it was loaded.", {
@@ -314,6 +335,7 @@ async function appendInventoryItem<T extends SystemType>(
   if (!result) throw new NotFoundError("Inventory not found");
   switch (result.status) {
     case "saved":
+      notifyPcSheetChanged(entityId);
       return result.inventory;
     case "itemUnavailable":
       throw new NotFoundError("Item not found");
@@ -382,12 +404,13 @@ async function setEntityControllers(entityId: number, userIds: number[]): Promis
     throw new NotFoundError(`Entity with ID ${entityId} not found`);
   }
 
+  notifyPcSheetChanged(entityId);
   return uniqueIds;
 }
 
 /** Delete an entity (GM) in the viewer's campaign; one not in it is a 404. */
 async function deleteEntity(id: number, viewer: EntityViewer): Promise<boolean> {
-  return inCoreTransaction(async connection => {
+  const result = await withTransaction(corePool, async connection => {
     await lockInScope(connection, id, viewer);
     // The core row lock keeps scope and encounter references consistent through the delete.
     const encounterIds = await encounterModel.getEncounterIdsUsingEntity(id, connection);
@@ -398,9 +421,13 @@ async function deleteEntity(id: number, viewer: EntityViewer): Promise<boolean> 
       );
     }
 
+    // Legacy running snapshots can still contain a PC before a membership row was recorded.
+    if (await lockTemplateAuthority(connection, id)) throw new ConflictError("Remove the character from the live encounter first.");
     if (!await entityModel.deleteEntity(id, connection)) throw notFound();
     return true;
-  });
+  }, "READ COMMITTED");
+  notifyPcSheetChanged(id);
+  return result;
 }
 
 export default {

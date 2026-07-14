@@ -11,16 +11,17 @@ test("Legacy snapshots infer setup at round zero and running at positive rounds,
   for (const [round, inferred] of [[0, 'setup'], [3, 'running']] as const) {
     for (const phase of [undefined, 'invalid', 'setup', 'running', 'ended']) {
       const legacy = { ...state(1), phase, currentRound: round, settings: undefined,
-        entityStates: [{ ...entity({ currentHp: 0 }), inGrave: undefined, hidden: undefined }] };
+        entityStates: [{ ...entity({ currentHp: 0 }), inGrave: undefined, hidden: undefined, tempHp: undefined }] };
       const result = load(legacy);
       expect(result.phase).toBe(phase === 'setup' || phase === 'running' || phase === 'ended' ? phase : inferred);
       expect(result.settings).toEqual({ automation: { zeroHpTransfer: 'manual' }, visibility: { monsterHp: 'status' } });
-      expect(result.entityStates[0]).toMatchObject({ inGrave: false, hidden: false, currentHp: 0 });
+      expect(result.entityStates[0]).toMatchObject({ inGrave: false, hidden: false, currentHp: 0, tempHp: 0 });
       expect(result.initiativeOrder).toEqual([0]);
     }
   }
-  const s = state(1); s.entityStates[0].hidden = true; s.entityStates[0].inGrave = true;
-  expect(load(s).entityStates[0]).toMatchObject({ hidden: true, inGrave: true });
+  const s = state(1);
+  Object.assign(s.entityStates[0], { hidden: true, inGrave: true, tempHp: 3 });
+  expect(load(s).entityStates[0]).toMatchObject({ hidden: true, inGrave: true, tempHp: 3 });
 });
 
 test("Loading a snapshot raises a missing, invalid or low instance ID watermark above every member ID and preserves a higher watermark after removals.", () => {

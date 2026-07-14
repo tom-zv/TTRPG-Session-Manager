@@ -1,3 +1,5 @@
+import type { SqlExecutor } from "src/db.js";
+import type { PcEncounterAuthority } from "./pcEncounterAuthority.js";
 import { BaseRequestHandler } from "../requestHandler.js";
 import { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import { DnD5eEncounterEvent, isEntityEvent } from "shared/domain/encounters/dnd5e/events/types.js";
@@ -10,7 +12,7 @@ import { usesDeathSaves } from "shared/domain/encounters/dnd5e/settings.js";
 import { EntityCombatProfile, getCombatProfiles } from "src/api/encounter/entities/dnd5e/dnd5eEntityModel.js";
 import { getEncounterPartyIds } from "src/api/campaigns/campaignModel.js";
 
-export type CombatProfileLoader = (ids: number[]) => Promise<EntityCombatProfile[]>;
+export type CombatProfileLoader = (ids: number[], transaction?: SqlExecutor) => Promise<EntityCombatProfile[]>;
 const hpEvents = new Set<DnD5eEncounterEvent["type"]>(["damage", "heal", "setHp", "setCurrentHp"]);
 
 export function isCombatRecordingEvent(event: DnD5eEncounterEvent) {
@@ -36,6 +38,9 @@ export class DnD5eRequestHandler extends BaseRequestHandler<DnD5eEncounterState>
     private profiles = new Map<number, EntityCombatProfile>();
     private partyIds: number[] = [];
     private isGm = false;
+    preparePcAuthority?: (ids: ReadonlySet<number>, mayStart: boolean) => Promise<PcEncounterAuthority>;
+    pcAuthority?: PcEncounterAuthority;
+    transaction?: SqlExecutor;
 
     constructor(state: DnD5eEncounterState, private readonly loadProfiles: CombatProfileLoader = getCombatProfiles) {
         super(state);
@@ -49,7 +54,7 @@ export class DnD5eRequestHandler extends BaseRequestHandler<DnD5eEncounterState>
     protected async prepareEvents(events: DnD5eEncounterEvent[], user: UserDB): Promise<void> {
         this.isGm = Boolean(user.is_gm);
         const instanceIds = new Set<number>();
-        this.partyIds = this.isGm && events.some(event => event.type === "addParty") ? await getEncounterPartyIds(this.state.id) : [];
+        this.partyIds = this.isGm && events.some(event => event.type === "addParty") ? await getEncounterPartyIds(this.state.id, this.transaction) : [];
         const templateIds = new Set(this.partyIds);
         for (const event of events) {
             if (event.type === "addEntity") templateIds.add(event.values.templateId);
@@ -64,7 +69,8 @@ export class DnD5eRequestHandler extends BaseRequestHandler<DnD5eEncounterState>
             // and healing depend on having a combatant of one's own in play.
             if (!this.isGm || instanceIds.has(entity.instanceId)) templateIds.add(entity.templateId);
         }
-        const profiles = templateIds.size ? await this.loadProfiles([...templateIds]) : [];
+        this.pcAuthority = await this.preparePcAuthority?.(templateIds, events.some(event => event.type === "startCombat"));
+        const profiles = templateIds.size ? await this.loadProfiles([...templateIds], this.transaction) : [];
         this.profiles = new Map(profiles.map((profile) => [profile.id, profile]));
     }
 
@@ -108,8 +114,9 @@ export class DnD5eRequestHandler extends BaseRequestHandler<DnD5eEncounterState>
         if (entity && hpEvents.has(event.type) && !profile) {
             throw new Error(`Entity template ${entity.templateId} not found`);
         }
+        this.pcAuthority?.before(this.state, event);
         this.applyEvent(event);
-        const applied = [event];
+        const applied = [event, ...this.applyAuthorityEvents(event)];
         if (entity && hpEvents.has(event.type) && previousHp !== undefined && previousHp > 0 && entity.currentHp === 0 &&
             !entity.inGrave && this.state.settings.automation.zeroHpTransfer === "auto" &&
             profile && !usesDeathSaves(profile) && (profile.role === "npc" || profile.role === "creature")) {
@@ -128,9 +135,15 @@ export class DnD5eRequestHandler extends BaseRequestHandler<DnD5eEncounterState>
             if (present.has(id) || profile?.role !== "pc") continue;
             const event = addEntityFromProfile(profile);
             this.applyEvent(event);
-            added.push(event);
+            added.push(event, ...this.applyAuthorityEvents(event));
         }
         return added;
+    }
+
+    private applyAuthorityEvents(event: DnD5eEncounterEvent): DnD5eEncounterEvent[] {
+        const generated = this.pcAuthority?.after(this.state, event) ?? [];
+        for (const applied of generated) this.applyEvent(applied);
+        return generated;
     }
 
     /** Turn flow only makes sense in the matching phase; everything else is allowed throughout. */

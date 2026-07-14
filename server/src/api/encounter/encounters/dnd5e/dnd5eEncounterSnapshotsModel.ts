@@ -17,9 +17,9 @@ export async function createEncounterSnapshot(
 }
 
 export async function getSnapshot(
-  encounterId: number
+  encounterId: number, executor: SqlExecutor = dnd5ePool
 ): Promise<DnD5eEncounterState | null> {
-  const [rows] = await dnd5ePool.execute<RowDataPacket[]>(
+  const [rows] = await executor.execute<RowDataPacket[]>(
     `SELECT snapshot
      FROM dnd5e.encounter_snapshots 
      WHERE encounter_id = ?`,

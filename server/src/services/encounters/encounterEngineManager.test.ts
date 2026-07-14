@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import snapshotModel from "src/api/encounter/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
 import encounterModel from "src/api/encounter/encounters/encounterModel.js";
-import { corePool, dnd5ePool } from "src/db.js";
+import { corePool } from "src/db.js";
 import { encounterRequest, encounterState, encounterUser } from "../../../tests/fixtures/encounters.js";
 import connections from "./encounterConnectionManager.js";
 import type { IEncounterEngine } from "./encounterEngine.js";
@@ -16,13 +16,18 @@ const gm = encounterUser();
 let manager: EncounterEngineManager;
 
 function modelStorage() {
-  vi.spyOn(dnd5ePool, "execute").mockResolvedValue([
-    [{ id: 100, name: "Template 100", hp: 10, role: "creature" }],
-    [],
-  ] as Awaited<ReturnType<typeof dnd5ePool.execute>>);
   const connection = {
+    query: async () => {},
     beginTransaction: async () => {}, commit: async () => {}, rollback: async () => {}, release: () => {},
-    execute: async () => [{}],
+    execute: async (sql: string) => {
+      if (sql.startsWith("SELECT archived_at")) return [[{ archived_at: null }]];
+      if (sql.includes("FROM core.campaign_current_encounters")) return [[{ encounter_id: encounterId }]];
+      if (sql.startsWith("SELECT entity_id FROM dnd5e.pc_sheets")) return [[]];
+      if (sql.startsWith("SELECT id FROM core.entities")) return [[{ id: 100 }]];
+      if (sql.startsWith("SELECT role, hp")) return [[{ role: "creature", hp: 10 }]];
+      if (sql.startsWith("SELECT e.id, c.name")) return [[{ id: 100, name: "Template 100", hp: 10, role: "creature" }]];
+      return [{}];
+    },
   };
   vi.spyOn(corePool, "getConnection").mockResolvedValue(connection as unknown as Awaited<ReturnType<typeof corePool.getConnection>>);
   let stored = encounterState(undefined, { id: encounterId });

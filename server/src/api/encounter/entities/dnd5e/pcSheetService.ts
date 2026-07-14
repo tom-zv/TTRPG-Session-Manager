@@ -1,3 +1,4 @@
+import { projectPcAuthority, type PcSheetChange } from "src/services/encounters/dnd5e/pcEncounterAuthority.js";
 import type { PoolConnection, RowDataPacket } from "mysql2/promise";
 import { dnd5ePool } from "src/db.js";
 import { ConflictError, NotFoundError, ValidationError } from "src/api/HttpErrors.js";
@@ -59,11 +60,11 @@ export interface PcSheetRuntime {
     viewer: PcSheetViewer;
     row: PcSheetRow;
   }): Promise<{ authority: PcSheetAuthority; liveActions: boolean }>;
-  changed(change: { entityId: number; reason: "sheet" | "live-vitals" }): void;
+  changed(change: PcSheetChange): void;
 }
 
 const defaultRuntime: PcSheetRuntime = {
-  authority: () => Promise.resolve({ authority: { kind: "persistent" }, liveActions: false }),
+  authority: projectPcAuthority,
   changed: () => undefined,
 };
 let runtime: PcSheetRuntime = defaultRuntime;
@@ -77,11 +78,15 @@ export function setPcSheetRuntime(next: Partial<PcSheetRuntime>): () => void {
 
 /** Post-commit signal for writes outside this service, e.g. a legacy template save. */
 export function notifyPcSheetChanged(entityId: number): void {
-  runtime.changed({ entityId, reason: "sheet" });
+  publishPcSheetChanges([{ entityId, reason: "sheet" }]);
+}
+
+export function publishPcSheetChanges(changes: readonly PcSheetChange[]): void {
+  for (const change of changes) runtime.changed(change);
 }
 
 const COMMANDS = Object.keys({
-  setHp: true, setPrepared: true, spendPool: true, restorePool: true, correctPool: true, cast: true, rest: true,
+  setHp: true, damage: true, setPrepared: true, spendPool: true, restorePool: true, correctPool: true, cast: true, rest: true,
   setTempHp: true, setConditions: true, setExhaustion: true, setInspiration: true, setXp: true, addCoin: true,
   spendCoin: true, transferCoin: true, consumeItem: true, spendCharge: true, setCharges: true, equip: true,
   endAttunement: true, attune: true,
@@ -118,6 +123,9 @@ async function readOnly<T>(work: (connection: PoolConnection) => Promise<T>): Pr
 async function inTransaction<T>(work: (connection: PoolConnection) => Promise<T>): Promise<T> {
   const connection = await dnd5ePool.getConnection();
   try {
+    // The character lock serializes binding changes, including changes in other campaigns.
+    // Read their current selection and snapshot without locking their campaign afterward.
+    await connection.query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
     await connection.beginTransaction();
     const result = await work(connection);
     await connection.commit();
@@ -236,9 +244,21 @@ async function project(
 // ─── Read ─────────────────────────────────────────────────────────────────────
 
 async function canRead(connection: PoolConnection, entityId: number, viewer: PcSheetViewer): Promise<boolean> {
-  if (!viewer.isGm) return dnd5eModel.isPartyCharacter(connection, { userId: viewer.userId, campaignId: viewer.campaignId }, entityId);
+  if (!await hasSheetScope(connection, entityId, viewer)) return false;
+  if (!viewer.isGm) return true;
   const summary = await dnd5eModel.getEntitySummaryById({ isGm: true, campaignId: viewer.campaignId }, entityId, connection);
   return summary?.role === "pc";
+}
+
+/** Watch admission uses the same access checks as the sheet GET. */
+export async function canWatchPcSheet(user: SheetUser, campaignId: number, entityId: number): Promise<boolean> {
+  try {
+    const viewer = await viewerFor(user, campaignId);
+    return await readOnly(connection => canRead(connection, entityId, viewer));
+  } catch (error) {
+    if (error instanceof NotFoundError) return false;
+    throw error;
+  }
 }
 
 /** The scoped sheet, from one consistent read. Never writes: a legacy PC projects its defaults. */
@@ -265,32 +285,27 @@ interface LockedSheet {
   context: PcSheetContext;
 }
 
-/**
- * Campaign access, read again on the write's connection once the character is locked: the
- * campaign is active and, for a player, they are still a member and the character is still theirs
- * in its party. Locking reads see the latest committed rows whatever the transaction's snapshot.
- * Revoking access does not lock the character, so a revocation committed while this check runs
- * can still race one in-flight write; anything committed before it is a 404 that writes nothing.
- */
-async function assertWriteAccess(connection: PoolConnection, entityId: number, viewer: PcSheetViewer): Promise<void> {
+/** Used in the GET snapshot and rechecked after locking a character for a write. */
+async function hasSheetScope(connection: PoolConnection, entityId: number, viewer: PcSheetViewer): Promise<boolean> {
   const [rows] = viewer.isGm
     ? await connection.execute<RowDataPacket[]>(
-      "SELECT c.id FROM core.campaigns c WHERE c.id = ? AND c.archived_at IS NULL FOR SHARE", [viewer.campaignId])
+      "SELECT c.id FROM core.campaigns c WHERE c.id = ? AND c.archived_at IS NULL", [viewer.campaignId])
     : await connection.execute<RowDataPacket[]>(
       `SELECT c.id FROM core.campaigns c
        JOIN core.campaign_members m ON m.campaign_id = c.id AND m.user_id = ?
        JOIN core.campaign_party cp ON cp.campaign_id = c.id AND cp.entity_id = ?
        JOIN core.user_entities ue ON ue.entity_id = cp.entity_id AND ue.user_id = ?
-       WHERE c.id = ? AND c.archived_at IS NULL FOR SHARE`,
+       JOIN dnd5e.entities e ON e.id = cp.entity_id AND e.role = 'pc'
+       WHERE c.id = ? AND c.archived_at IS NULL`,
       [viewer.userId, entityId, viewer.userId, viewer.campaignId]);
-  if (rows.length === 0) throw notFound();
+  return rows.length > 0;
 }
 
 /**
  * Lock order: core.entities (a GM's campaign rows with it), dnd5e.entities FOR UPDATE (which also
  * rechecks a player's party placement and control), the template claim for build saves, then
  * pc_sheets. A missing, out-of-campaign or unassigned character, or an NPC, is the same 404.
- * Campaign access is checked again last, after everything the write reads (assertWriteAccess).
+ * Campaign access is checked again last, after everything the write reads. The write reads this without locking campaign rows after the entity.
  */
 async function lockSheet(connection: PoolConnection, entityId: number, viewer: PcSheetViewer, templateEdit: boolean): Promise<LockedSheet> {
   if (viewer.isGm) {
@@ -308,7 +323,7 @@ async function lockSheet(connection: PoolConnection, entityId: number, viewer: P
   const row = await lockPcSheetRow(connection, entityId);
   const currentHp = await readPcCurrentHp(connection, entityId);
   const context = await contextFor(connection, entityId, viewer, row);
-  await assertWriteAccess(connection, entityId, viewer);
+  if (!await hasSheetScope(connection, entityId, viewer)) throw notFound();
   return { entity, currentHp, inventory, row, context };
 }
 
@@ -607,8 +622,12 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
     if (locked.row.buildRevision >= PC_LIMITS.revision) {
       throw await conflict(connection, locked, viewer, "resource", "The revision limit has been reached.", "build");
     }
-    const resolved = await new BuildResolver(connection, viewer).build(save.build, locked.row.build);
     const patch = save.entity ?? {};
+    const maxHpChanged = patch.hp !== undefined && patch.hp !== locked.entity.hp;
+    if (maxHpChanged && locked.context.authority.kind !== "persistent") {
+      throw await conflict(connection, locked, viewer, "liveAuthority", "Change maximum HP on the live encounter board.", "play");
+    }
+    const resolved = await new BuildResolver(connection, viewer).build(save.build, locked.row.build);
     const entity: DnD5eEntityDetails = { ...dnd5eEntityDbToDomain(locked.entity), ...patch };
     const build = normalizePcBuildOverrides(resolved, entity, locked.row.build);
     const issues = validatePcBuild(build);
@@ -624,7 +643,6 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
     await dnd5eModel.updateEntity(connection, entityId, data);
     // A new maximum HP is a vitals change: stored current HP is lowered to it (null stays full),
     // and the play and carry revisions advance with it.
-    const maxHpChanged = patch.hp !== undefined && patch.hp !== locked.entity.hp;
     const currentHp = patch.hp !== undefined ? clampPcCurrentHp(locked.currentHp, patch.hp) : locked.currentHp;
     if (currentHp !== locked.currentHp) await storePcCurrentHp(connection, entityId, currentHp);
 
@@ -735,6 +753,9 @@ async function runPcSheetCommand(user: SheetUser, campaignId: number, entityId: 
     let currentHp = locked.currentHp;
     if (change.play !== undefined || change.currentHp !== undefined) {
       const carried = change.currentHp !== undefined || carriedChanged(locked.row.play, change.play ?? null);
+      if (carried && row.carryRevision >= PC_LIMITS.revision) {
+        throw await conflict(connection, locked, viewer, "resource", "The revision limit has been reached.", "play");
+      }
       row = {
         ...row,
         play: change.play ?? row.play,

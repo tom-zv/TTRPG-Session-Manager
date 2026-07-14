@@ -7,6 +7,21 @@ import { corePool, type SqlExecutor } from "src/db.js";
  * so the selection and the encounter state commit together.
  */
 
+/** Lock the campaign before the selection or any encounter/character rows. */
+export async function lockCampaign(transaction: SqlExecutor, campaignId: number): Promise<{ active: boolean } | null> {
+  const [rows] = await transaction.execute<RowDataPacket[]>(
+    "SELECT archived_at FROM core.campaigns WHERE id = ? FOR UPDATE", [campaignId],
+  );
+  return rows[0] ? { active: rows[0].archived_at === null } : null;
+}
+
+/** The shared lock order for writes which can change encounter authority. */
+export async function lockEncounterSelection(db: SqlExecutor, campaignId: number) {
+  const campaign = await lockCampaign(db, campaignId);
+  const selected = campaign?.active ? await lockCurrentEncounterId(campaignId, db) : null;
+  return { active: campaign?.active === true, selected };
+}
+
 /** The campaign's current encounter, or null while its players wait. */
 export async function getCurrentEncounterId(campaignId: number): Promise<number | null> {
   return readCurrentEncounterId(campaignId, corePool, false);
