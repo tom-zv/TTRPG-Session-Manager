@@ -319,3 +319,127 @@ export const emptyCaster: PcSheet = projectPcSheet({
   currentHp: 7,
   context: persistentContext(),
 });
+
+// ---- Step 09: spell-heavy, gear-heavy and attunement-full sheets, catalog-linked grants. ----
+
+const itemRow = (rowId: string, name: string, quantity: number, extra: Partial<PcSheet["inventory"]["items"][number]> = {}) =>
+  ({ rowId, name, quantity, ...extra });
+
+/** Neris with two more Wizard spells and a Wizard preparation limit of 4, already reached. */
+export const SPELL_HEAVY_IDS = {
+  magicMissile: spellId("magic-missile"),
+  sleep: spellId("sleep"),
+} as const;
+
+export const spellHeavyNeris: PcSheet = reprojectSheet(nerisVoss, {
+  build: {
+    ...nerisBuild,
+    spellSources: nerisBuild.spellSources.map(source => source.id !== N.wizardSource ? source : {
+      ...source,
+      preparedLimit: 4,
+      spells: [
+        ...source.spells,
+        { id: SPELL_HEAVY_IDS.magicMissile, name: "Magic Missile", level: 1, availability: "preparable", inSpellbook: true },
+        {
+          id: SPELL_HEAVY_IDS.sleep, name: "Sleep", level: 1, availability: "preparable", inSpellbook: true,
+          details: { castingTime: "1 action", range: "60 feet", duration: "1 minute", concentration: true, components: "V, S, M", materialCost: "a pinch of sand", paragraphs: ["Creatures in a 5-foot sphere fall into a magical slumber."] },
+        },
+      ],
+    }),
+  },
+});
+
+export const GEAR_IDS = {
+  goldIdol: "r-gold-idol",
+  goldPouch: "r-gold-pouch",
+  potion: "r-potion",
+  wand: "r-wand",
+  cloak: "r-cloak",
+  ring: "r-ring",
+  amulet: "r-amulet",
+  bracers: "r-bracers",
+} as const;
+
+const gearRows = [
+  itemRow(GEAR_IDS.goldIdol, "Gold idol", 1, { notes: "Worth a great deal to the right collector." }),
+  itemRow(GEAR_IDS.goldPouch, "Pouch of gold coins", 20, { coinTransfer: { denomination: "gp" } }),
+  itemRow(GEAR_IDS.potion, "Potion of Healing", 3),
+  itemRow(GEAR_IDS.wand, "Wand of Magic Missiles", 1, { copy: { charges: { current: 5, max: 7 } } }),
+  itemRow(GEAR_IDS.cloak, "Cloak of Protection", 1, { copy: { equipped: true, attuned: true, customAttunement: { identity: GEAR_IDS.cloak } } }),
+  itemRow(GEAR_IDS.ring, "Ring of Warmth", 1, { copy: { attuned: true, customAttunement: { identity: GEAR_IDS.ring } } }),
+  itemRow(GEAR_IDS.bracers, "Bracers of Archery", 1, { copy: { customAttunement: { identity: GEAR_IDS.bracers } } }),
+];
+
+/** Purse CP 12, SP 8, EP 0, GP 74, PP 2 (9,492 cp); a coin row, a gold idol, charges and two attuned items. */
+export const gearHeavyNeris: PcSheet = reprojectSheet(nerisVoss, {
+  play: { ...nerisPlay, coins: { cp: 12, sp: 8, ep: 0, gp: 74, pp: 2 } },
+  inventory: gearRows,
+});
+
+/** As gear-heavy, with a third attuned item, so every attunement slot is filled. */
+export const attunementFullNeris: PcSheet = reprojectSheet(gearHeavyNeris, {
+  inventory: [
+    ...gearRows,
+    itemRow(GEAR_IDS.amulet, "Amulet of Health", 1, { copy: { attuned: true, customAttunement: { identity: GEAR_IDS.amulet } } }),
+  ],
+});
+
+export const CATALOG_GRANT_IDS = {
+  acolyte: grantId("acolyte-feature"),
+  shadowPact: grantId("shadow-pact"),
+  arcaneStudies: grantId("arcane-studies"),
+} as const;
+
+/**
+ * Neris with a grant linked to catalog option 12 (Acolyte, XPHB) and one whose catalog link the
+ * viewer can no longer see (book kept, `catalogId` dropped by the server).
+ */
+export const catalogNeris: PcSheet = reprojectSheet(nerisVoss, {
+  build: {
+    ...nerisBuild,
+    features: [
+      ...nerisBuild.features,
+      {
+        id: CATALOG_GRANT_IDS.acolyte, name: "Acolyte", category: "background",
+        source: { name: "Acolyte", book: "XPHB", page: 178, catalogId: 12 },
+        choices: [{ key: "abilities", distribution: [2, 1], selections: [
+          { key: "wis", label: "Wisdom", weight: 2 },
+          { key: "int", label: "Intelligence", weight: 1 },
+        ] }],
+        paragraphs: ["You devoted yourself to service in a temple."],
+      },
+      {
+        id: CATALOG_GRANT_IDS.shadowPact, name: "Shadow Pact", category: "feat",
+        source: { name: "Shadow Pact", book: "homebrew" },
+        choices: [],
+        paragraphs: ["Once per long rest, step into dim light and reappear in another within 30 feet."],
+      },
+    ],
+  },
+});
+
+/**
+ * Neris holding catalog option 61 (Arcane Studies) with server-keyed picks, as step 05 stores them:
+ * one tradition, two spells, and an answer whose definition the catalog no longer has.
+ */
+export const heldPicksNeris: PcSheet = reprojectSheet(nerisVoss, {
+  build: {
+    ...nerisBuild,
+    features: [
+      ...nerisBuild.features,
+      {
+        id: CATALOG_GRANT_IDS.arcaneStudies, name: "Arcane Studies", category: "feat",
+        source: { name: "Arcane Studies", book: "XPHB", catalogId: 61 },
+        choices: [
+          { key: "traditions", selections: [{ key: "pick-1", label: "Magic Initiate (Cleric)", paragraphs: ["Acquired Cleric text."], catalogId: 22 }] },
+          { key: "spells", selections: [
+            { key: "pick-1", label: "Fire Bolt", paragraphs: ["Acquired Fire Bolt text."], spellId: 102 },
+            { key: "pick-2", label: "Eldritch Blast", paragraphs: ["Acquired Eldritch Blast text."], spellId: 101 },
+          ] },
+          { key: "retired", selections: [{ key: "manual", label: "An answer to a choice the catalog dropped" }] },
+        ],
+        paragraphs: ["Study two traditions and two spells."],
+      },
+    ],
+  },
+});
