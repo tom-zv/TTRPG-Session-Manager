@@ -1,0 +1,126 @@
+/*
+ * Non-modal: no backdrop, no inert, no scroll lock. The bottom sheet sits in the board's own column,
+ * so the board shrinks and keeps scrolling above it. On a wide board with a side panel of at least
+ * 320px it docks over exactly that panel's measured box (surfaces U7, A11-3; useQuickSheetDock).
+ */
+.panel {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  box-sizing: border-box;
+  /* A share of the board column, so the list and TurnDock keep room above it on short screens. */
+  max-height: min(70dvh, 60%);
+  min-height: 0;
+  margin-top: var(--spacing-sm);
+  border: 1px solid var(--border-color);
+  border-bottom: 0;
+  border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+  background: var(--bg-secondary);
+  box-shadow: var(--shadow-lg);
+  z-index: var(--z-raised);
+}
+
+.panel[data-placement="dock"] {
+  position: absolute;
+  inset-block: 0;
+  left: var(--quick-dock-left);
+  width: var(--quick-dock-width);
+  max-height: none;
+  margin-top: 0;
+  border-bottom: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-xs) var(--spacing-xs) var(--spacing-xs) var(--spacing-md);
+  border-bottom: 1px solid var(--border-color);
+}
+
+.title {
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
+.switcher {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--spacing-sm);
+  min-width: 0;
+  font-size: var(--fs-sm);
+}
+
+.switcher select {
+  flex: 1;
+  min-width: 0;
+}
+
+.close {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--control-h);
+  height: var(--control-h);
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  line-height: 0;
+}
+
+.close svg {
+  display: block;
+}
+
+.close:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+@media (pointer: coarse) {
+  .close {
+    width: var(--control-h-lg);
+    height: var(--control-h-lg);
+  }
+}
+
+.body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--spacing-sm) var(--spacing-md);
+}
+
+.state {
+  display: grid;
+  justify-items: start;
+  gap: var(--spacing-sm);
+  padding-block: var(--spacing-sm);
+}
+
+.stateHeading {
+  margin: 0;
+  font-size: var(--fs-lg);
+  overflow-wrap: anywhere;
+}
+
+.notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-sm);
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.footer {
+  padding: var(--spacing-sm) var(--spacing-md);
+  border-top: 1px solid var(--border-color);
+}
+
+.fullLink {
+  color: var(--accent-text);
+}
