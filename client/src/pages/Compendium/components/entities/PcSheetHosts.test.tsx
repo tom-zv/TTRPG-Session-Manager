@@ -1,0 +1,132 @@
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
+import { http } from "msw";
+import { beforeEach, expect, test, vi } from "vitest";
+import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
+import type { PcSheet } from "shared/DTO/pcSheets/types.js";
+import { PcSheetSocketEvents } from "shared/sockets/encounters/socketEvents.js";
+import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
+import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
+import { json } from "src/test/msw/handlers.js";
+import { server } from "src/test/msw/server.js";
+import { renderWithProviders, testCampaign, testUser } from "src/test/render.js";
+import { currentUrl, go, RouterProbe } from "src/test/routerProbe.js";
+import { Compendium } from "../Compendium.js";
+import { NERIS_IDS, legacyPc, nerisVoss } from "../pcSheet/testSupport/fixtures.js";
+
+vi.mock("src/services/SocketService/socket.js", async () => (await import("src/test/fakes/socket.js")).socketModule);
+
+const campaign = testCampaign();
+const npc: DnD5eEntityDetails = { ...legacyPc.entity, templateId: 105, name: "The Mayor", role: "npc", cr: "2" };
+const pcId = nerisVoss.entity.templateId;
+const url = `/compendium?entity=${pcId}`;
+
+function serveCharacters(read: (id: number) => PcSheet | undefined = id => id === pcId ? nerisVoss : legacyPc) {
+  const entities = [nerisVoss.entity, legacyPc.entity, npc];
+  const summaries = entities.map(entity => ({ ...entity, gm: { hidden: false, libraryHidden: false } }));
+  const requests: number[] = [];
+  server.use(
+    http.get("/api/dnd5e/entities/summary", () => json({ entities: summaries })),
+    http.post("/api/dnd5e/entities/batch", async ({ request }) => {
+      const { entityIds } = await request.json() as { entityIds: number[] };
+      return json({ entities: entities.filter(entity => entityIds.includes(entity.templateId)) });
+    }),
+    http.get("/api/dnd5e/entities/mine", () => json({ entities: summaries.filter(entity => entity.role === "pc") })),
+    http.get("/api/dnd5e/entities/mine/:id", ({ params }) => {
+      const entity = entities.find(entry => entry.templateId === Number(params.id) && entry.role === "pc");
+      return entity ? json({ entity }) : json({ message: "Not found" }, 404);
+    }),
+    http.get("/api/dnd5e/entities/:id", ({ params }) => json({ entity: entities.find(entity => entity.templateId === Number(params.id)) })),
+    http.get("/api/dnd5e/entities/:id/pc-sheet", ({ params }) => {
+      const id = Number(params.id);
+      requests.push(id);
+      const sheet = read(id);
+      return sheet ? json(sheet) : json({ message: "Not found" }, 404);
+    }),
+    http.get("/api/dnd5e/spells", () => json({ spells: [] })),
+  );
+  return requests;
+}
+
+const renderCompendium = (route: string, isGm: boolean) => renderWithProviders(<><Compendium /><RouterProbe /></>, {
+  route, user: testUser({ isGm }), campaigns: [campaign],
+});
+
+const sheet = (name = nerisVoss.entity.name) => screen.findByRole("article", { name: `${name} character sheet` });
+
+beforeEach(() => {
+  installLayoutApis();
+  installMatchMedia(1280, { pointer: "coarse" });
+  resetFakeSockets();
+  fakeSocket("/encounter").autoAck(PcSheetSocketEvents.WATCH, () => ({ success: true }));
+});
+
+test("the GM gets a PC sheet and keeps a stat block for NPCs", async () => {
+  const user = userEvent.setup();
+  const reads = serveCharacters();
+  renderCompendium(url, true);
+  expect(await within(within(await sheet()).getByRole("region", { name: "Limited uses" })).findByRole("button", { name: "Spend one Magical Cunning use" })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Actions for Neris Voss" }));
+  expect(screen.getByRole("menuitem", { name: "Edit stat block" })).toBeVisible();
+  expect(screen.getByRole("menuitem", { name: "Hide from players in this campaign" })).toBeVisible();
+  await go(`/compendium?entity=${npc.templateId}`);
+  expect(await screen.findByRole("article", { name: npc.name })).toHaveTextContent("CR");
+  expect(reads).not.toContain(npc.templateId);
+});
+
+test("Browse uses the reference reader and an explicit private link switches directly to My characters", async () => {
+  const reads = serveCharacters();
+  renderCompendium(`${url}&view=browse`, false);
+  expect(await screen.findByRole("article", { name: nerisVoss.entity.name })).toBeVisible();
+  expect(reads).toEqual([]);
+  await go(url);
+  expect(screen.getByRole("button", { name: "Browse" })).toHaveAttribute("aria-pressed", "true");
+  expect(reads).toEqual([]);
+  await go(`${url}&tab=play&view=mine`);
+  expect(await sheet()).toBeVisible();
+  expect(screen.getByRole("button", { name: "My characters" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("tab", { name: "Play" })).toHaveAttribute("aria-selected", "true");
+  await userEvent.click(screen.getByRole("button", { name: "Actions for Neris Voss" }));
+  expect(screen.getByRole("menuitem", { name: "Edit stat block" })).toBeVisible();
+  expect(screen.queryByRole("menuitem", { name: /hide/i })).not.toBeInTheDocument();
+  expect(reads).toContain(pcId);
+});
+
+test("a feature deep link selects its grant, tab changes replace history, and another entity clears sheet focus", async () => {
+  serveCharacters();
+  renderCompendium("/compendium?section=entities", true);
+  await go(`${url}&tab=features&grant=${NERIS_IDS.magicalCunning}`);
+  expect(await within(await sheet()).findByText(/Perform a 1-minute rite/)).toBeVisible();
+  await userEvent.click(screen.getByRole("tab", { name: "Story" }));
+  await waitFor(() => expect(currentUrl()).toBe(`${url}&tab=story`));
+  await go(-1);
+  await waitFor(() => expect(currentUrl()).toBe("/compendium?section=entities"));
+
+  await go(`${url}&tab=features&grant=${NERIS_IDS.magicalCunning}`);
+  const other = await screen.findByRole("option", { name: /^Old Bram/ });
+  await act(() => void fireEvent.mouseDown(other));
+  expect(await within(await sheet("Old Bram")).findByRole("tab", { name: "Play" })).toHaveAttribute("aria-selected", "true");
+  await waitFor(() => expect(currentUrl()).toBe(`/compendium?entity=${legacyPc.entity.templateId}`));
+  await go(`${url}&tab=bogus&grant=${NERIS_IDS.magicalCunning}`);
+  expect(await within(await sheet()).findByRole("tab", { name: "Play" })).toHaveAttribute("aria-selected", "true");
+  await waitFor(() => expect(currentUrl()).toBe(url));
+});
+
+test("a notification reauthorizes a cached sheet and removes the private view when access is revoked", async () => {
+  let allowed = true;
+  serveCharacters(() => allowed ? nerisVoss : undefined);
+  renderCompendium(`${url}&view=mine`, false);
+  expect(await within(await sheet()).findByRole("button", { name: /Hit points.*Edit vitals/i })).toBeEnabled();
+  allowed = false;
+  act(() => fakeSocket("/encounter").serverEmit(PcSheetSocketEvents.CHANGED, { reason: "sheet" }));
+  expect(await screen.findByText("This character is not available to you.")).toBeVisible();
+  expect(screen.queryByRole("article", { name: /character sheet/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Actions for Neris Voss" })).not.toBeInTheDocument();
+});
+
+test("a first sheet read denied by the server shows the unavailable view", async () => {
+  serveCharacters(() => undefined);
+  renderCompendium(url, true);
+  expect(await screen.findByText("This character is not available to you.")).toBeVisible();
+  expect(screen.queryByRole("article", { name: /character sheet/ })).not.toBeInTheDocument();
+});

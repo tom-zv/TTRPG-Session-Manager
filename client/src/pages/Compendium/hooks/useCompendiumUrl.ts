@@ -1,7 +1,10 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
+import type { PcGrantId } from "shared/DTO/pcSheets/types.js";
+import { PC_SHEET_TABS, type PcSheetTab, type PcSheetTabChange } from "../components/pcSheet/adapter.js";
 
-export type CompendiumSection = "spells" | "entities" | "items";
+export type CompendiumSection = "spells" | "entities" | "items" | "options";
+export type PlayerEntitiesView = "mine" | "browse";
 
 /**
  * A record open in edit mode: an existing one (`?entity=<id>&edit=1`), or a new one that is not
@@ -10,10 +13,13 @@ export type CompendiumSection = "spells" | "entities" | "items";
  */
 export type EditLocation = { target: number | "new"; from: number | null };
 
-type CompendiumLocation = { section: CompendiumSection; id: number | null; edit?: EditLocation };
+type SheetLocation = { tab?: PcSheetTab; grant?: PcGrantId; view?: PlayerEntitiesView };
+type CompendiumLocation = SheetLocation & { section: CompendiumSection; id: number | null; edit?: EditLocation };
 
 type CompendiumState = {
   section: CompendiumSection;
+  sheet: SheetLocation;
+  playerView: PlayerEntitiesView;
   /** Each tab's last selection, kept while the other tab or another page is shown. */
   selection: Record<CompendiumSection, number | null>;
   /** Each section's record in edit mode, kept like a selection. A new one keeps the previous selection for Cancel. */
@@ -24,14 +30,16 @@ const SECTION_PARAM = "section";
 const EDIT_PARAM = "edit";
 const FROM_PARAM = "from";
 const NEW_RECORD = "new";
-const ID_PARAMS: Record<CompendiumSection, string> = { spells: "spell", entities: "entity", items: "item" };
-const OWNED_PARAMS = [SECTION_PARAM, ID_PARAMS.spells, ID_PARAMS.entities, ID_PARAMS.items, EDIT_PARAM, FROM_PARAM];
-const SECTIONS: readonly string[] = ["spells", "entities", "items"];
+const ID_PARAMS: Record<CompendiumSection, string> = { spells: "spell", entities: "entity", items: "item", options: "option" };
+const OWNED_PARAMS = [SECTION_PARAM, ...Object.values(ID_PARAMS), EDIT_PARAM, FROM_PARAM, "tab", "grant", "view"];
+const SECTIONS: readonly string[] = ["spells", "entities", "items", "options"];
 
 const INITIAL_STATE: CompendiumState = {
   section: "spells",
-  selection: { spells: null, entities: null, items: null },
-  edits: { entities: null, items: null, spells: null },
+  sheet: {},
+  playerView: "mine",
+  selection: { spells: null, entities: null, items: null, options: null },
+  edits: { entities: null, items: null, spells: null, options: null },
 };
 
 const parseId = (value: string | null): number | null => {
@@ -42,12 +50,12 @@ const parseId = (value: string | null): number | null => {
 
 // A section's record from the URL: "new" (a draft), an ID, optionally in edit mode, or null.
 function readRecord(params: URLSearchParams, section: CompendiumSection): CompendiumLocation | null {
-  if (params.get(ID_PARAMS[section]) === NEW_RECORD) {
+  if (section !== "options" && params.get(ID_PARAMS[section]) === NEW_RECORD) {
     return { section, id: null, edit: { target: "new", from: parseId(params.get(FROM_PARAM)) } };
   }
   const id = parseId(params.get(ID_PARAMS[section]));
   if (id === null) return null;
-  const editing = params.get(EDIT_PARAM) === "1";
+  const editing = section !== "options" && params.get(EDIT_PARAM) === "1";
   return { section, id, ...(editing ? { edit: { target: id, from: null } } : {}) };
 }
 
@@ -55,11 +63,21 @@ function readRecord(params: URLSearchParams, section: CompendiumSection): Compen
 // A valid entity ID (or "new") wins over a spell ID (or "new"), and a spell over an item; an ID implies its section.
 function readLocation(params: URLSearchParams): CompendiumLocation | null {
   const entity = readRecord(params, "entities");
-  if (entity) return entity;
+  const requestedView = params.get("view");
+  const view = requestedView === "mine" || requestedView === "browse" ? requestedView : undefined;
+  if (entity) {
+    const value = params.get("tab");
+    const tab = PC_SHEET_TABS.find(entry => entry === value);
+    const grant = tab === "features" ? params.get("grant") as PcGrantId | null : null;
+    return { ...entity, view, tab: entity.id === null ? undefined : tab, grant: grant || undefined };
+  }
   const spell = readRecord(params, "spells");
   if (spell) return spell;
   const item = readRecord(params, "items");
   if (item) return item;
+  const option = readRecord(params, "options");
+  if (option) return option;
+  if (view) return { section: "entities", id: null, view };
   const section = params.get(SECTION_PARAM);
   if (section !== null && SECTIONS.includes(section)) return { section: section as CompendiumSection, id: null };
   return null;
@@ -70,7 +88,10 @@ function readLocation(params: URLSearchParams): CompendiumLocation | null {
 // the Compendium does not own are kept.
 function writeLocation(params: URLSearchParams, location: CompendiumLocation): URLSearchParams {
   const next = new URLSearchParams(params);
-  OWNED_PARAMS.forEach(name => next.delete(name));
+  OWNED_PARAMS.forEach(name => {
+    // The same key has been used in unrelated links. Only the two supported values are ours.
+    if (name !== "view" || location.view || ["mine", "browse"].includes(params.get("view") ?? "")) next.delete(name);
+  });
   const { edit } = location;
   if (edit?.target === NEW_RECORD) {
     next.set(ID_PARAMS[location.section], NEW_RECORD);
@@ -80,6 +101,13 @@ function writeLocation(params: URLSearchParams, location: CompendiumLocation): U
   } else {
     next.set(ID_PARAMS[location.section], String(location.id));
     if (edit && edit.target === location.id) next.set(EDIT_PARAM, "1");
+  }
+  if (location.section === "entities") {
+    if (location.view) next.set("view", location.view);
+    if (location.id !== null && location.tab) {
+      next.set("tab", location.tab);
+      if (location.tab === "features" && location.grant) next.set("grant", location.grant);
+    }
   }
   return next;
 }
@@ -97,7 +125,12 @@ const ownedParamsKey = (params: URLSearchParams) =>
 
 const currentLocation = (state: CompendiumState): CompendiumLocation => {
   const edit = state.edits[state.section];
-  return { section: state.section, id: state.selection[state.section], ...(edit ? { edit } : {}) };
+  return {
+    section: state.section,
+    id: state.selection[state.section],
+    ...(state.section === "entities" ? state.sheet : {}),
+    ...(edit ? { edit } : {}),
+  };
 };
 
 const adopt = (state: CompendiumState, location: CompendiumLocation): CompendiumState => {
@@ -105,7 +138,12 @@ const adopt = (state: CompendiumState, location: CompendiumLocation): Compendium
   // A new record is not a selection: the previous one stays for when the draft closes.
   const id = location.edit?.target === NEW_RECORD ? state.selection[section] : location.id;
   return {
+    ...state,
     section,
+    ...(section === "entities" ? {
+      sheet: { tab: location.tab, grant: location.grant, view: location.view },
+      playerView: location.view ?? state.playerView,
+    } : {}),
     selection: { ...state.selection, [section]: id },
     edits: { ...state.edits, [section]: location.edit ?? null },
   };
@@ -158,12 +196,35 @@ export function useCompendiumUrl(isActive: boolean) {
    * record leaves edit mode; the editor keeps an unsaved draft aside.
    */
   const select = (section: CompendiumSection, id: number | null) => {
-    setState(previous => {
-      if (previous.edits[section]?.target === id) {
-        return { ...previous, selection: { ...previous.selection, [section]: id } };
-      }
-      return { ...previous, selection: { ...previous.selection, [section]: id }, edits: { ...previous.edits, [section]: null } };
+    setState(previous => ({
+      ...previous,
+      sheet: section === "entities" && previous.selection.entities !== id ? { view: previous.sheet.view } : previous.sheet,
+      selection: { ...previous.selection, [section]: id },
+      edits: previous.edits[section]?.target === id ? previous.edits : { ...previous.edits, [section]: null },
+    }));
+  };
+
+  const changeEntityView = (view: PlayerEntitiesView) => {
+    if (view === state.playerView) return;
+    push({
+      ...state,
+      section: "entities",
+      sheet: { view },
+      playerView: view,
+      selection: { ...state.selection, entities: null },
+      edits: { ...state.edits, entities: null },
     });
+  };
+
+  // The canonicalizing effect writes these changes with history replacement.
+  const changeSheetTab: PcSheetTabChange = (tab, focus) => {
+    setState(previous => ({
+      ...previous, sheet: {
+        ...previous.sheet,
+        tab,
+        grant: tab === "features" && focus && "grantId" in focus ? focus.grantId : undefined,
+      },
+    }));
   };
 
   /** Open a record in edit mode (or a new one) as a new history entry, so Back leaves it. */
@@ -171,6 +232,7 @@ export function useCompendiumUrl(isActive: boolean) {
     push({
       ...state,
       section,
+      sheet: section === "entities" && state.selection.entities !== edit.target ? { view: state.sheet.view } : state.sheet,
       selection: edit.target === NEW_RECORD ? state.selection : { ...state.selection, [section]: edit.target },
       edits: { ...state.edits, [section]: edit },
     });
@@ -183,10 +245,16 @@ export function useCompendiumUrl(isActive: boolean) {
   const endEdit = (section: CompendiumSection, selected?: number | null) => {
     setState(previous => ({
       ...previous,
+      sheet: section === "entities" && selected !== undefined && selected !== previous.selection.entities
+        ? { view: previous.sheet.view } : previous.sheet,
       selection: selected === undefined ? previous.selection : { ...previous.selection, [section]: selected },
       edits: { ...previous.edits, [section]: null },
     }));
   };
 
-  return { section: state.section, selection: state.selection, edits: state.edits, showSection, select, editRecord, endEdit };
+  return {
+    section: state.section, selection: state.selection, edits: state.edits, showSection, select, editRecord, endEdit,
+    playerView: state.playerView, changeEntityView,
+    sheetTab: state.sheet.tab ?? "play" as const, sheetGrant: state.sheet.grant, changeSheetTab,
+  };
 }

@@ -123,6 +123,72 @@ function AttunementForm({ row, command, ending, onClose }: { row: PcInventoryRow
   );
 }
 
+function Charges({ row }: { row: PcInventoryRow }) {
+  const { sheet, context } = usePcSheetAdapter();
+  const command = useCommand();
+  const [setting, setSetting] = useState(false);
+  const [amount, setAmount] = useState("");
+  const capacity = row.copy?.charges?.max ?? row.chargeCapacity ?? 0;
+  const current = row.copy?.charges?.current ?? capacity;
+  const expected = { inventory: sheet.inventory.revision };
+  const label = `${row.name} charges`;
+  const binding = chargeCounter(row.rowId);
+  const read = (next: PcSheet) => {
+    const copy = rowState(next, row.rowId);
+    if (!copy) return undefined;
+    return binding.read(next) ?? (copy.chargeCapacity === undefined
+      ? undefined : { current: copy.chargeCapacity, capacity: copy.chargeCapacity });
+  };
+  const describe = (next: PcSheet) => {
+    const value = read(next);
+    return value ? `${label}: ${value.current} of ${value.capacity} left.` : `${row.name} is no longer carried.`;
+  };
+  const isStack = !row.copy?.charges && row.quantity > 1;
+  const newValue = Number(amount);
+  const canSet = canRun(context, "setCharges");
+  return (
+    <div className={styles.charges}>
+      {isStack ? (
+        <div className={styles.rowActions}>
+          <span>{current} / {capacity} charges per copy</span>
+          {canRun(context, "spendCharge") && (
+            <Button size="sm" disabled={command.locked} aria-label={`Spend one ${label} use`}
+              onClick={() => void command.submit({ kind: "spendCharge", rowId: row.rowId, amount: 1, expected }, {
+                describe: () => `Spent one charge from a copy of ${row.name}.`, current: describe,
+              })}
+            >Spend one charge</Button>
+          )}
+        </div>
+      ) : <ResourceCounter label={label} {...binding} read={read} />}
+      {canSet && (
+        <>
+          <Button size="sm" aria-expanded={setting} aria-label={`Set charges for ${row.name}`} disabled={command.locked}
+            onClick={() => { setAmount(String(current)); setSetting(!setting); }}
+          >Set charges</Button>
+          {setting && (
+            <form className={styles.rowActions} aria-label={`Set charges for ${row.name}`} onSubmit={async event => {
+              event.preventDefault();
+              if (!amount.trim() || !Number.isInteger(newValue) || newValue < 0 || newValue > capacity) return;
+              const result = await command.submit({ kind: "setCharges", rowId: row.rowId, current: newValue, expected }, {
+                describe: isStack ? () => `Set one copy of ${row.name} to ${newValue} of ${capacity} charges.` : describe,
+                current: describe,
+              });
+              if (result?.kind === "ok") setSetting(false);
+            }}>
+              <label className={styles.chargeField}>
+                Current charges
+                <input type="number" min={0} max={capacity} value={amount} onChange={event => setAmount(event.target.value)} />
+              </label>
+              <Button type="submit" size="sm" disabled={command.locked || newValue === current}>Apply</Button>
+            </form>
+          )}
+        </>
+      )}
+      <CommandNote command={command} />
+    </div>
+  );
+}
+
 function CarriedRow({ row }: { row: PcInventoryRow }) {
   const { sheet, context } = usePcSheetAdapter();
   const command = useCommand();
@@ -144,7 +210,7 @@ function CarriedRow({ row }: { row: PcInventoryRow }) {
         {copy.attuned && <Badge tone="accent" appearance="soft">Attuned</Badge>}
       </div>
       {row.notes && <p className={styles.muted}>{row.notes}</p>}
-      {copy.charges && <ResourceCounter label={`${row.name} charges`} {...chargeCounter(row.rowId)} />}
+      {(copy.charges || row.chargeCapacity) && <Charges row={row} />}
       <div className={styles.rowActions}>
         {canRun(context, "consumeItem") && (
           <Button

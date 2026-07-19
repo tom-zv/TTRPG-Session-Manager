@@ -150,3 +150,20 @@ button.coin:hover {
   color: var(--danger-text);
   font-size: var(--fs-sm);
 }
+
+.charges {
+  display: grid;
+  justify-items: start;
+  gap: 0.4rem;
+}
+
+.chargeField {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.chargeField input {
+  width: 5rem;
+}

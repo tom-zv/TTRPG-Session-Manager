@@ -374,6 +374,9 @@ describe('play commands', () => {
     await asToken(http.post(`/api/dnd5e/entities/${id}/inventory/items?campaignId=${campaign.id}`), owner.token)
       .send({ itemId: wand.id, quantity: 1 }).expect(201);
     const wandRow = (await inventory()).items.find(row => row.itemId === wand.id)!;
+    const untracked = (await read()).inventory.items.find(row => row.rowId === wandRow.rowId);
+    expect(untracked).toMatchObject({ itemId: wand.id, chargeCapacity: 3 });
+    expect(untracked?.copy).toBeUndefined();
     const charges = async (body: Record<string, unknown>, status = 200) => {
       const sheet = await read();
       return (await command(owner.token, { ...body, rowId: wandRow.rowId, expected: { inventory: sheet.revisions.inventory } })
@@ -391,7 +394,7 @@ describe('play commands', () => {
     const { http, gm, owner, id, campaign, read, command } = await setup();
     const relic = ((await asToken(http.post('/api/dnd5e/items'), gm.token).send({
       placement: { campaignIds: null, hidden: true }, name: 'Sealed Relic', source: 'HB', category: 'wondrous item', rarity: 'rare',
-      requiresAttunement: false, aliases: [], details: { description: 'Secret.' },
+      requiresAttunement: false, aliases: [], details: { description: 'Secret.', charges: 5 },
     } satisfies ItemInput & { placement: unknown }).expect(201)).body as { item: Item }).item;
     await asToken(http.post(`/api/dnd5e/entities/${id}/inventory/items?campaignId=${campaign.id}`), gm.token)
       .send({ itemId: relic.id, quantity: 1 }).expect(201);
@@ -400,9 +403,11 @@ describe('play commands', () => {
     const stale = (await command(owner.token, { kind: 'consumeItem', rowId: sheet.inventory.items[0].rowId, amount: 1, expected: { inventory: 0 } })
       .expect(409)).body as PcSheetConflict;
     expect(stale.sheet.inventory.items).toEqual([expect.objectContaining({ name: 'Sealed Relic', quantity: 1 })]);
+    expect(sheet.inventory.items[0]).not.toHaveProperty('chargeCapacity');
     expect(stale.sheet.inventory.items[0].itemId).toBeUndefined();
+    expect(stale.sheet.inventory.items[0]).not.toHaveProperty('chargeCapacity');
     expect(JSON.stringify(stale)).not.toContain('Secret');
-    expect((await read(gm.token)).inventory.items[0].itemId).toBe(relic.id);
+    expect((await read(gm.token)).inventory.items[0]).toMatchObject({ itemId: relic.id, chargeCapacity: 5 });
   });
 });
 

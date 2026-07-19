@@ -2,7 +2,7 @@ import { useId, useState } from "react";
 import type { PcCondition, PcConditionId, PcRestKind, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { Button } from "src/components/Button/Button.js";
-import { canRun, usePcSheetAdapter, type PcCommandOutcome } from "../adapter.js";
+import { canRun, usePcSheetAdapter } from "../adapter.js";
 import { CommandNote } from "../CommandNote.js";
 import { useCommand } from "../useCommand.js";
 import styles from "../PcSheetFrame.module.css";
@@ -16,40 +16,25 @@ const hpText = (sheet: PcSheet) =>
   `Hit points: ${sheet.vitals.currentHp} of ${sheet.vitals.maxHp}${sheet.vitals.tempHp ? `, ${sheet.vitals.tempHp} temporary` : ""}.`;
 
 function HitPointsField() {
-  const { sheet, context, run } = usePcSheetAdapter();
+  const { sheet, context } = usePcSheetAdapter();
   const command = useCommand();
   const id = useId();
   const [amount, setAmount] = useState("");
   const value = wholeNumber(amount, PC_LIMITS.amount);
-  const { currentHp, maxHp, tempHp } = sheet.vitals;
+  const { currentHp, maxHp } = sheet.vitals;
+  const expected = { build: sheet.revisions.build, play: sheet.revisions.play };
   const canHp = canRun(context, "setHp") && !command.locked;
 
   const setHp = async (hp: number) => {
     const outcome = await command.submit(
-      { kind: "setHp", hp, expected: { build: sheet.revisions.build, play: sheet.revisions.play } },
+      { kind: "setHp", hp, expected },
       { describe: hpText, current: hpText },
     );
     if (outcome?.kind === "ok") setAmount("");
   };
 
-  // Temporary HP absorbs damage first. Without a compound damage command this sends two explicit
-  // commands in order; the second uses the revisions returned by the first.
-  const damage = async (dealt: number) => {
-    const absorbed = Math.min(tempHp, dealt);
-    const remaining = dealt - absorbed;
-    const outcome = await command.submit(async (): Promise<PcCommandOutcome> => {
-      let current = sheet;
-      if (absorbed > 0) {
-        const result = await run({ kind: "setTempHp", hp: tempHp - absorbed, expected: { play: current.revisions.play } });
-        if (result.kind !== "ok") return result;
-        current = result.sheet;
-      }
-      if (remaining === 0) return { kind: "ok", sheet: current };
-      return run({
-        kind: "setHp", hp: Math.max(0, current.vitals.currentHp - remaining),
-        expected: { build: current.revisions.build, play: current.revisions.play },
-      });
-    }, { describe: hpText, current: hpText });
+  const damage = async (amount: number) => {
+    const outcome = await command.submit({ kind: "damage", amount, expected }, { describe: hpText, current: hpText });
     if (outcome?.kind === "ok") setAmount("");
   };
 
@@ -59,7 +44,7 @@ function HitPointsField() {
       <label htmlFor={id}>Amount</label>
       <input id={id} type="number" inputMode="numeric" min={0} step={1} value={amount} onChange={event => setAmount(event.target.value)} />
       <div className={styles.inlineActions}>
-        <Button size="sm" disabled={!canHp || !value || (tempHp > 0 && !canRun(context, "setTempHp"))} onClick={() => value && void damage(value)}>
+        <Button size="sm" disabled={!canRun(context, "damage") || command.locked || !value} onClick={() => value && void damage(value)}>
           Damage
         </Button>
         <Button size="sm" disabled={!canHp || !value || currentHp >= maxHp} onClick={() => value && void setHp(Math.min(maxHp, currentHp + value))}>

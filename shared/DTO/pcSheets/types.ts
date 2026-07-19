@@ -314,6 +314,8 @@ export interface PcCalculatedSheet {
 
 export interface PcInventoryRow extends DnD5eInventoryEntry {
   rowId: PcInventoryRowId;
+  /** Charge capacity of the visible linked item, before this copy has its own charge state. */
+  chargeCapacity?: number;
   /** Server-owned transfer marker. A missing denomination permits an explicit choice. */
   coinTransfer?: { denomination?: PcCoin };
   copy?: PcItemCopyState;

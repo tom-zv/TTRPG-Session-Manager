@@ -10,6 +10,7 @@ import type { SpellSummary } from "shared/domain/dnd5e/spell.js";
 import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { testCampaign, testUser } from "src/test/render.js";
+import { PcSheetFrame } from "../PcSheetFrame.js";
 import { PlayTab } from "./PlayTab.js";
 import { CatalogSpellPreviews } from "./SpellActionPreview.js";
 
@@ -276,4 +277,22 @@ describe("Spell actions (06-R2, 06-R3, 06-R4)", () => {
     expect(await within(preview).findByText(/You hurl a mote of fire/)).toBeInTheDocument();
     expect(within(preview).getByRole("link", { name: "Open in Compendium" })).toHaveAttribute("href", "/compendium?spell=31");
   });
+});
+
+
+test("damage spanning temporary and current HP uses one command and the returned values", async () => {
+  const user = userEvent.setup();
+  const sheet = reprojectSheet(nerisVoss, {
+    context: {
+      ...nerisVoss.context,
+      capabilities: { ...nerisVoss.context.capabilities, commands: [...nerisVoss.context.capabilities.commands, "damage"] },
+    },
+  });
+  const { recorder } = renderSheet(<PcSheetFrame tab="play" onTabChange={() => {}} />, { sheet });
+  await user.click(screen.getByRole("button", { name: /Hit points.*Edit vitals/ }));
+  await user.type(screen.getByRole("spinbutton", { name: "Amount" }), "6");
+  await user.click(screen.getByRole("button", { name: "Damage" }));
+  expect(recorder.runs).toEqual([{ kind: "damage", amount: 6, expected: { build: sheet.revisions.build, play: sheet.revisions.play } }]);
+  expect(await screen.findByRole("button", { name: /Hit points 27.*40.*Edit vitals/ })).toBeVisible();
+  expect(screen.getByRole("spinbutton", { name: "Temporary HP" })).toHaveValue(0);
 });

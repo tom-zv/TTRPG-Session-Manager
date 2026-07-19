@@ -42,7 +42,11 @@ export const COMPENDIUM_PATH = "/compendium";
 // (BrowserDetailSlot). On narrow screens there is only the column, and details open in a dialog.
 export const Compendium: React.FC = () => {
   const isActive = useLocation().pathname === COMPENDIUM_PATH;
-  const { section, selection, edits, showSection, select, editRecord, endEdit } = useCompendiumUrl(isActive);
+  const {
+    section, selection, edits, showSection, select, editRecord, endEdit,
+    playerView, changeEntityView, sheetTab, sheetGrant, changeSheetTab,
+  } = useCompendiumUrl(isActive);
+  const sheetNavigation = { tab: sheetTab, grant: sheetGrant, onTabChange: changeSheetTab };
   const { isLoading: authLoading } = useAuth();
   // Item, spell and entity reads, My Characters and the GM's Party badges follow the campaign selected in the shell.
   const viewer = useItemViewer();
@@ -105,6 +109,7 @@ export const Compendium: React.FC = () => {
                     <EntityBrowser
                       key={ITEM_KEYS.viewerSegment(viewer)}
                       viewer={viewer}
+                      sheetNavigation={sheetNavigation}
                       partyCampaignId={campaignId}
                       isActive={entitiesActive}
                       // A new entity's draft is not a selection; the previous one returns when it closes.
@@ -120,6 +125,9 @@ export const Compendium: React.FC = () => {
                     <PlayerEntities
                       key={ITEM_KEYS.viewerSegment(viewer)}
                       viewer={{ ...viewer, campaignId }}
+                      view={playerView}
+                      onViewChange={changeEntityView}
+                      sheetNavigation={sheetNavigation}
                       isActive={entitiesActive}
                       selectedId={selection.entities}
                       onSelect={id => select("entities", id)}
@@ -177,7 +185,7 @@ export const Compendium: React.FC = () => {
   );
 };
 
-const initialVisits = { spells: 0, entities: 0, items: 0 } as const;
+const initialVisits = { spells: 0, entities: 0, items: 0, options: 0 } as const;
 
 /** Give each player tab visit a fresh key in the render that shows it. Tabs share the spell index. */
 function useSectionVisits(shown: CompendiumSection | null, counts: boolean): Readonly<Record<CompendiumSection, ReferenceVisitKey>> {
@@ -194,7 +202,7 @@ function useSectionVisits(shown: CompendiumSection | null, counts: boolean): Rea
   if (!counts) return initialVisits;
   // The query client can outlive this Compendium when the player signs out and back in.
   const key = (tab: CompendiumSection): ReferenceVisitKey => visits[tab] ? `${instance}:${visits[tab]}` : 0;
-  return { spells: key("spells"), entities: key("entities"), items: key("items") };
+  return { spells: key("spells"), entities: key("entities"), items: key("items"), options: key("options") };
 }
 
 /**
