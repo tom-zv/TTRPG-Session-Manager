@@ -8,6 +8,7 @@ import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderHookWithProviders, renderWithProviders } from "src/test/render.js";
 import { INVENTORY_KEYS } from "./inventoryKeys.js";
+import { reconcileItemWrite } from "./itemCache.js";
 import { PC_SHEET_KEYS } from "./pcSheetKeys.js";
 import { useSaveInventory } from "./useInventoryQueries.js";
 import { useUpdateMyCharacter } from "./useMyCharacterQueries.js";
@@ -134,6 +135,22 @@ describe("PC sheet scoped data", () => {
     await waitFor(() => expect(outcome).toEqual({ kind: "unavailable" }));
     expect(queryClient.getQueryData(key)).toBeUndefined();
     expect(queryClient.getQueryData(INVENTORY_KEYS.projection(viewer, entityId))).toBeUndefined();
+  });
+
+  test("an item write in another section refreshes an open GM sheet", async () => {
+    const api = serverSheet();
+    const gm = { userId: 1, isGm: true, campaignId: 1 };
+    const { result, queryClient } = renderHookWithProviders(() => usePcSheet(gm, entityId));
+    await waitFor(() => expect(result.current.data?.entity.name).toBe("Neris Voss"));
+    const renamed = structuredClone(nerisVoss);
+    renamed.entity.name = "Neris Renamed";
+    api.replace(renamed);
+    // The carried item is renamed, hidden or deleted from Items while the sheet stays mounted.
+    await act(async () => {
+      await reconcileItemWrite(queryClient, { viewer: gm, isCurrent: () => true }, { id: 900, item: null, shared: false });
+    });
+    await waitFor(() => expect(result.current.data?.entity.name).toBe("Neris Renamed"));
+    expect(api.reads).toBe(2);
   });
 
   test("an ineligible reader makes no private request", async () => {

@@ -204,7 +204,7 @@ function FullHeader({ headerAction, liveEncounterName }: Pick<PcSheetFrameProps,
   const vitalsId = useId();
   const bound = isBound(context);
   const binding = bindingText(sheet, liveEncounterName);
-  const vitalsEditable = !bound && (["setHp", "setTempHp", "setConditions", "setExhaustion"] as const).some(kind => canRun(context, kind));
+  const vitalsEditable = !bound && (["setHp", "setTempHp", "damage", "setConditions", "setExhaustion"] as const).some(kind => canRun(context, kind));
   const canRest = !bound && canRun(context, "rest");
   const restReason = bound
     ? `Rests are unavailable while the encounter controls hit points (${binding}).`

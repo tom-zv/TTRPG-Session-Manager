@@ -1,6 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 import type { Spell, SpellSummary } from "shared/domain/dnd5e/spell.js";
-import type { ItemMutationScope } from "./itemCache.js";
+import { pcSheetsReachedBy, type ItemMutationScope } from "./itemCache.js";
 import { ITEM_KEYS, type ItemViewer } from "./itemKeys.js";
 import { SPELL_KEYS } from "./keys.js";
 
@@ -31,7 +31,8 @@ const bySpellOrder = (a: SpellSummary, b: SpellSummary) => a.level - b.level || 
 
 /**
  * Other campaigns' reads of this account that a write may change: every other scope when the spell
- * reaches other campaigns, and the originating scope when it is no longer selected.
+ * reaches other campaigns, and the originating scope when it is no longer selected. PC sheets link
+ * their spell choices to catalog spells, so the sheets the spell reaches read again too.
  */
 async function refreshOtherScopes(queryClient: QueryClient, scope: SpellMutationScope, shared: boolean) {
   const { viewer, isCurrent, isCampaignCurrent } = scope;
@@ -46,9 +47,11 @@ async function refreshOtherScopes(queryClient: QueryClient, scope: SpellMutation
         : shared && typeof segment === "string" && segment.startsWith(account);
     },
   };
-  await queryClient.cancelQueries(filter);
+  const sheets = pcSheetsReachedBy(viewer, shared);
+  await Promise.all([queryClient.cancelQueries(filter), queryClient.cancelQueries(sheets)]);
   if (!isCurrent()) return;
   void queryClient.invalidateQueries(filter);
+  void queryClient.invalidateQueries(sheets);
 }
 
 /**

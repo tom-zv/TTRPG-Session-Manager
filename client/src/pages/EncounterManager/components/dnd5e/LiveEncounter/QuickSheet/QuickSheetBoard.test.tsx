@@ -440,6 +440,40 @@ describe("encounter quick sheet: review fixes", () => {
     expect(within(panel()).queryByText(/could not be confirmed/)).not.toBeInTheDocument();
   });
 
+  test("11-R4: a spend tapped during a refresh is not sent if the connection drops before the refresh settles", async () => {
+    const user = userEvent.setup();
+    let gate: Promise<void> | undefined;
+    let release = () => {};
+    server.use(
+      http.get("/api/dnd5e/entities/:id/pc-sheet", async ({ request, params }) => {
+        sheetReads.push(`${params.id}?${new URL(request.url).searchParams.toString()}`);
+        if (gate) await gate;
+        return json(liveNeris);
+      }),
+      http.post("/api/dnd5e/entities/:id/pc-sheet/commands", async ({ request }) => {
+        commands.push(await request.json() as PcSheetCommand);
+        return json(spentNeris);
+      }),
+    );
+    await openPlayerBoard();
+    await user.click(await page().findByRole("button", { name: "My sheet" }));
+    await within(panel()).findByRole("button", { name: "Fire Bolt" });
+    await waitFor(() => expect(spendButton()).toBeEnabled());
+
+    gate = new Promise(resolve => { release = resolve; });
+    await sheetSignal("sheet");
+    await waitFor(() => expect(sheetReads).toHaveLength(2));
+    await user.click(spendButton());
+    act(() => socket().serverDisconnect());
+    expect(await within(panel()).findByText(/changes are paused/)).toBeInTheDocument();
+
+    await act(async () => { release(); });
+    gate = undefined;
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
+    expect(commands).toEqual([]);
+    expect(limitedUses().getByLabelText("Magical Cunning remaining")).toHaveTextContent("1 / 1");
+  });
+
   describe("11-R3: the docked panel takes the side panel's box", () => {
     const observers = new Set<FakeResizeObserver>();
     class FakeResizeObserver {

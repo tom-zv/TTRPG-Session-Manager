@@ -17,7 +17,8 @@ import { renderHookWithProviders, testUser } from 'src/test/render.js';
 import { ENTITY_KEYS } from '../../api/dnd5e/entities/query/keys.js';
 import { ENCOUNTER_KEYS } from '../../api/dnd5e/encounters/query/keys.js';
 import DnD5eEntityApi from '../../api/dnd5e/entities/dnd5eEntityApi.js';
-import { updateTemplateCache, removeTemplateCache, updateEntitySettingsCache, refreshDnD5eEncounterTemplates } from './entityTemplateCache.js';
+import { PC_SHEET_KEYS } from 'src/pages/Compendium/api/query/pcSheetKeys.js';
+import { updateTemplateCache, removeTemplateCache, updateEntitySettingsCache, updateEntityControllersCache, reconcileScopeWrite, refreshDnD5eEncounterTemplates } from './entityTemplateCache.js';
 import { entityTemplateQuery, loadEntityTemplates } from './entityTemplateLoader.js';
 
 const entity = (id: number, name = `Entity ${id}`) => ({ templateId: id, name, role: 'pc', hp: 20, settings: { combat: { deathSaves: true } } }) as DnD5eEntityDetails;
@@ -50,6 +51,21 @@ test('mutations leave absent catalogs unseeded and keep existing entity summarie
   assert.deepEqual(summaries?.map(({ templateId, name }) => ({ templateId, name })), [
     { templateId: 1, name: 'A' }, { templateId: 2, name: 'Z' },
   ]);
+  qc.clear();
+});
+
+test('visibility, campaign and uncached controller writes refresh the entity\'s cached PC sheets', () => {
+  const qc = client();
+  const gm = { userId: 1, isGm: true, campaignId: 4 };
+  const sheet = PC_SHEET_KEYS.detail(gm, 7);
+  const other = PC_SHEET_KEYS.detail(gm, 8);
+  qc.setQueryData(sheet, {});
+  qc.setQueryData(other, {});
+  reconcileScopeWrite(qc, gm, 7, null, false);
+  assert.equal(qc.getQueryState(sheet)?.isInvalidated, true);
+  assert.equal(qc.getQueryState(other)?.isInvalidated, false);
+  updateEntityControllersCache(qc, 8, [2]);
+  assert.equal(qc.getQueryState(other)?.isInvalidated, true);
   qc.clear();
 });
 

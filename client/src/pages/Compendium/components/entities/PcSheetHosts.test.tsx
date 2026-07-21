@@ -188,3 +188,82 @@ test("10-R2: closing the owner's narrow reader keeps an unsaved stat-block draft
   expect(await reader.findByRole("button", { name: "Edit Name, Neris the Bold" })).toBeVisible();
   expect(reader.getByRole("button", { name: "Save" })).toBeVisible();
 });
+
+test("10-R3: a player's return to Options reads the catalog again and never shows a since-hidden option", async () => {
+  const user = userEvent.setup();
+  const { arcaneStudies: option } = await import("../pcSheet/testSupport/catalogFixtures.js");
+  serveCharacters();
+  let visible = true;
+  let held: Promise<void> | null = null;
+  const reads = { list: 0, detail: 0 };
+  server.use(
+    http.get("/api/dnd5e/pc-options", async () => {
+      reads.list++;
+      const answer = json({ rows: visible ? [option] : [], total: visible ? 1 : 0, offset: 0, limit: 25 });
+      await held;
+      return answer;
+    }),
+    http.get(`/api/dnd5e/pc-options/${option.id}`, async () => {
+      reads.detail++;
+      const answer = visible ? json(option) : json({ message: "Not found" }, 404);
+      await held;
+      return answer;
+    }),
+  );
+  renderCompendium(`/compendium?option=${option.id}`, false);
+  expect(await screen.findByText("Study two traditions and two spells.")).toBeVisible();
+  const before = { ...reads };
+
+  await user.click(screen.getByRole("tab", { name: "Spells" }));
+  // The GM hides the option in another browser while the player reads spells.
+  visible = false;
+  let release = () => {};
+  held = new Promise(resolve => { release = resolve; });
+  await user.click(screen.getByRole("tab", { name: "Options" }));
+  // While the fresh reads are in flight, the old answer is not shown.
+  await waitFor(() => expect(reads.list).toBeGreaterThan(before.list));
+  expect(screen.queryByText("Study two traditions and two spells.")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /Arcane Studies/i })).not.toBeInTheDocument();
+
+  act(() => release());
+  await waitFor(() => expect(reads.detail).toBeGreaterThan(before.detail));
+  await act(async () => {});
+  expect(screen.queryByText("Study two traditions and two spells.")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /Arcane Studies/i })).not.toBeInTheDocument();
+});
+
+test("10-R1: Back or a link that leaves a dirty build asks first; declining keeps the draft and the URL", async () => {
+  const user = userEvent.setup();
+  serveCharacters();
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  renderCompendium("/compendium?section=entities", true);
+  await go(url);
+  expect(await sheet()).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Actions for Neris Voss" }));
+  await user.click(screen.getByRole("menuitem", { name: "Edit build" }));
+  const notes = await screen.findByRole("textbox", { name: "Progression notes" });
+  // The split pane cancels the press that would focus it; focus it directly.
+  act(() => notes.focus());
+  await user.type(notes, "Training soon.", { skipClick: true });
+
+  // Back to the bare section: declined, so the draft stays and the URL returns to it.
+  await go(-1);
+  await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(currentUrl()).toBe(url));
+  expect(screen.getByRole("textbox", { name: "Progression notes" })).toHaveValue("Training soon.");
+
+  // A link to another entity: declined the same way.
+  await go(`/compendium?entity=${legacyPc.entity.templateId}`);
+  await waitFor(() => expect(confirm).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(currentUrl()).toBe(url));
+  expect(screen.getByRole("textbox", { name: "Progression notes" })).toHaveValue("Training soon.");
+
+  // Accepted: the link is followed.
+  confirm.mockReturnValue(true);
+  await go(`/compendium?entity=${legacyPc.entity.templateId}`);
+  expect(await sheet("Old Bram")).toBeVisible();
+  expect(confirm).toHaveBeenCalledTimes(3);
+  expect(currentUrl()).toBe(`/compendium?entity=${legacyPc.entity.templateId}`);
+  expect(screen.queryByRole("form", { name: "Edit build" })).not.toBeInTheDocument();
+  confirm.mockRestore();
+});

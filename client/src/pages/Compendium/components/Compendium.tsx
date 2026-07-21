@@ -44,13 +44,18 @@ export const COMPENDIUM_PATH = "/compendium";
 // (BrowserDetailSlot). On narrow screens there is only the column, and details open in a dialog.
 export const Compendium: React.FC = () => {
   const isActive = useLocation().pathname === COMPENDIUM_PATH;
+  // An open build editor with unsaved changes: leaving its entity, view or section asks first,
+  // whether by a control here or by a link or Back/Forward (see useCompendiumUrl).
+  const leaveGuard = useRef<(() => boolean) | null>(null);
+  const mayLeaveSheet = () => leaveGuard.current?.() !== false;
+  const [buildGuarded, setBuildGuarded] = useState(false);
   const {
     section, selection, edits, showSection, select, editRecord, endEdit,
     playerView, changeEntityView, sheetTab, sheetGrant, changeSheetTab,
-  } = useCompendiumUrl(isActive);
-  const leaveGuard = useRef<(() => boolean) | null>(null);
-  const sheetNavigation = { tab: sheetTab, grant: sheetGrant, onTabChange: changeSheetTab, leaveGuard };
-  const mayLeaveSheet = () => leaveGuard.current?.() !== false;
+  } = useCompendiumUrl(isActive, { guarded: buildGuarded, mayLeave: mayLeaveSheet });
+  const sheetNavigation = {
+    tab: sheetTab, grant: sheetGrant, onTabChange: changeSheetTab, leaveGuard, onBuildGuardedChange: setBuildGuarded,
+  };
   const { isLoading: authLoading } = useAuth();
   // Item, spell and entity reads, My Characters and the GM's Party badges follow the campaign selected in the shell.
   const viewer = useItemViewer();

@@ -2,6 +2,7 @@ import type { InfiniteData, QueryClient } from "@tanstack/react-query";
 import type { Item, ItemListResult, ItemMembersResult, ItemSummary } from "shared/domain/dnd5e/item.js";
 import { INVENTORY_KEYS } from "./inventoryKeys.js";
 import { ITEM_KEYS, type ItemViewer } from "./itemKeys.js";
+import { PC_SHEET_KEYS } from "./pcSheetKeys.js";
 
 export type ItemMutationScope = {
   viewer: ItemViewer;
@@ -75,6 +76,23 @@ function refreshLists(queryClient: QueryClient, viewer: ItemViewer, exceptDetail
   });
 }
 
+/**
+ * PC sheets this viewer reads that show a catalog entry: carried rows name and link items (with
+ * their charge capacity) and spell choices link catalog spells. The originating campaign's sheets
+ * always, and this account's other campaigns' sheets when the entry reaches them.
+ */
+export const pcSheetsReachedBy = (viewer: ItemViewer, shared: boolean) => {
+  const source = ITEM_KEYS.scopeSegment(viewer);
+  const account = `${ITEM_KEYS.viewerSegment(viewer)}@`;
+  return {
+    queryKey: PC_SHEET_KEYS.all,
+    predicate: ({ queryKey }: { queryKey: readonly unknown[] }) => {
+      const segment = queryKey[PC_SHEET_KEYS.all.length];
+      return segment === source || (shared && typeof segment === "string" && segment.startsWith(account));
+    },
+  };
+};
+
 async function cancelReads(queryClient: QueryClient, viewer: ItemViewer) {
   await queryClient.cancelQueries({ queryKey: ITEM_KEYS.viewer(viewer) });
 }
@@ -96,10 +114,12 @@ async function refreshRelatedReads(queryClient: QueryClient, scope: ItemMutation
     queryKey: INVENTORY_KEYS.viewer(viewer),
     predicate: ({ queryKey }: { queryKey: readonly unknown[] }) => shared || INVENTORY_KEYS.campaignOf(queryKey) === viewer.campaignId,
   };
-  await Promise.all([queryClient.cancelQueries(items), queryClient.cancelQueries(inventory)]);
+  const sheets = pcSheetsReachedBy(viewer, shared);
+  await Promise.all([queryClient.cancelQueries(items), queryClient.cancelQueries(inventory), queryClient.cancelQueries(sheets)]);
   if (!isCurrent()) return;
   void queryClient.invalidateQueries(items);
   void queryClient.invalidateQueries(inventory);
+  void queryClient.invalidateQueries(sheets);
 }
 
 /**

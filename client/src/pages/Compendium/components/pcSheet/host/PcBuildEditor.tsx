@@ -1,4 +1,4 @@
-import { useId, useImperativeHandle, useRef, useState, type Ref } from "react";
+import { useEffect, useId, useImperativeHandle, useRef, useState, type Ref } from "react";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type {
   PcAbility, PcBuild, PcBuildSave, PcClass, PcClassId, PcModifierInput, PcOrigin, PcRank, PcSheet, PcSkill,
@@ -165,7 +165,12 @@ function ModifierField({ label, input, onChange }: {
 export type BuildLeaveGuard = Ref<() => boolean>;
 
 /** One revisioned draft. Changes from the watch appear immediately on a clean form. */
-export function PcBuildEditor({ onClose, leaveGuard }: { onClose: () => void; leaveGuard?: BuildLeaveGuard }) {
+export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange }: {
+  onClose: () => void;
+  leaveGuard?: BuildLeaveGuard;
+  /** Whether leaving now needs `leaveGuard` (unsaved changes or a save in flight); false once unmounted. */
+  onGuardedChange?: (guarded: boolean) => void;
+}) {
   const { sheet, context, saveBuild, refresh } = usePcSheetAdapter();
   const titleId = useId();
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -183,6 +188,11 @@ export function PcBuildEditor({ onClose, leaveGuard }: { onClose: () => void; le
   const canLeave = () => !saving.current && (!dirty || window.confirm("Discard unsaved build changes?"));
   useImperativeHandle(leaveGuard, () => canLeave);
   useUnloadWarning(dirty || pending, () => dirty || saving.current);
+  const guarded = dirty || pending;
+  useEffect(() => {
+    onGuardedChange?.(guarded);
+  }, [onGuardedChange, guarded]);
+  useEffect(() => () => onGuardedChange?.(false), [onGuardedChange]);
 
   const edit = (patch: Partial<BuildFields>) => {
     const next = { ...fields, ...patch };
