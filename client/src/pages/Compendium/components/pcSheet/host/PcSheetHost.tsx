@@ -1,11 +1,14 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { PcGrantId } from "shared/DTO/pcSheets/types.js";
 import { Badge } from "src/components/Badge/Badge.js";
 import { Button } from "src/components/Button/Button.js";
+import { EntityEntrySections } from "src/pages/EncounterManager/components/dnd5e/Shared/DnD5eEntityCard/DnD5eEntityCardSections.js";
 import { subscribePcSheetUpdates } from "src/services/SocketService/pcSheetUpdates.js";
 import { PcSheetUnavailableError } from "../../../api/pcSheetApi.js";
 import type { ItemMutationScope } from "../../../api/query/itemCache.js";
+import { INVENTORY_KEYS } from "../../../api/query/inventoryKeys.js";
+import { MY_CHARACTER_KEYS } from "../../../api/query/myCharacterKeys.js";
 import { PC_SHEET_KEYS } from "../../../api/query/pcSheetKeys.js";
 import { refreshMyCharacters, refreshPcSheet, usePcSheet } from "../../../api/query/usePcSheet.js";
 import browserStyles from "../../browser/Browser.module.css";
@@ -18,12 +21,14 @@ import { PcSheetFrame } from "../PcSheetFrame.js";
 import { CatalogSpellPreviews } from "../play/SpellActionPreview.js";
 import { SpellsTab } from "../spells/SpellsTab.js";
 import { usePcSheetLayout } from "../usePcSheetLayout.js";
+import { PcBuildEditor } from "./PcBuildEditor.js";
 import { useCompendiumPcCatalog } from "./compendiumBindings.js";
 
 export type PcSheetNavigation = {
   tab: PcSheetTab;
   grant?: PcGrantId;
   onTabChange: PcSheetTabChange;
+  leaveGuard?: RefObject<(() => boolean) | null>;
 };
 
 type PcSheetHostProps = PcSheetNavigation & {
@@ -33,41 +38,50 @@ type PcSheetHostProps = PcSheetNavigation & {
   headerAction?: ReactNode;
   notice?: ReactNode;
   inParty?: boolean;
+  eligible?: boolean;
+  onBuildClose?: () => void;
+  onBuildSetup?: () => void;
 };
 
 export function PcSheetUnavailable() {
   return <p className={browserStyles.status}>This character is not available to you.</p>;
 }
 
-function useSheetWatch({ scope, entityId, viewerRole }: Pick<PcSheetHostProps, "scope" | "entityId" | "viewerRole">) {
+function useSheetWatch({ scope, entityId, viewerRole, eligible = true }: Pick<PcSheetHostProps, "scope" | "entityId" | "viewerRole" | "eligible">) {
   const client = useQueryClient();
   const { campaignId, userId, isGm } = scope.viewer;
-  const [ready, setReady] = useState(false);
+  const [readyCampaign, setReadyCampaign] = useState<number | null>(null);
   const [error, setError] = useState<string>();
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    if (campaignId === null) return;
+    if (campaignId === null || !eligible) return;
     const viewer = { campaignId, userId, isGm };
     const key = PC_SHEET_KEYS.detail(viewer, entityId);
     const refreshOwnerList = () => {
       if (viewerRole === "owner") void refreshMyCharacters(client, userId, campaignId).catch(() => {});
     };
 
+    let watched = false;
     return subscribePcSheetUpdates({ campaignId, entityId }, {
       async refresh(reason) {
-        if (reason !== "live-vitals") refreshOwnerList();
+        if (reason === "sheet" || (reason === "watch" && watched)) refreshOwnerList();
+        if (reason === "watch") watched = true;
         await refreshPcSheet(client, viewer, entityId);
         if (client.getQueryData(key) === null) throw new PcSheetUnavailableError();
       },
       onReadyChange(value) {
-        setReady(value);
+        setReadyCampaign(value ? campaignId : null);
         if (value) setError(undefined);
       },
       onUnavailable() {
         void client.cancelQueries({ queryKey: key, exact: true });
         client.setQueryData(key, null);
-        setReady(false);
+        client.removeQueries({ queryKey: INVENTORY_KEYS.projection(viewer, entityId), exact: true });
+        if (viewerRole === "owner") {
+          client.removeQueries({ queryKey: MY_CHARACTER_KEYS.detail(userId, campaignId, entityId), exact: true });
+        }
+        setReadyCampaign(null);
         refreshOwnerList();
       },
       onError(reason) {
@@ -76,72 +90,106 @@ function useSheetWatch({ scope, entityId, viewerRole }: Pick<PcSheetHostProps, "
         }
       },
     });
-  }, [attempt, campaignId, client, entityId, isGm, userId, viewerRole]);
+  }, [attempt, campaignId, client, eligible, entityId, isGm, userId, viewerRole]);
 
-  return { ready, error, retry: () => setAttempt(value => value + 1) };
+  return { ready: eligible && campaignId !== null && readyCampaign === campaignId, error, retry: () => setAttempt(value => value + 1) };
 }
 
 /** The full sheet for a GM's selected PC or an eligible owner character. Key it by viewer scope and entity. */
 export function PcSheetHost(props: PcSheetHostProps) {
-  const { scope, entityId, viewerRole, tab, grant, onTabChange, headerAction, notice, inParty } = props;
-  const query = usePcSheet(scope.viewer, entityId);
+  const {
+    scope, entityId, viewerRole, tab, grant, onTabChange, headerAction, notice, inParty, leaveGuard,
+    eligible = true, onBuildClose, onBuildSetup,
+  } = props;
+  const query = usePcSheet(scope.viewer, entityId, { enabled: eligible });
   const watch = useSheetWatch(props);
   const catalog = useCompendiumPcCatalog(scope);
   const outer = useRef<HTMLDivElement>(null);
   const layout = usePcSheetLayout(outer);
   const [spellFocus, setSpellFocus] = useState<{ spellKey: string }>();
 
-  const sheet = query.data;
-  const context = sheet && (watch.ready ? sheet.context : {
+  // Keep the reader mounted while a new GM campaign loads so its inventory editor keeps its input.
+  // The old scope's sheet is hidden until the new scope has an authorized answer.
+  const [lastSheet, setLastSheet] = useState(query.data);
+  if (query.data !== undefined && query.data !== lastSheet) setLastSheet(query.data);
+  const visible = eligible && Boolean(query.data);
+  const sheet = query.data === undefined ? lastSheet : query.data;
+  const canWrite = watch.ready && !query.isError;
+  const context = sheet && (canWrite ? sheet.context : {
     ...sheet.context, capabilities: { editBuild: false, commands: [], liveActions: false },
   });
   const adapter: PcSheetAdapter | undefined = sheet && context ? {
     sheet, context, role: viewerRole, run: query.run, saveBuild: query.saveBuild, refresh: query.refresh,
   } : undefined;
 
+  const watchNotice = watch.error && (
+    <div role="alert">
+      <p>{watch.error}</p>
+      <Button size="sm" onClick={watch.retry}>Retry</Button>
+    </div>
+  );
+
   return (
     <div ref={outer}>
-      {sheet === null ? <PcSheetUnavailable /> : query.isError ? (
+      {query.data === null ? <PcSheetUnavailable /> : query.isError ? (
         <div className={browserStyles.status} role="alert">
           <p>{query.error.message}</p>
           <Button onClick={() => { void query.refetch(); watch.retry(); }}>Retry</Button>
         </div>
-      ) : !adapter ? <p className={browserStyles.status}>Loading character sheet…</p> : (
-        <PcCatalogAdapterContext.Provider value={catalog}>
-          <PcSheetAdapterContext.Provider value={adapter}>
-            <CatalogSpellPreviews>
-              <PcSheetFrame
-                layout={layout}
-                tab={tab}
-                onTabChange={(next, focus) => {
-                  setSpellFocus(next === "spells" && focus && "spellKey" in focus ? focus : undefined);
-                  onTabChange(next, focus);
-                }}
-                headerAction={<>{inParty && <Badge tone="success">Party</Badge>}{headerAction}</>}
-                notice={<>
-                  {notice}
-                  {watch.error && (
-                    <div role="alert">
-                      <p>{watch.error}</p>
-                      <Button size="sm" onClick={watch.retry}>Retry</Button>
-                    </div>
-                  )}
-                </>}
-                liveEncounterName={adapter.context.authority.kind === "live" ? adapter.context.authority.encounterName : undefined}
-                unavailable={<PcSheetUnavailable />}
-                panels={{
-                  spells: <SpellsTab layout={layout} focus={spellFocus} />,
-                  features: <FeaturesTab
+      ) : !visible ? <p className={browserStyles.status}>Loading character sheet…</p> : null}
+      {adapter && (
+        <div hidden={!visible}>
+          <PcCatalogAdapterContext.Provider value={catalog}>
+            <PcSheetAdapterContext.Provider value={adapter}>
+              {onBuildClose ? <>{watchNotice}<PcBuildEditor onClose={onBuildClose} leaveGuard={leaveGuard} /></> : (
+                <CatalogSpellPreviews>
+                  <PcSheetFrame
                     layout={layout}
-                    focus={grant ? { grantId: grant } : undefined}
-                    onFocusChange={focus => onTabChange("features", focus)}
-                  />,
-                  gear: <GearTab layout={layout} inventoryEditor={<InventorySection entityId={entityId} scope={scope} canEdit={watch.ready} />} />,
-                }}
-              />
-            </CatalogSpellPreviews>
-          </PcSheetAdapterContext.Provider>
-        </PcCatalogAdapterContext.Provider>
+                    tab={tab}
+                    onTabChange={(next, focus) => {
+                      setSpellFocus(next === "spells" && focus && "spellKey" in focus ? focus : undefined);
+                      onTabChange(next, focus);
+                    }}
+                    headerAction={<>{inParty && <Badge tone="success">Party</Badge>}{headerAction}</>}
+                    notice={<>
+                      {notice}
+                      {onBuildSetup && <Button size="sm" disabled={!adapter.context.capabilities.editBuild} onClick={onBuildSetup}>Set up class, species and background</Button>}
+                      {watchNotice}
+                    </>}
+                    liveEncounterName={adapter.context.authority.kind === "live" ? adapter.context.authority.encounterName : undefined}
+                    unavailable={<PcSheetUnavailable />}
+                    panels={{
+                      spells: <>
+                        <SpellsTab layout={layout} focus={spellFocus} />
+                        {!!adapter.sheet.entity.spellcasting?.length && (
+                          <section aria-label="Stat-block spells">
+                            <EntityEntrySections entity={adapter.sheet.entity} kinds={["spellcasting"]} />
+                          </section>
+                        )}
+                      </>,
+                      features: <>
+                        <FeaturesTab
+                          layout={layout}
+                          focus={grant ? { grantId: grant } : undefined}
+                          onFocusChange={focus => onTabChange("features", focus)}
+                        />
+                        {!!adapter.sheet.legacyFeatures.length && (
+                          <details>
+                            <summary>Stat-block traits and actions</summary>
+                            <EntityEntrySections entity={adapter.sheet.entity} kinds={["trait", "action"]} />
+                          </details>
+                        )}
+                      </>,
+                      gear: <GearTab layout={layout} inventoryEditor={(
+                        <div inert={!canWrite}><InventorySection entityId={entityId} scope={scope} canEdit={canWrite} /></div>
+                      )} />,
+                    }}
+                  />
+                </CatalogSpellPreviews>
+              )}
+            </PcSheetAdapterContext.Provider>
+          </PcCatalogAdapterContext.Provider>
+        </div>
       )}
     </div>
   );

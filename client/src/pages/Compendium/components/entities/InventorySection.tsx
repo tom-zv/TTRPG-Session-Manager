@@ -7,6 +7,7 @@ import type {
   DnD5eInventoryEntry,
   DnD5eInventoryItem,
   DnD5eInventoryItemLink,
+  DnD5eInventoryRowId,
 } from "shared/domain/encounters/dnd5e/inventory.js";
 import { InventoryConflictError } from "../../api/inventoryApi.js";
 import type { ItemMutationScope } from "../../api/query/itemCache.js";
@@ -31,6 +32,8 @@ type DraftRow = {
   quantity: string;
   notes: string;
   itemId?: number;
+  /** The saved row this draft row continues; a new row has none. Sent back so the server keeps its identity. */
+  rowId?: DnD5eInventoryRowId;
   /** What the editor shows for the link; absent for a deleted item. Never sent. */
   item?: DnD5eInventoryItemLink;
   catalogOutOfScope?: true;
@@ -46,6 +49,7 @@ const toDraftRow = (entry: DnD5eInventoryEntry, key: number): DraftRow => ({
   name: entry.name,
   quantity: String(entry.quantity),
   notes: entry.notes ?? "",
+  ...(entry.rowId !== undefined ? { rowId: entry.rowId } : {}),
   ...(entry.itemId !== undefined ? { itemId: entry.itemId } : {}),
   ...(entry.item ? { item: entry.item } : {}),
   ...(entry.catalogOutOfScope ? { catalogOutOfScope: true } : {}),
@@ -215,7 +219,9 @@ const InventoryEditor: React.FC<InventoryEditorProps> = ({ entityId, scope, inve
   const addRow = () => setRows(current => [...current, { key: nextKey.current++, ...BLANK_ROW }]);
   const removeRow = (key: number) => setRows(current => current.filter(row => row.key !== key));
   const detach = (key: number) =>
-    setRows(current => current.map(row => (row.key === key ? { key: row.key, name: row.name, quantity: row.quantity, notes: row.notes } : row)));
+    setRows(current => current.map(row => (row.key === key
+      ? { key: row.key, name: row.name, quantity: row.quantity, notes: row.notes, ...(row.rowId !== undefined ? { rowId: row.rowId } : {}) }
+      : row)));
 
   const pick = (item: ItemSummary) => {
     const link = { itemId: item.id, item: linkFromSummary(item), catalogOutOfScope: undefined, pickedCampaign: scope.viewer.campaignId };
@@ -243,6 +249,7 @@ const InventoryEditor: React.FC<InventoryEditorProps> = ({ entityId, scope, inve
     let end = rows.length;
     while (end > 0 && isBlank(rows[end - 1])) end--;
     return rows.slice(0, end).map(row => ({
+      ...(row.rowId !== undefined ? { rowId: row.rowId } : {}),
       name: row.name,
       quantity: Number(row.quantity),
       ...(row.notes.trim() ? { notes: row.notes } : {}),

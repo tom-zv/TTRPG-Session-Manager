@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
-import { beforeEach, describe, expect, test } from "vitest";
+import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { CompendiumPlacement, CompendiumVisibilityInput } from "shared/domain/compendiumScope.js";
 import type { CampaignDTO } from "shared/DTO/campaigns/types.js";
 import type { Spell, SpellInput, SpellSummary } from "shared/domain/dnd5e/spell.js";
@@ -10,6 +10,8 @@ import { useCampaignSelection } from "src/app/contexts/CampaignSelectionContext.
 import type { User } from "src/api/types.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { apiError, json } from "src/test/msw/handlers.js";
+import { projectPcSheet } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { persistentContext } from "../pcSheet/testSupport/fixtures.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testCampaign, testUser } from "src/test/render.js";
 import { RouterProbe, currentUrl } from "src/test/routerProbe.js";
@@ -18,6 +20,8 @@ import { Compendium } from "../Compendium.js";
 // Campaign scope for spells (shared/domain/compendiumScope.ts): every read and write names the
 // selected campaign, a shared spell can be revealed or hidden per campaign, a new spell starts in
 // the campaign only and hidden, and a mention of a spell a campaign lacks keeps its authored label.
+
+vi.mock("src/services/SocketService/socket.js", async () => (await import("src/test/fakes/socket.js")).socketModule);
 
 const gm = testUser({ id: 1, username: "gm", isGm: true });
 const player = testUser({ id: 2, username: "ann", isGm: false });
@@ -293,9 +297,9 @@ describe("Spells in a campaign", () => {
     server.use(
       http.get("/api/dnd5e/entities/mine", () => json({ entities: [wren] })),
       http.get("/api/dnd5e/entities/mine/1", () => json({ entity: wren })),
-      http.get("/api/dnd5e/entities/1/inventory", () => json({ items: [], revision: 0 })),
+      http.get("/api/dnd5e/entities/1/pc-sheet", () => json(projectPcSheet({ entity: wren, context: persistentContext() }))),
     );
-    const { rerender } = renderAs(player, "/compendium?entity=1", [ashes]);
+    const { rerender } = renderAs(player, "/compendium?entity=1&tab=spells", [ashes]);
     const sheet = await screen.findByLabelText("Character details");
     await user.click(await within(sheet).findByRole("button", { name: "Fireball" }));
     expect(await screen.findByText(fireball.description)).toBeVisible();

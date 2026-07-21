@@ -1,4 +1,4 @@
-import { useContext, useId, useLayoutEffect, useRef, useState } from "react";
+import { useContext, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   PC_CATALOG_KINDS, type PcCatalogChoice, type PcCatalogKind, type PcCatalogOptionDetail, type PcCatalogOptionIdentity,
   type PcCatalogOptionSummary, type PcCatalogQuery,
@@ -37,6 +37,10 @@ export type OptionLibraryProps = {
   pickLabel?: string;
   /** After Add to character succeeded, with the new grant. */
   onAcquired?: (grantId: PcGrantId) => void;
+  /** The Compendium owns the URL selection and layout of its standalone library. */
+  selectedId?: number | null;
+  onSelect?: (id: number | null) => void;
+  renderLayout?: (parts: { list: ReactNode; detail: ReactNode; showingDetail: boolean; close: () => void }) => ReactNode;
 };
 
 /** Catalog IDs the character already has as a grant, class, subclass, species or background. */
@@ -202,7 +206,10 @@ function DetailPane({ catalog, id, row, pane, setPane, onOpen, onPick, pickLabel
  * Lookup of visible catalog options, assigned or not (surfaces U9). Preview has no side effects;
  * adding to the character, picking for a build editor and GM authoring are separate explicit actions.
  */
-export function OptionLibrary({ mode, layout = "medium", filter = {}, onPick, pickLabel = "Select", onAcquired }: OptionLibraryProps) {
+export function OptionLibrary({
+  mode, layout = "medium", filter = {}, onPick, pickLabel = "Select", onAcquired,
+  selectedId, onSelect, renderLayout,
+}: OptionLibraryProps) {
   const catalog = usePcCatalogAdapter();
   const sheetAdapter = useContext(PcSheetAdapterContext);
   const baseId = useId();
@@ -214,11 +221,20 @@ export function OptionLibrary({ mode, layout = "medium", filter = {}, onPick, pi
   const [parent, setParent] = useState<PcCatalogOptionIdentity>();
   const [offset, setOffset] = useState(0);
   const [unassignedOnly, setUnassignedOnly] = useState(false);
-  const [selected, setSelected] = useState<number | null>(null);
+  const [localSelected, setLocalSelected] = useState<number | null>(null);
+  const selected = selectedId === undefined ? localSelected : selectedId;
+  const setSelected = onSelect ?? setLocalSelected;
   /** The list control that opened the detail. Following references changes `selected`, not this. */
   const [opener, setOpener] = useState<number | "new" | null>(null);
   const [pane, setPane] = useState<Pane>({ kind: "preview" });
   const [creating, setCreating] = useState(false);
+  const [seenSelected, setSeenSelected] = useState(selected);
+
+  if (selected !== seenSelected) {
+    setSeenSelected(selected);
+    setPane({ kind: "preview" });
+    if (selected !== null) setCreating(false);
+  }
 
   const query: Omit<PcCatalogQuery, "campaignId"> = {
     q: q.trim() || undefined,
@@ -395,6 +411,8 @@ export function OptionLibrary({ mode, layout = "medium", filter = {}, onPick, pi
       onAcquired={grantId => onAcquired?.(grantId)}
     />
   ) : <p className={styles.muted}>Choose an option to preview it.</p>;
+
+  if (renderLayout) return renderLayout({ list, detail, showingDetail, close: back });
 
   if (compact) {
     return (

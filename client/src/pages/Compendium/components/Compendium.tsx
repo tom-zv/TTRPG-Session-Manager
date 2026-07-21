@@ -1,8 +1,8 @@
-import React, { useEffect, useId, useState } from "react";
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { Group, Panel, Separator } from "react-resizable-panels";
-import { GiDragonHead, GiSpellBook, GiSwapBag } from "react-icons/gi";
+import { GiDragonHead, GiScrollUnfurled, GiSpellBook, GiSwapBag } from "react-icons/gi";
 import { useAuth } from "src/app/contexts/AuthContext.js";
 import { useMediaQuery } from "src/hooks/useMediaQuery.js";
 import { MY_CHARACTER_KEYS } from "../api/query/myCharacterKeys.js";
@@ -21,6 +21,7 @@ import { CompendiumModeSwitch, type CompendiumMode } from "./CompendiumModeSwitc
 import { EntityBrowser } from "./entities/EntityBrowser.js";
 import { ItemBrowser } from "./items/ItemBrowser.js";
 import { PlayerEntities } from "./entities/PlayerEntities.js";
+import { OptionsSection } from "./pcSheet/host/OptionsSection.js";
 import { SpellBrowser } from "./spells/SpellBrowser.js";
 import styles from "./Compendium.module.css";
 import browserStyles from "./browser/Browser.module.css";
@@ -29,6 +30,7 @@ const MODES: readonly CompendiumMode[] = [
   { value: "spells", label: "Spells", hint: "Spell list and homebrew", icon: GiSpellBook, panelId: "compendium-spells-panel" },
   { value: "entities", label: "Entities", hint: "Characters, NPCs and creatures", icon: GiDragonHead, panelId: "compendium-entities-panel" },
   { value: "items", label: "Items", hint: "Equipment, magic items and homebrew", icon: GiSwapBag, panelId: "compendium-items-panel" },
+  { value: "options", label: "Options", hint: "Classes, origins and features", icon: GiScrollUnfurled, panelId: "compendium-options-panel" },
 ];
 
 export const COMPENDIUM_PATH = "/compendium";
@@ -46,14 +48,19 @@ export const Compendium: React.FC = () => {
     section, selection, edits, showSection, select, editRecord, endEdit,
     playerView, changeEntityView, sheetTab, sheetGrant, changeSheetTab,
   } = useCompendiumUrl(isActive);
-  const sheetNavigation = { tab: sheetTab, grant: sheetGrant, onTabChange: changeSheetTab };
+  const leaveGuard = useRef<(() => boolean) | null>(null);
+  const sheetNavigation = { tab: sheetTab, grant: sheetGrant, onTabChange: changeSheetTab, leaveGuard };
+  const mayLeaveSheet = () => leaveGuard.current?.() !== false;
   const { isLoading: authLoading } = useAuth();
   // Item, spell and entity reads, My Characters and the GM's Party badges follow the campaign selected in the shell.
   const viewer = useItemViewer();
   const campaignId = viewer?.campaignId ?? null;
+  const playerViewer = useMemo(() => viewer && viewer.campaignId !== null
+    ? { ...viewer, campaignId: viewer.campaignId } : null, [viewer]);
   useViewerScope(viewer, () => {
     select("entities", null);
     select("items", null);
+    select("options", null);
   });
   const entitiesActive = isActive && section === "entities";
   const visits = useSectionVisits(isActive ? section : null, viewer !== null && !viewer.isGm);
@@ -61,6 +68,7 @@ export const Compendium: React.FC = () => {
   const [spellsReader, setSpellsReader] = useState<HTMLDivElement | null>(null);
   const [entitiesReader, setEntitiesReader] = useState<HTMLDivElement | null>(null);
   const [itemsReader, setItemsReader] = useState<HTMLDivElement | null>(null);
+  const [optionsReader, setOptionsReader] = useState<HTMLDivElement | null>(null);
 
   return (
     <div className={styles.compendium}>
@@ -69,7 +77,7 @@ export const Compendium: React.FC = () => {
         <Panel id="compendium-finder" defaultSize="36%" minSize="22%" maxSize={isNarrow ? "100%" : "55%"} className={styles.finderPanel}>
           <div className={styles.finder}>
             <h1 className={styles.visuallyHidden}>Compendium</h1>
-            <CompendiumModeSwitch modes={MODES} value={section} onChange={showSection} />
+            <CompendiumModeSwitch modes={MODES} value={section} onChange={next => { if (next === section || mayLeaveSheet()) showSection(next); }} />
             <section
               id="compendium-spells-panel"
               role="tabpanel"
@@ -119,14 +127,14 @@ export const Compendium: React.FC = () => {
                       onEdit={edit => editRecord("entities", edit)}
                       onEditEnd={selected => endEdit("entities", selected)}
                     />
-                  ) : campaignId === null ? (
+                  ) : !playerViewer ? (
                     <p className={browserStyles.status}>Choose a campaign to see your characters.</p>
                   ) : (
                     <PlayerEntities
                       key={ITEM_KEYS.viewerSegment(viewer)}
-                      viewer={{ ...viewer, campaignId }}
+                      viewer={playerViewer}
                       view={playerView}
-                      onViewChange={changeEntityView}
+                      onViewChange={next => { if (next === playerView || mayLeaveSheet()) changeEntityView(next); }}
                       sheetNavigation={sheetNavigation}
                       isActive={entitiesActive}
                       selectedId={selection.entities}
@@ -168,6 +176,32 @@ export const Compendium: React.FC = () => {
                 </ReferenceVisit.Provider>
               </BrowserDetailSlot.Provider>
             </section>
+            <section
+              id="compendium-options-panel"
+              role="tabpanel"
+              aria-labelledby="compendium-options-panel-label"
+              className={styles.panel}
+              hidden={section !== "options"}
+            >
+              {isActive && section === "options" && (
+                <BrowserDetailSlot.Provider value={isNarrow ? null : optionsReader}>
+                  <ReferenceVisit.Provider value={visits.options}>
+                    {authLoading || !viewer ? (
+                      <p className={browserStyles.status}>Loading…</p>
+                    ) : !viewer.isGm && campaignId === null ? (
+                      <p className={browserStyles.status}>Choose a campaign to browse options.</p>
+                    ) : (
+                      <OptionsSection
+                        key={ITEM_KEYS.scopeSegment(viewer)}
+                        viewer={viewer}
+                        selectedId={selection.options}
+                        onSelect={id => select("options", id)}
+                      />
+                    )}
+                  </ReferenceVisit.Provider>
+                </BrowserDetailSlot.Provider>
+              )}
+            </section>
           </div>
         </Panel>
         {!isNarrow && (
@@ -177,6 +211,7 @@ export const Compendium: React.FC = () => {
               <div ref={setSpellsReader} className={styles.reader} hidden={section !== "spells"} />
               <div ref={setEntitiesReader} className={styles.reader} hidden={section !== "entities"} />
               <div ref={setItemsReader} className={styles.reader} hidden={section !== "items"} />
+              <div ref={setOptionsReader} className={styles.reader} hidden={section !== "options"} />
             </Panel>
           </>
         )}
