@@ -1,5 +1,5 @@
-import React, { useState } from "react";
-import { Link, Navigate, useLocation } from "react-router-dom";
+import React, { useEffect, useRef, useState } from "react";
+import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import type { CampaignDTO } from "shared/DTO/campaigns/types.js";
 import { useCampaignSelection } from "src/app/contexts/CampaignSelectionContext.js";
 import { encounterPaths, parseEncounterPath } from "src/app/campaignSelection.js";
@@ -7,6 +7,7 @@ import { CampaignChooser, CampaignUnavailable } from "src/components/CampaignCho
 import { useCurrentEncounter, useEncounterHistory } from "src/api/query/useCampaignQueries.js";
 import Dialog from "src/components/Dialog/Dialog.js";
 import { LiveEncounter } from "./dnd5e/LiveEncounter/LiveEncounterView.js";
+import { QUICK_SHEET_PARAM } from "./dnd5e/LiveEncounter/QuickSheet/useQuickSheetRoute.js";
 import { CampaignStatsView } from "./Stats/CampaignStatsView.js";
 import styles from "./PlayerEncounter.module.css";
 
@@ -55,6 +56,30 @@ const CampaignBoard: React.FC<{ campaign: CampaignDTO; pastEncounterId: number |
 
 const CurrentBoard: React.FC<{ campaign: CampaignDTO }> = ({ campaign }) => {
   const current = useCurrentEncounter(campaign.id);
+  const location = useLocation();
+  const navigate = useNavigate();
+  const waitingHeadingRef = useRef<HTMLHeadingElement>(null);
+
+  // Drop any leftover `?sheet` param (e.g. after a GM reset unmounts the board) so it does not
+  // reopen the panel at the next Start, and rescue focus onto the waiting heading.
+  useEffect(() => {
+    if (current.data !== null) return;
+    const route = parseEncounterPath(location.pathname);
+    if (route?.campaignId !== campaign.id || route.encounterId !== null) return;
+    const params = new URLSearchParams(location.search);
+    if (!params.has(QUICK_SHEET_PARAM)) return;
+    params.delete(QUICK_SHEET_PARAM);
+    const search = params.toString();
+    let nextState = location.state;
+    if (typeof location.state === "object" && location.state !== null && "quickSheet" in location.state) {
+      const rest: Record<string, unknown> = { ...(location.state as Record<string, unknown>) };
+      delete rest.quickSheet;
+      nextState = Object.keys(rest).length > 0 ? rest : null;
+    }
+    navigate({ pathname: location.pathname, search: search ? `?${search}` : "", hash: location.hash }, { replace: true, state: nextState });
+    const active = document.activeElement;
+    if (!active || active === document.body) waitingHeadingRef.current?.focus();
+  }, [campaign.id, current.data, location.hash, location.pathname, location.search, location.state, navigate]);
 
   if (current.isError && current.data === undefined) {
     return (
@@ -68,7 +93,7 @@ const CurrentBoard: React.FC<{ campaign: CampaignDTO }> = ({ campaign }) => {
   if (current.data === null) {
     return (
       <section className="page-container" aria-labelledby="player-encounter-heading">
-        <h2 id="player-encounter-heading">{campaign.name}</h2>
+        <h2 id="player-encounter-heading" ref={waitingHeadingRef} tabIndex={-1}>{campaign.name}</h2>
         <p role="status">Waiting for the GM to start an encounter.</p>
       </section>
     );

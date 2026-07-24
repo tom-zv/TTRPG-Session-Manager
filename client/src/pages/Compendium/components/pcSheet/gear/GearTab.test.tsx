@@ -176,3 +176,11 @@ test("a visible charge capacity supports a first spend and subsequent correction
     { kind: "setCharges", rowId: wand.rowId, current: 1, expected: { inventory: sheet.revisions.inventory + 1 } },
   ]);
 });
+
+test("a rule/eligibility conflict shows its real reason without claiming a concurrent edit", async () => {
+  const { conflictMessage } = await import("../useCommand.js");
+  expect(conflictMessage("Cannot attune to two copies of the same item.", "1 of 3 attunement slots used.", "eligibility"))
+    .toBe("Cannot attune to two copies of the same item. 1 of 3 attunement slots used.");
+  expect(conflictMessage("The character has changed.", "2 of 3 left.", "stale"))
+    .toBe("Changed elsewhere, so this was not applied. The character has changed. 2 of 3 left.");
+});

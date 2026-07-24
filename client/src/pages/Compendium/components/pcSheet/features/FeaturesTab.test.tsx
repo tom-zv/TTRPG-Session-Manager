@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, test } from "vitest";
@@ -39,6 +40,25 @@ describe("Acquired reader", () => {
     renderFeatures();
     expect(rowNames().length).toBeGreaterThan(5);
     await user.type(screen.getByRole("searchbox", { name: "Search features" }), "cunning");
+    expect(rowNames()).toEqual(["Magical Cunning"]);
+  });
+
+  test("selecting a search result keeps the search query when focusGrantId echoes the selection", async () => {
+    const user = userEvent.setup();
+    const catalog = createFakeCatalog();
+    const Harness = () => {
+      const [focus, setFocus] = useState<FeaturesTabProps["focus"]>(undefined);
+      return (
+        <PcCatalogAdapterContext.Provider value={catalog.adapter}>
+          <FeaturesTab layout="wide" focus={focus} onFocusChange={setFocus} />
+        </PcCatalogAdapterContext.Provider>
+      );
+    };
+    renderSheet(<Harness />, { sheet: nerisVoss });
+    const search = screen.getByRole("searchbox", { name: "Search features" });
+    await user.type(search, "cunning");
+    await user.click(within(acquiredList()).getByRole("button", { name: /Magical Cunning/ }));
+    expect(screen.getByRole("searchbox", { name: "Search features" })).toHaveValue("cunning");
     expect(rowNames()).toEqual(["Magical Cunning"]);
   });
 

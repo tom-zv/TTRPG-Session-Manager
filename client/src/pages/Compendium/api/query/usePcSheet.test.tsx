@@ -10,6 +10,7 @@ import { renderHookWithProviders, renderWithProviders } from "src/test/render.js
 import { INVENTORY_KEYS } from "./inventoryKeys.js";
 import { reconcileItemWrite } from "./itemCache.js";
 import { PC_SHEET_KEYS } from "./pcSheetKeys.js";
+import { reconcileSpellWrite } from "./spellCache.js";
 import { useSaveInventory } from "./useInventoryQueries.js";
 import { useUpdateMyCharacter } from "./useMyCharacterQueries.js";
 import { refreshPcSheet, usePcSheet } from "./usePcSheet.js";
@@ -150,6 +151,21 @@ describe("PC sheet scoped data", () => {
       await reconcileItemWrite(queryClient, { viewer: gm, isCurrent: () => true }, { id: 900, item: null, shared: false });
     });
     await waitFor(() => expect(result.current.data?.entity.name).toBe("Neris Renamed"));
+    expect(api.reads).toBe(2);
+  });
+
+  test("X27: a spell write in another section refreshes an open GM sheet", async () => {
+    const api = serverSheet();
+    const gm = { userId: 1, isGm: true, campaignId: 1 };
+    const { result, queryClient } = renderHookWithProviders(() => usePcSheet(gm, entityId));
+    await waitFor(() => expect(result.current.data?.entity.name).toBe("Neris Voss"));
+    const updated = structuredClone(nerisVoss);
+    updated.entity.name = "Neris Spell Refreshed";
+    api.replace(updated);
+    await act(async () => {
+      await reconcileSpellWrite(queryClient, { viewer: gm, isCurrent: () => true }, { id: 42, spell: null, shared: false });
+    });
+    await waitFor(() => expect(result.current.data?.entity.name).toBe("Neris Spell Refreshed"));
     expect(api.reads).toBe(2);
   });
 

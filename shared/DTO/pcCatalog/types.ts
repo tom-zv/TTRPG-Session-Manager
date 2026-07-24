@@ -79,13 +79,6 @@ export type PcCatalogChoice =
   | (PcCatalogChoiceBase & { kind: "spell"; count: number; filter: PcCatalogSpellFilter })
   | (PcCatalogChoiceBase & { kind: "manual"; text: string });
 
-export type PcCatalogSelection =
-  | { choiceKey: string; kind: "value"; picks: PcCatalogValue[] }
-  | { choiceKey: string; kind: "weightedAbility"; picks: Array<PcCatalogValue & { weight: number }> }
-  | { choiceKey: string; kind: "catalog"; picks: Array<{ optionId: number; label: string }> }
-  | { choiceKey: string; kind: "spell"; picks: Array<{ spellId: number; label: string }> }
-  | { choiceKey: string; kind: "manual"; text: string };
-
 export interface PcCatalogProficiency {
   kind: "skill" | "tool" | "language" | "weapon" | "armor" | "save";
   value: string;
@@ -132,11 +125,6 @@ export interface PcCatalogOptionDetail extends PcCatalogOptionSummary {
    */
   authoring?: PcCatalogOptionAuthoring;
 }
-
-export type PcCatalogSnapshot = Pick<PcCatalogOptionDetail,
-  "kind" | "name" | "source" | "edition" | "level" | "families" | "parent" | "sections"
-  | "prerequisiteText" | "metadata" | "choices" | "references"
-> & { selections: PcCatalogSelection[] };
 
 export interface PcCatalogAssignmentQuery {
   campaignId: number;

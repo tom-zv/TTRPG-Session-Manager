@@ -102,4 +102,36 @@ describe("PC option import planning", () => {
     const both = buildPcCatalogImportPlan(pcCatalogFixtureInputs(), createSourceFilter({ only: ["PHB", "XPHB"], exclude: [], includeReprinted: true }));
     expect(both.rows.filter(row => row.name === "Alert").map(row => [row.source, row.edition])).toEqual([["XPHB", "2024"], ["PHB", "2014"]]);
   });
+
+  test("cascades parent exclusion to structural child features and drops PHB subclass twins when an XPHB twin is kept", () => {
+    const inputs = pcCatalogFixtureInputs();
+    const withTwins = {
+      ...inputs,
+      classFiles: [
+        ...inputs.classFiles,
+        {
+          file: "class/class-warlock-extra.json",
+          data: {
+            class: [
+              { name: "Warlock", source: "PHB", hd: { number: 1, faces: 8 } },
+              { name: "Warlock", source: "XPHB", hd: { number: 1, faces: 8 } },
+            ],
+            subclass: [
+              { name: "The Hexblade", shortName: "Hexblade", source: "XGE", className: "Warlock", classSource: "PHB" },
+              { name: "The Hexblade", shortName: "Hexblade", source: "XGE", className: "Warlock", classSource: "XPHB" },
+            ],
+            subclassFeature: [
+              { name: "Hexblade's Curse", source: "XGE", className: "Warlock", classSource: "PHB", subclassShortName: "Hexblade", subclassSource: "XGE", level: 1, entries: ["2014 version."] },
+              { name: "Hexblade's Curse", source: "XGE", className: "Warlock", classSource: "XPHB", subclassShortName: "Hexblade", subclassSource: "XGE", level: 3, entries: ["2024 version."] },
+            ],
+          },
+        },
+      ],
+    };
+    const plan = buildPcCatalogImportPlan(withTwins, createSourceFilter({}));
+    const hexblades = plan.rows.filter(row => row.kind === "subclass" && row.name === "The Hexblade");
+    expect(hexblades.map(row => row.key)).toEqual(["subclass:hexblade|warlock|xphb|xge"]);
+    const curses = plan.rows.filter(row => row.kind === "subclassFeature" && row.name === "Hexblade's Curse");
+    expect(curses.map(row => row.key)).toEqual(["subclassFeature:hexblade's curse|warlock|xphb|hexblade|xge|3|xge"]);
+  });
 });

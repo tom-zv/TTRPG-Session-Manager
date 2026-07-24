@@ -34,7 +34,12 @@ async function write(
     if (response.status === 409) {
       const conflict = await response.json().catch(() => null) as Partial<PcSheetConflict> | null;
       if (conflict?.sheet) {
-        return { kind: "conflict", sheet: conflict.sheet, reason: conflict.message ?? "The character sheet changed." };
+        return {
+          kind: "conflict",
+          sheet: conflict.sheet,
+          reason: conflict.message ?? "The character sheet changed.",
+          ...(conflict.reason ? { code: conflict.reason } : {}),
+        };
       }
       const message = conflict?.message ?? "The character sheet could not be saved.";
       return { kind: "failed", message: `${message} Refresh the character sheet before making changes.`, retryable: true };

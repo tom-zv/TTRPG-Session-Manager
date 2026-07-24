@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { projectPcAuthority, type PcSheetChange } from "src/services/encounters/dnd5e/pcEncounterAuthority.js";
 import type { PoolConnection, RowDataPacket } from "mysql2/promise";
 import { dnd5ePool } from "src/db.js";
@@ -16,7 +17,7 @@ import type { WriteIssue } from "shared/domain/writeValidation.js";
 import {
   calculatePcSheet, initialPcPlayState, projectPcSheet, reconcilePcPlayState, validatePcBuild, PC_LIMITS,
 } from "shared/domain/encounters/dnd5e/pcSheet.js";
-import { applyPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResources.js";
+import { applyPcSheetCommand, PERSISTENT_VITALS_COMMANDS } from "shared/domain/encounters/dnd5e/pcResources.js";
 import { findAssignablePcOption, pcCatalogOptionVisibility } from "src/services/pcCatalog/pcCatalogRepository.js";
 import { fetchSpellById, type SpellWithTags } from "src/api/encounter/spells/spellModel.js";
 import { dnd5eEntityDbToDomain, dnd5eEntityToWriteDb } from "src/utils/format-transformers/encounter-transformers/dnd5e/entity-transformer.js";
@@ -140,7 +141,10 @@ async function inTransaction<T>(work: (connection: PoolConnection) => Promise<T>
 
 async function contextFor(connection: PoolConnection, entityId: number, viewer: PcSheetViewer, row: PcSheetRow): Promise<PcSheetContext> {
   const { authority, liveActions } = await runtime.authority({ connection, entityId, viewer, row });
-  return { campaignId: viewer.campaignId, authority, capabilities: { editBuild: true, commands: [...COMMANDS], liveActions } };
+  const commands = authority.kind === "persistent"
+    ? [...COMMANDS]
+    : COMMANDS.filter(kind => !PERSISTENT_VITALS_COMMANDS.has(kind));
+  return { campaignId: viewer.campaignId, authority, capabilities: { editBuild: true, commands, liveActions } };
 }
 
 // ─── Catalog links in responses ───────────────────────────────────────────────
@@ -622,7 +626,7 @@ class BuildResolver {
  */
 async function savePcBuild(user: SheetUser, campaignId: number, entityId: number, save: PcBuildSave): Promise<PcSheet> {
   const viewer = await viewerFor(user, campaignId);
-  const sheet = await inTransaction(async connection => {
+  const { sheet, changed } = await inTransaction(async connection => {
     const locked = await lockSheet(connection, entityId, viewer, true);
     if (save.expectedRevision !== locked.row.buildRevision) {
       throw await conflict(connection, locked, viewer, "stale", "The character has changed.", "build");
@@ -636,7 +640,8 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
       throw await conflict(connection, locked, viewer, "liveAuthority", "Change maximum HP on the live encounter board.", "play");
     }
     const resolved = await new BuildResolver(connection, viewer).build(save.build, locked.row.build);
-    const entity: DnD5eEntityDetails = { ...dnd5eEntityDbToDomain(locked.entity), ...patch };
+    const currentDomain = dnd5eEntityDbToDomain(locked.entity);
+    const entity: DnD5eEntityDetails = { ...currentDomain, ...patch };
     const build = normalizePcBuildOverrides(resolved, entity, locked.row.build);
     const issues = validatePcBuild(build);
     if (issues.length > 0) {
@@ -647,11 +652,27 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
     const play = reconcilePcPlayState(build, lockedPlay);
     const calculated = calculatePcSheet(entity, build, play, locked.inventory.items as PcInventoryRow[]);
     const data = dnd5eEntityToWriteDb({ ...patch, ...pcStatBlockFields(build, calculated) });
+    const currentHp = patch.hp !== undefined ? clampPcCurrentHp(locked.currentHp, patch.hp) : locked.currentHp;
+    const currentDb = dnd5eEntityToWriteDb(currentDomain) as Record<string, unknown>;
+    const entityUnchanged = Object.entries(data).every(([key, value]) => isDeepStrictEqual(value, currentDb[key]));
+    if (
+      locked.row.build !== null
+      && entityUnchanged
+      && play === lockedPlay
+      && currentHp === locked.currentHp
+      && samePcJson(build, locked.row.build)
+    ) {
+      const inventory = await projectInventory(connection, locked.inventory.items, locked.inventory.revision, inventoryViewer(viewer));
+      return {
+        sheet: await project(connection, viewer, locked.entity, locked.row, locked.currentHp, inventory, locked.context),
+        changed: false,
+      };
+    }
+
     await updateCoreEntity(connection, entityId, data);
     await dnd5eModel.updateEntity(connection, entityId, data);
     // A new maximum HP is a vitals change: stored current HP is lowered to it (null stays full),
     // and the play and carry revisions advance with it.
-    const currentHp = patch.hp !== undefined ? clampPcCurrentHp(locked.currentHp, patch.hp) : locked.currentHp;
     if (currentHp !== locked.currentHp) await storePcCurrentHp(connection, entityId, currentHp);
 
     const row: PcSheetRow = { ...locked.row, build, buildRevision: locked.row.buildRevision + 1 };
@@ -668,9 +689,12 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
 
     const saved = await dnd5eModel.readEntity(connection, entityId);
     const inventory = await projectInventory(connection, locked.inventory.items, locked.inventory.revision, inventoryViewer(viewer));
-    return project(connection, viewer, saved ?? locked.entity, row, currentHp, inventory, locked.context);
+    return {
+      sheet: await project(connection, viewer, saved ?? locked.entity, row, currentHp, inventory, locked.context),
+      changed: true,
+    };
   });
-  runtime.changed({ entityId, reason: "sheet" });
+  if (changed) runtime.changed({ entityId, reason: "sheet" });
   return sheet;
 }
 

@@ -81,6 +81,7 @@ export function AcquiredReader({ layout, focusGrantId, onSelect }: AcquiredReade
   const rowRefs = useRef(new Map<string, HTMLButtonElement | null>());
   const detailHeadingRef = useRef<HTMLHeadingElement>(null);
   const returnTo = useRef<string | null>(null);
+  const selfSelectedRef = useRef<PcGrantId | undefined>(undefined);
   const compact = layout === "compact";
 
   const grants = acquiredGrants(sheet.build.features, sheet.legacyFeatures);
@@ -92,13 +93,19 @@ export function AcquiredReader({ layout, focusGrantId, onSelect }: AcquiredReade
   const selected = grants.find(grant => grant.id === selectedId);
 
   const select = (id: PcGrantId | undefined) => {
+    selfSelectedRef.current = id;
     setSelectedId(id);
     onSelect?.(id);
   };
 
-  // An "Open in Features" focus wins over the previous selection and clears filters that would hide it.
+  // An external "Open in Features" / deep-link focus wins over the previous selection and clears
+  // filters that would hide it. Selecting a row from the current search keeps the search intact.
   useEffect(() => {
     if (!focusGrantId) return;
+    if (selfSelectedRef.current === focusGrantId) {
+      selfSelectedRef.current = undefined;
+      return;
+    }
     setSelectedId(focusGrantId);
     setQ("");
     setCategory("all");
