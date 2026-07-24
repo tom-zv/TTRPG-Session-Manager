@@ -971,23 +971,25 @@
 }
 
 .documentBody {
+  --note-document-gutter: clamp(var(--spacing-md), 4vw, var(--spacing-2xl));
+
   container-type: size;
   container-name: note-reader;
   flex: 1;
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
-  padding: var(--spacing-xl) clamp(var(--spacing-md), 4vw, var(--spacing-2xl));
+  padding: var(--spacing-xl) var(--note-document-gutter);
 }
 
 .paneGroup .documentBody {
-  padding-inline: clamp(var(--spacing-md), 5%, var(--spacing-2xl));
+  --note-document-gutter: clamp(var(--spacing-md), 5%, var(--spacing-2xl));
 }
 
-/* The editor keeps the reader's side margins, so its text starts where the rendered note starts;
-   the text area scrolls itself and carries the top margin. */
+/* Keep the reader's left margin and let the textarea scroll at the right edge of the document. */
 .documentBody[data-editing="true"] {
   padding-block: 0;
+  padding-inline-end: 0;
   overflow: hidden;
 }
 

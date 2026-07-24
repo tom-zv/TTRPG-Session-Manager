@@ -1,31 +1,20 @@
 /*
- * The editor takes the place of the rendered sheet: same column origin, the reader's 52rem measure
- * (keep in sync with .documentSheet in Notes.module.css), the same background and body type. Its
- * commands live in the note header, so the text starts where the rendered note starts.
+ * The editor uses the reader's column origin, measure, background and body type. Its native
+ * scrollbar sits at the document edge while padding keeps the text at the reader's measure.
  */
 .editor {
+  --note-editor-measure: 52rem; /* Keep in sync with .documentSheet in Notes.module.css. */
+  --note-editor-gutter: var(--note-document-gutter, 0px);
+
   position: relative;
   display: grid;
   grid-template-rows: minmax(0, 1fr) auto;
   height: 100%;
-  max-width: 52rem;
   margin: 0;
 }
 
 .editor:has(> .commands) {
   grid-template-rows: auto minmax(0, 1fr) auto;
-}
-
-/* A rule beside the text column marks where typing goes, without a box around the page. */
-.editor:focus-within::before {
-  position: absolute;
-  top: var(--spacing-xl);
-  bottom: var(--spacing-lg);
-  left: calc(-1 * var(--spacing-sm));
-  width: 2px;
-  border-radius: var(--radius-pill);
-  background: var(--accent-primary);
-  content: "";
 }
 
 .commands {
@@ -197,11 +186,11 @@
 /* Floats over the bottom of the text, so a notice never pushes the passage being edited. */
 .notices {
   position: absolute;
-  right: 0;
   bottom: var(--spacing-sm);
-  left: 0;
+  inset-inline: 0 var(--note-editor-gutter);
   display: grid;
   gap: var(--spacing-xs);
+  max-width: var(--note-editor-measure);
   max-height: 50%;
   overflow-y: auto;
   pointer-events: none;
@@ -232,7 +221,8 @@
 .main {
   display: block;
   height: 100%;
-  padding: var(--spacing-xl) 0 max(var(--spacing-2xl), 40cqb);
+  padding-block: var(--spacing-xl) max(var(--spacing-2xl), 40cqb);
+  padding-inline: 0 max(var(--note-editor-gutter), 100% - var(--note-editor-measure));
   border: none;
   border-radius: 0;
   background: transparent;
@@ -255,11 +245,17 @@
   align-items: center;
   justify-content: space-between;
   gap: 0 var(--spacing-sm);
+  max-width: var(--note-editor-measure);
+  margin-inline-end: var(--note-editor-gutter);
   padding: var(--spacing-xs) 0;
   border-top: 1px solid var(--border-subtle);
   color: var(--text-tertiary);
   font-size: var(--fs-xs);
   font-variant-numeric: tabular-nums;
+}
+
+.editor:has(.main:focus) .editorFooter {
+  border-top-color: var(--focus-ring);
 }
 
 .shortcutHint {
