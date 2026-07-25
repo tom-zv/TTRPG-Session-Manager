@@ -1,0 +1,71 @@
+.dialog:global(.dialog-container) {
+  width: min(760px, calc(100vw - 24px));
+}
+
+.anchored:global(.dialog-container) {
+  position: fixed;
+  max-width: calc(100vw - 16px);
+}
+
+:global(.dialog-overlay):has(> .dialog.anchored:global(.dialog-container)) {
+  background: transparent;
+  backdrop-filter: none;
+}
+
+.picker {
+  display: grid;
+  gap: var(--spacing-sm);
+  font-size: var(--fs-sm);
+}
+
+.edition {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--text-secondary);
+}
+
+.results {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: var(--spacing-md);
+}
+
+.matches,
+.preview {
+  flex: 1 1 13rem;
+  min-width: 0;
+  max-height: min(20rem, 48dvh);
+  overflow: auto;
+}
+
+.matches {
+  padding: 2px;
+}
+
+.result {
+  cursor: pointer;
+}
+
+.result[aria-selected="true"] {
+  border-color: var(--selected-border);
+  background: var(--selected-bg);
+}
+
+.preview {
+  display: grid;
+  justify-items: start;
+  gap: var(--spacing-md);
+  padding: var(--spacing-sm);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--bg-tertiary) 45%, var(--bg-secondary));
+}
+
+@media (pointer: coarse) {
+  .dialog :global(.close-button) {
+    min-width: var(--control-h-lg);
+    min-height: var(--control-h-lg);
+  }
+}

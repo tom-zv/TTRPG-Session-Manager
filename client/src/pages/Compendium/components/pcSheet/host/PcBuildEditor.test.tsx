@@ -78,7 +78,7 @@ test("a multiclass build previews proficiency and Pact Magic, then keeps local c
   const form = within(await screen.findByRole("form", { name: "Edit build" }));
   await user.click(form.getByRole("button", { name: "Add class" }));
   const picker = within(screen.getByRole("dialog", { name: "Add class" }));
-  await user.click(await picker.findByRole("button", { name: /^Warlock Class/ }));
+  await user.click(await picker.findByRole("button", { name: /^Warlock\b/ }));
   await user.click(await picker.findByRole("button", { name: "Select Warlock" }));
   const level = form.getByRole("spinbutton", { name: "Warlock level" });
   await user.clear(level);

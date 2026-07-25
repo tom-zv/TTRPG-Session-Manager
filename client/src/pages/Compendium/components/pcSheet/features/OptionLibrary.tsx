@@ -13,11 +13,12 @@ import type { PcSheetLayout } from "../usePcSheetLayout.js";
 import { AcquireOptionForm } from "./AcquireOptionForm.js";
 import { CATALOG_KIND_LABELS } from "./buildChanges.js";
 import { OptionAuthoringForm, OptionPicker, type OptionAuthoringMode } from "./OptionAuthoringForm.js";
+import { formatOptionMeta, sanitizeQueryForKind, visibleFiltersForKind } from "./optionKindConfig.js";
 import styles from "./FeaturesTab.module.css";
 
 const PAGE_SIZE = 25;
 /** Options Browse can narrow to the children of (class and species parents, catalog.md). */
-const PARENT_FILTER_KINDS: readonly PcCatalogKind[] = ["class", "subclass", "species"];
+export const PARENT_FILTER_KINDS: readonly PcCatalogKind[] = ["class", "subclass", "species"];
 
 /** Filters a picker fixes, e.g. `{ kind: "subclass", parentId }` for step 10's build editor. */
 export type PcOptionFilter = Partial<Pick<PcCatalogQuery, "kind" | "parentId" | "family" | "source" | "level" | "edition">>;
@@ -55,14 +56,6 @@ export function acquiredCatalogIds(sheet: PcSheet): Set<number> {
   return new Set(origins.flatMap(origin => (origin?.catalogId !== undefined ? [origin.catalogId] : [])));
 }
 
-const summaryLine = (option: PcCatalogOptionSummary) => [
-  CATALOG_KIND_LABELS[option.kind],
-  option.parent?.name,
-  option.level !== undefined ? `Level ${option.level}` : undefined,
-  option.source,
-  option.edition,
-].filter(Boolean).join(" · ");
-
 function choiceSummary(choice: PcCatalogChoice): string {
   switch (choice.kind) {
     case "ability":
@@ -86,12 +79,17 @@ function choiceSummary(choice: PcCatalogChoice): string {
 }
 
 /** An option's detail: text, prerequisites as guidance, choices and references. Never changes anything. */
-export function OptionPreview({ detail, onOpenReference }: { detail: PcCatalogOptionDetail; onOpenReference?: (id: number) => void }) {
+export function OptionPreview({ detail, fixedKind, onOpenReference }: {
+  detail: PcCatalogOptionDetail;
+  fixedKind?: PcCatalogKind | "";
+  onOpenReference?: (id: number) => void;
+}) {
+  const headingId = useId();
   return (
-    <article className={styles.detail} aria-labelledby={`option-${detail.id}`}>
+    <article className={styles.detail} aria-labelledby={headingId}>
       <header className={styles.detailHeader}>
-        <h4 id={`option-${detail.id}`} className={styles.detailName}>{detail.name}</h4>
-        <span className={styles.muted}>{summaryLine(detail)}{detail.page !== undefined ? `, page ${detail.page}` : ""}</span>
+        <h4 id={headingId} className={styles.detailName}>{detail.name}</h4>
+        <span className={styles.muted}>{formatOptionMeta(detail, fixedKind)}{detail.page !== undefined ? `, page ${detail.page}` : ""}</span>
       </header>
       {detail.prerequisiteText && <p className={styles.guidance}>Prerequisite (guidance, not enforced): {detail.prerequisiteText}</p>}
       {detail.sections.map((section, index) => (
@@ -155,8 +153,8 @@ function HideShowButton({ catalog, id, hidden, name }: { catalog: PcCatalogAdapt
 
 type Pane = { kind: "preview" } | { kind: "acquire" } | { kind: "author"; mode: OptionAuthoringMode };
 
-function DetailPane({ catalog, id, row, pane, setPane, onOpen, onPick, pickLabel, canAcquire, onAcquired }: {
-  catalog: PcCatalogAdapter; id: number; row?: PcCatalogOptionSummary; pane: Pane; setPane: (pane: Pane) => void;
+function DetailPane({ catalog, id, row, fixedKind, pane, setPane, onOpen, onPick, pickLabel, canAcquire, onAcquired }: {
+  catalog: PcCatalogAdapter; id: number; row?: PcCatalogOptionSummary; fixedKind?: PcCatalogKind; pane: Pane; setPane: (pane: Pane) => void;
   onOpen: (id: number) => void; onPick?: (option: PcCatalogOptionDetail) => void; pickLabel: string;
   canAcquire: boolean; onAcquired: (grantId: PcGrantId) => void;
 }) {
@@ -174,21 +172,21 @@ function DetailPane({ catalog, id, row, pane, setPane, onOpen, onPick, pickLabel
   if (pane.kind === "acquire") {
     return <AcquireOptionForm detail={detail} onDone={grantId => { setPane({ kind: "preview" }); onAcquired(grantId); }} onCancel={() => setPane({ kind: "preview" })} />;
   }
-  if (pane.kind === "author") {
+  if (!onPick && pane.kind === "author") {
     return <OptionAuthoringForm mode={pane.mode} onDone={() => setPane({ kind: "preview" })} onCancel={() => setPane({ kind: "preview" })} />;
   }
   // The search row is the visibility state the host last read; never flipped locally.
   const hidden = row?.placement?.hidden ?? detail.placement?.hidden ?? false;
   return (
     <div className={styles.detailWrap}>
-      <OptionPreview detail={detail} onOpenReference={onOpen} />
+      <OptionPreview detail={detail} fixedKind={fixedKind} onOpenReference={onOpen} />
       <div className={styles.actions}>
         {onPick ? (
           <Button variant="primary" onClick={() => onPick(detail)}>{pickLabel} {detail.name}</Button>
         ) : canAcquire && (
           <Button variant="primary" onClick={() => setPane({ kind: "acquire" })}>Add to character</Button>
         )}
-        {catalog.canAuthor && (
+        {catalog.canAuthor && !onPick && (
           <>
             <Button size="sm" onClick={() => setPane({ kind: "author", mode: { kind: "copy", detail } })}>Copy {detail.name}</Button>
             {detail.origin === "homebrew" && (
@@ -236,9 +234,11 @@ export function OptionLibrary({
     if (selected !== null) setCreating(false);
   }
 
-  const query: Omit<PcCatalogQuery, "campaignId"> = {
+  const activeKind = filter.kind ?? (kind || undefined);
+  const visibleFilters = visibleFiltersForKind(activeKind);
+  const query = sanitizeQueryForKind({
     q: q.trim() || undefined,
-    kind: filter.kind ?? (kind || undefined),
+    kind: activeKind,
     source: filter.source ?? (source.trim() || undefined),
     level: filter.level ?? (level ? Number(level) : undefined),
     family: filter.family ?? (family.trim() || undefined),
@@ -246,7 +246,10 @@ export function OptionLibrary({
     edition: filter.edition,
     limit: PAGE_SIZE,
     offset,
-  };
+  });
+  if (filter.parentId !== undefined && (activeKind === "subclass" || activeKind === "lineage")) {
+    query.parentId = filter.parentId;
+  }
   const page = catalog?.useSearch(query, { enabled: !!catalog });
   const libraryRef = useRef<HTMLDivElement>(null);
   /**
@@ -279,6 +282,13 @@ export function OptionLibrary({
     setter(value);
     setOffset(0);
   };
+  const changeKind = (next: PcCatalogKind | "") => {
+    const filters = visibleFiltersForKind(next);
+    if (!filters.includes("parentId")) setParent(undefined);
+    if (!filters.includes("level")) setLevel("");
+    if (!filters.includes("family")) setFamily("");
+    resetPage(setKind)(next);
+  };
   const compact = layout === "compact";
   const showingDetail = selected !== null || creating;
   const open = () => {
@@ -304,11 +314,11 @@ export function OptionLibrary({
           <Button size="sm" data-new-option="" onClick={() => { open(); setCreating(true); setSelected(null); setOpener("new"); }}>New option</Button>
         ) : undefined}
       >
-        <div className={styles.fieldRow}>
+        <div className={styles.libraryFilters}>
           {!filter.kind && (
             <div className={styles.field}>
               <label htmlFor={`${baseId}-kind`}>Kind</label>
-              <select id={`${baseId}-kind`} value={kind} onChange={event => resetPage(setKind)(event.target.value as PcCatalogKind | "")}>
+              <select id={`${baseId}-kind`} value={kind} onChange={event => changeKind(event.target.value as PcCatalogKind | "")}>
                 <option value="">Any kind</option>
                 {PC_CATALOG_KINDS.map(entry => <option key={entry} value={entry}>{CATALOG_KIND_LABELS[entry]}</option>)}
               </select>
@@ -320,7 +330,7 @@ export function OptionLibrary({
               <input id={`${baseId}-source`} value={source} onChange={event => resetPage(setSource)(event.target.value)} />
             </div>
           )}
-          {!filter.level && (
+          {visibleFilters.includes("level") && filter.level === undefined && (
             <div className={styles.field}>
               <label htmlFor={`${baseId}-level`}>Level</label>
               <select id={`${baseId}-level`} value={level} onChange={event => resetPage(setLevel)(event.target.value)}>
@@ -329,15 +339,15 @@ export function OptionLibrary({
               </select>
             </div>
           )}
-          {!filter.family && (
+          {visibleFilters.includes("family") && filter.family === undefined && (
             <div className={styles.field}>
               <label htmlFor={`${baseId}-family`}>Option family</label>
               <input id={`${baseId}-family`} value={family} onChange={event => resetPage(setFamily)(event.target.value)} />
             </div>
           )}
-          {filter.parentId === undefined && (
-            <div className={styles.field}>
-              <OptionPicker label="Parent" kinds={PARENT_FILTER_KINDS} value={parent} onChange={resetPage(setParent)} />
+          {visibleFilters.includes("parentId") && filter.parentId === undefined && (
+            <div className={styles.parentFilter}>
+              <OptionPicker key={activeKind} label="Parent" kinds={PARENT_FILTER_KINDS} value={parent} onChange={resetPage(setParent)} />
             </div>
           )}
           {sheet && (
@@ -368,13 +378,13 @@ export function OptionLibrary({
                 <li key={row.id}>
                   <button
                     type="button"
-                    className={styles.row}
+                    className={`${styles.row} ${styles.libraryRow}`}
                     data-option-row={row.id}
                     aria-current={selected === row.id ? "true" : undefined}
                     onClick={() => { open(); setSelected(row.id); setOpener(row.id); setCreating(false); setPane({ kind: "preview" }); }}
                   >
                     <span className={styles.rowName}>{row.name}</span>{" "}
-                    <span className={styles.muted}>{summaryLine(row)}</span>
+                    <span className={styles.muted}>{formatOptionMeta(row, activeKind)}</span>
                     {acquired.has(row.id) && <Badge tone="info" appearance="outline">Already acquired</Badge>}
                     {catalog.canAuthor && row.placement?.hidden && <Badge tone="warning" appearance="outline">Hidden</Badge>}
                   </button>
@@ -402,6 +412,7 @@ export function OptionLibrary({
       catalog={catalog}
       id={selected}
       row={rows.find(row => row.id === selected)}
+      fixedKind={activeKind}
       pane={pane}
       setPane={setPane}
       onOpen={id => { open(); setSelected(id); setPane({ kind: "preview" }); }}

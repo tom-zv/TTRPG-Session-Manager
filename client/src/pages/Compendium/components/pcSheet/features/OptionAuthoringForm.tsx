@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import {
   PC_CATALOG_KINDS, type PcCatalogChoiceInput, type PcCatalogCreateInput, type PcCatalogKind, type PcCatalogOptionDetail,
   type PcCatalogOptionIdentity, type PcCatalogOptionInput, type PcCatalogOptionSummary, type PcCatalogReferenceInput, type PcCatalogSectionInput,
@@ -6,6 +6,7 @@ import {
 import { PC_CATALOG_LIMITS, validatePcCatalogCreate, validatePcCatalogOption } from "shared/DTO/pcCatalog/validation.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
 import { Button } from "src/components/Button/Button.js";
+import { ComboboxInput } from "src/components/FormControls/ComboboxInput.js";
 import { usePcCatalogAdapter, type PcCatalogAdapter } from "../catalogAdapter.js";
 import { CATALOG_KIND_LABELS } from "./buildChanges.js";
 import styles from "./FeaturesTab.module.css";
@@ -165,10 +166,13 @@ export function OptionPicker({ label, kinds, value, onChange, globalOnly = false
   const ids = { kind: useId(), search: useId() };
   const searchKind = kinds.includes(kind) ? kind : kinds[0];
   const page = catalog?.useSearch({ q: q.trim() || undefined, kind: searchKind, limit, offset }, { enabled: !!catalog && !value });
+  const inputRef = useRef<HTMLInputElement>(null);
+  const rows = page?.status === "ready" ? page.data?.rows.filter(row => !globalOnly || isGlobalRow(row)) ?? [] : [];
   const showMore = () => {
     if (limit < PC_CATALOG_LIMITS.pageSize) setLimit(Math.min(limit + PICKER_PAGE, PC_CATALOG_LIMITS.pageSize));
     else setOffset(offset + limit);
   };
+
   if (value) {
     return (
       <div className={styles.inlineRow}>
@@ -177,9 +181,9 @@ export function OptionPicker({ label, kinds, value, onChange, globalOnly = false
       </div>
     );
   }
-  if (!catalog || !page) return null;
+  if (!page) return null;
   return (
-    <div className={styles.field} role="group" aria-label={label}>
+    <div className={styles.pickerField} role="group" aria-label={label}>
       <div className={styles.fieldRow}>
         {kinds.length > 1 && (
           <div className={styles.field}>
@@ -191,34 +195,39 @@ export function OptionPicker({ label, kinds, value, onChange, globalOnly = false
         )}
         <div className={styles.field}>
           <label htmlFor={ids.search}>Find {label.toLowerCase()}</label>
-          <input id={ids.search} type="search" value={q} onChange={event => { setQ(event.target.value); reset(); }} />
+          <ComboboxInput
+            id={ids.search}
+            inputRef={inputRef}
+            value={q}
+            onChange={text => { setQ(text); reset(); }}
+            options={rows.map(row => ({ value: String(row.id), label: `${row.name} · ${row.source}${row.edition ? ` · ${row.edition}` : ""}` }))}
+            onPick={id => {
+              const row = rows.find(option => String(option.id) === id);
+              if (!row) return;
+              onChange(row);
+              setQ("");
+              reset();
+            }}
+            onKeyDown={event => {
+              // An unmatched search should never submit the surrounding authoring form.
+              if (event.key === "Enter") event.preventDefault();
+            }}
+          />
         </div>
       </div>
       {globalOnly && <p className={styles.muted}>Only options in every campaign can be linked from a global option.</p>}
-      {page.status === "error" && <p className={styles.error}>Could not load options. <button type="button" className={styles.linkButton} onClick={page.retry}>Retry</button></p>}
-      {page.status === "ready" && page.data && (() => {
-        const rows = page.data.rows.filter(row => !globalOnly || isGlobalRow(row));
-        return (
-          <>
-            <ul className={styles.inlineList} aria-label={`${label} matches`}>
-              {rows.map(row => (
-                <li key={row.id}>
-                  <button type="button" className={styles.linkButton} onClick={() => { onChange(row); setQ(""); reset(); }}>
-                    {label}: {row.name}
-                  </button>
-                </li>
-              ))}
-              {rows.length === 0 && <li className={styles.muted}>No visible match.</li>}
-            </ul>
-            <div className={styles.inlineRow}>
-              {offset > 0 && <Button size="sm" onClick={() => setOffset(Math.max(0, offset - limit))}>Earlier {label.toLowerCase()} matches</Button>}
-              {page.data.total > page.data.offset + page.data.rows.length && (
-                <Button size="sm" onClick={showMore}>Show more {label.toLowerCase()} matches</Button>
-              )}
-            </div>
-          </>
-        );
-      })()}
+      {page.status === "error" && <p className={styles.error}>Could not load options. <Button size="sm" onClick={page.retry}>Retry</Button></p>}
+      {page.status === "ready" && page.data && (
+        <>
+          {rows.length === 0 && <p className={styles.muted} role="status">No visible match.</p>}
+          <div className={styles.inlineRow}>
+            {offset > 0 && <Button size="sm" onClick={() => { setOffset(Math.max(0, offset - limit)); inputRef.current?.click(); inputRef.current?.focus(); }}>Earlier {label.toLowerCase()} matches</Button>}
+            {page.data.total > page.data.offset + page.data.rows.length && (
+              <Button size="sm" onClick={() => { showMore(); inputRef.current?.click(); inputRef.current?.focus(); }}>Show more {label.toLowerCase()} matches</Button>
+            )}
+          </div>
+        </>
+      )}
     </div>
   );
 }

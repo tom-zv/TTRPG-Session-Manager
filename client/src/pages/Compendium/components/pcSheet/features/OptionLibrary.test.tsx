@@ -88,11 +88,41 @@ describe("Browsing options", () => {
   test("Browse narrows to a class or species parent", async () => {
     const user = userEvent.setup();
     renderLibrary();
-    await user.type(screen.getByRole("searchbox", { name: "Find parent" }), "wiz");
-    await user.click(screen.getByRole("button", { name: "Parent: Wizard" }));
+    await user.type(screen.getByRole("combobox", { name: "Find parent" }), "wiz");
+    await user.click(screen.getByRole("option", { name: /^Wizard ·/ }));
     expect(within(options()).getAllByRole("button").map(button => within(button).getByText(/./, { selector: "span:first-child" }).textContent)).toEqual(["Evoker"]);
     await user.click(screen.getByRole("button", { name: "Clear parent" }));
     expect(optionRow(/Champion/)).toBeInTheDocument();
+  });
+
+  test("changing Kind to Background clears irrelevant filters and leaves Kind reachable", async () => {
+    const user = userEvent.setup();
+    const { catalog } = renderLibrary({ props: { mode: "library" } });
+    await user.selectOptions(screen.getByRole("combobox", { name: "Level" }), "3");
+    await user.type(screen.getByRole("textbox", { name: "Option family" }), "EI");
+    await user.type(screen.getByRole("combobox", { name: "Find parent" }), "wiz");
+    await user.keyboard("{ArrowDown}{Enter}");
+    expect(catalog.calls.searches.at(-1)).toMatchObject({ level: 3, family: "EI", parentId: CATALOG_IDS.wizard });
+
+    const kind = screen.getByRole("combobox", { name: "Kind" });
+    await user.selectOptions(kind, "background");
+    expect(screen.queryByRole("combobox", { name: "Level" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: "Option family" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "Find parent" })).not.toBeInTheDocument();
+    expect(optionRow(/^Acolyte/)).toHaveAccessibleName("Acolyte XPHB · 2024");
+
+    await user.selectOptions(kind, "");
+    expect(screen.getByRole("combobox", { name: "Level" })).toHaveValue("");
+    expect(screen.getByRole("textbox", { name: "Option family" })).toHaveValue("");
+    expect(screen.getByRole("combobox", { name: "Find parent" })).toHaveValue("");
+  });
+
+  test("GM pick mode offers selection without catalog authoring", async () => {
+    const user = userEvent.setup();
+    renderLibrary({ props: { mode: "library", onPick: vi.fn() }, catalog: { gm: true } });
+    await user.click(optionRow(/Cinder Ward/));
+    expect(screen.getByRole("button", { name: "Select Cinder Ward" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: /^(New option|Copy Cinder Ward|Edit Cinder Ward|Hide Cinder Ward)/ })).not.toBeInTheDocument();
   });
 
   test("at compact width a result's detail takes focus, and Back returns it to that row", async () => {
@@ -351,8 +381,8 @@ describe("GM authoring and visibility", () => {
     await user.selectOptions(within(form).getByRole("combobox", { name: "Kind" }), "Subclass");
     await user.type(within(form).getByRole("textbox", { name: "Name" }), "Inkwright");
     await user.type(within(form).getByRole("textbox", { name: "Section 1" }), "Ink becomes spellwork.");
-    await user.type(within(form).getByRole("searchbox", { name: "Find parent" }), "wiz");
-    await user.click(within(form).getByRole("button", { name: "Parent: Wizard" }));
+    await user.type(within(form).getByRole("combobox", { name: "Find parent" }), "wiz");
+    await user.click(within(form).getByRole("option", { name: /^Wizard ·/ }));
     expect(within(form).getByText("Wizard", { selector: "strong" })).toBeInTheDocument();
     await user.click(within(form).getByRole("button", { name: "Create option" }));
     expect(catalog.calls.creates[0]).toMatchObject({ kind: "subclass", name: "Inkwright", parentId: CATALOG_IDS.wizard });
@@ -363,8 +393,8 @@ describe("GM authoring and visibility", () => {
     await user.type(within(form).getByRole("textbox", { name: "Name" }), "Scrivener");
     await user.type(within(form).getByRole("textbox", { name: "Section 1" }), "A caster of written spells.");
     const levels = within(form).getByRole("group", { name: "Features by level" });
-    await user.type(within(levels).getByRole("searchbox", { name: "Find feature" }), "arcane");
-    await user.click(within(levels).getByRole("button", { name: "Feature: Arcane Recovery" }));
+    await user.type(within(levels).getByRole("combobox", { name: "Find feature" }), "arcane");
+    await user.click(within(levels).getByRole("option", { name: /^Arcane Recovery ·/ }));
     const level = within(levels).getByRole("spinbutton", { name: "Feature level" });
     await user.clear(level);
     await user.type(level, "2");
@@ -386,15 +416,19 @@ describe("GM authoring and visibility", () => {
     await user.selectOptions(within(form).getByRole("combobox", { name: "Kind" }), "Subclass");
     await user.type(within(form).getByRole("textbox", { name: "Name" }), "Roadwarden");
     await user.type(within(form).getByRole("textbox", { name: "Section 1" }), "Guards the roads.");
-    const parents = () => within(within(form).getByRole("list", { name: "Parent matches" })).getAllByRole("button").map(button => button.textContent);
-    expect(parents()).toEqual(["Parent: Fighter", "Parent: Hearthguard", "Parent: Wanderer", "Parent: Wizard"]);
+    const parents = async () => {
+      await user.click(within(form).getByRole("combobox", { name: "Find parent" }));
+      return within(form).getAllByRole("option").filter(row => row.closest('[role="listbox"]')).map(row => row.textContent.split(" · ")[0]);
+    };
+    expect(await parents()).toEqual(["Fighter", "Hearthguard", "Wanderer", "Wizard"]);
 
     await user.click(within(form).getByRole("radio", { name: "Every campaign (global)" }));
-    expect(parents()).toEqual(["Parent: Fighter", "Parent: Wanderer", "Parent: Wizard"]);
+    expect(await parents()).toEqual(["Fighter", "Wanderer", "Wizard"]);
 
     // A campaign-only parent picked first is refused locally once the option goes global.
     await user.click(within(form).getByRole("radio", { name: "This campaign" }));
-    await user.click(within(form).getByRole("button", { name: "Parent: Hearthguard" }));
+    await user.click(within(form).getByRole("combobox", { name: "Find parent" }));
+    await user.click(within(form).getByRole("option", { name: /^Hearthguard ·/ }));
     await user.click(within(form).getByRole("radio", { name: "Every campaign (global)" }));
     await user.click(within(form).getByRole("button", { name: "Create option" }));
     expect(within(form).getByRole("alert")).toHaveTextContent("Hearthguard exists only in this campaign");
@@ -425,7 +459,8 @@ describe("GM authoring and visibility", () => {
     expect(catalog.calls.creates).toHaveLength(0);
 
     await user.click(within(form).getByRole("button", { name: "Clear parent" }));
-    await user.click(within(form).getByRole("button", { name: "Parent: Wizard" }));
+    await user.click(within(form).getByRole("combobox", { name: "Find parent" }));
+    await user.click(within(form).getByRole("option", { name: /^Wizard ·/ }));
     await user.click(within(form).getByRole("button", { name: "Create option" }));
     expect(catalog.calls.creates).toHaveLength(1);
     expect(catalog.calls.creates[0]).toMatchObject({ name: "Roadwarden (copy)", parentId: CATALOG_IDS.wizard, placement: "global" });
@@ -442,10 +477,10 @@ describe("GM authoring and visibility", () => {
     const form = screen.getByRole("form", { name: "New option" });
     await user.selectOptions(within(form).getByRole("combobox", { name: "Kind" }), "Subclass");
     await user.click(within(form).getByRole("radio", { name: "Every campaign (global)" }));
-    for (let click = 0; click < 15 && !within(form).queryByRole("button", { name: "Parent: Fighter" }); click += 1) {
+    for (let click = 0; click < 15 && !within(form).queryByRole("option", { name: /^Fighter ·/ }); click += 1) {
       await user.click(within(form).getByRole("button", { name: "Show more parent matches" }));
     }
-    expect(within(form).getByRole("button", { name: "Parent: Fighter" })).toBeInTheDocument();
+    expect(within(form).getByRole("option", { name: /^Fighter ·/ })).toBeInTheDocument();
     expect(catalog.calls.searches.filter(query => query.kind === "class").every(query => (query.limit ?? 25) <= 100)).toBe(true);
   });
 

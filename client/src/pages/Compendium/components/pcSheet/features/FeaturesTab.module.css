@@ -85,6 +85,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
+  justify-content: flex-start;
   gap: var(--spacing-xs) var(--spacing-sm);
   width: 100%;
   min-height: var(--control-h);
@@ -298,4 +299,38 @@
   .checkRow {
     min-height: var(--control-h-lg);
   }
+}
+
+.libraryFilters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--spacing-sm);
+}
+
+.libraryFilters > .field {
+  flex-basis: 6rem;
+}
+
+.libraryRow {
+  align-items: center;
+  row-gap: 2px;
+}
+
+.parentFilter {
+  flex: 2 1 15rem;
+  min-width: 0;
+}
+
+.pickerField {
+  display: grid;
+  gap: var(--spacing-xs);
+}
+
+.pickerField .fieldRow > .field {
+  flex-basis: 7rem;
+}
+
+.pickerField p {
+  margin: 0;
 }

@@ -101,7 +101,7 @@
   --surface-frosted: rgba(30, 30, 30, 0.85);
   --surface-popover: #1f252d;
   --input-bg: var(--bg-secondary);
-  --overlay-backdrop: rgba(5, 8, 12, 0.7);
+  --overlay-backdrop: rgba(5, 8, 12, 0.74);
 
   /* ===== Elevation ===== */
   --shadow: rgba(0, 0, 0, 0.25);

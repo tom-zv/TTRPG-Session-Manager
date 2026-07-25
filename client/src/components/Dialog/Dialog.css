@@ -12,11 +12,16 @@
   animation: dialog-fade-in var(--transition-fast) ease-out;
 }
 
+/* Anchored dialogs leave their surrounding page visible and unblurred. */
+.dialog-overlay:not(:has(> .dialog-container [data-presentation="anchored"])) {
+  backdrop-filter: blur(2px);
+}
+
 /* dialog window */
 .dialog-container {
   position: relative;
-  background: var(--bg-secondary);
-  border: 1px solid var(--border-color);
+  background: var(--surface-popover);
+  border: 1px solid var(--border-color-light);
   border-radius: var(--radius-lg);
   max-width: calc(100vw - 32px);
   max-height: calc(100vh - min(10vh, 72px) - 16px);

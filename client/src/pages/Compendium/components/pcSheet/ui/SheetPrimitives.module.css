@@ -1,0 +1,115 @@
+span.microBadge {
+  font-size: var(--fs-2xs);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.section {
+  display: grid;
+  gap: var(--spacing-sm);
+  min-width: 0;
+}
+
+.sectionHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-xs) var(--spacing-sm);
+}
+
+.sectionHeading {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+}
+
+.sectionAside {
+  margin-inline-start: auto;
+}
+
+.cardRow {
+  display: flex;
+  justify-content: flex-start;
+  align-items: center;
+  gap: var(--spacing-sm);
+  width: 100%;
+  min-height: var(--control-h);
+  padding: var(--spacing-xs) var(--spacing-sm);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--bg-tertiary) 45%, var(--bg-secondary));
+  text-align: start;
+}
+
+.cardRow:enabled:hover {
+  background: var(--bg-hover);
+}
+
+.pipCounter,
+.pipLabel {
+  display: grid;
+  gap: var(--spacing-xs);
+}
+
+.pipLabel {
+  font-weight: var(--fw-semibold);
+}
+
+.pipDetail {
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-regular);
+}
+
+.pipControls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.pipButton {
+  display: grid;
+  place-items: center;
+  width: var(--control-h-sm);
+  min-height: var(--control-h-sm);
+  padding: 0;
+  border-radius: var(--radius-sm);
+}
+
+.pipButton:enabled:hover {
+  background: var(--bg-hover);
+}
+
+.pip {
+  width: 0.7rem;
+  height: 0.7rem;
+  border: 1px solid var(--text-tertiary);
+  border-radius: var(--radius-pill);
+  background: var(--bg-primary);
+}
+
+.pipButton[data-filled="true"] .pip {
+  border-color: var(--accent-text);
+  background: var(--accent-text);
+}
+
+.pipValue {
+  margin-inline-start: var(--spacing-xs);
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+@media (pointer: coarse) {
+  .cardRow,
+  .pipButton {
+    min-height: var(--control-h-lg);
+  }
+
+  .pipButton {
+    width: var(--control-h-lg);
+  }
+}
