@@ -1,9 +1,11 @@
-import { useId, useState } from "react";
+import { createRef, useEffect, useId, useRef, useState, type RefObject } from "react";
 import type { PcCoin } from "shared/DTO/pcSheets/types.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { Button } from "src/components/Button/Button.js";
+import { Popover } from "src/components/Popover/Popover.js";
 import { canRun, usePcSheetAdapter } from "../adapter.js";
 import { CommandNote } from "../CommandNote.js";
+import { SheetSection } from "../ui/SheetPrimitives.js";
 import { useCommand } from "../useCommand.js";
 import styles from "./GearTab.module.css";
 
@@ -30,10 +32,15 @@ function CoinForm({ coin, onClose }: { coin: PcCoin; onClose: () => void }) {
   const command = useCommand();
   const inputId = useId();
   const errorId = useId();
+  const inputRef = useRef<HTMLInputElement>(null);
   const [amount, setAmount] = useState("");
   const [error, setError] = useState<string>();
   const balance = sheet.play.coins[coin];
   const label = coin.toUpperCase();
+
+  useEffect(() => {
+    inputRef.current?.focus();
+  }, []);
 
   const send = async (kind: "addCoin" | "spendCoin") => {
     const value = parseCoinAmount(amount);
@@ -64,8 +71,14 @@ function CoinForm({ coin, onClose }: { coin: PcCoin; onClose: () => void }) {
         void send("addCoin");
       }}
     >
-      <label htmlFor={inputId}>{label} amount</label>
+      <div className={styles.coinFormHeader}>
+        <span className={styles.coinDot} data-coin={coin} aria-hidden="true" />
+        <span>{COIN_NAMES[coin]}</span>
+        <span className={styles.muted}>{balance} {label} held</span>
+      </div>
+      <label htmlFor={inputId} className={styles.fieldLabel}>{label} amount</label>
       <input
+        ref={inputRef}
         id={inputId}
         type="number"
         inputMode="numeric"
@@ -76,50 +89,93 @@ function CoinForm({ coin, onClose }: { coin: PcCoin; onClose: () => void }) {
         aria-describedby={error ? errorId : undefined}
         onChange={event => setAmount(event.target.value)}
       />
-      <Button size="sm" type="submit" variant="primary" disabled={!canRun(context, "addCoin") || command.locked}>Add {label}</Button>
-      <Button size="sm" disabled={!canRun(context, "spendCoin") || command.locked} onClick={() => void send("spendCoin")}>Spend {label}</Button>
-      <Button size="sm" variant="ghost" onClick={onClose}>Done</Button>
+      <div className={styles.formActions}>
+        <Button size="sm" type="submit" variant="primary" disabled={!canRun(context, "addCoin") || command.locked}>Add {label}</Button>
+        <Button size="sm" disabled={!canRun(context, "spendCoin") || command.locked} onClick={() => void send("spendCoin")}>Spend {label}</Button>
+        <Button size="sm" variant="ghost" onClick={onClose}>Done</Button>
+      </div>
       {error && <p id={errorId} className={styles.error} role="alert">{error}</p>}
       <CommandNote command={command} />
     </form>
   );
 }
 
+function CoinTile({ coin, open, popoverId, onToggle, anchorRef }: {
+  coin: PcCoin; open: boolean; popoverId: string; onToggle: () => void; anchorRef?: RefObject<HTMLButtonElement | null>;
+}) {
+  const { sheet } = usePcSheetAdapter();
+  const label = coin.toUpperCase();
+  const body = (
+    <>
+      <span className={styles.coinLabel}><span className={styles.coinDot} data-coin={coin} aria-hidden="true" />{label}</span>
+      <span className={styles.coinValue}>{sheet.play.coins[coin]}</span>
+    </>
+  );
+  if (!anchorRef) return <span className={styles.coin} data-coin={coin}>{body}</span>;
+  return (
+    <button
+      ref={anchorRef}
+      type="button"
+      className={styles.coin}
+      data-coin={coin}
+      aria-haspopup="dialog"
+      aria-expanded={open}
+      aria-controls={open ? popoverId : undefined}
+      aria-label={`${COIN_NAMES[coin]}: ${sheet.play.coins[coin]} ${label}. Add or spend`}
+      onClick={onToggle}
+    >
+      {body}
+    </button>
+  );
+}
+
 /**
  * Five denominations and their GP equivalent (surfaces U10). Choosing a coin opens add/spend for
- * that denomination; amounts are whole numbers and a spend never exceeds the balance.
+ * that denomination in a popover anchored to its tile; amounts are whole numbers and a spend never
+ * exceeds the balance.
  */
 export function Purse() {
   const { sheet, context } = usePcSheetAdapter();
   const [open, setOpen] = useState<PcCoin | null>(null);
+  const popoverId = useId();
+  const [anchors] = useState(() => Object.fromEntries(COINS.map(coin => [coin, createRef<HTMLButtonElement>()])) as Record<PcCoin, RefObject<HTMLButtonElement | null>>);
   const editable = canRun(context, "addCoin") || canRun(context, "spendCoin");
+  // Losing the commands (a host hiding the sheet while a new scope loads) removes the coin
+  // triggers, so the popover closes with them and stays closed until a tile is chosen again.
+  if (open && !editable) setOpen(null);
+  // Escape inside the popover already returns focus to the tile; Done does it here.
+  const close = (returnFocus: boolean) => {
+    const coin = open;
+    setOpen(null);
+    if (returnFocus && coin) anchors[coin].current?.focus();
+  };
   return (
-    <section className={styles.purse} aria-label="Purse">
-      <h3 className={styles.heading}>Purse <span className={styles.total}>{gpEquivalent(sheet.calculated.copperValue)}</span></h3>
+    <SheetSection title="Purse" className={styles.well} aside={<span className={styles.total}>{gpEquivalent(sheet.calculated.copperValue)}</span>}>
       <ul className={styles.coins}>
         {COINS.map(coin => (
           <li key={coin}>
-            {editable ? (
-              <button
-                type="button"
-                className={styles.coin}
-                aria-pressed={open === coin}
-                aria-label={`${COIN_NAMES[coin]}: ${sheet.play.coins[coin]} ${coin.toUpperCase()}. Add or spend`}
-                onClick={() => setOpen(open === coin ? null : coin)}
-              >
-                <span className={styles.coinLabel}>{coin.toUpperCase()}</span>
-                <span className={styles.coinValue}>{sheet.play.coins[coin]}</span>
-              </button>
-            ) : (
-              <span className={styles.coin}>
-                <span className={styles.coinLabel}>{coin.toUpperCase()}</span>
-                <span className={styles.coinValue}>{sheet.play.coins[coin]}</span>
-              </span>
-            )}
+            <CoinTile
+              coin={coin}
+              open={open === coin}
+              popoverId={popoverId}
+              onToggle={() => setOpen(open === coin ? null : coin)}
+              anchorRef={editable ? anchors[coin] : undefined}
+            />
           </li>
         ))}
       </ul>
-      {open && <CoinForm key={open} coin={open} onClose={() => setOpen(null)} />}
-    </section>
+      {open && (
+        <Popover
+          key={open}
+          id={popoverId}
+          label={`${COIN_NAMES[open]} pieces`}
+          anchorRef={anchors[open]}
+          className={styles.coinPopover}
+          onClose={() => setOpen(null)}
+        >
+          <CoinForm coin={open} onClose={() => close(true)} />
+        </Popover>
+      )}
+    </SheetSection>
   );
 }

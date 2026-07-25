@@ -1,41 +1,80 @@
+/* Story tab: identity card, 2×2 roleplay traits and full-width narrative cards. */
+
 .story {
   display: flex;
   flex-direction: column;
   gap: var(--spacing-lg);
-  max-width: 48rem;
+  max-width: 56rem;
+  container-type: inline-size;
 }
 
-.facts {
+/* An elevated sub-card on the sheet surface. */
+.card {
+  min-width: 0;
+  padding: var(--spacing-sm) var(--spacing-md) var(--spacing-md);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--bg-tertiary) 45%, var(--bg-secondary));
+}
+
+.identity {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--spacing-md);
-  margin: 0;
+  gap: var(--spacing-sm) var(--spacing-xl);
 }
 
-.facts dt {
-  color: var(--text-secondary);
-  font-size: var(--fs-sm);
+.traits {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--spacing-sm);
 }
 
-.facts dd {
-  margin: 0;
+@container (min-width: 36rem) {
+  .traits {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
-.section {
+.narrative {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
   min-width: 0;
 }
 
-.sectionHeader {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--spacing-sm);
-  margin-bottom: var(--spacing-xs);
+.label {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
 }
 
-.heading {
-  margin: 0;
-  font-size: var(--fs-md);
+/* The read view; with edit rights it is the click target that opens the editor. */
+.display {
+  margin-inline: calc(-1 * var(--spacing-xs));
+  padding: 0.15rem var(--spacing-xs);
+  border-radius: var(--radius-sm);
+  cursor: text;
+}
+
+.display:hover {
+  background: var(--bg-hover);
+}
+
+.display:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.short {
   font-weight: var(--fw-semibold);
 }
 
@@ -52,22 +91,43 @@
 }
 
 .placeholder {
+  color: var(--text-tertiary);
+  font-size: var(--fs-sm);
+}
+
+.display[data-empty="true"] {
+  cursor: pointer;
+}
+
+.empty {
   margin: 0;
   color: var(--text-tertiary);
-  font-style: italic;
 }
 
 .form {
   display: flex;
   flex-direction: column;
-  gap: var(--spacing-sm);
+  gap: var(--spacing-xs);
 }
 
-.textarea {
+/* Borderless, in the reading font, so opening the editor does not move the text. */
+.input {
   width: 100%;
-  min-height: 6rem;
-  resize: vertical;
+  margin-inline: calc(-1 * var(--spacing-xs));
+  padding: 0.15rem var(--spacing-xs);
+  border: none;
+  border-bottom: 1px solid var(--selected-border);
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  background: var(--bg-primary);
+  color: inherit;
   font: inherit;
+  line-height: inherit;
+  resize: none;
+  overflow: hidden;
+}
+
+.field[data-short="true"] .input {
+  min-width: 12rem;
 }
 
 .error {
@@ -79,5 +139,13 @@
 .actions {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--spacing-sm);
+  gap: var(--spacing-xs);
+}
+
+@media (pointer: coarse) {
+  .display,
+  .actions button,
+  .field[data-short="true"] .input {
+    min-height: var(--control-h-lg);
+  }
 }

@@ -1,37 +1,112 @@
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { PcStory } from "shared/DTO/pcSheets/types.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { Button } from "src/components/Button/Button.js";
 import { usePcSheetAdapter } from "../adapter.js";
 import { CommandNote } from "../CommandNote.js";
+import { SheetSection } from "../ui/SheetPrimitives.js";
 import { useCommand } from "../useCommand.js";
 import styles from "./StoryTab.module.css";
 
 type StoryField = keyof PcStory;
+type FieldSpec = { field: StoryField; label: string; short?: boolean; rows?: number };
 
-const FIELDS: { field: StoryField; label: string; short?: boolean }[] = [
-  { field: "appearance", label: "Appearance" },
+const IDENTITY: FieldSpec[] = [
   { field: "alignment", label: "Alignment", short: true },
+  { field: "appearance", label: "Appearance", rows: 3 },
+];
+const TRAITS: FieldSpec[] = [
   { field: "personality", label: "Personality" },
   { field: "ideals", label: "Ideals" },
   { field: "bonds", label: "Bonds" },
   { field: "flaws", label: "Flaws" },
-  { field: "allies", label: "Allies & organizations" },
-  { field: "backstory", label: "Backstory" },
-  { field: "notes", label: "Notes" },
 ];
+const NARRATIVE: FieldSpec[] = [
+  { field: "backstory", label: "Backstory", rows: 6 },
+  { field: "allies", label: "Allies & organizations" },
+  { field: "notes", label: "Notes", rows: 6 },
+];
+const FIELDS = [...IDENTITY, ...TRAITS, ...NARRATIVE];
 
 const paragraphs = (text: string) => text.split(/\n\s*\n/).map(part => part.trim()).filter(Boolean);
+const titleCase = (text: string) => text.replace(/\b\p{L}/gu, letter => letter.toLocaleUpperCase());
 
-function StorySection({ field, label, short, canEdit }: { field: StoryField; label: string; short?: boolean; canEdit: boolean }) {
+function useStored(field: StoryField) {
+  const { sheet } = usePcSheetAdapter();
+  return sheet.build.story[field] ?? (field === "alignment" ? sheet.entity.alignment : "") ?? "";
+}
+
+/**
+ * Each field saves independently against the current build revision at submit time.
+ * A refused save keeps the draft open.
+ */
+function StoryText({ field, label, short, rows = 3, canEdit, className }: FieldSpec & { canEdit: boolean; className?: string }) {
   const { sheet, saveBuild } = usePcSheetAdapter();
   const command = useCommand();
+  const stored = useStored(field);
   const headingId = useId();
   const inputId = useId();
+  const textId = useId();
   const errorId = useId();
-  const editButton = useRef<HTMLButtonElement>(null);
+  const displayRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement & HTMLInputElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
   const [draft, setDraft] = useState<string | null>(null);
-  const stored = sheet.build.story[field] ?? (field === "alignment" ? sheet.entity.alignment : "") ?? "";
+  const returnFocus = useRef(false);
+  const editing = draft !== null;
+
+  // Closing the editor hands focus back to the text it replaced.
+  useEffect(() => {
+    if (!editing && returnFocus.current) {
+      returnFocus.current = false;
+      displayRef.current?.focus();
+    }
+  }, [editing]);
+
+  // Open, the field takes focus with the caret at the end of its text.
+  useEffect(() => {
+    if (!editing) return;
+    const input = inputRef.current;
+    if (!input) return;
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+  }, [editing]);
+
+  const close = () => {
+    returnFocus.current = true;
+    setDraft(null);
+  };
+  const cancel = () => {
+    command.dismiss();
+    close();
+  };
+  const cancelRef = useRef(cancel);
+  useEffect(() => {
+    cancelRef.current = cancel;
+  });
+
+  // Escape cancels from anywhere in the open editor, its Save and Cancel buttons included. A
+  // native listener, because the form element cannot take a React key handler under jsx-a11y.
+  useEffect(() => {
+    const form = formRef.current;
+    if (!editing || !form) return;
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault();
+      event.stopPropagation();
+      cancelRef.current();
+    };
+    form.addEventListener("keydown", onKey);
+    return () => form.removeEventListener("keydown", onKey);
+  }, [editing]);
+
+  // A textarea grows with its text instead of scrolling it.
+  useLayoutEffect(() => {
+    const input = inputRef.current;
+    if (!input || short || !editing) return;
+    input.style.height = "auto";
+    if (input.scrollHeight > 0) input.style.height = `${input.scrollHeight}px`;
+  });
 
   if (!canEdit && !stored.trim()) return null;
 
@@ -39,28 +114,52 @@ function StorySection({ field, label, short, canEdit }: { field: StoryField; lab
     ? command.note.issues.filter(issue => issue.path === "" || issue.path.endsWith(field) || issue.path.includes(`story.${field}`))
     : [];
 
-  const cancel = () => {
-    setDraft(null);
-    command.dismiss();
-    requestAnimationFrame(() => editButton.current?.focus());
+  const open = () => {
+    if (canEdit && !editing) setDraft(stored);
+  };
+  const onDisplayKey = (event: KeyboardEvent) => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    open();
+  };
+  const onEditorKey = (event: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+      event.preventDefault();
+      event.currentTarget.form?.requestSubmit();
+    }
   };
 
+  const text = short ? titleCase(stored.trim()) : stored.trim();
+  const display = !text ? (
+    <span className={styles.placeholder}>+ Add {label.toLocaleLowerCase()}</span>
+  ) : short ? (
+    <span id={textId} className={styles.short}>{text}</span>
+  ) : (
+    <div id={textId} className={styles.text}>{paragraphs(text).map((part, index) => <p key={index}>{part}</p>)}</div>
+  );
+
   return (
-    <section className={styles.section} aria-labelledby={headingId}>
-      <div className={styles.sectionHeader}>
-        <h3 id={headingId} className={styles.heading}>{label}</h3>
-        {canEdit && draft === null && (
-          <Button ref={editButton} size="sm" variant="ghost" onClick={() => setDraft(stored)} aria-label={`Edit ${label}`}>
-            Edit
-          </Button>
-        )}
-      </div>
-      {draft === null ? (
-        stored.trim() ? (
-          <div className={styles.text}>{paragraphs(stored).map((text, index) => <p key={index}>{text}</p>)}</div>
-        ) : <p className={styles.placeholder}>Not written yet.</p>
+    <section className={`${styles.field} ${className ?? ""}`} aria-labelledby={headingId} data-short={short || undefined}>
+      <h4 id={headingId} className={styles.label}>{label}</h4>
+      {!editing ? (
+        canEdit ? (
+          <div
+            ref={displayRef}
+            role="button"
+            tabIndex={0}
+            className={styles.display}
+            data-empty={!text || undefined}
+            aria-label={`Edit ${label}`}
+            aria-describedby={text ? textId : undefined}
+            onClick={open}
+            onKeyDown={onDisplayKey}
+          >
+            {display}
+          </div>
+        ) : display
       ) : (
         <form
+          ref={formRef}
           className={styles.form}
           onSubmit={async event => {
             event.preventDefault();
@@ -71,32 +170,34 @@ function StorySection({ field, label, short, canEdit }: { field: StoryField; lab
               }),
               { describe: () => `${label} saved.`, current: () => "Your text is still in the editor." },
             );
-            if (outcome?.kind === "ok") {
-              setDraft(null);
-              requestAnimationFrame(() => editButton.current?.focus());
-            }
+            if (outcome?.kind === "ok") close();
           }}
         >
           <label htmlFor={inputId} className="visually-hidden">{label}</label>
           {short ? (
             <input
+              ref={inputRef}
               id={inputId}
+              className={styles.input}
               value={draft}
               maxLength={PC_LIMITS.label}
               aria-invalid={issues.length > 0 || undefined}
               aria-describedby={issues.length > 0 ? errorId : undefined}
               onChange={event => setDraft(event.target.value)}
+              onKeyDown={onEditorKey}
             />
           ) : (
             <textarea
+              ref={inputRef}
               id={inputId}
-              className={styles.textarea}
+              className={styles.input}
               value={draft}
-              rows={field === "backstory" || field === "notes" ? 8 : 4}
+              rows={rows}
               maxLength={PC_LIMITS.text}
               aria-invalid={issues.length > 0 || undefined}
               aria-describedby={issues.length > 0 ? errorId : undefined}
               onChange={event => setDraft(event.target.value)}
+              onKeyDown={onEditorKey}
             />
           )}
           {issues.length > 0 && (
@@ -105,7 +206,7 @@ function StorySection({ field, label, short, canEdit }: { field: StoryField; lab
           {command.note?.kind !== "invalid" && <CommandNote command={command} />}
           <div className={styles.actions}>
             <Button type="submit" variant="primary" size="sm" disabled={command.locked} loading={command.pending}>Save</Button>
-            <Button size="sm" onClick={cancel}>Cancel</Button>
+            <Button size="sm" variant="ghost" onClick={cancel}>Cancel</Button>
           </div>
         </form>
       )}
@@ -113,22 +214,41 @@ function StorySection({ field, label, short, canEdit }: { field: StoryField; lab
   );
 }
 
-/** Story: identity and authored text; each section edits separately (step 06 Work 6). */
+/** Story: identity, roleplay traits and narrative; each field edits in place and saves on its own. */
 export function StoryTab() {
   const { sheet, context } = usePcSheetAdapter();
   const canEdit = context.capabilities.editBuild;
   const size = sheet.entity.size;
-  const anyText = FIELDS.some(({ field }) => (sheet.build.story[field] ?? "").trim()) || !!sheet.entity.alignment;
+  const has = (spec: FieldSpec) => !!(sheet.build.story[spec.field] ?? (spec.field === "alignment" ? sheet.entity.alignment : ""))?.trim();
+  const shows = (specs: FieldSpec[]) => canEdit || specs.some(has);
+  const anyText = FIELDS.some(has);
   return (
     <div className={styles.story}>
-      <dl className={styles.facts}>
-        <div>
-          <dt>Size</dt>
-          <dd>{size.charAt(0).toUpperCase() + size.slice(1)}</dd>
+      <SheetSection title="Identity" className={styles.card}>
+        <div className={styles.identity}>
+          <section className={styles.field} data-short aria-label="Size">
+            <h4 className={styles.label}>Size</h4>
+            <span className={styles.short}>{size.charAt(0).toUpperCase() + size.slice(1)}</span>
+          </section>
+          <StoryText {...IDENTITY[0]} canEdit={canEdit} />
         </div>
-      </dl>
-      {!canEdit && !anyText && <p className={styles.placeholder}>No story written yet.</p>}
-      {FIELDS.map(entry => <StorySection key={entry.field} {...entry} canEdit={canEdit} />)}
+        <StoryText {...IDENTITY[1]} canEdit={canEdit} />
+      </SheetSection>
+      {!canEdit && !anyText && <p className={styles.empty}>No story written yet.</p>}
+      {shows(TRAITS) && (
+        <SheetSection title="Roleplay traits">
+          <div className={styles.traits}>
+            {TRAITS.map(spec => <StoryText key={spec.field} {...spec} canEdit={canEdit} className={styles.card} />)}
+          </div>
+        </SheetSection>
+      )}
+      {shows(NARRATIVE) && (
+        <SheetSection title="Narrative">
+          <div className={styles.narrative}>
+            {NARRATIVE.map(spec => <StoryText key={spec.field} {...spec} canEdit={canEdit} className={styles.card} />)}
+          </div>
+        </SheetSection>
+      )}
     </div>
   );
 }

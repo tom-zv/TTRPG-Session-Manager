@@ -1,4 +1,4 @@
-/* Gear tab: purse, attunement and carried rows. */
+/* Gear tab: purse, attunement slots and carried rows. */
 
 .gear {
   display: flex;
@@ -7,23 +7,28 @@
   min-width: 0;
 }
 
-.purse,
-.section {
-  min-width: 0;
-  padding: var(--spacing-md);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-md);
-  background: var(--bg-secondary);
+/* Purse and Attunement side by side once the sheet has room; stacked on compact. */
+.top {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--spacing-md);
+  align-items: start;
 }
 
-.heading {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--spacing-xs) var(--spacing-sm);
-  margin: 0 0 var(--spacing-sm);
-  font-size: var(--fs-md);
-  font-weight: var(--fw-semibold);
+.gear:not([data-layout="compact"]) .top {
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+}
+
+/* A tonal well: one step up from the sheet, without a heavy outline. */
+.well {
+  padding: var(--spacing-sm) var(--spacing-md) var(--spacing-md);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--bg-tertiary) 45%, var(--bg-secondary));
+}
+
+.carried {
+  min-width: 0;
 }
 
 .total,
@@ -33,13 +38,11 @@
   font-weight: var(--fw-regular);
 }
 
-.sectionHeader {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--spacing-sm);
+.muted {
+  margin: 0;
 }
+
+/* Purse */
 
 .coins {
   display: grid;
@@ -50,41 +53,195 @@
   list-style: none;
 }
 
+/* Metallic tints per denomination, as a top edge and a dot. */
+[data-coin="cp"] { --coin-metal: #c27c4e; }
+[data-coin="sp"] { --coin-metal: #b8c0c8; }
+[data-coin="ep"] { --coin-metal: #c9c08a; }
+[data-coin="gp"] { --coin-metal: #e0b84f; }
+[data-coin="pp"] { --coin-metal: #a9c7d6; }
+
 .coin {
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
+  gap: 0.15rem;
   width: 100%;
   min-height: var(--control-h-lg);
   padding: var(--spacing-xs);
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-subtle);
+  border-top: 2px solid color-mix(in srgb, var(--coin-metal) 70%, transparent);
   border-radius: var(--radius-sm);
   background: var(--bg-primary);
+  color: var(--text-primary);
 }
 
 button.coin:hover {
   background: var(--bg-hover);
 }
 
-.coin[aria-pressed="true"] {
+.coin[aria-expanded="true"] {
   border-color: var(--selected-border);
+  border-top-color: var(--coin-metal);
   background: var(--selected-bg);
 }
 
 .coinLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
   color: var(--text-secondary);
   font-size: var(--fs-xs);
   font-weight: var(--fw-semibold);
+  letter-spacing: 0.04em;
+}
+
+.coinDot {
+  flex: none;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: var(--radius-pill);
+  background: radial-gradient(circle at 35% 35%, color-mix(in srgb, var(--coin-metal) 40%, white), var(--coin-metal) 70%);
 }
 
 .coinValue {
+  font-size: var(--fs-md);
   font-weight: var(--fw-semibold);
+  font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
 
-.coinForm,
-.inlineForm,
+.coinPopover {
+  width: min(18rem, calc(100vw - 1rem));
+}
+
+.coinForm {
+  display: grid;
+  gap: var(--spacing-xs);
+}
+
+.coinFormHeader {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  font-weight: var(--fw-semibold);
+}
+
+.coinFormHeader .muted {
+  margin-inline-start: auto;
+}
+
+.fieldLabel {
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
+.formActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-xs);
+}
+
+/* Attunement */
+
+.slots {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(7rem, 1fr));
+  gap: var(--spacing-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.slot {
+  display: flex;
+  align-items: center;
+  min-height: var(--control-h);
+  padding: var(--spacing-xs) var(--spacing-sm);
+  border: 1px dashed var(--border-color);
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+
+.slot[data-filled="true"] {
+  border: 1px solid rgba(var(--accent-text-rgb), 0.35);
+  background: rgba(var(--accent-text-rgb), 0.08);
+  font-weight: var(--fw-semibold);
+}
+
+.slot[data-over="true"] {
+  border-color: var(--danger-text);
+}
+
+.slotEmpty {
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+}
+
+/* Carried */
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-xs) var(--spacing-sm);
+}
+
+.search {
+  flex: 1 1 10rem;
+  max-width: 16rem;
+  min-height: var(--control-h-sm);
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-xs);
+}
+
+.chip {
+  min-height: var(--control-h-sm);
+  padding: 0 var(--spacing-sm);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+}
+
+.chip:hover {
+  background: var(--bg-hover);
+}
+
+.chip[aria-pressed="true"] {
+  border-color: var(--selected-border);
+  background: var(--selected-bg);
+  color: var(--text-primary);
+}
+
+.rows {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  padding: var(--spacing-sm) 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.row:last-child {
+  border-bottom: none;
+}
+
 .rowLine,
+.inlineForm,
 .rowActions {
   display: flex;
   flex-wrap: wrap;
@@ -92,50 +249,47 @@ button.coin:hover {
   gap: var(--spacing-xs) var(--spacing-sm);
 }
 
-.coinForm,
-.inlineForm {
-  margin-top: var(--spacing-sm);
+.rowName {
+  font-weight: var(--fw-semibold);
+  overflow-wrap: anywhere;
 }
 
-.coinForm input,
+.quantity {
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.rowControls {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  margin-inline-start: auto;
+}
+
+.notes {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
+.inlineForm {
+  padding: var(--spacing-sm);
+  border-radius: var(--radius-sm);
+  background: var(--bg-primary);
+}
+
 .inlineForm input[type="number"] {
   width: 7rem;
+}
+
+.inlineForm select {
+  width: auto;
 }
 
 .rowActions > button {
   max-width: 100%;
   white-space: normal;
-}
-
-.rows,
-.inlineList {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-sm);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.inlineList {
-  flex-flow: row wrap;
-}
-
-.row {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-xs);
-  padding-bottom: var(--spacing-sm);
-  border-bottom: 1px solid var(--border-subtle);
-}
-
-.row p {
-  margin: 0;
-}
-
-.rowName {
-  font-weight: var(--fw-semibold);
-  overflow-wrap: anywhere;
 }
 
 .checkRow {
@@ -151,12 +305,6 @@ button.coin:hover {
   font-size: var(--fs-sm);
 }
 
-.charges {
-  display: grid;
-  justify-items: start;
-  gap: 0.4rem;
-}
-
 .chargeField {
   display: flex;
   flex-wrap: wrap;
@@ -166,4 +314,28 @@ button.coin:hover {
 
 .chargeField input {
   width: 5rem;
+}
+
+@media (pointer: coarse) {
+  .chip,
+  .search,
+  .editToggle,
+  .rowControls button,
+  .rowActions button,
+  .inlineForm button,
+  .inlineForm input:not([type="checkbox"]),
+  .inlineForm select,
+  .coinForm button,
+  .coinForm input {
+    min-height: var(--control-h-lg);
+  }
+
+  /* The row's "⋮" trigger is a fixed 2rem circle; its items are short text rows. */
+  .rowControls [aria-haspopup="menu"] {
+    min-width: var(--control-h-lg);
+  }
+
+  .checkRow {
+    min-height: var(--control-h-lg);
+  }
 }
