@@ -17,6 +17,58 @@
   background: linear-gradient(112deg, color-mix(in srgb, var(--accent-primary) 14%, var(--bg-secondary)), var(--bg-secondary) 80%);
 }
 
+.hero {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-md);
+  min-width: 0;
+}
+
+.heroText {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.portrait {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 56px;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--accent-primary) 40%, var(--border-color));
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--accent-primary) 22%, var(--bg-primary));
+  box-shadow: 0 1px 3px rgb(0 0 0 / 25%);
+}
+
+.portrait[data-size="quick"] {
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-md);
+}
+
+.portrait img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.monogram {
+  color: var(--accent-text);
+  font-size: var(--fs-lg);
+  font-weight: var(--fw-semibold);
+  letter-spacing: 0.04em;
+}
+
+.portrait[data-size="quick"] .monogram {
+  font-size: var(--fs-sm);
+}
+
 .titleRow {
   display: flex;
   flex-wrap: wrap;
@@ -37,29 +89,104 @@
   outline-offset: 2px;
 }
 
+/* Level · XP · classes · species · background, separated by quiet dots. */
 .identity {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px var(--spacing-sm);
   margin: 0;
   color: var(--text-secondary);
+  font-size: var(--fs-sm);
   overflow-wrap: anywhere;
 }
 
+.identity > * + *::before {
+  content: "·";
+  margin-right: var(--spacing-sm);
+  color: var(--text-tertiary);
+}
+
+.level {
+  color: var(--text-primary);
+  font-weight: var(--fw-semibold);
+}
+
+.identityPart {
+  min-width: 0;
+}
+
+.xpChip {
+  font-variant-numeric: tabular-nums;
+}
+
+.xpButton {
+  padding: 0 var(--spacing-xs);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.xpButton:hover,
+.xpButton[aria-expanded="true"] {
+  border-color: var(--border-subtle);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+}
+
+.xpButton:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.xpPopover {
+  width: min(17rem, calc(100vw - 1rem));
+}
+
+.xpForm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+}
+
+.xpForm label {
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+}
+
+.popoverActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--spacing-xs);
+}
+
+/* HP takes the hero column; the other stats are recessed tiles. */
 .vitals {
   display: grid;
-  grid-template-columns: 1.6fr repeat(4, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1.8fr) repeat(4, minmax(0, 1fr));
   gap: var(--spacing-sm);
   margin: 0;
 }
 
 .vital {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
   min-width: 0;
   padding: var(--spacing-xs) var(--spacing-sm);
-  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
   background: var(--bg-primary);
 }
 
 .vital dt {
   color: var(--text-secondary);
   font-size: var(--fs-xs);
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
 }
 
 .vital dd {
@@ -74,26 +201,127 @@
 
 .vitalNote {
   display: block;
+  overflow: hidden;
   color: var(--text-secondary);
   font-size: var(--fs-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.vitalButton {
+.hpVital {
+  --hp-tone: var(--success);
+
+  position: relative;
   padding: 0;
+  border-color: color-mix(in srgb, var(--hp-tone) 35%, var(--border-subtle));
+  background: color-mix(in srgb, var(--hp-tone) 7%, var(--bg-primary));
+}
+
+.hpVital[data-health="wounded"] {
+  --hp-tone: var(--warning);
+}
+
+.hpVital[data-health="critical"] {
+  --hp-tone: var(--danger);
+}
+
+.hpVital dt {
+  padding: var(--spacing-xs) var(--spacing-sm) 0;
+}
+
+.hpButton,
+.hpStatic {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  width: 100%;
+  padding: 0 var(--spacing-sm) var(--spacing-sm);
+  text-align: left;
+}
+
+/* The whole card is the target: the button's ::after stretches over the card, label included. */
+.hpButton {
+  justify-content: flex-start;
+  align-items: stretch;
   border: 0;
-  border-bottom: 1px dotted var(--text-secondary);
+  border-radius: 0;
   background: none;
   color: var(--text-primary);
-  font-size: var(--fs-lg);
-  font-variant-numeric: tabular-nums;
-  font-weight: var(--fw-semibold);
+  font: inherit;
   cursor: pointer;
 }
 
-.vitalButton:hover,
-.vitalButton[aria-expanded="true"] {
-  border-bottom-style: solid;
-  color: var(--accent-text);
+.hpButton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+.hpVital:has(.hpButton) {
+  transition: background-color 120ms ease, box-shadow 120ms ease;
+}
+
+.hpVital:has(.hpButton:hover),
+.hpVital:has(.hpButton[aria-expanded="true"]) {
+  background: color-mix(in srgb, var(--hp-tone) 13%, var(--bg-primary));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--hp-tone) 60%, transparent);
+}
+
+.hpVital:has(.hpButton:focus-visible) {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.hpButton:focus-visible {
+  outline: none;
+}
+
+.hpNumbers {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.hpValue {
+  font-size: var(--fs-xl);
+  font-weight: var(--fw-bold);
+}
+
+.hpTemp {
+  margin-left: var(--spacing-xs);
+  padding: 0 var(--spacing-xs);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--accent-info) 18%, transparent);
+  color: var(--accent-info);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+}
+
+.hpBar {
+  display: block;
+  height: 6px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--hp-tone) 16%, var(--bg-tertiary));
+}
+
+.hpVital[data-temp] .hpBar {
+  box-shadow: 0 0 0 1px var(--accent-info), 0 0 6px color-mix(in srgb, var(--accent-info) 55%, transparent);
+}
+
+.hpFill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--hp-tone);
+  transition: width 240ms ease, background-color 240ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hpFill,
+  .hpVital:has(.hpButton) {
+    transition: none;
+  }
 }
 
 .chips {
@@ -107,9 +335,11 @@
 
 .chip {
   padding: 2px var(--spacing-sm);
+  border: 1px solid rgba(var(--warning-rgb), 0.35);
   border-radius: var(--radius-pill);
   background: rgba(var(--warning-rgb), 0.14);
-  font-size: var(--fs-sm);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
   overflow-wrap: anywhere;
 }
 
@@ -120,6 +350,14 @@
   gap: var(--spacing-sm);
 }
 
+.rests {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-xs);
+  margin-left: auto;
+}
+
 .control {
   display: inline-flex;
   flex-wrap: wrap;
@@ -127,21 +365,66 @@
   gap: var(--spacing-xs);
 }
 
+/* Heroic Inspiration: a quiet outline pill, warm gold when held. */
+.inspiration {
+  --inspiration-gold: #e0a526;
+
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  min-height: var(--control-h-sm);
+  padding: 0 var(--spacing-md);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-pill);
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+  cursor: pointer;
+  transition: background-color 150ms ease, border-color 150ms ease, box-shadow 150ms ease, color 150ms ease;
+}
+
+.inspiration:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--inspiration-gold) 60%, var(--border-color));
+  color: var(--text-primary);
+}
+
+.inspiration[aria-pressed="true"] {
+  border-color: var(--inspiration-gold);
+  background: color-mix(in srgb, var(--inspiration-gold) 20%, transparent);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--inspiration-gold) 40%, transparent);
+  color: color-mix(in srgb, var(--inspiration-gold) 70%, var(--text-primary));
+}
+
+.inspirationStar {
+  color: var(--text-tertiary);
+}
+
+.inspiration[aria-pressed="true"] .inspirationStar {
+  color: var(--inspiration-gold);
+}
+
+.inspiration:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.inspiration:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .inspiration {
+    transition: none;
+  }
+}
+
 .reason {
   margin: 0;
   color: var(--text-secondary);
   font-size: var(--fs-sm);
-}
-
-.inlineForm {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--spacing-xs) var(--spacing-sm);
-}
-
-.inlineForm input {
-  width: 8rem;
 }
 
 .notice {
@@ -197,64 +480,143 @@
   color: var(--text-secondary);
 }
 
-/* Vitals editor */
-.vitalsForm {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
-  gap: var(--spacing-sm);
-  padding: var(--spacing-sm);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-md);
-  background: var(--bg-primary);
-}
-
-.vitalsField {
+/* Vitals popover, anchored to the HP card */
+.vitalsPopover {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--spacing-xs) var(--spacing-sm);
-  min-width: 0;
-  margin: 0;
-  padding: var(--spacing-xs) var(--spacing-sm) var(--spacing-sm);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
+  flex-direction: column;
+  gap: var(--spacing-md);
+  width: min(24rem, calc(100vw - 1rem));
+  padding: var(--spacing-sm) var(--spacing-md) var(--spacing-md);
 }
 
-.vitalsField legend {
+.vitalsTitleRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: calc(-1 * var(--spacing-xs));
+}
+
+.vitalsTitle {
   font-weight: var(--fw-semibold);
 }
 
-.vitalsField input[type="number"] {
-  width: 6rem;
-}
-
-.vitalsField input:not([type]) {
-  min-width: 0;
-  flex: 1 1 8rem;
-}
-
-.inlineActions,
-.inlineFields {
+.vitalsSection {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  min-width: 0;
+}
+
+.vitalsHeading {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.hpAdjust {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+}
+
+.amountInput {
+  flex: 1 1 4.5rem;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.damageButton {
+  border-color: rgba(var(--danger-rgb), 0.45);
+  background: rgba(var(--danger-rgb), 0.14);
+  color: var(--danger-text);
+}
+
+.damageButton:hover:not(:disabled) {
+  background: rgba(var(--danger-rgb), 0.24);
+}
+
+.healButton {
+  border-color: rgba(var(--success-rgb), 0.45);
+  background: rgba(var(--success-rgb), 0.14);
+  color: var(--success);
+}
+
+.healButton:hover:not(:disabled) {
+  background: rgba(var(--success-rgb), 0.24);
+}
+
+/* Label · stepper · Set, one aligned row per value; a note spans the row below it. */
+.stepperGrid {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--spacing-xs) var(--spacing-sm);
+}
+
+.stepperLabel {
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
+.stepper {
+  max-width: 7rem;
+}
+
+.stepperNote {
+  grid-column: 1 / -1;
+}
+
+.stepperNote:empty {
+  display: none;
 }
 
 .chipList {
   display: flex;
   flex-wrap: wrap;
   gap: var(--spacing-xs);
-  width: 100%;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.muted {
-  margin: 0;
-  color: var(--text-secondary);
+.conditionChip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  padding: 0 0 0 var(--spacing-sm);
+  border: 1px solid rgba(var(--warning-rgb), 0.35);
+  border-radius: var(--radius-pill);
+  background: rgba(var(--warning-rgb), 0.14);
   font-size: var(--fs-sm);
+}
+
+.conditionExpiry {
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+}
+
+.chipRemove {
+  border-radius: var(--radius-pill);
+}
+
+.conditionAdd {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+}
+
+.conditionName {
+  flex: 1 1 6rem;
+  min-width: 0;
+}
+
+.conditionEnds {
+  flex: 0 1 auto;
+  width: auto;
+  min-width: 0;
 }
 
 /* The quick header shows only HP and AC. */
@@ -276,12 +638,53 @@
   .vitals {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+
+  .rests {
+    margin-left: 0;
+  }
 }
 
 @media (pointer: coarse) {
   .tab,
-  .vitalButton {
+  .hpButton,
+  .xpButton,
+  .inspiration,
+  .rests button,
+  .xpForm button,
+  .xpForm input,
+  .vitalsPopover button,
+  .amountInput,
+  .stepper input,
+  .conditionName,
+  .conditionEnds {
     min-height: var(--control-h-lg);
+  }
+
+  /* Icon-only close and remove buttons, and the stepper's +/-, get a full square target. */
+  .vitalsPopover button {
+    min-width: var(--control-h-lg);
+  }
+
+  /* The reused stepper lays + and - side by side, so each reaches the floor without doubling the row. */
+  .stepper {
+    grid-template-columns: minmax(2.5rem, 1fr) auto;
+    max-width: 10rem;
+  }
+
+  .stepper > span {
+    grid-template-rows: none;
+    grid-template-columns: repeat(2, var(--control-h-lg));
+  }
+
+  .stepper > span > button,
+  .stepper > span > button:first-child {
+    border-bottom: 1px solid var(--border-color);
+    border-radius: 0;
+  }
+
+  .stepper > span > button:last-child {
+    border-start-end-radius: 6px;
+    border-end-end-radius: 6px;
   }
 }
 

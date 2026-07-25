@@ -3,6 +3,7 @@ import { userEvent } from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
+import type { PcConditionId } from "shared/DTO/pcSheets/types.js";
 import type { PcSheetFocus, PcSheetTab, PcCommandOutcome } from "./adapter.js";
 import { PcSheetFrame, type PcSheetFrameProps } from "./PcSheetFrame.js";
 import { BOUND_ENCOUNTER_NAME, boundNeris, nerisVoss, reprojectSheet } from "./testSupport/fixtures.js";
@@ -86,23 +87,123 @@ describe("PcSheetFrame while bound to an encounter", () => {
 });
 
 describe("PcSheetFrame play-state commands", () => {
-  test("Set XP sends one play command", async () => {
+  test("the XP chip opens an anchored editor that sends one play command and returns focus", async () => {
     const user = userEvent.setup();
     const { recorder } = renderFrame();
-    await user.click(screen.getByRole("button", { name: "Set XP" }));
-    const input = screen.getByLabelText("Experience points");
+    expect(screen.queryByRole("button", { name: "Set XP" })).not.toBeInTheDocument();
+    const chip = screen.getByRole("button", { name: "Experience 14,000 XP. Edit experience points" });
+    await user.click(chip);
+    const editor = screen.getByRole("dialog", { name: "Edit experience points" });
+    expect(chip).toHaveAttribute("aria-controls", editor.id);
+    const input = within(editor).getByLabelText("Experience points");
+    expect(input).toHaveFocus();
     await user.clear(input);
     await user.type(input, "14500");
-    await user.click(screen.getByRole("button", { name: "Save XP" }));
-    await waitFor(() => expect(screen.getByText(/14,500 XP/)).toBeInTheDocument());
+    await user.click(within(editor).getByRole("button", { name: "Save XP" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /experience 14,500 xp/i })).toBeInTheDocument());
+    expect(screen.queryByRole("dialog", { name: "Edit experience points" })).not.toBeInTheDocument();
+    expect(chip).toHaveFocus();
     expect(recorder.runs).toEqual([{ kind: "setXp", xp: 14500, expected: { play: 12 } }]);
+  });
+
+  test("Escape closes the XP editor without sending anything", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderFrame();
+    const chip = screen.getByRole("button", { name: /edit experience points/i });
+    await user.click(chip);
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Edit experience points" })).not.toBeInTheDocument();
+    expect(chip).toHaveFocus();
+    expect(recorder.runs).toEqual([]);
+  });
+
+  test("HP opens an anchored vitals popover that closes on Escape and on an outside press", async () => {
+    const user = userEvent.setup();
+    renderFrame();
+    const hp = screen.getByRole("button", { name: /hit points 29 \/ 40 \+4 temp\. edit vitals/i });
+    expect(hp).toHaveAttribute("aria-expanded", "false");
+    await user.click(hp);
+    const vitals = screen.getByRole("dialog", { name: "Edit vitals" });
+    expect(hp).toHaveAttribute("aria-expanded", "true");
+    expect(hp).toHaveAttribute("aria-controls", vitals.id);
+    expect(within(vitals).getByLabelText("Amount")).toHaveFocus();
+
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Edit vitals" })).not.toBeInTheDocument();
+    expect(hp).toHaveFocus();
+
+    await user.click(hp);
+    await user.click(screen.getByRole("tab", { name: "Play" }));
+    expect(screen.queryByRole("dialog", { name: "Edit vitals" })).not.toBeInTheDocument();
+  });
+
+  test("an XP save that lands after its editor closed updates the chip without taking focus from vitals", async () => {
+    const user = userEvent.setup();
+    const pending = deferred<PcCommandOutcome>();
+    const { recorder } = renderFrame({}, { run: () => pending.promise });
+    const chip = screen.getByRole("button", { name: /edit experience points/i });
+    await user.click(chip);
+    const input = within(screen.getByRole("dialog", { name: "Edit experience points" })).getByLabelText("Experience points");
+    await user.clear(input);
+    await user.type(input, "14500");
+    await user.keyboard("{Enter}");
+    expect(recorder.runs).toEqual([{ kind: "setXp", xp: 14500, expected: { play: 12 } }]);
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Edit experience points" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /edit vitals/i }));
+    const amount = within(screen.getByRole("dialog", { name: "Edit vitals" })).getByLabelText("Amount");
+    expect(amount).toHaveFocus();
+
+    const saved = reprojectSheet(nerisVoss, { play: { ...nerisVoss.play, xp: 14500 }, revisions: { ...nerisVoss.revisions, play: 13 } });
+    await act(async () => pending.resolve({ kind: "ok", sheet: saved }));
+    expect(screen.getByRole("button", { name: /experience 14,500 xp/i })).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Edit vitals" })).toBeInTheDocument();
+    expect(amount).toHaveFocus();
+  });
+
+  test("closing vitals leaves focus on a pressed control, or on HP when the press had no focus target", async () => {
+    const user = userEvent.setup();
+    renderFrame();
+    const hp = screen.getByRole("button", { name: /edit vitals/i });
+
+    await user.click(hp);
+    await user.click(screen.getByRole("heading", { name: "Neris Voss" }));
+    expect(screen.queryByRole("dialog", { name: "Edit vitals" })).not.toBeInTheDocument();
+    expect(hp).toHaveFocus();
+
+    await user.click(hp);
+    const play = screen.getByRole("tab", { name: "Play" });
+    await user.click(play);
+    expect(screen.queryByRole("dialog", { name: "Edit vitals" })).not.toBeInTheDocument();
+    expect(play).toHaveFocus();
+
+    await user.click(hp);
+    await user.click(within(screen.getByRole("dialog", { name: "Edit vitals" })).getByRole("button", { name: "Close vitals" }));
+    expect(hp).toHaveFocus();
+
+    await user.click(hp);
+    await user.keyboard("{Escape}");
+    expect(hp).toHaveFocus();
+
+    // A later click on plain text, after focus moved on, does not pull focus back to HP.
+    act(() => play.focus());
+    await user.click(screen.getByRole("heading", { name: "Neris Voss" }));
+    expect(hp).not.toHaveFocus();
+  });
+
+  test("the HP card reflects the health band", () => {
+    renderFrame({}, { sheet: reprojectSheet(nerisVoss, { currentHp: 10 }) });
+    const card = screen.getByText("Hit Points").parentElement;
+    expect(card).toHaveAttribute("data-health", "critical");
+    expect(card).toHaveAttribute("data-temp", "true");
   });
 
   test("healing outside a binding sends one HP command with build and play revisions", async () => {
     const user = userEvent.setup();
     const { recorder } = renderFrame();
     await user.click(screen.getByRole("button", { name: /hit points 29 \/ 40 \+4 temp\. edit vitals/i }));
-    const vitals = screen.getByRole("region", { name: "Edit vitals" });
+    const vitals = screen.getByRole("dialog", { name: "Edit vitals" });
     await user.type(within(vitals).getByLabelText("Amount"), "5");
     await user.click(within(vitals).getByRole("button", { name: "Heal" }));
     await waitFor(() => expect(screen.getByRole("button", { name: /hit points 34 \/ 40/i })).toBeInTheDocument());
@@ -113,16 +214,17 @@ describe("PcSheetFrame play-state commands", () => {
     const user = userEvent.setup();
     const { recorder } = renderFrame();
     await user.click(screen.getByRole("button", { name: /edit vitals/i }));
-    const vitals = screen.getByRole("region", { name: "Edit vitals" });
+    const vitals = screen.getByRole("dialog", { name: "Edit vitals" });
 
     await user.type(within(vitals).getByLabelText("New condition"), "Poisoned");
     await user.selectOptions(within(vitals).getByLabelText("Ends on"), "long");
     await user.click(within(vitals).getByRole("button", { name: "Add condition" }));
     await waitFor(() => expect(within(screen.getByRole("list", { name: "Status" })).getByText("Poisoned")).toBeInTheDocument());
 
-    const exhaustion = within(vitals).getByLabelText("Exhaustion level");
-    await user.clear(exhaustion);
-    await user.type(exhaustion, "2");
+    const exhaustion = within(vitals).getByLabelText("Exhaustion");
+    await user.click(within(vitals).getByRole("button", { name: "Increase Exhaustion" }));
+    await user.click(within(vitals).getByRole("button", { name: "Increase Exhaustion" }));
+    expect(exhaustion).toHaveValue("2");
     await user.click(within(vitals).getByRole("button", { name: "Set exhaustion" }));
     await waitFor(() => expect(screen.getByText("Exhaustion 2")).toBeInTheDocument());
 
@@ -213,22 +315,53 @@ describe("PcSheetFrame vitals editor drafts (06-R5)", () => {
       capabilities: { ...nerisVoss.context.capabilities, commands: [...nerisVoss.context.capabilities.commands, "damage"] },
     } }) });
     await user.click(screen.getByRole("button", { name: /edit vitals/i }));
-    const vitals = screen.getByRole("region", { name: "Edit vitals" });
+    const vitals = screen.getByRole("dialog", { name: "Edit vitals" });
     const temp = within(vitals).getByLabelText("Temporary HP");
-    expect(temp).toHaveValue(4);
+    expect(temp).toHaveValue("4");
 
     await user.type(within(vitals).getByLabelText("Amount"), "1");
     await user.click(within(vitals).getByRole("button", { name: "Damage" }));
     await waitFor(() => expect(screen.getByRole("button", { name: /hit points 29 \/ 40 \+3 temp/i })).toBeInTheDocument());
-    expect(temp).toHaveValue(3);
+    expect(temp).toHaveValue("3");
 
-    const exhaustion = within(vitals).getByLabelText("Exhaustion level");
+    const exhaustion = within(vitals).getByLabelText("Exhaustion");
     await user.clear(exhaustion);
     await user.type(exhaustion, "2");
     await user.type(within(vitals).getByLabelText("Amount"), "{Backspace}2");
     await user.click(within(vitals).getByRole("button", { name: "Heal" }));
     await waitFor(() => expect(screen.getByRole("button", { name: /hit points 31 \/ 40/i })).toBeInTheDocument());
-    expect(exhaustion).toHaveValue(2);
+    expect(exhaustion).toHaveValue("2");
+  });
+
+  test("damage, temporary HP and condition removal each send one command", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderFrame({}, { sheet: reprojectSheet(nerisVoss, {
+      play: { ...nerisVoss.play, conditions: [{ id: "poisoned" as PcConditionId, name: "Poisoned", expiresOn: "long" }] },
+      context: {
+        ...nerisVoss.context,
+        capabilities: { ...nerisVoss.context.capabilities, commands: [...nerisVoss.context.capabilities.commands, "damage"] },
+      },
+    }) });
+    await user.click(screen.getByRole("button", { name: /edit vitals/i }));
+    const vitals = screen.getByRole("dialog", { name: "Edit vitals" });
+    await user.type(within(vitals).getByLabelText("Amount"), "6");
+    await user.click(within(vitals).getByRole("button", { name: "Damage" }));
+    await waitFor(() => expect(within(vitals).getByLabelText("Amount")).toHaveValue(null));
+
+    const temp = within(vitals).getByLabelText("Temporary HP");
+    await user.clear(temp);
+    await user.type(temp, "5");
+    await user.click(within(vitals).getByRole("button", { name: "Set temporary HP" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /\+5 temp/i })).toBeInTheDocument());
+
+    await user.click(within(vitals).getByRole("button", { name: "Remove Poisoned" }));
+    await waitFor(() => expect(screen.queryByRole("list", { name: "Status" })).not.toBeInTheDocument());
+
+    expect(recorder.runs).toEqual([
+      { kind: "damage", amount: 6, expected: { build: 3, play: 12 } },
+      { kind: "setTempHp", hp: 5, expected: { play: 13 } },
+      { kind: "setConditions", conditions: [], expected: { play: 14 } },
+    ]);
   });
 
   test("a conflict refreshes an untouched exhaustion field to the returned value", async () => {
@@ -238,14 +371,16 @@ describe("PcSheetFrame vitals editor drafts (06-R5)", () => {
     });
     renderFrame({}, { run: () => ({ kind: "conflict", sheet: elsewhere, reason: "The character has changed." }) });
     await user.click(screen.getByRole("button", { name: /edit vitals/i }));
-    const vitals = screen.getByRole("region", { name: "Edit vitals" });
+    const vitals = screen.getByRole("dialog", { name: "Edit vitals" });
     const temp = within(vitals).getByLabelText("Temporary HP");
     await user.clear(temp);
     await user.type(temp, "6");
-    await user.click(within(vitals).getByRole("button", { name: "Set temporary hp" }));
-    await within(vitals).findByText(/changed elsewhere/i);
-    expect(within(vitals).getByLabelText("Exhaustion level")).toHaveValue(3);
-    expect(temp).toHaveValue(6);
+    await user.click(within(vitals).getByRole("button", { name: "Set temporary HP" }));
+    const note = await within(vitals).findByText(/changed elsewhere/i);
+    expect(note).toHaveTextContent("not applied");
+    expect(note).toHaveTextContent("Temporary HP: 4.");
+    expect(within(vitals).getByLabelText("Exhaustion")).toHaveValue("3");
+    expect(temp).toHaveValue("6");
   });
 });
 

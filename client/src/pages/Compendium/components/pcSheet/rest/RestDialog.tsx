@@ -40,8 +40,11 @@ export function restSelection(kind: PcRestKind, draft: Draft, sheet: PcSheet): P
   };
 }
 
+/** One before → after line; `of` is the capacity, when the value has one. `ends` names an expiring condition. */
+type Change = { label: string; before: number; after: number; of?: number } | { label: string; ends: string };
+
 type Preview =
-  | { ok: true; lines: string[]; healed: number; hpAfter: number }
+  | { ok: true; changes: Change[]; healed: number; hpAfter: number }
   | { ok: false; message: string };
 
 /** Uses step 01's planner on the canonical sheet; the component never applies rest rules itself. */
@@ -55,17 +58,17 @@ function previewRest(sheet: PcSheet, rest: PcRest): Preview {
   const { change } = result;
   const play = change.play ?? sheet.play;
   const after = calculatePcSheet(sheet.entity, sheet.build, play, sheet.inventory.items);
-  const lines: string[] = [];
+  const changes: Change[] = [];
   const hpAfter = change.currentHp ?? sheet.vitals.currentHp;
-  if (hpAfter !== sheet.vitals.currentHp) lines.push(`Hit points: ${sheet.vitals.currentHp} → ${hpAfter} of ${sheet.vitals.maxHp}`);
-  if (play.tempHp !== sheet.play.tempHp) lines.push(`Temporary HP: ${sheet.play.tempHp} → ${play.tempHp}`);
-  if (play.exhaustion !== sheet.play.exhaustion) lines.push(`Exhaustion: ${sheet.play.exhaustion} → ${play.exhaustion}`);
+  if (hpAfter !== sheet.vitals.currentHp) changes.push({ label: "Hit points", before: sheet.vitals.currentHp, after: hpAfter, of: sheet.vitals.maxHp });
+  if (play.tempHp !== sheet.play.tempHp) changes.push({ label: "Temporary HP", before: sheet.play.tempHp, after: play.tempHp });
+  if (play.exhaustion !== sheet.play.exhaustion) changes.push({ label: "Exhaustion", before: sheet.play.exhaustion, after: play.exhaustion });
   for (const pool of sheet.calculated.pools) {
     const next = after.pools.find(entry => entry.id === pool.id);
-    if (next && next.current !== pool.current) lines.push(`${pool.label}: ${pool.current} → ${next.current} of ${pool.capacity}`);
+    if (next && next.current !== pool.current) changes.push({ label: pool.label, before: pool.current, after: next.current, of: pool.capacity });
   }
-  for (const condition of result.rest?.expires ?? []) lines.push(`Ends: ${condition.name}`);
-  return { ok: true, lines, healed: result.rest?.healed ?? 0, hpAfter };
+  for (const condition of result.rest?.expires ?? []) changes.push({ label: "Condition ends", ends: condition.name });
+  return { ok: true, changes, healed: result.rest?.healed ?? 0, hpAfter };
 }
 
 /** Pools where the player chooses how much to recover on this rest (choice or conditional rules). */
@@ -107,29 +110,38 @@ function HitDiceSection({ draft, setDraft, preview }: { draft: Draft; setDraft: 
         return (
           <div key={pool.id} className={styles.poolRow}>
             <span className={styles.poolLabel}>
-              {pool.label} <span className={styles.muted}>{left} of {pool.capacity} left</span>
+              <span className={styles.poolName}>{pool.label}</span>
+              <span className={styles.poolCount}>{left} / {pool.capacity} left</span>
             </span>
-            <label className="visually-hidden" htmlFor={inputId}>Result for {pool.label}</label>
-            <input
-              id={inputId}
-              className={styles.rollInput}
-              type="number"
-              inputMode="numeric"
-              min={1}
-              max={pool.die}
-              step={1}
-              value={text}
-              disabled={disabled}
-              onChange={event => setEntries({ ...entries, [pool.id]: event.target.value })}
-            />
-            <Button size="sm" disabled={disabled || !valid} onClick={() => add(pool, value)}>
-              Add {pool.label} result
-            </Button>
-            {rollDie && pool.die && (
-              <Button size="sm" variant="ghost" disabled={disabled} onClick={() => add(pool, rollDie(pool.die ?? 6))}>
-                Roll d{pool.die}
+            <span className={styles.rollControls}>
+              <label className="visually-hidden" htmlFor={inputId}>Result for {pool.label}</label>
+              <input
+                id={inputId}
+                className={styles.rollInput}
+                type="number"
+                inputMode="numeric"
+                min={1}
+                max={pool.die}
+                step={1}
+                placeholder={pool.die ? `1–${pool.die}` : undefined}
+                value={text}
+                disabled={disabled}
+                onChange={event => setEntries({ ...entries, [pool.id]: event.target.value })}
+                onKeyDown={event => {
+                  if (event.key !== "Enter") return;
+                  event.preventDefault();
+                  if (!disabled && valid) add(pool, value);
+                }}
+              />
+              <Button size="sm" disabled={disabled || !valid} aria-label={`Add ${pool.label} result`} onClick={() => add(pool, value)}>
+                Add
               </Button>
-            )}
+              {rollDie && pool.die && (
+                <Button size="sm" variant="ghost" disabled={disabled} aria-label={`Roll d${pool.die} for ${pool.label}`} onClick={() => add(pool, rollDie(pool.die ?? 6))}>
+                  Roll d{pool.die}
+                </Button>
+              )}
+            </span>
           </div>
         );
       })}
@@ -138,8 +150,8 @@ function HitDiceSection({ draft, setDraft, preview }: { draft: Draft; setDraft: 
           {draft.rolls.map((roll, index) => {
             const pool = hitDice.find(entry => entry.id === roll.poolId);
             return (
-              <li key={index}>
-                d{pool?.die}: {roll.roll}
+              <li key={index} className={styles.rollChip}>
+                <span className={styles.rollDie}>d{pool?.die}</span> {roll.roll}
                 <Button
                   size="sm"
                   variant="ghost"
@@ -170,7 +182,8 @@ function RecoveryChoices({ kind, draft, setDraft }: { kind: PcRestKind; draft: D
         return (
           <div key={pool.id} className={styles.poolRow}>
             <label htmlFor={inputId} className={styles.poolLabel}>
-              {pool.label} <span className={styles.muted}>recover up to {max}</span>
+              <span className={styles.poolName}>{pool.label}</span>
+              <span className={styles.poolCount}>up to {max}</span>
             </label>
             <input
               id={inputId}
@@ -212,7 +225,8 @@ function ArcaneRecoveryChoice({ draft, setDraft }: { draft: Draft; setDraft: (dr
         return (
           <div key={pool.id} className={styles.poolRow}>
             <label htmlFor={inputId} className={styles.poolLabel}>
-              {pool.label} <span className={styles.muted}>{pool.spent} expended</span>
+              <span className={styles.poolName}>{pool.label}</span>
+              <span className={styles.poolCount}>{pool.spent} expended</span>
             </label>
             <input
               id={inputId}
@@ -228,6 +242,30 @@ function ArcaneRecoveryChoice({ draft, setDraft }: { draft: Draft; setDraft: (dr
         );
       })}
     </fieldset>
+  );
+}
+
+function ChangeRow({ change }: { change: Change }) {
+  if ("ends" in change) {
+    return (
+      <li className={styles.change}>
+        <span className={`${styles.changeLabel} ${styles.endsLabel}`}>{change.label}</span>{" "}
+        <span className={styles.changeEnds}>{change.ends}</span>
+      </li>
+    );
+  }
+  const gain = change.after > change.before;
+  return (
+    <li className={styles.change}>
+      <span className={styles.changeLabel}>{change.label}</span>{" "}
+      <span className={styles.changeValue}>
+        <span className={styles.before}>{change.before}</span>
+        <span className={styles.arrow} aria-hidden="true"> → </span>
+        <span className="visually-hidden"> to </span>
+        <span className={gain ? styles.gain : styles.after}>{change.after}</span>
+        {change.of !== undefined && <span className={styles.of}> / {change.of}</span>}
+      </span>
+    </li>
   );
 }
 
@@ -278,9 +316,9 @@ export function RestDialog({ kind, onClose, returnFocusRef }: RestDialogProps) {
         <section className={styles.preview} aria-labelledby={listId}>
           <h3 id={listId} className={styles.previewHeading}>Changes</h3>
           {preview.ok ? (
-            preview.lines.length > 0 ? (
+            preview.changes.length > 0 ? (
               <ul className={styles.changes}>
-                {preview.lines.map(line => <li key={line}>{line}</li>)}
+                {preview.changes.map(change => <ChangeRow key={`${change.label}-${"ends" in change ? change.ends : ""}`} change={change} />)}
               </ul>
             ) : <p className={styles.muted}>Nothing to recover.</p>
           ) : <p className={styles.issue} role="alert">{preview.message}</p>}

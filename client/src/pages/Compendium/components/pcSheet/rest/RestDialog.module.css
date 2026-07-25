@@ -37,13 +37,34 @@
 }
 
 .poolLabel {
-  flex: 1 1 10rem;
+  display: flex;
+  flex: 1 1 9rem;
+  align-items: baseline;
+  gap: var(--spacing-sm);
   min-width: 0;
   overflow-wrap: anywhere;
 }
 
+.poolName {
+  font-weight: var(--fw-semibold);
+}
+
+.poolCount {
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.rollControls {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+}
+
 .rollInput {
-  width: 5rem;
+  width: 4.5rem;
+  font-variant-numeric: tabular-nums;
 }
 
 .check {
@@ -63,27 +84,95 @@
   font-variant-numeric: tabular-nums;
 }
 
-.rollList li {
-  display: flex;
+.rollChip {
+  display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: var(--spacing-xs);
+  padding-left: var(--spacing-sm);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  background: var(--bg-primary);
+  font-weight: var(--fw-semibold);
+}
+
+.rollDie {
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-regular);
 }
 
 .preview {
   padding: var(--spacing-sm) var(--spacing-md);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   background: var(--bg-primary);
 }
 
 .previewHeading {
   margin: 0 0 var(--spacing-xs);
-  font-size: var(--fs-md);
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
 }
 
 .changes {
+  display: flex;
+  flex-direction: column;
   margin: 0;
-  padding-left: 1.1rem;
+  padding: 0;
+  list-style: none;
   font-variant-numeric: tabular-nums;
+}
+
+.change {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--spacing-md);
+  padding: var(--spacing-xs) 0;
+}
+
+.change + .change {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.changeLabel {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.changeValue {
+  flex: none;
+  white-space: nowrap;
+}
+
+.endsLabel {
+  flex: none;
+}
+
+/* A condition name is free text: it wraps on its own line share instead of widening the row (03-R3). */
+.changeEnds {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: end;
+}
+
+.before,
+.of,
+.arrow {
+  color: var(--text-secondary);
+}
+
+.after {
+  font-weight: var(--fw-semibold);
+}
+
+.gain {
+  color: var(--success);
+  font-weight: var(--fw-semibold);
 }
 
 .issue {
@@ -93,12 +182,19 @@
 .actions {
   display: flex;
   flex-wrap: wrap;
+  justify-content: flex-end;
   gap: var(--spacing-sm);
 }
 
 @media (pointer: coarse) {
   .rollInput,
-  .check {
+  .check,
+  .form button,
+  .form input:not([type="checkbox"]) {
     min-height: var(--control-h-lg);
+  }
+
+  .rollChip button {
+    min-width: var(--control-h-lg);
   }
 }

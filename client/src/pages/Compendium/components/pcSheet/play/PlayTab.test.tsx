@@ -294,5 +294,5 @@ test("damage spanning temporary and current HP uses one command and the returned
   await user.click(screen.getByRole("button", { name: "Damage" }));
   expect(recorder.runs).toEqual([{ kind: "damage", amount: 6, expected: { build: sheet.revisions.build, play: sheet.revisions.play } }]);
   expect(await screen.findByRole("button", { name: /Hit points 27.*40.*Edit vitals/ })).toBeVisible();
-  expect(screen.getByRole("spinbutton", { name: "Temporary HP" })).toHaveValue(0);
+  expect(screen.getByRole("textbox", { name: "Temporary HP" })).toHaveValue("0");
 });

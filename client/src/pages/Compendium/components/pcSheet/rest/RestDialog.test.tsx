@@ -12,8 +12,16 @@ beforeEach(() => {
   installLayoutApis();
 });
 
-const renderRest = (sheet: PcSheet) =>
-  renderSheet(<PcSheetFrame layout="wide" tab="play" onTabChange={() => {}} />, { sheet });
+const renderRest = (sheet: PcSheet, rollDie?: (sides: number) => number) =>
+  renderSheet(<PcSheetFrame layout="wide" tab="play" onTabChange={() => {}} />, { sheet, rollDie });
+
+/** The preview's rows as read on screen, e.g. "Hit points 36 → 37 / 40". */
+const changeLines = (dialog: HTMLElement) =>
+  within(within(dialog).getByRole("region", { name: "Changes" })).queryAllByRole("listitem").map(item => {
+    const copy = item.cloneNode(true) as HTMLElement;
+    copy.querySelectorAll(".visually-hidden").forEach(node => node.remove());
+    return (copy.textContent ?? "").replace(/\s+/g, " ").trim();
+  });
 
 // CON 6 (−2): a roll of 1 on a d6 would heal −1 without the 2024 minimum of 1 per die.
 const frailNeris = reprojectSheet(nerisVoss, {
@@ -31,13 +39,12 @@ describe("Short rest", () => {
 
     await user.type(within(dialog).getByLabelText("Result for Wizard d6"), "1");
     await user.click(within(dialog).getByRole("button", { name: "Add Wizard d6 result" }));
-    const changes = within(dialog).getByRole("region", { name: "Changes" });
-    expect(changes).toHaveTextContent("Hit points: 36 → 37 of 40");
+    expect(changeLines(dialog)).toContain("Hit points 36 → 37 / 40");
 
     await user.type(within(dialog).getByLabelText("Result for Warlock d8"), "8");
     await user.click(within(dialog).getByRole("button", { name: "Add Warlock d8 result" }));
-    expect(changes).toHaveTextContent("Hit points: 36 → 40 of 40");
-    expect(changes).toHaveTextContent("Pact Magic (level 1): 1 → 2 of 2");
+    expect(changeLines(dialog)).toContain("Hit points 36 → 40 / 40");
+    expect(changeLines(dialog)).toContain("Pact Magic (level 1) 1 → 2 / 2");
     expect(within(dialog).getByText(/At maximum HP/)).toBeInTheDocument();
     expect(within(dialog).getByLabelText("Result for Wizard d6")).toBeDisabled();
     expect(within(dialog).getByRole("button", { name: "Add Wizard d6 result" })).toBeDisabled();
@@ -68,6 +75,33 @@ describe("Short rest", () => {
     await waitFor(() => expect(shortRest).toHaveFocus());
     expect(recorder.runs).toEqual([]);
   });
+
+  test("Roll dN adds a rolled result, and Arcane Recovery sends the chosen slots with the rest", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderRest(nerisVoss, sides => sides - 1);
+    await user.click(screen.getByRole("button", { name: "Short rest" }));
+    const dialog = screen.getByRole("dialog", { name: "Short rest" });
+
+    await user.click(within(dialog).getByRole("button", { name: "Roll d6 for Wizard d6" }));
+    expect(within(within(dialog).getByRole("list", { name: "Hit Dice results" })).getByRole("listitem")).toHaveTextContent("d6 5");
+
+    const arcane = within(dialog).getByRole("group", { name: "Arcane Recovery (once per long rest)" });
+    await user.clear(within(arcane).getByLabelText(/Level 1 spell slots/));
+    await user.type(within(arcane).getByLabelText(/Level 1 spell slots/), "1");
+    expect(changeLines(dialog)).toContain("Level 1 spell slots 3 → 4 / 4");
+
+    await user.click(within(dialog).getByRole("button", { name: "Finish short rest" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Short rest" })).not.toBeInTheDocument());
+    expect(recorder.runs).toEqual([{
+      kind: "rest",
+      rest: {
+        kind: "short", completed: true,
+        hitDice: [{ poolId: `hd:${NERIS_IDS.wizard}`, roll: 5 }],
+        arcaneRecovery: { classId: NERIS_IDS.wizard, slots: [{ poolId: "slot:1", amount: 1 }] },
+      },
+      expected: { build: 3, play: 12 },
+    }]);
+  });
 });
 
 describe("Long rest", () => {
@@ -79,17 +113,17 @@ describe("Long rest", () => {
     const { recorder } = renderRest(tired);
     await user.click(screen.getByRole("button", { name: "Long rest" }));
     const dialog = screen.getByRole("dialog", { name: "Long rest" });
-    const changes = within(within(dialog).getByRole("region", { name: "Changes" }).querySelector("ul") as HTMLElement)
-      .getAllByRole("listitem").map(item => item.textContent);
-    expect(changes).toEqual([
-      "Hit points: 29 → 40 of 40",
-      "Temporary HP: 4 → 0",
-      "Magical Cunning: 0 → 1 of 1",
-      "Wizard d6: 2 → 4 of 4",
-      "Pact Magic (level 1): 1 → 2 of 2",
-      "Level 1 spell slots: 3 → 4 of 4",
-      "Level 2 spell slots: 1 → 3 of 3",
+    expect(changeLines(dialog)).toEqual([
+      "Hit points 29 → 40 / 40",
+      "Temporary HP 4 → 0",
+      "Magical Cunning 0 → 1 / 1",
+      "Wizard d6 2 → 4 / 4",
+      "Pact Magic (level 1) 1 → 2 / 2",
+      "Level 1 spell slots 3 → 4 / 4",
+      "Level 2 spell slots 1 → 3 / 3",
     ]);
+    // Accessible text reads "to" rather than an arrow.
+    expect(within(dialog).getAllByRole("listitem")[0]).toHaveTextContent(/29\s*→?\s*to\s*40/);
 
     await user.click(within(dialog).getByRole("button", { name: "Finish long rest" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Long rest" })).not.toBeInTheDocument());
