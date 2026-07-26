@@ -169,7 +169,7 @@ describe("encounter quick sheet", () => {
     const sheet = within(panel());
     expect(panel()).toHaveAttribute("aria-modal", "false");
     expect(await sheet.findByRole("button", { name: "Fire Bolt" })).toBeInTheDocument();
-    expect(limitedUses().getByRole("button", { name: "Spend one Magical Cunning use" })).toBeInTheDocument();
+    expect(limitedUses().getByRole("button", { name: "Spend one Magical Cunning use (pip 1)" })).toBeInTheDocument();
     await waitFor(() => expect(sheet.getByRole("heading", { name: "Neris Voss", level: 2 })).toHaveFocus());
     // The board stays mounted underneath.
     expect(within(row("Goblin")).getByLabelText("HP amount")).toHaveValue(7);
@@ -250,9 +250,9 @@ describe("encounter quick sheet", () => {
     const sheet = within(panel());
     await sheet.findByRole("button", { name: "Fire Bolt" });
     expect(limitedUses().getByLabelText("Magical Cunning remaining")).toHaveTextContent("1 / 1");
-    await waitFor(() => expect(limitedUses().getByRole("button", { name: "Spend one Magical Cunning use" })).toBeEnabled());
+    await waitFor(() => expect(limitedUses().getByRole("button", { name: "Spend one Magical Cunning use (pip 1)" })).toBeEnabled());
 
-    await user.click(limitedUses().getByRole("button", { name: "Spend one Magical Cunning use" }));
+    await user.click(limitedUses().getByRole("button", { name: "Spend one Magical Cunning use (pip 1)" }));
     await waitFor(() => expect(limitedUses().getByLabelText("Magical Cunning remaining")).toHaveTextContent("0 / 1"));
     expect(limitedUses().getByText(/Changed elsewhere/)).toBeInTheDocument();
     expect(commands).toEqual([expect.objectContaining({ kind: "spendPool", poolId: NERIS_IDS.magicalCunningPool, amount: 1 })]);
@@ -378,7 +378,7 @@ function OtherSheetReader() {
   const sheet = usePcSheet(playerViewer, NERIS);
   return <p>{sheet.data ? "Other reader has the sheet" : "Other reader is loading"}</p>;
 }
-const spendButton = () => limitedUses().getByRole("button", { name: "Spend one Magical Cunning use" });
+const spendButton = () => limitedUses().getByRole("button", { name: "Spend one Magical Cunning use (pip 1)" });
 
 describe("encounter quick sheet: review fixes", () => {
   test("11-R1: a sheet another reader already holds still opens in the panel", async () => {

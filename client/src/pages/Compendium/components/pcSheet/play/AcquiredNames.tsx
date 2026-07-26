@@ -32,8 +32,9 @@ export function AcquiredNames({ grants, onOpenInFeatures }: AcquiredNamesProps) 
         if (entries.length === 0) return null;
         return (
           <div key={group.label} className={styles.acquiredGroup}>
-            <h4 className={styles.subheading}>
-              {group.label} <span className={styles.count}>{entries.length}</span>
+            <h4 className={styles.groupHeading}>
+              <span>{group.label}</span>
+              <span className={styles.count}>{entries.length}</span>
             </h4>
             <ul className={styles.nameList}>
               {entries.map(grant => (

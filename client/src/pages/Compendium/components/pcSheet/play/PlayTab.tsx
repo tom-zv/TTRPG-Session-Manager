@@ -4,11 +4,13 @@ import type { PcGrantId, PcPoolView, PcRecoveryRule } from "shared/DTO/pcSheets/
 import type { DamageModifier } from "shared/domain/encounters/dnd5e/entity.js";
 import { Button } from "src/components/Button/Button.js";
 import { usePcSheetAdapter, type PcSheetTabChange } from "../adapter.js";
+import { PipCounter } from "../ui/PipCounter.js";
+import { SheetSection } from "../ui/SheetPrimitives.js";
 import type { PcSheetLayout } from "../usePcSheetLayout.js";
 import { AbilitiesAndSaves, ProficientSkillSummary, RankLegend, SKILL_ORDER, SkillList, formatModifier } from "./AbilitiesAndSkills.js";
 import { AcquiredNames, acquiredGrants } from "./AcquiredNames.js";
 import { ActionList } from "./ActionList.js";
-import { chargeCounter, poolCounter, ResourceCounter } from "./ResourceCounter.js";
+import { chargeCounter, poolCounter } from "./ResourceCounter.js";
 import styles from "./PlayTab.module.css";
 
 export type PlayDisclosures = { skills: boolean; features: boolean };
@@ -33,16 +35,6 @@ export function recoveryLabel(rules: PcRecoveryRule[]): string {
     return `${rule.kind === "choice" ? "Up to " : ""}${rule.amount} on ${RECOVERY_LABELS[rule.on]}${rule.condition ? ` (${rule.condition})` : ""}`;
   });
   return parts.join(" · ");
-}
-
-function Section({ title, children, heading }: { title: string; children: ReactNode; heading?: ReactNode }) {
-  const id = useId();
-  return (
-    <section className={styles.section} aria-labelledby={id}>
-      <h3 id={id} className={styles.sectionHeading}>{heading ?? title}</h3>
-      {children}
-    </section>
-  );
 }
 
 function Disclosure({ title, count, open, onToggle, children }: {
@@ -72,6 +64,25 @@ function Disclosure({ title, count, open, onToggle, children }: {
 
 const slotSummary = (pool: PcPoolView) => pool.kind === "pact" ? `Pact L${pool.slotLevel}` : `L${pool.slotLevel}`;
 
+function SlotChip({ pool }: { pool: PcPoolView }) {
+  const label = slotSummary(pool);
+  const showDots = pool.capacity > 0 && pool.capacity <= 8;
+  return (
+    <span className={styles.slotChip} aria-label={`${pool.label}: ${pool.current} of ${pool.capacity} remaining`}>
+      <span className={styles.slotChipLabel}>{label}</span>
+      {showDots ? (
+        <span className={styles.slotDots} aria-hidden="true">
+          {Array.from({ length: pool.capacity }, (_, index) => (
+            <span key={index} className={styles.slotDot} data-filled={index < pool.current} />
+          ))}
+        </span>
+      ) : (
+        <span className={styles.slotChipCount} aria-hidden="true">{pool.current}/{pool.capacity}</span>
+      )}
+    </span>
+  );
+}
+
 function LimitedUses({ variant, onTabChange }: { variant: "full" | "quick"; onTabChange?: PcSheetTabChange }) {
   const { sheet } = usePcSheetAdapter();
   const pools = sheet.calculated.pools;
@@ -85,53 +96,68 @@ function LimitedUses({ variant, onTabChange }: { variant: "full" | "quick"; onTa
   }
   return (
     <>
-      <ul className={styles.plainList}>
-        {counters.map(pool => (
-          <li key={pool.id}>
-            <ResourceCounter label={pool.label} detail={recoveryLabel(pool.recovery)} {...poolCounter(pool.id)} />
-          </li>
-        ))}
-        {charged.map(item => (
-          <li key={item.rowId}>
-            <ResourceCounter label={`${item.name} charges`} detail="Item charges" {...chargeCounter(item.rowId)} />
-          </li>
-        ))}
-      </ul>
+      {(counters.length > 0 || charged.length > 0) && (
+        <ul className={styles.counterList}>
+          {counters.map(pool => (
+            <li key={pool.id} className={styles.counterItem}>
+              <PipCounter label={pool.label} detail={recoveryLabel(pool.recovery)} {...poolCounter(pool.id)} />
+            </li>
+          ))}
+          {charged.map(item => (
+            <li key={item.rowId} className={styles.counterItem}>
+              <PipCounter label={`${item.name} charges`} detail="Item charges" {...chargeCounter(item.rowId)} />
+            </li>
+          ))}
+        </ul>
+      )}
       {variant === "full" && slots.length > 0 && (
         <div className={styles.slotSummary}>
-          <span className={styles.muted}>Spell slots</span>
-          <span>{slots.map(pool => `${slotSummary(pool)} ${pool.current}/${pool.capacity}`).join(" · ")}</span>
-          {onTabChange && <Button size="sm" variant="ghost" onClick={() => onTabChange("spells")}>Open Spells</Button>}
+          <span className={styles.slotSummaryLabel}>Spell slots</span>
+          <div className={styles.slotChips}>
+            {slots.map(pool => <SlotChip key={pool.id} pool={pool} />)}
+          </div>
+          {onTabChange && (
+            <Button size="sm" variant="ghost" className={styles.slotLink} onClick={() => onTabChange("spells")}>
+              Spells →
+            </Button>
+          )}
         </div>
       )}
     </>
   );
 }
 
-const damageList = (entries: DamageModifier[] | undefined) =>
-  (entries ?? []).map(entry => entry.conditionNote ? `${entry.damageType} (${entry.conditionNote})` : entry.damageType).join(", ");
+const damageItems = (entries: DamageModifier[] | undefined) =>
+  (entries ?? []).map(entry => entry.conditionNote ? `${entry.damageType} (${entry.conditionNote})` : entry.damageType);
 
 function Defenses() {
   const { sheet } = usePcSheetAdapter();
   const { entity } = sheet;
   const speeds = Object.entries(entity.speeds).filter(([mode, value]) => mode !== "walk" && value > 0)
-    .map(([mode, value]) => `${mode} ${value} ft`).join(", ");
-  const rows: [string, string][] = [
-    ["Resistances", damageList(entity.resistances)],
-    ["Vulnerabilities", damageList(entity.vulnerabilities)],
-    ["Immunities", damageList(entity.immunities)],
-    ["Condition immunities", (entity.conditionImmunities ?? [])
-      .map(entry => entry.conditionNote ? `${entry.conditionName} (${entry.conditionNote})` : entry.conditionName).join(", ")],
-    ["Senses", (entity.senses ?? []).join(", ")],
-    ["Other speeds", speeds],
-    ["Size", entity.size.charAt(0).toUpperCase() + entity.size.slice(1)],
+    .map(([mode, value]) => `${mode} ${value} ft`);
+  const rows: { label: string; values: string[]; tone?: "warning" }[] = [
+    { label: "Resistances", values: damageItems(entity.resistances) },
+    { label: "Vulnerabilities", values: damageItems(entity.vulnerabilities), tone: "warning" },
+    { label: "Immunities", values: damageItems(entity.immunities) },
+    {
+      label: "Condition immunities",
+      values: (entity.conditionImmunities ?? [])
+        .map(entry => entry.conditionNote ? `${entry.conditionName} (${entry.conditionNote})` : entry.conditionName),
+    },
+    { label: "Senses", values: entity.senses ?? [] },
+    { label: "Other speeds", values: speeds },
+    { label: "Size", values: [entity.size.charAt(0).toUpperCase() + entity.size.slice(1)] },
   ];
   return (
     <dl className={styles.facts}>
-      {rows.filter(([, value]) => value).map(([label, value]) => (
-        <div key={label} className={styles.fact}>
-          <dt>{label}</dt>
-          <dd>{value}</dd>
+      {rows.filter(row => row.values.length > 0).map(row => (
+        <div key={row.label} className={styles.fact}>
+          <dt>{row.label}</dt>
+          <dd className={styles.tagList}>
+            {row.values.map(value => (
+              <span key={value} className={styles.tagChip} data-tone={row.tone}>{value}</span>
+            ))}
+          </dd>
         </div>
       ))}
     </dl>
@@ -149,7 +175,11 @@ function Training() {
       {rows.map(([label, values]) => (
         <div key={label} className={styles.fact}>
           <dt>{label}</dt>
-          <dd>{values.length > 0 ? values.join(", ") : "—"}</dd>
+          <dd className={styles.tagList}>
+            {values.length > 0
+              ? values.map(value => <span key={value} className={styles.tagChip}>{value}</span>)
+              : <span className={styles.muted}>—</span>}
+          </dd>
         </div>
       ))}
     </dl>
@@ -160,6 +190,7 @@ function Training() {
 export function PlayTab({ layout, variant = "full", onTabChange, disclosures, onDisclosuresChange }: PlayTabProps) {
   const { sheet } = usePcSheetAdapter();
   const [localDisclosures, setLocalDisclosures] = useState<PlayDisclosures>({ skills: false, features: false });
+  const [skillFilter, setSkillFilter] = useState<"all" | "proficient">("all");
   const open = disclosures ?? localDisclosures;
   const setOpen = (next: PlayDisclosures) => (onDisclosuresChange ?? setLocalDisclosures)(next);
 
@@ -170,24 +201,27 @@ export function PlayTab({ layout, variant = "full", onTabChange, disclosures, on
   const compact = variant === "quick" || layout === "compact";
 
   const abilities = (
-    <Section title="Abilities & saves" heading={<>Abilities &amp; saves <span className={styles.headingNote}>Proficiency {formatModifier(sheet.calculated.proficiency)}</span></>}>
+    <SheetSection
+      title="Abilities & saves"
+      aside={<span className={styles.headingNote}>Proficiency {formatModifier(sheet.calculated.proficiency)}</span>}
+    >
       <AbilitiesAndSaves />
-    </Section>
+    </SheetSection>
   );
   const actions = (
-    <Section title="Actions">
+    <SheetSection title="Actions">
       <ActionList grants={grants} onOpenInFeatures={openInFeatures} />
-    </Section>
+    </SheetSection>
   );
   const limited = (
-    <Section title="Limited uses">
+    <SheetSection title="Limited uses">
       <LimitedUses variant={variant} onTabChange={onTabChange} />
-    </Section>
+    </SheetSection>
   );
   const defenses = (
-    <Section title="Defenses & senses">
+    <SheetSection title="Defenses & senses">
       <Defenses />
-    </Section>
+    </SheetSection>
   );
 
   if (compact) {
@@ -198,8 +232,8 @@ export function PlayTab({ layout, variant = "full", onTabChange, disclosures, on
         {abilities}
         <ProficientSkillSummary />
         <Disclosure title="All skills" count={SKILL_ORDER.length} open={open.skills} onToggle={() => setOpen({ ...open, skills: !open.skills })}>
-          <RankLegend />
           <SkillList />
+          <RankLegend />
         </Disclosure>
         <Disclosure title="Features & traits" count={grants.length} open={open.features} onToggle={() => setOpen({ ...open, features: !open.features })}>
           <AcquiredNames grants={grants} onOpenInFeatures={openInFeatures} />
@@ -210,20 +244,42 @@ export function PlayTab({ layout, variant = "full", onTabChange, disclosures, on
   }
 
   const skills = (
-    <Section title="Skills">
+    <SheetSection
+      title="Skills"
+      aside={
+        <div className={styles.segmented} role="group" aria-label="Skill filter">
+          <button
+            type="button"
+            className={styles.segment}
+            aria-pressed={skillFilter === "all"}
+            onClick={() => setSkillFilter("all")}
+          >
+            All
+          </button>
+          <button
+            type="button"
+            className={styles.segment}
+            aria-pressed={skillFilter === "proficient"}
+            onClick={() => setSkillFilter("proficient")}
+          >
+            Proficient
+          </button>
+        </div>
+      }
+    >
+      <SkillList proficientOnly={skillFilter === "proficient"} />
       <RankLegend />
-      <SkillList />
-    </Section>
+    </SheetSection>
   );
   const features = (
-    <Section title="Features & traits">
+    <SheetSection title="Features & traits">
       <AcquiredNames grants={grants} onOpenInFeatures={openInFeatures} />
-    </Section>
+    </SheetSection>
   );
   const training = (
-    <Section title="Training">
+    <SheetSection title="Training">
       <Training />
-    </Section>
+    </SheetSection>
   );
 
   if (layout === "medium") {

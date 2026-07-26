@@ -65,7 +65,7 @@ test("the GM gets a PC sheet and keeps a stat block for NPCs", async () => {
   const user = userEvent.setup();
   const reads = serveCharacters();
   renderCompendium(url, true);
-  expect(await within(within(await sheet()).getByRole("region", { name: "Limited uses" })).findByRole("button", { name: "Spend one Magical Cunning use" })).toBeVisible();
+  expect(await within(within(await sheet()).getByRole("region", { name: "Limited uses" })).findByRole("button", { name: "Restore one Magical Cunning use (pip 1)" })).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Actions for Neris Voss" }));
   expect(screen.getByRole("menuitem", { name: "Edit stat block" })).toBeVisible();
   expect(screen.getByRole("menuitem", { name: "Hide from players in this campaign" })).toBeVisible();

@@ -1,12 +1,13 @@
 import { useRef, useState } from "react";
 import type { PcCalculatedSheet, PcFeatureGrant, PcGrantId, PcSpellGrantId, PcSpellSourceId, PcSpellView, PcTiming } from "shared/DTO/pcSheets/types.js";
 import { Button } from "src/components/Button/Button.js";
+import { PipCounter } from "../ui/PipCounter.js";
 import { SheetPreview } from "./SheetPreview.js";
 import { canRun, usePcSheetAdapter } from "../adapter.js";
 import { formatModifier, ABILITY_NAMES } from "./AbilitiesAndSkills.js";
 import { CastPoolDialog, pcCastChoices } from "./CastPoolDialog.js";
 import { GrantPreview } from "./GrantPreview.js";
-import { poolCounter, ResourceCounter } from "./ResourceCounter.js";
+import { poolCounter } from "./ResourceCounter.js";
 import { SpellActionName } from "./SpellActionPreview.js";
 import styles from "./PlayTab.module.css";
 
@@ -80,18 +81,24 @@ function AttackRow({ attack, onCast }: { attack: Attack; onCast: (target: CastTa
     attack.properties?.join(", "),
     attack.ammunition,
   ].filter(Boolean).join(" · ");
-  const value = [rollText(attack), damageText(attack)].filter(Boolean).join(" · ");
+  const hitOrDc = rollText(attack);
+  const damage = damageText(attack);
   return (
     <li className={styles.actionRow}>
       <div className={styles.actionMain}>
         <strong className={styles.actionName}>
           {spell ? <SpellActionName spell={spell}>{attack.name}</SpellActionName> : attack.name}
         </strong>
-        {meta && <span className={styles.muted}>{meta}</span>}
-        {attack.notes && <span className={styles.muted}>{attack.notes}</span>}
+        {meta && <span className={styles.actionMeta}>{meta}</span>}
+        {attack.notes && <span className={styles.actionMeta}>{attack.notes}</span>}
       </div>
       <div className={styles.actionSide}>
-        <span className={styles.actionValue}>{value}</span>
+        {(hitOrDc || damage) && (
+          <div className={styles.actionPills}>
+            {hitOrDc && <span className={styles.actionHitPill}>{hitOrDc}</span>}
+            {damage && <span className={styles.actionDmgPill}>{damage}</span>}
+          </div>
+        )}
         {castable && <SpellSlotState spell={spell} name={attack.name} />}
         {castable && (
           <Button
@@ -123,11 +130,11 @@ function FeatureActionRow({ grant, onOpenInFeatures }: { grant: PcFeatureGrant; 
             {grant.name}
           </SheetPreview>
         </span>
-        {grant.actionLabel && grant.actionLabel !== grant.timing && <span className={styles.muted}>{grant.actionLabel}</span>}
+        {grant.actionLabel && grant.actionLabel !== grant.timing && <span className={styles.actionMeta}>{grant.actionLabel}</span>}
       </div>
       {pools.length > 0 && (
         <div className={styles.actionSide}>
-          {pools.map(pool => <ResourceCounter key={pool.id} label={pool.label} hideLabel {...poolCounter(pool.id)} />)}
+          {pools.map(pool => <PipCounter key={pool.id} label={pool.label} hideLabel {...poolCounter(pool.id)} />)}
         </div>
       )}
     </li>
@@ -157,9 +164,9 @@ export function ActionList({ grants, onOpenInFeatures }: ActionListProps) {
         const groupGrants = timed.filter(grant => grant.timing === timing);
         if (groupAttacks.length === 0 && groupGrants.length === 0) return null;
         return (
-          <div key={timing} className={styles.actionGroup}>
-            <h4 className={styles.subheading}>{label}</h4>
-            <ul className={styles.plainList}>
+          <div key={timing} className={styles.actionGroup} data-timing={timing}>
+            <h4 className={styles.timingHeading}>{label}</h4>
+            <ul className={styles.actionList}>
               {groupAttacks.map(attack => (
                 <AttackRow
                   key={attack.id}

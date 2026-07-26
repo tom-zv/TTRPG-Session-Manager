@@ -258,7 +258,7 @@ describe("PcSheetFrame play-state commands", () => {
 });
 
 describe("PcSheetFrame after an unconfirmed command (06-R1)", () => {
-  const restores = () => screen.getAllByRole("button", { name: "Restore one Magical Cunning use" });
+  const restores = () => screen.getAllByRole("button", { name: "Restore one Magical Cunning use (pip 1)" });
 
   test("a failure locks every write across tab switches until the sheet is refreshed", async () => {
     const user = userEvent.setup();
@@ -279,7 +279,7 @@ describe("PcSheetFrame after an unconfirmed command (06-R1)", () => {
     await user.click(screen.getByRole("tab", { name: "Story" }));
     await user.click(screen.getByRole("tab", { name: "Play" }));
     for (const button of restores()) expect(button).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Spend one Magic Initiate free cast use" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Spend one Magic Initiate free cast use (pip 1)" })).toBeDisabled();
     expect(screen.getByRole("button", { name: /heroic inspiration/i })).toBeDisabled();
     await user.click(screen.getByRole("button", { name: /heroic inspiration/i }));
     expect(recorder.runs).toHaveLength(1);
@@ -294,14 +294,14 @@ describe("PcSheetFrame after an unconfirmed command (06-R1)", () => {
     const user = userEvent.setup();
     const pending = deferred<PcCommandOutcome>();
     const { recorder } = renderFrame({}, { run: () => pending.promise });
-    await user.click(screen.getByRole("button", { name: "Spend one Magic Initiate free cast use" }));
+    await user.click(screen.getByRole("button", { name: "Spend one Magic Initiate free cast use (pip 1)" }));
     // Another control on the same sheet waits for the first command.
     expect(screen.getByRole("button", { name: /heroic inspiration/i })).toBeDisabled();
 
     await user.click(screen.getByRole("tab", { name: "Story" }));
     await act(async () => pending.resolve({ kind: "failed", message: "Network error.", retryable: true }));
     await user.click(screen.getByRole("tab", { name: "Play" }));
-    expect(screen.getByRole("button", { name: "Spend one Magic Initiate free cast use" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Spend one Magic Initiate free cast use (pip 1)" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Refresh sheet" })).toBeInTheDocument();
     expect(recorder.runs).toHaveLength(1);
   });

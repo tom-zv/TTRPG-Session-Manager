@@ -29,10 +29,12 @@ const region = (name: string | RegExp) => screen.getByRole("region", { name });
 describe("Play on a wide sheet", () => {
   test("shows all 18 skills with Arcana +10 marked Expertise", () => {
     renderSheet(<PlayTab layout="wide" />, { sheet: nerisVoss });
-    const skills = within(region("Skills")).getAllByRole("button");
+    const skillsRegion = region("Skills");
+    const skills = within(within(skillsRegion).getByRole("list")).getAllByRole("button");
     expect(skills).toHaveLength(18);
-    const arcana = within(region("Skills")).getByRole("button", { name: /arcana/i });
+    const arcana = within(skillsRegion).getByRole("button", { name: /arcana/i });
     expect(arcana).toHaveTextContent("+10");
+    expect(arcana).toHaveTextContent("INT");
     expect(arcana).toHaveTextContent("Expertise");
   });
 
@@ -87,9 +89,43 @@ describe("Play on a wide sheet", () => {
     expect(screen.queryByRole("dialog", { name: "Magic Initiate (Wizard)" })).not.toBeInTheDocument();
   });
 
-  test("lists Training on desktop", () => {
+  test("lists Training as tag chips on desktop and shows spell slot chips with Spells link", async () => {
+    const user = userEvent.setup();
+    const onTabChange = vi.fn();
+    renderSheet(<PlayTab layout="wide" onTabChange={onTabChange} />, { sheet: nerisVoss });
+    const training = within(region("Training"));
+    for (const language of ["Common", "Elvish", "Draconic"]) {
+      expect(training.getByText(language)).toBeInTheDocument();
+    }
+    const limited = within(region("Limited uses"));
+    expect(limited.getByLabelText("Level 1 spell slots: 3 of 4 remaining")).toBeInTheDocument();
+    await user.click(limited.getByRole("button", { name: "Spells →" }));
+    expect(onTabChange).toHaveBeenCalledWith("spells");
+  });
+
+  test("filters skills with the All / Proficient toggle and opens skill derivation preview", async () => {
+    const user = userEvent.setup();
     renderSheet(<PlayTab layout="wide" />, { sheet: nerisVoss });
-    expect(within(region("Training")).getByText("Common, Elvish, Draconic")).toBeInTheDocument();
+    const skillsRegion = region("Skills");
+    const skillButtons = () => within(within(skillsRegion).getByRole("list")).getAllByRole("button");
+    const allToggle = within(skillsRegion).getByRole("button", { name: "All" });
+    const proficientToggle = within(skillsRegion).getByRole("button", { name: "Proficient" });
+    expect(allToggle).toHaveAttribute("aria-pressed", "true");
+    expect(proficientToggle).toHaveAttribute("aria-pressed", "false");
+
+    await user.click(proficientToggle);
+    expect(proficientToggle).toHaveAttribute("aria-pressed", "true");
+    expect(skillButtons()).toHaveLength(5);
+    expect(within(skillsRegion).queryByRole("button", { name: /athletics/i })).not.toBeInTheDocument();
+
+    await user.click(within(skillsRegion).getByRole("button", { name: /arcana/i }));
+    const preview = screen.getByRole("dialog", { name: /arcana/i });
+    expect(preview).toHaveTextContent("Intelligence modifier");
+    expect(preview).toHaveTextContent("Expertise");
+    await user.keyboard("{Escape}");
+
+    await user.click(allToggle);
+    expect(skillButtons()).toHaveLength(18);
   });
 });
 
@@ -125,8 +161,8 @@ describe("Play on a compact sheet", () => {
 describe("Counters without optimism", () => {
   const pactId = `pact:${NERIS_IDS.warlock}` as const;
   const pact = () => screen.getByRole("status", { name: "Pact Magic (level 1) remaining" });
-  const spend = () => screen.getByRole("button", { name: "Spend one Pact Magic (level 1) use" });
-  const restore = () => screen.getByRole("button", { name: "Restore one Pact Magic (level 1) use" });
+  const spendPip = () => screen.getByRole<HTMLButtonElement>("button", { name: "Spend one Pact Magic (level 1) use (pip 1)" });
+  const restorePip = (index = 2) => screen.getByRole("button", { name: `Restore one Pact Magic (level 1) use (pip ${index})` });
 
   test("a pending spend changes nothing; a conflict shows the returned state and a note", async () => {
     const user = userEvent.setup();
@@ -134,10 +170,10 @@ describe("Counters without optimism", () => {
     const { recorder } = renderSheet(<PlayTab layout="compact" variant="quick" />, { sheet: nerisVoss, run: () => pending.promise });
     expect(pact()).toHaveTextContent("1 / 2");
 
-    await user.click(spend());
+    await user.click(spendPip());
     expect(pact()).toHaveTextContent("1 / 2");
-    expect(spend()).toBeDisabled();
-    expect(restore()).toBeDisabled();
+    expect(spendPip()).toBeDisabled();
+    expect(restorePip(2)).toBeDisabled();
 
     const spentElsewhere = reprojectSheet(nerisVoss, {
       play: { ...nerisVoss.play, spent: { ...nerisVoss.play.spent, [pactId]: 2 } },
@@ -149,8 +185,35 @@ describe("Counters without optimism", () => {
       "Changed elsewhere, so this was not applied. The pool has too few uses remaining. Pact Magic (level 1): 0 of 2 left.",
     )).toBeInTheDocument();
     expect(recorder.runs).toEqual([{ kind: "spendPool", poolId: pactId, amount: 1, expected: { build: 3, play: 12 } }]);
-    expect(spend()).toBeDisabled();
-    expect(restore()).toBeEnabled();
+    expect(screen.queryByRole("button", { name: /Spend one Pact Magic \(level 1\) use/ })).not.toBeInTheDocument();
+    expect(restorePip(1)).toBeEnabled();
+    expect(restorePip(2)).toBeEnabled();
+  });
+
+  test("01-R1: when a pending pip loses focus to body (as in a real browser), focus returns to that pip on settlement", async () => {
+    const user = userEvent.setup();
+    const pending = deferred<PcCommandOutcome>();
+    renderSheet(<PlayTab layout="compact" variant="quick" />, { sheet: nerisVoss, run: () => pending.promise });
+
+    const firstPip = spendPip();
+    await user.click(firstPip);
+    expect(firstPip).toBeDisabled();
+    // Mimic browser behavior where disabling the active button drops focus to body
+    // (jsdom ignores .blur() on a disabled button).
+    act(() => {
+      firstPip.disabled = false;
+      firstPip.blur();
+      firstPip.disabled = true;
+    });
+    expect(document.activeElement).toBe(document.body);
+
+    const spent = reprojectSheet(nerisVoss, {
+      play: { ...nerisVoss.play, spent: { ...nerisVoss.play.spent, [pactId]: 2 } },
+      revisions: { ...nerisVoss.revisions, play: 13 },
+    });
+    await act(async () => pending.resolve({ kind: "ok", sheet: spent }));
+    expect(pact()).toHaveTextContent("0 / 2");
+    expect(restorePip(1)).toHaveFocus();
   });
 
   test("after a failed transport, Retry refreshes before another spend is allowed", async () => {
@@ -167,18 +230,18 @@ describe("Counters without optimism", () => {
       },
     });
 
-    await user.click(spend());
+    await user.click(spendPip());
     await screen.findByText("Network error.");
     expect(pact()).toHaveTextContent("1 / 2");
-    expect(spend()).toBeDisabled();
+    expect(spendPip()).toBeDisabled();
     expect(refresh).not.toHaveBeenCalled();
 
     await user.click(screen.getByRole("button", { name: "Retry" }));
-    await waitFor(() => expect(spend()).toBeEnabled());
+    await waitFor(() => expect(spendPip()).toBeEnabled());
     expect(refresh).toHaveBeenCalledTimes(1);
     expect(recorder.runs).toHaveLength(1);
 
-    await user.click(spend());
+    await user.click(spendPip());
     await waitFor(() => expect(pact()).toHaveTextContent("0 / 2"));
     expect(recorder.runs).toHaveLength(2);
   });

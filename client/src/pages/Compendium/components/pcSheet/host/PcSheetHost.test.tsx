@@ -56,7 +56,7 @@ test("two views show the same canonical counter and a stale spend reports confli
     within(await within(screen.getByRole("region", { name })).findByRole("region", { name: "Limited uses" }));
   const first = await counters("First view");
   const second = await counters("Second view");
-  const spend = { name: "Spend one Magical Cunning use" };
+  const spend = { name: "Spend one Magical Cunning use (pip 1)" };
   const remaining = { name: "Magical Cunning remaining" };
   await waitFor(() => expect(first.getByRole("button", spend)).toBeEnabled());
   await waitFor(() => expect(second.getByRole("button", spend)).toBeEnabled());
