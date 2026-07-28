@@ -1,19 +1,61 @@
-import { useRef, useState } from "react";
-import { screen, waitFor, within } from "@testing-library/react";
+import { useRef, useState, useSyncExternalStore } from "react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { installLayoutApis } from "src/test/fakes/matchMedia.js";
 import { renderWithProviders } from "src/test/render.js";
 import Dialog from "src/components/Dialog/Dialog.js";
-import { PcCatalogAdapterContext } from "../catalogAdapter.js";
+import { PcCatalogAdapterContext, type PcCatalogAdapter } from "../catalogAdapter.js";
 import { CATALOG_IDS, createFakeCatalog } from "../testSupport/catalogFixtures.js";
 import type { PcOptionFilter } from "./OptionLibrary.js";
 import { PcOptionPicker } from "./PcOptionPicker.js";
 
 beforeEach(installLayoutApis);
 
-function renderPicker(filter: PcOptionFilter, { nested = false, modal = false } = {}) {
+function createDeferredDetailCatalog() {
+  const base = createFakeCatalog({ gm: true });
+  const pendingIds = new Set<number>();
+  const listeners = new Set<() => void>();
+  let version = 0;
+  const notify = () => {
+    version += 1;
+    listeners.forEach(listener => listener());
+  };
+  const subscribe = (listener: () => void) => {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  };
+  const adapter: PcCatalogAdapter = {
+    ...base.adapter,
+    useDetail(id) {
+      useSyncExternalStore(subscribe, () => version);
+      const result = base.adapter.useDetail(id);
+      if (id !== null && pendingIds.has(id)) {
+        return { data: undefined, status: "loading", retry: () => {} };
+      }
+      return result;
+    },
+  };
+  return {
+    adapter,
+    holdDetail(id: number) {
+      pendingIds.add(id);
+      notify();
+    },
+    releaseDetail(id: number) {
+      pendingIds.delete(id);
+      notify();
+    },
+  };
+}
+
+function renderPicker(filter: PcOptionFilter, { nested = false, modal = false, adapter }: {
+  nested?: boolean;
+  modal?: boolean;
+  adapter?: PcCatalogAdapter;
+} = {}) {
   const catalog = createFakeCatalog({ gm: true });
+  const activeAdapter = adapter ?? catalog.adapter;
   const onPick = vi.fn();
   function Harness() {
     const [isOpen, setOpen] = useState(false);
@@ -34,7 +76,7 @@ function renderPicker(filter: PcOptionFilter, { nested = false, modal = false } 
     return nested ? <Dialog isOpen title="Edit build" onClose={() => {}}>{trigger}</Dialog> : trigger;
   }
 
-  renderWithProviders(<PcCatalogAdapterContext.Provider value={catalog.adapter}><Harness /></PcCatalogAdapterContext.Provider>);
+  renderWithProviders(<PcCatalogAdapterContext.Provider value={activeAdapter}><Harness /></PcCatalogAdapterContext.Provider>);
   return { catalog, onPick };
 }
 
@@ -116,5 +158,53 @@ describe("Choosing a PC catalog option", () => {
     expect(onPick).not.toHaveBeenCalled();
     await user.click(palette().getByRole("button", { name: "Select Evoker" }));
     expect(onPick).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: CATALOG_IDS.evoker }));
+  });
+
+  test("02-R1: pressing Enter while a highlighted option detail is loading picks it once when details arrive", async () => {
+    const user = userEvent.setup();
+    const deferredCatalog = createDeferredDetailCatalog();
+    deferredCatalog.holdDetail(CATALOG_IDS.acolyte);
+    const { onPick } = renderPicker({ kind: "background" }, { adapter: deferredCatalog.adapter });
+    await user.click(screen.getByRole("button", { name: "Open picker" }));
+    await waitFor(() => expect(search()).toHaveFocus());
+
+    await user.keyboard("{ArrowDown}");
+    expect(palette().getByRole("option", { name: /^Acolyte\b/ })).toHaveAttribute("aria-selected", "true");
+    expect(palette().getByRole("region", { name: "Option preview" })).toHaveTextContent("Loading option…");
+
+    await user.keyboard("{Enter}");
+    expect(onPick).not.toHaveBeenCalled();
+
+    act(() => deferredCatalog.releaseDetail(CATALOG_IDS.acolyte));
+    await waitFor(() => {
+      expect(onPick).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: CATALOG_IDS.acolyte }));
+    });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  test("02-R1: changing highlight before a deferred option detail resolves cancels the pending Enter pick", async () => {
+    const user = userEvent.setup();
+    const deferredCatalog = createDeferredDetailCatalog();
+    deferredCatalog.holdDetail(CATALOG_IDS.fighter);
+    deferredCatalog.holdDetail(CATALOG_IDS.wizard);
+    const { onPick } = renderPicker({ kind: "class" }, { adapter: deferredCatalog.adapter });
+    await user.click(screen.getByRole("button", { name: "Open picker" }));
+    await waitFor(() => expect(search()).toHaveFocus());
+
+    await user.keyboard("{ArrowDown}");
+    expect(palette().getByRole("option", { name: /^Fighter\b/ })).toHaveAttribute("aria-selected", "true");
+    expect(palette().getByRole("region", { name: "Option preview" })).toHaveTextContent("Loading option…");
+
+    await user.keyboard("{Enter}");
+    expect(onPick).not.toHaveBeenCalled();
+
+    await user.keyboard("{ArrowDown}");
+    expect(palette().getByRole("option", { name: /^Wizard\b/ })).toHaveAttribute("aria-selected", "true");
+    expect(onPick).not.toHaveBeenCalled();
+
+    act(() => deferredCatalog.releaseDetail(CATALOG_IDS.fighter));
+    await user.keyboard("{ArrowUp}");
+    expect(palette().getByRole("article", { name: "Fighter" })).toBeVisible();
+    expect(onPick).not.toHaveBeenCalled();
   });
 });

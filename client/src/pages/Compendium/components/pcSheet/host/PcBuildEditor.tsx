@@ -1,22 +1,64 @@
 import { useEffect, useId, useImperativeHandle, useRef, useState, type Ref } from "react";
+import { FiArrowDown, FiArrowUp, FiChevronDown, FiChevronRight, FiPlus, FiX } from "react-icons/fi";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type {
-  PcAbility, PcBuild, PcBuildSave, PcClass, PcClassId, PcModifierInput, PcOrigin, PcRank, PcSheet, PcSkill,
+  PcAbility, PcBuild, PcBuildSave, PcClass, PcClassId, PcModifierInput, PcOrigin, PcPoolView, PcRank, PcSheet, PcSkill,
 } from "shared/DTO/pcSheets/types.js";
 import { calculatePcSheet, PC_LIMITS, PC_SKILL_ABILITIES, validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import { ABILITY_KEYS, PLAYER_CHARACTER_LIMITS } from "shared/domain/encounters/dnd5e/playerCharacter.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
 import { Button } from "src/components/Button/Button.js";
-import Dialog from "src/components/Dialog/Dialog.js";
+import { NumberStepper } from "src/components/FormControls/NumberStepper.js";
+import { appendTag, TagInput } from "src/components/FormControls/TagInput.js";
+import { clampNumber, formatNumberValue, parseNumber } from "src/components/FormControls/utils.js";
 import { useUnloadWarning } from "../../sheetEditor/DraftSlot.js";
+import { ConfirmPrompt } from "../../sheetEditor/SheetEditorToolbar.js";
 import { usePcSheetAdapter } from "../adapter.js";
-import { OptionLibrary, type PcOptionFilter } from "../features/OptionLibrary.js";
+import type { PcOptionFilter } from "../features/OptionLibrary.js";
+import { PcOptionPicker } from "../features/PcOptionPicker.js";
 import { catalogOrigin, sameJson } from "../features/buildChanges.js";
+import { MicroBadge } from "../ui/MicroBadge.js";
+import { SheetSection } from "../ui/SheetPrimitives.js";
 import styles from "./PcBuildEditor.module.css";
 
 type Training = keyof PcBuild["training"];
 const TRAINING: Record<Training, string> = { armor: "Armor", weapons: "Weapons", tools: "Tools", languages: "Languages" };
+const TRAINING_PLACEHOLDERS: Record<Training, string> = {
+  armor: "Add armor proficiency…",
+  weapons: "Add weapon proficiency…",
+  tools: "Add tool proficiency…",
+  languages: "Add language…",
+};
+const EMPTY_PENDING_TRAINING: Record<Training, string> = { armor: "", weapons: "", tools: "", languages: "" };
+
+function resolveTraining(
+  training: Record<Training, string[]>,
+  pending: Record<Training, string>,
+): Record<Training, string[]> {
+  return Object.fromEntries(
+    (Object.keys(TRAINING) as Training[]).map(key => [key, appendTag(training[key], pending[key])]),
+  ) as Record<Training, string[]>;
+}
+
+function normalizeModifierInput(input: PcModifierInput): PcModifierInput | undefined {
+  const next: PcModifierInput = {};
+  if (input.rank !== undefined) next.rank = input.rank;
+  if (input.adjustment !== undefined && input.adjustment !== 0) next.adjustment = input.adjustment;
+  if (input.totalOverride !== undefined) next.totalOverride = input.totalOverride;
+  return Object.keys(next).length > 0 ? next : undefined;
+}
+
+function updateModifierMap<K extends string>(
+  current: Partial<Record<K, PcModifierInput>>,
+  key: K,
+  value: PcModifierInput | undefined,
+): Partial<Record<K, PcModifierInput>> {
+  const next = { ...current };
+  if (value === undefined) delete next[key];
+  else next[key] = value;
+  return next;
+}
 
 const ABILITIES: Record<PcAbility, string> = {
   str: "Strength", dex: "Dexterity", con: "Constitution", int: "Intelligence", wis: "Wisdom", cha: "Charisma",
@@ -24,13 +66,36 @@ const ABILITIES: Record<PcAbility, string> = {
 
 const SKILLS = Object.keys(PC_SKILL_ABILITIES) as PcSkill[];
 const RANKS: Record<PcRank, string> = { none: "None", half: "Half", proficient: "Proficient", expertise: "Expertise" };
+const HIT_DICE: readonly PcClass["hitDie"][] = [6, 8, 10, 12];
 const titleCase = (name: string) => name[0].toUpperCase() + name.slice(1);
 const signed = (value: number) => value >= 0 ? `+${value}` : String(value);
 
-type BuildFields = Pick<PcBuild, "startingClassId" | "species" | "lineage" | "background" | "advancement" | "progressionNotes" | "skills" | "saves"> & {
+function parseFiniteNumber(value: string): number | undefined {
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  const parsed = Number(trimmed);
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+function isActiveModifier(input?: PcModifierInput): boolean {
+  if (!input) return false;
+  return input.rank !== undefined || (input.adjustment ?? 0) !== 0 || input.totalOverride != null;
+}
+
+function formatSlotPill(pool: PcPoolView): string {
+  const count = `${pool.capacity} ${pool.capacity === 1 ? "slot" : "slots"}`;
+  if (pool.kind === "pact") return `Pact L${pool.slotLevel ?? 1} · ${count}`;
+  if (pool.slotLevel !== undefined) return `L${pool.slotLevel} · ${count}`;
+  return `${pool.label} · ${count}`;
+}
+
+type BuildFields = Pick<
+  PcBuild,
+  "startingClassId" | "species" | "lineage" | "background" | "advancement" | "progressionNotes" | "skills" | "saves"
+> & {
   classes: (Omit<PcClass, "level"> & { level: string })[];
   abilityScores: Record<PcAbility, string>;
-  training: Record<Training, string>;
+  training: Record<Training, string[]>;
 };
 
 function readBuildFields(sheet: PcSheet): BuildFields {
@@ -52,7 +117,7 @@ function readBuildFields(sheet: PcSheet): BuildFields {
     advancement: build.advancement,
     progressionNotes: build.progressionNotes,
     abilityScores: Object.fromEntries(ABILITY_KEYS.map(key => [key, String(entity.abilityScores[key])])) as BuildFields["abilityScores"],
-    training: Object.fromEntries((Object.keys(TRAINING) as Training[]).map(key => [key, build.training[key].join("\n")])) as BuildFields["training"],
+    training: Object.fromEntries((Object.keys(TRAINING) as Training[]).map(key => [key, [...build.training[key]]])) as BuildFields["training"],
     skills: modifierFields(SKILLS, build.skills, calculated.skills),
     saves: modifierFields(ABILITY_KEYS, build.saves, calculated.saves),
   };
@@ -95,7 +160,7 @@ function buildChange(base: PcSheet, fields: BuildFields): PcBuildSave {
       ...build,
       classes: classes.map(entry => ({ ...entry, level: Number(entry.level) })),
       training: Object.fromEntries((Object.keys(TRAINING) as Training[]).map(key =>
-        [key, training[key].split("\n").map(value => value.trim()).filter(Boolean)],
+        [key, training[key].map(value => value.trim()).filter(Boolean)],
       )) as PcBuild["training"],
     },
     entity: {
@@ -109,56 +174,164 @@ function buildChange(base: PcSheet, fields: BuildFields): PcBuildSave {
 type Picker = { label: string; filter: PcOptionFilter; onPick: (option: PcCatalogOptionDetail) => void };
 type Draft = { base: PcSheet; fields: BuildFields };
 
-function OriginField({ label, origin, onPick, onClear }: {
+function OriginPill({ label, pickLabel, clearLabel, origin, placeholder = "None selected", onPick, onClear }: {
   label: string;
+  pickLabel?: string;
+  clearLabel?: string;
   origin?: PcOrigin;
-  onPick: () => void;
+  placeholder?: string;
+  onPick: (anchor: HTMLButtonElement) => void;
   onClear: () => void;
 }) {
+  const actionLabel = pickLabel ?? `Choose ${label.toLowerCase()}`;
+  const resolvedClearLabel = clearLabel ?? `Clear ${label.toLowerCase()}`;
   return (
-    <div className={styles.origin}>
-      <span>{label}</span>
-      <strong>{origin?.name ?? "None selected"}</strong>
-      <div className={styles.actions}>
-        <Button size="sm" onClick={onPick}>Choose {label.toLowerCase()}</Button>
-        {origin && <Button size="sm" variant="ghost" onClick={onClear}>Clear {label.toLowerCase()}</Button>}
+    <div className={styles.originField}>
+      <span className={styles.fieldLabel}>{label}</span>
+      <div className={styles.originControl}>
+        <button
+          type="button"
+          className={styles.originTrigger}
+          aria-label={origin ? `${actionLabel}: ${origin.name}` : actionLabel}
+          onClick={event => onPick(event.currentTarget)}
+        >
+          <span className={origin ? styles.originValue : styles.originPlaceholder}>{origin?.name ?? placeholder}</span>
+          <FiChevronDown className={styles.originChevron} aria-hidden="true" />
+        </button>
+        {origin && (
+          <Button
+            size="sm"
+            variant="ghost"
+            iconOnly
+            icon={<FiX aria-hidden="true" />}
+            aria-label={resolvedClearLabel}
+            title={resolvedClearLabel}
+            onClick={onClear}
+          />
+        )}
       </div>
     </div>
   );
 }
 
-function ModifierField({ label, input, onChange }: {
+function ModifierRow({ label, abilityTag, input, disabled, onChange }: {
   label: string;
+  abilityTag?: string;
   input?: PcModifierInput;
-  onChange: (input: PcModifierInput) => void;
+  disabled?: boolean;
+  onChange: (input: PcModifierInput | undefined) => void;
 }) {
   const hasOverride = input?.totalOverride != null;
+  const canonicalAdjustment = formatNumberValue(input?.adjustment ?? 0, "signed");
+  const [adjustmentDraft, setAdjustmentDraft] = useState<{ forValue: string; text: string } | null>(null);
+  const displayedAdjustment = adjustmentDraft?.forValue === canonicalAdjustment ? adjustmentDraft.text : canonicalAdjustment;
+
+  const commit = (next: PcModifierInput) => {
+    const normalized = normalizeModifierInput(next);
+    if (!sameJson(normalized, input)) onChange(normalized);
+  };
+
+  const handleAdjustmentChange = (raw: string) => {
+    const trimmed = raw.trim();
+    if (trimmed === "" || trimmed === "+" || trimmed === "-") {
+      setAdjustmentDraft({ forValue: canonicalAdjustment, text: raw });
+      return;
+    }
+    const parsed = parseNumber(raw);
+    if (parsed !== undefined && Number.isInteger(parsed)) {
+      setAdjustmentDraft(null);
+      const clamped = clampNumber(parsed, -PC_LIMITS.combatBonus, PC_LIMITS.combatBonus);
+      if (clamped === (input?.adjustment ?? 0)) return;
+      const next: PcModifierInput = { ...input };
+      if (clamped === 0) delete next.adjustment;
+      else next.adjustment = clamped;
+      commit(next);
+      return;
+    }
+    setAdjustmentDraft({ forValue: canonicalAdjustment, text: raw });
+  };
+
   return (
-    <fieldset className={styles.modifier}>
-      <legend>{label}</legend>
-      <label>
-        Proficiency
-        <select value={input?.rank ?? ""} onChange={event => onChange({ ...input, rank: (event.target.value || undefined) as PcRank | undefined })}>
-          <option value="">Default</option>
-          {Object.entries(RANKS).map(([rank, name]) => <option key={rank} value={rank}>{name}</option>)}
-        </select>
-      </label>
-      <label>
-        Manual adjustment
-        <input type="number" min={-PC_LIMITS.combatBonus} max={PC_LIMITS.combatBonus}
-          value={input?.adjustment ?? 0} onChange={event => onChange({ ...input, adjustment: Number(event.target.value) })} />
-      </label>
-      {hasOverride ? (
-        <label>
-          Total override
-          <input maxLength={PC_LIMITS.label} value={input.totalOverride ?? ""}
-            onChange={event => onChange({ ...input, totalOverride: event.target.value })} />
-        </label>
-      ) : <span className={styles.muted}>Derived total</span>}
-      {hasOverride
-        ? <Button size="sm" onClick={() => onChange({ ...input, totalOverride: null })}>Derive</Button>
-        : <Button size="sm" onClick={() => onChange({ ...input, totalOverride: 0 })}>Override total</Button>}
-    </fieldset>
+    <div className={styles.overrideRow} role="group" aria-label={label}>
+      <div className={styles.overrideName}>
+        <span>{label}</span>
+        {abilityTag && <span className={styles.overrideTag}>{abilityTag}</span>}
+      </div>
+      <select
+        className={styles.compactSelect}
+        aria-label="Proficiency"
+        value={input?.rank ?? ""}
+        onChange={event => commit({ ...input, rank: (event.target.value || undefined) as PcRank | undefined })}
+      >
+        <option value="">Default</option>
+        {Object.entries(RANKS).map(([rank, name]) => <option key={rank} value={rank}>{name}</option>)}
+      </select>
+      <NumberStepper
+        className={styles.overrideStepper}
+        format="signed"
+        min={-PC_LIMITS.combatBonus}
+        max={PC_LIMITS.combatBonus}
+        value={displayedAdjustment}
+        disabled={disabled}
+        aria-label="Manual adjustment"
+        onChange={handleAdjustmentChange}
+      />
+      <div className={styles.overrideTotalCell}>
+        {hasOverride ? (
+          <>
+            <input
+              className={styles.overrideInput}
+              aria-label="Total override"
+              maxLength={PC_LIMITS.label}
+              value={String(input.totalOverride ?? "")}
+              onChange={event => commit({ ...input, totalOverride: event.target.value })}
+            />
+            <Button size="sm" variant="ghost" onClick={() => commit({ ...input, totalOverride: null })}>Derive</Button>
+          </>
+        ) : (
+          <>
+            <span className={styles.derivedTag}>Derived total</span>
+            <Button size="sm" variant="ghost" onClick={() => commit({ ...input, totalOverride: 0 })}>Override total</Button>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function OverrideDisclosure({ title, nameHeader, activeCount, children }: {
+  title: string;
+  nameHeader: string;
+  activeCount: number;
+  children: React.ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const panelId = useId();
+  return (
+    <div className={styles.overrideSection}>
+      <button
+        type="button"
+        className={styles.disclosure}
+        aria-expanded={open}
+        aria-controls={panelId}
+        onClick={() => setOpen(value => !value)}
+      >
+        <FiChevronRight className={styles.disclosureIcon} aria-hidden="true" />
+        <span className={styles.disclosureTitle}>{title}</span>
+        <MicroBadge tone={activeCount > 0 ? "accent" : "neutral"}>{activeCount} active</MicroBadge>
+      </button>
+      {open && (
+        <div id={panelId} className={styles.overrideList}>
+          <div className={styles.overrideHeader} aria-hidden="true">
+            <span>{nameHeader}</span>
+            <span>Proficiency</span>
+            <span>Adjustment</span>
+            <span>Total</span>
+          </div>
+          {children}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -172,18 +345,31 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange }: {
   onGuardedChange?: (guarded: boolean) => void;
 }) {
   const { sheet, context, saveBuild, refresh } = usePcSheetAdapter();
-  const titleId = useId();
+  const lineageId = useId();
+  const notesId = useId();
+  const advancementId = useId();
   const [draft, setDraft] = useState<Draft | null>(null);
+  const [pendingTraining, setPendingTraining] = useState<Record<Training, string>>(EMPTY_PENDING_TRAINING);
   const [picker, setPicker] = useState<Picker | null>(null);
+  const pickerAnchorRef = useRef<HTMLElement | null>(null);
+  const cancelRef = useRef<HTMLButtonElement | null>(null);
+  const keepRef = useRef<HTMLButtonElement | null>(null);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [pending, setPending] = useState(false);
   const saving = useRef(false);
   const [issues, setIssues] = useState<WriteIssue[]>([]);
   const [message, setMessage] = useState<{ text: string; failed?: boolean; alert?: boolean }>();
   const [overlap, setOverlap] = useState<string[]>([]);
+
   const base = draft?.base ?? sheet;
   const baseline = readBuildFields(base);
   const fields = draft?.fields ?? baseline;
-  const dirty = !!draft && !sameJson(baseline, fields);
+  const effectiveFields: BuildFields = {
+    ...fields,
+    training: resolveTraining(fields.training, pendingTraining),
+  };
+  const dirty = !sameJson(baseline, effectiveFields);
+  const showConfirmDiscard = confirmDiscard && dirty && !pending;
   const serverChanged = dirty && sheet.revisions.build !== base.revisions.build;
   const canLeave = () => !saving.current && (!dirty || window.confirm("Discard unsaved build changes?"));
   useImperativeHandle(leaveGuard, () => canLeave);
@@ -193,10 +379,49 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange }: {
     onGuardedChange?.(guarded);
   }, [onGuardedChange, guarded]);
   useEffect(() => () => onGuardedChange?.(false), [onGuardedChange]);
+  useEffect(() => {
+    if (!showConfirmDiscard) return;
+    keepRef.current?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing || event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      setConfirmDiscard(false);
+      cancelRef.current?.focus();
+    };
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => document.removeEventListener("keydown", onKeyDown, true);
+  }, [showConfirmDiscard]);
+
+  const openPicker = (anchor: HTMLElement | null, next: Picker) => {
+    pickerAnchorRef.current = anchor;
+    setPicker(next);
+  };
 
   const edit = (patch: Partial<BuildFields>) => {
-    const next = { ...fields, ...patch };
-    setDraft(sameJson(next, baseline) ? null : { base, fields: next });
+    setDraft(current => {
+      const draftBase = current?.base ?? sheet;
+      const draftBaseline = readBuildFields(draftBase);
+      const currentFields = current?.fields ?? draftBaseline;
+      const nextFields = { ...currentFields, ...patch };
+      const nextEffective = { ...nextFields, training: resolveTraining(nextFields.training, pendingTraining) };
+      return sameJson(nextEffective, draftBaseline) ? null : { base: draftBase, fields: nextFields };
+    });
+    setConfirmDiscard(false);
+    setIssues([]);
+  };
+
+  const editPendingTraining = (key: Training, value: string) => {
+    const nextPending = { ...pendingTraining, [key]: value };
+    setPendingTraining(nextPending);
+    setDraft(current => {
+      const draftBase = current?.base ?? sheet;
+      const draftBaseline = readBuildFields(draftBase);
+      const currentFields = current?.fields ?? draftBaseline;
+      const nextEffective = { ...currentFields, training: resolveTraining(currentFields.training, nextPending) };
+      return sameJson(nextEffective, draftBaseline) ? null : { base: draftBase, fields: currentFields };
+    });
+    setConfirmDiscard(false);
     setIssues([]);
   };
 
@@ -215,15 +440,30 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange }: {
     const id = (crypto.randomUUID?.() ?? `class-${Date.now()}-${Math.random().toString(36).slice(2)}`) as PcClassId;
     edit({
       classes: [...fields.classes, { id, origin: catalogOrigin(option), level: "1", hitDie }],
-      startingClassId: fields.startingClassId ?? id,
+      startingClassId: fields.startingClassId ?? fields.classes[0]?.id ?? id,
     });
   };
 
-  const change = buildChange(base, fields);
-  const preview = calculatePcSheet(
-    { ...base.entity, ...change.entity }, change.build, sheet.play, sheet.inventory.items,
-  );
+  const change = buildChange(base, effectiveFields);
+  const previewEntity = {
+    ...base.entity,
+    abilityScores: Object.fromEntries(ABILITY_KEYS.map(key => {
+      const score = change.entity?.abilityScores?.[key];
+      return [key, typeof score === "number" && Number.isFinite(score) ? score : base.entity.abilityScores[key]];
+    })) as PcSheet["entity"]["abilityScores"],
+  };
+  const previewBuild: PcBuild = {
+    ...change.build,
+    classes: change.build.classes.map(entry => ({
+      ...entry,
+      level: Number.isFinite(entry.level) ? Math.max(0, Math.trunc(entry.level)) : 0,
+    })),
+  };
+  const preview = calculatePcSheet(previewEntity, previewBuild, sheet.play, sheet.inventory.items);
   const slots = preview.pools.filter(pool => pool.kind === "slot" || pool.kind === "pact");
+  const isMulticlass = fields.classes.length > 1;
+  const activeSkillOverrides = SKILLS.filter(key => isActiveModifier(fields.skills[key])).length;
+  const activeSaveOverrides = ABILITY_KEYS.filter(key => isActiveModifier(fields.saves[key])).length;
 
   const save = async () => {
     if (saving.current || !context.capabilities.editBuild || !dirty || message?.failed) return;
@@ -236,6 +476,7 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange }: {
     setMessage(undefined);
     if (!decoded.ok || invalid.length) return;
 
+    setConfirmDiscard(false);
     saving.current = true;
     setPending(true);
     try {
@@ -243,12 +484,14 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange }: {
       switch (outcome.kind) {
         case "ok":
           setDraft(null);
+          setPendingTraining(EMPTY_PENDING_TRAINING);
           setMessage({ text: "Build saved." });
           break;
         case "conflict": {
           const current = outcome.sheet;
-          const merged = mergeConflict(baseline, fields, readBuildFields(current));
+          const merged = mergeConflict(baseline, effectiveFields, readBuildFields(current));
           setDraft({ base: current, fields: merged.fields });
+          setPendingTraining(EMPTY_PENDING_TRAINING);
           setOverlap(merged.overlap);
           setMessage({ text: "The build changed elsewhere. Your edits are kept and other fields show the current build.", alert: true });
           break;
@@ -284,175 +527,408 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange }: {
     }
   };
 
+  const handleCancelClick = () => {
+    if (saving.current) return;
+    if (!dirty) {
+      onClose();
+      return;
+    }
+    setConfirmDiscard(true);
+  };
+
+  const dismissConfirm = () => {
+    setConfirmDiscard(false);
+    cancelRef.current?.focus();
+  };
+
   return (
     <>
-      <form className={styles.editor} aria-labelledby={titleId} onSubmit={event => { event.preventDefault(); void save(); }}>
-        <h2 id={titleId}>Edit build</h2>
-        <p className={styles.muted}>{sheet.entity.name}</p>
-        <fieldset className={styles.formFields} disabled={pending}>
-          <section aria-label="Classes">
-            <h3>Classes</h3>
-            <label>
-              Starting class
-              <select value={fields.startingClassId ?? ""} onChange={event => edit({ startingClassId: (event.target.value || undefined) as PcClassId | undefined })}>
-                <option value="">Choose starting class</option>
-                {fields.classes.map(entry => <option key={entry.id} value={entry.id}>{entry.origin.name}</option>)}
-              </select>
-            </label>
-            <ol className={styles.classes}>
-              {fields.classes.map((entry, index) => (
-                <li key={entry.id} className={styles.classRow}>
-                  <strong>{entry.origin.name}</strong>
-                  <div className={styles.grid}>
-                    <label>
-                      {entry.origin.name} level
-                      <input type="number" min={1} max={PC_LIMITS.level} value={entry.level}
-                        onChange={event => editClass(entry.id, { level: event.target.value })} />
-                    </label>
-                    <label>
-                      {entry.origin.name} hit die
-                      <select value={entry.hitDie} onChange={event => editClass(entry.id, { hitDie: Number(event.target.value) as PcClass["hitDie"] })}>
-                        {[6, 8, 10, 12].map(faces => <option key={faces} value={faces}>d{faces}</option>)}
-                      </select>
-                    </label>
-                  </div>
-                  <OriginField
-                    label={`${entry.origin.name} subclass`}
-                    origin={entry.subclass}
-                    onPick={() => setPicker({
-                      label: `Choose ${entry.origin.name} subclass`,
-                      filter: { kind: "subclass", parentId: entry.origin.catalogId },
-                      onPick: option => editClass(entry.id, { subclass: catalogOrigin(option) }),
-                    })}
-                    onClear={() => editClass(entry.id, { subclass: undefined })}
-                  />
-                  <div className={styles.actions}>
-                    <Button size="sm" disabled={index === 0} onClick={() => moveClass(index, -1)}>Move {entry.origin.name} up</Button>
-                    <Button size="sm" disabled={index === fields.classes.length - 1} onClick={() => moveClass(index, 1)}>Move {entry.origin.name} down</Button>
-                    <Button size="sm" variant="ghost" onClick={() => edit({
-                      classes: fields.classes.filter(value => value.id !== entry.id),
-                      startingClassId: fields.startingClassId === entry.id ? fields.classes.find(value => value.id !== entry.id)?.id : fields.startingClassId,
-                    })}>Remove {entry.origin.name}</Button>
-                  </div>
-                </li>
-              ))}
-            </ol>
-            <Button onClick={() => setPicker({ label: "Add class", filter: { kind: "class" }, onPick: addClass })}>Add class</Button>
-          </section>
-
-          <section aria-label="Origins and advancement">
-            <h3>Origins and advancement</h3>
-            <div className={styles.grid}>
-              <OriginField label="Species" origin={fields.species} onClear={() => edit({ species: undefined, lineage: undefined })}
-                onPick={() => setPicker({
-                  label: "Choose species", filter: { kind: "species" },
-                  onPick: option => edit({ species: catalogOrigin(option), lineage: undefined }),
-                })} />
-              <OriginField label="Background" origin={fields.background} onClear={() => edit({ background: undefined })}
-                onPick={() => setPicker({
-                  label: "Choose background", filter: { kind: "background" },
-                  onPick: option => edit({ background: catalogOrigin(option) }),
-                })} />
-              <label>
-                Lineage
-                <input value={fields.lineage ?? ""} maxLength={PC_LIMITS.label}
-                  onChange={event => edit({ lineage: event.target.value || undefined })} />
-              </label>
-              {fields.species?.catalogId !== undefined && <Button onClick={() => setPicker({
-                label: "Choose lineage", filter: { kind: "lineage", parentId: fields.species?.catalogId },
-                onPick: option => edit({ lineage: option.name }),
-              })}>Choose lineage</Button>}
-              <label>
-                Advancement method
-                <select value={fields.advancement} onChange={event => edit({ advancement: event.target.value === "xp" ? "xp" : "milestone" })}>
-                  <option value="milestone">Milestones</option>
-                  <option value="xp">XP</option>
-                </select>
-              </label>
+      <form
+        className={styles.editor}
+        aria-label="Edit build"
+        onSubmit={event => { event.preventDefault(); void save(); }}
+      >
+        <div className={styles.stickyHeader}>
+          <div className={styles.toolbarRow}>
+            <div className={styles.headingGroup}>
+              <span className={styles.statusDot} data-dirty={dirty || undefined} aria-hidden="true" />
+              <h2 className={styles.title}>Editing build · {sheet.entity.name}</h2>
+              {dirty && <MicroBadge tone="warning">Unsaved</MicroBadge>}
             </div>
-            <label>
-              Progression notes
-              <textarea value={fields.progressionNotes ?? ""} maxLength={PC_LIMITS.text}
-                onChange={event => edit({ progressionNotes: event.target.value || undefined })} />
-            </label>
-          </section>
-
-          <section aria-label="Manual ability score adjustments">
-            <h3>Ability scores</h3>
-            <p className={styles.muted}>Enter each final score, including manual adjustments.</p>
-            <div className={styles.grid}>
-              {ABILITY_KEYS.map(key => (
-                <label key={key}>
-                  {ABILITIES[key]} score
-                  <input type="number" min={PLAYER_CHARACTER_LIMITS.abilityScore[0]} max={PLAYER_CHARACTER_LIMITS.abilityScore[1]}
-                    value={fields.abilityScores[key]} onChange={event => edit({ abilityScores: { ...fields.abilityScores, [key]: event.target.value } })} />
-                  {fields.abilityScores[key].trim() && fields.abilityScores[key] !== baseline.abilityScores[key] && (
-                    <small>Manual adjustment {signed(Number(fields.abilityScores[key]) - Number(baseline.abilityScores[key]))}</small>
-                  )}
-                </label>
-              ))}
+            <div className={styles.toolbarActions}>
+              <Button ref={cancelRef} size="sm" variant="ghost" disabled={pending} onClick={handleCancelClick}>
+                {dirty ? "Cancel" : "Close"}
+              </Button>
+              {message?.failed
+                ? <Button size="sm" variant="secondary" disabled={pending} onClick={() => void retry()}>Retry</Button>
+                : <Button size="sm" type="submit" variant="primary" disabled={pending || !dirty || !context.capabilities.editBuild}>{pending ? "Saving…" : "Save"}</Button>}
             </div>
-          </section>
+          </div>
 
-          <section aria-label="Training and languages">
-            <h3>Training and languages</h3>
-            <p className={styles.muted}>Enter one proficiency or language per line.</p>
-            <div className={styles.grid}>
-              {(Object.keys(TRAINING) as Training[]).map(key => (
-                <label key={key}>
-                  {TRAINING[key]}
-                  <textarea value={fields.training[key]} onChange={event => edit({ training: { ...fields.training, [key]: event.target.value } })} />
-                </label>
-              ))}
-            </div>
-          </section>
+          <div className={styles.summaryStrip} role="region" aria-label="Build summary">
+            <span className={styles.summaryPill}>Level {preview.level}</span>
+            <span className={styles.summaryPill}>Prof {signed(preview.proficiency)}</span>
+            <span className={styles.summaryPill}>Max HP {sheet.vitals.maxHp}</span>
+            {slots.map(pool => (
+              <span key={pool.id} className={`${styles.summaryPill} ${styles.slotPill}`}>{formatSlotPill(pool)}</span>
+            ))}
+          </div>
 
-          <details>
-            <summary>Skill overrides</summary>
-            <div className={styles.modifiers}>
-              {SKILLS.map(key => <ModifierField key={key} label={titleCase(key)} input={fields.skills[key]}
-                onChange={input => edit({ skills: { ...fields.skills, [key]: input } })} />)}
-            </div>
-          </details>
-          <details>
-            <summary>Saving throw overrides</summary>
-            <div className={styles.modifiers}>
-              {ABILITY_KEYS.map(key => <ModifierField key={key} label={`${ABILITIES[key]} save`} input={fields.saves[key]}
-                onChange={input => edit({ saves: { ...fields.saves, [key]: input } })} />)}
-            </div>
-          </details>
-        </fieldset>
+          {showConfirmDiscard && (
+            <ConfirmPrompt
+              label="Discard unsaved build changes?"
+              message={`Discard unsaved build changes to ${sheet.entity.name}?`}
+              confirmLabel="Discard changes"
+              onConfirm={() => {
+                setConfirmDiscard(false);
+                setDraft(null);
+                setPendingTraining(EMPTY_PENDING_TRAINING);
+                onClose();
+              }}
+              keepLabel="Keep editing"
+              onKeep={dismissConfirm}
+              keepRef={keepRef}
+            />
+          )}
 
-        <section className={styles.preview} aria-label="Build preview">
-          <h3>Build preview</h3>
-          <ul>
-            <li>Level {preview.level}</li>
-            <li>Proficiency bonus {signed(preview.proficiency)}</li>
-            <li>Maximum HP {sheet.vitals.maxHp}</li>
-            {slots.map(pool => <li key={pool.id}>{pool.label} · {pool.capacity} {pool.capacity === 1 ? "slot" : "slots"}</li>)}
-          </ul>
-        </section>
-        {serverChanged && <p role="status">The server has a newer build. Your unsaved changes are still here.</p>}
-        {message && <p role={message.alert ? "alert" : "status"}>{message.text}</p>}
-        {overlap.length > 0 && <p>Changed on both sides: {overlap.join(", ")}.</p>}
-        {issues.length > 0 && (
-          <ul className={styles.errors} role="alert">
-            {issues.map(({ path, message: issue }) => <li key={`${path}:${issue}`}>{path ? `${path}: ` : ""}{issue}</li>)}
-          </ul>
-        )}
-        <div className={styles.actions}>
-          <Button disabled={pending} onClick={() => { if (canLeave()) onClose(); }}>{dirty ? "Cancel" : "Close"}</Button>
-          {message?.failed
-            ? <Button disabled={pending} onClick={() => void retry()}>Retry</Button>
-            : <Button type="submit" variant="primary" disabled={pending || !dirty || !context.capabilities.editBuild}>{pending ? "Saving…" : "Save"}</Button>}
+          {(serverChanged || message || overlap.length > 0 || issues.length > 0) && (
+            <div className={styles.banners}>
+              {serverChanged && (
+                <p className={styles.bannerWarning} role="status">
+                  The server has a newer build. Your unsaved changes are still here.
+                </p>
+              )}
+              {message && (
+                <p className={message.alert ? styles.bannerDanger : styles.bannerStatus} role={message.alert ? "alert" : "status"}>
+                  {message.text}
+                </p>
+              )}
+              {overlap.length > 0 && (
+                <p className={styles.bannerWarning}>Changed on both sides: {overlap.join(", ")}.</p>
+              )}
+              {issues.length > 0 && (
+                <ul className={styles.errors} role="alert">
+                  {issues.map(({ path, message: issue }) => (
+                    <li key={`${path}:${issue}`}>{path ? `${path}: ` : ""}{issue}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
         </div>
+
+        <fieldset className={styles.formFields} disabled={pending}>
+          <SheetSection
+            title="Classes"
+            aside={isMulticlass ? <MicroBadge tone="info">{fields.classes.length} classes</MicroBadge> : undefined}
+          >
+            {fields.classes.length === 0 ? (
+              <p className={styles.muted}>No classes added yet.</p>
+            ) : (
+              <ol className={styles.classes}>
+                {fields.classes.map((entry, index) => {
+                  const isStarting = fields.startingClassId === entry.id;
+                  return (
+                    <li key={entry.id} className={styles.classRow}>
+                      <div className={styles.classMain}>
+                        <div className={styles.classTitleGroup}>
+                          <strong className={styles.className}>{entry.origin.name}</strong>
+                          {isMulticlass && (
+                            <button
+                              type="button"
+                              className={styles.startingToggle}
+                              aria-pressed={isStarting}
+                              aria-label={`Starting class, ${entry.origin.name}`}
+                              title={isStarting ? `${entry.origin.name} is the starting class` : `Set ${entry.origin.name} as starting class`}
+                              onClick={() => edit({ startingClassId: entry.id })}
+                            >
+                              Starting
+                            </button>
+                          )}
+                        </div>
+                        <div className={styles.classMetrics}>
+                          <div className={styles.inlineField}>
+                            <span className={styles.inlineLabel}>Lvl</span>
+                            <NumberStepper
+                              className={styles.levelStepper}
+                              min={1}
+                              max={PC_LIMITS.level}
+                              value={entry.level}
+                              disabled={pending}
+                              aria-label={`${entry.origin.name} level`}
+                              onChange={value => editClass(entry.id, { level: value })}
+                            />
+                          </div>
+                          <div className={styles.inlineField}>
+                            <span className={styles.inlineLabel}>HD</span>
+                            <select
+                              className={styles.hitDieSelect}
+                              aria-label={`${entry.origin.name} hit die`}
+                              value={entry.hitDie}
+                              onChange={event => editClass(entry.id, { hitDie: Number(event.target.value) as PcClass["hitDie"] })}
+                            >
+                              {HIT_DICE.map(faces => <option key={faces} value={faces}>d{faces}</option>)}
+                            </select>
+                          </div>
+                        </div>
+                        <div className={styles.classControls}>
+                          {isMulticlass && (
+                            <>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                iconOnly
+                                icon={<FiArrowUp aria-hidden="true" />}
+                                aria-label={`Move ${entry.origin.name} up`}
+                                title={`Move ${entry.origin.name} up`}
+                                disabled={index === 0}
+                                onClick={() => moveClass(index, -1)}
+                              />
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                iconOnly
+                                icon={<FiArrowDown aria-hidden="true" />}
+                                aria-label={`Move ${entry.origin.name} down`}
+                                title={`Move ${entry.origin.name} down`}
+                                disabled={index === fields.classes.length - 1}
+                                onClick={() => moveClass(index, 1)}
+                              />
+                            </>
+                          )}
+                          <Button
+                            size="sm"
+                            variant="danger-ghost"
+                            iconOnly
+                            icon={<FiX aria-hidden="true" />}
+                            aria-label={`Remove ${entry.origin.name}`}
+                            title={`Remove ${entry.origin.name}`}
+                            onClick={() => edit({
+                              classes: fields.classes.filter(value => value.id !== entry.id),
+                              startingClassId: fields.startingClassId === entry.id
+                                ? fields.classes.find(value => value.id !== entry.id)?.id
+                                : fields.startingClassId,
+                            })}
+                          />
+                        </div>
+                      </div>
+                      <div className={styles.subclassRow}>
+                        <OriginPill
+                          label="Subclass"
+                          pickLabel={`Choose ${entry.origin.name} subclass`}
+                          clearLabel={`Clear ${entry.origin.name} subclass`}
+                          origin={entry.subclass}
+                          placeholder="No subclass selected"
+                          onPick={anchor => openPicker(anchor, {
+                            label: `Choose ${entry.origin.name} subclass`,
+                            filter: { kind: "subclass", parentId: entry.origin.catalogId },
+                            onPick: option => editClass(entry.id, { subclass: catalogOrigin(option) }),
+                          })}
+                          onClear={() => editClass(entry.id, { subclass: undefined })}
+                        />
+                      </div>
+                    </li>
+                  );
+                })}
+              </ol>
+            )}
+            <Button
+              size="sm"
+              variant="secondary"
+              icon={<FiPlus aria-hidden="true" />}
+              className={styles.addClassButton}
+              onClick={event => openPicker(event.currentTarget, {
+                label: "Add class",
+                filter: { kind: "class" },
+                onPick: addClass,
+              })}
+            >
+              Add class
+            </Button>
+          </SheetSection>
+
+          <SheetSection title="Origins and advancement">
+            <div className={styles.originsGrid}>
+              <div className={styles.originCard}>
+                <OriginPill
+                  label="Species"
+                  origin={fields.species}
+                  onClear={() => edit({ species: undefined, lineage: undefined })}
+                  onPick={anchor => openPicker(anchor, {
+                    label: "Choose species",
+                    filter: { kind: "species" },
+                    onPick: option => edit({ species: catalogOrigin(option), lineage: undefined }),
+                  })}
+                />
+                <div className={styles.originField}>
+                  <label htmlFor={lineageId} className={styles.fieldLabel}>Lineage</label>
+                  <div className={styles.lineageControl}>
+                    <input
+                      id={lineageId}
+                      className={styles.textInput}
+                      value={fields.lineage ?? ""}
+                      maxLength={PC_LIMITS.label}
+                      placeholder="Optional lineage"
+                      onChange={event => edit({ lineage: event.target.value || undefined })}
+                    />
+                    {fields.species?.catalogId !== undefined && (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        className={styles.lineageButton}
+                        onClick={event => openPicker(event.currentTarget, {
+                          label: "Choose lineage",
+                          filter: { kind: "lineage", parentId: fields.species?.catalogId },
+                          onPick: option => edit({ lineage: option.name }),
+                        })}
+                      >
+                        Choose lineage
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className={styles.originCard}>
+                <OriginPill
+                  label="Background"
+                  origin={fields.background}
+                  onClear={() => edit({ background: undefined })}
+                  onPick={anchor => openPicker(anchor, {
+                    label: "Choose background",
+                    filter: { kind: "background" },
+                    onPick: option => edit({ background: catalogOrigin(option) }),
+                  })}
+                />
+                <div className={styles.originField}>
+                  <span id={advancementId} className={styles.fieldLabel}>Advancement method</span>
+                  <div role="group" aria-labelledby={advancementId} className={styles.segmented}>
+                    {(["milestone", "xp"] as const).map(method => (
+                      <button
+                        key={method}
+                        type="button"
+                        className={styles.segment}
+                        aria-pressed={fields.advancement === method}
+                        onClick={() => edit({ advancement: method })}
+                      >
+                        {method === "milestone" ? "Milestones" : "XP"}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className={styles.notesField}>
+              <label htmlFor={notesId} className={styles.fieldLabel}>Progression notes</label>
+              <textarea
+                id={notesId}
+                className={styles.notesTextarea}
+                rows={2}
+                placeholder="Level-up plans, ASI notes, retraining reminders…"
+                value={fields.progressionNotes ?? ""}
+                maxLength={PC_LIMITS.text}
+                onChange={event => edit({ progressionNotes: event.target.value || undefined })}
+              />
+            </div>
+          </SheetSection>
+
+          <SheetSection
+            title="Ability scores"
+            aside={<span className={styles.muted}>Final scores including adjustments</span>}
+          >
+            <div className={styles.abilityGrid}>
+              {ABILITY_KEYS.map(key => {
+                const raw = fields.abilityScores[key];
+                const currentScore = parseFiniteNumber(raw);
+                const baselineScore = parseFiniteNumber(baseline.abilityScores[key]);
+                const modifier = currentScore !== undefined ? signed(Math.floor((currentScore - 10) / 2)) : "—";
+                const delta = currentScore !== undefined && baselineScore !== undefined ? currentScore - baselineScore : 0;
+                return (
+                  <div key={key} className={styles.abilityCard} role="group" aria-label={ABILITIES[key]}>
+                    <div className={styles.abilityHeader}>
+                      <span className={styles.abilityCode} title={ABILITIES[key]}>{key.toUpperCase()}</span>
+                      {delta !== 0 && (
+                        <MicroBadge tone="warning">{signed(delta)}</MicroBadge>
+                      )}
+                    </div>
+                    <strong className={styles.abilityModifier} aria-label={`${ABILITIES[key]} modifier ${modifier}`}>
+                      {modifier}
+                    </strong>
+                    <NumberStepper
+                      className={styles.abilityStepper}
+                      min={PLAYER_CHARACTER_LIMITS.abilityScore[0]}
+                      max={PLAYER_CHARACTER_LIMITS.abilityScore[1]}
+                      value={raw}
+                      disabled={pending}
+                      aria-label={`${ABILITIES[key]} score`}
+                      onChange={value => edit({ abilityScores: { ...fields.abilityScores, [key]: value } })}
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          </SheetSection>
+
+          <SheetSection title="Training and languages">
+            <div className={styles.trainingGrid}>
+              {(Object.keys(TRAINING) as Training[]).map(key => (
+                <div key={key} className={styles.trainingCard}>
+                  <TagInput
+                    label={TRAINING[key]}
+                    items={fields.training[key]}
+                    placeholder={TRAINING_PLACEHOLDERS[key]}
+                    pendingText={{ value: pendingTraining[key], onChange: value => editPendingTraining(key, value) }}
+                    onChange={items => edit({ training: { ...fields.training, [key]: items } })}
+                  />
+                </div>
+              ))}
+            </div>
+          </SheetSection>
+
+          <SheetSection title="Overrides">
+            <div className={styles.overridesStack}>
+              <OverrideDisclosure title="Skill overrides" nameHeader="Skill" activeCount={activeSkillOverrides}>
+                {SKILLS.map(key => (
+                  <ModifierRow
+                    key={key}
+                    label={titleCase(key)}
+                    abilityTag={PC_SKILL_ABILITIES[key].toUpperCase()}
+                    input={fields.skills[key]}
+                    disabled={pending}
+                    onChange={input => edit({ skills: updateModifierMap(fields.skills, key, input) })}
+                  />
+                ))}
+              </OverrideDisclosure>
+
+              <OverrideDisclosure title="Saving throw overrides" nameHeader="Save" activeCount={activeSaveOverrides}>
+                {ABILITY_KEYS.map(key => (
+                  <ModifierRow
+                    key={key}
+                    label={`${ABILITIES[key]} save`}
+                    input={fields.saves[key]}
+                    disabled={pending}
+                    onChange={input => edit({ saves: updateModifierMap(fields.saves, key, input) })}
+                  />
+                ))}
+              </OverrideDisclosure>
+            </div>
+          </SheetSection>
+        </fieldset>
       </form>
-      {picker && (
-        <Dialog isOpen title={picker.label} onClose={() => setPicker(null)}>
-          <OptionLibrary mode="library" layout="compact" filter={picker.filter}
-            onPick={option => { picker.onPick(option); setPicker(null); }} />
-        </Dialog>
-      )}
+
+      <PcOptionPicker
+        isOpen={picker !== null}
+        title={picker?.label ?? ""}
+        filter={picker?.filter ?? {}}
+        presentation="anchored"
+        anchorRef={pickerAnchorRef}
+        onClose={() => setPicker(null)}
+        onPick={option => {
+          picker?.onPick(option);
+          setPicker(null);
+        }}
+      />
     </>
   );
 }
