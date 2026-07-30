@@ -1,7 +1,8 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { PcFeatureGrant, PcManualPoolId, PcPoolDefinition } from "shared/DTO/pcSheets/types.js";
 import { isPcManualPoolId } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { Button } from "src/components/Button/Button.js";
+import { ActionMenu, type ActionMenuItem } from "../../ActionMenu/ActionMenu.js";
 import { usePcSheetAdapter } from "../adapter.js";
 import { usePcCatalogAdapter } from "../catalogAdapter.js";
 import { CommandNote } from "../CommandNote.js";
@@ -61,9 +62,15 @@ function ChoicesForm({ grant, onClose }: { grant: PcFeatureGrant; onClose: () =>
   const [drafts, setDrafts] = useState<ChoiceDrafts | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [unavailable, setUnavailable] = useState(false);
-  if (!load || load.status === "error") return <p className={styles.muted}>The catalog entry is not available, so its choices cannot be changed here.</p>;
-  if (load.status === "loading" || !load.data) return <p className={styles.muted} role="status">Loading choices…</p>;
-  if (definitions.length === 0) return <p className={styles.muted}>This option has no choices.</p>;
+  const note = (message: string, status?: "status") => (
+    <div className={styles.form}>
+      <p className={styles.muted} role={status}>{message}</p>
+      <div className={styles.actions}><Button size="sm" onClick={onClose}>Close</Button></div>
+    </div>
+  );
+  if (!load || load.status === "error") return note("The catalog entry is not available, so its choices cannot be changed here.");
+  if (load.status === "loading" || !load.data) return note("Loading choices…", "status");
+  if (definitions.length === 0) return note("This option has no choices.");
   const value = drafts ?? draftsFromChoices(definitions, grant.choices);
   return (
     <form
@@ -203,34 +210,55 @@ function RemoveConfirm({ grant, onClose, onRemoved }: { grant: PcFeatureGrant; o
   );
 }
 
+type GrantEditing = {
+  /** The `⋮` menu for the detail header, or null when this viewer cannot edit the grant. */
+  menu: ReactNode;
+  /** The open form or confirmation, shown under the detail. */
+  panel: ReactNode;
+};
+
 /**
  * Editor actions for one structured grant (surfaces U9): Rename, Edit choices, Configure uses and
- * Remove. Each is one build change carrying only that grant's edit.
+ * Remove, tucked into one `⋮` menu. Choosing one opens only that form under the detail. Each is
+ * one build change carrying only that grant's edit.
  */
-export function GrantEditor({ grant, onRemoved }: { grant: PcFeatureGrant; onRemoved?: () => void }) {
+export function useGrantEditor(grant: PcFeatureGrant, onRemoved?: () => void): GrantEditing {
   const { sheet, context } = usePcSheetAdapter();
   const [editing, setEditing] = useState<Editing>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const isStructured = sheet.build.features.some(entry => entry.id === grant.id);
-  if (!context.capabilities.editBuild || !isStructured) return null;
-  const close = () => setEditing(null);
+  const editable = context.capabilities.editBuild && isStructured;
+
+  // The menu returns focus to its trigger; the form it opened takes it from there.
+  useEffect(() => {
+    if (!editing) return;
+    const panel = panelRef.current;
+    (panel?.querySelector<HTMLElement>("input, select, textarea") ?? panel)?.focus();
+  }, [editing]);
+
+  if (!editable) return { menu: null, panel: null };
+  const close = () => {
+    setEditing(null);
+    triggerRef.current?.focus();
+  };
   // Generated pools (slots, Hit Dice) are configured by the class, not here.
   const ownsManualPool = !grant.poolIds?.length || grant.poolIds.some(id => isPcManualPoolId(id as PcManualPoolId));
-  return (
-    <div className={styles.editor}>
-      <div className={styles.actions} role="group" aria-label={`Edit ${grant.name}`}>
-        <Button size="sm" aria-pressed={editing === "rename"} onClick={() => setEditing(editing === "rename" ? null : "rename")}>Rename</Button>
-        {grant.source.catalogId !== undefined && (
-          <Button size="sm" aria-pressed={editing === "choices"} onClick={() => setEditing(editing === "choices" ? null : "choices")}>Edit choices</Button>
-        )}
-        {ownsManualPool && (
-          <Button size="sm" aria-pressed={editing === "uses"} onClick={() => setEditing(editing === "uses" ? null : "uses")}>Configure uses</Button>
-        )}
-        <Button size="sm" variant="danger-ghost" aria-pressed={editing === "remove"} onClick={() => setEditing(editing === "remove" ? null : "remove")}>Remove</Button>
+  const items: ActionMenuItem[] = [
+    { label: "Rename", onSelect: () => setEditing("rename") },
+    ...(grant.source.catalogId !== undefined ? [{ label: "Edit choices", onSelect: () => setEditing("choices") }] : []),
+    ...(ownsManualPool ? [{ label: "Configure uses", onSelect: () => setEditing("uses") }] : []),
+    { label: "Remove", onSelect: () => setEditing("remove") },
+  ];
+  return {
+    menu: <ActionMenu label={`Actions for ${grant.name}`} items={items} triggerRef={triggerRef} />,
+    panel: editing && (
+      <div ref={panelRef} tabIndex={-1} className={styles.editor}>
+        {editing === "rename" && <RenameForm grant={grant} onClose={close} />}
+        {editing === "choices" && <ChoicesForm grant={grant} onClose={close} />}
+        {editing === "uses" && <UsesForm grant={grant} onClose={close} />}
+        {editing === "remove" && <RemoveConfirm grant={grant} onClose={close} onRemoved={onRemoved} />}
       </div>
-      {editing === "rename" && <RenameForm grant={grant} onClose={close} />}
-      {editing === "choices" && <ChoicesForm grant={grant} onClose={close} />}
-      {editing === "uses" && <UsesForm grant={grant} onClose={close} />}
-      {editing === "remove" && <RemoveConfirm grant={grant} onClose={close} onRemoved={onRemoved} />}
-    </div>
-  );
+    ),
+  };
 }

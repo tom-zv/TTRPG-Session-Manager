@@ -1,4 +1,4 @@
-/* Spells tab: slots, one block per spellcasting source, and the spell list editor. */
+/* Spells tab: slot strip, one-row toolbar, one block per spellcasting source, and the spell list editor. */
 
 .spells,
 .sources,
@@ -16,7 +16,6 @@
   align-items: start;
 }
 
-.slots,
 .source,
 .editor {
   min-width: 0;
@@ -26,15 +25,33 @@
   background: var(--bg-secondary);
 }
 
+.slots {
+  min-width: 0;
+}
+
 .slotList,
-.plainList,
-.lookupResults {
+.plainList {
   display: flex;
   flex-direction: column;
   gap: var(--spacing-xs);
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+/* Slots and Pact Magic read as one strip of pip cards. */
+.slotList {
+  flex-flow: row wrap;
+  gap: var(--spacing-sm);
+}
+
+.slotCard {
+  flex: 0 1 auto;
+  min-width: 9rem;
+  padding: var(--spacing-xs) var(--spacing-sm);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--bg-tertiary) 45%, var(--bg-secondary));
 }
 
 .sourceHeader {
@@ -96,23 +113,94 @@
 .actions,
 .checks,
 .fieldRow,
-.prepare {
+.prepare,
+.markers,
+.spellActions,
+.chips,
+.picked,
+.editorHeading,
+.entry {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--spacing-xs) var(--spacing-sm);
 }
 
+.spellLine {
+  justify-content: flex-start;
+}
+
+.spellActions {
+  flex-wrap: nowrap;
+  margin-inline-start: auto;
+}
+
 .spellName {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--spacing-xs);
   min-height: var(--control-h-sm);
-  color: var(--accent-text);
+  color: var(--text-primary);
   font-weight: var(--fw-semibold);
   text-align: left;
   overflow-wrap: anywhere;
 }
 
 .spellName:hover {
-  text-decoration: underline;
+  color: var(--accent-text);
+}
+
+.chevron {
+  flex: none;
+  color: var(--text-secondary);
+  font-size: var(--fs-lg);
+}
+
+.prepareLabel {
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+}
+
+/* One wrapping row: search, filter chips, then Edit spells at the right. */
+.toolbar {
+  gap: var(--spacing-sm);
+}
+
+.search {
+  flex: 0 1 14rem;
+  width: auto;
+  min-width: 8rem;
+}
+
+.chips {
+  flex: 1 1 auto;
+  gap: var(--spacing-xs);
+}
+
+.chip {
+  min-height: var(--control-h-sm);
+  padding: 0 var(--spacing-md);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+}
+
+.chip:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.chip[aria-pressed="true"] {
+  border-color: var(--selected-border);
+  background: var(--selected-bg);
+  color: var(--accent-text);
+}
+
+.editSpells {
+  margin-inline-start: auto;
 }
 
 .muted {
@@ -137,14 +225,57 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--spacing-xs) var(--spacing-sm);
+  padding: var(--spacing-xs) 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.editorHeading {
+  justify-content: space-between;
+}
+
+.editorHeading .subheading {
+  margin: 0;
+}
+
+.entryName {
+  font-weight: var(--fw-semibold);
+  overflow-wrap: anywhere;
+}
+
+.picked {
+  margin: 0;
+}
+
+.advanced {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+  min-width: 0;
+}
+
+.disclosure {
+  align-self: flex-start;
+  justify-content: flex-start;
+  min-height: var(--control-h-sm);
+  color: var(--accent-text);
+  font-size: var(--fs-sm);
+}
+
+.disclosure::before {
+  content: "▸";
+  display: inline-block;
+  margin-inline-end: var(--spacing-xs);
+}
+
+.disclosure[aria-expanded="true"]::before {
+  content: "▾";
 }
 
 .fieldRow {
   align-items: flex-end;
 }
 
-.field,
-.lookup {
+.field {
   display: flex;
   flex: 1 1 9rem;
   flex-direction: column;
@@ -152,8 +283,19 @@
   min-width: 0;
 }
 
-.field label,
-.lookup label {
+.lookup {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.narrowField {
+  flex-basis: 5rem;
+}
+
+.field label {
   color: var(--text-secondary);
   font-size: var(--fs-sm);
 }
@@ -185,7 +327,9 @@
 
 @media (pointer: coarse) {
   .spellName,
-  .checkRow {
+  .checkRow,
+  .chip,
+  .disclosure {
     min-height: var(--control-h-lg);
   }
 }

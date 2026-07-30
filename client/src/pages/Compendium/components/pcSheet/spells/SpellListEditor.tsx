@@ -1,13 +1,16 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { MdDeleteOutline, MdEdit } from "react-icons/md";
 import type { PcAbility, PcSpellGrant, PcSpellGrantId, PcSpellSource, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import type { Spell, SpellSummary } from "shared/domain/dnd5e/spell.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { Button } from "src/components/Button/Button.js";
+import { ComboboxInput } from "src/components/FormControls/ComboboxInput.js";
 import { usePcSheetAdapter } from "../adapter.js";
 import { usePcCatalogAdapter } from "../catalogAdapter.js";
 import { CommandNote } from "../CommandNote.js";
 import { newLocalId, sameJson, useBuildSave } from "../features/buildChanges.js";
 import { textParagraphs } from "../features/LocalFeatureForm.js";
+import { MicroBadge } from "../ui/MicroBadge.js";
 import styles from "./SpellsTab.module.css";
 
 const ABILITIES: PcAbility[] = ["int", "wis", "cha", "str", "dex", "con"];
@@ -201,52 +204,72 @@ function ConflictResolver({ conflicts, onResolve }: { conflicts: SpellListConfli
   );
 }
 
-/** Visible catalog spells by name, through the catalog seam. */
-function CatalogSpellLookup({ onChoose }: { onChoose: (spell: SpellSummary) => void }) {
+const spellOptionLabel = (spell: SpellSummary) =>
+  `${spell.name} (${spell.level === 0 ? "cantrip" : `level ${spell.level}`}, ${spell.source})`;
+
+/**
+ * Quick search over the visible catalog spells, through the catalog seam (never the global spell
+ * index, so a spell hidden from this viewer is not offered). Picking one fills the draft.
+ */
+function CatalogSpellLookup({ onChoose, focusOnMount }: { onChoose: (spell: SpellSummary) => void; focusOnMount?: boolean }) {
   const catalog = usePcCatalogAdapter();
   const [q, setQ] = useState("");
-  const inputId = useId();
+  const inputRef = useRef<HTMLInputElement>(null);
   const result = catalog?.useSpellSearch({ q: q.trim(), limit: 10 }, { enabled: !!catalog && q.trim().length > 0 });
+  useEffect(() => {
+    if (focusOnMount) inputRef.current?.focus();
+  }, [focusOnMount]);
   if (!catalog || !result) return null;
+  const spells = result.status === "ready" ? result.data ?? [] : [];
+  const options = spells.map(spell => ({ value: String(spell.id), label: spellOptionLabel(spell) }));
   return (
     <div className={styles.lookup}>
-      <label htmlFor={inputId}>Find a catalog spell</label>
-      <input id={inputId} type="search" value={q} onChange={event => setQ(event.target.value)} />
+      <ComboboxInput
+        aria-label="Find a catalog spell"
+        placeholder="Search the catalog by spell name"
+        inputRef={inputRef}
+        value={q}
+        options={options}
+        onChange={setQ}
+        onPick={value => {
+          const chosen = spells.find(spell => String(spell.id) === value);
+          if (!chosen) return;
+          onChoose(chosen);
+          setQ("");
+        }}
+      />
       {q.trim() && result.status === "error" && <p className={styles.error}>Could not search spells. <button type="button" className={styles.linkButton} onClick={result.retry}>Retry</button></p>}
-      {q.trim() && result.status === "ready" && (
-        <ul className={styles.lookupResults} aria-label="Catalog spells">
-          {(result.data ?? []).map(spell => (
-            <li key={spell.id}>
-              <button type="button" className={styles.linkButton} onClick={() => { onChoose(spell); setQ(""); }}>
-                Use {spell.name} <span className={styles.muted}>({spell.level === 0 ? "cantrip" : `level ${spell.level}`}, {spell.source})</span>
-              </button>
-            </li>
-          ))}
-          {(result.data ?? []).length === 0 && <li className={styles.muted}>No visible spell matches.</li>}
-        </ul>
-      )}
+      {q.trim() && result.status === "ready" && spells.length === 0 && <p className={styles.muted}>No visible spell matches. Use Custom / advanced details for a homebrew spell.</p>}
     </div>
   );
 }
 
-function SpellFields({ draft, onChange, pools }: { draft: SpellDraft; onChange: (draft: SpellDraft) => void; pools: { id: string; label: string }[] }) {
-  const ids = { name: useId(), source: useId(), level: useId(), availability: useId(), free: useId(), text: useId() };
+/**
+ * The fields of one entry. The add form keeps its name and level (filled by a catalog pick) under
+ * the advanced disclosure; the inline edit form shows them, and tucks the rest away.
+ */
+function SpellFields({ draft, onChange, pools, identity }: {
+  draft: SpellDraft; onChange: (draft: SpellDraft) => void; pools: { id: string; label: string }[]; identity: "visible" | "advanced";
+}) {
+  const ids = { name: useId(), source: useId(), level: useId(), availability: useId(), free: useId(), text: useId(), advanced: useId() };
+  const [advanced, setAdvanced] = useState(false);
   const set = (patch: Partial<SpellDraft>) => onChange({ ...draft, ...patch });
+  const identityFields = (
+    <>
+      <div className={styles.field}>
+        <label htmlFor={ids.name}>Spell name</label>
+        <input id={ids.name} value={draft.name} onChange={event => set({ name: event.target.value })} />
+      </div>
+      <div className={`${styles.field} ${styles.narrowField}`}>
+        <label htmlFor={ids.level}>Spell level</label>
+        <input id={ids.level} type="number" min={0} max={9} step={1} value={draft.level} onChange={event => set({ level: event.target.value })} />
+      </div>
+    </>
+  );
   return (
     <>
       <div className={styles.fieldRow}>
-        <div className={styles.field}>
-          <label htmlFor={ids.name}>Spell name</label>
-          <input id={ids.name} value={draft.name} onChange={event => set({ name: event.target.value })} />
-        </div>
-        <div className={styles.field}>
-          <label htmlFor={ids.level}>Spell level</label>
-          <input id={ids.level} type="number" min={0} max={9} step={1} value={draft.level} onChange={event => set({ level: event.target.value })} />
-        </div>
-        <div className={styles.field}>
-          <label htmlFor={ids.source}>Book</label>
-          <input id={ids.source} value={draft.source} onChange={event => set({ source: event.target.value })} />
-        </div>
+        {identity === "visible" && identityFields}
         <div className={styles.field}>
           <label htmlFor={ids.availability}>Availability</label>
           <select id={ids.availability} value={draft.availability} onChange={event => set({ availability: event.target.value as PcSpellGrant["availability"] })}>
@@ -255,28 +278,48 @@ function SpellFields({ draft, onChange, pools }: { draft: SpellDraft; onChange: 
             ))}
           </select>
         </div>
-        <div className={styles.field}>
-          <label htmlFor={ids.free}>Free casts from</label>
-          <select id={ids.free} value={draft.freeUsePoolId} onChange={event => set({ freeUsePoolId: event.target.value })}>
-            <option value="">No free casts</option>
-            {pools.map(pool => <option key={pool.id} value={pool.id}>{pool.label}</option>)}
-          </select>
+        <div className={styles.checks}>
+          <label className={styles.checkRow}>
+            <input type="checkbox" checked={draft.inSpellbook} onChange={event => set({ inSpellbook: event.target.checked })} />
+            In spellbook
+          </label>
+          <label className={styles.checkRow}>
+            <input type="checkbox" checked={draft.ritual} onChange={event => set({ ritual: event.target.checked })} />
+            Ritual
+          </label>
         </div>
       </div>
-      <div className={styles.checks}>
-        <label className={styles.checkRow}>
-          <input type="checkbox" checked={draft.inSpellbook} onChange={event => set({ inSpellbook: event.target.checked })} />
-          In spellbook
-        </label>
-        <label className={styles.checkRow}>
-          <input type="checkbox" checked={draft.ritual} onChange={event => set({ ritual: event.target.checked })} />
-          Ritual
-        </label>
-      </div>
-      <div className={styles.field}>
-        <label htmlFor={ids.text}>Rules text (optional for catalog spells)</label>
-        <textarea id={ids.text} rows={3} value={draft.text} onChange={event => set({ text: event.target.value })} />
-      </div>
+      <button
+        type="button"
+        className={styles.disclosure}
+        aria-expanded={advanced}
+        aria-controls={ids.advanced}
+        onClick={() => setAdvanced(!advanced)}
+      >
+        Custom / advanced details
+      </button>
+      {advanced && (
+        <div id={ids.advanced} className={styles.advanced}>
+          <div className={styles.fieldRow}>
+            {identity === "advanced" && identityFields}
+            <div className={styles.field}>
+              <label htmlFor={ids.source}>Book</label>
+              <input id={ids.source} value={draft.source} onChange={event => set({ source: event.target.value })} />
+            </div>
+            <div className={styles.field}>
+              <label htmlFor={ids.free}>Free casts from</label>
+              <select id={ids.free} value={draft.freeUsePoolId} onChange={event => set({ freeUsePoolId: event.target.value })}>
+                <option value="">No free casts</option>
+                {pools.map(pool => <option key={pool.id} value={pool.id}>{pool.label}</option>)}
+              </select>
+            </div>
+          </div>
+          <div className={styles.field}>
+            <label htmlFor={ids.text}>Rules text (optional for catalog spells)</label>
+            <textarea id={ids.text} rows={3} value={draft.text} onChange={event => set({ text: event.target.value })} />
+          </div>
+        </div>
+      )}
     </>
   );
 }
@@ -309,13 +352,14 @@ export function SpellListEditor({ onClose }: { onClose: () => void }) {
   const { sheet } = usePcSheetAdapter();
   const catalog = usePcCatalogAdapter();
   const save = useBuildSave();
-  const ids = { source: useId(), customName: useId(), customAbility: useId() };
+  const ids = { customName: useId(), customAbility: useId() };
   const saveRef = useRef<HTMLButtonElement>(null);
   const [base, setBase] = useState(() => ({ revision: sheet.revisions.build, sources: sheet.build.spellSources }));
   const [sources, setSources] = useState<PcSpellSource[]>(() => sheet.build.spellSources);
   const [resolutions, setResolutions] = useState<Record<string, Resolution>>({});
   const [rebased, setRebased] = useState(false);
-  const [target, setTarget] = useState<string>(() => sheet.build.spellSources[0]?.id ?? CUSTOM_SOURCE);
+  /** The source the add panel is open under: a source's ID, `CUSTOM_SOURCE` for a new one, or none. */
+  const [target, setTarget] = useState<string | null>(null);
   const [customName, setCustomName] = useState("");
   const [customAbility, setCustomAbility] = useState<PcAbility>("int");
   const [adding, setAdding] = useState<SpellDraft>(emptyDraft);
@@ -428,18 +472,54 @@ export function SpellListEditor({ onClose }: { onClose: () => void }) {
     if (outcome?.kind === "ok") onClose();
   };
 
+  const addPanelFor = (name: string, children: ReactNode) => (
+    <fieldset className={styles.fieldset}>
+      <legend>Add a spell to {name}</legend>
+      {children}
+      <CatalogSpellLookup
+        focusOnMount
+        onChoose={spell => setAdding({ ...adding, name: spell.name, source: spell.source, level: String(spell.level), ritual: spell.ritual, catalogSpellId: spell.id })}
+      />
+      {adding.catalogSpellId !== undefined && (
+        <p className={styles.picked}>
+          <MicroBadge tone="accent">Catalog</MicroBadge>
+          <span>{adding.name}</span>
+          <span className={styles.muted}>{adding.level === "0" ? "Cantrip" : `Level ${adding.level}`}{adding.source ? ` · ${adding.source}` : ""}</span>
+        </p>
+      )}
+      <SpellFields
+        identity="advanced"
+        draft={adding}
+        onChange={draft => setAdding(draft.name === adding.name ? draft : { ...draft, catalogSpellId: undefined })}
+        pools={pools}
+      />
+      {adding.catalogSpellId !== undefined && picked?.status === "error" && (
+        <p className={styles.error}>Could not load the catalog spell&apos;s details. <button type="button" className={styles.linkButton} onClick={picked.retry}>Retry</button></p>
+      )}
+      <div className={styles.actions}>
+        <Button size="sm" variant="primary" onClick={addSpell}>Add to list</Button>
+        <Button size="sm" variant="ghost" onClick={() => { setTarget(null); setAdding(emptyDraft()); setCustomName(""); setError(undefined); }}>Done adding</Button>
+      </div>
+    </fieldset>
+  );
+
   return (
     <section className={styles.editor} aria-label="Edit spell list">
       {sources.map(source => (
         <div key={source.id} className={styles.editorSource}>
-          <h4 className={styles.subheading}>{source.origin.name}</h4>
+          <div className={styles.editorHeading}>
+            <h4 className={styles.subheading}>{source.origin.name}</h4>
+            {target !== source.id && (
+              <Button size="sm" variant="ghost" aria-label={`Add spell to ${source.origin.name}`} onClick={() => { setTarget(source.id); setAdding(emptyDraft()); }}>+ Add spell</Button>
+            )}
+          </div>
           {source.spells.length === 0 ? <p className={styles.muted}>No spells.</p> : (
             <ul className={styles.plainList}>
               {source.spells.map(spell => (
                 <li key={spell.id} className={styles.editorRow}>
                   {editing?.sourceId === source.id && editing.spellId === spell.id ? (
                     <div className={styles.editorForm}>
-                      <SpellFields draft={editing.draft} onChange={draft => setEditing({ ...editing, draft })} pools={pools} />
+                      <SpellFields identity="visible" draft={editing.draft} onChange={draft => setEditing({ ...editing, draft })} pools={pools} />
                       <div className={styles.actions}>
                         <Button size="sm" variant="primary" disabled={!!inlineConflict} onClick={saveEdit}>Apply</Button>
                         <Button size="sm" onClick={() => setEditing(null)}>Cancel</Button>
@@ -447,15 +527,29 @@ export function SpellListEditor({ onClose }: { onClose: () => void }) {
                     </div>
                   ) : (
                     <>
-                      <span>{spell.name} <span className={styles.muted}>{spell.level === 0 ? "Cantrip" : `Level ${spell.level}`} · {AVAILABILITY_LABELS[spell.availability]}</span></span>
+                      <span className={styles.entry}>
+                        <span className={styles.entryName}>{spell.name}</span>
+                        <span className={styles.muted}>{spell.level === 0 ? "Cantrip" : `Level ${spell.level}`} · {AVAILABILITY_LABELS[spell.availability]}</span>
+                      </span>
                       <span className={styles.actions}>
                         <Button
                           size="sm"
+                          variant="ghost"
+                          iconOnly
+                          icon={<MdEdit aria-hidden="true" />}
+                          aria-label={`Edit ${spell.name}`}
+                          title={`Edit ${spell.name}`}
                           onClick={() => setEditing({ sourceId: source.id, spellId: spell.id, draft: draftFromSpell(spell), original: spell, sourceMeta: sourceMeta(source) })}
-                        >
-                          Edit {spell.name}
-                        </Button>
-                        <Button size="sm" variant="danger-ghost" onClick={() => remove(source.id, spell.id)}>Remove {spell.name}</Button>
+                        />
+                        <Button
+                          size="sm"
+                          variant="danger-ghost"
+                          iconOnly
+                          icon={<MdDeleteOutline aria-hidden="true" />}
+                          aria-label={`Remove ${spell.name}`}
+                          title={`Remove ${spell.name}`}
+                          onClick={() => remove(source.id, spell.id)}
+                        />
                       </span>
                     </>
                   )}
@@ -463,42 +557,27 @@ export function SpellListEditor({ onClose }: { onClose: () => void }) {
               ))}
             </ul>
           )}
+          {target === source.id && addPanelFor(source.origin.name, null)}
         </div>
       ))}
-      <fieldset className={styles.fieldset}>
-        <legend>Add a spell</legend>
+      {target === CUSTOM_SOURCE ? addPanelFor("a new custom source", (
         <div className={styles.fieldRow}>
           <div className={styles.field}>
-            <label htmlFor={ids.source}>Granted by</label>
-            <select id={ids.source} value={target} onChange={event => setTarget(event.target.value)}>
-              {sources.map(source => <option key={source.id} value={source.id}>{source.origin.name}</option>)}
-              <option value={CUSTOM_SOURCE}>New custom source…</option>
+            <label htmlFor={ids.customName}>Custom source name</label>
+            <input id={ids.customName} value={customName} onChange={event => setCustomName(event.target.value)} />
+          </div>
+          <div className={`${styles.field} ${styles.narrowField}`}>
+            <label htmlFor={ids.customAbility}>Casting ability</label>
+            <select id={ids.customAbility} value={customAbility} onChange={event => setCustomAbility(event.target.value as PcAbility)}>
+              {ABILITIES.map(entry => <option key={entry} value={entry}>{entry.toUpperCase()}</option>)}
             </select>
           </div>
-          {target === CUSTOM_SOURCE && (
-            <>
-              <div className={styles.field}>
-                <label htmlFor={ids.customName}>Custom source name</label>
-                <input id={ids.customName} value={customName} onChange={event => setCustomName(event.target.value)} />
-              </div>
-              <div className={styles.field}>
-                <label htmlFor={ids.customAbility}>Casting ability</label>
-                <select id={ids.customAbility} value={customAbility} onChange={event => setCustomAbility(event.target.value as PcAbility)}>
-                  {ABILITIES.map(entry => <option key={entry} value={entry}>{entry.toUpperCase()}</option>)}
-                </select>
-              </div>
-            </>
-          )}
         </div>
-        <CatalogSpellLookup
-          onChoose={spell => setAdding({ ...adding, name: spell.name, source: spell.source, level: String(spell.level), ritual: spell.ritual, catalogSpellId: spell.id })}
-        />
-        <SpellFields draft={adding} onChange={draft => setAdding(draft.name === adding.name ? draft : { ...draft, catalogSpellId: undefined })} pools={pools} />
-        {adding.catalogSpellId !== undefined && picked?.status === "error" && (
-          <p className={styles.error}>Could not load the catalog spell&apos;s details. <button type="button" className={styles.linkButton} onClick={picked.retry}>Retry</button></p>
-        )}
-        <Button size="sm" onClick={addSpell}>Add to list</Button>
-      </fieldset>
+      )) : (
+        <div>
+          <Button size="sm" variant="ghost" onClick={() => { setTarget(CUSTOM_SOURCE); setAdding(emptyDraft()); }}>+ Add custom source</Button>
+        </div>
+      )}
       {error && <p className={styles.error} role="alert">{error}</p>}
       {conflicts.length > 0 && (
         <ConflictResolver

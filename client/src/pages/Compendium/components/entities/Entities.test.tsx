@@ -690,7 +690,7 @@ describe("player characters", () => {
     const sheet = within(await screen.findByLabelText("Character details"));
     const build = await sheet.findByRole("form", { name: "Edit build" });
     expect(within(build).getByRole("button", { name: "Add class" })).toBeVisible();
-    expect(within(build).getByText("Thalia")).toBeVisible();
+    expect(within(build).getByRole("heading", { name: "Editing build · Thalia" })).toBeVisible();
     expect(created).toEqual([expect.objectContaining({ name: "Thalia", ac: 15, size: "medium" })]);
     await waitFor(() => expect(currentUrl()).toBe("/compendium?entity=21"));
   });

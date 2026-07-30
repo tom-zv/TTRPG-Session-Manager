@@ -1,4 +1,5 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { MdChevronRight, MdExpandMore } from "react-icons/md";
 import type { PcSpellSource, PcSpellView } from "shared/DTO/pcSheets/types.js";
 import { Button } from "src/components/Button/Button.js";
 import { SpellCard } from "../../spells/SpellCard.js";
@@ -8,8 +9,10 @@ import { CommandNote } from "../CommandNote.js";
 import { usePcSheetFrameState } from "../PcSheetFrame.js";
 import { formatModifier } from "../play/AbilitiesAndSkills.js";
 import { recoveryLabel } from "../play/PlayTab.js";
-import { poolCounter, ResourceCounter } from "../play/ResourceCounter.js";
+import { poolCounter } from "../play/ResourceCounter.js";
 import { SheetSpellText } from "../play/SpellActionPreview.js";
+import { MicroBadge } from "../ui/MicroBadge.js";
+import { PipCounter } from "../ui/PipCounter.js";
 import { useCommand } from "../useCommand.js";
 import type { PcSheetLayout } from "../usePcSheetLayout.js";
 import { CastDialog, pcCastChoices } from "./CastDialog.js";
@@ -33,6 +36,17 @@ const matchesFilter = (spell: PcSpellView, filter: SpellFilter) => {
   if (filter === "ritual") return spell.ritual === true;
   return spell.level === Number(filter);
 };
+
+const matchesSearch = (spell: PcSpellView, needle: string) => !needle || spell.name.toLowerCase().includes(needle);
+
+/** A short marker; the full word stays in the accessible text and the tooltip. */
+function SpellMarker({ short, full, tone }: { short: string; full: string; tone?: "accent" | "info" | "success" }) {
+  return (
+    <span title={full}>
+      <MicroBadge tone={tone}><span aria-hidden="true">{short}</span><span className="visually-hidden">{full}</span></MicroBadge>
+    </span>
+  );
+}
 
 /** The catalog spell card when the visible index has this name (and book), else the sheet's own text. */
 function SpellDetail({ spell }: { spell: PcSpellView }) {
@@ -67,7 +81,7 @@ function PrepareToggle({ spell, full, limitText }: { spell: PcSpellView; full: b
           )}
         />
         <span className="visually-hidden">Prepare {spell.name}</span>
-        <span aria-hidden="true">Prepared</span>
+        <span aria-hidden="true" className={styles.prepareLabel}>Prepared</span>
       </label>
       {blocked && <span id={reasonId} className={styles.muted}>Limit reached ({limitText})</span>}
       <CommandNote command={command} />
@@ -87,26 +101,30 @@ function SpellRow({ spell, open, onToggle, full, limitText }: {
     () => canRun(context, "cast") && pcCastChoices(sheet, spell.sourceId, spell.id).length > 0,
     [context, sheet, spell.sourceId, spell.id],
   );
-  const markers = [
-    spell.ritual ? "Ritual" : undefined,
-    spell.details?.concentration ? "Concentration" : undefined,
-    spell.inSpellbook ? "Spellbook" : undefined,
-    spell.availability === "alwaysPrepared" ? "Always prepared" : undefined,
-  ].filter(Boolean);
+  const Chevron = open ? MdExpandMore : MdChevronRight;
   return (
     <li className={styles.spellRow} data-spell={spellKey(spell)}>
       <div className={styles.spellLine}>
         <button type="button" className={styles.spellName} aria-expanded={open} aria-controls={detailId} onClick={onToggle}>
-          {spell.name}
+          <Chevron className={styles.chevron} aria-hidden="true" />
+          <span>{spell.name}</span>
         </button>
-        <span className={styles.muted}>{[spell.level === 0 ? "Cantrip" : `Level ${spell.level}`, ...markers].join(" · ")}</span>
-        <PrepareToggle spell={spell} full={full} limitText={limitText} />
-        {canCast && (
-          <Button ref={castRef} size="sm" onClick={() => setCasting(true)}>Cast {spell.name}</Button>
-        )}
+        <span className={styles.markers}>
+          <span className={styles.muted}>{spell.level === 0 ? "Cantrip" : `Level ${spell.level}`}</span>
+          {spell.details?.concentration && <SpellMarker short="C" full="Concentration" tone="info" />}
+          {spell.ritual && <SpellMarker short="R" full="Ritual" tone="accent" />}
+          {spell.availability === "alwaysPrepared" && <SpellMarker short="Always" full="Always prepared" tone="success" />}
+          {spell.inSpellbook && <SpellMarker short="Book" full="Spellbook" />}
+        </span>
+        <span className={styles.spellActions}>
+          <PrepareToggle spell={spell} full={full} limitText={limitText} />
+          {canCast && (
+            <Button ref={castRef} size="sm" variant="primary" aria-label={`Cast ${spell.name}`} onClick={() => setCasting(true)}>Cast</Button>
+          )}
+        </span>
       </div>
       {spell.freeUsePoolId && (
-        <ResourceCounter label={`${spell.name} free casts`} {...poolCounter(spell.freeUsePoolId)} />
+        <PipCounter label={`${spell.name} free casts`} {...poolCounter(spell.freeUsePoolId)} />
       )}
       <div id={detailId} hidden={!open}>{open && <SpellDetail spell={spell} />}</div>
       {canCast && (
@@ -175,22 +193,33 @@ function SourceBlock({ source, spells, openKey, setOpenKey }: {
 /** Spells: casting per source, slots and Pact Magic, preparation and casting (surfaces U10). */
 export function SpellsTab({ layout, focus }: SpellsTabProps) {
   const { sheet, context } = usePcSheetAdapter();
-  const filterId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
   const [filter, setFilter] = usePcSheetFrameState<SpellFilter>("spells.filter", "all");
+  const [q, setQ] = usePcSheetFrameState("spells.q", "");
   const [openKey, setOpenKey] = usePcSheetFrameState<string | null>("spells.open", null);
   const [editing, setEditing] = useState(false);
   const editRef = useRef<HTMLButtonElement>(null);
   /** A requested spell to scroll to once its row is rendered (after the filter is reset). */
   const pendingScroll = useRef<string | null>(null);
-  /** Return focus to Edit spell list after the editor closes. */
+  /** Return focus to Edit spells after the editor closes. */
   const restoreEditFocus = useRef(false);
   const slots = sheet.calculated.pools.filter(pool => pool.kind === "slot" || pool.kind === "pact");
   const levels = [...new Set(sheet.calculated.spells.map(spell => spell.level))].sort((a, b) => a - b);
+  const needle = q.trim().toLowerCase();
+  const chips: { value: SpellFilter; label: string }[] = [
+    { value: "all", label: "All" },
+    { value: "prepared", label: "Prepared" },
+    { value: "ritual", label: "Ritual" },
+    ...levels.map(level => ({ value: String(level) as SpellFilter, label: level === 0 ? "Cantrips" : `Level ${level}` })),
+  ];
+
+  // The active level chip vanishes with its last spell: show everything rather than an empty, unpressed view.
+  const activeFilter = chips.some(chip => chip.value === filter) ? filter : "all";
 
   useLayoutEffect(() => {
     if (!focus?.spellKey) return;
     setFilter("all");
+    setQ("");
     setOpenKey(focus.spellKey);
     pendingScroll.current = focus.spellKey;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per requested spell
@@ -218,43 +247,59 @@ export function SpellsTab({ layout, focus }: SpellsTabProps) {
 
   return (
     <div ref={rootRef} className={styles.spells} data-layout={layout}>
-      <section className={styles.slots} aria-label="Spell slots">
-        <h3 className={styles.sourceName}>Spell slots</h3>
-        {slots.length === 0 ? <p className={styles.muted}>No spell slots.</p> : (
+      {slots.length > 0 && (
+        <section className={styles.slots} aria-label="Spell slots">
           <ul className={styles.slotList}>
             {slots.map(pool => (
-              <li key={pool.id}>
-                <ResourceCounter label={pool.label} detail={recoveryLabel(pool.recovery)} {...poolCounter(pool.id)} />
+              <li key={pool.id} className={styles.slotCard}>
+                <PipCounter label={pool.label} detail={recoveryLabel(pool.recovery)} {...poolCounter(pool.id)} />
               </li>
             ))}
           </ul>
-        )}
-      </section>
-      <div className={styles.toolbar}>
-        <label htmlFor={filterId}>Show</label>
-        <select id={filterId} value={filter} onChange={event => setFilter(event.target.value as SpellFilter)}>
-          <option value="all">All spells</option>
-          <option value="prepared">Prepared</option>
-          <option value="ritual">Rituals</option>
-          {levels.map(level => <option key={level} value={String(level)}>{level === 0 ? "Cantrips" : `Level ${level}`}</option>)}
-        </select>
-        {context.capabilities.editBuild && !editing && (
-          <Button ref={editRef} size="sm" onClick={() => setEditing(true)}>Edit spell list</Button>
-        )}
-      </div>
-      {editing && <SpellListEditor onClose={closeEditor} />}
-      {sheet.build.spellSources.length === 0 && !editing && <p className={styles.muted}>No spellcasting recorded.</p>}
-      <div className={styles.sources}>
-        {sheet.build.spellSources.map(source => (
-          <SourceBlock
-            key={source.id}
-            source={source}
-            spells={sheet.calculated.spells.filter(spell => spell.sourceId === source.id && matchesFilter(spell, filter))}
-            openKey={openKey}
-            setOpenKey={setOpenKey}
+        </section>
+      )}
+      {!editing && (
+        <div className={styles.toolbar}>
+          <input
+            type="search"
+            className={styles.search}
+            aria-label="Search spells"
+            placeholder="Search spells"
+            value={q}
+            onChange={event => setQ(event.target.value)}
           />
-        ))}
-      </div>
+          <div className={styles.chips} role="group" aria-label="Spell filters">
+            {chips.map(chip => (
+              <button
+                key={chip.value}
+                type="button"
+                className={styles.chip}
+                aria-pressed={activeFilter === chip.value}
+                onClick={() => setFilter(chip.value)}
+              >
+                {chip.label}
+              </button>
+            ))}
+          </div>
+          {context.capabilities.editBuild && (
+            <Button ref={editRef} size="sm" className={styles.editSpells} onClick={() => setEditing(true)}>Edit spells</Button>
+          )}
+        </div>
+      )}
+      {sheet.build.spellSources.length === 0 && !editing && <p className={styles.muted}>No spellcasting recorded.</p>}
+      {editing ? <SpellListEditor onClose={closeEditor} /> : (
+        <div className={styles.sources}>
+          {sheet.build.spellSources.map(source => (
+            <SourceBlock
+              key={source.id}
+              source={source}
+              spells={sheet.calculated.spells.filter(spell => spell.sourceId === source.id && matchesFilter(spell, activeFilter) && matchesSearch(spell, needle))}
+              openKey={openKey}
+              setOpenKey={setOpenKey}
+            />
+          ))}
+        </div>
+      )}
     </div>
   );
 }

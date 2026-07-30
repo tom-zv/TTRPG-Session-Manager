@@ -1,14 +1,16 @@
-import { useEffect, useState } from "react";
+import { useCallback, useRef, useState } from "react";
+import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcGrantId } from "shared/DTO/pcSheets/types.js";
+import Dialog from "src/components/Dialog/Dialog.js";
+import { ActionMenu, type ActionMenuItem } from "../../ActionMenu/ActionMenu.js";
 import { usePcSheetAdapter } from "../adapter.js";
-import { usePcSheetFrameState } from "../PcSheetFrame.js";
+import { usePcCatalogAdapter } from "../catalogAdapter.js";
 import type { PcSheetLayout } from "../usePcSheetLayout.js";
+import { AcquireOptionForm } from "./AcquireOptionForm.js";
 import { AcquiredReader } from "./AcquiredReader.js";
 import { LocalFeatureForm } from "./LocalFeatureForm.js";
-import { OptionLibrary } from "./OptionLibrary.js";
+import { PcOptionPicker } from "./PcOptionPicker.js";
 import styles from "./FeaturesTab.module.css";
-
-export type FeaturesView = "acquired" | "browse" | "custom";
 
 export type FeaturesTabProps = {
   layout: PcSheetLayout;
@@ -18,57 +20,82 @@ export type FeaturesTabProps = {
   onFocusChange?: (focus: { grantId: PcGrantId } | undefined) => void;
 };
 
-const VIEWS: { value: FeaturesView; label: string; editorsOnly?: boolean }[] = [
-  { value: "acquired", label: "Acquired" },
-  { value: "browse", label: "Browse options" },
-  { value: "custom", label: "Add custom", editorsOnly: true },
-];
+/** The catalog picker browses every kind; adding has no fixed filter. */
+const ANY_OPTION = {};
 
-/** Features: the acquired reader, the options lookup and character-local custom features (surfaces U9). */
+/** What the `+ Add feature` menu has open: the catalog picker, the form for the option picked, or the custom form. */
+type Adding = { kind: "picker" } | { kind: "acquire"; detail: PcCatalogOptionDetail } | { kind: "custom" };
+
+/** Features: the play-first acquired reader, with catalog and custom features added from `+ Add feature` (surfaces U9). */
 export function FeaturesTab({ layout, focus, onFocusChange }: FeaturesTabProps) {
   const { context } = usePcSheetAdapter();
-  const [view, setView] = usePcSheetFrameState<FeaturesView>("features.view", "acquired");
-  // A grant just added here; the host's `focus` wins again when it changes.
-  const [added, setAdded] = useState<PcGrantId>();
+  const catalog = usePcCatalogAdapter();
+  // A grant just added here, with the host focus it was added under: a different host `focus` wins again.
+  const [added, setAdded] = useState<{ grantId: PcGrantId; under: PcGrantId | undefined }>();
+  const [adding, setAdding] = useState<Adding | null>(null);
+  const addRef = useRef<HTMLButtonElement>(null);
   const canEdit = context.capabilities.editBuild;
-  const current = view === "custom" && !canEdit ? "acquired" : view;
 
-  useEffect(() => {
-    setAdded(undefined);
-    if (focus?.grantId) setView("acquired");
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- a new focus target switches the view once
-  }, [focus?.grantId]);
+  // The host echoed a different focus (or the user moved on): the just-added grant no longer overrides it.
+  if (added && added.under !== focus?.grantId) setAdded(undefined);
 
   const showGrant = (grantId: PcGrantId) => {
-    setAdded(grantId);
-    setView("acquired");
+    setAdded({ grantId, under: focus?.grantId });
+    setAdding(null);
     onFocusChange?.({ grantId });
   };
+  const close = () => setAdding(null);
+  const pick = useCallback((detail: PcCatalogOptionDetail) => setAdding({ kind: "acquire", detail }), []);
+
+  const items: ActionMenuItem[] = [
+    ...(catalog ? [{ label: "Browse catalog", onSelect: () => setAdding({ kind: "picker" }) }] : []),
+    { label: "Add custom feature", onSelect: () => setAdding({ kind: "custom" }) },
+  ];
 
   return (
     <div className={styles.features}>
-      <div className={styles.segmented} role="group" aria-label="Features view">
-        {VIEWS.filter(entry => !entry.editorsOnly || canEdit).map(entry => (
-          <button
-            key={entry.value}
-            type="button"
-            className={styles.segment}
-            aria-pressed={current === entry.value}
-            onClick={() => setView(entry.value)}
+      <AcquiredReader
+        layout={layout}
+        focusGrantId={added && added.under === focus?.grantId ? added.grantId : focus?.grantId}
+        onSelect={grantId => {
+          setAdded(undefined);
+          onFocusChange?.(grantId ? { grantId } : undefined);
+        }}
+        toolbarAction={canEdit ? (
+          <ActionMenu
+            label="+ Add feature"
+            icon={<>+ Add feature ▾</>}
+            items={items}
+            triggerRef={addRef}
+            triggerClassName="btn btn-secondary btn-sm"
+          />
+        ) : undefined}
+      />
+      {canEdit && (
+        <>
+          <PcOptionPicker
+            isOpen={adding?.kind === "picker"}
+            title="Add a feature"
+            filter={ANY_OPTION}
+            presentation="modal"
+            returnFocusRef={addRef}
+            pickLabel="Choose"
+            onPick={pick}
+            onClose={close}
+          />
+          <Dialog
+            isOpen={adding?.kind === "acquire" || adding?.kind === "custom"}
+            title={adding?.kind === "custom" ? "Add custom feature" : adding?.kind === "acquire" ? `Add ${adding.detail.name}` : "Add a feature"}
+            onClose={close}
+            returnFocusRef={addRef}
+            hideHeader={adding?.kind === "acquire"}
+            className={styles.formDialog}
           >
-            {entry.label}
-          </button>
-        ))}
-      </div>
-      {current === "acquired" && (
-        <AcquiredReader
-          layout={layout}
-          focusGrantId={added ?? focus?.grantId}
-          onSelect={grantId => onFocusChange?.(grantId ? { grantId } : undefined)}
-        />
+            {adding?.kind === "acquire" && <AcquireOptionForm detail={adding.detail} onDone={showGrant} onCancel={close} />}
+            {adding?.kind === "custom" && <LocalFeatureForm onDone={showGrant} onCancel={close} />}
+          </Dialog>
+        </>
       )}
-      {current === "browse" && <OptionLibrary mode="assign" layout={layout} onAcquired={showGrant} />}
-      {current === "custom" && <LocalFeatureForm onDone={showGrant} onCancel={() => setView("acquired")} />}
     </div>
   );
 }
