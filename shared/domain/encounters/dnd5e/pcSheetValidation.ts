@@ -154,10 +154,19 @@ const attack = object<PcAttack>({
     flat: optional(combatBonus), ability: optional(ability), expression: optional(shortText),
   })),
   range: optional(shortText), mastery: optional(shortText), properties: optional(list(shortText)),
-  ammunition: optional(shortText), notes: optional(longText),
+  ammunition: optional(shortText), notes: optional(longText), grantId: optional(grantId),
 });
 const modifierMap = (keys: readonly string[]): Check =>
   object(Object.fromEntries(keys.map(key => [key, optional(modifier)])));
+const playChoiceMap: Check = (value, path) => {
+  if (!isInput(value)) return issue(path, "Expected an object.");
+  const entries = Object.entries(value);
+  if (entries.length > PC_LIMITS.entries) return issue(path, `Expected at most ${PC_LIMITS.entries} choices.`);
+  for (const [key, shown] of entries) {
+    const error = label(key, path) ?? flag(shown, `${path}.${key}`);
+    if (error) return error;
+  }
+};
 const build = object<PcBuild>({
   version: choices(PC_SHEET_VERSION), startingClassId: optional(id), classes: list(pcClass, PC_LIMITS.level),
   species: optional(origin), lineage: optional(shortText), background: optional(origin),
@@ -166,7 +175,7 @@ const build = object<PcBuild>({
   story: object<PcBuild["story"]>({
     appearance: optional(longText), alignment: optional(shortText), personality: optional(longText),
     ideals: optional(longText), bonds: optional(longText), flaws: optional(longText), allies: optional(longText),
-    backstory: optional(longText), notes: optional(longText),
+    backstory: optional(longText), notes: optional(longText), playNotes: optional(longText),
   }),
   features: list(feature), spellSources: list(spellSource),
   pools: list(object({ id: manualPoolId, label, capacity: amount, source: origin, recovery: list(recovery), pinned: optional(flag) })),
@@ -183,6 +192,7 @@ const build = object<PcBuild>({
   }),
   attunementLimit: optional(integer(0, PC_LIMITS.combatBonus)),
   rest: optional(object({ keepExhaustion: optional(flag), keepTempHp: optional(flag) })),
+  playChoices: optional(object({ actions: optional(playChoiceMap), limitedUses: optional(playChoiceMap) })),
 });
 
 type EntityPatch = NonNullable<PcBuildSave["entity"]>;

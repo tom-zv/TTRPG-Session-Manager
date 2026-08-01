@@ -348,9 +348,10 @@ describe("GM entity browser", () => {
 
     const sheet = await within(await screen.findByLabelText("Entity details")).findByRole("article", { name: "Bram character sheet" });
     const facts = within(sheet);
-    expect(facts.getByText("Hit Points").nextElementSibling).toHaveTextContent("33 / 33");
+    const vitals = within(facts.getByRole("region", { name: "Combat vitals" }));
+    expect(vitals.getByRole("button", { name: /hit points 33 \/ 33/i })).toBeInTheDocument();
     expect(facts.queryByText("Party")).not.toBeInTheDocument();
-    expect(facts.getByText("Armor Class").nextElementSibling).toHaveTextContent("16");
+    expect(vitals.getByRole("button", { name: /Armor Class 16\b/ })).toBeInTheDocument();
     expect(facts.getByRole("button", { name: /athletics/i })).toHaveTextContent("+5");
 
     await user.click(facts.getByRole("tab", { name: "Spells" }));
@@ -693,35 +694,6 @@ describe("player characters", () => {
     expect(within(build).getByRole("heading", { name: "Editing build · Thalia" })).toBeVisible();
     expect(created).toEqual([expect.objectContaining({ name: "Thalia", ac: 15, size: "medium" })]);
     await waitFor(() => expect(currentUrl()).toBe("/compendium?entity=21"));
-  });
-
-  test("a player edits their character's sheet in place and saves it through their own endpoint", async () => {
-    const user = userEvent.setup();
-    const { inventory } = serveCompendiumApi({ [player.id]: [bram] });
-    const puts: Array<{ id: number; body: unknown }> = [];
-    server.use(http.put("/api/dnd5e/entities/mine/:id", async ({ params, request }) => {
-      const body = (await request.json()) as { data: Partial<DnD5eEntityDetails> };
-      puts.push({ id: Number(params.id), body });
-      const entity = { ...bram, ...body.data };
-      inventory.ownerSaves.set(bram.templateId, entity);
-      return json({ entity });
-    }));
-    renderAs(player, "/compendium?section=entities");
-
-    await user.click(await screen.findByRole("button", { name: "Actions for Bram" }));
-    await user.click(screen.getByRole("menuitem", { name: "Edit stat block" }));
-    const sheet = within(screen.getByLabelText("Character details"));
-    // The GM's behaviour settings are not part of a player's sheet.
-    expect(sheet.queryByRole("group", { name: /settings/i })).not.toBeInTheDocument();
-    // The inline editor opens with its text selected, so typing replaces it.
-    await user.click(sheet.getByRole("button", { name: "Edit Name, Bram" }));
-    await user.keyboard("Bram the Bold{Enter}");
-    await user.click(sheet.getByRole("button", { name: "Save" }));
-
-    expect(await sheet.findByRole("article", { name: "Bram the Bold character sheet" })).toBeVisible();
-    expect(sheet.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
-    expect(puts).toEqual([{ id: bram.templateId, body: { data: expect.objectContaining({ name: "Bram the Bold" }) } }]);
-    expect(puts[0].body).not.toHaveProperty("data.settings");
   });
 
   test("a direct link to an NPC or an unassigned PC shows the unavailable state", async () => {

@@ -8,7 +8,7 @@ import { SheetPreview } from "./SheetPreview.js";
 import styles from "./PlayTab.module.css";
 
 /** A catalog preview for a sheet spell, or undefined to use the sheet's own text. */
-export type PcSpellCatalogPreview = (spell: PcSpellView) => { preview: ReactNode; prefetch?: () => void } | undefined;
+export type PcSpellCatalogPreview = (spell: PcSpellView) => { preview: ReactNode; prefetch?: () => void; castingTime?: string } | undefined;
 
 const SpellCatalogContext = createContext<PcSpellCatalogPreview | null>(null);
 
@@ -23,9 +23,15 @@ export function CatalogSpellPreviews({ children }: { children: ReactNode }) {
   const lookup: PcSpellCatalogPreview = spell => {
     const summary = resolve({ name: spell.name, source: spell.source });
     if (!summary) return undefined;
-    return { preview: <SpellPreview summary={summary} note={spell.note} />, prefetch: () => prefetch(summary.id) };
+    return { preview: <SpellPreview summary={summary} note={spell.note} />, prefetch: () => prefetch(summary.id), castingTime: summary.castingTime };
   };
   return <SpellCatalogContext.Provider value={lookup}>{children}</SpellCatalogContext.Provider>;
+}
+
+/** Casting time from the catalog, for a sheet spell that records none. */
+export function useCatalogCastingTime(): ((spell: PcSpellView) => string | undefined) | undefined {
+  const lookup = useContext(SpellCatalogContext);
+  return lookup ? spell => lookup(spell)?.castingTime : undefined;
 }
 
 /** The spell as this sheet records it: level, source, casting details and text. */

@@ -1,9 +1,7 @@
 import type { DnD5eEntityDetails, DnD5eEntitySize } from "./entity.js";
 import {
   ENTITY_LIMITS,
-  validateDnD5eEntityWrite,
   type CreateEntityRequest,
-  type UpdateEntityRequest,
 } from "./entityValidation.js";
 import { isPlainObject } from "../settings.js";
 import type { WriteIssue, WriteValidation } from "../../writeValidation.js";
@@ -11,8 +9,7 @@ import type { WriteIssue, WriteValidation } from "../../writeValidation.js";
 /**
  * A player's on-ramp to their character (Compendium → Entities → My characters): the few fields
  * POST /api/dnd5e/entities/mine?campaignId= needs to create one in that campaign's party, run by the
- * player. From then on the player edits the whole sheet like a GM (PUT /entities/mine/:id, see
- * validateOwnCharacterUpdate) and its inventory.
+ * player. From then on the player edits it through its PC sheet.
  */
 export interface PlayerCharacterInput {
   name: string;
@@ -26,7 +23,7 @@ export interface PlayerCharacterInput {
   imageUrl: string | null;
 }
 
-/** The answer to the create and to a player's update: the sheet as My characters reads it. */
+/** The answer to the create: the sheet as My characters reads it. */
 export interface PlayerCharacterResponse {
   entity: DnD5eEntityDetails;
 }
@@ -121,21 +118,4 @@ export function playerCharacterTemplate(input: PlayerCharacterInput): CreateEnti
     alignment: "unaligned",
     abilityScores: { ...input.abilityScores },
   };
-}
-
-/**
- * The body of PUT /entities/mine/:id: an UpdateEntityRequest, as a GM's edit, except that the
- * character stays a player character and its behaviour settings stay the GM's.
- */
-export function validateOwnCharacterUpdate(value: unknown): WriteValidation<UpdateEntityRequest> {
-  const result = validateDnD5eEntityWrite(value, "update");
-  if (!result.ok) return result;
-  const issues: WriteIssue[] = [];
-  if (result.value.role !== undefined && result.value.role !== "pc") {
-    issues.push({ path: "role", message: "Your character stays a player character." });
-  }
-  if (result.value.settings !== undefined) {
-    issues.push({ path: "settings", message: "Only the GM changes a character's settings." });
-  }
-  return issues.length > 0 ? { ok: false, issues } : result;
 }

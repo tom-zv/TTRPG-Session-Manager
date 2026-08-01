@@ -29,10 +29,8 @@ router.get("/mine/:id", entityController.getMyEntityById);
 
 // POST /entities/mine?campaignId= - A new player character run by the signed-in user, in the
 //   campaign's party, listed only there and hidden from browsing. Body: PlayerCharacterInput.
-// PUT /entities/mine/:id?campaignId= - The player's fields (PlayerCharacterInput) on one of their
-//   characters there; anything else is the same 404 as the read.
+//   From then on the player edits it through its PC sheet.
 router.post("/mine", trimBodyStrings, entityController.createMyEntity);
-router.put("/mine/:id", trimBodyStrings, entityController.updateMyEntity);
 
 // GET /entities - Every template in full (GM)
 router.get("/", requireGm, entityController.getAllEntities);

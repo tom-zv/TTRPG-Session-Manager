@@ -3,9 +3,10 @@ import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import type { PcCommandOutcome } from "../adapter.js";
-import { NERIS_IDS, nerisVoss, reprojectSheet } from "../testSupport/fixtures.js";
+import { NERIS_IDS, nerisVoss, readOnlyContext, reprojectSheet } from "../testSupport/fixtures.js";
 import { deferred, renderSheet } from "../testSupport/renderSheet.js";
 import { http } from "msw";
+import type { PcGrantId } from "shared/DTO/pcSheets/types.js";
 import type { SpellSummary } from "shared/domain/dnd5e/spell.js";
 import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
@@ -23,7 +24,6 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const grantNames = [...nerisVoss.build.features, ...nerisVoss.legacyFeatures].map(grant => grant.name);
 const region = (name: string | RegExp) => screen.getByRole("region", { name });
 
 describe("Play on a wide sheet", () => {
@@ -38,42 +38,72 @@ describe("Play on a wide sheet", () => {
     expect(arcana).toHaveTextContent("Expertise");
   });
 
-  test("names every acquired grant once in Features & traits without opening anything", () => {
+  test("Features suggests class, subclass, feat and custom entries and leaves species, background and timed entries out", () => {
     renderSheet(<PlayTab layout="wide" />, { sheet: nerisVoss });
-    const features = region("Features & traits");
-    expect(grantNames).toHaveLength(9);
-    for (const name of grantNames) {
-      expect(within(features).getAllByRole("button", { name })).toHaveLength(1);
+    const features = within(region("Features"));
+    for (const name of ["Arcane Recovery", "Potent Cantrip", "Eldritch Invocations", "Magic Initiate (Wizard)", "Skill Expert", "Ink-Stained Familiar"]) {
+      expect(features.getByRole("button", { name })).toBeInTheDocument();
     }
-    expect(within(features).getByRole("button", { name: "Ink-Stained Familiar" })).toBeInTheDocument();
+    for (const name of ["Fey Ancestry", "Elven Lineage", "Magical Cunning"]) {
+      expect(features.queryByRole("button", { name })).not.toBeInTheDocument();
+    }
+    expect(within(region("Actions")).getByRole("button", { name: "Magical Cunning" })).toBeInTheDocument();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  test("choosing Play features saves only the choices that differ from the suggestion", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderSheet(<PlayTab layout="wide" />, { sheet: nerisVoss });
+    await user.click(screen.getByRole("button", { name: "Choose features for Play" }));
+    const chooser = within(screen.getByRole("dialog", { name: "Choose features for Play" }));
+    expect(chooser.queryByRole("checkbox", { name: /Fey Ancestry/ })).not.toBeInTheDocument();
+    expect(chooser.getByRole("checkbox", { name: /Potent Cantrip/ })).toBeChecked();
+    expect(chooser.getByRole("checkbox", { name: /Magical Cunning/ })).not.toBeChecked();
+
+    await user.click(chooser.getByRole("checkbox", { name: /Potent Cantrip/ }));
+    await user.click(chooser.getByRole("checkbox", { name: /Magical Cunning/ }));
+    await user.click(chooser.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Choose features for Play" })).not.toBeInTheDocument());
+    expect(recorder.saves).toHaveLength(1);
+    const pinned = recorder.saves[0].build.features.filter(grant => grant.pinned !== undefined)
+      .map(grant => [grant.name, grant.pinned]);
+    expect(pinned).toEqual([["Potent Cantrip", false], ["Magical Cunning", true]]);
+    const features = within(region("Features"));
+    expect(features.queryByRole("button", { name: "Potent Cantrip" })).not.toBeInTheDocument();
+    expect(features.getByRole("button", { name: "Magical Cunning" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Choose features for Play" })).toHaveFocus();
+  });
+
+  test("without permission to edit the build, Play offers no feature chooser", () => {
+    renderSheet(<PlayTab layout="wide" />, { sheet: reprojectSheet(nerisVoss, { context: readOnlyContext() }) });
+    expect(region("Features")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Choose features for Play" })).not.toBeInTheDocument();
   });
 
   test("hovering a name opens its full text after the preview delay", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     renderSheet(<PlayTab layout="wide" />, { sheet: nerisVoss });
-    await user.hover(within(region("Features & traits")).getByRole("button", { name: "Fey Ancestry" }));
+    await user.hover(within(region("Features")).getByRole("button", { name: "Potent Cantrip" }));
     await act(async () => vi.advanceTimersByTime(300));
-    expect(screen.getByRole("dialog", { name: "Fey Ancestry" }))
-      .toHaveTextContent("You have Advantage on saving throws you make to avoid or end the Charmed condition.");
+    expect(screen.getByRole("dialog", { name: "Potent Cantrip" }))
+      .toHaveTextContent("Damaging cantrips deal half damage on a miss or a successful save.");
   });
 
-  test("focus peeks, Enter pins, Escape closes and returns focus to the name", async () => {
+  test("from the keyboard, Enter pins a feature preview and Escape closes it and returns focus to the name", async () => {
+    // jsdom's :focus-visible heuristic depends on earlier tests' events, so the focus peek itself is
+    // not asserted; Enter pins whether or not a peek opened.
     const user = userEvent.setup();
     renderSheet(<PlayTab layout="wide" />, { sheet: nerisVoss });
-    const name = within(region("Features & traits")).getByRole("button", { name: "Magical Cunning" });
-    // Reach the name from the keyboard so it matches :focus-visible.
-    act(() => within(region("Features & traits")).getByRole("button", { name: "Potent Cantrip" }).focus());
-    await user.tab();
-    expect(name).toHaveFocus();
-    const peek = screen.getByRole("dialog", { name: "Magical Cunning" });
-    expect(peek).toHaveTextContent("Perform a 1-minute rite to regain half your expended Pact Magic slots");
-
+    const name = within(region("Features")).getByRole("button", { name: "Eldritch Invocations" });
+    act(() => name.focus());
     await user.keyboard("{Enter}");
-    expect(screen.getByRole("button", { name: "Close Magical Cunning" })).toHaveFocus();
+    const preview = screen.getByRole("dialog", { name: "Eldritch Invocations" });
+    expect(preview).toHaveTextContent("You gain eldritch invocations of your choice.");
+    expect(screen.getByRole("button", { name: "Close Eldritch Invocations" })).toHaveFocus();
     await user.keyboard("{Escape}");
-    expect(screen.queryByRole("dialog", { name: "Magical Cunning" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Eldritch Invocations" })).not.toBeInTheDocument();
     expect(name).toHaveFocus();
   });
 
@@ -81,7 +111,7 @@ describe("Play on a wide sheet", () => {
     const user = userEvent.setup();
     const onTabChange = vi.fn();
     renderSheet(<PlayTab layout="wide" onTabChange={onTabChange} />, { sheet: nerisVoss });
-    await user.click(within(region("Features & traits")).getByRole("button", { name: "Magic Initiate (Wizard)" }));
+    await user.click(within(region("Features")).getByRole("button", { name: "Magic Initiate (Wizard)" }));
     const preview = screen.getByRole("dialog", { name: "Magic Initiate (Wizard)" });
     expect(preview).toHaveTextContent("Granted by Sage");
     await user.click(within(preview).getByRole("button", { name: "Open in Features" }));
@@ -89,18 +119,48 @@ describe("Play on a wide sheet", () => {
     expect(screen.queryByRole("dialog", { name: "Magic Initiate (Wizard)" })).not.toBeInTheDocument();
   });
 
-  test("lists Training as tag chips on desktop and shows spell slot chips with Spells link", async () => {
+  test("lists senses with Passive Perception and Training on desktop, and shows spell slot chips with Spells link", async () => {
     const user = userEvent.setup();
     const onTabChange = vi.fn();
     renderSheet(<PlayTab layout="wide" onTabChange={onTabChange} />, { sheet: nerisVoss });
-    const training = within(region("Training"));
+    const senses = within(region("Senses & training"));
+    expect(senses.getByText(`Passive Perception ${nerisVoss.calculated.passivePerception.total}`)).toBeInTheDocument();
     for (const language of ["Common", "Elvish", "Draconic"]) {
-      expect(training.getByText(language)).toBeInTheDocument();
+      expect(senses.getByText(language)).toBeInTheDocument();
     }
     const limited = within(region("Limited uses"));
     expect(limited.getByLabelText("Level 1 spell slots: 3 of 4 remaining")).toBeInTheDocument();
     await user.click(limited.getByRole("button", { name: "Spells →" }));
     expect(onTabChange).toHaveBeenCalledWith("spells");
+  });
+
+  test("By ability groups each skill under the ability it uses, with that ability's modifier", async () => {
+    const user = userEvent.setup();
+    renderSheet(<PlayTab layout="wide" />, { sheet: nerisVoss });
+    const skillsRegion = region("Skills");
+    await user.click(within(skillsRegion).getByRole("button", { name: "By ability" }));
+    const intelligence = within(skillsRegion).getByRole("region", { name: "Intelligence skills" });
+    expect(within(intelligence).getByRole("heading")).toHaveTextContent(`Intelligence${nerisVoss.calculated.abilities.int.modifier >= 0 ? "+" : "−"}`);
+    expect(within(intelligence).getByRole("button", { name: /arcana/i })).toHaveTextContent("+10");
+    expect(within(intelligence).queryByRole("button", { name: /athletics/i })).not.toBeInTheDocument();
+    expect(within(within(skillsRegion).getByRole("region", { name: "Strength skills" })).getByRole("button", { name: /athletics/i }))
+      .toBeInTheDocument();
+    expect(within(skillsRegion).queryByRole("region", { name: "Constitution skills" })).not.toBeInTheDocument();
+    const grouped = within(skillsRegion).getAllByRole("region").flatMap(group => within(group).getAllByRole("button"));
+    expect(grouped).toHaveLength(18);
+    expect(within(skillsRegion).getAllByRole("region").map(group => group.getAttribute("aria-label")))
+      .toEqual(["Strength skills", "Dexterity skills", "Wisdom skills", "Intelligence skills", "Charisma skills"]);
+  });
+
+  test("the AC crest previews every armor option and marks the one in use", async () => {
+    const user = userEvent.setup();
+    renderSheet(<PcSheetFrame tab="play" onTabChange={() => {}} layout="wide" />, { sheet: nerisVoss });
+    const { ac } = nerisVoss.calculated;
+    await user.click(within(region("Combat vitals")).getByRole("button", { name: new RegExp(`Armor Class ${ac.total}\\b`) }));
+    const preview = screen.getByRole("dialog", { name: new RegExp(`^Armor Class ${ac.total}\\b`) });
+    for (const option of ac.options) expect(preview).toHaveTextContent(option.label);
+    // Neris wears Mage Armor (fixtures).
+    expect(within(preview).getByText(/\(in use\)/).closest("li")).toHaveTextContent("Mage Armor");
   });
 
   test("filters skills with the All / Proficient toggle and opens skill derivation preview", async () => {
@@ -138,12 +198,12 @@ describe("Play on a compact sheet", () => {
     expect(order[1].compareDocumentPosition(order[2]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
     const skills = screen.getByRole("button", { name: "All skills 18" });
-    const features = screen.getByRole("button", { name: "Features & traits 9" });
+    const features = screen.getByRole("button", { name: "Features 6" });
     expect(skills).toHaveAttribute("aria-expanded", "false");
     expect(features).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByRole("button", { name: /^.*Athletics/ })).not.toBeInTheDocument();
     expect(screen.getByText(/Arcana \+10, History \+7, Insight \+4, Investigation \+7, Stealth \+5/)).toBeVisible();
-    expect(screen.queryByRole("region", { name: "Training" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Senses & training" })).not.toBeInTheDocument();
 
     await user.click(skills);
     expect(skills).toHaveAttribute("aria-expanded", "true");
@@ -153,7 +213,7 @@ describe("Play on a compact sheet", () => {
   test("the quick variant omits Training", () => {
     renderSheet(<PlayTab layout="wide" variant="quick" />, { sheet: nerisVoss });
     expect(region("Actions")).toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: "Training" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Senses & training" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "All skills 18" })).toHaveAttribute("aria-expanded", "false");
   });
 });
@@ -352,10 +412,194 @@ test("damage spanning temporary and current HP uses one command and the returned
     },
   });
   const { recorder } = renderSheet(<PcSheetFrame tab="play" onTabChange={() => {}} />, { sheet });
-  await user.click(screen.getByRole("button", { name: /Hit points.*Edit vitals/ }));
   await user.type(screen.getByRole("spinbutton", { name: "Amount" }), "6");
   await user.click(screen.getByRole("button", { name: "Damage" }));
   expect(recorder.runs).toEqual([{ kind: "damage", amount: 6, expected: { build: sheet.revisions.build, play: sheet.revisions.play } }]);
-  expect(await screen.findByRole("button", { name: /Hit points 27.*40.*Edit vitals/ })).toBeVisible();
-  expect(screen.getByRole("textbox", { name: "Temporary HP" })).toHaveValue("0");
+  expect(await screen.findByRole("button", { name: "Hit points 27 / 40. Edit vitals" })).toBeVisible();
+});
+
+describe("Choosing what Actions and Limited uses show", () => {
+  const timed = (castingTime: string) => ({ castingTime, range: "Self", duration: "Instantaneous", components: "V", paragraphs: [] });
+  /** Shield (reaction) and Misty Step (bonus action) are prepared; Detect Magic (action) is too. */
+  const caster = reprojectSheet(nerisVoss, { build: {
+    ...nerisVoss.build,
+    spellSources: nerisVoss.build.spellSources.map(source => ({
+      ...source,
+      spells: source.spells.map(spell => {
+        const castingTime = { Shield: "1 reaction", "Misty Step": "1 bonus action", "Detect Magic": "1 action" }[spell.name];
+        return castingTime ? { ...spell, details: timed(castingTime) } : spell;
+      }),
+    })),
+  } });
+  const chooser = async (user: ReturnType<typeof userEvent.setup>, noun: string) => {
+    await user.click(screen.getByRole("button", { name: `Choose ${noun} for Play` }));
+    return within(screen.getByRole("dialog", { name: `Choose ${noun} for Play` }));
+  };
+  const actions = () => within(region("Actions"));
+
+  test("prepared bonus-action and reaction spells join Actions; other spells wait to be picked", () => {
+    const unprepared = reprojectSheet(caster, { play: { ...caster.play, preparedSpellIds: [NERIS_IDS.shield, NERIS_IDS.detectMagic] } });
+    renderSheet(<PlayTab layout="wide" />, { sheet: unprepared });
+    expect(actions().getByRole("button", { name: "Cast Shield" })).toBeEnabled();
+    expect(actions().queryByRole("button", { name: "Cast Misty Step" })).not.toBeInTheDocument();
+    expect(actions().queryByRole("button", { name: "Cast Detect Magic" })).not.toBeInTheDocument();
+  });
+
+  test("a spell with a free cast left says so beside Cast, and stops once it is used", async () => {
+    const user = userEvent.setup();
+    const picked = reprojectSheet(nerisVoss, { build: {
+      ...nerisVoss.build,
+      spellSources: nerisVoss.build.spellSources.map(source => ({
+        ...source,
+        spells: source.spells.map(spell => spell.id === NERIS_IDS.findFamiliar ? { ...spell, details: timed("1 bonus action") } : spell),
+      })),
+    } });
+    renderSheet(<PlayTab layout="wide" />, { sheet: picked });
+    const row = within(actions().getByRole("button", { name: "Cast Find Familiar" }).closest("li") as HTMLElement);
+    expect(row.getByText("1 free")).toBeInTheDocument();
+    await user.click(row.getByRole("button", { name: "Cast Find Familiar" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Cast Find Familiar" }));
+    await user.click(dialog.getByRole("radio", { name: /Magic Initiate free cast/ }));
+    await user.click(dialog.getByRole("button", { name: "Cast" }));
+    await waitFor(() => expect(row.queryByText(/free/)).not.toBeInTheDocument());
+  });
+
+  test("the actions chooser adds a spell, hides an action, and gives the hidden action's counter back to Limited uses", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderSheet(<PlayTab layout="wide" />, { sheet: caster });
+    const counter = "Restore one Magical Cunning use (pip 1)";
+    expect(within(region("Limited uses")).queryByRole("button", { name: counter })).not.toBeInTheDocument();
+
+    const open = await chooser(user, "actions");
+    await user.click(open.getByRole("checkbox", { name: /Detect Magic/ }));
+    await user.click(open.getByRole("checkbox", { name: /Magical Cunning/ }));
+    await user.click(open.getByRole("button", { name: "Save" }));
+
+    expect(await actions().findByRole("button", { name: "Cast Detect Magic" })).toBeInTheDocument();
+    expect(actions().queryByRole("button", { name: "Magical Cunning" })).not.toBeInTheDocument();
+    expect(within(region("Limited uses")).getByRole("button", { name: counter })).toBeInTheDocument();
+    expect(recorder.saves[0].build.playChoices).toEqual({
+      actions: { [`spell:${NERIS_IDS.wizardSource}:${NERIS_IDS.detectMagic}`]: true, [NERIS_IDS.magicalCunning]: false },
+    });
+
+    const again = await chooser(user, "actions");
+    await user.click(again.getByRole("button", { name: "Use suggestions" }));
+    await user.click(again.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(2));
+    expect(recorder.saves[1].build).not.toHaveProperty("playChoices");
+  });
+
+  test("where the build cannot be edited, hidden limited uses stay one press away", async () => {
+    const user = userEvent.setup();
+    const sheet = reprojectSheet(nerisVoss, {
+      build: { ...nerisVoss.build, playChoices: { limitedUses: { [NERIS_IDS.initiatePool]: false } } },
+      context: { ...nerisVoss.context, capabilities: { ...nerisVoss.context.capabilities, editBuild: false } },
+    });
+    renderSheet(<PlayTab layout="compact" variant="quick" />, { sheet });
+    const spend = { name: "Spend one Magic Initiate free cast use (pip 1)" };
+    expect(screen.queryByRole("button", spend)).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Show 1 more limited uses" }));
+    expect(screen.getByRole("button", spend)).toBeEnabled();
+  });
+
+  test("a new attack is added in place with its derived roll and damage", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderSheet(<PlayTab layout="wide" />, { sheet: nerisVoss });
+    await user.click(screen.getByRole("button", { name: "Add an action" }));
+    await user.click(screen.getByRole("menuitem", { name: "New attack" }));
+    const form = within(screen.getByRole("form", { name: "New attack" }));
+    await user.type(form.getByLabelText("Name"), "Rapier");
+    await user.selectOptions(form.getByLabelText("Ability"), "dex");
+    await user.type(form.getByLabelText("Damage"), "1d8 + 1");
+    await user.type(form.getByLabelText("Damage type"), "piercing");
+    await user.click(form.getByRole("button", { name: "Add attack" }));
+
+    const row = (await actions().findByRole("button", { name: "Rapier" })).closest("li");
+    const dex = nerisVoss.calculated.abilities.dex.modifier;
+    expect(row).toHaveTextContent(`+${dex + nerisVoss.calculated.proficiency}`);
+    expect(row).toHaveTextContent(`1d8+${dex + 1} piercing`);
+    expect(recorder.saves).toHaveLength(1);
+  });
+
+  test("editing an attack keeps the fields the form does not show", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderSheet(<PlayTab layout="wide" />, { sheet: nerisVoss });
+    await user.click(actions().getByRole("button", { name: "Dagger" }));
+    await user.click(screen.getByRole("button", { name: "Edit attack" }));
+    const name = within(screen.getByRole("form", { name: "Edit Dagger" })).getByLabelText("Name");
+    await user.clear(name);
+    await user.type(name, "Silver Dagger");
+    await user.click(screen.getByRole("button", { name: "Save attack" }));
+    expect(await actions().findByRole("button", { name: "Silver Dagger" })).toBeInTheDocument();
+    const before = nerisVoss.build.attacks.find(attack => attack.name === "Dagger");
+    expect(recorder.saves[0].build.attacks.find(attack => attack.id === before?.id)).toEqual({ ...before, name: "Silver Dagger" });
+  });
+
+  test("an attack linked to its feature is one action with the feature's uses and text", async () => {
+    const user = userEvent.setup();
+    const grant = nerisVoss.build.features.find(entry => entry.id === NERIS_IDS.magicalCunning);
+    const linked = (timing: "action" | "reaction") => reprojectSheet(nerisVoss, { build: {
+      ...nerisVoss.build,
+      features: nerisVoss.build.features.map(entry => entry.id === grant?.id ? { ...entry, timing: "reaction" as const } : entry),
+      attacks: [...nerisVoss.build.attacks, {
+        id: "attack-linked" as PcGrantId, name: "Cunning Riposte", timing, roll: { kind: "manual", text: "+9" }, damage: [], grantId: grant?.id,
+      }],
+    } });
+    const view = renderSheet(<PlayTab layout="wide" />, { sheet: linked("reaction") });
+    expect(actions().queryByRole("button", { name: "Magical Cunning" })).not.toBeInTheDocument();
+    const row = within(actions().getByRole("button", { name: "Cunning Riposte" }).closest("li") as HTMLElement);
+    expect(row.getByRole("button", { name: "Restore one Magical Cunning use (pip 1)" })).toBeInTheDocument();
+    expect(within(region("Limited uses")).queryByText("Magical Cunning")).not.toBeInTheDocument();
+    await user.click(row.getByRole("button", { name: "Cunning Riposte" }));
+    expect(within(screen.getByRole("dialog", { name: "Cunning Riposte" })).getByText(grant?.paragraphs[0] ?? "missing")).toBeInTheDocument();
+    view.unmount();
+
+    // A feature used at another time is a second thing to do, so it keeps its row.
+    renderSheet(<PlayTab layout="wide" />, { sheet: linked("action") });
+    expect(actions().getByRole("button", { name: "Magical Cunning" })).toBeInTheDocument();
+  });
+
+  test("a new attack named after a feature joins it unless the player picks None", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderSheet(<PlayTab layout="wide" />, { sheet: nerisVoss });
+    const add = async (feature?: string) => {
+      await user.click(screen.getByRole("button", { name: "Add an action" }));
+      await user.click(screen.getByRole("menuitem", { name: "New attack" }));
+      const form = within(screen.getByRole("form", { name: "New attack" }));
+      await user.type(form.getByLabelText("Name"), "magical cunning");
+      if (feature) await user.selectOptions(form.getByLabelText("Part of feature"), feature);
+      await user.click(form.getByRole("button", { name: "Add attack" }));
+      await waitFor(() => expect(screen.queryByRole("form", { name: "New attack" })).not.toBeInTheDocument());
+    };
+    await add();
+    await add("None");
+    expect(recorder.saves.map(save => save.build.attacks.at(-1)?.grantId)).toEqual([NERIS_IDS.magicalCunning, undefined]);
+  });
+
+  test("a narrow sheet suggests the same limited uses as a wide one, so a choice saved there means the same", async () => {
+    const user = userEvent.setup();
+    renderSheet(<PlayTab layout="compact" />, { sheet: nerisVoss });
+    const open = await chooser(user, "limited uses");
+    expect(open.getByRole("checkbox", { name: /Magical Cunning/ })).not.toBeChecked();
+  });
+});
+
+test("Play notes are written in place and kept apart from the Story notes", async () => {
+  const user = userEvent.setup();
+  const { recorder } = renderSheet(<PlayTab layout="wide" />, { sheet: nerisVoss });
+  await user.click(screen.getByRole("button", { name: "Edit Notes" }));
+  await user.type(screen.getByRole("textbox", { name: "Notes" }), "Owe Brenn 20 gp");
+  await user.click(within(region("Notes")).getByRole("button", { name: "Save" }));
+  expect(await within(region("Notes")).findByText("Owe Brenn 20 gp")).toBeInTheDocument();
+  expect(recorder.saves[0].build.story).toEqual({ ...nerisVoss.build.story, playNotes: "Owe Brenn 20 gp" });
+});
+
+test("pressing Damage without an amount moves to the amount and sends nothing", async () => {
+  const user = userEvent.setup();
+  const { recorder } = renderSheet(<PlayTab layout="wide" />, { sheet: reprojectSheet(nerisVoss, { context: {
+    ...nerisVoss.context, capabilities: { ...nerisVoss.context.capabilities, commands: [...nerisVoss.context.capabilities.commands, "damage"] },
+  } }) });
+  await user.click(screen.getByRole("button", { name: "Damage" }));
+  expect(screen.getByLabelText("Amount")).toHaveFocus();
+  expect(recorder.runs).toEqual([]);
 });

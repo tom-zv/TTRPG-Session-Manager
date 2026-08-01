@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import type { PcFeatureGrant, PcManualPoolId, PcPoolDefinition } from "shared/DTO/pcSheets/types.js";
+import type { PcFeatureGrant, PcManualPoolId, PcPoolDefinition, PcTiming } from "shared/DTO/pcSheets/types.js";
 import { isPcManualPoolId } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { Button } from "src/components/Button/Button.js";
 import { ActionMenu, type ActionMenuItem } from "../../ActionMenu/ActionMenu.js";
@@ -8,13 +8,14 @@ import { usePcCatalogAdapter } from "../catalogAdapter.js";
 import { CommandNote } from "../CommandNote.js";
 import { recoveryLabel } from "../play/PlayTab.js";
 import {
-  configFromPool, namesUnavailableLink, newLocalId, poolFromConfig, reconfigurePool, removeGrant, replaceGrant, useBuildSave, type BuildSave,
+  configFromPool, namesUnavailableLink, newLocalId, OPTIONAL_TIMING_OPTIONS, poolFromConfig, reconfigurePool,
+  removeGrant, replaceGrant, useBuildSave, type BuildSave,
 } from "./buildChanges.js";
 import { ChoiceFields, choicesFromDrafts, draftsFromChoices, type ChoiceDrafts } from "./ChoiceFields.js";
 import { draftFromConfig, ResourceConfigFields, resourceFromDraft, type ResourceDraft } from "./ResourceConfigFields.js";
 import styles from "./FeaturesTab.module.css";
 
-type Editing = "rename" | "choices" | "uses" | "remove" | null;
+type Editing = "rename" | "timing" | "choices" | "uses" | "remove" | null;
 
 function SaveFeedback({ save }: { save: BuildSave }) {
   return (
@@ -48,6 +49,43 @@ function RenameForm({ grant, onClose }: { grant: PcFeatureGrant; onClose: () => 
       <label htmlFor={inputId}>New name</label>
       <input id={inputId} value={name} onChange={event => setName(event.target.value)} />
       <Button size="sm" type="submit" variant="primary" disabled={!name.trim() || save.command.locked} loading={save.command.pending}>Save name</Button>
+      <Button size="sm" onClick={onClose}>Cancel</Button>
+      <SaveFeedback save={save} />
+    </form>
+  );
+}
+
+function TimingForm({ grant, onClose }: { grant: PcFeatureGrant; onClose: () => void }) {
+  const save = useBuildSave();
+  const selectId = useId();
+  const [timing, setTiming] = useState<PcTiming | "">(grant.timing ?? "");
+  return (
+    <form
+      noValidate
+      className={styles.inlineForm}
+      onSubmit={async event => {
+        event.preventDefault();
+        const label = OPTIONAL_TIMING_OPTIONS.find(entry => entry.value === timing)?.label ?? "None";
+        const outcome = await save.save(
+          build => replaceGrant(build, grant.id, current => {
+            if (timing) return { ...current, timing };
+            const next = { ...current };
+            delete next.timing;
+            return next;
+          }),
+          {
+            describe: () => (timing ? `${grant.name} set to ${label}.` : `Action timing cleared for ${grant.name}.`),
+            current: next => next.build.features.find(entry => entry.id === grant.id)?.timing ?? "None",
+          },
+        );
+        if (outcome?.kind === "ok") onClose();
+      }}
+    >
+      <label htmlFor={selectId}>Action timing</label>
+      <select id={selectId} value={timing} onChange={event => setTiming(event.target.value as PcTiming | "")}>
+        {OPTIONAL_TIMING_OPTIONS.map(entry => <option key={entry.value} value={entry.value}>{entry.label}</option>)}
+      </select>
+      <Button size="sm" type="submit" variant="primary" disabled={save.command.locked} loading={save.command.pending}>Save timing</Button>
       <Button size="sm" onClick={onClose}>Cancel</Button>
       <SaveFeedback save={save} />
     </form>
@@ -246,6 +284,7 @@ export function useGrantEditor(grant: PcFeatureGrant, onRemoved?: () => void): G
   const ownsManualPool = !grant.poolIds?.length || grant.poolIds.some(id => isPcManualPoolId(id as PcManualPoolId));
   const items: ActionMenuItem[] = [
     { label: "Rename", onSelect: () => setEditing("rename") },
+    { label: "Action timing", onSelect: () => setEditing("timing") },
     ...(grant.source.catalogId !== undefined ? [{ label: "Edit choices", onSelect: () => setEditing("choices") }] : []),
     ...(ownsManualPool ? [{ label: "Configure uses", onSelect: () => setEditing("uses") }] : []),
     { label: "Remove", onSelect: () => setEditing("remove") },
@@ -255,6 +294,7 @@ export function useGrantEditor(grant: PcFeatureGrant, onRemoved?: () => void): G
     panel: editing && (
       <div ref={panelRef} tabIndex={-1} className={styles.editor}>
         {editing === "rename" && <RenameForm grant={grant} onClose={close} />}
+        {editing === "timing" && <TimingForm grant={grant} onClose={close} />}
         {editing === "choices" && <ChoicesForm grant={grant} onClose={close} />}
         {editing === "uses" && <UsesForm grant={grant} onClose={close} />}
         {editing === "remove" && <RemoveConfirm grant={grant} onClose={close} onRemoved={onRemoved} />}

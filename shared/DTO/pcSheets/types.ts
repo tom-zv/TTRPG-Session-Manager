@@ -183,6 +183,8 @@ export interface PcAttack {
   properties?: string[];
   ammunition?: string;
   notes?: string;
+  /** The feature this attack belongs to. Play draws the two as one action, with the feature's uses and text. */
+  grantId?: PcGrantId;
 }
 
 export interface PcStory {
@@ -195,6 +197,8 @@ export interface PcStory {
   allies?: string;
   backstory?: string;
   notes?: string;
+  /** The player's own reminders, kept on the Play tab rather than Story. */
+  playNotes?: string;
 }
 
 export type PcPoolId = PcManualPoolId | `hd:${PcClassId}` | `slot:${number}` | `pact:${PcClassId}` | `arcane-recovery:${PcClassId}`;
@@ -210,8 +214,16 @@ export interface PcPoolDefinition {
   capacity: number;
   source: PcOrigin;
   recovery: PcRecoveryRule[];
+  /** Accepted from stored builds but not read; `playChoices.limitedUses` decides what Play counts. */
   pinned?: boolean;
 }
+
+export type PcPlayModule = "actions" | "limitedUses";
+/**
+ * What the player shows (true) or hides (false) in a Play module, by entry key: an attack, grant or
+ * pool ID, `spell:<source>:<spell>`, `item:<row>` or `slots`. A missing key follows Play's default.
+ */
+export type PcPlayChoices = Partial<Record<PcPlayModule, Record<string, boolean>>>;
 
 export interface PcBuild {
   version: 1;
@@ -238,6 +250,7 @@ export interface PcBuild {
   attunementLimit?: number;
   /** Defaults to reducing exhaustion and clearing ordinary temporary HP on a long rest. */
   rest?: { keepExhaustion?: boolean; keepTempHp?: boolean };
+  playChoices?: PcPlayChoices;
 }
 
 export interface PcCondition {

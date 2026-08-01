@@ -1,0 +1,433 @@
+/* Play vitals: AC crest beside two lines, hit points over initiative, speed and Inspiration. */
+.vitals {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--spacing-sm) var(--spacing-md);
+  align-items: center;
+  min-width: 0;
+}
+
+.vitals > .acShield {
+  grid-row: 1 / span 2;
+}
+
+.vitalLabel,
+.statCell dt {
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-medium);
+}
+
+.statLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-xs) var(--spacing-md);
+}
+
+/* AC crest */
+.acShield {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  width: 4.25rem;
+}
+
+.acShield > button {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 3.6rem;
+  height: 4.05rem;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--text-primary);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.acShield > button:hover,
+.acShield > button:active,
+.acShield > button[aria-expanded="true"] {
+  background: none;
+  text-decoration: none;
+}
+
+.acShield > button:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.acCrest {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.acCrest path {
+  fill: var(--bg-primary);
+  stroke: var(--text-tertiary);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  transition: fill var(--transition-fast), stroke var(--transition-fast);
+}
+
+.acShield > button:hover .acCrest path,
+.acShield > button[aria-expanded="true"] .acCrest path {
+  fill: var(--bg-hover);
+  stroke: var(--text-primary);
+}
+
+.acLabel,
+.acValue {
+  position: relative;
+  grid-area: 1 / 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.acLabel {
+  align-self: start;
+  margin-top: 0.65rem;
+  color: var(--text-secondary);
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-bold);
+  letter-spacing: 0.08em;
+}
+
+.acValue {
+  margin-top: 0.6rem;
+  font-size: var(--fs-xl);
+  font-weight: var(--fw-bold);
+  line-height: 1;
+}
+
+.acSource {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--text-tertiary);
+  font-size: var(--fs-2xs);
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* AC preview */
+.acPreview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+  font-size: var(--fs-sm);
+}
+
+.acPreview header {
+  display: flex;
+  flex-direction: column;
+}
+
+.acPreview p {
+  margin: 0;
+}
+
+.muted {
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+}
+
+.acOptions {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.acOption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-xs) var(--spacing-sm);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+}
+
+.acOption[data-active="true"] {
+  border-color: color-mix(in srgb, var(--accent-text) 40%, var(--border-subtle));
+  background: color-mix(in srgb, var(--accent-primary) 12%, transparent);
+}
+
+.acOptionName {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.acOptionTotal {
+  font-weight: var(--fw-bold);
+  font-variant-numeric: tabular-nums;
+}
+
+.acOption[data-active="true"] .acOptionTotal {
+  color: var(--accent-text);
+}
+
+/* Hit points: label, numbers and the everyday change on one line over a thin bar. */
+.hpLine {
+  --hp-tone: var(--accent-primary);
+  --hp-lead: var(--accent-text);
+
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--spacing-xs);
+  min-width: 0;
+}
+
+.hpLine[data-health="wounded"] {
+  --hp-tone: color-mix(in srgb, var(--warning) 60%, var(--danger-bold));
+  --hp-lead: var(--warning);
+}
+
+.hpLine[data-health="critical"] {
+  --hp-tone: var(--danger-bold);
+  --hp-lead: var(--danger-text);
+}
+
+.hpLine[data-health="critical"] .hpCurrent {
+  color: var(--danger-text);
+}
+
+.hpNumbersButton,
+.hpNumbersStatic {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: flex-start;
+  justify-self: start;
+  gap: 0 var(--spacing-xs);
+  min-width: 0;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.hpNumbersButton {
+  padding: 0 0.3rem;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  cursor: pointer;
+}
+
+.hpNumbersButton:hover,
+.hpNumbersButton[aria-expanded="true"] {
+  background: var(--bg-hover);
+}
+
+.hpNumbersButton:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.hpCurrent {
+  font-size: var(--fs-xl);
+  font-weight: var(--fw-bold);
+  line-height: 1.15;
+}
+
+.hpMax {
+  color: var(--text-secondary);
+  font-size: var(--fs-md);
+  font-weight: var(--fw-medium);
+}
+
+.hpControls {
+  min-width: 0;
+}
+
+.hpLine > .hpBar {
+  grid-column: 1 / -1;
+}
+
+.hpNumbers {
+  display: flex;
+  align-items: baseline;
+  gap: var(--spacing-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.hpInlineLabel {
+  color: var(--text-secondary);
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-bold);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.hpValue {
+  font-size: var(--fs-md);
+  font-weight: var(--fw-bold);
+  line-height: var(--lh-tight);
+}
+
+.hpTemp {
+  color: var(--text-primary);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+}
+
+.hpBar {
+  display: block;
+  height: 4px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--hp-tone) 16%, var(--bg-tertiary));
+}
+
+.hpBar[data-size="large"] {
+  display: flex;
+}
+
+/* Along the fill, brightest at its leading edge: the eye lands on where the HP stands. */
+.hpBar[data-size="large"] .hpFill {
+  border-radius: 0;
+  background: linear-gradient(90deg, var(--hp-tone), var(--hp-lead));
+}
+
+/* Pale, so it never reads as more of the blue HP. */
+.hpTempFill {
+  height: 100%;
+  margin-inline-start: 1px;
+  background: var(--text-secondary);
+}
+
+.hpFill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--hp-tone);
+  transition: width 240ms ease, background-color 240ms ease;
+}
+
+/* Initiative · Speed */
+.statBar {
+  display: flex;
+  gap: var(--spacing-lg);
+  margin: 0;
+}
+
+.statCell {
+  display: flex;
+  align-items: baseline;
+  gap: var(--spacing-xs);
+}
+
+.statCell dd {
+  margin: 0;
+}
+
+.statValue {
+  color: var(--text-primary);
+  font-size: var(--fs-base);
+  font-weight: var(--fw-semibold);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--lh-tight);
+  white-space: nowrap;
+}
+
+/* Status chips */
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chip {
+  padding: 2px var(--spacing-sm);
+  border: 1px solid rgba(var(--warning-rgb), 0.35);
+  border-radius: var(--radius-pill);
+  background: rgba(var(--warning-rgb), 0.14);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  overflow-wrap: anywhere;
+}
+
+.control {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-xs);
+}
+
+/* Heroic Inspiration: plain text with a star, gold when held. */
+.inspiration {
+  --inspiration-gold: #e0a526;
+
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  min-height: var(--control-h-sm);
+  padding: 0 var(--spacing-xs);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+.inspiration:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.inspiration[aria-pressed="true"] {
+  color: color-mix(in srgb, var(--inspiration-gold) 70%, var(--text-primary));
+}
+
+.inspirationStar {
+  color: var(--text-tertiary);
+}
+
+.inspiration[aria-pressed="true"] .inspirationStar {
+  color: var(--inspiration-gold);
+}
+
+.inspiration:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.inspiration:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hpFill,
+  .hpNumbersButton,
+  .inspiration {
+    transition: none;
+  }
+}
+
+@media (pointer: coarse) {
+  .hpNumbersButton,
+  .inspiration {
+    min-height: var(--control-h-lg);
+  }
+}

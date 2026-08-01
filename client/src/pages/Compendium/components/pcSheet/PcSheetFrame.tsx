@@ -7,9 +7,8 @@ import { EmptyState } from "src/components/EmptyState/EmptyState.js";
 import { Popover } from "src/components/Popover/Popover.js";
 import { canRun, isBound, PC_SHEET_TABS, usePcSheetAdapter, type PcSheetTab, type PcSheetTabChange } from "./adapter.js";
 import { CommandNote } from "./CommandNote.js";
-import { formatModifier } from "./play/AbilitiesAndSkills.js";
 import { PlayTab, type PlayDisclosures } from "./play/PlayTab.js";
-import { VitalsPopover } from "./play/VitalsForm.js";
+import { healthBand, HpDisplay, InspirationToggle, StatusChips } from "./play/VitalsStrip.js";
 import { RestDialog } from "./rest/RestDialog.js";
 import { StoryTab } from "./story/StoryTab.js";
 import { PcCommandScope, PcSheetStatusContext, useCommand, usePcCommandGate, type PcSheetStatus } from "./useCommand.js";
@@ -33,6 +32,8 @@ export type PcQuickVitals = {
 export type PcSheetFrameProps = {
   /** Fixes the layout; otherwise it follows the frame's own width. Quick defaults to `compact`. */
   layout?: PcSheetLayout;
+  /** Fills its host container edge-to-edge (Compendium desktop reader) without outer card chrome. */
+  flush?: boolean;
   tab: PcSheetTab;
   onTabChange: PcSheetTabChange;
   /** Step 09 panels. A missing panel renders "Not available here". */
@@ -74,20 +75,12 @@ function useFrameState(): FrameState {
   }), [store]);
 }
 
-const hpLabel = (current: number, max: number, temp: number) => `${current} / ${max}${temp > 0 ? ` +${temp} temp` : ""}`;
-
 const formatXp = (xp: number) => `${xp.toLocaleString("en-US")} XP`;
 
 function classNames(sheet: PcSheet): string {
   return sheet.build.classes
     .map(entry => [entry.subclass?.name, entry.origin.name, entry.level].filter(Boolean).join(" "))
     .join(" / ");
-}
-
-function acLabel(sheet: PcSheet): string {
-  const { ac } = sheet.calculated;
-  if (ac.manual !== undefined) return "Manual";
-  return ac.options.find(option => option.id === ac.selectedId)?.label ?? "Unarmored";
 }
 
 function bindingText(sheet: PcSheet, liveEncounterName?: string): string | undefined {
@@ -97,15 +90,7 @@ function bindingText(sheet: PcSheet, liveEncounterName?: string): string | undef
   return `Live in ${liveEncounterName ?? "an encounter"}`;
 }
 
-/** Health band for the HP bar: above half, half to a quarter, a quarter or less. */
-function healthBand(current: number, max: number): "healthy" | "wounded" | "critical" {
-  if (max <= 0) return "healthy";
-  const ratio = current / max;
-  if (ratio > 0.5) return "healthy";
-  return ratio > 0.25 ? "wounded" : "critical";
-}
-
-function Portrait({ name, imageUrl, size }: { name: string; imageUrl?: string | null; size: "full" | "quick" }) {
+function Portrait({ name, imageUrl, size }: { name: string; imageUrl?: string | null; size: "brief" | "quick" }) {
   const [failed, setFailed] = useState<string | null>(null);
   const showImage = !!imageUrl && failed !== imageUrl;
   const initials = name.trim().split(/\s+/).slice(0, 2).map(word => word[0]?.toUpperCase() ?? "").join("") || "?";
@@ -114,81 +99,6 @@ function Portrait({ name, imageUrl, size }: { name: string; imageUrl?: string | 
       {showImage
         ? <img src={imageUrl} alt="" loading="lazy" onError={() => setFailed(imageUrl)} />
         : <span className={styles.monogram}>{initials}</span>}
-    </span>
-  );
-}
-
-/** Current / max with a color-coded bar. The bar is decorative: the numbers carry the value. */
-function HpDisplay({ current, max, temp }: { current: number; max: number; temp: number }) {
-  const percent = max > 0 ? Math.max(0, Math.min(100, (current / max) * 100)) : 0;
-  return (
-    <>
-      <span className={styles.hpNumbers}>
-        <span className={styles.hpValue}>{current} / {max}</span>
-        {temp > 0 && <span className={styles.hpTemp}> +{temp} temp</span>}
-      </span>
-      <span className={styles.hpBar} aria-hidden="true">
-        <span className={styles.hpFill} style={{ width: `${percent}%` }} />
-      </span>
-    </>
-  );
-}
-
-function StatusChips({ sheet, quick }: { sheet: PcSheet; quick?: PcQuickVitals }) {
-  const authority = sheet.context.authority;
-  const combat = authority.kind === "live" ? authority.combat : undefined;
-  const chips: string[] = [];
-  if (quick) {
-    if (quick.exhaustion > 0) chips.push(`Exhaustion ${quick.exhaustion}`);
-    chips.push(...quick.conditions);
-    if (quick.concentrating) chips.push("Concentrating");
-    if (quick.reactionUsed) chips.push("Reaction used");
-    if (quick.deathSaves && (quick.currentHp === 0 || quick.deathSaves.successes + quick.deathSaves.failures > 0)) {
-      chips.push(`Death saves ${quick.deathSaves.successes}✓ ${quick.deathSaves.failures}✗`);
-    }
-  } else {
-    if (sheet.vitals.exhaustion > 0) chips.push(`Exhaustion ${sheet.vitals.exhaustion}`);
-    chips.push(...sheet.vitals.conditions.map(condition => condition.name));
-    if (combat) {
-      chips.push(...(combat.conditions ?? []).map(condition => condition.name));
-      if (combat.isConcentrating) chips.push("Concentrating");
-      if (combat.reactionUsed) chips.push("Reaction used");
-      if (sheet.vitals.currentHp === 0 || combat.deathSaveSuccesses + combat.deathSaveFailures > 0) {
-        chips.push(`Death saves ${combat.deathSaveSuccesses} successes, ${combat.deathSaveFailures} failures`);
-      }
-    }
-  }
-  if (chips.length === 0) return null;
-  return (
-    <ul className={styles.chips} aria-label="Status">
-      {chips.map((chip, index) => <li key={`${chip}-${index}`} className={styles.chip}>{chip}</li>)}
-    </ul>
-  );
-}
-
-function InspirationToggle() {
-  const { sheet, context } = usePcSheetAdapter();
-  const command = useCommand();
-  const inspired = sheet.play.inspired;
-  return (
-    <span className={styles.control}>
-      <button
-        type="button"
-        className={styles.inspiration}
-        aria-pressed={inspired}
-        aria-busy={command.pending || undefined}
-        disabled={!canRun(context, "setInspiration") || command.locked}
-        onClick={() => void command.submit(
-          { kind: "setInspiration", inspired: !inspired, expected: { play: sheet.revisions.play } },
-          {
-            describe: next => next.play.inspired ? "Heroic Inspiration gained." : "Heroic Inspiration spent.",
-            current: next => next.play.inspired ? "You have Heroic Inspiration." : "You do not have Heroic Inspiration.",
-          },
-        )}
-      >
-        <span className={styles.inspirationStar} aria-hidden="true">★</span> Heroic Inspiration
-      </button>
-      <CommandNote command={command} />
     </span>
   );
 }
@@ -291,93 +201,39 @@ function IdentityLine({ sheet }: { sheet: PcSheet }) {
 
 function FullHeader({ headerAction, liveEncounterName }: Pick<PcSheetFrameProps, "headerAction" | "liveEncounterName">) {
   const { sheet, context } = usePcSheetAdapter();
-  const [editingVitals, setEditingVitals] = useState(false);
   const [rest, setRest] = useState<"short" | "long" | null>(null);
-  const hpRef = useRef<HTMLButtonElement>(null);
   const shortRef = useRef<HTMLButtonElement>(null);
   const longRef = useRef<HTMLButtonElement>(null);
   const reasonId = useId();
-  const vitalsId = useId();
   const bound = isBound(context);
   const binding = bindingText(sheet, liveEncounterName);
-  const vitalsEditable = !bound && (["setHp", "setTempHp", "damage", "setConditions", "setExhaustion"] as const).some(kind => canRun(context, kind));
   const canRest = !bound && canRun(context, "rest");
   const restReason = bound
     ? `Rests are unavailable while the encounter controls hit points (${binding}).`
     : !canRest ? "You cannot record rests for this character." : undefined;
-  const { vitals, calculated, entity } = sheet;
-  const hp = hpLabel(vitals.currentHp, vitals.maxHp, vitals.tempHp);
-  const showVitals = editingVitals && vitalsEditable;
+  const { entity } = sheet;
 
   return (
     <header className={styles.header}>
-      <div className={styles.hero}>
-        <Portrait name={entity.name} imageUrl={entity.imageUrl} size="full" />
-        <div className={styles.heroText}>
-          <div className={styles.titleRow}>
+      <div className={styles.headerBar}>
+        <div className={styles.hero}>
+          <Portrait name={entity.name} imageUrl={entity.imageUrl} size="brief" />
+          <div className={styles.heroText}>
             <h2 className={styles.name}>{entity.name}</h2>
-            {headerAction}
+            <IdentityLine sheet={sheet} />
           </div>
-          <IdentityLine sheet={sheet} />
         </div>
-      </div>
-      <dl className={styles.vitals}>
-        <div
-          className={`${styles.vital} ${styles.hpVital}`}
-          data-health={healthBand(vitals.currentHp, vitals.maxHp)}
-          data-temp={vitals.tempHp > 0 || undefined}
-        >
-          <dt>Hit Points</dt>
-          <dd>
-            {vitalsEditable ? (
-              <button
-                ref={hpRef}
-                type="button"
-                className={styles.hpButton}
-                aria-haspopup="dialog"
-                aria-expanded={showVitals}
-                aria-controls={showVitals ? vitalsId : undefined}
-                aria-label={`Hit points ${hp}. Edit vitals`}
-                onClick={() => setEditingVitals(open => !open)}
-              >
-                <HpDisplay current={vitals.currentHp} max={vitals.maxHp} temp={vitals.tempHp} />
-              </button>
-            ) : (
-              <span className={styles.hpStatic}>
-                <HpDisplay current={vitals.currentHp} max={vitals.maxHp} temp={vitals.tempHp} />
-              </span>
-            )}
-          </dd>
-        </div>
-        <div className={styles.vital} title={`Armor Class from ${acLabel(sheet)}`}>
-          <dt>Armor Class</dt>
-          <dd><span className={styles.vitalValue}>{calculated.ac.total}</span> <span className={styles.vitalNote}>{acLabel(sheet)}</span></dd>
-        </div>
-        <div className={styles.vital}>
-          <dt>Initiative</dt>
-          <dd className={styles.vitalValue}>{formatModifier(calculated.initiative.total)}</dd>
-        </div>
-        <div className={styles.vital}>
-          <dt>Speed</dt>
-          <dd className={styles.vitalValue}>{entity.speeds.walk ?? 0} ft</dd>
-        </div>
-        <div className={styles.vital}>
-          <dt>Passive Perception</dt>
-          <dd className={styles.vitalValue}>{calculated.passivePerception.total}</dd>
-        </div>
-      </dl>
-      {showVitals && <VitalsPopover id={vitalsId} anchorRef={hpRef} onClose={() => setEditingVitals(false)} />}
-      <div className={styles.statusRow}>
-        <InspirationToggle />
-        <StatusChips sheet={sheet} />
-        <div className={styles.rests}>
+        <div className={styles.headerActions}>
           {binding && <Badge tone="warning">{binding}</Badge>}
-          <Button ref={shortRef} size="sm" variant="ghost" disabled={!canRest} aria-describedby={restReason ? reasonId : undefined} onClick={() => setRest("short")}>
-            Short rest
-          </Button>
-          <Button ref={longRef} size="sm" variant="ghost" disabled={!canRest} aria-describedby={restReason ? reasonId : undefined} onClick={() => setRest("long")}>
-            Long rest
-          </Button>
+          <div className={styles.rests}>
+            <Button ref={shortRef} size="sm" variant="ghost" disabled={!canRest} aria-describedby={restReason ? reasonId : undefined} onClick={() => setRest("short")}>
+              Short rest
+            </Button>
+            <Button ref={longRef} size="sm" variant="ghost" disabled={!canRest} aria-describedby={restReason ? reasonId : undefined} onClick={() => setRest("long")}>
+              Long rest
+            </Button>
+          </div>
+          {headerAction}
         </div>
       </div>
       {restReason && <p id={reasonId} className={styles.reason}>{restReason}</p>}
@@ -449,9 +305,9 @@ function ReconcileNotice() {
   );
 }
 
-/** Header, vitals, inspiration, rests, tablist and tab panels for every sheet host (surfaces U3). */
+/** Header, rests, tablist and tab panels for every sheet host (surfaces U3). */
 export function PcSheetFrame({
-  layout: layoutOverride, tab, onTabChange, panels = {}, headerAction, notice, variant = "full", quickVitals, liveEncounterName, unavailable,
+  layout: layoutOverride, flush = false, tab, onTabChange, panels = {}, headerAction, notice, variant = "full", quickVitals, liveEncounterName, unavailable,
 }: PcSheetFrameProps) {
   const rootRef = useRef<HTMLElement>(null);
   const layout = usePcSheetLayout(rootRef, variant === "quick" ? layoutOverride ?? "compact" : layoutOverride);
@@ -515,7 +371,7 @@ export function PcSheetFrame({
       <PcCommandScope>
         <PcSheetContainerContext.Provider value={container}>
           <PcSheetFrameStateContext.Provider value={frameState}>
-            <article ref={rootRef} className={styles.sheet} data-layout={layout} aria-label={`${sheet.entity.name} character sheet`}>
+            <article ref={rootRef} className={styles.sheet} data-layout={layout} data-flush={flush || undefined} aria-label={`${sheet.entity.name} character sheet`}>
               {quick ? <QuickHeader quickVitals={quickVitals} /> : <FullHeader headerAction={headerAction} liveEncounterName={liveEncounterName} />}
               {notice && <div className={styles.notice}>{notice}</div>}
               <ReconcileNotice />

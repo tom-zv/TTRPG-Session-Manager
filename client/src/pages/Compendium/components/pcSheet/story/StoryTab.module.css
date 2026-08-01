@@ -57,6 +57,12 @@
   text-transform: uppercase;
 }
 
+.moduleTitle {
+  margin: 0;
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+}
+
 /* The read view; with edit rights it is the click target that opens the editor. */
 .display {
   margin-inline: calc(-1 * var(--spacing-xs));

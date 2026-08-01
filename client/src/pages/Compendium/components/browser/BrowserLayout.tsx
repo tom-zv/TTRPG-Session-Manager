@@ -78,6 +78,8 @@ type BrowserLayoutProps = {
   dialogTitle: string;
   /** False while nothing (or nothing known) is selected; keeps the narrow dialog closed. */
   hasSelection: boolean;
+  /** Render the desktop detail pane edge-to-edge so full-bleed views (e.g. PC sheet) own their layout. */
+  flushDetail?: boolean;
 };
 
 export const BrowserLayout: React.FC<BrowserLayoutProps> = ({
@@ -88,6 +90,7 @@ export const BrowserLayout: React.FC<BrowserLayoutProps> = ({
   detailLabel,
   dialogTitle,
   hasSelection,
+  flushDetail = false,
 }) => {
   const detailSlot = useContext(BrowserDetailSlot);
   const [listPane, setListPane] = useState<HTMLDivElement | null>(null);
@@ -121,7 +124,7 @@ export const BrowserLayout: React.FC<BrowserLayoutProps> = ({
           </Dialog>
         ) : (
           detailSlot && createPortal(
-            <div ref={setDetailPane} className={styles.detailPane} tabIndex={-1} aria-label={detailLabel}>
+            <div ref={setDetailPane} className={styles.detailPane} data-flush={flushDetail || undefined} tabIndex={-1} aria-label={detailLabel}>
               {detail}
             </div>,
             detailSlot

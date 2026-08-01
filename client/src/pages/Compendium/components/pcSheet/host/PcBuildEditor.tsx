@@ -6,7 +6,7 @@ import type {
 } from "shared/DTO/pcSheets/types.js";
 import { calculatePcSheet, PC_LIMITS, PC_SKILL_ABILITIES, validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
-import { ABILITY_KEYS, PLAYER_CHARACTER_LIMITS } from "shared/domain/encounters/dnd5e/playerCharacter.js";
+import { ABILITY_KEYS, PLAYER_CHARACTER_LIMITS, PLAYER_CHARACTER_SIZES } from "shared/domain/encounters/dnd5e/playerCharacter.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
 import { Button } from "src/components/Button/Button.js";
 import { NumberStepper } from "src/components/FormControls/NumberStepper.js";
@@ -14,7 +14,7 @@ import { appendTag, TagInput } from "src/components/FormControls/TagInput.js";
 import { clampNumber, formatNumberValue, parseNumber } from "src/components/FormControls/utils.js";
 import { useUnloadWarning } from "../../sheetEditor/DraftSlot.js";
 import { ConfirmPrompt } from "../../sheetEditor/SheetEditorToolbar.js";
-import { usePcSheetAdapter } from "../adapter.js";
+import { isBound, usePcSheetAdapter } from "../adapter.js";
 import type { PcOptionFilter } from "../features/OptionLibrary.js";
 import { PcOptionPicker } from "../features/PcOptionPicker.js";
 import { catalogOrigin, sameJson } from "../features/buildChanges.js";
@@ -89,10 +89,83 @@ function formatSlotPill(pool: PcPoolView): string {
   return `${pool.label} · ${count}`;
 }
 
+/** Stat-block values the build editor owns, as typed. Lists are comma-separated; blank means none. */
+const BASICS = {
+  name: "Name", imageUrl: "Portrait URL", size: "Size", maxHp: "Maximum HP", armorClass: "Armor Class",
+  walk: "Walk", climb: "Climb", swim: "Swim", fly: "Fly", burrow: "Burrow",
+  senses: "Senses", resistances: "Resistances", immunities: "Immunities", vulnerabilities: "Vulnerabilities",
+  conditionImmunities: "Condition immunities",
+} as const;
+type Basic = keyof typeof BASICS;
+const BASIC_KEYS = Object.keys(BASICS) as Basic[];
+const SPEEDS = ["walk", "climb", "swim", "fly", "burrow"] as const;
+const DEFENSES = ["resistances", "immunities", "vulnerabilities"] as const;
+
+/** Commas inside a note ("fire (while raging, unarmored)") do not split. */
+const splitList = (text: string) => text.split(/,(?![^(]*\))/).map(entry => entry.trim()).filter(Boolean);
+const withNote = (name: string, note?: string) => note ? `${name} (${note})` : name;
+function parseNote(text: string): { name: string; conditionNote?: string } {
+  const match = /^([^(]+?)\s*\((.+)\)$/.exec(text);
+  return match ? { name: match[1], conditionNote: match[2] } : { name: text };
+}
+
+function readBasics({ entity, calculated }: PcSheet): Record<Basic, string> {
+  const speed = (mode: typeof SPEEDS[number]) => entity.speeds[mode] ? String(entity.speeds[mode]) : "";
+  const damage = (entries: PcSheet["entity"]["resistances"]) =>
+    (entries ?? []).map(entry => withNote(entry.damageType, entry.conditionNote)).join(", ");
+  return {
+    name: entity.name,
+    imageUrl: entity.imageUrl ?? "",
+    size: entity.size,
+    maxHp: String(entity.hp),
+    armorClass: calculated.ac.manual === undefined ? "" : String(calculated.ac.manual),
+    walk: speed("walk"), climb: speed("climb"), swim: speed("swim"), fly: speed("fly"), burrow: speed("burrow"),
+    senses: (entity.senses ?? []).join(", "),
+    resistances: damage(entity.resistances),
+    immunities: damage(entity.immunities),
+    vulnerabilities: damage(entity.vulnerabilities),
+    conditionImmunities: (entity.conditionImmunities ?? []).map(entry => withNote(entry.conditionName, entry.conditionNote)).join(", "),
+  };
+}
+
+/** Only edited values are sent, so an untouched maximum HP never conflicts with a running encounter. */
+function basicsPatch(base: PcSheet, basics: Record<Basic, string>): { entity: NonNullable<PcBuildSave["entity"]>; armor: PcBuild["armor"] } {
+  const before = readBasics(base);
+  const changed = (key: Basic) => basics[key].trim() !== before[key].trim();
+  const numeric = (text: string) => text.trim() ? Number(text) : NaN;
+  const entity: NonNullable<PcBuildSave["entity"]> = {};
+  if (changed("name")) entity.name = basics.name.trim();
+  if (changed("imageUrl")) entity.imageUrl = basics.imageUrl.trim();
+  if (changed("size")) entity.size = basics.size as PcSheet["entity"]["size"];
+  if (changed("maxHp")) entity.hp = numeric(basics.maxHp);
+  if (SPEEDS.some(changed)) {
+    entity.speeds = { ...base.entity.speeds };
+    for (const mode of SPEEDS) {
+      if (basics[mode].trim()) entity.speeds[mode] = Number(basics[mode]);
+      else if (mode === "walk") entity.speeds.walk = 0;
+      else delete entity.speeds[mode];
+    }
+  }
+  if (changed("senses")) entity.senses = splitList(basics.senses);
+  for (const key of DEFENSES) {
+    if (changed(key)) entity[key] = splitList(basics[key]).map(parseNote).map(({ name, ...note }) => ({ damageType: name, ...note }));
+  }
+  if (changed("conditionImmunities")) {
+    entity.conditionImmunities = splitList(basics.conditionImmunities).map(parseNote).map(({ name, ...note }) => ({ conditionName: name, ...note }));
+  }
+  const armor = { ...base.build.armor };
+  if (changed("armorClass")) {
+    if (basics.armorClass.trim()) armor.manual = Number(basics.armorClass);
+    else delete armor.manual;
+  }
+  return { entity, armor };
+}
+
 type BuildFields = Pick<
   PcBuild,
   "startingClassId" | "species" | "lineage" | "background" | "advancement" | "progressionNotes" | "skills" | "saves"
 > & {
+  basics: Record<Basic, string>;
   classes: (Omit<PcClass, "level"> & { level: string })[];
   abilityScores: Record<PcAbility, string>;
   training: Record<Training, string[]>;
@@ -109,6 +182,7 @@ function readBuildFields(sheet: PcSheet): BuildFields {
     return input === undefined ? [] : [[key, input]];
   }));
   return {
+    basics: readBasics(sheet),
     classes: build.classes.map(entry => ({ ...entry, level: String(entry.level) })),
     startingClassId: build.startingClassId,
     species: build.species,
@@ -136,6 +210,7 @@ function mergeConflict(base: BuildFields, local: BuildFields, latest: BuildField
   ) => Object.fromEntries(keys.map(key => [key, adopt(label(key), previous[key], edited[key], current[key])])) as T;
 
   const fields: BuildFields = {
+    basics: mergeEntries(BASIC_KEYS, key => BASICS[key], base.basics, local.basics, latest.basics),
     classes: pick("classes", "Classes and levels"),
     startingClassId: pick("startingClassId", "Starting class"),
     species: pick("species", "Species"),
@@ -152,18 +227,21 @@ function mergeConflict(base: BuildFields, local: BuildFields, latest: BuildField
 }
 
 function buildChange(base: PcSheet, fields: BuildFields): PcBuildSave {
-  const { classes, abilityScores, training, ...build } = fields;
+  const { basics, classes, abilityScores, training, ...build } = fields;
+  const { entity, armor } = basicsPatch(base, basics);
   return {
     expectedRevision: base.revisions.build,
     build: {
       ...base.build,
       ...build,
+      armor,
       classes: classes.map(entry => ({ ...entry, level: Number(entry.level) })),
       training: Object.fromEntries((Object.keys(TRAINING) as Training[]).map(key =>
         [key, training[key].map(value => value.trim()).filter(Boolean)],
       )) as PcBuild["training"],
     },
     entity: {
+      ...entity,
       abilityScores: Object.fromEntries(ABILITY_KEYS.map(key =>
         [key, abilityScores[key].trim() ? Number(abilityScores[key]) : NaN],
       )) as PcSheet["entity"]["abilityScores"],
@@ -541,6 +619,19 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange }: {
     cancelRef.current?.focus();
   };
 
+  const basic = (key: Basic, props: React.ComponentProps<"input"> = {}) => (
+    <label key={key} className={styles.basicField}>
+      <span className={styles.fieldLabel}>{BASICS[key]}</span>
+      <input
+        className={styles.textInput}
+        value={fields.basics[key]}
+        onChange={event => edit({ basics: { ...fields.basics, [key]: event.target.value } })}
+        {...props}
+      />
+    </label>
+  );
+  const number = { type: "number", min: 0, step: 1 } as const;
+
   return (
     <>
       <form
@@ -867,6 +958,39 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange }: {
                   </div>
                 );
               })}
+            </div>
+          </SheetSection>
+
+          <SheetSection title="Basics">
+            <div className={styles.basicsGrid}>
+              {basic("name")}
+              {basic("imageUrl", { placeholder: "https://…" })}
+              <label className={styles.basicField}>
+                <span className={styles.fieldLabel}>{BASICS.size}</span>
+                <select
+                  className={styles.textInput}
+                  value={fields.basics.size}
+                  onChange={event => edit({ basics: { ...fields.basics, size: event.target.value } })}
+                >
+                  {PLAYER_CHARACTER_SIZES.map(size => <option key={size} value={size}>{titleCase(size)}</option>)}
+                </select>
+              </label>
+              {basic("maxHp", {
+                ...number, min: 1, disabled: isBound(context),
+                title: isBound(context) ? "Change maximum HP on the encounter board." : undefined,
+              })}
+              {basic("armorClass", { ...number, placeholder: "From armor" })}
+            </div>
+            <div className={styles.speedsGrid} role="group" aria-label="Speeds in feet">
+              {SPEEDS.map(mode => basic(mode, { ...number, placeholder: "—", "aria-label": `${BASICS[mode]} speed` }))}
+            </div>
+          </SheetSection>
+
+          <SheetSection title="Senses and defenses" aside={<span className={styles.muted}>Separate entries with commas</span>}>
+            <div className={styles.basicsGrid}>
+              {basic("senses", { placeholder: "darkvision 60 ft." })}
+              {DEFENSES.map(key => basic(key, { placeholder: "fire, cold (while raging)" }))}
+              {basic("conditionImmunities", { placeholder: "poisoned" })}
             </div>
           </SheetSection>
 

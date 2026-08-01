@@ -404,48 +404,6 @@ async function insertPartyCharacter<T extends SystemType>(
   }
 }
 
-/**
- * A player's edit of one of their party characters: the same template write as a GM's, after
- * locking the core row and checking the character is still theirs in this party. An imported
- * character is marked locally edited, as a GM's confirmed overwrite would be. False, writing
- * nothing, when it is not theirs.
- */
-async function updatePartyCharacter<T extends SystemType>(
-  system: T,
-  scope: PartyCharacterScope,
-  entityId: number,
-  data: DnD5eEntityUpdateDB
-): Promise<boolean> {
-  const connection = await corePool.getConnection();
-  try {
-    await connection.query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
-    await connection.beginTransaction();
-    const [locked] = await connection.execute<RowDataPacket[]>("SELECT id FROM core.entities WHERE id = ? FOR UPDATE", [entityId]);
-    let updated = false;
-    switch (system) {
-      case "dnd5e":
-        if (locked.length > 0 && await dnd5eModel.isPartyCharacter(connection, scope, entityId)) {
-          await dnd5eModel.claimTemplateEdit(connection, entityId, true);
-          const pc = await syncPcBuildWithTemplateWrite(connection, entityId, data);
-          await updateCoreEntity(connection, entityId, pc.data);
-          await dnd5eModel.updateEntity(connection, entityId, pc.data);
-          await pc.finish();
-          updated = true;
-        }
-        break;
-      default:
-        throw new ValidationError(`Unsupported system: ${String(system)}`);
-    }
-    await connection.commit();
-    return updated;
-  } catch (error) {
-    await connection.rollback();
-    throw error;
-  } finally {
-    connection.release();
-  }
-}
-
 /** Replace the users who control an entity. Returns false when the entity does not exist. */
 export async function setEntityControllers(entityId: number, userIds: number[]): Promise<boolean> {
   const connection = await corePool.getConnection();
@@ -497,7 +455,6 @@ export default {
   insertEntity,
   updateEntity,
   insertPartyCharacter,
-  updatePartyCharacter,
   setEntityControllers,
   deleteEntity
 };

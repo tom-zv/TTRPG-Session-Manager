@@ -6,8 +6,6 @@ import type { DnD5eEntityDetails, DnD5eEntitySummary } from "shared/domain/encou
 import { validateDnD5eEntityWrite, type UpdateEntityRequest } from "shared/domain/encounters/dnd5e/entityValidation.js";
 import { installLayoutApis, installMatchMedia, setViewportWidth } from "src/test/fakes/matchMedia.js";
 import { apiError, json } from "src/test/msw/handlers.js";
-import { projectPcSheet } from "shared/domain/encounters/dnd5e/pcSheet.js";
-import { persistentContext } from "../../pcSheet/testSupport/fixtures.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testUser, testCampaign } from "src/test/render.js";
 import { Compendium } from "../../Compendium.js";
@@ -285,22 +283,10 @@ describe("sheet edit mode", () => {
   test("the settings strip shows only what the role uses", async () => {
     const user = userEvent.setup();
     serveCatalog();
-    const view = renderSheet(mara.templateId);
+    renderSheet(mara.templateId);
     const scope = await startEditing(user, "Mara");
     expect(within(scope()).getByRole("checkbox", { name: /Featured NPC/ })).not.toBeChecked();
     expect(within(scope()).getByRole("checkbox", { name: /death saves/ })).toBeChecked();
-    view.unmount();
-
-    // A PC has no behaviour settings: its party is chosen per campaign, on the Campaigns page.
-    server.use(http.get(`/api/dnd5e/entities/${bram.templateId}/pc-sheet`, () =>
-      json(projectPcSheet({ entity: bram, context: persistentContext() }))));
-    renderSheet(bram.templateId);
-    await user.click(await within(await screen.findByLabelText("Entity details")).findByRole("button", { name: "Actions for Bram" }));
-    await user.click(screen.getByRole("menuitem", { name: "Edit stat block" }));
-    const pcScope = details;
-    expect(within(pcScope()).queryByRole("group", { name: "Behaviour settings" })).not.toBeInTheDocument();
-    expect(within(pcScope()).queryByRole("checkbox", { name: /Featured NPC/ })).not.toBeInTheDocument();
-    expect(within(pcScope()).queryByText("CR")).not.toBeInTheDocument();
   });
 
   test("an imported entity shows its source and Edited badges on the sheet and in the list, and an unchanged draft has nothing to save", async () => {

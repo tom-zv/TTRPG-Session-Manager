@@ -1,6 +1,5 @@
 import type { DnD5eEntityDetails, DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.js";
 import type { PlayerCharacterInput, PlayerCharacterResponse } from "shared/domain/encounters/dnd5e/playerCharacter.js";
-import type { UpdateEntityRequest } from "shared/domain/encounters/dnd5e/entityValidation.js";
 import { authenticatedJsonHeaders } from "src/api/requestHeaders.js";
 import { writeFailure } from "src/api/writeFailure.js";
 
@@ -38,14 +37,9 @@ export const MyCharacterApi = {
   async create(campaignId: number, input: PlayerCharacterInput): Promise<DnD5eEntityDetails> {
     return write("POST", `/api/dnd5e/entities/mine?campaignId=${campaignId}`, input, "Failed to create the character");
   },
-
-  /** A sheet edit of one of their characters here: the GM's update body, without settings or a role change. */
-  async update(campaignId: number, id: number, data: UpdateEntityRequest): Promise<DnD5eEntityDetails> {
-    return write("PUT", `/api/dnd5e/entities/mine/${id}?campaignId=${campaignId}`, { data }, "Failed to save the character");
-  },
 };
 
-async function write(method: "POST" | "PUT", url: string, body: unknown, failure: string): Promise<DnD5eEntityDetails> {
+async function write(method: "POST", url: string, body: unknown, failure: string): Promise<DnD5eEntityDetails> {
   const response = await fetch(url, {
     method,
     headers: authenticatedJsonHeaders(),

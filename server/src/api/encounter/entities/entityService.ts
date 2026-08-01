@@ -237,25 +237,6 @@ async function createPartyCharacter<T extends SystemType>(
 }
 
 /**
- * A user's edit of one of their characters in the campaign's party (the whole template, as a GM
- * edits it); anything else is the same 404 as the read. Returns the updated sheet.
- */
-async function updatePartyCharacter<T extends SystemType>(
-  system: T,
-  user: Pick<UserDB, "id" | "is_gm">,
-  campaignId: number,
-  entityId: number,
-  data: DnD5eEntityUpdateDB
-): Promise<EntityDB<T>> {
-  await campaignService.assertCampaignAccess(user, campaignId);
-  const scope = { userId: user.id, campaignId };
-  if (!await entityModel.updatePartyCharacter(system, scope, entityId, data)) {
-    throw new NotFoundError("Character not found");
-  }
-  return getPartyCharacter(system, user, campaignId, entityId);
-}
-
-/**
  * An entity's inventory, with what the viewer may know of linked catalog items. GMs read any player
  * character or featured NPC. Other users read only their characters in the party of `campaignId`,
  * a campaign they can reach; without one there is nothing to read. Anything else, including an
@@ -442,7 +423,6 @@ export default {
   getPartyCharacterSummaries,
   getPartyCharacter,
   createPartyCharacter,
-  updatePartyCharacter,
   getInventory,
   replaceInventory,
   appendInventoryItem,

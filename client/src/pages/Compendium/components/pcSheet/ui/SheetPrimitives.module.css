@@ -63,6 +63,31 @@ span.microBadge {
   font-weight: var(--fw-regular);
 }
 
+/* Inline: the name over its detail, which wraps rather than cutting off a recharge rule; pips at the end. */
+.pipCounter[data-inline="true"] .pipGroup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 var(--spacing-sm);
+}
+
+.pipCounter[data-inline="true"] .pipLabel {
+  flex: 1 1 8rem;
+  gap: 0;
+  min-width: 0;
+  line-height: var(--lh-tight);
+}
+
+.pipCounter[data-inline="true"] .pipLabel > :first-child {
+  overflow-wrap: anywhere;
+}
+
+.pipCounter[data-inline="true"] .pipDetail {
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+}
+
 .pipControls {
   display: flex;
   flex-wrap: wrap;

@@ -1,5 +1,4 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import { useQueryClient } from "@tanstack/react-query";
 import { FiPlus } from "react-icons/fi";
 import { MdEdit } from "react-icons/md";
@@ -11,7 +10,6 @@ import {
   useCreateMyCharacter,
   useMyCharacter,
   useMyCharacterSummaries,
-  useUpdateMyCharacter,
 } from "../../api/query/useMyCharacterQueries.js";
 import { usePcSheet } from "../../api/query/usePcSheet.js";
 import { MY_CHARACTER_KEYS } from "../../api/query/myCharacterKeys.js";
@@ -19,16 +17,11 @@ import { INVENTORY_KEYS } from "../../api/query/inventoryKeys.js";
 import type { ItemMutationScope } from "../../api/query/itemCache.js";
 import type { ItemViewer } from "../../api/query/itemKeys.js";
 import { useMountedViewerScope } from "../../hooks/useMountedViewerScope.js";
-import { InventorySection } from "./InventorySection.js";
 import { BrowserLayout, useBrowserDetail } from "../browser/BrowserLayout.js";
 import { EntityList } from "./EntityList.js";
 import { ActionMenu } from "../ActionMenu/ActionMenu.js";
 import { PcSheetHost, PcSheetUnavailable, type PcSheetNavigation } from "../pcSheet/host/PcSheetHost.js";
 import { PlayerCharacterForm } from "./PlayerCharacterForm.js";
-import { EntityEditor, type EntitySaveProgress } from "./editor/EntityEditor.js";
-import { createEntityDraftState, type EntityDraftState } from "./editor/hooks/useEntityDraft.js";
-import { createEditorBuffer, type EditorBuffer } from "../sheetEditor/SheetEditContext.js";
-import { isWorthKeeping, useUnloadWarning } from "../sheetEditor/DraftSlot.js";
 import { sortEntities } from "./entityFilters.js";
 import browserStyles from "../browser/Browser.module.css";
 import styles from "./MyCharacters.module.css";
@@ -44,31 +37,12 @@ type MyCharactersBrowserProps = {
   onSelect: (id: number | null) => void;
 };
 
-/** A sheet edit in progress: the character as loaded and the editor's draft, save state and open input. */
-type EditSlot = {
-  serial: number;
-  entity: DnD5eEntityDetails;
-  state: EntityDraftState;
-  save: EntitySaveProgress;
-  buffer: EditorBuffer;
-};
-
-let nextSerial = 1;
-const editSlotFor = (entity: DnD5eEntityDetails): EditSlot => ({
-  serial: nextSerial++,
-  entity,
-  // A player edits their character in place, imported or not; the server marks an import locally edited.
-  state: { ...createEntityDraftState({ target: entity.templateId, entity }), mode: "update" },
-  save: { pending: false, error: null },
-  buffer: createEditorBuffer(),
-});
-
 /**
  * A player's characters in the selected campaign: the player characters they run that are in its
  * party. A player usually has one, so the browser centres on it: the column shows that character
  * (with a switcher only when there are several), the reader its sheet. Without one, the column is the
- * short form that creates it, an on-ramp to the sheet. After that the player edits the whole sheet
- * and its inventory in place, as a GM does, except the character's behaviour settings and role.
+ * short form that creates it, an on-ramp to the sheet. After that the player adds features, spells
+ * and gear in place on the sheet and changes everything else in the build editor.
  *
  * Lists, sheets and inventories come only from the My Characters reads for this campaign; a direct
  * link to anything else, including their character in another campaign's party, shows the
@@ -83,18 +57,11 @@ export const MyCharactersBrowser: React.FC<MyCharactersBrowserProps> = ({ viewer
 
   const { data: characters, isLoading, error } = useMyCharacterSummaries(userId, campaignId, { enabled: hasBeenActive });
   const create = useCreateMyCharacter(userId, campaignId);
-  const update = useUpdateMyCharacter(userId, campaignId);
   const [creatingAnother, setCreatingAnother] = useState(false);
   const [buildId, setBuildId] = useState<number>();
   const buildOpen = buildId !== undefined && selectedId === buildId;
   const mayLeaveBuild = () => sheetNavigation.leaveGuard?.current?.() !== false;
-  const [slot, setSlot] = useState<EditSlot | null>(null);
-  const slotRef = useRef(slot);
-  useEffect(() => {
-    slotRef.current = slot;
-  }, [slot]);
-  useUnloadWarning(slot !== null, () => slotRef.current !== null && isWorthKeeping(slotRef.current));
-  const detailState = useBrowserDetail({ selectedId, keepOpen: slot !== null || buildOpen });
+  const detailState = useBrowserDetail({ selectedId, keepOpen: buildOpen });
 
   // Assignments, the party and inventories change on the GM's side: each time the player comes back to
   // Entities, refresh the list and the open sheet, and reset their inventories. Inventory rows show
@@ -126,8 +93,6 @@ export const MyCharactersBrowser: React.FC<MyCharactersBrowserProps> = ({ viewer
   const sorted = useMemo(() => sortEntities(characters ?? [], "name"), [characters]);
   const main = sorted[0] ?? null;
   const creating = creatingAnother || (characters !== undefined && sorted.length === 0);
-  // An edit belongs to the selected character; choosing another (Back, a link) ends it.
-  const editing = slot !== null && slot.entity.templateId === selectedId ? slot : null;
 
   // Show the main character when nothing is selected. Marked as chosen in the list, so on narrow
   // screens it does not open the sheet dialog by itself.
@@ -158,8 +123,6 @@ export const MyCharactersBrowser: React.FC<MyCharactersBrowserProps> = ({ viewer
       },
     });
   };
-  const updateSlot = (serial: number, patch: Partial<EditSlot>) =>
-    setSlot(current => current?.serial === serial ? { ...current, ...patch } : current);
 
   if (isLoading || !hasBeenActive) return <p className={browserStyles.status}>Loading your characters…</p>;
   if (error) return <p className={`${browserStyles.status} ${browserStyles.statusError}`} role="alert">{error.message}</p>;
@@ -180,7 +143,7 @@ export const MyCharactersBrowser: React.FC<MyCharactersBrowserProps> = ({ viewer
     />
   ) : (
     <>
-      {sorted.length > 1 && !editing && (
+      {sorted.length > 1 && (
         <div className={styles.switcher}>
           <EntityList
             entities={sorted}
@@ -206,42 +169,25 @@ export const MyCharactersBrowser: React.FC<MyCharactersBrowserProps> = ({ viewer
           viewer={viewer}
           id={selectedId}
           isActive={isActive}
-          editing={editing !== null || buildOpen}
+          editing={buildOpen}
           onEdit={() => setBuildId(selectedId)}
           onOpenSheet={detailState.isNarrow ? detailState.open : undefined}
         />
       )}
-      {!editing && (
-        <div className={styles.newCharacter}>
-          <Button variant="ghost" size="sm" icon={<FiPlus aria-hidden="true" />} onClick={() => startCreating(true)}>
-            New character
-          </Button>
-        </div>
-      )}
+      <div className={styles.newCharacter}>
+        <Button variant="ghost" size="sm" icon={<FiPlus aria-hidden="true" />} onClick={() => startCreating(true)}>
+          New character
+        </Button>
+      </div>
     </>
   );
 
+  const eligibleSelected = selectedId !== null && sorted.some(character => character.templateId === selectedId);
+  const flushDetail = !buildOpen && eligibleSelected;
+  const flushSheet = flushDetail && !detailState.isNarrow;
+
   let detail: React.ReactNode;
-  if (editing) {
-    const serial = editing.serial;
-    detail = (
-      <EntityEditor
-        key={serial}
-        entity={editing.entity}
-        state={editing.state}
-        onChange={state => updateSlot(serial, { state })}
-        saveProgress={editing.save}
-        onSaveProgress={save => updateSlot(serial, { save })}
-        buffer={editing.buffer}
-        viewer={scope.viewer}
-        ownSave={(id, data) => update.mutateAsync({ id, data })}
-        onCancel={() => setSlot(null)}
-        onSaved={() => setSlot(current => current?.serial === serial ? null : current)}
-      >
-        <InventorySection entityId={editing.entity.templateId} scope={scope} canEdit />
-      </EntityEditor>
-    );
-  } else if (creating && selectedId === null) {
+  if (creating && selectedId === null) {
     detail = (
       <EmptyState compact title="Your character sheet appears here">
         Fill in the form to create your character, then edit the rest of the sheet here.
@@ -250,9 +196,10 @@ export const MyCharactersBrowser: React.FC<MyCharactersBrowserProps> = ({ viewer
   } else {
     detail = <MyCharacterDetail
       scope={scope} campaignId={campaignId} selectedId={selectedId} isActive={isActive}
-      eligible={sorted.some(character => character.templateId === selectedId)}
-      sheetNavigation={sheetNavigation} onEdit={entity => setSlot(editSlotFor(entity))}
+      eligible={eligibleSelected}
+      sheetNavigation={sheetNavigation} onBuildOpen={() => setBuildId(selectedId ?? undefined)}
       onBuildClose={buildOpen ? () => setBuildId(undefined) : undefined}
+      flush={flushSheet}
     />;
   }
 
@@ -261,8 +208,7 @@ export const MyCharactersBrowser: React.FC<MyCharactersBrowserProps> = ({ viewer
     <BrowserLayout
       detailState={{
         ...detailState,
-        // Closing leaves the build editor (after its guard). A stat-block draft stays: its own
-        // Cancel or Save ends it, and the reader stays open on it until then.
+        // Closing leaves the build editor (after its guard).
         close: () => {
           if (!mayLeaveBuild()) return;
           setBuildId(undefined);
@@ -276,6 +222,7 @@ export const MyCharactersBrowser: React.FC<MyCharactersBrowserProps> = ({ viewer
       // A direct link to a character not in the list still opens, to show that it is unavailable.
       // Only while shown: following an inventory link to an item must not leave this dialog over Items.
       hasSelection={isActive && selectedId !== null}
+      flushDetail={flushDetail}
     />
   );
 };
@@ -343,9 +290,10 @@ const MyCharacterDetail: React.FC<{
   isActive: boolean;
   eligible: boolean;
   sheetNavigation: PcSheetNavigation;
-  onEdit: (character: DnD5eEntityDetails) => void;
+  onBuildOpen: () => void;
   onBuildClose?: () => void;
-}> = ({ scope, campaignId, selectedId, isActive, eligible, sheetNavigation, onEdit, onBuildClose }) => {
+  flush?: boolean;
+}> = ({ scope, campaignId, selectedId, isActive, eligible, sheetNavigation, onBuildOpen, onBuildClose, flush }) => {
   const { data: character, error, isLoading } = useMyCharacter(scope.viewer.userId, campaignId, selectedId);
 
   if (selectedId === null) return <p className={`${browserStyles.status} ${browserStyles.selectPrompt}`}>Select a character to see their sheet.</p>;
@@ -360,9 +308,10 @@ const MyCharacterDetail: React.FC<{
       entityId={selectedId}
       viewerRole="owner"
       onBuildClose={onBuildClose}
+      flush={flush}
       {...sheetNavigation}
       headerAction={<ActionMenu label={`Actions for ${character.name}`} items={[
-        { label: "Edit stat block", icon: <MdEdit />, onSelect: () => onEdit(character) },
+        { label: "Edit build", icon: <MdEdit />, onSelect: onBuildOpen },
       ]} />}
     />
   );

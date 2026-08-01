@@ -23,6 +23,27 @@ export function grantSourceLine(grant: PcFeatureGrant): string {
   return [GRANT_CATEGORY_LABELS[grant.category], source].filter(Boolean).join(" · ");
 }
 
+const MINOR_WORDS = new Set(["a", "an", "and", "as", "at", "by", "for", "from", "in", "of", "on", "or", "the", "to", "with"]);
+
+/**
+ * Catalog text joins a section title to its body ("Luck Points. You have…"). A short title-case lead
+ * before the first full stop is shown as a run-in heading; any other paragraph is left as written.
+ */
+export function splitRunIn(text: string): { title: string; body: string } | null {
+  const match = /^([^.!?:]{2,40})\. (\S[\s\S]*)$/.exec(text);
+  if (!match) return null;
+  const words = match[1].trim().split(/\s+/);
+  if (words.length > 6) return null;
+  const titled = words.every((word, index) => /^[A-Z0-9(]/.test(word) || (index > 0 && MINOR_WORDS.has(word)));
+  return titled ? { title: match[1].trim(), body: match[2] } : null;
+}
+
+function Paragraph({ text }: { text: string }) {
+  const runIn = splitRunIn(text);
+  if (!runIn) return <p>{text}</p>;
+  return <p><strong className={styles.runIn}>{runIn.title}.</strong> {runIn.body}</p>;
+}
+
 /** The body shared by the Play preview and step 09's Features detail: uses, choices and full text. */
 export function GrantDetail({ grant }: { grant: PcFeatureGrant }) {
   const { sheet } = usePcSheetAdapter();
@@ -32,7 +53,9 @@ export function GrantDetail({ grant }: { grant: PcFeatureGrant }) {
     <div className={styles.grantDetail}>
       {timing && <p className={styles.muted}>{timing}</p>}
       {pools.map(pool => (
-        <ResourceCounter key={pool.id} label={pool.label} {...poolCounter(pool.id)} />
+        <div key={pool.id} className={styles.grantPool}>
+          <ResourceCounter label={pool.label} {...poolCounter(pool.id)} />
+        </div>
       ))}
       {grant.choices.map(choice => (
         <div key={choice.key} className={styles.grantChoice}>
@@ -41,13 +64,13 @@ export function GrantDetail({ grant }: { grant: PcFeatureGrant }) {
             {choice.selections.map(selection => (
               <li key={selection.key}>
                 {selection.label}
-                {selection.paragraphs?.map((text, index) => <p key={index}>{text}</p>)}
+                {selection.paragraphs?.map((text, index) => <Paragraph key={index} text={text} />)}
               </li>
             ))}
           </ul>
         </div>
       ))}
-      {grant.paragraphs.map((text, index) => <p key={index}>{text}</p>)}
+      {grant.paragraphs.map((text, index) => <Paragraph key={index} text={text} />)}
     </div>
   );
 }
@@ -58,27 +81,40 @@ type GrantPreviewProps = {
   onOpenInFeatures?: (grantId: PcGrantId) => void;
 };
 
+/** Source after the category, without repeating the grant's own name ("Feat", "Class feature · Wizard 1"). */
+function previewSource(grant: PcFeatureGrant): string | undefined {
+  const sourceName = grant.source.name.trim().toLowerCase() === grant.name.trim().toLowerCase() ? undefined : grant.source.name;
+  const source = [sourceName, grant.level].filter(part => part !== undefined && part !== "").join(" ");
+  return source || undefined;
+}
+
 /** Preview content for an acquired grant (surfaces U5). Previews never change the character. */
 export function GrantPreview({ grant, onOpenInFeatures }: GrantPreviewProps) {
   const close = useCloseSheetPreview();
+  const source = previewSource(grant);
   return (
-    <article className={styles.grantPreview}>
-      <header>
-        <strong>{grant.name}</strong>
-        <span className={styles.muted}>{grantSourceLine(grant)}</span>
+    <article className={`${styles.grantPreview} ${styles.grantPreviewCard}`}>
+      <header className={styles.grantPreviewHeader}>
+        <strong className={styles.grantPreviewName}>{grant.name}</strong>
+        <span className={styles.grantPreviewMeta}>
+          <span className={styles.grantCategory} data-category={grant.category}>{GRANT_CATEGORY_LABELS[grant.category]}</span>
+          {source && <span className={styles.muted}>{source}</span>}
+        </span>
       </header>
       <GrantDetail grant={grant} />
       {onOpenInFeatures && (
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={() => {
-            close();
-            onOpenInFeatures(grant.id);
-          }}
-        >
-          Open in Features
-        </Button>
+        <footer className={styles.grantPreviewFooter}>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              close();
+              onOpenInFeatures(grant.id);
+            }}
+          >
+            Open in Features
+          </Button>
+        </footer>
       )}
     </article>
   );

@@ -1,12 +1,16 @@
 import { useRef, useState } from "react";
-import type { PcCalculatedSheet, PcFeatureGrant, PcGrantId, PcSpellGrantId, PcSpellSourceId, PcSpellView, PcTiming } from "shared/DTO/pcSheets/types.js";
+import type { PcAttack, PcFeatureGrant, PcGrantId, PcSpellGrantId, PcSpellSourceId, PcSpellView, PcTiming } from "shared/DTO/pcSheets/types.js";
 import { Button } from "src/components/Button/Button.js";
+import Dialog from "src/components/Dialog/Dialog.js";
+import { AttackForm } from "../features/AttackForm.js";
 import { PipCounter } from "../ui/PipCounter.js";
-import { SheetPreview } from "./SheetPreview.js";
+import { SheetPreview, useCloseSheetPreview } from "./SheetPreview.js";
 import { canRun, usePcSheetAdapter } from "../adapter.js";
-import { formatModifier, ABILITY_NAMES } from "./AbilitiesAndSkills.js";
+import { formatModifier } from "./AbilitiesAndSkills.js";
 import { CastPoolDialog, pcCastChoices } from "./CastPoolDialog.js";
-import { GrantPreview } from "./GrantPreview.js";
+import { GrantDetail, GrantPreview } from "./GrantPreview.js";
+import { PlayChooser } from "./PlayChooser.js";
+import { withModuleChoices, type ActionEntry, type Attack } from "./playEntries.js";
 import { poolCounter } from "./ResourceCounter.js";
 import { SpellActionName } from "./SpellActionPreview.js";
 import styles from "./PlayTab.module.css";
@@ -18,8 +22,6 @@ const TIMINGS: { timing: PcTiming; label: string }[] = [
   { timing: "other", label: "Other" },
 ];
 
-type Attack = PcCalculatedSheet["attacks"][number];
-
 function rollText(attack: Attack): string | undefined {
   const { roll, rollValue } = attack;
   if (rollValue === undefined) return undefined;
@@ -28,7 +30,8 @@ function rollText(attack: Attack): string | undefined {
     case "attack":
       return formatModifier(rollValue);
     case "save":
-      return `DC ${rollValue} ${ABILITY_NAMES[roll.ability]}`;
+      // `roll.ability` sets the DC; naming it here would read as the ability the target saves with.
+      return `DC ${rollValue}`;
     case "spell":
       return roll.roll === "attack" ? formatModifier(rollValue) : `DC ${rollValue}`;
     case "manual":
@@ -67,30 +70,79 @@ function SpellSlotState({ spell, name }: { spell: PcSpellView; name: string }) {
 
 type CastTarget = { sourceId: PcSpellSourceId; spellId: PcSpellGrantId };
 
-function AttackRow({ attack, onCast }: { attack: Attack; onCast: (target: CastTarget, trigger: HTMLButtonElement) => void }) {
+type OnCast = (target: CastTarget, trigger: HTMLButtonElement) => void;
+
+type AttackParts = {
+  attack: Attack;
+  /** The feature this attack belongs to. */
+  grant?: PcFeatureGrant;
+  onEdit: () => void;
+  onOpenInFeatures?: (id: PcGrantId) => void;
+};
+
+/** What a weapon or other attack rolls, then its feature's text, with its editor one press away. */
+function AttackPreview({ attack, grant, onEdit, onOpenInFeatures }: AttackParts) {
+  const { context } = usePcSheetAdapter();
+  const close = useCloseSheetPreview();
+  const facts = [
+    ["Roll", rollText(attack)],
+    ["Damage", damageText(attack)],
+    ["Range", attack.range],
+    ["Mastery", attack.mastery],
+    ["Properties", attack.properties?.join(", ")],
+    ["Ammunition", attack.ammunition],
+  ].filter(([, value]) => value);
+  return (
+    <article className={`${styles.grantPreview} ${styles.grantPreviewCard}`}>
+      <header className={styles.grantPreviewHeader}><strong className={styles.grantPreviewName}>{attack.name}</strong></header>
+      <dl className={styles.breakdown}>
+        {facts.map(([label, value]) => <div key={label} className={styles.breakdownRow}><dt>{label}</dt><dd>{value}</dd></div>)}
+      </dl>
+      {attack.notes && <p>{attack.notes}</p>}
+      {grant && <GrantDetail grant={grant} />}
+      {(context.capabilities.editBuild || (grant && onOpenInFeatures)) && (
+        <footer className={styles.grantPreviewFooter}>
+          {grant && onOpenInFeatures && (
+            <Button size="sm" variant="ghost" onClick={() => { close(); onOpenInFeatures(grant.id); }}>Open in Features</Button>
+          )}
+          {context.capabilities.editBuild && <Button size="sm" variant="ghost" onClick={() => { close(); onEdit(); }}>Edit attack</Button>}
+        </footer>
+      )}
+    </article>
+  );
+}
+
+function AttackRow({ onCast, ...parts }: AttackParts & { onCast: OnCast }) {
+  const { attack, grant } = parts;
   const { sheet, context } = usePcSheetAdapter();
   const roll = attack.roll;
   const spell = roll.kind === "spell"
     ? sheet.calculated.spells.find(entry => entry.sourceId === roll.sourceId && entry.id === roll.spellId)
     : undefined;
   const castable = spell && spell.level > 0 && roll.kind === "spell";
+  // Hand-written words ("Reduce damage") are a description; as a chip they look like a button.
+  const written = roll.kind === "manual" && !/\d/.test(roll.text) ? roll.text : undefined;
   const meta = [
+    written,
     attack.range,
     spell && spell.level > 0 ? `Level ${spell.level} spell` : undefined,
     attack.mastery ? `Mastery: ${attack.mastery}` : undefined,
     attack.properties?.join(", "),
     attack.ammunition,
   ].filter(Boolean).join(" · ");
-  const hitOrDc = rollText(attack);
+  const hitOrDc = written === undefined ? rollText(attack) : undefined;
   const damage = damageText(attack);
   return (
     <li className={styles.actionRow}>
       <div className={styles.actionMain}>
         <strong className={styles.actionName}>
-          {spell ? <SpellActionName spell={spell}>{attack.name}</SpellActionName> : attack.name}
+          {spell ? <SpellActionName spell={spell}>{attack.name}</SpellActionName> : (
+            <SheetPreview label={attack.name} closeLabel={`Close ${attack.name}`} preview={<AttackPreview {...parts} />}>
+              {attack.name}
+            </SheetPreview>
+          )}
         </strong>
         {meta && <span className={styles.actionMeta}>{meta}</span>}
-        {attack.notes && <span className={styles.actionMeta}>{attack.notes}</span>}
       </div>
       <div className={styles.actionSide}>
         {(hitOrDc || damage) && (
@@ -99,6 +151,7 @@ function AttackRow({ attack, onCast }: { attack: Attack; onCast: (target: CastTa
             {damage && <span className={styles.actionDmgPill}>{damage}</span>}
           </div>
         )}
+        {grant && <GrantPools grant={grant} />}
         {castable && <SpellSlotState spell={spell} name={attack.name} />}
         {castable && (
           <Button
@@ -111,13 +164,54 @@ function AttackRow({ attack, onCast }: { attack: Attack; onCast: (target: CastTa
           </Button>
         )}
       </div>
+      {attack.notes && <span className={`${styles.actionMeta} ${styles.actionNotes}`}>{attack.notes}</span>}
     </li>
   );
 }
 
-function FeatureActionRow({ grant, onOpenInFeatures }: { grant: PcFeatureGrant; onOpenInFeatures?: (id: PcGrantId) => void }) {
+/** A spell shown for its timing. Its slots are counted once, in Limited uses; a free cast is worth seeing beside Cast. */
+function SpellRow({ spell, onCast }: { spell: PcSpellView; onCast: OnCast }) {
+  const { sheet, context } = usePcSheetAdapter();
+  const meta = [
+    spell.level > 0 ? `Level ${spell.level}` : "Cantrip",
+    spell.details?.range,
+    spell.details?.concentration ? "Concentration" : undefined,
+  ].filter(Boolean).join(" · ");
+  const free = sheet.calculated.pools.find(pool => pool.id === spell.freeUsePoolId)?.current ?? 0;
+  const payable = spell.level > 0 && pcCastChoices(sheet, spell.sourceId, spell.id).length > 0;
+  return (
+    <li className={styles.actionRow}>
+      <div className={styles.actionMain}>
+        <span className={styles.actionName}><SpellActionName spell={spell}>{spell.name}</SpellActionName></span>
+        <span className={styles.actionMeta}>{meta}</span>
+      </div>
+      {spell.level > 0 && (
+        <div className={styles.actionSide}>
+          {free > 0 && <span className={styles.actionMeta}>{free} free</span>}
+          {!payable && <span className={styles.muted}>No slot left</span>}
+          <Button
+            size="sm"
+            disabled={!payable || !canRun(context, "cast")}
+            aria-label={`Cast ${spell.name}`}
+            onClick={event => onCast({ sourceId: spell.sourceId, spellId: spell.id }, event.currentTarget)}
+          >
+            Cast
+          </Button>
+        </div>
+      )}
+    </li>
+  );
+}
+
+/** A feature's uses, counted on its action row. */
+function GrantPools({ grant }: { grant: PcFeatureGrant }) {
   const { sheet } = usePcSheetAdapter();
-  const pools = (grant.poolIds ?? []).flatMap(id => sheet.calculated.pools.filter(pool => pool.id === id));
+  return (grant.poolIds ?? [])
+    .flatMap(id => sheet.calculated.pools.filter(pool => pool.id === id))
+    .map(pool => <PipCounter key={pool.id} label={pool.label} hideLabel {...poolCounter(pool.id)} />);
+}
+
+function FeatureActionRow({ grant, onOpenInFeatures }: { grant: PcFeatureGrant; onOpenInFeatures?: (id: PcGrantId) => void }) {
   return (
     <li className={styles.actionRow}>
       <div className={styles.actionMain}>
@@ -132,53 +226,80 @@ function FeatureActionRow({ grant, onOpenInFeatures }: { grant: PcFeatureGrant; 
         </span>
         {grant.actionLabel && grant.actionLabel !== grant.timing && <span className={styles.actionMeta}>{grant.actionLabel}</span>}
       </div>
-      {pools.length > 0 && (
-        <div className={styles.actionSide}>
-          {pools.map(pool => <PipCounter key={pool.id} label={pool.label} hideLabel {...poolCounter(pool.id)} />)}
-        </div>
-      )}
+      {(grant.poolIds ?? []).length > 0 && <div className={styles.actionSide}><GrantPools grant={grant} /></div>}
     </li>
   );
 }
 
+const spellHint = (spell: PcSpellView) => spell.level > 0 ? `level ${spell.level} spell` : "cantrip";
+
+/** Picks which attacks, spells and timed features Actions shows. */
+export function ChooseActions({ entries }: { entries: ActionEntry[] }) {
+  return (
+    <PlayChooser
+      noun="actions"
+      note="Prepared spells can join your actions here."
+      empty="No attacks, spells or timed features yet."
+      groups={TIMINGS.map(({ timing, label }) => ({
+        label,
+        entries: entries.filter(entry => entry.timing === timing).map(entry => ({
+          key: entry.key, label: entry.label, suggested: entry.suggested, shown: entry.shown,
+          hint: entry.kind === "spell" ? spellHint(entry.spell) : entry.kind === "grant" ? "feature" : "attack",
+        })),
+      }))}
+      apply={(build, shown) => withModuleChoices(build, "actions", entries, shown)}
+    />
+  );
+}
+
 type ActionListProps = {
-  /** Grants whose timing places them among actions (structured and legacy). */
-  grants: PcFeatureGrant[];
+  /** The rows to draw; the caller has already applied the player's choices. */
+  entries: ActionEntry[];
   onOpenInFeatures?: (grantId: PcGrantId) => void;
 };
 
-/** Attacks, castable spells and timed features grouped by timing (surfaces U4 item 3). */
-export function ActionList({ grants, onOpenInFeatures }: ActionListProps) {
+/** Attacks, spells and timed features grouped by timing (surfaces U4 item 3). */
+export function ActionList({ entries, onOpenInFeatures }: ActionListProps) {
   const { sheet } = usePcSheetAdapter();
   const [casting, setCasting] = useState<CastTarget | null>(null);
+  const [editing, setEditing] = useState<PcAttack | null>(null);
   const castTrigger = useRef<HTMLButtonElement | null>(null);
-  const attacks = sheet.calculated.attacks;
-  const timed = grants.filter(grant => grant.timing);
+  const listRef = useRef<HTMLDivElement>(null);
+  const onCast: OnCast = (target, trigger) => {
+    castTrigger.current = trigger;
+    setCasting(target);
+  };
 
-  if (attacks.length === 0 && timed.length === 0) return <p className={styles.muted}>No actions recorded.</p>;
+  const row = (entry: ActionEntry) => {
+    switch (entry.kind) {
+      case "attack":
+        return (
+          <AttackRow
+            key={entry.key}
+            attack={entry.attack}
+            grant={entry.grant}
+            onOpenInFeatures={onOpenInFeatures}
+            onCast={onCast}
+            onEdit={() => setEditing(sheet.build.attacks.find(attack => attack.id === entry.attack.id) ?? null)}
+          />
+        );
+      case "spell":
+        return <SpellRow key={entry.key} spell={entry.spell} onCast={onCast} />;
+      case "grant":
+        return <FeatureActionRow key={entry.key} grant={entry.grant} onOpenInFeatures={onOpenInFeatures} />;
+    }
+  };
 
   return (
-    <>
+    <div ref={listRef} tabIndex={-1} className={styles.actionGroups}>
+      {entries.length === 0 && <p className={styles.muted}>No actions shown.</p>}
       {TIMINGS.map(({ timing, label }) => {
-        const groupAttacks = attacks.filter(attack => attack.timing === timing);
-        const groupGrants = timed.filter(grant => grant.timing === timing);
-        if (groupAttacks.length === 0 && groupGrants.length === 0) return null;
+        const group = entries.filter(entry => entry.timing === timing);
+        if (group.length === 0) return null;
         return (
           <div key={timing} className={styles.actionGroup} data-timing={timing}>
             <h4 className={styles.timingHeading}>{label}</h4>
-            <ul className={styles.actionList}>
-              {groupAttacks.map(attack => (
-                <AttackRow
-                  key={attack.id}
-                  attack={attack}
-                  onCast={(target, trigger) => {
-                    castTrigger.current = trigger;
-                    setCasting(target);
-                  }}
-                />
-              ))}
-              {groupGrants.map(grant => <FeatureActionRow key={grant.id} grant={grant} onOpenInFeatures={onOpenInFeatures} />)}
-            </ul>
+            <ul className={styles.actionList}>{group.map(row)}</ul>
           </div>
         );
       })}
@@ -191,6 +312,9 @@ export function ActionList({ grants, onOpenInFeatures }: ActionListProps) {
           onClose={() => setCasting(null)}
         />
       )}
-    </>
+      <Dialog isOpen={editing !== null} title={editing ? `Edit ${editing.name}` : "Edit attack"} onClose={() => setEditing(null)} returnFocusRef={listRef}>
+        {editing && <AttackForm attack={editing} onDone={() => setEditing(null)} />}
+      </Dialog>
+    </div>
   );
 }

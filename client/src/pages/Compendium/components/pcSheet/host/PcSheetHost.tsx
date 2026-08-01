@@ -23,6 +23,7 @@ import { SpellsTab } from "../spells/SpellsTab.js";
 import { usePcSheetLayout } from "../usePcSheetLayout.js";
 import { PcBuildEditor } from "./PcBuildEditor.js";
 import { useCompendiumPcCatalog } from "./compendiumBindings.js";
+import styles from "./PcSheetHost.module.css";
 
 export type PcSheetNavigation = {
   tab: PcSheetTab;
@@ -43,6 +44,7 @@ type PcSheetHostProps = PcSheetNavigation & {
   eligible?: boolean;
   onBuildClose?: () => void;
   onBuildSetup?: () => void;
+  flush?: boolean;
 };
 
 export function PcSheetUnavailable() {
@@ -101,7 +103,7 @@ function useSheetWatch({ scope, entityId, viewerRole, eligible = true }: Pick<Pc
 export function PcSheetHost(props: PcSheetHostProps) {
   const {
     scope, entityId, viewerRole, tab, grant, onTabChange, headerAction, notice, inParty, leaveGuard,
-    onBuildGuardedChange, eligible = true, onBuildClose, onBuildSetup,
+    onBuildGuardedChange, eligible = true, onBuildClose, onBuildSetup, flush = false,
   } = props;
   const query = usePcSheet(scope.viewer, entityId, { enabled: eligible });
   const watch = useSheetWatch(props);
@@ -131,8 +133,9 @@ export function PcSheetHost(props: PcSheetHostProps) {
     </div>
   );
 
+  const isFlush = flush && !onBuildClose;
   return (
-    <div ref={outer}>
+    <div ref={outer} className={isFlush ? styles.hostFlush : undefined}>
       {query.data === null ? <PcSheetUnavailable /> : query.isError ? (
         <div className={browserStyles.status} role="alert">
           <p>{query.error.message}</p>
@@ -140,13 +143,14 @@ export function PcSheetHost(props: PcSheetHostProps) {
         </div>
       ) : !visible ? <p className={browserStyles.status}>Loading character sheet…</p> : null}
       {adapter && (
-        <div hidden={!visible}>
+        <div hidden={!visible} className={isFlush ? styles.hostFlushInner : undefined}>
           <PcCatalogAdapterContext.Provider value={catalog}>
             <PcSheetAdapterContext.Provider value={adapter}>
               {onBuildClose ? <>{watchNotice}<PcBuildEditor onClose={onBuildClose} leaveGuard={leaveGuard} onGuardedChange={onBuildGuardedChange} /></> : (
                 <CatalogSpellPreviews>
                   <PcSheetFrame
                     layout={layout}
+                    flush={isFlush}
                     tab={tab}
                     onTabChange={(next, focus) => {
                       setSpellFocus(next === "spells" && focus && "spellKey" in focus ? focus : undefined);

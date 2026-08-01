@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { PcCatalogKind, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import type { PcBuild, PcFeatureGrant, PcGrantId, PcManualPoolId, PcOrigin, PcPoolDefinition } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcFeatureGrant, PcGrantId, PcManualPoolId, PcOrigin, PcPoolDefinition, PcTiming } from "shared/DTO/pcSheets/types.js";
 import { validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
@@ -8,7 +8,7 @@ import { usePcSheetAdapter, type PcCommandOutcome } from "../adapter.js";
 import { useCommand, type CommandState, type SubmitOptions } from "../useCommand.js";
 
 /** A new character-local ID. Never in the reserved `legacy:` or generated pool namespaces. */
-export function newLocalId(prefix: "grant" | "pool" | "source" | "spell"): string {
+export function newLocalId(prefix: "attack" | "grant" | "pool" | "source" | "spell"): string {
   const random = typeof crypto !== "undefined" && "randomUUID" in crypto
     ? crypto.randomUUID()
     : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
@@ -51,6 +51,18 @@ export const CATALOG_KIND_LABELS: Record<PcCatalogKind, string> = {
   optionalFeature: "Optional feature",
 };
 
+export const TIMING_OPTIONS: readonly { value: PcTiming; label: string }[] = [
+  { value: "action", label: "Action" },
+  { value: "bonus action", label: "Bonus Action" },
+  { value: "reaction", label: "Reaction" },
+  { value: "other", label: "Other" },
+];
+
+export const OPTIONAL_TIMING_OPTIONS: readonly { value: PcTiming | ""; label: string }[] = [
+  { value: "", label: "None" },
+  ...TIMING_OPTIONS,
+];
+
 /** Readable paragraphs of a catalog option: "Title. text" per titled section. */
 export function catalogParagraphs(detail: Pick<PcCatalogOptionDetail, "sections">): string[] {
   return detail.sections.map(section => (section.title ? `${section.title}. ${section.text}` : section.text));
@@ -71,8 +83,6 @@ export const isRedactedCatalogGrant = (grant: PcFeatureGrant) => grant.source.bo
 export type ResourceConfig = {
   capacity: number;
   recovery: "short" | "long" | "dawn" | "manual";
-  /** Show the counter on Play. */
-  pinned: boolean;
 };
 
 export const recoveryRules = (config: ResourceConfig): PcPoolDefinition["recovery"] =>
@@ -81,13 +91,13 @@ export const recoveryRules = (config: ResourceConfig): PcPoolDefinition["recover
     : [{ on: config.recovery, kind: "manual" }];
 
 export function poolFromConfig(id: PcManualPoolId, label: string, source: PcOrigin, config: ResourceConfig): PcPoolDefinition {
-  return { id, label, capacity: config.capacity, source, recovery: recoveryRules(config), ...(config.pinned ? { pinned: true } : {}) };
+  return { id, label, capacity: config.capacity, source, recovery: recoveryRules(config) };
 }
 
 /** The config a pool's form starts from. Fixed/choice recoveries read as their rest kind. */
 export function configFromPool(pool: PcPoolDefinition): ResourceConfig {
   const rule = pool.recovery[0];
-  return { capacity: pool.capacity, recovery: rule?.on ?? "manual", pinned: pool.pinned === true };
+  return { capacity: pool.capacity, recovery: rule?.on ?? "manual" };
 }
 
 /**
@@ -100,10 +110,6 @@ export function reconfigurePool(pool: PcPoolDefinition, config: ResourceConfig, 
   const next: PcPoolDefinition = { ...pool };
   if (config.capacity !== opening.capacity) next.capacity = config.capacity;
   if (config.recovery !== opening.recovery) next.recovery = recoveryRules(config);
-  if (config.pinned !== opening.pinned) {
-    if (config.pinned) next.pinned = true;
-    else delete next.pinned;
-  }
   return next;
 }
 
@@ -124,7 +130,7 @@ export function replaceGrant(build: PcBuild, id: PcGrantId, update: (grant: PcFe
 
 /**
  * Removes a grant with what only it owns: the spell sources it grants (and attacks that cast them)
- * and manual pools nothing else refers to.
+ * and manual pools nothing else refers to. An attack linked to it stays, as an attack of its own.
  */
 export function removeGrant(build: PcBuild, id: PcGrantId): PcBuild {
   const grant = build.features.find(entry => entry.id === id);
@@ -132,7 +138,9 @@ export function removeGrant(build: PcBuild, id: PcGrantId): PcBuild {
   const features = build.features.filter(entry => entry.id !== id);
   const spellSources = build.spellSources.filter(source => source.grantId !== id);
   const removedSources = new Set(build.spellSources.filter(source => source.grantId === id).map(source => source.id));
-  const attacks = build.attacks.filter(attack => attack.roll.kind !== "spell" || !removedSources.has(attack.roll.sourceId));
+  const attacks = build.attacks
+    .filter(attack => attack.roll.kind !== "spell" || !removedSources.has(attack.roll.sourceId))
+    .map(attack => attack.grantId === id ? { ...attack, grantId: undefined } : attack);
   const stillUsed = new Set<string>([
     ...features.flatMap(entry => entry.poolIds ?? []),
     ...spellSources.flatMap(source => source.spells.flatMap(spell => (spell.freeUsePoolId ? [spell.freeUsePoolId] : []))),

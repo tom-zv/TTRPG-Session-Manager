@@ -1,16 +1,27 @@
-import { useId, useState, type ReactNode } from "react";
-import { FiChevronRight } from "react-icons/fi";
-import type { PcGrantId, PcPoolView, PcRecoveryRule } from "shared/DTO/pcSheets/types.js";
+import { useId, useState, type ComponentProps, type ReactNode } from "react";
+import { FiChevronRight, FiPlus } from "react-icons/fi";
+import type { PcGrantId, PcPoolView, PcRecoveryRule, PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { DamageModifier } from "shared/domain/encounters/dnd5e/entity.js";
 import { Button } from "src/components/Button/Button.js";
 import { usePcSheetAdapter, type PcSheetTabChange } from "../adapter.js";
+import { AddMenu } from "../features/AddMenu.js";
+import { usePcSheetFrameState } from "../PcSheetFrame.js";
 import { PipCounter } from "../ui/PipCounter.js";
 import { SheetSection } from "../ui/SheetPrimitives.js";
+import { StoryText } from "../story/StoryTab.js";
 import type { PcSheetLayout } from "../usePcSheetLayout.js";
-import { AbilitiesAndSaves, ProficientSkillSummary, RankLegend, SKILL_ORDER, SkillList, formatModifier } from "./AbilitiesAndSkills.js";
-import { AcquiredNames, acquiredGrants } from "./AcquiredNames.js";
-import { ActionList } from "./ActionList.js";
+import {
+  AbilitiesAndSaves, ProficientSkillSummary, RankLegend, SKILL_ORDER, SkillList, formatModifier, type SkillView,
+} from "./AbilitiesAndSkills.js";
+import { acquiredGrants } from "./AcquiredNames.js";
+import { ActionList, ChooseActions } from "./ActionList.js";
+import { ConditionsModule } from "./Conditions.js";
+import { PlayChooser } from "./PlayChooser.js";
+import { actionEntries, limitedEntries, poolsInActions, withModuleChoices, type LimitedEntry } from "./playEntries.js";
+import { ChooseFeatures, PlayFeatureChips, usePlayFeatures } from "./PlayFeatures.js";
 import { chargeCounter, poolCounter } from "./ResourceCounter.js";
+import { useCatalogCastingTime } from "./SpellActionPreview.js";
+import { PlayVitals } from "./VitalsStrip.js";
 import styles from "./PlayTab.module.css";
 
 export type PlayDisclosures = { skills: boolean; features: boolean };
@@ -83,33 +94,21 @@ function SlotChip({ pool }: { pool: PcPoolView }) {
   );
 }
 
-function LimitedUses({ variant, onTabChange }: { variant: "full" | "quick"; onTabChange?: PcSheetTabChange }) {
-  const { sheet } = usePcSheetAdapter();
-  const pools = sheet.calculated.pools;
-  const slots = pools.filter(pool => pool.kind === "slot" || pool.kind === "pact");
-  const tracked = pools.filter(pool => pool.kind !== "slot" && pool.kind !== "pact");
-  const charged = sheet.inventory.items.filter(item => item.copy?.charges);
-  const counters = variant === "quick" ? [...slots, ...tracked] : tracked;
-
-  if (counters.length === 0 && charged.length === 0 && slots.length === 0) {
-    return <p className={styles.muted}>No limited-use resources.</p>;
-  }
+function LimitedUses({ entries, variant, onTabChange }: {
+  /** The entries to draw; the caller has already applied the player's choices. */
+  entries: LimitedEntry[];
+  variant: "full" | "quick";
+  onTabChange?: PcSheetTabChange;
+}) {
+  if (entries.length === 0) return <p className={styles.muted}>No limited uses shown.</p>;
+  const slots = entries.flatMap(entry => entry.kind === "slots" ? entry.slots : []);
+  const pools = [
+    ...(variant === "quick" ? slots : []),
+    ...entries.flatMap(entry => entry.kind === "pool" ? [entry.pool] : []),
+  ];
+  const charged = entries.flatMap(entry => entry.kind === "item" ? [entry.item] : []);
   return (
     <>
-      {(counters.length > 0 || charged.length > 0) && (
-        <ul className={styles.counterList}>
-          {counters.map(pool => (
-            <li key={pool.id} className={styles.counterItem}>
-              <PipCounter label={pool.label} detail={recoveryLabel(pool.recovery)} {...poolCounter(pool.id)} />
-            </li>
-          ))}
-          {charged.map(item => (
-            <li key={item.rowId} className={styles.counterItem}>
-              <PipCounter label={`${item.name} charges`} detail="Item charges" {...chargeCounter(item.rowId)} />
-            </li>
-          ))}
-        </ul>
-      )}
       {variant === "full" && slots.length > 0 && (
         <div className={styles.slotSummary}>
           <span className={styles.slotSummaryLabel}>Spell slots</span>
@@ -123,19 +122,69 @@ function LimitedUses({ variant, onTabChange }: { variant: "full" | "quick"; onTa
           )}
         </div>
       )}
+      {(pools.length > 0 || charged.length > 0) && (
+        <ul className={styles.counterList}>
+          {pools.map(pool => (
+            <li key={pool.id} className={styles.counterItem}>
+              <PipCounter inline label={pool.label} detail={recoveryLabel(pool.recovery)} {...poolCounter(pool.id)} />
+            </li>
+          ))}
+          {charged.map(item => (
+            <li key={item.rowId} className={styles.counterItem}>
+              <PipCounter inline label={`${item.name} charges`} detail="Item charges" {...chargeCounter(item.rowId)} />
+            </li>
+          ))}
+        </ul>
+      )}
     </>
   );
+}
+
+function ChooseLimitedUses({ entries }: { entries: LimitedEntry[] }) {
+  return (
+    <PlayChooser
+      noun="limited uses"
+      note="A use counted beside its action is left out until you pick it."
+      empty="No limited-use resources yet."
+      groups={[{
+        label: "Counters",
+        entries: entries.map(entry => ({
+          key: entry.key, label: entry.label, suggested: entry.suggested, shown: entry.shown,
+          hint: entry.kind === "pool" && !entry.suggested ? "in Actions" : entry.kind === "pool" && entry.pool.kind === "hitDie" ? "Hit Dice" : undefined,
+        })),
+      }]}
+      apply={(build, shown) => withModuleChoices(build, "limitedUses", entries, shown)}
+    />
+  );
+}
+
+/** Where the viewer cannot change the choices (the encounter panel), hidden entries stay one press away. */
+function useHiddenEntries<T extends { shown: boolean }>(entries: T[], noun: string) {
+  const { context } = usePcSheetAdapter();
+  const [showAll, setShowAll] = useState(false);
+  const hidden = entries.filter(entry => !entry.shown).length;
+  const offered = hidden > 0 && !context.capabilities.editBuild;
+  return {
+    visible: offered && showAll ? entries : entries.filter(entry => entry.shown),
+    toggle: offered && (
+      <Button size="sm" variant="ghost" className={styles.headingLink} aria-pressed={showAll} aria-label={`Show ${hidden} more ${noun}`} onClick={() => setShowAll(value => !value)}>
+        {showAll ? "Show fewer" : `${hidden} more`}
+      </Button>
+    ),
+  };
 }
 
 const damageItems = (entries: DamageModifier[] | undefined) =>
   (entries ?? []).map(entry => entry.conditionNote ? `${entry.damageType} (${entry.conditionNote})` : entry.damageType);
 
-function Defenses() {
-  const { sheet } = usePcSheetAdapter();
-  const { entity } = sheet;
+type FactRow = { label: string; values: string[]; tone?: "warning" };
+
+function defenseRows(sheet: PcSheet): FactRow[] {
+  const { entity, calculated } = sheet;
   const speeds = Object.entries(entity.speeds).filter(([mode, value]) => mode !== "walk" && value > 0)
     .map(([mode, value]) => `${mode} ${value} ft`);
-  const rows: { label: string; values: string[]; tone?: "warning" }[] = [
+  return [
+    { label: "Senses", values: [`Passive Perception ${calculated.passivePerception.total}`, ...(entity.senses ?? [])] },
     { label: "Resistances", values: damageItems(entity.resistances) },
     { label: "Vulnerabilities", values: damageItems(entity.vulnerabilities), tone: "warning" },
     { label: "Immunities", values: damageItems(entity.immunities) },
@@ -144,40 +193,30 @@ function Defenses() {
       values: (entity.conditionImmunities ?? [])
         .map(entry => entry.conditionNote ? `${entry.conditionName} (${entry.conditionNote})` : entry.conditionName),
     },
-    { label: "Senses", values: entity.senses ?? [] },
     { label: "Other speeds", values: speeds },
-    { label: "Size", values: [entity.size.charAt(0).toUpperCase() + entity.size.slice(1)] },
   ];
+}
+
+const trainingRows = (sheet: PcSheet): FactRow[] => {
+  const { training } = sheet.build;
+  return [
+    { label: "Armor", values: training.armor },
+    { label: "Weapons", values: training.weapons },
+    { label: "Tools", values: training.tools },
+    { label: "Languages", values: training.languages },
+  ];
+};
+
+/** Label and chips per row; empty rows are left out unless `showEmpty`. */
+function Facts({ rows, showEmpty = false, dense = false }: { rows: FactRow[]; showEmpty?: boolean; dense?: boolean }) {
   return (
-    <dl className={styles.facts}>
-      {rows.filter(row => row.values.length > 0).map(row => (
+    <dl className={styles.facts} data-dense={dense || undefined}>
+      {rows.filter(row => showEmpty || row.values.length > 0).map(row => (
         <div key={row.label} className={styles.fact}>
           <dt>{row.label}</dt>
           <dd className={styles.tagList}>
-            {row.values.map(value => (
-              <span key={value} className={styles.tagChip} data-tone={row.tone}>{value}</span>
-            ))}
-          </dd>
-        </div>
-      ))}
-    </dl>
-  );
-}
-
-function Training() {
-  const { sheet } = usePcSheetAdapter();
-  const { training } = sheet.build;
-  const rows: [string, string[]][] = [
-    ["Armor", training.armor], ["Weapons", training.weapons], ["Tools", training.tools], ["Languages", training.languages],
-  ];
-  return (
-    <dl className={styles.facts}>
-      {rows.map(([label, values]) => (
-        <div key={label} className={styles.fact}>
-          <dt>{label}</dt>
-          <dd className={styles.tagList}>
-            {values.length > 0
-              ? values.map(value => <span key={value} className={styles.tagChip}>{value}</span>)
+            {row.values.length > 0
+              ? row.values.map(value => <span key={value} className={styles.tagChip} data-tone={row.tone}>{value}</span>)
               : <span className={styles.muted}>—</span>}
           </dd>
         </div>
@@ -186,19 +225,42 @@ function Training() {
   );
 }
 
-/** Play answers "what can I do right now?" (surfaces U4). */
+const SKILL_VIEWS: { view: SkillView; label: string }[] = [
+  { view: "all", label: "All" },
+  { view: "ability", label: "By ability" },
+  { view: "proficient", label: "Proficient" },
+];
+
+/**
+ * Play answers "what can I do right now?" (surfaces U4). On a wide sheet (the 1080p desktop target)
+ * the columns read who you are, what you can do, what you have left. They fill the panel without
+ * scrolling it; a long module scrolls inside, and a column only when its modules cannot fit.
+ */
 export function PlayTab({ layout, variant = "full", onTabChange, disclosures, onDisclosuresChange }: PlayTabProps) {
-  const { sheet } = usePcSheetAdapter();
+  const { sheet, context } = usePcSheetAdapter();
   const [localDisclosures, setLocalDisclosures] = useState<PlayDisclosures>({ skills: false, features: false });
-  const [skillFilter, setSkillFilter] = useState<"all" | "proficient">("all");
+  const [skillView, setSkillView] = usePcSheetFrameState<SkillView>("play.skillView", "all");
   const open = disclosures ?? localDisclosures;
   const setOpen = (next: PlayDisclosures) => (onDisclosuresChange ?? setLocalDisclosures)(next);
 
   const grants = acquiredGrants(sheet.build.features, sheet.legacyFeatures);
+  const shownFeatures = usePlayFeatures(grants);
   const openInFeatures = variant === "full" && onTabChange
     ? (grantId: PcGrantId) => onTabChange("features", { grantId })
     : undefined;
   const compact = variant === "quick" || layout === "compact";
+  const canEdit = context.capabilities.editBuild;
+
+  const actionChoices = actionEntries(sheet, grants, useCatalogCastingTime());
+  const limitedChoices = limitedEntries(sheet, variant === "quick" ? undefined : poolsInActions(actionChoices));
+  const shownActions = useHiddenEntries(actionChoices, "actions");
+  const shownLimited = useHiddenEntries(limitedChoices, "limited uses");
+
+  const add = (label: string, offer: ComponentProps<typeof AddMenu>["offer"]) => canEdit && (
+    <AddMenu label={label} icon={<FiPlus aria-hidden="true" />} triggerClassName={styles.headingIconButton} offer={offer} />
+  );
+  /** On a board, the body scrolls inside its module when the module is height-limited. */
+  const body = (children: ReactNode) => compact ? children : <div className={styles.moduleScroll}>{children}</div>;
 
   const abilities = (
     <SheetSection
@@ -208,37 +270,50 @@ export function PlayTab({ layout, variant = "full", onTabChange, disclosures, on
       <AbilitiesAndSaves />
     </SheetSection>
   );
-  const actions = (
-    <SheetSection title="Actions">
-      <ActionList grants={grants} onOpenInFeatures={openInFeatures} />
+  const actionsModule = (className?: string) => (
+    <SheetSection
+      title="Actions"
+      className={className}
+      aside={<span className={styles.headingTools}>{shownActions.toggle}{add("Add an action", ["attack", "action"])}<ChooseActions entries={actionChoices} /></span>}
+    >
+      {body(<ActionList entries={shownActions.visible} onOpenInFeatures={openInFeatures} />)}
     </SheetSection>
   );
-  const limited = (
-    <SheetSection title="Limited uses">
-      <LimitedUses variant={variant} onTabChange={onTabChange} />
+  const limitedModule = (className?: string) => (
+    <SheetSection
+      title="Limited uses"
+      className={className}
+      aside={<span className={styles.headingTools}>{shownLimited.toggle}{add("Add a limited use", ["uses"])}<ChooseLimitedUses entries={limitedChoices} /></span>}
+    >
+      {body(<LimitedUses entries={shownLimited.visible} variant={variant} onTabChange={onTabChange} />)}
     </SheetSection>
   );
-  const defenses = (
-    <SheetSection title="Defenses & senses">
-      <Defenses />
-    </SheetSection>
+
+  /** Whatever the player wants in sight. Hidden when empty for a viewer who cannot write it. */
+  const notesModule = (className?: string) => (
+    <StoryText module field="playNotes" label="Notes" rows={4} canEdit={canEdit} className={`${styles.notesModule} ${className ?? ""}`} />
   );
 
   if (compact) {
     return (
       <div className={styles.compact}>
-        {actions}
-        {limited}
+        {variant === "full" && <PlayVitals />}
+        {actionsModule()}
+        {limitedModule()}
         {abilities}
         <ProficientSkillSummary />
         <Disclosure title="All skills" count={SKILL_ORDER.length} open={open.skills} onToggle={() => setOpen({ ...open, skills: !open.skills })}>
           <SkillList />
           <RankLegend />
         </Disclosure>
-        <Disclosure title="Features & traits" count={grants.length} open={open.features} onToggle={() => setOpen({ ...open, features: !open.features })}>
-          <AcquiredNames grants={grants} onOpenInFeatures={openInFeatures} />
+        <Disclosure title="Features" count={shownFeatures.length} open={open.features} onToggle={() => setOpen({ ...open, features: !open.features })}>
+          <PlayFeatureChips grants={grants} onOpenInFeatures={openInFeatures} />
         </Disclosure>
-        {defenses}
+        <SheetSection title="Senses & defenses">
+          <Facts rows={defenseRows(sheet)} />
+        </SheetSection>
+        {notesModule()}
+        {variant === "full" && <ConditionsModule />}
       </div>
     );
   }
@@ -246,55 +321,79 @@ export function PlayTab({ layout, variant = "full", onTabChange, disclosures, on
   const skills = (
     <SheetSection
       title="Skills"
+      className={styles.skillsModule}
       aside={
-        <div className={styles.segmented} role="group" aria-label="Skill filter">
-          <button
-            type="button"
-            className={styles.segment}
-            aria-pressed={skillFilter === "all"}
-            onClick={() => setSkillFilter("all")}
-          >
-            All
-          </button>
-          <button
-            type="button"
-            className={styles.segment}
-            aria-pressed={skillFilter === "proficient"}
-            onClick={() => setSkillFilter("proficient")}
-          >
-            Proficient
-          </button>
+        <div className={styles.segmented} role="group" aria-label="Skill view">
+          {SKILL_VIEWS.map(option => (
+            <button
+              key={option.view}
+              type="button"
+              className={styles.segment}
+              aria-pressed={skillView === option.view}
+              onClick={() => setSkillView(option.view)}
+            >
+              {option.label}
+            </button>
+          ))}
         </div>
       }
     >
-      <SkillList proficientOnly={skillFilter === "proficient"} />
-      <RankLegend />
+      <SkillList view={skillView} />
     </SheetSection>
   );
-  const features = (
-    <SheetSection title="Features & traits">
-      <AcquiredNames grants={grants} onOpenInFeatures={openInFeatures} />
+  const featuresModule = (className?: string) => (
+    <SheetSection
+      title="Features"
+      className={className}
+      aside={
+        <span className={styles.headingTools}>
+          {add("Add a feature", ["catalog", "custom"])}
+          <ChooseFeatures />
+          {openInFeatures && onTabChange && (
+            <Button size="sm" variant="ghost" className={styles.headingLink} onClick={() => onTabChange("features")}>All →</Button>
+          )}
+        </span>
+      }
+    >
+      {body(<PlayFeatureChips grants={grants} onOpenInFeatures={openInFeatures} />)}
     </SheetSection>
   );
-  const training = (
-    <SheetSection title="Training">
-      <Training />
-    </SheetSection>
+  // Who the character is: the same column at both widths.
+  const character = (
+    <div className={`${styles.column} ${styles.characterColumn}`}>
+      <PlayVitals />
+      {abilities}
+      {skills}
+      <SheetSection title="Senses & training" className={styles.shrinkModule}>
+        {body(<Facts dense rows={[...defenseRows(sheet), ...trainingRows(sheet)]} />)}
+      </SheetSection>
+    </div>
   );
 
   if (layout === "medium") {
     return (
-      <div className={`${styles.columns} ${styles.medium}`}>
-        <div className={styles.column}>{abilities}{skills}</div>
-        <div className={styles.column}>{actions}{limited}{features}{defenses}{training}</div>
+      <div className={`${styles.board} ${styles.medium}`}>
+        {character}
+        <div className={styles.column}>
+          {actionsModule(styles.cappedModule)}
+          {limitedModule()}
+          {featuresModule(styles.fillModule)}
+          {notesModule()}
+          <ConditionsModule />
+        </div>
       </div>
     );
   }
   return (
-    <div className={`${styles.columns} ${styles.wide}`}>
-      <div className={styles.column}>{abilities}{skills}</div>
-      <div className={styles.column}>{actions}{limited}</div>
-      <div className={styles.column}>{features}{defenses}{training}</div>
+    <div className={`${styles.board} ${styles.wide}`}>
+      {character}
+      <div className={styles.column}>{actionsModule(styles.fillModule)}</div>
+      <div className={styles.column}>
+        {featuresModule(styles.cappedModule)}
+        {limitedModule(styles.shrinkModule)}
+        {notesModule(styles.notesFill)}
+        <ConditionsModule />
+      </div>
     </div>
   );
 }

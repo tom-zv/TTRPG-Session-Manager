@@ -394,8 +394,17 @@
   padding: 1.25rem 1.75rem 2rem;
 }
 
+/* Full-bleed desktop detail views (such as the PC sheet) own their padding and inner scrolling. */
+.detailPane[data-flush="true"] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  scrollbar-gutter: auto;
+  padding: 0;
+}
+
 /* Keep prose at a readable measure in a very wide reader. */
-.detailPane > article {
+.detailPane:not([data-flush="true"]) > article {
   max-width: 76rem;
 }
 

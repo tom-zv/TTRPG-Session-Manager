@@ -279,6 +279,10 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
       }}
     />
   );
+  const flushDetail = !slotShown && !(editing && slot) && !showingNew && !buildOpen
+    && selectedSummary?.role === "pc" && scope.viewer.campaignId !== null;
+  const flushSheet = flushDetail && !detailState.isNarrow;
+
   const detailProps = {
     selectedId, scope, onEdit, partyIds, visibilityActions, visibilityNotice, campaignName,
     canAuthor: !switching, isActive, sheetNavigation,
@@ -288,6 +292,7 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
     },
     onBuildSetup: setupId !== undefined && setupId === selectedId,
     onBuildClose: buildOpen ? () => setBuilding(undefined) : undefined,
+    flush: flushSheet,
   };
 
   let detail: React.ReactNode;
@@ -427,6 +432,7 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
         // Only while shown: following an inventory link to an item must not leave this dialog over Items.
         // The campaigns dialog takes over the narrow reader's dialog until it closes.
         hasSelection={isActive && (selectedSummary !== undefined || showingNew) && overlay === null}
+        flushDetail={flushDetail}
       />
     );
   }
@@ -490,11 +496,12 @@ type EntityDetailProps = {
   onBuildOpen?: () => void;
   onBuildSetup: boolean;
   onBuildClose?: () => void;
+  flush?: boolean;
 };
 
 const EntityDetail: React.FC<EntityDetailProps> = ({
   summary, selectedId, scope, onEdit, partyIds, visibilityActions, visibilityNotice, campaignName, canAuthor, isActive,
-  sheetNavigation, onBuildOpen, onBuildSetup, onBuildClose,
+  sheetNavigation, onBuildOpen, onBuildSetup, onBuildClose, flush,
 }) => {
   // Only a template in the index is loaded; an unknown ID shows a message instead of a failed request.
   const { data: entity, error, isLoading } = useDnD5eEntity(summary?.templateId ?? 0);
@@ -508,9 +515,10 @@ const EntityDetail: React.FC<EntityDetailProps> = ({
     <ActionMenu
       label={`Actions for ${entity.name}`}
       items={[
-        ...(isPc && scope.viewer.campaignId !== null && onBuildOpen
-          ? [{ label: "Edit build", icon: <MdEdit />, onSelect: onBuildOpen }] : []),
-        { label: isPc ? "Edit stat block" : "Edit", icon: <MdEdit />, onSelect: () => onEdit({ target: entity.templateId, from: null }) },
+        // A PC sheet edits its build. Without a campaign there is no PC sheet, so a PC keeps the stat-block editor.
+        ...(isPc && scope.viewer.campaignId !== null
+          ? (onBuildOpen ? [{ label: "Edit build", icon: <MdEdit />, onSelect: onBuildOpen }] : [])
+          : [{ label: "Edit", icon: <MdEdit />, onSelect: () => onEdit({ target: entity.templateId, from: null }) }]),
         { label: "Duplicate", icon: <MdContentCopy />, onSelect: () => onEdit({ target: "new", from: entity.templateId }) },
         ...visibilityActions(summary),
       ]}
@@ -539,6 +547,7 @@ const EntityDetail: React.FC<EntityDetailProps> = ({
         headerAction={headerAction}
         notice={notice}
         inParty={partyIds.has(entity.templateId)}
+        flush={flush}
       />
     );
   }

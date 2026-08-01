@@ -178,7 +178,7 @@ test("rest refreshes staged carry in the applied events, then damage and slot sp
   }
   await asToken(f.http.put(f.path(f.home.id, "/build")), f.owner.token)
     .send({ expectedRevision: after.revisions.build, build: after.build, entity: { hp: 30 } }).expect(409);
-  await asToken(f.http.put(`/api/dnd5e/entities/mine/${f.entityId}?campaignId=${f.home.id}`), f.owner.token)
+  await asToken(f.http.put(`/api/dnd5e/entities/${f.entityId}?campaignId=${f.home.id}`), f.gm.token)
     .send({ data: { hp: 30 } }).expect(409);
   await board.apply(reset);
   const resetSheet = await f.read();

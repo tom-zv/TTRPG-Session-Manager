@@ -196,9 +196,48 @@ describe("Acquired reader", () => {
     // A custom grant has no catalog link, so no choices to edit.
     const trigger = screen.getByRole("button", { name: "Actions for Magical Cunning" });
     await user.click(trigger);
-    expect(within(screen.getByRole("menu")).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["Rename", "Configure uses", "Remove"]);
+    expect(within(screen.getByRole("menu")).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["Rename", "Action timing", "Configure uses", "Remove"]);
     await user.keyboard("{Escape}");
     expect(trigger).toHaveFocus();
+  });
+
+  test("Action timing sets, updates and clears timing on an existing feature while keeping actionLabel", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderFeatures({ focus: { grantId: NERIS_IDS.magicalCunning } });
+    await chooseAction(user, "Magical Cunning", "Action timing");
+    const select = screen.getByRole("combobox", { name: "Action timing" });
+    expect(select).toHaveFocus();
+    expect(select).toHaveValue("other");
+    await user.selectOptions(select, "action");
+    await user.click(screen.getByRole("button", { name: "Save timing" }));
+
+    expect(recorder.saves).toHaveLength(1);
+    const updated = recorder.saves[0].build.features.find(grant => grant.id === NERIS_IDS.magicalCunning)!;
+    expect(updated.timing).toBe("action");
+    expect(updated.actionLabel).toBe("1-minute rite");
+
+    // Clearing removes the timing key while still keeping actionLabel.
+    await chooseAction(user, "Magical Cunning", "Action timing");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Action timing" }), "");
+    await user.click(screen.getByRole("button", { name: "Save timing" }));
+
+    expect(recorder.saves).toHaveLength(2);
+    const cleared = recorder.saves[1].build.features.find(grant => grant.id === NERIS_IDS.magicalCunning)!;
+    expect("timing" in cleared).toBe(false);
+    expect(cleared.actionLabel).toBe("1-minute rite");
+  });
+
+  test("Action timing is available on a catalog grant without a timing and saves the chosen value", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderFeatures({ focus: { grantId: CATALOG_GRANT_IDS.acolyte } }, catalogNeris);
+    await chooseAction(user, "Acolyte", "Action timing");
+    const select = screen.getByRole("combobox", { name: "Action timing" });
+    expect(select).toHaveValue("");
+    await user.selectOptions(select, "bonus action");
+    await user.click(screen.getByRole("button", { name: "Save timing" }));
+
+    expect(recorder.saves).toHaveLength(1);
+    expect(recorder.saves[0].build.features.find(grant => grant.id === CATALOG_GRANT_IDS.acolyte)?.timing).toBe("bonus action");
   });
 
   test("Remove asks first and sends one build change that drops only that grant", async () => {
@@ -444,6 +483,7 @@ describe("Adding a feature", () => {
     const form = await screen.findByRole("form", { name: "Add Cinder Ward" });
     expect(screen.queryByRole("dialog", { name: "Add a feature" })).not.toBeInTheDocument();
     expect(recorder.saves).toHaveLength(0);
+    expect(within(form).getByRole("combobox", { name: "Action timing" })).toHaveValue("reaction");
     await user.click(within(form).getByRole("radio", { name: "Ember shell" }));
     await user.click(within(form).getByRole("button", { name: "Add to character" }));
 
@@ -451,11 +491,32 @@ describe("Adding a feature", () => {
     const { build, expectedRevision } = recorder.saves[0];
     expect(expectedRevision).toBe(nerisVoss.revisions.build);
     expect(build.features.find(grant => grant.source.catalogId === CATALOG_IDS.cinderWard)).toMatchObject({
-      name: "Cinder Ward", category: "feat", choices: [{ key: "effect", selections: [{ key: "ember", label: "Ember shell" }] }],
+      name: "Cinder Ward", category: "feat", timing: "reaction",
+      choices: [{ key: "effect", selections: [{ key: "ember", label: "Ember shell" }] }],
     });
     expect(build.features).toHaveLength(nerisVoss.build.features.length + 1);
     expect(await screen.findByRole("article", { name: "Cinder Ward" })).toBeInTheDocument();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  test("Browse catalog lets the player clear a suggested timing to None so no timing key is saved", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderFeatures();
+    await addFeature(user, "Browse catalog");
+    const picker = screen.getByRole("dialog", { name: "Add a feature" });
+    await user.type(within(picker).getByRole("combobox", { name: "Search options" }), "cinder");
+    await user.click(await within(picker).findByRole("option", { name: /Cinder Ward/ }));
+    await user.click(await within(picker).findByRole("button", { name: "Choose Cinder Ward" }));
+
+    const form = await screen.findByRole("form", { name: "Add Cinder Ward" });
+    const select = within(form).getByRole("combobox", { name: "Action timing" });
+    expect(select).toHaveValue("reaction");
+    await user.selectOptions(select, "");
+    await user.click(within(form).getByRole("button", { name: "Add to character" }));
+
+    expect(recorder.saves).toHaveLength(1);
+    const added = recorder.saves[0].build.features.find(grant => grant.source.catalogId === CATALOG_IDS.cinderWard)!;
+    expect("timing" in added).toBe(false);
   });
 
   test("an option hidden since it was picked says so, keeps the form and sends nothing more", async () => {

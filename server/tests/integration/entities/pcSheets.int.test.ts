@@ -97,8 +97,9 @@ async function setup() {
     asToken(http.post(sheetUrl('/commands', campaignId, entityId)), token).send(body as object);
   const legacy = async (token = owner.token) =>
     ((await asToken(http.get(`/api/dnd5e/entities/mine/${id}?campaignId=${campaign.id}`), token).expect(200)).body as { entity: DnD5eEntityDetails }).entity;
-  const updateMine = (data: unknown) =>
-    asToken(http.put(`/api/dnd5e/entities/mine/${id}?campaignId=${campaign.id}`), owner.token).send({ data });
+  /** The GM's stat-block editor, the one legacy writer of a PC's template. */
+  const editStatBlock = (data: unknown) =>
+    asToken(http.put(`/api/dnd5e/entities/${id}?campaignId=${campaign.id}`), gm.token).send({ data });
   const inventoryUrl = `/api/dnd5e/entities/${id}/inventory?campaignId=${campaign.id}`;
   const inventory = async (token = owner.token) =>
     (await asToken(http.get(inventoryUrl), token).expect(200)).body as DnD5eIdentifiedInventory;
@@ -107,15 +108,15 @@ async function setup() {
   const revisions = (sheet: PcSheet) => sheet.revisions;
 
   return {
-    http, gm, owner, other, outsider, campaign, elsewhere, id, sheetUrl, get, read, saveBuild, command, legacy, updateMine,
+    http, gm, owner, other, outsider, campaign, elsewhere, id, sheetUrl, get, read, saveBuild, command, legacy, editStatBlock,
     inventory, replaceInventory, revisions,
   };
 }
 
 describe('who can read and write a character sheet', () => {
   test('the owner and the GM read it; other players, another campaign, a character outside the party and an NPC are the same 404, and nothing is written', async () => {
-    const { http, gm, owner, other, outsider, campaign, elsewhere, id, get, read, saveBuild, command, updateMine } = await setup();
-    await updateMine({ skills: { stealth: '+7' }, languages: ['Common', 'Elvish'], alignment: 'CG' }).expect(200);
+    const { http, gm, owner, other, outsider, campaign, elsewhere, id, get, read, saveBuild, command, editStatBlock } = await setup();
+    await editStatBlock({ skills: { stealth: '+7' }, languages: ['Common', 'Elvish'], alignment: 'CG' }).expect(200);
 
     const sheet = await read();
     // A legacy edit of build-owned fields advances the build revision, before any build exists.
@@ -154,8 +155,8 @@ describe('who can read and write a character sheet', () => {
 
 describe('the build owns the stat-block fields it shares with the entity', () => {
   test('a build save writes them through, and legacy saves of them update the build and its revision', async () => {
-    const { http, gm, owner, campaign, id, read, saveBuild, legacy, updateMine } = await setup();
-    await updateMine({ skills: { stealth: '+7' } }).expect(200);
+    const { http, gm, owner, campaign, id, read, saveBuild, legacy, editStatBlock } = await setup();
+    await editStatBlock({ skills: { stealth: '+7' } }).expect(200);
     const { build: base, revisions: { build: rev } } = await read();
     expect(rev).toBe(1);
 
@@ -177,10 +178,10 @@ describe('the build owns the stat-block fields it shares with the entity', () =>
     expect(statBlock.saves).toEqual({ int: '+5' });
 
     // An unchanged legacy round trip of written-through values is not a build change.
-    await updateMine({ skills: statBlock.skills, saves: statBlock.saves, languages: statBlock.languages }).expect(200);
+    await editStatBlock({ skills: statBlock.skills, saves: statBlock.saves, languages: statBlock.languages }).expect(200);
     expect((await read()).revisions.build).toBe(2);
 
-    await updateMine({ languages: ['Common', 'Elvish'], skills: { ...statBlock.skills, arcana: '+9' } }).expect(200);
+    await editStatBlock({ languages: ['Common', 'Elvish'], skills: { ...statBlock.skills, arcana: '+9' } }).expect(200);
     let sheet = await read();
     expect(sheet.revisions.build).toBe(3);
     expect(sheet.build.training.languages).toEqual(['Common', 'Elvish']);
@@ -539,7 +540,7 @@ describe('acquired catalog and spell links follow the viewer\'s campaign scope',
 
 describe('legacy template writes and the build revision', () => {
   test('a legacy edit of a field a build save replaces makes an older build save stale, with or without a stored build, and play stays free', async () => {
-    const { http, gm, owner, campaign, id, read, saveBuild, command, updateMine } = await setup();
+    const { http, gm, owner, campaign, id, read, saveBuild, command, editStatBlock } = await setup();
     // No build yet: a GM rename advances the build revision.
     const before = await read();
     await asToken(http.put(`/api/dnd5e/entities/${id}?campaignId=${campaign.id}`), gm.token).send({ data: { name: 'Lin the Bold' } }).expect(200);
@@ -549,7 +550,7 @@ describe('legacy template writes and the build revision', () => {
 
     const built = (await saveBuild(owner.token, { expectedRevision: 1, build: wizard(before.build) }).expect(200)).body as PcSheet;
     const scores = built.entity.abilityScores;
-    await updateMine({ abilityScores: { ...scores, int: 18 } }).expect(200);
+    await editStatBlock({ abilityScores: { ...scores, int: 18 } }).expect(200);
     const after = await read();
     expect(after.revisions).toEqual({ ...built.revisions, build: built.revisions.build + 1 });
     await saveBuild(owner.token, { expectedRevision: built.revisions.build, build: built.build, entity: { abilityScores: scores } }).expect(409);
@@ -560,9 +561,9 @@ describe('legacy template writes and the build revision', () => {
   });
 
   test('maximum HP changes clamp current HP and advance play and carry, through the sheet and legacy writes', async () => {
-    const { owner, id, read, saveBuild, command, updateMine } = await setup();
+    const { owner, id, read, saveBuild, command, editStatBlock } = await setup();
     // Null means full: lowering the maximum keeps it full and still advances the vitals revisions.
-    await updateMine({ hp: 18 }).expect(200);
+    await editStatBlock({ hp: 18 }).expect(200);
     expect(await currentHp(id)).toBeNull();
     expect(await sheetRow(id)).toMatchObject({ play_revision: 1, carry_revision: 1 });
     expect((await read()).vitals).toMatchObject({ currentHp: 18, maxHp: 18 });
@@ -578,31 +579,31 @@ describe('legacy template writes and the build revision', () => {
     sheet = (await saveBuild(owner.token, { expectedRevision: sheet.revisions.build, build: sheet.build, entity: { hp: 20 } }).expect(200)).body as PcSheet;
     expect(sheet.vitals).toMatchObject({ currentHp: 10, maxHp: 20 });
 
-    // Legacy: the same through PUT /mine/:id.
+    // Legacy: the same through the stat-block editor.
     sheet = (await command(owner.token, { kind: 'setHp', hp: 15, expected: { build: sheet.revisions.build, play: sheet.revisions.play } }).expect(200)).body as PcSheet;
     row = await sheetRow(id);
-    await updateMine({ hp: 10 }).expect(200);
+    await editStatBlock({ hp: 10 }).expect(200);
     expect(await currentHp(id)).toBe(10);
     expect(await sheetRow(id)).toMatchObject({ play_revision: row.play_revision + 1, carry_revision: row.carry_revision + 1 });
-    await updateMine({ hp: 20 }).expect(200);
+    await editStatBlock({ hp: 20 }).expect(200);
     expect((await read()).vitals).toMatchObject({ currentHp: 10, maxHp: 20 });
     // A stale play command from before the change is refused.
     await command(owner.token, { kind: 'setHp', hp: 20, expected: { build: sheet.revisions.build, play: sheet.revisions.play } }).expect(409);
   });
 
-  test('a legacy save that leaves out a skill or save the stat block listed clears it from the build, for the player and the GM', async () => {
-    const { http, gm, owner, campaign, id, read, saveBuild, legacy, updateMine } = await setup();
+  test('a legacy save that leaves out a skill or save the stat block listed clears it from the build', async () => {
+    const { http, gm, owner, campaign, id, read, saveBuild, legacy, editStatBlock } = await setup();
     const base = await read();
     const build: PcBuild = { ...wizard(base.build), skills: { arcana: { rank: 'proficient' }, history: { rank: 'proficient' } }, saves: { int: { rank: 'proficient' }, wis: { rank: 'proficient' } } };
     await saveBuild(owner.token, { expectedRevision: base.revisions.build, build }).expect(200);
     expect(await legacy()).toMatchObject({ skills: { arcana: '+5', history: '+5' }, saves: { int: '+5', wis: '+2' } });
 
     // Omitting the whole field in a partial patch clears nothing.
-    await updateMine({ name: 'Lin II' }).expect(200);
+    await editStatBlock({ name: 'Lin II' }).expect(200);
     expect(await legacy()).toMatchObject({ skills: { arcana: '+5', history: '+5' }, saves: { int: '+5', wis: '+2' } });
 
     let rev = (await read()).revisions.build;
-    await updateMine({ skills: { history: '+5' } }).expect(200);
+    await editStatBlock({ skills: { history: '+5' } }).expect(200);
     let sheet = await read();
     expect(sheet.revisions.build).toBe(rev + 1);
     expect(sheet.calculated.skills.arcana).toMatchObject({ rank: 'none', total: 3 });

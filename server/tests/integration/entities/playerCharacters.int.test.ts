@@ -41,8 +41,6 @@ async function setup() {
 
   const createMine = (token: string, body: unknown, campaignId = ashes.id) =>
     asToken(http.post(`/api/dnd5e/entities/mine?campaignId=${campaignId}`), token).send(body as object);
-  const updateMine = (token: string, id: number, data: unknown, campaignId = ashes.id) =>
-    asToken(http.put(`/api/dnd5e/entities/mine/${id}?campaignId=${campaignId}`), token).send({ data });
   const mine = async (token: string) =>
     ((await asToken(http.get(`/api/dnd5e/entities/mine?campaignId=${ashes.id}`), token).expect(200)).body as { entities: DnD5eEntitySummary[] }).entities;
   const created = async (token: string, name: string) =>
@@ -61,7 +59,7 @@ async function setup() {
     asToken(http.put(`/api/dnd5e/items/${id}/visibility`), gm.token).send({ scope: 'library', hidden: true }).expect(200);
 
   return {
-    http, gm, player, other, outsider, ashes, createMine, updateMine, mine, created,
+    http, gm, player, other, outsider, ashes, createMine, mine, created,
     readInventory, replaceInventory, appendInventory, createItem, hideItem,
   };
 }
@@ -97,39 +95,11 @@ describe('a player creates their character', () => {
   });
 });
 
-describe('a player edits their character', () => {
-  test('they save the whole sheet like a GM; another player, a GM-only field or the role are refused', async () => {
-    const { http, gm, player, other, ashes, updateMine, created } = await setup();
-    const thalia = await created(player.token, 'Thalia');
-
-    const traits = [{ name: 'Lucky', description: 'Reroll a 1.' }];
-    const saved = (await updateMine(player.token, thalia.templateId, { name: 'Thalia Vane', hp: 31, traits, languages: ['Common', 'Elvish'] })
-      .expect(200)).body as { entity: DnD5eEntityDetails };
-    expect(saved.entity).toMatchObject({ name: 'Thalia Vane', hp: 31, ac: 15, languages: ['Common', 'Elvish'] });
-    expect(saved.entity.traits).toEqual([expect.objectContaining({ name: 'Lucky', description: 'Reroll a 1.' })]);
-
-    await updateMine(other.token, thalia.templateId, { hp: 1 }).expect(404);
-    expect((await updateMine(player.token, thalia.templateId, { role: 'npc' }).expect(400)).body.details).toEqual([expect.objectContaining({ path: 'role' })]);
-    expect((await updateMine(player.token, thalia.templateId, { settings: {} }).expect(400)).body.details).toEqual([expect.objectContaining({ path: 'settings' })]);
-    await asToken(http.put(`/api/dnd5e/entities/${thalia.templateId}?campaignId=${ashes.id}`), player.token).send({ data: { hp: 1 } }).expect(403);
-
-    const stored = (await asToken(http.get(`/api/dnd5e/entities/${thalia.templateId}`), gm.token).expect(200)).body as { entity: DnD5eEntityDetails };
-    expect(stored.entity).toMatchObject({ name: 'Thalia Vane', hp: 31, role: 'pc' });
-  });
-
-  test('a character taken out of the party, or run by someone else, is the same 404', async () => {
-    const { http, gm, player, other, ashes, updateMine, created } = await setup();
-    const thalia = await created(player.token, 'Thalia');
-    const missing = (await updateMine(player.token, 999_999, { hp: 2 }).expect(404)).body;
-    await asToken(http.put(`/api/dnd5e/entities/${thalia.templateId}/controllers`), gm.token).send({ userIds: [other.user.id] }).expect(200);
-    expect((await updateMine(player.token, thalia.templateId, { hp: 2 }).expect(404)).body).toEqual(missing);
-
-    await asToken(http.put(`/api/dnd5e/entities/${thalia.templateId}/controllers`), gm.token).send({ userIds: [player.user.id] }).expect(200);
-    await asToken(http.delete(`/api/campaigns/${ashes.id}/party/${thalia.templateId}`), gm.token).expect(204);
-    expect((await updateMine(player.token, thalia.templateId, { hp: 2 }).expect(404)).body).toEqual(missing);
-    const stored = (await asToken(http.get(`/api/dnd5e/entities/${thalia.templateId}`), gm.token).expect(200)).body as { entity: DnD5eEntityDetails };
-    expect(stored.entity.hp).toBe(24);
-  });
+test("the GM's stat-block editor refuses a player, even for their own character", async () => {
+  const { http, player, ashes, created } = await setup();
+  const thalia = await created(player.token, 'Thalia');
+  const refused = await asToken(http.put(`/api/dnd5e/entities/${thalia.templateId}?campaignId=${ashes.id}`), player.token).send({ data: { hp: 1 } });
+  expect(refused.status).toBe(403);
 });
 
 describe("a player's inventory", () => {

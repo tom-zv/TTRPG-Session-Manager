@@ -40,7 +40,12 @@ function useStored(field: StoryField) {
  * Each field saves independently against the current build revision at submit time.
  * A refused save keeps the draft open.
  */
-function StoryText({ field, label, short, rows = 3, canEdit, className }: FieldSpec & { canEdit: boolean; className?: string }) {
+export function StoryText({ field, label, short, rows = 3, canEdit, className, module = false }: FieldSpec & {
+  canEdit: boolean;
+  className?: string;
+  /** Headed like a sheet module instead of a field in a card. */
+  module?: boolean;
+}) {
   const { sheet, saveBuild } = usePcSheetAdapter();
   const command = useCommand();
   const stored = useStored(field);
@@ -140,7 +145,7 @@ function StoryText({ field, label, short, rows = 3, canEdit, className }: FieldS
 
   return (
     <section className={`${styles.field} ${className ?? ""}`} aria-labelledby={headingId} data-short={short || undefined}>
-      <h4 id={headingId} className={styles.label}>{label}</h4>
+      {module ? <h3 id={headingId} className={styles.moduleTitle}>{label}</h3> : <h4 id={headingId} className={styles.label}>{label}</h4>}
       {!editing ? (
         canEdit ? (
           <div

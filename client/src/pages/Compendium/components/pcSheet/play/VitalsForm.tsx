@@ -1,6 +1,6 @@
-import { useEffect, useId, useRef, useState, type RefObject } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { FiX } from "react-icons/fi";
-import type { PcCondition, PcConditionId, PcRestKind, PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { PcCondition, PcConditionId, PcRestKind, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { Button } from "src/components/Button/Button.js";
 import { NumberStepper } from "src/components/FormControls/NumberStepper.js";
@@ -18,37 +18,32 @@ const wholeNumber = (text: string, max: number) => {
 const hpText = (sheet: PcSheet) =>
   `Hit points: ${sheet.vitals.currentHp} of ${sheet.vitals.maxHp}${sheet.vitals.tempHp ? `, ${sheet.vitals.tempHp} temporary` : ""}.`;
 
-function HitPointsField() {
+/**
+ * Amount, then Damage or Heal: the everyday HP change, inline in the vitals. Pressing either without
+ * an amount moves to the amount. Enter does nothing, so a typed number never guesses a direction.
+ */
+export function HpAdjust() {
   const { sheet, context } = usePcSheetAdapter();
   const command = useCommand();
   const id = useId();
-  const headingId = useId();
-  const [amount, setAmount] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
-  // The popover opens on the amount, the most common edit.
-  useEffect(() => inputRef.current?.focus(), []);
+  const [amount, setAmount] = useState("");
   const value = wholeNumber(amount, PC_LIMITS.amount);
   const { currentHp, maxHp } = sheet.vitals;
   const expected = { build: sheet.revisions.build, play: sheet.revisions.play };
-  const canHp = canRun(context, "setHp") && !command.locked;
 
-  const setHp = async (hp: number) => {
-    const outcome = await command.submit(
-      { kind: "setHp", hp, expected },
-      { describe: hpText, current: hpText },
-    );
-    if (outcome?.kind === "ok") setAmount("");
-  };
-
-  const damage = async (amount: number) => {
-    const outcome = await command.submit({ kind: "damage", amount, expected }, { describe: hpText, current: hpText });
+  const send = async (request: (amount: number) => PcSheetCommand) => {
+    if (!value) {
+      inputRef.current?.focus();
+      return;
+    }
+    const outcome = await command.submit(request(value), { describe: hpText, current: hpText });
     if (outcome?.kind === "ok") setAmount("");
   };
 
   return (
-    <section className={styles.vitalsSection} aria-labelledby={headingId}>
-      <h3 id={headingId} className={styles.vitalsHeading}>Hit points</h3>
-      <div className={styles.hpAdjust}>
+    <>
+      <div className={styles.hpAdjust} role="group" aria-label="Change hit points">
         <label htmlFor={id} className="visually-hidden">Amount</label>
         <input
           ref={inputRef}
@@ -62,33 +57,36 @@ function HitPointsField() {
           value={amount}
           onChange={event => setAmount(event.target.value)}
         />
-        <Button size="sm" className={styles.damageButton} disabled={!canRun(context, "damage") || command.locked || !value} onClick={() => value && void damage(value)}>
+        <Button
+          size="sm"
+          className={styles.adjustButton}
+          disabled={!canRun(context, "damage") || command.locked}
+          onClick={() => void send(amount => ({ kind: "damage", amount, expected }))}
+        >
           Damage
-        </Button>
-        <Button size="sm" className={styles.healButton} disabled={!canHp || !value || currentHp >= maxHp} onClick={() => value && void setHp(Math.min(maxHp, currentHp + value))}>
-          Heal
         </Button>
         <Button
           size="sm"
-          variant="ghost"
-          aria-label="Set current HP"
-          disabled={!canHp || value === undefined || value > maxHp}
-          onClick={() => value !== undefined && void setHp(value)}
+          className={styles.adjustButton}
+          disabled={!canRun(context, "setHp") || command.locked || currentHp >= maxHp}
+          onClick={() => void send(amount => ({ kind: "setHp", hp: Math.min(maxHp, currentHp + amount), expected }))}
         >
-          Set
+          Heal
         </Button>
       </div>
       <CommandNote command={command} />
-    </section>
+    </>
   );
 }
 
 const fieldValue = {
+  setHp: (sheet: PcSheet) => sheet.vitals.currentHp,
   setTempHp: (sheet: PcSheet) => sheet.vitals.tempHp,
   setExhaustion: (sheet: PcSheet) => sheet.vitals.exhaustion,
 };
 
 const fieldSummary = {
+  setHp: hpText,
   setTempHp: (sheet: PcSheet) => `Temporary HP: ${sheet.vitals.tempHp}.`,
   setExhaustion: (sheet: PcSheet) => `Exhaustion level ${sheet.vitals.exhaustion}.`,
 };
@@ -98,8 +96,10 @@ const fieldSummary = {
  * from elsewhere (damage absorbed by temporary HP, a conflict) never leaves a stale number to send
  * back. A typed value is kept until it is saved (06-R5).
  */
-function NumberCommandField({ label, setLabel, max, kind }: {
-  label: string; setLabel: string; max: number; kind: "setTempHp" | "setExhaustion";
+function NumberCommandField({ label, setLabel, max, kind, focusOnOpen = false }: {
+  label: string; setLabel: string; max: number; kind: "setHp" | "setTempHp" | "setExhaustion";
+  /** Takes focus when its popover opens. */
+  focusOnOpen?: boolean;
 }) {
   const { sheet, context } = usePcSheetAdapter();
   const command = useCommand();
@@ -107,6 +107,20 @@ function NumberCommandField({ label, setLabel, max, kind }: {
   const [draft, setDraft] = useState<string | null>(null);
   const text = draft ?? String(fieldValue[kind](sheet));
   const value = wholeNumber(text, max);
+  useEffect(() => {
+    if (focusOnOpen) document.getElementById(id)?.focus();
+  }, [focusOnOpen, id]);
+  const request = (number: number): PcSheetCommand => {
+    const expected = { play: sheet.revisions.play };
+    switch (kind) {
+      case "setHp":
+        return { kind, hp: number, expected: { build: sheet.revisions.build, ...expected } };
+      case "setTempHp":
+        return { kind, hp: number, expected };
+      case "setExhaustion":
+        return { kind, level: number, expected };
+    }
+  };
   return (
     <>
       <label htmlFor={id} className={styles.stepperLabel}>{label}</label>
@@ -126,11 +140,7 @@ function NumberCommandField({ label, setLabel, max, kind }: {
         disabled={!canRun(context, kind) || command.locked || value === undefined}
         onClick={async () => {
           if (value === undefined) return;
-          const expected = { play: sheet.revisions.play };
-          const outcome = await command.submit(
-            kind === "setTempHp" ? { kind, hp: value, expected } : { kind, level: value, expected },
-            { describe: fieldSummary[kind], current: fieldSummary[kind] },
-          );
+          const outcome = await command.submit(request(value), { describe: fieldSummary[kind], current: fieldSummary[kind] });
           if (outcome?.kind === "ok") setDraft(null);
         }}
       >
@@ -149,7 +159,7 @@ const newConditionId = () => (globalThis.crypto?.randomUUID?.() ?? `condition-${
 
 const EXPIRY_LABEL: Record<PcRestKind, string> = { short: "until a rest", long: "until a long rest" };
 
-function ConditionsField() {
+export function ConditionsField() {
   const { sheet, context } = usePcSheetAdapter();
   const command = useCommand();
   const headingId = useId();
@@ -216,17 +226,10 @@ function ConditionsField() {
   );
 }
 
-type VitalsPopoverProps = {
-  id: string;
-  /** The HP card the popover hangs from; Escape and Close return focus to it. */
-  anchorRef: RefObject<HTMLElement | null>;
-  onClose: () => void;
-};
-
 /**
  * After an outside press closes the popover, the pressed element takes focus if it can. When it
  * cannot (plain text, the character name), focus would otherwise fall to <body> and the keyboard
- * sequence would lose its place, so it returns to the HP card instead (03-R4). The check runs on the
+ * sequence would lose its place, so it returns to the popover's anchor instead (03-R4). The check runs on the
  * press's click, after the browser has moved focus for mouse and touch alike.
  */
 function restoreFocusAfterOutsidePress(anchorRef: RefObject<HTMLElement | null>) {
@@ -245,12 +248,23 @@ function restoreFocusAfterOutsidePress(anchorRef: RefObject<HTMLElement | null>)
   document.addEventListener("pointerdown", stop, true);
 }
 
-/** Persistent vitals editor anchored to the HP card, available only outside an encounter binding (surfaces U3). */
-export function VitalsPopover({ id, anchorRef, onClose }: VitalsPopoverProps) {
+type VitalsPopoverProps = {
+  id: string;
+  /** Accessible name and visible title, e.g. "Edit vitals" and "Vitals". */
+  label: string;
+  title: string;
+  /** The control the popover hangs from; Escape and Close return focus to it. */
+  anchorRef: RefObject<HTMLElement | null>;
+  onClose: () => void;
+  children: ReactNode;
+};
+
+/** A persistent-state editor anchored to its control, available only outside an encounter binding (surfaces U3). */
+export function VitalsPopover({ id, label, title, anchorRef, onClose, children }: VitalsPopoverProps) {
   return (
     <Popover
       id={id}
-      label="Edit vitals"
+      label={label}
       anchorRef={anchorRef}
       className={styles.vitalsPopover}
       onClose={(_returnFocus, outsideTarget) => {
@@ -259,25 +273,39 @@ export function VitalsPopover({ id, anchorRef, onClose }: VitalsPopoverProps) {
       }}
     >
       <div className={styles.vitalsTitleRow}>
-        <span className={styles.vitalsTitle}>Vitals</span>
+        <span className={styles.vitalsTitle}>{title}</span>
         <Button
           size="sm"
           variant="ghost"
           iconOnly
           icon={<FiX aria-hidden="true" />}
-          aria-label="Close vitals"
+          aria-label={`Close ${title.toLowerCase()}`}
           onClick={() => {
             onClose();
             anchorRef.current?.focus();
           }}
         />
       </div>
-      <HitPointsField />
-      <div className={styles.stepperGrid}>
-        <NumberCommandField label="Temporary HP" setLabel="Set temporary HP" max={PC_LIMITS.amount} kind="setTempHp" />
-        <NumberCommandField label="Exhaustion" setLabel="Set exhaustion" max={PC_LIMITS.exhaustion} kind="setExhaustion" />
-      </div>
-      <ConditionsField />
+      {children}
     </Popover>
+  );
+}
+
+/** Exact current and temporary HP, for what Damage and Heal do not cover. */
+export function HpFields() {
+  const { sheet } = usePcSheetAdapter();
+  return (
+    <div className={styles.stepperGrid}>
+      <NumberCommandField label="Current HP" setLabel="Set current HP" max={sheet.vitals.maxHp} kind="setHp" focusOnOpen />
+      <NumberCommandField label="Temporary HP" setLabel="Set temporary HP" max={PC_LIMITS.amount} kind="setTempHp" />
+    </div>
+  );
+}
+
+export function ExhaustionField() {
+  return (
+    <div className={styles.stepperGrid}>
+      <NumberCommandField label="Exhaustion" setLabel="Set exhaustion" max={PC_LIMITS.exhaustion} kind="setExhaustion" focusOnOpen />
+    </div>
   );
 }

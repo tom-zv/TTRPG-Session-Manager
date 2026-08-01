@@ -1,15 +1,16 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import type { PcFeatureGrant, PcGrantId } from "shared/DTO/pcSheets/types.js";
+import type { PcFeatureGrant, PcGrantId, PcTiming } from "shared/DTO/pcSheets/types.js";
 import { Button } from "src/components/Button/Button.js";
 import { CommandNote } from "../CommandNote.js";
 import { recoveryLabel } from "../play/PlayTab.js";
 import {
-  addGrant, CATALOG_KIND_CATEGORY, catalogOrigin, catalogParagraphs, namesUnavailableLink, newLocalId, recoveryRules,
-  useBuildSave,
+  addGrant, CATALOG_KIND_CATEGORY, catalogOrigin, catalogParagraphs, namesUnavailableLink, newLocalId,
+  OPTIONAL_TIMING_OPTIONS, recoveryRules, useBuildSave,
 } from "./buildChanges.js";
 import { ChoiceFields, choicesFromDrafts, type ChoiceDrafts } from "./ChoiceFields.js";
 import { ResourceConfigFields, resourceFromDraft, type ResourceDraft } from "./ResourceConfigFields.js";
+import { suggestTiming } from "./suggestTiming.js";
 import styles from "./FeaturesTab.module.css";
 
 type AcquireOptionFormProps = {
@@ -25,7 +26,9 @@ type AcquireOptionFormProps = {
  */
 export function AcquireOptionForm({ detail, onDone, onCancel }: AcquireOptionFormProps) {
   const { command, localIssues, save } = useBuildSave();
+  const timingId = useId();
   const [drafts, setDrafts] = useState<ChoiceDrafts>({});
+  const [timing, setTiming] = useState<PcTiming | "">(() => suggestTiming(detail) ?? "");
   const [resource, setResource] = useState<ResourceDraft>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [resourceError, setResourceError] = useState<string>();
@@ -34,6 +37,7 @@ export function AcquireOptionForm({ detail, onDone, onCancel }: AcquireOptionFor
   const preview = choicesFromDrafts(detail.choices, drafts);
   const config = resourceFromDraft(resource);
   const summaryUses = config && !("error" in config) ? recoveryLabel(recoveryRules(config)) : undefined;
+  const timingLabel = timing ? OPTIONAL_TIMING_OPTIONS.find(entry => entry.value === timing)?.label : undefined;
 
   const submit = async () => {
     const { choices, errors: choiceErrors } = choicesFromDrafts(detail.choices, drafts);
@@ -47,6 +51,7 @@ export function AcquireOptionForm({ detail, onDone, onCancel }: AcquireOptionFor
       source: catalogOrigin(detail),
       category: CATALOG_KIND_CATEGORY[detail.kind],
       ...(detail.level !== undefined ? { level: detail.level } : {}),
+      ...(timing ? { timing } : {}),
       choices,
       paragraphs: catalogParagraphs(detail),
     };
@@ -69,6 +74,12 @@ export function AcquireOptionForm({ detail, onDone, onCancel }: AcquireOptionFor
       <h4 className={styles.formHeading}>Add {detail.name}</h4>
       {detail.prerequisiteText && <p className={styles.muted}>Prerequisite (guidance): {detail.prerequisiteText}</p>}
       <ChoiceFields definitions={detail.choices} value={drafts} onChange={setDrafts} errors={errors} />
+      <div className={styles.field}>
+        <label htmlFor={timingId}>Action timing</label>
+        <select id={timingId} value={timing} onChange={event => setTiming(event.target.value as PcTiming | "")}>
+          {OPTIONAL_TIMING_OPTIONS.map(entry => <option key={entry.value} value={entry.value}>{entry.label}</option>)}
+        </select>
+      </div>
       <ResourceConfigFields value={resource} onChange={setResource} error={resourceError} />
       <section className={styles.summary} aria-label="Summary">
         <h5 className={styles.subheading}>Summary</h5>
@@ -79,6 +90,7 @@ export function AcquireOptionForm({ detail, onDone, onCancel }: AcquireOptionFor
               {detail.choices.find(definition => definition.key === choice.key)?.label}: {choice.selections.map(pick => pick.label).join(", ")}
             </li>
           ))}
+          {timingLabel && <li>Action timing: {timingLabel}</li>}
           {config && !("error" in config) && <li>{config.capacity} uses · {summaryUses}</li>}
         </ul>
       </section>

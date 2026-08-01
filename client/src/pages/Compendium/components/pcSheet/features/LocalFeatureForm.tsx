@@ -3,18 +3,11 @@ import type { PcFeatureGrant, PcGrantId, PcTiming } from "shared/DTO/pcSheets/ty
 import { Button } from "src/components/Button/Button.js";
 import { CommandNote } from "../CommandNote.js";
 import { GRANT_CATEGORY_LABELS } from "../play/GrantPreview.js";
-import { addGrant, newLocalId, useBuildSave } from "./buildChanges.js";
+import { addGrant, newLocalId, OPTIONAL_TIMING_OPTIONS, useBuildSave } from "./buildChanges.js";
 import { ResourceConfigFields, resourceFromDraft, type ResourceDraft } from "./ResourceConfigFields.js";
 import styles from "./FeaturesTab.module.css";
 
 const CATEGORIES = Object.keys(GRANT_CATEGORY_LABELS) as PcFeatureGrant["category"][];
-const TIMINGS: { value: PcTiming | ""; label: string }[] = [
-  { value: "", label: "None" },
-  { value: "action", label: "Action" },
-  { value: "bonus action", label: "Bonus Action" },
-  { value: "reaction", label: "Reaction" },
-  { value: "other", label: "Other" },
-];
 
 /** Paragraphs split on blank lines. */
 export const textParagraphs = (text: string) => text.split(/\n\s*\n/).map(paragraph => paragraph.trim()).filter(Boolean);
@@ -23,15 +16,20 @@ export const textParagraphs = (text: string) => text.split(/\n\s*\n/).map(paragr
  * A character-local homebrew feature (surfaces U9 Add custom). It stays on this character only and
  * never touches the catalog; one build change.
  */
-export function LocalFeatureForm({ onDone, onCancel }: { onDone: (grantId: PcGrantId) => void; onCancel?: () => void }) {
+export function LocalFeatureForm({ start, onDone, onCancel }: {
+  /** What the form opens on, e.g. an action from Play's Actions. */
+  start?: { timing?: PcTiming; trackUses?: boolean };
+  onDone: (grantId: PcGrantId) => void;
+  onCancel?: () => void;
+}) {
   const { command, localIssues, save } = useBuildSave();
   const ids = { name: useId(), category: useId(), text: useId(), source: useId(), timing: useId() };
   const [name, setName] = useState("");
   const [category, setCategory] = useState<PcFeatureGrant["category"]>("other");
   const [text, setText] = useState("");
   const [sourceLabel, setSourceLabel] = useState("");
-  const [timing, setTiming] = useState<PcTiming | "">("");
-  const [resource, setResource] = useState<ResourceDraft>(null);
+  const [timing, setTiming] = useState<PcTiming | "">(start?.timing ?? "");
+  const [resource, setResource] = useState<ResourceDraft>(start?.trackUses ? { capacity: "1", recovery: "long" } : null);
   const [resourceError, setResourceError] = useState<string>();
   const [nameError, setNameError] = useState<string>();
 
@@ -83,7 +81,7 @@ export function LocalFeatureForm({ onDone, onCancel }: { onDone: (grantId: PcGra
         <div className={styles.field}>
           <label htmlFor={ids.timing}>Action timing</label>
           <select id={ids.timing} value={timing} onChange={event => setTiming(event.target.value as PcTiming | "")}>
-            {TIMINGS.map(entry => <option key={entry.value} value={entry.value}>{entry.label}</option>)}
+            {OPTIONAL_TIMING_OPTIONS.map(entry => <option key={entry.value} value={entry.value}>{entry.label}</option>)}
           </select>
         </div>
       </div>

@@ -9,26 +9,53 @@
   overflow: hidden;
 }
 
+.sheet[data-flush="true"] {
+  flex: 1;
+  height: 100%;
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+}
+
 .header {
   display: flex;
+  flex: none;
   flex-direction: column;
-  gap: var(--spacing-sm);
-  padding: var(--spacing-lg) var(--spacing-lg) var(--spacing-md);
-  background: linear-gradient(112deg, color-mix(in srgb, var(--accent-primary) 14%, var(--bg-secondary)), var(--bg-secondary) 80%);
+  gap: var(--spacing-xs);
+  padding: var(--spacing-sm) var(--spacing-md);
+  background: linear-gradient(112deg, color-mix(in srgb, var(--accent-primary) 12%, var(--bg-secondary)), var(--bg-secondary) 80%);
+}
+
+.headerBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-xs) var(--spacing-md);
+  min-width: 0;
 }
 
 .hero {
   display: flex;
+  flex: 1 1 14rem;
   align-items: center;
-  gap: var(--spacing-md);
+  gap: var(--spacing-sm);
   min-width: 0;
+}
+
+.headerActions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-xs);
+  margin-left: auto;
 }
 
 .heroText {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
   min-width: 0;
 }
 
@@ -37,11 +64,11 @@
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 56px;
-  height: 56px;
+  width: 36px;
+  height: 36px;
   overflow: hidden;
   border: 1px solid color-mix(in srgb, var(--accent-primary) 40%, var(--border-color));
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--accent-primary) 22%, var(--bg-primary));
   box-shadow: 0 1px 3px rgb(0 0 0 / 25%);
 }
@@ -49,7 +76,6 @@
 .portrait[data-size="quick"] {
   width: 40px;
   height: 40px;
-  border-radius: var(--radius-md);
 }
 
 .portrait img {
@@ -60,26 +86,14 @@
 
 .monogram {
   color: var(--accent-text);
-  font-size: var(--fs-lg);
+  font-size: var(--fs-sm);
   font-weight: var(--fw-semibold);
   letter-spacing: 0.04em;
 }
 
-.portrait[data-size="quick"] .monogram {
-  font-size: var(--fs-sm);
-}
-
-.titleRow {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--spacing-sm);
-}
-
 .name {
   margin: 0;
-  font-size: var(--fs-2xl);
+  font-size: var(--fs-lg);
   line-height: var(--lh-tight);
   overflow-wrap: anywhere;
 }
@@ -97,7 +111,7 @@
   gap: 2px var(--spacing-sm);
   margin: 0;
   color: var(--text-secondary);
-  font-size: var(--fs-sm);
+  font-size: var(--fs-xs);
   overflow-wrap: anywhere;
 }
 
@@ -354,8 +368,7 @@
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--spacing-xs);
-  margin-left: auto;
+  gap: 2px;
 }
 
 .control {
@@ -428,14 +441,20 @@
 }
 
 .notice {
-  padding: 0 var(--spacing-lg) var(--spacing-sm);
+  flex: none;
+  padding: 0 var(--spacing-md) var(--spacing-xs);
+}
+
+.notice:empty {
+  display: none;
 }
 
 /* The tablist never wraps; on narrow sheets it scrolls. */
 .tablist {
   display: flex;
+  flex: none;
   gap: 2px;
-  padding: 0 var(--spacing-md);
+  padding: 0 var(--spacing-sm);
   border-top: 1px solid var(--border-color);
   border-bottom: 1px solid var(--border-color);
   overflow-x: auto;
@@ -444,14 +463,16 @@
 
 .tab {
   flex: none;
-  min-height: 2.5rem;
-  padding: 0 var(--spacing-md);
+  min-height: 2.1rem;
+  padding: 0 var(--spacing-sm);
   border: 0;
   border-bottom: 2px solid transparent;
   border-radius: 0;
   background: none;
   color: var(--text-secondary);
   font: inherit;
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
   white-space: nowrap;
   cursor: pointer;
 }
@@ -463,6 +484,7 @@
 .tab[aria-selected="true"] {
   border-bottom-color: var(--accent-text);
   color: var(--accent-text);
+  font-weight: var(--fw-semibold);
 }
 
 .tab:focus-visible {
@@ -471,8 +493,14 @@
 }
 
 .panel {
+  flex: 1;
   min-width: 0;
-  padding: var(--spacing-md) var(--spacing-lg) var(--spacing-lg);
+  min-height: 0;
+  padding: var(--spacing-sm) var(--spacing-md) var(--spacing-md);
+}
+
+.sheet[data-flush="true"] .panel {
+  overflow-y: auto;
 }
 
 .unavailablePanel {
@@ -523,29 +551,18 @@
 }
 
 .amountInput {
-  flex: 1 1 4.5rem;
-  min-width: 0;
+  width: 4.4rem;
+  height: var(--control-h-sm);
+  padding: 0 var(--spacing-xs);
+  font-size: var(--fs-xs);
+  text-align: center;
   font-variant-numeric: tabular-nums;
+  appearance: textfield;
 }
 
-.damageButton {
-  border-color: rgba(var(--danger-rgb), 0.45);
-  background: rgba(var(--danger-rgb), 0.14);
-  color: var(--danger-text);
-}
-
-.damageButton:hover:not(:disabled) {
-  background: rgba(var(--danger-rgb), 0.24);
-}
-
-.healButton {
-  border-color: rgba(var(--success-rgb), 0.45);
-  background: rgba(var(--success-rgb), 0.14);
-  color: var(--success);
-}
-
-.healButton:hover:not(:disabled) {
-  background: rgba(var(--success-rgb), 0.24);
+.adjustButton {
+  padding-inline: var(--spacing-sm);
+  font-size: var(--fs-xs);
 }
 
 /* Label · stepper · Set, one aligned row per value; a note spans the row below it. */

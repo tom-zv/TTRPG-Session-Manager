@@ -185,11 +185,28 @@ describe("Adding an option to the character", () => {
     expect(expectedRevision).toBe(nerisVoss.revisions.build);
     const grant = build.features.find(entry => entry.source.catalogId === CATALOG_IDS.cinderWard);
     expect(grant).toMatchObject({
-      name: "Cinder Ward", category: "feat",
+      name: "Cinder Ward", category: "feat", timing: "reaction",
       choices: [{ key: "effect", selections: [{ key: "ember", label: "Ember shell" }] }],
     });
     expect(build.pools.find(pool => grant?.poolIds?.includes(pool.id))).toMatchObject({ capacity: 2, recovery: [{ on: "long", kind: "all" }] });
     expect(build.features).toHaveLength(nerisVoss.build.features.length + 1);
+  });
+
+  test("adding an option prefills the suggested timing and lets the player choose None", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderLibrary();
+    const form = await openCinderWard(user);
+    const select = within(form).getByRole("combobox", { name: "Action timing" });
+    expect(select).toHaveValue("reaction");
+    expect(within(form).getByRole("region", { name: "Summary" })).toHaveTextContent("Action timing: Reaction");
+
+    await user.selectOptions(select, "");
+    expect(within(form).getByRole("region", { name: "Summary" })).not.toHaveTextContent("Action timing:");
+    await user.click(within(form).getByRole("button", { name: "Add to character" }));
+
+    expect(recorder.saves).toHaveLength(1);
+    const grant = recorder.saves[0].build.features.find(entry => entry.source.catalogId === CATALOG_IDS.cinderWard)!;
+    expect("timing" in grant).toBe(false);
   });
 
   test("an option hidden since the preview shows 'No longer available', keeps the form and sends nothing more", async () => {

@@ -1,0 +1,253 @@
+import { useId, useRef, useState } from "react";
+import type { PcSheet } from "shared/DTO/pcSheets/types.js";
+import { canRun, isBound, usePcSheetAdapter } from "../adapter.js";
+import { CommandNote } from "../CommandNote.js";
+import type { PcQuickVitals } from "../PcSheetFrame.js";
+import { useCommand } from "../useCommand.js";
+import { formatModifier } from "./AbilitiesAndSkills.js";
+import { SheetPreview } from "./SheetPreview.js";
+import { HpAdjust, HpFields, VitalsPopover } from "./VitalsForm.js";
+import styles from "./VitalsStrip.module.css";
+
+export const hpLabel = (current: number, max: number, temp: number) =>
+  `${current} / ${max}${temp > 0 ? ` +${temp} temp` : ""}`;
+
+export function acLabel(sheet: PcSheet): string {
+  const { ac } = sheet.calculated;
+  if (ac.manual !== undefined) return "Manual";
+  return ac.options.find(option => option.id === ac.selectedId)?.label ?? "Unarmored";
+}
+
+/** Health band for the HP bar: above half, half to a quarter, a quarter or less. */
+export function healthBand(current: number, max: number): "healthy" | "wounded" | "critical" {
+  if (max <= 0) return "healthy";
+  const ratio = current / max;
+  if (ratio > 0.5) return "healthy";
+  return ratio > 0.25 ? "wounded" : "critical";
+}
+
+/** Current / max with a color-coded bar. The bar is decorative: the numbers carry the value. */
+export function HpDisplay({
+  current,
+  max,
+  temp,
+  inlineLabel,
+}: {
+  current: number;
+  max: number;
+  temp: number;
+  inlineLabel?: string;
+}) {
+  const percent = max > 0 ? Math.max(0, Math.min(100, (current / max) * 100)) : 0;
+  return (
+    <>
+      <span className={styles.hpNumbers}>
+        {inlineLabel && <span className={styles.hpInlineLabel}>{inlineLabel}</span>}
+        <span className={styles.hpValue}>{current} / {max}</span>
+        {temp > 0 && <span className={styles.hpTemp}> +{temp} temp</span>}
+      </span>
+      <span className={styles.hpBar} aria-hidden="true">
+        <span className={styles.hpFill} style={{ width: `${percent}%` }} />
+      </span>
+    </>
+  );
+}
+
+export function statusChips(sheet: PcSheet, quick?: PcQuickVitals): string[] {
+  const authority = sheet.context.authority;
+  const combat = authority.kind === "live" ? authority.combat : undefined;
+  const chips: string[] = [];
+  if (quick) {
+    if (quick.exhaustion > 0) chips.push(`Exhaustion ${quick.exhaustion}`);
+    chips.push(...quick.conditions);
+    if (quick.concentrating) chips.push("Concentrating");
+    if (quick.reactionUsed) chips.push("Reaction used");
+    if (quick.deathSaves && (quick.currentHp === 0 || quick.deathSaves.successes + quick.deathSaves.failures > 0)) {
+      chips.push(`Death saves ${quick.deathSaves.successes}✓ ${quick.deathSaves.failures}✗`);
+    }
+  } else {
+    if (sheet.vitals.exhaustion > 0) chips.push(`Exhaustion ${sheet.vitals.exhaustion}`);
+    chips.push(...sheet.vitals.conditions.map(condition => condition.name));
+    if (combat) {
+      chips.push(...(combat.conditions ?? []).map(condition => condition.name));
+      if (combat.isConcentrating) chips.push("Concentrating");
+      if (combat.reactionUsed) chips.push("Reaction used");
+      if (sheet.vitals.currentHp === 0 || combat.deathSaveSuccesses + combat.deathSaveFailures > 0) {
+        chips.push(`Death saves ${combat.deathSaveSuccesses} successes, ${combat.deathSaveFailures} failures`);
+      }
+    }
+  }
+  return chips;
+}
+
+export function StatusChips({ sheet, quick }: { sheet: PcSheet; quick?: PcQuickVitals }) {
+  const chips = statusChips(sheet, quick);
+  if (chips.length === 0) return null;
+  return (
+    <ul className={styles.chips} aria-label="Status">
+      {chips.map((chip, index) => <li key={`${chip}-${index}`} className={styles.chip}>{chip}</li>)}
+    </ul>
+  );
+}
+
+export function InspirationToggle({ short = false }: { short?: boolean }) {
+  const { sheet, context } = usePcSheetAdapter();
+  const command = useCommand();
+  const inspired = sheet.play.inspired;
+  return (
+    <span className={styles.control}>
+      <button
+        type="button"
+        className={styles.inspiration}
+        aria-pressed={inspired}
+        aria-busy={command.pending || undefined}
+        aria-label={short ? "Heroic Inspiration" : undefined}
+        title={short ? "Heroic Inspiration" : undefined}
+        disabled={!canRun(context, "setInspiration") || command.locked}
+        onClick={() => void command.submit(
+          { kind: "setInspiration", inspired: !inspired, expected: { play: sheet.revisions.play } },
+          {
+            describe: next => next.play.inspired ? "Heroic Inspiration gained." : "Heroic Inspiration spent.",
+            current: next => next.play.inspired ? "You have Heroic Inspiration." : "You do not have Heroic Inspiration.",
+          },
+        )}
+      >
+        <span className={styles.inspirationStar} aria-hidden="true">★</span> {short ? "Inspiration" : "Heroic Inspiration"}
+      </button>
+      <CommandNote command={command} />
+    </span>
+  );
+}
+
+/** Every armor calculation the sheet knows, with the one in use marked. */
+function ArmorClassBreakdown() {
+  const { sheet } = usePcSheetAdapter();
+  const { ac } = sheet.calculated;
+  const manual = ac.manual !== undefined;
+  return (
+    <article className={styles.acPreview}>
+      <header>
+        <strong>Armor Class {ac.total}</strong>
+        <span className={styles.muted}>{manual ? "Set manually" : acLabel(sheet)}</span>
+      </header>
+      {ac.options.length > 0 ? (
+        <ul className={styles.acOptions}>
+          {ac.options.map(option => {
+            const active = !manual && option.id === ac.selectedId;
+            return (
+              <li key={option.id} className={styles.acOption} data-active={active || undefined}>
+                <span className={styles.acOptionName}>
+                  {option.label}
+                  {active && <span className="visually-hidden"> (in use)</span>}
+                  {option.condition && <span className={styles.muted}>{option.condition}</span>}
+                </span>
+                <span className={styles.acOptionTotal}>{option.total}</span>
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
+        <p className={styles.muted}>Unarmored: {ac.unarmored}</p>
+      )}
+      {manual && <p className={styles.muted}>A manual Armor Class of {ac.manual} replaces these.</p>}
+    </article>
+  );
+}
+
+/** The AC shield: total in a crest, its source beneath, and a preview of every armor option. */
+function ArmorClassShield() {
+  const { sheet } = usePcSheetAdapter();
+  const { ac } = sheet.calculated;
+  const source = acLabel(sheet);
+  return (
+    <div className={styles.acShield}>
+      <SheetPreview label={`Armor Class ${ac.total}, ${source}`} closeLabel="Close Armor Class" preview={<ArmorClassBreakdown />}>
+        <svg className={styles.acCrest} viewBox="0 0 64 72" aria-hidden="true">
+          <path d="M32 2 L60 12 V34 C60 52 47 64 32 70 C17 64 4 52 4 34 V12 Z" />
+        </svg>
+        <span className={styles.acLabel} aria-hidden="true">AC</span>
+        <span className={styles.acValue}><span className="visually-hidden">Armor Class</span> {ac.total}</span>
+      </SheetPreview>
+      <span className={styles.acSource} title={source}>{source}</span>
+    </div>
+  );
+}
+
+/** The bar's fill, then temporary HP as its own segment on the same scale. Decorative. */
+function HpBar({ current, max, temp }: { current: number; max: number; temp: number }) {
+  const scale = Math.max(1, max, current + temp);
+  return (
+    <span className={styles.hpBar} data-size="large" aria-hidden="true">
+      <span className={styles.hpFill} style={{ width: `${(Math.max(0, current) / scale) * 100}%` }} />
+      {temp > 0 && <span className={styles.hpTempFill} style={{ width: `${(temp / scale) * 100}%` }} />}
+    </span>
+  );
+}
+
+/**
+ * The Play vitals module, in the sheet's neutral tones: AC crest, hit points (Damage and Heal inline,
+ * the numbers open exact and temporary HP), then initiative, speed and Heroic Inspiration as one line.
+ * The HP bar carries the theme color and turns amber, then red, as HP drops; Inspiration is gold when held.
+ */
+export function PlayVitals() {
+  const { sheet, context } = usePcSheetAdapter();
+  const [editingVitals, setEditingVitals] = useState(false);
+  const hpRef = useRef<HTMLButtonElement>(null);
+  const vitalsId = useId();
+  const bound = isBound(context);
+  const editable = !bound && (["setHp", "setTempHp", "damage"] as const).some(kind => canRun(context, kind));
+  const { vitals, calculated, entity } = sheet;
+  const hp = hpLabel(vitals.currentHp, vitals.maxHp, vitals.tempHp);
+  const showVitals = editingVitals && editable;
+  const numbers = (
+    <>
+      <span className={styles.hpCurrent}>{vitals.currentHp}</span>
+      <span className={styles.hpMax}>/ {vitals.maxHp}</span>
+      {vitals.tempHp > 0 && <span className={styles.hpTemp}>+{vitals.tempHp} temp</span>}
+    </>
+  );
+
+  return (
+    <section className={styles.vitals} aria-label="Combat vitals">
+      <ArmorClassShield />
+      <div className={styles.hpLine} data-health={healthBand(vitals.currentHp, vitals.maxHp)}>
+        <span className={styles.vitalLabel} aria-hidden="true">HP</span>
+        {editable ? (
+          <button
+            ref={hpRef}
+            type="button"
+            className={styles.hpNumbersButton}
+            aria-haspopup="dialog"
+            aria-expanded={showVitals}
+            aria-controls={showVitals ? vitalsId : undefined}
+            aria-label={`Hit points ${hp}. Edit vitals`}
+            title="Set exact or temporary HP"
+            onClick={() => setEditingVitals(open => !open)}
+          >
+            {numbers}
+          </button>
+        ) : <span className={styles.hpNumbersStatic} role="group" aria-label={`Hit points ${hp}`}>{numbers}</span>}
+        {editable && <div className={styles.hpControls}><HpAdjust /></div>}
+        <HpBar current={vitals.currentHp} max={vitals.maxHp} temp={vitals.tempHp} />
+      </div>
+      {showVitals && (
+        <VitalsPopover id={vitalsId} label="Edit vitals" title="Vitals" anchorRef={hpRef} onClose={() => setEditingVitals(false)}>
+          <HpFields />
+        </VitalsPopover>
+      )}
+      <div className={styles.statLine}>
+        <dl className={styles.statBar}>
+          <div className={styles.statCell}>
+            <dt>Initiative</dt>
+            <dd className={styles.statValue}>{formatModifier(calculated.initiative.total)}</dd>
+          </div>
+          <div className={styles.statCell}>
+            <dt>Speed</dt>
+            <dd className={styles.statValue}>{entity.speeds.walk ?? 0} ft</dd>
+          </div>
+        </dl>
+        <InspirationToggle short />
+      </div>
+    </section>
+  );
+}

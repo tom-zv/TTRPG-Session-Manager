@@ -1,29 +1,137 @@
 /* Play tab and the controls shared by every sheet tab (counters, notes, previews, dialogs). */
 
-.columns {
+/*
+ * Medium and wide Play fill the panel. A capped module keeps its natural height up to a share of its
+ * column; a fill module takes the remaining height, down to a floor. Both scroll inside. In the
+ * character column the skill rows stretch into spare height and Senses & training shrinks. Only
+ * when a column's modules cannot fit does the column itself scroll. Without a definite panel height
+ * (a non-flush host) everything flows at natural height.
+ */
+.board {
   display: grid;
   gap: var(--spacing-lg);
-  align-items: start;
+  align-items: stretch;
+  height: 100%;
+  min-height: 0;
 }
 
 .wide {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.1fr) minmax(0, 0.9fr);
 }
 
 .medium {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.board > .column {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.board > .column > * {
+  flex: none;
+}
+
+.board > .column > .cappedModule {
+  grid-template-rows: auto minmax(0, 1fr);
+  max-height: 50%;
+}
+
+.board > .column > .fillModule {
+  flex: 1 1 auto;
+  grid-template-rows: auto minmax(0, 1fr);
+  align-content: start;
+  min-height: 5.5rem;
+}
+
+/* Basis 0 with a content floor: the module scrolls inside instead of pushing Conditions out. */
+.board.wide > .column > .fillModule {
+  flex-basis: 0;
+}
+
+/* Gives up height when the character column is full, and never grows. */
+.board > .column > .shrinkModule {
+  flex: 0 1 auto;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-height: 5.5rem;
+}
+
+.board > .column > .skillsModule {
+  flex: 1 0 auto;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.moduleScroll {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .column,
 .compact {
   display: flex;
   flex-direction: column;
-  gap: var(--spacing-lg);
+  gap: var(--spacing-md);
   min-width: 0;
+}
+
+.headingTools {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.headingLink {
+  min-height: 1.5rem;
+  padding-inline: var(--spacing-xs);
+  font-size: var(--fs-xs);
+}
+
+.headingIconButton {
+  display: grid;
+  place-items: center;
+  width: 1.6rem;
+  height: 1.6rem;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text-secondary);
+}
+
+.headingIconButton:hover,
+.headingIconButton[aria-expanded="true"] {
+  border-color: var(--border-subtle);
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.headingIconButton:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
 }
 
 .section {
   min-width: 0;
+}
+
+/* The player's own notes: the rest of the third column on a wide sheet, scrolling inside. */
+.notesModule {
+  font-size: var(--fs-sm);
+}
+
+.board > .column > .notesFill {
+  flex: 1 1 0;
+  min-height: 5.5rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* Usually just its heading line. */
+.conditionsModule {
+  padding-top: var(--spacing-sm);
+  border-top: 1px solid var(--border-subtle);
 }
 
 .sectionHeading {
@@ -42,22 +150,6 @@
   color: var(--text-secondary);
   font-size: var(--fs-sm);
   font-weight: var(--fw-regular);
-}
-
-.groupHeading {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-xs);
-  margin: var(--spacing-sm) 0 var(--spacing-xs);
-  color: var(--text-secondary);
-  font-size: var(--fs-xs);
-  font-weight: var(--fw-semibold);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-
-.acquiredGroup:first-child .groupHeading {
-  margin-top: 0;
 }
 
 .subheading {
@@ -88,92 +180,107 @@
   list-style: none;
 }
 
-/* Abilities */
-.abilityGrid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--spacing-xs);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.abilityTile {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  overflow: hidden;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  background: var(--bg-primary);
-}
-
-.abilityTop {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--spacing-xs);
-  padding: var(--spacing-xs) var(--spacing-sm) 0;
-}
-
-.abilityName {
-  color: var(--text-secondary);
-  font-size: var(--fs-2xs);
-  font-weight: var(--fw-bold);
-  letter-spacing: 0.06em;
-  text-decoration: none;
-}
-
-.abilityRaw {
-  color: var(--text-tertiary);
-  font-size: var(--fs-xs);
-  font-variant-numeric: tabular-nums;
-}
-
-.abilityMod {
-  padding: var(--spacing-xs) var(--spacing-sm);
-  color: var(--text-primary);
-  font-size: var(--fs-xl);
-  font-weight: var(--fw-bold);
+/* Abilities: a column per ability drawn as a card, with one shared heading over the saves. */
+.abilityTable {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 4px 0;
+  table-layout: fixed;
   line-height: var(--lh-tight);
   font-variant-numeric: tabular-nums;
   text-align: center;
 }
 
-.abilitySave {
+.abilityTable th,
+.abilityTable td {
+  padding: 0;
+  text-align: center;
+}
+
+.abilityTable .abilityName,
+.abilityTable .abilityMod,
+.abilityTable .abilityScore {
+  border: solid var(--border-subtle);
+  background: var(--bg-primary);
+}
+
+.abilityTable .abilityName {
+  padding: 2px 0;
+  border-width: 1px;
+  border-radius: var(--radius-md) var(--radius-md) 0 0;
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-bold);
+  letter-spacing: 0.06em;
+}
+
+.abilityName abbr {
+  text-decoration: none;
+}
+
+.abilityTable .abilityMod {
+  padding-top: 3px;
+  border-width: 0 1px;
+  font-size: var(--fs-lg);
+  font-weight: var(--fw-bold);
+  line-height: var(--lh-tight);
+}
+
+.abilityTable .abilityScore {
+  padding-bottom: 3px;
+  border-width: 0 1px 1px;
+  border-radius: 0 0 var(--radius-md) var(--radius-md);
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+}
+
+/* "Saving throws" between two rules, said once for the row. */
+.savesHeading > span {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--spacing-xs);
-  margin-top: auto;
-  padding: var(--spacing-xs) var(--spacing-sm);
-  border-top: 1px solid var(--border-subtle);
-  background: color-mix(in srgb, var(--bg-tertiary) 30%, var(--bg-primary));
+  gap: var(--spacing-sm);
+  padding: 2px 0 1px;
   color: var(--text-secondary);
   font-size: var(--fs-xs);
-  font-variant-numeric: tabular-nums;
+  font-weight: var(--fw-medium);
 }
 
-.abilitySave[data-proficient="true"] {
-  border-top-color: color-mix(in srgb, var(--accent-text) 28%, var(--border-subtle));
-  background: color-mix(in srgb, var(--accent-primary) 14%, var(--bg-primary));
-  color: var(--text-primary);
+.savesHeading > span::before,
+.savesHeading > span::after {
+  flex: 1;
+  height: 1px;
+  background: var(--border-subtle);
+  content: "";
 }
 
-.abilitySaveLabel {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-  min-width: 0;
-}
-
-.abilitySaveTotal {
-  color: var(--text-primary);
+.abilityTable .abilitySave {
+  position: relative;
+  padding: 2px 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  font-size: var(--fs-md);
   font-weight: var(--fw-semibold);
+  white-space: nowrap;
 }
 
-.abilitySave[data-proficient="true"] .abilitySaveTotal {
-  color: var(--accent-text);
+/* Beside the number, which stays centered under its ability. */
+.abilitySave .mark {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0.3rem;
+  display: flex;
+  align-items: center;
+}
+
+/* A 1080p desktop has the height for roomier rows. */
+.board.wide .actionRow {
+  padding-block: 4px;
+}
+
+.board.wide .abilityTable .abilityMod {
+  font-size: var(--fs-xl);
 }
 
 /* Skills */
@@ -209,7 +316,7 @@
 .skillList {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 2px var(--spacing-md);
+  gap: 1px var(--spacing-sm);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -225,8 +332,36 @@
   border-bottom: 1px solid var(--border-subtle);
 }
 
+/* Only the mark is colored. Expertise uses Inspiration's gold, so it never depends on telling a diamond from a dot. */
 .skillRow[data-trained="true"] {
-  background: color-mix(in srgb, var(--accent-primary) 10%, transparent);
+  --skill-tone: var(--accent-text);
+}
+
+.skillRow[data-rank="expertise"] {
+  --skill-tone: #e0a526;
+}
+
+.skillRow[data-trained="true"] .mark {
+  color: var(--skill-tone);
+}
+
+/* Spare height goes to the rows, up to a comfortable size. */
+.skillsModule .skillList:not([data-grouped]) {
+  grid-auto-rows: minmax(1.5rem, 1fr);
+  max-height: 22rem;
+}
+
+.customSkills {
+  margin: 2px 0 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-tight);
+}
+
+.board.wide .skillRow > button {
+  height: 100%;
+  font-size: var(--fs-md);
+  line-height: var(--lh-tight);
 }
 
 /* The shared preview trigger, laid out as a full-width tactile row. */
@@ -236,8 +371,8 @@
   align-items: center;
   gap: var(--spacing-xs);
   width: 100%;
-  min-height: 1.95rem;
-  padding: 2px var(--spacing-xs);
+  min-height: 1.5rem;
+  padding: 1px var(--spacing-xs);
   border-radius: var(--radius-sm);
   color: var(--text-primary);
   font-size: var(--fs-sm);
@@ -253,18 +388,100 @@
 }
 
 .skillName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.compact .skillName {
+  overflow: visible;
   overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+/* By ability: the ability badge is the group heading, so the row drops it. */
+.skillList[data-grouped="true"] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.skillRow[data-grouped="true"] > button {
+  grid-template-columns: 1.1em minmax(0, 1fr) auto;
+}
+
+.skillGroups {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-content: start;
+  gap: var(--spacing-sm) var(--spacing-md);
+}
+
+.compact .skillGroups {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.skillGroupCell {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  min-width: 0;
+}
+
+.skillGroupHeading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin: 0 0 1px;
+  padding: 2px var(--spacing-xs);
+  border-radius: var(--radius-sm);
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-bold);
+}
+
+.skillGroupMod {
+  font-variant-numeric: tabular-nums;
+}
+
+.skillRow[data-grouped="true"] > button {
+  padding-inline-start: var(--spacing-sm);
+}
+
+/* Headings take three more lines than the flat list, so a mouse gets slightly shorter rows on a medium sheet. */
+@media (pointer: fine) {
+  .board .skillRow[data-grouped="true"] > button {
+    min-height: 1.3rem;
+    padding-block: 0;
+  }
+
+  .board .skillList[data-grouped="true"] {
+    row-gap: 0;
+  }
+}
+
+.board.wide .skillRow[data-grouped="true"] > button {
+  min-height: 1.6rem;
+}
+
+/* The ability as quiet text, not a pill, so names stay on one line in two columns. */
+.skillAbility {
+  color: var(--text-tertiary);
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-semibold);
+  letter-spacing: 0.04em;
 }
 
 .skillTotal {
-  min-width: 2.1em;
-  text-align: right;
+  min-width: 1.9em;
+  color: var(--text-primary);
+  font-size: var(--fs-md);
+  font-weight: var(--fw-bold);
   font-variant-numeric: tabular-nums;
-  font-weight: var(--fw-semibold);
+  text-align: right;
 }
 
-.skillRow[data-trained="true"] .skillTotal {
-  color: var(--accent-text);
+.board.wide .skillTotal {
+  font-size: var(--fs-base);
 }
 
 .rankLegend {
@@ -309,10 +526,12 @@
 }
 
 /* Actions */
+.actionGroups:focus {
+  outline: none;
+}
+
 .actionGroup {
   --play-timing-accent: var(--text-tertiary);
-  padding-left: var(--spacing-sm);
-  border-left: 3px solid var(--play-timing-accent);
 }
 
 .actionGroup[data-timing="action"] {
@@ -332,7 +551,7 @@
 }
 
 .timingHeading {
-  margin: 0 0 var(--spacing-xs);
+  margin: 0 0 2px;
   color: var(--play-timing-accent);
   font-size: var(--fs-2xs);
   font-weight: var(--fw-bold);
@@ -340,12 +559,15 @@
   text-transform: uppercase;
 }
 
+/* A thin rail against the rows only; the group title sits above it. */
 .actionList {
+  padding-inline-start: 2px;
+  border-inline-start: 2px solid color-mix(in srgb, var(--play-timing-accent) 65%, transparent);
   display: flex;
   flex-direction: column;
   gap: var(--spacing-xs);
   margin: 0;
-  padding: 0;
+  padding-block: 0;
   list-style: none;
 }
 
@@ -354,8 +576,8 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--spacing-xs) var(--spacing-sm);
-  padding: var(--spacing-xs) var(--spacing-sm);
+  gap: 2px var(--spacing-sm);
+  padding: 3px var(--spacing-sm);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--bg-tertiary) 45%, var(--bg-secondary));
@@ -368,8 +590,8 @@
 
 .actionMain {
   display: flex;
+  flex: 1 1 9rem;
   flex-direction: column;
-  gap: 2px;
   min-width: 0;
 }
 
@@ -385,10 +607,16 @@
   overflow-wrap: anywhere;
 }
 
+/* Full width under the name and its chips. */
+.actionNotes {
+  flex: 1 0 100%;
+}
+
 .actionSide {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: var(--spacing-xs);
   margin-left: auto;
 }
@@ -429,14 +657,15 @@
 .counterList {
   display: flex;
   flex-direction: column;
-  gap: var(--spacing-xs);
+  gap: 3px;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
 .counterItem {
-  padding: var(--spacing-xs) var(--spacing-sm);
+  padding: 2px var(--spacing-sm);
+  font-size: var(--fs-sm);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--bg-tertiary) 45%, var(--bg-secondary));
@@ -507,7 +736,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--spacing-xs) var(--spacing-sm);
-  margin-top: var(--spacing-xs);
+  margin-bottom: var(--spacing-xs);
   padding: var(--spacing-xs) var(--spacing-sm);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
@@ -595,13 +824,7 @@
   color: var(--danger-text);
 }
 
-/* Features & traits */
-.acquired {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-xs);
-}
-
+/* Features */
 .nameList {
   display: flex;
   flex-wrap: wrap;
@@ -696,12 +919,155 @@
   padding-left: 1.1rem;
 }
 
+/* Grant preview: compact reading type, category chip, run-in titles, footer action. */
+.grantPreviewCard {
+  gap: var(--spacing-sm);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+}
+
+.grantPreviewCard .grantDetail {
+  gap: var(--spacing-xs);
+}
+
+.grantPreviewHeader {
+  gap: 3px;
+}
+
+.grantPreviewName {
+  font-size: var(--fs-md);
+  line-height: var(--lh-tight);
+}
+
+.grantPreviewMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-xs);
+}
+
+.grantCategory {
+  padding: 0 var(--spacing-xs);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-tertiary);
+  color: var(--text-secondary);
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-semibold);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.grantCategory[data-category="feat"] {
+  border-color: color-mix(in srgb, var(--accent-text) 35%, var(--border-subtle));
+  color: var(--accent-text);
+}
+
+.runIn {
+  color: var(--text-primary);
+  font-weight: var(--fw-semibold);
+}
+
+.grantPool {
+  padding: 0 var(--spacing-sm);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--bg-tertiary) 45%, transparent);
+}
+
+.grantPreviewFooter {
+  position: sticky;
+  bottom: -0.85rem;
+  display: flex;
+  justify-content: flex-end;
+  margin: 0 -1rem -0.85rem;
+  padding: var(--spacing-xs) 1rem;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--surface-popover);
+}
+
+/* Choose features for Play */
+.choosePopover {
+  width: min(20rem, calc(100vw - 1rem));
+}
+
+.chooseForm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+  font-size: var(--fs-sm);
+}
+
+.chooseHeader {
+  display: flex;
+  flex-direction: column;
+}
+
+.chooseGroups {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+}
+
+.chooseGroup {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.chooseGroup legend {
+  margin-bottom: 2px;
+  padding: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-bold);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.chooseOption {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  min-height: var(--control-h-sm);
+  cursor: pointer;
+}
+
+.chooseHint {
+  margin-left: auto;
+  color: var(--text-tertiary);
+  font-size: var(--fs-2xs);
+}
+
+.chooseActions {
+  position: sticky;
+  bottom: -0.85rem;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--spacing-xs);
+  margin: 0 -1rem -0.85rem;
+  padding: var(--spacing-xs) 1rem;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--surface-popover);
+}
+
+.chooseActions > :first-child {
+  margin-right: auto;
+}
+
 .breakdown {
   display: grid;
   grid-template-columns: 1fr auto;
   gap: 2px var(--spacing-md);
   margin: 0;
   font-variant-numeric: tabular-nums;
+}
+
+.breakdownRow {
+  display: contents;
 }
 
 .breakdown dd {
@@ -725,6 +1091,41 @@
   padding-bottom: var(--spacing-xs);
   border-bottom: 1px solid var(--border-subtle);
   font-size: var(--fs-sm);
+}
+
+/* Dense: one line per row where it fits, a narrow label column, comma-separated values. */
+.facts[data-dense="true"] {
+  gap: 0;
+}
+
+.facts[data-dense="true"] .fact {
+  grid-template-columns: 5.5rem minmax(0, 1fr);
+  padding: 2px 0;
+  font-size: var(--fs-xs);
+  line-height: 1.35;
+}
+
+.facts[data-dense="true"] .fact dt {
+  padding-top: 0;
+}
+
+.facts[data-dense="true"] .tagList {
+  gap: 0;
+}
+
+.facts[data-dense="true"] .tagChip {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.facts[data-dense="true"] .tagChip:not(:last-child)::after {
+  content: ",\00a0";
+  color: var(--text-tertiary);
+}
+
+.facts[data-dense="true"] .tagChip[data-tone="warning"] {
+  background: none;
 }
 
 .fact:last-child {
@@ -818,6 +1219,8 @@
   }
 
   .segment,
+  .chooseOption,
+  .headingIconButton,
   .skillRow > button,
   .nameChip > button,
   .actionName > button,

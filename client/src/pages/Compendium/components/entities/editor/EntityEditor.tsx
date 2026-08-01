@@ -61,12 +61,6 @@ type EntityEditorProps = {
   onCancel: () => void;
   /** The template as saved: the edited one, a new copy, or a created entity. */
   onSaved: (entity: DnD5eEntityDetails) => void;
-  /**
-   * A player's own character: Save sends the stat block here instead of the GM's update. Its
-   * behaviour settings stay the GM's (not shown, never patched), and an imported character is
-   * edited in place rather than copied. The draft's mode must be "update".
-   */
-  ownSave?: (id: number, data: UpdateEntityRequest) => Promise<DnD5eEntityDetails>;
 };
 
 export type EntityEditorHandle = {
@@ -168,7 +162,7 @@ const validateDraft = (state: EntityDraftState): CheckedDraft => {
  * settings that changed. A new entity or a copy of an imported one is POSTed with its settings.
  */
 export const EntityEditor = forwardRef<EntityEditorHandle, EntityEditorProps>(function EntityEditor(
-  { entity, state, onChange, saveProgress, onSaveProgress, buffer, children, viewer, placement, notice, actions, onCancel, onSaved, ownSave },
+  { entity, state, onChange, saveProgress, onSaveProgress, buffer, children, viewer, placement, notice, actions, onCancel, onSaved },
   ref,
 ) {
   // The draft as of the last dispatch, before React re-renders. Save and the history buttons first
@@ -347,10 +341,6 @@ export const EntityEditor = forwardRef<EntityEditorHandle, EntityEditorProps>(fu
       let saved: DnD5eEntityDetails;
       if (acknowledged?.id === id && acknowledged.signature === signature) {
         saved = acknowledged.entity;
-      } else if (ownSave) {
-        saved = await ownSave(id, checked.value);
-        acknowledged = { id, signature, entity: saved };
-        dispatch({ type: "acknowledge", snapshot: { draft: current.draft, modes: current.modes } });
       } else {
         saved = await update.mutateAsync({
           id,
@@ -361,7 +351,7 @@ export const EntityEditor = forwardRef<EntityEditorHandle, EntityEditorProps>(fu
         acknowledged = { id, signature, entity: saved };
         dispatch({ type: "acknowledge", snapshot: { draft: current.draft, modes: current.modes } });
       }
-      const settings = ownSave ? undefined : changedSettings(current.base.draft.settings ?? undefined, draft.settings ?? undefined);
+      const settings = changedSettings(current.base.draft.settings ?? undefined, draft.settings ?? undefined);
       if (settings) {
         try {
           const stored = await patchSettings.mutateAsync({ id, patch: settings });
@@ -416,7 +406,7 @@ export const EntityEditor = forwardRef<EntityEditorHandle, EntityEditorProps>(fu
   };
 
   const name = entity.name;
-  const imported = entity.imported && state.target !== "new" && !ownSave;
+  const imported = entity.imported && state.target !== "new";
   const changes = state.history.past.length;
 
   return (
@@ -434,7 +424,6 @@ export const EntityEditor = forwardRef<EntityEditorHandle, EntityEditorProps>(fu
         <EntitySheet
           entity={sheetEntity}
           notice={notice}
-          settingsEditable={!ownSave}
           renderEditHeading={title => (
             <>
               <SheetEditorToolbar

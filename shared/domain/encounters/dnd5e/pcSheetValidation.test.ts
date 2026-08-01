@@ -35,6 +35,12 @@ describe("PC sheet write decoding", () => {
     expect(validatePcBuildSave({ ...save, build: { ...build, features } })).toMatchObject({ ok: true });
   });
 
+  test("keeps each Play choice by its entry key", () => {
+    const playChoices = { actions: { "spell:book:shield": true, dagger: false }, limitedUses: { slots: false } };
+    expect(validatePcBuildSave({ ...save, build: { ...build, playChoices } }))
+      .toMatchObject({ ok: true, value: { build: { playChoices } } });
+  });
+
   test.each([
     ["expectedRevision", { ...save, expectedRevision: undefined }],
     ["build.classes.0.hitDie", { ...save, build: { ...build, classes: [{ ...wizard, hitDie: 7 }] } }],
@@ -53,6 +59,10 @@ describe("PC sheet write decoding", () => {
       id: "acolyte", name: "Acolyte", source: { name: "Acolyte" }, category: "background", paragraphs: [],
       choices: [{ key: "scores", distribution: [2, 1], selections: [{ key: "int", label: "Int", weight: 0 }] }],
     }] } }],
+    ["build.playChoices.actions.dagger", { ...save, build: { ...build, playChoices: { actions: { dagger: "yes" } } } }],
+    ["build.playChoices.limitedUses", { ...save, build: { ...build, playChoices: {
+      limitedUses: Object.fromEntries(Array.from({ length: PC_LIMITS.entries + 1 }, (_, at) => [`pool-${at}`, true])),
+    } } }],
   ] as const)("reports malformed build data at %s", (path, body) => {
     expect(validatePcBuildSave(body)).toMatchObject({ ok: false, issues: [{ path }] });
   });

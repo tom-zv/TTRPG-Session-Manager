@@ -1,7 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { PlayerCharacterInput } from "shared/domain/encounters/dnd5e/playerCharacter.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
-import type { UpdateEntityRequest } from "shared/domain/encounters/dnd5e/entityValidation.js";
 import { MyCharacterApi } from "../myCharacterApi.js";
 import { MY_CHARACTER_KEYS } from "./myCharacterKeys.js";
 import { invalidatePcSheetsForEntity } from "./usePcSheet.js";
@@ -50,10 +49,4 @@ function useMyCharacterWrite<V>(userId: number, campaignId: number, write: (vari
 /** A new character from the on-ramp form. */
 export function useCreateMyCharacter(userId: number, campaignId: number) {
   return useMyCharacterWrite(userId, campaignId, (input: PlayerCharacterInput) => MyCharacterApi.create(campaignId, input));
-}
-
-/** A sheet edit of one of the player's characters. */
-export function useUpdateMyCharacter(userId: number, campaignId: number) {
-  return useMyCharacterWrite(userId, campaignId, ({ id, data }: { id: number; data: UpdateEntityRequest }) =>
-    MyCharacterApi.update(campaignId, id, data));
 }

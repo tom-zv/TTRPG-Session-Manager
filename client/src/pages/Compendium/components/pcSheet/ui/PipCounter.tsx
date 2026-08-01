@@ -6,9 +6,13 @@ import { describeCounter, ResourceCounter, type ResourceCounterProps } from "../
 import { useCommand } from "../useCommand.js";
 import styles from "./SheetPrimitives.module.css";
 
-type PipCounterProps = ResourceCounterProps & { maxPips?: number };
+type PipCounterProps = ResourceCounterProps & {
+  maxPips?: number;
+  /** Name over detail on the left, pips on the right. */
+  inline?: boolean;
+};
 
-export function PipCounter({ maxPips = 8, ...props }: PipCounterProps) {
+export function PipCounter({ maxPips = 8, inline = false, ...props }: PipCounterProps) {
   const { label, detail, hideLabel, read, spend, restore } = props;
   const { sheet, context } = usePcSheetAdapter();
   const command = useCommand();
@@ -46,8 +50,8 @@ export function PipCounter({ maxPips = 8, ...props }: PipCounterProps) {
   };
 
   return (
-    <div className={styles.pipCounter}>
-      <div ref={controls} role="group" aria-label={label} tabIndex={-1}>
+    <div className={styles.pipCounter} data-inline={inline || undefined}>
+      <div ref={controls} className={styles.pipGroup} role="group" aria-label={label} tabIndex={-1}>
         {showPips ? (
           <>
             {!hideLabel && (

@@ -495,6 +495,7 @@ export function validatePcBuild(build: PcBuild): PcFieldIssue[] {
   }
   for (const attack of build.attacks) {
     const roll = attack.roll;
+    if (attack.grantId !== undefined && !grants.has(attack.grantId)) issue("attacks.grantId", "Unknown feature.");
     if (roll.kind === "spell" && !build.spellSources.some(source => source.id === roll.sourceId && source.spells.some(spell => spell.id === roll.spellId))) {
       issue("attacks.roll", "An attack refers to an unavailable spell.");
     }

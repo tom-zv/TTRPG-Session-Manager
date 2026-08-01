@@ -12,7 +12,6 @@ import { reconcileItemWrite } from "./itemCache.js";
 import { PC_SHEET_KEYS } from "./pcSheetKeys.js";
 import { reconcileSpellWrite } from "./spellCache.js";
 import { useSaveInventory } from "./useInventoryQueries.js";
-import { useUpdateMyCharacter } from "./useMyCharacterQueries.js";
 import { refreshPcSheet, usePcSheet } from "./usePcSheet.js";
 
 const viewer = { userId: 2, isGm: false, campaignId: 1 };
@@ -279,12 +278,11 @@ describe("PC sheet scoped data", () => {
   });
 
   test.each([
-    { write: "legacy player save", path: "/api/dnd5e/entities/mine/:id", revisions: { build: 4, play: 13, inventory: 2 } },
     { write: "inventory save", path: "/api/dnd5e/entities/:id/inventory", revisions: { build: 3, play: 12, inventory: 3 } },
     { write: "GM editor save", path: "/api/dnd5e/entities/:id", revisions: { build: 4, play: 13, inventory: 2 } },
   ])("$write refreshes the edited character's open sheet only", async ({ write, path, revisions }) => {
     const isInventory = write === "inventory save";
-    const scopedViewer = { ...viewer, isGm: write !== "legacy player save" };
+    const scopedViewer = { ...viewer, isGm: true };
     const otherId = entityId + 1;
     const other = reprojectSheet(nerisVoss, { entity: { ...nerisVoss.entity, templateId: otherId } });
     const edited = isInventory
@@ -311,7 +309,6 @@ describe("PC sheet scoped data", () => {
     const { result } = renderHookWithProviders(() => ({
       sheet: usePcSheet(scopedViewer, entityId),
       other: usePcSheet(scopedViewer, otherId),
-      legacySave: useUpdateMyCharacter(viewer.userId, viewer.campaignId),
       inventorySave: useSaveInventory(entityId),
       gmSave: useUpdateDnD5eEntity(),
     }));
@@ -323,10 +320,8 @@ describe("PC sheet scoped data", () => {
           scope: { viewer: scopedViewer, isCurrent: () => true },
           replacement: { expectedRevision: 2, items: edited.inventory.items },
         });
-      } else if (scopedViewer.isGm) {
-        await result.current.gmSave.mutateAsync({ id: entityId, campaignId: viewer.campaignId, data: { hp: 42 } });
       } else {
-        await result.current.legacySave.mutateAsync({ id: entityId, data: { hp: 42 } });
+        await result.current.gmSave.mutateAsync({ id: entityId, campaignId: viewer.campaignId, data: { hp: 42 } });
       }
     });
     await waitFor(() => expect(result.current.sheet.data?.revisions).toEqual(revisions));

@@ -1,6 +1,5 @@
 import type { PcAbility, PcCalculatedModifier, PcRank, PcSkill } from "shared/DTO/pcSheets/types.js";
 import { PC_SKILL_ABILITIES } from "shared/domain/encounters/dnd5e/pcSheet.js";
-import { MicroBadge } from "../ui/MicroBadge.js";
 import { SheetPreview } from "./SheetPreview.js";
 import { usePcSheetAdapter } from "../adapter.js";
 import styles from "./PlayTab.module.css";
@@ -45,35 +44,48 @@ export function RankLegend() {
   );
 }
 
-/** Six hero ability cards: top label + raw score, center modifier, bottom Save strip. */
+/**
+ * One column per ability: name, modifier, score, then its saving throw. The saves share one row
+ * under a single "Saving throws" heading, so no cell repeats the word.
+ */
 export function AbilitiesAndSaves() {
   const { sheet } = usePcSheetAdapter();
   const { abilities, saves } = sheet.calculated;
   return (
-    <ul className={styles.abilityGrid}>
-      {ABILITY_ORDER.map(ability => {
-        const save = saves[ability];
-        const proficient = save.rank !== "none";
-        return (
-          <li key={ability} className={styles.abilityTile}>
-            <div className={styles.abilityTop}>
-              <abbr title={ABILITY_NAMES[ability]} className={styles.abilityName}>{ability.toUpperCase()}</abbr>
-              <span className={styles.abilityRaw} aria-label={`${ABILITY_NAMES[ability]} score ${abilities[ability].score}`}>
-                {abilities[ability].score}
-              </span>
-            </div>
-            <strong className={styles.abilityMod}>{formatModifier(abilities[ability].modifier)}</strong>
-            <div className={styles.abilitySave} data-proficient={proficient || undefined}>
-              <span className={styles.abilitySaveLabel}>
-                <RankMark rank={save.rank} />
-                Save
-              </span>
-              <span className={styles.abilitySaveTotal}>{formatModifier(save.total)}</span>
-            </div>
-          </li>
-        );
-      })}
-    </ul>
+    <table className={styles.abilityTable}>
+      <thead>
+        <tr>
+          {ABILITY_ORDER.map(ability => (
+            <th key={ability} scope="col" className={styles.abilityName}><abbr title={ABILITY_NAMES[ability]}>{ability.toUpperCase()}</abbr></th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          {ABILITY_ORDER.map(ability => <td key={ability} className={styles.abilityMod}>{formatModifier(abilities[ability].modifier)}</td>)}
+        </tr>
+        <tr>
+          {ABILITY_ORDER.map(ability => (
+            <td key={ability} className={styles.abilityScore}><span><span className="visually-hidden">Score </span>{abilities[ability].score}</span></td>
+          ))}
+        </tr>
+      </tbody>
+      <tbody>
+        <tr>
+          <th scope="rowgroup" colSpan={ABILITY_ORDER.length} className={styles.savesHeading}><span>Saving throws</span></th>
+        </tr>
+        <tr>
+          {ABILITY_ORDER.map(ability => {
+            const save = saves[ability];
+            return (
+              <td key={ability} className={styles.abilitySave} data-proficient={save.rank !== "none" || undefined}>
+                {save.rank !== "none" && <RankMark rank={save.rank} />} {formatModifier(save.total)}
+              </td>
+            );
+          })}
+        </tr>
+      </tbody>
+    </table>
   );
 }
 
@@ -114,45 +126,92 @@ function ModifierExplanation({ title, value }: { title: string; value: PcCalcula
 
 const isTrained = (rank: PcRank) => rank === "proficient" || rank === "expertise";
 
-/** Skills with ability badge, total and rank mark; each opens its derivation (surfaces U4 item 2). */
-export function SkillList({ proficientOnly = false }: { proficientOnly?: boolean }) {
+export type SkillView = "all" | "ability" | "proficient";
+
+function SkillRow({ skill, showAbility }: { skill: PcSkill; showAbility: boolean }) {
   const { sheet } = usePcSheetAdapter();
-  const { skills, customSkills } = sheet.calculated;
-  const visible = proficientOnly
+  const value = sheet.calculated.skills[skill];
+  const name = skillName(skill);
+  const trained = isTrained(value.rank);
+  return (
+    <li className={styles.skillRow} data-trained={trained || undefined} data-rank={value.rank} data-grouped={!showAbility || undefined}>
+      <SheetPreview
+        label={`${name} ${formatModifier(value.total)}`}
+        closeLabel={`Close ${name}`}
+        preview={<ModifierExplanation title={name} value={value} />}
+      >
+        <RankMark rank={value.rank} />
+        <span className={styles.skillName}>{name}</span>
+        {showAbility
+          ? <span className={styles.skillAbility}>{value.ability.toUpperCase()}</span>
+          : <span className="visually-hidden">{ABILITY_NAMES[value.ability]}</span>}
+        <span className={styles.skillTotal}>{formatModifier(value.total)}</span>
+      </SheetPreview>
+    </li>
+  );
+}
+
+/**
+ * Two by two, so the headings of a row line up: the short physical groups stacked beside Wisdom,
+ * then Intelligence beside Charisma.
+ */
+const SKILL_GROUP_CELLS: PcAbility[][] = [["str", "dex", "con"], ["wis"], ["int"], ["cha"]];
+
+/** Skills under the ability each one uses on this sheet (an override moves it), with that modifier. */
+function SkillsByAbility() {
+  const { sheet } = usePcSheetAdapter();
+  const { skills, abilities } = sheet.calculated;
+  return (
+    <div className={styles.skillGroups}>
+      {SKILL_GROUP_CELLS.map(cell => (
+        <div key={cell[0]} className={styles.skillGroupCell}>
+          {cell.map(ability => {
+            const grouped = SKILL_ORDER.filter(skill => skills[skill].ability === ability);
+            if (grouped.length === 0) return null;
+            return (
+              <section key={ability} aria-label={`${ABILITY_NAMES[ability]} skills`}>
+                <h4 className={styles.skillGroupHeading}>
+                  <span>{ABILITY_NAMES[ability]}</span>
+                  <span className={styles.skillGroupMod}>{formatModifier(abilities[ability].modifier)}</span>
+                </h4>
+                <ul className={styles.skillList} data-grouped="true">
+                  {grouped.map(skill => <SkillRow key={skill} skill={skill} showAbility={false} />)}
+                </ul>
+              </section>
+            );
+          })}
+          {cell.includes("cha") && <CustomSkills />}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Stat-block skills outside the standard eighteen, as one line. */
+function CustomSkills() {
+  const { sheet } = usePcSheetAdapter();
+  const custom = Object.entries(sheet.calculated.customSkills);
+  if (custom.length === 0) return null;
+  return <p className={styles.customSkills}>Other: {custom.map(([name, total]) => `${name} ${total}`).join(", ")}</p>;
+}
+
+/** Skills with ability badge, total and rank mark; each opens its derivation (surfaces U4 item 2). */
+export function SkillList({ view = "all" }: { view?: SkillView }) {
+  const { sheet } = usePcSheetAdapter();
+  const { skills } = sheet.calculated;
+  const visible = view === "proficient"
     ? SKILL_ORDER.filter(skill => isTrained(skills[skill].rank))
     : SKILL_ORDER;
   return (
     <>
-      {visible.length === 0 ? (
+      {view === "ability" ? <SkillsByAbility /> : visible.length === 0 ? (
         <p className={styles.muted}>No proficient skills.</p>
       ) : (
         <ul className={styles.skillList}>
-          {visible.map(skill => {
-            const value = skills[skill];
-            const name = skillName(skill);
-            const trained = isTrained(value.rank);
-            return (
-              <li key={skill} className={styles.skillRow} data-trained={trained || undefined}>
-                <SheetPreview
-                  label={`${name} ${formatModifier(value.total)}`}
-                  closeLabel={`Close ${name}`}
-                  preview={<ModifierExplanation title={name} value={value} />}
-                >
-                  <RankMark rank={value.rank} />
-                  <span className={styles.skillName}>{name}</span>
-                  <MicroBadge tone="neutral">{value.ability.toUpperCase()}</MicroBadge>
-                  <span className={styles.skillTotal}>{formatModifier(value.total)}</span>
-                </SheetPreview>
-              </li>
-            );
-          })}
+          {visible.map(skill => <SkillRow key={skill} skill={skill} showAbility />)}
         </ul>
       )}
-      {Object.keys(customSkills).length > 0 && (
-        <p className={styles.muted}>
-          Other: {Object.entries(customSkills).map(([name, total]) => `${name} ${total}`).join(", ")}
-        </p>
-      )}
+      {view !== "ability" && <CustomSkills />}
     </>
   );
 }

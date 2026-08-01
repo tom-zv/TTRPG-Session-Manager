@@ -4,10 +4,10 @@ import type { ResourceConfig } from "./buildChanges.js";
 import styles from "./FeaturesTab.module.css";
 
 /** The form's draft: `null` means the grant tracks no uses. Capacity stays text until valid. */
-export type ResourceDraft = { capacity: string; recovery: ResourceConfig["recovery"]; pinned: boolean } | null;
+export type ResourceDraft = { capacity: string; recovery: ResourceConfig["recovery"] } | null;
 
 export const draftFromConfig = (config: ResourceConfig | undefined): ResourceDraft =>
-  config ? { capacity: String(config.capacity), recovery: config.recovery, pinned: config.pinned } : null;
+  config ? { capacity: String(config.capacity), recovery: config.recovery } : null;
 
 /** The config, `undefined` for no uses, or an error message for an invalid capacity. */
 export function resourceFromDraft(draft: ResourceDraft): ResourceConfig | undefined | { error: string } {
@@ -16,7 +16,7 @@ export function resourceFromDraft(draft: ResourceDraft): ResourceConfig | undefi
   if (draft.capacity.trim() === "" || !Number.isSafeInteger(capacity) || capacity < 1 || capacity > PC_LIMITS.charges) {
     return { error: `Uses must be a whole number from 1 to ${PC_LIMITS.charges}.` };
   }
-  return { capacity, recovery: draft.recovery, pinned: draft.pinned };
+  return { capacity, recovery: draft.recovery };
 }
 
 const RECOVERY_OPTIONS: { value: ResourceConfig["recovery"]; label: string }[] = [
@@ -33,7 +33,7 @@ type ResourceConfigFieldsProps = {
   disabled?: boolean;
 };
 
-/** Optional limited uses for a grant: capacity, recovery and whether Play shows the counter. */
+/** Optional limited uses for a grant: capacity and recovery. */
 export function ResourceConfigFields({ value, onChange, error, disabled }: ResourceConfigFieldsProps) {
   const capacityId = useId();
   const recoveryId = useId();
@@ -45,7 +45,7 @@ export function ResourceConfigFields({ value, onChange, error, disabled }: Resou
         <input
           type="checkbox"
           checked={value !== null}
-          onChange={event => onChange(event.target.checked ? { capacity: "1", recovery: "long", pinned: true } : null)}
+          onChange={event => onChange(event.target.checked ? { capacity: "1", recovery: "long" } : null)}
         />
         Track uses
       </label>
@@ -76,10 +76,6 @@ export function ResourceConfigFields({ value, onChange, error, disabled }: Resou
               {RECOVERY_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
             </select>
           </div>
-          <label className={styles.checkRow}>
-            <input type="checkbox" checked={value.pinned} onChange={event => onChange({ ...value, pinned: event.target.checked })} />
-            Show on Play
-          </label>
         </div>
       )}
       {error && <p id={errorId} className={styles.error}>{error}</p>}

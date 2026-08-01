@@ -53,7 +53,7 @@ test("two views show the same canonical counter and a stale spend reports confli
     user: gm, campaigns: [campaign],
   });
   const counters = async (name: string) =>
-    within(await within(screen.getByRole("region", { name })).findByRole("region", { name: "Limited uses" }));
+    within(await within(screen.getByRole("region", { name })).findByRole("region", { name: "Actions" }));
   const first = await counters("First view");
   const second = await counters("Second view");
   const spend = { name: "Spend one Magical Cunning use (pip 1)" };

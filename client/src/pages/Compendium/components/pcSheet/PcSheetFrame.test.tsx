@@ -74,7 +74,9 @@ describe("PcSheetFrame while bound to an encounter", () => {
     const status = screen.getByRole("list", { name: "Status" });
     expect(within(status).getByText("Concentrating")).toBeInTheDocument();
     expect(within(status).getByText("Reaction used")).toBeInTheDocument();
-    expect(screen.getByText("22 / 40")).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Hit points 22 / 40" })).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Change hit points" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Edit conditions" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /edit vitals/i })).not.toBeInTheDocument();
 
     const shortRest = screen.getByRole("button", { name: "Short rest" });
@@ -126,7 +128,7 @@ describe("PcSheetFrame play-state commands", () => {
     const vitals = screen.getByRole("dialog", { name: "Edit vitals" });
     expect(hp).toHaveAttribute("aria-expanded", "true");
     expect(hp).toHaveAttribute("aria-controls", vitals.id);
-    expect(within(vitals).getByLabelText("Amount")).toHaveFocus();
+    expect(within(vitals).getByLabelText("Current HP")).toHaveFocus();
 
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog", { name: "Edit vitals" })).not.toBeInTheDocument();
@@ -152,14 +154,14 @@ describe("PcSheetFrame play-state commands", () => {
     expect(screen.queryByRole("dialog", { name: "Edit experience points" })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: /edit vitals/i }));
-    const amount = within(screen.getByRole("dialog", { name: "Edit vitals" })).getByLabelText("Amount");
-    expect(amount).toHaveFocus();
+    const current = within(screen.getByRole("dialog", { name: "Edit vitals" })).getByLabelText("Current HP");
+    expect(current).toHaveFocus();
 
     const saved = reprojectSheet(nerisVoss, { play: { ...nerisVoss.play, xp: 14500 }, revisions: { ...nerisVoss.revisions, play: 13 } });
     await act(async () => pending.resolve({ kind: "ok", sheet: saved }));
     expect(screen.getByRole("button", { name: /experience 14,500 xp/i })).toBeInTheDocument();
     expect(screen.getByRole("dialog", { name: "Edit vitals" })).toBeInTheDocument();
-    expect(amount).toHaveFocus();
+    expect(current).toHaveFocus();
   });
 
   test("closing vitals leaves focus on a pressed control, or on HP when the press had no focus target", async () => {
@@ -192,20 +194,29 @@ describe("PcSheetFrame play-state commands", () => {
     expect(hp).not.toHaveFocus();
   });
 
-  test("the HP card reflects the health band", () => {
+  test("the HP line reflects the health band", () => {
     renderFrame({}, { sheet: reprojectSheet(nerisVoss, { currentHp: 10 }) });
-    const card = screen.getByText("Hit Points").parentElement;
-    expect(card).toHaveAttribute("data-health", "critical");
-    expect(card).toHaveAttribute("data-temp", "true");
+    const line = screen.getByRole("button", { name: /hit points 10 \/ 40/i }).parentElement;
+    expect(line).toHaveAttribute("data-health", "critical");
+  });
+
+  test("combat vitals only render on Play while rests stay in the persistent header", async () => {
+    const user = userEvent.setup();
+    renderFrame({ panels: { spells: <p>Spells panel</p> } });
+    expect(screen.getByRole("region", { name: "Combat vitals" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Short rest" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: "Spells" }));
+    expect(screen.queryByRole("region", { name: "Combat vitals" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Short rest" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Long rest" })).toBeInTheDocument();
   });
 
   test("healing outside a binding sends one HP command with build and play revisions", async () => {
     const user = userEvent.setup();
     const { recorder } = renderFrame();
-    await user.click(screen.getByRole("button", { name: /hit points 29 \/ 40 \+4 temp\. edit vitals/i }));
-    const vitals = screen.getByRole("dialog", { name: "Edit vitals" });
-    await user.type(within(vitals).getByLabelText("Amount"), "5");
-    await user.click(within(vitals).getByRole("button", { name: "Heal" }));
+    await user.type(screen.getByLabelText("Amount"), "5");
+    await user.click(screen.getByRole("button", { name: "Heal" }));
     await waitFor(() => expect(screen.getByRole("button", { name: /hit points 34 \/ 40/i })).toBeInTheDocument());
     expect(recorder.runs).toEqual([{ kind: "setHp", hp: 34, expected: { build: 3, play: 12 } }]);
   });
@@ -213,19 +224,19 @@ describe("PcSheetFrame play-state commands", () => {
   test("condition and exhaustion changes compare only the play revision", async () => {
     const user = userEvent.setup();
     const { recorder } = renderFrame();
-    await user.click(screen.getByRole("button", { name: /edit vitals/i }));
-    const vitals = screen.getByRole("dialog", { name: "Edit vitals" });
+    await user.click(screen.getByRole("button", { name: "Edit conditions" }));
+    const editor = screen.getByRole("dialog", { name: "Edit conditions" });
 
-    await user.type(within(vitals).getByLabelText("New condition"), "Poisoned");
-    await user.selectOptions(within(vitals).getByLabelText("Ends on"), "long");
-    await user.click(within(vitals).getByRole("button", { name: "Add condition" }));
+    await user.type(within(editor).getByLabelText("New condition"), "Poisoned");
+    await user.selectOptions(within(editor).getByLabelText("Ends on"), "long");
+    await user.click(within(editor).getByRole("button", { name: "Add condition" }));
     await waitFor(() => expect(within(screen.getByRole("list", { name: "Status" })).getByText("Poisoned")).toBeInTheDocument());
 
-    const exhaustion = within(vitals).getByLabelText("Exhaustion");
-    await user.click(within(vitals).getByRole("button", { name: "Increase Exhaustion" }));
-    await user.click(within(vitals).getByRole("button", { name: "Increase Exhaustion" }));
+    const exhaustion = within(editor).getByLabelText("Exhaustion");
+    await user.click(within(editor).getByRole("button", { name: "Increase Exhaustion" }));
+    await user.click(within(editor).getByRole("button", { name: "Increase Exhaustion" }));
     expect(exhaustion).toHaveValue("2");
-    await user.click(within(vitals).getByRole("button", { name: "Set exhaustion" }));
+    await user.click(within(editor).getByRole("button", { name: "Set exhaustion" }));
     await waitFor(() => expect(screen.getByText("Exhaustion 2")).toBeInTheDocument());
 
     expect(recorder.runs.map(run => [run.kind, run.expected])).toEqual([
@@ -271,8 +282,8 @@ describe("PcSheetFrame after an unconfirmed command (06-R1)", () => {
         return attempt === 1 ? { kind: "failed", message: "Network error.", retryable: true } : applyLocally(current, command);
       },
     });
-    // Magical Cunning is shown with its action and under Limited uses.
-    expect(restores()).toHaveLength(2);
+    // Magical Cunning's counter is shown once, with its action; Limited uses does not repeat it.
+    expect(restores()).toHaveLength(1);
     await user.click(restores()[0]);
     await screen.findByText("Network error.");
 
@@ -285,7 +296,7 @@ describe("PcSheetFrame after an unconfirmed command (06-R1)", () => {
     expect(recorder.runs).toHaveLength(1);
 
     await user.click(screen.getByRole("button", { name: "Refresh sheet" }));
-    await waitFor(() => expect(restores()[1]).toBeEnabled());
+    await waitFor(() => expect(restores()[0]).toBeEnabled());
     expect(refresh).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("button", { name: "Refresh sheet" })).not.toBeInTheDocument();
   });
@@ -308,79 +319,67 @@ describe("PcSheetFrame after an unconfirmed command (06-R1)", () => {
 });
 
 describe("PcSheetFrame vitals editor drafts (06-R5)", () => {
+  const withDamage = {
+    ...nerisVoss.context,
+    capabilities: { ...nerisVoss.context.capabilities, commands: [...nerisVoss.context.capabilities.commands, "damage" as const] },
+  };
+  const openVitals = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(screen.getByRole("button", { name: /edit vitals/i }));
+    return within(screen.getByRole("dialog", { name: "Edit vitals" }));
+  };
+
   test("untouched fields follow the canonical sheet; an explicit edit is kept", async () => {
     const user = userEvent.setup();
-    renderFrame({}, { sheet: reprojectSheet(nerisVoss, { context: {
-      ...nerisVoss.context,
-      capabilities: { ...nerisVoss.context.capabilities, commands: [...nerisVoss.context.capabilities.commands, "damage"] },
-    } }) });
-    await user.click(screen.getByRole("button", { name: /edit vitals/i }));
-    const vitals = screen.getByRole("dialog", { name: "Edit vitals" });
-    const temp = within(vitals).getByLabelText("Temporary HP");
-    expect(temp).toHaveValue("4");
-
-    await user.type(within(vitals).getByLabelText("Amount"), "1");
-    await user.click(within(vitals).getByRole("button", { name: "Damage" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: /hit points 29 \/ 40 \+3 temp/i })).toBeInTheDocument());
-    expect(temp).toHaveValue("3");
-
-    const exhaustion = within(vitals).getByLabelText("Exhaustion");
-    await user.clear(exhaustion);
-    await user.type(exhaustion, "2");
-    await user.type(within(vitals).getByLabelText("Amount"), "{Backspace}2");
-    await user.click(within(vitals).getByRole("button", { name: "Heal" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: /hit points 31 \/ 40/i })).toBeInTheDocument());
-    expect(exhaustion).toHaveValue("2");
+    const elsewhere = reprojectSheet(nerisVoss, {
+      currentHp: 20, play: { ...nerisVoss.play, tempHp: 1 }, revisions: { ...nerisVoss.revisions, play: 13 },
+    });
+    renderFrame({}, { run: () => ({ kind: "conflict", sheet: elsewhere, reason: "The character has changed." }) });
+    const vitals = await openVitals(user);
+    const temp = vitals.getByLabelText("Temporary HP");
+    expect(vitals.getByLabelText("Current HP")).toHaveValue("29");
+    await user.clear(temp);
+    await user.type(temp, "6");
+    await user.click(vitals.getByRole("button", { name: "Set temporary HP" }));
+    const note = await vitals.findByText(/changed elsewhere/i);
+    expect(note).toHaveTextContent("not applied");
+    expect(note).toHaveTextContent("Temporary HP: 1.");
+    expect(vitals.getByLabelText("Current HP")).toHaveValue("20");
+    expect(temp).toHaveValue("6");
   });
 
-  test("damage, temporary HP and condition removal each send one command", async () => {
+  test("damage, exact HP, temporary HP and condition removal each send one command", async () => {
     const user = userEvent.setup();
     const { recorder } = renderFrame({}, { sheet: reprojectSheet(nerisVoss, {
       play: { ...nerisVoss.play, conditions: [{ id: "poisoned" as PcConditionId, name: "Poisoned", expiresOn: "long" }] },
-      context: {
-        ...nerisVoss.context,
-        capabilities: { ...nerisVoss.context.capabilities, commands: [...nerisVoss.context.capabilities.commands, "damage"] },
-      },
+      context: withDamage,
     }) });
-    await user.click(screen.getByRole("button", { name: /edit vitals/i }));
-    const vitals = screen.getByRole("dialog", { name: "Edit vitals" });
-    await user.type(within(vitals).getByLabelText("Amount"), "6");
-    await user.click(within(vitals).getByRole("button", { name: "Damage" }));
-    await waitFor(() => expect(within(vitals).getByLabelText("Amount")).toHaveValue(null));
+    await user.type(screen.getByLabelText("Amount"), "6");
+    await user.click(screen.getByRole("button", { name: "Damage" }));
+    await waitFor(() => expect(screen.getByLabelText("Amount")).toHaveValue(null));
 
-    const temp = within(vitals).getByLabelText("Temporary HP");
+    const vitals = await openVitals(user);
+    const current = vitals.getByLabelText("Current HP");
+    expect(current).toHaveValue("27");
+    await user.clear(current);
+    await user.type(current, "12");
+    await user.click(vitals.getByRole("button", { name: "Set current HP" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /hit points 12 \/ 40/i })).toBeInTheDocument());
+    const temp = vitals.getByLabelText("Temporary HP");
     await user.clear(temp);
     await user.type(temp, "5");
-    await user.click(within(vitals).getByRole("button", { name: "Set temporary HP" }));
+    await user.click(vitals.getByRole("button", { name: "Set temporary HP" }));
     await waitFor(() => expect(screen.getByRole("button", { name: /\+5 temp/i })).toBeInTheDocument());
 
-    await user.click(within(vitals).getByRole("button", { name: "Remove Poisoned" }));
+    await user.click(screen.getByRole("button", { name: "Edit conditions" }));
+    await user.click(screen.getByRole("button", { name: "Remove Poisoned" }));
     await waitFor(() => expect(screen.queryByRole("list", { name: "Status" })).not.toBeInTheDocument());
 
     expect(recorder.runs).toEqual([
       { kind: "damage", amount: 6, expected: { build: 3, play: 12 } },
-      { kind: "setTempHp", hp: 5, expected: { play: 13 } },
-      { kind: "setConditions", conditions: [], expected: { play: 14 } },
+      { kind: "setHp", hp: 12, expected: { build: 3, play: 13 } },
+      { kind: "setTempHp", hp: 5, expected: { play: 14 } },
+      { kind: "setConditions", conditions: [], expected: { play: 15 } },
     ]);
-  });
-
-  test("a conflict refreshes an untouched exhaustion field to the returned value", async () => {
-    const user = userEvent.setup();
-    const elsewhere = reprojectSheet(nerisVoss, {
-      play: { ...nerisVoss.play, exhaustion: 3 }, revisions: { ...nerisVoss.revisions, play: 13 },
-    });
-    renderFrame({}, { run: () => ({ kind: "conflict", sheet: elsewhere, reason: "The character has changed." }) });
-    await user.click(screen.getByRole("button", { name: /edit vitals/i }));
-    const vitals = screen.getByRole("dialog", { name: "Edit vitals" });
-    const temp = within(vitals).getByLabelText("Temporary HP");
-    await user.clear(temp);
-    await user.type(temp, "6");
-    await user.click(within(vitals).getByRole("button", { name: "Set temporary HP" }));
-    const note = await within(vitals).findByText(/changed elsewhere/i);
-    expect(note).toHaveTextContent("not applied");
-    expect(note).toHaveTextContent("Temporary HP: 4.");
-    expect(within(vitals).getByLabelText("Exhaustion")).toHaveValue("3");
-    expect(temp).toHaveValue("6");
   });
 });
 
@@ -401,23 +400,23 @@ describe("PcSheetFrame previews in a narrow container (06-R6)", () => {
     const user = userEvent.setup();
     renderFrame({ layout: "compact" });
 
-    await user.click(screen.getByRole("button", { name: "Features & traits 9" }));
-    const name = screen.getByRole("button", { name: "Fey Ancestry" });
+    await user.click(screen.getByRole("button", { name: "Features 6" }));
+    const name = screen.getByRole("button", { name: "Potent Cantrip" });
     await user.click(name);
-    const panel = screen.getByRole("dialog", { name: "Fey Ancestry" });
+    const panel = screen.getByRole("dialog", { name: "Potent Cantrip" });
     expect(panel).toHaveAttribute("data-presentation", "panel");
     expect(panel.style.left).toBe("700px");
     expect(panel.style.width).toBe("320px");
     expect(panel.style.bottom).toBe("0px");
-    expect(panel).toHaveTextContent("You have Advantage on saving throws you make to avoid or end the Charmed condition.");
+    expect(panel).toHaveTextContent("Damaging cantrips deal half damage on a miss or a successful save.");
 
-    await user.click(within(panel).getByRole("button", { name: "Close Fey Ancestry" }));
-    expect(screen.queryByRole("dialog", { name: "Fey Ancestry" })).not.toBeInTheDocument();
+    await user.click(within(panel).getByRole("button", { name: "Close Potent Cantrip" }));
+    expect(screen.queryByRole("dialog", { name: "Potent Cantrip" })).not.toBeInTheDocument();
     expect(name).toHaveFocus();
 
     await user.click(name);
     await user.keyboard("{Escape}");
-    expect(screen.queryByRole("dialog", { name: "Fey Ancestry" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Potent Cantrip" })).not.toBeInTheDocument();
     expect(name).toHaveFocus();
   });
 
@@ -436,7 +435,7 @@ describe("PcSheetFrame previews in a narrow container (06-R6)", () => {
     sheetBox(rect(0, 0, 1200, 900));
     const user = userEvent.setup();
     renderFrame();
-    await user.click(within(screen.getByRole("region", { name: "Features & traits" })).getByRole("button", { name: "Fey Ancestry" }));
-    expect(screen.getByRole("dialog", { name: "Fey Ancestry" })).not.toHaveAttribute("data-presentation", "panel");
+    await user.click(within(screen.getByRole("region", { name: "Features" })).getByRole("button", { name: "Potent Cantrip" }));
+    expect(screen.getByRole("dialog", { name: "Potent Cantrip" })).not.toHaveAttribute("data-presentation", "panel");
   });
 });

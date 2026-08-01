@@ -462,3 +462,37 @@ test("tabbing through untouched skill and save adjustment steppers keeps the bui
   expect(saves[0]?.build.saves.str).toBeUndefined();
   confirm.mockRestore();
 });
+
+test("Basics and defenses save as stat-block fields, and only the edited ones are sent", async () => {
+  const user = userEvent.setup();
+  const path = `/api/dnd5e/entities/${nerisVoss.entity.templateId}/pc-sheet`;
+  const saves: PcBuildSave[] = [];
+  server.use(
+    http.get(path, () => json(nerisVoss)),
+    http.put(`${path}/build`, async ({ request }) => {
+      saves.push(await request.json() as PcBuildSave);
+      return json(nerisVoss);
+    }),
+  );
+  openHost(nerisVoss.entity.templateId);
+  const form = within(await screen.findByRole("form", { name: "Edit build" }));
+  const maxHp = form.getByLabelText("Maximum HP");
+  await user.clear(maxHp);
+  await user.type(maxHp, "46");
+  await user.type(form.getByLabelText("Fly speed"), "30");
+  await user.type(form.getByLabelText("Armor Class"), "17");
+  const resistances = form.getByLabelText("Resistances");
+  await user.clear(resistances);
+  await user.type(resistances, "fire, cold (while raging, unarmored)");
+  await waitFor(() => expect(form.getByRole("button", { name: "Save" })).toBeEnabled());
+  await user.click(form.getByRole("button", { name: "Save" }));
+
+  await waitFor(() => expect(saves).toHaveLength(1));
+  expect(saves[0].entity).toEqual({
+    abilityScores: nerisVoss.entity.abilityScores,
+    hp: 46,
+    speeds: { ...nerisVoss.entity.speeds, fly: 30 },
+    resistances: [{ damageType: "fire" }, { damageType: "cold", conditionNote: "while raging, unarmored" }],
+  });
+  expect(saves[0].build.armor).toEqual({ ...nerisVoss.build.armor, manual: 17 });
+});

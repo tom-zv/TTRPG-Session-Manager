@@ -61,13 +61,14 @@ beforeEach(() => {
   fakeSocket("/encounter").autoAck(PcSheetSocketEvents.WATCH, () => ({ success: true }));
 });
 
-test("the GM gets a PC sheet and keeps a stat block for NPCs", async () => {
+test("the GM gets a PC sheet that edits the build, and keeps a stat block for NPCs", async () => {
   const user = userEvent.setup();
   const reads = serveCharacters();
   renderCompendium(url, true);
-  expect(await within(within(await sheet()).getByRole("region", { name: "Limited uses" })).findByRole("button", { name: "Restore one Magical Cunning use (pip 1)" })).toBeVisible();
+  expect(await within(within(await sheet()).getByRole("region", { name: "Actions" })).findByRole("button", { name: "Restore one Magical Cunning use (pip 1)" })).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Actions for Neris Voss" }));
-  expect(screen.getByRole("menuitem", { name: "Edit stat block" })).toBeVisible();
+  expect(screen.getByRole("menuitem", { name: "Edit build" })).toBeVisible();
+  expect(screen.queryByRole("menuitem", { name: /^Edit$|stat block/ })).not.toBeInTheDocument();
   expect(screen.getByRole("menuitem", { name: "Hide from players in this campaign" })).toBeVisible();
   await go(`/compendium?entity=${npc.templateId}`);
   expect(await screen.findByRole("article", { name: npc.name })).toHaveTextContent("CR");
@@ -87,7 +88,7 @@ test("Browse uses the reference reader and an explicit private link switches dir
   expect(screen.getByRole("button", { name: "My characters" })).toHaveAttribute("aria-pressed", "true");
   expect(screen.getByRole("tab", { name: "Play" })).toHaveAttribute("aria-selected", "true");
   await userEvent.click(screen.getByRole("button", { name: "Actions for Neris Voss" }));
-  expect(screen.getByRole("menuitem", { name: "Edit stat block" })).toBeVisible();
+  expect(screen.getByRole("menuitem", { name: "Edit build" })).toBeVisible();
   expect(screen.queryByRole("menuitem", { name: /hide/i })).not.toBeInTheDocument();
   expect(reads).toContain(pcId);
 });
@@ -142,51 +143,6 @@ test.each([true, false])("an option deep link opens the Options reader with auth
   expect(screen.getByRole("tab", { name: "Options" })).toHaveAttribute("aria-selected", "true");
   expect(screen.getByRole("button", { name: /Arcane Studies.*Feat/i })).toHaveAttribute("aria-current", "true");
   expect(Boolean(screen.queryByRole("button", { name: "New option" }))).toBe(isGm);
-});
-
-test("the GM saves a legacy stat block through its existing PUT and the PC reader reloads the result", async () => {
-  const user = userEvent.setup();
-  let canonical = legacyPc;
-  const reads = serveCharacters(id => id === legacyPc.entity.templateId ? canonical : undefined);
-  const puts: unknown[] = [];
-  server.use(http.put(`/api/dnd5e/entities/${legacyPc.entity.templateId}`, async ({ request }) => {
-    const body = await request.json() as { data: Partial<DnD5eEntityDetails> };
-    puts.push(body);
-    canonical = { ...legacyPc, entity: { ...legacyPc.entity, ...body.data }, revisions: { ...legacyPc.revisions, build: 1 } };
-    return json({ entity: canonical.entity });
-  }));
-  renderCompendium(`/compendium?entity=${legacyPc.entity.templateId}`, true);
-  expect(await sheet(legacyPc.entity.name)).toBeVisible();
-  await user.click(screen.getByRole("button", { name: "Actions for Old Bram" }));
-  expect(screen.getByRole("menuitem", { name: "Edit build" })).toBeVisible();
-  await user.click(screen.getByRole("menuitem", { name: "Edit stat block" }));
-  const editor = within(screen.getByLabelText("Entity details"));
-  await user.click(editor.getByRole("button", { name: "Edit Name, Old Bram" }));
-  await user.keyboard("Bram at the Ford{Enter}");
-  const beforeSave = reads.length;
-  await user.click(editor.getByRole("button", { name: "Save" }));
-  expect(await sheet("Bram at the Ford")).toBeVisible();
-  expect(puts).toEqual([{ data: expect.objectContaining({ name: "Bram at the Ford" }) }]);
-  expect(reads.length).toBeGreaterThan(beforeSave);
-});
-
-test("10-R2: closing the owner's narrow reader keeps an unsaved stat-block draft", async () => {
-  installMatchMedia(390, { pointer: "coarse" });
-  const user = userEvent.setup();
-  serveCharacters();
-  renderCompendium(`${url}&view=mine`, false);
-  const dialog = within(await screen.findByRole("dialog", { name: nerisVoss.entity.name }));
-  await user.click(await dialog.findByRole("button", { name: "Actions for Neris Voss" }));
-  await user.click(screen.getByRole("menuitem", { name: "Edit stat block" }));
-  await user.click(await dialog.findByRole("button", { name: "Edit Name, Neris Voss" }));
-  await user.keyboard("Neris the Bold{Enter}");
-  expect(await dialog.findByRole("button", { name: "Edit Name, Neris the Bold" })).toBeVisible();
-
-  await user.click(dialog.getByRole("button", { name: "Close" }));
-  // The reader stays on the editor, as before PC hosts: the editor's own Cancel or Save leaves it.
-  const reader = within(await screen.findByRole("dialog", { name: nerisVoss.entity.name }));
-  expect(await reader.findByRole("button", { name: "Edit Name, Neris the Bold" })).toBeVisible();
-  expect(reader.getByRole("button", { name: "Save" })).toBeVisible();
 });
 
 test("10-R3: a player's return to Options reads the catalog again and never shows a since-hidden option", async () => {
