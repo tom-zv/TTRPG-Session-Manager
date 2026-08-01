@@ -43,9 +43,9 @@ export function SheetSpellText({ spell }: { spell: PcSpellView }) {
     ? [details.castingTime, details.range, details.components, details.concentration ? `Concentration, ${details.duration}` : details.duration]
     : [];
   return (
-    <article className={styles.grantPreview}>
-      <header>
-        <strong>{spell.name}</strong>
+    <article className={`${styles.grantPreview} ${styles.grantPreviewCard}`}>
+      <header className={styles.grantPreviewHeader}>
+        <strong className={styles.grantPreviewName}>{spell.name}</strong>
         <span className={styles.muted}>{[spell.level === 0 ? "Cantrip" : `Level ${spell.level}`, source].filter(Boolean).join(" · ")}</span>
       </header>
       {facts.length > 0 && <p className={styles.muted}>{facts.filter(Boolean).join(" · ")}</p>}
@@ -57,11 +57,11 @@ export function SheetSpellText({ spell }: { spell: PcSpellView }) {
   );
 }
 
-/** A spell action's name with its rules preview: the catalog spell when available, else the sheet's text. */
-export function SpellActionName({ spell, children }: { spell: PcSpellView; children: ReactNode }) {
+/** A spell action's name with its rules preview: the catalog spell when available, else `fallback` or the sheet's text. */
+export function SpellActionName({ spell, children, fallback, preferSide }: { spell: PcSpellView; children: ReactNode; fallback?: ReactNode; preferSide?: boolean }) {
   const catalog = useContext(SpellCatalogContext)?.(spell);
   return (
-    <SheetPreview label={spell.name} closeLabel={`Close ${spell.name}`} prefetch={catalog?.prefetch} preview={catalog?.preview ?? <SheetSpellText spell={spell} />}>
+    <SheetPreview label={spell.name} closeLabel={`Close ${spell.name}`} prefetch={catalog?.prefetch} preferSide={preferSide} preview={catalog?.preview ?? fallback ?? <SheetSpellText spell={spell} />}>
       {children}
     </SheetPreview>
   );

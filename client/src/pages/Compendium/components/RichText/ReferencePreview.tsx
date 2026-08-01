@@ -27,13 +27,15 @@ type ReferencePreviewProps = {
   children: React.ReactNode;
   /** The preview's content, rendered only while it is open; useClosePreview closes it. */
   preview: React.ReactNode;
+  /** Prefer opening beside the anchor's row when horizontal space allows. */
+  preferSide?: boolean;
 };
 
 /**
  * A mention with a preview. Hover (after a short delay) or keyboard focus shows it; click,
  * Enter or a tap pins it until Escape, a click outside or its close button.
  */
-export const ReferencePreview: React.FC<ReferencePreviewProps> = ({ label, closeLabel, prefetch, children, preview }) => {
+export const ReferencePreview: React.FC<ReferencePreviewProps> = ({ label, closeLabel, prefetch, children, preview, preferSide }) => {
   const popoverId = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
@@ -129,6 +131,7 @@ export const ReferencePreview: React.FC<ReferencePreviewProps> = ({ label, close
           id={popoverId}
           label={label}
           anchorRef={triggerRef}
+          preferSide={preferSide}
           onClose={close}
           onPointerEnter={cancelClose}
           onPointerLeave={scheduleClose}

@@ -45,6 +45,7 @@ type SheetPreviewProps = {
   label: string;
   closeLabel: string;
   prefetch?: () => void;
+  preferSide?: boolean;
   children: ReactNode;
   preview: ReactNode;
 };
@@ -54,10 +55,10 @@ type SheetPreviewProps = {
  * `ReferencePreview`. In a narrower sheet the same content opens as a panel along the bottom of the
  * sheet's visible area, with the same open and close behaviour.
  */
-export function SheetPreview({ prefetch = () => {}, ...props }: SheetPreviewProps) {
+export function SheetPreview({ prefetch = () => {}, preferSide, ...props }: SheetPreviewProps) {
   const container = useContext(PcSheetContainerContext);
   if (container?.narrow) return <PanelPreview {...props} prefetch={prefetch} containerRef={container.ref} />;
-  return <ReferencePreview {...props} prefetch={prefetch} />;
+  return <ReferencePreview {...props} prefetch={prefetch} preferSide={preferSide} />;
 }
 
 // One panel at a time across sheets on the page.
@@ -66,7 +67,7 @@ let closeActivePanel: (() => void) | null = null;
 type Mode = "closed" | "peek" | "pinned";
 type Placement = { left: number; width: number; bottom: number; maxHeight: number };
 
-function PanelPreview({ label, closeLabel, prefetch, children, preview, containerRef }: Required<Omit<SheetPreviewProps, "children" | "preview">> & {
+function PanelPreview({ label, closeLabel, prefetch, children, preview, containerRef }: Required<Omit<SheetPreviewProps, "children" | "preview" | "preferSide">> & {
   children: ReactNode; preview: ReactNode; containerRef: RefObject<HTMLElement | null>;
 }) {
   const panelId = useId();

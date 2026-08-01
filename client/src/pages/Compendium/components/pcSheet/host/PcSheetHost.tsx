@@ -167,7 +167,7 @@ export function PcSheetHost(props: PcSheetHostProps) {
                     panels={{
                       spells: <>
                         <SpellsTab layout={layout} focus={spellFocus} />
-                        {!!adapter.sheet.entity.spellcasting?.length && (
+                        {adapter.sheet.build.spellSources.length === 0 && !!adapter.sheet.entity.spellcasting?.length && (
                           <section aria-label="Stat-block spells">
                             <EntityEntrySections entity={adapter.sheet.entity} kinds={["spellcasting"]} />
                           </section>

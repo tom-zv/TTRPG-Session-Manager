@@ -64,33 +64,59 @@ describe("Spellcasting sources", () => {
     expect(screen.getByText("No spellcasting recorded.")).toBeInTheDocument();
   });
 
-  test("the toolbar is one row: search, the filter chips for the levels present, and Edit spells", () => {
+  test("the toolbar is one row: search, view/sort controls, and Edit spells (no filter chips)", () => {
     renderSpells();
     const toolbar = screen.getByRole("searchbox", { name: "Search spells" }).parentElement!;
-    const chips = within(screen.getByRole("group", { name: "Spell filters" }));
-    expect(chips.getAllByRole("button").map(chip => chip.textContent)).toEqual(["All", "Prepared", "Ritual", "Cantrips", "Level 1", "Level 2"]);
-    expect(chips.getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "true");
+    const views = within(screen.getByRole("group", { name: "Spell view" }));
+    expect(views.getAllByRole("button").map(button => button.textContent)).toEqual(["By status", "By level"]);
+    expect(views.getByRole("button", { name: "By status" })).toHaveAttribute("aria-pressed", "true");
+    const sorts = within(screen.getByRole("group", { name: "Spell sort" }));
+    expect(sorts.getAllByRole("button").map(button => button.textContent)).toEqual(["Level", "A–Z"]);
+    expect(sorts.getByRole("button", { name: "Level" })).toHaveAttribute("aria-pressed", "true");
     expect(toolbar).toContainElement(screen.getByRole("button", { name: "Edit spells" }));
-    // The old stacked Show select is gone.
-    expect(screen.queryByRole("combobox", { name: "Show" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Spell filters" })).not.toBeInTheDocument();
   });
 
-  test("the Ritual chip keeps ritual spells only", async () => {
+  test("By status sorts by level (A–Z within) or strictly A–Z", async () => {
     const user = userEvent.setup();
     renderSpells();
-    await user.click(screen.getByRole("button", { name: "Ritual" }));
-    expect(screen.getByRole("button", { name: "Ritual" })).toHaveAttribute("aria-pressed", "true");
-    expect(within(block("Wizard")).getByRole("button", { name: "Detect Magic" })).toBeInTheDocument();
-    expect(within(block("Wizard")).queryByRole("button", { name: "Shield" })).not.toBeInTheDocument();
-    expect(within(block("Magic Initiate (Wizard)")).getByRole("button", { name: "Find Familiar" })).toBeInTheDocument();
+    const preparedNames = () => within(block("Wizard"))
+      .getByRole("heading", { name: "Prepared" })
+      .nextElementSibling!
+      .querySelectorAll("li[data-spell] button[aria-expanded]");
+    // Default "Level": Level 1 (Burning Hands, Detect Magic, Shield), then Level 2 (Misty Step).
+    expect([...preparedNames()].map(button => button.textContent)).toEqual(["Burning Hands", "Detect Magic", "Shield", "Misty Step"]);
+    await user.click(screen.getByRole("button", { name: "A–Z" }));
+    expect([...preparedNames()].map(button => button.textContent)).toEqual(["Burning Hands", "Detect Magic", "Misty Step", "Shield"]);
   });
 
-  test("a level chip and the search box narrow together", async () => {
+  test("By level groups spells into collapsible level sections sorted A–Z", async () => {
     const user = userEvent.setup();
     renderSpells();
-    await user.click(screen.getByRole("button", { name: "Level 1" }));
-    expect(within(block("Wizard")).getByRole("button", { name: "Shield" })).toBeInTheDocument();
-    expect(within(block("Wizard")).queryByRole("button", { name: "Fire Bolt" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "By level" }));
+    expect(screen.queryByRole("group", { name: "Spell sort" })).not.toBeInTheDocument();
+    const wizard = block("Wizard");
+    const level1Toggle = within(wizard).getByRole("button", { name: /Level 1/ });
+    expect(level1Toggle).toHaveAttribute("aria-expanded", "true");
+    expect(within(wizard).getByRole("button", { name: "Shield" })).toBeInTheDocument();
+    await user.click(level1Toggle);
+    expect(level1Toggle).toHaveAttribute("aria-expanded", "false");
+    expect(within(wizard).queryByRole("button", { name: "Shield" })).not.toBeInTheDocument();
+  });
+
+  test("unprepared ritual spells label their cast action Ritual while prepared spells use Cast", () => {
+    const unpreparedRitual = reprojectSheet(spellHeavyNeris, {
+      play: { ...spellHeavyNeris.play, preparedSpellIds: [NERIS_IDS.shield, NERIS_IDS.burningHands] },
+    });
+    renderSpells(unpreparedRitual);
+    const wizard = block("Wizard");
+    expect(within(wizard).getByRole("button", { name: "Cast Detect Magic as ritual" })).toHaveTextContent(/^Ritual$/);
+    expect(within(wizard).getByRole("button", { name: "Cast Shield" })).toHaveTextContent(/^Cast$/);
+  });
+
+  test("the search box narrows across sources", async () => {
+    const user = userEvent.setup();
+    renderSpells();
     await user.type(screen.getByRole("searchbox", { name: "Search spells" }), "burn");
     expect(within(block("Wizard")).getByRole("button", { name: "Burning Hands" })).toBeInTheDocument();
     expect(within(block("Wizard")).queryByRole("button", { name: "Shield" })).not.toBeInTheDocument();
@@ -136,7 +162,8 @@ describe("Focus and deep links", () => {
     renderSheet(<PcCatalogAdapterContext.Provider value={catalog.adapter}><DeepLink /></PcCatalogAdapterContext.Provider>, {
       sheet: nerisVoss, providers: { user: testUser(), campaigns: [testCampaign()] },
     });
-    await user.click(screen.getByRole("button", { name: "Ritual" }));
+    await user.click(screen.getByRole("button", { name: "By level" }));
+    await user.click(within(block("Wizard")).getByRole("button", { name: /Level 1/ }));
     await user.type(screen.getByRole("searchbox", { name: "Search spells" }), "detect");
     expect(within(block("Wizard")).queryByRole("button", { name: "Shield" })).not.toBeInTheDocument();
 
@@ -236,6 +263,21 @@ describe("Preparation", () => {
     expect(screen.getByRole("checkbox", { name: "Prepare Shield" })).toBeEnabled();
   });
 
+  test("non-spellbook preparable spells group under Unprepared rather than Spellbook", () => {
+    const paladin = reprojectSheet(spellHeavyNeris, {
+      build: {
+        ...spellHeavyNeris.build,
+        spellSources: spellHeavyNeris.build.spellSources.map(source => (source.id === NERIS_IDS.wizardSource
+          ? { ...source, origin: { name: "Paladin" }, spells: source.spells.map(spell => ({ ...spell, inSpellbook: false })) }
+          : source)),
+      },
+    });
+    renderSpells(paladin);
+    const paladinBlock = block("Paladin");
+    expect(within(paladinBlock).getByRole("heading", { name: "Unprepared" })).toBeInTheDocument();
+    expect(within(paladinBlock).queryByRole("heading", { name: "Spellbook" })).not.toBeInTheDocument();
+  });
+
   test("unpreparing sends one setPrepared command with the build and play revisions", async () => {
     const user = userEvent.setup();
     const { recorder } = renderSpells(spellHeavyNeris);
@@ -259,19 +301,15 @@ describe("Editing the spell list", () => {
   async function addSpells(user: ReturnType<typeof userEvent.setup>) {
     await user.click(screen.getByRole("button", { name: "Edit spells" }));
     const editor = screen.getByRole("region", { name: "Edit spell list" });
-    // A catalog spell under the Wizard source.
-    await user.click(within(editor).getByRole("button", { name: "Add spell to Wizard" }));
+    // A catalog spell under the Wizard source (Wizard defaults to Can be prepared + In spellbook).
+    await user.click(within(editor).getByRole("button", { name: "Add catalog spell to Wizard" }));
     await pickCatalogSpell(user, editor, "chromatic", /Chromatic Orb/);
-    await user.selectOptions(within(editor).getByRole("combobox", { name: "Availability" }), "Can be prepared");
-    await user.click(within(editor).getByRole("checkbox", { name: "In spellbook" }));
     await user.click(within(editor).getByRole("button", { name: "Add to list" }));
-    // A manual spell under the Warlock source, through the advanced details.
-    await user.click(within(editor).getByRole("button", { name: "Add spell to Warlock" }));
-    expect(within(editor).queryByRole("textbox", { name: "Spell name" })).not.toBeInTheDocument();
-    await user.click(within(editor).getByRole("button", { name: "Custom / advanced details" }));
+    // A custom spell under the Warlock source through the dedicated Custom flow.
+    await user.click(within(editor).getByRole("button", { name: "Add custom spell to Warlock" }));
     await user.type(within(editor).getByRole("textbox", { name: "Spell name" }), "Ink Lash");
     await user.type(within(editor).getByRole("textbox", { name: /Rules text/ }), "A whip of ink strikes one creature.");
-    await user.click(within(editor).getByRole("button", { name: "Add to list" }));
+    await user.click(within(editor).getByRole("button", { name: "Add custom spell" }));
     return editor;
   }
 
@@ -448,11 +486,11 @@ describe("Editing the spell list", () => {
     const { recorder } = renderSpells(spellHeavyNeris);
     await user.click(screen.getByRole("button", { name: "Edit spells" }));
     const editor = screen.getByRole("region", { name: "Edit spell list" });
-    await user.click(within(editor).getByRole("button", { name: "Add spell to Wizard" }));
+    await user.click(within(editor).getByRole("button", { name: "Add catalog spell to Wizard" }));
     await pickCatalogSpell(user, editor, "chromatic", /Chromatic Orb/);
     await user.click(within(editor).getByRole("button", { name: "Add to list" }));
     await user.click(within(editor).getByRole("button", { name: "Edit Sleep" }));
-    await user.click(within(editor).getAllByRole("checkbox", { name: "Ritual" })[0]);
+    await user.click(within(editor).getAllByRole("checkbox", { name: "Ritual" }).at(-1)!);
     await user.click(within(editor).getByRole("button", { name: "Apply" }));
     await user.click(within(editor).getByRole("button", { name: "Save spell list" }));
 
@@ -481,25 +519,20 @@ describe("Editing the spell list", () => {
     expect(names).toEqual(nerisVoss.build.attacks.map(attack => attack.name).filter(name => name !== "Fire Bolt"));
   });
 
-  test("the quick search offers only what the catalog seam returns, and picking one shows it before it is added", async () => {
+  test("the catalog flow searches the catalog seam and shows the picked spell before adding", async () => {
     const user = userEvent.setup();
     const { catalog } = renderSpells();
     await user.click(screen.getByRole("button", { name: "Edit spells" }));
     const editor = screen.getByRole("region", { name: "Edit spell list" });
     expect(within(editor).queryByRole("combobox", { name: "Find a catalog spell" })).not.toBeInTheDocument();
-    await user.click(within(editor).getByRole("button", { name: "Add spell to Wizard" }));
+    await user.click(within(editor).getByRole("button", { name: "Add catalog spell to Wizard" }));
     const search = within(editor).getByRole("combobox", { name: "Find a catalog spell" });
     expect(search).toHaveFocus();
     await user.type(search, "chromatic");
     await user.click(await within(editor).findByRole("option", { name: /Chromatic Orb/ }));
     expect(catalog.calls.spellSearches.length).toBeGreaterThan(0);
     expect(search).toHaveValue("");
-    expect(within(editor).getByText("Catalog")).toBeInTheDocument();
     expect(within(editor).getByText("Chromatic Orb")).toBeInTheDocument();
-    // The advanced fields hold the picked spell's printing and stay hidden until asked for.
-    expect(within(editor).queryByRole("textbox", { name: "Book" })).not.toBeInTheDocument();
-    await user.click(within(editor).getByRole("button", { name: "Custom / advanced details" }));
-    expect(within(editor).getByRole("textbox", { name: "Book" })).toHaveValue("XPHB");
     expect(within(editor).getByRole("combobox", { name: "Free casts from" })).toBeInTheDocument();
   });
 
@@ -511,11 +544,11 @@ describe("Editing the spell list", () => {
     await user.click(within(editor).getByRole("button", { name: "+ Add custom source" }));
     await user.type(within(editor).getByRole("textbox", { name: "Custom source name" }), "Ring of Sparks");
     await user.selectOptions(within(editor).getByRole("combobox", { name: "Casting ability" }), "CHA");
-    await user.click(within(editor).getByRole("button", { name: "Custom / advanced details" }));
+    await user.click(within(within(editor).getByRole("group", { name: "Add mode" })).getByRole("button", { name: "Custom" }));
     await user.type(within(editor).getByRole("textbox", { name: "Spell name" }), "Spark");
-    await user.click(within(editor).getByRole("button", { name: "Add to list" }));
+    await user.click(within(editor).getByRole("button", { name: "Add custom spell" }));
     expect(within(editor).getByRole("heading", { name: "Ring of Sparks" })).toBeInTheDocument();
-    expect(within(editor).getByRole("group", { name: "Add a spell to Ring of Sparks" })).toBeInTheDocument();
+    expect(within(editor).getByRole("group", { name: "Add a custom spell to Ring of Sparks" })).toBeInTheDocument();
     await user.click(within(editor).getByRole("button", { name: "Save spell list" }));
 
     expect(recorder.saves).toHaveLength(1);
@@ -532,18 +565,32 @@ describe("Editing the spell list", () => {
     expect(recorder.saves).toHaveLength(1);
   });
 
-  test("Done adding discards a hidden homebrew draft, so a later catalog pick keeps its own rules text", async () => {
+  test("a custom spell saves its casting time into details", async () => {
     const user = userEvent.setup();
     const { recorder } = renderSpells();
     await user.click(screen.getByRole("button", { name: "Edit spells" }));
     const editor = screen.getByRole("region", { name: "Edit spell list" });
-    await user.click(within(editor).getByRole("button", { name: "Add spell to Wizard" }));
-    await user.click(within(editor).getByRole("button", { name: "Custom / advanced details" }));
+    await user.click(within(editor).getByRole("button", { name: "Add custom spell to Warlock" }));
+    await user.type(within(editor).getByRole("textbox", { name: "Spell name" }), "Quick Ward");
+    await user.type(within(editor).getByRole("textbox", { name: "Casting time" }), "1 reaction");
+    await user.click(within(editor).getByRole("button", { name: "Add custom spell" }));
+    await user.click(within(editor).getByRole("button", { name: "Save spell list" }));
+
+    const warlock = recorder.saves[0].build.spellSources.find(source => source.id === NERIS_IDS.warlockSource);
+    expect(warlock?.spells.at(-1)).toMatchObject({ name: "Quick Ward", details: { castingTime: "1 reaction" } });
+  });
+
+  test("Done adding discards an abandoned custom draft, so a later catalog pick keeps its own rules text", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderSpells();
+    await user.click(screen.getByRole("button", { name: "Edit spells" }));
+    const editor = screen.getByRole("region", { name: "Edit spell list" });
+    await user.click(within(editor).getByRole("button", { name: "Add custom spell to Wizard" }));
     await user.type(within(editor).getByRole("textbox", { name: "Spell name" }), "Ink Lash");
     await user.type(within(editor).getByRole("textbox", { name: /Rules text/ }), "Abandoned homebrew text.");
     await user.click(within(editor).getByRole("button", { name: "Done adding" }));
 
-    await user.click(within(editor).getByRole("button", { name: "Add spell to Wizard" }));
+    await user.click(within(editor).getByRole("button", { name: "Add catalog spell to Wizard" }));
     await pickCatalogSpell(user, editor, "chromatic", /Chromatic Orb/);
     await user.click(within(editor).getByRole("button", { name: "Add to list" }));
     await user.click(within(editor).getByRole("button", { name: "Save spell list" }));
@@ -553,19 +600,33 @@ describe("Editing the spell list", () => {
   });
 });
 
-describe("Level filter after editing", () => {
-  test("removing the last spell of the active level falls back to All", async () => {
+describe("Quick add and editor organization", () => {
+  test("Quick add (+) opens a non-modal search popover and adds a catalog spell in one save with spellbook defaults", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderSpells();
+    await user.click(within(block("Wizard")).getByRole("button", { name: "Quick add spell to Wizard" }));
+    const popover = screen.getByRole("dialog", { name: "Add spell to Wizard" });
+    const search = within(popover).getByRole("searchbox", { name: "Search catalog to add to Wizard" });
+    await user.type(search, "chromatic");
+    await user.click(await within(popover).findByRole("option", { name: /Chromatic Orb/ }));
+
+    expect(await within(popover).findByText("Added Chromatic Orb")).toBeInTheDocument();
+    expect(recorder.saves).toHaveLength(1);
+    const wizard = recorder.saves[0].build.spellSources.find(source => source.id === NERIS_IDS.wizardSource);
+    expect(wizard?.spells.at(-1)).toMatchObject({
+      name: "Chromatic Orb", source: "XPHB", level: 1, availability: "preparable", inSpellbook: true,
+    });
+  });
+
+  test("Edit spells sections spells by level and filters them with its search input", async () => {
     const user = userEvent.setup();
     renderSpells();
-    await user.click(screen.getByRole("button", { name: "Level 2" }));
     await user.click(screen.getByRole("button", { name: "Edit spells" }));
     const editor = screen.getByRole("region", { name: "Edit spell list" });
-    await user.click(within(editor).getByRole("button", { name: "Remove Misty Step" }));
-    await user.click(within(editor).getByRole("button", { name: "Save spell list" }));
-
-    const chips = await screen.findByRole("group", { name: "Spell filters" });
-    expect(within(chips).queryByRole("button", { name: "Level 2" })).not.toBeInTheDocument();
-    expect(within(chips).getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "true");
-    expect(screen.queryByText("No spells in this view.")).not.toBeInTheDocument();
+    expect(within(editor).getAllByRole("heading", { name: "Cantrips" }).length).toBeGreaterThan(0);
+    expect(within(editor).getAllByRole("heading", { name: "Level 1" }).length).toBeGreaterThan(0);
+    await user.type(within(editor).getByRole("searchbox", { name: "Filter spells in editor" }), "misty");
+    expect(within(editor).getByText("Misty Step")).toBeInTheDocument();
+    expect(within(editor).queryByText("Shield")).not.toBeInTheDocument();
   });
 });

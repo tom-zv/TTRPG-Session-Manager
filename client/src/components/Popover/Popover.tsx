@@ -5,7 +5,7 @@ import styles from "./Popover.module.css";
 const GAP = 6;
 const VIEWPORT_MARGIN = 8;
 
-type Placement = "below" | "above";
+type Placement = "below" | "above" | "left" | "right";
 type Position = { placement: Placement; top: number; left: number };
 
 type PopoverProps = {
@@ -14,6 +14,8 @@ type PopoverProps = {
   label: string;
   /** The element the popover points at. Clicks on it are not "outside". */
   anchorRef: RefObject<HTMLElement | null>;
+  /** Prefer placing beside the anchor's row (left or right) when space allows, keeping the column unobstructed. */
+  preferSide?: boolean;
   className?: string;
   /** `returnFocus` is true when the user closed it from the keyboard (Escape). */
   onClose: (returnFocus: boolean, outsideTarget?: Node) => void;
@@ -35,6 +37,7 @@ export const Popover: React.FC<PopoverProps> = ({
   id,
   label,
   anchorRef,
+  preferSide = false,
   className,
   onClose,
   onPointerEnter,
@@ -58,6 +61,24 @@ export const Popover: React.FC<PopoverProps> = ({
     const viewportWidth = document.documentElement.clientWidth;
     const viewportHeight = window.innerHeight;
 
+    if (preferSide) {
+      const rowRect = anchor.closest("li")?.getBoundingClientRect() ?? rect;
+      const sideGap = GAP + 4;
+      const fitsLeft = rowRect.left - sideGap - width >= VIEWPORT_MARGIN;
+      const fitsRight = rowRect.right + sideGap + width <= viewportWidth - VIEWPORT_MARGIN;
+      const preferLeft = (rowRect.left + rowRect.right) / 2 > viewportWidth / 2;
+      const side: "left" | "right" | null = preferLeft
+        ? (fitsLeft ? "left" : fitsRight ? "right" : null)
+        : (fitsRight ? "right" : fitsLeft ? "left" : null);
+      if (side) {
+        const left = side === "left" ? rowRect.left - sideGap - width : rowRect.right + sideGap;
+        const maxTop = viewportHeight - height - VIEWPORT_MARGIN;
+        const top = Math.max(VIEWPORT_MARGIN, Math.min(rowRect.top - 6, maxTop));
+        setPosition({ placement: side, top, left });
+        return;
+      }
+    }
+
     const fitsBelow = rect.bottom + GAP + height <= viewportHeight - VIEWPORT_MARGIN;
     const fitsAbove = rect.top - GAP - height >= VIEWPORT_MARGIN;
     const placement: Placement = fitsBelow || !fitsAbove ? "below" : "above";
@@ -68,7 +89,7 @@ export const Popover: React.FC<PopoverProps> = ({
     const left = Math.max(VIEWPORT_MARGIN, Math.min(rect.left, maxLeft));
 
     setPosition({ placement, top: Math.max(VIEWPORT_MARGIN, top), left });
-  }, [anchorRef]);
+  }, [anchorRef, preferSide]);
 
   // Measure before the first paint so the panel never flashes in the wrong place. Until then it is
   // transparent rather than `visibility: hidden`, so a control inside can already take focus.

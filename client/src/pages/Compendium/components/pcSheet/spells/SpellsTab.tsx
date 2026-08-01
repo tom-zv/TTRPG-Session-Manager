@@ -10,34 +10,37 @@ import { usePcSheetFrameState } from "../PcSheetFrame.js";
 import { formatModifier } from "../play/AbilitiesAndSkills.js";
 import { recoveryLabel } from "../play/PlayTab.js";
 import { poolCounter } from "../play/ResourceCounter.js";
-import { SheetSpellText } from "../play/SpellActionPreview.js";
+import { SheetSpellText, SpellActionName } from "../play/SpellActionPreview.js";
 import { MicroBadge } from "../ui/MicroBadge.js";
 import { PipCounter } from "../ui/PipCounter.js";
 import { useCommand } from "../useCommand.js";
 import type { PcSheetLayout } from "../usePcSheetLayout.js";
 import { CastDialog, pcCastChoices } from "./CastDialog.js";
+import { QuickAddSpell } from "./QuickAddSpell.js";
 import { SpellListEditor } from "./SpellListEditor.js";
 import styles from "./SpellsTab.module.css";
 
-/** "All", "prepared", "ritual" or a spell level ("0" = cantrips). */
-export type SpellFilter = "all" | "prepared" | "ritual" | `${number}`;
+/** "status" splits ready vs Spellbook/Unprepared; "level" groups by collapsible spell levels. */
+export type SpellViewMode = "status" | "level";
+/** Ordering within status groups: by spell level (A–Z within) or strictly A–Z. */
+export type SpellSortMode = "level" | "name";
 
 export type SpellsTabProps = {
   layout: PcSheetLayout;
-  /** Opens this spell's detail; the key is `<sourceId>:<spellId>`. */
+  /** Scrolls to this spell's row and opens its preview popover; the key is `<sourceId>:<spellId>`. */
   focus?: { spellKey: string };
 };
 
 export const spellKey = (spell: Pick<PcSpellView, "sourceId" | "id">) => `${spell.sourceId}:${spell.id}`;
 
-const matchesFilter = (spell: PcSpellView, filter: SpellFilter) => {
-  if (filter === "all") return true;
-  if (filter === "prepared") return spell.prepared;
-  if (filter === "ritual") return spell.ritual === true;
-  return spell.level === Number(filter);
+const matchesSearch = (spell: PcSpellView, needle: string) => !needle || spell.name.toLowerCase().includes(needle);
+
+const compareSpells = (sort: SpellSortMode) => (a: PcSpellView, b: PcSpellView) => {
+  if (sort === "level" && a.level !== b.level) return a.level - b.level;
+  return a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
 };
 
-const matchesSearch = (spell: PcSpellView, needle: string) => !needle || spell.name.toLowerCase().includes(needle);
+const levelHeading = (level: number) => (level === 0 ? "Cantrips" : `Level ${level}`);
 
 /** A short marker; the full word stays in the accessible text and the tooltip. */
 function SpellMarker({ short, full, tone }: { short: string; full: string; tone?: "accent" | "info" | "success" }) {
@@ -48,8 +51,8 @@ function SpellMarker({ short, full, tone }: { short: string; full: string; tone?
   );
 }
 
-/** The catalog spell card when the visible index has this name (and book), else the sheet's own text. */
-function SpellDetail({ spell }: { spell: PcSpellView }) {
+/** Fallback preview when rendered without `CatalogSpellPreviews`: queries the catalog seam, else shows sheet text. */
+function SpellDetailFallback({ spell }: { spell: PcSpellView }) {
   const catalog = usePcCatalogAdapter();
   const search = catalog?.useSpellSearch({ q: spell.name, limit: 10 }, { enabled: !!catalog });
   const match = search?.data?.find(entry => entry.name.toLowerCase() === spell.name.toLowerCase() && (!spell.source || entry.source === spell.source));
@@ -58,20 +61,31 @@ function SpellDetail({ spell }: { spell: PcSpellView }) {
   return <SheetSpellText spell={spell} />;
 }
 
-function PrepareToggle({ spell, full, limitText }: { spell: PcSpellView; full: boolean; limitText: string }) {
+/**
+ * Quiet circular dot toggle (filled = prepared, hollow ring = unprepared) backed by a real
+ * checkbox for native keyboard and assistive-tech semantics without repeating "Prep" on every row.
+ */
+function PrepareToggle({ spell, full, limitId, limitText }: {
+  spell: PcSpellView; full: boolean; limitId?: string; limitText: string;
+}) {
   const { sheet, context } = usePcSheetAdapter();
   const command = useCommand();
-  const reasonId = useId();
   if (!spell.canPrepare || !canRun(context, "setPrepared")) return null;
   const blocked = !spell.prepared && full;
+  const tooltip = spell.prepared
+    ? `Unprepare ${spell.name}`
+    : blocked
+      ? `Limit reached (${limitText})`
+      : `Prepare ${spell.name}`;
   return (
     <span className={styles.prepare}>
-      <label className={styles.checkRow}>
+      <label className={styles.prepDot} data-prepared={spell.prepared || undefined} data-blocked={blocked || undefined} title={tooltip}>
         <input
           type="checkbox"
+          className={styles.prepInput}
           checked={spell.prepared}
           disabled={blocked || command.locked}
-          aria-describedby={blocked ? reasonId : undefined}
+          aria-describedby={blocked ? limitId : undefined}
           onChange={event => void command.submit(
             { kind: "setPrepared", sourceId: spell.sourceId, spellId: spell.id, prepared: event.target.checked, expected: { build: sheet.revisions.build, play: sheet.revisions.play } },
             {
@@ -80,53 +94,98 @@ function PrepareToggle({ spell, full, limitText }: { spell: PcSpellView; full: b
             },
           )}
         />
+        <span className={styles.prepCircle} aria-hidden="true" />
         <span className="visually-hidden">Prepare {spell.name}</span>
-        <span aria-hidden="true" className={styles.prepareLabel}>Prepared</span>
       </label>
-      {blocked && <span id={reasonId} className={styles.muted}>Limit reached ({limitText})</span>}
       <CommandNote command={command} />
     </span>
   );
 }
 
-function SpellRow({ spell, open, onToggle, full, limitText }: {
-  spell: PcSpellView; open: boolean; onToggle: () => void; full: boolean; limitText: string;
+function FreeCastInline({ spell }: { spell: PcSpellView }) {
+  const { sheet } = usePcSheetAdapter();
+  if (!spell.freeUsePoolId) return null;
+  const pool = sheet.calculated.pools.find(entry => entry.id === spell.freeUsePoolId);
+  const available = (pool?.current ?? 0) > 0;
+  return (
+    <span className={styles.freeCast} data-available={available || undefined}>
+      <span className={styles.freeLabel} aria-hidden="true">Free</span>
+      <PipCounter label={`${spell.name} free casts`} hideLabel {...poolCounter(spell.freeUsePoolId)} />
+    </span>
+  );
+}
+
+function SpellRow({ spell, full, limitId, limitText, showPrepColumn, showLevelTag, muteUnprepared }: {
+  spell: PcSpellView;
+  full: boolean;
+  limitId?: string;
+  limitText: string;
+  showPrepColumn: boolean;
+  showLevelTag: boolean;
+  muteUnprepared: boolean;
 }) {
   const { sheet, context } = usePcSheetAdapter();
   const castRef = useRef<HTMLButtonElement>(null);
   const [casting, setCasting] = useState(false);
-  const detailId = useId();
   // Offered when step 01's planner accepts some payment now (slot, Pact, free use, ritual or at will).
-  const canCast = useMemo(
-    () => canRun(context, "cast") && pcCastChoices(sheet, spell.sourceId, spell.id).length > 0,
+  const choices = useMemo(
+    () => (canRun(context, "cast") ? pcCastChoices(sheet, spell.sourceId, spell.id) : []),
     [context, sheet, spell.sourceId, spell.id],
   );
-  const Chevron = open ? MdExpandMore : MdChevronRight;
+  const canCast = choices.length > 0;
+  const ritualOnly = canCast && !spell.prepared && choices.every(choice => choice.payment.kind === "ritual");
+  const unprepared = spell.level > 0 && spell.availability === "preparable" && !spell.prepared;
+  const uncastableKnown = spell.level > 0 && spell.availability === "learned" && canRun(context, "cast") && !canCast;
+  const uncastableLabel = !spell.eligible ? "Reference" : "No slot";
+  const uncastableTitle = !spell.eligible
+    ? "Reference only — no casting resource on this source"
+    : `No level ${spell.level}+ spell slot remaining`;
   return (
-    <li className={styles.spellRow} data-spell={spellKey(spell)}>
+    <li
+      className={styles.spellRow}
+      data-spell={spellKey(spell)}
+      data-unprepared={(muteUnprepared && unprepared) || uncastableKnown || undefined}
+    >
       <div className={styles.spellLine}>
-        <button type="button" className={styles.spellName} aria-expanded={open} aria-controls={detailId} onClick={onToggle}>
-          <Chevron className={styles.chevron} aria-hidden="true" />
-          <span>{spell.name}</span>
-        </button>
+        <span className={styles.spellName}>
+          <SpellActionName spell={spell} fallback={<SpellDetailFallback spell={spell} />}>
+            {spell.name}
+          </SpellActionName>
+        </span>
         <span className={styles.markers}>
-          <span className={styles.muted}>{spell.level === 0 ? "Cantrip" : `Level ${spell.level}`}</span>
+          {showLevelTag && spell.level > 0 && <span className={styles.levelTag}>L{spell.level}</span>}
           {spell.details?.concentration && <SpellMarker short="C" full="Concentration" tone="info" />}
-          {spell.ritual && <SpellMarker short="R" full="Ritual" tone="accent" />}
-          {spell.availability === "alwaysPrepared" && <SpellMarker short="Always" full="Always prepared" tone="success" />}
-          {spell.inSpellbook && <SpellMarker short="Book" full="Spellbook" />}
+          {spell.ritual && <SpellMarker short="R" full="Ritual" />}
         </span>
         <span className={styles.spellActions}>
-          <PrepareToggle spell={spell} full={full} limitText={limitText} />
-          {canCast && (
-            <Button ref={castRef} size="sm" variant="primary" aria-label={`Cast ${spell.name}`} onClick={() => setCasting(true)}>Cast</Button>
+          <FreeCastInline spell={spell} />
+          {showPrepColumn && (
+            <span className={styles.prepSlot}>
+              {spell.canPrepare && canRun(context, "setPrepared") ? (
+                <PrepareToggle spell={spell} full={full} limitId={limitId} limitText={limitText} />
+              ) : spell.availability === "alwaysPrepared" ? (
+                <span className={styles.alwaysDot} title="Always prepared" aria-label="Always prepared" />
+              ) : null}
+            </span>
           )}
+          <span className={styles.castSlot}>
+            {canCast ? (
+              <button
+                ref={castRef}
+                type="button"
+                className={styles.castAction}
+                data-ritual={ritualOnly || undefined}
+                aria-label={ritualOnly ? `Cast ${spell.name} as ritual` : `Cast ${spell.name}`}
+                onClick={() => setCasting(true)}
+              >
+                {ritualOnly ? "Ritual" : "Cast"}
+              </button>
+            ) : uncastableKnown ? (
+              <span className={styles.uncastableCue} title={uncastableTitle}>{uncastableLabel}</span>
+            ) : null}
+          </span>
         </span>
       </div>
-      {spell.freeUsePoolId && (
-        <PipCounter label={`${spell.name} free casts`} {...poolCounter(spell.freeUsePoolId)} />
-      )}
-      <div id={detailId} hidden={!open}>{open && <SpellDetail spell={spell} />}</div>
       {canCast && (
         <CastDialog open={casting} sourceId={spell.sourceId} spellId={spell.id} onClose={() => setCasting(false)} returnFocusRef={castRef} />
       )}
@@ -134,19 +193,102 @@ function SpellRow({ spell, open, onToggle, full, limitText }: {
   );
 }
 
-const GROUPS: { label: string; test: (spell: PcSpellView) => boolean }[] = [
+const READY_GROUPS: { label: string; test: (spell: PcSpellView) => boolean }[] = [
   { label: "Cantrips", test: spell => spell.level === 0 },
   { label: "Always prepared", test: spell => spell.level > 0 && spell.availability === "alwaysPrepared" },
   { label: "Known", test: spell => spell.level > 0 && spell.availability === "learned" },
   { label: "Prepared", test: spell => spell.level > 0 && spell.availability === "preparable" && spell.prepared },
-  { label: "Spellbook", test: spell => spell.level > 0 && spell.availability === "preparable" && !spell.prepared },
 ];
 
-function SourceBlock({ source, spells, openKey, setOpenKey }: {
-  source: PcSpellSource; spells: PcSpellView[]; openKey: string | null; setOpenKey: (key: string | null) => void;
+const isUnprepared = (spell: PcSpellView) => spell.level > 0 && spell.availability === "preparable" && !spell.prepared;
+
+function SpellGroup({ label, entries, full, limitId, limitText, showPrepColumn, showLevelTag, muteUnprepared, collapsible, collapsed, onToggleCollapse }: {
+  label: string;
+  entries: PcSpellView[];
+  full: boolean;
+  limitId?: string;
+  limitText: string;
+  showPrepColumn: boolean;
+  showLevelTag: boolean;
+  muteUnprepared: boolean;
+  collapsible?: boolean;
+  collapsed?: boolean;
+  onToggleCollapse?: () => void;
+}) {
+  const listId = useId();
+  if (entries.length === 0) return null;
+  const Chevron = collapsed ? MdChevronRight : MdExpandMore;
+  return (
+    <div className={styles.group}>
+      {collapsible ? (
+        <h4 className={styles.subheading}>
+          <button
+            type="button"
+            className={styles.collapseHeading}
+            aria-expanded={!collapsed}
+            aria-controls={listId}
+            onClick={onToggleCollapse}
+          >
+            <Chevron className={styles.chevron} aria-hidden="true" />
+            <span>{label}</span>
+            <span className={styles.count}>{entries.length}</span>
+          </button>
+        </h4>
+      ) : (
+        <h4 className={styles.subheading}>{label}</h4>
+      )}
+      {!collapsed && (
+        <ul id={listId} className={styles.plainList}>
+          {entries.map(spell => (
+            <SpellRow
+              key={spellKey(spell)}
+              spell={spell}
+              full={full}
+              limitId={limitId}
+              limitText={limitText}
+              showPrepColumn={showPrepColumn}
+              showLevelTag={showLevelTag}
+              muteUnprepared={muteUnprepared}
+            />
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/** Splits level groups into a monotonic left prefix and right suffix minimizing height difference. */
+function splitGroupsMonotonic<T extends { entries: readonly unknown[] }>(groups: T[]): [T[], T[]] {
+  if (groups.length < 2) return [groups, []];
+  const weights = groups.map(group => group.entries.length + 1);
+  const total = weights.reduce((sum, weight) => sum + weight, 0);
+  let bestIndex = 1;
+  let bestDiff = Infinity;
+  let prefix = 0;
+  for (let index = 1; index < groups.length; index++) {
+    prefix += weights[index - 1];
+    const diff = Math.abs(prefix - (total - prefix));
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      bestIndex = index;
+    }
+  }
+  return [groups.slice(0, bestIndex), groups.slice(bestIndex)];
+}
+
+function SourceBlock({ source, spells, layout, view, sort, collapsedLevels, onToggleLevel, onOpenEditor }: {
+  source: PcSpellSource;
+  spells: PcSpellView[];
+  layout: PcSheetLayout;
+  view: SpellViewMode;
+  sort: SpellSortMode;
+  collapsedLevels: Record<string, boolean>;
+  onToggleLevel: (sectionKey: string) => void;
+  onOpenEditor: () => void;
 }) {
   const { sheet } = usePcSheetAdapter();
   const headingId = useId();
+  const limitId = useId();
   const all = sheet.calculated.spells.filter(spell => spell.sourceId === source.id);
   const sample = all[0];
   const ability = sample?.ability ?? source.ability;
@@ -154,38 +296,123 @@ function SourceBlock({ source, spells, openKey, setOpenKey }: {
   const preparable = all.some(spell => spell.canPrepare);
   const limitText = preparation ? `${preparation.count}${preparation.limit !== undefined ? ` / ${preparation.limit}` : ""} prepared` : "";
   const full = preparation?.limit !== undefined && preparation.count >= preparation.limit;
+  const comparator = compareSpells(sort);
+
+  const readyGroups = READY_GROUPS
+    .map(group => ({ label: group.label, entries: spells.filter(group.test).sort(comparator) }))
+    .filter(group => group.entries.length > 0);
+  const unprepared = spells.filter(isUnprepared).sort(comparator);
+  const unpreparedLabel = unprepared.some(spell => spell.inSpellbook) ? "Unprepared (Spellbook)" : "Unprepared";
+
+  const levelGroups = useMemo(() => {
+    const levels = [...new Set(spells.map(spell => spell.level))].sort((a, b) => a - b);
+    const byName = compareSpells("name");
+    return levels.map(level => ({
+      level,
+      sectionKey: `${source.id}:${level}`,
+      label: levelHeading(level),
+      entries: spells.filter(spell => spell.level === level).sort(byName),
+    }));
+  }, [source.id, spells]);
+
+  const splitStatus = view === "status" && layout === "wide" && readyGroups.length > 0 && unprepared.length > 0;
+  const splitLevels = view === "level" && layout === "wide" && levelGroups.length >= 2 && spells.length >= 8;
+  const split = splitStatus || splitLevels;
+  const [leftLevels, rightLevels] = splitLevels ? splitGroupsMonotonic(levelGroups) : [levelGroups, []];
+
   return (
-    <section className={styles.source} aria-labelledby={headingId}>
+    <section className={styles.source} data-split={split || undefined} aria-labelledby={headingId}>
       <header className={styles.sourceHeader}>
-        <h3 id={headingId} className={styles.sourceName}>{source.origin.name}</h3>
+        <div className={styles.sourceTitleRow}>
+          <h3 id={headingId} className={styles.sourceName}>{source.origin.name}</h3>
+          <QuickAddSpell source={source} onOpenEditor={onOpenEditor} />
+        </div>
         <dl className={styles.casting}>
           {ability && <div><dt>Ability</dt><dd>{ability.toUpperCase()}</dd></div>}
           {sample?.dc !== undefined && <div><dt>Save DC</dt><dd>{sample.dc}</dd></div>}
           {sample?.attack !== undefined && <div><dt>Spell attack</dt><dd>{formatModifier(sample.attack)}</dd></div>}
         </dl>
-        {preparable && preparation && <p className={styles.muted}>{limitText}</p>}
+        {preparable && preparation && (
+          <p className={styles.prepSummary} data-full={full || undefined}>
+            <span>{limitText}</span>
+            {full && <span id={limitId} className="visually-hidden">Limit reached ({limitText})</span>}
+          </p>
+        )}
       </header>
-      {spells.length === 0 ? <p className={styles.muted}>No spells in this view.</p> : GROUPS.map(group => {
-        const entries = spells.filter(group.test);
-        if (entries.length === 0) return null;
-        return (
-          <div key={group.label} className={styles.group}>
-            <h4 className={styles.subheading}>{group.label}</h4>
-            <ul className={styles.plainList}>
-              {entries.map(spell => (
-                <SpellRow
-                  key={spellKey(spell)}
-                  spell={spell}
-                  open={openKey === spellKey(spell)}
-                  onToggle={() => setOpenKey(openKey === spellKey(spell) ? null : spellKey(spell))}
+      {spells.length === 0 ? <p className={styles.muted}>No spells in this view.</p> : view === "level" ? (
+        <div className={styles.sourceBody} data-split={splitLevels || undefined}>
+          <div className={styles.sourceColumn}>
+            {leftLevels.map(group => (
+              <SpellGroup
+                key={group.sectionKey}
+                label={group.label}
+                entries={group.entries}
+                full={full}
+                limitId={full ? limitId : undefined}
+                limitText={limitText}
+                showPrepColumn={preparable}
+                showLevelTag={false}
+                muteUnprepared
+                collapsible
+                collapsed={Boolean(collapsedLevels[group.sectionKey])}
+                onToggleCollapse={() => onToggleLevel(group.sectionKey)}
+              />
+            ))}
+          </div>
+          {rightLevels.length > 0 && (
+            <div className={styles.sourceColumn}>
+              {rightLevels.map(group => (
+                <SpellGroup
+                  key={group.sectionKey}
+                  label={group.label}
+                  entries={group.entries}
                   full={full}
+                  limitId={full ? limitId : undefined}
                   limitText={limitText}
+                  showPrepColumn={preparable}
+                  showLevelTag={false}
+                  muteUnprepared
+                  collapsible
+                  collapsed={Boolean(collapsedLevels[group.sectionKey])}
+                  onToggleCollapse={() => onToggleLevel(group.sectionKey)}
                 />
               ))}
-            </ul>
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className={styles.sourceBody} data-split={splitStatus || undefined}>
+          <div className={styles.sourceColumn}>
+            {readyGroups.map(group => (
+              <SpellGroup
+                key={group.label}
+                label={group.label}
+                entries={group.entries}
+                full={full}
+                limitId={full ? limitId : undefined}
+                limitText={limitText}
+                showPrepColumn={preparable}
+                showLevelTag
+                muteUnprepared={false}
+              />
+            ))}
           </div>
-        );
-      })}
+          {unprepared.length > 0 && (
+            <div className={styles.sourceColumn}>
+              <SpellGroup
+                label={unpreparedLabel}
+                entries={unprepared}
+                full={full}
+                limitId={full ? limitId : undefined}
+                limitText={limitText}
+                showPrepColumn={preparable}
+                showLevelTag
+                muteUnprepared={false}
+              />
+            </div>
+          )}
+        </div>
+      )}
     </section>
   );
 }
@@ -194,44 +421,40 @@ function SourceBlock({ source, spells, openKey, setOpenKey }: {
 export function SpellsTab({ layout, focus }: SpellsTabProps) {
   const { sheet, context } = usePcSheetAdapter();
   const rootRef = useRef<HTMLDivElement>(null);
-  const [filter, setFilter] = usePcSheetFrameState<SpellFilter>("spells.filter", "all");
+  const [view, setView] = usePcSheetFrameState<SpellViewMode>("spells.view", "status");
+  const [sort, setSort] = usePcSheetFrameState<SpellSortMode>("spells.sort", "level");
   const [q, setQ] = usePcSheetFrameState("spells.q", "");
-  const [openKey, setOpenKey] = usePcSheetFrameState<string | null>("spells.open", null);
+  const [collapsedLevels, setCollapsedLevels] = usePcSheetFrameState<Record<string, boolean>>("spells.collapsed", {});
   const [editing, setEditing] = useState(false);
   const editRef = useRef<HTMLButtonElement>(null);
-  /** A requested spell to scroll to once its row is rendered (after the filter is reset). */
+  /** A requested spell to scroll to and preview once its row is rendered (after search/collapse reset). */
   const pendingScroll = useRef<string | null>(null);
   /** Return focus to Edit spells after the editor closes. */
   const restoreEditFocus = useRef(false);
   const slots = sheet.calculated.pools.filter(pool => pool.kind === "slot" || pool.kind === "pact");
-  const levels = [...new Set(sheet.calculated.spells.map(spell => spell.level))].sort((a, b) => a - b);
   const needle = q.trim().toLowerCase();
-  const chips: { value: SpellFilter; label: string }[] = [
-    { value: "all", label: "All" },
-    { value: "prepared", label: "Prepared" },
-    { value: "ritual", label: "Ritual" },
-    ...levels.map(level => ({ value: String(level) as SpellFilter, label: level === 0 ? "Cantrips" : `Level ${level}` })),
-  ];
-
-  // The active level chip vanishes with its last spell: show everything rather than an empty, unpressed view.
-  const activeFilter = chips.some(chip => chip.value === filter) ? filter : "all";
 
   useLayoutEffect(() => {
     if (!focus?.spellKey) return;
-    setFilter("all");
     setQ("");
-    setOpenKey(focus.spellKey);
+    const target = sheet.calculated.spells.find(spell => spellKey(spell) === focus.spellKey);
+    if (target) {
+      const sectionKey = `${target.sourceId}:${target.level}`;
+      if (collapsedLevels[sectionKey]) setCollapsedLevels({ ...collapsedLevels, [sectionKey]: false });
+    }
     pendingScroll.current = focus.spellKey;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per requested spell
   }, [focus?.spellKey]);
 
-  // Runs after every render: the row may mount only once the filter change has rendered.
+  // Runs after every render: the row may mount only once the search/collapse change has rendered.
   useLayoutEffect(() => {
     if (pendingScroll.current) {
-      const row = rootRef.current?.querySelector(`[data-spell="${CSS.escape(pendingScroll.current)}"]`);
+      const row = rootRef.current?.querySelector<HTMLElement>(`[data-spell="${CSS.escape(pendingScroll.current)}"]`);
       if (row) {
         pendingScroll.current = null;
         row.scrollIntoView?.({ block: "nearest" });
+        const trigger = row.querySelector<HTMLButtonElement>("button[aria-haspopup='dialog']");
+        if (trigger && trigger.getAttribute("aria-expanded") !== "true") trigger.click();
       }
     }
     if (restoreEditFocus.current && !editing) {
@@ -245,6 +468,9 @@ export function SpellsTab({ layout, focus }: SpellsTabProps) {
     setEditing(false);
   };
 
+  const toggleLevel = (sectionKey: string) =>
+    setCollapsedLevels({ ...collapsedLevels, [sectionKey]: !collapsedLevels[sectionKey] });
+
   return (
     <div ref={rootRef} className={styles.spells} data-layout={layout}>
       {slots.length > 0 && (
@@ -252,7 +478,7 @@ export function SpellsTab({ layout, focus }: SpellsTabProps) {
           <ul className={styles.slotList}>
             {slots.map(pool => (
               <li key={pool.id} className={styles.slotCard}>
-                <PipCounter label={pool.label} detail={recoveryLabel(pool.recovery)} {...poolCounter(pool.id)} />
+                <PipCounter inline label={pool.label} detail={recoveryLabel(pool.recovery)} {...poolCounter(pool.id)} />
               </li>
             ))}
           </ul>
@@ -268,21 +494,31 @@ export function SpellsTab({ layout, focus }: SpellsTabProps) {
             value={q}
             onChange={event => setQ(event.target.value)}
           />
-          <div className={styles.chips} role="group" aria-label="Spell filters">
-            {chips.map(chip => (
-              <button
-                key={chip.value}
-                type="button"
-                className={styles.chip}
-                aria-pressed={activeFilter === chip.value}
-                onClick={() => setFilter(chip.value)}
-              >
-                {chip.label}
+          <div className={styles.viewControls}>
+            <div className={styles.segmented} role="group" aria-label="Spell view">
+              <button type="button" className={styles.segment} aria-pressed={view === "status"} onClick={() => setView("status")}>
+                By status
               </button>
-            ))}
+              <button type="button" className={styles.segment} aria-pressed={view === "level"} onClick={() => setView("level")}>
+                By level
+              </button>
+            </div>
+            {view === "status" && (
+              <div className={styles.sortGroup}>
+                <span className={styles.controlLabel} aria-hidden="true">Sort</span>
+                <div className={styles.segmented} role="group" aria-label="Spell sort">
+                  <button type="button" className={styles.segment} aria-pressed={sort === "level"} onClick={() => setSort("level")}>
+                    Level
+                  </button>
+                  <button type="button" className={styles.segment} aria-pressed={sort === "name"} onClick={() => setSort("name")}>
+                    A–Z
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
           {context.capabilities.editBuild && (
-            <Button ref={editRef} size="sm" className={styles.editSpells} onClick={() => setEditing(true)}>Edit spells</Button>
+            <Button ref={editRef} size="sm" variant="ghost" className={styles.editSpells} onClick={() => setEditing(true)}>Edit spells</Button>
           )}
         </div>
       )}
@@ -293,9 +529,13 @@ export function SpellsTab({ layout, focus }: SpellsTabProps) {
             <SourceBlock
               key={source.id}
               source={source}
-              spells={sheet.calculated.spells.filter(spell => spell.sourceId === source.id && matchesFilter(spell, activeFilter) && matchesSearch(spell, needle))}
-              openKey={openKey}
-              setOpenKey={setOpenKey}
+              spells={sheet.calculated.spells.filter(spell => spell.sourceId === source.id && matchesSearch(spell, needle))}
+              layout={layout}
+              view={view}
+              sort={sort}
+              collapsedLevels={collapsedLevels}
+              onToggleLevel={toggleLevel}
+              onOpenEditor={() => setEditing(true)}
             />
           ))}
         </div>
