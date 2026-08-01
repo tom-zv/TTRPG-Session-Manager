@@ -173,19 +173,13 @@ export function PcSheetHost(props: PcSheetHostProps) {
                           </section>
                         )}
                       </>,
-                      features: <>
+                      features: (
                         <FeaturesTab
                           layout={layout}
                           focus={grant ? { grantId: grant } : undefined}
                           onFocusChange={focus => onTabChange("features", focus)}
                         />
-                        {!!adapter.sheet.legacyFeatures.length && (
-                          <details>
-                            <summary>Stat-block traits and actions</summary>
-                            <EntityEntrySections entity={adapter.sheet.entity} kinds={["trait", "action"]} />
-                          </details>
-                        )}
-                      </>,
+                      ),
                       gear: <GearTab layout={layout} inventoryEditor={(
                         <div inert={!canWrite}><InventorySection entityId={entityId} scope={scope} canEdit={canWrite} /></div>
                       )} />,

@@ -326,7 +326,7 @@ describe("GM authoring and visibility", () => {
     expect(within(options()).queryByRole("button", { name: /Sealed Rite/ })).not.toBeInTheDocument();
   });
 
-  test("create shows placement, editing homebrew does not, and imported rows cannot be edited", async () => {
+  test("create shows placement, editing homebrew does not, and editing an imported option saves a homebrew copy", async () => {
     const user = userEvent.setup();
     const { catalog } = renderLibrary({ catalog: { gm: true } });
     await user.click(screen.getByRole("button", { name: "New option" }));
@@ -346,7 +346,48 @@ describe("GM authoring and visibility", () => {
     await user.click(optionRow(/^Fighter/));
     expect(screen.getByRole("button", { name: "Copy Fighter" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Hide Fighter" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Edit Fighter" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Edit Fighter" }));
+    const customize = screen.getByRole("form", { name: "Edit Fighter" });
+    expect(within(customize).getByRole("note")).toHaveTextContent(/creates a homebrew copy of Fighter/);
+    const text = within(customize).getByRole("textbox", { name: "Section 1" });
+    await user.clear(text);
+    await user.type(text, "Our table's fighter.");
+    await user.click(within(customize).getByRole("button", { name: "Save as custom copy" }));
+    expect(catalog.calls.creates).toMatchObject([{ name: "Fighter", source: "homebrew", sections: [{ text: "Our table's fighter." }] }]);
+    expect(catalog.calls.updates).toHaveLength(1);
+    // The saved copy opens, not the original.
+    expect(await screen.findByRole("article", { name: "Fighter" })).toHaveTextContent("Our table's fighter.");
+  });
+
+  test("editing a stored choice keeps its key and the values that stay", async () => {
+    const user = userEvent.setup();
+    const authoring = {
+      kind: "feat" as const, name: "Toolhand", source: "homebrew", metadata: {}, sections: [{ text: "Pick a tool." }], references: [],
+      choices: [{ kind: "proficiency" as const, key: "tool", label: "Tool", count: 1, values: [{ value: "kit-1", label: "Kit (rope, hook)" }, { value: "kit-2", label: "Lute" }] }],
+    };
+    const { catalog } = renderLibrary({ catalog: { gm: true, options: [...catalogOptions(), {
+      ...authoring, id: 94, origin: "homebrew", placement: { campaignId: 1, hidden: false }, authoring,
+    }] } });
+    await user.click(optionRow(/Toolhand/));
+    await user.click(screen.getByRole("button", { name: "Edit Toolhand" }));
+    const choice = within(screen.getByRole("group", { name: "Choices" })).getByRole("listitem", { name: "Tool" });
+    await user.type(within(choice).getByRole("textbox", { name: "Values (one per line)" }), "{Backspace}e{Enter}Drum");
+    await user.click(screen.getByRole("button", { name: "Save option" }));
+    expect(catalog.calls.updates[0].input.choices).toEqual([{ ...authoring.choices[0], values: [...authoring.choices[0].values, { value: "drum", label: "Drum" }] }]);
+  });
+
+  test("canceling a changed option asks before dropping the edit", async () => {
+    const user = userEvent.setup();
+    renderLibrary({ catalog: { gm: true } });
+    await user.click(optionRow(/Cinder Ward/));
+    await user.click(screen.getByRole("button", { name: "Edit Cinder Ward" }));
+    await user.type(screen.getByRole("textbox", { name: "Name" }), "!");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await user.click(screen.getByRole("button", { name: "Keep editing" }));
+    expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Cinder Ward!");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await user.click(screen.getByRole("button", { name: "Discard changes" }));
+    expect(screen.getByRole("article", { name: "Cinder Ward" })).toBeInTheDocument();
   });
 
   test("Hide calls setVisibility once and the row follows the next search result, not a local flip", async () => {

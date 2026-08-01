@@ -1,6 +1,7 @@
 import type { CoreEncounter } from "../../domain/encounters/coreEncounter.js";
 import type { DnD5eEntityDetails, DnD5eEntityState, SpellEntry } from "../../domain/encounters/dnd5e/entity.js";
 import type { DnD5eInventoryEntry } from "../../domain/encounters/dnd5e/inventory.js";
+import type { PcCatalogKind, PcCatalogOrigin } from "../pcCatalog/types.js";
 
 type LocalId<Kind extends string> = string & { readonly pcIdKind: Kind };
 
@@ -77,11 +78,21 @@ export interface PcFeatureGrant {
   name: string;
   source: PcOrigin;
   category: "class" | "subclass" | "species" | "background" | "feat" | "item" | "other";
+  /** Rules or catalog level, which can be a class level. */
   level?: number;
+  /** The character level chosen for the Features timeline. */
+  acquiredAtLevel?: number;
+  /** Overrides automatic Combat maneuvers grouping when set. */
+  combatManeuver?: boolean;
   choices: PcFeatureChoice[];
   timing?: PcTiming;
   actionLabel?: string;
   paragraphs: string[];
+  /**
+   * The text as acquired, kept while `paragraphs` holds this character's custom version. A save sends
+   * it to change a catalog grant's text; without it the acquired text stays or comes back.
+   */
+  sourceParagraphs?: string[];
   poolIds?: PcPoolId[];
   pinned?: boolean;
 }
@@ -251,6 +262,8 @@ export interface PcBuild {
   /** Defaults to reducing exhaustion and clearing ordinary temporary HP on a long rest. */
   rest?: { keepExhaustion?: boolean; keepTempHp?: boolean };
   playChoices?: PcPlayChoices;
+  /** Overrides for reader rows, including stat-block entries and choices projected from a grant. */
+  featurePlacements?: { key: string; hidden?: boolean; level?: number }[];
 }
 
 export interface PcCondition {
@@ -381,6 +394,19 @@ export interface PcSheetContext {
   capabilities: { editBuild: boolean; commands: PcSheetCommandKind[]; liveActions: boolean };
 }
 
+export type PcSpecialFeatureFamily = "maneuver" | "invocation" | "metamagic";
+
+export interface PcFeatureCatalogEntry {
+  kind: PcCatalogKind;
+  origin: PcCatalogOrigin;
+  family?: PcSpecialFeatureFamily;
+  originFeat?: true;
+  /** Class levels attached to the source option's catalog choices. */
+  progression?: { key: string; level: number }[];
+  /** Visible fixed feat awards that already have a link in this build. */
+  grantedFeatIds?: PcCatalogOptionId[];
+}
+
 export interface PcSheet {
   entity: DnD5eEntityDetails;
   build: PcBuild;
@@ -391,6 +417,8 @@ export interface PcSheet {
   vitals: PcVitals;
   calculated: PcCalculatedSheet;
   legacyFeatures: PcFeatureGrant[];
+  /** Catalog metadata for visible options linked from this build. */
+  featureCatalog?: Partial<Record<PcCatalogOptionId, PcFeatureCatalogEntry>>;
 }
 
 export interface PcBuildSave {

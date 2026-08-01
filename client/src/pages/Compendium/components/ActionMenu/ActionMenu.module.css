@@ -65,6 +65,14 @@
   }
 }
 
+.sectionLabel {
+  padding: var(--spacing-xs) 0.9rem;
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+}
+
 .item {
   display: flex;
   align-items: center;

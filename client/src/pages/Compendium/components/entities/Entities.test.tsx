@@ -341,7 +341,7 @@ describe("GM entity browser", () => {
     expect(names()).toHaveLength(4);
   });
 
-  test("a PC opens its Play vitals, retains stat-block spells and traits, and shows Party only in the selected party", async () => {
+  test("a PC opens its Play vitals, reads legacy actions in Features, and shows Party only in the selected party", async () => {
     const user = userEvent.setup();
     serveCompendiumApi({});
     renderAs(gm, `/compendium?entity=${bram.templateId}`);
@@ -357,9 +357,10 @@ describe("GM entity browser", () => {
     await user.click(facts.getByRole("tab", { name: "Spells" }));
     expect(await facts.findByRole("button", { name: "Magic Missile" })).toBeVisible();
     await user.click(facts.getByRole("tab", { name: "Features" }));
-    expect(facts.queryByText("Longsword.")).not.toBeVisible();
-    await user.click(facts.getByText("Stat-block traits and actions"));
-    expect(await facts.findByText("Longsword.")).toBeVisible();
+    const features = within(facts.getByRole("list", { name: "Acquired features" }));
+    await user.click(features.getByRole("button", { name: "Longsword" }));
+    expect(within(screen.getByRole("dialog", { name: "Longsword" })).getByText("Melee attack.")).toBeVisible();
+    await user.keyboard("{Escape}");
 
     expect(option("Aria")).toHaveTextContent("Party");
     expect(option("Bram")).not.toHaveTextContent("Party");
@@ -1261,7 +1262,8 @@ describe("linked inventory", () => {
 
     const article = await within(await screen.findByLabelText("Character details")).findByRole("article", { name: "Aria character sheet" });
     let sheet = within(article);
-    await user.click(sheet.getByText("Stat-block traits and actions"));
+    await user.click(within(sheet.getByRole("list", { name: "Acquired features" })).getByRole("button", { name: "Strike" }));
+    await user.click(within(screen.getByRole("dialog", { name: "Strike" })).getByRole("button", { name: "Open full feature" }));
     expect(await sheet.findByRole("button", { name: "Wand" })).toBeVisible();
     expect(resolveRequests).toHaveLength(1);
 
@@ -1273,7 +1275,10 @@ describe("linked inventory", () => {
     await user.click(tab("Entities"));
 
     sheet = within(await within(details("Character details")).findByRole("article", { name: "Aria character sheet" }));
-    await user.click(sheet.getByText("Stat-block traits and actions"));
+    if (!sheet.queryByRole("article", { name: "Strike" })) {
+      await user.click(within(sheet.getByRole("list", { name: "Acquired features" })).getByRole("button", { name: "Strike" }));
+      await user.click(within(screen.getByRole("dialog", { name: "Strike" })).getByRole("button", { name: "Open full feature" }));
+    }
     expect(await sheet.findByText(/Swings a longsword or waves a Wand\./)).toBeVisible();
     expect(sheet.queryByRole("button", { name: "Wand" })).not.toBeInTheDocument();
     expect(sheet.queryByRole("button", { name: "longsword" })).not.toBeInTheDocument();

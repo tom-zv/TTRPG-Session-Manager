@@ -1,43 +1,46 @@
-import { useId, useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
+import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import type { PcFeatureGrant, PcGrantId } from "shared/DTO/pcSheets/types.js";
+import { FiArrowLeft, FiCheck, FiChevronDown, FiChevronRight, FiEye, FiMove, FiSearch, FiSliders } from "react-icons/fi";
+import { useDragSource } from "src/hooks/useDragSource.js";
+import { useDropTarget } from "src/hooks/useDropTarget.js";
+import { Popover } from "src/components/Popover/Popover.js";
+import { CommandNote } from "../CommandNote.js";
+import { placeFeature, readerPlacement, type PlacementChange } from "./featurePlacement.js";
 import { Button } from "src/components/Button/Button.js";
+import { ActionMenu, type ActionMenuItem } from "../../ActionMenu/ActionMenu.js";
+import { useItemLinks } from "../../items/ItemLink.js";
+import { RichText } from "../../RichText/RichText.js";
+import { renderSpellLink } from "../../spells/SpellLink.js";
 import { usePcSheetAdapter } from "../adapter.js";
 import { usePcSheetFrameState } from "../PcSheetFrame.js";
-import { acquiredGrants } from "../play/AcquiredNames.js";
-import { GRANT_CATEGORY_LABELS, GrantDetail, grantSourceLine } from "../play/GrantPreview.js";
-import { MicroBadge } from "../ui/MicroBadge.js";
+import { GrantDetail, grantSourceLine } from "../play/GrantPreview.js";
+import { SheetPreview, useCloseSheetPreview } from "../play/SheetPreview.js";
 import type { PcSheetLayout } from "../usePcSheetLayout.js";
-import { isRedactedCatalogGrant } from "./buildChanges.js";
+import { currentCharacterLevel, isRedactedCatalogGrant, useBuildSave } from "./buildChanges.js";
+import { featureEntries, featureSourceName, groupFeatures, sortedFeatures, type FeatureEntry, type FeatureSort, type FeatureView } from "./featureGroups.js";
+import { FeaturePlacementForm } from "./FeaturePlacementForm.js";
 import { useGrantEditor } from "./GrantEditor.js";
 import styles from "./FeaturesTab.module.css";
 
-export type AcquiredCategory = "all" | "class" | "species" | "background" | "feat" | "item" | "other";
+const FEATURE_VIEWS = { source: "By source", level: "By level" } satisfies Record<FeatureView, string>;
+const VIEW_MODES: FeatureView[] = ["source", "level"];
+const FEATURE_SORTS = { name: "A–Z", level: "Level" } satisfies Record<FeatureSort, string>;
+const SOURCE_SORTS: FeatureSort[] = ["name", "level"];
 
-const CATEGORY_FILTERS: { value: AcquiredCategory; label: string; categories: PcFeatureGrant["category"][] }[] = [
-  { value: "all", label: "All", categories: [] },
-  { value: "class", label: "Class & subclass", categories: ["class", "subclass"] },
-  { value: "species", label: "Species", categories: ["species"] },
-  { value: "background", label: "Background", categories: ["background"] },
-  { value: "feat", label: "Feats", categories: ["feat"] },
-  { value: "item", label: "Items", categories: ["item"] },
-  { value: "other", label: "Custom", categories: ["other"] },
-];
+function selectedIcon(selected: boolean) {
+  return selected ? <FiCheck /> : <span />;
+}
 
 const isLegacy = (grant: PcFeatureGrant) => grant.id.startsWith("legacy:");
 
 /** Where the grant's text comes from (surfaces U9 provenance). */
-function provenance(grant: PcFeatureGrant): string {
+function provenance(grant: PcFeatureGrant): string | undefined {
   if (isLegacy(grant)) return "From the character's stat block";
   if (isRedactedCatalogGrant(grant)) return "Catalog entry hidden. The text below is the copy this character keeps.";
   if (grant.source.catalogId !== undefined) {
-    return `From the catalog: ${[grant.source.book, grant.source.page !== undefined ? `page ${grant.source.page}` : undefined].filter(Boolean).join(", ")}`;
+    return [grant.source.book ?? "Compendium catalog", grant.source.page !== undefined ? `p. ${grant.source.page}` : undefined].filter(Boolean).join(" · ");
   }
-  return `From ${grant.source.name}`;
-}
-
-function usesText(grant: PcFeatureGrant, pools: { id: string; current: number; capacity: number }[]): string | undefined {
-  const own = pools.filter(pool => grant.poolIds?.includes(pool.id as never));
-  return own.length ? own.map(pool => `${pool.current}/${pool.capacity}`).join(", ") : undefined;
+  return undefined;
 }
 
 /** Training & proficiencies (Play leaves them out at compact width). */
@@ -63,30 +66,142 @@ function TrainingSection() {
   );
 }
 
-/** One grant's full detail. Its `⋮` menu opens the edit form under it; keyed by grant so a form never carries over. */
-function AcquiredDetail({ grant, headingRef, onRemoved }: {
-  grant: PcFeatureGrant; headingRef: RefObject<HTMLHeadingElement | null>; onRemoved: () => void;
+function LegacyRules({ grant }: { grant: PcFeatureGrant }) {
+  const renderItem = useItemLinks(grant.paragraphs);
+  return grant.paragraphs.map((text, index) => (
+    <RichText key={index} text={text} renderItem={renderItem} renderSpell={renderSpellLink} />
+  ));
+}
+
+function FullFeature({ grant, headingRef, onRemoved, onOpenParent }: {
+  grant: PcFeatureGrant; headingRef: RefObject<HTMLHeadingElement | null>; onRemoved: () => void; onOpenParent?: () => void;
 }) {
-  const { menu, panel } = useGrantEditor(grant, onRemoved);
+  const { edit, choices, uses, panel } = useGrantEditor(grant, onRemoved);
+  const source = provenance(grant);
   return (
-    <article className={styles.detail} aria-labelledby={`grant-${grant.id}`}>
+    <article className={`${styles.detail} ${styles.fullFeature}`} aria-labelledby={`grant-${grant.id}`}>
       <header className={styles.detailHeader}>
         <div className={styles.detailTitle}>
-          <h4 id={`grant-${grant.id}`} ref={headingRef} tabIndex={-1} className={styles.detailName}>{grant.name}</h4>
-          {menu}
+          <h3 id={`grant-${grant.id}`} ref={headingRef} tabIndex={-1} className={styles.detailName}>{grant.name}</h3>
+          {edit && <div className={styles.detailActions}>{edit}</div>}
         </div>
-        <span className={styles.muted}>{grantSourceLine(grant)}</span>
-        <span className={styles.provenance}>{provenance(grant)}</span>
+        <div className={styles.detailMeta}>
+          <span className={styles.muted}>{grantSourceLine(grant)}</span>
+          {source && <span className={styles.provenance}>{source}</span>}
+          {grant.sourceParagraphs && <span className={styles.provenance}>Rules customized for this character</span>}
+        </div>
       </header>
-      <GrantDetail grant={grant} />
+      {isLegacy(grant) ? <LegacyRules grant={grant} /> : <GrantDetail full grant={grant} editChoices={choices} configureUses={uses} />}
+      {onOpenParent && <div><Button size="sm" className={styles.featureControl} onClick={onOpenParent}>Open source feature</Button></div>}
       {panel}
     </article>
   );
 }
 
+function FeaturePeek({ grant, onOpen }: { grant: PcFeatureGrant; onOpen: () => void }) {
+  const close = useCloseSheetPreview();
+  return (
+    <div className={`${styles.detail} ${styles.featurePeek}`}>
+      <header className={styles.detailHeader}>
+        <h3 className={styles.detailName}>{grant.name}</h3>
+        <span className={styles.muted}>{grantSourceLine(grant)}</span>
+      </header>
+      {isLegacy(grant)
+        ? grant.paragraphs.map((text, index) => <RichText key={index} text={text} />)
+        : <GrantDetail grant={grant} />}
+      <div className={styles.featureFooter}>
+        <Button size="sm" variant="ghost" onClick={() => { close(); onOpen(); }}>Open full feature</Button>
+      </div>
+    </div>
+  );
+}
+
+function DropGroup({ children, onMove, hidden = false }: {
+  children: ReactNode; onMove?: (id: PcGrantId) => Promise<void>; hidden?: boolean;
+}) {
+  const target = useDropTarget<PcGrantId>({
+    acceptedTypes: ["pc-feature"],
+    onItemsDropped: async ([id]) => { if (id) await onMove?.(id); },
+  });
+  return <li className={styles.group} data-hidden={hidden || undefined} data-drop={onMove ? target.isDraggingOver ? "over" : "ready" : undefined}
+    {...(onMove && { onDragOver: target.onDragOver, onDragEnter: target.onDragEnter, onDragLeave: target.onDragLeave, onDrop: target.onDrop })}>
+    {children}
+  </li>;
+}
+
+type PlacementAnchor = {
+  grantId: PcGrantId;
+  anchorRef: { current: HTMLButtonElement };
+  portalContainer?: HTMLElement;
+};
+
+function AcquiredRow({ entry, view, onOpen, onDrag, organization }: {
+  entry: FeatureEntry;
+  view: FeatureView;
+  onOpen: () => void;
+  onDrag?: (id?: PcGrantId) => void;
+  organization?: {
+    active: boolean;
+    locked: boolean;
+    picked: boolean;
+    placement?: PlacementAnchor;
+    defaultLevel?: number;
+    onPick: (trigger: HTMLButtonElement) => void;
+    onPlacement: (trigger: HTMLButtonElement) => void;
+    onClosePlacement: (returnFocus?: boolean) => void;
+  };
+}) {
+  const { grant } = entry;
+  const { sheet } = usePcSheetAdapter();
+  const placementId = useId();
+  const drag = useDragSource<PcGrantId>({
+    contentType: "pc-feature", mode: "reorder", getItemId: id => id, getItemName: () => grant.name,
+    onDragStart: () => onDrag?.(grant.id), onDragEnd: () => onDrag?.(),
+  });
+  const level = view === "source" && entry.timelineLevel !== undefined ? `Level ${entry.timelineLevel}` : undefined;
+  const metadata = [featureSourceName(grant), level].filter(Boolean).join(" · ");
+  const pools = sheet.calculated.pools.filter(pool => grant.poolIds?.includes(pool.id));
+  const placement = organization?.placement;
+  const placementLabel = `Placement for ${grant.name}`;
+  return (
+    <li className={styles.acquiredRow} data-grant-id={grant.id} draggable={Boolean(onDrag)} data-picked={organization?.picked || undefined}
+      onDragStart={onDrag ? event => drag.handleDragStart(event, [grant.id]) : undefined} onDragEnd={drag.handleDragEnd}>
+      <div className={styles.rowLine}>
+        <div className={styles.featureName}>
+          <SheetPreview label={grant.name} closeLabel="Close feature preview" preview={<FeaturePeek grant={grant} onOpen={onOpen} />}>
+            {grant.name}
+          </SheetPreview>
+          {metadata && <span className={styles.featureMeta}>{metadata}</span>}
+        </div>
+        {organization && (
+          <div className={styles.rowOrganization} aria-hidden={!organization.active || undefined} inert={!organization.active}>
+            <Button size="sm" variant="ghost" iconOnly icon={<FiMove aria-hidden="true" />}
+              title="Move feature" aria-label={`Move ${grant.name}`} aria-pressed={organization.picked} disabled={organization.locked}
+              onClick={event => organization.onPick(event.currentTarget)} />
+            <Button size="sm" variant="ghost" disabled={organization.locked} aria-label={placementLabel}
+              aria-haspopup="dialog" aria-expanded={Boolean(placement)} aria-controls={placement ? placementId : undefined}
+              onClick={event => organization.onPlacement(event.currentTarget)}>Placement</Button>
+          </div>
+        )}
+        {pools.length > 0 && (
+          <div className={styles.rowUses}>
+            {pools.map(pool => <span key={pool.id} aria-label={`${pool.label}: ${pool.current} of ${pool.capacity} uses`}>{pool.current}/{pool.capacity}</span>)}
+          </div>
+        )}
+      </div>
+      {organization && placement && (
+        <Popover id={placementId} label={placementLabel} anchorRef={placement.anchorRef} align="end"
+          portalContainer={placement.portalContainer} className={styles.placementPopup} onClose={organization.onClosePlacement}>
+          <FeaturePlacementForm entry={entry} defaultLevel={organization.defaultLevel} onClose={() => organization.onClosePlacement()} />
+        </Popover>
+      )}
+    </li>
+  );
+}
+
 type AcquiredReaderProps = {
   layout: PcSheetLayout;
-  /** Select (and scroll to) this grant, e.g. from Play's "Open in Features". */
+  /** Open this grant's full view, e.g. from Play's "Open in Features". */
   focusGrantId?: PcGrantId;
   /** Reports the selected grant, so a host can keep it in the URL. */
   onSelect?: (grantId: PcGrantId | undefined) => void;
@@ -94,171 +209,260 @@ type AcquiredReaderProps = {
   toolbarAction?: ReactNode;
 };
 
-/** Every acquired grant with search, category filter and a full detail (surfaces U9 Acquired). */
+/** The player-facing overview, full acquired list and single-feature reader. */
 export function AcquiredReader({ layout, focusGrantId, onSelect, toolbarAction }: AcquiredReaderProps) {
-  const { sheet } = usePcSheetAdapter();
+  const { sheet, context } = usePcSheetAdapter();
+  const save = useBuildSave();
+  const [dragging, setDragging] = useState<PcGrantId>();
+  const [picked, setPicked] = useState<PcGrantId>();
+  const [organizing, setOrganizing] = useState(false);
+  const [placing, setPlacing] = useState<PlacementAnchor>();
   const [q, setQ] = usePcSheetFrameState("features.q", "");
-  const [category, setCategory] = usePcSheetFrameState<AcquiredCategory>("features.category", "all");
-  const [selectedId, setSelectedId] = usePcSheetFrameState<PcGrantId | undefined>("features.selected", undefined);
-  const rowRefs = useRef(new Map<string, HTMLButtonElement | null>());
-  const detailHeadingRef = useRef<HTMLHeadingElement>(null);
-  const returnTo = useRef<string | null>(null);
-  const selfSelectedRef = useRef<PcGrantId | undefined>(undefined);
-  const compact = layout === "compact";
+  const [showAll, setShowAll] = usePcSheetFrameState("features.all", false);
+  const [view, setView] = usePcSheetFrameState<FeatureView>("features.view", "source");
+  const [sourceSort, setSourceSort] = usePcSheetFrameState<FeatureSort>("features.sourceSort", "name");
+  const listRef = useRef<HTMLUListElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const organizeRef = useRef<HTMLButtonElement>(null);
+  const pickTrigger = useRef<HTMLButtonElement>(null);
+  const pickTarget = useRef<HTMLButtonElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const returnTo = useRef<PcGrantId | undefined>(undefined);
+  const groupId = useId();
 
-  const grants = acquiredGrants(sheet.build.features, sheet.legacyFeatures);
-  const filter = CATEGORY_FILTERS.find(entry => entry.value === category) ?? CATEGORY_FILTERS[0];
+  const sourceEntries = featureEntries(sheet);
+  const entries = sourceEntries.map(entry => {
+    const placement = readerPlacement(sheet.build, entry.grant);
+    return placement ? { ...entry, reference: placement.hidden ?? entry.reference, timelineLevel: placement.level ?? entry.timelineLevel } : entry;
+  });
+  const selected = entries.find(entry => entry.grant.id === focusGrantId);
+  const selectedGrantId = selected?.grant.id;
+  const parentId = selected?.parentId;
   const needle = q.trim().toLowerCase();
-  const shown = grants.filter(grant =>
-    (filter.categories.length === 0 || filter.categories.includes(grant.category))
-    && (!needle || grant.name.toLowerCase().includes(needle) || grant.paragraphs.some(text => text.toLowerCase().includes(needle))));
-  // Wide and medium layouts never show an empty detail: with nothing chosen (or the choice gone), the
-  // first visible grant is read. This is only displayed, never stored or sent to the URL; compact
-  // opens a detail only on a tap.
-  const selected = grants.find(grant => grant.id === selectedId) ?? (compact ? undefined : shown[0]);
-
-  const select = (id: PcGrantId | undefined) => {
-    selfSelectedRef.current = id;
-    setSelectedId(id);
-    onSelect?.(id);
+  const referenceCount = entries.filter(entry => entry.reference).length;
+  const matched = entries.filter(({ grant }) => !needle || grant.name.toLowerCase().includes(needle)
+    || grant.paragraphs.some(text => text.toLowerCase().includes(needle)));
+  const groups = groupFeatures(matched.filter(entry => !entry.reference), view, sourceSort);
+  const hiddenEntries = sortedFeatures(matched.filter(entry => entry.reference), view === "source" ? sourceSort : "name");
+  const expanded = showAll || Boolean(needle);
+  const canOrganize = context.capabilities.editBuild && entries.length > 0;
+  const arranging = canOrganize && organizing;
+  const editable = arranging && !save.command.locked;
+  const placement = arranging ? sourceEntries.find(entry => entry.grant.id === placing?.grantId) : undefined;
+  const pickedEntry = arranging ? entries.find(entry => entry.grant.id === picked) : undefined;
+  const move = async (entry: FeatureEntry, change: PlacementChange) => {
+    if (!editable) return;
+    return save.save(build => placeFeature(build, entry.grant, change), {
+      describe: () => change.hidden ? `Moved ${entry.grant.name} to hidden features.`
+        : change.level ? `Moved ${entry.grant.name} to level ${change.level}.` : `Showing ${entry.grant.name} in overview.`,
+    });
   };
+  const dragged = editable ? entries.find(entry => entry.grant.id === dragging) : undefined;
+  const drop = (change: PlacementChange) => dragged ? async (id: PcGrantId) => {
+    setDragging(undefined);
+    if (id === dragged.grant.id) await move(dragged, change);
+  } : undefined;
+  const closePlacement = (returnFocus = true) => {
+    if (!placing) return;
+    const { grantId, anchorRef: { current: trigger } } = placing;
+    setPlacing(current => current === placing ? undefined : current);
+    if (!returnFocus) return;
+    if (trigger.isConnected) trigger.focus();
+    requestAnimationFrame(() => {
+      if (trigger.isConnected || document.activeElement !== document.body) return;
+      const row = [...listRef.current?.querySelectorAll<HTMLElement>("[data-grant-id]") ?? []]
+        .find(element => element.dataset.grantId === grantId);
+      (row?.querySelector("button") ?? organizeRef.current)?.focus();
+    });
+  };
+  const finishPick = () => {
+    const trigger = pickTrigger.current;
+    setPicked(undefined);
+    if (trigger?.isConnected) trigger.focus();
+    requestAnimationFrame(() => {
+      if (!trigger?.isConnected && document.activeElement === document.body) organizeRef.current?.focus();
+    });
+  };
+  const cancelPickOnEscape = (event: KeyboardEvent<HTMLButtonElement>) => {
+    if (event.key !== "Escape") return;
+    event.stopPropagation();
+    finishPick();
+  };
+  const rows = (items: FeatureEntry[]) => <ul className={styles.featureRows}>{items.map(entry => (
+    <AcquiredRow key={entry.grant.id} entry={entry} view={view} onOpen={() => {
+      setPlacing(undefined);
+      setPicked(undefined);
+      onSelect?.(entry.grant.id);
+    }}
+      onDrag={editable ? id => {
+        if (id) {
+          setPicked(undefined);
+          setPlacing(undefined);
+        }
+        setDragging(id);
+      } : undefined}
+      organization={canOrganize ? {
+        active: arranging,
+        locked: save.command.locked,
+        picked: entry.grant.id === picked,
+        placement: entry.grant.id === placing?.grantId ? placing : undefined,
+        defaultLevel: placement?.timelineLevel,
+        onPick: trigger => {
+          if (entry.grant.id === picked) {
+            finishPick();
+            return;
+          }
+          pickTrigger.current = trigger;
+          setPlacing(undefined);
+          setPicked(entry.grant.id);
+        },
+        onPlacement: trigger => {
+          setPicked(undefined);
+          setPlacing(entry.grant.id === placing?.grantId ? undefined : {
+            grantId: entry.grant.id,
+            anchorRef: { current: trigger },
+            portalContainer: trigger.closest<HTMLElement>('[role="dialog"][aria-modal="true"]') ?? undefined,
+          });
+        },
+        onClosePlacement: closePlacement,
+      } : undefined} />
+  ))}</ul>;
 
-  // An external "Open in Features" / deep-link focus wins over the previous selection and clears
-  // filters that would hide it. Selecting a row from the current search keeps the search intact.
   useLayoutEffect(() => {
-    if (!focusGrantId) return;
-    if (selfSelectedRef.current === focusGrantId) {
-      selfSelectedRef.current = undefined;
-      return;
+    if (picked) pickTarget.current?.focus();
+  }, [picked]);
+
+  useLayoutEffect(() => {
+    if (selectedGrantId) {
+      headingRef.current?.focus({ preventScroll: true });
+    } else if (returnTo.current) {
+      const row = [...listRef.current?.querySelectorAll<HTMLElement>("[data-grant-id]") ?? []]
+        .find(element => element.dataset.grantId === returnTo.current);
+      (row?.querySelector("button") ?? searchRef.current)?.focus();
+      returnTo.current = undefined;
     }
-    setSelectedId(focusGrantId);
-    setQ("");
-    setCategory("all");
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once per requested grant
-  }, [focusGrantId]);
+  }, [selectedGrantId]);
 
-  useLayoutEffect(() => {
-    if (!focusGrantId || selectedId !== focusGrantId) return;
-    rowRefs.current.get(focusGrantId)?.scrollIntoView?.({ block: "nearest" });
-    detailHeadingRef.current?.scrollIntoView?.({ block: "nearest" });
-  }, [focusGrantId, selectedId]);
-
-  // Back at compact: return focus (and with it the scroll position) to the row that opened the detail.
-  useLayoutEffect(() => {
-    if (selected || !returnTo.current) return;
-    const row = rowRefs.current.get(returnTo.current);
-    returnTo.current = null;
-    row?.focus();
-    row?.scrollIntoView?.({ block: "nearest" });
-  }, [selected]);
-
-  // Only categories the character has, plus the one in use, so a chip never leads to an empty list.
-  const chips = CATEGORY_FILTERS.filter(entry =>
-    entry.value === "all" || entry.value === category || grants.some(grant => entry.categories.includes(grant.category)));
-  const groups = CATEGORY_FILTERS.filter(entry => entry.value !== "all")
-    .map(entry => ({ entry, grants: shown.filter(grant => entry.categories.includes(grant.category)) }))
-    .filter(group => group.grants.length > 0);
-
-  const row = (grant: PcFeatureGrant) => {
-    const uses = usesText(grant, sheet.calculated.pools);
+  if (selected) {
+    const back = () => {
+      returnTo.current = selected.grant.id;
+      onSelect?.(undefined);
+    };
     return (
-      <li key={grant.id}>
-        <button
-          type="button"
-          ref={element => {
-            rowRefs.current.set(grant.id, element);
-          }}
-          className={`${styles.row} ${styles.acquiredRow}`}
-          aria-current={selected?.id === grant.id ? "true" : undefined}
-          onClick={() => {
-            returnTo.current = null;
-            select(grant.id);
-            if (compact) window.requestAnimationFrame(() => detailHeadingRef.current?.focus());
-          }}
-        >
-          <span className={styles.rowName}>{grant.name}</span>
-          <span className={styles.rowMeta}>
-            <span className={styles.muted}>
-              {[grant.category === "class" || grant.category === "subclass" ? GRANT_CATEGORY_LABELS[grant.category] : undefined, grant.source.name, grant.level !== undefined ? `Level ${grant.level}` : undefined]
-                .filter(Boolean).join(" · ")}
-            </span>
-            {uses && <MicroBadge tone="accent">{uses} uses</MicroBadge>}
-          </span>
-        </button>
-      </li>
-    );
-  };
-
-  const list = (
-    <div className={styles.listPane}>
-      <div className={styles.toolbar} role="search" aria-label="Find acquired features">
-        <input
-          type="search"
-          className={styles.search}
-          aria-label="Search features"
-          placeholder="Search features"
-          value={q}
-          onChange={event => setQ(event.target.value)}
+      <div className={styles.features} data-layout={layout}>
+        <nav className={styles.detailNav} aria-label="Feature navigation">
+          <Button size="sm" className={styles.featureControl} icon={<FiArrowLeft aria-hidden="true" />} onClick={back}>
+            Back to features
+          </Button>
+        </nav>
+        <FullFeature
+          key={selected.grant.id}
+          grant={selected.grant}
+          headingRef={headingRef}
+          onRemoved={back}
+          onOpenParent={parentId ? () => onSelect?.(parentId) : undefined}
         />
-        {toolbarAction && <div className={styles.toolbarAction}>{toolbarAction}</div>}
-        <div className={styles.chips} role="group" aria-label="Feature categories">
-          {chips.map(entry => (
-            <button
-              key={entry.value}
-              type="button"
-              className={styles.chip}
-              aria-pressed={category === entry.value}
-              onClick={() => setCategory(entry.value)}
-            >
-              {entry.label}
-            </button>
-          ))}
-        </div>
       </div>
-      {shown.length === 0 ? (
-        <p className={styles.muted}>{grants.length === 0 ? "No features or traits recorded." : "No features match."}</p>
-      ) : (
-        <ul className={styles.groups} aria-label="Acquired features">
-          {groups.map(group => (
-            <li key={group.entry.value} className={styles.group}>
-              <h4 className={styles.groupHeading}>
-                {group.entry.label}
-                <span className={styles.groupCount}>{group.grants.length}</span>
-              </h4>
-              <ul className={styles.list}>{group.grants.map(row)}</ul>
-            </li>
-          ))}
-        </ul>
-      )}
-      <TrainingSection />
-    </div>
-  );
-
-  const detail = selected ? (
-    <AcquiredDetail key={selected.id} grant={selected} headingRef={detailHeadingRef} onRemoved={() => select(undefined)} />
-  ) : <p className={styles.muted}>Choose a feature to read it.</p>;
-
-  if (compact) {
-    return selected ? (
-      <div className={styles.reader}>
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={() => {
-            returnTo.current = selected.id;
-            select(undefined);
-          }}
-        >
-          Back to features
-        </Button>
-        {detail}
-      </div>
-    ) : <div className={styles.reader}>{list}</div>;
+    );
   }
+
+  const viewItems: ActionMenuItem[] = VIEW_MODES.map((mode, index) => ({
+    label: FEATURE_VIEWS[mode],
+    sectionLabel: index === 0 ? "Group by" : undefined,
+    icon: selectedIcon(mode === view),
+    onSelect: () => setView(mode),
+  }));
+  if (view === "source") {
+    viewItems.push(...SOURCE_SORTS.map((sort, index) => ({
+      label: FEATURE_SORTS[sort],
+      sectionLabel: index === 0 ? "Sort by" : undefined,
+      icon: selectedIcon(sort === sourceSort),
+      onSelect: () => setSourceSort(sort),
+    })));
+  }
+
   return (
-    <div className={`${styles.reader} ${styles.split}`}>
-      {list}
-      <div className={styles.detailPane}>{detail}</div>
+    <div className={styles.features} data-layout={layout}>
+      <div className={styles.toolbar}>
+        <div className={styles.searchField} role="search" aria-label="Find acquired features">
+          <FiSearch aria-hidden="true" />
+          <input
+            ref={searchRef}
+            type="search"
+            className={styles.search}
+            aria-label="Search features"
+            placeholder="Search features"
+            value={q}
+            onChange={event => setQ(event.target.value)}
+          />
+        </div>
+        <ActionMenu
+          label={`Feature view: ${FEATURE_VIEWS[view]}`}
+          icon={<FiEye aria-hidden="true" />}
+          triggerClassName={`btn btn-icon btn-ghost ${styles.viewTrigger}`}
+          items={viewItems}
+        />
+        {canOrganize && (
+          <Button ref={organizeRef} size="sm" variant="ghost" className={styles.organizeTrigger}
+            icon={<FiSliders aria-hidden="true" />} aria-pressed={arranging} onClick={() => {
+              setDragging(undefined);
+              setPicked(undefined);
+              setPlacing(undefined);
+              setOrganizing(!arranging);
+            }}>Organize</Button>
+        )}
+        {toolbarAction && <div className={styles.toolbarAction}>{toolbarAction}</div>}
+      </div>
+      <CommandNote command={save.command} />
+      {save.localIssues.map(issue => <p key={issue.path} role="alert">{issue.message}</p>)}
+      <ul ref={listRef} className={styles.groups} aria-label="Acquired features">
+        {pickedEntry && (
+          <li className={styles.levelTargets}>
+            <strong>{pickedEntry.grant.name}</strong>
+            <Button ref={pickTarget} size="sm" disabled={!editable} onKeyDown={cancelPickOnEscape} onClick={async () => {
+              const outcome = await move(pickedEntry, { hidden: !pickedEntry.reference });
+              if (outcome?.kind === "ok") finishPick();
+            }}>
+              {pickedEntry.reference ? "Drop in overview" : "Drop in Hidden features"}
+            </Button>
+            <Button size="sm" variant="ghost" onKeyDown={cancelPickOnEscape} onClick={finishPick}>Cancel move</Button>
+          </li>
+        )}
+        {dragged && view === "level" && (
+          <li className={styles.levelTargets}>Move to level
+            <ul>{Array.from({ length: currentCharacterLevel(sheet.build) ?? 1 }, (_, index) => (
+              <DropGroup key={index} onMove={drop({ level: index + 1, hidden: false })}>{index + 1}</DropGroup>
+            ))}</ul>
+          </li>
+        )}
+        {dragged?.reference && <DropGroup onMove={drop({ hidden: false })}>Drop in overview</DropGroup>}
+        {groups.map(group => {
+          const level = group.entries[0].timelineLevel;
+          return <DropGroup key={group.label} onMove={view === "level" && level ? drop({ level, hidden: false }) : undefined}>
+            <h3 className={styles.groupHeading}>{group.label}</h3>
+            {rows(group.entries)}
+          </DropGroup>;
+        })}
+        {!groups.length && (!needle || !hiddenEntries.length) && <li className={styles.muted}>
+          {needle ? "No features match." : entries.length ? "No features on the overview yet." : "No features recorded."}
+        </li>}
+        {(referenceCount > 0 && (!needle || hiddenEntries.length > 0) || dragged && !dragged.reference) && (
+          <DropGroup hidden onMove={dragged && !dragged.reference ? drop({ hidden: true }) : undefined}>
+            <button type="button" className={styles.hiddenToggle} disabled={Boolean(needle)} aria-expanded={expanded}
+              aria-controls={expanded ? groupId : undefined} onClick={() => setShowAll(!showAll)}>
+              {expanded ? <FiChevronDown aria-hidden="true" /> : <FiChevronRight aria-hidden="true" />}
+              Hidden features ({hiddenEntries.length})
+            </button>
+            <span className={styles.hiddenHint}>Build references and features set aside from this overview.</span>
+            {expanded && <div id={groupId}>{rows(hiddenEntries)}</div>}
+          </DropGroup>
+        )}
+      </ul>
+      <footer className={styles.featureFooter}>
+        <SheetPreview label="Training & proficiencies" closeLabel="Close training preview" preview={<TrainingSection />}>
+          Training &amp; proficiencies
+        </SheetPreview>
+      </footer>
     </div>
   );
 }

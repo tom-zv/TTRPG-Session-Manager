@@ -29,6 +29,7 @@ export function LocalFeatureForm({ start, onDone, onCancel }: {
   const [text, setText] = useState("");
   const [sourceLabel, setSourceLabel] = useState("");
   const [timing, setTiming] = useState<PcTiming | "">(start?.timing ?? "");
+  const [combatManeuver, setCombatManeuver] = useState(false);
   const [resource, setResource] = useState<ResourceDraft>(start?.trackUses ? { capacity: "1", recovery: "long" } : null);
   const [resourceError, setResourceError] = useState<string>();
   const [nameError, setNameError] = useState<string>();
@@ -46,6 +47,7 @@ export function LocalFeatureForm({ start, onDone, onCancel }: {
       choices: [],
       paragraphs: textParagraphs(text),
       ...(timing ? { timing } : {}),
+      ...(combatManeuver ? { combatManeuver } : {}),
     };
     const outcome = await save(build => addGrant(build, grant, uses), { describe: () => `${grant.name} added.` });
     if (outcome?.kind === "ok") onDone(grant.id);
@@ -90,6 +92,10 @@ export function LocalFeatureForm({ start, onDone, onCancel }: {
         <textarea id={ids.text} rows={5} value={text} onChange={event => setText(event.target.value)} />
       </div>
       <ResourceConfigFields value={resource} onChange={setResource} error={resourceError} />
+      <label className={styles.checkRow}>
+        <input type="checkbox" checked={combatManeuver} onChange={event => setCombatManeuver(event.target.checked)} />
+        Combat maneuver
+      </label>
       <CommandNote command={command} />
       {localIssues.length > 0 && (
         <ul className={styles.error} role="alert">{localIssues.map((issue, index) => <li key={index}>{issue.message}</li>)}</ul>

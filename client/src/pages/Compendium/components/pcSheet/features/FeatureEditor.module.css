@@ -1,0 +1,138 @@
+/* The feature editor shared by the Option Library and the PC sheet's full feature. */
+
+.dialog {
+  width: min(48rem, calc(100vw - 32px));
+}
+
+.editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-md);
+  min-width: 0;
+}
+
+.heading {
+  margin: 0;
+  font-size: var(--fs-md);
+  font-weight: var(--fw-semibold);
+}
+
+.destination {
+  margin: 0;
+  padding-inline-start: var(--spacing-sm);
+  border-inline-start: 2px solid var(--accent-text);
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
+.basics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(10rem, 100%), 1fr));
+  gap: var(--spacing-sm) var(--spacing-md);
+}
+
+.name {
+  grid-column: 1 / -1;
+}
+
+.field {
+  display: flex;
+  flex: 1 1 10rem;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.field label {
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
+.field input[readonly] {
+  color: var(--text-secondary);
+}
+
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+  min-width: 0;
+  margin: 0;
+  padding: var(--spacing-sm) var(--spacing-md);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+}
+
+.group > legend {
+  padding: 0 var(--spacing-xs);
+  font-weight: var(--fw-semibold);
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+}
+
+.section + .section {
+  padding-top: var(--spacing-sm);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.sectionHeader,
+.actions,
+.discard,
+.choiceFields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--spacing-sm);
+}
+
+.discard {
+  align-items: center;
+}
+
+.text {
+  field-sizing: content;
+  width: 100%;
+  min-height: 5lh;
+  max-height: 24lh;
+  line-height: var(--lh-base);
+  resize: vertical;
+}
+
+.note {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
+.choice {
+  padding-bottom: var(--spacing-sm);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.footer {
+  position: sticky;
+  z-index: 1;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+  padding-block: var(--spacing-sm);
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-secondary);
+}
+
+.dialog .footer {
+  background: var(--surface-popover);
+}
+
+@media (pointer: coarse) {
+  .editor button,
+  .editor input:not([type="checkbox"], [type="radio"]),
+  .editor select {
+    min-height: var(--control-h-lg);
+  }
+}

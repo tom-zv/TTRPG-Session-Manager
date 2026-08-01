@@ -4,7 +4,6 @@ import { usePcSheetAdapter } from "../adapter.js";
 import type { PcSheetLayout } from "../usePcSheetLayout.js";
 import { AcquiredReader } from "./AcquiredReader.js";
 import { AddMenu } from "./AddMenu.js";
-import styles from "./FeaturesTab.module.css";
 
 export type FeaturesTabProps = {
   layout: PcSheetLayout;
@@ -15,33 +14,26 @@ export type FeaturesTabProps = {
 };
 
 /** Features: the play-first acquired reader, with catalog and custom features added from `+ Add feature` (surfaces U9). */
+/** Features: the acquired reader and the catalog and custom add flows. */
 export function FeaturesTab({ layout, focus, onFocusChange }: FeaturesTabProps) {
   const { context } = usePcSheetAdapter();
-  // A grant just added here, with the host focus it was added under: a different host `focus` wins again.
-  const [added, setAdded] = useState<{ grantId: PcGrantId; under: PcGrantId | undefined }>();
-  const canEdit = context.capabilities.editBuild;
+  const hostGrantId = focus?.grantId;
+  const [selection, setSelection] = useState<{ grantId: PcGrantId | undefined; under: PcGrantId | undefined }>();
+  if (selection && selection.under !== hostGrantId) setSelection(undefined);
 
-  // The host echoed a different focus (or the user moved on): the just-added grant no longer overrides it.
-  if (added && added.under !== focus?.grantId) setAdded(undefined);
-
-  const showGrant = (grantId: PcGrantId) => {
-    setAdded({ grantId, under: focus?.grantId });
-    onFocusChange?.({ grantId });
+  const select = (grantId: PcGrantId | undefined) => {
+    setSelection({ grantId, under: hostGrantId });
+    onFocusChange?.(grantId ? { grantId } : undefined);
   };
 
   return (
-    <div className={styles.features}>
-      <AcquiredReader
-        layout={layout}
-        focusGrantId={added && added.under === focus?.grantId ? added.grantId : focus?.grantId}
-        onSelect={grantId => {
-          setAdded(undefined);
-          onFocusChange?.(grantId ? { grantId } : undefined);
-        }}
-        toolbarAction={canEdit ? (
-          <AddMenu label="+ Add feature" icon={<>+ Add feature ▾</>} triggerClassName="btn btn-secondary btn-sm" offer={["catalog", "custom"]} onAdded={showGrant} />
-        ) : undefined}
-      />
-    </div>
+    <AcquiredReader
+      layout={layout}
+      focusGrantId={selection && selection.under === hostGrantId ? selection.grantId : hostGrantId}
+      onSelect={select}
+      toolbarAction={context.capabilities.editBuild ? (
+        <AddMenu label="+ Add feature" icon={<>+ Add feature ▾</>} triggerClassName="btn btn-secondary btn-sm" offer={["catalog", "custom"]} onAdded={select} />
+      ) : undefined}
+    />
   );
 }

@@ -5,6 +5,8 @@ import styles from "./ActionMenu.module.css";
 export type ActionMenuItem = {
   label: string;
   icon?: React.ReactNode;
+  /** A visible heading before the first item in a section. */
+  sectionLabel?: string;
   /** Runs the action; an item with `items` opens them instead. */
   onSelect?: () => void;
   /** Listed but not available, for example Move up on the first entry. */
@@ -205,22 +207,24 @@ export const ActionMenu: React.FC<ActionMenuProps> = ({
             </button>
           )}
           {shown.map((item, index) => (
-            <button
-              key={item.label}
-              ref={element => {
-                itemRefs.current[index + offset] = element;
-              }}
-              type="button"
-              role="menuitem"
-              tabIndex={-1}
-              className={styles.item}
-              aria-disabled={item.disabled || undefined}
-              aria-haspopup={item.items ? "menu" : undefined}
-              onClick={() => choose(item, index)}
-            >
-              {item.icon && <span className={styles.icon} aria-hidden="true">{item.icon}</span>}
-              {item.label}
-            </button>
+            <React.Fragment key={item.label}>
+              {item.sectionLabel && <div className={styles.sectionLabel} aria-hidden="true">{item.sectionLabel}</div>}
+              <button
+                ref={element => {
+                  itemRefs.current[index + offset] = element;
+                }}
+                type="button"
+                role="menuitem"
+                tabIndex={-1}
+                className={styles.item}
+                aria-disabled={item.disabled || undefined}
+                aria-haspopup={item.items ? "menu" : undefined}
+                onClick={() => choose(item, index)}
+              >
+                {item.icon && <span className={styles.icon} aria-hidden="true">{item.icon}</span>}
+                {item.label}
+              </button>
+            </React.Fragment>
           ))}
         </div>
       )}

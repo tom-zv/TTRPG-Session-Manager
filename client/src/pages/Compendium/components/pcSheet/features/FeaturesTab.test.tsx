@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import type { PcBuild, PcManualPoolId, PcPoolDefinition } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcFeatureGrant, PcManualPoolId, PcPoolDefinition } from "shared/DTO/pcSheets/types.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { PcCatalogAdapterContext } from "../catalogAdapter.js";
 import { arcaneStudies, CATALOG_IDS, catalogOptions, createFakeCatalog, type FakeCatalogOptions } from "../testSupport/catalogFixtures.js";
@@ -11,6 +11,7 @@ import {
 } from "../testSupport/fixtures.js";
 import { renderSheet, saveLocally } from "../testSupport/renderSheet.js";
 import type { PcSheetLayout } from "../usePcSheetLayout.js";
+import { addGrant } from "./buildChanges.js";
 import { FeaturesTab, type FeaturesTabProps } from "./FeaturesTab.js";
 
 beforeEach(() => {
@@ -31,14 +32,20 @@ function renderFeatures(
   return { ...result, catalog };
 }
 
-const acquiredList = () => screen.getByRole("list", { name: "Acquired features" });
-const rowNames = () => within(acquiredList()).getAllByRole("button").map(button => button.firstElementChild?.textContent);
-const groupNames = () => within(acquiredList()).getAllByRole("heading", { level: 4 }).map(heading => heading.firstChild?.textContent);
+const acquiredList = () => screen.getByRole("list", { name: /^(All )?Acquired features$/i });
+const rowNames = (list = acquiredList()) => within(list).getAllByRole("button", { expanded: false })
+  .filter(button => button.getAttribute("aria-haspopup") === "dialog" && !button.matches('[aria-label^="Placement for "]'))
+  .map(button => button.textContent);
+const featureGroup = (name: string) => within(acquiredList()).getByRole("heading", { name }).closest("li")!;
 
-/** Opens a grant's `⋮` menu in the detail header and chooses one of its actions. */
-async function chooseAction(user: ReturnType<typeof userEvent.setup>, grantName: string, action: string) {
-  await user.click(screen.getByRole("button", { name: `Actions for ${grantName}` }));
-  await user.click(screen.getByRole("menuitem", { name: action }));
+async function openFullFeature(user: ReturnType<typeof userEvent.setup>, name: string) {
+  await user.click(within(acquiredList()).getByRole("button", { name }));
+  await user.click(within(screen.getByRole("dialog", { name })).getByRole("button", { name: "Open full feature" }));
+}
+
+async function chooseFeatureView(user: ReturnType<typeof userEvent.setup>, view: "By source" | "By level") {
+  await user.click(screen.getByRole("button", { name: /^Feature view:/ }));
+  await user.click(screen.getByRole("menuitem", { name: view }));
 }
 
 describe("Acquired reader", () => {
@@ -50,69 +57,208 @@ describe("Acquired reader", () => {
     expect(rowNames()).toEqual(["Magical Cunning"]);
   });
 
-  test("selecting a search result keeps the search query when focusGrantId echoes the selection", async () => {
+  test("the full list reveals and labels class and background references that the overview sets aside", async () => {
     const user = userEvent.setup();
-    const catalog = createFakeCatalog();
-    const Harness = () => {
-      const [focus, setFocus] = useState<FeaturesTabProps["focus"]>(undefined);
-      return (
-        <PcCatalogAdapterContext.Provider value={catalog.adapter}>
-          <FeaturesTab layout="wide" focus={focus} onFocusChange={setFocus} />
-        </PcCatalogAdapterContext.Provider>
-      );
+    const summary = {
+      id: "wizard-summary" as typeof NERIS_IDS.magicalCunning,
+      name: "Wizard", source: { name: "Wizard" }, category: "class" as const,
+      choices: [], paragraphs: ["Starting equipment."],
     };
-    renderSheet(<Harness />, { sheet: nerisVoss });
+    const active = {
+      ...summary, id: "warlock-action" as typeof NERIS_IDS.magicalCunning,
+      name: "Warlock", source: { name: "Warlock" }, timing: "reaction" as const,
+    };
+    const background: PcFeatureGrant = {
+      ...summary, id: "sage-background" as PcFeatureGrant["id"], category: "background",
+      name: "Sage", source: { name: "Sage" }, paragraphs: ["Choose an origin feat."],
+    };
+    const build = { ...nerisVoss.build, features: [...nerisVoss.build.features, summary, active, background] };
+    renderFeatures({}, reprojectSheet(nerisVoss, { build }));
+    expect(rowNames()).not.toContain("Wizard");
+    expect(rowNames()).not.toContain("Sage");
+    expect(rowNames()).toEqual(expect.arrayContaining(["Warlock", "Magical Cunning", "Fey Ancestry", "Skill Expert"]));
+    const hidden = screen.getByRole("button", { name: "Hidden features (2)" });
+    await user.click(hidden);
+    expect(hidden).toHaveAttribute("aria-expanded", "true");
+    expect(rowNames()).toEqual(expect.arrayContaining(["Wizard", "Sage", "Warlock"]));
+    expect(screen.queryByRole("button", { name: "Move Sage" })).not.toBeInTheDocument();
+    const organize = screen.getByRole("button", { name: "Organize" });
+    await user.click(organize);
+    expect(organize).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByRole("button", { name: "Hide Warlock" })).not.toBeInTheDocument();
+    const placement = screen.getByRole("button", { name: "Placement for Sage" });
+    await user.click(placement);
+    const popup = screen.getByRole("dialog", { name: "Placement for Sage" });
+    expect(within(popup).getByRole("combobox", { name: "Acquired at character level" })).toHaveDisplayValue("Known acquisition level (1)");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(placement).toHaveFocus());
+    const move = screen.getByRole("button", { name: "Move Sage" });
+    move.focus();
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("button", { name: "Drop in overview" })).toHaveFocus();
+    await user.keyboard("{Enter}");
+    await user.click(screen.getByRole("button", { name: "Hidden features (1)" }));
+    expect(rowNames(featureGroup("Background"))).toEqual(["Sage"]);
+    await user.type(screen.getByRole("searchbox", { name: "Search features" }), "starting equipment");
+    expect(rowNames()).toEqual(["Warlock", "Wizard"]);
+  });
+
+  test("one menu controls grouping and remembers the source sort when switching views", async () => {
+    const user = userEvent.setup();
+    const levels: Record<string, number> = { "Arcane Recovery": 5, "Eldritch Invocations": 2, "Potent Cantrip": 2 };
+    const build = { ...nerisVoss.build, features: nerisVoss.build.features.map(grant => ({
+      ...grant, acquiredAtLevel: levels[grant.name],
+    })) };
+    renderFeatures({}, reprojectSheet(nerisVoss, { build }));
+    const sourceAlphabetical = ["Arcane Recovery", "Eldritch Invocations", "Magical Cunning", "Potent Cantrip"];
+    const byAcquisitionLevel = ["Eldritch Invocations", "Potent Cantrip", "Arcane Recovery", "Magical Cunning"];
+    expect(rowNames(featureGroup("Class & subclass"))).toEqual(sourceAlphabetical);
+    expect(within(featureGroup("Class & subclass")).getByText(/Level 5/)).toBeVisible();
+
+    const trigger = screen.getByRole("button", { name: "Feature view: By source" });
+    await user.click(trigger);
+    expect(within(screen.getByRole("menu")).getByText("Group by")).toBeVisible();
+    expect(within(screen.getByRole("menu")).getByText("Sort by")).toBeVisible();
+    await user.click(screen.getByRole("menuitem", { name: "Level" }));
+    expect(rowNames(featureGroup("Class & subclass"))).toEqual(byAcquisitionLevel);
+
+    await user.click(trigger);
+    await user.keyboard("{ArrowDown}{Enter}");
+    expect(screen.getByRole("button", { name: "Feature view: By level" })).toHaveFocus();
+    const levelTwo = featureGroup("Level 2");
+    expect(rowNames(levelTwo)).toEqual(["Eldritch Invocations", "Potent Cantrip"]);
+    expect(within(levelTwo).getAllByText(/Level 2/)).toHaveLength(1);
+    const general = featureGroup("General features");
+    expect(within(general).queryByText(/Level 2/)).not.toBeInTheDocument();
+    expect(rowNames(featureGroup("General features"))).toContain("Magical Cunning");
+    await user.click(trigger);
+    expect(screen.getAllByRole("menuitem").map(item => item.textContent)).toEqual(["By source", "By level"]);
+    await user.click(screen.getByRole("menuitem", { name: "By source" }));
+    expect(rowNames(featureGroup("Class & subclass"))).toEqual(byAcquisitionLevel);
+
+    await user.click(trigger);
+    await user.click(screen.getByRole("menuitem", { name: "A–Z" }));
+    expect(rowNames(featureGroup("Class & subclass"))).toEqual(sourceAlphabetical);
+  });
+
+  test("a multiclass ability stays in General features until assigned a character level", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderFeatures();
+    await chooseFeatureView(user, "By level");
+    expect(rowNames(featureGroup("General features"))).toContain("Magical Cunning");
+    await user.click(screen.getByRole("button", { name: "Organize" }));
+    const placement = screen.getByRole("button", { name: "Placement for Magical Cunning" });
+    await user.click(placement);
+    const popup = screen.getByRole("dialog", { name: "Placement for Magical Cunning" });
+    expect(acquiredList()).not.toContainElement(popup);
+    const level = within(popup).getByRole("combobox", { name: "Acquired at character level" });
+    expect(level).toHaveDisplayValue("No known acquisition level");
+    expect(level).toHaveFocus();
     const search = screen.getByRole("searchbox", { name: "Search features" });
-    await user.type(search, "cunning");
-    await user.click(within(acquiredList()).getByRole("button", { name: /Magical Cunning/ }));
+    await user.click(search);
+    expect(popup).not.toBeInTheDocument();
+    expect(search).toHaveFocus();
+    await user.click(placement);
+    await user.keyboard("{Escape}");
+    expect(placement).toHaveFocus();
+    await user.click(placement);
+    await user.selectOptions(screen.getByRole("combobox", { name: "Acquired at character level" }), "5");
+    await user.click(screen.getByRole("button", { name: "Save placement" }));
+    expect(rowNames(featureGroup("Level 5"))).toEqual(["Magical Cunning"]);
+    const saved = recorder.saves[0].build.features.find(grant => grant.id === NERIS_IDS.magicalCunning);
+    expect(saved).toMatchObject({ acquiredAtLevel: 5, level: 2 });
+
+    expect(screen.queryByRole("button", { name: "Level 5" })).not.toBeInTheDocument();
+    await user.type(screen.getByRole("searchbox", { name: "Search features" }), "magical cunning");
+    expect(rowNames(featureGroup("Level 5"))).toEqual(["Magical Cunning"]);
+  });
+
+  test("dragging an ability into hidden features and back to a level preserves the ability and its uses", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderFeatures();
+    await chooseFeatureView(user, "By level");
+    await user.click(screen.getByRole("button", { name: "Organize" }));
+    const transfer = new Map<string, string>();
+    const dataTransfer = { items: [], setData: (type: string, value: string) => transfer.set(type, value), getData: (type: string) => transfer.get(type) };
+    const dragAbility = () => fireEvent.dragStart(within(acquiredList()).getByRole("button", { name: "Magical Cunning" }).closest("li")!, { dataTransfer });
+    dragAbility();
+    fireEvent.drop(screen.getByRole("button", { name: /Hidden features/ }).closest("li")!, { dataTransfer });
+    await waitFor(() => expect(rowNames()).not.toContain("Magical Cunning"));
+    await user.click(screen.getByRole("button", { name: /Hidden features/ }));
+    dragAbility();
+    fireEvent.drop(screen.getByText("3", { selector: "li" }), { dataTransfer });
+    await waitFor(() => expect(rowNames(featureGroup("Level 3"))).toContain("Magical Cunning"));
+    expect(recorder.saves.at(-1)?.build.features.find(row => row.id === NERIS_IDS.magicalCunning)).toMatchObject({
+      acquiredAtLevel: 3, poolIds: [NERIS_IDS.magicalCunningPool],
+    });
+  });
+
+  test("each feature family mixes official options and homebrew alphabetically and both starter feats appear at level one", async () => {
+    const user = userEvent.setup();
+    const grant = (name: string, category: PcFeatureGrant["category"], catalogId: number): PcFeatureGrant => ({
+      id: name as PcFeatureGrant["id"], name, source: { name, catalogId }, category, choices: [], paragraphs: [name],
+    });
+    const human = grant("Human", "species", 71);
+    human.choices = [{ key: "origin", selections: [{ key: "pick-1", label: "Tough", catalogId: 73 }] }];
+    const background = grant("Acolyte", "background", 72);
+    const metamagic = grant("Metamagic Adept", "feat", 78);
+    metamagic.choices = [{ key: "options", selections: [{ key: "pick-1", label: "Subtle Spell", catalogId: 77 }] }];
+    const build = { ...nerisVoss.build, species: human.source, background: background.source, features: [
+      human, background, metamagic, grant("Magic Initiate", "feat", 74), grant("Witch Sight", "class", 75), grant("Ashen Eyes", "other", 76),
+    ] };
+    renderFeatures({}, { ...reprojectSheet(nerisVoss, { build }), featureCatalog: {
+      71: { kind: "species", origin: "imported" }, 72: { kind: "background", origin: "imported", grantedFeatIds: [74] },
+      73: { kind: "feat", origin: "imported", originFeat: true }, 74: { kind: "feat", origin: "imported", originFeat: true },
+      75: { kind: "optionalFeature", origin: "imported", family: "invocation" },
+      76: { kind: "optionalFeature", origin: "homebrew", family: "invocation" },
+      77: { kind: "optionalFeature", origin: "imported", family: "metamagic" }, 78: { kind: "feat", origin: "imported" },
+    } });
+    expect(rowNames(featureGroup("Eldritch Invocations"))).toEqual(["Ashen Eyes", "Witch Sight"]);
+    expect(rowNames(featureGroup("Metamagic"))).toEqual(["Subtle Spell"]);
+    await chooseFeatureView(user, "By level");
+    expect(rowNames(featureGroup("Level 1"))).toEqual(expect.arrayContaining(["Tough", "Magic Initiate"]));
+  });
+
+  test("the Combat maneuvers group combines catalog picks, dice-linked grants and explicitly marked homebrew", async () => {
+    const user = userEvent.setup();
+    const maneuverId = 4000;
+    const poolId = NERIS_IDS.magicalCunningPool;
+    const sourceGrant: PcFeatureGrant = {
+      id: "superiority" as PcFeatureGrant["id"], name: "Combat Superiority", source: { name: "Battle Master" },
+      category: "subclass", level: 3, paragraphs: ["You learn maneuvers."], poolIds: [poolId],
+      choices: [{ key: "maneuvers", selections: [{ key: "pick-1", label: "Trip Attack", catalogId: maneuverId, paragraphs: ["The target makes a Strength save."] }] }],
+    };
+    const homebrew: PcFeatureGrant = {
+      id: "omen" as PcFeatureGrant["id"], name: "Omen", source: { name: "Custom" },
+      category: "other", combatManeuver: true, choices: [], paragraphs: ["Impose a penalty on a save."],
+    };
+    const build = {
+      ...nerisVoss.build,
+      features: [...nerisVoss.build.features, sourceGrant, homebrew],
+      pools: nerisVoss.build.pools.map(pool => pool.id === poolId ? { ...pool, label: "Superiority Dice (d8)" } : pool),
+    };
+    renderFeatures({}, { ...reprojectSheet(nerisVoss, { build }), featureCatalog: { [maneuverId]: { origin: "imported", kind: "optionalFeature", family: "maneuver" } } });
+
+    expect(rowNames(featureGroup("Combat maneuvers"))).toEqual(["Magical Cunning", "Omen", "Trip Attack"]);
+    expect(rowNames(featureGroup("Class & subclass"))).toContain("Combat Superiority");
+    await openFullFeature(user, "Trip Attack");
+    expect(screen.getByRole("article", { name: "Trip Attack" })).toHaveTextContent("The target makes a Strength save.");
+    await user.click(screen.getByRole("button", { name: "Open source feature" }));
+    expect(screen.getByRole("article", { name: "Combat Superiority" })).toHaveTextContent("Trip Attack");
+  });
+
+  test("opening a search result in full and going Back preserves the search", async () => {
+    const user = userEvent.setup();
+    renderFeatures();
+    await user.type(screen.getByRole("searchbox", { name: "Search features" }), "cunning");
+    await openFullFeature(user, "Magical Cunning");
+    expect(screen.getByRole("article", { name: "Magical Cunning" })).toHaveTextContent("1-minute rite");
+    await user.click(screen.getByRole("button", { name: "Back to features" }));
     expect(screen.getByRole("searchbox", { name: "Search features" })).toHaveValue("cunning");
     expect(rowNames()).toEqual(["Magical Cunning"]);
   });
 
-  test("a category chip keeps only that category, and the list is grouped by category", async () => {
-    const user = userEvent.setup();
-    renderFeatures();
-    expect(groupNames()).toEqual(["Class & subclass", "Species", "Feats", "Custom"]);
-    const chips = within(screen.getByRole("group", { name: "Feature categories" }));
-    expect(chips.getAllByRole("button").map(chip => chip.textContent)).toEqual(["All", "Class & subclass", "Species", "Feats", "Custom"]);
-    expect(chips.getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "true");
-    await user.click(chips.getByRole("button", { name: "Species" }));
-    expect(chips.getByRole("button", { name: "Species" })).toHaveAttribute("aria-pressed", "true");
-    expect(rowNames()).toEqual(["Elven Lineage", "Fey Ancestry"]);
-    expect(groupNames()).toEqual(["Species"]);
-  });
-
-  test("wide and medium layouts read the first visible feature without a choice, and follow the filter", async () => {
-    const user = userEvent.setup();
-    const { unmount } = renderFeatures({ layout: "wide" });
-    const first = rowNames()[0]!;
-    expect(within(acquiredList()).getByRole("button", { name: new RegExp(first) })).toHaveAttribute("aria-current", "true");
-    expect(screen.getByRole("article", { name: first })).toBeInTheDocument();
-    expect(screen.queryByText("Choose a feature to read it.")).not.toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: "Species" }));
-    const species = screen.getByRole("article", { name: rowNames()[0]! });
-    expect(species).toBeInTheDocument();
-    expect(within(acquiredList()).getAllByRole("button")[0]).toHaveAttribute("aria-current", "true");
-    unmount();
-
-    renderFeatures({ layout: "medium" });
-    expect(screen.getByRole("article", { name: rowNames()[0]! })).toBeInTheDocument();
-  });
-
-  test("compact starts on the list alone and does not open a detail by itself", () => {
-    renderFeatures({ layout: "compact" });
-    expect(screen.queryByRole("article")).not.toBeInTheDocument();
-    expect(within(acquiredList()).getAllByRole("button").every(button => !button.hasAttribute("aria-current"))).toBe(true);
-  });
-
-  test("auto-selecting the first feature does not report a selection to the URL", () => {
-    const onFocusChange = vi.fn();
-    renderFeatures({ onFocusChange });
-    expect(onFocusChange).not.toHaveBeenCalled();
-  });
-
-  test("a deep link beats the first-feature default and a filter that would hide it", async () => {
+  test("a deep link shows the whole grant even when the current search would hide it", async () => {
     const user = userEvent.setup();
     const catalog = createFakeCatalog();
     function Harness() {
@@ -125,64 +271,65 @@ describe("Acquired reader", () => {
       );
     }
     renderSheet(<Harness />, { sheet: nerisVoss });
-    await user.click(screen.getByRole("button", { name: "Species" }));
     await user.type(screen.getByRole("searchbox", { name: "Search features" }), "ancestry");
     expect(rowNames()).toEqual(["Fey Ancestry"]);
 
     await user.click(screen.getByRole("button", { name: "Open Magic Initiate" }));
-    expect(screen.getByRole("searchbox", { name: "Search features" })).toHaveValue("");
-    expect(within(acquiredList()).getByRole("button", { name: /Magic Initiate \(Wizard\)/ })).toHaveAttribute("aria-current", "true");
-    expect(screen.getByRole("article", { name: "Magic Initiate (Wizard)" })).toBeInTheDocument();
-  });
-
-  test("a focus target selects that grant and its detail shows the full text and choices", () => {
-    renderFeatures({ focus: { grantId: NERIS_IDS.magicInitiate } });
-    const row = within(acquiredList()).getByRole("button", { name: /Magic Initiate \(Wizard\)/ });
-    expect(row).toHaveAttribute("aria-current", "true");
     const detail = screen.getByRole("article", { name: "Magic Initiate (Wizard)" });
+    expect(screen.queryByRole("button", { name: "+ Add feature" })).not.toBeInTheDocument();
     expect(detail).toHaveTextContent("You learn two Wizard cantrips and one level 1 Wizard spell");
     expect(within(detail).getByText("Find Familiar")).toBeInTheDocument();
   });
 
-  test("at compact width a row opens its detail in place and Back returns focus to that row", async () => {
+  test("at compact width a tap pins the rules and Back from full view returns focus to the row", async () => {
     const user = userEvent.setup();
-    renderFeatures({ layout: "compact" });
-    await user.click(within(acquiredList()).getByRole("button", { name: /Fey Ancestry/ }));
-    expect(screen.queryByRole("list", { name: "Acquired features" })).not.toBeInTheDocument();
-    expect(screen.getByRole("article", { name: "Fey Ancestry" })).toHaveTextContent("Advantage on saving throws");
+    const onFocusChange = vi.fn();
+    renderFeatures({ layout: "compact", onFocusChange });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await user.click(within(acquiredList()).getByRole("button", { name: "Fey Ancestry" }));
+    expect(onFocusChange).not.toHaveBeenCalled();
+    const peek = screen.getByRole("dialog", { name: "Fey Ancestry" });
+    expect(peek).toHaveTextContent("Advantage on saving throws");
+    expect(within(peek).getByRole("button", { name: "Close feature preview" })).toBeInTheDocument();
+    expect(acquiredList()).toBeInTheDocument();
 
+    await user.click(within(peek).getByRole("button", { name: "Open full feature" }));
+    expect(screen.getByRole("article", { name: "Fey Ancestry" })).toHaveTextContent("Advantage on saving throws");
     await user.click(screen.getByRole("button", { name: "Back to features" }));
-    expect(within(acquiredList()).getByRole("button", { name: /Fey Ancestry/ })).toHaveFocus();
+    expect(within(acquiredList()).getByRole("button", { name: "Fey Ancestry" })).toHaveFocus();
   });
 
   test("a grant whose catalog link was redacted says the entry is hidden and still shows the kept text", async () => {
     const user = userEvent.setup();
     renderFeatures({}, catalogNeris);
-    await user.click(within(acquiredList()).getByRole("button", { name: /Shadow Pact/ }));
+    await openFullFeature(user, "Shadow Pact");
     const detail = screen.getByRole("article", { name: "Shadow Pact" });
     expect(detail).toHaveTextContent("Catalog entry hidden");
     expect(detail).toHaveTextContent("step into dim light and reappear");
 
-    await user.click(within(acquiredList()).getByRole("button", { name: /Acolyte/ }));
+    await user.click(screen.getByRole("button", { name: "Back to features" }));
+    await user.click(screen.getByRole("button", { name: /Hidden features/ }));
+    await openFullFeature(user, "Acolyte");
     expect(screen.getByRole("article", { name: "Acolyte" })).not.toHaveTextContent("Catalog entry hidden");
   });
 
-  test("Rename sends one build change that touches only that grant", async () => {
+  test("name and timing can be saved together without changing other features or uses", async () => {
     const user = userEvent.setup();
     const { recorder } = renderFeatures({ focus: { grantId: NERIS_IDS.magicalCunning } });
-    expect(screen.queryByRole("button", { name: "Rename" })).not.toBeInTheDocument();
-    await chooseAction(user, "Magical Cunning", "Rename");
-    const input = screen.getByRole("textbox", { name: "New name" });
-    expect(input).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "Edit feature" }));
+    const input = screen.getByRole("textbox", { name: "Name" });
+    expect(screen.getByRole("dialog", { name: "Edit feature · Magical Cunning" })).toContainElement(input);
+    await waitFor(() => expect(input).toHaveFocus());
     await user.clear(input);
     await user.type(input, "Pact Rite");
-    await user.click(screen.getByRole("button", { name: "Save name" }));
+    await user.selectOptions(screen.getByRole("combobox", { name: "Action timing" }), "reaction");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
 
     expect(recorder.saves).toHaveLength(1);
     const [save] = recorder.saves;
     expect(save.expectedRevision).toBe(nerisVoss.revisions.build);
     const renamed = save.build.features.find(grant => grant.id === NERIS_IDS.magicalCunning);
-    expect(renamed?.name).toBe("Pact Rite");
+    expect(renamed).toMatchObject({ name: "Pact Rite", timing: "reaction" });
     expect(renamed?.poolIds).toEqual([NERIS_IDS.magicalCunningPool]);
     const others = (build: PcBuild) => build.features.filter(grant => grant.id !== NERIS_IDS.magicalCunning);
     expect(others(save.build)).toEqual(others(nerisVoss.build));
@@ -190,13 +337,13 @@ describe("Acquired reader", () => {
     expect(await screen.findByRole("article", { name: "Pact Rite" })).toBeInTheDocument();
   });
 
-  test("the grant menu lists only the actions that apply, and Escape returns focus to it", async () => {
+  test("closing the feature editor with Escape returns focus to Edit feature", async () => {
     const user = userEvent.setup();
     renderFeatures({ focus: { grantId: NERIS_IDS.magicalCunning } });
-    // A custom grant has no catalog link, so no choices to edit.
-    const trigger = screen.getByRole("button", { name: "Actions for Magical Cunning" });
+    expect(screen.queryByRole("button", { name: "Edit choices" })).not.toBeInTheDocument();
+    const trigger = screen.getByRole("button", { name: "Edit feature" });
     await user.click(trigger);
-    expect(within(screen.getByRole("menu")).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["Rename", "Action timing", "Configure uses", "Remove"]);
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "Name" })).toHaveFocus());
     await user.keyboard("{Escape}");
     expect(trigger).toHaveFocus();
   });
@@ -204,12 +351,12 @@ describe("Acquired reader", () => {
   test("Action timing sets, updates and clears timing on an existing feature while keeping actionLabel", async () => {
     const user = userEvent.setup();
     const { recorder } = renderFeatures({ focus: { grantId: NERIS_IDS.magicalCunning } });
-    await chooseAction(user, "Magical Cunning", "Action timing");
+    await user.click(screen.getByRole("button", { name: "Edit feature" }));
     const select = screen.getByRole("combobox", { name: "Action timing" });
-    expect(select).toHaveFocus();
+    expect(screen.getByRole("dialog", { name: "Edit feature · Magical Cunning" })).toContainElement(select);
     expect(select).toHaveValue("other");
     await user.selectOptions(select, "action");
-    await user.click(screen.getByRole("button", { name: "Save timing" }));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
 
     expect(recorder.saves).toHaveLength(1);
     const updated = recorder.saves[0].build.features.find(grant => grant.id === NERIS_IDS.magicalCunning)!;
@@ -217,9 +364,9 @@ describe("Acquired reader", () => {
     expect(updated.actionLabel).toBe("1-minute rite");
 
     // Clearing removes the timing key while still keeping actionLabel.
-    await chooseAction(user, "Magical Cunning", "Action timing");
+    await user.click(screen.getByRole("button", { name: "Edit feature" }));
     await user.selectOptions(screen.getByRole("combobox", { name: "Action timing" }), "");
-    await user.click(screen.getByRole("button", { name: "Save timing" }));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
 
     expect(recorder.saves).toHaveLength(2);
     const cleared = recorder.saves[1].build.features.find(grant => grant.id === NERIS_IDS.magicalCunning)!;
@@ -230,11 +377,11 @@ describe("Acquired reader", () => {
   test("Action timing is available on a catalog grant without a timing and saves the chosen value", async () => {
     const user = userEvent.setup();
     const { recorder } = renderFeatures({ focus: { grantId: CATALOG_GRANT_IDS.acolyte } }, catalogNeris);
-    await chooseAction(user, "Acolyte", "Action timing");
+    await user.click(screen.getByRole("button", { name: "Edit feature" }));
     const select = screen.getByRole("combobox", { name: "Action timing" });
     expect(select).toHaveValue("");
     await user.selectOptions(select, "bonus action");
-    await user.click(screen.getByRole("button", { name: "Save timing" }));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
 
     expect(recorder.saves).toHaveLength(1);
     expect(recorder.saves[0].build.features.find(grant => grant.id === CATALOG_GRANT_IDS.acolyte)?.timing).toBe("bonus action");
@@ -243,29 +390,34 @@ describe("Acquired reader", () => {
   test("Remove asks first and sends one build change that drops only that grant", async () => {
     const user = userEvent.setup();
     const { recorder } = renderFeatures({ focus: { grantId: NERIS_IDS.magicalCunning } });
-    await chooseAction(user, "Magical Cunning", "Remove");
+    await user.click(screen.getByRole("button", { name: "Edit feature" }));
+    await user.click(screen.getByRole("button", { name: "Remove feature" }));
     expect(recorder.saves).toHaveLength(0);
     const confirm = screen.getByRole("group", { name: "Remove Magical Cunning" });
     await user.click(within(confirm).getByRole("button", { name: "Keep it" }));
     expect(screen.queryByRole("group", { name: "Remove Magical Cunning" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Actions for Magical Cunning" })).toHaveFocus();
+    const remove = screen.getByRole("button", { name: "Remove feature" });
+    expect(remove).toHaveFocus();
 
-    await chooseAction(user, "Magical Cunning", "Remove");
+    await user.click(remove);
     await user.click(within(screen.getByRole("group", { name: "Remove Magical Cunning" })).getByRole("button", { name: "Remove Magical Cunning" }));
     expect(recorder.saves).toHaveLength(1);
     expect(recorder.saves[0].build.features.map(grant => grant.id)).toEqual(nerisVoss.build.features.map(grant => grant.id).filter(id => id !== NERIS_IDS.magicalCunning));
-    // The read detail moves on to the next feature.
-    expect(await screen.findByRole("article", { name: rowNames()[0]! })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Actions for Magical Cunning" })).not.toBeInTheDocument();
+    expect(acquiredList()).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Edit feature" })).not.toBeInTheDocument();
   });
 
-  test("a form opened for one feature does not carry over to the next feature", async () => {
+  test("canceling a feature edit and going back leaves other feature previews available", async () => {
     const user = userEvent.setup();
-    renderFeatures({ focus: { grantId: NERIS_IDS.magicalCunning } });
-    await chooseAction(user, "Magical Cunning", "Rename");
-    expect(screen.getByRole("textbox", { name: "New name" })).toHaveValue("Magical Cunning");
-    await user.click(within(acquiredList()).getByRole("button", { name: /Fey Ancestry/ }));
-    expect(screen.queryByRole("textbox", { name: "New name" })).not.toBeInTheDocument();
+    renderFeatures();
+    await openFullFeature(user, "Magical Cunning");
+    await user.click(screen.getByRole("button", { name: "Edit feature" }));
+    expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Magical Cunning");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await user.click(screen.getByRole("button", { name: "Back to features" }));
+    await openFullFeature(user, "Fey Ancestry");
+    expect(screen.getByRole("article", { name: "Fey Ancestry" })).toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: "Name" })).not.toBeInTheDocument();
   });
 
   test("after adding a feature at compact width, Back and opening another feature still return to the list", async () => {
@@ -286,44 +438,46 @@ describe("Acquired reader", () => {
     expect(await screen.findByRole("article", { name: "Ember Tattoo" })).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Back to features" }));
-    await user.click(within(acquiredList()).getByRole("button", { name: /Fey Ancestry/ }));
+    await openFullFeature(user, "Fey Ancestry");
     expect(screen.getByRole("article", { name: "Fey Ancestry" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Back to features" }));
     expect(acquiredList()).toBeInTheDocument();
     expect(screen.queryByRole("article")).not.toBeInTheDocument();
   });
 
-  test("a read-only viewer gets no grant menu and no + Add feature", async () => {
+  test("a read-only viewer can read features with no editing controls", async () => {
+    const user = userEvent.setup();
     renderFeatures({ focus: { grantId: NERIS_IDS.magicalCunning } }, reprojectSheet(nerisVoss, { context: readOnlyContext() }));
-    expect(screen.queryByRole("button", { name: "Actions for Magical Cunning" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Edit feature" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "+ Add feature" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Configure uses" })).not.toBeInTheDocument();
     expect(screen.getByRole("article", { name: "Magical Cunning" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Back to features" }));
+    expect(screen.queryByRole("button", { name: "Organize" })).not.toBeInTheDocument();
   });
 
-  test("Training & proficiencies is part of the acquired reader", () => {
+  test("Training & proficiencies is available from the acquired reader", async () => {
+    const user = userEvent.setup();
     renderFeatures({ layout: "compact" });
+    await user.click(screen.getByRole("button", { name: "Training & proficiencies" }));
     const training = screen.getByRole("region", { name: "Training & proficiencies" });
     expect(training).toHaveTextContent("Calligrapher's Supplies");
   });
 });
 
-describe("Edit choices without a form", () => {
-  test("a catalog grant whose choices cannot be edited says so and can be closed", async () => {
+describe("Choice editing controls", () => {
+  test("a catalog grant with no choices omits the edit control and configures new uses in the feature editor", async () => {
     const user = userEvent.setup();
-    // A catalog link the catalog no longer resolves.
-    const gone = reprojectSheet(catalogNeris, {
-      build: {
-        ...catalogNeris.build,
-        features: catalogNeris.build.features.map(grant => (grant.name === "Acolyte" ? { ...grant, source: { ...grant.source, catalogId: 99999 } } : grant)),
-      },
+    renderFeatures({ focus: { grantId: CATALOG_GRANT_IDS.acolyte } }, catalogNeris, {
+      options: catalogOptions().map(option => option.id === CATALOG_IDS.acolyte ? { ...option, choices: [] } : option),
     });
-    renderFeatures({}, gone);
-    await user.click(within(acquiredList()).getByRole("button", { name: /Acolyte/ }));
-    await chooseAction(user, "Acolyte", "Edit choices");
-    const close = await screen.findByRole("button", { name: "Close" });
-    await user.click(close);
-    expect(screen.queryByRole("button", { name: "Close" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Actions for Acolyte" })).toHaveFocus();
+    const article = screen.getByRole("article", { name: "Acolyte" });
+    expect(screen.queryByRole("button", { name: "Edit choices" })).not.toBeInTheDocument();
+    expect(within(article).queryByRole("button", { name: /limited uses|configure uses/i })).not.toBeInTheDocument();
+    await user.click(within(article).getByRole("button", { name: "Edit feature" }));
+    const editor = screen.getByRole("dialog", { name: "Edit feature · Acolyte" });
+    expect(within(editor).getByRole("checkbox", { name: "Track uses" })).toBeVisible();
+    expect(within(editor).queryByRole("button", { name: "Edit choices" })).not.toBeInTheDocument();
   });
 });
 
@@ -336,7 +490,7 @@ describe("Editing held choices", () => {
     const { recorder } = renderFeatures(
       { focus: { grantId: CATALOG_GRANT_IDS.arcaneStudies } }, heldPicksNeris, { options: [...catalogOptions(), arcaneStudies] },
     );
-    await chooseAction(user, "Arcane Studies", "Edit choices");
+    await user.click(screen.getByRole("button", { name: "Edit choices" }));
     const form = screen.getByRole("form", { name: "Edit choices for Arcane Studies" });
 
     const traditions = within(form).getByRole("list", { name: "Traditions" });
@@ -384,7 +538,7 @@ describe("Configure uses", () => {
       pools: [...nerisVoss.build.pools, ward],
     } });
     const { recorder } = renderFeatures({ focus: { grantId: NERIS_IDS.magicalCunning } }, sheet);
-    await chooseAction(user, "Magical Cunning", "Configure uses");
+    await user.click(screen.getByRole("button", { name: "Configure uses" }));
     await user.selectOptions(screen.getByRole("combobox", { name: "Which uses" }), "Ward charges");
     const form = screen.getByRole("form", { name: "Configure uses for Magical Cunning" });
     expect(form).toHaveTextContent("Recovers: 1 on short rest · All on long rest");
@@ -432,7 +586,7 @@ describe("Configure uses after a refresh", () => {
         },
       },
     );
-    await chooseAction(user, "Magical Cunning", "Configure uses");
+    await user.click(screen.getByRole("button", { name: "Configure uses" }));
     await user.selectOptions(screen.getByRole("combobox", { name: "Which uses" }), "Ward charges");
     const form = screen.getByRole("form", { name: "Configure uses for Magical Cunning" });
     const uses = within(form).getByRole("spinbutton", { name: "Uses" });
@@ -495,6 +649,8 @@ describe("Adding a feature", () => {
       choices: [{ key: "effect", selections: [{ key: "ember", label: "Ember shell" }] }],
     });
     expect(build.features).toHaveLength(nerisVoss.build.features.length + 1);
+    const classLevels = nerisVoss.build.classes.reduce((sum, entry) => sum + entry.level, 0);
+    expect(build.features.find(grant => grant.name === "Cinder Ward")?.acquiredAtLevel).toBe(classLevels);
     expect(await screen.findByRole("article", { name: "Cinder Ward" })).toBeInTheDocument();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
@@ -553,6 +709,7 @@ describe("Custom feature", () => {
     await addFeature(user, "Add custom feature");
     await user.type(screen.getByRole("textbox", { name: "Name" }), "Ember Tattoo");
     await user.type(screen.getByRole("textbox", { name: "Rules text" }), "Glows when fiends are near.{Enter}{Enter}Shed dim light at will.");
+    await user.click(screen.getByRole("checkbox", { name: "Combat maneuver" }));
     await user.click(screen.getByRole("checkbox", { name: "Track uses" }));
     const uses = screen.getByRole("spinbutton", { name: "Uses" });
     await user.clear(uses);
@@ -563,7 +720,7 @@ describe("Custom feature", () => {
     expect(recorder.saves).toHaveLength(1);
     const { build } = recorder.saves[0];
     const added = build.features.find(grant => grant.name === "Ember Tattoo");
-    expect(added).toMatchObject({ category: "other", paragraphs: ["Glows when fiends are near.", "Shed dim light at will."], source: { name: "Custom" } });
+    expect(added).toMatchObject({ category: "other", combatManeuver: true, paragraphs: ["Glows when fiends are near.", "Shed dim light at will."], source: { name: "Custom" } });
     expect(added?.source.catalogId).toBeUndefined();
     const pool = build.pools.find(entry => added?.poolIds?.includes(entry.id));
     expect(pool).toMatchObject({ capacity: 2, recovery: [{ on: "short", kind: "all" }] });
@@ -571,7 +728,7 @@ describe("Custom feature", () => {
     // The new grant opens in the reader, and the dialog is gone.
     expect(await screen.findByRole("article", { name: "Ember Tattoo" })).toBeInTheDocument();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "+ Add feature" })).toHaveFocus();
+    expect(screen.getByRole("heading", { name: "Ember Tattoo" })).toHaveFocus();
   });
 
   test("an empty name is rejected before anything is sent", async () => {
@@ -581,5 +738,38 @@ describe("Custom feature", () => {
     await user.click(screen.getByRole("button", { name: "Add feature" }));
     expect(screen.getByText("Enter a name.")).toBeInTheDocument();
     expect(recorder.saves).toHaveLength(0);
+  });
+});
+
+describe("Acquisition level stamping", () => {
+  const grant = (extra: Partial<PcFeatureGrant> = {}): PcFeatureGrant => ({
+    id: "new-grant" as PcFeatureGrant["id"], name: "New", source: { name: "Custom" }, category: "other", choices: [], paragraphs: [], ...extra,
+  });
+
+  test("a new grant takes the current character level, summed over classes", () => {
+    const build = { ...nerisVoss.build, classes: nerisVoss.build.classes.map((entry, index) => ({ ...entry, level: index === 0 ? 3 : 2 })) };
+    const total = build.classes.reduce((sum, entry) => sum + entry.level, 0);
+    expect(addGrant(build, grant()).features.at(-1)?.acquiredAtLevel).toBe(total);
+  });
+
+  test("an explicit starter level is kept, and a character without classes is not guessed", () => {
+    expect(addGrant(nerisVoss.build, grant({ acquiredAtLevel: 1 })).features.at(-1)?.acquiredAtLevel).toBe(1);
+    const classless = { ...nerisVoss.build, classes: [] };
+    expect(addGrant(classless, grant()).features.at(-1)).not.toHaveProperty("acquiredAtLevel");
+  });
+
+  test("a grant with a new pool is stamped too", () => {
+    const added = addGrant(nerisVoss.build, grant(), { capacity: 1, recovery: "long" }).features.at(-1);
+    expect(added?.acquiredAtLevel).toBeGreaterThanOrEqual(1);
+  });
+
+  test("a custom feature is stamped with the current level on save", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderFeatures();
+    await addFeature(user, "Add custom feature");
+    await user.type(screen.getByRole("textbox", { name: "Name" }), "Ember Tattoo");
+    await user.click(screen.getByRole("button", { name: "Add feature" }));
+    const saved = recorder.saves[0].build.features.find(entry => entry.name === "Ember Tattoo");
+    expect(saved?.acquiredAtLevel).toBe(nerisVoss.build.classes.reduce((sum, entry) => sum + entry.level, 0));
   });
 });

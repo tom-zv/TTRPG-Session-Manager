@@ -6,7 +6,7 @@ import { ConflictError, NotFoundError, ValidationError } from "src/api/HttpError
 import campaignService from "src/api/campaigns/campaignService.js";
 import type { UserDB } from "src/api/users/types.js";
 import type {
-  PcBuild, PcBuildSave, PcConflictReason, PcFeatureChoice, PcFeatureChoiceSelection, PcFeatureGrant, PcInventoryRow, PcOrigin,
+  PcBuild, PcBuildSave, PcConflictReason, PcFeatureCatalogEntry, PcFeatureChoice, PcFeatureChoiceSelection, PcFeatureGrant, PcInventoryRow, PcOrigin,
   PcRevisions, PcSheet,
   PcSheetAuthority, PcSheetCommand, PcSheetCommandKind, PcSheetContext,
 } from "shared/DTO/pcSheets/types.js";
@@ -156,9 +156,24 @@ async function contextFor(connection: PoolConnection, entityId: number, viewer: 
 // back keeps the stored link (BuildResolver).
 
 interface LinkScope {
-  options: ReadonlySet<number>;
+  options: ReadonlyMap<number, PcFeatureCatalogEntry>;
   spells: ReadonlySet<number>;
 }
+
+interface CatalogLinkRow extends RowDataPacket {
+  id: number;
+  kind: PcCatalogKind;
+  families: string[];
+  imported: number;
+  choices: Array<Pick<PcCatalogChoice, "key" | "level">>;
+  grantedFeatIds: number[] | null;
+}
+
+const SPECIAL_FEATURE_FAMILIES = [
+  { family: "maneuver", pattern: /^(MV:.+|(?:combat )?maneuvers?)$/i },
+  { family: "invocation", pattern: /^(EI|(?:eldritch )?invocations?)$/i },
+  { family: "metamagic", pattern: /^(MM|metamagic)$/i },
+] as const;
 
 function buildOrigins(build: PcBuild): PcOrigin[] {
   return [
@@ -175,22 +190,41 @@ const buildSelections = (build: PcBuild): PcFeatureChoiceSelection[] =>
   build.features.flatMap(grant => grant.choices.flatMap(choice => choice.selections));
 
 async function linkScope(connection: PoolConnection, build: PcBuild | null, viewer: PcSheetViewer): Promise<LinkScope> {
-  if (!build) return { options: new Set(), spells: new Set() };
+  const options = new Map<number, PcFeatureCatalogEntry>();
+  const spells = new Set<number>();
+  if (!build) return { options, spells };
+  const selections = buildSelections(build);
   const optionIds = [...new Set([
     ...buildOrigins(build).flatMap(origin => origin.catalogId ?? []),
-    ...buildSelections(build).flatMap(selection => selection.catalogId ?? []),
+    ...selections.flatMap(selection => selection.catalogId ?? []),
   ])];
-  const spellIds = [...new Set(buildSelections(build).flatMap(selection => selection.spellId ?? []))];
-  const options = new Set<number>();
+  const spellIds = [...new Set(selections.flatMap(selection => selection.spellId ?? []))];
   if (optionIds.length > 0) {
     const visible = pcCatalogOptionVisibility("o", { campaignId: viewer.campaignId, includeHidden: viewer.isGm });
-    const [rows] = await connection.execute<RowDataPacket[]>(
-      `SELECT o.id FROM dnd5e.pc_catalog_options o WHERE o.id IN (${optionIds.map(() => "?").join(", ")}) AND ${visible.sql}`,
+    const [rows] = await connection.execute<CatalogLinkRow[]>(
+      `SELECT o.id, o.kind, o.families, o.import_key IS NOT NULL AS imported, JSON_EXTRACT(o.content, '$.choices') AS choices,
+              (SELECT JSON_ARRAYAGG(r.target_id) FROM dnd5e.pc_catalog_relations r
+               WHERE r.option_id = o.id AND r.relation = 'grant' AND r.target_kind = 'feat' AND r.target_id IS NOT NULL) AS grantedFeatIds
+       FROM dnd5e.pc_catalog_options o
+       WHERE o.id IN (${optionIds.map(() => "?").join(", ")}) AND ${visible.sql}`,
       [...optionIds, ...visible.params]
     );
-    for (const row of rows) options.add(row.id as number);
+    const visibleIds = new Set(rows.map(row => row.id));
+    for (const row of rows) {
+      const family = row.kind === "optionalFeature" ? SPECIAL_FEATURE_FAMILIES.find(({ pattern }) =>
+        row.families.some(label => pattern.test(label.trim())))?.family : undefined;
+      const originFeat = row.kind === "feat" && row.families.some(label => /^(O|origin(?: feat)?)$/i.test(label.trim()));
+      const progression = row.choices.flatMap(({ key, level }) => level === undefined ? [] : [{ key, level }]);
+      const grantedFeatIds = row.grantedFeatIds?.filter(id => visibleIds.has(id));
+      options.set(row.id, {
+        kind: row.kind, origin: row.imported ? "imported" : "homebrew",
+        ...(family ? { family } : {}),
+        ...(originFeat ? { originFeat: true } : {}),
+        ...(progression.length ? { progression } : {}),
+        ...(grantedFeatIds?.length ? { grantedFeatIds } : {}),
+      });
+    }
   }
-  const spells = new Set<number>();
   for (const spellId of spellIds) {
     if (await fetchSpellById(connection, spellId, { isGm: viewer.isGm, campaignId: viewer.campaignId })) spells.add(spellId);
   }
@@ -241,9 +275,10 @@ async function project(
     const chargeCapacity = row.item && row.itemId !== undefined ? rules.get(row.itemId)?.chargeCapacity : undefined;
     return chargeCapacity === undefined ? row : { ...row, chargeCapacity };
   });
-  return projectPcSheet({
+  const scope = await linkScope(connection, row.build, viewer);
+  const sheet = projectPcSheet({
     entity: dnd5eEntityDbToDomain(entity),
-    build: row.build && redactBuild(row.build, await linkScope(connection, row.build, viewer)),
+    build: row.build && redactBuild(row.build, scope),
     play: row.play,
     currentHp,
     inventory: items,
@@ -251,6 +286,7 @@ async function project(
     context,
     asOf: Date.now(),
   });
+  return scope.options.size ? { ...sheet, featureCatalog: Object.fromEntries(scope.options) } : sheet;
 }
 
 // ─── Read ─────────────────────────────────────────────────────────────────────
@@ -391,6 +427,23 @@ function withPickKeys(selections: PcFeatureChoiceSelection[]): PcFeatureChoiceSe
   });
 }
 
+function withoutSourceText(grant: PcFeatureGrant): PcFeatureGrant {
+  const next = { ...grant };
+  delete next.sourceParagraphs;
+  return next;
+}
+
+/**
+ * A held catalog grant's text. The acquired text is server-owned: a save that marks its text as custom
+ * (`sourceParagraphs`) keeps the acquired text beside it, and any other save gets the acquired text.
+ */
+function withGrantText(grant: PcFeatureGrant, previous: PcFeatureGrant): PcFeatureGrant {
+  const acquired = previous.sourceParagraphs ?? previous.paragraphs;
+  return grant.sourceParagraphs && !samePcJson(grant.paragraphs, acquired)
+    ? { ...grant, sourceParagraphs: acquired }
+    : { ...withoutSourceText(grant), paragraphs: acquired };
+}
+
 /**
  * Resolves new or changed catalog references in the requested campaign with player visibility
  * (also for GMs), saving the approved catalog text. An unchanged reference, choice or selection
@@ -401,7 +454,7 @@ function withPickKeys(selections: PcFeatureChoiceSelection[]): PcFeatureChoiceSe
  */
 class BuildResolver {
   private readonly cache = new Map<number, Promise<PcCatalogOptionDetail | null>>();
-  private scope: LinkScope = { options: new Set(), spells: new Set() };
+  private scope: LinkScope = { options: new Map(), spells: new Set() };
 
   constructor(private readonly connection: PoolConnection, private readonly viewer: PcSheetViewer) {}
 
@@ -569,14 +622,14 @@ class BuildResolver {
     }
     const sameSource = previous?.source.catalogId === catalogId;
     if (sameSource && samePcJson(previous.choices, choices)) {
-      return { ...grant, source: previous.source, paragraphs: previous.paragraphs, choices: previous.choices };
+      return { ...withGrantText(grant, previous), source: previous.source, choices: previous.choices };
     }
     // A new reference, or new choices on an existing one, needs the option to be assignable now.
     const detail = await this.require(catalogId, `${path}.source.catalogId`);
     const resolved = await this.choices(detail, choices, sameSource ? previous.choices : [], `${path}.choices`);
     return sameSource
-      ? { ...grant, source: previous.source, paragraphs: previous.paragraphs, choices: resolved }
-      : { ...grant, name: detail.name, source: originOf(detail), paragraphs: sectionParagraphs(detail), choices: resolved };
+      ? { ...withGrantText(grant, previous), source: previous.source, choices: resolved }
+      : { ...withoutSourceText(grant), name: detail.name, source: originOf(detail), paragraphs: sectionParagraphs(detail), choices: resolved };
   }
 
   async build(build: PcBuild, stored: PcBuild | null): Promise<PcBuild> {

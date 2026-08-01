@@ -109,6 +109,8 @@ const modifier = object<PcModifierInput>({
 const feature = object<PcFeatureGrant>({
   id: grantId, name: label, source: origin, category: choices("class", "subclass", "species", "background", "feat", "item", "other"),
   level: optional(integer(1, PC_LIMITS.level)),
+  acquiredAtLevel: optional(integer(1, PC_LIMITS.level)),
+  combatManeuver: optional(flag),
   choices: list(object<PcFeatureChoice>({
     key: id, distribution: optional(list(integer(1, PC_LIMITS.combatBonus), ABILITY_KEYS.length)),
     selections: list(object<PcFeatureChoiceSelection>({
@@ -116,7 +118,7 @@ const feature = object<PcFeatureGrant>({
       weight: optional(integer(1, PC_LIMITS.combatBonus)),
     })),
   })),
-  timing: optional(timing), actionLabel: optional(shortText), paragraphs, poolIds: optional(list(poolId)), pinned: optional(flag),
+  timing: optional(timing), actionLabel: optional(shortText), paragraphs, sourceParagraphs: optional(paragraphs), poolIds: optional(list(poolId)), pinned: optional(flag),
 });
 const spellGrant = object<PcSpellGrant>({
   id: grantId, name: label, source: optional(shortText), note: optional(longText), level: integer(0, 9),
@@ -192,6 +194,7 @@ const build = object<PcBuild>({
   }),
   attunementLimit: optional(integer(0, PC_LIMITS.combatBonus)),
   rest: optional(object({ keepExhaustion: optional(flag), keepTempHp: optional(flag) })),
+  featurePlacements: optional(list(object({ key: text(PC_LIMITS.text, true), hidden: optional(flag), level: optional(integer(1, PC_LIMITS.level)) }))),
   playChoices: optional(object({ actions: optional(playChoiceMap), limitedUses: optional(playChoiceMap) })),
 });
 

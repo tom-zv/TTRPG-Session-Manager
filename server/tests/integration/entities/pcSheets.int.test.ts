@@ -23,13 +23,13 @@ const wizard = (build: PcBuild, level = 3): PcBuild => ({
 });
 
 async function catalogOption(
-  kind: string, name: string, options: { hidden?: boolean; campaignId?: number; text?: string; choices?: unknown[] } = {},
+  kind: string, name: string, options: { hidden?: boolean; campaignId?: number; text?: string; choices?: unknown[]; families?: string[] } = {},
 ) {
   const content = JSON.stringify({ sections: [{ text: options.text ?? `${name} rules.` }], metadata: {}, choices: options.choices ?? [] });
   const [result] = await dnd5ePool.execute<ResultSetHeader>(
     `INSERT INTO dnd5e.pc_catalog_options (kind, name, source, families, search_text, content, campaign_id, is_hidden)
-     VALUES (?, ?, 'HB', '[]', '', ?, ?, ?)`,
-    [kind, name, content, options.campaignId ?? null, options.hidden ? 1 : 0],
+     VALUES (?, ?, 'HB', ?, '', ?, ?, ?)`,
+    [kind, name, JSON.stringify(options.families ?? []), content, options.campaignId ?? null, options.hidden ? 1 : 0],
   );
   return result.insertId;
 }
@@ -275,6 +275,45 @@ describe('catalog references resolve on the server', () => {
     }).expect(200)).body as PcSheet;
     expect(resaved.build.features[0]).toMatchObject({ name: 'Ever Ready', paragraphs: ['Add your proficiency bonus to initiative.'] });
     expect(campaign.id).toBeGreaterThan(0);
+  });
+});
+
+describe('custom rules text on a catalog feature', () => {
+  test('stays on the character with its links and acquired text, through hiding and choice changes, until it is restored', async () => {
+    const { owner, read, saveBuild } = await setup();
+    const tough = await catalogOption('feat', 'Tough', { text: 'Hit point maximum increases.' });
+    const origin = await catalogOption('feat', 'Origin', {
+      text: 'Pick a feat.', choices: [{ key: 'bonus', label: 'Bonus feat', kind: 'feat', count: 1, filter: { families: [] } }],
+    });
+    const save = async (edit: (grant: PcFeatureGrant) => PcFeatureGrant) => {
+      const sheet = await read();
+      const saved = (await saveBuild(owner.token, {
+        expectedRevision: sheet.revisions.build, build: { ...sheet.build, features: sheet.build.features.map(edit) },
+      }).expect(200)).body as PcSheet;
+      return saved.build.features[0];
+    };
+    // A new grant cannot bring its own text.
+    const [acquired] = ((await saveBuild(owner.token, {
+      expectedRevision: 0,
+      build: { ...(await read()).build, features: [{
+        ...grant('origin-1', origin, [{ key: 'bonus', selections: [{ key: 'new', label: 'x', catalogId: tough }] }]), sourceParagraphs: ['Forged.'],
+      }] },
+    }).expect(200)).body as PcSheet).build.features;
+    expect(acquired.paragraphs).toEqual(['Pick a feat.']);
+    expect(acquired).not.toHaveProperty('sourceParagraphs');
+
+    const custom = await save(entry => ({ ...entry, paragraphs: ['Our rule.'], sourceParagraphs: ['Forged original.'] }));
+    expect(custom).toEqual({ ...acquired, paragraphs: ['Our rule.'], sourceParagraphs: ['Pick a feat.'] });
+
+    await dnd5ePool.execute('UPDATE dnd5e.pc_catalog_options SET is_hidden = 1 WHERE id = ?', [origin]);
+    expect(await save(entry => ({ ...entry, paragraphs: ['Our second rule.'] }))).toMatchObject({ paragraphs: ['Our second rule.'], sourceParagraphs: ['Pick a feat.'] });
+    await dnd5ePool.execute('UPDATE dnd5e.pc_catalog_options SET is_hidden = 0 WHERE id = ?', [origin]);
+    expect(await save(entry => ({ ...entry, choices: [] }))).toMatchObject({
+      source: acquired.source, choices: [], paragraphs: ['Our second rule.'], sourceParagraphs: ['Pick a feat.'],
+    });
+
+    const restored = await save(entry => ({ ...entry, sourceParagraphs: undefined }));
+    expect(restored).toEqual({ ...acquired, choices: [] });
   });
 });
 
@@ -619,6 +658,69 @@ describe('legacy template writes and the build revision', () => {
 });
 
 describe('catalog choices are typed and validated on the server', () => {
+  test('visible catalog grants and picks carry provenance, family and progression metadata', async () => {
+    const { gm, owner, read, saveBuild } = await setup();
+    const trip = await catalogOption('optionalFeature', 'Trip Attack', { families: ['MV:B'] });
+    const omen = await catalogOption('optionalFeature', 'Omen', { families: ['Combat maneuver'] });
+    const style = await catalogOption('optionalFeature', 'Dueling', { families: ['FS:F'] });
+    const invocation = await catalogOption('optionalFeature', 'Agonizing Blast', { families: ['EI'] });
+    const metamagic = await catalogOption('optionalFeature', 'Subtle Spell', { families: ['MM'] });
+    const tough = await catalogOption('feat', 'Tough', { families: ['O'] });
+    const background = await catalogOption('background', 'Farmer');
+    const superiority = await catalogOption('subclassFeature', 'Combat Superiority', {
+      choices: [{ key: 'maneuvers', label: 'Maneuvers', kind: 'optionalFeature', level: 3, count: 1, filter: { families: ['MV:B'] } }],
+    });
+    await dnd5ePool.execute("UPDATE dnd5e.pc_catalog_options SET import_key = 'optionalFeature|agonizing-blast' WHERE id = ?", [invocation]);
+    await dnd5ePool.execute(
+      "INSERT INTO dnd5e.pc_catalog_relations (option_id, position, relation, target_kind, target_key, target_id) VALUES (?, 0, 'grant', 'feat', 'feat|tough', ?)",
+      [background, tough],
+    );
+    const base = (await read()).build;
+    const parent = grant('superiority', superiority, [
+      { key: 'maneuvers', selections: [{ key: 'new', label: 'Trip Attack', catalogId: trip }] },
+    ], 'subclass');
+    const custom = { ...grant('homebrew-omen', omen, [], 'other'), acquiredAtLevel: 5, combatManeuver: false };
+    const payload = (level: number) => ({
+      expectedRevision: 0,
+      build: {
+        ...base, background: { name: 'Farmer', catalogId: background },
+        featurePlacements: [{ key: custom.id, hidden: true }, { key: "picked-option", level: 2 }],
+        features: [
+          parent, { ...custom, acquiredAtLevel: level }, grant('dueling', style, [], 'class'),
+          grant('invocation', invocation, [], 'class'), grant('metamagic', metamagic, [], 'class'), grant('tough', tough, [], 'feat'),
+        ],
+      },
+    });
+
+    await saveBuild(owner.token, payload(21)).expect(400);
+    const saved = (await saveBuild(owner.token, payload(5)).expect(200)).body as PcSheet;
+    expect(saved.featureCatalog).toMatchObject({
+      [trip]: { kind: 'optionalFeature', origin: 'homebrew', family: 'maneuver' },
+      [omen]: { family: 'maneuver' },
+      [invocation]: { kind: 'optionalFeature', origin: 'imported', family: 'invocation' },
+      [metamagic]: { family: 'metamagic' },
+      [tough]: { kind: 'feat', originFeat: true },
+      [background]: { grantedFeatIds: [tough] },
+      [superiority]: { progression: [{ key: 'maneuvers', level: 3 }] },
+    });
+    expect(saved.featureCatalog?.[style]?.family).toBeUndefined();
+    const stored = (await read()).build;
+    expect(stored.features[1]).toMatchObject({ acquiredAtLevel: 5, combatManeuver: false });
+    expect(stored.featurePlacements).toEqual(payload(5).build.featurePlacements);
+
+    await dnd5ePool.execute('UPDATE dnd5e.pc_catalog_options SET is_hidden = 1 WHERE id IN (?, ?)', [trip, tough]);
+    const player = await read();
+    expect(player.featureCatalog?.[trip]).toBeUndefined();
+    expect(player.featureCatalog?.[tough]).toBeUndefined();
+    expect(player.featureCatalog?.[background]?.grantedFeatIds).toBeUndefined();
+    expect(player.featureCatalog?.[omen]?.family).toBe('maneuver');
+    expect(player.build.features[0].choices[0].selections[0]).toMatchObject({ label: 'Trip Attack', paragraphs: ['Trip Attack rules.'] });
+    expect(player.build.features[0].choices[0].selections[0].catalogId).toBeUndefined();
+    const gmCatalog = (await read(gm.token)).featureCatalog;
+    expect(gmCatalog?.[trip]?.family).toBe('maneuver');
+    expect(gmCatalog?.[background]?.grantedFeatIds).toEqual([tough]);
+  });
+
   test('spell picks resolve against the campaign-visible spells and the choice filter; manual answers stay free text', async () => {
     const { http, gm, owner, campaign, id, read, saveBuild } = await setup();
     const learned = await catalogOption('feat', 'Acolyte Rite', {

@@ -14,6 +14,10 @@ type PopoverProps = {
   label: string;
   /** The element the popover points at. Clicks on it are not "outside". */
   anchorRef: RefObject<HTMLElement | null>;
+  /** Align below or above the anchor's end edge when space allows. */
+  align?: "start" | "end";
+  /** A popup inside a modal may stay in its focus scope. */
+  portalContainer?: HTMLElement;
   /** Prefer placing beside the anchor's row (left or right) when space allows, keeping the column unobstructed. */
   preferSide?: boolean;
   className?: string;
@@ -26,7 +30,7 @@ type PopoverProps = {
 
 /**
  * A panel anchored to an inline element (a word in a sentence), for previews such as spell
- * tooltips. Rendered at the end of <body> so scroll containers cannot clip it. Prefers the space
+ * tooltips. Rendered in the provided container or at the end of <body>. Prefers the space
  * below the anchor, flips above when that does not fit, and stays inside the viewport. Follows the
  * anchor while anything scrolls.
  *
@@ -37,6 +41,8 @@ export const Popover: React.FC<PopoverProps> = ({
   id,
   label,
   anchorRef,
+  align = "start",
+  portalContainer = document.body,
   preferSide = false,
   className,
   onClose,
@@ -86,10 +92,11 @@ export const Popover: React.FC<PopoverProps> = ({
       ? Math.min(rect.bottom + GAP, viewportHeight - height - VIEWPORT_MARGIN)
       : rect.top - GAP - height;
     const maxLeft = viewportWidth - width - VIEWPORT_MARGIN;
-    const left = Math.max(VIEWPORT_MARGIN, Math.min(rect.left, maxLeft));
+    const alignedLeft = align === "end" ? rect.right - width : rect.left;
+    const left = Math.max(VIEWPORT_MARGIN, Math.min(alignedLeft, maxLeft));
 
     setPosition({ placement, top: Math.max(VIEWPORT_MARGIN, top), left });
-  }, [anchorRef, preferSide]);
+  }, [align, anchorRef, preferSide]);
 
   // Measure before the first paint so the panel never flashes in the wrong place. Until then it is
   // transparent rather than `visibility: hidden`, so a control inside can already take focus.
@@ -151,6 +158,6 @@ export const Popover: React.FC<PopoverProps> = ({
     >
       {children}
     </div>,
-    document.body
+    portalContainer
   );
 };

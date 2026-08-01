@@ -1,6 +1,6 @@
 import { useId, useRef, useState } from "react";
 import {
-  PC_CATALOG_KINDS, type PcCatalogChoiceInput, type PcCatalogCreateInput, type PcCatalogKind, type PcCatalogOptionDetail,
+  PC_CATALOG_KINDS, type PcCatalogChoiceInput, type PcCatalogCreateInput, type PcCatalogEdition, type PcCatalogKind, type PcCatalogOptionDetail,
   type PcCatalogOptionIdentity, type PcCatalogOptionInput, type PcCatalogOptionSummary, type PcCatalogReferenceInput, type PcCatalogSectionInput,
 } from "shared/DTO/pcCatalog/types.js";
 import { PC_CATALOG_LIMITS, validatePcCatalogCreate, validatePcCatalogOption } from "shared/DTO/pcCatalog/validation.js";
@@ -8,10 +8,16 @@ import type { WriteIssue } from "shared/domain/writeValidation.js";
 import { Button } from "src/components/Button/Button.js";
 import { ComboboxInput } from "src/components/FormControls/ComboboxInput.js";
 import { usePcCatalogAdapter, type PcCatalogAdapter } from "../catalogAdapter.js";
-import { CATALOG_KIND_LABELS } from "./buildChanges.js";
+import { CATALOG_KIND_LABELS, sameJson } from "./buildChanges.js";
+import { FeatureEditor, filledSections, TextSections, useDiscard } from "./FeatureEditor.js";
+import editorStyles from "./FeatureEditor.module.css";
 import styles from "./FeaturesTab.module.css";
 
-export type OptionAuthoringMode = { kind: "create" } | { kind: "copy"; detail: PcCatalogOptionDetail } | { kind: "edit"; detail: PcCatalogOptionDetail };
+export type OptionAuthoringMode =
+  | { kind: "create" }
+  /** `customize`: Edit on an imported option, which saves a homebrew copy under the same name. */
+  | { kind: "copy"; detail: PcCatalogOptionDetail; customize?: boolean }
+  | { kind: "edit"; detail: PcCatalogOptionDetail };
 
 /** Parent kinds per option kind, as step 04 accepts them. */
 export const PARENT_KINDS: Partial<Record<PcCatalogKind, readonly PcCatalogKind[]>> = {
@@ -99,7 +105,7 @@ function initialDraft(mode: OptionAuthoringMode): Draft | { error: string } {
   const names = Object.fromEntries(detail.references.map(reference => [reference.option.id, reference.option.name]));
   return {
     kind: input.kind,
-    name: mode.kind === "copy" ? `${input.name} (copy)` : input.name,
+    name: mode.kind === "copy" && !mode.customize ? `${input.name} (copy)` : input.name,
     source: mode.kind === "copy" && detail.origin === "imported" ? "homebrew" : input.source ?? detail.source,
     level: input.level !== undefined ? String(input.level) : "",
     families: (input.families ?? []).join(", "),
@@ -124,7 +130,7 @@ function toInput(draft: Draft): PcCatalogOptionInput {
     kind: draft.kind,
     name: draft.name.trim(),
     source: draft.source.trim() || "homebrew",
-    sections: draft.sections.filter(section => section.text.trim() !== ""),
+    sections: filledSections(draft.sections),
     prerequisites,
     level,
     families,
@@ -301,7 +307,56 @@ const choiceKey = (label: string, taken: PcCatalogChoiceInput[]) => {
   return key;
 };
 
-/** Adds a manual or finite-value choice; other structured choices are kept as they are. */
+type FiniteChoice = Extract<PcCatalogChoiceInput, { kind: "ability" | "skill" | "proficiency" }>;
+
+/** Labels as choice values. A label among the `stored` values keeps its value, which answers refer to. */
+const choiceValues = (labels: string[], kind: FiniteChoice["kind"], stored: FiniteChoice["values"] = []): FiniteChoice["values"] =>
+  labels.map(entry => entry.trim()).filter(Boolean).map(label => stored.find(value => value.label === label)
+    ?? { value: kind === "ability" ? label.toLowerCase().slice(0, 3) : label.toLowerCase(), label });
+
+/** One stored choice. Its key stays, so characters that answered it keep their answer; link targets and filters are kept. */
+function ChoiceEntry({ choice, onChange, onRemove }: {
+  choice: PcCatalogChoiceInput; onChange: (choice: PcCatalogChoiceInput) => void; onRemove: () => void;
+}) {
+  const ids = { label: useId(), count: useId(), text: useId() };
+  const finite = choice.kind === "ability" || choice.kind === "skill" || choice.kind === "proficiency";
+  const [stored] = useState(finite ? choice.values : []);
+  const [values, setValues] = useState(() => stored.map(value => value.label).join("\n"));
+  return (
+    <li className={editorStyles.choice} aria-label={choice.label}>
+      <div className={editorStyles.choiceFields}>
+        <div className={editorStyles.field}>
+          <label htmlFor={ids.label}>Label ({choice.kind})</label>
+          <input id={ids.label} value={choice.label} onChange={event => onChange({ ...choice, label: event.target.value })} />
+        </div>
+        {"count" in choice && (
+          <div className={editorStyles.field}>
+            <label htmlFor={ids.count}>Number of picks</label>
+            <input id={ids.count} type="number" min={1} step={1} value={choice.count || ""} onChange={event => onChange({ ...choice, count: Number(event.target.value) })} />
+          </div>
+        )}
+        <Button size="sm" variant="danger-ghost" onClick={onRemove}>Remove {choice.label}</Button>
+      </div>
+      {choice.kind === "manual" && (
+        <div className={editorStyles.field}>
+          <label htmlFor={ids.text}>What to choose</label>
+          <textarea id={ids.text} rows={2} value={choice.text} onChange={event => onChange({ ...choice, text: event.target.value })} />
+        </div>
+      )}
+      {finite && (
+        <div className={editorStyles.field}>
+          <label htmlFor={ids.text}>Values (one per line)</label>
+          <textarea id={ids.text} rows={3} value={values} onChange={event => {
+            setValues(event.target.value);
+            onChange({ ...choice, values: choiceValues(event.target.value.split("\n"), choice.kind, stored) });
+          }} />
+        </div>
+      )}
+    </li>
+  );
+}
+
+/** Edits the stored choices, and adds manual or finite-value ones. */
 function ChoiceAuthoring({ choices, onChange }: { choices: PcCatalogChoiceInput[]; onChange: (choices: PcCatalogChoiceInput[]) => void }) {
   const [kind, setKind] = useState<"manual" | "ability" | "skill" | "proficiency">("manual");
   const [label, setLabel] = useState("");
@@ -314,9 +369,7 @@ function ChoiceAuthoring({ choices, onChange }: { choices: PcCatalogChoiceInput[
     if (kind === "manual") {
       onChange([...choices, { kind: "manual", key, label: label.trim(), text: text.trim() }]);
     } else {
-      const values = text.split(",").map(entry => entry.trim()).filter(Boolean)
-        .map(entry => ({ value: entry.toLowerCase(), label: entry }));
-      onChange([...choices, { kind, key, label: label.trim(), count: Number(count) || 1, values }]);
+      onChange([...choices, { kind, key, label: label.trim(), count: Number(count) || 1, values: choiceValues(text.split(","), kind) }]);
     }
     setLabel("");
     setText("");
@@ -327,12 +380,12 @@ function ChoiceAuthoring({ choices, onChange }: { choices: PcCatalogChoiceInput[
       {choices.length === 0 ? <p className={styles.muted}>No choices.</p> : (
         <ul className={styles.plainList}>
           {choices.map(choice => (
-            <li key={choice.key} className={styles.inlineRow}>
-              <span>{choice.label} <span className={styles.muted}>({choice.kind})</span></span>
-              <Button size="sm" variant="danger-ghost" onClick={() => onChange(choices.filter(entry => entry.key !== choice.key))}>
-                Remove {choice.label}
-              </Button>
-            </li>
+            <ChoiceEntry
+              key={choice.key}
+              choice={choice}
+              onChange={next => onChange(choices.map(entry => (entry.key === choice.key ? next : entry)))}
+              onRemove={() => onChange(choices.filter(entry => entry.key !== choice.key))}
+            />
           ))}
         </ul>
       )}
@@ -397,7 +450,9 @@ function AuthoringForm({ mode, onDone, onCancel, start }: OptionAuthoringFormPro
   const [issues, setIssues] = useState<WriteIssue[]>([]);
   const [failure, setFailure] = useState<string>();
   const [pending, setPending] = useState(false);
-  const ids = { kind: useId(), name: useId(), source: useId(), level: useId(), families: useId(), placement: useId() };
+  const ids = { edition: useId(), families: useId(), placement: useId() };
+  const [startPlacement] = useState(placement);
+  const discard = useDiscard(!sameJson(draft, start) || placement !== startPlacement, onCancel);
   const creating = mode.kind !== "edit";
   const set = (patch: Partial<Draft>) => setDraft(current => ({ ...current, ...patch }));
   const setKind = (kind: PcCatalogKind) => setDraft(current => ({
@@ -451,78 +506,86 @@ function AuthoringForm({ mode, onDone, onCancel, start }: OptionAuthoringFormPro
     else setFailure(outcome.message);
   };
 
-  const title = mode.kind === "create" ? "New option" : mode.kind === "copy" ? `Copy ${mode.detail.name}` : `Edit ${mode.detail.name}`;
+  const customizing = mode.kind === "copy" && mode.customize;
+  const title = mode.kind === "create" ? "New option" : mode.kind === "copy" && !customizing ? `Copy ${mode.detail.name}` : `Edit ${mode.detail.name}`;
+  const destination = mode.kind === "create" ? "Creates a homebrew option in the Compendium."
+    : mode.kind === "edit" ? "Saves to the Compendium. Characters that already have it keep the text they acquired."
+      : `Saving creates a homebrew copy of ${mode.detail.name} (${mode.detail.source}).`;
   return (
-    <form
-      noValidate
-      className={styles.form}
-      aria-label={title}
-      onSubmit={event => {
-        event.preventDefault();
-        void submit();
-      }}
-    >
-      <h4 className={styles.formHeading}>{title}</h4>
-      <div className={styles.fieldRow}>
-        <div className={styles.field}>
-          <label htmlFor={ids.kind}>Kind</label>
-          <select id={ids.kind} value={draft.kind} onChange={event => setKind(event.target.value as PcCatalogKind)}>
-            {PC_CATALOG_KINDS.map(kind => <option key={kind} value={kind}>{CATALOG_KIND_LABELS[kind]}</option>)}
-          </select>
-        </div>
-        <div className={styles.field}>
-          <label htmlFor={ids.name}>Name</label>
-          <input id={ids.name} required value={draft.name} onChange={event => set({ name: event.target.value })} />
-        </div>
-        <div className={styles.field}>
-          <label htmlFor={ids.source}>Source label</label>
-          <input id={ids.source} value={draft.source} onChange={event => set({ source: event.target.value })} />
-        </div>
-        <div className={styles.field}>
-          <label htmlFor={ids.level}>Level</label>
-          <input id={ids.level} type="number" min={1} max={20} step={1} value={draft.level} onChange={event => set({ level: event.target.value })} />
-        </div>
-        <div className={styles.field}>
-          <label htmlFor={ids.families}>Option families</label>
-          <input id={ids.families} value={draft.families} onChange={event => set({ families: event.target.value })} />
-        </div>
-      </div>
-      {parentKinds && (
-        <fieldset className={styles.fieldset}>
-          <legend>Parent</legend>
-          {draft.parentId !== undefined && !draft.parent ? (
-            <div className={styles.inlineRow}>
-              <span>Parent: option {draft.parentId} <span className={styles.muted}>(stored link, not shown in this view)</span></span>
-              <Button size="sm" onClick={() => set({ parentId: undefined })}>Clear parent</Button>
-            </div>
-          ) : (
-            <OptionPicker
-              label="Parent"
-              kinds={parentKinds}
-              value={draft.parent}
-              globalOnly={targetGlobal}
-              onChange={parent => setDraft(current => ({
-                ...current,
-                parent,
-                parentId: parent?.id,
-                campaignOnly: parent && !isGlobalRow(parent) ? [...current.campaignOnly, parent.id] : current.campaignOnly,
-              }))}
-            />
+    <FeatureEditor
+      title={title}
+      showHeading
+      destination={destination}
+      identity={draft}
+      onIdentityChange={set}
+      classification={{ label: "Kind", value: draft.kind, options: PC_CATALOG_KINDS.map(kind => ({ value: kind, label: CATALOG_KIND_LABELS[kind] })), onChange: setKind }}
+      fields={
+        <>
+          <div className={editorStyles.field}>
+            <label htmlFor={ids.edition}>Edition</label>
+            <select id={ids.edition} value={draft.base.edition ?? ""}
+              onChange={event => set({ base: { ...draft.base, edition: (event.target.value || undefined) as PcCatalogEdition | undefined } })}>
+              <option value="">Any</option>
+              <option value="2024">2024</option>
+              <option value="2014">2014</option>
+            </select>
+          </div>
+          <div className={editorStyles.field}>
+            <label htmlFor={ids.families}>Option families</label>
+            <input id={ids.families} value={draft.families} onChange={event => set({ families: event.target.value })} />
+          </div>
+        </>
+      }
+      before={
+        <>
+          {parentKinds && (
+            <fieldset className={styles.fieldset}>
+              <legend>Parent</legend>
+              {draft.parentId !== undefined && !draft.parent ? (
+                <div className={styles.inlineRow}>
+                  <span>Parent: option {draft.parentId} <span className={styles.muted}>(stored link, not shown in this view)</span></span>
+                  <Button size="sm" onClick={() => set({ parentId: undefined })}>Clear parent</Button>
+                </div>
+              ) : (
+                <OptionPicker
+                  label="Parent"
+                  kinds={parentKinds}
+                  value={draft.parent}
+                  globalOnly={targetGlobal}
+                  onChange={parent => setDraft(current => ({
+                    ...current,
+                    parent,
+                    parentId: parent?.id,
+                    campaignOnly: parent && !isGlobalRow(parent) ? [...current.campaignOnly, parent.id] : current.campaignOnly,
+                  }))}
+                />
+              )}
+            </fieldset>
           )}
-        </fieldset>
-      )}
-      {progressionKind && <ProgressionFields draft={draft} featureKind={progressionKind} globalOnly={targetGlobal} onChange={set} />}
-      {droppedVariants && (
-        <p className={styles.muted}>Variants of {mode.detail.name} stay with the original; the copy starts without variants.</p>
-      )}
-      <TextList
-        legend="Rules text"
-        itemLabel="Section"
-        entries={draft.sections}
-        onChange={sections => set({ sections })}
-        withTitle
-      />
-      <TextList legend="Prerequisites (guidance)" itemLabel="Prerequisite" entries={draft.prerequisites} onChange={prerequisites => set({ prerequisites })} />
+          {progressionKind && <ProgressionFields draft={draft} featureKind={progressionKind} globalOnly={targetGlobal} onChange={set} />}
+          {droppedVariants && (
+            <p className={styles.muted}>Variants of {mode.detail.name} stay with the original; the copy starts without variants.</p>
+          )}
+        </>
+      }
+      sections={draft.sections}
+      onSectionsChange={sections => set({ sections })}
+      feedback={
+        <>
+          {issues.length > 0 && (
+            <ul className={styles.error} role="alert">
+              {issues.map((issue, index) => <li key={index}>{issue.path ? `${issue.path}: ` : ""}{issue.message}</li>)}
+            </ul>
+          )}
+          {failure && <p className={styles.error} role="alert">{failure}</p>}
+        </>
+      }
+      saveLabel={mode.kind === "edit" ? "Save option" : customizing ? "Save as custom copy" : "Create option"}
+      saving={pending}
+      onSubmit={() => void submit()}
+      discard={discard}
+    >
+      <TextSections legend="Prerequisites (guidance)" itemLabel="Prerequisite" entries={draft.prerequisites} onChange={prerequisites => set({ prerequisites })} />
       <ChoiceAuthoring choices={draft.choices} onChange={choices => set({ choices })} />
       {creating && (
         <fieldset className={styles.fieldset}>
@@ -539,53 +602,6 @@ function AuthoringForm({ mode, onDone, onCancel, start }: OptionAuthoringFormPro
           </label>
         </fieldset>
       )}
-      {issues.length > 0 && (
-        <ul className={styles.error} role="alert">
-          {issues.map((issue, index) => <li key={index}>{issue.path ? `${issue.path}: ` : ""}{issue.message}</li>)}
-        </ul>
-      )}
-      {failure && <p className={styles.error} role="alert">{failure}</p>}
-      <div className={styles.actions}>
-        <Button type="submit" variant="primary" loading={pending}>{mode.kind === "edit" ? "Save option" : "Create option"}</Button>
-        <Button onClick={onCancel}>Cancel</Button>
-      </div>
-    </form>
-  );
-}
-
-/** Editable text entries. Guards (`requiresOptionIds`) on existing entries are carried unchanged. */
-function TextList({ legend, itemLabel, entries, onChange, withTitle }: {
-  legend: string; itemLabel: string; entries: PcCatalogSectionInput[]; onChange: (entries: PcCatalogSectionInput[]) => void; withTitle?: boolean;
-}) {
-  const baseId = useId();
-  const update = (index: number, patch: Partial<PcCatalogSectionInput>) =>
-    onChange(entries.map((entry, position) => (position === index ? { ...entry, ...patch } : entry)));
-  return (
-    <fieldset className={styles.fieldset}>
-      <legend>{legend}</legend>
-      {entries.map((entry, index) => (
-        <div key={index} className={styles.textEntry}>
-          {withTitle && (
-            <div className={styles.field}>
-              <label htmlFor={`${baseId}-title-${index}`}>{itemLabel} {index + 1} title</label>
-              <input
-                id={`${baseId}-title-${index}`}
-                value={entry.title ?? ""}
-                onChange={event => update(index, { title: event.target.value || undefined })}
-              />
-            </div>
-          )}
-          <div className={styles.field}>
-            <label htmlFor={`${baseId}-text-${index}`}>{itemLabel} {index + 1}</label>
-            <textarea id={`${baseId}-text-${index}`} rows={3} value={entry.text} onChange={event => update(index, { text: event.target.value })} />
-          </div>
-          {entry.requiresOptionIds?.length ? <p className={styles.muted}>Shown only while its linked options are visible.</p> : null}
-          <Button size="sm" variant="danger-ghost" onClick={() => onChange(entries.filter((_, position) => position !== index))}>
-            Remove {itemLabel.toLowerCase()} {index + 1}
-          </Button>
-        </div>
-      ))}
-      <Button size="sm" onClick={() => onChange([...entries, { text: "" }])}>Add {itemLabel.toLowerCase()}</Button>
-    </fieldset>
+    </FeatureEditor>
   );
 }

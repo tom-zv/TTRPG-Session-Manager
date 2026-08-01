@@ -914,6 +914,55 @@
   gap: var(--spacing-sm);
 }
 
+.fullGrantDetail {
+  display: grid;
+  align-content: start;
+  gap: var(--spacing-md);
+  max-width: 52rem;
+}
+
+.fullGrantSection,
+.fullGrantRules {
+  display: grid;
+  gap: var(--spacing-sm);
+}
+
+.fullGrantRules {
+  line-height: 1.6;
+}
+
+.fullGrantSection {
+  padding: var(--spacing-sm) var(--spacing-md);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-secondary);
+}
+
+.fullGrantSection > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-xs);
+}
+
+.fullGrantSection > header > h4 {
+  margin: 0;
+  font-size: var(--fs-base);
+  font-weight: var(--fw-semibold);
+}
+
+.fullGrantSection > header > button {
+  min-height: var(--control-h);
+  border-color: var(--border-subtle);
+}
+
+@media (pointer: coarse) {
+  .fullGrantSection > header > button {
+    min-height: var(--control-h-lg);
+  }
+}
+
 .grantChoice ul {
   margin: 0;
   padding-left: 1.1rem;

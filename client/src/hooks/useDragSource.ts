@@ -5,7 +5,7 @@ export type dragMode = "file-transfer" | "reorder";
 interface UseDragSourceOptions<T> {
   contentType: string;
   mode: dragMode;
-  getItemId: (item: T) => number;
+  getItemId: (item: T) => string | number;
   onDragStart?: (items: T[]) => void;
   onDragEnd?: () => void;
   getItemName?: (item: T) => string;

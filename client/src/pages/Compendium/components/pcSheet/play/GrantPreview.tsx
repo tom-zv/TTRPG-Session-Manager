@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { PcFeatureGrant, PcGrantId } from "shared/DTO/pcSheets/types.js";
 import { Button } from "src/components/Button/Button.js";
 import { usePcSheetAdapter } from "../adapter.js";
@@ -45,32 +46,60 @@ function Paragraph({ text }: { text: string }) {
 }
 
 /** The body shared by the Play preview and step 09's Features detail: uses, choices and full text. */
-export function GrantDetail({ grant }: { grant: PcFeatureGrant }) {
+export function GrantDetail({ grant, configureUses, editChoices, full = false }: {
+  grant: PcFeatureGrant; configureUses?: ReactNode; editChoices?: ReactNode; full?: boolean;
+}) {
   const { sheet } = usePcSheetAdapter();
   const pools = (grant.poolIds ?? []).flatMap(id => sheet.calculated.pools.filter(pool => pool.id === id));
   const timing = grant.timing ? [TIMING_LABELS[grant.timing], grant.actionLabel].filter(Boolean).join(" · ") : grant.actionLabel;
+  const counters = pools.map(pool => (
+    <div key={pool.id} className={styles.grantPool}>
+      <ResourceCounter label={pool.label} {...poolCounter(pool.id)} />
+    </div>
+  ));
+  const choices = grant.choices.map(choice => (
+    <ul key={choice.key}>
+      {choice.selections.map(selection => (
+        <li key={selection.key}>
+          {selection.label}
+          {selection.paragraphs?.map((text, index) => <Paragraph key={index} text={text} />)}
+        </li>
+      ))}
+    </ul>
+  ));
+  const rules = grant.paragraphs.map((text, index) => <Paragraph key={index} text={text} />);
+
   return (
-    <div className={styles.grantDetail}>
+    <div className={full ? styles.fullGrantDetail : styles.grantDetail}>
       {timing && <p className={styles.muted}>{timing}</p>}
-      {pools.map(pool => (
-        <div key={pool.id} className={styles.grantPool}>
-          <ResourceCounter label={pool.label} {...poolCounter(pool.id)} />
-        </div>
-      ))}
-      {grant.choices.map(choice => (
-        <div key={choice.key} className={styles.grantChoice}>
-          <span className={styles.muted}>Chosen</span>
-          <ul>
-            {choice.selections.map(selection => (
-              <li key={selection.key}>
-                {selection.label}
-                {selection.paragraphs?.map((text, index) => <Paragraph key={index} text={text} />)}
-              </li>
-            ))}
-          </ul>
-        </div>
-      ))}
-      {grant.paragraphs.map((text, index) => <Paragraph key={index} text={text} />)}
+      {full ? (
+        <>
+          {counters.length > 0 && (
+            <section aria-label="Limited uses" className={styles.fullGrantSection}>
+              <header><h4>Limited uses</h4>{configureUses}</header>
+              {counters}
+            </section>
+          )}
+          {rules.length > 0 && <div className={styles.fullGrantRules}>{rules}</div>}
+          {(choices.length > 0 || editChoices) && (
+            <section aria-label="Choices" className={`${styles.fullGrantSection} ${styles.grantChoice}`}>
+              <header><h4>Choices</h4>{editChoices}</header>
+              {choices}
+            </section>
+          )}
+        </>
+      ) : (
+        <>
+          {counters}
+          {choices.map(list => (
+            <div key={list.key} className={styles.grantChoice}>
+              <span className={styles.muted}>Chosen</span>
+              {list}
+            </div>
+          ))}
+          {rules}
+        </>
+      )}
     </div>
   );
 }

@@ -173,7 +173,11 @@ function DetailPane({ catalog, id, row, fixedKind, pane, setPane, onOpen, onPick
     return <AcquireOptionForm detail={detail} onDone={grantId => { setPane({ kind: "preview" }); onAcquired(grantId); }} onCancel={() => setPane({ kind: "preview" })} />;
   }
   if (!onPick && pane.kind === "author") {
-    return <OptionAuthoringForm mode={pane.mode} onDone={() => setPane({ kind: "preview" })} onCancel={() => setPane({ kind: "preview" })} />;
+    return <OptionAuthoringForm mode={pane.mode} onDone={saved => {
+      setPane({ kind: "preview" });
+      // A copy is its own option: show it, not the original.
+      if (saved && saved.id !== id) onOpen(saved.id);
+    }} onCancel={() => setPane({ kind: "preview" })} />;
   }
   // The search row is the visibility state the host last read; never flipped locally.
   const hidden = row?.placement?.hidden ?? detail.placement?.hidden ?? false;
@@ -188,10 +192,11 @@ function DetailPane({ catalog, id, row, fixedKind, pane, setPane, onOpen, onPick
         )}
         {catalog.canAuthor && !onPick && (
           <>
+            {/* An imported option is never changed: its edit saves a homebrew copy. */}
+            <Button size="sm" onClick={() => setPane({
+              kind: "author", mode: detail.origin === "homebrew" ? { kind: "edit", detail } : { kind: "copy", detail, customize: true },
+            })}>Edit {detail.name}</Button>
             <Button size="sm" onClick={() => setPane({ kind: "author", mode: { kind: "copy", detail } })}>Copy {detail.name}</Button>
-            {detail.origin === "homebrew" && (
-              <Button size="sm" onClick={() => setPane({ kind: "author", mode: { kind: "edit", detail } })}>Edit {detail.name}</Button>
-            )}
             <HideShowButton catalog={catalog} id={detail.id} hidden={hidden} name={detail.name} />
           </>
         )}
@@ -405,7 +410,7 @@ export function OptionLibrary({
   );
 
   const detail = creating ? (
-    <OptionAuthoringForm mode={{ kind: "create" }} onDone={() => setCreating(false)} onCancel={() => setCreating(false)} />
+    <OptionAuthoringForm mode={{ kind: "create" }} onDone={saved => { setCreating(false); if (saved) setSelected(saved.id); }} onCancel={() => setCreating(false)} />
   ) : selected !== null ? (
     <DetailPane
       key={selected}

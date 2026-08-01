@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { PcCatalogKind, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild, PcFeatureGrant, PcGrantId, PcManualPoolId, PcOrigin, PcPoolDefinition, PcTiming } from "shared/DTO/pcSheets/types.js";
-import { validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { PC_LIMITS, validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
 import { usePcSheetAdapter, type PcCommandOutcome } from "../adapter.js";
@@ -113,8 +113,20 @@ export function reconfigurePool(pool: PcPoolDefinition, config: ResourceConfig, 
   return next;
 }
 
-/** Adds a grant, and its new pool when it tracks uses. */
-export function addGrant(build: PcBuild, grant: PcFeatureGrant, resource?: ResourceConfig): PcBuild {
+/** The character's current level (the class levels summed), or undefined before any class is set. */
+export function currentCharacterLevel(build: PcBuild): number | undefined {
+  const total = build.classes.reduce((sum, entry) => sum + entry.level, 0);
+  return total >= 1 ? Math.min(total, PC_LIMITS.level) : undefined;
+}
+
+/**
+ * Adds a grant, and its new pool when it tracks uses. A grant without `acquiredAtLevel` is stamped
+ * with the current character level, so it lands on the timeline where it was taken. An explicit
+ * level (an origin or starter feat at 1) is kept, and nothing is stamped before a class exists.
+ */
+export function addGrant(build: PcBuild, added: PcFeatureGrant, resource?: ResourceConfig): PcBuild {
+  const level = added.acquiredAtLevel ?? currentCharacterLevel(build);
+  const grant = level === undefined ? added : { ...added, acquiredAtLevel: level };
   if (!resource) return { ...build, features: [...build.features, grant] };
   const poolId = newLocalId("pool") as PcManualPoolId;
   return {
