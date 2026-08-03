@@ -100,27 +100,6 @@ async function getEntitiesByIds(
   }
 }
 
-async function getAllEntities(
-  req: Request,
-  res: Response,
-  next: NextFunction
-) {
-  const { system } = req.params as { system?: string };
-
-  try {
-    if (!isSupportedSystem(system)) {
-      throw new ValidationError("Unsupported system.");
-    }
-    
-    const entities = await entityService.getAllEntities(system);
-    const transformedEntities = entities.map(dnd5eEntityDbToDomain);
-
-    res.status(200).json({ entities: transformedEntities });
-  } catch (error){
-    next(error);
-  }
-}
-
 async function getEntitySummaries(
   req: Request,
   res: Response,
@@ -452,7 +431,6 @@ export default {
   setEntityCampaigns,
   getEntityById,
   getEntitiesByIds,
-  getAllEntities,
   getEntitySummaries,
   getMyEntitySummaries,
   getMyEntityById,

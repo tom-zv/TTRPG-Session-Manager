@@ -54,27 +54,6 @@ export class EntityApi {
   }
 
   /**
-   * Get all entity details for a specific system
-   */
-  static async getAllEntities<T extends SystemType>(
-    system: T
-  ): Promise<EntityDetailsBySystem<T>[]> {
-    const response = await fetch(`/api/${system}/entities`, {
-      method: 'GET',
-      headers: authenticatedJsonHeaders(),
-      credentials: 'include',
-    });
-
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({ message: 'Failed to fetch entities' }));
-      throw new Error(error.message || 'Failed to fetch entities');
-    }
-
-    const data: EntityDetailsArrayResponse = await response.json();
-    return data.entities as EntityDetailsBySystem<T>[];
-  }
-
-  /**
    * Get entity summaries for a specific system (lightweight data for lists)
    */
   static async getEntitySummaries<T extends SystemType>(

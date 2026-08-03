@@ -142,25 +142,6 @@ export async function getEntitiesByIds<T extends SystemType>(
   }
 }
 
-async function getAllEntities<T extends SystemType>(
-  system: T
-): Promise<EntityDB<T>[]> {
-
-  const connection = await corePool.getConnection();
-
-  try {
-    switch (system) {
-      case "dnd5e":
-        return (await dnd5eModel.getAllEntities(connection)) as EntityDB<T>[];
-
-      default:
-        throw new ValidationError(`Unsupported system: ${String(system)}`);
-    }
-  } finally {
-    connection.release();
-  }
-}
-
 async function getEntitySummaries<T extends SystemType>(
   system: T,
   viewer: EntityViewer
@@ -441,7 +422,6 @@ async function deleteEntity(id: number, connection: PoolConnection): Promise<boo
 export default {
   getEntityById,
   getEntitiesByIds,
-  getAllEntities,
   getEntitySummaries,
   getBrowsableEntityById,
   getEntitySummaryById,

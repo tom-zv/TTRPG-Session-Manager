@@ -73,8 +73,6 @@ describe('entity campaign scope', () => {
     await asToken(http.get(at(brine.id, '/summary')), ben.token).expect(404);
     await asToken(http.get(at(999999, '/summary')), gm.token).expect(404);
     await asToken(http.get(`${path}/summary?campaignId=abc`), gm.token).expect(400);
-    // Every template in full stays the GM's.
-    await asToken(http.get(path), ann.token).expect(403);
 
     const listed = await summaries(ann.token, brine.id);
     expect(listed.map(entity => entity.name)).toEqual(['Goblin', 'Mayor Hale', 'Wren']);

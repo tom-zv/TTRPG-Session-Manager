@@ -32,9 +32,6 @@ router.get("/mine/:id", entityController.getMyEntityById);
 //   From then on the player edits it through its PC sheet.
 router.post("/mine", trimBodyStrings, entityController.createMyEntity);
 
-// GET /entities - Every template in full (GM)
-router.get("/", requireGm, entityController.getAllEntities);
-
 // GET /entities/:id - GMs: the whole template, scoped to ?campaignId= when supplied. Players: the
 //   reference sheet of an entity visible in ?campaignId= (no settings or controllers).
 router.get("/:id", entityController.getEntityById);

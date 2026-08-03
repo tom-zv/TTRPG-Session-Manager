@@ -500,17 +500,6 @@ export async function getEntitiesByIds(entityIds: number[]): Promise<DnD5eEntity
   return entities;
 }
 
-export async function getAllEntities(connection: PoolConnection): Promise<DnD5eEntityDB[]> {
-  const [rows] = await connection.execute<RowDataPacket[]>(
-    `${ENTITY_SELECT} ORDER BY c.name`
-  );
-  const entities = rows as DnD5eEntityDB[];
-  for (const entity of entities) {
-    await hydrateEntity(connection, entity);
-  }
-  return entities;
-}
-
 /** shared isFeaturedNpc() in SQL. Expects the dnd5e entity row aliased as `e`. */
 const FEATURED_NPC_SQL = "(e.role = 'npc' AND COALESCE(JSON_EXTRACT(e.settings, '$.compendium.featured') = TRUE, FALSE))";
 
@@ -662,7 +651,6 @@ export default {
   saveCarriedHp,
   getCombatProfiles,
   patchSettings,
-  getAllEntities,
   getEntityById,
   readEntity,
   getEntitiesByIds,

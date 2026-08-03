@@ -52,16 +52,6 @@ async function getEntitiesByIds<T extends SystemType>(
   return entities;
 }
 
-async function getAllEntities<T extends SystemType>(system: T): Promise<EntityDB<T>[]> {
-  const entities = await entityModel.getAllEntities(system);
-  
-  if (!entities) {
-    throw new Error(`Failed to retrieve entities for system ${system}`);
-  }
-  
-  return entities;
-}
-
 // The same answer for a hidden entity (to a player), one not in the read's campaign and one that
 // never existed.
 const notFound = () => new NotFoundError("Entity not found");
@@ -418,7 +408,6 @@ export default {
   setEntityCampaigns,
   getEntityById,
   getEntitiesByIds,
-  getAllEntities,
   getEntitySummaries,
   getPartyCharacterSummaries,
   getPartyCharacter,
