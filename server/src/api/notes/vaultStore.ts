@@ -99,6 +99,12 @@ async function resolveVisible(root: string, rel: string, notFoundMessage: string
   return abs;
 }
 
+interface VaultFile {
+  /** Vault-relative. */
+  path: string;
+  isNote: boolean;
+}
+
 interface VaultScan {
   notes: string[];
   assets: string[];
@@ -117,12 +123,11 @@ const UNLISTABLE_FOLDER = new Set(["EACCES", "EPERM", "ENOENT", "ENOTDIR"]);
  * walk unless `skipUnlistableFolders` is set, in which case it is left out and reported.
  */
 async function scanVault(root: string, limit: number, skipUnlistableFolders: boolean): Promise<VaultScan> {
-  const notes: string[] = [];
-  const assets: string[] = [];
-  let truncated = false;
   let incomplete = false;
 
-  const walk = async (folder: string): Promise<void> => {
+  // Entries are read side by side: on a Windows drive under WSL each folder costs milliseconds. The
+  // results keep the walk's order, so the note limit always cuts the same notes.
+  const walk = async (folder: string): Promise<VaultFile[]> => {
     let entries: Dirent[];
     try {
       entries = await fs.readdir(folder, { withFileTypes: true });
@@ -131,53 +136,42 @@ async function scanVault(root: string, limit: number, skipUnlistableFolders: boo
       const code = errorCode(err);
       if (skipUnlistableFolders && code !== undefined && UNLISTABLE_FOLDER.has(code)) {
         incomplete = true;
-        return;
+        return [];
       }
       throw err;
     }
     entries.sort((a, b) => compareCaseInsensitive(a.name, b.name));
-
-    for (const entry of entries) {
-      if (entry.name.startsWith(".")) continue;
-      const abs = path.join(folder, entry.name);
-
-      if (entry.isDirectory()) {
-        await walk(abs);
-        continue;
-      }
-
-      const rel = path.relative(root, abs).split(path.sep).join("/");
-      const isNote = entry.name.endsWith(".md");
-      const pathProblem = isNote ? validateNotePath(rel) : validateAssetPath(rel);
-      if (pathProblem) continue;
-
-      if (entry.isSymbolicLink()) {
-        try {
-          const target = await fs.realpath(abs);
-          if (!isVisibleVaultTarget(root, target)) continue;
-          if (!(await fs.stat(target)).isFile()) continue;
-        } catch {
-          continue;
-        }
-      } else if (!entry.isFile()) {
-        continue;
-      }
-
-      if (!isNote) {
-        assets.push(rel);
-      } else if (notes.length < limit) {
-        notes.push(rel);
-      } else {
-        truncated = true;
-      }
-    }
+    return (await Promise.all(entries.map((entry) => visit(folder, entry)))).flat();
   };
 
-  await walk(root);
+  const visit = async (folder: string, entry: Dirent): Promise<VaultFile[]> => {
+    if (entry.name.startsWith(".")) return [];
+    const abs = path.join(folder, entry.name);
+    if (entry.isDirectory()) return walk(abs);
 
-  notes.sort(compareCaseInsensitive);
-  assets.sort(compareCaseInsensitive);
-  return { notes, assets, truncated, incomplete };
+    const rel = path.relative(root, abs).split(path.sep).join("/");
+    const isNote = entry.name.endsWith(".md");
+    if (isNote ? validateNotePath(rel) : validateAssetPath(rel)) return [];
+
+    if (entry.isSymbolicLink()) {
+      try {
+        const target = await fs.realpath(abs);
+        if (!isVisibleVaultTarget(root, target)) return [];
+        if (!(await fs.stat(target)).isFile()) return [];
+      } catch {
+        return [];
+      }
+    } else if (!entry.isFile()) {
+      return [];
+    }
+    return [{ path: rel, isNote }];
+  };
+
+  const files = await walk(root);
+  const allNotes = files.filter((file) => file.isNote).map((file) => file.path);
+  const notes = allNotes.slice(0, limit).sort(compareCaseInsensitive);
+  const assets = files.filter((file) => !file.isNote).map((file) => file.path).sort(compareCaseInsensitive);
+  return { notes, assets, truncated: allNotes.length > limit, incomplete };
 }
 
 export async function listVault(limit = MAX_TREE_NOTES): Promise<NoteTreeDTO> {

@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useCallback } from "react";
 import type { DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.js";
 import { BrowserList, type SelectVia } from "../browser/BrowserList.js";
 import browserStyles from "../browser/Browser.module.css";
@@ -42,15 +42,18 @@ const renderEntityRow = (entity: DnD5eEntitySummary, partyIds: ReadonlySet<numbe
   </>
 );
 
-export const EntityList: React.FC<EntityListProps> = ({ entities, label, selectedId, onSelect, onActivate, partyIds }) => (
-  <BrowserList
-    items={entities}
-    getId={entityId}
-    renderRow={entity => renderEntityRow(entity, partyIds)}
-    label={label}
-    idPrefix="entity-option"
-    selectedId={selectedId}
-    onSelect={onSelect}
-    onActivate={onActivate}
-  />
-);
+export const EntityList: React.FC<EntityListProps> = ({ entities, label, selectedId, onSelect, onActivate, partyIds }) => {
+  const renderRow = useCallback((entity: DnD5eEntitySummary) => renderEntityRow(entity, partyIds), [partyIds]);
+  return (
+    <BrowserList
+      items={entities}
+      getId={entityId}
+      renderRow={renderRow}
+      label={label}
+      idPrefix="entity-option"
+      selectedId={selectedId}
+      onSelect={onSelect}
+      onActivate={onActivate}
+    />
+  );
+};

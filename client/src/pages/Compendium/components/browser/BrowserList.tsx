@@ -1,9 +1,11 @@
-import React, { useEffect, useRef } from "react";
+import React, { memo, useEffect, useMemo, useRef } from "react";
+import { useStableCallback } from "src/hooks/useStableCallback.js";
 import styles from "./Browser.module.css";
 
 export type SelectVia = "pointer" | "keyboard";
 
 type BrowserListProps<Item> = {
+  /** Keep `items`, `getId` and `renderRow` stable between renders: rows re-render only when one changes. */
   items: readonly Item[];
   getId: (item: Item) => number;
   /** The row's visible content. Use the shared `rowName` / `rowMeta` classes for the usual two lines. */
@@ -21,9 +23,40 @@ type BrowserListProps<Item> = {
 
 const PAGE_STEP = 10;
 
+type BrowserRowProps<Item> = {
+  item: Item;
+  id: number;
+  optionId: string;
+  selected: boolean;
+  renderRow: (item: Item) => React.ReactNode;
+  onPick: (id: number) => void;
+};
+
+const BrowserRowView = <Item,>({ item, id, optionId, selected, renderRow, onPick }: BrowserRowProps<Item>) => (
+  <div
+    id={optionId}
+    role="option"
+    aria-selected={selected}
+    className={`${styles.row} ${selected ? styles.rowSelected : ""}`}
+    tabIndex={-1}
+    onMouseDown={event => {
+      event.preventDefault();
+      onPick(id);
+    }}
+  >
+    {renderRow(item)}
+  </div>
+);
+
+// memo() drops the type parameter; the cast puts it back.
+const BrowserRow = memo(BrowserRowView) as typeof BrowserRowView;
+
 /**
  * A single-select listbox. The list owns focus and the keyboard (aria-activedescendant);
  * options only take the pointer.
+ *
+ * Lists hold thousands of rows and stay mounted while hidden, so every URL change in the app renders
+ * this component. The rows are memoized as a whole, and one by one for a change of selection.
  */
 export const BrowserList = <Item,>({
   items,
@@ -67,6 +100,25 @@ export const BrowserList = <Item,>({
     }
   };
 
+  const pick = useStableCallback((id: number) => {
+    listRef.current?.focus();
+    onSelect(id, "pointer");
+  });
+  const rows = useMemo(() => items.map(item => {
+    const id = getId(item);
+    return (
+      <BrowserRow
+        key={id}
+        item={item}
+        id={id}
+        optionId={`${idPrefix}-${id}`}
+        selected={id === selectedId}
+        renderRow={renderRow}
+        onPick={pick}
+      />
+    );
+  }), [items, getId, idPrefix, selectedId, renderRow, pick]);
+
   const selectedVisible = items.some(item => getId(item) === selectedId);
 
   return (
@@ -79,27 +131,7 @@ export const BrowserList = <Item,>({
       aria-activedescendant={selectedVisible && selectedOptionId !== null ? selectedOptionId : undefined}
       onKeyDown={handleKeyDown}
     >
-      {items.map(item => {
-        const id = getId(item);
-        const selected = id === selectedId;
-        return (
-          <div
-            key={id}
-            id={optionId(id)}
-            role="option"
-            aria-selected={selected}
-            className={`${styles.row} ${selected ? styles.rowSelected : ""}`}
-            tabIndex={-1}
-            onMouseDown={event => {
-              event.preventDefault();
-              listRef.current?.focus();
-              onSelect(id, "pointer");
-            }}
-          >
-            {renderRow(item)}
-          </div>
-        );
-      })}
+      {rows}
     </div>
   );
 };

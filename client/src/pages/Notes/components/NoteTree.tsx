@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactElement, type ReactNode } from "react";
+import { memo, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   FiBookOpen,
   FiChevronRight,
@@ -15,6 +15,7 @@ import { MdExpandMore } from "react-icons/md";
 import type { NoteSearchHitDTO, NoteTreeEntryDTO } from "shared/DTO/notes/types.js";
 import { validateNotePath } from "shared/domain/notes/vaultPath.js";
 import { Button } from "src/components/Button/Button.js";
+import { useStableCallback } from "src/hooks/useStableCallback.js";
 import { NOTE_PATH_MIME } from "../services/noteDrag.js";
 import { NoteSearch } from "./NoteSearch.js";
 import styles from "./Notes.module.css";
@@ -182,11 +183,86 @@ function highlightMatch(text: string, query: string): ReactNode {
   );
 }
 
+type NoteEntryProps = {
+  path: string;
+  isSelected: boolean;
+  onOpen: (path: string, inNewTab: boolean) => void;
+  /** In filter results: names the note's folder and marks the matched text. */
+  search?: string;
+};
+
+const NoteEntry = memo(function NoteEntry({ path, isSelected, onOpen, search }: NoteEntryProps) {
+  const name = fileName(path).replace(/\.md$/, "");
+  const separator = path.lastIndexOf("/");
+  const folder = search !== undefined && separator !== -1 ? path.slice(0, separator) : "";
+  return (
+    <li>
+      <button
+        type="button"
+        className={styles.noteButton}
+        aria-label={folder ? `${name}, ${folder}` : undefined}
+        aria-current={isSelected ? "true" : undefined}
+        draggable
+        onDragStart={event => {
+          event.dataTransfer.setData(NOTE_PATH_MIME, path);
+          event.dataTransfer.effectAllowed = "copy";
+        }}
+        onClick={event => onOpen(path, event.ctrlKey || event.metaKey)}
+        onMouseDown={event => { if (event.button === 1) event.preventDefault(); }}
+        onAuxClick={event => {
+          if (event.button !== 1) return;
+          event.preventDefault();
+          onOpen(path, true);
+        }}
+      >
+        <span className={styles.entryName}>
+          <FiFileText className={styles.noteIcon} aria-hidden="true" />
+          <span className={styles.entryLabel}>{search !== undefined ? highlightMatch(name, search) : name}</span>
+        </span>
+        {folder && <span className={styles.noteFolder}>{folder}</span>}
+      </button>
+    </li>
+  );
+});
+
+type FolderEntriesProps = Pick<NoteEntryProps, "onOpen"> & {
+  folder: Folder;
+  selectedPath: string | null;
+  prefix?: string;
+};
+
+// The whole vault renders here, closed folders included, and Notes stays mounted while hidden: memoized,
+// so the app's URL changes leave it alone.
+const FolderEntries = memo(function FolderEntries({ folder, selectedPath, onOpen, prefix = "" }: FolderEntriesProps) {
+  return (
+    <ul className={styles.entries}>
+      {[...folder.folders].map(([name, child]) => {
+        const folderPath = prefix ? `${prefix}/${name}` : name;
+        return (
+          <li key={folderPath}>
+            <details className={styles.folder} data-folder-path={folderPath}>
+              <summary className={styles.folderSummary}>
+                <FiChevronRight className={styles.chevron} aria-hidden="true" />
+                <FiFolder className={styles.folderIcon} aria-hidden="true" />
+                {name}
+              </summary>
+              <FolderEntries folder={child} selectedPath={selectedPath} onOpen={onOpen} prefix={folderPath} />
+            </details>
+          </li>
+        );
+      })}
+      {folder.notes.map(({ path }) => (
+        <NoteEntry key={path} path={path} isSelected={path === selectedPath} onOpen={onOpen} />
+      ))}
+    </ul>
+  );
+});
+
 type NoteTreeProps = {
   notes: NoteTreeEntryDTO[];
   selectedPath: string | null;
   onSelect: (path: string) => void;
-  onOpenNewTab?: (path: string) => void;
+  onOpenNewTab: (path: string) => void;
   truncated: boolean;
   collapsed?: boolean;
   onRefresh?: () => void;
@@ -258,66 +334,11 @@ export function NoteTree({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [collapsed]);
 
-  const renderNote = ({ path }: NoteTreeEntryDTO, showFolder = false) => {
-    const name = fileName(path).replace(/\.md$/, "");
-    const separator = path.lastIndexOf("/");
-    const folder = showFolder && separator !== -1 ? path.slice(0, separator) : "";
-    const isSelected = selectedPath === path;
-    return (
-      <li key={path}>
-        <button
-          type="button"
-          className={styles.noteButton}
-          aria-label={folder ? `${name}, ${folder}` : undefined}
-          aria-current={isSelected ? "true" : undefined}
-          draggable
-          onDragStart={event => {
-            event.dataTransfer.setData(NOTE_PATH_MIME, path);
-            event.dataTransfer.effectAllowed = "copy";
-          }}
-          onClick={event => {
-            if (onOpenNewTab && (event.ctrlKey || event.metaKey)) onOpenNewTab(path);
-            else onSelect(path);
-            setExpanded(false);
-          }}
-          onMouseDown={event => { if (onOpenNewTab && event.button === 1) event.preventDefault(); }}
-          onAuxClick={event => {
-            if (!onOpenNewTab || event.button !== 1) return;
-            event.preventDefault();
-            onOpenNewTab(path);
-            setExpanded(false);
-          }}
-        >
-          <span className={styles.entryName}>
-            <FiFileText className={styles.noteIcon} aria-hidden="true" />
-            <span className={styles.entryLabel}>{showFolder ? highlightMatch(name, search) : name}</span>
-          </span>
-          {folder && <span className={styles.noteFolder}>{folder}</span>}
-        </button>
-      </li>
-    );
-  };
-
-  const renderFolder = (folder: Folder, prefix = ""): ReactElement => (
-    <ul className={styles.entries}>
-      {[...folder.folders].map(([name, child]) => {
-        const folderPath = prefix ? `${prefix}/${name}` : name;
-        return (
-          <li key={folderPath}>
-            <details className={styles.folder} data-folder-path={folderPath}>
-              <summary className={styles.folderSummary}>
-                <FiChevronRight className={styles.chevron} aria-hidden="true" />
-                <FiFolder className={styles.folderIcon} aria-hidden="true" />
-                {name}
-              </summary>
-              {renderFolder(child, folderPath)}
-            </details>
-          </li>
-        );
-      })}
-      {folder.notes.map(note => renderNote(note))}
-    </ul>
-  );
+  const openNote = useStableCallback((path: string, inNewTab: boolean) => {
+    if (inNewTab) onOpenNewTab(path);
+    else onSelect(path);
+    setExpanded(false);
+  });
 
   const matches = search ? notes.filter(({ path }) => fileName(path).toLowerCase().includes(search)) : notes;
 
@@ -479,8 +500,12 @@ export function NoteTree({
               {matches.length === 0 ? (
                 <p className={styles.emptyTree}>{search ? "No matching notes." : "No notes in the vault."}</p>
               ) : search ? (
-                <ul className={styles.entries}>{matches.map(note => renderNote(note, true))}</ul>
-              ) : renderFolder(root)}
+                <ul className={styles.entries}>
+                  {matches.map(({ path }) => (
+                    <NoteEntry key={path} path={path} isSelected={path === selectedPath} onOpen={openNote} search={search} />
+                  ))}
+                </ul>
+              ) : <FolderEntries folder={root} selectedPath={selectedPath} onOpen={openNote} />}
             </div>
           </>
         )}

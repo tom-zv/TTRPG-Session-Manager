@@ -96,7 +96,7 @@ describe("campaign selection", () => {
     renderShell("/encounter-manager", gm);
 
     expect(await (await encounterPage()).findByText("Wreck of the Gull")).toBeInTheDocument();
-    expect(currentUrl()).toBe(`/encounter-manager/${brine.id}`);
+    await waitFor(() => expect(currentUrl()).toBe(`/encounter-manager/${brine.id}`));
     expect((await encounterPage()).getByRole("heading", { name: "Brine" })).toBeInTheDocument();
     expect((await encounterPage()).queryByText("Ambush at the ford")).not.toBeInTheDocument();
     expect(switcher()).toHaveAccessibleName("Campaign Brine");
@@ -369,13 +369,15 @@ describe("campaign-scoped prep", () => {
     const user = userEvent.setup();
     server.use(http.get("/api/dnd5e/encounters/:id/details", () => json({ encounterDetails: encountersByCampaign[ashes.id][0] })));
     renderShell(`/encounter-manager/${ashes.id}/101`, gm);
-    expect(await screen.findByText(`Live encounter 101 of campaign ${ashes.id}`)).toBeInTheDocument();
+    const board = await screen.findByText(`Live encounter 101 of campaign ${ashes.id}`);
 
     const nav = within(screen.getByRole("navigation", { name: "Main" }));
     await user.click(nav.getByRole("link", { name: "Compendium" }));
-    expect(screen.getByText(`Live encounter 101 of campaign ${ashes.id}`)).toBeInTheDocument();
+    expect(board).toBeInTheDocument();
+    // The tab's bare path redirects to the open encounter without taking the board (and its socket) down.
     await user.click(nav.getByRole("link", { name: "Encounter Manager" }));
     await waitFor(() => expect(currentUrl()).toBe(`/encounter-manager/${ashes.id}/101`));
+    expect(board).toBeInTheDocument();
 
     await user.click(nav.getByRole("link", { name: "Compendium" }));
     await chooseInSwitcher(user, "Brine");
@@ -384,6 +386,20 @@ describe("campaign-scoped prep", () => {
     await user.click(nav.getByRole("link", { name: "Encounter Manager" }));
     expect(await (await encounterPage()).findByText("Wreck of the Gull")).toBeInTheDocument();
     expect(currentUrl()).toBe(`/encounter-manager/${brine.id}`);
+  });
+
+  test("returning to the encounter list shows what another session changed meanwhile", async () => {
+    const user = userEvent.setup();
+    renderShell(`/encounter-manager/${ashes.id}`, gm);
+    expect(await (await encounterPage()).findByText("Ambush at the ford")).toBeInTheDocument();
+
+    const nav = within(screen.getByRole("navigation", { name: "Main" }));
+    await user.click(nav.getByRole("link", { name: "Compendium" }));
+    server.use(http.get("/api/dnd5e/encounters/summaries", () => json({ encounters: [encounter(102, ashes.id, "Burning mill")] })));
+    await user.click(nav.getByRole("link", { name: "Encounter Manager" }));
+
+    expect(await (await encounterPage()).findByText("Burning mill")).toBeInTheDocument();
+    expect((await encounterPage()).queryByText("Ambush at the ford")).not.toBeInTheDocument();
   });
 
   test("another account in the same tab starts from its own campaign and list", async () => {

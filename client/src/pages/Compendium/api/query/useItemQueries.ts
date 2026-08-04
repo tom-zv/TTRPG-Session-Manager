@@ -44,13 +44,13 @@ const keepScopedPrevious = (viewer: ItemViewer) =>
     previousQuery?.queryKey[ITEM_KEYS.all.length] === ITEM_KEYS.scopeSegment(viewer) ? previous : undefined;
 
 /** The browser's list: every match in one read. A filter change keeps the previous list until the new one arrives. */
-export function useItemIndex(viewer: ItemViewer, filters: ItemIndexFilters) {
+export function useItemIndex(viewer: ItemViewer, filters: ItemIndexFilters, options: { enabled?: boolean } = {}) {
   return useQuery({
     placeholderData: keepScopedPrevious(viewer),
     queryKey: ITEM_KEYS.index(viewer, filters),
     queryFn: ({ signal }) => ItemApi.list(filters, viewer.campaignId, signal),
     staleTime: Infinity,
-    enabled: canReadItems(viewer),
+    enabled: canReadItems(viewer) && (options.enabled ?? true),
   });
 }
 

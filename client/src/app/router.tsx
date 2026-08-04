@@ -46,6 +46,30 @@ const AppRouter: React.FC = () => (
   </AuthProvider>
 );
 
+/**
+ * Every section, mounted once: CSS shows and hides pages instead of unmounting them. Memoized, so a
+ * URL change renders only the sections that read the URL themselves.
+ */
+const AppPages = React.memo(function AppPages({ isGm, userId }: { isGm: boolean; userId: number }) {
+  return (
+    <div className="page-wrapper">
+      {isGm && (
+        <>
+          <div id="home-page" className="app-page"><Home /></div>
+          <div id="sound-manager-page" className="app-page"><SoundManager key={userId} /></div>
+          <div id="encounter-manager-page" className="app-page"><EncounterManager key={userId} /></div>
+          <div id="campaigns-page" className="app-page"><Campaigns /></div>
+          <div id="notes-page" className="app-page"><Notes /></div>
+        </>
+      )}
+      {!isGm && <div id="encounter-manager-page" className="app-page"><PlayerEncounter /></div>}
+      <div id="compendium-page" className="app-page">
+        <Compendium />
+      </div>
+    </div>
+  );
+});
+
 const AppLayout: React.FC = () => {
   usePageTransition();
   const { currentUser } = useAuth();
@@ -63,22 +87,7 @@ const AppLayout: React.FC = () => {
         <NavBar isGm={isGm} />
         {!isGm && <OpenEncounterNotice />}
         <main className="app-content">
-          {/* use CSS to show/hide pages instead of unmounting them */}
-          <div className="page-wrapper">
-            {isGm && (
-              <>
-                <div id="home-page" className="app-page"><Home /></div>
-                <div id="sound-manager-page" className="app-page"><SoundManager key={currentUser.id} /></div>
-                <div id="encounter-manager-page" className="app-page"><EncounterManager key={currentUser.id} /></div>
-                <div id="campaigns-page" className="app-page"><Campaigns /></div>
-                <div id="notes-page" className="app-page"><Notes /></div>
-              </>
-            )}
-            {!isGm && <div id="encounter-manager-page" className="app-page"><PlayerEncounter /></div>}
-            <div id="compendium-page" className="app-page">
-              <Compendium />
-            </div>
-          </div>
+          <AppPages isGm={isGm} userId={currentUser.id} />
         </main>
       </div>
     </CampaignSelectionProvider>

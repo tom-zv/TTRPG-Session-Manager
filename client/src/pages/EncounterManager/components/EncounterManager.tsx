@@ -1,4 +1,5 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import EncounterListView from "./EncounterListView/EncounterListView.js";
 import { useDataSummaries } from "../hooks/useDataSummaries.js";
@@ -7,10 +8,12 @@ import {
   SystemType,
 } from "shared/domain/encounters/coreEncounter.js";
 import type { CampaignDTO } from "shared/DTO/campaigns/types.js";
+import { CAMPAIGN_KEYS, isCampaignStatsKey } from "src/api/query/keys.js";
 import { useAuth } from "src/app/contexts/AuthContext.js";
 import { useCampaignSelection } from "src/app/contexts/CampaignSelectionContext.js";
 import { encounterPaths, parseEncounterPath } from "src/app/campaignSelection.js";
 import { CampaignChooser, CampaignUnavailable } from "src/components/CampaignChooser/CampaignChooser.js";
+import { ENCOUNTER_KEYS } from "../api/dnd5e/encounters/query/keys.js";
 import { useDnD5eEncounterDetails } from "../api/dnd5e/encounters/query/useDnD5eEncounterQueries.js";
 import { LiveEncounter } from "./dnd5e/LiveEncounter/LiveEncounterView.js";
 import { EncounterApiError } from "../api/encounterApi.js";
@@ -43,40 +46,67 @@ export const EncounterManager: React.FC = () => {
     setRemembered(fromUrl);
   }
 
-  if (route?.campaignId === null) {
-    if (!selected) return <div className="page-container"><CampaignChooser isGm /></div>;
-    const back = remembered?.campaignId === selected.id ? remembered : { campaignId: selected.id, encounterId: null };
-    const campaignPath = back.showStats ? encounterPaths.campaignStats(back.campaignId) : encounterPaths.campaign(back.campaignId);
-    return <Navigate replace to={back.encounterId === null ? campaignPath : encounterPaths.encounter(back.campaignId, back.encounterId)} />;
-  }
   if (route && urlUnavailable) return <div className="page-container"><CampaignUnavailable /></div>;
   if (!selected) return <div className="page-container"><CampaignChooser isGm /></div>;
 
-  // Hidden behind another section: keep what was open only while its campaign is still selected.
-  const view = fromUrl ?? (remembered?.campaignId === selected.id ? remembered : { campaignId: selected.id, encounterId: null });
+  // Hidden behind another section, or returning through the bare path: keep what was open only while
+  // its campaign is still selected.
+  const view: OpenView = fromUrl ?? (remembered?.campaignId === selected.id ? remembered : { campaignId: selected.id, encounterId: null });
+  const campaignPath = view.showStats ? encounterPaths.campaignStats(view.campaignId) : encounterPaths.campaign(view.campaignId);
 
   return (
-    <CampaignPrep
-      key={selected.id}
-      campaign={selected}
-      encounterId={view.encounterId}
-      showStats={view.showStats ?? false}
-      system={system}
-      setSystem={setSystem}
-    />
+    <>
+      {/* Beside the view, not instead of it: an open encounter stays connected through the redirect. */}
+      {route?.campaignId === null && (
+        <Navigate replace to={view.encounterId === null ? campaignPath : encounterPaths.encounter(view.campaignId, view.encounterId)} />
+      )}
+      <CampaignPrep
+        key={selected.id}
+        campaign={selected}
+        encounterId={view.encounterId}
+        showStats={view.showStats ?? false}
+        isShown={route !== null}
+        system={system}
+        setSystem={setSystem}
+      />
+    </>
   );
 };
+
+/**
+ * Re-reads what other sessions change without telling this one, each time the section is shown
+ * again: the encounter list, statistics and party. The page stays mounted, so nothing else does.
+ */
+function useRefreshOnReturn(isShown: boolean, campaignId: number, encounterId: number | null) {
+  const queryClient = useQueryClient();
+  const userId = useAuth().currentUser?.id ?? 0;
+  const wasShown = useRef(isShown);
+  useEffect(() => {
+    const returned = isShown && !wasShown.current;
+    wasShown.current = isShown;
+    if (!returned) return;
+    const refresh = (filters: Parameters<typeof queryClient.invalidateQueries>[0]) =>
+      void queryClient.invalidateQueries(filters, { cancelRefetch: false });
+    refresh({ queryKey: ENCOUNTER_KEYS.summaries() });
+    refresh({ queryKey: CAMPAIGN_KEYS.party(userId, campaignId) });
+    refresh({ predicate: ({ queryKey }) => isCampaignStatsKey(queryKey, campaignId) });
+    if (encounterId !== null) refresh({ queryKey: ENCOUNTER_KEYS.stats(encounterId) });
+  }, [isShown, campaignId, encounterId, queryClient, userId]);
+}
 
 const CampaignPrep: React.FC<{
   campaign: CampaignDTO;
   encounterId: number | null;
   showStats: boolean;
+  /** The encounter section is the one on screen. */
+  isShown: boolean;
   system: SystemType;
   setSystem: (system: SystemType) => void;
-}> = ({ campaign, encounterId, showStats, system, setSystem }) => {
+}> = ({ campaign, encounterId, showStats, isShown, system, setSystem }) => {
   const navigate = useNavigate();
   const isGm = Boolean(useAuth().currentUser?.isGm);
   const { encounterSummaries } = useDataSummaries(system, campaign.id);
+  useRefreshOnReturn(isShown, campaign.id, encounterId);
 
   if (encounterId !== null) {
     return (

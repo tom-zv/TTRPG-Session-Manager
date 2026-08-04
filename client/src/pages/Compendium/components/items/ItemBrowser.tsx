@@ -243,7 +243,11 @@ export const ItemBrowser: React.FC<ItemBrowserProps> = ({ viewer, isActive, sele
     });
   }, [isActive, isGm, queryClient, userId, campaignId]);
 
-  if (!isActive) return null;
+  // A GM's list stays mounted once shown: rebuilding thousands of rows makes each return slow. A
+  // player's is dropped with its reads (above).
+  const [hasBeenActive, setHasBeenActive] = useState(isActive);
+  if (isActive && !hasBeenActive) setHasBeenActive(true);
+  if (!isActive && !(isGm && hasBeenActive)) return null;
   const mutationScope: ItemMutationScope = {
     viewer,
     isCurrent: () => viewerMounted.current,
@@ -269,6 +273,7 @@ export const ItemBrowser: React.FC<ItemBrowserProps> = ({ viewer, isActive, sele
   };
   return (
     <ItemCatalog
+      isActive={isActive}
       selectedId={selectedId}
       onSelect={onSelect}
       filters={filters}
@@ -306,7 +311,7 @@ type DraftProps = {
   onSaved: (serial: number, saved: Item) => void;
 };
 
-type ItemCatalogProps = Pick<ItemBrowserProps, "selectedId" | "onSelect"> & {
+type ItemCatalogProps = Pick<ItemBrowserProps, "isActive" | "selectedId" | "onSelect"> & {
   filters: ItemFilterState;
   setFilters: (filters: ItemFilterState) => void;
   indexFilters: ItemIndexFilters;
@@ -317,17 +322,18 @@ type ItemCatalogProps = Pick<ItemBrowserProps, "selectedId" | "onSelect"> & {
 
 type ItemOverlay = { kind: "delete"; item: Item } | { kind: "give"; item: Item } | { kind: "campaigns"; item: Item };
 
+/** While hidden it keeps only the list: it reads nothing, and the reader and dialogs are closed. */
 const ItemCatalog: React.FC<ItemCatalogProps> = ({
-  selectedId, onSelect, filters, setFilters, indexFilters, detailState, mutationScope, draft,
+  isActive, selectedId, onSelect, filters, setFilters, indexFilters, detailState, mutationScope, draft,
 }) => {
   const { viewer } = mutationScope;
   const { isGm } = viewer;
   const { editing, slot, keptSlot } = draft;
   const showingNew = editing?.target === "new";
-  const index = useItemIndex(viewer, indexFilters);
-  const { data: selected } = useItem(viewer, selectedId);
+  const index = useItemIndex(viewer, indexFilters, { enabled: isActive });
+  const { data: selected } = useItem(viewer, isActive ? selectedId : null);
   // The stored item as it is now (a visibility change while editing), under the draft.
-  const { data: liveRecord } = useItem(viewer, slot && slot.record.id > 0 ? slot.record.id : null);
+  const { data: liveRecord } = useItem(viewer, isActive && slot && slot.record.id > 0 ? slot.record.id : null);
   const editorRef = useRef<ItemEditorHandle>(null);
   const visibility = useSetItemVisibility();
   const searchRef = useRef<HTMLInputElement>(null);
@@ -338,6 +344,7 @@ const ItemCatalog: React.FC<ItemCatalogProps> = ({
     setSeenOverlayScope(overlayScope);
     setOverlay(null);
   }
+  if (!isActive && overlay) setOverlay(null);
 
   const items = index.data?.items ?? [];
   const total = index.data?.total ?? 0;
@@ -367,7 +374,10 @@ const ItemCatalog: React.FC<ItemCatalogProps> = ({
 
   const parkedDraft = keptSlot && keptSlot.campaignId !== viewer.campaignId ? keptSlot : null;
   let detail: React.ReactNode;
-  if (slot) {
+  if (!isActive) {
+    // The draft slot and its buffer keep unfinished work, so the editor and its popovers can go.
+    detail = null;
+  } else if (slot) {
     const record = liveRecord ?? slot.record;
     // Give and visibility are not part of the draft: they act on the stored item at once.
     const actions = record.id > 0 && (
@@ -523,7 +533,7 @@ const ItemCatalog: React.FC<ItemCatalogProps> = ({
         detailLabel="Item details"
         dialogTitle={slot && showingNew ? "New item" : selected?.name ?? "Item"}
         // A give or delete confirmation takes over the narrow reader's dialog until it closes.
-        hasSelection={(selectedId !== null || showingNew) && overlay === null}
+        hasSelection={isActive && (selectedId !== null || showingNew) && overlay === null}
       />
       {overlay?.kind === "give" ? (
         <GiveItemDialog item={overlay.item} scope={mutationScope} onClose={closeOverlay} />

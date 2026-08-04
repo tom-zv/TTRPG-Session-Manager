@@ -778,6 +778,23 @@ describe("GM editing on the item sheet", () => {
 });
 
 describe("Viewer changes", () => {
+  test("a GM who leaves Items and returns finds the list where it was, with an open confirmation closed", async () => {
+    serveCatalog(CATALOG);
+    renderAs(gm, "/compendium?section=spells");
+    await go(`/compendium?item=${bagOfHolding.id}`);
+    (await itemList()).scrollTop = 120;
+    await openItemAction(await card("Bag of Holding"), "Delete…", "Delete Bag of Holding?");
+
+    await go(-1);
+    await waitFor(() => expect(currentUrl()).toBe("/compendium?section=spells"));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    await go(1);
+    expect(await card("Bag of Holding")).toBeVisible();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect((await itemList()).scrollTop).toBe(120);
+  });
+
   test("switching from a GM to a player clears the item selection and the GM's cached items", async () => {
     const user = userEvent.setup();
     serveCatalog(CATALOG, { hidden: [secretBlade.id] });

@@ -158,6 +158,10 @@ describe("vault store", () => {
     const overLimit = await listVault(2);
     expect(overLimit.notes).toHaveLength(2);
     expect(overLimit.truncated).toBe(true);
+
+    // The cut follows the tree's order, however long a nested folder takes to read.
+    await put("Acts/one/two/three/deep.md");
+    expect((await listVault(2)).notes).toEqual([{ path: "a.md" }, { path: "Acts/one/two/three/deep.md" }]);
   });
 
   test("reading a note returns its text byte-exact, including a BOM and CRLF line endings", async () => {
