@@ -192,7 +192,7 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, boa
 
   const retry = useCallback(() => setAttempt(value => value + 1), []);
   const data = sheet.data;
-  const { run: runSheet, refresh } = sheet;
+  const { run: runSheet, refresh, latest } = sheet;
 
   let adapter: PcSheetAdapter | undefined;
   if (data) {
@@ -213,6 +213,7 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, boa
         return runSheet(command);
       },
       saveBuild: async () => ({ kind: "failed", message: "Edit the character in the full sheet.", retryable: false }),
+      latest,
       refresh,
     };
   }

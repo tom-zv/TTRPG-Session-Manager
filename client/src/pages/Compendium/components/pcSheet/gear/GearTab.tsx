@@ -6,11 +6,10 @@ import {
   type ItemCategory,
   type ItemRarity,
 } from "shared/domain/dnd5e/item.js";
-import { INVENTORY_LIMITS, type DnD5eInventoryReplacement } from "shared/domain/encounters/dnd5e/inventory.js";
-import type { PcInventoryRow, PcSheet } from "shared/DTO/pcSheets/types.js";
+import { INVENTORY_LIMITS } from "shared/domain/encounters/dnd5e/inventory.js";
+import type { PcInventoryRow, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import { Button } from "src/components/Button/Button.js";
 import { InventoryConflictError } from "../../../api/inventoryApi.js";
-import type { ItemViewer } from "../../../api/query/itemKeys.js";
 import { ActionMenu, type ActionMenuItem } from "../../ActionMenu/ActionMenu.js";
 import { useItemLinks } from "../../items/ItemLink.js";
 import { ItemPicker } from "../../items/ItemPicker.js";
@@ -36,23 +35,14 @@ import {
   matchesGearFilter,
   matchesGearSearch,
   quantityControlMode,
-  toInventoryItems,
   type GearFilter,
   type GearGroupBy,
   type GearSortBy,
 } from "./gearGroups.js";
 import { GearRowEditor, type EditFocus } from "./GearRowEditor.js";
 import { Purse } from "./Purse.js";
+import { useInventoryWriter, type GearInventoryEdit, type InventoryWriter } from "./useInventoryWriter.js";
 import styles from "./GearTab.module.css";
-
-export type GearInventoryEdit = {
-  /** Viewer scope for the inline catalog picker. */
-  viewer: ItemViewer;
-  /** True while a whole-list inventory save is in flight. */
-  pending: boolean;
-  /** Whole-list replacement using the existing PUT /inventory endpoint and revision handling. */
-  save: (replacement: DnD5eInventoryReplacement) => Promise<void>;
-};
 
 export type GearTabProps = {
   layout: PcSheetLayout;
@@ -281,10 +271,9 @@ function AddItemPanel({
   inventoryEdit,
   onClose,
 }: {
-  inventoryEdit: GearInventoryEdit;
+  inventoryEdit: InventoryWriter;
   onClose: () => void;
 }) {
-  const { sheet } = usePcSheetAdapter();
   const [mode, setMode] = useState<"catalog" | "custom">("catalog");
   const [name, setName] = useState("");
   const [quantity, setQuantity] = useState("1");
@@ -314,9 +303,8 @@ function AddItemPanel({
     chargeCapacity?: number;
   }) => {
     setError(undefined);
-    const nextItems = [...toInventoryItems(sheet.inventory.items), entry];
     try {
-      await inventoryEdit.save({ items: nextItems, expectedRevision: sheet.inventory.revision });
+      await inventoryEdit.update(items => [...items, entry]);
       onClose();
     } catch (err) {
       setError(inventoryErrorMessage(err));
@@ -443,13 +431,15 @@ function Charges({ row }: { row: PcInventoryRow }) {
     const value = read(next);
     return value ? `${label}: ${value.current} of ${value.capacity} left.` : `${row.name} is no longer in inventory.`;
   };
+  const spend = (from: PcSheet): PcSheetCommand => ({ kind: "spendCharge", rowId: row.rowId, amount: 1, expected: { inventory: from.inventory.revision } });
   if (row.copy?.charges || row.quantity <= 1) return <PipCounter label={label} hideLabel {...binding} read={read} />;
   return (
     <div className={styles.rowActions}>
       <span className={styles.muted}>{current} / {capacity} charges per copy</span>
       {canRun(context, "spendCharge") && (
-        <Button size="sm" disabled={command.locked} aria-label={`Spend one ${label} use`}
-          onClick={() => void command.submit({ kind: "spendCharge", rowId: row.rowId, amount: 1, expected: { inventory: sheet.inventory.revision } }, {
+        <Button size="sm" disabled={command.blocked} aria-label={`Spend one ${label} use`}
+          onClick={() => void command.submit(spend(sheet), {
+            rebuild: spend,
             describe: () => `Spent one charge from a copy of ${row.name}.`, current: describe,
           })}
         >Spend one charge</Button>
@@ -466,14 +456,13 @@ function InventoryRow({
   onInventoryError,
 }: {
   row: PcInventoryRow;
-  inventoryEdit?: GearInventoryEdit;
+  inventoryEdit?: InventoryWriter;
   onGone: () => void;
   onInventoryError: (message: string) => void;
 }) {
   const { sheet, context } = usePcSheetAdapter();
   const command = useCommand();
   const [form, setForm] = useState<RowForm | null>(null);
-  const [saving, setSaving] = useState(false);
   const rowRef = useRef<HTMLLIElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const restoreFocus = useRef(false);
@@ -504,7 +493,6 @@ function InventoryRow({
   const copy = row.copy ?? {};
   const tracked = isTrackedCopy(row);
   const attunable = isAttunable(row);
-  const expectedInventory = { inventory: sheet.inventory.revision };
   const summary = (next: PcSheet) => {
     const current = rowState(next, row.rowId);
     if (!current) return `${row.name}: none left.`;
@@ -512,35 +500,13 @@ function InventoryRow({
   };
   const toggle = (next: RowForm) => setForm(current => (current?.kind === next.kind ? null : next));
 
-  const editBusy = Boolean(inventoryEdit && (inventoryEdit.pending || saving));
-
-  const adjustQuantity = async (delta: number) => {
-    if (!inventoryEdit || tracked || editBusy) return;
-    const nextQty = row.quantity + delta;
-    if (nextQty < 1) return;
-    setSaving(true);
-    const nextItems = toInventoryItems(sheet.inventory.items).map(entry =>
-      entry.rowId === row.rowId ? { ...entry, quantity: nextQty } : entry,
-    );
-    try {
-      await inventoryEdit.save({ items: nextItems, expectedRevision: sheet.inventory.revision });
-    } catch (err) {
-      onInventoryError(inventoryErrorMessage(err));
-    } finally {
-      setSaving(false);
-    }
-  };
+  const consume = (from: PcSheet): PcSheetCommand => ({ kind: "consumeItem", rowId: row.rowId, amount: 1, expected: { inventory: from.inventory.revision } });
 
   const removeRow = async () => {
-    if (!inventoryEdit || editBusy) return;
-    setSaving(true);
-    const nextItems = toInventoryItems(sheet.inventory.items.filter(entry => entry.rowId !== row.rowId));
     try {
-      await inventoryEdit.save({ items: nextItems, expectedRevision: sheet.inventory.revision });
+      await inventoryEdit?.update(items => items.filter(entry => entry.rowId !== row.rowId));
     } catch (err) {
       onInventoryError(inventoryErrorMessage(err));
-    } finally {
-      setSaving(false);
     }
   };
 
@@ -555,17 +521,17 @@ function InventoryRow({
   if (!tracked && canRun(context, "consumeItem")) {
     menu.push({
       label: "Consume one",
-      disabled: command.locked,
-      onSelect: () => void command.submit({ kind: "consumeItem", rowId: row.rowId, amount: 1, expected: expectedInventory }, { describe: summary, current: summary }),
+      disabled: command.blocked,
+      onSelect: () => void command.submit(consume(sheet), { describe: summary, current: summary, rebuild: consume }),
     });
   }
   if (copy.attuned && canRun(context, "endAttunement")) {
-    menu.push({ label: "End attunement", disabled: command.locked, onSelect: () => toggle({ kind: "endAttunement" }) });
+    menu.push({ label: "End attunement", disabled: command.blocked, onSelect: () => toggle({ kind: "endAttunement" }) });
   } else if (!copy.attuned && attunable && canRun(context, "attune")) {
-    menu.push({ label: "Attune", disabled: command.locked, onSelect: () => toggle({ kind: "attune" }) });
+    menu.push({ label: "Attune", disabled: command.blocked, onSelect: () => toggle({ kind: "attune" }) });
   }
   if (isCharged(row) && canRun(context, "setCharges")) {
-    menu.push({ label: "Set charges", disabled: command.locked, onSelect: () => toggle({ kind: "setCharges" }) });
+    menu.push({ label: "Set charges", disabled: command.blocked, onSelect: () => toggle({ kind: "setCharges" }) });
   }
   if (inventoryEdit) {
     menu.push({
@@ -618,8 +584,8 @@ function InventoryRow({
                     type="button"
                     className={styles.qtyStep}
                     aria-label={`Decrease ${row.name} quantity`}
-                    disabled={row.quantity <= 1 || editBusy}
-                    onClick={() => void adjustQuantity(-1)}
+                    disabled={row.quantity <= 1}
+                    onClick={() => inventoryEdit.setQuantity(row.rowId, row.quantity - 1)}
                   >
                     <FiMinus aria-hidden="true" />
                   </button>
@@ -627,7 +593,6 @@ function InventoryRow({
                     type="button"
                     className={styles.qtyValue}
                     aria-label={`Edit quantity for ${row.name} (currently ${row.quantity})`}
-                    disabled={editBusy}
                     onClick={() => setForm({ kind: "edit", focus: "quantity" })}
                   >
                     {row.quantity}
@@ -636,8 +601,7 @@ function InventoryRow({
                     type="button"
                     className={styles.qtyStep}
                     aria-label={`Increase ${row.name} quantity`}
-                    disabled={editBusy}
-                    onClick={() => void adjustQuantity(1)}
+                    onClick={() => inventoryEdit.setQuantity(row.rowId, row.quantity + 1)}
                   >
                     <FiPlus aria-hidden="true" />
                   </button>
@@ -647,7 +611,6 @@ function InventoryRow({
                   type="button"
                   className={styles.qtyPill}
                   aria-label={`Edit quantity for ${row.name} (currently ${row.quantity})`}
-                  disabled={editBusy}
                   onClick={() => setForm({ kind: "edit", focus: "quantity" })}
                 >
                   ×{row.quantity}
@@ -711,8 +674,7 @@ function Attunement() {
 }
 
 /** Gear: purse, attunement and inventory with modular views and in-place edits. */
-export function GearTab({ layout, inventoryEdit }: GearTabProps) {
-  const { sheet } = usePcSheetAdapter();
+export function GearTab({ layout, inventoryEdit: editing }: GearTabProps) {
   const [query, setQuery] = usePcSheetFrameState("gear.q", "");
   const [groupBy, setGroupBy] = usePcSheetFrameState<GearGroupBy>("gear.group", "type");
   const [sortBy, setSortBy] = usePcSheetFrameState<GearSortBy>("gear.sort", "name");
@@ -720,6 +682,7 @@ export function GearTab({ layout, inventoryEdit }: GearTabProps) {
   const [adding, setAdding] = useState(false);
   const [inventoryError, setInventoryError] = useState<string>();
   const gearRef = useRef<HTMLDivElement>(null);
+  const { items, writer: inventoryEdit } = useInventoryWriter(editing, error => setInventoryError(inventoryErrorMessage(error)));
 
   // Close the add panel if editing capability disappears (scope switch / read-only).
   if (adding && !inventoryEdit) setAdding(false);
@@ -738,7 +701,6 @@ export function GearTab({ layout, inventoryEdit }: GearTabProps) {
     });
   }, []);
 
-  const { items } = sheet.inventory;
   const needle = query.trim().toLocaleLowerCase();
   const filtered = items.filter(row => matchesGearFilter(row, filter) && matchesGearSearch(row, needle));
   const groups = groupGearRows(filtered, groupBy, sortBy);

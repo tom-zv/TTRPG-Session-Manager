@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { CancelledError, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { PcBuildSave, PcInventoryRow, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eInventory, DnD5eInventoryEntry } from "shared/domain/encounters/dnd5e/inventory.js";
@@ -19,7 +19,8 @@ const readable = (viewer: ItemViewer | null, entityId: number | null): viewer is
   viewer !== null && viewer.campaignId !== null && entityId !== null;
 
 const generations = new WeakMap<QueryClient, Map<string, number>>();
-const refreshing = new WeakMap<QueryClient, Map<string, { count: number; failed: boolean }>>();
+type RefreshBarrier = { count: number; failed: boolean; waiting: (() => void)[] };
+const refreshing = new WeakMap<QueryClient, Map<string, RefreshBarrier>>();
 const scopeId = ({ viewer, entityId }: SheetScope) => `${ITEM_KEYS.scopeSegment(viewer)}:${entityId}`;
 function advance(client: QueryClient, scope: SheetScope): number {
   const map = generations.get(client) ?? new Map<string, number>();
@@ -122,10 +123,10 @@ export async function refreshPcSheet(client: QueryClient, viewer: SheetViewer, e
   if (!client.getQueryState(key)) return;
 
   const scope = { viewer, entityId };
-  const pending = refreshing.get(client) ?? new Map<string, { count: number; failed: boolean }>();
+  const pending = refreshing.get(client) ?? new Map<string, RefreshBarrier>();
   refreshing.set(client, pending);
   const id = scopeId(scope);
-  const barrier = pending.get(id) ?? { count: 0, failed: false };
+  const barrier = pending.get(id) ?? { count: 0, failed: false, waiting: [] };
   barrier.count += 1;
   pending.set(id, barrier);
   advance(client, scope);
@@ -140,7 +141,28 @@ export async function refreshPcSheet(client: QueryClient, viewer: SheetViewer, e
     throw error;
   } finally {
     barrier.count -= 1;
-    if (barrier.count === 0 && !barrier.failed && pending.get(id) === barrier) pending.delete(id);
+    if (barrier.count === 0) {
+      if (!barrier.failed && pending.get(id) === barrier) pending.delete(id);
+      barrier.waiting.splice(0).forEach(resume => resume());
+    }
+  }
+}
+
+/**
+ * Waits out every refresh that could supersede a write about to be sent: a change signal's, usually
+ * caused by the viewer's own previous write, or the reread after an inventory or editor save. A
+ * refresh that fails leaves its barrier or the invalidated mark behind, which still refuses the write.
+ */
+async function settleRefreshes(client: QueryClient, scope: SheetScope): Promise<void> {
+  const filter = { queryKey: PC_SHEET_KEYS.detail(scope.viewer, scope.entityId), exact: true };
+  for (;;) {
+    const barrier = refreshing.get(client)?.get(scopeId(scope));
+    const state = client.getQueryState(filter.queryKey);
+    if (barrier && barrier.count > 0) {
+      await new Promise<void>(resume => { barrier.waiting.push(resume); });
+    } else if (state?.isInvalidated && state.fetchStatus === "fetching") {
+      await client.refetchQueries({ ...filter, type: "active" }, { cancelRefetch: false });
+    } else return;
   }
 }
 
@@ -198,7 +220,9 @@ export function usePcSheet(viewer: ItemViewer | null, entityId: number | null, o
   const scope = enabled && readable(viewer, entityId) && entityId !== null ? { viewer: { ...viewer }, entityId } : null;
   const scopeKey = scope ? scopeId(scope) : null;
   const active = useRef<string | null>(scopeKey);
-  active.current = scopeKey;
+  useLayoutEffect(() => {
+    active.current = scopeKey;
+  }, [scopeKey]);
 
   useEffect(() => {
     if (!scope) return;
@@ -256,6 +280,10 @@ export function usePcSheet(viewer: ItemViewer | null, entityId: number | null, o
   const submit = async (send: (scope: SheetScope) => Promise<PcCommandOutcome>): Promise<PcCommandOutcome> => {
     if (!scope) return { kind: "unavailable" };
     const key = PC_SHEET_KEYS.detail(scope.viewer, scope.entityId);
+    const token = localStorage.getItem("sessionToken");
+    const stillCurrent = () => active.current === scopeKey && localStorage.getItem("sessionToken") === token;
+    await settleRefreshes(client, scope);
+    if (!stillCurrent()) return { kind: "unavailable" };
     if (refreshing.get(client)?.has(scopeId(scope))) {
       return { kind: "failed", message: "Refresh the character sheet before making changes.", retryable: true };
     }
@@ -263,8 +291,6 @@ export function usePcSheet(viewer: ItemViewer | null, entityId: number | null, o
     if (client.getQueryState(key)?.isInvalidated) {
       return { kind: "failed", message: "Refresh the character sheet before making changes.", retryable: true };
     }
-    const token = localStorage.getItem("sessionToken");
-    const stillCurrent = () => active.current === scopeKey && localStorage.getItem("sessionToken") === token;
     const version = advance(client, scope);
     await client.cancelQueries({ queryKey: key, exact: true });
     if (!stillCurrent()) return { kind: "unavailable" };
@@ -301,6 +327,8 @@ export function usePcSheet(viewer: ItemViewer | null, entityId: number | null, o
 
   return {
     ...query,
+    /** The cached sheet, which can be ahead of the rendered `data` right after a write. */
+    latest: () => scope ? client.getQueryData<PcSheet | null>(PC_SHEET_KEYS.detail(scope.viewer, scope.entityId)) ?? undefined : undefined,
     run: (command: PcSheetCommand) => {
       const submitted = structuredClone(command);
       return submit(({ viewer: requestViewer, entityId: id }) =>

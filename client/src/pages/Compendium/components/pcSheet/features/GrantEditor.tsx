@@ -199,18 +199,18 @@ export function useGrantEditor(grant: PcFeatureGrant, onRemoved: () => void): Gr
   const definitions = option?.status === "ready" ? option.data?.choices ?? [] : [];
 
   const close = () => setEditing(null);
-  const open = (section: NonNullable<Editing>) => (event: MouseEvent<HTMLButtonElement>) => {
+  const openSection = (section: NonNullable<Editing>, event: MouseEvent<HTMLButtonElement>) => {
     triggerRef.current = event.currentTarget;
     setEditing(section);
   };
   // Generated pools (slots, Hit Dice) are configured by the class.
   return {
-    edit: <Button size="sm" className={styles.featureControl} onClick={open("details")}>Edit feature</Button>,
+    edit: <Button size="sm" className={styles.featureControl} onClick={event => openSection("details", event)}>Edit feature</Button>,
     choices: definitions.length > 0 && (
-      <Button size="sm" variant="ghost" className={styles.featureControl} onClick={open("choices")}>Edit choices</Button>
+      <Button size="sm" variant="ghost" className={styles.featureControl} onClick={event => openSection("choices", event)}>Edit choices</Button>
     ),
     uses: grant.poolIds?.some(isPcManualPoolId) && (
-      <Button size="sm" variant="ghost" className={styles.featureControl} onClick={open("uses")}>
+      <Button size="sm" variant="ghost" className={styles.featureControl} onClick={event => openSection("uses", event)}>
         Configure uses
       </Button>
     ),

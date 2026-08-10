@@ -1,7 +1,8 @@
-import { createContext, createElement, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import type { PcConflictReason, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
+import { createContext, createElement, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import type { PcConflictReason, PcRevisions, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
-import { usePcSheetAdapter, type PcCommandOutcome } from "./adapter.js";
+import { PcSheetAdapterContext, usePcSheetAdapter, type PcCommandOutcome } from "./adapter.js";
+import { covers, predictSheet, type Prediction } from "./predictSheet.js";
 
 /** Sheet-wide outcome sinks provided by the frame: one polite live region and the unavailable view. */
 export type PcSheetStatus = {
@@ -12,33 +13,48 @@ export type PcSheetStatus = {
 export const PcSheetStatusContext = createContext<PcSheetStatus>({ announce: () => {}, unavailable: () => {} });
 
 export type PcCommandGateState = {
-  /** Commands sent from this sheet that have not answered yet. */
+  /** Writes sent or queued from this sheet that have not settled yet. */
   inFlight: number;
   /** A command failed in transport, so it may or may not have been applied. Cleared by a refresh. */
   unconfirmed: boolean;
   refreshing: boolean;
   /** The last refresh failed. */
   refreshFailed: boolean;
+  /** Writes the sheet shows before the server has answered them, in the order they were made. */
+  predictions: readonly Prediction[];
+};
+
+export type PcWriteTurn = {
+  /** Settles when every earlier write has; undefined when the turn is immediate. */
+  ready?: Promise<void>;
+  release: (unconfirmed: boolean) => void;
 };
 
 /**
- * One per sheet: every write on the sheet waits while another is in flight, and after a failed
+ * One per sheet: writes go out one at a time in the order they were claimed, and after a failed
  * transport no write is sent until a refresh has shown the canonical state (design §5.3). It lives
  * in the frame, so it survives tab switches, closed dialogs and duplicate controls.
  */
 export type PcCommandGate = {
   subscribe: (listener: () => void) => () => void;
   getSnapshot: () => PcCommandGateState;
-  begin: () => void;
-  end: (unconfirmed: boolean) => void;
+  /** Joins the sheet's write queue. Release the turn exactly once. */
+  claim: () => PcWriteTurn;
+  /** Shows a write at once. Pass the result to `settle` when the write has answered. */
+  predict: (build: Prediction["build"]) => Prediction;
+  /** Ends a prediction: kept until the real sheet reaches `landed`, or dropped when there is none. */
+  settle: (prediction: Prediction, landed?: PcRevisions) => void;
+  /** Drops accepted predictions that a sheet at `revisions` already holds. */
+  prune: (revisions: PcRevisions) => void;
   /** Refreshes the sheet; on success, writes are allowed again. Returns whether it succeeded. */
   reconcile: (refresh: () => Promise<void>) => Promise<boolean>;
 };
 
-const IDLE: PcCommandGateState = { inFlight: 0, unconfirmed: false, refreshing: false, refreshFailed: false };
+const IDLE: PcCommandGateState = { inFlight: 0, unconfirmed: false, refreshing: false, refreshFailed: false, predictions: [] };
 
 export function createPcCommandGate(): PcCommandGate {
   let state = IDLE;
+  let last = Promise.resolve();
   const listeners = new Set<() => void>();
   const update = (patch: Partial<PcCommandGateState>) => {
     state = { ...state, ...patch };
@@ -50,8 +66,33 @@ export function createPcCommandGate(): PcCommandGate {
       return () => listeners.delete(listener);
     },
     getSnapshot: () => state,
-    begin: () => update({ inFlight: state.inFlight + 1 }),
-    end: unconfirmed => update({ inFlight: Math.max(0, state.inFlight - 1), unconfirmed: state.unconfirmed || unconfirmed }),
+    claim: () => {
+      const ready = state.inFlight > 0 ? last : undefined;
+      let settle = () => {};
+      last = new Promise<void>(resolve => { settle = resolve; });
+      update({ inFlight: state.inFlight + 1 });
+      return {
+        ready,
+        release: unconfirmed => {
+          update({ inFlight: state.inFlight - 1, unconfirmed: state.unconfirmed || unconfirmed });
+          settle();
+        },
+      };
+    },
+    predict: build => {
+      const prediction: Prediction = { build };
+      update({ predictions: [...state.predictions, prediction] });
+      return prediction;
+    },
+    settle: (prediction, landed) => update({
+      predictions: landed
+        ? state.predictions.map(entry => (entry === prediction ? { ...prediction, landed } : entry))
+        : state.predictions.filter(entry => entry !== prediction),
+    }),
+    prune: revisions => {
+      const kept = state.predictions.filter(entry => !entry.landed || !covers(revisions, entry.landed));
+      if (kept.length !== state.predictions.length) update({ predictions: kept });
+    },
     reconcile: async refresh => {
       if (state.refreshing) return false;
       update({ refreshing: true, refreshFailed: false });
@@ -69,10 +110,29 @@ export function createPcCommandGate(): PcCommandGate {
 
 const PcCommandGateContext = createContext<PcCommandGate | null>(null);
 
-/** Gives every control below one shared command gate. The frame renders one per sheet. */
+/**
+ * Gives every control below one shared command gate, and shows them the sheet with the gate's pending
+ * predictions applied. The host's adapter keeps holding the real sheet. The frame renders one per sheet.
+ */
 export function PcCommandScope({ children }: { children: ReactNode }) {
   const [gate] = useState(createPcCommandGate);
-  return createElement(PcCommandGateContext.Provider, { value: gate }, children);
+  return createElement(PcCommandGateContext.Provider, { value: gate }, createElement(PredictedSheet, { gate }, children));
+}
+
+function PredictedSheet({ gate, children }: { gate: PcCommandGate; children?: ReactNode }) {
+  const adapter = useContext(PcSheetAdapterContext);
+  const { predictions } = useSyncExternalStore(gate.subscribe, gate.getSnapshot);
+  const real = adapter?.sheet;
+  const predicted = useMemo(() => (real && predictions.length > 0 ? predictSheet(real, predictions) : real), [real, predictions]);
+  // The render that first sees a sheet holding an accepted write already skips its prediction.
+  useEffect(() => {
+    if (real) gate.prune(real.revisions);
+  }, [gate, real]);
+  const shown = useMemo(
+    () => (adapter && predicted && predicted !== adapter.sheet ? { ...adapter, sheet: predicted } : adapter),
+    [adapter, predicted],
+  );
+  return createElement(PcSheetAdapterContext.Provider, { value: shown }, children);
 }
 
 /** The sheet's gate (a private one outside a `PcCommandScope`) and its current state. */
@@ -83,7 +143,7 @@ export function usePcCommandGate(): [PcCommandGate, PcCommandGateState] {
   return [gate, useSyncExternalStore(gate.subscribe, gate.getSnapshot)];
 }
 
-const blocked = (state: PcCommandGateState) => state.inFlight > 0 || state.unconfirmed || state.refreshing;
+const mustRefresh = (state: PcCommandGateState) => state.unconfirmed || state.refreshing;
 
 /** The inline note a control shows after a non-ok outcome (surfaces U3). */
 export type CommandNote =
@@ -99,6 +159,19 @@ export type SubmitOptions = {
    * note shows it with the reason, without claiming the rejected change happened.
    */
   current?: (sheet: PcSheet) => string | undefined;
+  /**
+   * Lets the command queue behind another control's write instead of being ignored: it is built
+   * again from the sheet that write left, so its revisions and any computed value are current. Pair
+   * it with `blocked`. Leave it out where the user must see the result of the other write first.
+   */
+  rebuild?: (sheet: PcSheet) => PcSheetCommand | undefined;
+  /**
+   * Shows the command's result at once, from the same planner the server runs, and takes it back
+   * if the server refuses or cannot confirm it. Needs `rebuild`. The control stays usable while its
+   * write is pending, so repeated presses queue in order. Only for commands whose result the planner
+   * can predict from the sheet alone (counters, Damage and Heal).
+   */
+  optimistic?: boolean;
 };
 
 /** Eligibility rejections lead with their real rule reason; other conflicts note the concurrent change. */
@@ -110,12 +183,14 @@ export function conflictMessage(reason: string, current?: string, code?: PcConfl
 type Request = PcSheetCommand | (() => Promise<PcCommandOutcome>);
 
 export type CommandState = {
-  /** This control's own command is waiting for an answer. */
+  /** One of this control's commands is waiting for an answer. */
   pending: boolean;
-  /** No write may be sent: this or another command on the sheet is pending, or the sheet must be refreshed first. */
+  /** This control has a non-optimistic command pending, or the sheet must be refreshed first. For controls that pass `rebuild`. */
+  blocked: boolean;
+  /** `blocked`, or another write on the sheet is pending. For controls that cannot queue. */
   locked: boolean;
   note: CommandNote | null;
-  /** Sends once. Ignored while locked. */
+  /** Sends once. Ignored while locked, or with `rebuild` while blocked. */
   submit: (request: Request, options?: SubmitOptions) => Promise<PcCommandOutcome | undefined>;
   /** After `failed`: re-reads the sheet first, then allows another submit. Never re-sends. */
   retry: () => Promise<void>;
@@ -131,8 +206,15 @@ export function useCommand(run?: (command: PcSheetCommand) => Promise<PcCommandO
   const status = useContext(PcSheetStatusContext);
   const [gate, gateState] = usePcCommandGate();
   const [pending, setPending] = useState(false);
+  const [exclusive, setExclusive] = useState(false);
+  const open = useRef({ all: 0, exclusive: 0 });
   const [note, setNote] = useState<CommandNote | null>(null);
   const mounted = useRef(true);
+  const busy = useRef(false);
+  const adapterRef = useRef(adapter);
+  useEffect(() => {
+    adapterRef.current = adapter;
+  });
 
   useEffect(() => {
     mounted.current = true;
@@ -149,10 +231,42 @@ export function useCommand(run?: (command: PcSheetCommand) => Promise<PcCommandO
   const send = run ?? adapter.run;
 
   const submit = useCallback(async (request: Request, options: SubmitOptions = {}) => {
-    if (blocked(gate.getSnapshot())) return undefined;
-    gate.begin();
-    setPending(true);
+    const optimistic = options.optimistic === true && options.rebuild !== undefined;
+    const state = gate.getSnapshot();
+    if ((busy.current && !optimistic) || mustRefresh(state) || (state.inFlight > 0 && !options.rebuild)) return undefined;
+    const prediction = optimistic ? gate.predict(options.rebuild!) : undefined;
+    if (!optimistic) busy.current = true;
+    const counts = open.current;
+    const track = (by: 1 | -1) => {
+      counts.all += by;
+      if (!optimistic) counts.exclusive += by;
+      if (mounted.current) {
+        setPending(counts.all > 0);
+        setExclusive(counts.exclusive > 0);
+      }
+    };
+    const turn = gate.claim();
+    track(1);
     setNote(null);
+    // A write that will not be sent, or has answered: its prediction is dropped, or kept until the
+    // real sheet has caught up with it.
+    const end = (landed?: PcRevisions) => {
+      if (prediction) gate.settle(prediction, landed);
+      busy.current = false;
+    };
+    if (turn.ready) {
+      await turn.ready;
+      const { latest, sheet } = adapterRef.current;
+      // After an unconfirmed write nothing more is sent; the sheet's refresh notice says so.
+      const rebuilt = mustRefresh(gate.getSnapshot()) ? undefined : options.rebuild?.(latest?.() ?? sheet);
+      if (!rebuilt) {
+        end();
+        turn.release(false);
+        track(-1);
+        return undefined;
+      }
+      request = rebuilt;
+    }
     let outcome: PcCommandOutcome;
     try {
       outcome = typeof request === "function" ? await request() : await send(request);
@@ -160,7 +274,8 @@ export function useCommand(run?: (command: PcSheetCommand) => Promise<PcCommandO
       outcome = { kind: "failed", message: error instanceof Error ? error.message : "The request failed.", retryable: true };
     }
     // The sheet-wide effects happen even when this control has unmounted meanwhile.
-    gate.end(outcome.kind === "failed");
+    end(outcome.kind === "ok" ? outcome.sheet.revisions : undefined);
+    turn.release(outcome.kind === "failed");
     if (outcome.kind === "ok") {
       const summary = options.describe?.(outcome.sheet);
       if (summary) status.announce(summary);
@@ -169,8 +284,12 @@ export function useCommand(run?: (command: PcSheetCommand) => Promise<PcCommandO
     } else if (outcome.kind === "unavailable") {
       status.unavailable();
     }
-    if (!mounted.current) return outcome;
-    setPending(false);
+    if (!mounted.current) {
+      counts.all -= 1;
+      if (!optimistic) counts.exclusive -= 1;
+      return outcome;
+    }
+    track(-1);
     switch (outcome.kind) {
       case "conflict":
         setNote({ kind: "conflict", message: conflictMessage(outcome.reason, options.current?.(outcome.sheet), outcome.code) });
@@ -198,5 +317,6 @@ export function useCommand(run?: (command: PcSheetCommand) => Promise<PcCommandO
     setNote(null);
   }, [gate]);
 
-  return { pending, locked: pending || blocked(gateState), note, submit, retry, dismiss };
+  const blocked = exclusive || mustRefresh(gateState);
+  return { pending, blocked, locked: pending || blocked || gateState.inFlight > 0, note, submit, retry, dismiss };
 }

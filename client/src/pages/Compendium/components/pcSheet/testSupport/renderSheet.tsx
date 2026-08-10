@@ -55,13 +55,18 @@ type Recorder = {
  */
 export function renderSheet(ui: ReactNode | ((adapter: PcSheetAdapter) => ReactNode), options: RenderSheetOptions) {
   const recorder: Recorder = { runs: [], saves: [], refreshes: 0 };
+  // The canonical sheet, ahead of the rendered one until React commits an outcome.
+  const latest = { current: options.sheet };
 
   const Harness = (): ReactElement => {
     const [sheet, setSheet] = useState(options.sheet);
 
     const adapter = useMemo<PcSheetAdapter>(() => {
       const settle = (outcome: PcCommandOutcome) => {
-        if (outcome.kind === "ok" || outcome.kind === "conflict") setSheet(outcome.sheet);
+        if (outcome.kind === "ok" || outcome.kind === "conflict") {
+          latest.current = outcome.sheet;
+          setSheet(outcome.sheet);
+        }
         return outcome;
       };
       return {
@@ -70,12 +75,13 @@ export function renderSheet(ui: ReactNode | ((adapter: PcSheetAdapter) => ReactN
         role: options.role ?? "owner",
         run: async command => {
           recorder.runs.push(command);
-          return settle(await (options.run ? options.run(command, sheet) : applyLocally(sheet, command)));
+          return settle(await (options.run ? options.run(command, latest.current) : applyLocally(latest.current, command)));
         },
         saveBuild: async change => {
           recorder.saves.push(change);
-          return settle(await (options.saveBuild ? options.saveBuild(change, sheet) : saveLocally(sheet, change)));
+          return settle(await (options.saveBuild ? options.saveBuild(change, latest.current) : saveLocally(latest.current, change)));
         },
+        latest: () => latest.current,
         refresh: async () => {
           recorder.refreshes += 1;
           await options.refresh?.();

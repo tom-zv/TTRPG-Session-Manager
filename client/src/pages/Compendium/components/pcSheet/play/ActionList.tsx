@@ -7,7 +7,7 @@ import { PipCounter } from "../ui/PipCounter.js";
 import { SheetPreview, useCloseSheetPreview } from "./SheetPreview.js";
 import { canRun, usePcSheetAdapter } from "../adapter.js";
 import { formatModifier } from "./AbilitiesAndSkills.js";
-import { CastPoolDialog, pcCastChoices } from "./CastPoolDialog.js";
+import { CastPopover, pcCastChoices } from "./CastPopover.js";
 import { GrantDetail, GrantPreview } from "./GrantPreview.js";
 import { PlayChooser } from "./PlayChooser.js";
 import { withModuleChoices, type ActionEntry, type Attack } from "./playEntries.js";
@@ -47,7 +47,7 @@ function damageText(attack: Attack): string {
 
 /**
  * Every pool that could pay for this spell now, with its remaining uses (surfaces U4: an action's
- * slot cost shows its counter inline). The player still picks the payment in the cast dialog.
+ * slot cost shows its counter inline). The player still picks the payment in the cast popup.
  */
 function SpellSlotState({ spell, name }: { spell: PcSpellView; name: string }) {
   const { sheet } = usePcSheetAdapter();
@@ -158,6 +158,7 @@ function AttackRow({ onCast, ...parts }: AttackParts & { onCast: OnCast }) {
             size="sm"
             disabled={!canRun(context, "cast")}
             aria-label={`Cast ${attack.name}`}
+            aria-haspopup="dialog"
             onClick={event => onCast({ sourceId: roll.sourceId, spellId: roll.spellId }, event.currentTarget)}
           >
             Cast
@@ -193,6 +194,7 @@ function SpellRow({ spell, onCast }: { spell: PcSpellView; onCast: OnCast }) {
             size="sm"
             disabled={!payable || !canRun(context, "cast")}
             aria-label={`Cast ${spell.name}`}
+            aria-haspopup="dialog"
             onClick={event => onCast({ sourceId: spell.sourceId, spellId: spell.id }, event.currentTarget)}
           >
             Cast
@@ -261,14 +263,11 @@ type ActionListProps = {
 /** Attacks, spells and timed features grouped by timing (surfaces U4 item 3). */
 export function ActionList({ entries, onOpenInFeatures }: ActionListProps) {
   const { sheet } = usePcSheetAdapter();
-  const [casting, setCasting] = useState<CastTarget | null>(null);
+  const [casting, setCasting] = useState<(CastTarget & { anchor: HTMLElement }) | null>(null);
   const [editing, setEditing] = useState<PcAttack | null>(null);
-  const castTrigger = useRef<HTMLButtonElement | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  const onCast: OnCast = (target, trigger) => {
-    castTrigger.current = trigger;
-    setCasting(target);
-  };
+  // Pressing the same Cast button again closes its popup.
+  const onCast: OnCast = (target, anchor) => setCasting(current => (current?.anchor === anchor ? null : { ...target, anchor }));
 
   const row = (entry: ActionEntry) => {
     switch (entry.kind) {
@@ -304,11 +303,11 @@ export function ActionList({ entries, onOpenInFeatures }: ActionListProps) {
         );
       })}
       {casting && (
-        <CastPoolDialog
-          open
+        <CastPopover
+          key={`${casting.sourceId}:${casting.spellId}`}
+          anchor={casting.anchor}
           sourceId={casting.sourceId}
           spellId={casting.spellId}
-          returnFocusRef={castTrigger}
           onClose={() => setCasting(null)}
         />
       )}

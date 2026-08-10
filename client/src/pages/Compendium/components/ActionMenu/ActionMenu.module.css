@@ -37,7 +37,11 @@
   top: calc(100% + 4px);
   right: 0;
   z-index: var(--z-dropdown);
+
+  /* Sized to its longest label; shrink-to-fit would measure against the small trigger and wrap. */
+  width: max-content;
   min-width: 9rem;
+  max-width: min(20rem, calc(100vw - 1rem));
   overflow: hidden;
   border: 1px solid var(--border-color);
   border-radius: var(--radius-lg);

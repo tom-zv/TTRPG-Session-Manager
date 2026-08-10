@@ -1,4 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { GiCampfire } from "react-icons/gi";
+import { LuCoffee } from "react-icons/lu";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { Badge } from "src/components/Badge/Badge.js";
@@ -226,10 +228,10 @@ function FullHeader({ headerAction, liveEncounterName }: Pick<PcSheetFrameProps,
         <div className={styles.headerActions}>
           {binding && <Badge tone="warning">{binding}</Badge>}
           <div className={styles.rests}>
-            <Button ref={shortRef} size="sm" variant="ghost" disabled={!canRest} aria-describedby={restReason ? reasonId : undefined} onClick={() => setRest("short")}>
+            <Button ref={shortRef} size="sm" variant="ghost" icon={<LuCoffee aria-hidden="true" />} disabled={!canRest} aria-describedby={restReason ? reasonId : undefined} onClick={() => setRest("short")}>
               Short rest
             </Button>
-            <Button ref={longRef} size="sm" variant="ghost" disabled={!canRest} aria-describedby={restReason ? reasonId : undefined} onClick={() => setRest("long")}>
+            <Button ref={longRef} size="sm" variant="ghost" icon={<GiCampfire aria-hidden="true" />} disabled={!canRest} aria-describedby={restReason ? reasonId : undefined} onClick={() => setRest("long")}>
               Long rest
             </Button>
           </div>

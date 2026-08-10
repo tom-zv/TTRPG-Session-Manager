@@ -30,6 +30,8 @@ function renderSpells(sheet: PcSheet = nerisVoss, options: Omit<RenderSheetOptio
 }
 
 const block = (name: string) => screen.getByRole("region", { name });
+/** The ways to cast, in order, offered by an open cast popup. */
+const castChoices = (popup: HTMLElement) => within(within(popup).getByRole("group")).getAllByRole("button");
 const casting = (name: string) => within(block(name)).getAllByRole("definition").map(entry => entry.textContent);
 
 describe("Spellcasting sources", () => {
@@ -83,7 +85,7 @@ describe("Spellcasting sources", () => {
     const preparedNames = () => within(block("Wizard"))
       .getByRole("heading", { name: "Prepared" })
       .nextElementSibling!
-      .querySelectorAll("li[data-spell] button[aria-expanded]");
+      .querySelectorAll("li[data-spell] button[aria-expanded]:not([aria-label])");
     // Default "Level": Level 1 (Burning Hands, Detect Magic, Shield), then Level 2 (Misty Step).
     expect([...preparedNames()].map(button => button.textContent)).toEqual(["Burning Hands", "Detect Magic", "Shield", "Misty Step"]);
     await user.click(screen.getByRole("button", { name: "A–Z" }));
@@ -202,8 +204,8 @@ describe("Casting", () => {
     renderSpells();
     await user.click(screen.getByRole("button", { name: "Cast Misty Step" }));
     const dialog = screen.getByRole("dialog", { name: "Cast Misty Step" });
-    const choices = within(dialog).getAllByRole("radio").map(radio => radio.closest("label")?.textContent);
-    expect(choices).toEqual(["Level 2 spell slots · 1 of 3 left"]);
+    const choices = castChoices(dialog).map(choice => choice.textContent?.trim());
+    expect(choices).toEqual(["Level 2 slot 1 of 3 left"]);
   });
 
   test("paying with Pact Magic keeps the Pact level and the Wizard's DC, and sends one command", async () => {
@@ -212,14 +214,13 @@ describe("Casting", () => {
     await user.click(screen.getByRole("button", { name: "Cast Burning Hands" }));
     const dialog = screen.getByRole("dialog", { name: "Cast Burning Hands" });
     expect(dialog).toHaveTextContent("Save DC 15");
-    const labels = within(dialog).getAllByRole("radio").map(radio => radio.closest("label")?.textContent);
+    const labels = castChoices(dialog).map(choice => choice.textContent?.trim());
     expect(labels).toEqual([
-      "Level 1 spell slots · 3 of 4 left",
-      "Level 2 spell slots · 1 of 3 left · cast at level 2",
-      "Pact Magic (level 1) · 1 of 2 left",
+      "Level 1 slot 3 of 4 left",
+      "Level 2 slot 1 of 3 left",
+      "Pact Magic (level 1) 1 of 2 left",
     ]);
-    await user.click(within(dialog).getByRole("radio", { name: /Pact Magic \(level 1\)/ }));
-    await user.click(within(dialog).getByRole("button", { name: "Cast" }));
+    await user.click(within(dialog).getByRole("button", { name: /Pact Magic \(level 1\)/ }));
     expect(recorder.runs).toEqual([{
       kind: "cast", sourceId: NERIS_IDS.wizardSource, spellId: NERIS_IDS.burningHands,
       payment: { kind: "slot", poolId: `pact:${NERIS_IDS.warlock}` },
@@ -233,8 +234,8 @@ describe("Casting", () => {
     const { recorder } = renderSpells();
     await user.click(within(block("Wizard")).getByRole("button", { name: "Cast Fire Bolt" }));
     const dialog = screen.getByRole("dialog", { name: "Cast Fire Bolt" });
-    expect(within(dialog).getAllByRole("radio").map(radio => radio.closest("label")?.textContent)).toEqual(["At will"]);
-    await user.click(within(dialog).getByRole("button", { name: "Cast" }));
+    expect(castChoices(dialog).map(choice => choice.textContent?.trim())).toEqual(["At will"]);
+    await user.click(within(dialog).getByRole("button", { name: "At will" }));
     expect(recorder.runs).toEqual([{
       kind: "cast", sourceId: NERIS_IDS.wizardSource, spellId: NERIS_IDS.fireBolt, payment: { kind: "atWill" },
       expected: { build: nerisVoss.revisions.build, play: nerisVoss.revisions.play },
@@ -248,7 +249,7 @@ describe("Casting", () => {
     }));
     await user.click(screen.getByRole("button", { name: "Cast Sleep" }));
     const dialog = screen.getByRole("dialog", { name: "Cast Sleep" });
-    expect(dialog).toHaveTextContent("Requires Concentration.");
+    expect(dialog).toHaveTextContent("Concentration");
     expect(dialog).toHaveTextContent("Material cost: a pinch of sand");
   });
 });

@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { FiX } from "react-icons/fi";
+import { modalContainer } from "src/components/Popover/modalContainer.js";
 import { ReferencePreview, useClosePreview } from "../../RichText/ReferencePreview.js";
 import referenceStyles from "../../RichText/ReferencePreview.module.css";
 import styles from "./PlayTab.module.css";
@@ -76,6 +77,11 @@ function PanelPreview({ label, closeLabel, prefetch, children, preview, containe
   const closeRef = useRef<HTMLButtonElement>(null);
   const focusOnPin = useRef(false);
   const [mode, setMode] = useState<Mode>("closed");
+  const [container, setContainer] = useState<HTMLElement>();
+  const open = (next: "peek" | "pinned") => {
+    setContainer(modalContainer(triggerRef.current));
+    setMode(next);
+  };
   const [placement, setPlacement] = useState<Placement | null>(null);
 
   const close = useCallback(() => setMode("closed"), []);
@@ -165,7 +171,7 @@ function PanelPreview({ label, closeLabel, prefetch, children, preview, containe
         aria-haspopup="dialog"
         onFocus={event => {
           prefetch();
-          if (mode === "closed" && event.currentTarget.matches(":focus-visible")) setMode("peek");
+          if (mode === "closed" && event.currentTarget.matches(":focus-visible")) open("peek");
         }}
         onBlur={event => {
           const next = event.relatedTarget;
@@ -178,7 +184,7 @@ function PanelPreview({ label, closeLabel, prefetch, children, preview, containe
           }
           prefetch();
           focusOnPin.current = event.detail === 0;
-          setMode("pinned");
+          open("pinned");
         }}
       >
         {children}
@@ -204,7 +210,7 @@ function PanelPreview({ label, closeLabel, prefetch, children, preview, containe
             <PanelClose.Provider value={close}>{preview}</PanelClose.Provider>
           </div>
         </div>,
-        document.body,
+        container ?? document.body,
       )}
     </>
   );

@@ -9,6 +9,12 @@
   overflow: hidden;
 }
 
+/* A control is disabled while its write is pending. Dim it only when the answer is slow, so a
+   normal round trip does not flash. */
+.sheet :is(button, input, select, textarea):disabled {
+  transition: opacity 0s linear 300ms;
+}
+
 .sheet[data-flush="true"] {
   flex: 1;
   height: 100%;
@@ -369,6 +375,14 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 2px;
+}
+
+.rests button {
+  gap: var(--spacing-xs);
+}
+
+.rests svg {
+  font-size: var(--fs-lg);
 }
 
 .control {

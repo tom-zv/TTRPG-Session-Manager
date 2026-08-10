@@ -203,7 +203,7 @@ export function groupGearRows(
 }
 
 /** Converts projected sheet rows to the wire format expected by PUT /inventory, preserving row IDs and custom metadata. */
-export function toInventoryItems(items: readonly PcInventoryRow[]): DnD5eInventoryItem[] {
+export function toInventoryItems(items: readonly DnD5eInventoryItem[]): DnD5eInventoryItem[] {
   return items.map(row => ({
     rowId: row.rowId,
     name: row.name,

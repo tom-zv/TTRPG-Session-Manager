@@ -124,7 +124,7 @@ export function PcSheetHost(props: PcSheetHostProps) {
     ...sheet.context, capabilities: { editBuild: false, commands: [], liveActions: false },
   });
   const adapter: PcSheetAdapter | undefined = sheet && context ? {
-    sheet, context, role: viewerRole, run: query.run, saveBuild: query.saveBuild, refresh: query.refresh,
+    sheet, context, role: viewerRole, run: query.run, saveBuild: query.saveBuild, latest: query.latest, refresh: query.refresh,
   } : undefined;
 
   const watchNotice = watch.error && (
@@ -183,10 +183,11 @@ export function PcSheetHost(props: PcSheetHostProps) {
                       ),
                       gear: <GearTab layout={layout} inventoryEdit={canWrite ? {
                         viewer: scope.viewer,
-                        pending: saveInventory.isPending,
                         save: async replacement => {
-                          await saveInventory.mutateAsync({ replacement, scope });
-                          await query.refresh();
+                          const saved = await saveInventory.mutateAsync({ replacement, scope });
+                          // The save is stored by now; a failed reread shows as the sheet's own error.
+                          await query.refresh().catch(() => undefined);
+                          return saved;
                         },
                       } : undefined} />,
                     }}

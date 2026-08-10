@@ -3,6 +3,7 @@ import type { PcFeatureGrant, PcGrantId } from "shared/DTO/pcSheets/types.js";
 import { FiArrowLeft, FiCheck, FiChevronDown, FiChevronRight, FiEye, FiMove, FiSearch, FiSliders } from "react-icons/fi";
 import { useDragSource } from "src/hooks/useDragSource.js";
 import { useDropTarget } from "src/hooks/useDropTarget.js";
+import { modalContainer } from "src/components/Popover/modalContainer.js";
 import { Popover } from "src/components/Popover/Popover.js";
 import { CommandNote } from "../CommandNote.js";
 import { placeFeature, readerPlacement, type PlacementChange } from "./featurePlacement.js";
@@ -321,7 +322,7 @@ export function AcquiredReader({ layout, focusGrantId, onSelect, toolbarAction }
           setPlacing(entry.grant.id === placing?.grantId ? undefined : {
             grantId: entry.grant.id,
             anchorRef: { current: trigger },
-            portalContainer: trigger.closest<HTMLElement>('[role="dialog"][aria-modal="true"]') ?? undefined,
+            portalContainer: modalContainer(trigger),
           });
         },
         onClosePlacement: closePlacement,

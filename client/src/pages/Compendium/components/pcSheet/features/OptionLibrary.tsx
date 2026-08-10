@@ -428,6 +428,7 @@ export function OptionLibrary({
     />
   ) : <p className={styles.muted}>Choose an option to preview it.</p>;
 
+  // eslint-disable-next-line react-hooks/refs -- `close` is an event handler, not called during render
   if (renderLayout) return renderLayout({ list, detail, showingDetail, close: back });
 
   if (compact) {

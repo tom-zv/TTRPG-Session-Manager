@@ -1,5 +1,5 @@
 import { createRef, useEffect, useId, useRef, useState, type RefObject } from "react";
-import type { PcCoin } from "shared/DTO/pcSheets/types.js";
+import type { PcCoin, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { Button } from "src/components/Button/Button.js";
 import { Popover } from "src/components/Popover/Popover.js";
@@ -54,10 +54,8 @@ function CoinForm({ coin, onClose }: { coin: PcCoin; onClose: () => void }) {
     }
     setError(undefined);
     const summary = (next: typeof sheet) => `${COIN_NAMES[coin]}: ${next.play.coins[coin]} ${label}.`;
-    const outcome = await command.submit(
-      { kind, coin, amount: value, expected: { play: sheet.revisions.play } },
-      { describe: summary, current: summary },
-    );
+    const request = (from: PcSheet): PcSheetCommand => ({ kind, coin, amount: value, expected: { play: from.revisions.play } });
+    const outcome = await command.submit(request(sheet), { describe: summary, current: summary, rebuild: request });
     if (outcome?.kind === "ok") setAmount("");
   };
 
@@ -90,8 +88,8 @@ function CoinForm({ coin, onClose }: { coin: PcCoin; onClose: () => void }) {
         onChange={event => setAmount(event.target.value)}
       />
       <div className={styles.formActions}>
-        <Button size="sm" type="submit" variant="primary" disabled={!canRun(context, "addCoin") || command.locked}>Add {label}</Button>
-        <Button size="sm" disabled={!canRun(context, "spendCoin") || command.locked} onClick={() => void send("spendCoin")}>Spend {label}</Button>
+        <Button size="sm" type="submit" variant="primary" disabled={!canRun(context, "addCoin") || command.blocked}>Add {label}</Button>
+        <Button size="sm" disabled={!canRun(context, "spendCoin") || command.blocked} onClick={() => void send("spendCoin")}>Spend {label}</Button>
         <Button size="sm" variant="ghost" onClick={onClose}>Done</Button>
       </div>
       {error && <p id={errorId} className={styles.error} role="alert">{error}</p>}

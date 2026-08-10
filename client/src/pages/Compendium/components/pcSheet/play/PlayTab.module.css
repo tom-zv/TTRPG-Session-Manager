@@ -727,10 +727,6 @@
   text-align: center;
 }
 
-.counter[aria-busy="true"] .counterValue {
-  opacity: 0.6;
-}
-
 .slotSummary {
   display: flex;
   flex-wrap: wrap;
@@ -1218,49 +1214,6 @@
   color: var(--warning);
 }
 
-/* Dialog forms (cast, rest) */
-.dialogForm {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-md);
-  min-width: min(24rem, calc(100vw - 3rem));
-}
-
-.dialogForm p {
-  margin: 0;
-}
-
-.castSource {
-  font-variant-numeric: tabular-nums;
-}
-
-.choiceList {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-xs);
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-
-.choiceList legend {
-  margin-bottom: var(--spacing-xs);
-  font-weight: var(--fw-semibold);
-}
-
-.choice {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-sm);
-  min-height: var(--control-h-sm);
-}
-
-.dialogActions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--spacing-sm);
-}
-
 @media (pointer: coarse) {
   .counterButton {
     width: var(--control-h-lg);
@@ -1273,8 +1226,7 @@
   .skillRow > button,
   .nameChip > button,
   .actionName > button,
-  .disclosure,
-  .choice {
+  .disclosure {
     min-height: var(--control-h-lg);
   }
 }

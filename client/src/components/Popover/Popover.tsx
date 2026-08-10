@@ -8,6 +8,15 @@ const VIEWPORT_MARGIN = 8;
 type Placement = "below" | "above" | "left" | "right";
 type Position = { placement: Placement; top: number; left: number };
 
+/** An open overlay whose trigger is inside this panel, e.g. a rules preview. It is portaled elsewhere. */
+const nestedOverlay = (panel: HTMLElement | null): HTMLElement | undefined => {
+  for (const trigger of panel?.querySelectorAll('[aria-expanded="true"][aria-controls]') ?? []) {
+    const overlay = document.getElementById(trigger.getAttribute("aria-controls") ?? "");
+    if (overlay && !panel?.contains(overlay)) return overlay;
+  }
+  return undefined;
+};
+
 type PopoverProps = {
   id: string;
   /** Accessible name, for example the spell's name. */
@@ -37,6 +46,7 @@ type PopoverProps = {
  * anchor while anything scrolls.
  *
  * Closing: Escape (focus returns to the anchor) or a pointer press outside it and the anchor.
+ * An overlay opened from inside it takes both first: a press in it or Escape leaves this one open.
  * RowTray solves the same problem for entity rows; this one is not tied to rows.
  */
 export const Popover: React.FC<PopoverProps> = ({
@@ -72,7 +82,7 @@ export const Popover: React.FC<PopoverProps> = ({
     const viewportHeight = window.innerHeight;
 
     if (preferSide) {
-      const rowRect = anchor.closest("li")?.getBoundingClientRect() ?? rect;
+      const rowRect = anchor.closest("li, [data-popover-row]")?.getBoundingClientRect() ?? rect;
       const sideGap = GAP + 4;
       const fitsLeft = rowRect.left - sideGap - width >= VIEWPORT_MARGIN;
       const fitsRight = rowRect.right + sideGap + width <= viewportWidth - VIEWPORT_MARGIN;
@@ -131,10 +141,11 @@ export const Popover: React.FC<PopoverProps> = ({
       const target = event.target;
       if (!(target instanceof Node)) return;
       if (panelRef.current?.contains(target) || anchorRef.current?.contains(target)) return;
+      if (nestedOverlay(panelRef.current)?.contains(target)) return;
       onCloseRef.current(false, target);
     };
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (role === "menu" || event.key !== "Escape") return;
+      if (role === "menu" || event.key !== "Escape" || nestedOverlay(panelRef.current)) return;
       event.preventDefault();
       event.stopPropagation();
       onCloseRef.current(true);

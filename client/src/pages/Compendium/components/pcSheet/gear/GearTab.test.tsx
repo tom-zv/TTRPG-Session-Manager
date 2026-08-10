@@ -12,8 +12,9 @@ import { server } from "src/test/msw/server.js";
 import { InventoryConflictError } from "../../../api/inventoryApi.js";
 import { attunementFullNeris, GEAR_IDS, gearHeavyNeris, readOnlyContext, reprojectSheet } from "../testSupport/fixtures.js";
 import { PcSheetAdapterContext, type PcSheetAdapter } from "../adapter.js";
-import { renderSheet } from "../testSupport/renderSheet.js";
-import { GearTab, type GearInventoryEdit, type GearTabProps } from "./GearTab.js";
+import { deferred, renderSheet } from "../testSupport/renderSheet.js";
+import { GearTab, type GearTabProps } from "./GearTab.js";
+import type { GearInventoryEdit } from "./useInventoryWriter.js";
 
 beforeEach(() => {
   installMatchMedia(1280);
@@ -49,11 +50,14 @@ async function chooseViewOption(user: ReturnType<typeof userEvent.setup>, label:
   await user.click(screen.getByRole("menuitem", { name: label }));
 }
 
-function makeInventoryEdit(save: GearInventoryEdit["save"] = vi.fn(async () => undefined)): GearInventoryEdit {
+/** Answers like the server: the saved list at the next revision, unless `save` rejects. */
+function makeInventoryEdit(save: (replacement: DnD5eInventoryReplacement) => Promise<void> = async () => {}): GearInventoryEdit {
   return {
     viewer: { userId: 1, isGm: true, campaignId: 1 },
-    pending: false,
-    save,
+    save: async replacement => {
+      await save(replacement);
+      return { items: replacement.items, revision: (replacement.expectedRevision ?? 0) + 1 };
+    },
   };
 }
 
@@ -531,6 +535,50 @@ describe("Inventory rows", () => {
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("form", { name: "Edit Gold idol" })).not.toBeInTheDocument();
     expect(within(row("Gold idol")).getByRole("button", { name: "More actions for Gold idol" })).toHaveFocus();
+  });
+
+  test("quantity steps show at once, leave other controls enabled, and a burst across rows becomes one follow-up save", async () => {
+    const user = userEvent.setup();
+    const saves: DnD5eInventoryReplacement[] = [];
+    const first = deferred<void>();
+    renderGear(gearHeavyNeris, { inventoryEdit: makeInventoryEdit(async replacement => {
+      saves.push(replacement);
+      if (saves.length === 1) await first.promise;
+    }) });
+    const stepper = (item: string) => within(screen.getByRole("group", { name: `Quantity for ${item}` }));
+    const increase = (item: string) => stepper(item).getByRole("button", { name: `Increase ${item} quantity` });
+    const quantities = (index: number) => [GEAR_IDS.potion, GEAR_IDS.goldPouch]
+      .map(id => saves[index].items.find(entry => entry.rowId === id)?.quantity);
+
+    await user.click(increase("Potion of Healing"));
+    expect(stepper("Potion of Healing").getByRole("button", { name: /currently 4/ })).toBeInTheDocument();
+    for (const button of stepper("Pouch of gold coins").getAllByRole("button")) expect(button).toBeEnabled();
+    await user.click(increase("Potion of Healing"));
+    await user.click(increase("Potion of Healing"));
+    await user.click(stepper("Pouch of gold coins").getByRole("button", { name: /^Decrease/ }));
+    expect(stepper("Potion of Healing").getByRole("button", { name: /currently 6/ })).toBeInTheDocument();
+    expect(saves).toHaveLength(1);
+    expect(quantities(0)).toEqual([4, 20]);
+
+    await act(async () => first.resolve());
+    await waitFor(() => expect(saves).toHaveLength(2));
+    expect(quantities(1)).toEqual([6, 19]);
+    expect(saves[1].expectedRevision).toBe(gearHeavyNeris.inventory.revision + 1);
+    expect(stepper("Potion of Healing").getByRole("button", { name: /currently 6/ })).toBeInTheDocument();
+  });
+
+  test("a failed quantity save returns to the stored quantity and says so", async () => {
+    const user = userEvent.setup();
+    const answer = deferred<void>();
+    renderGear(gearHeavyNeris, { inventoryEdit: makeInventoryEdit(async () => {
+      await answer.promise;
+      throw new Error("Connection lost");
+    }) });
+    await user.click(screen.getByRole("button", { name: "Increase Potion of Healing quantity" }));
+    expect(screen.getByRole("button", { name: /Potion of Healing \(currently 4\)/ })).toBeInTheDocument();
+    await act(async () => answer.resolve());
+    expect(await screen.findByRole("alert")).toHaveTextContent("Connection lost");
+    expect(screen.getByRole("button", { name: /Potion of Healing \(currently 3\)/ })).toBeInTheDocument();
   });
 
   test("tracked copies keep quantity and catalog link fixed during in-place editing while allowing name and notes edits", async () => {

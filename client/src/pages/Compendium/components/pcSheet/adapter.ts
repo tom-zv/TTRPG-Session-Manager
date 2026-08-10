@@ -26,6 +26,8 @@ export type PcSheetAdapter = {
   run(command: PcSheetCommand): Promise<PcCommandOutcome>;
   /** Build/Story edit with the expected build revision. */
   saveBuild(change: PcBuildChange): Promise<PcCommandOutcome>;
+  /** The newest canonical sheet, which can be ahead of the rendered `sheet` right after a write. */
+  latest?(): PcSheet | undefined;
   /** Re-read after a failed transport; never re-sends a command. */
   refresh(): Promise<void>;
   /** Optional die roller; absent means manual entry only. */

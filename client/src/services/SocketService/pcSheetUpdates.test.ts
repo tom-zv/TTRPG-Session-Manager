@@ -52,7 +52,8 @@ test("an old scope's pending acknowledgement and listeners cannot refresh after 
   const current = callbacks();
   const socket = fakeSocket("/encounter");
   const closePrevious = subscribePcSheetUpdates(scope, previous);
-  const previousId = (socket.emitsOf(PcSheetSocketEvents.WATCH)[0]?.[0] as { watchId: string }).watchId;
+  const previousPayload = socket.emitsOf(PcSheetSocketEvents.WATCH)[0]?.[0] as { watchId: string };
+  const previousId = previousPayload.watchId;
   closePrevious();
   const closeCurrent = subscribePcSheetUpdates({ campaignId: 4, entityId: 9 }, current);
   expect(socket.emitsOf(PcSheetSocketEvents.UNWATCH)).toEqual([[previousId]]);

@@ -66,10 +66,12 @@ export function QuickAddSpell({ source, onOpenEditor }: QuickAddSpellProps) {
   );
   const pickedDetail = catalog?.useSpellDetail(pendingPick?.id ?? null);
 
+  const searchStatus = search?.status;
+  const searchData = search?.data;
   const results = useMemo(() => {
-    const items = search?.status === "ready" ? search.data ?? [] : [];
+    const items = searchStatus === "ready" ? searchData ?? [] : [];
     return schoolFilter ? items.filter(spell => spell.school === schoolFilter) : items;
-  }, [search?.data, search?.status, schoolFilter]);
+  }, [searchData, searchStatus, schoolFilter]);
   const existingNames = useMemo(
     () => new Set(source.spells.map(spell => spell.name.trim().toLowerCase())),
     [source.spells],

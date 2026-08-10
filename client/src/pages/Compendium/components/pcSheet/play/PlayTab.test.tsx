@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import type { PcCommandOutcome } from "../adapter.js";
 import { NERIS_IDS, nerisVoss, readOnlyContext, reprojectSheet } from "../testSupport/fixtures.js";
-import { deferred, renderSheet } from "../testSupport/renderSheet.js";
+import { applyLocally, deferred, renderSheet } from "../testSupport/renderSheet.js";
 import { http } from "msw";
 import type { PcGrantId } from "shared/DTO/pcSheets/types.js";
 import type { SpellSummary } from "shared/domain/dnd5e/spell.js";
@@ -25,6 +25,8 @@ afterEach(() => {
 });
 
 const region = (name: string | RegExp) => screen.getByRole("region", { name });
+/** The ways to cast, in order, offered by an open cast popup. */
+const castChoices = (popup: HTMLElement) => within(within(popup).getByRole("group")).getAllByRole("button");
 
 describe("Play on a wide sheet", () => {
   test("shows all 18 skills with Arcana +10 marked Expertise", () => {
@@ -218,55 +220,44 @@ describe("Play on a compact sheet", () => {
   });
 });
 
-describe("Counters without optimism", () => {
+describe("Counters", () => {
   const pactId = `pact:${NERIS_IDS.warlock}` as const;
   const pact = () => screen.getByRole("status", { name: "Pact Magic (level 1) remaining" });
   const spendPip = () => screen.getByRole<HTMLButtonElement>("button", { name: "Spend one Pact Magic (level 1) use (pip 1)" });
   const restorePip = (index = 2) => screen.getByRole("button", { name: `Restore one Pact Magic (level 1) use (pip ${index})` });
 
-  test("a pending spend changes nothing; a conflict shows the returned state and a note", async () => {
+  test("a pending spend shows at once; a conflict puts the returned state and a note back", async () => {
     const user = userEvent.setup();
     const pending = deferred<PcCommandOutcome>();
     const { recorder } = renderSheet(<PlayTab layout="compact" variant="quick" />, { sheet: nerisVoss, run: () => pending.promise });
     expect(pact()).toHaveTextContent("1 / 2");
 
     await user.click(spendPip());
-    expect(pact()).toHaveTextContent("1 / 2");
-    expect(spendPip()).toBeDisabled();
-    expect(restorePip(2)).toBeDisabled();
-
-    const spentElsewhere = reprojectSheet(nerisVoss, {
-      play: { ...nerisVoss.play, spent: { ...nerisVoss.play.spent, [pactId]: 2 } },
-      revisions: { ...nerisVoss.revisions, play: 13 },
-    });
-    await act(async () => pending.resolve({ kind: "conflict", sheet: spentElsewhere, reason: "The pool has too few uses remaining." }));
     expect(pact()).toHaveTextContent("0 / 2");
-    expect(screen.getByText(
-      "Changed elsewhere, so this was not applied. The pool has too few uses remaining. Pact Magic (level 1): 0 of 2 left.",
-    )).toBeInTheDocument();
-    expect(recorder.runs).toEqual([{ kind: "spendPool", poolId: pactId, amount: 1, expected: { build: 3, play: 12 } }]);
-    expect(screen.queryByRole("button", { name: /Spend one Pact Magic \(level 1\) use/ })).not.toBeInTheDocument();
     expect(restorePip(1)).toBeEnabled();
     expect(restorePip(2)).toBeEnabled();
+
+    const restedElsewhere = reprojectSheet(nerisVoss, {
+      play: { ...nerisVoss.play, spent: { ...nerisVoss.play.spent, [pactId]: 0 } },
+      revisions: { ...nerisVoss.revisions, play: 13 },
+    });
+    await act(async () => pending.resolve({ kind: "conflict", sheet: restedElsewhere, reason: "The character has changed." }));
+    expect(pact()).toHaveTextContent("2 / 2");
+    expect(screen.getByText(
+      "Changed elsewhere, so this was not applied. The character has changed. Pact Magic (level 1): 2 of 2 left.",
+    )).toBeInTheDocument();
+    expect(recorder.runs).toEqual([{ kind: "spendPool", poolId: pactId, amount: 1, expected: { build: 3, play: 12 } }]);
+    expect(spendPip()).toBeEnabled();
+    expect(screen.queryByRole("button", { name: /Restore one Pact Magic \(level 1\) use/ })).not.toBeInTheDocument();
   });
 
-  test("01-R1: when a pending pip loses focus to body (as in a real browser), focus returns to that pip on settlement", async () => {
+  test("a pressed pip keeps focus while its write is pending and after it settles", async () => {
     const user = userEvent.setup();
     const pending = deferred<PcCommandOutcome>();
     renderSheet(<PlayTab layout="compact" variant="quick" />, { sheet: nerisVoss, run: () => pending.promise });
 
-    const firstPip = spendPip();
-    await user.click(firstPip);
-    expect(firstPip).toBeDisabled();
-    // Mimic browser behavior where disabling the active button drops focus to body
-    // (jsdom ignores .blur() on a disabled button).
-    act(() => {
-      firstPip.disabled = false;
-      firstPip.blur();
-      firstPip.disabled = true;
-    });
-    expect(document.activeElement).toBe(document.body);
-
+    await user.click(spendPip());
+    expect(restorePip(1)).toHaveFocus();
     const spent = reprojectSheet(nerisVoss, {
       play: { ...nerisVoss.play, spent: { ...nerisVoss.play.spent, [pactId]: 2 } },
       revisions: { ...nerisVoss.revisions, play: 13 },
@@ -292,6 +283,7 @@ describe("Counters without optimism", () => {
 
     await user.click(spendPip());
     await screen.findByText("Network error.");
+    // The shown spend is taken back: the write may or may not have happened.
     expect(pact()).toHaveTextContent("1 / 2");
     expect(spendPip()).toBeDisabled();
     expect(refresh).not.toHaveBeenCalled();
@@ -314,22 +306,44 @@ describe("Quick cast choice", () => {
     await user.click(screen.getByRole("button", { name: "Cast Burning Hands" }));
     const dialog = screen.getByRole("dialog", { name: "Cast Burning Hands" });
     expect(dialog).toHaveTextContent("Wizard · Save DC 15");
-    const choices = within(dialog).getAllByRole("radio").map(radio => radio.closest("label")?.textContent);
+    const choices = castChoices(dialog).map(choice => choice.textContent?.trim());
     expect(choices).toEqual([
-      "Level 1 spell slots · 3 of 4 left",
-      "Level 2 spell slots · 1 of 3 left · cast at level 2",
-      "Pact Magic (level 1) · 1 of 2 left",
+      "Level 1 slot 3 of 4 left",
+      "Level 2 slot 1 of 3 left",
+      "Pact Magic (level 1) 1 of 2 left",
     ]);
 
-    await user.click(within(dialog).getByRole("radio", { name: /Pact Magic/ }));
+    await user.click(within(dialog).getByRole("button", { name: /Pact Magic/ }));
     expect(dialog).toHaveTextContent("Wizard · Save DC 15");
-    await user.click(within(dialog).getByRole("button", { name: "Cast" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Cast Burning Hands" })).not.toBeInTheDocument());
     expect(recorder.runs).toEqual([{
       kind: "cast", sourceId: NERIS_IDS.wizardSource, spellId: NERIS_IDS.burningHands,
       payment: { kind: "slot", poolId: `pact:${NERIS_IDS.warlock}` }, expected: { build: 3, play: 12 },
     }]);
     expect(screen.getByRole("status", { name: "Pact Magic (level 1) remaining" })).toHaveTextContent("0 / 2");
+  });
+});
+
+describe("Spell rules inside the cast popup", () => {
+  test("reading the rules and pressing Escape keeps the popup open; a second Escape closes it without casting", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderSheet(<PlayTab layout="wide" />, { sheet: nerisVoss });
+    const castButton = screen.getByRole("button", { name: "Cast Burning Hands" });
+    await user.click(castButton);
+    const popup = screen.getByRole("dialog", { name: "Cast Burning Hands" });
+    expect(castChoices(popup)[0]).toHaveFocus();
+
+    await user.click(within(popup).getByRole("button", { name: "Burning Hands" }));
+    await user.click(screen.getByRole("dialog", { name: "Burning Hands" }));
+    expect(popup).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Burning Hands" })).not.toBeInTheDocument();
+    expect(popup).toBeInTheDocument();
+
+    await user.keyboard("{Escape}");
+    expect(popup).not.toBeInTheDocument();
+    expect(castButton).toHaveFocus();
+    expect(recorder.runs).toEqual([]);
   });
 });
 
@@ -344,8 +358,7 @@ describe("Spell actions (06-R2, 06-R3, 06-R4)", () => {
     });
     await user.click(screen.getByRole("button", { name: "Cast Burning Hands" }));
     const dialog = screen.getByRole("dialog", { name: "Cast Burning Hands" });
-    await user.click(within(dialog).getByRole("radio", { name: /Pact Magic/ }));
-    await user.click(within(dialog).getByRole("button", { name: "Cast" }));
+    await user.click(within(dialog).getByRole("button", { name: /Pact Magic/ }));
     const note = await within(dialog).findByText(/changed elsewhere/i);
     expect(note).toHaveTextContent("not applied");
     expect(note).toHaveTextContent("The pool has too few uses remaining.");
@@ -418,6 +431,60 @@ test("damage spanning temporary and current HP uses one command and the returned
   expect(await screen.findByRole("button", { name: "Hit points 27 / 40. Edit vitals" })).toBeVisible();
 });
 
+describe("Damage and Heal", () => {
+  const withDamage = reprojectSheet(nerisVoss, {
+    context: {
+      ...nerisVoss.context,
+      capabilities: { ...nerisVoss.context.capabilities, commands: [...nerisVoss.context.capabilities.commands, "damage"] },
+    },
+  });
+  // The HP numbers are a button while the sheet can be edited, and plain text once it is locked.
+  const hp = (current: number) => screen.findByLabelText(new RegExp(`^Hit points ${current} / 40`));
+
+  test("Damage shows the new HP at once and clears the amount; a failed write brings both back", async () => {
+    const user = userEvent.setup();
+    const pending = deferred<PcCommandOutcome>();
+    renderSheet(<PcSheetFrame tab="play" onTabChange={() => {}} />, { sheet: withDamage, run: () => pending.promise });
+    await user.type(screen.getByRole("spinbutton", { name: "Amount" }), "6");
+    await user.click(screen.getByRole("button", { name: "Damage" }));
+    expect(await hp(27)).toBeVisible();
+    expect(screen.getByRole("spinbutton", { name: "Amount" })).toHaveValue(null);
+    expect(screen.getByRole("button", { name: "Damage" })).toBeEnabled();
+
+    await act(async () => pending.resolve({ kind: "failed", message: "Network error.", retryable: true }));
+    // Back to the stored 29 HP with its 4 temporary HP, and the typed amount.
+    expect(await screen.findByLabelText(/^Hit points 29 \/ 40 \+4 temp/)).toBeVisible();
+    expect(screen.getByRole("spinbutton", { name: "Amount" })).toHaveValue(6);
+  });
+
+  test("two quick hits add up on screen and are sent in order, the second from the sheet the first left", async () => {
+    const user = userEvent.setup();
+    const first = deferred<void>();
+    let sent = 0;
+    const { recorder } = renderSheet(<PcSheetFrame tab="play" onTabChange={() => {}} />, {
+      sheet: withDamage,
+      run: async (command, current) => {
+        if (++sent === 1) await first.promise;
+        return applyLocally(current, command);
+      },
+    });
+    const amount = screen.getByRole("spinbutton", { name: "Amount" });
+    await user.type(amount, "6");
+    await user.click(screen.getByRole("button", { name: "Damage" }));
+    await user.type(amount, "4");
+    await user.click(screen.getByRole("button", { name: "Damage" }));
+    expect(await hp(23)).toBeVisible();
+    expect(recorder.runs).toHaveLength(1);
+
+    await act(async () => first.resolve());
+    expect(await hp(23)).toBeVisible();
+    expect(recorder.runs).toEqual([
+      { kind: "damage", amount: 6, expected: { build: 3, play: 12 } },
+      { kind: "damage", amount: 4, expected: { build: 3, play: 13 } },
+    ]);
+  });
+});
+
 describe("Choosing what Actions and Limited uses show", () => {
   const timed = (castingTime: string) => ({ castingTime, range: "Self", duration: "Instantaneous", components: "V", paragraphs: [] });
   /** Shield (reaction) and Misty Step (bonus action) are prepared; Detect Magic (action) is too. */
@@ -459,8 +526,7 @@ describe("Choosing what Actions and Limited uses show", () => {
     expect(row.getByText("1 free")).toBeInTheDocument();
     await user.click(row.getByRole("button", { name: "Cast Find Familiar" }));
     const dialog = within(screen.getByRole("dialog", { name: "Cast Find Familiar" }));
-    await user.click(dialog.getByRole("radio", { name: /Magic Initiate free cast/ }));
-    await user.click(dialog.getByRole("button", { name: "Cast" }));
+    await user.click(dialog.getByRole("button", { name: /Magic Initiate free cast/ }));
     await waitFor(() => expect(row.queryByText(/free/)).not.toBeInTheDocument());
   });
 

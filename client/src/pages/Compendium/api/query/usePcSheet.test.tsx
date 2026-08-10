@@ -13,7 +13,7 @@ import { reconcileItemWrite } from "./itemCache.js";
 import { PC_SHEET_KEYS } from "./pcSheetKeys.js";
 import { reconcileSpellWrite } from "./spellCache.js";
 import { useSaveInventory } from "./useInventoryQueries.js";
-import { refreshPcSheet, usePcSheet } from "./usePcSheet.js";
+import { invalidatePcSheetsForEntity, refreshPcSheet, usePcSheet } from "./usePcSheet.js";
 
 const viewer = { userId: 2, isGm: false, campaignId: 1 };
 const entityId = nerisVoss.entity.templateId;
@@ -235,7 +235,7 @@ describe("PC sheet scoped data", () => {
     expect(spent(result.current.data!)).toBe(1);
   });
 
-  test("reconnect refresh blocks writes until live authority has been reread", async () => {
+  test("a write during a reconnect refresh waits until live authority has been reread, then is sent once", async () => {
     const api = serverSheet(boundNeris);
     const { result, queryClient } = renderHookWithProviders(() => usePcSheet(viewer, entityId));
     await waitFor(() => expect(result.current.data?.context.authority.kind).toBe("live"));
@@ -244,13 +244,30 @@ describe("PC sheet scoped data", () => {
     let refresh: Promise<void> = Promise.resolve();
     act(() => { refresh = refreshPcSheet(queryClient, viewer, entityId); });
     await waitFor(() => expect(api.reads).toBe(2));
-    let blocked;
-    await act(async () => { blocked = await result.current.run(command); });
-    expect(blocked).toMatchObject({ kind: "failed", retryable: true });
+    let write: Promise<unknown> = Promise.resolve();
+    act(() => { write = result.current.run(command); });
     expect(api.writes).toBe(0);
     held.release();
-    await act(async () => { await refresh; });
-    await act(async () => { await result.current.run(command); });
+    await act(async () => {
+      await refresh;
+      expect(await write).toMatchObject({ kind: "ok" });
+    });
+    expect(api.writes).toBe(1);
+  });
+
+  test("a write during the reread after an inventory save waits for it instead of failing", async () => {
+    const api = serverSheet();
+    const { result, queryClient } = renderHookWithProviders(() => usePcSheet(viewer, entityId));
+    await waitFor(() => expect(result.current.data?.entity.name).toBe("Neris Voss"));
+    const held = deferred();
+    api.holdRead(held.promise);
+    act(() => invalidatePcSheetsForEntity(queryClient, entityId));
+    await waitFor(() => expect(api.reads).toBe(2));
+    let write: Promise<unknown> = Promise.resolve();
+    act(() => { write = result.current.run(command); });
+    expect(api.writes).toBe(0);
+    held.release();
+    await act(async () => { expect(await write).toMatchObject({ kind: "ok" }); });
     expect(api.writes).toBe(1);
   });
 

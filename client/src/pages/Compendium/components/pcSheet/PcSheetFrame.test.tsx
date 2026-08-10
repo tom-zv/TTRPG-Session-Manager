@@ -306,8 +306,7 @@ describe("PcSheetFrame after an unconfirmed command (06-R1)", () => {
     const pending = deferred<PcCommandOutcome>();
     const { recorder } = renderFrame({}, { run: () => pending.promise });
     await user.click(screen.getByRole("button", { name: "Spend one Magic Initiate free cast use (pip 1)" }));
-    // Another control on the same sheet waits for the first command.
-    expect(screen.getByRole("button", { name: /heroic inspiration/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /heroic inspiration/i })).toBeEnabled();
 
     await user.click(screen.getByRole("tab", { name: "Story" }));
     await act(async () => pending.resolve({ kind: "failed", message: "Network error.", retryable: true }));

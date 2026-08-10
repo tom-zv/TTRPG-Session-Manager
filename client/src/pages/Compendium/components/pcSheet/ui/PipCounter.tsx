@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import type { PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
+import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import { canRun, usePcSheetAdapter } from "../adapter.js";
 import { CommandNote } from "../CommandNote.js";
 import { describeCounter, ResourceCounter, type ResourceCounterProps } from "../play/ResourceCounter.js";
@@ -22,14 +22,14 @@ export function PipCounter({ maxPips = 8, inline = false, ...props }: PipCounter
   const showPips = value && value.capacity > 0 && value.capacity <= maxPips;
   const spendCommand = showPips ? spend?.(sheet) : undefined;
   const restoreCommand = showPips ? restore?.(sheet) : undefined;
-  const canSpend = !!spendCommand && canRun(context, spendCommand.kind) && !command.locked;
-  const canRestore = !!restoreCommand && canRun(context, restoreCommand.kind) && !command.locked;
+  const canSpend = !!spendCommand && canRun(context, spendCommand.kind) && !command.blocked;
+  const canRestore = !!restoreCommand && canRun(context, restoreCommand.kind) && !command.blocked;
 
   // Pending disables the native buttons. Restore focus after settlement, even if the canonical
   // sheet arrives after the lock clears or a change in capacity switches to the stepper.
   useEffect(() => {
     const intent = intended.current;
-    if (!intent || command.locked || !controls.current) return;
+    if (!intent || command.blocked || !controls.current) return;
     const active = document.activeElement;
     if (active !== document.body && active !== intent.button) {
       intended.current = null;
@@ -40,13 +40,13 @@ export function PipCounter({ maxPips = 8, inline = false, ...props }: PipCounter
     const target = pressed && !pressed.disabled ? pressed : buttons.find(button => !button.disabled);
     (target ?? controls.current).focus();
     if (sheet !== intent.sheet || command.note) intended.current = null;
-  }, [command.locked, command.note, sheet, showPips]);
+  }, [command.blocked, command.note, sheet, showPips]);
 
-  const send = (button: HTMLButtonElement, index: number, request: PcSheetCommand | undefined) => {
-    if (!request) return;
+  const send = (button: HTMLButtonElement, index: number, build: ResourceCounterProps["spend"]) => {
+    if (!build) return;
     intended.current = { button, index, sheet };
     const summary = (next: PcSheet) => describeCounter(label, read(next));
-    void command.submit(request, { describe: summary, current: summary });
+    void command.submit(build(sheet), { describe: summary, current: summary, rebuild: build, optimistic: true });
   };
 
   return (
@@ -71,7 +71,7 @@ export function PipCounter({ maxPips = 8, inline = false, ...props }: PipCounter
                     data-filled={filled}
                     aria-label={`${filled ? "Spend" : "Restore"} one ${label} use (pip ${index + 1})`}
                     disabled={filled ? !canSpend : !canRestore}
-                    onClick={event => send(event.currentTarget, index, filled ? spendCommand : restoreCommand)}
+                    onClick={event => send(event.currentTarget, index, filled ? spend : restore)}
                   >
                     <span className={styles.pip} aria-hidden="true" />
                   </button>

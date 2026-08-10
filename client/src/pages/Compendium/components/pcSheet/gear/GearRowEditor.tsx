@@ -7,15 +7,14 @@ import {
   type ItemRarity,
   type ItemSummary,
 } from "shared/domain/dnd5e/item.js";
-import { INVENTORY_LIMITS } from "shared/domain/encounters/dnd5e/inventory.js";
+import { INVENTORY_LIMITS, type DnD5eInventoryItem } from "shared/domain/encounters/dnd5e/inventory.js";
 import type { PcInventoryRow } from "shared/DTO/pcSheets/types.js";
 import { Button } from "src/components/Button/Button.js";
 import { Popover } from "src/components/Popover/Popover.js";
 import { ItemPicker } from "../../items/ItemPicker.js";
-import { usePcSheetAdapter } from "../adapter.js";
 import { MicroBadge } from "../ui/MicroBadge.js";
-import { isAttunable, isTrackedCopy, toInventoryItems } from "./gearGroups.js";
-import type { GearInventoryEdit } from "./GearTab.js";
+import { isAttunable, isTrackedCopy } from "./gearGroups.js";
+import type { InventoryWriter } from "./useInventoryWriter.js";
 import styles from "./GearTab.module.css";
 
 export type EditFocus = "name" | "quantity" | "notes";
@@ -157,13 +156,12 @@ export function GearRowEditor({
   onClose,
 }: {
   row: PcInventoryRow;
-  inventoryEdit: GearInventoryEdit;
+  inventoryEdit: InventoryWriter;
   focusField: EditFocus;
   errorMessage: (error: unknown) => string;
   charges?: ReactNode;
   onClose: () => void;
 }) {
-  const { sheet } = usePcSheetAdapter();
   const tracked = isTrackedCopy(row);
   const copy = row.copy ?? {};
   const attunable = isAttunable(row);
@@ -277,7 +275,7 @@ export function GearRowEditor({
     }
 
     clearError();
-    const nextItems = toInventoryItems(sheet.inventory.items).map(entry => {
+    const edit = (entry: DnD5eInventoryItem): DnD5eInventoryItem => {
       if (entry.rowId !== row.rowId) return entry;
       return {
         rowId: row.rowId,
@@ -291,9 +289,9 @@ export function GearRowEditor({
           ...(parsedCharges !== undefined ? { chargeCapacity: parsedCharges } : {}),
         }),
       };
-    });
+    };
     try {
-      await inventoryEdit.save({ items: nextItems, expectedRevision: sheet.inventory.revision });
+      await inventoryEdit.update(items => items.map(edit));
       onClose();
     } catch (err) {
       setError(errorMessage(err));

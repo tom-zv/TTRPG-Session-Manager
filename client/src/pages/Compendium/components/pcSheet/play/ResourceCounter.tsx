@@ -67,8 +67,8 @@ export function ResourceCounter({ label, detail, hideLabel, read, spend, restore
 
   const spendCommand = spend?.(sheet);
   const restoreCommand = restore?.(sheet);
-  const canSpend = !!value && !!spendCommand && canRun(context, spendCommand.kind) && value.current > 0 && !command.locked;
-  const canRestore = !!value && !!restoreCommand && canRun(context, restoreCommand.kind) && value.current < value.capacity && !command.locked;
+  const canSpend = !!value && !!spendCommand && canRun(context, spendCommand.kind) && value.current > 0 && !command.blocked;
+  const canRestore = !!value && !!restoreCommand && canRun(context, restoreCommand.kind) && value.current < value.capacity && !command.blocked;
 
   // Keep focus on the counter when the pressed button becomes disabled (prototype behaviour).
   // Retain intent until the canonical play revision (or an error note) actually arrives in render,
@@ -87,11 +87,11 @@ export function ResourceCounter({ label, detail, hideLabel, read, spend, restore
     }
   }, [command.pending, command.note, canSpend, canRestore, sheet.revisions.play]);
 
-  const send = (which: "spend" | "restore", request: PcSheetCommand | undefined) => {
-    if (!request) return;
+  const send = (which: "spend" | "restore", build: CounterBinding["spend"]) => {
+    if (!build) return;
     intended.current = { which, playRevision: sheet.revisions.play };
     const summary = (next: PcSheet) => describeCounter(label, read(next));
-    void command.submit(request, { describe: summary, current: summary });
+    void command.submit(build(sheet), { describe: summary, current: summary, rebuild: build, optimistic: true });
   };
 
   return (
@@ -110,7 +110,7 @@ export function ResourceCounter({ label, detail, hideLabel, read, spend, restore
             className={styles.counterButton}
             aria-label={`Spend one ${label} use`}
             disabled={!canSpend}
-            onClick={() => send("spend", spendCommand)}
+            onClick={() => send("spend", spend)}
           >
             <FiMinus aria-hidden="true" />
           </button>
@@ -125,7 +125,7 @@ export function ResourceCounter({ label, detail, hideLabel, read, spend, restore
             className={styles.counterButton}
             aria-label={`Restore one ${label} use`}
             disabled={!canRestore}
-            onClick={() => send("restore", restoreCommand)}
+            onClick={() => send("restore", restore)}
           >
             <FiPlus aria-hidden="true" />
           </button>

@@ -1,5 +1,5 @@
 import { useId, useRef, useState } from "react";
-import type { PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import { canRun, isBound, usePcSheetAdapter } from "../adapter.js";
 import { CommandNote } from "../CommandNote.js";
 import type { PcQuickVitals } from "../PcSheetFrame.js";
@@ -94,6 +94,7 @@ export function InspirationToggle({ short = false }: { short?: boolean }) {
   const { sheet, context } = usePcSheetAdapter();
   const command = useCommand();
   const inspired = sheet.play.inspired;
+  const setInspired = (from: PcSheet): PcSheetCommand => ({ kind: "setInspiration", inspired: !inspired, expected: { play: from.revisions.play } });
   return (
     <span className={styles.control}>
       <button
@@ -103,10 +104,11 @@ export function InspirationToggle({ short = false }: { short?: boolean }) {
         aria-busy={command.pending || undefined}
         aria-label={short ? "Heroic Inspiration" : undefined}
         title={short ? "Heroic Inspiration" : undefined}
-        disabled={!canRun(context, "setInspiration") || command.locked}
+        disabled={!canRun(context, "setInspiration") || command.blocked}
         onClick={() => void command.submit(
-          { kind: "setInspiration", inspired: !inspired, expected: { play: sheet.revisions.play } },
+          setInspired(sheet),
           {
+            rebuild: setInspired,
             describe: next => next.play.inspired ? "Heroic Inspiration gained." : "Heroic Inspiration spent.",
             current: next => next.play.inspired ? "You have Heroic Inspiration." : "You do not have Heroic Inspiration.",
           },

@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { MdChevronRight, MdExpandMore } from "react-icons/md";
-import type { PcSpellSource, PcSpellView } from "shared/DTO/pcSheets/types.js";
+import type { PcSheet, PcSheetCommand, PcSpellSource, PcSpellView } from "shared/DTO/pcSheets/types.js";
 import { Button } from "src/components/Button/Button.js";
 import { SpellCard } from "../../spells/SpellCard.js";
 import { canRun, usePcSheetAdapter } from "../adapter.js";
@@ -8,6 +8,7 @@ import { usePcCatalogAdapter } from "../catalogAdapter.js";
 import { CommandNote } from "../CommandNote.js";
 import { usePcSheetFrameState } from "../PcSheetFrame.js";
 import { formatModifier } from "../play/AbilitiesAndSkills.js";
+import { CastPopover, pcCastChoices } from "../play/CastPopover.js";
 import { recoveryLabel } from "../play/PlayTab.js";
 import { poolCounter } from "../play/ResourceCounter.js";
 import { SheetSpellText, SpellActionName } from "../play/SpellActionPreview.js";
@@ -15,7 +16,6 @@ import { MicroBadge } from "../ui/MicroBadge.js";
 import { PipCounter } from "../ui/PipCounter.js";
 import { useCommand } from "../useCommand.js";
 import type { PcSheetLayout } from "../usePcSheetLayout.js";
-import { CastDialog, pcCastChoices } from "./CastDialog.js";
 import { QuickAddSpell } from "./QuickAddSpell.js";
 import { SpellListEditor } from "./SpellListEditor.js";
 import styles from "./SpellsTab.module.css";
@@ -72,6 +72,10 @@ function PrepareToggle({ spell, full, limitId, limitText }: {
   const command = useCommand();
   if (!spell.canPrepare || !canRun(context, "setPrepared")) return null;
   const blocked = !spell.prepared && full;
+  const toggle = (from: PcSheet): PcSheetCommand => ({
+    kind: "setPrepared", sourceId: spell.sourceId, spellId: spell.id, prepared: !spell.prepared,
+    expected: { build: from.revisions.build, play: from.revisions.play },
+  });
   const tooltip = spell.prepared
     ? `Unprepare ${spell.name}`
     : blocked
@@ -84,11 +88,12 @@ function PrepareToggle({ spell, full, limitId, limitText }: {
           type="checkbox"
           className={styles.prepInput}
           checked={spell.prepared}
-          disabled={blocked || command.locked}
+          disabled={blocked || command.blocked}
           aria-describedby={blocked ? limitId : undefined}
-          onChange={event => void command.submit(
-            { kind: "setPrepared", sourceId: spell.sourceId, spellId: spell.id, prepared: event.target.checked, expected: { build: sheet.revisions.build, play: sheet.revisions.play } },
+          onChange={() => void command.submit(
+            toggle(sheet),
             {
+              rebuild: toggle,
               describe: next => `${spell.name} ${next.calculated.spells.find(entry => spellKey(entry) === spellKey(spell))?.prepared ? "prepared" : "unprepared"}.`,
               current: next => `${spell.name} is ${next.calculated.spells.find(entry => spellKey(entry) === spellKey(spell))?.prepared ? "prepared" : "not prepared"}.`,
             },
@@ -125,8 +130,8 @@ function SpellRow({ spell, full, limitId, limitText, showPrepColumn, showLevelTa
   muteUnprepared: boolean;
 }) {
   const { sheet, context } = usePcSheetAdapter();
-  const castRef = useRef<HTMLButtonElement>(null);
-  const [casting, setCasting] = useState(false);
+  /** The pressed Cast button while its popup is open. */
+  const [castAnchor, setCastAnchor] = useState<HTMLElement | null>(null);
   // Offered when step 01's planner accepts some payment now (slot, Pact, free use, ritual or at will).
   const choices = useMemo(
     () => (canRun(context, "cast") ? pcCastChoices(sheet, spell.sourceId, spell.id) : []),
@@ -171,12 +176,13 @@ function SpellRow({ spell, full, limitId, limitText, showPrepColumn, showLevelTa
           <span className={styles.castSlot}>
             {canCast ? (
               <button
-                ref={castRef}
                 type="button"
                 className={styles.castAction}
                 data-ritual={ritualOnly || undefined}
                 aria-label={ritualOnly ? `Cast ${spell.name} as ritual` : `Cast ${spell.name}`}
-                onClick={() => setCasting(true)}
+                aria-haspopup="dialog"
+                aria-expanded={castAnchor !== null}
+                onClick={event => setCastAnchor(castAnchor ? null : event.currentTarget)}
               >
                 {ritualOnly ? "Ritual" : "Cast"}
               </button>
@@ -186,9 +192,7 @@ function SpellRow({ spell, full, limitId, limitText, showPrepColumn, showLevelTa
           </span>
         </span>
       </div>
-      {canCast && (
-        <CastDialog open={casting} sourceId={spell.sourceId} spellId={spell.id} onClose={() => setCasting(false)} returnFocusRef={castRef} />
-      )}
+      {castAnchor && <CastPopover anchor={castAnchor} sourceId={spell.sourceId} spellId={spell.id} onClose={() => setCastAnchor(null)} />}
     </li>
   );
 }

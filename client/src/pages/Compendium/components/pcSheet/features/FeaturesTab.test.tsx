@@ -33,7 +33,7 @@ function renderFeatures(
 }
 
 const acquiredList = () => screen.getByRole("list", { name: /^(All )?Acquired features$/i });
-const rowNames = (list = acquiredList()) => within(list).getAllByRole("button", { expanded: false })
+const rowNames = (list = acquiredList()) => within(list).getAllByRole("button")
   .filter(button => button.getAttribute("aria-haspopup") === "dialog" && !button.matches('[aria-label^="Placement for "]'))
   .map(button => button.textContent);
 const featureGroup = (name: string) => within(acquiredList()).getByRole("heading", { name }).closest("li")!;

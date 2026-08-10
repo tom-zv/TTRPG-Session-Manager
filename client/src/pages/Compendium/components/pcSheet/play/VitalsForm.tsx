@@ -18,6 +18,8 @@ const wholeNumber = (text: string, max: number) => {
 const hpText = (sheet: PcSheet) =>
   `Hit points: ${sheet.vitals.currentHp} of ${sheet.vitals.maxHp}${sheet.vitals.tempHp ? `, ${sheet.vitals.tempHp} temporary` : ""}.`;
 
+const hpRevisions = (sheet: PcSheet) => ({ build: sheet.revisions.build, play: sheet.revisions.play });
+
 /**
  * Amount, then Damage or Heal: the everyday HP change, inline in the vitals. Pressing either without
  * an amount moves to the amount. Enter does nothing, so a typed number never guesses a direction.
@@ -30,15 +32,18 @@ export function HpAdjust() {
   const [amount, setAmount] = useState("");
   const value = wholeNumber(amount, PC_LIMITS.amount);
   const { currentHp, maxHp } = sheet.vitals;
-  const expected = { build: sheet.revisions.build, play: sheet.revisions.play };
 
-  const send = async (request: (amount: number) => PcSheetCommand) => {
+  const send = async (request: (from: PcSheet, amount: number) => PcSheetCommand) => {
     if (!value) {
       inputRef.current?.focus();
       return;
     }
-    const outcome = await command.submit(request(value), { describe: hpText, current: hpText });
-    if (outcome?.kind === "ok") setAmount("");
+    // The amount is taken as soon as it is sent, and comes back if the change is not made.
+    setAmount("");
+    const outcome = await command.submit(request(sheet, value), {
+      describe: hpText, current: hpText, rebuild: from => request(from, value), optimistic: true,
+    });
+    if (outcome && outcome.kind !== "ok") setAmount(typed => typed || String(value));
   };
 
   return (
@@ -60,16 +65,18 @@ export function HpAdjust() {
         <Button
           size="sm"
           className={styles.adjustButton}
-          disabled={!canRun(context, "damage") || command.locked}
-          onClick={() => void send(amount => ({ kind: "damage", amount, expected }))}
+          disabled={!canRun(context, "damage") || command.blocked}
+          onClick={() => void send((from, amount) => ({ kind: "damage", amount, expected: hpRevisions(from) }))}
         >
           Damage
         </Button>
         <Button
           size="sm"
           className={styles.adjustButton}
-          disabled={!canRun(context, "setHp") || command.locked || currentHp >= maxHp}
-          onClick={() => void send(amount => ({ kind: "setHp", hp: Math.min(maxHp, currentHp + amount), expected }))}
+          disabled={!canRun(context, "setHp") || command.blocked || currentHp >= maxHp}
+          onClick={() => void send((from, amount) => ({
+            kind: "setHp", hp: Math.min(from.vitals.maxHp, from.vitals.currentHp + amount), expected: hpRevisions(from),
+          }))}
         >
           Heal
         </Button>

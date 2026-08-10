@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useId, useRef, useState } from "react";
 import { FiX } from "react-icons/fi";
+import { modalContainer } from "src/components/Popover/modalContainer.js";
 import { Popover } from "src/components/Popover/Popover.js";
 import styles from "./ReferencePreview.module.css";
 
@@ -43,6 +44,11 @@ export const ReferencePreview: React.FC<ReferencePreviewProps> = ({ label, close
   const closeTimer = useRef<number | undefined>(undefined);
   const focusOnPin = useRef(false);
   const [mode, setMode] = useState<Mode>("closed");
+  const [container, setContainer] = useState<HTMLElement>();
+  const open = (next: "peek" | "pinned") => {
+    setContainer(modalContainer(triggerRef.current));
+    setMode(next);
+  };
 
   const clearTimers = () => {
     window.clearTimeout(openTimer.current);
@@ -99,7 +105,7 @@ export const ReferencePreview: React.FC<ReferencePreviewProps> = ({ label, close
           cancelClose();
           if (mode === "closed") openTimer.current = window.setTimeout(() => {
             prefetch();
-            setMode("peek");
+            open("peek");
           }, OPEN_DELAY);
         }}
         onPointerLeave={event => {
@@ -107,7 +113,7 @@ export const ReferencePreview: React.FC<ReferencePreviewProps> = ({ label, close
         }}
         onFocus={event => {
           prefetch();
-          if (mode === "closed" && event.currentTarget.matches(":focus-visible")) setMode("peek");
+          if (mode === "closed" && event.currentTarget.matches(":focus-visible")) open("peek");
         }}
         onBlur={event => {
           const next = event.relatedTarget;
@@ -121,7 +127,7 @@ export const ReferencePreview: React.FC<ReferencePreviewProps> = ({ label, close
             return;
           }
           focusOnPin.current = event.detail === 0; // keyboard activation
-          setMode("pinned");
+          open("pinned");
         }}
       >
         {children}
@@ -131,6 +137,7 @@ export const ReferencePreview: React.FC<ReferencePreviewProps> = ({ label, close
           id={popoverId}
           label={label}
           anchorRef={triggerRef}
+          portalContainer={container}
           preferSide={preferSide}
           onClose={close}
           onPointerEnter={cancelClose}
