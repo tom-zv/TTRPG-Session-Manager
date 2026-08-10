@@ -1,18 +1,24 @@
-/* Gear tab: purse, attunement slots and carried rows. */
+/* Gear tab: purse, attunement slots and inventory with modular views and in-place edits. */
 
 .gear {
   display: flex;
   flex-direction: column;
-  gap: var(--spacing-lg);
+  gap: var(--spacing-md);
   min-width: 0;
+}
+
+.gear:not([data-layout="compact"]) {
+  height: 100%;
+  min-height: 0;
 }
 
 /* Purse and Attunement side by side once the sheet has room; stacked on compact. */
 .top {
   display: grid;
+  flex: none;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--spacing-md);
-  align-items: start;
+  align-items: stretch;
 }
 
 .gear:not([data-layout="compact"]) .top {
@@ -21,14 +27,22 @@
 
 /* A tonal well: one step up from the sheet, without a heavy outline. */
 .well {
-  padding: var(--spacing-sm) var(--spacing-md) var(--spacing-md);
+  padding: var(--spacing-sm) var(--spacing-md);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--bg-tertiary) 45%, var(--bg-secondary));
 }
 
-.carried {
+.inventory {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
   min-width: 0;
+}
+
+.gear:not([data-layout="compact"]) .inventory {
+  flex: 1;
+  min-height: 0;
 }
 
 .total,
@@ -65,7 +79,7 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 0.15rem;
+  gap: 0.1rem;
   width: 100%;
   min-height: var(--control-h-lg);
   padding: var(--spacing-xs);
@@ -179,65 +193,247 @@ button.coin:hover {
   font-size: var(--fs-xs);
 }
 
-/* Carried */
+/* Inventory toolbar (matches Features 36px height on desktop) */
 
 .toolbar {
+  --gear-control-height: var(--control-h);
+
   display: flex;
+  flex: none;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--spacing-xs) var(--spacing-sm);
+  gap: var(--spacing-sm);
+}
+
+.searchField {
+  position: relative;
+  flex: 1 1 10rem;
+  min-width: 8rem;
+}
+
+.searchField > svg {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-start: var(--spacing-sm);
+  color: var(--text-tertiary);
+  pointer-events: none;
+  transform: translateY(-50%);
+}
+
+.search,
+.viewTrigger,
+.addButton,
+.activeFilter {
+  min-height: var(--gear-control-height);
 }
 
 .search {
-  flex: 1 1 10rem;
-  max-width: 16rem;
-  min-height: var(--control-h-sm);
+  display: block;
+  width: 100%;
+  padding-block: 0;
+  padding-inline-start: 2rem;
+  font-size: var(--fs-sm);
 }
 
-.chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--spacing-xs);
+.viewTrigger {
+  width: var(--gear-control-height);
+  border-color: var(--border-subtle);
+  font-size: var(--fs-base);
 }
 
-.chip {
-  min-height: var(--control-h-sm);
+.viewTrigger[aria-expanded="true"] {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.activeFilter {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
   padding: 0 var(--spacing-sm);
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--selected-border);
   border-radius: var(--radius-pill);
-  background: transparent;
-  color: var(--text-secondary);
+  background: var(--selected-bg);
+  color: var(--text-primary);
   font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
 }
 
-.chip:hover {
+.activeFilter:hover {
   background: var(--bg-hover);
 }
 
-.chip[aria-pressed="true"] {
-  border-color: var(--selected-border);
+.addButton {
+  margin-inline-start: auto;
+}
+
+.errorBanner {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-xs) var(--spacing-sm);
+  border: 1px solid var(--danger-text);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--danger-text) 10%, var(--bg-primary));
+  color: var(--danger-text);
+  font-size: var(--fs-sm);
+}
+
+/* Inline Add Item panel */
+
+.addPanel {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  padding: var(--spacing-sm);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--bg-primary);
+}
+
+.addHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+}
+
+.addTabs {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+}
+
+.addTab {
+  min-height: 1.75rem;
+  padding: 0 var(--spacing-sm);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+}
+
+.addTab[aria-selected="true"] {
   background: var(--selected-bg);
   color: var(--text-primary);
 }
 
-.rows {
+/* Scrollable inventory list */
+
+.listScroll {
+  min-width: 0;
+}
+
+.gear:not([data-layout="compact"]) .listScroll {
+  flex: 1;
+  min-height: 0;
+  padding-inline-end: 2px;
+  padding-bottom: var(--spacing-md);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.emptyState {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-md) 0;
+}
+
+.groups {
   display: flex;
   flex-direction: column;
+  gap: var(--spacing-sm);
+}
+
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  min-width: 0;
+}
+
+.groupHeading {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 1.5rem;
+  margin: 0;
+  padding-inline: var(--spacing-sm);
+  border-bottom: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--bg-tertiary) 72%, var(--bg-secondary)),
+    color-mix(in srgb, var(--bg-tertiary) 26%, transparent) 72%,
+    transparent
+  );
+  box-shadow: inset 0 1px 0 var(--border-subtle-2);
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  letter-spacing: 0.06em;
+  line-height: var(--lh-tight);
+  text-transform: uppercase;
+}
+
+.groupHeading::before {
+  content: "";
+  position: absolute;
+  inset-block: 0.25rem;
+  inset-inline-start: 0;
+  width: 2px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--accent-text) 65%, transparent);
+}
+
+.rows {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0 var(--spacing-lg);
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
+.gear[data-layout="wide"] .rows {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
 .row {
   display: flex;
   flex-direction: column;
-  gap: var(--spacing-xs);
-  padding: var(--spacing-sm) 0;
+  gap: 2px;
+  min-width: 0;
+  padding: var(--spacing-xs);
   border-bottom: 1px solid var(--border-subtle);
 }
 
-.row:last-child {
-  border-bottom: none;
+.row[data-expanded="true"] {
+  grid-column: 1 / -1;
+}
+
+/* Edit mode stays in the row's own cell: tint + inset accent bar never shift geometry. */
+.row[data-editing="true"] {
+  background: color-mix(in srgb, var(--accent-primary) 5%, transparent);
+  border-bottom-color: color-mix(in srgb, var(--accent-primary) 42%, transparent);
+  box-shadow: inset 2px 0 0 var(--accent-primary);
+}
+
+.inlineEditForm {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
 }
 
 .rowLine,
@@ -249,7 +445,13 @@ button.coin:hover {
   gap: var(--spacing-xs) var(--spacing-sm);
 }
 
+.rowLine {
+  min-height: 2rem;
+}
+
 .rowName {
+  min-width: 0;
+  max-width: 100%;
   font-weight: var(--fw-semibold);
   overflow-wrap: anywhere;
 }
@@ -260,6 +462,80 @@ button.coin:hover {
   font-variant-numeric: tabular-nums;
 }
 
+/* Inline quantity stepper on editable untracked rows: quiet capsule that brightens on hover. */
+
+.qtyStepper {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid color-mix(in srgb, var(--border-subtle) 75%, transparent);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  overflow: hidden;
+  transition: border-color var(--transition-fast) ease;
+}
+
+.qtyStepper:hover,
+.qtyStepper:focus-within {
+  border-color: var(--border-color);
+}
+
+.qtyStep,
+.qtyValue {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 1.4rem;
+  border: 0;
+  background: transparent;
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.qtyStep {
+  width: 1.3rem;
+  padding: 0;
+  color: var(--text-tertiary);
+}
+
+.qtyValue {
+  min-width: 1.5rem;
+  padding: 0 0.2rem;
+  color: var(--text-secondary);
+  font-weight: var(--fw-medium);
+}
+
+.qtyStep:hover:not(:disabled),
+.qtyValue:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.qtyStep:disabled {
+  opacity: 0.35;
+}
+
+.qtyPill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 1.4rem;
+  padding: 0 0.38rem;
+  border: 1px solid color-mix(in srgb, var(--border-subtle) 75%, transparent);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.qtyPill:hover:not(:disabled) {
+  border-color: var(--border-color);
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
 .rowControls {
   display: inline-flex;
   align-items: center;
@@ -267,11 +543,374 @@ button.coin:hover {
   margin-inline-start: auto;
 }
 
+/* Low-signal notes (rendered only when present) */
+
 .notes {
   margin: 0;
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+  line-height: var(--lh-tight);
+}
+
+.notesButton {
+  align-self: flex-start;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+  line-height: var(--lh-tight);
+  text-align: start;
+}
+
+.notesButton:hover {
+  color: var(--text-secondary);
+  text-decoration: underline;
+}
+
+/* In-place row editing: live fields drawn over the existing row (modeled on LiveFields.module.css). */
+
+.live {
+  position: relative;
+  display: inline-grid;
+  grid-template-columns: minmax(0, max-content);
+  max-width: 100%;
+  vertical-align: baseline;
+}
+
+.liveMirror,
+.liveInput {
+  grid-area: 1 / 1;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font: inherit;
+  letter-spacing: inherit;
+  line-height: inherit;
+  text-transform: inherit;
+  white-space: pre;
+}
+
+.liveMirror {
+  visibility: hidden;
+  overflow: hidden;
+}
+
+.liveInput {
+  width: 0;
+  min-width: 100%;
+  border-radius: 2px;
+  background: transparent;
+  color: inherit;
+  text-align: inherit;
+  box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--accent-primary) 40%, transparent);
+  outline: none;
+}
+
+.liveInput:hover {
+  background: color-mix(in srgb, var(--accent-primary) 10%, transparent);
+}
+
+.liveInput:focus {
+  background: color-mix(in srgb, var(--accent-primary) 16%, transparent);
+  box-shadow: inset 0 -2px 0 var(--accent-primary);
+}
+
+.liveInput::placeholder {
+  color: var(--text-tertiary);
+  font-style: italic;
+  opacity: 1;
+}
+
+.live[data-invalid="true"] .liveInput {
+  box-shadow: inset 0 -2px 0 var(--danger-text);
+}
+
+.liveInput[type="number"] {
+  appearance: textfield;
+  font-variant-numeric: tabular-nums;
+}
+
+.liveInput[type="number"]::-webkit-inner-spin-button {
+  appearance: none;
+  margin: 0;
+}
+
+.liveInput[type="number"]::-webkit-outer-spin-button {
+  appearance: none;
+  margin: 0;
+}
+
+.liveSelect {
+  appearance: none;
+  color-scheme: dark;
+  cursor: pointer;
+}
+
+.live[data-empty="true"] .liveSelect {
+  color: var(--text-tertiary);
+  font-style: italic;
+}
+
+.liveSelect option {
+  background-color: var(--bg-secondary);
+  color: var(--text-primary);
+  font-style: normal;
+}
+
+/* Compact catalog link pill (click to change via anchored popover, × to detach). */
+
+.linkChip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 15rem;
+  border: 1px solid rgba(var(--accent-text-rgb), 0.3);
+  border-radius: var(--radius-pill);
+  background: rgba(var(--accent-text-rgb), 0.08);
+  color: var(--accent-text);
+  font-size: var(--fs-xs);
+  line-height: var(--lh-tight);
+  overflow: hidden;
+}
+
+.linkChipTrigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-width: 0;
+  min-height: 1.35rem;
+  padding: 0 0.35rem 0 0.45rem;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.linkChipTrigger:hover {
+  background: color-mix(in srgb, var(--accent-primary) 16%, transparent);
+}
+
+.linkChipLabel {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.linkChipDetach {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 1.35rem;
+  height: 1.35rem;
+  padding: 0;
+  border: 0;
+  border-inline-start: 1px solid rgba(var(--accent-text-rgb), 0.22);
+  background: transparent;
+  color: var(--text-secondary);
+  line-height: 0;
+  cursor: pointer;
+}
+
+.linkChipDetach:hover {
+  background: rgba(var(--danger-rgb), 0.16);
+  color: var(--danger-text);
+}
+
+.linkAdd {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-height: 1.35rem;
+  padding: 0 0.45rem;
+  border: 1px dashed var(--border-color);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--accent-primary) 7%, transparent);
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  line-height: var(--lh-tight);
+  cursor: pointer;
+}
+
+.linkAdd:hover {
+  border-color: rgba(var(--accent-text-rgb), 0.45);
+  background: color-mix(in srgb, var(--accent-primary) 14%, transparent);
+  color: var(--text-primary);
+}
+
+.linkBadgeStatic {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-height: 1.35rem;
+  padding: 0 0.45rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+  line-height: var(--lh-tight);
+}
+
+.linkPickerPopover {
+  width: min(24rem, calc(100vw - 1rem));
+}
+
+.linkPickerFooter {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: var(--spacing-xs);
+  padding-top: var(--spacing-xs);
+  border-top: 1px solid var(--border-subtle);
+}
+
+/* Inline quantity live input and compact Save / Cancel actions in .rowControls. */
+
+.liveQtyGroup {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.1rem;
+  margin-inline-end: var(--spacing-sm);
   color: var(--text-secondary);
   font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
 }
+
+.liveQtyPrefix {
+  color: var(--text-tertiary);
+}
+
+.liveQtyField {
+  min-width: 1.4ch;
+  color: var(--text-primary);
+  font-weight: var(--fw-semibold);
+  text-align: center;
+}
+
+.rowEditSave,
+.rowEditCancel {
+  display: grid;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  font-size: var(--fs-md);
+  line-height: 0;
+  cursor: pointer;
+  transition:
+    color var(--transition-fast) ease,
+    background-color var(--transition-fast) ease,
+    border-color var(--transition-fast) ease;
+}
+
+.rowEditSave {
+  border-color: rgba(var(--accent-text-rgb), 0.35);
+  background: rgba(var(--accent-text-rgb), 0.08);
+  color: var(--accent-text);
+}
+
+.rowEditSave[data-dirty="true"] {
+  border-color: var(--accent-primary);
+  background: var(--accent-primary);
+  color: var(--text-on-accent);
+}
+
+.rowEditSave:hover:not(:disabled) {
+  border-color: var(--accent-hover);
+  background: var(--accent-hover);
+  color: var(--text-on-accent);
+}
+
+.rowEditCancel {
+  color: var(--text-secondary);
+}
+
+.rowEditCancel:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+/* Live notes row and custom item live metadata strip. */
+
+.notesEditRow {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  line-height: var(--lh-tight);
+}
+
+.liveNotesField {
+  min-width: 6rem;
+}
+
+.liveNotesInline {
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  line-height: var(--lh-tight);
+}
+
+.customMetaLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.15rem 0.35rem;
+  margin-top: 2px;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  line-height: var(--lh-tight);
+}
+
+.metaSep {
+  color: var(--text-tertiary);
+  user-select: none;
+}
+
+.liveChargesGroup {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.25rem;
+}
+
+.metaLabel {
+  color: var(--text-tertiary);
+}
+
+.liveChargesField {
+  min-width: 1.5ch;
+  text-align: center;
+}
+
+.liveToggle {
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: transparent;
+  color: var(--accent-text);
+  font: inherit;
+  line-height: inherit;
+  box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--accent-primary) 40%, transparent);
+  cursor: pointer;
+}
+
+.liveToggle[aria-pressed="false"] {
+  color: var(--text-tertiary);
+  text-decoration: line-through;
+}
+
+.liveToggle:hover {
+  background: color-mix(in srgb, var(--accent-primary) 10%, transparent);
+}
+
+.liveToggle:focus-visible {
+  background: color-mix(in srgb, var(--accent-primary) 16%, transparent);
+  box-shadow: inset 0 -2px 0 var(--accent-primary);
+}
+
+/* Inline forms */
 
 .inlineForm {
   padding: var(--spacing-sm);
@@ -287,6 +926,86 @@ button.coin:hover {
   width: auto;
 }
 
+.formHint {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+}
+
+.editForm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  padding: var(--spacing-sm);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-primary);
+}
+
+.editFields {
+  display: grid;
+  grid-template-columns: minmax(10rem, 2fr) 5.5rem minmax(10rem, 2fr);
+  gap: var(--spacing-xs) var(--spacing-sm);
+  align-items: end;
+}
+
+.customMetaFields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--spacing-xs) var(--spacing-sm);
+  padding-top: var(--spacing-xs);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.gear[data-layout="compact"] .editFields {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.editFieldName,
+.editFieldQty,
+.editFieldNotes,
+.metaField,
+.metaFieldCharges {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+}
+
+.editFieldName input,
+.editFieldQty input,
+.editFieldNotes input {
+  width: 100%;
+}
+
+.metaField select {
+  min-width: 9rem;
+}
+
+.metaFieldCharges input {
+  width: 5.5rem;
+}
+
+.editFooter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-xs) var(--spacing-sm);
+}
+
+.editActions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-xs);
+  margin-inline-start: auto;
+}
+
 .rowActions > button {
   max-width: 100%;
   white-space: normal;
@@ -296,6 +1015,7 @@ button.coin:hover {
   display: inline-flex;
   align-items: center;
   gap: var(--spacing-xs);
+  font-size: var(--fs-sm);
 }
 
 .error {
@@ -317,17 +1037,40 @@ button.coin:hover {
 }
 
 @media (pointer: coarse) {
-  .chip,
   .search,
-  .editToggle,
+  .viewTrigger,
+  .addButton,
+  .activeFilter,
+  .addTab,
+  .qtyStep,
+  .qtyValue,
+  .qtyPill,
   .rowControls button,
   .rowActions button,
   .inlineForm button,
   .inlineForm input:not([type="checkbox"]),
   .inlineForm select,
+  .editForm button,
+  .editForm input:not([type="checkbox"]),
+  .editForm select,
+  .inlineEditForm input,
+  .inlineEditForm select,
+  .linkChipTrigger,
+  .linkChipDetach,
+  .linkAdd,
+  .rowEditSave,
+  .rowEditCancel,
+  .liveToggle,
   .coinForm button,
   .coinForm input {
     min-height: var(--control-h-lg);
+  }
+
+  .qtyStep,
+  .linkChipDetach,
+  .rowEditSave,
+  .rowEditCancel {
+    min-width: var(--control-h-lg);
   }
 
   /* The row's "⋮" trigger is a fixed 2rem circle; its items are short text rows. */

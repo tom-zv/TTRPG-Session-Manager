@@ -54,6 +54,13 @@
   transform-origin: top left;
 }
 
+.floatingMenu[role="menu"] {
+  width: max-content;
+  min-width: 9rem;
+  max-width: calc(100vw - 1rem);
+  padding: 0;
+}
+
 @keyframes menuFade {
   from {
     opacity: 0;

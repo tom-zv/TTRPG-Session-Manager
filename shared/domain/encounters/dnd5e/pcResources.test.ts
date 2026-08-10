@@ -165,12 +165,11 @@ describe("PC sheet commands", () => {
   });
 
   test("an invalid compound rest, empty pool, negative amount and impossible coin spend leave the input intact", () => {
-    const sheet = projection(["rest", "spendPool", "spendCoin", "transferCoin"], {
+    const sheet = projection(["rest", "spendPool", "spendCoin"], {
       currentHp: 6, play: { ...initialPcPlayState(), spent: { [ward]: 4 } },
-      inventory: [{ rowId: "idol", name: "Gold idol", quantity: 1 }],
     });
     const initial = structuredClone(sheet);
-    const expected = { build: 0, play: 0, inventory: 0 };
+    const expected = { build: 0, play: 0 };
     expect(applyPcSheetCommand(sheet, {
       kind: "rest", expected, rest: { kind: "short", completed: true, hitDice: [
         { poolId: `hd:${wizard.id}`, roll: 3 }, { poolId: `hd:${warlock.id}`, roll: 9 },
@@ -185,23 +184,7 @@ describe("PC sheet commands", () => {
     expect(applyPcSheetCommand(sheet, {
       kind: "spendCoin", expected, coin: "gp", amount: 1,
     })).toMatchObject({ ok: false, issue: { reason: "stock" } });
-    expect(applyPcSheetCommand(sheet, {
-      kind: "transferCoin", expected, rowId: "idol", coin: "gp", amount: 1,
-    })).toMatchObject({ ok: false, issue: { reason: "eligibility" } });
     expect(sheet).toEqual(initial);
-  });
-
-  test("transfers only classified rows and checks both revisions before either side changes", () => {
-    const sheet = projection(["transferCoin"], { inventory: [
-      { rowId: "marked", name: "Old coin", quantity: 2, coinTransfer: { denomination: "ep" } },
-    ] });
-    const command = { kind: "transferCoin", expected: { play: 0, inventory: 0 }, rowId: "marked", coin: "ep", amount: 1 } as const;
-    const updated = commit(sheet, applyPcSheetCommand(sheet, command));
-    expect(updated.calculated.copperValue).toBe(50);
-    expect(updated.inventory.items[0]).toMatchObject({ rowId: "marked", quantity: 1 });
-    expect(updated.revisions).toEqual({ play: 1, inventory: 1, build: 0 });
-    expect(applyPcSheetCommand(updated, { ...command, expected: { play: 1, inventory: 0 } }))
-      .toMatchObject({ ok: false, issue: { reason: "stale", domain: "inventory" } });
   });
 
   test("attunement prohibits a fourth item or a duplicate and splits only the chosen copy", () => {
@@ -231,7 +214,7 @@ describe("PC sheet commands", () => {
     ]);
   });
 
-  test("charges follow the split copy, which can then be consumed by its own ID", () => {
+  test("charges follow the split copy and the untracked remainder can be consumed by its own ID", () => {
     const sheet = projection(["spendCharge", "consumeItem"], { inventory: [
       { rowId: "bundle", name: "Talisman", quantity: 2 },
     ] });
@@ -246,14 +229,46 @@ describe("PC sheet commands", () => {
     expect(applyPcSheetCommand(updated, { ...command, rowId: "copy", expected: { inventory: 1 } }))
       .toMatchObject({ ok: false, issue: { reason: "resource" } });
     const consumed = commit(updated, applyPcSheetCommand(updated, {
-      kind: "consumeItem", rowId: "copy", amount: 1, expected: { inventory: 1 },
+      kind: "consumeItem", rowId: "bundle", amount: 1, expected: { inventory: 1 },
     }));
-    expect(consumed.inventory.items).toEqual([{ rowId: "bundle", name: "Talisman", quantity: 1 }]);
+    expect(consumed.inventory.items).toEqual([updated.inventory.items[1]]);
+  });
+
+  test("consumption leaves attuned and charge-tracked copies intact", () => {
+    const inventory: PcInventoryRow[] = [
+      { rowId: "ring", name: "Ring", quantity: 1, copy: { attuned: true } },
+      { rowId: "wand", name: "Wand", quantity: 1, copy: { charges: { current: 1, max: 3 } } },
+    ];
+    const sheet = projection(["consumeItem"], { inventory });
+    const before = structuredClone(sheet);
+    for (const { rowId } of inventory) {
+      expect(applyPcSheetCommand(sheet, {
+        kind: "consumeItem", rowId, amount: 1, expected: { inventory: 0 },
+      })).toMatchObject({ ok: false, issue: { reason: "eligibility", domain: "inventory" } });
+    }
+    expect(sheet).toEqual(before);
+  });
+
+  test("fully recharging a copy clears charge tracking at its default capacity", () => {
+    const sheet = projection(["setCharges"], { inventory: [
+      { rowId: "wand", name: "Wand", quantity: 1, itemId: 42, copy: { charges: { current: 1, max: 3 } } },
+      { rowId: "charm", name: "Charm", quantity: 1, chargeCapacity: 3, copy: { charges: { current: 3, max: 3 } } },
+      { rowId: "ring", name: "Ring", quantity: 1, chargeCapacity: 3, copy: { attuned: true, charges: { current: 1, max: 3 } } },
+    ] });
+    const itemRules = new Map([["wand", { chargeCapacity: 3 }]]);
+    let updated = sheet;
+    for (const rowId of ["wand", "charm", "ring"]) {
+      updated = commit(updated, applyPcSheetCommand(updated, {
+        kind: "setCharges", rowId, current: 3, expected: { inventory: updated.revisions.inventory },
+      }, { itemRules }));
+    }
+    expect(updated.inventory.items.map(row => row.copy)).toEqual([undefined, undefined, { attuned: true }]);
+    expect(updated.revisions.inventory).toBe(3);
   });
 
   test("sets only the selected copy's current charges within its maximum and checks revisions", () => {
     const sheet = projection(["setCharges"], { inventory: [
-      { rowId: "wand", name: "Wand", quantity: 1, copy: { equipped: true, charges: { current: 0, max: 3 } } },
+      { rowId: "wand", name: "Wand", quantity: 1, copy: { attuned: true, charges: { current: 0, max: 3 } } },
       { rowId: "spare", name: "Wand", quantity: 1, copy: { charges: { current: 1, max: 3 } } },
       { rowId: "stone", name: "Stone", quantity: 1 },
     ] });
@@ -266,7 +281,7 @@ describe("PC sheet commands", () => {
     const result = applyPcSheetCommand(sheet, command);
     expect(result.ok).toBe(true);
     const updated = commit(sheet, result);
-    expect(updated.inventory.items[0].copy).toEqual({ equipped: true, charges: { current: 3, max: 3 } });
+    expect(updated.inventory.items[0].copy).toEqual({ attuned: true, charges: { current: 3, max: 3 } });
     expect(updated.inventory.items.slice(1)).toEqual(sheet.inventory.items.slice(1));
     expect(updated.revisions).toEqual({ build: 0, play: 0, inventory: 1 });
     expect(applyPcSheetCommand(updated, command)).toMatchObject({ ok: false, issue: { reason: "stale" } });
@@ -350,16 +365,6 @@ describe("PC sheet commands", () => {
     });
     expect(commit(sheet, result).vitals).toMatchObject({ tempHp: 4, conditions: [long] });
     expect(result).toMatchObject({ rest: { expires: [short] } });
-  });
-
-  test("a cursed copy cannot end attunement voluntarily", () => {
-    const sheet = projection(["endAttunement"], {
-      inventory: [{ rowId: "ring", name: "Cursed Ring", quantity: 1, copy: { attuned: true } }],
-    });
-    expect(applyPcSheetCommand(sheet, {
-      kind: "endAttunement", expected: { inventory: 0 }, rowId: "ring", completedRest: true,
-    }, { itemRules: new Map([["ring", { attunement: { identity: "cursed-ring", cursed: true } }]]) }))
-      .toMatchObject({ ok: false, issue: { reason: "eligibility" } });
   });
 
   test("live projection uses encounter vitals and blocks a rest while allowing a durable pool spend", () => {

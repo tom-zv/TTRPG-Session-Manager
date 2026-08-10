@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { MdMoreVert } from "react-icons/md";
+import { Popover } from "src/components/Popover/Popover.js";
 import styles from "./ActionMenu.module.css";
 
 export type ActionMenuItem = {
@@ -29,6 +30,8 @@ type ActionMenuProps = {
   triggerClassName?: string;
   /** The menu's edge that lines up with the trigger's; "end" (right) by default. */
   align?: "start" | "end";
+  /** Anchor a portaled menu so a scroll container cannot clip its actions. */
+  floating?: boolean;
   /** Id of text that describes the trigger, e.g. its keyboard shortcuts. */
   describedBy?: string;
   /** Keys on the closed trigger, before it opens the menu; e.g. shortcuts for the items. */
@@ -49,7 +52,7 @@ type ActionMenuProps = {
  * section ▸") shows them in the same place, after a Back item; Escape or Left Arrow goes back.
  */
 export const ActionMenu: React.FC<ActionMenuProps> = ({
-  label, items, beforeOpen, icon, triggerRef: givenTriggerRef, triggerClassName, align = "end", describedBy, onTriggerKeyDown, onTriggerPointerDown, keepFocusOnPress,
+  label, items, beforeOpen, icon, triggerRef: givenTriggerRef, triggerClassName, align = "end", floating = false, describedBy, onTriggerKeyDown, onTriggerPointerDown, keepFocusOnPress,
 }) => {
   const menuId = useId();
   const [open, setOpen] = useState(false);
@@ -71,7 +74,7 @@ export const ActionMenu: React.FC<ActionMenuProps> = ({
   }, [open, submenu]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || floating) return;
     const handlePointerDown = (event: PointerEvent) => {
       if (event.target instanceof Node && rootRef.current?.contains(event.target)) return;
       setOpen(false);
@@ -79,7 +82,7 @@ export const ActionMenu: React.FC<ActionMenuProps> = ({
     };
     document.addEventListener("pointerdown", handlePointerDown, true);
     return () => document.removeEventListener("pointerdown", handlePointerDown, true);
-  }, [open]);
+  }, [open, floating]);
 
   const close = (returnFocus: boolean) => {
     setOpen(false);
@@ -153,6 +156,46 @@ export const ActionMenu: React.FC<ActionMenuProps> = ({
   // In a submenu the refs start after the Back item.
   const offset = parent ? 1 : 0;
 
+  const menuLabel = parent ? parent.label.replace(/\s*▸$/, "") : label;
+  const menuItems = (
+    <>
+      {parent && (
+        <button
+          ref={element => {
+            itemRefs.current[0] = element;
+          }}
+          type="button"
+          role="menuitem"
+          tabIndex={-1}
+          className={styles.item}
+          onClick={back}
+        >
+          ‹ Back
+        </button>
+      )}
+      {shown.map((item, index) => (
+        <React.Fragment key={item.label}>
+          {item.sectionLabel && <div className={styles.sectionLabel} aria-hidden="true">{item.sectionLabel}</div>}
+          <button
+            ref={element => {
+              itemRefs.current[index + offset] = element;
+            }}
+            type="button"
+            role="menuitem"
+            tabIndex={-1}
+            className={styles.item}
+            aria-disabled={item.disabled || undefined}
+            aria-haspopup={item.items ? "menu" : undefined}
+            onClick={() => choose(item, index)}
+          >
+            {item.icon && <span className={styles.icon} aria-hidden="true">{item.icon}</span>}
+            {item.label}
+          </button>
+        </React.Fragment>
+      ))}
+    </>
+  );
+
   return (
     <div ref={rootRef} className={styles.root}>
       <button
@@ -181,53 +224,32 @@ export const ActionMenu: React.FC<ActionMenuProps> = ({
       >
         {icon ?? <MdMoreVert aria-hidden="true" />}
       </button>
-      {open && (
+      {open && (floating ? (
+        <Popover
+          id={menuId}
+          label={menuLabel}
+          anchorRef={triggerRef}
+          role="menu"
+          className={styles.floatingMenu}
+          onClose={close}
+          onKeyDown={handleMenuKeyDown}
+        >
+          {menuItems}
+        </Popover>
+      ) : (
         // tabIndex -1: focus sits on the items; the menu itself is reachable only by script.
         <div
           id={menuId}
           role="menu"
-          aria-label={parent ? parent.label.replace(/\s*▸$/, "") : label}
+          aria-label={menuLabel}
           tabIndex={-1}
           className={styles.menu}
           data-align={align}
           onKeyDown={handleMenuKeyDown}
         >
-          {parent && (
-            <button
-              ref={element => {
-                itemRefs.current[0] = element;
-              }}
-              type="button"
-              role="menuitem"
-              tabIndex={-1}
-              className={styles.item}
-              onClick={back}
-            >
-              ‹ Back
-            </button>
-          )}
-          {shown.map((item, index) => (
-            <React.Fragment key={item.label}>
-              {item.sectionLabel && <div className={styles.sectionLabel} aria-hidden="true">{item.sectionLabel}</div>}
-              <button
-                ref={element => {
-                  itemRefs.current[index + offset] = element;
-                }}
-                type="button"
-                role="menuitem"
-                tabIndex={-1}
-                className={styles.item}
-                aria-disabled={item.disabled || undefined}
-                aria-haspopup={item.items ? "menu" : undefined}
-                onClick={() => choose(item, index)}
-              >
-                {item.icon && <span className={styles.icon} aria-hidden="true">{item.icon}</span>}
-                {item.label}
-              </button>
-            </React.Fragment>
-          ))}
+          {menuItems}
         </div>
-      )}
+      ))}
     </div>
   );
 };

@@ -292,10 +292,10 @@ const commandFields = {
   setExhaustion: { level: integer(0, PC_LIMITS.exhaustion) }, setInspiration: { inspired: flag }, setXp: { xp: amount },
   setPrepared: { ...spellIds, prepared: flag }, cast: { ...spellIds, payment }, rest: { rest },
   spendPool: { poolId, amount: positive }, restorePool: { poolId, amount: positive }, correctPool: { poolId, amount },
-  addCoin: { coin, amount: positive }, spendCoin: { coin, amount: positive }, transferCoin: { coin, amount: positive, rowId },
+  addCoin: { coin, amount: positive }, spendCoin: { coin, amount: positive },
   consumeItem: { rowId, amount: positive },
   spendCharge: { rowId, amount: integer(1, PC_LIMITS.charges) }, setCharges: { rowId, current: integer(0, PC_LIMITS.charges) },
-  equip: { rowId, equipped: flag }, endAttunement: { rowId, completedRest: confirmed },
+  endAttunement: { rowId, completedRest: confirmed },
   attune: { rowId, completedRest: confirmed, prerequisiteMet: optional(confirmed) },
 } satisfies Record<PcSheetCommandKind, Record<string, Check>>;
 

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { PoolConnection, RowDataPacket } from "mysql2/promise";
 import { dnd5ePool } from "src/db.js";
 import { ValidationError } from "src/api/HttpErrors.js";
+import type { ItemRarity } from "shared/domain/dnd5e/item.js";
 import {
   INVENTORY_LIMITS,
   resolveInventoryRowIds,
@@ -35,8 +36,8 @@ import { PARTY_CHARACTER_WHERE, HAS_INVENTORY_SQL, isPartyCharacter } from "./dn
 //
 // Row identity (see DnD5eInventoryRowId): every read gives each row a `rowId`, derived for rows stored
 // before IDs existed. Every write persists the IDs of all rows it keeps and mints `r-` IDs for new
-// ones. Stored rows may also carry server-owned `copy` state and a `coinTransfer` marker; only
-// lockInventoryForWrite/storeLockedInventory callers (sheet commands) change those.
+// ones. Only sheet commands using lockInventoryForWrite/storeLockedInventory set server-owned
+// `copy` state.
 //
 // Lock order: a caller that also locks core.entities (template saves) locks it first; then the
 // dnd5e.entities row FOR UPDATE (lockInventoryForWrite), then any per-PC rows keyed by it
@@ -50,7 +51,17 @@ import { PARTY_CHARACTER_WHERE, HAS_INVENTORY_SQL, isPartyCharacter } from "./dn
 // row without an ID named like a stored row with such a link gets it back (before any other match).
 
 
-type CatalogLink = { id: number; name: string; source: string; concrete: boolean; hidden: boolean; deleted: boolean; inScope: boolean };
+type CatalogLink = {
+  id: number;
+  name: string;
+  source: string;
+  category: string | null;
+  rarity: ItemRarity;
+  concrete: boolean;
+  hidden: boolean;
+  deleted: boolean;
+  inScope: boolean;
+};
 
 type InventoryReplaceResult = EntityInventoryReplaceResult<"dnd5e">;
 type InventoryAppendResult = EntityInventoryAppendResult<"dnd5e">;
@@ -77,7 +88,7 @@ async function fetchCatalogLinks(
   const unique = [...new Set(ids)];
   if (unique.length === 0) return new Map();
   const [rows] = await db.execute<RowDataPacket[]>(
-    `SELECT i.id, i.name, i.source, i.kind,
+    `SELECT i.id, i.name, i.source, i.category, i.rarity, i.kind,
             (COALESCE(iv.is_hidden, i.is_hidden) = 1 OR COALESCE(fv.is_hidden, f.is_hidden, 0) = 1) AS hidden,
             (i.availability = 'all' OR iv.item_id IS NOT NULL) AS in_scope,
             (i.deleted_at IS NOT NULL OR f.deleted_at IS NOT NULL) AS deleted
@@ -93,6 +104,8 @@ async function fetchCatalogLinks(
     id: row.id as number,
     name: row.name as string,
     source: row.source as string,
+    category: (row.category as string | null) ?? null,
+    rarity: row.rarity as ItemRarity,
     concrete: row.kind === "concrete",
     hidden: Boolean(row.hidden),
     deleted: Boolean(row.deleted),
@@ -121,23 +134,16 @@ function visibleKey(row: DnD5eInventoryItem, hiddenLink: boolean): string {
 type Reconciled =
   | { status: "ok"; items: DnD5eIdentifiedInventoryItem[] }
   | { status: "invalidRowId"; row: number; reason: "foreign" | "duplicate" }
-  /**
-   * A row carrying copy state would be dropped, relinked, restacked or cannot be identified, or
-   * several ID-less rows show what a coin-transfer row showed and the write cannot say which is it.
-   */
+  /** A tracked copy would be restacked, relinked, or left unmatched by a write with ID-less rows. */
   | { status: "trackedConflict" };
 
 /**
  * Matches a whole-list write to the locked stored rows, giving each incoming row its identity and the
  * server-owned metadata of the row it continues. In order:
  * 1. A row naming a `rowId` continues that stored row (a foreign or repeated ID is invalid).
- * 2. A stored row with copy state or a coin-transfer marker, not named by ID, continues the one
- *    ID-less incoming row that shows exactly the same visible fields, when neither side has another
- *    row with those fields. A copy that is not continued this way, or is continued with another link
- *    or a quantity other than one, is a conflict. So is a coin row that some ID-less row still shows
- *    unchanged but not uniquely (unchanged twins, or one twin edited): the write cannot say which row
- *    keeps the marker. A coin row that no incoming row shows unchanged was edited or removed by an
- *    editor without IDs, and is not continued: its marker goes.
+ * 2. If every incoming row names an ID, omitted tracked copies are deleted. If any incoming
+ *    row lacks an ID, each unnamed tracked copy must match exactly one ID-less row with the same
+ *    visible fields, with no competing stored row. A kept copy must keep its link and quantity one.
  * 3. Remaining ID-less rows (players first, as before row IDs): an unlinked row takes back the link
  *    of a stored row of the same name whose link their read left out, preferring one it shows
  *    unchanged, then in list order. Then rows keep the ID of an unchanged plain row, then of any
@@ -169,16 +175,14 @@ function reconcileRows(
   const freeIncoming = (i: number) => continues[i] === undefined && incoming[i].rowId === undefined;
   const freeStored = (s: number) => !taken.has(s);
 
+  const hasIdlessRows = incoming.some(row => row.rowId === undefined);
   for (const [s, row] of stored.entries()) {
-    if (!freeStored(s) || (row.copy === undefined && row.coinTransfer === undefined)) continue;
+    if (!hasIdlessRows || !freeStored(s) || row.copy === undefined) continue;
     const candidates = incoming.flatMap((_, i) => (freeIncoming(i) && incomingKey[i] === storedKey[s] ? [i] : []));
     const peers = stored.filter((_, other) => freeStored(other) && storedKey[other] === storedKey[s]).length;
-    if (candidates.length === 1 && peers === 1) {
-      continues[candidates[0]] = s;
-      taken.add(s);
-    } else if (row.copy !== undefined || candidates.length > 0) {
-      return { status: "trackedConflict" };
-    }
+    if (candidates.length !== 1 || peers !== 1) return { status: "trackedConflict" };
+    continues[candidates[0]] = s;
+    taken.add(s);
   }
 
   const effectiveLink = (i: number): number | undefined => {
@@ -194,7 +198,7 @@ function reconcileRows(
     if (row.quantity !== 1 || effectiveLink(i) !== stored[s].itemId) return { status: "trackedConflict" };
   }
 
-  const plain = (s: number) => freeStored(s) && stored[s].copy === undefined && stored[s].coinTransfer === undefined;
+  const plain = (s: number) => freeStored(s) && stored[s].copy === undefined;
   const hidden = (s: number) => unseenLink(stored[s], storedLinks, writer) !== undefined;
   const reclaims = (i: number, s: number) => hidden(s) && incoming[i].itemId === undefined && stored[s].name === incoming[i].name;
   const passes: Array<(i: number, s: number) => boolean> = [
@@ -226,11 +230,24 @@ function reconcileRows(
         quantity: row.quantity,
         ...(row.notes !== undefined ? { notes: row.notes } : {}),
         ...(itemId !== undefined ? { itemId } : {}),
+        ...(itemId === undefined && row.category !== undefined ? { category: row.category } : {}),
+        ...(itemId === undefined && row.rarity !== undefined ? { rarity: row.rarity } : {}),
+        ...(itemId === undefined && row.requiresAttunement ? { requiresAttunement: true } : {}),
+        ...(itemId === undefined && row.chargeCapacity !== undefined ? { chargeCapacity: row.chargeCapacity } : {}),
         rowId: previous?.rowId ?? newInventoryRowId(),
         ...(previous?.copy ? { copy: previous.copy } : {}),
-        ...(previous?.coinTransfer ? { coinTransfer: previous.coinTransfer } : {}),
       };
     }),
+  };
+}
+
+function projectLink(link: CatalogLink, includeHidden: boolean) {
+  return {
+    name: link.name,
+    source: link.source,
+    ...(link.category ? { category: link.category } : {}),
+    rarity: link.rarity,
+    ...(includeHidden && link.hidden ? { hidden: true as const } : {}),
   };
 }
 
@@ -240,11 +257,11 @@ function toEntries(items: DnD5eIdentifiedInventoryItem[], links: Map<number, Cat
     const link = links.get(itemId);
     const available = link !== undefined && !link.deleted;
     if (!viewer.isGm) {
-      return available && link.inScope && !link.hidden ? { ...row, itemId, item: { name: link.name, source: link.source } } : row;
+      return available && link.inScope && !link.hidden ? { ...row, itemId, item: projectLink(link, false) } : row;
     }
     if (!available) return { ...row, itemId };
     if (!link.inScope) return { ...row, itemId, catalogOutOfScope: true };
-    return { ...row, itemId, item: { name: link.name, source: link.source, ...(link.hidden ? { hidden: true as const } : {}) } };
+    return { ...row, itemId, item: projectLink(link, true) };
   });
 }
 
@@ -446,7 +463,7 @@ function continuedRows(
  * they name, which must be one of the locked rows' IDs or a declared split copy's, and appear once;
  * a row without one is new and gets a fresh ID. A split copy continues its source stack (see
  * continuedRows), so it may keep a link the writer could not add now, as the stack does. Server-owned
- * `copy` and `coinTransfer` are stored as given, after validation. Links follow checkLinks. Returns
+ * `copy` state is stored as given, after validation. Links follow checkLinks. Returns
  * "full" over the row limit and writes nothing on any failure. Throws an Error for a malformed list,
  * an unknown or repeated ID, or a split that does not match the locked stack.
  */
@@ -472,9 +489,9 @@ export async function storeLockedInventory(
  * Replace a whole inventory (see the writers above). With `expectedRevision`, only while the stored
  * revision matches; otherwise nothing is written and the result carries the stored list as the
  * writer reads it. Rows are matched to stored rows by reconcileRows: a foreign or repeated `rowId`
- * is a 400, and a write that would drop, relink or restack a copy carrying state (or whose ID-less
- * rows cannot identify it or a coin-transfer row) is the same conflict as a stale revision, so the
- * client reloads. Links follow checkLinks. Returns null, writing nothing, for a missing or ineligible entity.
+ * is a 400. Relinking or restacking a tracked copy or leaving one unmatched in a write with
+ * ID-less rows returns the same conflict as a stale revision. Links follow checkLinks. Returns
+ * null, writing nothing, for a missing or ineligible entity.
  */
 export async function replaceInventory(
   entityId: number,

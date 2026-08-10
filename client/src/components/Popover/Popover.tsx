@@ -25,6 +25,8 @@ type PopoverProps = {
   onClose: (returnFocus: boolean, outsideTarget?: Node) => void;
   onPointerEnter?: () => void;
   onPointerLeave?: () => void;
+  role?: "dialog" | "menu";
+  onKeyDown?: React.KeyboardEventHandler<HTMLDivElement>;
   children: React.ReactNode;
 };
 
@@ -48,6 +50,8 @@ export const Popover: React.FC<PopoverProps> = ({
   onClose,
   onPointerEnter,
   onPointerLeave,
+  role = "dialog",
+  onKeyDown,
   children,
 }) => {
   const panelRef = useRef<HTMLDivElement>(null);
@@ -130,7 +134,7 @@ export const Popover: React.FC<PopoverProps> = ({
       onCloseRef.current(false, target);
     };
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+      if (role === "menu" || event.key !== "Escape") return;
       event.preventDefault();
       event.stopPropagation();
       onCloseRef.current(true);
@@ -142,19 +146,20 @@ export const Popover: React.FC<PopoverProps> = ({
       document.removeEventListener("pointerdown", handlePointerDown, true);
       document.removeEventListener("keydown", handleKeyDown, true);
     };
-  }, [anchorRef]);
+  }, [anchorRef, role]);
 
   return createPortal(
     <div
       ref={panelRef}
       id={id}
-      role="dialog"
+      role={role}
       aria-label={label}
       className={className ? `${styles.popover} ${className}` : styles.popover}
       data-placement={position?.placement ?? "below"}
       style={{ top: position?.top ?? 0, left: position?.left ?? 0, opacity: position ? undefined : 0, pointerEvents: position ? undefined : "none" }}
       onPointerEnter={onPointerEnter}
       onPointerLeave={onPointerLeave}
+      onKeyDown={onKeyDown}
     >
       {children}
     </div>,

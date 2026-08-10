@@ -168,9 +168,16 @@ export async function readPcItemRules(db: SqlExecutor, itemIds: number[]): Promi
   return new Map(rows.map(row => {
     const charges = readJsonColumn<unknown>(row.charges);
     const note = row.attunement_note as string | null;
+    const optional = !row.requires_attunement && note === OPTIONAL_ITEM_ATTUNEMENT;
     const rules: PcItemRules = {
-      ...(row.requires_attunement
-        ? { attunement: { identity: String(row.id), ...(note && note !== OPTIONAL_ITEM_ATTUNEMENT ? { prerequisite: note } : {}) } }
+      ...(row.requires_attunement || optional
+        ? {
+          attunement: {
+            identity: String(row.id),
+            ...(optional ? { optional: true as const } : {}),
+            ...(note && note !== OPTIONAL_ITEM_ATTUNEMENT ? { prerequisite: note } : {}),
+          },
+        }
         : {}),
       ...(typeof charges === "number" && Number.isSafeInteger(charges) && charges >= 1
         ? { chargeCapacity: Math.min(charges, PC_LIMITS.charges) }

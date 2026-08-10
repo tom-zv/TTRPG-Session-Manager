@@ -60,10 +60,10 @@ describe('row identity in a write', () => {
       .toThrow(/^Item 2: rowId appears more than once/);
   });
 
-  test('server-owned copy state and coin markers echoed by a client are dropped from a write', () => {
+  test('server-owned copy state and catalog details echoed by a client are dropped from a write', () => {
     const [row] = validateInventory([{
       name: 'Wand', quantity: 1, rowId: 'r-9', copy: { attuned: true, customAttunement: { identity: 'x' }, charges: { current: 0, max: 7 } },
-      coinTransfer: { denomination: 'gp' }, item: { name: 'Wand of Webs', source: 'XDMG' },
+      item: { name: 'Wand of Webs', source: 'XDMG' },
     }]);
     expect(row).toEqual({ name: 'Wand', quantity: 1, rowId: 'r-9' });
   });
@@ -77,31 +77,38 @@ describe('row identity in a write', () => {
 });
 
 describe('stored rows', () => {
-  test('a stored copy keeps its server-owned state and coin marker; false flags and empty state drop out', () => {
+  test('a stored copy keeps its server-owned state and drops legacy equipped flags and empty state', () => {
     expect(validateStoredInventory([
-      { name: 'Wand', quantity: 1, rowId: 'r-1', copy: { equipped: false, attuned: true, charges: { current: 2, max: 7 } } },
-      { name: 'Gold coins', quantity: 40, coinTransfer: { denomination: 'gp' } },
-      { name: 'Shield', quantity: 1, copy: { equipped: false } },
+      { name: 'Wand', quantity: 1, rowId: 'r-1', copy: { equipped: true, attuned: true, charges: { current: 2, max: 7 } } },
+      { name: 'Shield', quantity: 1, copy: { equipped: true } },
       { name: 'Charm', quantity: 1, rowId: 'r-2', copy: { attuned: true, customAttunement: { identity: 'charm-1' } } },
     ])).toEqual([
       { name: 'Wand', quantity: 1, rowId: 'r-1', copy: { attuned: true, charges: { current: 2, max: 7 } } },
-      { name: 'Gold coins', quantity: 40, coinTransfer: { denomination: 'gp' } },
       { name: 'Shield', quantity: 1 },
       { name: 'Charm', quantity: 1, rowId: 'r-2', copy: { attuned: true, customAttunement: { identity: 'charm-1' } } },
     ]);
   });
 
+  test('custom items keep optional catalog-aligned metadata; linked items ignore it', () => {
+    expect(validateInventory([
+      { name: 'Sunblade', quantity: 1, category: 'melee weapon', rarity: 'rare', requiresAttunement: true, chargeCapacity: 5 },
+      { name: 'Linked', quantity: 1, itemId: 42, category: 'ring', rarity: 'legendary', requiresAttunement: true, chargeCapacity: 3 },
+    ])).toEqual([
+      { name: 'Sunblade', quantity: 1, category: 'melee weapon', rarity: 'rare', requiresAttunement: true, chargeCapacity: 5 },
+      { name: 'Linked', quantity: 1, itemId: 42 },
+    ]);
+  });
+
   test('copy state belongs to one copy, and charges stay within their bounds', () => {
     const bad = [
-      { name: 'Wand', quantity: 2, copy: { equipped: true } },
+      { name: 'Wand', quantity: 2, copy: { attuned: true } },
       { name: 'Wand', quantity: 1, copy: { charges: { current: 8, max: 7 } } },
       { name: 'Wand', quantity: 1, copy: { charges: { current: -1, max: 7 } } },
       { name: 'Wand', quantity: 1, copy: { charges: { current: 0, max: 0 } } },
       { name: 'Wand', quantity: 1, copy: { charges: { current: 1, max: 1000 } } },
-      { name: 'Wand', quantity: 1, copy: { equipped: 'yes' } },
+      { name: 'Wand', quantity: 1, copy: { attuned: 'yes' } },
       { name: 'Charm', quantity: 1, copy: { customAttunement: { identity: '' } } },
       { name: 'Charm', quantity: 1, copy: { customAttunement: 'charm-1' } },
-      { name: 'Coins', quantity: 3, coinTransfer: { denomination: 'copper' } },
     ];
     for (const row of bad) expect(() => validateStoredInventory([row])).toThrow(/^Item 1:/);
   });

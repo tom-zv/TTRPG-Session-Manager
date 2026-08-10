@@ -340,15 +340,14 @@ export interface PcCalculatedSheet {
 
 export interface PcInventoryRow extends DnD5eInventoryEntry {
   rowId: PcInventoryRowId;
-  /** Charge capacity of the visible linked item, before this copy has its own charge state. */
+  /** Charge capacity of the visible linked item (or custom item), before this copy has its own charge state. */
   chargeCapacity?: number;
-  /** Server-owned transfer marker. A missing denomination permits an explicit choice. */
-  coinTransfer?: { denomination?: PcCoin };
+  /** Explicit attunement eligibility of a visible linked item (requires_attunement or optional attunement). */
+  attunement?: { prerequisite?: string; optional?: true };
   copy?: PcItemCopyState;
 }
 
 export interface PcItemCopyState {
-  equipped?: true;
   attuned?: true;
   /** Server-owned marker and shared item identity for copies of a custom item. */
   customAttunement?: { identity: string };
@@ -357,7 +356,7 @@ export interface PcItemCopyState {
 
 /** Trusted item properties for rule evaluation. Projected gear can redact the catalog link. */
 export interface PcItemRules {
-  attunement?: { identity: string; prerequisite?: string; cursed?: boolean };
+  attunement?: { identity: string; prerequisite?: string; optional?: true };
   chargeCapacity?: number;
 }
 
@@ -466,12 +465,10 @@ export type PcSheetCommand =
     | { kind: "setXp"; xp: number }
     | { kind: "addCoin" | "spendCoin"; coin: PcCoin; amount: number }
   ))
-  | (PcExpected<"play" | "inventory"> & { kind: "transferCoin"; coin: PcCoin; amount: number; rowId: PcInventoryRowId })
   | (PcExpected<"inventory"> & (
     | { kind: "consumeItem"; rowId: PcInventoryRowId; amount: number }
     | { kind: "spendCharge"; rowId: PcInventoryRowId; amount: number }
     | { kind: "setCharges"; rowId: PcInventoryRowId; current: number }
-    | { kind: "equip"; rowId: PcInventoryRowId; equipped: boolean }
     | { kind: "endAttunement"; rowId: PcInventoryRowId; completedRest: true }
   ))
   | (PcExpected<"build" | "inventory"> & {

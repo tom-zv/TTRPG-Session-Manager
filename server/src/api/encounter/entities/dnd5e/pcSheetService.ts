@@ -89,7 +89,7 @@ export function publishPcSheetChanges(changes: readonly PcSheetChange[]): void {
 const COMMANDS = Object.keys({
   setHp: true, damage: true, setPrepared: true, spendPool: true, restorePool: true, correctPool: true, cast: true, rest: true,
   setTempHp: true, setConditions: true, setExhaustion: true, setInspiration: true, setXp: true, addCoin: true,
-  spendCoin: true, transferCoin: true, consumeItem: true, spendCharge: true, setCharges: true, equip: true,
+  spendCoin: true, consumeItem: true, spendCharge: true, setCharges: true,
   endAttunement: true, attune: true,
 } satisfies Record<PcSheetCommandKind, true>) as PcSheetCommandKind[];
 
@@ -272,8 +272,20 @@ async function project(
   const visibleItemIds = inventory.items.flatMap(row => row.item && row.itemId !== undefined ? [row.itemId] : []);
   const rules = await readPcItemRules(connection, visibleItemIds);
   const items = inventory.items.map(row => {
-    const chargeCapacity = row.item && row.itemId !== undefined ? rules.get(row.itemId)?.chargeCapacity : undefined;
-    return chargeCapacity === undefined ? row : { ...row, chargeCapacity };
+    const itemRule = row.item && row.itemId !== undefined ? rules.get(row.itemId) : undefined;
+    const chargeCapacity = itemRule?.chargeCapacity ?? (row.itemId === undefined ? row.chargeCapacity : undefined);
+    const attunement = itemRule?.attunement
+      ? {
+        ...(itemRule.attunement.optional ? { optional: true as const } : {}),
+        ...(itemRule.attunement.prerequisite ? { prerequisite: itemRule.attunement.prerequisite } : {}),
+      }
+      : undefined;
+    if (chargeCapacity === undefined && attunement === undefined) return row;
+    return {
+      ...row,
+      ...(chargeCapacity !== undefined ? { chargeCapacity } : {}),
+      ...(attunement !== undefined ? { attunement } : {}),
+    };
   });
   const scope = await linkScope(connection, row.build, viewer);
   const sheet = projectPcSheet({
@@ -760,14 +772,16 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
 function withCustomAttunement(items: DnD5eIdentifiedInventoryItem[], command: PcSheetCommand) {
   if (command.kind !== "attune") return { items, stack: undefined };
   const row = items.find(entry => entry.rowId === command.rowId);
-  if (!row || row.itemId !== undefined || row.copy?.customAttunement) return { items, stack: undefined };
+  if (!row || row.itemId !== undefined || row.copy?.customAttunement || !row.requiresAttunement) {
+    return { items, stack: undefined };
+  }
   const marked = { ...row, copy: { ...row.copy, customAttunement: { identity: row.rowId } } };
   return { items: items.map(entry => entry === row ? marked : entry), stack: row.quantity > 1 ? row.rowId : undefined };
 }
 
 /** The planner's rows as stored rows: projected fields dropped, the stack's provisional marker removed. */
 function storedRows(items: PcInventoryRow[], stack: string | undefined): DnD5eStoredInventoryItem[] {
-  return items.map(({ name, quantity, notes, itemId, rowId, copy, coinTransfer }) => {
+  return items.map(({ name, quantity, notes, itemId, rowId, copy, category, rarity, requiresAttunement, chargeCapacity }) => {
     let state = copy;
     if (state && rowId === stack) {
       const rest = { ...state };
@@ -778,8 +792,11 @@ function storedRows(items: PcInventoryRow[], stack: string | undefined): DnD5eSt
       name, quantity, rowId,
       ...(notes !== undefined ? { notes } : {}),
       ...(itemId !== undefined ? { itemId } : {}),
+      ...(itemId === undefined && category !== undefined ? { category } : {}),
+      ...(itemId === undefined && rarity !== undefined ? { rarity } : {}),
+      ...(itemId === undefined && requiresAttunement ? { requiresAttunement: true } : {}),
+      ...(itemId === undefined && chargeCapacity !== undefined ? { chargeCapacity } : {}),
       ...(state ? { copy: state } : {}),
-      ...(coinTransfer ? { coinTransfer } : {}),
     };
   });
 }

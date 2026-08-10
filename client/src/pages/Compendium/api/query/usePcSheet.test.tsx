@@ -1,3 +1,4 @@
+import { onlineManager } from "@tanstack/react-query";
 import { act, screen, waitFor } from "@testing-library/react";
 import { http } from "msw";
 import { describe, expect, test } from "vitest";
@@ -253,6 +254,67 @@ describe("PC sheet scoped data", () => {
     expect(api.writes).toBe(1);
   });
 
+  test("an inventory save that overtakes its own change signal leaves the refresh successful and writes open", async () => {
+    const api = serverSheet();
+    const gm = { userId: 1, isGm: true, campaignId: 1 };
+    const saved = reprojectSheet(nerisVoss, {
+      inventory: [{ rowId: "rope", name: "Rope", quantity: 2 }],
+      revisions: { ...nerisVoss.revisions, inventory: nerisVoss.revisions.inventory + 1 },
+    });
+    const answer = deferred();
+    let saves = 0;
+    server.use(http.put("/api/dnd5e/entities/:id/inventory", async () => {
+      saves += 1;
+      api.replace(saved);
+      await answer.promise;
+      return json(saved.inventory);
+    }));
+    const { result, queryClient } = renderHookWithProviders(() => ({
+      sheet: usePcSheet(gm, entityId), inventory: useSaveInventory(entityId),
+    }));
+    await waitFor(() => expect(result.current.sheet.data?.revisions).toEqual(nerisVoss.revisions));
+
+    let save: Promise<unknown> = Promise.resolve();
+    act(() => {
+      save = result.current.inventory.mutateAsync({
+        scope: { viewer: gm, isCurrent: () => true },
+        replacement: { expectedRevision: nerisVoss.revisions.inventory, items: saved.inventory.items },
+      });
+    });
+    await waitFor(() => expect(saves).toBe(1));
+    // The signal's read and the save's own read are both open when the save cancels the first one.
+    const signalRead = deferred();
+    const saveRead = deferred();
+    api.holdRead(signalRead.promise);
+    api.holdRead(saveRead.promise);
+    let refreshed: Promise<unknown> = Promise.resolve();
+    act(() => { refreshed = refreshPcSheet(queryClient, gm, entityId).then(() => "refreshed", (error: unknown) => error); });
+    await waitFor(() => expect(api.reads).toBe(2));
+    answer.release();
+    await act(async () => { await save; });
+    await waitFor(() => expect(api.reads).toBe(3));
+    saveRead.release();
+    await act(async () => { expect(await refreshed).toBe("refreshed"); });
+    signalRead.release();
+
+    // The refresh settles only once the saved sheet is in the cache.
+    expect(queryClient.getQueryData<PcSheet>(PC_SHEET_KEYS.detail(gm, entityId))?.inventory).toEqual(saved.inventory);
+    expect(api.reads).toBe(3);
+    await act(async () => { expect(await result.current.sheet.run(command)).toMatchObject({ kind: "ok" }); });
+  });
+
+  test("a refresh while the browser is offline fails at once instead of hanging or reporting success", async () => {
+    serverSheet();
+    const { result, queryClient } = renderHookWithProviders(() => usePcSheet(viewer, entityId));
+    await waitFor(() => expect(result.current.data?.entity.name).toBe("Neris Voss"));
+    try {
+      onlineManager.setOnline(false);
+      await act(async () => { await expect(refreshPcSheet(queryClient, viewer, entityId)).rejects.toThrow(/offline/i); });
+    } finally {
+      act(() => onlineManager.setOnline(true));
+    }
+  });
+
   test("a failed reconnect keeps writes blocked until a successful refresh", async () => {
     let fail = false;
     let writes = 0;
@@ -377,14 +439,13 @@ describe("PC sheet scoped data", () => {
     await expect(refreshPcSheet(queryClient, viewer, entityId)).resolves.toBeUndefined();
   });
 
-  test("a compound coin transfer updates the shared inventory without dropping other rows", async () => {
+  test("consuming an item updates the shared inventory without dropping other rows", async () => {
     const initial = reprojectSheet(nerisVoss, {
       inventory: [{ rowId: "coins", name: "Gold pouch", quantity: 5 }, { rowId: "rope", name: "Rope", quantity: 1 }],
     });
     const changed = reprojectSheet(initial, {
-      play: { ...initial.play, coins: { ...initial.play.coins, gp: initial.play.coins.gp + 2 } },
       inventory: [{ rowId: "coins", name: "Gold pouch", quantity: 3 }, { rowId: "rope", name: "Rope", quantity: 1 }],
-      revisions: { ...initial.revisions, play: 13, inventory: 3 },
+      revisions: { ...initial.revisions, inventory: 3 },
     });
     server.use(
       http.get("/api/dnd5e/entities/:id/pc-sheet", () => json(initial)),
@@ -393,9 +454,9 @@ describe("PC sheet scoped data", () => {
     const { result, queryClient } = renderHookWithProviders(() => usePcSheet(viewer, entityId));
     await waitFor(() => expect(result.current.data?.inventory.items).toHaveLength(2));
     await act(async () => {
-      await result.current.run({ kind: "transferCoin", coin: "gp", amount: 2, rowId: "coins", expected: { play: 12, inventory: 2 } });
+      await result.current.run({ kind: "consumeItem", amount: 2, rowId: "coins", expected: { inventory: 2 } });
     });
-    await waitFor(() => expect(result.current.data?.play.coins.gp).toBe(50));
+    await waitFor(() => expect(result.current.data?.revisions.inventory).toBe(3));
     expect(result.current.data?.inventory.items.map(item => [item.name, item.quantity])).toEqual([["Gold pouch", 3], ["Rope", 1]]);
     expect(queryClient.getQueryData(INVENTORY_KEYS.projection(viewer, entityId))).toEqual(changed.inventory);
     expect(result.current.data?.build.story).toEqual(initial.build.story);

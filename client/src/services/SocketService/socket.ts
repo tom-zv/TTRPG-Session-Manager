@@ -19,10 +19,8 @@ export const getSocket = (namespace: string = '/'): Socket => {
     delete socketInstances[namespace];
   }
 
-  // Determine the base URL (same as current host in production)
-  const baseUrl = process.env.NODE_ENV === 'production' 
-    ? window.location.origin 
-    : 'http://localhost:3000';
+  // Connect to the current origin (Express in production; Vite proxies /socket.io in dev)
+  const baseUrl = window.location.origin;
   
   // Get auth token for socket authentication
   const token = currentToken;

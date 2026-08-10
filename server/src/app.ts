@@ -27,23 +27,45 @@ export function createApp() {
   const allowedOrigins = new Set([
     'http://localhost:5173',
     'http://localhost:3000',
-    serverConfig.clientOrigin,
+    ...serverConfig.clientOrigin.split(',').map((o) => o.trim()).filter(Boolean),
   ]);
 
-  app.use(cors({
-    origin: (origin, cb) => {
-      // allow server-to-server / curl - no Origin header
-      if (!origin) return cb(null, true);
+  const isAllowedNetworkOrigin = (origin: string): boolean => {
+    try {
+      const { protocol, hostname, port } = new URL(origin);
+      if (protocol !== 'http:' && protocol !== 'https:') return false;
 
-      // allow explicit list
-      if (allowedOrigins.has(origin)) return cb(null, true);
+      // Tailscale MagicDNS / tailscale serve (*.ts.net)
+      if (hostname.endsWith('.ts.net')) return true;
 
-      // allow LAN dev origins on Vite port
-      if (/^http:\/\/192\.168\.\d+\.\d+:5173$/.test(origin)) return cb(null, true);
+      // Private LAN (RFC 1918) and Tailscale CGNAT (100.64.0.0/10)
+      const isPrivateLanOrTailscale =
+        /^192\.168\.\d{1,3}\.\d{1,3}$/.test(hostname) ||
+        /^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(hostname) ||
+        /^172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}$/.test(hostname) ||
+        /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}$/.test(hostname);
 
-      return cb(new Error(`CORS blocked origin: ${origin}`));
-    },
-    credentials: true
+      if (!isPrivateLanOrTailscale) return false;
+      return port === '' || port === String(serverConfig.port) || port === '5173';
+    } catch {
+      return false;
+    }
+  };
+
+  app.use(cors((req, cb) => {
+    const origin = req.get('origin');
+    // allow server-to-server / curl - no Origin header
+    if (!origin) return cb(null, { origin: true, credentials: true });
+
+    const reqHost = req.get('x-forwarded-host') || req.get('host');
+    const reqProto = (req.get('x-forwarded-proto') || req.protocol).split(',')[0].trim();
+    const isSameOrigin = Boolean(reqHost && origin === `${reqProto}://${reqHost}`);
+
+    if (isSameOrigin || allowedOrigins.has(origin) || isAllowedNetworkOrigin(origin)) {
+      return cb(null, { origin: true, credentials: true });
+    }
+
+    return cb(new Error(`CORS blocked origin: ${origin}`));
   }));
 
 

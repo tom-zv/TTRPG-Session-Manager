@@ -91,7 +91,7 @@ describe("PC sheet write decoding", () => {
     ["payment.kind", { kind: "cast", expected, sourceId: "book", spellId: "spell", payment: { kind: "barter" } }],
     ["poolId", { kind: "spendPool", expected, poolId: "slot:10", amount: 1 }],
     ["rowId", { kind: "setCharges", expected, rowId: 7, current: 0 }],
-    ["coin", { kind: "transferCoin", expected, rowId: "r-coin", coin: "silver", amount: 1 }],
+    ["coin", { kind: "addCoin", expected, coin: "silver", amount: 1 }],
   ] as const)("reports malformed commands at %s", (path, body) => {
     expect(validatePcSheetCommand(body)).toMatchObject({ ok: false, issues: [{ path }] });
   });

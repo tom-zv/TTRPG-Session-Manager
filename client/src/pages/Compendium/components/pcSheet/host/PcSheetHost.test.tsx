@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import { beforeEach, expect, test, vi } from "vitest";
@@ -75,4 +75,49 @@ test("two views show the same canonical counter and a stale spend reports confli
     expect.objectContaining({ kind: "spendPool", expected: { build: nerisVoss.revisions.build, play: nerisVoss.revisions.play } }),
     expect.objectContaining({ kind: "spendPool", expected: { build: nerisVoss.revisions.build, play: nerisVoss.revisions.play } }),
   ]);
+});
+
+const pip = { name: "Spend one Magical Cunning use (pip 1)" };
+
+test("the change signal for a viewer's own command, arriving before its answer, keeps the sheet editable", async () => {
+  const full = reprojectSheet(nerisVoss, {
+    play: { ...nerisVoss.play, spent: { ...nerisVoss.play.spent, [NERIS_IDS.magicalCunningPool]: 0 } },
+  });
+  const spent = reprojectSheet(nerisVoss, {
+    revisions: { ...nerisVoss.revisions, play: nerisVoss.revisions.play + 1 },
+  });
+  let written = false;
+  let reads = 0;
+  let readsBeforeSignal = Infinity;
+  let answerWrite = () => {};
+  const writeAnswered = new Promise<void>(resolve => { answerWrite = resolve; });
+  server.use(
+    http.get("/api/dnd5e/spells", () => json({ spells: [] })),
+    http.get(`/api/dnd5e/entities/${id}/pc-sheet`, async () => {
+      reads += 1;
+      // The signal's read is still open when the command's answer arrives.
+      if (written && reads === readsBeforeSignal + 1) await new Promise(() => {});
+      return json(written ? spent : full);
+    }),
+    http.post(`/api/dnd5e/entities/${id}/pc-sheet/commands`, async () => {
+      written = true;
+      await writeAnswered;
+      return json(spent);
+    }),
+  );
+  renderWithProviders(<PcSheetHost scope={scope} entityId={id} viewerRole="gm" tab="play" onTabChange={() => {}} />, {
+    user: gm, campaigns: [campaign],
+  });
+  await waitFor(() => expect(screen.getByRole("button", pip)).toBeEnabled());
+  readsBeforeSignal = reads;
+
+  await userEvent.click(screen.getByRole("button", pip));
+  await waitFor(() => expect(written).toBe(true));
+  await act(async () => { fakeSocket("/encounter").serverEmit(PcSheetSocketEvents.CHANGED, { reason: "sheet" }); });
+  await waitFor(() => expect(reads).toBe(readsBeforeSignal + 1));
+  await act(async () => { answerWrite(); });
+
+  await waitFor(() => expect(screen.getByRole("status", { name: "Magical Cunning remaining" })).toHaveTextContent("0 / 1"));
+  await waitFor(() => expect(screen.getByRole("button", { name: /^Restore one Magical Cunning use/ })).toBeEnabled());
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });

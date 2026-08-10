@@ -10,9 +10,9 @@ import type { ItemMutationScope } from "../../../api/query/itemCache.js";
 import { INVENTORY_KEYS } from "../../../api/query/inventoryKeys.js";
 import { MY_CHARACTER_KEYS } from "../../../api/query/myCharacterKeys.js";
 import { PC_SHEET_KEYS } from "../../../api/query/pcSheetKeys.js";
+import { useSaveInventory } from "../../../api/query/useInventoryQueries.js";
 import { refreshMyCharacters, refreshPcSheet, usePcSheet } from "../../../api/query/usePcSheet.js";
 import browserStyles from "../../browser/Browser.module.css";
-import { InventorySection } from "../../entities/InventorySection.js";
 import { PcSheetAdapterContext, type PcSheetAdapter, type PcSheetTab, type PcSheetTabChange } from "../adapter.js";
 import { PcCatalogAdapterContext } from "../catalogAdapter.js";
 import { FeaturesTab } from "../features/FeaturesTab.js";
@@ -106,6 +106,7 @@ export function PcSheetHost(props: PcSheetHostProps) {
     onBuildGuardedChange, eligible = true, onBuildClose, onBuildSetup, flush = false,
   } = props;
   const query = usePcSheet(scope.viewer, entityId, { enabled: eligible });
+  const saveInventory = useSaveInventory(entityId);
   const watch = useSheetWatch(props);
   const catalog = useCompendiumPcCatalog(scope);
   const outer = useRef<HTMLDivElement>(null);
@@ -180,9 +181,14 @@ export function PcSheetHost(props: PcSheetHostProps) {
                           onFocusChange={focus => onTabChange("features", focus)}
                         />
                       ),
-                      gear: <GearTab layout={layout} inventoryEditor={(
-                        <div inert={!canWrite}><InventorySection entityId={entityId} scope={scope} canEdit={canWrite} /></div>
-                      )} />,
+                      gear: <GearTab layout={layout} inventoryEdit={canWrite ? {
+                        viewer: scope.viewer,
+                        pending: saveInventory.isPending,
+                        save: async replacement => {
+                          await saveInventory.mutateAsync({ replacement, scope });
+                          await query.refresh();
+                        },
+                      } : undefined} />,
                     }}
                   />
                 </CatalogSpellPreviews>

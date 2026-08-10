@@ -10,7 +10,7 @@ import { initialPcPlayState, projectPcSheet, type PcSheetInput } from "shared/do
 export const ALL_PC_COMMANDS: PcSheetCommandKind[] = [
   "setHp", "setPrepared", "spendPool", "restorePool", "correctPool", "cast", "rest",
   "setTempHp", "setConditions", "setExhaustion", "setInspiration", "setXp", "addCoin", "spendCoin",
-  "transferCoin", "consumeItem", "spendCharge", "setCharges", "equip", "endAttunement", "attune",
+  "consumeItem", "spendCharge", "setCharges", "endAttunement", "attune",
 ];
 
 const LIVE_BLOCKED: PcSheetCommandKind[] = ["setHp", "setTempHp", "setConditions", "setExhaustion", "rest"];
@@ -362,10 +362,10 @@ export const GEAR_IDS = {
 
 const gearRows = [
   itemRow(GEAR_IDS.goldIdol, "Gold idol", 1, { notes: "Worth a great deal to the right collector." }),
-  itemRow(GEAR_IDS.goldPouch, "Pouch of gold coins", 20, { coinTransfer: { denomination: "gp" } }),
+  itemRow(GEAR_IDS.goldPouch, "Pouch of gold coins", 20),
   itemRow(GEAR_IDS.potion, "Potion of Healing", 3),
   itemRow(GEAR_IDS.wand, "Wand of Magic Missiles", 1, { copy: { charges: { current: 5, max: 7 } } }),
-  itemRow(GEAR_IDS.cloak, "Cloak of Protection", 1, { copy: { equipped: true, attuned: true, customAttunement: { identity: GEAR_IDS.cloak } } }),
+  itemRow(GEAR_IDS.cloak, "Cloak of Protection", 1, { copy: { attuned: true, customAttunement: { identity: GEAR_IDS.cloak } } }),
   itemRow(GEAR_IDS.ring, "Ring of Warmth", 1, { copy: { attuned: true, customAttunement: { identity: GEAR_IDS.ring } } }),
   itemRow(GEAR_IDS.bracers, "Bracers of Archery", 1, { copy: { customAttunement: { identity: GEAR_IDS.bracers } } }),
 ];

@@ -384,10 +384,8 @@ describe("player browsing", () => {
     const character = within(screen.getByLabelText("Character details"));
     const pcSheet = within(await character.findByRole("article", { name: "Wren character sheet" }));
     await user.click(pcSheet.getByRole("tab", { name: "Gear" }));
-    await user.click(pcSheet.getByRole("button", { name: "Edit inventory" }));
     const region = await pcSheet.findByRole("region", { name: "Inventory" });
-    await user.click(within(region).getByText("Inventory"));
-    expect(await within(region).findByRole("rowheader", { name: "Rope" })).toBeVisible();
+    expect(await within(region).findByText("Rope")).toBeVisible();
   });
 
   test("a return to Entities reads again: an entity the GM has since hidden leaves the list, and its open sheet is unavailable", async () => {

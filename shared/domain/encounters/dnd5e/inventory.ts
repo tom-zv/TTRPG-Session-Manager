@@ -1,4 +1,10 @@
-import { ITEM_ID_MAX } from "../../dnd5e/item.js";
+import {
+  ITEM_CATEGORIES,
+  ITEM_ID_MAX,
+  ITEM_RARITIES,
+  type ItemCategory,
+  type ItemRarity,
+} from "../../dnd5e/item.js";
 import { isFeaturedNpc, type EntitySettings } from "./settings.js";
 
 /**
@@ -19,6 +25,11 @@ export type DnD5eInventoryItem = {
   notes?: string;
   itemId?: number;
   rowId?: DnD5eInventoryRowId;
+  /** Optional catalog-aligned metadata for custom (unlinked) items; omitted on linked catalog rows. */
+  category?: ItemCategory;
+  rarity?: ItemRarity;
+  requiresAttunement?: boolean;
+  chargeCapacity?: number;
 };
 
 /**
@@ -30,17 +41,13 @@ export type DnD5eInventoryItem = {
  */
 export type DnD5eInventoryRowId = string;
 
-export const COIN_DENOMINATIONS = ["cp", "sp", "ep", "gp", "pp"] as const;
-export type DnD5eCoinDenomination = typeof COIN_DENOMINATIONS[number];
-
 /**
- * Server-owned state of one physical copy, kept on a quantity-one row: worn or wielded, attuned,
- * and its bounded charges. Only explicit sheet commands set it (splitting the copy out of a stack
- * first); a whole-list replacement never changes it, and cannot drop, relink or restack a row that
- * carries it (409). Charges are numbers only, never rule text or catalog identity.
+ * Server-owned state of one physical copy, kept on a quantity-one row: attunement and bounded
+ * charges. Only explicit sheet commands set it, splitting a copy out of a stack when needed. A
+ * whole-list replacement may remove the copy when every retained row names its ID. Keeping the
+ * copy preserves its state and link, and requires quantity one.
  */
 export type DnD5eInventoryCopyState = {
-  equipped?: true;
   attuned?: true;
   /** Shared identity that lets copies of a custom (unlinked) item be attuned; see PcItemCopyState. */
   customAttunement?: { identity: string };
@@ -48,19 +55,11 @@ export type DnD5eInventoryCopyState = {
 };
 
 /**
- * Server-owned marker that a row may be deliberately transferred into the purse. It comes from a
- * deliberately saved classification (or approved linked currency data), never from the row's label.
- * `denomination` is present when the classification names one.
- */
-export type DnD5eInventoryCoinTransfer = { denomination?: DnD5eCoinDenomination };
-
-/**
  * A row as dnd5e.entities.inventory stores it: the write fields plus server-owned metadata.
  * `rowId` is absent only on rows stored before IDs existed. Only the server writes this shape.
  */
 export type DnD5eStoredInventoryItem = DnD5eInventoryItem & {
   copy?: DnD5eInventoryCopyState;
-  coinTransfer?: DnD5eInventoryCoinTransfer;
 };
 
 /** A stored row with its resolved identity: what the server's locked-list seam hands to commands. */
@@ -72,20 +71,24 @@ export type DnD5eIdentifiedInventoryItem = DnD5eStoredInventoryItem & { rowId: D
  * gets the `itemId`; `item` is absent for a deleted or out-of-campaign catalog item. `hidden`
  * marks a link that exists here but is hidden from players in this projection.
  */
-export type DnD5eInventoryItemLink = { name: string; source: string; hidden?: true };
+export type DnD5eInventoryItemLink = {
+  name: string;
+  source: string;
+  category?: string | null;
+  rarity?: ItemRarity;
+  hidden?: true;
+};
 
 /**
  * Read-only fields added by the server. Server reads always set `rowId`; it stays optional in this
  * general transport type so callers and fixtures that omit it still compile (the PC sheet uses
- * DnD5eIdentifiedInventoryEntry). `copy` and `coinTransfer` are server-owned: a write may echo
- * them, and they are ignored.
+ * DnD5eIdentifiedInventoryEntry). A write may echo server-owned `copy` state, which is ignored.
  */
 export type DnD5eInventoryEntry = DnD5eInventoryItem & {
   item?: DnD5eInventoryItemLink;
   /** GM only. The stored link belongs to another campaign. */
   catalogOutOfScope?: true;
   copy?: DnD5eInventoryCopyState;
-  coinTransfer?: DnD5eInventoryCoinTransfer;
 };
 
 /** A projected row whose identity is guaranteed (every server read). */
@@ -172,12 +175,41 @@ function validateWriteRow(row: string, raw: unknown): DnD5eInventoryItem {
 
   const { quantity, notes, itemId } = validateRowFields(row, raw);
   const rowId = validateRowId(row, raw.rowId);
+  let customMeta: Pick<DnD5eInventoryItem, "category" | "rarity" | "requiresAttunement" | "chargeCapacity"> = {};
+  if (itemId === undefined) {
+    const { category, rarity, requiresAttunement, chargeCapacity } = raw;
+    if (category !== undefined && category !== null && category !== "") {
+      if (typeof category !== "string" || !(ITEM_CATEGORIES as readonly string[]).includes(category)) {
+        throw new Error(`${row}: category must be a valid item category`);
+      }
+      customMeta = { ...customMeta, category: category as ItemCategory };
+    }
+    if (rarity !== undefined && rarity !== null && rarity !== "") {
+      if (typeof rarity !== "string" || !(ITEM_RARITIES as readonly string[]).includes(rarity)) {
+        throw new Error(`${row}: rarity must be a valid item rarity`);
+      }
+      customMeta = { ...customMeta, rarity: rarity as ItemRarity };
+    }
+    if (requiresAttunement !== undefined && requiresAttunement !== null) {
+      if (typeof requiresAttunement !== "boolean") {
+        throw new Error(`${row}: requiresAttunement must be true or false`);
+      }
+      if (requiresAttunement) customMeta = { ...customMeta, requiresAttunement: true };
+    }
+    if (chargeCapacity !== undefined && chargeCapacity !== null) {
+      if (typeof chargeCapacity !== "number" || !Number.isSafeInteger(chargeCapacity) || chargeCapacity < 1 || chargeCapacity > INVENTORY_LIMITS.charges) {
+        throw new Error(`${row}: chargeCapacity must be a whole number from 1 to ${INVENTORY_LIMITS.charges}`);
+      }
+      customMeta = { ...customMeta, chargeCapacity };
+    }
+  }
   return {
     name: trimmedName,
     quantity,
     ...(notes !== undefined ? { notes } : {}),
     ...(itemId !== undefined ? { itemId } : {}),
     ...(rowId !== undefined ? { rowId } : {}),
+    ...customMeta,
   };
 }
 
@@ -190,8 +222,8 @@ function validateList(value: unknown): unknown[] {
 /**
  * Validates an inventory list from a write body (PUT) and returns it normalized. Old
  * `{ name, quantity, notes? }` rows stay valid; `itemId` and `rowId` are optional, and one list may
- * name a row ID only once. Server-owned fields a client echoes from its read (`item`, `copy`,
- * `coinTransfer`, ...) are dropped. Whether a linked item exists, and whether a named row ID belongs
+ * name a row ID only once. Server-owned fields a client echoes from its read, such as `item` and
+ * `copy`, are dropped. Whether a linked item exists, and whether a named row ID belongs
  * to the stored list, are the server's checks. Throws an Error naming the row on a bad list.
  */
 export function validateInventory(value: unknown): DnD5eInventoryItem[] {
@@ -210,10 +242,8 @@ export function validateInventory(value: unknown): DnD5eInventoryItem[] {
 function validateCopyState(row: string, raw: unknown, quantity: number): DnD5eInventoryCopyState | undefined {
   if (raw === undefined || raw === null) return undefined;
   if (!isRecord(raw)) throw new Error(`${row}: copy state must be an object`);
-  const { equipped, attuned, charges, customAttunement } = raw;
-  for (const [field, flag] of [["equipped", equipped], ["attuned", attuned]] as const) {
-    if (flag !== undefined && typeof flag !== "boolean") throw new Error(`${row}: ${field} must be true or false`);
-  }
+  const { attuned, charges, customAttunement } = raw;
+  if (attuned !== undefined && typeof attuned !== "boolean") throw new Error(`${row}: attuned must be true or false`);
   let validCharges: DnD5eInventoryCopyState["charges"];
   if (charges !== undefined && charges !== null) {
     if (!isRecord(charges)) throw new Error(`${row}: charges must be an object`);
@@ -234,7 +264,6 @@ function validateCopyState(row: string, raw: unknown, quantity: number): DnD5eIn
     validCustom = { identity };
   }
   const state: DnD5eInventoryCopyState = {
-    ...(equipped === true ? { equipped: true as const } : {}),
     ...(attuned === true ? { attuned: true as const } : {}),
     ...(validCustom ? { customAttunement: validCustom } : {}),
     ...(validCharges ? { charges: validCharges } : {}),
@@ -244,22 +273,11 @@ function validateCopyState(row: string, raw: unknown, quantity: number): DnD5eIn
   return state;
 }
 
-function validateCoinTransfer(row: string, raw: unknown): DnD5eInventoryCoinTransfer | undefined {
-  if (raw === undefined || raw === null) return undefined;
-  if (!isRecord(raw)) throw new Error(`${row}: coinTransfer must be an object`);
-  const { denomination } = raw;
-  if (denomination === undefined || denomination === null) return {};
-  if (!(COIN_DENOMINATIONS as readonly unknown[]).includes(denomination)) {
-    throw new Error(`${row}: coinTransfer.denomination must be one of ${COIN_DENOMINATIONS.join(", ")}`);
-  }
-  return { denomination: denomination as DnD5eCoinDenomination };
-}
-
 /**
  * Validates a stored list (the dnd5e.entities.inventory column, or the server's own replacement for
  * it) and returns it normalized with its server-owned metadata. Unlike a write body, a stored list
- * keeps `copy` (only on a quantity-one row) and `coinTransfer`. Duplicate stored IDs are not an
- * error here; resolveInventoryRowIds gives each row a unique identity. Throws an Error naming the row.
+ * keeps `copy` on quantity-one rows. resolveInventoryRowIds gives each row a unique identity even
+ * when stored IDs repeat. Throws an Error naming the row.
  */
 export function validateStoredInventory(value: unknown): DnD5eStoredInventoryItem[] {
   return validateList(value).map((raw: unknown, index) => {
@@ -267,8 +285,7 @@ export function validateStoredInventory(value: unknown): DnD5eStoredInventoryIte
     const item = validateWriteRow(row, raw);
     const record = raw as Record<string, unknown>;
     const copy = validateCopyState(row, record.copy, item.quantity);
-    const coinTransfer = validateCoinTransfer(row, record.coinTransfer);
-    return { ...item, ...(copy ? { copy } : {}), ...(coinTransfer ? { coinTransfer } : {}) };
+    return { ...item, ...(copy ? { copy } : {}) };
   });
 }
 

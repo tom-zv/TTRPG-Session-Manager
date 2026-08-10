@@ -140,12 +140,12 @@ describe('legacy and linked rows', () => {
     const lantern = await createItem('Whispering Lantern');
     await replace({ items: [{ name: 'Old lamp', quantity: 1, itemId: lantern.id }, { name: 'Rope', quantity: 1 }] }).expect(200);
 
-    const linked = { name: 'Old lamp', quantity: 1, itemId: lantern.id, item: { name: 'Whispering Lantern', source: 'HB' } };
+    const linked = { name: 'Old lamp', quantity: 1, itemId: lantern.id, item: { name: 'Whispering Lantern', source: 'HB', category: 'wondrous item', rarity: 'rare' } };
     expect((await readBody(gm.token)).items).toEqual([linked, { name: 'Rope', quantity: 1 }]);
     expect((await readBody(player.token)).items).toEqual([linked, { name: 'Rope', quantity: 1 }]);
 
     await asToken(http.put(`/api/dnd5e/items/${lantern.id}`), gm.token).send(homebrew('Hushing Lantern')).expect(200);
-    expect((await readBody(player.token)).items[0]).toEqual({ ...linked, item: { name: 'Hushing Lantern', source: 'HB' } });
+    expect((await readBody(player.token)).items[0]).toEqual({ ...linked, item: { name: 'Hushing Lantern', source: 'HB', category: 'wondrous item', rarity: 'rare' } });
   });
 
   test('a link to a missing, deleted, family or group item is a 400 naming the row, and nothing is written', async () => {
@@ -175,7 +175,7 @@ describe('hidden and deleted catalog items', () => {
     expect(JSON.stringify(playerView)).not.toContain('Whispering');
     expect(JSON.stringify(playerView)).not.toContain('itemId');
     expect((await readBody(gm.token)).items).toEqual([
-      { name: 'Strange lamp', quantity: 2, notes: 'Warm', itemId: lantern.id, item: { name: 'Whispering Lantern', source: 'HB', hidden: true } },
+      { name: 'Strange lamp', quantity: 2, notes: 'Warm', itemId: lantern.id, item: { name: 'Whispering Lantern', source: 'HB', category: 'wondrous item', rarity: 'rare', hidden: true } },
     ]);
 
     await hide(lantern.id, false);
@@ -191,7 +191,7 @@ describe('hidden and deleted catalog items', () => {
 
     expect((await readBody(player.token)).items).toEqual([{ name: '+1 Longsword', quantity: 1 }]);
     expect((await readBody(gm.token)).items[0]).toEqual({
-      name: '+1 Longsword', quantity: 1, itemId: specific.id, item: { name: '+1 Longsword', source: 'DMG', hidden: true },
+      name: '+1 Longsword', quantity: 1, itemId: specific.id, item: { name: '+1 Longsword', source: 'DMG', ...(specific.category ? { category: specific.category } : {}), rarity: specific.rarity, hidden: true },
     });
   });
 
@@ -266,7 +266,7 @@ describe('appending a catalog item', () => {
 
     const response = await append({ itemId: lantern.id, quantity: 2, notes: ' Lit ' }).expect(201);
     const expected = {
-      items: [{ name: 'Rope', quantity: 1 }, { name: 'Whispering Lantern', quantity: 2, notes: 'Lit', itemId: lantern.id, item: { name: 'Whispering Lantern', source: 'HB' } }],
+      items: [{ name: 'Rope', quantity: 1 }, { name: 'Whispering Lantern', quantity: 2, notes: 'Lit', itemId: lantern.id, item: { name: 'Whispering Lantern', source: 'HB', category: 'wondrous item', rarity: 'rare' } }],
       revision: 2,
     };
     expect(plain(response.body as DnD5eInventory)).toEqual(expected);
@@ -456,8 +456,8 @@ describe('campaign-scoped catalog links', () => {
     const readIn = async (campaignId: number) =>
       withoutIds(((await asToken(http.get(`${url(bram.templateId)}?campaignId=${campaignId}`), player.token).expect(200)).body as DnD5eInventory).items);
     expect(await readIn(ashes.id)).toEqual([
-      { name: 'Old lamp', quantity: 1, itemId: lantern.id, item: { name: 'Whispering Lantern', source: 'HB' } },
-      { name: 'Small key', quantity: 1, notes: 'From the warden', itemId: ashenKey.id, item: { name: 'Ashen Key', source: 'HB' } },
+      { name: 'Old lamp', quantity: 1, itemId: lantern.id, item: { name: 'Whispering Lantern', source: 'HB', category: 'wondrous item', rarity: 'rare' } },
+      { name: 'Small key', quantity: 1, notes: 'From the warden', itemId: ashenKey.id, item: { name: 'Ashen Key', source: 'HB', category: 'wondrous item', rarity: 'rare' } },
     ]);
     expect(await readIn(brine.id)).toEqual([
       { name: 'Old lamp', quantity: 1 },
@@ -469,8 +469,8 @@ describe('campaign-scoped catalog links', () => {
       { name: 'Old lamp', quantity: 1, itemId: lantern.id },
       { name: 'Small key', quantity: 1, notes: 'From the warden', itemId: ashenKey.id },
     ];
-    const lamp = { name: 'Whispering Lantern', source: 'HB' };
-    const key = { name: 'Ashen Key', source: 'HB' };
+    const lamp = { name: 'Whispering Lantern', source: 'HB', category: 'wondrous item', rarity: 'rare' };
+    const key = { name: 'Ashen Key', source: 'HB', category: 'wondrous item', rarity: 'rare' };
     const inAshes = [{ ...rows[0], item: lamp }, { ...rows[1], item: key }];
     const inBrine = [{ ...rows[0], item: { ...lamp, hidden: true } }, { ...rows[1], catalogOutOfScope: true }];
     const gmRows = async (path: string) => withoutIds(((await asToken(http.get(path), gm.token).expect(200)).body as DnD5eInventory).items);
@@ -583,11 +583,9 @@ describe('row identity', () => {
     expect(await readBody(gm.token, mara.templateId)).toEqual({ revision: 3, items: [
       { name: 'Lute', quantity: 2 },
       { name: 'Coin purse', quantity: 1, notes: '12 gp' },
-      { name: 'Whispering Lantern', quantity: 1, itemId: lantern.id, item: { name: 'Whispering Lantern', source: 'HB' } },
+      { name: 'Whispering Lantern', quantity: 1, itemId: lantern.id, item: { name: 'Whispering Lantern', source: 'HB', category: 'wondrous item', rarity: 'rare' } },
     ] });
     expect(ids(await readIdentified(gm.token, mara.templateId))).toEqual(ids(read));
-    // A coin-like label is just a label: no transfer marker is projected from a name.
-    expect(read.items.some(row => 'coinTransfer' in row)).toBe(false);
   });
 });
 

@@ -127,7 +127,7 @@ describe('who can read and write a character sheet', () => {
     expect(sheet.calculated.skills.stealth.total).toBe(7);
     expect(sheet.vitals).toMatchObject({ currentHp: 20, maxHp: 20, tempHp: 0, conditions: [] });
     expect(sheet.context).toMatchObject({ campaignId: campaign.id, authority: { kind: 'persistent' }, capabilities: { editBuild: true } });
-    expect(sheet.context.capabilities.commands).toEqual(expect.arrayContaining(['setCharges', 'spendCharge', 'rest', 'transferCoin']));
+    expect(sheet.context.capabilities.commands).toEqual(expect.arrayContaining(['setCharges', 'spendCharge', 'rest']));
     expect((await read(gm.token)).entity.name).toBe('Lin');
 
     const npc = ((await asToken(http.post('/api/dnd5e/entities'), gm.token).send({
@@ -355,41 +355,9 @@ describe('play commands', () => {
     expect(await inventory()).toEqual({ items: [], revision: revision + 1 });
   });
 
-  test('a coin transfer moves gear and purse together, and a failure after the gear write stores neither', async () => {
-    const { owner, id, read, command, inventory, replaceInventory } = await setup();
-    await replaceInventory([{ name: 'Gold idol', quantity: 1 }, { name: 'Coin pouch', quantity: 10 }]);
-    // The marker is server-owned and has no HTTP producer yet: classify the row as a GM import would.
-    await dnd5ePool.execute(
-      "UPDATE dnd5e.entities SET inventory = JSON_SET(inventory, '$[1].coinTransfer', JSON_OBJECT('denomination', 'gp')) WHERE id = ?", [id]);
-    const { items: [idol, pouch] } = await inventory();
-    const transfer = async (rowId: string, amount: number, status: number) => {
-      const sheet = await read();
-      return (await command(owner.token, { kind: 'transferCoin', coin: 'gp', amount, rowId, expected: { play: sheet.revisions.play, inventory: sheet.revisions.inventory } })
-        .expect(status)).body as PcSheet & PcSheetConflict;
-    };
-
-    expect((await transfer(idol.rowId, 1, 409)).reason).toBe('eligibility');
-    const moved = await transfer(pouch.rowId, 4, 200);
-    expect(moved.play.coins.gp).toBe(4);
-    expect(moved.inventory.items.find(row => row.rowId === pouch.rowId)?.quantity).toBe(6);
-
-    const before = await read();
-    await dnd5ePool.query(`CREATE TRIGGER pc_sheet_write_fails BEFORE INSERT ON dnd5e.pc_sheets FOR EACH ROW
-      BEGIN IF NEW.entity_id = ${id} THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'injected'; END IF; END`);
-    try {
-      await transfer(pouch.rowId, 2, 500);
-    } finally {
-      await dnd5ePool.query('DROP TRIGGER IF EXISTS pc_sheet_write_fails');
-    }
-    const after = await read();
-    expect(after.revisions).toEqual(before.revisions);
-    expect(after.play.coins.gp).toBe(4);
-    expect(after.inventory.items.find(row => row.rowId === pouch.rowId)?.quantity).toBe(6);
-  });
-
   test('gear commands split a tracked copy out of a stack, keep custom attunement server-owned, and set charges within capacity', async () => {
     const { http, gm, owner, id, campaign, read, command, inventory, replaceInventory } = await setup();
-    await replaceInventory([{ name: 'Lucky charm', quantity: 2 }]);
+    await replaceInventory([{ name: 'Lucky charm', quantity: 2, requiresAttunement: true }]);
     const { items: [stack] } = await inventory();
     const gear = async (body: Record<string, unknown>, status = 200) => {
       const sheet = await read();
@@ -427,7 +395,7 @@ describe('play commands', () => {
     expect((await charges({ kind: 'spendCharge', amount: 2 }, 409)).reason).toBe('resource');
     await charges({ kind: 'setCharges', current: 4 }, 400);
     await charges({ kind: 'setCharges', current: 3 });
-    expect((await inventory()).items.find(row => row.rowId === wandRow.rowId)?.copy).toEqual({ charges: { current: 3, max: 3 } });
+    expect((await inventory()).items.find(row => row.rowId === wandRow.rowId)?.copy).toBeUndefined();
   });
 
   test("a player's conflict carries only what their read shows", async () => {

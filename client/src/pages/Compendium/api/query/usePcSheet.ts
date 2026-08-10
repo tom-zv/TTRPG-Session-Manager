@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { CancelledError, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { PcBuildSave, PcInventoryRow, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eInventory, DnD5eInventoryEntry } from "shared/domain/encounters/dnd5e/inventory.js";
 import { calculatePcSheet } from "shared/domain/encounters/dnd5e/pcSheet.js";
@@ -90,6 +90,32 @@ function unavailable(client: QueryClient, scope: SheetScope) {
   void client.invalidateQueries({ queryKey: MY_CHARACTER_KEYS.list(scope.viewer.userId, scope.viewer.campaignId) });
 }
 
+/**
+ * Refetch until a read started by this call, or one that replaced it, has landed. A write's own answer
+ * usually races the change signal it caused: each cancels the other's read, and a cancelled read
+ * puts the query back to its invalidated state. Only a sheet with no mounted reader is inactive.
+ */
+async function rereadSheet(client: QueryClient, key: ReturnType<typeof PC_SHEET_KEYS.detail>, superseded: () => boolean) {
+  const filter = { queryKey: key, exact: true };
+  let read = () => client.invalidateQueries(filter, { throwOnError: true });
+  for (;;) {
+    try {
+      await read();
+    } catch (error) {
+      if (!(error instanceof CancelledError)) throw error;
+    }
+    if (superseded()) return;
+    const query = client.getQueryCache().find(filter);
+    // A cancelled first read has no data yet, and may not be marked invalidated.
+    if (query && query.state.data !== undefined && !query.state.isInvalidated) return;
+    if (!query?.isActive()) throw new Error("The character sheet is not active.");
+    // A paused read resolves at once, so looping on it would never yield.
+    if (query.state.fetchStatus === "paused") throw new Error("The character sheet cannot refresh while offline.");
+    // Join the read that replaced this one; start one only if nothing did.
+    read = () => client.refetchQueries({ ...filter, type: "active" }, { throwOnError: true, cancelRefetch: false });
+  }
+}
+
 /** Refresh after a sheet signal or reconnect. Cancellation precedes the authorized read. */
 export async function refreshPcSheet(client: QueryClient, viewer: SheetViewer, entityId: number): Promise<void> {
   const key = PC_SHEET_KEYS.detail(viewer, entityId);
@@ -106,9 +132,8 @@ export async function refreshPcSheet(client: QueryClient, viewer: SheetViewer, e
   try {
     await client.cancelQueries({ queryKey: key, exact: true });
     if (pending.get(id) !== barrier) return;
-    await client.invalidateQueries({ queryKey: key, exact: true }, { throwOnError: true });
+    await rereadSheet(client, key, () => pending.get(id) !== barrier);
     if (pending.get(id) !== barrier) return;
-    if (client.getQueryState(key)?.isInvalidated) throw new Error("The character sheet is not active.");
     if (barrier.count === 1) barrier.failed = false;
   } catch (error) {
     barrier.failed = true;

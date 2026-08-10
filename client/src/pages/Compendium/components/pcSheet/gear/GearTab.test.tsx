@@ -1,13 +1,19 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
+import { http } from "msw";
 import { useEffect, useState } from "react";
 import { userEvent } from "@testing-library/user-event";
-import { beforeEach, describe, expect, test } from "vitest";
-import type { PcSheet } from "shared/DTO/pcSheets/types.js";
+import { beforeEach, describe, expect, test, vi } from "vitest";
+import type { ItemListResult, ItemSummary } from "shared/domain/dnd5e/item.js";
+import type { DnD5eInventoryReplacement } from "shared/domain/encounters/dnd5e/inventory.js";
+import type { PcInventoryRow, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
+import { json } from "src/test/msw/handlers.js";
+import { server } from "src/test/msw/server.js";
+import { InventoryConflictError } from "../../../api/inventoryApi.js";
 import { attunementFullNeris, GEAR_IDS, gearHeavyNeris, readOnlyContext, reprojectSheet } from "../testSupport/fixtures.js";
 import { PcSheetAdapterContext, type PcSheetAdapter } from "../adapter.js";
 import { renderSheet } from "../testSupport/renderSheet.js";
-import { GearTab, type GearTabProps } from "./GearTab.js";
+import { GearTab, type GearInventoryEdit, type GearTabProps } from "./GearTab.js";
 
 beforeEach(() => {
   installMatchMedia(1280);
@@ -15,12 +21,15 @@ beforeEach(() => {
 });
 
 function renderGear(sheet: PcSheet = gearHeavyNeris, props: Partial<GearTabProps> = {}) {
-  return renderSheet(<GearTab layout="wide" {...props} />, { sheet });
+  return renderSheet(<GearTab layout="wide" {...props} />, {
+    sheet,
+    providers: { user: { id: 1, username: "gm", isGm: true, createdAt: "", lastLogin: "" } },
+  });
 }
 
 const purse = () => screen.getByRole("region", { name: "Purse" });
-const carried = () => screen.getByRole("region", { name: "Carried" });
-const row = (name: string) => within(carried()).getByText(name, { selector: "span" }).closest("li") as HTMLElement;
+const inventory = () => screen.getByRole("region", { name: "Inventory" });
+const row = (name: string) => within(inventory()).getByText(name, { selector: "span" }).closest("li") as HTMLElement;
 
 async function openCoin(user: ReturnType<typeof userEvent.setup>, name: RegExp, amount: string) {
   await user.click(within(purse()).getByRole("button", { name }));
@@ -33,6 +42,19 @@ async function openCoin(user: ReturnType<typeof userEvent.setup>, name: RegExp, 
 async function chooseAction(user: ReturnType<typeof userEvent.setup>, item: string, action: string) {
   await user.click(within(row(item)).getByRole("button", { name: `More actions for ${item}` }));
   await user.click(screen.getByRole("menuitem", { name: action }));
+}
+
+async function chooseViewOption(user: ReturnType<typeof userEvent.setup>, label: string) {
+  await user.click(within(inventory()).getByRole("button", { name: /^Gear view:/ }));
+  await user.click(screen.getByRole("menuitem", { name: label }));
+}
+
+function makeInventoryEdit(save: GearInventoryEdit["save"] = vi.fn(async () => undefined)): GearInventoryEdit {
+  return {
+    viewer: { userId: 1, isGm: true, campaignId: 1 },
+    pending: false,
+    save,
+  };
 }
 
 describe("Purse", () => {
@@ -135,85 +157,125 @@ describe("Attunement", () => {
   });
 });
 
-describe("Carried rows", () => {
-  test("search and filter chips narrow the carried list", async () => {
+describe("Inventory rows", () => {
+  test("search and eye menu filters narrow the inventory list", async () => {
     const user = userEvent.setup();
     renderGear();
-    const names = () => within(carried()).getAllByRole("listitem").map(item => item.querySelector("span")?.textContent);
-    await user.click(within(carried()).getByRole("button", { name: "Attuned" }));
+    const names = () => within(inventory()).getAllByRole("listitem").map(item => item.querySelector("span")?.textContent);
+    await chooseViewOption(user, "Attuned");
     expect(names()).toEqual(["Cloak of Protection", "Ring of Warmth"]);
-    await user.click(within(carried()).getByRole("button", { name: "Charged" }));
+    await chooseViewOption(user, "Charged");
     expect(names()).toEqual(["Wand of Magic Missiles"]);
-    await user.click(within(carried()).getByRole("button", { name: "Equipped" }));
-    expect(names()).toEqual(["Cloak of Protection"]);
-    await user.click(within(carried()).getByRole("button", { name: "All" }));
-    await user.type(within(carried()).getByRole("searchbox", { name: "Search carried items" }), "gold");
+    await chooseViewOption(user, "Attunable");
+    expect(names()).toEqual(["Bracers of Archery", "Cloak of Protection", "Ring of Warmth"]);
+    await user.click(within(inventory()).getByRole("button", { name: "Clear Attunable filter" }));
+    await user.type(within(inventory()).getByRole("searchbox", { name: "Search inventory" }), "gold");
     expect(names()).toEqual(["Gold idol", "Pouch of gold coins"]);
-    await user.type(within(carried()).getByRole("searchbox"), "zzz");
-    expect(within(carried()).getByText("No carried items match.")).toBeInTheDocument();
+    await user.type(within(inventory()).getByRole("searchbox"), "zzz");
+    expect(within(inventory()).getByText("No items match.")).toBeInTheDocument();
   });
 
-  test("Equip stays a visible one-click toggle while secondary actions live in the row menu", async () => {
+  test("groups items by type by default, switches to rarity and ungrouped, and groups classified custom items alongside catalog items", async () => {
     const user = userEvent.setup();
-    const { recorder } = renderGear();
-    expect(within(row("Potion of Healing")).queryByRole("button", { name: /Consume/ })).not.toBeInTheDocument();
-    await user.click(within(row("Bracers of Archery")).getByRole("button", { name: "Equip Bracers of Archery" }));
-    expect(recorder.runs).toEqual([{ kind: "equip", rowId: GEAR_IDS.bracers, equipped: true, expected: { inventory: gearHeavyNeris.inventory.revision } }]);
-    expect(await within(row("Bracers of Archery")).findByRole("button", { name: "Unequip Bracers of Archery" })).toBeInTheDocument();
+    const mixed: PcInventoryRow[] = [
+      { rowId: "r-bow", name: "Longbow", quantity: 1, itemId: 59, item: { name: "Longbow", source: "XPHB", category: "ranged weapon", rarity: "none" } },
+      { rowId: "r-armor", name: "Studded Leather", quantity: 1, itemId: 100, item: { name: "Studded Leather", source: "XPHB", category: "light armor", rarity: "none" } },
+      { rowId: "r-potion", name: "Potion of Healing", quantity: 2, itemId: 1258, item: { name: "Potion of Healing", source: "XPHB", category: "potion", rarity: "common" } },
+      { rowId: "r-ring", name: "Ring of Protection", quantity: 1, itemId: 500, item: { name: "Ring of Protection", source: "XDMG", category: "ring", rarity: "rare" }, attunement: {} },
+      { rowId: "r-custom-magic", name: "Sunblade", quantity: 1, category: "melee weapon", rarity: "rare", requiresAttunement: true },
+      { rowId: "r-custom", name: "Grandfather's Compass", quantity: 1 },
+    ];
+    renderGear(reprojectSheet(gearHeavyNeris, { inventory: mixed }));
+    const headings = () => within(inventory()).queryAllByRole("heading", { level: 4 }).map(h => h.textContent);
+    expect(headings()).toEqual(["Weapons & ammo", "Armor & shields", "Magic & wondrous", "Consumables", "Custom & unclassified"]);
+
+    await chooseViewOption(user, "By rarity");
+    expect(headings()).toEqual(["Rare", "Common", "Mundane", "Custom & unclassified"]);
+
+    await chooseViewOption(user, "Ungrouped");
+    expect(headings()).toEqual([]);
   });
 
-  test("only a row carrying the server's coin marker offers Transfer to purse, never one named like money", async () => {
+  test("offers Attune only for explicitly eligible items (catalog, optional attunement, and flagged custom items)", async () => {
     const user = userEvent.setup();
-    const { recorder } = renderGear();
-    await user.click(within(row("Gold idol")).getByRole("button", { name: "More actions for Gold idol" }));
-    expect(screen.queryByRole("menuitem", { name: /Transfer/ })).not.toBeInTheDocument();
+    const items: PcInventoryRow[] = [
+      { rowId: "r-sword", name: "Longsword", quantity: 1, itemId: 1, item: { name: "Longsword", source: "XPHB", category: "melee weapon", rarity: "none" } },
+      { rowId: "r-staff", name: "Staff of Power", quantity: 1, itemId: 2, item: { name: "Staff of Power", source: "XDMG", category: "staff", rarity: "very rare" }, attunement: { prerequisite: "by a sorcerer, warlock, or wizard" } },
+      { rowId: "r-gem", name: "Spell Gem (Amber)", quantity: 1, itemId: 1608, item: { name: "Spell Gem (Amber)", source: "OotA", category: "wondrous item", rarity: "very rare" }, attunement: { optional: true } },
+      { rowId: "r-custom-attune", name: "Heirloom Amulet", quantity: 1, requiresAttunement: true },
+      { rowId: "r-custom", name: "Lucky Pebble", quantity: 1 },
+      { rowId: "r-redacted-attuned", name: "Mysterious Ring", quantity: 1, copy: { attuned: true } },
+    ];
+    const { recorder } = renderGear(reprojectSheet(gearHeavyNeris, { inventory: items }));
+
+    // Ordinary catalog item and plain custom item do not offer Attune.
+    await user.click(within(row("Longsword")).getByRole("button", { name: "More actions for Longsword" }));
+    expect(screen.queryByRole("menuitem", { name: "Attune" })).not.toBeInTheDocument();
     await user.keyboard("{Escape}");
-    await chooseAction(user, "Pouch of gold coins", "Transfer to purse");
-    const form = screen.getByRole("form", { name: "Transfer Pouch of gold coins to purse" });
-    expect(within(form).getByRole("combobox", { name: "Denomination" })).toBeDisabled();
-    const amount = within(form).getByRole("spinbutton", { name: "Coins to move" });
-    expect(amount).toHaveFocus();
-    await user.clear(amount);
-    await user.type(amount, "5");
-    await user.click(within(form).getByRole("button", { name: "Move to purse" }));
+
+    await user.click(within(row("Lucky Pebble")).getByRole("button", { name: "More actions for Lucky Pebble" }));
+    expect(screen.queryByRole("menuitem", { name: "Attune" })).not.toBeInTheDocument();
+    await user.keyboard("{Escape}");
+
+    // Optional attunement catalog item and flagged custom item both offer Attune.
+    expect(within(row("Spell Gem (Amber)")).getByText("Attunable (opt.)")).toBeInTheDocument();
+    expect(within(row("Heirloom Amulet")).getByText("Attunable")).toBeInTheDocument();
+    await user.click(within(row("Heirloom Amulet")).getByRole("button", { name: "More actions for Heirloom Amulet" }));
+    expect(screen.getByRole("menuitem", { name: "Attune" })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+
+    // Already-attuned redacted/custom item keeps End attunement reachable.
+    await user.click(within(row("Mysterious Ring")).getByRole("button", { name: "More actions for Mysterious Ring" }));
+    expect(screen.getByRole("menuitem", { name: "End attunement" })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+
+    // Eligible catalog item shows Attunable badge and requires confirming its prerequisite text.
+    expect(within(row("Staff of Power")).getByText("Attunable")).toBeInTheDocument();
+    await chooseAction(user, "Staff of Power", "Attune");
+    const form = screen.getByRole("form", { name: "Attune to Staff of Power" });
+    await user.click(within(form).getByRole("checkbox", { name: "Finished a short rest focused on the item" }));
+    expect(within(form).getByRole("button", { name: "Confirm attunement" })).toBeDisabled();
+    await user.click(within(form).getByRole("checkbox", { name: "Meets prerequisite (by a sorcerer, warlock, or wizard)" }));
+    await user.click(within(form).getByRole("button", { name: "Confirm attunement" }));
     expect(recorder.runs).toEqual([{
-      kind: "transferCoin", rowId: GEAR_IDS.goldPouch, coin: "gp", amount: 5,
-      expected: { play: gearHeavyNeris.revisions.play, inventory: gearHeavyNeris.inventory.revision },
+      kind: "attune",
+      rowId: "r-staff",
+      completedRest: true,
+      prerequisiteMet: true,
+      expected: { build: gearHeavyNeris.revisions.build, inventory: gearHeavyNeris.inventory.revision },
     }]);
-    expect(await within(purse()).findByRole("button", { name: /Gold: 79 GP/ })).toBeInTheDocument();
   });
 
-  test.each([["Cancel", 0], ["a partial transfer", 1]])("closing the Transfer form by keyboard (%s) returns focus to the row's menu trigger", async (how, runs) => {
+  test("shows full stepper only when quantity > 1, compact ×1 pill on consumables/ammo at 1, and no quantity noise on ordinary equipment at 1", async () => {
     const user = userEvent.setup();
-    const { recorder } = renderGear();
-    const trigger = within(row("Pouch of gold coins")).getByRole("button", { name: "More actions for Pouch of gold coins" });
-    trigger.focus();
-    await user.keyboard("{Enter}");
-    await user.keyboard("{End}");
-    expect(screen.getByRole("menuitem", { name: "Transfer to purse" })).toHaveFocus();
-    await user.keyboard("{Enter}");
-    const form = screen.getByRole("form", { name: "Transfer Pouch of gold coins to purse" });
-    const amount = within(form).getByRole("spinbutton", { name: "Coins to move" });
-    expect(amount).toHaveFocus();
-    await user.clear(amount);
-    // Cancel: Tab past Move to purse to Cancel and press it. Transfer: Enter submits 5 GP.
-    await user.type(amount, how === "Cancel" ? "5{Tab}{Tab}{Enter}" : "5{Enter}");
-    await waitFor(() => expect(screen.queryByRole("form", { name: /Transfer/ })).not.toBeInTheDocument());
-    expect(within(row("Pouch of gold coins")).getByRole("button", { name: "More actions for Pouch of gold coins" })).toHaveFocus();
-    expect(recorder.runs).toHaveLength(runs);
-    expect(within(purse()).getByRole("button", { name: runs ? /Gold: 79 GP/ : /Gold: 74 GP/ })).toBeInTheDocument();
+    const items: PcInventoryRow[] = [
+      { rowId: "r-arrows", name: "Arrow", quantity: 20, itemId: 3, item: { name: "Arrow", source: "XPHB", category: "ammunition", rarity: "none" } },
+      { rowId: "r-potion", name: "Potion of Healing", quantity: 1, itemId: 1258, item: { name: "Potion of Healing", source: "XPHB", category: "potion", rarity: "common" } },
+      { rowId: "r-sword", name: "Longsword", quantity: 1, itemId: 1, item: { name: "Longsword", source: "XPHB", category: "melee weapon", rarity: "none" } },
+    ];
+    renderGear(reprojectSheet(gearHeavyNeris, { inventory: items }), { inventoryEdit: makeInventoryEdit() });
+
+    // Quantity > 1 gets full stepper (− / 20 / +).
+    expect(within(row("Arrow")).getByRole("button", { name: "Increase Arrow quantity" })).toBeInTheDocument();
+    expect(within(row("Arrow")).getByRole("button", { name: "Decrease Arrow quantity" })).toBeInTheDocument();
+
+    // Consumable at 1 gets compact clickable ×1 pill (not the full stepper).
+    expect(within(row("Potion of Healing")).queryByRole("button", { name: /Increase/ })).not.toBeInTheDocument();
+    const pill = within(row("Potion of Healing")).getByRole("button", { name: "Edit quantity for Potion of Healing (currently 1)" });
+    expect(pill).toHaveTextContent("×1");
+    await user.click(pill);
+    expect(within(screen.getByRole("form", { name: "Edit Potion of Healing" })).getByRole("spinbutton", { name: "Qty" })).toHaveFocus();
+
+    // Ordinary equipment at 1 shows no inline quantity control.
+    expect(within(row("Longsword")).queryByRole("button", { name: /quantity/i })).not.toBeInTheDocument();
   });
 
-  test("transferring a whole row by keyboard moves focus to the carried search when the row disappears", async () => {
+  test("consuming the last copy moves focus to the inventory search when the row disappears", async () => {
     const user = userEvent.setup();
     renderGear();
-    await chooseAction(user, "Pouch of gold coins", "Transfer to purse");
-    const amount = screen.getByRole("spinbutton", { name: "Coins to move" });
-    expect(amount).toHaveValue(20);
-    await user.type(amount, "{Enter}");
-    expect(await within(purse()).findByRole("button", { name: /Gold: 94 GP/ })).toBeInTheDocument();
-    expect(within(carried()).queryByText("Pouch of gold coins")).not.toBeInTheDocument();
-    await waitFor(() => expect(screen.getByRole("searchbox", { name: "Search carried items" })).toHaveFocus());
+    await chooseAction(user, "Gold idol", "Consume one");
+    expect(within(inventory()).queryByText("Gold idol")).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("searchbox", { name: "Search inventory" })).toHaveFocus());
   });
 
   test("Consume one from the menu sends one command naming the row and the inventory revision", async () => {
@@ -267,30 +329,242 @@ describe("Carried rows", () => {
     expect(recorder.runs).toEqual([{ kind: "spendCharge", rowId: GEAR_IDS.wand, amount: 1, expected: { inventory: gearHeavyNeris.inventory.revision } }]);
   });
 
-  test("Edit inventory replaces the read-only list with the host editor until Done editing", async () => {
+  test("in-place stepper, quick quantity/notes edit, custom item metadata, remove and conflict handling reuse inventory saves", async () => {
     const user = userEvent.setup();
-    const { unmount } = renderGear();
+    const saves: DnD5eInventoryReplacement[] = [];
+    const save = vi.fn(async (replacement: DnD5eInventoryReplacement) => {
+      saves.push(replacement);
+    });
+    renderGear(gearHeavyNeris, { inventoryEdit: makeInventoryEdit(save) });
+
+    // No separate Edit inventory mode button and no Equip button.
     expect(screen.queryByRole("button", { name: "Edit inventory" })).not.toBeInTheDocument();
-    unmount();
-    renderGear(gearHeavyNeris, { inventoryEditor: <p>Host inventory editor</p> });
-    await user.click(screen.getByRole("button", { name: "Edit inventory" }));
-    expect(within(carried()).getByText("Host inventory editor")).toBeInTheDocument();
-    expect(within(carried()).queryByText("Potion of Healing")).not.toBeInTheDocument();
-    expect(within(carried()).queryByRole("list")).not.toBeInTheDocument();
-    const done = screen.getByRole("button", { name: "Done editing" });
-    expect(done).toHaveFocus();
-    await user.click(done);
-    expect(screen.queryByText("Host inventory editor")).not.toBeInTheDocument();
-    expect(within(carried()).getByText("Potion of Healing")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Edit inventory" })).toHaveFocus();
+    expect(screen.queryByRole("button", { name: /^(Un)?[Ee]quip / })).not.toBeInTheDocument();
+
+    // Direct +1 stepper click on Potion of Healing.
+    await user.click(within(row("Potion of Healing")).getByRole("button", { name: "Increase Potion of Healing quantity" }));
+    expect(saves).toHaveLength(1);
+    expect(saves[0].expectedRevision).toBe(gearHeavyNeris.inventory.revision);
+    expect(saves[0].items.find(i => i.rowId === GEAR_IDS.potion)?.quantity).toBe(4);
+
+    // Quick quantity edit by clicking the stepper value on Potion of Healing.
+    await user.click(within(row("Potion of Healing")).getByRole("button", { name: /Edit quantity for Potion of Healing/ }));
+    const editForm = screen.getByRole("form", { name: "Edit Potion of Healing" });
+    const qtyInput = within(editForm).getByRole("spinbutton", { name: "Qty" });
+    expect(qtyInput).toHaveFocus();
+    await user.clear(qtyInput);
+    await user.type(qtyInput, "5");
+    await user.click(within(editForm).getByRole("button", { name: "Save" }));
+    expect(saves).toHaveLength(2);
+    expect(saves[1].items.find(i => i.rowId === GEAR_IDS.potion)?.quantity).toBe(5);
+
+    // Quick notes edit by clicking notes on Gold idol.
+    await user.click(within(row("Gold idol")).getByRole("button", { name: "Edit notes for Gold idol" }));
+    const notesForm = screen.getByRole("form", { name: "Edit Gold idol" });
+    const notesInput = within(notesForm).getByRole("textbox", { name: "Notes" });
+    expect(notesInput).toHaveFocus();
+    await user.clear(notesInput);
+    await user.type(notesInput, "Appraised at 250 gp");
+    await user.click(within(notesForm).getByRole("button", { name: "Save" }));
+    expect(saves).toHaveLength(3);
+    expect(saves[2].items.find(i => i.rowId === GEAR_IDS.goldIdol)?.notes).toBe("Appraised at 250 gp");
+
+    // Tracked copy hides Consume one but keeps Remove item available.
+    await user.click(within(row("Cloak of Protection")).getByRole("button", { name: "More actions for Cloak of Protection" }));
+    expect(screen.queryByRole("menuitem", { name: "Consume one" })).not.toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "Remove item" })).not.toHaveAttribute("aria-disabled", "true");
+    await user.keyboard("{Escape}");
+
+    // Untracked item can be removed directly.
+    await chooseAction(user, "Gold idol", "Remove item");
+    expect(saves).toHaveLength(4);
+    expect(saves[3].items.some(i => i.rowId === GEAR_IDS.goldIdol)).toBe(false);
+
+    // Add custom item inline with catalog-aligned metadata (category, rarity, requiresAttunement).
+    await user.click(within(inventory()).getByRole("button", { name: "Add item" }));
+    await user.click(screen.getByRole("tab", { name: "Custom item" }));
+    const addForm = screen.getByRole("form", { name: "Add custom item" });
+    await user.type(within(addForm).getByRole("textbox", { name: "Name" }), "Sunblade");
+    await user.selectOptions(within(addForm).getByRole("combobox", { name: "Category" }), "melee weapon");
+    await user.selectOptions(within(addForm).getByRole("combobox", { name: "Rarity" }), "rare");
+    await user.click(within(addForm).getByRole("checkbox", { name: "Requires attunement" }));
+    await user.click(within(addForm).getByRole("button", { name: "Add item" }));
+    expect(saves).toHaveLength(5);
+    expect(saves[4].items.at(-1)).toEqual({
+      name: "Sunblade",
+      quantity: 1,
+      category: "melee weapon",
+      rarity: "rare",
+      requiresAttunement: true,
+    });
+
+    // 409 conflict surfaces an alert without silently overwriting.
+    save.mockRejectedValueOnce(new InventoryConflictError({ message: "Inventory changed.", items: [], revision: gearHeavyNeris.inventory.revision + 1 }));
+    await chooseAction(user, "Potion of Healing", "Remove item");
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Inventory changed elsewhere/);
+  });
+
+  test("editing an item modifies the row in place with live Name, Notes, Qty, detach link, and custom metadata without expanding across columns", async () => {
+    const user = userEvent.setup();
+    const saves: DnD5eInventoryReplacement[] = [];
+    const save = vi.fn(async (replacement: DnD5eInventoryReplacement) => {
+      saves.push(replacement);
+    });
+    const potion: PcInventoryRow = {
+      rowId: "r-potion",
+      name: "Potion of Healing",
+      quantity: 2,
+      notes: "Belt pouch",
+      itemId: 1258,
+      item: { name: "Potion of Healing", source: "XPHB", category: "potion", rarity: "common" },
+    };
+    renderGear(reprojectSheet(gearHeavyNeris, { inventory: [potion] }), { inventoryEdit: makeInventoryEdit(save) });
+
+    const listItem = row("Potion of Healing");
+    await chooseAction(user, "Potion of Healing", "Edit item");
+
+    // Stays in its grid cell (no data-expanded jump) and swaps the view row to edit controls.
+    expect(listItem).not.toHaveAttribute("data-expanded");
+    expect(listItem).toHaveAttribute("data-editing", "true");
+    expect(within(listItem).queryByRole("button", { name: "More actions for Potion of Healing" })).not.toBeInTheDocument();
+
+    const form = within(listItem).getByRole("form", { name: "Edit Potion of Healing" });
+    const nameInput = within(form).getByRole("textbox", { name: "Name" });
+    expect(nameInput).toHaveFocus();
+
+    // Edit Name and Notes directly in place.
+    await user.clear(nameInput);
+    await user.type(nameInput, "Elixir of Vigor");
+    const notesInput = within(form).getByRole("textbox", { name: "Notes" });
+    await user.clear(notesInput);
+    await user.type(notesInput, "Brewed in Baldur's Gate");
+
+    // Small linked chip shows the catalog link; detaching reveals inline custom metadata controls.
+    expect(within(form).getByRole("button", { name: /Change catalog link \(Potion of Healing \(XPHB\)\)/ })).toBeInTheDocument();
+    await user.click(within(form).getByRole("button", { name: "Detach catalog link" }));
+    expect(within(form).getByRole("button", { name: "Link catalog item" })).toBeInTheDocument();
+
+    await user.selectOptions(within(form).getByRole("combobox", { name: "Category" }), "potion");
+    await user.selectOptions(within(form).getByRole("combobox", { name: "Rarity" }), "uncommon");
+    await user.type(within(form).getByRole("spinbutton", { name: "Max charges" }), "3");
+    const attunableToggle = within(form).getByRole("button", { name: "Requires attunement" });
+    expect(attunableToggle).toHaveAttribute("aria-pressed", "false");
+    await user.click(attunableToggle);
+    expect(attunableToggle).toHaveAttribute("aria-pressed", "true");
+
+    await user.click(within(form).getByRole("button", { name: "Save" }));
+    expect(saves).toHaveLength(1);
+    expect(saves[0].items).toEqual([{
+      rowId: "r-potion",
+      name: "Elixir of Vigor",
+      quantity: 2,
+      notes: "Brewed in Baldur's Gate",
+      category: "potion",
+      rarity: "uncommon",
+      requiresAttunement: true,
+      chargeCapacity: 3,
+    }]);
+  });
+
+  test("linking a catalog item opens an anchored popover picker; Escape closes the picker first, then cancels row edit", async () => {
+    const user = userEvent.setup();
+    const saves: DnD5eInventoryReplacement[] = [];
+    const save = vi.fn(async (replacement: DnD5eInventoryReplacement) => {
+      saves.push(replacement);
+    });
+    const catalogSword: ItemSummary = {
+      id: 42,
+      name: "Longsword",
+      source: "XPHB",
+      aliases: [],
+      kind: "concrete",
+      category: "melee weapon",
+      rarity: "none",
+      requiresAttunement: false,
+      origin: "imported",
+    };
+    server.use(
+      http.get("/api/dnd5e/items", () => {
+        const result: ItemListResult = {
+          items: [catalogSword],
+          total: 1,
+          offset: 0,
+          limit: 50,
+          facets: { kinds: [], categories: [], origins: [], rarities: [], sources: [] },
+        };
+        return json(result);
+      }),
+    );
+
+    renderGear(gearHeavyNeris, { inventoryEdit: makeInventoryEdit(save) });
+    const listItem = row("Gold idol");
+    await chooseAction(user, "Gold idol", "Edit item");
+
+    const linkTrigger = within(listItem).getByRole("button", { name: "Link catalog item" });
+    await user.click(linkTrigger);
+
+    // Picker opens in a portaled dialog anchored outside the row so it never stretches the list.
+    const dialog = screen.getByRole("dialog", { name: "Choose a catalog item for Gold idol" });
+    expect(listItem).not.toContainElement(dialog);
+
+    // First Escape closes only the picker popover and keeps row edit open.
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(within(listItem).getByRole("form", { name: "Edit Gold idol" })).toBeInTheDocument();
+    expect(linkTrigger).toHaveFocus();
+
+    // Pick a catalog item to link the row, then save.
+    await user.click(linkTrigger);
+    const search = within(screen.getByRole("dialog")).getByRole("searchbox", { name: "Search the item catalog" });
+    await user.type(search, "Longsword");
+    await user.click(await within(screen.getByRole("dialog")).findByRole("button", { name: /Longsword/ }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(within(listItem).getByRole("button", { name: /Change catalog link \(Longsword \(XPHB\)\)/ })).toBeInTheDocument();
+    expect(within(listItem).queryByRole("combobox", { name: "Category" })).not.toBeInTheDocument();
+
+    await user.click(within(listItem).getByRole("button", { name: "Save" }));
+    expect(saves).toHaveLength(1);
+    expect(saves[0].items.find(entry => entry.rowId === GEAR_IDS.goldIdol)?.itemId).toBe(42);
+
+    // Opening edit mode and pressing Escape without the picker open cancels and restores menu focus.
+    await chooseAction(user, "Gold idol", "Edit item");
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("form", { name: "Edit Gold idol" })).not.toBeInTheDocument();
+    expect(within(row("Gold idol")).getByRole("button", { name: "More actions for Gold idol" })).toHaveFocus();
+  });
+
+  test("tracked copies keep quantity and catalog link fixed during in-place editing while allowing name and notes edits", async () => {
+    const user = userEvent.setup();
+    const saves: DnD5eInventoryReplacement[] = [];
+    const save = vi.fn(async (replacement: DnD5eInventoryReplacement) => {
+      saves.push(replacement);
+    });
+    renderGear(gearHeavyNeris, { inventoryEdit: makeInventoryEdit(save) });
+
+    const cloakRow = row("Cloak of Protection");
+    await chooseAction(user, "Cloak of Protection", "Edit item");
+    const form = within(cloakRow).getByRole("form", { name: "Edit Cloak of Protection" });
+    expect(within(form).queryByRole("spinbutton", { name: "Qty" })).not.toBeInTheDocument();
+    expect(within(form).queryByRole("button", { name: /Change catalog link/ })).not.toBeInTheDocument();
+    expect(within(form).queryByRole("button", { name: "Detach catalog link" })).not.toBeInTheDocument();
+
+    const notesInput = within(form).getByRole("textbox", { name: "Notes" });
+    await user.type(notesInput, "Worn over armor{Enter}");
+    expect(saves).toHaveLength(1);
+    expect(saves[0].items.find(entry => entry.rowId === GEAR_IDS.cloak)).toMatchObject({
+      rowId: GEAR_IDS.cloak,
+      name: "Cloak of Protection",
+      quantity: 1,
+      notes: "Worn over armor",
+    });
   });
 
   test("a viewer without commands sees the gear without any actions", () => {
     renderGear(reprojectSheet(gearHeavyNeris, { context: readOnlyContext() }));
     expect(purse()).toHaveTextContent("94.92 GP equivalent");
     expect(within(purse()).queryByRole("button")).not.toBeInTheDocument();
-    expect(within(carried()).queryByRole("button", { name: /^(Un)?[Ee]quip |More actions/ })).not.toBeInTheDocument();
-    for (const pip of within(carried()).getAllByRole("button", { name: /charges use/ })) expect(pip).toBeDisabled();
+    expect(within(inventory()).queryByRole("button", { name: /More actions/ })).not.toBeInTheDocument();
+    for (const pip of within(inventory()).getAllByRole("button", { name: /charges use/ })) expect(pip).toBeDisabled();
   });
 });
 

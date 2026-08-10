@@ -14,8 +14,8 @@ const EXPECTED_DOMAINS: Readonly<Record<PcSheetCommandKind, ExpectedDomains>> = 
   setHp: ["build", "play"], damage: ["build", "play"], setPrepared: ["build", "play"], spendPool: ["build", "play"],
   restorePool: ["build", "play"], correctPool: ["build", "play"], cast: ["build", "play"], rest: ["build", "play"],
   setTempHp: ["play"], setConditions: ["play"], setExhaustion: ["play"], setInspiration: ["play"],
-  setXp: ["play"], addCoin: ["play"], spendCoin: ["play"], transferCoin: ["play", "inventory"],
-  consumeItem: ["inventory"], spendCharge: ["inventory"], setCharges: ["inventory"], equip: ["inventory"], endAttunement: ["inventory"],
+  setXp: ["play"], addCoin: ["play"], spendCoin: ["play"],
+  consumeItem: ["inventory"], spendCharge: ["inventory"], setCharges: ["inventory"], endAttunement: ["inventory"],
   attune: ["build", "inventory"],
 };
 
@@ -301,34 +301,30 @@ function itemAttunement(row: PcInventoryRow, rules?: PcItemRules): PcItemRules["
   }
   const custom = row.copy?.customAttunement;
   if (row.itemId === undefined && custom?.identity) return { identity: `custom:${custom.identity}` };
+  if (row.itemId === undefined && row.requiresAttunement) return { identity: `custom:${row.rowId}` };
 }
 
 function planGear(sheet: PcSheet, command: GearCommand, options: PcCommandOptions): Plan {
   const items = sheet.inventory.items;
   const row = items.find(entry => entry.rowId === command.rowId);
   if (!row) return conflict("stock", "The carried row is unavailable.", "inventory");
-  if (command.kind === "consumeItem" || command.kind === "transferCoin") {
+  if (command.kind === "consumeItem") {
+    if (row.copy !== undefined) {
+      return conflict("eligibility", "End attunement or clear copy tracking before consuming this item.", "inventory");
+    }
     const amount = command.amount;
     if (!isPcInteger(amount, 1)) return invalid("amount", "Expected a positive bounded whole number.");
     if (amount > row.quantity) return conflict("stock", "The carried row has insufficient quantity.", "inventory");
     const remaining = items.flatMap(item => item.rowId !== row.rowId
       ? [item] : amount === row.quantity ? [] : [{ ...item, quantity: item.quantity - amount }]);
-    if (command.kind === "consumeItem") return { change: { items: remaining } };
-    if (!row.coinTransfer || (row.coinTransfer.denomination !== undefined && row.coinTransfer.denomination !== command.coin)) return conflict("eligibility", "This row cannot transfer the selected denomination.", "inventory");
-    const play = adjustCoins(sheet.play, command.coin, amount);
-    return "ok" in play ? play : { change: { play, items: remaining } };
+    return { change: { items: remaining } };
   }
 
   const rules = options.itemRules?.get(row.rowId);
   const current = row.copy ?? {};
   const state: PcItemCopyState = { ...current };
+  const customChargeCap = row.itemId === undefined ? row.chargeCapacity : undefined;
   switch (command.kind) {
-    case "equip":
-      if (typeof command.equipped !== "boolean") return invalid("equipped", "Expected a boolean.");
-      if (Boolean(current.equipped) === command.equipped) return { change: {} };
-      if (command.equipped) state.equipped = true;
-      else delete state.equipped;
-      break;
     case "attune": {
       if (command.completedRest !== true) return invalid("completedRest", "Confirm the qualifying rest.");
       if (current.attuned) return { change: {} };
@@ -347,22 +343,28 @@ function planGear(sheet: PcSheet, command: GearCommand, options: PcCommandOption
     case "endAttunement":
       if (command.completedRest !== true) return invalid("completedRest", "Confirm the qualifying rest.");
       if (!current.attuned) return { change: {} };
-      if (rules?.attunement?.cursed) return conflict("eligibility", "The item prevents voluntary removal.", "inventory");
       delete state.attuned;
+      if (row.requiresAttunement) delete state.customAttunement;
       break;
     case "setCharges": {
-      const max = current.charges?.max ?? rules?.chargeCapacity;
+      const defaultCapacity = rules?.chargeCapacity ?? customChargeCap;
+      const max = current.charges?.max ?? defaultCapacity;
       if (!isPcInteger(max, 1, PC_LIMITS.charges)) {
         return conflict("resource", "The copy has no charge capacity.", "inventory");
       }
       if (!isPcInteger(command.current, 0, max)) return invalid("current", "Current charges must fit the copy's capacity.");
-      if (command.current === (current.charges?.current ?? max)) return { change: {} };
-      state.charges = { max, current: command.current };
+      if (command.current === max && max === defaultCapacity) {
+        if (current.charges === undefined) return { change: {} };
+        delete state.charges;
+      } else {
+        if (command.current === current.charges?.current) return { change: {} };
+        state.charges = { max, current: command.current };
+      }
       break;
     }
     case "spendCharge": {
       if (!isPcInteger(command.amount, 1)) return invalid("amount", "Expected a positive bounded whole number.");
-      const max = current.charges?.max ?? rules?.chargeCapacity;
+      const max = current.charges?.max ?? rules?.chargeCapacity ?? customChargeCap;
       const available = current.charges?.current ?? max;
       if (!isPcInteger(max, 1, PC_LIMITS.charges) || available === undefined || command.amount > available) {
         return conflict("resource", "The copy has too few charges remaining.", "inventory");
@@ -424,11 +426,9 @@ function planCommand(sheet: PcSheet, command: PcSheetCommand, options: PcCommand
       const updated = adjustCoins(play, command.coin, command.kind === "addCoin" ? command.amount : -command.amount);
       return "ok" in updated ? updated : { change: { play: updated } };
     }
-    case "transferCoin":
     case "consumeItem":
     case "spendCharge":
     case "setCharges":
-    case "equip":
     case "attune":
     case "endAttunement":
       return planGear(sheet, command, options);

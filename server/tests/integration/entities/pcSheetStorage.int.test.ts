@@ -183,7 +183,7 @@ describe('the locked inventory seam for sheet commands', () => {
 
     await expect(command(rows => [{ ...rows[0], rowId: 'r-unknown' }])).rejects.toThrow(/rowId/);
     await expect(command(rows => [rows[0], { ...rows[1], rowId: rows[0].rowId }])).rejects.toThrow(/rowId/);
-    await expect(command(rows => [{ ...rows[0], quantity: 2, copy: { equipped: true } }])).rejects.toThrow(/single copy/);
+    await expect(command(rows => [{ ...rows[0], quantity: 2, copy: { attuned: true } }])).rejects.toThrow(/single copy/);
     const full = Array.from({ length: 501 }, (_, index) => ({ name: `Pebble ${index}`, quantity: 1 }));
     expect(await command(() => full)).toEqual({ status: 'full' });
     expect(await read()).toEqual(before);
@@ -202,7 +202,7 @@ describe('the locked inventory seam for sheet commands', () => {
     const [stack] = before.items;
     const copyId = newInventoryRowId();
     const splits = [{ sourceRowId: stack.rowId, rowId: copyId }];
-    const copy = (itemId: number) => ({ name: 'Lamps', quantity: 1, itemId, rowId: copyId, copy: { equipped: true as const } });
+    const copy = (itemId: number) => ({ name: 'Lamps', quantity: 1, itemId, rowId: copyId, copy: { attuned: true as const } });
 
     // A new row may not link an item the player cannot see, not even the stack's; a split copy must
     // keep its stack's link, and the stack must give up the copy.
@@ -226,10 +226,10 @@ describe('the locked inventory seam for sheet commands', () => {
     expect(after.revision).toBe(before.revision + 1);
     expect(after.items.map(({ rowId, quantity, itemId, copy: state }) => ({ rowId, quantity, itemId, copy: state }))).toEqual([
       { rowId: stack.rowId, quantity: 1, itemId: lantern.id, copy: undefined },
-      { rowId: copyId, quantity: 1, itemId: lantern.id, copy: { equipped: true } },
+      { rowId: copyId, quantity: 1, itemId: lantern.id, copy: { attuned: true } },
     ]);
     expect(await readAsPlayer()).toEqual({
-      items: [{ name: 'Lamps', quantity: 1, rowId: stack.rowId }, { name: 'Lamps', quantity: 1, rowId: copyId, copy: { equipped: true } }],
+      items: [{ name: 'Lamps', quantity: 1, rowId: stack.rowId }, { name: 'Lamps', quantity: 1, rowId: copyId, copy: { attuned: true } }],
       revision: after.revision,
     });
   });
@@ -240,7 +240,7 @@ describe('whole-list replacement around tracked copies', () => {
     const context = await setup();
     const wand = await context.createItem('Wand of Sparks');
     await context.replace({ items: [{ name: 'Rope', quantity: 1 }, { name: 'Wand', quantity: 1, itemId: wand.id }] }).expect(200);
-    await context.command(rows => rows.map(row => (row.itemId === wand.id ? { ...row, copy: { equipped: true, charges: { current: 3, max: 7 } } } : row)));
+    await context.command(rows => rows.map(row => (row.itemId === wand.id ? { ...row, copy: { attuned: true, charges: { current: 3, max: 7 } } } : row)));
     const tracked = await context.read();
     return { ...context, wand, tracked, wandRow: tracked.items[1] };
   }
@@ -281,14 +281,13 @@ describe('whole-list replacement around tracked copies', () => {
     expect(await read()).toEqual(twins);
   });
 
-  test('a row naming the copy may rename it; restacking, relinking or removing it is a 409, and echoed state is ignored', async () => {
+  test('a row naming the copy may rename it; restacking or relinking it is a 409, and echoed state is ignored', async () => {
     const { tracked, wandRow, createItem, replace, read } = await withTrackedWand();
     const other = await createItem('Rod of Embers');
     const rope = tracked.items[0];
     for (const changed of [{ ...wandRow, quantity: 2 }, { ...wandRow, itemId: other.id }]) {
       await replace({ items: [rope, changed], expectedRevision: tracked.revision }).expect(409);
     }
-    await replace({ items: [rope], expectedRevision: tracked.revision }).expect(409);
     expect(await read()).toEqual(tracked);
 
     const saved = (await replace({
@@ -297,64 +296,25 @@ describe('whole-list replacement around tracked copies', () => {
     }).expect(200)).body as DnD5eIdentifiedInventory;
     expect(saved.items.map(({ rowId, name, copy }) => ({ rowId, name, copy }))).toEqual([
       { rowId: rope.rowId, name: 'Rope', copy: undefined },
-      { rowId: wandRow.rowId, name: 'Sparky', copy: { equipped: true, charges: { current: 3, max: 7 } } },
+      { rowId: wandRow.rowId, name: 'Sparky', copy: { attuned: true, charges: { current: 3, max: 7 } } },
     ]);
   });
-});
 
-describe('coin transfer eligibility', () => {
-  test('only a saved classification marks a row for transfer; a label or a write body never does', async () => {
-    const { read, replace, command } = await setup();
-    await replace({ items: [{ name: 'Gold coins', quantity: 40 }, { name: 'Gold idol', quantity: 1 }] }).expect(200);
-    expect((await read()).items.some(row => row.coinTransfer !== undefined)).toBe(false);
-
-    await command(([coins, idol]) => [{ ...coins, coinTransfer: { denomination: 'gp' } }, idol]);
-    const marked = await read();
-    expect(marked.items.map(row => row.coinTransfer)).toEqual([{ denomination: 'gp' }, undefined]);
-
-    // An editor naming the rows keeps the marker on its row and cannot add one to another.
-    const saved = (await replace({
-      items: [{ ...marked.items[0], quantity: 35 }, { ...marked.items[1], coinTransfer: { denomination: 'gp' } }],
-      expectedRevision: marked.revision,
-    }).expect(200)).body as DnD5eIdentifiedInventory;
-    expect(saved.items.map(row => [row.quantity, row.coinTransfer])).toEqual([[35, { denomination: 'gp' }], [1, undefined]]);
-
-    // An ID-less edit that changes the coin row cannot prove it is the same row: the marker is not carried.
-    const unproven = (await replace({
-      items: [{ name: 'Gold coins', quantity: 30 }, { name: 'Gold idol', quantity: 1 }],
-      expectedRevision: saved.revision,
-    }).expect(200)).body as DnD5eIdentifiedInventory;
-    expect(unproven.items.map(row => row.coinTransfer)).toEqual([undefined, undefined]);
+  test('a replacement naming every kept row can remove a tracked copy', async () => {
+    const { tracked, replace, read } = await withTrackedWand();
+    const [rope] = tracked.items;
+    const saved = (await replace({ items: [rope], expectedRevision: tracked.revision }).expect(200))
+      .body as DnD5eIdentifiedInventory;
+    expect(saved).toEqual({ items: [rope], revision: tracked.revision + 1 });
+    expect(await read()).toEqual(saved);
   });
 
-  // 03-R2
-  test('when an editor without row IDs sends rows the marked row could be, the save is a 409 until it names the rows', async () => {
-    const { read, replace, command } = await setup();
-    await replace({ items: [{ name: 'Token', quantity: 4 }, { name: 'Token', quantity: 4 }, { name: 'Rope', quantity: 1 }] }).expect(200);
-    await command(([marked, ...rest]) => [{ ...marked, coinTransfer: { denomination: 'gp' } }, ...rest]);
-    const twins = await read();
-    const [markedRow, twinRow, rope] = twins.items;
-    expect(markedRow.coinTransfer).toEqual({ denomination: 'gp' });
-
-    const idless = (rows: { name: string; quantity: number }[]) => rows.map(({ name, quantity }) => ({ name, quantity }));
-    for (const items of [
-      idless(twins.items),
-      idless([markedRow, { ...twinRow, quantity: 3 }, rope]),
-      idless([{ ...markedRow, quantity: 3 }, twinRow, rope]),
-    ]) {
-      const response = await replace({ items, expectedRevision: twins.revision }).expect(409);
-      expect((response.body as DnD5eInventoryConflict).items).toEqual(twins.items);
-    }
-    expect(await read()).toEqual(twins);
-
-    const saved = (await replace({
-      items: [{ ...twinRow, quantity: 3 }, markedRow, rope],
-      expectedRevision: twins.revision,
-    }).expect(200)).body as DnD5eIdentifiedInventory;
-    expect(saved.items.map(({ rowId, quantity, coinTransfer }) => ({ rowId, quantity, coinTransfer }))).toEqual([
-      { rowId: twinRow.rowId, quantity: 3, coinTransfer: undefined },
-      { rowId: markedRow.rowId, quantity: 4, coinTransfer: { denomination: 'gp' } },
-      { rowId: rope.rowId, quantity: 1, coinTransfer: undefined },
-    ]);
+  test('a replacement can empty an inventory containing only a tracked copy', async () => {
+    const { tracked, wandRow, replace, read } = await withTrackedWand();
+    await replace({ items: [wandRow], expectedRevision: tracked.revision }).expect(200);
+    const empty = (await replace({ items: [], expectedRevision: tracked.revision + 1 }).expect(200))
+      .body as DnD5eIdentifiedInventory;
+    expect(empty).toEqual({ items: [], revision: tracked.revision + 2 });
+    expect(await read()).toEqual(empty);
   });
 });
