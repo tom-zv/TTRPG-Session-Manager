@@ -21,7 +21,7 @@ export const getAllCollections = async (
   next: NextFunction
 ) => {
   try {
-    const type = req.params.type;
+    const type = String(req.params.type);
     
     // Validate collection type
     if (!collectionTypes.includes(type)) {
@@ -113,8 +113,8 @@ export const getCollectionById = async (
   next: NextFunction
 ): Promise<void> => {
   try {
-    const type = req.params.type;
-    const id = parseInt(req.params.id);
+    const type = String(req.params.type);
+    const id = parseInt(String(req.params.id));
     
     // Validate collection type
     if (!collectionTypes.includes(type)) {
@@ -183,7 +183,7 @@ export const createCollection = async (
   next: NextFunction
 ) => {
   try {
-    const type = req.params.type;
+    const type = String(req.params.type);
     const { name, description } = req.body;
     
     // Validate collection type
@@ -219,8 +219,8 @@ export const updateCollection = async (
   next: NextFunction
 ) => {
   try {
-    const type = req.params.type;
-    const id = parseInt(req.params.id);
+    const type = String(req.params.type);
+    const id = parseInt(String(req.params.id));
     const { name, description, imageUrl } = req.body; 
 
     if (!collectionTypes.includes(type)) {
@@ -256,8 +256,8 @@ export const deleteCollection = async (
   next: NextFunction
 ) => {
   try {
-    const type = req.params.type;
-    const id = parseInt(req.params.id);
+    const type = String(req.params.type);
+    const id = parseInt(String(req.params.id));
     
     // Validate collection type
     if (!collectionTypes.includes(type)) {
@@ -291,8 +291,8 @@ export const addFileToCollection = async (
   next: NextFunction
 ) => {
   try {
-    const type = req.params.type;
-    const collectionId = parseInt(req.params.id);
+    const type = String(req.params.type);
+    const collectionId = parseInt(String(req.params.id));
     const { fileId, position } = req.body;
     
     // Validate collection type
@@ -336,8 +336,8 @@ export const addFilesToCollection = async (
   next: NextFunction
 ) => {
   try {
-    const type = req.params.type;
-    const collectionId = parseInt(req.params.id);
+    const type = String(req.params.type);
+    const collectionId = parseInt(String(req.params.id));
     const { fileIds, startPosition } = req.body;
     
     // Validate collection type
@@ -380,9 +380,9 @@ export const removeFileFromCollection = async (
   next: NextFunction
 ) => {
   try {
-    const type = req.params.type;
-    const collectionId = parseInt(req.params.id);
-    const fileId = parseInt(req.params.fileId);
+    const type = String(req.params.type);
+    const collectionId = parseInt(String(req.params.id));
+    const fileId = parseInt(String(req.params.fileId));
     
     // Validate collection type
     if (!collectionTypes.includes(type)) {
@@ -416,9 +416,9 @@ export const updateCollectionFilePosition = async (
   next: NextFunction
 ) => {
   try {
-    const type = req.params.type;
-    const collectionId = parseInt(req.params.id);
-    const fileId = parseInt(req.params.fileId);
+    const type = String(req.params.type);
+    const collectionId = parseInt(String(req.params.id));
+    const fileId = parseInt(String(req.params.fileId));
     const { targetPosition } = req.body;
 
     // Validate collection type
@@ -457,8 +457,8 @@ export const updateFileRangePosition = async (
   next: NextFunction
 ) => {
   try {
-    const type = req.params.type;
-    const collectionId = parseInt(req.params.id);
+    const type = String(req.params.type);
+    const collectionId = parseInt(String(req.params.id));
     const { sourceStartPosition, sourceEndPosition, targetPosition } = req.body;
     
     // Validate collection type
@@ -509,9 +509,9 @@ export const updateFile = async (
   next: NextFunction
 ) => {
   try {
-    const type = req.params.type;
-    const collectionId = parseInt(req.params.id);
-    const fileId = parseInt(req.params.fileId);
+    const type = String(req.params.type);
+    const collectionId = parseInt(String(req.params.id));
+    const fileId = parseInt(String(req.params.fileId));
     
     const { active, volume } = req.body;
 
@@ -557,7 +557,7 @@ export const addMacroToCollection = async (
   next: NextFunction
 ) => {
   try {
-    const collectionId = parseInt(req.params.id);
+    const collectionId = parseInt(String(req.params.id));
     const { macroId, position } = req.body;
     
     if (isNaN(collectionId) || !macroId) {
@@ -591,7 +591,7 @@ export const addMacrosToCollection = async (
   next: NextFunction
 ) => {
   try {
-    const collectionId = parseInt(req.params.id);
+    const collectionId = parseInt(String(req.params.id));
     const { macroIds, startPosition } = req.body;
     
     if (isNaN(collectionId) || !Array.isArray(macroIds) || macroIds.length === 0) {
@@ -624,8 +624,8 @@ export const deleteMacroFromCollection = async (
   next: NextFunction
 ) => {
   try {
-    const collectionId = parseInt(req.params.id);
-    const macroId = parseInt(req.params.macroId);
+    const collectionId = parseInt(String(req.params.id));
+    const macroId = parseInt(String(req.params.macroId));
     
     if (isNaN(collectionId) || isNaN(macroId)) {
       throw new ValidationError('Invalid collection ID or macro ID');

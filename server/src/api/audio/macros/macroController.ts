@@ -52,7 +52,7 @@ export const getAllMacros = async (req: Request, res: Response, next: NextFuncti
  * @throws Forwards errors to the global error handler
  */
 export const getMacroById = async (req: Request, res: Response, next: NextFunction) => {
-  const id = parseInt(req.params.id);
+  const id = parseInt(String(req.params.id));
   
   if (isNaN(id)) {
     return res.status(400).json({ error: 'Invalid macro ID' });
@@ -114,7 +114,7 @@ export const createMacro = async (req: Request, res: Response, next: NextFunctio
  * @throws Forwards errors to the global error handler
  */
 export const updateMacro = async (req: Request, res: Response, next: NextFunction) => {
-  const id = parseInt(req.params.id);
+  const id = parseInt(String(req.params.id));
   const { name, description, volume } = req.body;
 
   if (isNaN(id)) {
@@ -154,8 +154,8 @@ export const updateMacro = async (req: Request, res: Response, next: NextFunctio
  * @throws Forwards errors to the global error handler
  */
 export const updateMacroFile = async (req: Request, res: Response, next: NextFunction) => {
-  const macroId = parseInt(req.params.id);
-  const fileId = parseInt(req.params.fileId);
+  const macroId = parseInt(String(req.params.id));
+  const fileId = parseInt(String(req.params.fileId));
   const { volume, delay } = req.body;
   
   if (isNaN(macroId) || isNaN(fileId)) {
@@ -207,7 +207,7 @@ export const updateMacroFile = async (req: Request, res: Response, next: NextFun
  * @throws Forwards errors to the global error handler
  */
 export const deleteMacro = async (req: Request, res: Response, next: NextFunction) => {
-  const id = parseInt(req.params.id);
+  const id = parseInt(String(req.params.id));
   
   if (isNaN(id)) {
     return res.status(400).json({ error: 'Invalid macro ID' });
@@ -233,7 +233,7 @@ export const deleteMacro = async (req: Request, res: Response, next: NextFunctio
  * @throws Forwards errors to the global error handler
  */
 export const addFileToMacro = async (req: Request, res: Response, next: NextFunction) => {
-  const macroId = parseInt(req.params.id);
+  const macroId = parseInt(String(req.params.id));
   const { fileId, delay } = req.body;
   
   if (isNaN(macroId) || !fileId) {
@@ -270,7 +270,7 @@ export const addFileToMacro = async (req: Request, res: Response, next: NextFunc
  * @throws Forwards errors to the global error handler
  */
 export const addFilesToMacro = async (req: Request, res: Response, next: NextFunction) => {
-  const macroId = parseInt(req.params.id);
+  const macroId = parseInt(String(req.params.id));
   const { fileIds } = req.body;
   
   if (isNaN(macroId) || !Array.isArray(fileIds) || fileIds.length === 0) {
@@ -296,8 +296,8 @@ export const addFilesToMacro = async (req: Request, res: Response, next: NextFun
  * @throws Forwards errors to the global error handler
  */
 export const removeFileFromMacro = async (req: Request, res: Response, next: NextFunction) => {
-  const macroId = parseInt(req.params.id);
-  const fileId = parseInt(req.params.fileId);
+  const macroId = parseInt(String(req.params.id));
+  const fileId = parseInt(String(req.params.fileId));
   
   if (isNaN(macroId) || isNaN(fileId)) {
     return res.status(400).json({ error: 'Invalid macro ID or file ID' });

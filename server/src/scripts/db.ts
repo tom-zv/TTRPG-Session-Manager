@@ -1,9 +1,10 @@
+import { execFile } from 'node:child_process';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import mysql, { type RowDataPacket } from 'mysql2/promise';
-import mysqldump from 'mysqldump';
 import { testDatabaseEnv } from '../../tests/support/env.js';
 import {
   applyCreateScripts, backupDir, createScriptTables, createScriptsHash, dropSchemas, readTestSchemaHash,
@@ -193,6 +194,8 @@ async function ensureDevUser(options: DbOptions): Promise<void> {
   }
 }
 
+const execFileAsync = promisify(execFile);
+
 /** Dumps each schema to server/db/backups/<schema>-backup-<timestamp>.sql. Returns the files. */
 async function backup(connection: mysql.Connection, config: Config, schemas: readonly Schema[]): Promise<string[]> {
   const present = await existingSchemas(connection, schemas);
@@ -202,8 +205,26 @@ async function backup(connection: mysql.Connection, config: Config, schemas: rea
   const files: string[] = [];
   for (const schema of present) {
     const file = path.join(directory, `${schema}-backup-${timestamp}.sql`);
-    // CommonJS package: under NodeNext the default import is the module, and `default` the function.
-    await mysqldump.default({ connection: { ...config, database: schema }, dumpToFile: file });
+    const args = [
+      `--host=${config.host}`,
+      `--port=${String(config.port ?? 3306)}`,
+      `--user=${config.user}`,
+      '--single-transaction',
+      '--routines',
+      '--triggers',
+      `--result-file=${file}`,
+      schema,
+    ];
+    try {
+      await execFileAsync('mysqldump', args, {
+        env: { ...process.env, ...(config.password ? { MYSQL_PWD: config.password } : {}) },
+      });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        throw new Error('mysqldump CLI not found in PATH. Install mysql-client or pass --no-backup.', { cause: error });
+      }
+      throw error;
+    }
     console.log(`Backup: ${file}`);
     files.push(file);
   }

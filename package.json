@@ -40,14 +40,10 @@
 
     "typecheck:server": "tsc --noEmit -p server",
 
-    "lint": "npm run lint:client && npm run lint:server && npm run lint:shared && npm run lint:tooling && npm run lint:css",
+    "lint": "npm run lint:code && npm run lint:css",
     "lint:all": "npm run lint",
-    "lint:fix": "npm run lint:client -- --fix && npm run lint:server -- --fix && npm run lint:shared -- --fix && npm run lint:tooling -- --fix",
-
-    "lint:client": "eslint --config ./client/eslint.config.js ./client/",
-    "lint:server": "eslint --config ./server/eslint.config.js ./server/",
-    "lint:shared": "eslint --config ./eslint.config.js ./shared/",
-    "lint:tooling": "eslint --config ./eslint.config.js vitest.config.ts",
+    "lint:code": "oxlint",
+    "lint:fix": "oxlint --fix",
     "lint:css": "stylelint \"client/src/**/*.css\""
   },
   "repository": {
@@ -56,25 +52,17 @@
   },
   "author": "Tom zayev",
   "devDependencies": {
-    "@eslint/eslintrc": "^3.3.5",
-    "@eslint/js": "^9.27.0",
-    "@vitest/coverage-v8": "^4.1.12",
-    "@vitest/eslint-plugin": "^1.6.28",
-    "concurrently": "^9.2.1",
+    "@tanstack/eslint-plugin-query": "^5.108.6",
+    "@vitest/coverage-v8": "^5.1.2",
+    "concurrently": "^10.1.0",
     "cross-env": "^10.1.0",
-    "eslint": "^9.27.0",
-    "eslint-import-resolver-typescript": "^4.4.4",
-    "eslint-plugin-import": "^2.32.0",
-    "eslint-plugin-jsx-a11y": "^6.10.2",
-    "eslint-plugin-react": "^7.37.5",
-    "eslint-plugin-react-hooks": "^7.0.1",
-    "fast-check": "^4.10.2",
-    "jsdom": "^29.1.1",
-    "stylelint": "^17.16.0",
-    "tsc-alias": "^1.8.16",
-    "typescript": "^6.0.0",
-    "typescript-eslint": "^8.58.0",
-    "vitest": "^4.1.12"
+    "fast-check": "^4.11.0",
+    "jsdom": "^31.0.1",
+    "oxlint": "^1.97.0",
+    "stylelint": "^18.2.0",
+    "tsc-alias": "^1.9.12",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
   },
   "bugs": {
     "url": "https://github.com/tom-zv/TTRPG-Session-Manager/issues"

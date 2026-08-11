@@ -94,7 +94,7 @@ export function useFolderTreeData() {
 
   // Initial data loading
   useEffect(() => {
-    loadData();
+    void Promise.resolve().then(() => loadData());
   }, [loadData]);
 
   // --- Folder operations ---

@@ -1,0 +1,55 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "ignorePatterns": [
+    "**/node_modules/**",
+    "**/dist/**",
+    "**/build/**",
+    "**/*.d.ts",
+    "**/coverage/**",
+    "server/public/**"
+  ],
+  "plugins": ["typescript", "import"],
+  "categories": {
+    "correctness": "error"
+  },
+  "rules": {
+    "typescript/no-explicit-any": "warn",
+    "no-unused-vars": ["error", { "argsIgnorePattern": "^_" }]
+  },
+  "overrides": [
+    {
+      "files": ["client/**/*.{js,jsx,ts,tsx}"],
+      "plugins": ["typescript", "react", "jsx-a11y", "import"],
+      "jsPlugins": ["@tanstack/eslint-plugin-query"],
+      "env": {
+        "browser": true
+      },
+      "rules": {
+        "react/react-in-jsx-scope": "off",
+        "react/rules-of-hooks": "error",
+        "react/exhaustive-deps": "warn",
+        "@tanstack/query/exhaustive-deps": "warn"
+      }
+    },
+    {
+      "files": ["server/**/*.{js,mjs,ts}"],
+      "env": {
+        "node": true
+      }
+    },
+    {
+      "files": [
+        "server/tests/**/*.test.ts",
+        "server/src/**/*.test.ts",
+        "shared/**/*.test.ts",
+        "client/src/**/*.test.{ts,tsx}"
+      ],
+      "plugins": ["vitest"],
+      "rules": {
+        "vitest/require-mock-type-parameters": "off",
+        "vitest/require-to-throw-message": "off",
+        "vitest/warn-todo": "off"
+      }
+    }
+  ]
+}

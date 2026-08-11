@@ -136,6 +136,7 @@ const CreateFileDialog: React.FC<CreateFileDialogProps> = ({
       onClose();
     } catch (error) {
       // Create client-side jobId for HTTP errors
+      // eslint-disable-next-line react-hooks/purity -- runs inside async submit handler, not during render
       const clientJobId = `error-${Date.now()}`;
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
 

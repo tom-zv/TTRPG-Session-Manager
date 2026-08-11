@@ -21,8 +21,11 @@ function expectValid(state: NotesWorkspaceState) {
   expect(state.panes.length).toBeLessThanOrEqual(MAX_NOTE_PANES);
   expect(state.panes.map(p => p.id)).toContain(state.activePaneId);
   for (const pane of state.panes) {
-    if (pane.tabs.length === 0) expect(pane.activeTabId).toBeNull();
-    else expect(pane.tabs.map(t => t.id)).toContain(pane.activeTabId);
+    expect(
+      pane.tabs.length === 0
+        ? pane.activeTabId === null
+        : pane.tabs.some(t => t.id === pane.activeTabId)
+    ).toBe(true);
     const notePaths = pane.tabs.flatMap(tab => tab.path === null ? [] : [tab.path]);
     expect(new Set(notePaths).size).toBe(notePaths.length);
   }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { QueryClient, useQueryClient } from "@tanstack/react-query";
 import {
   EncounterSocketService,
@@ -84,11 +84,9 @@ export function useGenericLiveEncounter<
   const [isLifecycleReady, setIsLifecycleReady] = useState(false);
   // The encounter was deleted while this session was open.
   const [encounterEnded, setEncounterEnded] = useState(false);
-  const [actions, setActions] = useState<TActions | null>(null);
   const [lastOperation, setLastOperation] = useState<EncounterOperation<TEvent> | null>(null);
 
   const actionsRef = useRef<TActions | null>(null);
-  const actionsEncounterIdRef = useRef<number | null>(null);
   const socketServiceRef = useRef<EncounterSocketService<TEvent> | null>(null);
   const lifecycleSessionRef = useRef<symbol | null>(null);
   const isLifecycleReadyRef = useRef(false);
@@ -133,19 +131,21 @@ export function useGenericLiveEncounter<
     return () => clearTimeout(timer);
   }, [commandError]);
 
+  const currentActions = useMemo(
+    // eslint-disable-next-line react-hooks/refs -- transmitEvent is only invoked by action handlers, not during render
+    () => createActions(queryClient, encounterId, transmitEvent),
+    [createActions, encounterId, queryClient, transmitEvent]
+  );
+
   useEffect(() => {
-    const nextActions = createActions(queryClient, encounterId, transmitEvent);
-    actionsRef.current = nextActions;
-    actionsEncounterIdRef.current = encounterId;
-    setActions(nextActions);
+    actionsRef.current = currentActions;
 
     return () => {
-      if (actionsRef.current === nextActions) {
+      if (actionsRef.current === currentActions) {
         actionsRef.current = null;
-        actionsEncounterIdRef.current = null;
       }
     };
-  }, [createActions, encounterId, queryClient, transmitEvent]);
+  }, [currentActions]);
 
   useEffect(() => {
     const sessionId = Symbol("live-encounter-session");
@@ -324,10 +324,6 @@ export function useGenericLiveEncounter<
       queryClient.removeQueries({ queryKey: stateKey, exact: true });
     };
   }, [encounterId, campaignId, isGm, queryClient, queryKeys, refreshTemplates]);
-
-  const currentActions = actionsEncounterIdRef.current === encounterId
-    ? actions
-    : null;
 
   return {
     encounter,

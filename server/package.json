@@ -22,34 +22,31 @@
     "import:compendium-spell": "tsx src/scripts/import-compendium-spell.ts",
     "import:compendium-item": "tsx src/scripts/import-compendium-item.ts",
 
-    "lint": "eslint src tests --ext .ts,.mjs",
-    "lint:fix": "eslint src tests --ext .ts,.mjs --fix"
+    "lint": "npx oxlint --config ../.oxlintrc.json src tests",
+    "lint:fix": "npx oxlint --config ../.oxlintrc.json --fix src tests"
   },
   "dependencies": {
-    "argon2": "^0.44.0",
+    "argon2": "^0.45.2",
     "cors": "^2.8.6",
-    "dotenv": "^17.4.2",
-    "express": "^5.2.1",
-    "multer": "^2.1.1",
-    "music-metadata": "^11.12.3",
-    "mysql2": "^3.22.3",
-    "mysqldump": "^3.2.0",
-    "socket.io": "^4.8.3",
+    "dotenv": "^18.0.10",
+    "express": "^5.3.0",
+    "multer": "^2.5.0",
+    "music-metadata": "^13.1.0",
+    "mysql2": "^3.26.1",
+    "socket.io": "^4.8.4",
     "yt-dlp-exec": "^1.0.2"
   },
   "devDependencies": {
     "@types/cors": "^2.8.19",
-    "@types/express": "^4.17.21",
-    "@types/multer": "2.1.0",
-    "@types/node": "^25.6.0",
+    "@types/express": "^5.0.6",
+    "@types/multer": "^2.3.0",
+    "@types/node": "^26.6.11",
     "@types/supertest": "^7.2.1",
-    "nodemon": "^3.1.14",
-    "p-limit": "^7.3.0",
+    "p-limit": "^7.3.3",
     "socket.io-client": "^4.8.4",
     "supertest": "^7.3.2",
-    "ts-node": "^10.9.2",
-    "tsc-alias": "^1.8.16",
-    "tsx": "^4.21.0",
-    "typescript": "^6.0.3"
+    "tsc-alias": "^1.9.12",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
   }
 }

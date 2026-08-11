@@ -322,12 +322,14 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
   const activeRevisionRef = useRef(0);
   const selectionRevisionRef = useRef(0);
   const lastSelectionRef = useRef<[number, number] | null>(null);
-  if (latestActiveRef.current && !isActive) activeRevisionRef.current += 1;
-  latestSessionIdRef.current = session.id;
-  latestDraftRef.current = draft;
-  latestRevisionRef.current = session.revision;
-  latestBusyRef.current = busy;
-  latestActiveRef.current = isActive;
+  useLayoutEffect(() => {
+    if (latestActiveRef.current && !isActive) activeRevisionRef.current += 1;
+    latestSessionIdRef.current = session.id;
+    latestDraftRef.current = draft;
+    latestRevisionRef.current = session.revision;
+    latestBusyRef.current = busy;
+    latestActiveRef.current = isActive;
+  });
 
   useLayoutEffect(() => {
     const field = textarea.current;

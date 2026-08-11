@@ -15,7 +15,7 @@ export const getAllFolders = async (_req: Request, res: Response, next: NextFunc
 
 export const getFolderById = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const id = parseInt(req.params.id);
+    const id = parseInt(String(req.params.id));
     if (isNaN(id)) {
       throw new ValidationError("Invalid folder ID format");
     }
@@ -35,7 +35,7 @@ export const getFolderById = async (req: Request, res: Response, next: NextFunct
 
 export const getSubFolders = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const parentId = parseInt(req.params.parentId);
+    const parentId = parseInt(String(req.params.parentId));
     if (isNaN(parentId)) {
       throw new ValidationError("Invalid parent folder ID format");
     }
@@ -102,7 +102,7 @@ export const createFolder = async (req: Request, res: Response, next: NextFuncti
 
 export const deleteFolder = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const id = parseInt(req.params.id);
+    const id = parseInt(String(req.params.id));
     if (isNaN(id)) {
       throw new ValidationError("Invalid folder ID format");
     }
@@ -148,7 +148,7 @@ export const deleteFolders = async (req: Request, res: Response, next: NextFunct
 
 export const updateFolder = async (req: Request, res: Response) => {
   try {
-    const id = parseInt(req.params.id);
+    const id = parseInt(String(req.params.id));
     const { name } = req.body;
 
     if (isNaN(id)) {

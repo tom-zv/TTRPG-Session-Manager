@@ -38,7 +38,7 @@ export const deletePack = async (
   next: NextFunction
 ) => {
   try {
-    const id = parseInt(req.params.id);
+    const id = parseInt(String(req.params.id));
     if (isNaN(id)) {
       throw new ValidationError('Invalid pack ID');
     }
@@ -55,7 +55,7 @@ export const addCollectionToPack = async (
   next: NextFunction
 ) => {
   try {
-    const packId = parseInt(req.params.id);
+    const packId = parseInt(String(req.params.id));
     const { collectionId } = req.body;
     if (isNaN(packId) || !collectionId) {
       throw new ValidationError('Invalid pack ID or collection ID');
@@ -73,7 +73,7 @@ export const getPackCollections = async (
   next: NextFunction
 ) => {
   try {
-    const packId = parseInt(req.params.id);
+    const packId = parseInt(String(req.params.id));
     if (isNaN(packId)) {
       throw new ValidationError('Invalid pack ID');
     }

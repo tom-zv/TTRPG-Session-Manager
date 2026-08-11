@@ -49,7 +49,7 @@ export const getAudioFile = async (
   next: NextFunction
 ) => {
   try {
-    const id = parseInt(req.params.id);
+    const id = parseInt(String(req.params.id));
     if (isNaN(id)) {
       throw new ValidationError("Invalid ID format");
     }
@@ -251,7 +251,7 @@ export const updateAudioFile = async (
   next: NextFunction
 ) => {
   try {
-    const id = parseInt(req.params.id);
+    const id = parseInt(String(req.params.id));
     if (isNaN(id)) {
       throw new ValidationError("Invalid ID format");
     }
@@ -289,7 +289,7 @@ export const deleteAudioFile = async (
   next: NextFunction
 ) => {
   try {
-    const id = parseInt(req.params.id);
+    const id = parseInt(String(req.params.id));
     if (isNaN(id)) {
       throw new ValidationError("Invalid ID format");
     }

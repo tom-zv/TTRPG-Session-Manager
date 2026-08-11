@@ -13,7 +13,7 @@ import { PlaylistPanelProvider } from "./PlaylistPanel/PlaylistPanelContext.js";
 import "./sound-manager.css";
 
 const SoundManagerContent: React.FC = () => {
-  const { isDrawerVisible: isDrawerVisible, showItemDrawer, hideItemDrawer } = useItemDrawer();
+  const { isDrawerVisible, showItemDrawer, hideItemDrawer } = useItemDrawer();
 
   const toggleItemDrawer = () => {
     if (isDrawerVisible) {
