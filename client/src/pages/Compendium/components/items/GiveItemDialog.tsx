@@ -1,6 +1,7 @@
 import React, { useId, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import type { Item } from "shared/domain/dnd5e/item.js";
+import { INVENTORY_LIMITS } from "shared/domain/encounters/dnd5e/inventory.js";
 import Dialog from "src/components/Dialog/Dialog.js";
 import { useDnD5eEntitySummaries } from "src/pages/EncounterManager/api/dnd5e/entities/query/useDnD5eEntityQueries.js";
 import type { ItemMutationScope } from "../../api/query/itemCache.js";
@@ -21,6 +22,8 @@ type GiveItemDialogProps = {
 /**
  * GM: add one concrete item to a player character's or featured NPC's inventory. The server
  * appends it to the latest list under the character's lock, so it never overwrites another edit.
+ * Players see a row's saved name even while its item is hidden, so a hidden item needs a name typed for
+ * it: the real one is never sent by default.
  */
 export const GiveItemDialog: React.FC<GiveItemDialogProps> = ({ item, scope, onClose }) => {
   const formId = useId();
@@ -29,6 +32,8 @@ export const GiveItemDialog: React.FC<GiveItemDialogProps> = ({ item, scope, onC
     .filter(entity => entity.role === "pc" || entity.featuredNpc)
     .sort((a, b) => a.name.localeCompare(b.name));
   const [entityId, setEntityId] = useState("");
+  const hidden = Boolean(item.gm && (item.gm.hidden || item.gm.hiddenByFamily));
+  const [shownName, setShownName] = useState("");
   const [quantity, setQuantity] = useState("1");
   const [notes, setNotes] = useState("");
   const give = useAppendInventoryItem();
@@ -38,9 +43,18 @@ export const GiveItemDialog: React.FC<GiveItemDialogProps> = ({ item, scope, onC
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
     const target = eligible.find(entity => String(entity.templateId) === entityId);
-    if (!target) return;
+    if (!target || (hidden && !shownName.trim())) return;
     give.mutate(
-      { entityId: target.templateId, scope, append: { itemId: item.id, quantity: Number(quantity), ...(notes.trim() ? { notes } : {}) } },
+      {
+        entityId: target.templateId,
+        scope,
+        append: {
+          itemId: item.id,
+          quantity: Number(quantity),
+          ...(hidden ? { name: shownName.trim() } : {}),
+          ...(notes.trim() ? { notes } : {}),
+        },
+      },
       { onSuccess: () => setGiven({ entityId: target.templateId, name: target.name }) },
     );
   };
@@ -80,6 +94,23 @@ export const GiveItemDialog: React.FC<GiveItemDialogProps> = ({ item, scope, onC
           {!isLoading && !error && eligible.length === 0 && (
             <p className={browserStyles.hint}>No player characters or featured NPCs yet.</p>
           )}
+          {hidden && (
+            <>
+              <label>
+                Shown to players as
+                <input
+                  value={shownName}
+                  onChange={event => setShownName(event.target.value)}
+                  maxLength={INVENTORY_LIMITS.name}
+                  required
+                  aria-describedby={`${formId}-shown-hint`}
+                />
+              </label>
+              <p id={`${formId}-shown-hint`} className={browserStyles.hint}>
+                This item is hidden. Players see only this name, the quantity and the notes until you show it.
+              </p>
+            </>
+          )}
           <label>
             Quantity
             <input type="number" min={1} step={1} value={quantity} onChange={event => setQuantity(event.target.value)} />
@@ -91,7 +122,7 @@ export const GiveItemDialog: React.FC<GiveItemDialogProps> = ({ item, scope, onC
           {give.error && <p className={browserStyles.statusError} role="alert">{give.error.message}</p>}
           <div className={browserStyles.actionRow}>
             <button type="button" className={browserStyles.secondaryButton} onClick={onClose}>Cancel</button>
-            <button type="submit" className={browserStyles.primaryButton} disabled={entityId === "" || give.isPending}>
+            <button type="submit" className={browserStyles.primaryButton} disabled={entityId === "" || (hidden && !shownName.trim()) || give.isPending}>
               {give.isPending ? "Giving…" : "Give item"}
             </button>
           </div>

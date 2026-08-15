@@ -262,7 +262,7 @@ async function replaceEntityInventory(req: Request, res: Response, next: NextFun
 
 /**
  * POST /entities/:id/inventory/items (GM): append one catalog item to the latest list.
- * Body: { itemId, quantity, notes? }. Response 201: the whole inventory projected in `?campaignId=`.
+ * Body: { itemId, quantity, name?, notes? }. Response 201: the whole inventory projected in `?campaignId=`.
  */
 async function appendEntityInventoryItem(req: Request, res: Response, next: NextFunction) {
   const { id, system } = req.params as { id: string; system?: string };

@@ -154,6 +154,13 @@ describe('appending a catalog item', () => {
     expect(validateInventoryAppend({ itemId: 7, quantity: 1, notes: '   ' })).toEqual({ itemId: 7, quantity: 1 });
   });
 
+  test('an append may name its row, but a blank name is rejected instead of falling back to the item name', () => {
+    expect(validateInventoryAppend({ itemId: 7, quantity: 1, name: ' Strange lamp ' })).toEqual({ itemId: 7, quantity: 1, name: 'Strange lamp' });
+    for (const name of ['', '   ', null, 5, 'x'.repeat(256)]) {
+      expect(() => validateInventoryAppend({ itemId: 7, quantity: 1, name })).toThrow();
+    }
+  });
+
   test('an append without a valid catalog item or quantity is rejected', () => {
     for (const body of [null, [], {}, { quantity: 1 }, { itemId: null, quantity: 1 }, { itemId: 0, quantity: 1 },
       { itemId: 7 }, { itemId: 7, quantity: 0 }, { itemId: 7, quantity: 1, notes: 5 }]) {

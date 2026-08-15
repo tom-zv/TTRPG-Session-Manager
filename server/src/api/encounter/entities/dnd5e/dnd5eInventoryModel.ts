@@ -547,7 +547,7 @@ export async function appendInventoryItem(
     const items: DnD5eIdentifiedInventoryItem[] = [
       ...stored.items,
       {
-        name: item.name, quantity: append.quantity, ...(append.notes !== undefined ? { notes: append.notes } : {}),
+        name: append.name ?? item.name, quantity: append.quantity, ...(append.notes !== undefined ? { notes: append.notes } : {}),
         itemId: item.id, rowId: newInventoryRowId(),
       },
     ];

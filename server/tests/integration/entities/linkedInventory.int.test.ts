@@ -179,7 +179,7 @@ describe('hidden and deleted catalog items', () => {
     ]);
 
     await hide(lantern.id, false);
-    expect((await readBody(player.token)).items[0].item).toEqual({ name: 'Whispering Lantern', source: 'HB' });
+    expect((await readBody(player.token)).items[0].item).toEqual({ name: 'Whispering Lantern', source: 'HB', category: 'wondrous item', rarity: 'rare' });
   });
 
   test('hiding a magic variant family hides its specific in the inventory from the player only', async () => {
@@ -271,6 +271,17 @@ describe('appending a catalog item', () => {
     };
     expect(plain(response.body as DnD5eInventory)).toEqual(expected);
     expect(await readBody(gm.token)).toEqual(expected);
+  });
+
+  test('a hidden item given under another name shows the player only that name until it is shown', async () => {
+    const { player, createItem, hide, readBody, append } = await setup();
+    const lantern = await createItem('Whispering Lantern');
+    await hide(lantern.id);
+    await append({ itemId: lantern.id, quantity: 1, name: 'Strange lamp' }).expect(201);
+    expect((await readBody(player.token)).items).toEqual([{ name: 'Strange lamp', quantity: 1 }]);
+
+    await hide(lantern.id, false);
+    expect((await readBody(player.token)).items).toMatchObject([{ name: 'Strange lamp', itemId: lantern.id, item: { name: 'Whispering Lantern' } }]);
   });
 
   test('a GM can give a hidden item; deleted, family and missing items are 404 and nothing is written', async () => {

@@ -112,7 +112,7 @@ describe("a player's inventory", () => {
     const appended = (await appendInventory(player.token, thalia.templateId, { itemId: rope.id, quantity: 2 }).expect(201)).body as DnD5eInventory;
     expect(withoutIds(appended.items)).toEqual([
       { name: 'Bedroll', quantity: 1 },
-      { name: 'Elven Rope', quantity: 2, itemId: rope.id, item: { name: 'Elven Rope', source: 'HB' } },
+      { name: 'Elven Rope', quantity: 2, itemId: rope.id, item: { name: 'Elven Rope', source: 'HB', category: 'wondrous item', rarity: 'rare' } },
     ]);
 
     await replaceInventory(other.token, thalia.templateId, { items: [] }).expect(404);
@@ -142,7 +142,7 @@ describe("a player's inventory", () => {
     expect(JSON.stringify(saved)).not.toContain('Whispering');
     expect(withoutIds((await readInventory(gm.token, thalia.templateId)).items)).toEqual([
       { name: 'Torch', quantity: 3 },
-      { name: 'Strange lamp', quantity: 2, notes: 'Warm', itemId: lantern.id, item: { name: 'Whispering Lantern', source: 'HB', hidden: true } },
+      { name: 'Strange lamp', quantity: 2, notes: 'Warm', itemId: lantern.id, item: { name: 'Whispering Lantern', source: 'HB', category: 'wondrous item', rarity: 'rare', hidden: true } },
     ]);
   });
 
@@ -166,7 +166,7 @@ describe("a player's inventory", () => {
 
     // As before row IDs: the first unlinked Lamp keeps the first Lamp's hidden link, and its identity.
     expect((await readInventory(gm.token, thalia.templateId)).items).toEqual([
-      { name: 'Lamp', quantity: 2, itemId: lantern.id, item: { name: 'Whispering Lantern', source: 'HB', hidden: true }, rowId: seen.items[0].rowId },
+      { name: 'Lamp', quantity: 2, itemId: lantern.id, item: { name: 'Whispering Lantern', source: 'HB', category: 'wondrous item', rarity: 'rare', hidden: true }, rowId: seen.items[0].rowId },
     ]);
     expect((await readInventory(player.token, thalia.templateId)).items).toEqual([{ name: 'Lamp', quantity: 2, rowId: seen.items[0].rowId }]);
   });

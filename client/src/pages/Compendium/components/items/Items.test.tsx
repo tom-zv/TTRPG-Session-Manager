@@ -1721,6 +1721,7 @@ describe("Giving an item to a character", () => {
 
     const dialog = within(await openItemAction(await card("+1 Longsword"), "Give to character…", "Give +1 Longsword"));
     expect(dialog.getByText(/made from Longsword \(PHB\)/)).toBeVisible();
+    expect(dialog.queryByRole("textbox", { name: "Shown to players as" })).not.toBeInTheDocument();
     const select = dialog.getByRole("combobox", { name: "Character" });
     // Only player characters and featured NPCs carry an inventory.
     await waitFor(() => expect(within(select).getAllByRole("option").map(option => option.textContent))
@@ -1739,6 +1740,26 @@ describe("Giving an item to a character", () => {
     expect(queryClient.getQueryData<DnD5eInventory>(INVENTORY_KEYS.projection({ userId: gm.id, isGm: true, campaignId }, 11))?.items.map(row => row.name))
       .toEqual(["Rope", "+1 Longsword"]);
     expect(dialog.getByRole("link", { name: "Open Bram" })).toHaveAttribute("href", "/compendium?entity=11");
+  });
+
+  test("a hidden item is given only under a name the GM types for players", async () => {
+    const user = userEvent.setup();
+    serveCatalog(CATALOG, { hidden: [secretBlade.id] });
+    const appends = serveAppend();
+    renderAs(gm, `/compendium?item=${secretBlade.id}`);
+
+    const dialog = within(await openItemAction(await card("Secret Blade"), "Give to character…", "Give Secret Blade"));
+    await waitFor(() => expect(dialog.getAllByRole("option")).toHaveLength(3));
+    await user.selectOptions(dialog.getByRole("combobox", { name: "Character" }), "Bram");
+    const shownName = dialog.getByRole("textbox", { name: "Shown to players as" });
+    expect(shownName).toHaveValue("");
+    expect(dialog.getByRole("button", { name: "Give item" })).toBeDisabled();
+
+    await user.type(shownName, "Rusty sword");
+    await user.click(dialog.getByRole("button", { name: "Give item" }));
+
+    expect(await dialog.findByRole("status")).toBeVisible();
+    expect(appends.map(append => append.body)).toEqual([{ itemId: secretBlade.id, quantity: 1, name: "Rusty sword" }]);
   });
 
   test("a family offers no Give, and a failed give keeps the dialog open with the server's message", async () => {

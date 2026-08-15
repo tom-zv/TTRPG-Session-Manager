@@ -111,9 +111,10 @@ export type DnD5eInventoryReplacement = { items: DnD5eInventoryItem[]; expectedR
 
 /**
  * POST /api/dnd5e/entities/:id/inventory/items body (GM): append one catalog item to the latest
- * stored list. The row's saved name comes from the catalog item.
+ * stored list. The row is saved as `name`, or as the catalog item's name without one. Players see the
+ * saved name even while the item is hidden from them.
  */
-export type DnD5eInventoryAppend = { itemId: number; quantity: number; notes?: string };
+export type DnD5eInventoryAppend = { itemId: number; quantity: number; name?: string; notes?: string };
 
 /** The 409 body for a replacement whose expectedRevision is stale: the stored list, unchanged. */
 export type DnD5eInventoryConflict = { message: string; revision: number; items: DnD5eInventoryEntry[] };
@@ -164,15 +165,17 @@ function validateRowId(row: string, rowId: unknown): DnD5eInventoryRowId | undef
   return rowId;
 }
 
-// The fields every row has, in the order a stored row keeps them. Throws an Error starting with `row`.
-function validateWriteRow(row: string, raw: unknown): DnD5eInventoryItem {
-  if (!isRecord(raw)) throw new Error(`${row} must be an object`);
-  const { name } = raw;
-
+function validateRowName(row: string, name: unknown): string {
   if (typeof name !== "string" || name.trim() === "") throw new Error(`${row} needs a name`);
   const trimmedName = name.trim();
   if (trimmedName.length > INVENTORY_LIMITS.name) throw new Error(`${row}: name is longer than ${INVENTORY_LIMITS.name} characters`);
+  return trimmedName;
+}
 
+// The fields every row has, in the order a stored row keeps them. Throws an Error starting with `row`.
+function validateWriteRow(row: string, raw: unknown): DnD5eInventoryItem {
+  if (!isRecord(raw)) throw new Error(`${row} must be an object`);
+  const name = validateRowName(row, raw.name);
   const { quantity, notes, itemId } = validateRowFields(row, raw);
   const rowId = validateRowId(row, raw.rowId);
   let customMeta: Pick<DnD5eInventoryItem, "category" | "rarity" | "requiresAttunement" | "chargeCapacity"> = {};
@@ -204,7 +207,7 @@ function validateWriteRow(row: string, raw: unknown): DnD5eInventoryItem {
     }
   }
   return {
-    name: trimmedName,
+    name,
     quantity,
     ...(notes !== undefined ? { notes } : {}),
     ...(itemId !== undefined ? { itemId } : {}),
@@ -332,5 +335,7 @@ export function validateInventoryAppend(value: unknown): DnD5eInventoryAppend {
   if (!isRecord(value)) throw new Error("The item to add must be an object");
   if (value.itemId === undefined || value.itemId === null) throw new Error("Choose a catalog item to add");
   const { quantity, notes, itemId } = validateRowFields("The item to add", value);
-  return { itemId: itemId as number, quantity, ...(notes !== undefined ? { notes } : {}) };
+  // A blank name is refused: falling back to the catalog name could reveal a hidden item.
+  const name = value.name === undefined ? undefined : validateRowName("The item to add", value.name);
+  return { itemId: itemId as number, quantity, ...(name !== undefined ? { name } : {}), ...(notes !== undefined ? { notes } : {}) };
 }
