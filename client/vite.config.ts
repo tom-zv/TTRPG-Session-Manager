@@ -8,8 +8,8 @@ export default defineConfig({
   resolve: {
     alias: {
       // Define path aliases here to match your tsconfig.json
-      'src': path.resolve(__dirname, './src'),
-      'shared': path.resolve(__dirname, '../shared')
+      'src': path.resolve(import.meta.dirname, './src'),
+      'shared': path.resolve(import.meta.dirname, '../shared')
     }
   },
   server: {
