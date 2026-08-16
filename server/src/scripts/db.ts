@@ -5,6 +5,7 @@ import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import mysql, { type RowDataPacket } from 'mysql2/promise';
+import type { DatabaseConfig } from 'src/config/server-config.js';
 import { testDatabaseEnv } from '../../tests/support/env.js';
 import {
   applyCreateScripts, backupDir, createScriptTables, createScriptsHash, dropSchemas, readTestSchemaHash,
@@ -16,8 +17,6 @@ import { parseDbOptions, resetConfirmation, USAGE, type DbOptions } from './db/o
 // Dev database tool: status, create, reset, backup, diff. See USAGE in ./db/options.ts.
 // The connection config is imported after parsing, because --test must set the environment first.
 
-type Config = { host: string; user: string; password: string; port?: number };
-
 const options = parseOrExit(process.argv.slice(2));
 if (options.help) {
   console.log(USAGE);
@@ -26,11 +25,12 @@ if (options.help) {
 if (options.test) Object.assign(process.env, testDatabaseEnv);
 const { dbConfig, serverConfig } = await import('src/config/server-config.js');
 
-const testConfig: Config = {
+const testConfig: DatabaseConfig = {
   host: testDatabaseEnv.DB_HOST,
   port: Number(testDatabaseEnv.DB_PORT),
   user: testDatabaseEnv.DB_USER,
   password: testDatabaseEnv.DB_PASSWORD,
+  allowPublicKeyRetrieval: true,
 };
 
 try {
@@ -50,7 +50,7 @@ function parseOrExit(args: string[]): DbOptions {
   }
 }
 
-async function run(options: DbOptions, config: Config): Promise<void> {
+async function run(options: DbOptions, config: DatabaseConfig): Promise<void> {
   console.log(`Target: ${config.host}:${config.port ?? 3306}${options.test ? ' (test container)' : ''}`);
   for (const note of options.notes) console.log(`Note: ${note}`);
   const connection = await connect(config);
@@ -70,7 +70,7 @@ async function run(options: DbOptions, config: Config): Promise<void> {
   }
 }
 
-async function connect(config: Config): Promise<mysql.Connection> {
+async function connect(config: DatabaseConfig): Promise<mysql.Connection> {
   try {
     return await mysql.createConnection({ ...config, multipleStatements: true });
   } catch (error) {
@@ -120,7 +120,7 @@ async function create(connection: mysql.Connection, options: DbOptions): Promise
   await afterBuild(options);
 }
 
-async function reset(connection: mysql.Connection, config: Config, options: DbOptions): Promise<void> {
+async function reset(connection: mysql.Connection, config: DatabaseConfig, options: DbOptions): Promise<void> {
   await confirmReset(config, options);
   if (options.test) {
     console.log('Skipping backup (test container).');
@@ -137,7 +137,7 @@ async function reset(connection: mysql.Connection, config: Config, options: DbOp
   await afterBuild(options);
 }
 
-async function confirmReset(config: Config, options: DbOptions): Promise<void> {
+async function confirmReset(config: DatabaseConfig, options: DbOptions): Promise<void> {
   const confirmation = resetConfirmation(options);
   if (confirmation.kind === 'none') return;
   const target = `${config.host}:${config.port ?? 3306}`;
@@ -197,7 +197,7 @@ async function ensureDevUser(options: DbOptions): Promise<void> {
 const execFileAsync = promisify(execFile);
 
 /** Dumps each schema to server/db/backups/<schema>-backup-<timestamp>.sql. Returns the files. */
-async function backup(connection: mysql.Connection, config: Config, schemas: readonly Schema[]): Promise<string[]> {
+async function backup(connection: mysql.Connection, config: DatabaseConfig, schemas: readonly Schema[]): Promise<string[]> {
   const present = await existingSchemas(connection, schemas);
   const directory = fileURLToPath(backupDir);
   await mkdir(directory, { recursive: true });

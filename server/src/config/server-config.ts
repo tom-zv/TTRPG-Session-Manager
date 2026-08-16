@@ -15,6 +15,7 @@ export interface DatabaseConfig {
   user: string;
   password: string;
   port?: number;
+  allowPublicKeyRetrieval?: boolean;
 }
 
 // Server configuration
@@ -27,13 +28,23 @@ export interface ServerConfig {
   audioDir: string;
 }
 
+/**
+ * MySQL 8 accounts (caching_sha2_password) log in over plain TCP by encrypting the password with a
+ * key fetched from the server. mysql2 refuses that by default because the network could swap the
+ * key; on loopback there is no network in between. A remote DB_HOST keeps the default.
+ */
+const allowsPublicKeyRetrieval = (host: string): boolean =>
+  ['localhost', '127.0.0.1', '::1'].includes(host);
+
 // Load database configuration from environment variables
 export const getDatabaseConfig = (): DatabaseConfig => {
+  const host = process.env.DB_HOST || 'localhost';
   return {
-    host: process.env.DB_HOST || 'localhost',
+    host,
     user: process.env.DB_USER || 'root',
     password: process.env.DB_PASSWORD || '',
-    port: process.env.DB_PORT ? parseInt(process.env.DB_PORT) : 3306
+    port: process.env.DB_PORT ? parseInt(process.env.DB_PORT) : 3306,
+    allowPublicKeyRetrieval: allowsPublicKeyRetrieval(host),
   };
 };
 
