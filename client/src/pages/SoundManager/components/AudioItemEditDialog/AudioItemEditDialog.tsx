@@ -15,7 +15,8 @@ import {
   AudioCollection
 } from "../../types/AudioItem.js";
 import styles from "./AudioItemEditDialog.module.css";
-import { EditableField } from "src/components/FormControls/index.js";
+import { Button } from "src/components/Button/Button.js";
+import { FormErrorAlert, FormField } from "src/components/FormControls/index.js";
 
 //TODO: folderTree edit sync - folder tree doesnt use react query, causing desync
 interface AudioItemEditDialogProps {
@@ -108,30 +109,40 @@ const AudioItemEditDialog: React.FC<AudioItemEditDialogProps> = ({
   const updateCollection = useUpdateCollection(parentCollectionType as CollectionType);
   const updateAudioFile = useUpdateCollectionFile(parentCollectionType as CollectionType);
 
-  const handleSave = async () => {
-    try {
-      setError(null);
-      
-      // Build payload based on dirty fields
-      const payload: Record<string, string | number | boolean | {type: CollectionType, id: number} | undefined> = { id: item.id, collectionId: parentCollectionId };
-      
-      // Only include fields that were edited
-      Array.from(dirtyFields).forEach(field => {
-        payload[field] = formData[field];
-      });
+  const handleSave = (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
 
-      // Submit based on item type
-      if (isAudioCollection(item)) {
-        updateCollection.mutate(payload as { id: number; name?: string; description?: string; imageUrl?: string });
-      } else if (isAudioFile(item)) {
-        updateAudioFile.mutate(payload as { id: number; collectionId: number; name?: string; path?: string; url?: string; active?: boolean; volume?: number; delay?: number; parentInfo?: {type: CollectionType, id: number} });
-      }
-      
+    // Nothing was edited, so there is nothing to send.
+    if (dirtyFields.size === 0) {
       handleClose();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to save");
+      return;
+    }
+
+    // Build payload based on dirty fields
+    const payload: Record<string, string | number | boolean | {type: CollectionType, id: number} | undefined> = { id: item.id, collectionId: parentCollectionId };
+
+    // Only include fields that were edited
+    Array.from(dirtyFields).forEach(field => {
+      payload[field] = formData[field];
+    });
+
+    const callbacks = {
+      onSuccess: handleClose,
+      onError: (err: unknown) => {
+        setError(err instanceof Error ? err.message : "Failed to save");
+      },
+    };
+
+    // Submit based on item type
+    if (isAudioCollection(item)) {
+      updateCollection.mutate(payload as { id: number; name?: string; description?: string; imageUrl?: string }, callbacks);
+    } else if (isAudioFile(item)) {
+      updateAudioFile.mutate(payload as { id: number; collectionId: number; name?: string; path?: string; url?: string; active?: boolean; volume?: number; delay?: number; parentInfo?: {type: CollectionType, id: number} }, callbacks);
     }
   };
+
+  const isSaving = updateCollection.isPending || updateAudioFile.isPending;
 
   const getTitle = () => {
     if (isAudioFile(item)) return "Edit Audio File";
@@ -177,63 +188,72 @@ const AudioItemEditDialog: React.FC<AudioItemEditDialogProps> = ({
           dialogContentRef={dialogContentRef}
         />
       ) : (
-        <div className={styles.audioItemEditForm}>
-          {error && <div className="alert alert-danger">{error}</div>}
+        <form className={styles.audioItemEditForm} onSubmit={handleSave}>
+          <FormErrorAlert error={error} />
 
-          <EditableField
-            label="Name"
-            value={formData.name || ""}
-            onChange={(v) => handleFieldChange("name", v)}
-          />
+          <FormField label="Name" name="name">
+            <input
+              type="text"
+              value={formData.name || ""}
+              onChange={(e) => handleFieldChange("name", e.target.value)}
+              autoComplete="off"
+            />
+          </FormField>
 
           {isAudioCollection(item) && (
-            <EditableField
-              label="Description"
-              value={formData.description || ""}
-              onChange={(v) => handleFieldChange("description", v)}
-              multiline
-              rows={3}
-            />
+            <FormField label="Description" name="description">
+              <textarea
+                value={formData.description || ""}
+                onChange={(e) => handleFieldChange("description", e.target.value)}
+                rows={3}
+              />
+            </FormField>
           )}
 
           {isAudioFile(item) && (
-            <>
-              <div className="form-section">
-                <h4 className="section-title">Audio Source</h4>
+            <fieldset className={styles.section}>
+              <legend>Audio source</legend>
 
-                <EditableField
-                  label="File URL"
+              <FormField label="File URL" name="url">
+                <input
                   type="url"
                   value={formData.url || ""}
-                  onChange={(v) => handleFieldChange("url", v)}
+                  onChange={(e) => handleFieldChange("url", e.target.value)}
+                  autoComplete="off"
                 />
+              </FormField>
 
-                <EditableField
-                  label="File path (Relative)"
+              <FormField label="File path (relative)" name="path">
+                <input
+                  type="text"
                   value={formData.path || ""}
-                  onChange={(v) => handleFieldChange("path", v)}
+                  onChange={(e) => handleFieldChange("path", e.target.value)}
+                  autoComplete="off"
                 />
-              </div>
-            </>
+              </FormField>
+            </fieldset>
           )}
 
           {isPlaylistCollection(item) && (
-            <EditableField
-              label="Image Path"
-              value={formData.imageUrl || ""}
-              onChange={(v) => handleFieldChange("imageUrl", v)}
-            />
+            <FormField label="Image path" name="imageUrl">
+              <input
+                type="text"
+                value={formData.imageUrl || ""}
+                onChange={(e) => handleFieldChange("imageUrl", e.target.value)}
+                autoComplete="off"
+              />
+            </FormField>
           )}
 
-          <div className="form-actions">
-            <button className="btn btn-muted" onClick={handleClose}>
+          <div className="dialog-buttons">
+            <Button variant="ghost" onClick={handleClose} disabled={isSaving}>
               Cancel
-            </button>
-            <button className="btn btn-primary" onClick={handleSave}>
-              Save Changes
-            </button>
+            </Button>
+            <Button type="submit" variant="primary" loading={isSaving}>
+              Save changes
+            </Button>
           </div>
-        </div>
+        </form>
       )}
     </Dialog>
   );

@@ -1,5 +1,8 @@
 import React, { createContext, useContext, useState, ReactNode } from 'react';
 
+/** The drawer's element id, for the controls that open it. */
+export const LIBRARY_ID = 'sound-manager-library';
+
 // Provider component
 interface ItemDrawerProviderProps {
   children: ReactNode;

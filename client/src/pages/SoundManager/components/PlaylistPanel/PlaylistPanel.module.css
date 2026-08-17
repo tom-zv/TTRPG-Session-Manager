@@ -1,4 +1,7 @@
 .playlistPanel {
+  /* Read by the shared "+" pill (CollectionTabs.module.css). */
+  --deck-accent: var(--audio-type-color);
+
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -22,35 +25,25 @@
   }
 }
 
-/* === List header === */
+/* === List header: the same row as a deck header === */
 .header {
   display: flex;
   flex: none;
   align-items: center;
-  gap: var(--spacing-sm);
-  padding: var(--spacing-md) var(--spacing-sm) var(--spacing-sm) var(--spacing-md);
+  gap: var(--spacing-md);
+  block-size: var(--sm-header-height);
+  padding-inline: var(--spacing-md) var(--spacing-sm);
+  border-block-end: 1px solid var(--border-subtle);
+  background: color-mix(in srgb, var(--audio-type-color) 4%, var(--bg-secondary));
 }
 
-.headerText {
-  display: grid;
-  flex: 1;
-  gap: 2px;
-  min-width: 0;
+.headerEnd {
+  display: flex;
+  margin-inline-start: auto;
 }
 
-.header h3 {
-  margin: 0;
-  color: var(--text-primary);
-  font-size: var(--fs-lg);
-  font-weight: var(--fw-bold);
-  letter-spacing: -0.01em;
-  line-height: var(--lh-tight);
-}
-
-.headerMeta {
-  color: var(--text-tertiary);
-  font-size: var(--fs-xs);
-  font-variant-numeric: tabular-nums;
+.header + .list :global(.collection-items-display) {
+  padding-block-start: var(--spacing-sm);
 }
 
 /* === Playlist header: back link, then cover, title and the play action ===
@@ -58,11 +51,13 @@
 .hero {
   --playlist-hue: 220;
   --play-pause-hue: var(--playlist-hue);
+  /* Centres the back link in the header row the neighbouring panels have. */
+  --playlist-hero-gap: calc((var(--sm-header-height) - var(--control-h-sm)) / 2);
 
   display: grid;
   flex: none;
-  gap: var(--spacing-sm);
-  padding: var(--spacing-sm) var(--spacing-md) var(--spacing-md);
+  gap: var(--playlist-hero-gap);
+  padding: var(--playlist-hero-gap) var(--spacing-md) var(--spacing-md);
   background: linear-gradient(
     to bottom,
     oklch(0.42 0.08 var(--playlist-hue) / 0.35),
@@ -70,9 +65,14 @@
   );
 }
 
+/* The end slot keeps the list header's inset, so its button stays put between the two views. */
+.heroNav {
+  display: flex;
+  align-items: center;
+  margin-inline: calc(var(--spacing-sm) * -1);
+}
+
 .backButton {
-  justify-self: start;
-  margin-inline-start: calc(var(--spacing-sm) * -1);
   color: var(--text-secondary);
 }
 
@@ -133,15 +133,20 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* === Track filter === */
+/* === Track filter and + Add === */
 .toolbar {
+  display: flex;
   flex: none;
+  align-items: center;
+  gap: var(--spacing-sm);
   padding: 0 var(--spacing-md) var(--spacing-sm);
 }
 
 .filter {
   position: relative;
   display: flex;
+  flex: 1;
+  min-inline-size: 0;
   align-items: center;
   block-size: var(--control-h-sm);
   border-radius: var(--radius-pill);
@@ -235,8 +240,7 @@
   min-width: 0;
   min-height: 0;
   /* The gutter is reserved on both edges, so rows sit the same distance in from each side
-     whatever width the browser gives the scrollbar. (html sets scrollbar-color, which makes
-     Chrome ignore the ::-webkit-scrollbar rules, so that width is not ours to set.) */
+     whatever width the browser gives the scrollbar. */
   padding: 0 0 var(--spacing-md);
   overflow-x: hidden;
   overflow-y: auto;
@@ -251,7 +255,7 @@
 }
 
 .list :global(.collection-items-display-header),
-.list :global(.collection-status-messages:has(.empty-state)) {
+.list :global(.collection-status-messages[data-status="empty"]) {
   display: none;
 }
 
@@ -336,48 +340,17 @@
   text-align: end;
 }
 
-.list :global(.dropdown-toggle) {
-  display: grid;
-  place-items: center;
-  margin-inline: auto;
-  inline-size: var(--control-h-sm);
-  block-size: var(--control-h-sm);
-  padding: 0;
-  color: var(--text-secondary);
-  font-size: var(--fs-lg);
-  line-height: 0;
-}
-
 /* The row already lights up on hover, so the toggle only brightens its glyph. */
 .list :global(.dropdown-toggle:hover),
 .list :global(.dropdown-toggle.active) {
-  transform: none;
   background: transparent;
   color: var(--text-primary);
 }
 
-.list :global(.collection-status-messages) {
-  max-width: none;
-  margin: 0;
-}
-
-.list :global(:is(.loading-indicator, .error-message)) {
-  margin: 0;
-  padding: var(--spacing-lg) var(--spacing-md);
-  background: transparent;
-  box-shadow: none;
-  color: var(--text-secondary);
-  font-size: var(--fs-sm);
-}
-
-.list :global(.error-message) {
-  color: var(--danger-text);
-}
-
-@media (max-width: 768px) {
-  .header,
-  .hero {
-    /* The drawer toggle is anchored at the right edge on narrow screens. */
-    padding-inline-end: calc(var(--spacing-md) + var(--control-h-lg) + var(--spacing-sm));
-  }
+/* === Empty playlist === */
+.emptyActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--spacing-sm);
 }

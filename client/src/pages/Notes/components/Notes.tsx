@@ -328,6 +328,8 @@ export const Notes: FC = () => {
       if (!event.cancelable || (event.button !== 3 && event.button !== 4)) return;
       // Chromium handles browser history on an unhandled mouse release.
       event.preventDefault();
+      // Leaving the note would discard a half-built action.
+      if (document.querySelector("[data-picker-unsaved]")) return;
       navigateNoteHistory(activePaneId, event.button === 3 ? "back" : "forward");
     };
     window.addEventListener("mouseup", onSideButton, true);

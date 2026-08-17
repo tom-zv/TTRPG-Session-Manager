@@ -1,8 +1,11 @@
 import React from "react";
 import { Folder, AudioFileUI } from "src/pages/SoundManager/components/FolderTree/types.js";
 
+/** A click or the Enter/Space key press that stands in for one. */
+type ActivateEvent = React.MouseEvent | React.KeyboardEvent;
+
 export const handleFolderClick = (
-  e: React.MouseEvent,
+  e: ActivateEvent,
   folder: Folder,
   isOpen: boolean,
   setIsOpen: (isOpen: boolean) => void,
@@ -27,7 +30,7 @@ export const handleFolderClick = (
 };
 
 export const handleFileClick = (
-  e: React.MouseEvent,
+  e: ActivateEvent,
   file: AudioFileUI,
   onFileSelect?: (
     file: AudioFileUI,

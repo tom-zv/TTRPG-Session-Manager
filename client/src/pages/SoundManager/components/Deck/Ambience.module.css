@@ -1,0 +1,196 @@
+/* The expanded ambience deck: the scene row and the layer tiles. */
+
+.tabMark {
+  display: inline-flex;
+  color: var(--deck-accent);
+  font-size: var(--fs-sm);
+}
+
+/* === Scene === */
+.sceneRow {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-md);
+  margin-block-end: var(--spacing-md);
+}
+
+/* PlayPauseButton's solid disc, in the scene colour. Its own rules use doubled classes, so these
+   outrank them. */
+.sceneRow .scenePlay.scenePlay,
+.sceneRow .scenePlay.scenePlay:hover:not(:disabled) {
+  background: var(--deck-accent);
+  color: var(--bg-primary);
+}
+
+.sceneRow .scenePlay.scenePlay:hover:not(:disabled) {
+  filter: brightness(1.12);
+}
+
+.sceneRow .scenePlay.scenePlay[data-playing] {
+  box-shadow: 0 0 16px color-mix(in srgb, var(--deck-accent) 45%, transparent);
+}
+
+.sceneText {
+  min-inline-size: 0;
+}
+
+.sceneTitleRow {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  min-inline-size: 0;
+}
+
+.sceneName {
+  margin: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  font-size: var(--fs-lg);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-tight);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sceneStatus {
+  margin: 0.125rem 0 0;
+  color: var(--text-tertiary);
+  font-size: var(--fs-sm);
+}
+
+.sceneStatus:is([data-state="playing"], [data-state="active"]) {
+  color: var(--deck-accent);
+}
+
+.description {
+  max-inline-size: 70ch;
+  margin: 0 0 var(--spacing-md);
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
+/* === Layers === */
+.layerGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  align-content: start;
+  gap: 10px;
+}
+
+.layer {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  padding: 0.5rem 0.25rem 0.125rem 0.75rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--bg-tertiary);
+  cursor: pointer;
+  transition:
+    background-color var(--transition-fast) ease,
+    border-color var(--transition-fast) ease;
+}
+
+.layer:hover {
+  border-color: var(--border-color);
+  background: var(--bg-hover);
+}
+
+.layer[data-active] {
+  border-color: color-mix(in srgb, var(--deck-accent) 50%, transparent);
+  background: color-mix(in srgb, var(--deck-accent) 9%, var(--bg-tertiary));
+}
+
+.layer[data-active]:hover {
+  background: color-mix(in srgb, var(--deck-accent) 13%, var(--bg-hover));
+}
+
+/* Selected for bulk removal: the pads' selected look, over the on/off look. */
+.layer[data-selected] {
+  border-color: var(--selected-border);
+  background: var(--selected-bg);
+}
+
+.layerTop {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  min-inline-size: 0;
+}
+
+.layerName {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  overflow: hidden;
+  color: var(--text-tertiary);
+  font-size: var(--fs-md);
+  font-weight: var(--fw-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.layer[data-active] .layerName {
+  color: var(--text-primary);
+}
+
+.playing {
+  display: inline-flex;
+  flex: none;
+  color: var(--deck-accent);
+  font-size: var(--fs-sm);
+}
+
+.layerVolume {
+  --range-fill: var(--deck-accent);
+
+  margin-inline-end: 0.5rem;
+  inline-size: auto;
+}
+
+.layer:not([data-active]) .layerVolume {
+  --range-fill: var(--text-tertiary);
+}
+
+/* === Switch === */
+.switch {
+  position: relative;
+  flex: none;
+  inline-size: 2rem;
+  block-size: 1.125rem;
+  padding: 0;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-pill);
+  background: var(--bg-secondary);
+  cursor: pointer;
+  transition:
+    background-color var(--transition-fast) ease,
+    border-color var(--transition-fast) ease;
+}
+
+.switch:hover {
+  border-color: var(--border-color-light);
+  background: var(--bg-secondary);
+}
+
+.switchThumb {
+  position: absolute;
+  inset-block-start: 2px;
+  inset-inline-start: 2px;
+  inline-size: 0.75rem;
+  block-size: 0.75rem;
+  border-radius: 50%;
+  background: var(--text-tertiary);
+  transition:
+    transform var(--transition-fast) ease,
+    background-color var(--transition-fast) ease;
+}
+
+.switch[aria-checked="true"] {
+  border-color: var(--deck-accent);
+  background: color-mix(in srgb, var(--deck-accent) 35%, var(--bg-secondary));
+}
+
+.switch[aria-checked="true"] .switchThumb {
+  background: var(--deck-accent);
+  transform: translateX(0.875rem);
+}

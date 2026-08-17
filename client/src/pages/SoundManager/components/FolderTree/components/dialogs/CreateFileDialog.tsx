@@ -1,7 +1,10 @@
 import Dialog from "src/components/Dialog/Dialog.js";
+import { Button } from "src/components/Button/Button.js";
+import { FormErrorAlert, FormField } from "src/components/FormControls/index.js";
 import { downloadAudioUrls, uploadAudioFiles } from "src/pages/SoundManager/api/files/fileApi.js";
 import { useState, useRef, FormEvent } from "react";
 import { AudioType } from "shared/audio/types.js";
+import styles from "./dialogForm.module.css";
 
 type CreateFileDialogProps = {
   isOpen: boolean;
@@ -9,7 +12,6 @@ type CreateFileDialogProps = {
   type?: AudioType;
   onClose: () => void;
   onFileDownload: (jobId: string, folderId: number, error?: string) => void;
-  onFileDownloadError: (jobId: string, folderId: number, error: string) => void;
   reloadFolder: () => void;
 };
 
@@ -22,7 +24,6 @@ const CreateFileDialog: React.FC<CreateFileDialogProps> = ({
   type,
   onClose,
   onFileDownload,
-  onFileDownloadError,
   reloadFolder
 }) => {
   // Form state
@@ -34,6 +35,7 @@ const CreateFileDialog: React.FC<CreateFileDialogProps> = ({
   const [files, setFiles] = useState<File[]>([]);
   const [urlInputActive, setUrlInputActive] = useState<boolean>(false);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const [formError, setFormError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
@@ -70,10 +72,11 @@ const CreateFileDialog: React.FC<CreateFileDialogProps> = ({
   };
 
   const validateForm = (): boolean => {
+    setFormError(null);
     // Basic validation
     if (urlInputActive) {
       if (!formData.url.trim()) {
-        alert("Please enter a URL");
+        setFormError("Please enter a URL");
         return false;
       }
       
@@ -81,11 +84,11 @@ const CreateFileDialog: React.FC<CreateFileDialogProps> = ({
         // Basic URL validation
         new URL(formData.url);
       } catch {
-        alert("Please enter a valid URL");
+        setFormError("Please enter a valid URL");
         return false;
       }
     } else if (files.length === 0) {
-      alert("Please select at least one file to upload");
+      setFormError("Please select at least one file to upload");
       return false;
     }
 
@@ -135,14 +138,9 @@ const CreateFileDialog: React.FC<CreateFileDialogProps> = ({
       resetForm();
       onClose();
     } catch (error) {
-      // Create client-side jobId for HTTP errors
-      // eslint-disable-next-line react-hooks/purity -- runs inside async submit handler, not during render
-      const clientJobId = `error-${Date.now()}`;
-      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-
-      if (files.length === 0) {
-        onFileDownloadError(clientJobId, folderId, errorMessage);
-      }
+      // The submit's own HTTP failure: show it here and keep the dialog open. Failures of a
+      // started download job arrive later through the download socket, on the folder row.
+      setFormError(error instanceof Error ? error.message : "Unknown error");
     } finally {
       setIsSubmitting(false);
     }
@@ -163,31 +161,32 @@ const CreateFileDialog: React.FC<CreateFileDialogProps> = ({
 
   return (
     <Dialog isOpen={isOpen} onClose={onClose} title="Add Audio File">
-      <form className="create-file-dialog" onSubmit={handleSubmit}>
-        <div className="form-group">
-          <label htmlFor="fileName">File Name</label>
+      <form className={styles.form} onSubmit={handleSubmit}>
+        <FormErrorAlert error={formError} />
+
+        <FormField label="File name" name="fileName">
           <input
-            id="fileName"
-            name="fileName"
             type="text"
             value={formData.fileName}
             onChange={handleInputChange}
             placeholder="Enter file name"
-            className="file-name-input"
+            autoComplete="off"
           />
-        </div>
+        </FormField>
 
-        <div className="file-source-toggle">
+        <div className={styles.sourceToggle} role="group" aria-label="Source">
           <button
-            className={`source-toggle-btn ${!urlInputActive ? "active" : ""}`}
+            className={styles.sourceOption}
             onClick={() => toggleInputMode(false)}
+            aria-pressed={!urlInputActive}
             type="button"
           >
-            Upload File
+            Upload file
           </button>
           <button
-            className={`source-toggle-btn ${urlInputActive ? "active" : ""}`}
+            className={styles.sourceOption}
             onClick={() => toggleInputMode(true)}
+            aria-pressed={urlInputActive}
             type="button"
           >
             File URL
@@ -195,67 +194,56 @@ const CreateFileDialog: React.FC<CreateFileDialogProps> = ({
         </div>
 
         {urlInputActive ? (
-          <div className="form-group">
-            <label htmlFor="url">File URL</label>
+          <FormField label="File URL" name="url">
             <input
-              id="url"
-              name="url"
               type="url"
               value={formData.url}
               onChange={handleInputChange}
               placeholder="https://example.com/audio.mp3"
-              className="file-url-input"
-              required={urlInputActive}
+              autoComplete="off"
+              required
             />
-          </div>
+          </FormField>
         ) : (
-          <div className="form-group">
-            <label htmlFor="file">Audio File{files.length !== 1 && "s"}</label>
+          <FormField label={`Audio file${files.length !== 1 ? "s" : ""}`} name="file">
             <input
-              id="file"
               type="file"
               ref={fileInputRef}
               onChange={handleFileChange}
               accept="audio/*"
-              required={!urlInputActive}
-              multiple={true}
+              required
+              multiple
             />
             {files.length > 0 && (
-              <div className="selected-files-info">
+              <p className={styles.hint} role="status">
                 {files.length} file{files.length !== 1 && "s"} selected
-              </div>
+              </p>
             )}
-          </div>
+          </FormField>
         )}
 
-        <div className="form-group">
-          <label htmlFor="fileType">Audio Type</label>
-          <select
-            id="fileType"
-            name="fileType"
-            value={formData.fileType}
-            onChange={handleInputChange}
-            className="file-type-select"
-          >
+        <FormField label="Audio type" name="fileType">
+          <select value={formData.fileType} onChange={handleInputChange}>
             {AUDIO_TYPE_OPTIONS.map(option => (
               <option key={option} value={option}>
                 {option.charAt(0).toUpperCase() + option.slice(1)}
               </option>
             ))}
           </select>
-        </div>
+        </FormField>
 
         <div className="dialog-buttons">
-          <button onClick={onClose} className="btn btn-secondary" type="button">
+          <Button variant="ghost" onClick={onClose} disabled={isSubmitting}>
             Cancel
-          </button>
-          <button
-            className="btn btn-primary"
+          </Button>
+          <Button
             type="submit"
-            disabled={isSubmitting || (urlInputActive ? !formData.url : files.length === 0)}
+            variant="primary"
+            loading={isSubmitting}
+            disabled={urlInputActive ? !formData.url : files.length === 0}
           >
-            {isSubmitting ? "Processing..." : files.length > 1 ? `Add ${files.length} Files` : "Add File"}
-          </button>
+            {files.length > 1 ? `Add ${files.length} files` : "Add file"}
+          </Button>
         </div>
       </form>
     </Dialog>

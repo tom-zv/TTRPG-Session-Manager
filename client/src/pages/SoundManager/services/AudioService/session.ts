@@ -1,17 +1,21 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { cancelPendingAmbienceActivations } from "../../api/collections/mutations/useAmbienceMutations.js";
 import { collectionKeys } from "../../api/collections/useCollectionQueries.js";
+import { soundLibraryKeys } from "../../api/files/useSoundLibrary.js";
 import { downloadEventBus } from "src/services/EventBus/DownloadEventBus.js";
-import { ambienceModule, pendingVolumeSaves, playlistModule, sfxModule } from "./playback.js";
+import { ambienceModule, pendingVolumeSaves, playlistModule, previewModule, sfxModule } from "./playback.js";
 
-/** Release playback, pending saves, subscriptions and cached collections when the GM leaves the workspace. */
+/** Release playback, pending saves, subscriptions and the cached library when the GM leaves the workspace. */
 export function endGmAudioSession(queryClient: QueryClient): void {
   pendingVolumeSaves.cancelAll();
   cancelPendingAmbienceActivations(queryClient);
   playlistModule.reset();
   ambienceModule.reset();
   sfxModule.reset();
+  previewModule.stop();
   downloadEventBus.stop();
-  void queryClient.cancelQueries({ queryKey: collectionKeys.all });
-  queryClient.removeQueries({ queryKey: collectionKeys.all });
+  for (const queryKey of [collectionKeys.all, soundLibraryKeys.all]) {
+    void queryClient.cancelQueries({ queryKey });
+    queryClient.removeQueries({ queryKey });
+  }
 }

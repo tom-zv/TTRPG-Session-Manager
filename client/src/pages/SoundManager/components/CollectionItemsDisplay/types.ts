@@ -25,11 +25,7 @@ export interface CollectionItemsDisplayProps extends AudioItemActions, DragDropP
   collectionType: CollectionType;
   // UI state props
   isSelectable?: boolean;
-  view?: "grid" | "list";
-  showHeaders?: boolean;
-  showToggle?: boolean;
   showActions?: boolean;
-  showPlayButton?: boolean;
   /** Shows only the items it accepts. Reordering and drops are off while it is set. */
   itemFilter?: (item: AudioItem) => boolean;
 }

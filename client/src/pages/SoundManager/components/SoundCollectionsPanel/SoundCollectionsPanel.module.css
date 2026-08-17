@@ -1,11 +1,4 @@
 .soundCollectionsPanel {
-  --sm-separator-height: 5px;
-  --sm-drag-handle-width: 30px;
-  --sm-drag-handle-bg: var(--border-color);
-  --sm-drag-handle-pattern: none;
-  --sm-collapse-btn-top: 0px;
-  --sm-collapse-btn-z: 25;
-
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -13,22 +6,18 @@
   position: relative;
 }
 
-/* Panel sections */
-.sfxSection,
-.ambienceSection {
-  height: 100%;
-  overflow: auto;
-  position: relative;
+/* Resize handle between the decks: a 10px grab zone with a 2px line drawn in the middle. */
+.separator {
+  --separator-line: var(--border-color-dark);
+
+  block-size: 10px;
+  background: linear-gradient(var(--separator-line), var(--separator-line)) center / 100% 2px no-repeat;
+  cursor: row-resize;
 }
 
-/* Override separator-handle shadow — global class from _panel-primitives.css */
-.soundCollectionsPanel :global(.separator-handle)::after {
-  content: '';
-  position: absolute;
-  top: 8px;
-  left: 0;
-  right: 0;
-  height: 3px;
-  background: linear-gradient(to bottom, rgba(0, 0, 0, 0.05), transparent);
-  pointer-events: none;
+.separator:hover,
+.separator[data-separator="hover"],
+.separator[data-separator="active"],
+.separator[data-separator="focus"] {
+  --separator-line: var(--accent-text);
 }

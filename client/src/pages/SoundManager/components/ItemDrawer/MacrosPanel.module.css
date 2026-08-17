@@ -1,0 +1,153 @@
+/* The Macros tab: rows match the Files tab's tree (FolderTree.module.css): 28px rounded rows on
+   --fs-md text, the same list padding, the same hover and selected looks. The rows come from the
+   shared list table, restyled here the way PlaylistPanel does it: each cell paints the row's
+   --macro-row-bg and the end cells round the corners; the <tr> itself stays clear. */
+.macroList {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.macroList :global(.collection-items-display) {
+  height: auto;
+  min-width: 0;
+  padding: var(--spacing-sm) var(--spacing-xs) 0;
+}
+
+.macroList :global(.collection-items-display-header),
+.macroList :global(.collection-status-messages[data-status="empty"]) {
+  display: none;
+}
+
+.macroList :global(.audio-item-table) {
+  border-spacing: 0;
+}
+
+.macroList :global(.audio-item-table) tr:global(.audio-item-row) {
+  --macro-row-bg: transparent;
+  --row-marker: transparent;
+
+  background: transparent;
+  box-shadow: none;
+  outline: none;
+  cursor: pointer;
+}
+
+.macroList :global(.audio-item-table) tr:global(.audio-item-row) > td {
+  block-size: var(--control-h-sm);
+  padding: 0;
+  border-width: 0;
+  background: var(--macro-row-bg);
+  color: var(--text-secondary);
+  font-size: var(--fs-md);
+  transition:
+    background-color var(--transition-fast) ease,
+    color var(--transition-fast) ease;
+}
+
+.macroList :global(.audio-item-table) tr:global(.audio-item-row) > td:first-child {
+  padding-inline-start: var(--spacing-sm);
+  border-start-start-radius: var(--radius-sm);
+  border-end-start-radius: var(--radius-sm);
+}
+
+.macroList :global(.audio-item-table) tr:global(.audio-item-row) > td:last-child {
+  border-start-end-radius: var(--radius-sm);
+  border-end-end-radius: var(--radius-sm);
+}
+
+.macroList :global(.audio-item-table) tr:global(.audio-item-row.selected) {
+  --macro-row-bg: var(--selected-bg);
+}
+
+.macroList :global(.audio-item-table) tr:global(.audio-item-row.selected) > td:not(:global(.meta-cell)) {
+  color: var(--text-primary);
+}
+
+.macroList :global(.audio-item-table) tr:global(.audio-item-row.selected) > td:first-child {
+  box-shadow: inset 2px 0 0 var(--accent-text);
+}
+
+@media (hover: hover) {
+  .macroList :global(.audio-item-table) tr:global(.audio-item-row:hover) {
+    --macro-row-bg: var(--bg-hover);
+  }
+
+  .macroList :global(.audio-item-table) tr:global(.audio-item-row:hover) > td {
+    color: var(--text-primary);
+  }
+}
+
+.macroList :global(.audio-item-table) tr:global(.audio-item-row):has(:focus-visible) {
+  --macro-row-bg: var(--bg-hover);
+}
+
+.macroList :global(.item-name-cell) {
+  gap: 6px;
+  font-weight: var(--fw-regular);
+  line-height: var(--control-h-sm);
+  block-size: var(--control-h-sm);
+}
+
+.macroList :global(.audio-item-table) tr:global(.audio-item-row) > td:global(.meta-cell) {
+  padding-inline: var(--spacing-xs);
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+
+.macroList :global(.audio-item-table) td:global(.actions-cell) {
+  padding-inline: 0;
+  line-height: 0;
+}
+
+.macroList :global(.dropdown-toggle:hover),
+.macroList :global(.dropdown-toggle.active) {
+  background: transparent;
+  color: var(--text-primary);
+}
+
+/* The row clips a ring drawn outside the button. */
+.macroList :global(.dropdown-toggle:focus-visible) {
+  outline-offset: -2px;
+}
+
+/* === New macro: a dashed row at the end of the list, like the decks' "+" pill === */
+.newMacro {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  inline-size: calc(100% - var(--spacing-xs) * 2);
+  block-size: var(--control-h-sm);
+  margin: var(--spacing-xs) var(--spacing-xs) var(--spacing-md);
+  padding-inline: var(--spacing-sm);
+  border: 1px dashed var(--border-color);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: var(--fs-md);
+  cursor: pointer;
+  transition:
+    background-color var(--transition-fast) ease,
+    border-color var(--transition-fast) ease,
+    color var(--transition-fast) ease;
+}
+
+.newMacro svg {
+  flex: none;
+  color: var(--macro-highlight);
+}
+
+.newMacro:hover:not(:disabled) {
+  border-color: var(--macro-highlight);
+  background: transparent;
+  color: var(--text-primary);
+}
+
+.newMacro:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}

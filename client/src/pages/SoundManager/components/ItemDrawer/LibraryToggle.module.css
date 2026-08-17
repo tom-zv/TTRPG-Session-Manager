@@ -1,0 +1,32 @@
+/* A pill like the deck tabs; lit in the accent while the library is open. */
+.toggle {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 0.375rem;
+  block-size: var(--control-h-sm);
+  padding-inline: 0.625rem 0.75rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+}
+
+.toggle svg {
+  display: block;
+  font-size: var(--fs-md);
+}
+
+/* A white veil rather than a solid fill: the pill also sits on an open playlist's hue wash. */
+.toggle:hover {
+  border-color: var(--border-color);
+  background: rgb(255 255 255 / 0.08);
+  color: var(--text-primary);
+}
+
+.toggle[aria-expanded="true"] {
+  border-color: var(--selected-border);
+  background: var(--selected-bg);
+  color: var(--text-primary);
+}

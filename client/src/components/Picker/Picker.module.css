@@ -1,0 +1,554 @@
+/* The shared picker popup: shell, search field, result rows, sound tree and footer. Global CSS
+   loads after CSS modules, so `.popup` is doubled to outrank the Popover's own rules. */
+
+/* ===== Kind colours ===== */
+.kind {
+  --kind-color: var(--accent-text);
+}
+
+.kind[data-kind="sfx"] {
+  --kind-color: var(--sfx);
+}
+
+.kind[data-kind="playlist"] {
+  --kind-color: var(--playlist);
+}
+
+.kind[data-kind="ambience"] {
+  --kind-color: var(--ambience-highlight);
+}
+
+.kind[data-kind="macro"] {
+  --kind-color: var(--macro-highlight);
+}
+
+/* ===== Popup ===== */
+.popup.popup {
+  display: flex;
+  flex-direction: column;
+  width: min(30rem, calc(100vw - 1rem));
+  padding: 0;
+  overflow: hidden;
+}
+
+.shell {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+.shell:focus {
+  outline: none;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  flex: none;
+  min-width: 0;
+  padding: 0.5rem 0.5rem 0.5rem 0.85rem;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.headerText {
+  display: grid;
+  gap: 1px;
+  flex: 1;
+  min-width: 0;
+}
+
+.title,
+.subtitle {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.title {
+  color: var(--text-primary);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+  line-height: 1.35;
+}
+
+.subtitle {
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+}
+
+.closeButton,
+.clearButton {
+  display: grid;
+  place-items: center;
+  flex: none;
+  padding: 0;
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  line-height: 0;
+  cursor: pointer;
+}
+
+.closeButton {
+  width: var(--control-h-sm);
+  height: var(--control-h-sm);
+}
+
+.closeButton:hover,
+.clearButton:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.discardBar {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  flex: none;
+  padding: 0.5rem 0.85rem;
+  border-top: 1px solid rgba(var(--danger-rgb), 0.45);
+  background: color-mix(in srgb, var(--danger) 12%, var(--surface-popover));
+  font-size: var(--fs-sm);
+}
+
+.discardBar p {
+  flex: 1;
+  margin: 0;
+}
+
+/* ===== Search field ===== */
+.searchBar {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  flex: none;
+  min-width: 0;
+  padding: 0.5rem 0.85rem;
+  border-bottom: 1px solid var(--border-subtle);
+  background: color-mix(in srgb, var(--bg-deep) 42%, var(--surface-popover));
+  box-shadow: inset 0 -1px 0 transparent;
+  transition:
+    border-color var(--transition-fast) ease,
+    box-shadow var(--transition-fast) ease;
+}
+
+.searchBar:focus-within {
+  border-bottom-color: var(--accent-primary);
+  box-shadow: inset 0 -1px 0 var(--accent-primary);
+}
+
+.searchIcon {
+  display: block;
+  flex: none;
+  color: var(--text-tertiary);
+}
+
+.searchBar:focus-within .searchIcon {
+  color: var(--text-secondary);
+}
+
+.searchInput {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 6rem;
+  padding: 0.25rem 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-primary);
+  font-size: var(--fs-md);
+}
+
+.searchInput:focus,
+.searchInput:focus-visible {
+  border: none;
+  outline: none;
+  box-shadow: none;
+}
+
+.matchCount {
+  flex: none;
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.clearButton {
+  width: 1.5rem;
+  height: 1.5rem;
+}
+
+/* ===== Body ===== */
+/* The one scroll viewport for lists and the tree; the popup's height caps it. */
+.body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: var(--spacing-xs);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.results {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.notice {
+  margin: 0;
+  padding: 0.35rem 0.65rem;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-regular);
+}
+
+.emptyState {
+  margin: 0;
+  padding: var(--spacing-lg) var(--spacing-md);
+  color: var(--text-tertiary);
+  font-size: var(--fs-sm);
+  text-align: center;
+}
+
+/* ===== Rows (root, search results, playlist tracks) ===== */
+.row,
+.treeRow {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  border-radius: var(--radius-md);
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: background-color var(--transition-fast) ease;
+}
+
+.row {
+  gap: var(--spacing-sm);
+  min-height: var(--control-h);
+  padding: 0.35rem 0.65rem;
+  font-size: var(--fs-md);
+}
+
+.row:hover:not([aria-selected="true"]),
+.treeRow:hover:not([aria-selected="true"]) {
+  background: var(--bg-hover);
+}
+
+.row[aria-selected="true"],
+.treeRow[aria-selected="true"] {
+  background: var(--selected-bg);
+}
+
+.row[aria-selected="true"]::before,
+.treeRow[aria-selected="true"]::before {
+  content: "";
+  position: absolute;
+  inset-block: 0.3rem;
+  inset-inline-start: 0;
+  width: 2px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-text);
+}
+
+.rowIcon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--kind-color) 14%, transparent);
+  color: var(--kind-color);
+  line-height: 0;
+}
+
+.rowIcon svg {
+  display: block;
+}
+
+.rowMain {
+  display: grid;
+  gap: 1px;
+  flex: 1;
+  min-width: 0;
+}
+
+.rowTitle,
+.rowSecondary,
+.treeName {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rowTitle {
+  color: var(--text-primary);
+  font-size: var(--fs-md);
+  font-weight: var(--fw-medium);
+  line-height: 1.35;
+}
+
+.rowSecondary {
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  line-height: 1.35;
+}
+
+.rowTrailing {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  flex: none;
+  margin-inline-start: auto;
+}
+
+.rowMeta,
+.treeCount,
+.treeDuration,
+.treeDuplicateId {
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+
+.rowKeyHint {
+  display: none;
+  place-items: center;
+  flex: none;
+  min-width: 1.25rem;
+  height: 1.25rem;
+  padding: 0 0.25rem;
+  border: 1px solid color-mix(in srgb, var(--accent-text) 35%, transparent);
+  border-radius: var(--radius-sm);
+  color: var(--accent-text);
+  font-size: var(--fs-xs);
+  line-height: 0;
+}
+
+.rowKeyHint svg {
+  display: block;
+}
+
+.row[aria-selected="true"] .rowKeyHint,
+.treeRow[aria-selected="true"] .rowKeyHint {
+  display: grid;
+}
+
+.dividerRow {
+  margin: var(--spacing-xs) var(--spacing-sm);
+  border-top: 1px solid var(--border-subtle);
+  list-style: none;
+}
+
+.showMoreRow {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--spacing-xs);
+  min-height: var(--control-h-sm);
+  padding: 0.25rem 0.65rem;
+  border-radius: var(--radius-md);
+  color: var(--accent-text);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+  cursor: pointer;
+}
+
+.showMoreRow:hover,
+.showMoreRow[aria-selected="true"] {
+  background: var(--selected-bg);
+}
+
+.showMoreRow .rowMeta {
+  margin-inline-start: var(--spacing-xs);
+}
+
+.matchHighlight {
+  padding: 0 0.08rem;
+  border-radius: 2px;
+  background: rgba(var(--accent-primary-rgb), 0.34);
+  color: inherit;
+}
+
+/* ===== Sound file tree ===== */
+.treeList {
+  position: relative;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.treeRow {
+  gap: 0.35rem;
+  height: 2rem;
+  padding: 0 0.6rem;
+  font-size: var(--fs-md);
+  line-height: 1.3;
+  user-select: none;
+}
+
+.treeGuides {
+  display: inline-flex;
+  align-self: stretch;
+  flex: none;
+}
+
+.treeGuide {
+  position: relative;
+  width: 12px;
+}
+
+.treeGuide::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 5px;
+  border-left: 1px solid var(--border-subtle);
+}
+
+.treeChevron,
+.treeChevronSpacer {
+  flex: none;
+  width: 0.9rem;
+  height: 0.9rem;
+}
+
+.treeChevron {
+  display: block;
+  color: var(--text-tertiary);
+  transition:
+    transform var(--transition-fast) ease,
+    color var(--transition-fast) ease;
+}
+
+.treeRow[data-expanded="true"] .treeChevron {
+  color: var(--text-secondary);
+  transform: rotate(90deg);
+}
+
+.treeFolderIcon,
+.treeFileIcon {
+  display: block;
+  flex: none;
+}
+
+.treeFolderIcon {
+  color: var(--text-secondary);
+  transition: color var(--transition-fast) ease;
+}
+
+.treeRow[data-expanded="true"] .treeFolderIcon,
+.treeFileIcon {
+  color: var(--kind-color);
+}
+
+.treeName {
+  flex: 1;
+}
+
+.treeCount {
+  flex: none;
+  padding: 0 0.35rem;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.treeDuration,
+.treeDuplicateId {
+  flex: none;
+}
+
+.treeDuplicateId {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+/* ===== Footer & keycaps ===== */
+.footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+  flex: none;
+  min-width: 0;
+  padding: 0.5rem 0.85rem;
+  border-top: 1px solid var(--border-subtle);
+  background: color-mix(in srgb, var(--bg-secondary) 72%, var(--bg-deep));
+}
+
+.footerHints {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--spacing-xs);
+  min-width: 0;
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+}
+
+.hintGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  white-space: nowrap;
+}
+
+.hintKeys {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.hintSep {
+  margin-inline: 0.1rem;
+  color: var(--border-color-light);
+}
+
+.kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.25rem;
+  padding: 0.05rem 0.35rem;
+  border: 1px solid var(--border-color-dark);
+  border-bottom-width: 2px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: var(--fs-xs);
+  line-height: 1.25;
+}
+
+.kbd svg {
+  display: block;
+  width: 0.8rem;
+  height: 0.8rem;
+}
+
+.footerActions {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  flex: none;
+  margin-inline-start: auto;
+}
+
+/* ===== Motion ===== */
+@media (prefers-reduced-motion: reduce) {
+  .row,
+  .treeRow,
+  .treeChevron,
+  .treeFolderIcon,
+  .searchBar {
+    transition: none;
+  }
+}

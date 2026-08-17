@@ -1,0 +1,265 @@
+/* ============================================================
+   Deck.module.css — the parts every deck shares: the root,
+   the one-row header, the body (the tab panel and drop target),
+   loading/empty states and the edge-fading sideways scroller.
+   `data-type` on the root maps --audio-type-color(-highlight)
+   (sound-manager.css). --deck-accent is the colour used for
+   fills, borders and glows on the dark surfaces.
+   ============================================================ */
+
+@property --deck-fade-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --deck-fade-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+.deck {
+  --deck-accent: var(--audio-type-color);
+
+  display: flex;
+  flex-direction: column;
+  block-size: 100%;
+  min-block-size: 0;
+  background: var(--bg-primary);
+}
+
+/* Ambience's base colour is too dark for the dark surfaces. */
+.deck[data-type="ambience"] {
+  --deck-accent: var(--audio-type-color-highlight);
+}
+
+/* === Header === */
+.header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--spacing-md);
+  min-block-size: var(--sm-header-height);
+  padding-inline: var(--spacing-md) var(--spacing-sm);
+  border-block-end: 1px solid var(--border-subtle);
+  background: color-mix(in srgb, var(--audio-type-color) 4%, var(--bg-secondary));
+}
+
+/* The item count after a soundboard tab's name. */
+.tabCount {
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-medium);
+  font-variant-numeric: tabular-nums;
+}
+
+.controls {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--spacing-xs);
+  margin-inline-start: auto;
+}
+
+.volume {
+  --range-fill: var(--deck-accent);
+
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  inline-size: calc(140px + 1.5rem);
+  margin-inline-end: var(--spacing-xs);
+  color: var(--text-tertiary);
+  font-size: var(--fs-md);
+  line-height: 0;
+}
+
+.volume svg {
+  display: block;
+  flex: none;
+}
+
+/* Header menus stay visible: unlike a row's, they are not tied to a hover. The repeated class
+   outranks the hover-reveal rule in ItemActions.module.css. */
+.controls .headerMenu.headerMenu {
+  opacity: 1;
+}
+
+.iconButton {
+  display: grid;
+  flex: none;
+  place-items: center;
+  inline-size: var(--control-h-sm);
+  block-size: var(--control-h-sm);
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--fs-md);
+  line-height: 0;
+  cursor: pointer;
+  transition:
+    color var(--transition-fast) ease,
+    background-color var(--transition-fast) ease;
+}
+
+.iconButton svg {
+  display: block;
+}
+
+.iconButton:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.iconButton:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* === Body: the tab panel, also the drop target of the selected collection === */
+.bodyFrame {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-block-size: 0;
+}
+
+.bodyScroll {
+  flex: 1 1 auto;
+  min-block-size: 0;
+  padding: var(--spacing-md);
+  overflow-y: auto;
+}
+
+/* + Add stays in the panel's corner while the sounds scroll; the last row can scroll clear of it.
+   The doubled class outranks the global button rules. */
+.addCorner.addCorner {
+  position: absolute;
+  inset-block-end: var(--spacing-md);
+  inset-inline-end: calc(var(--spacing-md) + 0.5rem);
+  z-index: 1;
+  border-color: color-mix(in srgb, var(--deck-accent) 45%, var(--border-color));
+  background: color-mix(in srgb, var(--deck-accent) 14%, var(--bg-secondary));
+  box-shadow: var(--shadow-md);
+}
+
+.addCorner.addCorner:hover {
+  background: color-mix(in srgb, var(--deck-accent) 26%, var(--bg-secondary));
+}
+
+.bodyFrame:has(> .addCorner) > .bodyScroll {
+  padding-block-end: calc(var(--control-h-sm) + 2 * var(--spacing-md));
+}
+
+/* Switching tabs remounts the body content, which eases in. */
+.bodyContent {
+  animation: deck-panel-in var(--transition-fast) ease-out;
+}
+
+@keyframes deck-panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+/* Drop feedback, drawn over the body without moving it. useDropTarget adds `.active` to the
+   frame while a drag is over it; DropArea adds `.registered.active` to the deck's zone while a
+   drag that the zone accepts is in progress. */
+.bodyFrame::after {
+  content: "";
+  position: absolute;
+  inset: var(--spacing-xs);
+  z-index: 5;
+  border: 2px dashed var(--deck-accent);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--deck-accent) 6%, transparent);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--transition-fast) ease;
+}
+
+.zone:global(.registered.active) .bodyFrame::after {
+  opacity: 0.45;
+}
+
+.bodyFrame:global(.active)::after {
+  opacity: 1;
+}
+
+/* The DropArea around a deck fills its panel. */
+.zone {
+  block-size: 100%;
+  overflow: hidden;
+}
+
+/* === States === */
+.padGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  align-content: start;
+  gap: 10px;
+}
+
+.skeletonPad {
+  block-size: 72px;
+  border-radius: var(--radius-lg);
+}
+
+.skeletonScene {
+  inline-size: min(18rem, 60%);
+  block-size: var(--control-h-lg);
+  margin-block-end: var(--spacing-md);
+}
+
+.skeletonLayer {
+  block-size: 76px;
+  border-radius: var(--radius-lg);
+}
+
+.state {
+  padding-block: var(--spacing-md);
+}
+
+.emptyActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--spacing-sm);
+}
+
+/* === Sideways scroller whose edges fade where more content is hidden ===
+   The fades grow with a scroll-driven animation on the scroller itself; when everything fits the
+   timeline is inactive and nothing fades. Desktop Chromium supports this; elsewhere the edges
+   simply do not fade. */
+.fadeStrip {
+  --deck-fade-size: 1.5rem;
+
+  mask:
+    linear-gradient(black, black) no-clip subtract,
+    linear-gradient(to right, black, transparent) 0 0 / var(--deck-fade-start) 100% no-repeat no-clip,
+    linear-gradient(to right, transparent, black) 100% 0 / var(--deck-fade-end) 100% no-repeat no-clip;
+  animation:
+    deck-reveal-fade-start linear both,
+    deck-hide-fade-end linear both;
+  animation-timeline: scroll(self inline);
+  animation-range:
+    0 var(--deck-fade-size),
+    calc(100% - var(--deck-fade-size)) 100%;
+}
+
+@keyframes deck-reveal-fade-start {
+  to {
+    --deck-fade-start: var(--deck-fade-size);
+  }
+}
+
+@keyframes deck-hide-fade-end {
+  from {
+    --deck-fade-end: var(--deck-fade-size);
+  }
+}

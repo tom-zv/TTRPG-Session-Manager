@@ -1,4 +1,3 @@
-@import './_panel-primitives.css';
 @import './_forms.css';
 @import './_audio-items.css';
 
@@ -27,18 +26,14 @@
 .sound-manager {
   /* The page's own stacking order, lowest first. Everything here sits under app-wide layers
      (--z-sticky and up), so these only order Sound Manager parts against each other. */
-  --sm-z-separator: 20;
   --sm-z-status: 30;
-  --sm-z-drawer: 50;
-  --sm-z-drawer-accent: 52;
-  --sm-z-vertical-separator: 52;
-  --sm-z-drawer-toggle: 53;
-  --sm-collapse-btn-z: 11;
+  /* Every panel's header row, so the rule under them runs across the page. */
+  --sm-header-height: 3rem;
 
   display: flex;
   flex-direction: column;
   height: 100%;
-  padding: 0rem;
+  padding: 0;
 }
 
 .sound-manager-layout {
@@ -49,39 +44,11 @@
   box-shadow: var(--shadow-sm);
   border: 1px solid var(--border-color);
   overflow: hidden;
-  min-height: 70vh;
-}
-
-.layout-horizontal-separator {
-  width: 100%;
-  height: var(--separator-width-h);
-  background-color: var(--border-color-light);
-  position: relative;
-}
-
-.layout-vertical-separator {
-  margin-left: 0;
-  padding-left: 0;
-  width: var(--separator-width-v);
-  min-width: var(--separator-width-v);
-  background: none;
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: var(--sm-z-vertical-separator);
-  background-color: var(--border-color-light);
-}
-
-.layout-vertical-separator:hover .vertical-separator-bar {
-  box-shadow:
-    0 0 16px 4px rgba(var(--accent-primary-rgb), 0.25),
-    0 4px 16px rgba(0, 0, 0, 0.12);
-  opacity: 1;
 }
 
 .sound-manager-main-panel {
   flex: 1;
+  min-width: 0;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
@@ -89,36 +56,7 @@
   height: 100%;
 }
 
-.content-inner {
-  /* padding-inline: 4rem; */
-  flex: 1;
-}
-
-.selected-folder-info {
-  margin-bottom: 1rem;
-  padding-bottom: 1rem;
-  border-bottom: 1px solid var(--border-color);
-}
-
-@media (max-width: 768px) {
-  .sound-manager-layout {
-    flex-direction: column;
-  }
-
-  .sound-manager-left-panel {
-    flex: none;
-    max-width: 100%;
-    border-right: none;
-    border-bottom: 1px solid var(--border-color);
-  }
-
-  .layout-separator {
-    display: none;
-    /* Hide separator on mobile */
-  }
-}
-
-/* === Left Panel Container Structure === */
+/* === Left panel (playlist rail + play bar) === */
 .sound-manager-left-panel {
   position: relative;
   display: flex;
@@ -127,7 +65,7 @@
   /* Stays at its token width: content (the play bar) fits inside it instead of widening it. */
   min-width: 0;
   overflow: visible;
-  border-right: 1px solid var(--border-color-light);
+  border-right: 1px solid var(--border-subtle);
   height: 100%;
   background-color: var(--bg-secondary);
 }
@@ -140,263 +78,25 @@
   min-height: 0;
 }
 
-.sound-manager-left-panel [data-panel] {
-  height: 100%;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-  /* transition: flex 0.3s ease-out;  */
-}
-
-/* === Panel Header Styling === */
-.panel-header {
-  display: flex;
-  padding: 0.75rem 1rem;
-  border-bottom: 1px solid var(--border-color);
-  position: relative;
-  align-items: center;
-  justify-content: space-between;
-  height: var(--panel-header-height);
-  background-color: var(--bg-hover);
-  transition: background-color var(--transition-fast), height var(--transition-fast);
-}
-
-.panel-header h3 {
-  margin: 0;
-  font-size: var(--fs-lg);
-  font-weight: 500;
-  text-align: center;
-  color: var(--text-primary);
+/* Drop feedback while a compatible drag is under way: DropArea adds `.active` for the drag's
+   duration. The outline is an overlay, so nothing shifts. */
+.playlist-panel-wrapper::after {
+  content: "";
   position: absolute;
-  left: 50%;
-  transform: translateX(-50%);
+  inset: 6px;
+  border: 2px dashed var(--playlist);
+  border-radius: var(--radius-lg);
+  background-color: color-mix(in srgb, var(--playlist) 8%, transparent);
+  opacity: 0;
+  pointer-events: none;
+  z-index: var(--sm-z-status);
+  transition: opacity var(--transition-fast) ease;
 }
 
-.panel-header-actions {
-  position: absolute;
-  right: 1rem;
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  z-index: 5;
-}
-
-.panel-header .icon {
-  font-size: var(--fs-xl);
-}
-
-.panel-header.collapsed{
-  background-color: var(--bg-tertiary);
-  transition: height var(--transition-slow);
-}
-
-.panel-header.collapsed h3{
-  color: var(--text-secondary)
-}
-
-/* === Create Button Styling === */
-.create-collection-button {
-  background-color: transparent;
-  color: var(--text-primary);
-  border: none;
-  padding: 0;
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-  font-size: var(--fs-xl);
-}
-
-.create-collection-button:hover {
-  background-color: transparent;
-  transform: scale(1.05);
+.playlist-panel-wrapper.drop-target.registered.active::after {
+  opacity: 1;
 }
 
 .play-bar-container {
   flex-shrink: 0;
-}
-
-/* === Panel Toggle Buttons === */
-.panel-toggle-button {
-  font-size: var(--fs-xl);
-  margin-top: 5px;
-  padding: 0;
-  background-color: transparent;
-  border: none;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-
-.panel-toggle-button:hover {
-  background-color: transparent;
-  transform: translateY(-1px);
-}
-
-
-/* === Item Panel Specific === */
-.item-panel-container {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  overflow: hidden;
-}
-
-.item-panel-content {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  overflow: hidden;
-  height: 100%;
-}
-
-.item-panel-group {
-  height: 100%;
-}
-
-/* === Collapsible section styles === */
-.item-panel-toggle {
-  position: absolute;
-  top: 50%;
-  right: 0;
-  transform: translate(50%, -50%);
-  z-index: var(--sm-z-drawer-toggle);
-}
-
-.item-panel-toggle-button {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background-color: var(--bg-secondary);
-  color: var(--text-secondary);
-  border: 1px solid var(--border-color);
-  border-radius: calc(var(--radius-sm) + 2px);
-  width: 2.75rem;
-  height: var(--control-h);
-  padding: 0;
-  cursor: pointer;
-  transition:
-    background-color var(--transition-fast) ease,
-    color var(--transition-fast) ease,
-    transform var(--transition-fast) ease,
-    border-color var(--transition-fast) ease,
-    box-shadow var(--transition-fast) ease;
-}
-
-.item-panel-toggle-button::after {
-  content: "";
-  position: absolute;
-  top: 50%;
-  right: 4px;
-  width: 5px;
-  height: 5px;
-  border-top: 2px solid currentColor;
-  border-right: 2px solid currentColor;
-  transform: translateY(-50%) rotate(45deg);
-  opacity: 0.6;
-  transition:
-    right var(--transition-fast) ease,
-    transform var(--transition-fast) ease,
-    opacity var(--transition-fast) ease;
-}
-
-.item-panel-toggle-button svg {
-  font-size: var(--fs-xl);
-  transform: translateX(-1px);
-  transition: transform var(--transition-fast) ease;
-}
-
-.item-panel-toggle-button:hover {
-  background-color: var(--bg-hover);
-  color: var(--text-primary);
-  transform: scale(1.05);
-  box-shadow: 0 0 0 1px rgba(var(--accent-primary-rgb), 0.22);
-}
-
-.item-panel-toggle-button.active {
-  background-color: var(--accent-primary);
-  color: var(--text-on-accent);
-  border-color: rgba(var(--accent-primary-rgb), 0.65);
-}
-
-.item-panel-toggle-button.active::after {
-  right: 24px;
-  transform: translateY(-50%) rotate(-135deg);
-}
-
-.item-panel-toggle-button.active svg {
-  transform: translateX(4px);
-}
-
-/* === Media Queries === */
-@media (max-width: 768px) {
-  .sound-manager-layout {
-    flex-direction: column;
-  }
-
-  .sound-manager-left-panel {
-    flex: none;
-    max-width: 100%;
-    border-right: none;
-    border-bottom: 1px solid var(--border-color);
-    overflow: hidden;
-  }
-
-  .item-panel-toggle {
-    top: var(--spacing-sm);
-    right: var(--spacing-md);
-    transform: none;
-  }
-}
-
-/* === Item Panel Drawer (slide-in panel) === */
-/* Applied in SoundManager.tsx: <div className={`item-panel-drawer${isVisible ? ' open' : ''}`}> */
-.item-panel-drawer {
-  width: 0;
-  min-width: 0;
-  max-width: 0;
-  overflow: hidden;
-  transition:
-    width var(--transition-standard) cubic-bezier(0.16, 1, 0.3, 1),
-    opacity var(--transition-standard) ease,
-    transform var(--transition-standard) ease;
-  opacity: 0;
-  transform: scale(0.98);
-  display: flex;
-  flex-direction: column;
-  background: transparent;
-  pointer-events: none;
-  z-index: var(--sm-z-drawer);
-}
-
-.item-panel-drawer.open {
-  width: var(--panel-width-drawer);
-  min-width: var(--panel-width-drawer);
-  max-width: var(--panel-width-drawer);
-  pointer-events: all;
-  box-shadow: -4px 0 15px rgba(0, 0, 0, 0.4);
-  border-left: 1px solid var(--border-subtle);
-  opacity: 1;
-  transform: scale(1);
-  display: flex;
-}
-
-.sound-manager ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
-
-.sound-manager ::-webkit-scrollbar-track {
-  background: var(--bg-primary);
-}
-
-.sound-manager ::-webkit-scrollbar-thumb {
-  background-color: var(--border-color-light);
-  border-radius: var(--radius-sm);
-}
-
-.sound-manager ::-webkit-scrollbar-thumb:hover {
-  background-color: var(--border-color);
 }

@@ -1,0 +1,76 @@
+/* Shared layout of the Sound Manager's small dialog forms. Fields, error alerts and buttons come
+   from the shared form kit and Button; this only sets the form's width and rhythm. */
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-md);
+  width: min(28rem, 100%);
+  min-width: 20rem;
+}
+
+.form :global(.dialog-buttons) {
+  margin-top: var(--spacing-xs);
+}
+
+/* A titled group of related fields. */
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-md);
+  margin: 0;
+  padding: var(--spacing-md) 0 0;
+  border: none;
+  border-top: 1px solid var(--border-subtle);
+  min-width: 0;
+}
+
+.section legend {
+  padding: 0;
+  margin-bottom: var(--spacing-sm);
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+/* Upload file | File URL */
+.sourceToggle {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 2px;
+  padding: 3px;
+  background-color: var(--bg-primary);
+  border-radius: var(--radius-md);
+}
+
+.sourceOption {
+  height: var(--control-h-sm);
+  border: none;
+  border-radius: var(--radius-sm);
+  background-color: transparent;
+  color: var(--text-secondary);
+  font-size: var(--fs-md);
+  font-weight: var(--fw-medium);
+  cursor: pointer;
+  transition:
+    background-color var(--transition-fast) ease,
+    color var(--transition-fast) ease;
+}
+
+.sourceOption:hover {
+  color: var(--text-primary);
+}
+
+.sourceOption[aria-pressed="true"] {
+  background-color: var(--bg-tertiary);
+  color: var(--text-primary);
+  font-weight: var(--fw-semibold);
+}
+
+.hint {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}

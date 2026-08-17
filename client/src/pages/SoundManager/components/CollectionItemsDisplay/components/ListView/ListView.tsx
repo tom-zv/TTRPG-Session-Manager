@@ -12,13 +12,11 @@ import {
 import { getColumns, renderCell } from "./listViewColumns.js";
 
 import styles from "./ListView.module.css";
-import { ListViewTableHeader } from "./ListViewTableHeader.js";
 
 interface ListViewProps extends AudioItemActions, DragDropProps {
   collection: AudioCollection;
   selectedItemIds?: number[];
   showActions?: boolean;
-  showHeaders?: boolean;
   onItemSelect?: (e: React.MouseEvent, itemId: number) => void;
   onEditItem?: (itemId: number) => void;
   onPlayItem?: (item: AudioItem) => void;
@@ -28,6 +26,7 @@ const COLUMN_CLASS: Partial<Record<string, string>> = {
   play: styles.colArt,
   position: styles.colControl,
   duration: styles.colDuration,
+  meta: styles.colMeta,
   actions: styles.colActions,
 };
 
@@ -36,9 +35,7 @@ const getInsertMarkerTop = (
   index: number
 ): number | null => {
   if (!tableElement) return null;
-  if (index === 0) {
-    return tableElement.querySelector("thead")?.clientHeight ?? 0;
-  }
+  if (index === 0) return 0;
 
   const prevRow = tableElement.querySelector(
     `[data-item-index="${index - 1}"]`
@@ -50,7 +47,6 @@ export const ListView: React.FC<ListViewProps> = ({
   collection,
   selectedItemIds = [],
   showActions = false,
-  showHeaders = true,
   onItemSelect,
   onEditItem,
   onPlayItem,
@@ -144,12 +140,6 @@ export const ListView: React.FC<ListViewProps> = ({
                 <col key={column} className={COLUMN_CLASS[column]} />
               ))}
             </colgroup>
-            <ListViewTableHeader
-              columns={columns}
-              showHeaders={showHeaders}
-              showActions={showActions}
-            />
-
             <tbody>
               {items.map((item, index) => {
                 // Determine item state
@@ -174,7 +164,6 @@ export const ListView: React.FC<ListViewProps> = ({
                     {...dragProps}
                     className={rowClassName}
                     onClick={(e) => onItemSelect?.(e, item.id)}
-                    aria-selected={selectedItemIds.includes(item.id)}
                     data-item-index={index}
                     data-type={item.audioType}
                   >

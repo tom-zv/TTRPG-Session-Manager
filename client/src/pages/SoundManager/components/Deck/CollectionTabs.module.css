@@ -1,0 +1,112 @@
+/* The collection tab row of a deck header. The strip scrolls sideways with a hidden scrollbar;
+   Deck.module.css .fadeStrip draws the edge fades. */
+.strip {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: var(--spacing-xs);
+  min-inline-size: 0;
+  padding: var(--spacing-xs) 3px;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+  scrollbar-width: none;
+}
+
+.tablist {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--spacing-xs);
+}
+
+.tab,
+.addTab {
+  flex: none;
+  block-size: var(--control-h-sm);
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  transition:
+    background-color var(--transition-fast) ease,
+    border-color var(--transition-fast) ease,
+    color var(--transition-fast) ease;
+}
+
+.tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding-inline: 0.75rem;
+  border: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+  white-space: nowrap;
+}
+
+.tab:hover {
+  border-color: var(--border-color);
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+/* Fill and border mark the selected tab, not colour alone. */
+.tab[aria-selected="true"] {
+  border-color: color-mix(in srgb, var(--deck-accent) 60%, transparent);
+  background: color-mix(in srgb, var(--deck-accent) 16%, transparent);
+  color: var(--text-primary);
+  font-weight: var(--fw-semibold);
+}
+
+/* A drag resting on the tab: it opens shortly (spring-loading) or takes the drop. */
+.tab[data-drag-over] {
+  border-style: dashed;
+  border-color: var(--deck-accent);
+}
+
+.tab:focus-visible,
+.addTab:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+/* The label is laid over a hidden semibold copy of itself, so selecting a tab (semibold) never
+   changes its width. */
+.tabLabel {
+  display: inline-grid;
+}
+
+.tabLabel > span,
+.tabLabel::after {
+  grid-area: 1 / 1;
+  max-inline-size: 14rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tabLabel::after {
+  content: attr(data-label) / "";
+  font-weight: var(--fw-semibold);
+  visibility: hidden;
+}
+
+.addTab {
+  display: grid;
+  place-items: center;
+  padding-inline: 0.625rem;
+  border: 1px dashed var(--border-color);
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: var(--fs-sm);
+  line-height: 0;
+}
+
+.addTab svg {
+  display: block;
+}
+
+.addTab:hover {
+  border-color: var(--deck-accent);
+  color: var(--text-primary);
+}

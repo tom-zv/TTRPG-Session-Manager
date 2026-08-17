@@ -29,6 +29,7 @@ import { insertBlockAction, insertInlineAction, wrapAsLink } from "shared/domain
 import type { NoteAction, ParseResult } from "shared/domain/notes/types.js";
 import type { NoteDTO, NoteTreeDTO } from "shared/DTO/notes/types.js";
 import { Button } from "src/components/Button/Button.js";
+import type { PopoverAnchor } from "src/components/Popover/Popover.js";
 import { uploadNoteImage, type NoteImageContentType } from "../../api/uploadNoteImage.js";
 import { NOTE_KEYS } from "../../api/query/keys.js";
 import { isNoteChangedError, useReloadNote, useSaveNote } from "../../api/query/useNoteQueries.js";
@@ -51,13 +52,15 @@ interface NoteEditorProps {
   loadError?: string | null;
 }
 
-/** An open action dialog, with the draft its offsets were read from. */
+/** An open action picker, with the draft its offsets were read from. */
 interface Insertion {
   source: string;
   start: number;
   end: number;
   asLink: boolean;
-  anchor?: ReturnType<typeof caretAnchor>;
+  anchor: PopoverAnchor;
+  /** Opened by typing `%%`, which the action replaces. */
+  inline: boolean;
 }
 
 type PasteState =
@@ -343,7 +346,7 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
     return () => { mountedRef.current = false; };
   }, []);
 
-  // The dialog is rendered in a portal and must close when the editor is hidden.
+  // The picker is rendered in a portal and must close when the editor is hidden.
   if (insertion && !isActive) setInsertion(null);
 
   useLayoutEffect(() => {
@@ -464,15 +467,22 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
     }
   };
 
-  const openDialog = (asLink: boolean) => {
+  const openPicker = (asLink: boolean, anchor: HTMLElement) => {
     const field = textarea.current;
     if (!field) return;
+    // Only the open picker's own button can be pressed without closing it first.
+    if (insertion) {
+      setInsertion(null);
+      return;
+    }
     updateStatus({ error: null });
     setInsertion({
       source: draft,
       start: sourceOffset(draft, field.selectionStart),
       end: sourceOffset(draft, field.selectionEnd),
       asLink,
+      anchor,
+      inline: false,
     });
   };
 
@@ -484,12 +494,12 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
       return;
     }
     const { source, start, end, asLink } = insertion;
-    // An untouched draft can be replaced by a refetch under the open dialog.
+    // An untouched draft can be replaced by a refetch under the open picker.
     if (source !== draft) {
       updateStatus({ error: "The note changed while the dialog was open. Nothing was inserted." });
       return;
     }
-    const result = insertion.anchor
+    const result = insertion.inline
       ? insertInlineAction(source.slice(0, start) + source.slice(end), start, action)
       : asLink
         ? wrapAsLink(draft, start, end, action)
@@ -498,7 +508,7 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
       updateStatus({ error: result.error });
       return;
     }
-    if (insertion.anchor) {
+    if (insertion.inline) {
       const tailLength = source.length - end;
       pendingCaret.current = textareaValue(result.value.slice(0, result.value.length - tailLength)).length;
     }
@@ -517,7 +527,7 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
     const range = actionTrigger(next, caret);
     if (!range) return;
     updateStatus({ error: null });
-    setInsertion({ source: next, ...range, asLink: false, anchor: caretAnchor(field, caret) });
+    setInsertion({ source: next, ...range, asLink: false, anchor: caretAnchor(field, caret), inline: true });
   };
 
   const insertLink = (source: string, start: number, end: number, link: string) => {
@@ -723,7 +733,9 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
           icon={<FiZap aria-hidden="true" />}
           title="Insert action"
           disabled={disabled}
-          onClick={() => openDialog(false)}
+          aria-haspopup="dialog"
+          aria-expanded={insertion?.inline === false && insertion.asLink === false}
+          onClick={event => openPicker(false, event.currentTarget)}
         >
           {label("Insert action")}
         </Button>
@@ -733,7 +745,9 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
           icon={<FiLink aria-hidden="true" />}
           title="Make action link"
           disabled={disabled || selectionIn !== displayedText}
-          onClick={() => openDialog(true)}
+          aria-haspopup="dialog"
+          aria-expanded={insertion?.inline === false && insertion.asLink === true}
+          onClick={event => openPicker(true, event.currentTarget)}
         >
           {label("Make action link")}
         </Button>
@@ -935,8 +949,9 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
         mode={insertion?.asLink ? "link" : "add"}
         linkText={insertion?.asLink ? insertion.source.slice(insertion.start, insertion.end).trim() : undefined}
         labelOptional={insertion?.asLink}
-        anchor={insertion?.anchor}
-        returnFocusRef={insertion?.anchor ? textarea : undefined}
+        anchor={insertion?.anchor ?? null}
+        inline={insertion?.inline}
+        returnFocusRef={textarea}
         onSave={insert}
         onClose={() => setInsertion(null)}
       />

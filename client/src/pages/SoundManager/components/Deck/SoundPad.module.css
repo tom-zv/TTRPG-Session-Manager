@@ -1,0 +1,151 @@
+/* A soundboard pad. Layers, bottom to top: the progress fill (0), the play/stop button stretched
+   over the pad (1), and the content rows (2). The rows let clicks through to the button except on
+   the slider and the actions menu. */
+.pad {
+  --pad-accent: var(--deck-accent);
+
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  block-size: 72px;
+  padding: 0.375rem 0.25rem 0.375rem 0.75rem;
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--bg-tertiary);
+  isolation: isolate;
+  transition:
+    background-color var(--transition-fast) ease,
+    border-color var(--transition-fast) ease,
+    box-shadow var(--transition-fast) ease,
+    transform var(--transition-fast) ease;
+}
+
+.pad[data-type="macro"] {
+  --pad-accent: var(--audio-type-color-highlight);
+}
+
+.pad:hover {
+  border-color: var(--border-color);
+  background: var(--bg-hover);
+}
+
+/* Pressing the pad (not its slider or menu) gives it a little. */
+.pad:has(.trigger:active) {
+  transform: scale(0.98);
+}
+
+.pad[data-selected] {
+  border-color: var(--selected-border);
+  background: var(--selected-bg);
+}
+
+.pad[data-playing] {
+  border-color: color-mix(in srgb, var(--pad-accent) 75%, transparent);
+  box-shadow: 0 0 14px color-mix(in srgb, var(--pad-accent) 28%, transparent);
+}
+
+.progress {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background: color-mix(in srgb, var(--pad-accent) 20%, transparent);
+  opacity: 0;
+  transform: scaleX(var(--pad-progress, 0));
+  transform-origin: left;
+  pointer-events: none;
+  /* Samples arrive every 100 ms; ease between them. */
+  transition:
+    transform 100ms linear,
+    opacity var(--transition-fast) ease;
+}
+
+.pad[data-playing] .progress {
+  opacity: 1;
+}
+
+.trigger {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  padding: 0;
+  border: none;
+  border-radius: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+
+.trigger:hover {
+  background: transparent;
+}
+
+.trigger:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.top,
+.bottom {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  min-inline-size: 0;
+  pointer-events: none;
+}
+
+.top :global(.item-actions),
+.volume {
+  pointer-events: auto;
+}
+
+.name {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  font-size: var(--fs-md);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-tight);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pad .macroBadge {
+  --badge-color: var(--pad-accent);
+
+  flex: none;
+}
+
+.stopIcon {
+  display: block;
+  flex: none;
+  color: var(--pad-accent);
+  font-size: var(--fs-sm);
+}
+
+.bottom {
+  gap: var(--spacing-sm);
+  padding-inline-end: 0.5rem;
+}
+
+.time {
+  flex: none;
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.pad[data-playing] .time {
+  color: var(--text-secondary);
+}
+
+.volume {
+  --range-fill: var(--pad-accent);
+
+  flex: 1 1 auto;
+  margin-inline-start: auto;
+  max-inline-size: 7rem;
+}

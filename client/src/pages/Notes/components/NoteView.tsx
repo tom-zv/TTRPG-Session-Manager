@@ -173,8 +173,8 @@ interface NoteViewProps {
 
 type DialogTarget = { offset: number; headingLabel: string } | { target: FoundAction | MarkerProblem };
 
-/** An open action dialog, with the note version its offset or target was read from. */
-type DialogState = { path: string; hash: string } & DialogTarget;
+/** An open action picker, with its button and the note version its offset or target was read from. */
+type DialogState = { path: string; hash: string; anchor: HTMLElement } & DialogTarget;
 
 interface OutlineHeading {
   line: string;
@@ -453,8 +453,10 @@ export function NoteView({
   // Leaving the note closes its dialog: it must not float over another note or page.
   if (dialog && (!isActive || dialog.path !== path)) setDialog(null);
 
-  const open = (at: DialogTarget) => {
-    if (note.data) setDialog({ path: note.data.path, hash: note.data.hash, ...at });
+  const open = (anchor: HTMLElement, at: DialogTarget) => {
+    // Only the open picker's own button can be pressed without closing it first.
+    if (dialog) setDialog(null);
+    else if (note.data) setDialog({ path: note.data.path, hash: note.data.hash, anchor, ...at });
   };
 
   const report = (notePath: string, status: EditStatus, action?: NoteAction, isLink = false) => {
@@ -729,8 +731,8 @@ export function NoteView({
                 editable={editable}
                 editsDisabled={edits.pending}
                 onRendered={updateOutline}
-                onAddAction={(offset, headingLabel) => open({ offset, headingLabel })}
-                onEditAction={target => open({ target })}
+                onAddAction={(offset, headingLabel, button) => open(button, { offset, headingLabel })}
+                onEditAction={(target, button) => open(button, { target })}
                 onDeleteAction={target => void remove(target)}
               />
             </div>
@@ -747,6 +749,7 @@ export function NoteView({
 
       <ActionDialog
         isOpen={dialog !== null}
+        anchor={dialog?.anchor ?? null}
         // An invalid marker has nothing to start from, but is still being edited.
         initial={dialog && "target" in dialog ? editing?.initial ?? { label: "", effects: [] } : undefined}
         mode={dialog && "target" in dialog ? "edit" : "add"}

@@ -1,6 +1,5 @@
 import React, { useMemo, useState } from "react";
 import { AudioCollection, CollectionItemsDisplayProps } from "./types.js";
-import GridView from "./components/GridView/GridView.js";
 import ListView from "./components/ListView/ListView.js";
 import StatusMessages from "./components/StatusMessages.js";
 import { useAudioItems } from "./hooks/useAudioItems.js";
@@ -12,16 +11,15 @@ import { useCollectionMutations } from "./hooks/useCollectionActions.js";
 import AudioItemEditDialog from "../../components/AudioItemEditDialog/AudioItemEditDialog.js";
 
 /* CollectionItemsDisplay Component
- * This component displays the contents of a collection (audio items) in either grid or list view.
- * When collectionId is -1, it acts as a "virtual collection" showing all collections of a type.
+ * This component displays the contents of a collection (audio items) as a list (playlists, tracks,
+ * macros). When collectionId is -1, it acts as a "virtual collection" showing all collections of a
+ * type. The soundboard and ambience decks (components/Deck) draw their own grids.
  ******************************************************************************************************/
 
 export const CollectionItemsDisplay: React.FC<CollectionItemsDisplayProps> = ({
   collectionType,
   collectionId,
   isSelectable = true,
-  view = "grid",
-  showHeaders = true,
   showActions = false,
   onItemClick,
   onPlayItem,
@@ -60,13 +58,11 @@ export const CollectionItemsDisplay: React.FC<CollectionItemsDisplayProps> = ({
     [collection, isFiltered, items]
   );
   const {
-    viewMode,
     selectedItemIds,
     handleItemSelection,
     clearSelection,
   } = useAudioItems({
     items,
-    initialView: view,
     onItemClick,
   });
   
@@ -99,7 +95,6 @@ export const CollectionItemsDisplay: React.FC<CollectionItemsDisplayProps> = ({
       // UI state props
       selectedItemIds,
       showActions,
-      showHeaders,
       // Event handlers
       addItems: addItemsMutation, 
       removeItems: removeItemsMutation, 
@@ -121,7 +116,6 @@ export const CollectionItemsDisplay: React.FC<CollectionItemsDisplayProps> = ({
       isFiltered,
       selectedItemIds,
       showActions,
-      showHeaders,
       addItemsMutation,
       removeItemsMutation,
       updateItemPositionsMutation,
@@ -158,7 +152,7 @@ export const CollectionItemsDisplay: React.FC<CollectionItemsDisplayProps> = ({
       <div className="collection-items-display-header">
 
         {selectedItemIds.length > 0 && (
-          <div className="selection-info">
+          <div className="selection-info" role="status">
             {selectedItemIds.length}{" "}
             {isVirtualCollection ? "collection" : "item"}
             {selectedItemIds.length !== 1 ? "s" : ""} selected
@@ -168,11 +162,7 @@ export const CollectionItemsDisplay: React.FC<CollectionItemsDisplayProps> = ({
 
       {statusMessageElement}
 
-      {viewMode === "grid" ? (
-        <GridView {...viewProps} />
-      ) : (
-        <ListView {...viewProps} onPlayItem={onPlayItem} />
-      )}
+      <ListView {...viewProps} onPlayItem={onPlayItem} />
 
       {/* Render the edit dialog when an item is being edited */}
       {editingItemId && (

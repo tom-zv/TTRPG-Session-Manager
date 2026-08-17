@@ -5,8 +5,27 @@ import styles from "./Popover.module.css";
 const GAP = 6;
 const VIEWPORT_MARGIN = 8;
 
+/** The least height a `maxHeight` popover keeps, even where its anchor leaves less room. */
+const MIN_CAPPED_HEIGHT = 320;
+
 type Placement = "below" | "above" | "left" | "right";
-type Position = { placement: Placement; top: number; left: number };
+type Position = { placement: Placement; left: number } & (
+  | { top: number; maxHeight?: number }
+  /** Capped and above: the height is fixed, so the panel's top does not move with its content. */
+  | { bottom: number; height: number }
+);
+
+/** What a popover points at: an element, or a virtual anchor such as a text caret. */
+export interface PopoverAnchor {
+  getBoundingClientRect: () => Pick<DOMRect, "left" | "right" | "top" | "bottom">;
+  contains: (node: Node | null) => boolean;
+  focus: (options?: FocusOptions) => void;
+}
+
+/** An element that was removed from the page; a virtual anchor never is. */
+export const isDetached = (anchor: PopoverAnchor) => anchor instanceof Element && !anchor.isConnected;
+
+const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(value, high));
 
 /** An open overlay whose trigger is inside this panel, e.g. a rules preview. It is portaled elsewhere. */
 const nestedOverlay = (panel: HTMLElement | null): HTMLElement | undefined => {
@@ -21,14 +40,19 @@ type PopoverProps = {
   id: string;
   /** Accessible name, for example the spell's name. */
   label: string;
-  /** The element the popover points at. Clicks on it are not "outside". */
-  anchorRef: RefObject<HTMLElement | null>;
+  /** What the popover points at. Clicks on it are not "outside". If it leaves the page, the popover stays put. */
+  anchorRef: RefObject<PopoverAnchor | null>;
   /** Align below or above the anchor's end edge when space allows. */
   align?: "start" | "end";
   /** A popup inside a modal may stay in its focus scope. */
   portalContainer?: HTMLElement;
   /** Prefer placing beside the anchor's row (left or right) when space allows, keeping the column unobstructed. */
   preferSide?: boolean;
+  /**
+   * For a panel whose content changes while open: caps its height to this and to the room beside
+   * the anchor, and keeps the side it opened on.
+   */
+  maxHeight?: number;
   className?: string;
   /** `returnFocus` is true when the user closed it from the keyboard (Escape). */
   onClose: (returnFocus: boolean, outsideTarget?: Node) => void;
@@ -56,6 +80,7 @@ export const Popover: React.FC<PopoverProps> = ({
   align = "start",
   portalContainer = document.body,
   preferSide = false,
+  maxHeight,
   className,
   onClose,
   onPointerEnter,
@@ -66,6 +91,8 @@ export const Popover: React.FC<PopoverProps> = ({
 }) => {
   const panelRef = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState<Position | null>(null);
+  const cappedSide = useRef<"below" | "above" | null>(null);
+  const isPlaced = useRef(false);
   const onCloseRef = useRef(onClose);
   useEffect(() => {
     onCloseRef.current = onClose;
@@ -74,15 +101,37 @@ export const Popover: React.FC<PopoverProps> = ({
   const place = useCallback(() => {
     const anchor = anchorRef.current;
     const panel = panelRef.current;
-    if (!anchor || !panel) return;
+    if (!anchor || !panel || (isPlaced.current && isDetached(anchor))) return;
+    isPlaced.current = true;
 
     const rect = anchor.getBoundingClientRect();
     const { offsetWidth: width, offsetHeight: height } = panel;
     const viewportWidth = document.documentElement.clientWidth;
     const viewportHeight = window.innerHeight;
 
+    const maxLeft = viewportWidth - width - VIEWPORT_MARGIN;
+    const alignedLeft = align === "end" ? rect.right - width : rect.left;
+    const left = Math.max(VIEWPORT_MARGIN, Math.min(alignedLeft, maxLeft));
+
+    if (maxHeight !== undefined) {
+      const below = viewportHeight - VIEWPORT_MARGIN - (rect.bottom + GAP);
+      const above = rect.top - GAP - VIEWPORT_MARGIN;
+      cappedSide.current ??= below < Math.min(maxHeight, 400) && above > below ? "above" : "below";
+      const room = cappedSide.current === "below" ? below : above;
+      const least = Math.min(MIN_CAPPED_HEIGHT, maxHeight, viewportHeight - 2 * VIEWPORT_MARGIN);
+      const cap = clamp(room, least, maxHeight);
+      const lastTop = viewportHeight - VIEWPORT_MARGIN - cap;
+      if (cappedSide.current === "below") {
+        setPosition({ placement: "below", left, top: clamp(rect.bottom + GAP, VIEWPORT_MARGIN, lastTop), maxHeight: cap });
+      } else {
+        setPosition({ placement: "above", left, bottom: clamp(viewportHeight - rect.top + GAP, VIEWPORT_MARGIN, lastTop), height: cap });
+      }
+      return;
+    }
+
     if (preferSide) {
-      const rowRect = anchor.closest("li, [data-popover-row]")?.getBoundingClientRect() ?? rect;
+      const row = anchor instanceof Element ? anchor.closest("li, [data-popover-row]") : null;
+      const rowRect = row?.getBoundingClientRect() ?? rect;
       const sideGap = GAP + 4;
       const fitsLeft = rowRect.left - sideGap - width >= VIEWPORT_MARGIN;
       const fitsRight = rowRect.right + sideGap + width <= viewportWidth - VIEWPORT_MARGIN;
@@ -91,10 +140,10 @@ export const Popover: React.FC<PopoverProps> = ({
         ? (fitsLeft ? "left" : fitsRight ? "right" : null)
         : (fitsRight ? "right" : fitsLeft ? "left" : null);
       if (side) {
-        const left = side === "left" ? rowRect.left - sideGap - width : rowRect.right + sideGap;
+        const sideLeft = side === "left" ? rowRect.left - sideGap - width : rowRect.right + sideGap;
         const maxTop = viewportHeight - height - VIEWPORT_MARGIN;
         const top = Math.max(VIEWPORT_MARGIN, Math.min(rowRect.top - 6, maxTop));
-        setPosition({ placement: side, top, left });
+        setPosition({ placement: side, top, left: sideLeft });
         return;
       }
     }
@@ -105,12 +154,9 @@ export const Popover: React.FC<PopoverProps> = ({
     const top = placement === "below"
       ? Math.min(rect.bottom + GAP, viewportHeight - height - VIEWPORT_MARGIN)
       : rect.top - GAP - height;
-    const maxLeft = viewportWidth - width - VIEWPORT_MARGIN;
-    const alignedLeft = align === "end" ? rect.right - width : rect.left;
-    const left = Math.max(VIEWPORT_MARGIN, Math.min(alignedLeft, maxLeft));
 
     setPosition({ placement, top: Math.max(VIEWPORT_MARGIN, top), left });
-  }, [align, anchorRef, preferSide]);
+  }, [align, anchorRef, maxHeight, preferSide]);
 
   // Measure before the first paint so the panel never flashes in the wrong place. Until then it is
   // transparent rather than `visibility: hidden`, so a control inside can already take focus.
@@ -124,13 +170,17 @@ export const Popover: React.FC<PopoverProps> = ({
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(place);
     };
-    window.addEventListener("scroll", schedule, true);
+    const onScroll = (event: Event) => {
+      // Scrolling inside the panel does not move the anchor.
+      if (!(event.target instanceof Node && panelRef.current?.contains(event.target))) schedule();
+    };
+    window.addEventListener("scroll", onScroll, true);
     window.addEventListener("resize", schedule);
     const observer = new ResizeObserver(schedule);
     if (panelRef.current) observer.observe(panelRef.current);
     return () => {
       cancelAnimationFrame(frame);
-      window.removeEventListener("scroll", schedule, true);
+      window.removeEventListener("scroll", onScroll, true);
       window.removeEventListener("resize", schedule);
       observer.disconnect();
     };
@@ -145,7 +195,7 @@ export const Popover: React.FC<PopoverProps> = ({
       onCloseRef.current(false, target);
     };
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (role === "menu" || event.key !== "Escape" || nestedOverlay(panelRef.current)) return;
+      if (role === "menu" || event.key !== "Escape" || event.isComposing || nestedOverlay(panelRef.current)) return;
       event.preventDefault();
       event.stopPropagation();
       onCloseRef.current(true);
@@ -159,6 +209,8 @@ export const Popover: React.FC<PopoverProps> = ({
     };
   }, [anchorRef, role]);
 
+  const { placement, ...offsets } = position ?? { placement: "below", top: 0, left: 0 };
+
   return createPortal(
     <div
       ref={panelRef}
@@ -166,8 +218,8 @@ export const Popover: React.FC<PopoverProps> = ({
       role={role}
       aria-label={label}
       className={className ? `${styles.popover} ${className}` : styles.popover}
-      data-placement={position?.placement ?? "below"}
-      style={{ top: position?.top ?? 0, left: position?.left ?? 0, opacity: position ? undefined : 0, pointerEvents: position ? undefined : "none" }}
+      data-placement={placement}
+      style={{ ...offsets, opacity: position ? undefined : 0, pointerEvents: position ? undefined : "none" }}
       onPointerEnter={onPointerEnter}
       onPointerLeave={onPointerLeave}
       onKeyDown={onKeyDown}

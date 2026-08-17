@@ -1,7 +1,10 @@
 import { useState } from "react";
 import Dialog from "src/components/Dialog/Dialog.js";
+import { Button } from "src/components/Button/Button.js";
+import { FormErrorAlert, FormField } from "src/components/FormControls/index.js";
 import { createFolder } from "src/pages/SoundManager/api/folderApi.js";
 import { Folder } from "../../types.js";
+import styles from "./dialogForm.module.css";
 
 type CreateFolderDialogProps = {
   isOpen: boolean;
@@ -22,7 +25,8 @@ const CreateFolderDialog: React.FC<CreateFolderDialogProps> = ({
   const [isCreating, setIsCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const handleCreateFolder = async () => {
+  const handleCreateFolder = async (e: React.FormEvent) => {
+    e.preventDefault();
     if (!folderName.trim()) {
       setError("Folder name cannot be empty");
       return;
@@ -32,68 +36,53 @@ const CreateFolderDialog: React.FC<CreateFolderDialogProps> = ({
     setError(null);
 
     try {
-      setFolderName("");
-      onClose();
-
       const createdFolder = await createFolder(
         folderName,
         parentFolderId,
         folderType
       );
       onFolderCreated?.(createdFolder);
-      
+      onClose();
     } catch (error) {
       console.error("Error creating folder:", error);
       setError("Failed to create folder. Please try again.");
-    } finally {
       setIsCreating(false);
     }
   };
 
   return (
     <Dialog isOpen={isOpen} onClose={onClose} title="Create Folder">
-      <div
-        className="create-folder-dialog"
-        onClick={(e) => e.stopPropagation()}
-        role="presentation"
-      >
-        <input
-          type="text"
-          value={folderName}
-          onChange={(e) => {
-            setFolderName(e.target.value);
-            setError(null);
-          }}
-          onClick={(e) => e.stopPropagation()}
-          placeholder="Enter folder name"
-          disabled={isCreating}
-        />
+      <form className={styles.form} onSubmit={handleCreateFolder}>
+        <FormErrorAlert error={error} />
 
-        {error && <div className="error-message">{error}</div>}
+        <FormField label="Folder name" name="folderName">
+          <input
+            type="text"
+            value={folderName}
+            onChange={(e) => {
+              setFolderName(e.target.value);
+              setError(null);
+            }}
+            placeholder="Enter folder name"
+            autoComplete="off"
+            disabled={isCreating}
+          />
+        </FormField>
 
         <div className="dialog-buttons">
-          <button
-            className="btn btn-secondary"
-            onClick={(e) => {
-              e.stopPropagation();
-              onClose();
-            }}
-            disabled={isCreating}
-          >
+          <Button variant="ghost" onClick={onClose} disabled={isCreating}>
             Cancel
-          </button>
-          <button
-            className="btn btn-primary"
-            onClick={(e) => {
-              e.stopPropagation();
-              handleCreateFolder();
-            }}
-            disabled={isCreating || !folderName.trim()}
+          </Button>
+          <Button
+            type="submit"
+            variant="primary"
+            loading={isCreating}
+            disabled={!folderName.trim()}
           >
-            {isCreating ? "Creating..." : "Create"}
-          </button>
+            Create
+          </Button>
         </div>
-      </div>
+      </form>
     </Dialog>
   );
 };

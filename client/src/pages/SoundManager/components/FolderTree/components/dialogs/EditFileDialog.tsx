@@ -1,8 +1,9 @@
-import React, { useCallback, useMemo, useRef, useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import Dialog from "src/components/Dialog/Dialog.js";
 import { useUpdateFile } from "src/pages/SoundManager/api/files/useFileMutations.js";
-import { EditableField } from "src/components/FormControls/index.js";
-import styles from "./EditFileDialog.module.css";
+import { Button } from "src/components/Button/Button.js";
+import { FormErrorAlert, FormField } from "src/components/FormControls/index.js";
+import styles from "./dialogForm.module.css";
 import { AudioFileUI } from "../../types.js";
 
 type EditProps = {
@@ -50,7 +51,6 @@ const EditFileDialog: React.FC<EditProps> = ({
   );
   const [formDraft, setFormDraft] = useState<EditFileFormDraft | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const dialogContentRef = useRef<HTMLDivElement>(null);
 
   const activeDraft = formDraft?.key === formKey ? formDraft : null;
   const formData = activeDraft?.formData ?? initialFormData;
@@ -75,7 +75,8 @@ const EditFileDialog: React.FC<EditProps> = ({
     });
   };
 
-  const handleSave = async () => {
+  const handleSave = (e: React.FormEvent) => {
+    e.preventDefault();
     try {
       setError(null);
 
@@ -106,52 +107,56 @@ const EditFileDialog: React.FC<EditProps> = ({
   };
 
   return (
-    <Dialog 
-      isOpen={isOpen} 
+    <Dialog
+      isOpen={isOpen}
       onClose={handleClose}
-      title="Edit File" 
-      contentRef={dialogContentRef}
+      title="Edit File"
       className="modern-dialog"
     >
-      <div className={styles.fileEditForm}>
-        {error && <div className="alert alert-danger">{error}</div>}
+      <form className={styles.form} onSubmit={handleSave}>
+        <FormErrorAlert error={error} />
 
-        <EditableField
-          label="Name"
-          value={formData.name || ""}
-          onChange={(value) => handleChange("name", value)}
-        />
-
-        <div className="form-section">
-          <h4 className="section-title">File Source</h4>
-          
-          <EditableField
-            label="File URL"
-            type="url"
-            value={formData.url || ""}
-            onChange={(value) => handleChange("url", value)}
+        <FormField label="Name" name="name">
+          <input
+            type="text"
+            value={formData.name || ""}
+            onChange={(e) => handleChange("name", e.target.value)}
+            autoComplete="off"
+            required
           />
+        </FormField>
 
-          <EditableField
-            label="File Path"
-            value={formData.path || ""}
-            onChange={(value) => handleChange("path", value)}
-          />
-        </div>
+        <fieldset className={styles.section}>
+          <legend>File source</legend>
 
-        <div className="form-actions">
-          <button className="btn btn-muted" onClick={handleClose}>
+          <FormField label="File URL" name="url">
+            <input
+              type="url"
+              value={formData.url || ""}
+              onChange={(e) => handleChange("url", e.target.value)}
+              autoComplete="off"
+            />
+          </FormField>
+
+          <FormField label="File path" name="path">
+            <input
+              type="text"
+              value={formData.path || ""}
+              onChange={(e) => handleChange("path", e.target.value)}
+              autoComplete="off"
+            />
+          </FormField>
+        </fieldset>
+
+        <div className="dialog-buttons">
+          <Button variant="ghost" onClick={handleClose} disabled={updateFile.isPending}>
             Cancel
-          </button>
-          <button 
-            className="btn btn-primary" 
-            onClick={handleSave}
-            disabled={updateFile.isPending}
-          >
-            {updateFile.isPending ? "Saving..." : "Save Changes"}
-          </button>
+          </Button>
+          <Button type="submit" variant="primary" loading={updateFile.isPending}>
+            Save changes
+          </Button>
         </div>
-      </div>
+      </form>
     </Dialog>
   );
 };

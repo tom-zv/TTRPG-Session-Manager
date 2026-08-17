@@ -9,12 +9,8 @@
   z-index: var(--z-modal);
   pointer-events: auto;
   background: var(--overlay-backdrop);
-  animation: dialog-fade-in var(--transition-fast) ease-out;
-}
-
-/* Anchored dialogs leave their surrounding page visible and unblurred. */
-.dialog-overlay:not(:has(> .dialog-container [data-presentation="anchored"])) {
   backdrop-filter: blur(2px);
+  animation: dialog-fade-in var(--transition-fast) ease-out;
 }
 
 /* dialog window */

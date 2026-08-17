@@ -8,7 +8,11 @@ import { updateAudioFile } from "../../files/fileApi.js";
  * Mutation hooks for managing items within collections using React Query
  ****************************************************************************************************************/
 
-export const useAddToCollection = (type: CollectionType) => {
+/** A file and a macro can share a numeric id, so a member is matched by kind and id. */
+const memberKey = (item: Pick<AudioItem, "type" | "id">) =>
+  `${item.type === "macro" ? "macro" : "file"}:${item.id}`;
+
+export const useAddToCollection =(type: CollectionType) => {
   const queryClient = useQueryClient();
   const api = getApiForType(type);
 
@@ -30,7 +34,7 @@ export const useAddToCollection = (type: CollectionType) => {
       const newItems = items.filter(
         (newItem) =>
           !currentCollection?.items?.some(
-            (existing) => existing.id === newItem.id
+            (existing) => memberKey(existing) === memberKey(newItem)
           )
       );
 
@@ -134,7 +138,7 @@ export const useRemoveFromCollection = (type: CollectionType) => {
         collectionKeys.collection(type, collectionId)
       );
 
-      const itemIdsToRemove = new Set(items.map((item) => item.id));
+      const itemKeysToRemove = new Set(items.map(memberKey));
 
       queryClient.setQueryData(
         collectionKeys.collection(type, collectionId),
@@ -142,7 +146,7 @@ export const useRemoveFromCollection = (type: CollectionType) => {
           if (!old || !old.items) return old;
 
           const itemsToRemove = old.items.filter((item) =>
-            itemIdsToRemove.has(item.id)
+            itemKeysToRemove.has(memberKey(item))
           );
 
           const removedPositions = itemsToRemove
@@ -150,7 +154,7 @@ export const useRemoveFromCollection = (type: CollectionType) => {
             .sort((a, b) => a - b);
 
           const remainingItems = old.items.filter(
-            (item) => !itemIdsToRemove.has(item.id)
+            (item) => !itemKeysToRemove.has(memberKey(item))
           );
 
           const updatedRemainingItems = remainingItems.map((item) => ({

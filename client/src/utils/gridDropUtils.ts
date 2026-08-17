@@ -1,5 +1,9 @@
 import { DragEvent } from 'react';
 
+/** Marks each item of a grid that a drop index counts, in order (a pad in the soundboard). */
+export const GRID_DROP_ITEM_ATTRIBUTE = 'data-drop-item';
+const GRID_DROP_ITEM_SELECTOR = `[${GRID_DROP_ITEM_ATTRIBUTE}]`;
+
 /**
  * Calculate the appropriate drop index for a grid based on mouse position
  * 
@@ -14,7 +18,7 @@ export function calculateGridDropIndex(
   if (!gridElement) return undefined;
   
   // Get all grid items (cards)
-  const items = Array.from(gridElement.querySelectorAll('.audio-item-card:not(.insert-marker)'));
+  const items = Array.from(gridElement.querySelectorAll(GRID_DROP_ITEM_SELECTOR));
   if (items.length === 0) return 0; // If no items, drop at start
   
   const mouseX = e.clientX;
@@ -121,7 +125,7 @@ export function calculateCardDropTarget(
   const mouseY = e.clientY;
   
   // Get all grid items (cards)
-  const items = Array.from(gridElement.querySelectorAll('.audio-item-card:not(.insert-marker)'));
+  const items = Array.from(gridElement.querySelectorAll(GRID_DROP_ITEM_SELECTOR));
   if (items.length === 0) return undefined; // No cards to drop onto
   
   // Check if mouse is over any card

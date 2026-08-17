@@ -2,22 +2,29 @@ import React, { useState, useMemo, useCallback, useEffect, useRef } from "react"
 
 import { useGetCollectionsOfType } from "../../api/collections/useCollectionQueries.js";
 import { CollectionItemsDisplay } from "../CollectionItemsDisplay/CollectionItemsDisplay.js";
-import { PiMusicNotesPlus, PiPlaylist } from "react-icons/pi";
+import { PiPlaylist, PiPlusBold } from "react-icons/pi";
 import { Button } from "src/components/Button/Button.js";
 import { EmptyState } from "src/components/EmptyState/EmptyState.js";
 import {
   useAudioItemState,
   usePlaylistAudio,
 } from "../../services/AudioService/AudioContext.js";
-import CreateCollectionDialog from "../../components/CollectionView/components/CreateCollectionDialog.js";
+import CreateCollectionDialog from "../CreateCollectionDialog/CreateCollectionDialog.js";
 import { useCollectionMutations } from "../CollectionItemsDisplay/hooks/useCollectionActions.js";
+import { PanelTitle } from "../PanelTitle/PanelTitle.js";
+import tabStyles from "../Deck/CollectionTabs.module.css";
 import styles from "./PlaylistPanel.module.css";
 import { isAudioCollection, type AudioItem } from "../CollectionItemsDisplay/types.js";
 import { usePlaylistPanel } from "./PlaylistPanelContext.js";
 import { PlaylistDetail } from "./PlaylistDetail.js";
 
-const PlaylistPanel: React.FC = React.memo(
-  function PlaylistPanel() {
+type PlaylistPanelProps = {
+  /** Shown at the end of the header row in both views. The page puts its library toggle here. */
+  headerEnd?: React.ReactNode;
+};
+
+const PlaylistPanel: React.FC<PlaylistPanelProps> = React.memo(
+  function PlaylistPanel({ headerEnd }) {
     // Get audio context functionality
     const { getAudioItemPlayState } = useAudioItemState();
     const { togglePlaylist } = usePlaylistAudio();
@@ -69,36 +76,27 @@ const PlaylistPanel: React.FC = React.memo(
     const playlistCount = playlists.length;
 
     return (
-      <div className={styles.playlistPanel} ref={panelRef}>
+      <div className={styles.playlistPanel} data-type="playlist" ref={panelRef}>
         {!selectedPlaylist ? (
           <div className={styles.view}>
             <header className={styles.header}>
-              <div className={styles.headerText}>
-                <h3>Playlists</h3>
-                {playlistCount > 0 && (
-                  <span className={styles.headerMeta}>
-                    {playlistCount} {playlistCount === 1 ? "playlist" : "playlists"}
-                  </span>
-                )}
-              </div>
-              <Button
-                variant="ghost"
-                iconOnly
-                icon={<PiMusicNotesPlus aria-hidden />}
+              <PanelTitle meta={playlistCount > 0 ? playlistCount : undefined}>Playlists</PanelTitle>
+              <button
+                type="button"
+                className={tabStyles.addTab}
                 onClick={openCreateDialog}
                 aria-label="Create playlist"
                 title="Create playlist"
-              />
+              >
+                <PiPlusBold aria-hidden />
+              </button>
+              <div className={styles.headerEnd}>{headerEnd}</div>
             </header>
 
             <div className={styles.list}>
               <CollectionItemsDisplay
                 collectionType="playlist"
                 collectionId={-1}
-                view="list"
-                showToggle={false}
-                showHeaders={false}
-                showPlayButton
                 showActions
                 onItemClick={openPlaylist}
                 onPlayItem={handleTogglePlay}
@@ -109,7 +107,7 @@ const PlaylistPanel: React.FC = React.memo(
               {!isLoading && playlistCount === 0 && (
                 <EmptyState
                   compact
-                  headingLevel={4}
+                  headingLevel={3}
                   icon={<PiPlaylist />}
                   title="No playlists yet"
                   action={
@@ -139,6 +137,7 @@ const PlaylistPanel: React.FC = React.memo(
             isPlaying={getAudioItemPlayState(selectedPlaylist) === "playing"}
             onTogglePlay={handleTogglePlay}
             backRef={backRef}
+            headerEnd={headerEnd}
           />
         )}
       </div>

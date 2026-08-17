@@ -11,6 +11,7 @@ import {
   PiSpeakerLowFill,
   PiSpeakerSlashFill,
 } from 'react-icons/pi';
+import { RangeSlider } from '../RangeSlider/RangeSlider.js';
 import { PlayPauseButton } from '../PlayPauseButton/PlayPauseButton.js';
 import { PlaylistArt, playlistArtHue } from '../PlaylistArt/PlaylistArt.js';
 import { usePlaylistPanel } from '../PlaylistPanel/PlaylistPanelContext.js';
@@ -28,10 +29,6 @@ const formatTime = (seconds: number): string => {
   const secs = Math.floor(seconds % 60);
   return `${mins}:${secs < 10 ? '0' : ''}${secs}`;
 };
-
-/** Fill of a range input, read by its track gradient. */
-const rangeStyle = (fraction: number) =>
-  ({ '--range-progress': `${Math.min(Math.max(fraction, 0), 1) * 100}%` }) as React.CSSProperties;
 
 const PlayBar: React.FC<PlayBarProps> = React.memo(({ className = '' }) => {
   const {
@@ -178,15 +175,12 @@ const PlayBar: React.FC<PlayBarProps> = React.memo(({ className = '' }) => {
 
       <div className={styles.timeline}>
         <span className={styles.time}>{formattedPosition}</span>
-        <input
-          type="range"
-          min="0"
+        <RangeSlider
+          min={0}
           max={duration || 0}
-          step="0.01"
           value={position}
           onChange={handleSeek}
-          className={`${styles.range} ${styles.seekBar}`}
-          style={rangeStyle(duration > 0 ? position / duration : 0)}
+          className={styles.seekBar}
           disabled={!hasTimeline}
           aria-label="Seek"
           aria-valuetext={`${formattedPosition} of ${formattedDuration}`}
@@ -213,15 +207,10 @@ const PlayBar: React.FC<PlayBarProps> = React.memo(({ className = '' }) => {
           >
             <VolumeIcon aria-hidden />
           </button>
-          <input
-            type="range"
-            min="0"
-            max="1"
-            step="0.01"
+          <RangeSlider
             value={playlistVolume}
             onChange={handleVolumeChange}
-            className={`${styles.range} ${styles.volumeSlider}`}
-            style={rangeStyle(playlistVolume)}
+            className={styles.volumeSlider}
             aria-label="Playlist volume"
             aria-valuetext={`${Math.round(playlistVolume * 100)}%`}
           />
@@ -229,8 +218,6 @@ const PlayBar: React.FC<PlayBarProps> = React.memo(({ className = '' }) => {
       </div>
     </div>
   );
-}, (prevProps, nextProps) => {
-  return prevProps.className === nextProps.className;
 });
 
 PlayBar.displayName = 'PlayBar';

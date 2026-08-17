@@ -2,6 +2,12 @@
    _audio-items.css — SHARED AUDIO TABLE & ROW PRIMITIVES
    ============================================================ */
 
+@keyframes pulse {
+    0%   { opacity: 0.6; }
+    50%  { opacity: 1; }
+    100% { opacity: 0.6; }
+}
+
 /* === Base table layout === */
 .audio-item-table {
     width: 100%;
@@ -15,7 +21,7 @@
 }
 
 .audio-item-table th {
-    font-weight: 600;
+    font-weight: var(--fw-semibold);
     padding: 0.5rem 0.75rem;
     text-align: left;
     color: var(--text-secondary);
@@ -40,10 +46,8 @@
     padding-inline: 0.25rem;
 }
 
-/* .item-actions is absolutely placed on cards; in a table it sits in its cell. */
+/* The row's actions menu trigger sits centred in its cell. */
 .audio-item-table td.actions-cell .item-actions {
-    position: static;
-    margin: 0;
     justify-content: center;
     width: 100%;
 }
@@ -105,11 +109,6 @@
     background-color: rgba(var(--accent-primary-rgb), 0.19);
 }
 
-.audio-item-row.current-track .position-number {
-    color: var(--accent-primary);
-    font-weight: 700;
-}
-
 /* After .current-track, so a playing current track keeps the stronger background. */
 .audio-item-row.playing {
     --row-marker: var(--accent-primary);
@@ -146,7 +145,7 @@
     min-width: 0;
     align-items: center;
     gap: 0.75rem;
-    font-weight: 500;
+    font-weight: var(--fw-medium);
     overflow: hidden;
     position: relative;
 }
@@ -163,7 +162,7 @@
     align-items: center;
     color: var(--macro);
     font-size: var(--fs-md);
-    font-weight: 500;
+    font-weight: var(--fw-medium);
     margin-left: 6px;
     padding: 2px 6px;
     border-radius: var(--radius-sm);
@@ -177,12 +176,3 @@
         transition: none;
     }
 }
-
-/* === Responsive === */
-@media (max-width: 768px) {
-    .audio-item-table th,
-    .audio-item-table td {
-        padding: 0.75rem;
-    }
-}
-

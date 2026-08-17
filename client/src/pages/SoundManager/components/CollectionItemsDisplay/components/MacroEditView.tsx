@@ -8,6 +8,9 @@ import React, {
 } from "react";
 import { AudioFile, AudioMacro, isAudioFile } from "src/pages/SoundManager/types/AudioItem.js";
 import { CollectionType } from "shared/audio/types.js";
+import { LuMinus, LuPlus } from "react-icons/lu";
+import { Spinner } from "src/components/Spinner/Spinner.js";
+import { RangeSlider } from "../../RangeSlider/RangeSlider.js";
 import ItemActions from "./ItemActions.js";
 import { useItemDragDrop } from "../hooks/useItemDragDrop.js";
 import { useCollectionMutations } from "../hooks/useCollectionActions.js";
@@ -46,7 +49,7 @@ export const MacroEditView: React.FC<MacroEditViewProps> = ({
 
   // Immediate sort on mount
   const [sortedItems, setSortedItems] = useState<AudioFile[]>(() =>
-    [...items].sort((a, b) => {
+    items.toSorted((a, b) => {
       const aD = a.delay ?? 0;
       const bD = b.delay ?? 0;
       return aD - bD;
@@ -200,7 +203,7 @@ export const MacroEditView: React.FC<MacroEditViewProps> = ({
   // Debounced resort
   const doSort = useCallback(() => {
     setSortedItems(
-      [...items].sort((a, b) => {
+      items.toSorted((a, b) => {
         const aD = editedValues[a.id]?.delay ?? a.delay ?? 0;
         const bD = editedValues[b.id]?.delay ?? b.delay ?? 0;
         return aD - bD;
@@ -266,18 +269,18 @@ export const MacroEditView: React.FC<MacroEditViewProps> = ({
           Drag and drop audio files here to add them to the macro.
         </div>
       ) : (
-        <table ref={tableRef} className="audio-item-table macro-table">
+        <table ref={tableRef} className={`audio-item-table ${styles.table}`}>
           <thead>
             <tr>
               <th>Name</th>
               <th>Delay (ms)</th>
               <th>Volume</th>
-              <th className="actions-column">Actions</th>
+              <th className={styles.actionsColumn}>Actions</th>
             </tr>
           </thead>
           <tbody>
             {isInsertionPoint(0) && (
-              <tr className="insert-marker">
+              <tr className={styles.insertMarker} aria-hidden="true">
                 <td colSpan={4} />
               </tr>
             )}
@@ -313,6 +316,8 @@ export const MacroEditView: React.FC<MacroEditViewProps> = ({
                       <div className={styles.parameterControl}>
                         <input
                           type="number"
+                          name={`delay-${item.id}`}
+                          aria-label={`Delay in milliseconds for ${item.name}`}
                           min={0}
                           step={100}
                           value={vals.delay}
@@ -324,34 +329,39 @@ export const MacroEditView: React.FC<MacroEditViewProps> = ({
                         />
                         <div className={styles.delayButtons}>
                           <button
+                            type="button"
+                            aria-label={`Increase delay for ${item.name} by 100 milliseconds`}
                             onClick={(e) => {
                               e.stopPropagation();
                               handleDelayAdjust(item.id, 100);
-                            }}                           
+                            }}
                           >
-                            +
+                            <LuPlus aria-hidden="true" />
                           </button>
                           <button
+                            type="button"
+                            aria-label={`Decrease delay for ${item.name} by 100 milliseconds`}
                             onClick={(e) => {
                               e.stopPropagation();
                               handleDelayAdjust(item.id, -100);
-                            }}                            
+                            }}
                           >
-                            –
+                            <LuMinus aria-hidden="true" />
                           </button>
                         </div>
                         <span className={styles.parameterUnit}>ms</span>
                         {vals.isSaving && (
-                          <span className="save-indicator" title="Saving…">
-                            ●
+                          <span className={styles.saveIndicator}>
+                            <Spinner size="sm" label="Saving" />
                           </span>
                         )}
                       </div>
                     </td>
                     <td>
                       <div className={styles.parameterControl}>
-                        <input
-                          type="range"
+                        <RangeSlider
+                          name={`volume-${item.id}`}
+                          aria-label={`Volume for ${item.name}`}
                           min={0}
                           max={1}
                           step={0.01}
@@ -360,14 +370,14 @@ export const MacroEditView: React.FC<MacroEditViewProps> = ({
                             handleValueChange(item.id, "volume", +e.target.value)
                           }
                           onClick={(e) => e.stopPropagation()}
-                          className="volume-slider"
+                          className={styles.volumeSlider}
                         />
                         <span className={styles.volumeValue}>
                           {Math.round(vals.volume * 100)}%
                         </span>
                       </div>
                     </td>
-                    <td onClick={(e) => e.stopPropagation()} className="macro-actions">
+                    <td onClick={(e) => e.stopPropagation()} className="actions-cell">
                       <ItemActions
                         collectionId={macro.id}
                         item={item}
@@ -380,7 +390,7 @@ export const MacroEditView: React.FC<MacroEditViewProps> = ({
                   </tr>
 
                   {isInsertionPoint(idx + 1) && (
-                    <tr className="insert-marker">
+                    <tr className={styles.insertMarker} aria-hidden="true">
                       <td colSpan={4} />
                     </tr>
                   )}

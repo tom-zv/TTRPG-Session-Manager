@@ -6,117 +6,157 @@
 
 /* Root class — global so Dialog can detect via :has(.macro-edit-view) */
 :global(.macro-edit-view) {
-    width: 100%;
+  width: 100%;
+}
+
+/* === Table === */
+.table {
+  min-width: 36rem;
+}
+
+.actionsColumn {
+  width: 3.5rem;
+  text-align: center;
+}
+
+/* The drop position while dragging files over the dialog: a 2px accent line on the first cell's
+   top edge. It rides on the cell: a row takes no border or generated content (see styling.md). */
+.table .insertMarker td {
+  height: 0;
+  padding: 0;
+  border-top: 2px solid var(--accent-text);
 }
 
 /* === Parameter control cells === */
 .parameterControl {
-    display: flex;
-    align-items: center;
-    column-gap: 0.3rem;
-    position: relative;
+  display: flex;
+  align-items: center;
+  column-gap: var(--spacing-xs);
+  position: relative;
 }
 
 .delayInput {
-    width: 80px;
-    height: 36px;
-    padding: 0.3rem;
-    border: 1px solid var(--border-color);
-    border-top-left-radius: 4px;
-    border-bottom-left-radius: 4px;
-    border-top-right-radius: 0;
-    border-bottom-right-radius: 0;
-    background-color: var(--bg-secondary);
-    color: var(--text-primary);
-    margin-top: 16px;
-    font-size: var(--fs-base);
+  width: 5rem;
+  height: var(--control-h-sm);
+  padding: 0 var(--spacing-sm);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm) 0 0 var(--radius-sm);
+  background-color: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: var(--fs-md);
+  font-variant-numeric: tabular-nums;
 }
 
 .delayInput::-webkit-outer-spin-button,
 .delayInput::-webkit-inner-spin-button {
-    -webkit-appearance: none;
-    margin: 0;
+  appearance: none;
+  margin: 0;
 }
 
-/* Volume slider inside macro table */
-:global(.macro-edit-view) :global(.volume-slider) {
-    min-width: 100px;
-    max-width: 200px;
-    accent-color: var(--accent-primary);
-    margin-top: 16px;
+.volumeSlider {
+  --range-fill: var(--macro);
+  min-width: 6rem;
+  max-width: 12rem;
 }
 
 .parameterUnit,
 .volumeValue {
-    font-size: var(--fs-base);
-    color: var(--text-secondary);
-    white-space: nowrap;
-    display: flex;
-    align-items: center;
-    height: 100%;
+  display: flex;
+  align-items: center;
+  color: var(--text-secondary);
+  font-size: var(--fs-md);
+  white-space: nowrap;
 }
 
 .volumeValue {
-    width: 40px;
-    margin-left: 5px;
+  min-width: 2.75rem;
+  font-variant-numeric: tabular-nums;
 }
 
-/* === Delay adjustment buttons === */
+/* === Delay adjustment buttons: a stacked +/- pair joined to the input === */
 .delayButtons {
-    display: flex;
-    flex-direction: column;
-    height: 100%;
-    margin-left: -7px;
+  display: flex;
+  flex-direction: column;
+  margin-left: -0.3rem;
 }
 
 .delayButtons button {
-    background: var(--bg-tertiary);
-    border: 1px solid var(--border-color);
-    color: var(--text-secondary);
-    width: 24px;
-    height: 18px;
-    padding: 0;
-    margin: 0;
-    line-height: 2;
-    font-size: var(--fs-md);
-    cursor: pointer;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    transition: background-color 0.2s;
+  display: grid;
+  place-items: center;
+  width: 1.5rem;
+  height: calc(var(--control-h-sm) / 2);
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border-color);
+  background-color: var(--bg-tertiary);
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  line-height: 0;
+  cursor: pointer;
+  transition:
+    background-color var(--transition-fast) ease,
+    color var(--transition-fast) ease;
+}
+
+.delayButtons button:first-child {
+  border-radius: 0 var(--radius-sm) 0 0;
+  border-bottom-width: 0;
+}
+
+.delayButtons button:last-child {
+  border-radius: 0 0 var(--radius-sm) 0;
+}
+
+.delayButtons button svg {
+  display: block;
 }
 
 .delayButtons button:hover {
-    background-color: var(--accent-hover);
-    color: white;
+  background-color: var(--accent-hover);
+  color: var(--text-on-accent);
+}
+
+/* A save in flight for this row. */
+.saveIndicator {
+  display: inline-grid;
+  place-items: center;
+  margin-left: var(--spacing-xs);
 }
 
 /* === Saving row state (global extension of audio-item-row) === */
 :global(.audio-item-row.saving) {
-    background-color: rgba(var(--accent-primary-rgb), 0.1);
+  background-color: rgba(var(--accent-primary-rgb), 0.1);
 }
 
 :global(.audio-item-row.saving.selected) {
-    background-color: rgba(var(--accent-primary-rgb), 0.28);
+  background-color: rgba(var(--accent-primary-rgb), 0.28);
 }
 
 /* === Empty state — global class kept for dialog :has() targeting === */
 :global(.empty-macro-message) {
-  text-align: center;
-  padding: 3rem;
-  color: var(--text-secondary);
-  background-color: var(--bg-tertiary);
-  border-radius: 8px;
-  margin: 1rem 0;
-  min-height: 100px;
   display: flex;
   align-items: center;
   justify-content: center;
+  min-height: 6rem;
+  margin: var(--spacing-md) 0;
+  padding: var(--spacing-xl);
+  border-radius: var(--radius-lg);
+  background-color: var(--bg-tertiary);
+  color: var(--text-secondary);
+  text-align: center;
 }
 
 /* === Dialog context adjustments === */
 :global(.dialog-content:has(.macro-edit-view)) {
   padding: 0;
+}
+
+/* The dialog content takes the `drop-target` class (set from this view) while files are dragged
+   over it. The outline sits inside the edge so the scrolling content does not clip it. */
+:global(.dialog-content:has(.macro-edit-view).drop-target) {
+  outline: 2px dashed var(--accent-text);
+  outline-offset: -4px;
+  background-color: rgba(var(--accent-primary-rgb), 0.06);
 }
 
 :global(.dialog-content:has(.macro-edit-view) .audio-item-table) {
@@ -126,8 +166,8 @@
 }
 
 :global(.dialog-content:has(.macro-edit-view) .empty-macro-message) {
-  border-radius: 0;
-  margin: 0;
   height: 100%;
-  min-height: 200px;
+  min-height: 12rem;
+  margin: 0;
+  border-radius: 0;
 }

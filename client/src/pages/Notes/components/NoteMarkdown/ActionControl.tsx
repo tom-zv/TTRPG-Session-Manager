@@ -27,7 +27,7 @@ interface ActionControlProps {
   editable?: boolean;
   /** A change is being saved. */
   editsDisabled?: boolean;
-  onEdit?: () => void;
+  onEdit?: (button: HTMLElement) => void;
   onDelete?: () => void;
 }
 
@@ -143,7 +143,8 @@ const EditButtons: FC<EditButtonsProps> = ({ name, editsDisabled, onEdit, onDele
       aria-label={`Edit action ${name}`}
       title={`Edit action ${name}`}
       disabled={editsDisabled}
-      onClick={onEdit}
+      aria-haspopup="dialog"
+      onClick={event => onEdit?.(event.currentTarget)}
     />
     <Button
       variant="danger-ghost" size="sm" iconOnly icon={<FiTrash2 aria-hidden="true" />}

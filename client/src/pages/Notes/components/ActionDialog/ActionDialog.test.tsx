@@ -9,6 +9,9 @@ import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testCampaign, testUser } from "src/test/render.js";
 import { ActionDialog } from "./ActionDialog.js";
 
+/** The control the picker opens beside. */
+const anchor = document.createElement("button");
+
 const collections = (...items: [number, string][]) => items.map(([id, name]) => ({ id, name, position: id }));
 
 beforeEach(() => {
@@ -43,7 +46,7 @@ beforeEach(() => {
 
 function renderDialog(initial?: NoteAction) {
   const onSave = vi.fn<(action: NoteAction) => void>();
-  renderWithProviders(<ActionDialog isOpen initial={initial} onSave={onSave} onClose={() => {}} />, {
+  renderWithProviders(<ActionDialog isOpen anchor={anchor} initial={initial} onSave={onSave} onClose={() => {}} />, {
     user: testUser(),
   });
   return onSave;
@@ -270,7 +273,7 @@ test("Effects can be reordered with Alt+Arrow while focus follows the moved effe
   });
 });
 
-test("Reopening a playlist track past the first page keeps it selected, and an unavailable saved track is not overwritten by Enter.", async () => {
+test("Reopening a playlist track past the first page keeps it selected.", async () => {
   const user = userEvent.setup();
   const manyTracks = Array.from({ length: 60 }, (_, index) => ({
     id: index + 100,
@@ -289,18 +292,17 @@ test("Reopening a playlist track past the first page keeps it selected, and an u
   await user.click(track55);
   await user.click(save());
   expect(onSave).toHaveBeenCalledWith({ label: "Late", effects: [{ type: "playlist", id: 3, trackIndex: 54 }] });
+});
 
-  // Unavailable saved track index: Enter must not silently replace it with Usual start.
-  const onSaveMissing = vi.fn<(action: NoteAction) => void>();
-  renderWithProviders(<ActionDialog isOpen initial={{ label: "Missing", effects: [{ type: "playlist", id: 3, trackIndex: 80 }] }} onSave={onSaveMissing} onClose={() => {}} />, {
-    user: testUser(),
-  });
+test("An unavailable saved track is not overwritten by Enter.", async () => {
+  const user = userEvent.setup();
+  const onSave = renderDialog({ label: "Missing", effects: [{ type: "playlist", id: 3, trackIndex: 80 }] });
   await user.click(await screen.findByRole("button", { name: /Edit effect 1.*Tavern Night/i }));
   expect(await screen.findByText("Track 81 is unavailable.")).toBeVisible();
   expect(await option("Usual start")).toHaveAttribute("aria-selected", "false");
   await user.keyboard("{Enter}");
   expect(screen.getByRole("combobox", { name: "Search tracks" })).toBeVisible();
-  expect(onSaveMissing).not.toHaveBeenCalled();
+  expect(onSave).not.toHaveBeenCalled();
 });
 
 test("Reopening a saved sound expands its ancestor folders even when files resolve before folders.", async () => {
@@ -338,7 +340,7 @@ test("The picker only offers encounters from the selected campaign.", async () =
       ? json({ encounters: [{ id: 50, name: "Gatehouse fight" }] })
       : json({ encounters: [{ id: 12, name: "Another campaign's fight" }] }),
   ));
-  renderWithProviders(<ActionDialog isOpen onSave={onSave} onClose={() => {}} />, {
+  renderWithProviders(<ActionDialog isOpen anchor={anchor} onSave={onSave} onClose={() => {}} />, {
     user: testUser(),
     campaigns: [testCampaign({ id: 17 })],
   });
@@ -349,4 +351,74 @@ test("The picker only offers encounters from the selected campaign.", async () =
     label: "Gatehouse fight",
     effects: [{ type: "encounter", system: "dnd5e", id: 50 }],
   });
+});
+
+/** The picker beside its button, on a page with something else to press. */
+function renderOnPage(initial?: NoteAction) {
+  const onClose = vi.fn<() => void>();
+  const onOutsideClick = vi.fn<() => void>();
+  renderWithProviders(
+    <>
+      <button type="button" onClick={onOutsideClick}>Other note</button>
+      <ActionDialog isOpen anchor={anchor} initial={initial} onSave={() => {}} onClose={onClose} />
+    </>,
+    { user: testUser() },
+  );
+  return { onClose, onOutsideClick };
+}
+
+test("The page behind an untouched picker stays usable: a press there closes the picker and goes through.", async () => {
+  const user = userEvent.setup();
+  const { onClose, onOutsideClick } = renderOnPage();
+  await user.click(await option("Playlist"));
+  await user.click(screen.getByRole("button", { name: "Other note" }));
+  expect(onClose).toHaveBeenCalledOnce();
+  expect(onOutsideClick).toHaveBeenCalledOnce();
+});
+
+test("A half-built cue survives a press outside, Escape and Close until Discard is chosen.", async () => {
+  const user = userEvent.setup();
+  const { onClose, onOutsideClick } = renderOnPage();
+  await user.click(await option("Sound effect"));
+  await user.click(await treeitem("Doors"));
+  await user.click(await treeitem("Wooden"));
+  await user.click(await treeitem("Door Slam"));
+  const label = screen.getByRole("textbox", { name: "Label" });
+
+  await user.click(screen.getByRole("button", { name: "Other note" }));
+  expect(onOutsideClick).not.toHaveBeenCalled();
+  expect(screen.getByRole("button", { name: "Keep editing" })).toHaveFocus();
+  await user.keyboard("{Enter}");
+  expect(screen.queryByRole("button", { name: "Discard" })).not.toBeInTheDocument();
+  expect(label).toHaveFocus();
+  expect(label).toHaveValue("Door Slam");
+
+  // Escape asks, and a second Escape keeps editing.
+  await user.keyboard("{Escape}");
+  expect(screen.getByRole("button", { name: "Keep editing" })).toHaveFocus();
+  await user.keyboard("{Escape}");
+  expect(label).toHaveFocus();
+
+  // Escape while adding another effect only goes back to the cue.
+  await user.click(screen.getByRole("button", { name: "Add another effect" }));
+  await user.keyboard("{Escape}");
+  expect(screen.getByRole("textbox", { name: "Label" })).toHaveValue("Door Slam");
+
+  await user.click(screen.getByRole("button", { name: "Close" }));
+  expect(onClose).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "Discard" }));
+  expect(onClose).toHaveBeenCalledOnce();
+});
+
+test("A custom ambience mix in progress counts as a half-built cue.", async () => {
+  const user = userEvent.setup();
+  const { onClose, onOutsideClick } = renderOnPage();
+  await user.click(await option("Ambience"));
+  await user.click(await option("Storm"));
+  await user.click(screen.getByRole("radio", { name: "Custom mix" }));
+  await user.click(await option("Rain"));
+  await user.click(screen.getByRole("button", { name: "Other note" }));
+  expect(onClose).not.toHaveBeenCalled();
+  expect(onOutsideClick).not.toHaveBeenCalled();
+  expect(await option("Rain")).toHaveAttribute("aria-selected", "true");
 });

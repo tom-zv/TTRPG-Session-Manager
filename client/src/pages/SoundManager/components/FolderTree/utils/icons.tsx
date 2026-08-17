@@ -1,47 +1,18 @@
-import { FaFolderOpen } from "react-icons/fa6";
-import { PiFolderOpenLight } from "react-icons/pi";
-import { FaFolderClosed } from "react-icons/fa6";
-import { IoFolderOutline } from "react-icons/io5";
-import { IoLeafOutline } from "react-icons/io5";
-import { MdMusicNote } from "react-icons/md";
+import { LuFolder, LuFolderOpen, LuMusic, LuAudioLines, LuLeaf, LuFileAudio } from "react-icons/lu";
+import type { AudioType } from "shared/audio/types.js";
 
+export const getFolderIcon = (isOpen: boolean) =>
+  isOpen ? <LuFolderOpen aria-hidden="true" /> : <LuFolder aria-hidden="true" />;
 
-
-
-export const getFolderIcon = (_folderType: string, isOpen: boolean, hasContents: boolean) => {
-  if (!hasContents) {
-    if (isOpen) {
-      return <PiFolderOpenLight />;
-    } else return <IoFolderOutline />;
-    
-  }
-  
-  if (isOpen) {
-    return <FaFolderOpen/>;
-    // Uncomment for folder type specific icons
-    // switch (folderType) {
-    //   case 'music': return '🎵';
-    //   case 'sfx': return '🔊';
-    //   case 'ambience': return '🌫️';
-    //   default: return '📂';
-    // }
-  } else {
-    return <FaFolderClosed/>;
-    // Uncomment for folder type specific icons
-    // switch (folderType) {
-    //   case 'music': return '🎵';
-    //   case 'sfx': return '🔊';
-    //   case 'ambience': return '🌫️';
-    //   default: return '📁';
-    // }
-  }
-};
-
-export const getFileIcon = (fileType: string) => {
-  switch (fileType) {
-    case 'music': return <MdMusicNote />;
-    case 'sfx': return '🔉';
-    case 'ambience': return <IoLeafOutline />;
-    default: return '📄';
+export const getFileIcon = (audioType: AudioType | undefined) => {
+  switch (audioType) {
+    case "music":
+      return <LuMusic aria-hidden="true" />;
+    case "sfx":
+      return <LuAudioLines aria-hidden="true" />;
+    case "ambience":
+      return <LuLeaf aria-hidden="true" />;
+    default:
+      return <LuFileAudio aria-hidden="true" />;
   }
 };

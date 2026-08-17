@@ -1,0 +1,32 @@
+.title {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--spacing-sm);
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  letter-spacing: 0.08em;
+  line-height: var(--lh-tight);
+  text-transform: uppercase;
+}
+
+/* A deck picks its own --deck-accent; elsewhere the dot takes the audio type's colour. */
+.dot {
+  --panel-title-dot: var(--deck-accent, var(--audio-type-color));
+
+  flex: none;
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: 50%;
+  background: var(--panel-title-dot);
+  box-shadow: 0 0 6px 1px color-mix(in srgb, var(--panel-title-dot) 55%, transparent);
+}
+
+.meta {
+  color: var(--text-tertiary);
+  font-weight: var(--fw-medium);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+}

@@ -23,6 +23,9 @@ export enum AudioEventTypes {
   // SFX
   SFX_FILE_CHANGE = "sfx-file-change",
   SFX_MACRO_CHANGE = "sfx-macro-change",
+
+  // Preview in a picker
+  PREVIEW_CHANGE = "preview-change",
 }
 
 type AudioEventMap = Record<AudioEventTypes, unknown>;

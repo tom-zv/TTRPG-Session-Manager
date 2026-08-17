@@ -1,10 +1,11 @@
-import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { FiCheck, FiX } from "react-icons/fi";
 import type { NoteEffect } from "shared/domain/notes/types.js";
 import { Button } from "src/components/Button/Button.js";
+import { highlightMatch, keepInView, modifierKeyLabel, PickerFooter } from "src/components/Picker/pickerParts.js";
+import pickerStyles from "src/components/Picker/Picker.module.css";
 import { useGetCollectionById } from "src/pages/SoundManager/api/collections/useCollectionQueries.js";
 import { isAudioFile, type AudioFile } from "src/pages/SoundManager/types/AudioItem.js";
-import { highlightMatch, KeyHintBar, modifierKeyLabel } from "./pickerMeta.js";
 import styles from "./ActionDialog.module.css";
 
 export function useActionTracks(type: "playlist" | "ambience", id: number): {
@@ -43,19 +44,14 @@ export interface MixOptionsProps {
   error: Error | null;
   selected?: number[];
   footerAction?: ReactNode;
+  /** Whether leaving now would lose a custom mix that differs from the saved one. */
+  onUnsavedChange: (unsaved: boolean) => void;
   onChoose: (fileIds?: number[]) => void;
 }
 
 type MixMode = "defaults" | "custom";
 
-function keepInView(container: HTMLElement, element: Element) {
-  const viewport = container.getBoundingClientRect();
-  const row = element.getBoundingClientRect();
-  if (row.bottom > viewport.bottom) container.scrollTop += row.bottom - viewport.bottom;
-  else if (row.top < viewport.top) container.scrollTop += row.top - viewport.top;
-}
-
-export function MixOptions({ tracks, loading, error, selected, footerAction, onChoose }: MixOptionsProps) {
+export function MixOptions({ tracks, loading, error, selected, footerAction, onUnsavedChange, onChoose }: MixOptionsProps) {
   const [mode, setMode] = useState<MixMode>(selected !== undefined ? "custom" : "defaults");
   // Kept while switching modes, so a custom mix survives a look at the defaults.
   const [files, setFiles] = useState<number[]>(selected ?? []);
@@ -85,11 +81,14 @@ export function MixOptions({ tracks, loading, error, selected, footerAction, onC
   }, []);
 
   useLayoutEffect(() => {
-    const body = bodyRef.current;
-    if (!body || !activeOptionDomId) return;
-    const element = document.getElementById(activeOptionDomId);
-    if (element && body.contains(element)) keepInView(body, element);
+    if (activeOptionDomId) keepInView(bodyRef.current, document.getElementById(activeOptionDomId));
   }, [activeOptionDomId]);
+
+  const unsaved = files.length !== (selected?.length ?? 0) || files.some(id => !selected?.includes(id));
+  useEffect(() => {
+    onUnsavedChange(unsaved);
+    return () => onUnsavedChange(false);
+  }, [onUnsavedChange, unsaved]);
 
   const toggleTrack = (id: number) => {
     setFiles(current => (current.includes(id) ? current.filter(file => file !== id) : [...current, id]));
@@ -162,7 +161,7 @@ export function MixOptions({ tracks, loading, error, selected, footerAction, onC
   return (
     // The listener confirms the mix with Ctrl or ⌘ + Enter from any control inside it.
     // eslint-disable-next-line jsx-a11y/no-static-element-interactions
-    <div className={styles.mixShell} onKeyDown={onShellKeyDown}>
+    <div className={pickerStyles.shell} onKeyDown={onShellKeyDown}>
       {/* Arrow keys move between the two radios, as in a native radio group. */}
       {/* eslint-disable-next-line jsx-a11y/interactive-supports-focus */}
       <div className={styles.segmentedControl} role="radiogroup" aria-label="Ambience mode" onKeyDown={onModeKeyDown}>
@@ -199,7 +198,7 @@ export function MixOptions({ tracks, loading, error, selected, footerAction, onC
         </button>
       </div>
       {mode === "defaults" ? (
-        <div className={styles.body}>
+        <div className={pickerStyles.body}>
           <div className={styles.defaultsCard}>
             <p>Plays the collection&apos;s saved active ambience layers.</p>
             <Button size="sm" variant="primary" onClick={() => onChoose()}>Use defaults</Button>
@@ -227,7 +226,7 @@ export function MixOptions({ tracks, loading, error, selected, footerAction, onC
             />
             <span className={styles.mixSelectedCount} role="status">{files.length} selected</span>
           </div>
-          <div ref={bodyRef} className={styles.body}>
+          <div ref={bodyRef} className={pickerStyles.body}>
             <ul
               id={mixListId}
               role="listbox"
@@ -254,12 +253,12 @@ export function MixOptions({ tracks, loading, error, selected, footerAction, onC
                     onClick={() => toggleTrack(track.id)}
                   >
                     <span className={styles.mixCheck} aria-hidden="true">{checked && <FiCheck />}</span>
-                    <span className={styles.mixTrackName}>{highlightMatch(track.name, filter, styles.matchHighlight)}</span>
+                    <span className={styles.mixTrackName}>{highlightMatch(track.name, filter)}</span>
                   </li>
                 );
               })}
             </ul>
-            {listNotice && <p className={styles.status} role="status">{listNotice}</p>}
+            {listNotice && <p className={pickerStyles.notice} role="status">{listNotice}</p>}
             {missing.length > 0 && (
               <div className={styles.unavailableSection}>
                 <p className={styles.unavailableHeading}>Unavailable tracks</p>
@@ -290,14 +289,13 @@ export function MixOptions({ tracks, loading, error, selected, footerAction, onC
           </div>
         </>
       )}
-      <div className={styles.footer}>
-        <KeyHintBar
-          hints={mode === "defaults"
-            ? [{ keys: ["←", "→"], label: "Mode" }, { keys: [mod, "↵"], label: "Use defaults" }]
-            : [{ keys: ["↵"], label: "Toggle" }, { keys: [mod, "↵"], label: "Use mix" }]}
-        />
-        {footerAction && <div className={styles.footerActions}>{footerAction}</div>}
-      </div>
+      <PickerFooter
+        hints={mode === "defaults"
+          ? [{ keys: ["←", "→"], label: "Mode" }, { keys: [mod, "↵"], label: "Use defaults" }]
+          : [{ keys: ["↵"], label: "Toggle" }, { keys: [mod, "↵"], label: "Use mix" }]}
+      >
+        {footerAction}
+      </PickerFooter>
     </div>
   );
 }

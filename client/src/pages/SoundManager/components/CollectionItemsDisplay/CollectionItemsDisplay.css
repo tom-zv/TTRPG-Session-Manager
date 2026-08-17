@@ -8,56 +8,30 @@
 .collection-items-display-header {
     position: absolute;
     display: flex;
-    /* justify-content: space-between; */
-    /* align-items: center; */
 }
 
 /* Selection info display */
 .selection-info {
     background-color: var(--bg-tertiary);
-    padding: 0.5rem 0.75rem;
-    border-radius: 0.375rem;
+    padding: var(--spacing-sm) 0.75rem;
+    border-radius: var(--radius-md);
     font-size: var(--fs-md);
     color: var(--text-secondary);
-    font-weight: 500;
-    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+    font-weight: var(--fw-medium);
+    box-shadow: var(--shadow-sm);
 }
 
-/* Status indicators */
+/* Loading, error and empty states (StatusMessages). */
 .collection-status-messages {
     position: relative;
-    top: auto;
-    left: auto;
-    transform: none;
-    margin: 1rem auto;
-    text-align: center;
     z-index: var(--sm-z-status);
-    pointer-events: none;
-    width: auto;
-    max-width: 190px;
 }
 
-.loading-indicator,
-.error-message,
-.empty-state {
-    padding: 1.5rem 2.5rem;
-    text-align: center;
-    background-color: var(--bg-secondary);
-    border-radius: 8px;
-    margin: 1rem 0;
-    box-shadow: 0 2px 8px var(--shadow);
-    pointer-events: auto;
+.collection-skeleton-row {
+    block-size: 2.25rem;
+    margin: var(--spacing-xs) var(--spacing-sm);
 }
 
-.error-message {
-    color: var(--danger);
-}
-
-/* Responsive adjustments */
-@media (max-width: 768px) {
-    .collection-items-display-header {
-        flex-direction: column;
-        align-items: flex-start;
-        gap: 0.75rem;
-    }
+.collection-status-messages[data-status="error"] h4 {
+    color: var(--danger-text);
 }

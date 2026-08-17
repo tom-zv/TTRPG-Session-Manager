@@ -1,155 +1,115 @@
-import React, { useState, useCallback, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import FolderTree from "src/pages/SoundManager/components/FolderTree/index.js";
-import { BsFileMusicFill } from "react-icons/bs";
-import { IoClose } from "react-icons/io5";
-import { LuChevronsDown, LuChevronsUp } from "react-icons/lu";
-import { PiMusicNotesPlusFill } from "react-icons/pi";
-import { CollectionItemsDisplay } from "../CollectionItemsDisplay/CollectionItemsDisplay.js";
-import CreateCollectionDialog from "../CollectionView/components/CreateCollectionDialog.js";
-import { useCollectionMutations } from "../CollectionItemsDisplay/hooks/useCollectionActions.js";
-import {
-  Panel,
-  Group,
-  Separator,
-
-} from "react-resizable-panels";
+import { useCollectionQuery } from "../../api/collections/useCollectionQueries.js";
+import deckStyles from "../Deck/Deck.module.css";
+import tabStyles from "../Deck/CollectionTabs.module.css";
 import styles from "./ItemDrawer.module.css";
-import { useItemDrawer } from "./ItemDrawerContext.js";
-import { useElementHeightPct } from "../../utils/useElementHeightPct.js";
+import { LIBRARY_ID, useItemDrawer } from "./ItemDrawerContext.js";
+import { MacrosPanel } from "./MacrosPanel.js";
 
+type LibraryTab = "files" | "macros";
+const TABS: readonly LibraryTab[] = ["files", "macros"];
+
+/**
+ * The audio library: a drawer that slides out from behind the playlist panel and pushes the decks
+ * aside. LibraryToggle opens and closes it.
+ */
 const ItemDrawer: React.FC = () => {
-  const [createMacroDialogOpen, setCreateMacroDialogOpen] = useState(false);
-  const [isMacroPanelCollapsed, setIsMacroPanelCollapsed] = useState(false);
+  const [activeTab, setActiveTab] = useState<LibraryTab>("files");
+  const tabRefs = useRef<Record<LibraryTab, HTMLButtonElement | null>>({ files: null, macros: null });
 
-  const { hideItemDrawer } = useItemDrawer();
+  const { isDrawerVisible } = useItemDrawer();
 
-
-  const macroPanelHeaderRef = useRef<HTMLDivElement>(null);
-  const drawerContentDivRef = useRef<HTMLDivElement | null>(null);
-  const macroPanelMinPct = useElementHeightPct(drawerContentDivRef, macroPanelHeaderRef, 5);
-
-  // Set up collection mutation hooks for creating macros
-  const { createCollection } = useCollectionMutations(
-    -1, // Virtual collection ID
-    "macro",
-    {
-      onAddSuccess: () => {
-        setCreateMacroDialogOpen(false);
-      },
+  // An empty panel's "Open Library" button goes away as the library opens, which drops focus on
+  // <body>; pick it up here. The toggle keeps its own focus.
+  useEffect(() => {
+    if (isDrawerVisible && document.activeElement === document.body) {
+      tabRefs.current[activeTab]?.focus({ preventScroll: true });
     }
-  );
+  }, [isDrawerVisible, activeTab]);
 
-  // Handle opening the create dialog
-  const handleOpenCreateMacroDialog = useCallback(() => {
-    setCreateMacroDialogOpen(true);
-  }, []);
-  const toggleMacroPanel = useCallback(() => {
-    setIsMacroPanelCollapsed(!isMacroPanelCollapsed);
-  }, [isMacroPanelCollapsed]);
+  // Same query the macro list reads, so the count costs no extra request.
+  const { data: macroList } = useCollectionQuery("macro", -1);
+  const macroCount = macroList?.items?.length;
+
+  const selectTab = (tab: LibraryTab, focus: boolean) => {
+    setActiveTab(tab);
+    if (focus) tabRefs.current[tab]?.focus();
+  };
+
+  const handleTabKeyDown = (e: React.KeyboardEvent, tab: LibraryTab) => {
+    const index = TABS.indexOf(tab);
+    let next: LibraryTab | undefined;
+    if (e.key === "ArrowRight") next = TABS[(index + 1) % TABS.length];
+    else if (e.key === "ArrowLeft") next = TABS[(index - 1 + TABS.length) % TABS.length];
+    else if (e.key === "Home") next = TABS[0];
+    else if (e.key === "End") next = TABS[TABS.length - 1];
+    if (!next) return;
+    e.preventDefault();
+    selectTab(next, true);
+  };
+
+  const tabProps = (tab: LibraryTab) => ({
+    id: `library-tab-${tab}`,
+    role: "tab" as const,
+    type: "button" as const,
+    className: tabStyles.tab,
+    "aria-selected": activeTab === tab,
+    "aria-controls": `library-panel-${tab}`,
+    tabIndex: activeTab === tab ? 0 : -1,
+    ref: (el: HTMLButtonElement | null) => {
+      tabRefs.current[tab] = el;
+    },
+    onClick: () => selectTab(tab, false),
+    onKeyDown: (e: React.KeyboardEvent) => handleTabKeyDown(e, tab),
+  });
 
   return (
-    <div className={styles.itemDrawerContainer}>
-      <div className={styles.itemDrawerAccentLine}></div>
-      <div className={styles.itemDrawerHeader}>
-                  <div className={styles.drawerTitle}>
-                    <BsFileMusicFill />
-                    <span> Audio Library</span>
-                  </div>
-                  <button 
-                    className={styles.drawerCloseButton} 
-                    onClick={hideItemDrawer}
-                    title="Close Panel"
-                  >
-                    <IoClose />
-                  </button>
-                </div>
+    <section
+      id={LIBRARY_ID}
+      className={styles.drawer}
+      data-open={isDrawerVisible || undefined}
+      aria-label="Library"
+    >
+      <header className={styles.header}>
+        <div role="tablist" aria-label="Library section" className={tabStyles.tablist}>
+          <button {...tabProps("files")}>
+            <span className={tabStyles.tabLabel} data-label="Files">
+              <span>Files</span>
+            </span>
+          </button>
+          <button {...tabProps("macros")}>
+            <span className={tabStyles.tabLabel} data-label="Macros">
+              <span>Macros</span>
+            </span>
+            {macroCount !== undefined && <span className={deckStyles.tabCount}>{macroCount}</span>}
+          </button>
+        </div>
+      </header>
 
-      <div className={styles.itemDrawerContent} ref={drawerContentDivRef}>
-        <Group
-          orientation="vertical"
-          className={styles.itemDrawerGroup}
+      <div className={styles.content}>
+        {/* Both panels stay mounted so folder expansion, selection and scroll survive a switch. */}
+        <div
+          id="library-panel-files"
+          role="tabpanel"
+          aria-labelledby="library-tab-files"
+          className={styles.panel}
+          hidden={activeTab !== "files"}
         >
-          {/* Files Panel */}
-          <Panel defaultSize={50} minSize={15}>
-            <div className={`${styles.drawerSection} folder-tree-section`}>
-              <FolderTree />
-            </div>
-          </Panel>
+          <FolderTree />
+        </div>
 
-          <Separator className="separator-handle">
-            <div className="drag-handle"></div>
-          </Separator>
-
-          <Panel
-            defaultSize={50}
-            minSize={macroPanelMinPct}
-            className="panel-with-table macro-drawer"
-          >
-            <div className={`${styles.drawerSection} ${styles.macroDrawerSection}`}>
-              <div
-                className={`panel-header${isMacroPanelCollapsed ? " collapsed" : ""}`}
-                ref={macroPanelHeaderRef}
-              >
-                <h3>Macros</h3>
-
-                <div className="panel-header-actions">
-                  <button
-                    className="create-collection-button"
-                    onClick={handleOpenCreateMacroDialog}
-                    title="Create New Macro"
-                  >
-                    <PiMusicNotesPlusFill />
-                  </button>
-
-                  <button
-                    className={styles.drawerToggleButton}
-                    onClick={toggleMacroPanel}
-                    title={
-                      isMacroPanelCollapsed ? "Expand macros" : "Hide macros"
-                    }
-                    aria-label="Toggle macros visibility"
-                  >
-                    <span className="icon">
-                      {isMacroPanelCollapsed ? (
-                        <LuChevronsDown />
-                      ) : (
-                        <LuChevronsUp />
-                      )}
-                    </span>
-                  </button>
-                </div>
-              </div>
-              {/* Content container that collapses */}
-              <div
-                className={`${styles.macroContentContainer} ${isMacroPanelCollapsed ? styles.collapsed : ""}`}
-              >
-                <CollectionItemsDisplay
-                  collectionType="macro"
-                  collectionId={-1}
-                  view="list"
-                  showToggle={false}
-                  showActions={true}
-                  showHeaders={false}
-                  isSelectable={true}
-                  isDragSource={true}
-                  isReorderable={false}
-                />
-              </div>
-            </div>
-          </Panel>
-        </Group>
-
-        {/* Dialog for creating macros */}
-        {createMacroDialogOpen && (
-          <CreateCollectionDialog
-            isOpen={createMacroDialogOpen}
-            onClose={() => setCreateMacroDialogOpen(false)}
-            collectionType="macro"
-            createCollection={createCollection!}
-          />
-        )}
+        <div
+          id="library-panel-macros"
+          role="tabpanel"
+          aria-labelledby="library-tab-macros"
+          className={styles.panel}
+          hidden={activeTab !== "macros"}
+        >
+          <MacrosPanel />
+        </div>
       </div>
-    </div>
+    </section>
   );
 };
 

@@ -1,5 +1,5 @@
 import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { PiCaretLeft, PiMagnifyingGlass, PiMusicNotesPlus, PiX } from "react-icons/pi";
+import { PiCaretLeft, PiFolderOpenBold, PiMagnifyingGlass, PiMusicNotesPlus, PiX } from "react-icons/pi";
 
 import { Button } from "src/components/Button/Button.js";
 import { EmptyState } from "src/components/EmptyState/EmptyState.js";
@@ -12,6 +12,8 @@ import { isAudioFile, type AudioCollection, type AudioItem } from "../Collection
 import { useItemDrawer } from "../ItemDrawer/ItemDrawerContext.js";
 import { PlayPauseButton } from "../PlayPauseButton/PlayPauseButton.js";
 import { PlaylistArt, playlistArtHue } from "../PlaylistArt/PlaylistArt.js";
+import { AddSoundsButton } from "../SoundPicker/AddSoundsButton.js";
+import { useAddSounds } from "../SoundPicker/useAddSounds.js";
 import { usePlaylistPanel } from "./PlaylistPanelContext.js";
 import styles from "./PlaylistPanel.module.css";
 
@@ -33,6 +35,7 @@ interface PlaylistDetailProps {
   isPlaying: boolean;
   onTogglePlay: (playlist: AudioItem) => void;
   backRef: React.RefObject<HTMLButtonElement | null>;
+  headerEnd?: React.ReactNode;
 }
 
 /** One playlist's tracks under a cover header. Keyed by playlist, so the filter starts empty. */
@@ -41,11 +44,13 @@ export const PlaylistDetail: React.FC<PlaylistDetailProps> = ({
   isPlaying,
   onTogglePlay,
   backRef,
+  headerEnd,
 }) => {
   const { openPlaylist, revealRequest } = usePlaylistPanel();
   const { currentPlaylistId } = usePlaylistAudio();
   const { isDrawerVisible, showItemDrawer } = useItemDrawer();
   const listRef = useRef<HTMLDivElement>(null);
+  const addSounds = useAddSounds("playlist", playlist);
 
   const { data: detail, isLoading } = useGetCollectionById("playlist", playlist.id);
   const tracks = useMemo(() => detail?.items ?? [], [detail]);
@@ -111,17 +116,20 @@ export const PlaylistDetail: React.FC<PlaylistDetailProps> = ({
   return (
     <div className={styles.view}>
       <header className={styles.hero} style={heroStyle}>
-        <Button
-          ref={backRef}
-          variant="ghost"
-          size="sm"
-          className={styles.backButton}
-          icon={<PiCaretLeft aria-hidden />}
-          onClick={() => openPlaylist(null)}
-          aria-label="Back to playlists"
-        >
-          Playlists
-        </Button>
+        <div className={styles.heroNav}>
+          <Button
+            ref={backRef}
+            variant="ghost"
+            size="sm"
+            className={styles.backButton}
+            icon={<PiCaretLeft aria-hidden />}
+            onClick={() => openPlaylist(null)}
+            aria-label="Back to playlists"
+          >
+            Playlists
+          </Button>
+          <div className={styles.headerEnd}>{headerEnd}</div>
+        </div>
         <div className={styles.heroBody}>
           <PlaylistArt playlist={playlist} className={styles.heroArt} />
           <div className={styles.heroText}>
@@ -170,16 +178,15 @@ export const PlaylistDetail: React.FC<PlaylistDetailProps> = ({
               </>
             )}
           </label>
+          <AddSoundsButton addSounds={addSounds} />
         </div>
       )}
+      {addSounds.picker}
 
       <div className={styles.list} ref={listRef} data-empty={isEmpty || undefined}>
         <CollectionItemsDisplay
           collectionType="playlist"
           collectionId={playlist.id}
-          view="list"
-          showToggle={false}
-          showHeaders={false}
           showActions
           isDragSource
           isReorderable
@@ -195,14 +202,17 @@ export const PlaylistDetail: React.FC<PlaylistDetailProps> = ({
             icon={<PiMusicNotesPlus />}
             title="No tracks yet"
             action={
-              !isDrawerVisible && (
-                <Button size="sm" onClick={showItemDrawer}>
-                  Open audio library
-                </Button>
-              )
+              <div className={styles.emptyActions}>
+                <AddSoundsButton addSounds={addSounds} emptyState />
+                {!isDrawerVisible && (
+                  <Button size="sm" icon={<PiFolderOpenBold aria-hidden />} onClick={showItemDrawer}>
+                    Open Library
+                  </Button>
+                )}
+              </div>
             }
           >
-            Drag music files here from the audio library.
+            Pick music files, or drag them here from the Library.
           </EmptyState>
         )}
         {!isEmpty && itemFilter && matchCount === 0 && (

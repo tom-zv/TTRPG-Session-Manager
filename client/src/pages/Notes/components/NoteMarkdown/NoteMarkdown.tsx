@@ -43,8 +43,8 @@ interface NoteMarkdownProps {
   editsDisabled?: boolean;
   onRendered?: (container: HTMLDivElement) => void;
   /** `offset` is a line start in `content`, as is every target's range. */
-  onAddAction?: (offset: number, headingLabel: string) => void;
-  onEditAction?: (target: FoundAction | MarkerProblem) => void;
+  onAddAction?: (offset: number, headingLabel: string, button: HTMLElement) => void;
+  onEditAction?: (target: FoundAction | MarkerProblem, button: HTMLElement) => void;
   onDeleteAction?: (target: FoundAction | MarkerProblem) => void;
 }
 
@@ -63,7 +63,8 @@ const AddActionButton: FC<{ offset: number; headingLabel: string }> = ({ offset,
       className={styles.sectionAddButton}
       aria-label={`Add action under ${headingLabel}`}
       disabled={editsDisabled}
-      onClick={() => onAddAction?.(offset, headingLabel)}
+      aria-haspopup="dialog"
+      onClick={event => onAddAction?.(offset, headingLabel, event.currentTarget)}
     >
       + Add action
     </Button>
@@ -82,7 +83,7 @@ const MarkedAction: FC<MarkedActionProps> = ({ action, children }) => {
       action={action}
       editable={editable}
       editsDisabled={editsDisabled}
-      onEdit={() => onEditAction?.(action)}
+      onEdit={button => onEditAction?.(action, button)}
       onDelete={() => onDeleteAction?.(action)}
     >
       {children}

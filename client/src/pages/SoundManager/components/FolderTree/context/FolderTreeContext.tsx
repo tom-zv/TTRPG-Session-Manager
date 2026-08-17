@@ -1,9 +1,16 @@
-import React, { createContext, useContext, ReactNode } from "react";
+import React, { createContext, useCallback, useContext, useRef, useState, ReactNode } from "react";
 import { Folder, AudioFileUI } from "../types.js";
 import { useFolderTreeData } from "../hooks/useFolderTreeData.js";
 import { useFolderTreeSelection } from "../hooks/useFolderTreeSelection.js";
 import { useFolderTreeDragDrop } from "../hooks/useFolderTreeDragDrop.js";
 import { NestedProgressMap } from "../hooks/useDownloadProgress.js";
+
+/** The one dialog the tree has open, if any. Mounted once by the tree, not by each row. */
+export type FolderTreeDialog = { id: number } & (
+  | { kind: "createFolder"; folder: Folder; onCreated?: (folder: Folder) => void }
+  | { kind: "createFile"; folder: Folder }
+  | { kind: "editFile"; file: AudioFileUI }
+);
 
 interface FolderTreeContextValue {
   // Data and loading state
@@ -47,7 +54,15 @@ interface FolderTreeContextValue {
   initializeDownloadProgress: (jobId: string, fileId: number) => void;
   handleFileDownloadError: ( jobId: string, folderId: number, error: string) => void;
   dismissDownloadProgress: (jobId: string, folderId: number) => void;
-  folderDownloadProgress: NestedProgressMap
+  folderDownloadProgress: NestedProgressMap;
+
+  // Dialogs
+  dialog: FolderTreeDialog | null;
+  openCreateFolder: (folder: Folder, onCreated?: (folder: Folder) => void) => void;
+  openCreateFile: (folder: Folder) => void;
+  openEditFile: (file: AudioFileUI) => void;
+  /** Closes the dialog with this id; a late call from a dialog that was already dismissed does nothing. */
+  closeDialog: (id: number) => void;
 }
 
 const FolderTreeContext = createContext<FolderTreeContextValue | undefined>(undefined);
@@ -92,6 +107,27 @@ export const FolderTreeProvider: React.FC<{ children: ReactNode }> = ({ children
     selectedItems: fileSelection.selectedItems
   });
 
+  const [dialog, setDialog] = useState<FolderTreeDialog | null>(null);
+  const nextDialogId = useRef(0);
+  const openCreateFolder = useCallback(
+    (folder: Folder, onCreated?: (created: Folder) => void) =>
+      setDialog({ id: ++nextDialogId.current, kind: "createFolder", folder, onCreated }),
+    []
+  );
+  const openCreateFile = useCallback(
+    (folder: Folder) => setDialog({ id: ++nextDialogId.current, kind: "createFile", folder }),
+    []
+  );
+  const openEditFile = useCallback(
+    (file: AudioFileUI) => setDialog({ id: ++nextDialogId.current, kind: "editFile", file }),
+    []
+  );
+  // A request that finishes after its dialog was dismissed must not close the dialog now open.
+  const closeDialog = useCallback(
+    (id: number) => setDialog((current) => (current?.id === id ? null : current)),
+    []
+  );
+
   // Combine all values for the context
   const contextValue: FolderTreeContextValue = {
     flatAudioFiles,
@@ -115,7 +151,12 @@ export const FolderTreeProvider: React.FC<{ children: ReactNode }> = ({ children
     handleFileUpdated,
     initializeDownloadProgress,
     handleFileDownloadError,
-    dismissDownloadProgress
+    dismissDownloadProgress,
+    dialog,
+    openCreateFolder,
+    openCreateFile,
+    openEditFile,
+    closeDialog
   };
 
   return (

@@ -1,0 +1,85 @@
+/* A slim rail filled up to --range-progress (set inline by RangeSlider).
+   Parents theme it through --range-fill, --range-fill-active and --range-rail. */
+.range {
+  --range-track-size: 4px;
+  --range-thumb-size: 12px;
+  --range-thumb-scale: 0;
+  --range-progress: 0%;
+  --range-current-fill: var(--range-fill, var(--text-primary));
+
+  min-inline-size: 0;
+  inline-size: 100%;
+  block-size: var(--control-h-sm);
+  margin: 0;
+  padding: 0;
+  appearance: none;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.range[data-thumb='always'] {
+  --range-thumb-scale: 1;
+}
+
+.range:is(:hover, :active, :focus-visible):not(:disabled) {
+  --range-current-fill: var(--range-fill-active, var(--range-fill, var(--accent-text)));
+  --range-thumb-scale: 1;
+}
+
+.range:disabled {
+  --range-current-fill: transparent;
+  --range-thumb-scale: 0;
+
+  cursor: default;
+}
+
+/* Vendor pseudo-elements get one rule each: a mixed selector list is dropped whole. */
+.range::-webkit-slider-runnable-track {
+  block-size: var(--range-track-size);
+  border-radius: var(--radius-pill);
+  background: linear-gradient(
+    to right,
+    var(--range-current-fill) var(--range-progress),
+    var(--range-rail, rgb(255 255 255 / 0.16)) var(--range-progress)
+  );
+}
+
+.range::-moz-range-track {
+  block-size: var(--range-track-size);
+  border-radius: var(--radius-pill);
+  background: linear-gradient(
+    to right,
+    var(--range-current-fill) var(--range-progress),
+    var(--range-rail, rgb(255 255 255 / 0.16)) var(--range-progress)
+  );
+}
+
+.range::-webkit-slider-thumb {
+  inline-size: var(--range-thumb-size);
+  block-size: var(--range-thumb-size);
+  margin-block-start: calc((var(--range-track-size) - var(--range-thumb-size)) / 2);
+  appearance: none;
+  border-radius: var(--radius-pill);
+  background: var(--text-primary);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.4);
+  transform: scale(var(--range-thumb-scale));
+  transition: transform var(--transition-fast);
+}
+
+.range::-moz-range-thumb {
+  inline-size: var(--range-thumb-size);
+  block-size: var(--range-thumb-size);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--text-primary);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.4);
+  transform: scale(var(--range-thumb-scale));
+  transition: transform var(--transition-fast);
+}
+
+.range:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}

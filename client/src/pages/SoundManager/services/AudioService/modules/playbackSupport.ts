@@ -17,9 +17,9 @@ export class PendingStart {
   private done = false;
 
   constructor() {
-    this.promise = new Promise<StartResult>((resolve) => {
-      this.resolve = resolve;
-    });
+    const { promise, resolve } = Promise.withResolvers<StartResult>();
+    this.promise = promise;
+    this.resolve = resolve;
   }
 
   settle(result: StartResult): void {

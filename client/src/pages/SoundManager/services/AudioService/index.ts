@@ -8,3 +8,4 @@ export {
   Audio,
 } from './AudioContext.js';
 export * from "./audioCommands.js";
+export { useSoundPreview } from "./hooks/useSoundPreview.js";

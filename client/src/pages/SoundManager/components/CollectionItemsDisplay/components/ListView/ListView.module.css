@@ -25,6 +25,10 @@
     width: 4.5rem;
 }
 
+.colMeta {
+    width: 4.5rem;
+}
+
 .colActions {
     width: 2.75rem;
 }
@@ -33,52 +37,6 @@
    Global because listViewColumns.tsx sets them by string. */
 :global(.audio-item-table) td:global(.control-cell) {
     padding-inline: 0.25rem;
-}
-
-:global(.position-cell) {
-    position: relative;
-    width: 2rem;
-    height: 2rem;
-    margin-inline: auto;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-}
-
-:global(.position-number) {
-    font-size: var(--fs-md);
-    font-weight: var(--fw-semibold);
-    color: var(--text-secondary);
-    font-variant-numeric: tabular-nums;
-    transition: opacity var(--transition-fast) ease;
-}
-
-:global(.row-play-button) {
-    position: absolute;
-    inset: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    border-radius: var(--radius-sm);
-    color: var(--accent-text);
-    font-size: var(--fs-base);
-    cursor: pointer;
-    opacity: 0;
-    transition: opacity var(--transition-fast) ease, background-color var(--transition-fast) ease;
-}
-
-:global(.row-play-button):hover {
-    background-color: var(--bg-hover);
-}
-
-:global(.audio-item-row):hover :global(.row-play-button),
-:global(.row-play-button):focus-visible {
-    opacity: 1;
-}
-
-:global(.audio-item-row):hover :global(.position-number),
-:global(.position-cell):focus-within :global(.position-number) {
-    opacity: 0;
 }
 
 :global(.audio-item-table) td:global(.duration-cell) {
@@ -265,6 +223,13 @@
     color: var(--text-tertiary);
     font-size: var(--fs-xs);
     font-weight: var(--fw-regular);
+}
+
+/* Macro rows: the macro glyph, tinted. */
+.macroIcon {
+    flex: none;
+    color: var(--macro-highlight);
+    font-size: var(--fs-base);
 }
 
 /* === Drag-and-drop helpers === */
