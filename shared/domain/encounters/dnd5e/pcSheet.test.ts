@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import type { PcArmorId, PcBuild, PcClass, PcFeatureGrant, PcManualPoolId, PcSpellGrantId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
+import type { PcArmorId, PcAttackId, PcBuild, PcClass, PcFeature, PcManualPoolId, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
 import { calculatePcModifier, initialPcBuild, initialPcPlayState, projectPcSheet, reconcilePcPlayState, validatePcBuild } from "./pcSheet.js";
 
@@ -61,7 +61,7 @@ describe("PC sheet projection", () => {
       ...initialPcBuild(entity), classes: [multiclass, wizard],
       spellSources: [{
         id: "book" as PcSpellSourceId, origin: wizard.origin, classId: wizard.id,
-        spells: [{ id: "misty-step" as PcSpellGrantId, name: "Misty Step", level: 2, availability: "preparable" }],
+        spells: [{ id: "misty-step" as PcSpellId, name: "Misty Step", level: 2, availability: "preparable" }],
       }],
     });
     expect(sheet.calculated.effectiveCasterLevel).toBe(effective);
@@ -98,8 +98,8 @@ describe("PC sheet projection", () => {
 
   test("keeps repeated feature identities and spent uses through edits, reduced capacities and removal", () => {
     const poolId = "ward-use" as PcManualPoolId;
-    const feature = (id: string): PcFeatureGrant => ({
-      id: id as PcFeatureGrant["id"], name: "Cinder Ward", source: { name: "Pyromancy", catalogId: 8 },
+    const feature = (id: string): PcFeature => ({
+      id: id as PcFeature["id"], name: "Cinder Ward", source: { name: "Pyromancy", catalogId: 8 },
       category: "feat", choices: [{ key: "element", selections: [{ key: id, label: id }] }],
       paragraphs: ["First paragraph.", "Second paragraph."], poolIds: [poolId],
     });
@@ -113,7 +113,7 @@ describe("PC sheet projection", () => {
       pools: [{ ...base.build.pools[0], capacity: 1 }],
     };
     const removed = { ...edited, pools: [] };
-    expect(edited.features.map(grant => grant.choices[0].selections[0].key)).toEqual(["lightning", "fire"]);
+    expect(edited.features.map(entry => entry.choices[0].selections[0].key)).toEqual(["lightning", "fire"]);
     expect(validatePcBuild(edited)).toEqual([]);
     expect(validatePcBuild(removed)).toContainEqual(expect.objectContaining({ field: "features.poolIds" }));
     const afterRemoval = reconcilePcPlayState({ ...removed, features: [] }, play);
@@ -124,9 +124,9 @@ describe("PC sheet projection", () => {
   });
 
   test("a weighted allocation needs one distinct selection per weight of its distribution, in order", () => {
-    const build = (choice: PcFeatureGrant["choices"][number]): PcBuild => ({
+    const build = (choice: PcFeature["choices"][number]): PcBuild => ({
       ...initialPcBuild(entity),
-      features: [{ id: "acolyte" as PcFeatureGrant["id"], name: "Acolyte", source: { name: "Acolyte", catalogId: 4 }, category: "background", choices: [choice], paragraphs: [] }],
+      features: [{ id: "acolyte" as PcFeature["id"], name: "Acolyte", source: { name: "Acolyte", catalogId: 4 }, category: "background", choices: [choice], paragraphs: [] }],
     });
     const pick = (key: string, weight?: number) => ({ key, label: key, ...(weight !== undefined ? { weight } : {}) });
     expect(validatePcBuild(build({ key: "scores", distribution: [2, 1], selections: [pick("int", 2), pick("wis", 1)] }))).toEqual([]);
@@ -143,10 +143,10 @@ describe("PC sheet projection", () => {
 
   test("a structured feature cannot reuse a legacy feature ID or a pool use a prototype key", () => {
     const legacy = project(undefined, { ...entity, traits: [{ name: "Rune", description: "A legacy feature" }] });
-    const grant = legacy.legacyFeatures[0];
+    const feature = legacy.legacyFeatures[0];
     const build: PcBuild = {
-      ...legacy.build, features: [grant], pools: [
-        { id: "constructor" as PcManualPoolId, label: "Ward", capacity: 1, source: grant.source, recovery: [] },
+      ...legacy.build, features: [feature], pools: [
+        { id: "constructor" as PcManualPoolId, label: "Ward", capacity: 1, source: feature.source, recovery: [] },
       ],
     };
     expect(validatePcBuild(build)).toEqual(expect.arrayContaining([
@@ -156,8 +156,8 @@ describe("PC sheet projection", () => {
 
   test("a class-level reduction drops ineligible preparations and keeps eligible spells", () => {
     const wizard = pcClass("Wizard", 1, "full");
-    const shield = "shield" as PcSpellGrantId;
-    const mistyStep = "misty-step" as PcSpellGrantId;
+    const shield = "shield" as PcSpellId;
+    const mistyStep = "misty-step" as PcSpellId;
     const build: PcBuild = {
       ...initialPcBuild(entity), classes: [wizard],
       spellSources: [{ id: "book" as PcSpellSourceId, origin: wizard.origin, classId: wizard.id, spells: [
@@ -177,7 +177,7 @@ describe("PC sheet projection", () => {
         id: armorId, label: "Shield and leather", base: 11, ability: "dex", shieldBonus: 2,
       }] },
       attacks: [{
-        id: "frost" as PcFeatureGrant["id"], name: "Ray of Frost", timing: "action",
+        id: "frost" as PcAttackId, name: "Ray of Frost", timing: "action",
         roll: { kind: "attack", ability: "int", proficient: true },
         damage: [{ type: "cold", dice: { count: 1, sides: 8, cantripScaling: "dice" } }],
       }],

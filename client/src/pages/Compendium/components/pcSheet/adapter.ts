@@ -1,5 +1,5 @@
 import { createContext, useContext } from "react";
-import type { PcBuildSave, PcConflictReason, PcSheet, PcSheetCommand, PcSheetCommandKind, PcSheetContext, PcGrantId } from "shared/DTO/pcSheets/types.js";
+import type { PcBuildSave, PcConflictReason, PcSheet, PcSheetCommand, PcSheetCommandKind, PcSheetContext, PcFeatureId } from "shared/DTO/pcSheets/types.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
 
 /** The build/Story save input: step 01's revisioned build save. */
@@ -45,8 +45,8 @@ export function usePcSheetAdapter(): PcSheetAdapter {
 export type PcSheetTab = "play" | "spells" | "features" | "gear" | "story";
 export const PC_SHEET_TABS: readonly PcSheetTab[] = ["play", "spells", "features", "gear", "story"];
 
-/** Optional target when switching tabs, e.g. a grant opened from a Play preview. */
-export type PcSheetFocus = { grantId: PcGrantId } | { spellKey: string };
+/** Optional target when switching tabs, e.g. a feature opened from a Play preview. */
+export type PcSheetFocus = { featureId: PcFeatureId } | { spellKey: string };
 export type PcSheetTabChange = (tab: PcSheetTab, focus?: PcSheetFocus) => void;
 
 /** Whether the viewer's context allows a command kind. The server re-checks. */

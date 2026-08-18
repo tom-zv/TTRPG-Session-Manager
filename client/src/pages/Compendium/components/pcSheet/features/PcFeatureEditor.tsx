@@ -1,23 +1,23 @@
 import { useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { PcCatalogChoice, PcCatalogSectionInput } from "shared/DTO/pcCatalog/types.js";
-import type { PcFeatureGrant, PcManualPoolId, PcTiming } from "shared/DTO/pcSheets/types.js";
+import type { PcFeature, PcManualPoolId, PcTiming } from "shared/DTO/pcSheets/types.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { Button } from "src/components/Button/Button.js";
 import Dialog from "src/components/Dialog/Dialog.js";
 import { usePcSheetAdapter } from "../adapter.js";
-import { GRANT_CATEGORY_LABELS, splitRunIn } from "../play/GrantPreview.js";
+import { FEATURE_CATEGORY_LABELS, splitRunIn } from "../play/FeaturePreview.js";
 import {
-  configFromPool, isRedactedCatalogGrant, namesUnavailableLink, OPTIONAL_TIMING_OPTIONS, replaceGrant, sameJson, useBuildSave,
+  configFromPool, isRedactedCatalogFeature, namesUnavailableLink, OPTIONAL_TIMING_OPTIONS, replaceFeature, sameJson, useBuildSave,
   type BuildSave, type ResourceConfig,
 } from "./buildChanges.js";
 import { ChoiceFields, choicesFromDrafts, draftsFromChoices, type ChoiceDrafts } from "./ChoiceFields.js";
 import { FeatureEditor, filledSections, useDiscard } from "./FeatureEditor.js";
-import { applyUses, grantManualPools, poolSharers } from "./grantUses.js";
+import { applyUses, featureManualPools, poolSharers } from "./featureUses.js";
 import { draftFromConfig, ResourceConfigFields, resourceFromDraft, type ResourceDraft } from "./ResourceConfigFields.js";
 import styles from "./FeatureEditor.module.css";
 
-type Category = PcFeatureGrant["category"];
-const CATEGORY_OPTIONS = (Object.keys(GRANT_CATEGORY_LABELS) as Category[]).map(value => ({ value, label: GRANT_CATEGORY_LABELS[value] }));
+type Category = PcFeature["category"];
+const CATEGORY_OPTIONS = (Object.keys(FEATURE_CATEGORY_LABELS) as Category[]).map(value => ({ value, label: FEATURE_CATEGORY_LABELS[value] }));
 
 /** The stored paragraph each untouched section came from, so it is saved back exactly as it was. */
 type RulesDraft = { sections: PcCatalogSectionInput[]; stored: Map<PcCatalogSectionInput, string> };
@@ -38,18 +38,18 @@ const rulesParagraphs = ({ sections, stored }: RulesDraft): string[] => sections
   return title || text ? [title ? `${title}. ${text}` : text] : [];
 });
 
-/** Custom text over a catalog grant keeps the acquired text beside it. The catalog entry is never written. */
-function withRules(grant: PcFeatureGrant, paragraphs: string[]): PcFeatureGrant {
-  const { sourceParagraphs, ...rest } = grant;
-  if (grant.source.catalogId === undefined && !isRedactedCatalogGrant(grant)) return { ...rest, paragraphs };
-  const acquired = sourceParagraphs ?? grant.paragraphs;
+/** Custom text over a catalog feature keeps the acquired text beside it. The catalog entry is never written. */
+function withRules(feature: PcFeature, paragraphs: string[]): PcFeature {
+  const { sourceParagraphs, ...rest } = feature;
+  if (feature.source.catalogId === undefined && !isRedactedCatalogFeature(feature)) return { ...rest, paragraphs };
+  const acquired = sourceParagraphs ?? feature.paragraphs;
   return sameJson(paragraphs, acquired) ? { ...rest, paragraphs } : { ...rest, paragraphs, sourceParagraphs: acquired };
 }
 
 type UsesDraft = { poolId?: PcManualPoolId; label?: string; opening?: ResourceConfig; value: ResourceDraft; error?: string };
 
-type GrantFeatureEditorProps = {
-  grant: PcFeatureGrant;
+type PcFeatureEditorProps = {
+  feature: PcFeature;
   /** The linked option's choices; empty while there is nothing to choose. */
   definitions: PcCatalogChoice[];
   renderFeedback: (save: BuildSave) => ReactNode;
@@ -59,27 +59,27 @@ type GrantFeatureEditorProps = {
 };
 
 /**
- * Edit feature on the character sheet: the shared editor over one acquired grant, saved as one build
- * change. Only fields changed since opening are written onto the latest grant, so its ID, catalog link,
+ * Edit feature on the character sheet: the shared editor over one acquired feature, saved as one build
+ * change. Only fields changed since opening are written onto the latest feature, so its ID, catalog link,
  * untouched choices, pools, spells and attacks stay as they are.
  */
-export function GrantFeatureEditor({ grant, definitions, renderFeedback, removal, onClose, returnFocusRef }: GrantFeatureEditorProps) {
+export function PcFeatureEditor({ feature, definitions, renderFeedback, removal, onClose, returnFocusRef }: PcFeatureEditorProps) {
   const { sheet } = usePcSheetAdapter();
   const save = useBuildSave();
   const nameRef = useRef<HTMLInputElement>(null);
   const ids = { timing: useId(), note: useId() };
   const [opening] = useState(() => ({
-    paragraphs: grant.paragraphs,
+    paragraphs: feature.paragraphs,
     fields: {
-      name: grant.name, source: grant.source.name, level: grant.level?.toString() ?? "",
-      category: grant.category, timing: (grant.timing ?? "") as PcTiming | "", actionLabel: grant.actionLabel ?? "",
+      name: feature.name, source: feature.source.name, level: feature.level?.toString() ?? "",
+      category: feature.category, timing: (feature.timing ?? "") as PcTiming | "", actionLabel: feature.actionLabel ?? "",
     },
   }));
   const [fields, setFields] = useState(opening.fields);
   const [rules, setRules] = useState(() => rulesDraft(opening.paragraphs));
   const [openingUses] = useState((): UsesDraft[] => {
-    if (!grant.poolIds?.length) return [{ value: null }];
-    return grantManualPools(sheet.build, grant).map(pool => {
+    if (!feature.poolIds?.length) return [{ value: null }];
+    return featureManualPools(sheet.build, feature).map(pool => {
       const config = configFromPool(pool);
       return { poolId: pool.id, label: pool.label, opening: config, value: draftFromConfig(config) };
     });
@@ -93,7 +93,7 @@ export function GrantFeatureEditor({ grant, definitions, renderFeedback, removal
 
   const set = (patch: Partial<typeof fields>) => setFields(current => ({ ...current, ...patch }));
   const changed = (key: keyof typeof fields) => fields[key].trim() !== opening.fields[key];
-  const linked = grant.source.catalogId !== undefined || isRedactedCatalogGrant(grant);
+  const linked = feature.source.catalogId !== undefined || isRedactedCatalogFeature(feature);
   const paragraphs = rulesParagraphs(rules);
   const rulesChanged = !sameJson(paragraphs, opening.paragraphs);
   const usesChanged = (entry: UsesDraft, index: number) => !sameJson(entry.value, openingUses[index].value);
@@ -119,13 +119,13 @@ export function GrantFeatureEditor({ grant, definitions, renderFeedback, removal
       const { config } = checked[index];
       return { ...entry, error: config && "error" in config ? config.error : undefined };
     }));
-    const answers = choosing && choicesChanged ? choicesFromDrafts(choosing.definitions, choosing.drafts, grant.choices) : undefined;
+    const answers = choosing && choicesChanged ? choicesFromDrafts(choosing.definitions, choosing.drafts, feature.choices) : undefined;
     setChoiceErrors(answers?.errors ?? {});
     if (checked.some(({ config }) => config && "error" in config) || Object.keys(answers?.errors ?? {}).length > 0) return;
 
     const name = fields.name.trim();
     const outcome = await save.save(build => {
-      const edited = replaceGrant(build, grant.id, current => {
+      const edited = replaceFeature(build, feature.id, current => {
         const next = rulesChanged ? withRules(current, paragraphs) : { ...current };
         if (changed("name")) next.name = name;
         if (changed("category")) next.category = fields.category;
@@ -147,21 +147,21 @@ export function GrantFeatureEditor({ grant, definitions, renderFeedback, removal
       });
       return checked.reduce((next, entry) => {
         if (!entry.changed || (entry.config && "error" in entry.config)) return next;
-        return applyUses(next, grant.id, entry.poolId, entry.config, entry.opening);
+        return applyUses(next, feature.id, entry.poolId, entry.config, entry.opening);
       }, edited);
     }, { describe: () => `Feature details saved for ${name}.` });
     if (outcome?.kind === "ok") onClose();
     else if (outcome?.kind === "invalid" && namesUnavailableLink(outcome.issues)) setUnavailable(true);
   };
 
-  const { sourceParagraphs } = grant;
+  const { sourceParagraphs } = feature;
   return (
-    <Dialog isOpen onClose={discard.request} title={`Edit feature · ${grant.name}`} className={styles.dialog}
+    <Dialog isOpen onClose={discard.request} title={`Edit feature · ${feature.name}`} className={styles.dialog}
       returnFocusRef={returnFocusRef} initialFocusRef={nameRef}>
       <FeatureEditor
-        title={`Edit ${grant.name}`}
+        title={`Edit ${feature.name}`}
         destination={linked
-          ? `Saves to this character’s copy of ${grant.source.name}${grant.source.book ? ` (${grant.source.book})` : ""}.`
+          ? `Saves to this character’s copy of ${feature.source.name}${feature.source.book ? ` (${feature.source.book})` : ""}.`
           : "Saves to this character only."}
         identity={fields}
         onIdentityChange={set}
@@ -193,7 +193,7 @@ export function GrantFeatureEditor({ grant, definitions, renderFeedback, removal
                 <Button size="sm" variant="ghost" onClick={() => setRules(rulesDraft(sourceParagraphs))}>Restore original text</Button>
               </div>
             )}
-            {rulesChanged && !sameJson(grant.paragraphs, opening.paragraphs) && (
+            {rulesChanged && !sameJson(feature.paragraphs, opening.paragraphs) && (
               <p className={styles.note} role="status">This text was changed elsewhere since you opened it. Saving replaces that change.</p>
             )}
           </>
@@ -220,15 +220,15 @@ export function GrantFeatureEditor({ grant, definitions, renderFeedback, removal
             ) : (
               <div className={styles.discard}>
                 <span className={styles.note}>
-                  {grant.choices.flatMap(choice => choice.selections.map(selection => selection.label)).join(", ") || "Nothing chosen yet."}
+                  {feature.choices.flatMap(choice => choice.selections.map(selection => selection.label)).join(", ") || "Nothing chosen yet."}
                 </span>
-                <Button size="sm" onClick={() => setChoosing({ definitions, drafts: draftsFromChoices(definitions, grant.choices) })}>Edit choices</Button>
+                <Button size="sm" onClick={() => setChoosing({ definitions, drafts: draftsFromChoices(definitions, feature.choices) })}>Edit choices</Button>
               </div>
             )}
           </fieldset>
         )}
         {uses.map((entry, index) => {
-          const sharers = entry.poolId ? poolSharers(sheet.build, entry.poolId, grant.id) : [];
+          const sharers = entry.poolId ? poolSharers(sheet.build, entry.poolId, feature.id) : [];
           return (
             <div key={entry.poolId ?? "new"} role="group" aria-label={entry.label ? `${entry.label} uses` : "New uses"}>
               {(uses.length > 1 || sharers.length > 0) && (

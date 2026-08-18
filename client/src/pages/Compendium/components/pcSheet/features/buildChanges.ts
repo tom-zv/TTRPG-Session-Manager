@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { PcCatalogKind, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import type { PcBuild, PcFeatureGrant, PcGrantId, PcManualPoolId, PcOrigin, PcPoolDefinition, PcTiming } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcFeature, PcFeatureId, PcManualPoolId, PcOrigin, PcPoolDefinition, PcTiming } from "shared/DTO/pcSheets/types.js";
 import { PC_LIMITS, validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
@@ -8,7 +8,7 @@ import { usePcSheetAdapter, type PcCommandOutcome } from "../adapter.js";
 import { useCommand, type CommandState, type SubmitOptions } from "../useCommand.js";
 
 /** A new character-local ID. Never in the reserved `legacy:` or generated pool namespaces. */
-export function newLocalId(prefix: "attack" | "grant" | "pool" | "source" | "spell"): string {
+export function newLocalId(prefix: "attack" | "feature" | "pool" | "source" | "spell"): string {
   const random = typeof crypto !== "undefined" && "randomUUID" in crypto
     ? crypto.randomUUID()
     : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
@@ -26,8 +26,8 @@ export function sameJson(a: unknown, b: unknown): boolean {
   return JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
 }
 
-/** The grant category a catalog kind is filed under on the sheet. Optional features are class options. */
-export const CATALOG_KIND_CATEGORY: Record<PcCatalogKind, PcFeatureGrant["category"]> = {
+/** The feature category a catalog kind is filed under on the sheet. Optional features are class options. */
+export const CATALOG_KIND_CATEGORY: Record<PcCatalogKind, PcFeature["category"]> = {
   class: "class",
   subclass: "subclass",
   classFeature: "class",
@@ -68,18 +68,18 @@ export function catalogParagraphs(detail: Pick<PcCatalogOptionDetail, "sections"
   return detail.sections.map(section => (section.title ? `${section.title}. ${section.text}` : section.text));
 }
 
-/** The origin a catalog grant records: the server re-resolves it from `catalogId` on save. */
+/** The origin a catalog feature records: the server re-resolves it from `catalogId` on save. */
 export function catalogOrigin(detail: PcCatalogOptionDetail): PcOrigin {
   return { name: detail.name, book: detail.source, ...(detail.page !== undefined ? { page: detail.page } : {}), catalogId: detail.id };
 }
 
 /**
- * Whether a grant came from the catalog but the viewer can no longer see its live entry: the server
+ * Whether a feature came from the catalog but the viewer can no longer see its live entry: the server
  * keeps the book/page and drops `catalogId` when the link is out of scope (step 05).
  */
-export const isRedactedCatalogGrant = (grant: PcFeatureGrant) => grant.source.book !== undefined && grant.source.catalogId === undefined;
+export const isRedactedCatalogFeature = (feature: PcFeature) => feature.source.book !== undefined && feature.source.catalogId === undefined;
 
-/** Uses configured for a new or edited grant (ResourceConfigFields). */
+/** Uses configured for a new or edited feature (ResourceConfigFields). */
 export type ResourceConfig = {
   capacity: number;
   recovery: "short" | "long" | "dawn" | "manual";
@@ -120,44 +120,44 @@ export function currentCharacterLevel(build: PcBuild): number | undefined {
 }
 
 /**
- * Adds a grant, and its new pool when it tracks uses. A grant without `acquiredAtLevel` is stamped
+ * Adds a feature, and its new pool when it tracks uses. A feature without `acquiredAtLevel` is stamped
  * with the current character level, so it lands on the timeline where it was taken. An explicit
  * level (an origin or starter feat at 1) is kept, and nothing is stamped before a class exists.
  */
-export function addGrant(build: PcBuild, added: PcFeatureGrant, resource?: ResourceConfig): PcBuild {
+export function addFeature(build: PcBuild, added: PcFeature, resource?: ResourceConfig): PcBuild {
   const level = added.acquiredAtLevel ?? currentCharacterLevel(build);
-  const grant = level === undefined ? added : { ...added, acquiredAtLevel: level };
-  if (!resource) return { ...build, features: [...build.features, grant] };
+  const feature = level === undefined ? added : { ...added, acquiredAtLevel: level };
+  if (!resource) return { ...build, features: [...build.features, feature] };
   const poolId = newLocalId("pool") as PcManualPoolId;
   return {
     ...build,
-    features: [...build.features, { ...grant, poolIds: [...(grant.poolIds ?? []), poolId] }],
-    pools: [...build.pools, poolFromConfig(poolId, grant.name, grant.source, resource)],
+    features: [...build.features, { ...feature, poolIds: [...(feature.poolIds ?? []), poolId] }],
+    pools: [...build.pools, poolFromConfig(poolId, feature.name, feature.source, resource)],
   };
 }
 
-export function replaceGrant(build: PcBuild, id: PcGrantId, update: (grant: PcFeatureGrant) => PcFeatureGrant): PcBuild {
-  return { ...build, features: build.features.map(grant => (grant.id === id ? update(grant) : grant)) };
+export function replaceFeature(build: PcBuild, id: PcFeatureId, update: (feature: PcFeature) => PcFeature): PcBuild {
+  return { ...build, features: build.features.map(feature => (feature.id === id ? update(feature) : feature)) };
 }
 
 /**
- * Removes a grant with what only it owns: the spell sources it grants (and attacks that cast them)
+ * Removes a feature with what only it owns: the spell sources it grants (and attacks that cast them)
  * and manual pools nothing else refers to. An attack linked to it stays, as an attack of its own.
  */
-export function removeGrant(build: PcBuild, id: PcGrantId): PcBuild {
-  const grant = build.features.find(entry => entry.id === id);
-  if (!grant) return build;
+export function removeFeature(build: PcBuild, id: PcFeatureId): PcBuild {
+  const feature = build.features.find(entry => entry.id === id);
+  if (!feature) return build;
   const features = build.features.filter(entry => entry.id !== id);
-  const spellSources = build.spellSources.filter(source => source.grantId !== id);
-  const removedSources = new Set(build.spellSources.filter(source => source.grantId === id).map(source => source.id));
+  const spellSources = build.spellSources.filter(source => source.featureId !== id);
+  const removedSources = new Set(build.spellSources.filter(source => source.featureId === id).map(source => source.id));
   const attacks = build.attacks
     .filter(attack => attack.roll.kind !== "spell" || !removedSources.has(attack.roll.sourceId))
-    .map(attack => attack.grantId === id ? { ...attack, grantId: undefined } : attack);
+    .map(attack => attack.featureId === id ? { ...attack, featureId: undefined } : attack);
   const stillUsed = new Set<string>([
     ...features.flatMap(entry => entry.poolIds ?? []),
     ...spellSources.flatMap(source => source.spells.flatMap(spell => (spell.freeUsePoolId ? [spell.freeUsePoolId] : []))),
   ]);
-  const owned = new Set<string>(grant.poolIds ?? []);
+  const owned = new Set<string>(feature.poolIds ?? []);
   const pools = build.pools.filter(pool => !owned.has(pool.id) || stillUsed.has(pool.id));
   return { ...build, features, spellSources, attacks, pools };
 }

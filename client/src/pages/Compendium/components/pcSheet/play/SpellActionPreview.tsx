@@ -43,9 +43,9 @@ export function SheetSpellText({ spell }: { spell: PcSpellView }) {
     ? [details.castingTime, details.range, details.components, details.concentration ? `Concentration, ${details.duration}` : details.duration]
     : [];
   return (
-    <article className={`${styles.grantPreview} ${styles.grantPreviewCard}`}>
-      <header className={styles.grantPreviewHeader}>
-        <strong className={styles.grantPreviewName}>{spell.name}</strong>
+    <article className={`${styles.featurePreview} ${styles.featurePreviewCard}`}>
+      <header className={styles.featurePreviewHeader}>
+        <strong className={styles.featurePreviewName}>{spell.name}</strong>
         <span className={styles.muted}>{[spell.level === 0 ? "Cantrip" : `Level ${spell.level}`, source].filter(Boolean).join(" · ")}</span>
       </header>
       {facts.length > 0 && <p className={styles.muted}>{facts.filter(Boolean).join(" · ")}</p>}

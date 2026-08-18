@@ -92,7 +92,7 @@ export function AbilitiesAndSaves() {
 function ModifierExplanation({ title, value }: { title: string; value: PcCalculatedModifier }) {
   const rank = RANK_MARKS[value.rank];
   return (
-    <article className={styles.grantPreview}>
+    <article className={styles.featurePreview}>
       <header>
         <strong>{title} {formatModifier(value.total)}</strong>
         <span className={styles.muted}>{ABILITY_NAMES[value.ability]}</span>

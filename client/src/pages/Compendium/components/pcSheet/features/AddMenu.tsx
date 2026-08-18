@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState, type ReactNode } from "react";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import type { PcGrantId } from "shared/DTO/pcSheets/types.js";
+import type { PcFeatureId } from "shared/DTO/pcSheets/types.js";
 import Dialog from "src/components/Dialog/Dialog.js";
 import { ActionMenu, type ActionMenuItem } from "../../ActionMenu/ActionMenu.js";
 import { usePcCatalogAdapter } from "../catalogAdapter.js";
@@ -35,7 +35,7 @@ type AddMenuProps = {
   triggerClassName: string;
   offer: readonly AddKind[];
   /** A feature was added (an attack is not a feature). */
-  onAdded?: (grantId: PcGrantId) => void;
+  onAdded?: (featureId: PcFeatureId) => void;
 };
 
 /** Adds to the character without leaving the tab. Render it only for viewers who may edit the build. */
@@ -45,9 +45,9 @@ export function AddMenu({ label, icon, triggerClassName, offer, onAdded }: AddMe
   const triggerRef = useRef<HTMLButtonElement>(null);
   const close = () => setAdding(null);
   const pick = useCallback((detail: PcCatalogOptionDetail) => setAdding({ kind: "acquire", detail }), []);
-  const done = (grantId: PcGrantId) => {
+  const done = (featureId: PcFeatureId) => {
     setAdding(null);
-    onAdded?.(grantId);
+    onAdded?.(featureId);
   };
   const items = offer.filter(kind => kind !== "catalog" || catalog).map((kind): ActionMenuItem => ({
     label: ITEM_LABELS[kind],

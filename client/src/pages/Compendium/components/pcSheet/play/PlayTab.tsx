@@ -1,6 +1,6 @@
 import { useId, useState, type ComponentProps, type ReactNode } from "react";
 import { FiChevronRight, FiPlus } from "react-icons/fi";
-import type { PcGrantId, PcPoolView, PcRecoveryRule, PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { PcFeatureId, PcPoolView, PcRecoveryRule, PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { DamageModifier } from "shared/domain/encounters/dnd5e/entity.js";
 import { Button } from "src/components/Button/Button.js";
 import { usePcSheetAdapter, type PcSheetTabChange } from "../adapter.js";
@@ -13,7 +13,7 @@ import type { PcSheetLayout } from "../usePcSheetLayout.js";
 import {
   AbilitiesAndSaves, ProficientSkillSummary, RankLegend, SKILL_ORDER, SkillList, formatModifier, type SkillView,
 } from "./AbilitiesAndSkills.js";
-import { acquiredGrants } from "./AcquiredNames.js";
+import { acquiredFeatures } from "./AcquiredNames.js";
 import { ActionList, ChooseActions } from "./ActionList.js";
 import { ConditionsModule } from "./Conditions.js";
 import { PlayChooser } from "./PlayChooser.js";
@@ -243,15 +243,15 @@ export function PlayTab({ layout, variant = "full", onTabChange, disclosures, on
   const open = disclosures ?? localDisclosures;
   const setOpen = (next: PlayDisclosures) => (onDisclosuresChange ?? setLocalDisclosures)(next);
 
-  const grants = acquiredGrants(sheet.build.features, sheet.legacyFeatures);
-  const shownFeatures = usePlayFeatures(grants);
+  const features = acquiredFeatures(sheet.build.features, sheet.legacyFeatures);
+  const shownFeatures = usePlayFeatures(features);
   const openInFeatures = variant === "full" && onTabChange
-    ? (grantId: PcGrantId) => onTabChange("features", { grantId })
+    ? (featureId: PcFeatureId) => onTabChange("features", { featureId })
     : undefined;
   const compact = variant === "quick" || layout === "compact";
   const canEdit = context.capabilities.editBuild;
 
-  const actionChoices = actionEntries(sheet, grants, useCatalogCastingTime());
+  const actionChoices = actionEntries(sheet, features, useCatalogCastingTime());
   const limitedChoices = limitedEntries(sheet, variant === "quick" ? undefined : poolsInActions(actionChoices));
   const shownActions = useHiddenEntries(actionChoices, "actions");
   const shownLimited = useHiddenEntries(limitedChoices, "limited uses");
@@ -307,7 +307,7 @@ export function PlayTab({ layout, variant = "full", onTabChange, disclosures, on
           <RankLegend />
         </Disclosure>
         <Disclosure title="Features" count={shownFeatures.length} open={open.features} onToggle={() => setOpen({ ...open, features: !open.features })}>
-          <PlayFeatureChips grants={grants} onOpenInFeatures={openInFeatures} />
+          <PlayFeatureChips features={features} onOpenInFeatures={openInFeatures} />
         </Disclosure>
         <SheetSection title="Senses & defenses">
           <Facts rows={defenseRows(sheet)} />
@@ -355,7 +355,7 @@ export function PlayTab({ layout, variant = "full", onTabChange, disclosures, on
         </span>
       }
     >
-      {body(<PlayFeatureChips grants={grants} onOpenInFeatures={openInFeatures} />)}
+      {body(<PlayFeatureChips features={features} onOpenInFeatures={openInFeatures} />)}
     </SheetSection>
   );
   // Who the character is: the same column at both widths.

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type {
   PcBuild, PcClass, PcConditionId, PcInventoryRow, PcManualPoolId, PcSheet, PcSheetCommand, PcSheetCommandKind,
-  PcSpellGrantId, PcSpellSourceId,
+  PcSpellId, PcSpellSourceId,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
 import { applyPcSheetCommand, type PcCommandResult } from "./pcResources.js";
@@ -19,8 +19,8 @@ const ward = "ward" as PcManualPoolId;
 const focus = "focus" as PcManualPoolId;
 const wizardSource = "book" as PcSpellSourceId;
 const warlockSource = "patron" as PcSpellSourceId;
-const bookSpell = "book spell" as PcSpellGrantId;
-const pactSpell = "pact spell" as PcSpellGrantId;
+const bookSpell = "book spell" as PcSpellId;
+const pactSpell = "pact spell" as PcSpellId;
 const build: PcBuild = {
   ...initialPcBuild(entity),
   classes: [wizard, warlock],
@@ -35,7 +35,7 @@ const build: PcBuild = {
   spellSources: [
     { id: wizardSource, origin: wizard.origin, classId: wizard.id, spells: [
       { id: bookSpell, name: "Witch Bolt", level: 1, availability: "preparable" },
-      { id: "ritual" as PcSpellGrantId, name: "Detect Magic", level: 1, availability: "learned", ritual: true, inSpellbook: true },
+      { id: "ritual" as PcSpellId, name: "Detect Magic", level: 1, availability: "learned", ritual: true, inSpellbook: true },
     ], ritualFromSpellbook: true },
     { id: warlockSource, origin: warlock.origin, classId: warlock.id, spells: [
       { id: pactSpell, name: "Witch Bolt", level: 1, availability: "alwaysPrepared", freeUsePoolId: ward, dcOverride: 17 },
@@ -85,14 +85,14 @@ describe("PC sheet commands", () => {
     });
     expect(freeCast).toMatchObject({ ok: true, cast: { castLevel: 1, dc: 17 }, change: { play: { spent: { [ward]: 1 } } } });
     expect(applyPcSheetCommand(updated, {
-      kind: "cast", sourceId: wizardSource, spellId: "ritual" as PcSpellGrantId, payment: { kind: "ritual" },
+      kind: "cast", sourceId: wizardSource, spellId: "ritual" as PcSpellId, payment: { kind: "ritual" },
       expected: { build: 0, play: 1 },
     })).toMatchObject({ ok: true, change: {}, revisions: updated.revisions });
   });
 
   test("preparation is scoped to the granting source and excludes always-prepared spells", () => {
-    const prepared = "prepared" as PcSpellGrantId;
-    const always = "always" as PcSpellGrantId;
+    const prepared = "prepared" as PcSpellId;
+    const always = "always" as PcSpellId;
     const source = build.spellSources[0];
     const sheet = projection(["setPrepared"], {
       build: { ...build, spellSources: [{ ...source, preparedLimit: 1, spells: [

@@ -48,7 +48,7 @@ type FeatureEditorProps<Kind extends string> = {
 
 /**
  * The feature editor shared by the Compendium (catalog options) and the character sheet (acquired
- * grants): name, kind, source, level and rules text, with each host's own fields in the slots.
+ * features): name, kind, source, level and rules text, with each host's own fields in the slots.
  */
 export function FeatureEditor<Kind extends string>({
   title, showHeading = false, destination, identity, onIdentityChange, classification, sourceLocked, levelLabel = "Level", nameRef, fields, before,

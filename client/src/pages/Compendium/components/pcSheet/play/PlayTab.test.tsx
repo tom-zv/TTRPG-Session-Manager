@@ -6,7 +6,7 @@ import type { PcCommandOutcome } from "../adapter.js";
 import { NERIS_IDS, nerisVoss, readOnlyContext, reprojectSheet } from "../testSupport/fixtures.js";
 import { applyLocally, deferred, renderSheet } from "../testSupport/renderSheet.js";
 import { http } from "msw";
-import type { PcGrantId } from "shared/DTO/pcSheets/types.js";
+import type { PcAttackId } from "shared/DTO/pcSheets/types.js";
 import type { SpellSummary } from "shared/domain/dnd5e/spell.js";
 import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
@@ -68,8 +68,8 @@ describe("Play on a wide sheet", () => {
 
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Choose features for Play" })).not.toBeInTheDocument());
     expect(recorder.saves).toHaveLength(1);
-    const pinned = recorder.saves[0].build.features.filter(grant => grant.pinned !== undefined)
-      .map(grant => [grant.name, grant.pinned]);
+    const pinned = recorder.saves[0].build.features.filter(feature => feature.pinned !== undefined)
+      .map(feature => [feature.name, feature.pinned]);
     expect(pinned).toEqual([["Potent Cantrip", false], ["Magical Cunning", true]]);
     const features = within(region("Features"));
     expect(features.queryByRole("button", { name: "Potent Cantrip" })).not.toBeInTheDocument();
@@ -109,7 +109,7 @@ describe("Play on a wide sheet", () => {
     expect(name).toHaveFocus();
   });
 
-  test("Open in Features switches to the grant in Features", async () => {
+  test("Open in Features switches to the feature in Features", async () => {
     const user = userEvent.setup();
     const onTabChange = vi.fn();
     renderSheet(<PlayTab layout="wide" onTabChange={onTabChange} />, { sheet: nerisVoss });
@@ -117,7 +117,7 @@ describe("Play on a wide sheet", () => {
     const preview = screen.getByRole("dialog", { name: "Magic Initiate (Wizard)" });
     expect(preview).toHaveTextContent("Granted by Sage");
     await user.click(within(preview).getByRole("button", { name: "Open in Features" }));
-    expect(onTabChange).toHaveBeenCalledWith("features", { grantId: NERIS_IDS.magicInitiate });
+    expect(onTabChange).toHaveBeenCalledWith("features", { featureId: NERIS_IDS.magicInitiate });
     expect(screen.queryByRole("dialog", { name: "Magic Initiate (Wizard)" })).not.toBeInTheDocument();
   });
 
@@ -603,12 +603,12 @@ describe("Choosing what Actions and Limited uses show", () => {
 
   test("an attack linked to its feature is one action with the feature's uses and text", async () => {
     const user = userEvent.setup();
-    const grant = nerisVoss.build.features.find(entry => entry.id === NERIS_IDS.magicalCunning);
+    const feature = nerisVoss.build.features.find(entry => entry.id === NERIS_IDS.magicalCunning);
     const linked = (timing: "action" | "reaction") => reprojectSheet(nerisVoss, { build: {
       ...nerisVoss.build,
-      features: nerisVoss.build.features.map(entry => entry.id === grant?.id ? { ...entry, timing: "reaction" as const } : entry),
+      features: nerisVoss.build.features.map(entry => entry.id === feature?.id ? { ...entry, timing: "reaction" as const } : entry),
       attacks: [...nerisVoss.build.attacks, {
-        id: "attack-linked" as PcGrantId, name: "Cunning Riposte", timing, roll: { kind: "manual", text: "+9" }, damage: [], grantId: grant?.id,
+        id: "attack-linked" as PcAttackId, name: "Cunning Riposte", timing, roll: { kind: "manual", text: "+9" }, damage: [], featureId: feature?.id,
       }],
     } });
     const view = renderSheet(<PlayTab layout="wide" />, { sheet: linked("reaction") });
@@ -617,7 +617,7 @@ describe("Choosing what Actions and Limited uses show", () => {
     expect(row.getByRole("button", { name: "Restore one Magical Cunning use (pip 1)" })).toBeInTheDocument();
     expect(within(region("Limited uses")).queryByText("Magical Cunning")).not.toBeInTheDocument();
     await user.click(row.getByRole("button", { name: "Cunning Riposte" }));
-    expect(within(screen.getByRole("dialog", { name: "Cunning Riposte" })).getByText(grant?.paragraphs[0] ?? "missing")).toBeInTheDocument();
+    expect(within(screen.getByRole("dialog", { name: "Cunning Riposte" })).getByText(feature?.paragraphs[0] ?? "missing")).toBeInTheDocument();
     view.unmount();
 
     // A feature used at another time is a second thing to do, so it keeps its row.
@@ -639,7 +639,7 @@ describe("Choosing what Actions and Limited uses show", () => {
     };
     await add();
     await add("None");
-    expect(recorder.saves.map(save => save.build.attacks.at(-1)?.grantId)).toEqual([NERIS_IDS.magicalCunning, undefined]);
+    expect(recorder.saves.map(save => save.build.attacks.at(-1)?.featureId)).toEqual([NERIS_IDS.magicalCunning, undefined]);
   });
 
   test("a narrow sheet suggests the same limited uses as a wide one, so a choice saved there means the same", async () => {

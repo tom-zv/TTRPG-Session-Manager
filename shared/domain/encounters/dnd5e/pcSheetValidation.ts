@@ -1,7 +1,7 @@
 import type {
-  PcAttack, PcBuild, PcBuildSave, PcCastingPayment, PcClass, PcCondition, PcFeatureChoice, PcFeatureChoiceSelection, PcFeatureGrant,
+  PcAttack, PcBuild, PcBuildSave, PcCastingPayment, PcClass, PcCondition, PcFeatureChoice, PcFeatureChoiceSelection, PcFeature,
   PcModifierInput, PcOrigin, PcRecoveryRule, PcRest, PcSheetCommand, PcSheetCommandKind,
-  PcSpellGrant, PcSpellSource,
+  PcSpell, PcSpellSource,
 } from "shared/DTO/pcSheets/types.js";
 import type { WriteIssue, WriteValidation } from "../../writeValidation.js";
 import { isPlainObject } from "../settings.js";
@@ -9,7 +9,7 @@ import { validateDnD5eEntityWrite } from "./entityValidation.js";
 import { ABILITY_KEYS } from "./playerCharacter.js";
 import { expectedPcCommandDomains } from "./pcResources.js";
 import {
-  isPcInteger, isPcManualPoolId, isPcStructuredGrantId, pcConditionExpiry, PC_COIN_VALUES, PC_LIMITS,
+  isPcInteger, isPcManualPoolId, isPcStructuredId, pcConditionExpiry, PC_COIN_VALUES, PC_LIMITS,
   PC_SKILL_ABILITIES, PC_SHEET_VERSION,
 } from "./pcSheet.js";
 
@@ -86,7 +86,7 @@ const poolId = matches(value => {
   return isPcManualPoolId(value);
 }, "Expected a manual or generated pool ID.");
 const manualPoolId = matches(value => localId(value) && isPcManualPoolId(value), "Expected an unreserved manual pool ID.");
-const grantId = matches(value => localId(value) && isPcStructuredGrantId(value), "Expected an unreserved grant ID.");
+const featureId = matches(value => localId(value) && isPcStructuredId(value), "Expected an unreserved feature ID.");
 const rowId = matches(value => typeof value === "string" && value.length <= PC_LIMITS.rowId
   && value.length > 0 && !/[^A-Za-z0-9_-]/.test(value), "Expected a carried row ID.");
 
@@ -106,8 +106,8 @@ const modifier = object<PcModifierInput>({
   totalOverride: optional((value, path) => value === null ? undefined
     : typeof value === "string" ? shortText(value, path) : combatBonus(value, path)),
 });
-const feature = object<PcFeatureGrant>({
-  id: grantId, name: label, source: origin, category: choices("class", "subclass", "species", "background", "feat", "item", "other"),
+const feature = object<PcFeature>({
+  id: featureId, name: label, source: origin, category: choices("class", "subclass", "species", "background", "feat", "item", "other"),
   level: optional(integer(1, PC_LIMITS.level)),
   acquiredAtLevel: optional(integer(1, PC_LIMITS.level)),
   combatManeuver: optional(flag),
@@ -120,8 +120,8 @@ const feature = object<PcFeatureGrant>({
   })),
   timing: optional(timing), actionLabel: optional(shortText), paragraphs, sourceParagraphs: optional(paragraphs), poolIds: optional(list(poolId)), pinned: optional(flag),
 });
-const spellGrant = object<PcSpellGrant>({
-  id: grantId, name: label, source: optional(shortText), note: optional(longText), level: integer(0, 9),
+const pcSpell = object<PcSpell>({
+  id: featureId, name: label, source: optional(shortText), note: optional(longText), level: integer(0, 9),
   availability: choices("learned", "preparable", "alwaysPrepared"),
   inSpellbook: optional(flag), ritual: optional(flag), withSlot: optional(flag), atWill: optional(flag),
   freeUsePoolId: optional(poolId), ability: optional(ability), attackOverride: optional(combatBonus), dcOverride: optional(combatTotal),
@@ -131,9 +131,9 @@ const spellGrant = object<PcSpellGrant>({
   })),
 });
 const spellSource = object<PcSpellSource>({
-  id, origin, classId: optional(id), grantId: optional(grantId), ability: optional(ability),
+  id, origin, classId: optional(id), featureId: optional(featureId), ability: optional(ability),
   attackOverride: optional(combatBonus), dcOverride: optional(combatTotal), preparedLimit: optional(amount),
-  ritualFromSpellbook: optional(flag), spells: list(spellGrant),
+  ritualFromSpellbook: optional(flag), spells: list(pcSpell),
 });
 const recovery = taggedVariant<PcRecoveryRule["kind"]>("kind", {
   all: object({ kind: choices("all"), on: restKind }),
@@ -144,11 +144,11 @@ const recovery = taggedVariant<PcRecoveryRule["kind"]>("kind", {
 const attackRoll = taggedVariant<PcAttack["roll"]["kind"]>("kind", {
   attack: object({ kind: choices("attack"), ability, proficient: flag, adjustment: optional(combatBonus), override: optional(combatBonus) }),
   save: object({ kind: choices("save"), ability, adjustment: optional(combatBonus), override: optional(combatTotal) }),
-  spell: object({ kind: choices("spell"), sourceId: id, spellId: grantId, roll: choices("attack", "save") }),
+  spell: object({ kind: choices("spell"), sourceId: id, spellId: featureId, roll: choices("attack", "save") }),
   manual: object({ kind: choices("manual"), text: longText }),
 });
 const attack = object<PcAttack>({
-  id: grantId, name: label, timing, roll: attackRoll,
+  id: featureId, name: label, timing, roll: attackRoll,
   damage: list(object({
     type: label, dice: optional(object({
       count: integer(1, PC_LIMITS.combatBonus), sides: integer(2, PC_LIMITS.combatBonus), cantripScaling: optional(choices("dice", "beams")),
@@ -156,7 +156,7 @@ const attack = object<PcAttack>({
     flat: optional(combatBonus), ability: optional(ability), expression: optional(shortText),
   })),
   range: optional(shortText), mastery: optional(shortText), properties: optional(list(shortText)),
-  ammunition: optional(shortText), notes: optional(longText), grantId: optional(grantId),
+  ammunition: optional(shortText), notes: optional(longText), featureId: optional(featureId),
 });
 const modifierMap = (keys: readonly string[]): Check =>
   object(Object.fromEntries(keys.map(key => [key, optional(modifier)])));
@@ -286,7 +286,7 @@ export function validPcConditions(value: unknown): value is PcCondition[] {
 }
 
 const coin = choices(...Object.keys(PC_COIN_VALUES));
-const spellIds = { sourceId: id, spellId: grantId };
+const spellIds = { sourceId: id, spellId: featureId };
 const commandFields = {
   setHp: { hp: amount }, damage: { amount }, setTempHp: { hp: amount }, setConditions: { conditions: list(condition) },
   setExhaustion: { level: integer(0, PC_LIMITS.exhaustion) }, setInspiration: { inspired: flag }, setXp: { xp: amount },

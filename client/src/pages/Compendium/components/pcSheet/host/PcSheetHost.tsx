@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import type { PcGrantId } from "shared/DTO/pcSheets/types.js";
+import type { PcFeatureId } from "shared/DTO/pcSheets/types.js";
 import { Badge } from "src/components/Badge/Badge.js";
 import { Button } from "src/components/Button/Button.js";
 import { EntityEntrySections } from "src/pages/EncounterManager/components/dnd5e/Shared/DnD5eEntityCard/DnD5eEntityCardSections.js";
@@ -27,7 +27,7 @@ import styles from "./PcSheetHost.module.css";
 
 export type PcSheetNavigation = {
   tab: PcSheetTab;
-  grant?: PcGrantId;
+  feature?: PcFeatureId;
   onTabChange: PcSheetTabChange;
   leaveGuard?: RefObject<(() => boolean) | null>;
   /** The open build editor reports whether leaving it needs `leaveGuard`, for URL changes. */
@@ -102,7 +102,7 @@ function useSheetWatch({ scope, entityId, viewerRole, eligible = true }: Pick<Pc
 /** The full sheet for a GM's selected PC or an eligible owner character. Key it by viewer scope and entity. */
 export function PcSheetHost(props: PcSheetHostProps) {
   const {
-    scope, entityId, viewerRole, tab, grant, onTabChange, headerAction, notice, inParty, leaveGuard,
+    scope, entityId, viewerRole, tab, feature, onTabChange, headerAction, notice, inParty, leaveGuard,
     onBuildGuardedChange, eligible = true, onBuildClose, onBuildSetup, flush = false,
   } = props;
   const query = usePcSheet(scope.viewer, entityId, { enabled: eligible });
@@ -177,7 +177,7 @@ export function PcSheetHost(props: PcSheetHostProps) {
                       features: (
                         <FeaturesTab
                           layout={layout}
-                          focus={grant ? { grantId: grant } : undefined}
+                          focus={feature ? { featureId: feature } : undefined}
                           onFocusChange={focus => onTabChange("features", focus)}
                         />
                       ),

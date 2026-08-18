@@ -1,12 +1,12 @@
 import type { ReactNode } from "react";
-import type { PcFeatureGrant, PcGrantId } from "shared/DTO/pcSheets/types.js";
+import type { PcFeature, PcFeatureId } from "shared/DTO/pcSheets/types.js";
 import { Button } from "src/components/Button/Button.js";
 import { usePcSheetAdapter } from "../adapter.js";
 import { poolCounter, ResourceCounter } from "./ResourceCounter.js";
 import { useCloseSheetPreview } from "./SheetPreview.js";
 import styles from "./PlayTab.module.css";
 
-export const GRANT_CATEGORY_LABELS: Record<PcFeatureGrant["category"], string> = {
+export const FEATURE_CATEGORY_LABELS: Record<PcFeature["category"], string> = {
   class: "Class feature",
   subclass: "Subclass feature",
   species: "Species trait",
@@ -19,9 +19,9 @@ export const GRANT_CATEGORY_LABELS: Record<PcFeatureGrant["category"], string> =
 const TIMING_LABELS = { action: "Action", "bonus action": "Bonus Action", reaction: "Reaction", other: "Other" } as const;
 
 /** "Class feature · Wizard 1" */
-export function grantSourceLine(grant: PcFeatureGrant): string {
-  const source = [grant.source.name, grant.level].filter(part => part !== undefined && part !== "").join(" ");
-  return [GRANT_CATEGORY_LABELS[grant.category], source].filter(Boolean).join(" · ");
+export function featureSourceLine(feature: PcFeature): string {
+  const source = [feature.source.name, feature.level].filter(part => part !== undefined && part !== "").join(" ");
+  return [FEATURE_CATEGORY_LABELS[feature.category], source].filter(Boolean).join(" · ");
 }
 
 const MINOR_WORDS = new Set(["a", "an", "and", "as", "at", "by", "for", "from", "in", "of", "on", "or", "the", "to", "with"]);
@@ -46,18 +46,18 @@ function Paragraph({ text }: { text: string }) {
 }
 
 /** The body shared by the Play preview and step 09's Features detail: uses, choices and full text. */
-export function GrantDetail({ grant, configureUses, editChoices, full = false }: {
-  grant: PcFeatureGrant; configureUses?: ReactNode; editChoices?: ReactNode; full?: boolean;
+export function FeatureDetail({ feature, configureUses, editChoices, full = false }: {
+  feature: PcFeature; configureUses?: ReactNode; editChoices?: ReactNode; full?: boolean;
 }) {
   const { sheet } = usePcSheetAdapter();
-  const pools = (grant.poolIds ?? []).flatMap(id => sheet.calculated.pools.filter(pool => pool.id === id));
-  const timing = grant.timing ? [TIMING_LABELS[grant.timing], grant.actionLabel].filter(Boolean).join(" · ") : grant.actionLabel;
+  const pools = (feature.poolIds ?? []).flatMap(id => sheet.calculated.pools.filter(pool => pool.id === id));
+  const timing = feature.timing ? [TIMING_LABELS[feature.timing], feature.actionLabel].filter(Boolean).join(" · ") : feature.actionLabel;
   const counters = pools.map(pool => (
-    <div key={pool.id} className={styles.grantPool}>
+    <div key={pool.id} className={styles.featurePool}>
       <ResourceCounter label={pool.label} {...poolCounter(pool.id)} />
     </div>
   ));
-  const choices = grant.choices.map(choice => (
+  const choices = feature.choices.map(choice => (
     <ul key={choice.key}>
       {choice.selections.map(selection => (
         <li key={selection.key}>
@@ -67,22 +67,22 @@ export function GrantDetail({ grant, configureUses, editChoices, full = false }:
       ))}
     </ul>
   ));
-  const rules = grant.paragraphs.map((text, index) => <Paragraph key={index} text={text} />);
+  const rules = feature.paragraphs.map((text, index) => <Paragraph key={index} text={text} />);
 
   return (
-    <div className={full ? styles.fullGrantDetail : styles.grantDetail}>
+    <div className={full ? styles.fullFeatureDetail : styles.featureDetail}>
       {timing && <p className={styles.muted}>{timing}</p>}
       {full ? (
         <>
           {counters.length > 0 && (
-            <section aria-label="Limited uses" className={styles.fullGrantSection}>
+            <section aria-label="Limited uses" className={styles.fullFeatureSection}>
               <header><h4>Limited uses</h4>{configureUses}</header>
               {counters}
             </section>
           )}
-          {rules.length > 0 && <div className={styles.fullGrantRules}>{rules}</div>}
+          {rules.length > 0 && <div className={styles.fullFeatureRules}>{rules}</div>}
           {(choices.length > 0 || editChoices) && (
-            <section aria-label="Choices" className={`${styles.fullGrantSection} ${styles.grantChoice}`}>
+            <section aria-label="Choices" className={`${styles.fullFeatureSection} ${styles.featureChoice}`}>
               <header><h4>Choices</h4>{editChoices}</header>
               {choices}
             </section>
@@ -92,7 +92,7 @@ export function GrantDetail({ grant, configureUses, editChoices, full = false }:
         <>
           {counters}
           {choices.map(list => (
-            <div key={list.key} className={styles.grantChoice}>
+            <div key={list.key} className={styles.featureChoice}>
               <span className={styles.muted}>Chosen</span>
               {list}
             </div>
@@ -104,41 +104,41 @@ export function GrantDetail({ grant, configureUses, editChoices, full = false }:
   );
 }
 
-type GrantPreviewProps = {
-  grant: PcFeatureGrant;
+type FeaturePreviewProps = {
+  feature: PcFeature;
   /** Full sheet only: shows Open in Features, which closes the preview first. */
-  onOpenInFeatures?: (grantId: PcGrantId) => void;
+  onOpenInFeatures?: (featureId: PcFeatureId) => void;
 };
 
-/** Source after the category, without repeating the grant's own name ("Feat", "Class feature · Wizard 1"). */
-function previewSource(grant: PcFeatureGrant): string | undefined {
-  const sourceName = grant.source.name.trim().toLowerCase() === grant.name.trim().toLowerCase() ? undefined : grant.source.name;
-  const source = [sourceName, grant.level].filter(part => part !== undefined && part !== "").join(" ");
+/** Source after the category, without repeating the feature's own name ("Feat", "Class feature · Wizard 1"). */
+function previewSource(feature: PcFeature): string | undefined {
+  const sourceName = feature.source.name.trim().toLowerCase() === feature.name.trim().toLowerCase() ? undefined : feature.source.name;
+  const source = [sourceName, feature.level].filter(part => part !== undefined && part !== "").join(" ");
   return source || undefined;
 }
 
-/** Preview content for an acquired grant (surfaces U5). Previews never change the character. */
-export function GrantPreview({ grant, onOpenInFeatures }: GrantPreviewProps) {
+/** Preview content for an acquired feature (surfaces U5). Previews never change the character. */
+export function FeaturePreview({ feature, onOpenInFeatures }: FeaturePreviewProps) {
   const close = useCloseSheetPreview();
-  const source = previewSource(grant);
+  const source = previewSource(feature);
   return (
-    <article className={`${styles.grantPreview} ${styles.grantPreviewCard}`}>
-      <header className={styles.grantPreviewHeader}>
-        <strong className={styles.grantPreviewName}>{grant.name}</strong>
-        <span className={styles.grantPreviewMeta}>
-          <span className={styles.grantCategory} data-category={grant.category}>{GRANT_CATEGORY_LABELS[grant.category]}</span>
+    <article className={`${styles.featurePreview} ${styles.featurePreviewCard}`}>
+      <header className={styles.featurePreviewHeader}>
+        <strong className={styles.featurePreviewName}>{feature.name}</strong>
+        <span className={styles.featurePreviewMeta}>
+          <span className={styles.featureCategory} data-category={feature.category}>{FEATURE_CATEGORY_LABELS[feature.category]}</span>
           {source && <span className={styles.muted}>{source}</span>}
         </span>
       </header>
-      <GrantDetail grant={grant} />
+      <FeatureDetail feature={feature} />
       {onOpenInFeatures && (
-        <footer className={styles.grantPreviewFooter}>
+        <footer className={styles.featurePreviewFooter}>
           <Button
             size="sm"
             variant="ghost"
             onClick={() => {
               close();
-              onOpenInFeatures(grant.id);
+              onOpenInFeatures(feature.id);
             }}
           >
             Open in Features

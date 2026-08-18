@@ -1,0 +1,33 @@
+import type { PcBuild, PcFeature, PcFeatureId, PcManualPoolId, PcPoolDefinition } from "shared/DTO/pcSheets/types.js";
+import { newLocalId, poolFromConfig, reconfigurePool, replaceFeature, type ResourceConfig } from "./buildChanges.js";
+
+/** The feature's own pools. Generated ones (slots, Hit Dice) are configured by the class. */
+export const featureManualPools = (build: PcBuild, feature: PcFeature): PcPoolDefinition[] =>
+  (feature.poolIds ?? []).flatMap(id => build.pools.filter(pool => pool.id === id));
+
+/** Names of the other features and spells that spend this pool. */
+export const poolSharers = (build: PcBuild, poolId: PcManualPoolId, featureId: PcFeatureId): string[] => [
+  ...build.features.filter(entry => entry.id !== featureId && entry.poolIds?.includes(poolId)).map(entry => entry.name),
+  ...build.spellSources.flatMap(source => source.spells.filter(spell => spell.freeUsePoolId === poolId).map(spell => spell.name)),
+];
+
+/**
+ * One pool's saved uses: reconfigured from the form's `opening` values, newly tracked (no `poolId`), or
+ * no longer tracked by this feature (no `config`). An untracked pool goes only if nothing else spends it.
+ */
+export function applyUses(build: PcBuild, featureId: PcFeatureId, poolId: PcManualPoolId | undefined, config?: ResourceConfig, opening?: ResourceConfig): PcBuild {
+  if (poolId && config) {
+    return { ...build, pools: build.pools.map(entry => (entry.id === poolId ? reconfigurePool(entry, config, opening) : entry)) };
+  }
+  if (poolId) {
+    const next = replaceFeature(build, featureId, feature => ({ ...feature, poolIds: feature.poolIds?.filter(id => id !== poolId) }));
+    return poolSharers(next, poolId, featureId).length > 0 ? next : { ...next, pools: next.pools.filter(entry => entry.id !== poolId) };
+  }
+  const feature = build.features.find(entry => entry.id === featureId);
+  if (!config || !feature) return build;
+  const id = newLocalId("pool") as PcManualPoolId;
+  return {
+    ...replaceFeature(build, featureId, current => ({ ...current, poolIds: [...(current.poolIds ?? []), id] })),
+    pools: [...build.pools, poolFromConfig(id, feature.name, feature.source, config)],
+  };
+}

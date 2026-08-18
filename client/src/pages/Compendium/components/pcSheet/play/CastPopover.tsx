@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
-import type { PcCastingPayment, PcSheet, PcSpellGrantId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
+import type { PcCastingPayment, PcSheet, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import { applyPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResources.js";
 import { modalContainer } from "src/components/Popover/modalContainer.js";
 import { Popover } from "src/components/Popover/Popover.js";
@@ -23,10 +23,10 @@ export type PcCastChoice = {
 const paymentKey = (payment: PcCastingPayment) => "poolId" in payment ? `${payment.kind}:${payment.poolId}` : payment.kind;
 
 /**
- * The ways this grant can be cast now. Each candidate is checked with step 01's command planner
+ * The ways this feature can be cast now. Each candidate is checked with step 01's command planner
  * against the canonical sheet, so the popup never picks a winning source with its own rules.
  */
-export function pcCastChoices(sheet: PcSheet, sourceId: PcSpellSourceId, spellId: PcSpellGrantId): PcCastChoice[] {
+export function pcCastChoices(sheet: PcSheet, sourceId: PcSpellSourceId, spellId: PcSpellId): PcCastChoice[] {
   const spell = sheet.calculated.spells.find(entry => entry.sourceId === sourceId && entry.id === spellId);
   if (!spell) return [];
   const pools = sheet.calculated.pools;
@@ -60,7 +60,7 @@ type CastPopoverProps = {
   /** The Cast button that was pressed. Mount one popup per press. */
   anchor: HTMLElement;
   sourceId: PcSpellSourceId;
-  spellId: PcSpellGrantId;
+  spellId: PcSpellId;
   onClose: () => void;
 };
 

@@ -40,7 +40,7 @@ export function spellFitsFilter(filter: PcCatalogSpellFilter, spell: SpellSummar
 
 const sameWeights = (a: number[], b: number[] | undefined) => !!b && a.length === b.length && a.every((weight, index) => weight === b[index]);
 
-/** Drafts for an existing grant's answers, so Edit choices starts from them. */
+/** Drafts for an existing feature's answers, so Edit choices starts from them. */
 export function draftsFromChoices(definitions: PcCatalogChoice[], answers: PcFeatureChoice[]): ChoiceDrafts {
   const drafts: ChoiceDrafts = {};
   for (const answer of answers) {

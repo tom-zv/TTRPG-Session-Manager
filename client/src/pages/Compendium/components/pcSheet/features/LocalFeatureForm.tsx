@@ -1,13 +1,13 @@
 import { useId, useState } from "react";
-import type { PcFeatureGrant, PcGrantId, PcTiming } from "shared/DTO/pcSheets/types.js";
+import type { PcFeature, PcFeatureId, PcTiming } from "shared/DTO/pcSheets/types.js";
 import { Button } from "src/components/Button/Button.js";
 import { CommandNote } from "../CommandNote.js";
-import { GRANT_CATEGORY_LABELS } from "../play/GrantPreview.js";
-import { addGrant, newLocalId, OPTIONAL_TIMING_OPTIONS, useBuildSave } from "./buildChanges.js";
+import { FEATURE_CATEGORY_LABELS } from "../play/FeaturePreview.js";
+import { addFeature, newLocalId, OPTIONAL_TIMING_OPTIONS, useBuildSave } from "./buildChanges.js";
 import { ResourceConfigFields, resourceFromDraft, type ResourceDraft } from "./ResourceConfigFields.js";
 import styles from "./FeaturesTab.module.css";
 
-const CATEGORIES = Object.keys(GRANT_CATEGORY_LABELS) as PcFeatureGrant["category"][];
+const CATEGORIES = Object.keys(FEATURE_CATEGORY_LABELS) as PcFeature["category"][];
 
 /** Paragraphs split on blank lines. */
 export const textParagraphs = (text: string) => text.split(/\n\s*\n/).map(paragraph => paragraph.trim()).filter(Boolean);
@@ -19,13 +19,13 @@ export const textParagraphs = (text: string) => text.split(/\n\s*\n/).map(paragr
 export function LocalFeatureForm({ start, onDone, onCancel }: {
   /** What the form opens on, e.g. an action from Play's Actions. */
   start?: { timing?: PcTiming; trackUses?: boolean };
-  onDone: (grantId: PcGrantId) => void;
+  onDone: (featureId: PcFeatureId) => void;
   onCancel?: () => void;
 }) {
   const { command, localIssues, save } = useBuildSave();
   const ids = { name: useId(), category: useId(), text: useId(), source: useId(), timing: useId() };
   const [name, setName] = useState("");
-  const [category, setCategory] = useState<PcFeatureGrant["category"]>("other");
+  const [category, setCategory] = useState<PcFeature["category"]>("other");
   const [text, setText] = useState("");
   const [sourceLabel, setSourceLabel] = useState("");
   const [timing, setTiming] = useState<PcTiming | "">(start?.timing ?? "");
@@ -39,8 +39,8 @@ export function LocalFeatureForm({ start, onDone, onCancel }: {
     setResourceError(uses && "error" in uses ? uses.error : undefined);
     setNameError(name.trim() ? undefined : "Enter a name.");
     if (!name.trim() || (uses && "error" in uses)) return;
-    const grant: PcFeatureGrant = {
-      id: newLocalId("grant") as PcGrantId,
+    const feature: PcFeature = {
+      id: newLocalId("feature") as PcFeatureId,
       name: name.trim(),
       source: { name: sourceLabel.trim() || "Custom" },
       category,
@@ -49,8 +49,8 @@ export function LocalFeatureForm({ start, onDone, onCancel }: {
       ...(timing ? { timing } : {}),
       ...(combatManeuver ? { combatManeuver } : {}),
     };
-    const outcome = await save(build => addGrant(build, grant, uses), { describe: () => `${grant.name} added.` });
-    if (outcome?.kind === "ok") onDone(grant.id);
+    const outcome = await save(build => addFeature(build, feature, uses), { describe: () => `${feature.name} added.` });
+    if (outcome?.kind === "ok") onDone(feature.id);
   };
 
   return (
@@ -72,8 +72,8 @@ export function LocalFeatureForm({ start, onDone, onCancel }: {
         </div>
         <div className={styles.field}>
           <label htmlFor={ids.category}>Category</label>
-          <select id={ids.category} value={category} onChange={event => setCategory(event.target.value as PcFeatureGrant["category"])}>
-            {CATEGORIES.map(entry => <option key={entry} value={entry}>{GRANT_CATEGORY_LABELS[entry]}</option>)}
+          <select id={ids.category} value={category} onChange={event => setCategory(event.target.value as PcFeature["category"])}>
+            {CATEGORIES.map(entry => <option key={entry} value={entry}>{FEATURE_CATEGORY_LABELS[entry]}</option>)}
           </select>
         </div>
         <div className={styles.field}>

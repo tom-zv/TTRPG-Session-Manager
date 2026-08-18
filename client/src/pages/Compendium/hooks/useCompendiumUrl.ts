@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import type { PcGrantId } from "shared/DTO/pcSheets/types.js";
+import type { PcFeatureId } from "shared/DTO/pcSheets/types.js";
 import { PC_SHEET_TABS, type PcSheetTab, type PcSheetTabChange } from "../components/pcSheet/adapter.js";
 
 export type CompendiumSection = "spells" | "entities" | "items" | "options";
@@ -13,7 +13,7 @@ export type PlayerEntitiesView = "mine" | "browse";
  */
 export type EditLocation = { target: number | "new"; from: number | null };
 
-type SheetLocation = { tab?: PcSheetTab; grant?: PcGrantId; view?: PlayerEntitiesView };
+type SheetLocation = { tab?: PcSheetTab; feature?: PcFeatureId; view?: PlayerEntitiesView };
 type CompendiumLocation = SheetLocation & { section: CompendiumSection; id: number | null; edit?: EditLocation };
 
 type CompendiumState = {
@@ -33,7 +33,7 @@ const EDIT_PARAM = "edit";
 const FROM_PARAM = "from";
 const NEW_RECORD = "new";
 const ID_PARAMS: Record<CompendiumSection, string> = { spells: "spell", entities: "entity", items: "item", options: "option" };
-const OWNED_PARAMS = [SECTION_PARAM, ...Object.values(ID_PARAMS), EDIT_PARAM, FROM_PARAM, "tab", "grant", "view"];
+const OWNED_PARAMS = [SECTION_PARAM, ...Object.values(ID_PARAMS), EDIT_PARAM, FROM_PARAM, "tab", "feature", "view"];
 const SECTIONS: readonly string[] = ["spells", "entities", "items", "options"];
 
 const INITIAL_STATE: CompendiumState = {
@@ -71,8 +71,8 @@ function readLocation(params: URLSearchParams): CompendiumLocation | null {
   if (entity) {
     const value = params.get("tab");
     const tab = PC_SHEET_TABS.find(entry => entry === value);
-    const grant = tab === "features" ? params.get("grant") as PcGrantId | null : null;
-    return { ...entity, view, tab: entity.id === null ? undefined : tab, grant: grant || undefined };
+    const feature = tab === "features" ? params.get("feature") as PcFeatureId | null : null;
+    return { ...entity, view, tab: entity.id === null ? undefined : tab, feature: feature || undefined };
   }
   const spell = readRecord(params, "spells");
   if (spell) return spell;
@@ -111,7 +111,7 @@ function writeLocation(params: URLSearchParams, location: CompendiumLocation): U
     if (location.view) next.set("view", location.view);
     if (location.id !== null && location.tab) {
       next.set("tab", location.tab);
-      if (location.tab === "features" && location.grant) next.set("grant", location.grant);
+      if (location.tab === "features" && location.feature) next.set("feature", location.feature);
     }
   }
   return next;
@@ -146,7 +146,7 @@ const adopt = (state: CompendiumState, location: CompendiumLocation): Compendium
     ...state,
     section,
     ...(section === "entities" ? {
-      sheet: { tab: location.tab, grant: location.grant, view: location.view },
+      sheet: { tab: location.tab, feature: location.feature, view: location.view },
       playerView: location.view ?? state.playerView,
     } : {}),
     selection: { ...state.selection, [section]: id },
@@ -260,7 +260,7 @@ export function useCompendiumUrl(isActive: boolean, guard?: CompendiumLeaveGuard
       ...previous, sheet: {
         ...previous.sheet,
         tab,
-        grant: tab === "features" && focus && "grantId" in focus ? focus.grantId : undefined,
+        feature: tab === "features" && focus && "featureId" in focus ? focus.featureId : undefined,
       },
     }));
   };
@@ -293,6 +293,6 @@ export function useCompendiumUrl(isActive: boolean, guard?: CompendiumLeaveGuard
   return {
     section: state.section, selection: state.selection, edits: state.edits, showSection, select, editRecord, endEdit,
     playerView: state.playerView, changeEntityView,
-    sheetTab: state.sheet.tab ?? ("play" as const), sheetGrant: state.sheet.grant, changeSheetTab,
+    sheetTab: state.sheet.tab ?? ("play" as const), sheetFeature: state.sheet.feature, changeSheetTab,
   };
 }

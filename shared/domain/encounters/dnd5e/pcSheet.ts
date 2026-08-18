@@ -1,6 +1,6 @@
 import type {
   PcAbility, PcAttack, PcBuild, PcCalculatedModifier, PcCalculatedSheet, PcClass, PcCoin, PcCondition,
-  PcFeatureGrant, PcFieldIssue, PcInventoryRow, PcModifierInput, PcPlayState,
+  PcFeature, PcFieldIssue, PcInventoryRow, PcModifierInput, PcPlayState,
   PcPoolId, PcPoolView, PcRank, PcRevisions, PcRulesClass, PcSheet, PcSheetContext, PcSkill, PcSpellSource, PcSpellView,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
@@ -116,7 +116,7 @@ export function isPcManualPoolId(id: string): boolean {
   return !/^(hd|slot|pact|arcane-recovery):/.test(id) && !Object.hasOwn(Object.prototype, id);
 }
 
-export function isPcStructuredGrantId(id: string): boolean {
+export function isPcStructuredId(id: string): boolean {
   return !id.startsWith("legacy:");
 }
 
@@ -367,15 +367,15 @@ export function calculatePcSheet(
   };
 }
 
-export function legacyPcFeatures(entity: Pick<DnD5eEntityDetails, "actions" | "traits">): PcFeatureGrant[] {
+export function legacyPcFeatures(entity: Pick<DnD5eEntityDetails, "actions" | "traits">): PcFeature[] {
   const legacy = { name: "Legacy stat block" };
   return [
-    ...(entity.traits ?? []).map((trait, index): PcFeatureGrant => ({
-      id: `legacy:trait:${index}` as PcFeatureGrant["id"], name: trait.name, source: legacy, category: "other",
+    ...(entity.traits ?? []).map((trait, index): PcFeature => ({
+      id: `legacy:trait:${index}` as PcFeature["id"], name: trait.name, source: legacy, category: "other",
       choices: [], paragraphs: [trait.description],
     })),
-    ...(entity.actions ?? []).map((action, index): PcFeatureGrant => ({
-      id: `legacy:action:${index}` as PcFeatureGrant["id"], name: action.name, source: legacy, category: "other",
+    ...(entity.actions ?? []).map((action, index): PcFeature => ({
+      id: `legacy:action:${index}` as PcFeature["id"], name: action.name, source: legacy, category: "other",
       choices: [], paragraphs: [action.description], actionLabel: action.actionType,
       timing: action.actionType === "action" || action.actionType === "bonus action" || action.actionType === "reaction"
         ? action.actionType : "other",
@@ -432,11 +432,11 @@ export function validatePcBuild(build: PcBuild): PcFieldIssue[] {
     return ids;
   }
   const classes = checkIds("classes", build.classes);
-  const grants = checkIds("features", build.features);
-  if (build.features.some(grant => !isPcStructuredGrantId(grant.id))) issue("features", "The legacy feature namespace is reserved.");
+  const features = checkIds("features", build.features);
+  if (build.features.some(feature => !isPcStructuredId(feature.id))) issue("features", "The legacy feature namespace is reserved.");
   const armor = checkIds("armor.options", build.armor.options);
   checkIds("attacks", build.attacks);
-  if (build.attacks.some(attack => !isPcStructuredGrantId(attack.id))) issue("attacks", "The legacy feature namespace is reserved.");
+  if (build.attacks.some(attack => !isPcStructuredId(attack.id))) issue("attacks", "The legacy feature namespace is reserved.");
   checkIds("spellSources", build.spellSources);
   checkIds("spellSources.spells", build.spellSources.flatMap(source => source.spells));
   checkIds("pools", build.pools);
@@ -465,23 +465,23 @@ export function validatePcBuild(build: PcBuild): PcFieldIssue[] {
     }
   }
   const poolIds = new Set(buildPools(build).pools.map(pool => pool.id));
-  for (const grant of build.features) {
-    if (grant.poolIds?.some(id => !poolIds.has(id))) issue("features.poolIds", "A feature refers to an unavailable pool.");
+  for (const feature of build.features) {
+    if (feature.poolIds?.some(id => !poolIds.has(id))) issue("features.poolIds", "A feature refers to an unavailable pool.");
   }
   for (const source of build.spellSources) {
     if (source.classId !== undefined && !classes.has(source.classId)) issue("spellSources.classId", "Unknown class.");
-    if (source.grantId !== undefined && !grants.has(source.grantId)) issue("spellSources.grantId", "Unknown feature.");
+    if (source.featureId !== undefined && !features.has(source.featureId)) issue("spellSources.featureId", "Unknown feature.");
     if (source.preparedLimit !== undefined && !isPcInteger(source.preparedLimit)) issue("spellSources.preparedLimit", "Invalid preparation limit.");
     for (const spell of source.spells) {
-      if (!isPcStructuredGrantId(spell.id)) issue("spellSources.spells", "The legacy feature namespace is reserved.");
+      if (!isPcStructuredId(spell.id)) issue("spellSources.spells", "The legacy feature namespace is reserved.");
       if (!isPcInteger(spell.level, 0, 9)) issue("spellSources.spells.level", "Spell level must be between 0 and 9.");
       if (spell.freeUsePoolId !== undefined && !poolIds.has(spell.freeUsePoolId)) {
         issue("spellSources.spells.freeUsePoolId", "A spell refers to an unavailable pool.");
       }
     }
   }
-  for (const grant of build.features) {
-    for (const choice of grant.choices) {
+  for (const feature of build.features) {
+    for (const choice of feature.choices) {
       // A weighted allocation is complete: one distinct pick per weight of the chosen distribution, in order.
       const weights = choice.selections.map(selection => selection.weight);
       const { distribution } = choice;
@@ -495,7 +495,7 @@ export function validatePcBuild(build: PcBuild): PcFieldIssue[] {
   }
   for (const attack of build.attacks) {
     const roll = attack.roll;
-    if (attack.grantId !== undefined && !grants.has(attack.grantId)) issue("attacks.grantId", "Unknown feature.");
+    if (attack.featureId !== undefined && !features.has(attack.featureId)) issue("attacks.featureId", "Unknown feature.");
     if (roll.kind === "spell" && !build.spellSources.some(source => source.id === roll.sourceId && source.spells.some(spell => spell.id === roll.spellId))) {
       issue("attacks.roll", "An attack refers to an unavailable spell.");
     }

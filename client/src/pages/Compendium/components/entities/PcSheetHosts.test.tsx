@@ -93,22 +93,22 @@ test("Browse uses the reference reader and an explicit private link switches dir
   expect(reads).toContain(pcId);
 });
 
-test("a feature deep link selects its grant, tab changes replace history, and another entity clears sheet focus", async () => {
+test("a feature deep link selects its feature, tab changes replace history, and another entity clears sheet focus", async () => {
   serveCharacters();
   renderCompendium("/compendium?section=entities", true);
-  await go(`${url}&tab=features&grant=${NERIS_IDS.magicalCunning}`);
+  await go(`${url}&tab=features&feature=${NERIS_IDS.magicalCunning}`);
   expect(await within(await sheet()).findByText(/Perform a 1-minute rite/)).toBeVisible();
   await userEvent.click(screen.getByRole("tab", { name: "Story" }));
   await waitFor(() => expect(currentUrl()).toBe(`${url}&tab=story`));
   await go(-1);
   await waitFor(() => expect(currentUrl()).toBe("/compendium?section=entities"));
 
-  await go(`${url}&tab=features&grant=${NERIS_IDS.magicalCunning}`);
+  await go(`${url}&tab=features&feature=${NERIS_IDS.magicalCunning}`);
   const other = await screen.findByRole("option", { name: /^Old Bram/ });
   await act(() => void fireEvent.mouseDown(other));
   expect(await within(await sheet("Old Bram")).findByRole("tab", { name: "Play" })).toHaveAttribute("aria-selected", "true");
   await waitFor(() => expect(currentUrl()).toBe(`/compendium?entity=${legacyPc.entity.templateId}`));
-  await go(`${url}&tab=bogus&grant=${NERIS_IDS.magicalCunning}`);
+  await go(`${url}&tab=bogus&feature=${NERIS_IDS.magicalCunning}`);
   expect(await within(await sheet()).findByRole("tab", { name: "Play" })).toHaveAttribute("aria-selected", "true");
   await waitFor(() => expect(currentUrl()).toBe(url));
 });

@@ -91,7 +91,7 @@ export function createApp() {
   const inventoryBodyLimit =
     INVENTORY_LIMITS.items * ((INVENTORY_LIMITS.name + INVENTORY_LIMITS.notes + INVENTORY_LIMITS.rowId) * 6 + 256) + 1024;
   app.put('/api/dnd5e/entities/:id/inventory', boundedJson(inventoryBodyLimit, 'Inventory request body is too large.'));
-  // A whole character build carries the acquired rules text and spell details of every grant.
+  // A whole character build carries the acquired rules text and spell details of every feature.
   app.put('/api/dnd5e/entities/:id/pc-sheet/build', boundedJson('4mb', 'Character build request body exceeds 4 MiB.'));
   // Notes parse their own bodies after the GM check, so they come before the app-wide parsers.
   app.use('/api/notes', notesRoutes);

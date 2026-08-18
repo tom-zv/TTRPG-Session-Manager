@@ -2,7 +2,7 @@ import { screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { useState } from "react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import type { PcBuild, PcGrantId, PcSheet, PcSpellGrant, PcSpellGrantId } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcAttackId, PcSheet, PcSpell, PcSpellId } from "shared/DTO/pcSheets/types.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { testCampaign, testUser } from "src/test/render.js";
@@ -339,11 +339,11 @@ describe("Editing the spell list", () => {
   /** Neris after another editor's save: `edit` changes the build, and the revision moves on. */
   const savedElsewhere = (edit: (build: PcBuild) => PcBuild) =>
     reprojectSheet(nerisVoss, { build: edit(nerisVoss.build), revisions: { ...nerisVoss.revisions, build: nerisVoss.revisions.build + 1 } });
-  const wizardSpells = (build: PcBuild, edit: (spells: PcSpellGrant[]) => PcSpellGrant[]): PcBuild => ({
+  const wizardSpells = (build: PcBuild, edit: (spells: PcSpell[]) => PcSpell[]): PcBuild => ({
     ...build,
     spellSources: build.spellSources.map(source => (source.id === NERIS_IDS.wizardSource ? { ...source, spells: edit(source.spells) } : source)),
   });
-  const fogCloudId = "spell-fog-cloud" as PcSpellGrantId;
+  const fogCloudId = "spell-fog-cloud" as PcSpellId;
   /** The first save conflicts with `elsewhere`; later saves apply against whatever the sheet is then. */
   const conflictOnce = (elsewhere: PcSheet): RenderSheetOptions["saveBuild"] => {
     let first = true;
@@ -358,7 +358,7 @@ describe("Editing the spell list", () => {
     const user = userEvent.setup();
     const elsewhere = savedElsewhere(build => ({
       ...wizardSpells(build, spells => [...spells, { id: fogCloudId, name: "Fog Cloud", level: 1, availability: "preparable", inSpellbook: true }]),
-      attacks: [...build.attacks, { id: "attack-fog" as PcGrantId, name: "Fog Cloud", timing: "action", roll: { kind: "spell", sourceId: NERIS_IDS.wizardSource, spellId: fogCloudId, roll: "save" }, damage: [] }],
+      attacks: [...build.attacks, { id: "attack-fog" as PcAttackId, name: "Fog Cloud", timing: "action", roll: { kind: "spell", sourceId: NERIS_IDS.wizardSource, spellId: fogCloudId, roll: "save" }, damage: [] }],
     }));
     const { recorder } = renderSpells(nerisVoss, { saveBuild: conflictOnce(elsewhere) });
     const editor = await addSpells(user);

@@ -4,7 +4,7 @@ import type { DnD5eEntityDetails } from 'shared/domain/encounters/dnd5e/entity.j
 import type { DnD5eIdentifiedInventory } from 'shared/domain/encounters/dnd5e/inventory.js';
 import type { Item, ItemInput } from 'shared/domain/dnd5e/item.js';
 import type { Spell, SpellCreateRequest } from 'shared/domain/dnd5e/spell.js';
-import type { PcBuild, PcClassId, PcFeatureGrant, PcGrantId, PcSheet, PcSheetConflict } from 'shared/DTO/pcSheets/types.js';
+import type { PcBuild, PcClassId, PcFeature, PcFeatureId, PcSheet, PcSheetConflict } from 'shared/DTO/pcSheets/types.js';
 import campaignService from 'src/api/campaigns/campaignService.js';
 import { setPcSheetRuntime } from 'src/api/encounter/entities/dnd5e/pcSheetService.js';
 import { dnd5ePool } from 'src/db.js';
@@ -69,8 +69,8 @@ async function revokedMidWrite<T>(revoke: () => Promise<unknown>, request: () =>
   }
 }
 
-const grant = (id: string, catalogId: number, choices: PcFeatureGrant['choices'] = [], category: PcFeatureGrant['category'] = 'feat'): PcFeatureGrant => ({
-  id: id as PcGrantId, name: 'Client name', source: { name: 'Client origin', catalogId }, category, choices, paragraphs: ['Client text.'],
+const feature = (id: string, catalogId: number, choices: PcFeature['choices'] = [], category: PcFeature['category'] = 'feat'): PcFeature => ({
+  id: id as PcFeatureId, name: 'Client name', source: { name: 'Client origin', catalogId }, category, choices, paragraphs: ['Client text.'],
 });
 
 async function setup() {
@@ -244,8 +244,8 @@ describe('catalog references resolve on the server', () => {
     const hidden = await catalogOption('feat', 'Secret Feat', { hidden: true });
     const scopedAway = await catalogOption('feat', 'Away Feat', { campaignId: elsewhere.id });
     const base = (await read()).build;
-    const feature = (catalogId: number, skill = 'arcana') => ({
-      id: 'feat-1' as PcGrantId, name: 'Whatever', source: { name: 'Forged', catalogId }, category: 'feat' as const,
+    const forgedFeature = (catalogId: number, skill = 'arcana') => ({
+      id: 'feat-1' as PcFeatureId, name: 'Whatever', source: { name: 'Forged', catalogId }, category: 'feat' as const,
       choices: [{ key: 'skill', selections: [{ key: skill, label: 'Forged label' }] }], paragraphs: ['Forged text.'],
     });
 
@@ -253,15 +253,15 @@ describe('catalog references resolve on the server', () => {
     const refused = await saveBuild(owner.token, { expectedRevision: 0, build: classAsFeat, entity: { name: 'Renamed' } }).expect(400);
     expect(refused.body.details).toEqual([expect.objectContaining({ path: 'build.classes.0.origin.catalogId' })]);
     for (const optionId of [hidden, scopedAway, 999_999]) {
-      await saveBuild(owner.token, { expectedRevision: 0, build: { ...base, features: [feature(optionId)] } }).expect(400);
+      await saveBuild(owner.token, { expectedRevision: 0, build: { ...base, features: [forgedFeature(optionId)] } }).expect(400);
     }
     await saveBuild(owner.token, { expectedRevision: 0, build: wizard(base, 21) }).expect(400);
-    const badChoice = await saveBuild(owner.token, { expectedRevision: 0, build: { ...base, features: [feature(alert, 'stealth')] } }).expect(400);
+    const badChoice = await saveBuild(owner.token, { expectedRevision: 0, build: { ...base, features: [forgedFeature(alert, 'stealth')] } }).expect(400);
     expect(badChoice.body.details).toEqual([expect.objectContaining({ path: 'build.features.0.choices.0.selections.0.key' })]);
     expect(await sheetRow(id)).toBeNull();
     expect((await legacy()).name).toBe('Lin');
 
-    const saved = (await saveBuild(owner.token, { expectedRevision: 0, build: { ...base, features: [feature(alert)] } }).expect(200)).body as PcSheet;
+    const saved = (await saveBuild(owner.token, { expectedRevision: 0, build: { ...base, features: [forgedFeature(alert)] } }).expect(200)).body as PcSheet;
     expect(saved.build.features[0]).toMatchObject({
       name: 'Alert', source: { name: 'Alert', book: 'HB', catalogId: alert }, paragraphs: ['Add your proficiency bonus to initiative.'],
       choices: [{ key: 'skill', selections: [{ key: 'arcana', label: 'Arcana' }] }],
@@ -285,18 +285,18 @@ describe('custom rules text on a catalog feature', () => {
     const origin = await catalogOption('feat', 'Origin', {
       text: 'Pick a feat.', choices: [{ key: 'bonus', label: 'Bonus feat', kind: 'feat', count: 1, filter: { families: [] } }],
     });
-    const save = async (edit: (grant: PcFeatureGrant) => PcFeatureGrant) => {
+    const save = async (edit: (feature: PcFeature) => PcFeature) => {
       const sheet = await read();
       const saved = (await saveBuild(owner.token, {
         expectedRevision: sheet.revisions.build, build: { ...sheet.build, features: sheet.build.features.map(edit) },
       }).expect(200)).body as PcSheet;
       return saved.build.features[0];
     };
-    // A new grant cannot bring its own text.
+    // A new feature cannot bring its own text.
     const [acquired] = ((await saveBuild(owner.token, {
       expectedRevision: 0,
       build: { ...(await read()).build, features: [{
-        ...grant('origin-1', origin, [{ key: 'bonus', selections: [{ key: 'new', label: 'x', catalogId: tough }] }]), sourceParagraphs: ['Forged.'],
+        ...feature('origin-1', origin, [{ key: 'bonus', selections: [{ key: 'new', label: 'x', catalogId: tough }] }]), sourceParagraphs: ['Forged.'],
       }] },
     }).expect(200)).body as PcSheet).build.features;
     expect(acquired.paragraphs).toEqual(['Pick a feat.']);
@@ -464,7 +464,7 @@ describe('acquired catalog and spell links follow the viewer\'s campaign scope',
       ...base, startingClassId: WIZARD,
       classes: [{ id: WIZARD, origin: { name: 'x', catalogId: classOption }, level: 3, hitDie: 6 }],
       background: { name: 'x', catalogId: background },
-      features: [grant('origin-1', origin, [
+      features: [feature('origin-1', origin, [
         { key: 'bonus', selections: [{ key: 'new', label: 'x', catalogId: tough }] },
         { key: 'cantrip', selections: [{ key: 'new', label: 'x', spellId: spell.id }] },
       ])],
@@ -520,7 +520,7 @@ describe('acquired catalog and spell links follow the viewer\'s campaign scope',
     const base = (await read()).build;
     await saveBuild(owner.token, {
       expectedRevision: 0,
-      build: { ...base, features: [grant('origin-1', origin, [{ key: 'bonus', selections: [{ key: 'new', label: 'x', catalogId: tough }] }])] },
+      build: { ...base, features: [feature('origin-1', origin, [{ key: 'bonus', selections: [{ key: 'new', label: 'x', catalogId: tough }] }])] },
     }).expect(200);
     const full = await storedBuild(id);
     await dnd5ePool.execute('UPDATE dnd5e.pc_catalog_options SET is_hidden = 1 WHERE id = ?', [tough]);
@@ -626,7 +626,7 @@ describe('legacy template writes and the build revision', () => {
 });
 
 describe('catalog choices are typed and validated on the server', () => {
-  test('visible catalog grants and picks carry provenance, family and progression metadata', async () => {
+  test('visible catalog features and picks carry provenance, family and progression metadata', async () => {
     const { gm, owner, read, saveBuild } = await setup();
     const trip = await catalogOption('optionalFeature', 'Trip Attack', { families: ['MV:B'] });
     const omen = await catalogOption('optionalFeature', 'Omen', { families: ['Combat maneuver'] });
@@ -644,18 +644,18 @@ describe('catalog choices are typed and validated on the server', () => {
       [background, tough],
     );
     const base = (await read()).build;
-    const parent = grant('superiority', superiority, [
+    const parent = feature('superiority', superiority, [
       { key: 'maneuvers', selections: [{ key: 'new', label: 'Trip Attack', catalogId: trip }] },
     ], 'subclass');
-    const custom = { ...grant('homebrew-omen', omen, [], 'other'), acquiredAtLevel: 5, combatManeuver: false };
+    const custom = { ...feature('homebrew-omen', omen, [], 'other'), acquiredAtLevel: 5, combatManeuver: false };
     const payload = (level: number) => ({
       expectedRevision: 0,
       build: {
         ...base, background: { name: 'Farmer', catalogId: background },
         featurePlacements: [{ key: custom.id, hidden: true }, { key: "picked-option", level: 2 }],
         features: [
-          parent, { ...custom, acquiredAtLevel: level }, grant('dueling', style, [], 'class'),
-          grant('invocation', invocation, [], 'class'), grant('metamagic', metamagic, [], 'class'), grant('tough', tough, [], 'feat'),
+          parent, { ...custom, acquiredAtLevel: level }, feature('dueling', style, [], 'class'),
+          feature('invocation', invocation, [], 'class'), feature('metamagic', metamagic, [], 'class'), feature('tough', tough, [], 'feat'),
         ],
       },
     });
@@ -708,7 +708,7 @@ describe('catalog choices are typed and validated on the server', () => {
     const base = (await read()).build;
     const save = (selection: Record<string, unknown>) => saveBuild(owner.token, {
       expectedRevision: 0,
-      build: { ...base, features: [grant('rite-1', learned, [
+      build: { ...base, features: [feature('rite-1', learned, [
         { key: 'cantrip', selections: [{ key: 'pick', label: 'Invented', ...selection }] },
         { key: 'note', selections: [{ key: 'patron', label: 'The Lantern Saint' }] },
       ])] },
@@ -750,7 +750,7 @@ describe('catalog choices are typed and validated on the server', () => {
     const base = (await read()).build;
     const pick = (key: string, weight?: number) => ({ key, label: key, ...(weight !== undefined ? { weight } : {}) });
     const save = (choice: Record<string, unknown>, expectedRevision = 0) => saveBuild(owner.token, {
-      expectedRevision, build: { ...base, features: [grant('acolyte-1', acolyte, [{ key: 'scores', ...choice } as PcFeatureGrant['choices'][number]], 'background')] },
+      expectedRevision, build: { ...base, features: [feature('acolyte-1', acolyte, [{ key: 'scores', ...choice } as PcFeature['choices'][number]], 'background')] },
     });
 
     for (const illegal of [

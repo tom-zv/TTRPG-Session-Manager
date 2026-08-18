@@ -3,7 +3,7 @@ import {
   PC_CATALOG_KINDS, type PcCatalogChoice, type PcCatalogKind, type PcCatalogOptionDetail, type PcCatalogOptionIdentity,
   type PcCatalogOptionSummary, type PcCatalogQuery,
 } from "shared/DTO/pcCatalog/types.js";
-import type { PcGrantId, PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { PcFeatureId, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { Badge } from "src/components/Badge/Badge.js";
 import { Button } from "src/components/Button/Button.js";
 import { BrowserToolbar } from "../../browser/BrowserToolbar.js";
@@ -36,19 +36,19 @@ export type OptionLibraryProps = {
   onPick?: (option: PcCatalogOptionDetail) => void;
   /** The pick action's label (default "Select"). */
   pickLabel?: string;
-  /** After Add to character succeeded, with the new grant. */
-  onAcquired?: (grantId: PcGrantId) => void;
+  /** After Add to character succeeded, with the new feature. */
+  onAcquired?: (featureId: PcFeatureId) => void;
   /** The Compendium owns the URL selection and layout of its standalone library. */
   selectedId?: number | null;
   onSelect?: (id: number | null) => void;
   renderLayout?: (parts: { list: ReactNode; detail: ReactNode; showingDetail: boolean; close: () => void }) => ReactNode;
 };
 
-/** Catalog IDs the character already has as a grant, class, subclass, species or background. */
+/** Catalog IDs the character already has as a feature, class, subclass, species or background. */
 export function acquiredCatalogIds(sheet: PcSheet): Set<number> {
   const { build } = sheet;
   const origins = [
-    ...build.features.map(grant => grant.source),
+    ...build.features.map(feature => feature.source),
     ...build.classes.flatMap(entry => [entry.origin, entry.subclass]),
     build.species,
     build.background,
@@ -156,7 +156,7 @@ type Pane = { kind: "preview" } | { kind: "acquire" } | { kind: "author"; mode: 
 function DetailPane({ catalog, id, row, fixedKind, pane, setPane, onOpen, onPick, pickLabel, canAcquire, onAcquired }: {
   catalog: PcCatalogAdapter; id: number; row?: PcCatalogOptionSummary; fixedKind?: PcCatalogKind; pane: Pane; setPane: (pane: Pane) => void;
   onOpen: (id: number) => void; onPick?: (option: PcCatalogOptionDetail) => void; pickLabel: string;
-  canAcquire: boolean; onAcquired: (grantId: PcGrantId) => void;
+  canAcquire: boolean; onAcquired: (featureId: PcFeatureId) => void;
 }) {
   const load = catalog.useDetail(id);
   if (load.status === "loading") return <p className={styles.muted} role="status">Loading option…</p>;
@@ -170,7 +170,7 @@ function DetailPane({ catalog, id, row, fixedKind, pane, setPane, onOpen, onPick
   }
   const detail = load.data;
   if (pane.kind === "acquire") {
-    return <AcquireOptionForm detail={detail} onDone={grantId => { setPane({ kind: "preview" }); onAcquired(grantId); }} onCancel={() => setPane({ kind: "preview" })} />;
+    return <AcquireOptionForm detail={detail} onDone={featureId => { setPane({ kind: "preview" }); onAcquired(featureId); }} onCancel={() => setPane({ kind: "preview" })} />;
   }
   if (!onPick && pane.kind === "author") {
     return <OptionAuthoringForm mode={pane.mode} onDone={saved => {
@@ -424,7 +424,7 @@ export function OptionLibrary({
       onPick={onPick}
       pickLabel={pickLabel}
       canAcquire={canAcquire}
-      onAcquired={grantId => onAcquired?.(grantId)}
+      onAcquired={featureId => onAcquired?.(featureId)}
     />
   ) : <p className={styles.muted}>Choose an option to preview it.</p>;
 

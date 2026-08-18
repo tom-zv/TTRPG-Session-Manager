@@ -3,7 +3,7 @@ import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import type { ResourceConfig } from "./buildChanges.js";
 import styles from "./FeaturesTab.module.css";
 
-/** The form's draft: `null` means the grant tracks no uses. Capacity stays text until valid. */
+/** The form's draft: `null` means the feature tracks no uses. Capacity stays text until valid. */
 export type ResourceDraft = { capacity: string; recovery: ResourceConfig["recovery"] } | null;
 
 export const draftFromConfig = (config: ResourceConfig | undefined): ResourceDraft =>
@@ -33,7 +33,7 @@ type ResourceConfigFieldsProps = {
   disabled?: boolean;
 };
 
-/** Optional limited uses for a grant: capacity and recovery. */
+/** Optional limited uses for a feature: capacity and recovery. */
 export function ResourceConfigFields({ value, onChange, error, disabled }: ResourceConfigFieldsProps) {
   const capacityId = useId();
   const recoveryId = useId();

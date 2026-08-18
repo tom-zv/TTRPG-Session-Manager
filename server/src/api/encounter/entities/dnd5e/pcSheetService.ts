@@ -6,7 +6,7 @@ import { ConflictError, NotFoundError, ValidationError } from "src/api/HttpError
 import campaignService from "src/api/campaigns/campaignService.js";
 import type { UserDB } from "src/api/users/types.js";
 import type {
-  PcBuild, PcBuildSave, PcConflictReason, PcFeatureCatalogEntry, PcFeatureChoice, PcFeatureChoiceSelection, PcFeatureGrant, PcInventoryRow, PcOrigin,
+  PcBuild, PcBuildSave, PcConflictReason, PcFeatureCatalogEntry, PcFeatureChoice, PcFeatureChoiceSelection, PcFeature, PcInventoryRow, PcOrigin,
   PcRevisions, PcSheet,
   PcSheetAuthority, PcSheetCommand, PcSheetCommandKind, PcSheetContext,
 } from "shared/DTO/pcSheets/types.js";
@@ -180,14 +180,14 @@ function buildOrigins(build: PcBuild): PcOrigin[] {
     ...build.classes.flatMap(entry => entry.subclass ? [entry.origin, entry.subclass] : [entry.origin]),
     ...(build.species ? [build.species] : []),
     ...(build.background ? [build.background] : []),
-    ...build.features.map(grant => grant.source),
+    ...build.features.map(feature => feature.source),
     ...build.spellSources.map(source => source.origin),
     ...build.pools.map(pool => pool.source),
   ];
 }
 
 const buildSelections = (build: PcBuild): PcFeatureChoiceSelection[] =>
-  build.features.flatMap(grant => grant.choices.flatMap(choice => choice.selections));
+  build.features.flatMap(feature => feature.choices.flatMap(choice => choice.selections));
 
 async function linkScope(connection: PoolConnection, build: PcBuild | null, viewer: PcSheetViewer): Promise<LinkScope> {
   const options = new Map<number, PcFeatureCatalogEntry>();
@@ -253,9 +253,9 @@ function redactBuild(build: PcBuild, scope: LinkScope): PcBuild {
     })),
     ...(build.species ? { species: redactOrigin(build.species, scope) } : {}),
     ...(build.background ? { background: redactOrigin(build.background, scope) } : {}),
-    features: build.features.map(grant => ({
-      ...grant, source: redactOrigin(grant.source, scope),
-      choices: grant.choices.map(choice => ({ ...choice, selections: choice.selections.map(selection => redactSelection(selection, scope)) })),
+    features: build.features.map(feature => ({
+      ...feature, source: redactOrigin(feature.source, scope),
+      choices: feature.choices.map(choice => ({ ...choice, selections: choice.selections.map(selection => redactSelection(selection, scope)) })),
     })),
     spellSources: build.spellSources.map(source => ({ ...source, origin: redactOrigin(source.origin, scope) })),
     pools: build.pools.map(pool => ({ ...pool, source: redactOrigin(pool.source, scope) })),
@@ -439,21 +439,21 @@ function withPickKeys(selections: PcFeatureChoiceSelection[]): PcFeatureChoiceSe
   });
 }
 
-function withoutSourceText(grant: PcFeatureGrant): PcFeatureGrant {
-  const next = { ...grant };
+function withoutSourceText(feature: PcFeature): PcFeature {
+  const next = { ...feature };
   delete next.sourceParagraphs;
   return next;
 }
 
 /**
- * A held catalog grant's text. The acquired text is server-owned: a save that marks its text as custom
+ * A held catalog feature's text. The acquired text is server-owned: a save that marks its text as custom
  * (`sourceParagraphs`) keeps the acquired text beside it, and any other save gets the acquired text.
  */
-function withGrantText(grant: PcFeatureGrant, previous: PcFeatureGrant): PcFeatureGrant {
+function withFeatureText(feature: PcFeature, previous: PcFeature): PcFeature {
   const acquired = previous.sourceParagraphs ?? previous.paragraphs;
-  return grant.sourceParagraphs && !samePcJson(grant.paragraphs, acquired)
-    ? { ...grant, sourceParagraphs: acquired }
-    : { ...withoutSourceText(grant), paragraphs: acquired };
+  return feature.sourceParagraphs && !samePcJson(feature.paragraphs, acquired)
+    ? { ...feature, sourceParagraphs: acquired }
+    : { ...withoutSourceText(feature), paragraphs: acquired };
 }
 
 /**
@@ -622,26 +622,26 @@ class BuildResolver {
     return resolved;
   }
 
-  async feature(grant: PcFeatureGrant, previous: PcFeatureGrant | undefined, path: string): Promise<PcFeatureGrant> {
-    const source = this.restore(grant.source, previous?.source);
-    const choices = this.restoreChoices(grant.choices, previous?.choices);
+  async feature(feature: PcFeature, previous: PcFeature | undefined, path: string): Promise<PcFeature> {
+    const source = this.restore(feature.source, previous?.source);
+    const choices = this.restoreChoices(feature.choices, previous?.choices);
     const catalogId = source.catalogId;
     if (catalogId === undefined) {
       const at = choices.findIndex(choice => choice.distribution !== undefined
         || choice.selections.some(selection => linked(selection) || selection.weight !== undefined));
       if (at >= 0) throw buildIssue(`${path}.choices.${at}`, "Only a catalog feature's choices link or weigh selections.");
-      return { ...grant, source, choices };
+      return { ...feature, source, choices };
     }
     const sameSource = previous?.source.catalogId === catalogId;
     if (sameSource && samePcJson(previous.choices, choices)) {
-      return { ...withGrantText(grant, previous), source: previous.source, choices: previous.choices };
+      return { ...withFeatureText(feature, previous), source: previous.source, choices: previous.choices };
     }
     // A new reference, or new choices on an existing one, needs the option to be assignable now.
     const detail = await this.require(catalogId, `${path}.source.catalogId`);
     const resolved = await this.choices(detail, choices, sameSource ? previous.choices : [], `${path}.choices`);
     return sameSource
-      ? { ...withGrantText(grant, previous), source: previous.source, choices: resolved }
-      : { ...withoutSourceText(grant), name: detail.name, source: originOf(detail), paragraphs: sectionParagraphs(detail), choices: resolved };
+      ? { ...withFeatureText(feature, previous), source: previous.source, choices: resolved }
+      : { ...withoutSourceText(feature), name: detail.name, source: originOf(detail), paragraphs: sectionParagraphs(detail), choices: resolved };
   }
 
   async build(build: PcBuild, stored: PcBuild | null): Promise<PcBuild> {
@@ -658,8 +658,8 @@ class BuildResolver {
       });
     }
     const features = [];
-    for (const [index, grant] of build.features.entries()) {
-      features.push(await this.feature(grant, byId(stored?.features, grant.id), `build.features.${index}`));
+    for (const [index, feature] of build.features.entries()) {
+      features.push(await this.feature(feature, byId(stored?.features, feature.id), `build.features.${index}`));
     }
     const spellSources = [];
     for (const [index, source] of build.spellSources.entries()) {

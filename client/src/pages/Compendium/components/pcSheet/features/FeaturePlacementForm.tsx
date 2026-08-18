@@ -3,7 +3,7 @@ import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { Button } from "src/components/Button/Button.js";
 import { usePcSheetAdapter } from "../adapter.js";
 import { CommandNote } from "../CommandNote.js";
-import { replaceGrant, useBuildSave } from "./buildChanges.js";
+import { replaceFeature, useBuildSave } from "./buildChanges.js";
 import { featureEntries, type FeatureEntry } from "./featureGroups.js";
 import { placeFeature, readerPlacement } from "./featurePlacement.js";
 import styles from "./FeaturesTab.module.css";
@@ -11,28 +11,28 @@ import styles from "./FeaturesTab.module.css";
 export function FeaturePlacementForm({ entry, defaultLevel, onClose }: {
   entry: FeatureEntry; defaultLevel?: number; onClose: () => void;
 }) {
-  const { grant } = entry;
+  const { feature } = entry;
   const { sheet } = usePcSheetAdapter();
   const save = useBuildSave();
   const levelId = useId();
   const groupId = useId();
   const levelRef = useRef<HTMLSelectElement>(null);
-  const structured = sheet.build.features.some(feature => feature.id === grant.id);
-  const placement = readerPlacement(sheet.build, grant);
-  const automaticLevel = grant.acquiredAtLevel === undefined
+  const structured = sheet.build.features.some(other => other.id === feature.id);
+  const placement = readerPlacement(sheet.build, feature);
+  const automaticLevel = feature.acquiredAtLevel === undefined
     ? defaultLevel
     : featureEntries({
       ...sheet,
       build: {
         ...sheet.build,
-        features: sheet.build.features.map(feature => feature.id === grant.id
-          ? { ...feature, acquiredAtLevel: undefined }
-          : feature),
+        features: sheet.build.features.map(other => other.id === feature.id
+          ? { ...other, acquiredAtLevel: undefined }
+          : other),
       },
-    }).find(feature => feature.grant.id === grant.id)?.timelineLevel;
+    }).find(other => other.feature.id === feature.id)?.timelineLevel;
   const [opening] = useState({
-    level: (placement?.level ?? grant.acquiredAtLevel)?.toString() ?? "",
-    group: grant.combatManeuver?.toString() ?? "",
+    level: (placement?.level ?? feature.acquiredAtLevel)?.toString() ?? "",
+    group: feature.combatManeuver?.toString() ?? "",
   });
   const [level, setLevel] = useState(opening.level);
   const [group, setGroup] = useState(opening.group);
@@ -46,16 +46,16 @@ export function FeaturePlacementForm({ entry, defaultLevel, onClose }: {
   return (
     <form
       className={styles.placementForm}
-      aria-label={`Placement for ${grant.name}`}
+      aria-label={`Placement for ${feature.name}`}
       onSubmit={async event => {
         event.preventDefault();
         if (!levelChanged && !groupChanged) return;
         const outcome = await save.save(build => {
-          const placed = levelChanged ? placeFeature(build, grant, { level: level ? Number(level) : null }) : build;
-          return groupChanged ? replaceGrant(placed, grant.id, current => ({
+          const placed = levelChanged ? placeFeature(build, feature, { level: level ? Number(level) : null }) : build;
+          return groupChanged ? replaceFeature(placed, feature.id, current => ({
             ...current, combatManeuver: group ? group === "true" : undefined,
           })) : placed;
-        }, { describe: () => `Placement saved for ${grant.name}.` });
+        }, { describe: () => `Placement saved for ${feature.name}.` });
         if (outcome?.kind === "ok") onClose();
       }}
     >

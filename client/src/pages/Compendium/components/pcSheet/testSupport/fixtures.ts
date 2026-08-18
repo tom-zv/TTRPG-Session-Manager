@@ -1,8 +1,8 @@
 // Synthetic PC sheets for component tests and local harnesses. Derived values come from step 01's
 // projection (`projectPcSheet`), never from hand-written totals. Step 09 appends; 10 and 11 import.
 import type {
-  PcBuild, PcClassId, PcConditionId, PcGrantId, PcManualPoolId, PcPlayState, PcSheet, PcSheetCommandKind,
-  PcSheetContext, PcSpellGrantId, PcSpellSourceId, PcArmorId,
+  PcAttackId, PcBuild, PcClassId, PcConditionId, PcFeatureId, PcManualPoolId, PcPlayState, PcSheet, PcSheetCommandKind,
+  PcSheetContext, PcSpellId, PcSpellSourceId, PcArmorId,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import { initialPcPlayState, projectPcSheet, type PcSheetInput } from "shared/domain/encounters/dnd5e/pcSheet.js";
@@ -39,9 +39,10 @@ export function reprojectSheet(sheet: PcSheet, patch: Partial<Omit<PcSheetInput,
 }
 
 const classId = (value: string) => value as PcClassId;
-const grantId = (value: string) => value as PcGrantId;
+const featureId = (value: string) => value as PcFeatureId;
+const attackId = (value: string) => value as PcAttackId;
 const sourceId = (value: string) => value as PcSpellSourceId;
-const spellId = (value: string) => value as PcSpellGrantId;
+const spellId = (value: string) => value as PcSpellId;
 const poolId = (value: string) => value as PcManualPoolId;
 
 export const NERIS_IDS = {
@@ -60,9 +61,9 @@ export const NERIS_IDS = {
   findFamiliar: spellId("find-familiar"),
   magicalCunningPool: poolId("magical-cunning"),
   initiatePool: poolId("magic-initiate"),
-  magicalCunning: grantId("magical-cunning"),
-  magicInitiate: grantId("magic-initiate-wizard"),
-  arcaneRecovery: grantId("arcane-recovery"),
+  magicalCunning: featureId("magical-cunning"),
+  magicInitiate: featureId("magic-initiate-wizard"),
+  arcaneRecovery: featureId("arcane-recovery"),
 } as const;
 
 const nerisEntity: DnD5eEntityDetails = {
@@ -116,7 +117,7 @@ const nerisBuild: PcBuild = {
       poolIds: [`arcane-recovery:${N.wizard}`],
     },
     {
-      id: grantId("potent-cantrip"), name: "Potent Cantrip", source: { name: "Evoker" }, category: "subclass", level: 3, choices: [],
+      id: featureId("potent-cantrip"), name: "Potent Cantrip", source: { name: "Evoker" }, category: "subclass", level: 3, choices: [],
       paragraphs: ["Damaging cantrips deal half damage on a miss or a successful save."],
     },
     {
@@ -126,7 +127,7 @@ const nerisBuild: PcBuild = {
       poolIds: [N.magicalCunningPool],
     },
     {
-      id: grantId("eldritch-invocations"), name: "Eldritch Invocations", source: { name: "Warlock" }, category: "class", level: 1,
+      id: featureId("eldritch-invocations"), name: "Eldritch Invocations", source: { name: "Warlock" }, category: "class", level: 1,
       choices: [{ key: "invocations", selections: [
         { key: "devils-sight", label: "Devil's Sight" },
         { key: "eldritch-mind", label: "Eldritch Mind" },
@@ -134,11 +135,11 @@ const nerisBuild: PcBuild = {
       paragraphs: ["You gain eldritch invocations of your choice."],
     },
     {
-      id: grantId("elven-lineage"), name: "Elven Lineage", source: { name: "Elf" }, category: "species", choices: [],
+      id: featureId("elven-lineage"), name: "Elven Lineage", source: { name: "Elf" }, category: "species", choices: [],
       paragraphs: ["High Elf: you know Prestidigitation, and your lineage spells use Intelligence."],
     },
     {
-      id: grantId("fey-ancestry"), name: "Fey Ancestry", source: { name: "Elf" }, category: "species", choices: [],
+      id: featureId("fey-ancestry"), name: "Fey Ancestry", source: { name: "Elf" }, category: "species", choices: [],
       paragraphs: ["You have Advantage on saving throws you make to avoid or end the Charmed condition."],
     },
     {
@@ -149,7 +150,7 @@ const nerisBuild: PcBuild = {
       poolIds: [N.initiatePool],
     },
     {
-      id: grantId("skill-expert"), name: "Skill Expert", source: { name: "Feat" }, category: "feat", level: 4, choices: [],
+      id: featureId("skill-expert"), name: "Skill Expert", source: { name: "Feat" }, category: "feat", level: 4, choices: [],
       paragraphs: ["Intelligence +1, Stealth proficiency, Arcana Expertise."],
     },
   ],
@@ -172,7 +173,7 @@ const nerisBuild: PcBuild = {
       ],
     },
     {
-      id: N.initiateSource, origin: { name: "Magic Initiate (Wizard)" }, grantId: N.magicInitiate, ability: "int",
+      id: N.initiateSource, origin: { name: "Magic Initiate (Wizard)" }, featureId: N.magicInitiate, ability: "int",
       spells: [{ id: N.findFamiliar, name: "Find Familiar", level: 1, availability: "alwaysPrepared", withSlot: true, freeUsePoolId: N.initiatePool, ritual: true }],
     },
   ],
@@ -182,23 +183,23 @@ const nerisBuild: PcBuild = {
   ],
   attacks: [
     {
-      id: grantId("attack-fire-bolt"), name: "Fire Bolt", timing: "action",
+      id: attackId("attack-fire-bolt"), name: "Fire Bolt", timing: "action",
       roll: { kind: "spell", sourceId: N.wizardSource, spellId: N.fireBolt, roll: "attack" },
       damage: [{ type: "fire", dice: { count: 1, sides: 10, cantripScaling: "dice" } }], range: "120 ft",
     },
     {
-      id: grantId("attack-eldritch-blast"), name: "Eldritch Blast", timing: "action",
+      id: attackId("attack-eldritch-blast"), name: "Eldritch Blast", timing: "action",
       roll: { kind: "spell", sourceId: N.warlockSource, spellId: N.eldritchBlast, roll: "attack" },
       damage: [{ type: "force", dice: { count: 1, sides: 10, cantripScaling: "beams" } }], range: "120 ft",
     },
     {
-      id: grantId("attack-dagger"), name: "Dagger", timing: "action",
+      id: attackId("attack-dagger"), name: "Dagger", timing: "action",
       roll: { kind: "attack", ability: "dex", proficient: true },
       damage: [{ type: "piercing", dice: { count: 1, sides: 4 }, ability: "dex" }],
       range: "Melee 5 ft or 20/60 ft", mastery: "Nick", properties: ["Finesse", "Light", "Thrown"],
     },
     {
-      id: grantId("attack-burning-hands"), name: "Burning Hands", timing: "action",
+      id: attackId("attack-burning-hands"), name: "Burning Hands", timing: "action",
       roll: { kind: "spell", sourceId: N.wizardSource, spellId: N.burningHands, roll: "save" },
       damage: [{ type: "fire", dice: { count: 3, sides: 6 } }], range: "15-ft cone",
     },
@@ -285,7 +286,7 @@ export const legacyPc: PcSheet = projectPcSheet({
   context: persistentContext(),
 });
 
-/** A Wizard 1 with no grants, spells or pools beyond the class defaults. */
+/** A Wizard 1 with no features, spells or pools beyond the class defaults. */
 export const emptyCaster: PcSheet = projectPcSheet({
   entity: {
     templateId: 103,
@@ -320,7 +321,7 @@ export const emptyCaster: PcSheet = projectPcSheet({
   context: persistentContext(),
 });
 
-// ---- Step 09: spell-heavy, gear-heavy and attunement-full sheets, catalog-linked grants. ----
+// ---- Step 09: spell-heavy, gear-heavy and attunement-full sheets, catalog-linked features. ----
 
 const itemRow = (rowId: string, name: string, quantity: number, extra: Partial<PcSheet["inventory"]["items"][number]> = {}) =>
   ({ rowId, name, quantity, ...extra });
@@ -384,14 +385,14 @@ export const attunementFullNeris: PcSheet = reprojectSheet(gearHeavyNeris, {
   ],
 });
 
-export const CATALOG_GRANT_IDS = {
-  acolyte: grantId("acolyte-feature"),
-  shadowPact: grantId("shadow-pact"),
-  arcaneStudies: grantId("arcane-studies"),
+export const CATALOG_FEATURE_IDS = {
+  acolyte: featureId("acolyte-feature"),
+  shadowPact: featureId("shadow-pact"),
+  arcaneStudies: featureId("arcane-studies"),
 } as const;
 
 /**
- * Neris with a grant linked to catalog option 12 (Acolyte, XPHB) and one whose catalog link the
+ * Neris with a feature linked to catalog option 12 (Acolyte, XPHB) and one whose catalog link the
  * viewer can no longer see (book kept, `catalogId` dropped by the server).
  */
 export const catalogNeris: PcSheet = reprojectSheet(nerisVoss, {
@@ -400,7 +401,7 @@ export const catalogNeris: PcSheet = reprojectSheet(nerisVoss, {
     features: [
       ...nerisBuild.features,
       {
-        id: CATALOG_GRANT_IDS.acolyte, name: "Acolyte", category: "background",
+        id: CATALOG_FEATURE_IDS.acolyte, name: "Acolyte", category: "background",
         source: { name: "Acolyte", book: "XPHB", page: 178, catalogId: 12 },
         choices: [{ key: "abilities", distribution: [2, 1], selections: [
           { key: "wis", label: "Wisdom", weight: 2 },
@@ -409,7 +410,7 @@ export const catalogNeris: PcSheet = reprojectSheet(nerisVoss, {
         paragraphs: ["You devoted yourself to service in a temple."],
       },
       {
-        id: CATALOG_GRANT_IDS.shadowPact, name: "Shadow Pact", category: "feat",
+        id: CATALOG_FEATURE_IDS.shadowPact, name: "Shadow Pact", category: "feat",
         source: { name: "Shadow Pact", book: "homebrew" },
         choices: [],
         paragraphs: ["Once per long rest, step into dim light and reappear in another within 30 feet."],
@@ -428,7 +429,7 @@ export const heldPicksNeris: PcSheet = reprojectSheet(nerisVoss, {
     features: [
       ...nerisBuild.features,
       {
-        id: CATALOG_GRANT_IDS.arcaneStudies, name: "Arcane Studies", category: "feat",
+        id: CATALOG_FEATURE_IDS.arcaneStudies, name: "Arcane Studies", category: "feat",
         source: { name: "Arcane Studies", book: "XPHB", catalogId: 61 },
         choices: [
           { key: "traditions", selections: [{ key: "pick-1", label: "Magic Initiate (Cleric)", paragraphs: ["Acquired Cleric text."], catalogId: 22 }] },

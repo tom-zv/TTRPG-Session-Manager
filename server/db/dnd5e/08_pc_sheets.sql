@@ -7,7 +7,7 @@
 CREATE TABLE
     IF NOT EXISTS dnd5e.pc_sheets (
         entity_id INT PRIMARY KEY,
-        build JSON NULL,                             -- PcBuild: classes, species, background, grants, spells per source, story; NULL = legacy defaults
+        build JSON NULL,                             -- PcBuild: classes, species, background, features, spells per source, story; NULL = legacy defaults
         build_revision INT UNSIGNED NOT NULL DEFAULT 0, -- advances on every persisted build change, through the sheet or a legacy template save
         play JSON NULL,                              -- PcPlayState: XP, inspiration, resources, slots, preparation, coins, temp HP, lasting conditions; NULL = defaults
         play_revision INT UNSIGNED NOT NULL DEFAULT 0, -- advances on every persisted play, carry or binding change

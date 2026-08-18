@@ -69,7 +69,7 @@ describe("Browsing options", () => {
     }));
     const sheet = { ...nerisVoss, build: { ...nerisVoss.build, features: [
       ...nerisVoss.build.features,
-      ...acquired.map(entry => ({ id: `grant-${entry.id}`, name: entry.name, category: "feat" as const, choices: [], paragraphs: [], source: { name: entry.name, book: "XPHB", catalogId: entry.id } })),
+      ...acquired.map(entry => ({ id: `feature-${entry.id}`, name: entry.name, category: "feat" as const, choices: [], paragraphs: [], source: { name: entry.name, book: "XPHB", catalogId: entry.id } })),
     ] } } as typeof nerisVoss;
     const catalog = createFakeCatalog({ options: [...acquired, { id: 300, kind: "feat", name: "Zz Unknown", source: "XPHB", origin: "imported", metadata: {}, choices: [], references: [], sections: [{ text: "New." }] }] });
     renderSheet(
@@ -183,12 +183,12 @@ describe("Adding an option to the character", () => {
     expect(recorder.saves).toHaveLength(1);
     const { build, expectedRevision } = recorder.saves[0];
     expect(expectedRevision).toBe(nerisVoss.revisions.build);
-    const grant = build.features.find(entry => entry.source.catalogId === CATALOG_IDS.cinderWard);
-    expect(grant).toMatchObject({
+    const feature = build.features.find(entry => entry.source.catalogId === CATALOG_IDS.cinderWard);
+    expect(feature).toMatchObject({
       name: "Cinder Ward", category: "feat", timing: "reaction",
       choices: [{ key: "effect", selections: [{ key: "ember", label: "Ember shell" }] }],
     });
-    expect(build.pools.find(pool => grant?.poolIds?.includes(pool.id))).toMatchObject({ capacity: 2, recovery: [{ on: "long", kind: "all" }] });
+    expect(build.pools.find(pool => feature?.poolIds?.includes(pool.id))).toMatchObject({ capacity: 2, recovery: [{ on: "long", kind: "all" }] });
     expect(build.features).toHaveLength(nerisVoss.build.features.length + 1);
   });
 
@@ -205,8 +205,8 @@ describe("Adding an option to the character", () => {
     await user.click(within(form).getByRole("button", { name: "Add to character" }));
 
     expect(recorder.saves).toHaveLength(1);
-    const grant = recorder.saves[0].build.features.find(entry => entry.source.catalogId === CATALOG_IDS.cinderWard)!;
-    expect("timing" in grant).toBe(false);
+    const feature = recorder.saves[0].build.features.find(entry => entry.source.catalogId === CATALOG_IDS.cinderWard)!;
+    expect("timing" in feature).toBe(false);
   });
 
   test("an option hidden since the preview shows 'No longer available', keeps the form and sends nothing more", async () => {
@@ -277,7 +277,7 @@ describe("Adding an option to the character", () => {
     await user.click(within(form).getByRole("button", { name: "Add to character" }));
 
     expect(recorder.saves).toHaveLength(1);
-    const added = recorder.saves[0].build.features.find(grant => grant.source.catalogId === 72);
+    const added = recorder.saves[0].build.features.find(feature => feature.source.catalogId === 72);
     expect(added?.choices).toEqual([
       { key: "option", selections: [{ key: "new-71", label: "Archery Style", catalogId: 71 }] },
       { key: "spell", selections: [{ key: "new-spell-102", label: "Fire Bolt", spellId: 102 }] },

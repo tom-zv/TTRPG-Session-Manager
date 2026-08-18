@@ -6,9 +6,10 @@ import type { PcCatalogKind, PcCatalogOrigin } from "../pcCatalog/types.js";
 type LocalId<Kind extends string> = string & { readonly pcIdKind: Kind };
 
 export type PcClassId = LocalId<"class">;
-export type PcGrantId = LocalId<"grant">;
+export type PcAttackId = LocalId<"attack">;
+export type PcFeatureId = LocalId<"feature">;
 export type PcSpellSourceId = LocalId<"spell-source">;
-export type PcSpellGrantId = LocalId<"spell-grant">;
+export type PcSpellId = LocalId<"spell">;
 export type PcManualPoolId = LocalId<"pool">;
 export type PcArmorId = LocalId<"armor">;
 export type PcConditionId = LocalId<"condition">;
@@ -73,8 +74,8 @@ export interface PcCalculatedModifier {
   overrideText?: string;
 }
 
-export interface PcFeatureGrant {
-  id: PcGrantId;
+export interface PcFeature {
+  id: PcFeatureId;
   name: string;
   source: PcOrigin;
   category: "class" | "subclass" | "species" | "background" | "feat" | "item" | "other";
@@ -90,7 +91,7 @@ export interface PcFeatureGrant {
   paragraphs: string[];
   /**
    * The text as acquired, kept while `paragraphs` holds this character's custom version. A save sends
-   * it to change a catalog grant's text; without it the acquired text stays or comes back.
+   * it to change a catalog feature's text; without it the acquired text stays or comes back.
    */
   sourceParagraphs?: string[];
   poolIds?: PcPoolId[];
@@ -126,18 +127,18 @@ export interface PcSpellSource {
   id: PcSpellSourceId;
   origin: PcOrigin;
   classId?: PcClassId;
-  grantId?: PcGrantId;
+  featureId?: PcFeatureId;
   ability?: PcAbility;
   attackOverride?: number;
   dcOverride?: number;
-  /** Optional source-specific limit, excluding cantrips and always-prepared grants. */
+  /** Optional source-specific limit, excluding cantrips and always-prepared spells. */
   preparedLimit?: number;
   ritualFromSpellbook?: boolean;
-  spells: PcSpellGrant[];
+  spells: PcSpell[];
 }
 
-export interface PcSpellGrant extends SpellEntry {
-  id: PcSpellGrantId;
+export interface PcSpell extends SpellEntry {
+  id: PcSpellId;
   level: number;
   availability: "learned" | "preparable" | "alwaysPrepared";
   inSpellbook?: boolean;
@@ -174,11 +175,11 @@ export interface PcArmorOption {
 type PcAttackRoll =
   | { kind: "attack"; ability: PcAbility; proficient: boolean; adjustment?: number; override?: number }
   | { kind: "save"; ability: PcAbility; adjustment?: number; override?: number }
-  | { kind: "spell"; sourceId: PcSpellSourceId; spellId: PcSpellGrantId; roll: "attack" | "save" }
+  | { kind: "spell"; sourceId: PcSpellSourceId; spellId: PcSpellId; roll: "attack" | "save" }
   | { kind: "manual"; text: string };
 
 export interface PcAttack {
-  id: PcGrantId;
+  id: PcAttackId;
   name: string;
   timing: PcTiming;
   roll: PcAttackRoll;
@@ -195,7 +196,7 @@ export interface PcAttack {
   ammunition?: string;
   notes?: string;
   /** The feature this attack belongs to. Play draws the two as one action, with the feature's uses and text. */
-  grantId?: PcGrantId;
+  featureId?: PcFeatureId;
 }
 
 export interface PcStory {
@@ -231,7 +232,7 @@ export interface PcPoolDefinition {
 
 export type PcPlayModule = "actions" | "limitedUses";
 /**
- * What the player shows (true) or hides (false) in a Play module, by entry key: an attack, grant or
+ * What the player shows (true) or hides (false) in a Play module, by entry key: an attack, feature or
  * pool ID, `spell:<source>:<spell>`, `item:<row>` or `slots`. A missing key follows Play's default.
  */
 export type PcPlayChoices = Partial<Record<PcPlayModule, Record<string, boolean>>>;
@@ -247,7 +248,7 @@ export interface PcBuild {
   progressionNotes?: string;
   training: { armor: string[]; weapons: string[]; tools: string[]; languages: string[] };
   story: PcStory;
-  features: PcFeatureGrant[];
+  features: PcFeature[];
   spellSources: PcSpellSource[];
   pools: PcPoolDefinition[];
   attacks: PcAttack[];
@@ -262,7 +263,7 @@ export interface PcBuild {
   /** Defaults to reducing exhaustion and clearing ordinary temporary HP on a long rest. */
   rest?: { keepExhaustion?: boolean; keepTempHp?: boolean };
   playChoices?: PcPlayChoices;
-  /** Overrides for reader rows, including stat-block entries and choices projected from a grant. */
+  /** Overrides for reader rows, including stat-block entries and choices projected from a feature. */
   featurePlacements?: { key: string; hidden?: boolean; level?: number }[];
 }
 
@@ -284,7 +285,7 @@ export interface PcPlayState {
   tempHp: number;
   conditions: PcCondition[];
   exhaustion: number;
-  preparedSpellIds: PcSpellGrantId[];
+  preparedSpellIds: PcSpellId[];
   /** Expended counts by stable ID, including counts above a reduced capacity. */
   spent: Partial<Record<PcPoolId, number>>;
   coins: PcPurse;
@@ -305,7 +306,7 @@ export interface PcPoolView {
   slotLevel?: number;
 }
 
-export interface PcSpellView extends PcSpellGrant {
+export interface PcSpellView extends PcSpell {
   sourceId: PcSpellSourceId;
   eligible: boolean;
   prepared: boolean;
@@ -415,7 +416,7 @@ export interface PcSheet {
   context: PcSheetContext;
   vitals: PcVitals;
   calculated: PcCalculatedSheet;
-  legacyFeatures: PcFeatureGrant[];
+  legacyFeatures: PcFeature[];
   /** Catalog metadata for visible options linked from this build. */
   featureCatalog?: Partial<Record<PcCatalogOptionId, PcFeatureCatalogEntry>>;
 }
@@ -452,9 +453,9 @@ export type PcSheetCommand =
   | (PcExpected<"build" | "play"> & (
     | { kind: "setHp"; hp: number }
     | { kind: "damage"; amount: number }
-    | { kind: "setPrepared"; sourceId: PcSpellSourceId; spellId: PcSpellGrantId; prepared: boolean }
+    | { kind: "setPrepared"; sourceId: PcSpellSourceId; spellId: PcSpellId; prepared: boolean }
     | { kind: "spendPool" | "restorePool" | "correctPool"; poolId: PcPoolId; amount: number }
-    | { kind: "cast"; sourceId: PcSpellSourceId; spellId: PcSpellGrantId; payment: PcCastingPayment }
+    | { kind: "cast"; sourceId: PcSpellSourceId; spellId: PcSpellId; payment: PcCastingPayment }
     | { kind: "rest"; rest: PcRest }
   ))
   | (PcExpected<"play"> & (

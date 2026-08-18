@@ -1,7 +1,7 @@
 import type {
   PcCastingPayment, PcCoin, PcCommandIssue, PcConflictReason, PcInventoryRow, PcInventoryRowId,
   PcItemCopyState, PcItemRules, PcPlayState, PcPoolId, PcPoolView, PcRest, PcRestKind,
-  PcRevisions, PcSheet, PcSheetCommand, PcSheetCommandKind, PcSpellGrantId, PcSpellSourceId,
+  PcRevisions, PcSheet, PcSheetCommand, PcSheetCommandKind, PcSpellId, PcSpellSourceId,
 } from "shared/DTO/pcSheets/types.js";
 import { applyDamage } from "./entity.js";
 import { INVENTORY_LIMITS } from "./inventory.js";
@@ -44,7 +44,7 @@ interface PcCommandChange {
 
 export interface PcCastOutcome {
   sourceId: PcSpellSourceId;
-  spellId: PcSpellGrantId;
+  spellId: PcSpellId;
   payment: PcCastingPayment;
   castLevel: number;
   attack?: number;
@@ -115,11 +115,11 @@ type SpellCommand = Extract<PcSheetCommand, { kind: "cast" | "setPrepared" }>;
 function planSpell(sheet: PcSheet, command: SpellCommand): Plan {
   const source = sheet.build.spellSources.find(entry => entry.id === command.sourceId);
   const spell = sheet.calculated.spells.find(entry => entry.id === command.spellId && entry.sourceId === command.sourceId);
-  if (!source || !spell) return conflict("eligibility", "The spell grant is unavailable.", "build");
+  if (!source || !spell) return conflict("eligibility", "The spell is unavailable.", "build");
 
   if (command.kind === "setPrepared") {
     if (typeof command.prepared !== "boolean") return invalid("prepared", "Expected a boolean.");
-    if (!spell.canPrepare) return conflict("eligibility", "This grant cannot be prepared or unprepared.", "build");
+    if (!spell.canPrepare) return conflict("eligibility", "This spell cannot be prepared or unprepared.", "build");
     if (spell.prepared === command.prepared) return { change: {} };
     const preparation = sheet.calculated.spellPreparation.find(entry => entry.sourceId === source.id);
     if (command.prepared && preparation?.limit !== undefined && preparation.count >= preparation.limit) {
@@ -143,13 +143,13 @@ function planSpell(sheet: PcSheet, command: SpellCommand): Plan {
       return spell.ritual && (spell.prepared || (spell.inSpellbook && source.ritualFromSpellbook))
         ? { change: {}, cast } : conflict("eligibility", "This source cannot cast the spell as a ritual.", "build");
     case "freeUse":
-      if (spell.freeUsePoolId !== payment.poolId) return conflict("eligibility", "The pool does not pay for this grant.", "build");
+      if (spell.freeUsePoolId !== payment.poolId) return conflict("eligibility", "The pool does not pay for this spell.", "build");
       break;
     case "slot": {
       const pool = sheet.calculated.pools.find(entry => entry.id === payment.poolId);
       if (spell.level === 0 || !spell.prepared || !(spell.withSlot ?? source.classId !== undefined)
         || pool?.slotLevel === undefined || pool.slotLevel < spell.level) {
-        return conflict("eligibility", "This grant cannot use the selected slot.", "build");
+        return conflict("eligibility", "This spell cannot use the selected slot.", "build");
       }
       cast.castLevel = pool.slotLevel;
       break;

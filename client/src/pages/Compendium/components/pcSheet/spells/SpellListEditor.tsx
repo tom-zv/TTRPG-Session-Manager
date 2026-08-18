@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { MdAdd, MdDeleteOutline, MdEdit } from "react-icons/md";
-import type { PcAbility, PcSpellGrant, PcSpellGrantId, PcSpellSource, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
+import type { PcAbility, PcSpell, PcSpellId, PcSpellSource, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import type { Spell, SpellSummary } from "shared/domain/dnd5e/spell.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { Button } from "src/components/Button/Button.js";
@@ -14,20 +14,20 @@ import { MicroBadge } from "../ui/MicroBadge.js";
 import styles from "./SpellsTab.module.css";
 
 const ABILITIES: PcAbility[] = ["int", "wis", "cha", "str", "dex", "con"];
-const AVAILABILITY_LABELS: Record<PcSpellGrant["availability"], string> = {
+const AVAILABILITY_LABELS: Record<PcSpell["availability"], string> = {
   learned: "Known",
   preparable: "Can be prepared",
   alwaysPrepared: "Always prepared",
 };
 
-type SpellDetails = NonNullable<PcSpellGrant["details"]>;
+type SpellDetails = NonNullable<PcSpell["details"]>;
 type AddMode = "catalog" | "custom";
 
 type SpellDraft = {
   name: string;
   source: string;
   level: string;
-  availability: PcSpellGrant["availability"];
+  availability: PcSpell["availability"];
   inSpellbook: boolean;
   ritual: boolean;
   freeUsePoolId: string;
@@ -51,9 +51,9 @@ function draftForSource(source?: PcSpellSource): SpellDraft {
   return emptyDraft();
 }
 
-const textOf = (spell: PcSpellGrant | undefined) => spell?.details?.paragraphs.join("\n\n") ?? "";
+const textOf = (spell: PcSpell | undefined) => spell?.details?.paragraphs.join("\n\n") ?? "";
 
-const draftFromSpell = (spell: PcSpellGrant): SpellDraft => ({
+const draftFromSpell = (spell: PcSpell): SpellDraft => ({
   name: spell.name,
   source: spell.source ?? "",
   level: String(spell.level),
@@ -117,11 +117,11 @@ export function detailsFromCatalogSpell(spell: Spell): SpellDetails {
  * material cost, higher-level text) are kept from `base`; casting time and rules text update only
  * when changed.
  */
-function spellFromDraft(draft: SpellDraft, base?: PcSpellGrant, catalog?: SpellDetails): PcSpellGrant | { error: string } {
+function spellFromDraft(draft: SpellDraft, base?: PcSpell, catalog?: SpellDetails): PcSpell | { error: string } {
   const level = Number(draft.level);
   if (!draft.name.trim()) return { error: "Enter the spell's name." };
   if (!Number.isInteger(level) || level < 0 || level > 9) return { error: "Spell level must be 0 to 9." };
-  const kept: Partial<PcSpellGrant> = { ...base };
+  const kept: Partial<PcSpell> = { ...base };
   for (const key of ["source", "inSpellbook", "ritual", "freeUsePoolId", "details"] as const) delete kept[key];
   const start = base?.details ?? catalog;
   const paragraphs = textParagraphs(draft.text);
@@ -133,14 +133,14 @@ function spellFromDraft(draft: SpellDraft, base?: PcSpellGrant, catalog?: SpellD
       : (paragraphs.length > 0 || castingTime) ? { castingTime, range: "", duration: "", components: "", paragraphs } : undefined;
   return {
     ...kept,
-    id: base?.id ?? (newLocalId("spell") as PcSpellGrantId),
+    id: base?.id ?? (newLocalId("spell") as PcSpellId),
     name: draft.name.trim(),
     level,
     availability: level === 0 ? "learned" : draft.availability,
     ...(draft.source.trim() ? { source: draft.source.trim() } : {}),
     ...(level > 0 && draft.inSpellbook ? { inSpellbook: true } : {}),
     ...(draft.ritual ? { ritual: true } : {}),
-    ...(draft.freeUsePoolId ? { freeUsePoolId: draft.freeUsePoolId as PcSpellGrant["freeUsePoolId"] } : {}),
+    ...(draft.freeUsePoolId ? { freeUsePoolId: draft.freeUsePoolId as PcSpell["freeUsePoolId"] } : {}),
     ...(details ? { details } : {}),
   };
 }
@@ -183,7 +183,7 @@ export function rebaseSpellSources(
     if (!m || !t || !b) return [pick(`source:${id}`, name, b, m, t)].filter((entry): entry is PcSpellSource => entry !== undefined);
     const meta = pick(`source:${id}`, name, sourceMeta(b), sourceMeta(m), sourceMeta(t))!;
     const spells = order(t.spells, m.spells).flatMap(spellId => {
-      const entry = (list: PcSpellGrant[]) => list.find(spell => spell.id === spellId);
+      const entry = (list: PcSpell[]) => list.find(spell => spell.id === spellId);
       const label = `${(entry(m.spells) ?? entry(t.spells) ?? entry(b.spells))!.name} (${name})`;
       const kept = pick(`spell:${id}:${spellId}`, label, entry(b.spells), entry(m.spells), entry(t.spells));
       return kept ? [kept] : [];
@@ -270,8 +270,8 @@ function CatalogOptionsFields({ draft, onChange, pools }: {
     <div className={styles.fieldRow}>
       <div className={styles.field}>
         <label htmlFor={ids.availability}>Availability</label>
-        <select id={ids.availability} value={draft.availability} onChange={event => set({ availability: event.target.value as PcSpellGrant["availability"] })}>
-          {(Object.keys(AVAILABILITY_LABELS) as PcSpellGrant["availability"][]).map(entry => (
+        <select id={ids.availability} value={draft.availability} onChange={event => set({ availability: event.target.value as PcSpell["availability"] })}>
+          {(Object.keys(AVAILABILITY_LABELS) as PcSpell["availability"][]).map(entry => (
             <option key={entry} value={entry}>{AVAILABILITY_LABELS[entry]}</option>
           ))}
         </select>
@@ -324,8 +324,8 @@ function CustomSpellFields({ draft, onChange, pools, focusName }: {
         </div>
         <div className={styles.field}>
           <label htmlFor={ids.availability}>Availability</label>
-          <select id={ids.availability} value={draft.availability} onChange={event => set({ availability: event.target.value as PcSpellGrant["availability"] })}>
-            {(Object.keys(AVAILABILITY_LABELS) as PcSpellGrant["availability"][]).map(entry => (
+          <select id={ids.availability} value={draft.availability} onChange={event => set({ availability: event.target.value as PcSpell["availability"] })}>
+            {(Object.keys(AVAILABILITY_LABELS) as PcSpell["availability"][]).map(entry => (
               <option key={entry} value={entry}>{AVAILABILITY_LABELS[entry]}</option>
             ))}
           </select>
@@ -371,9 +371,9 @@ const CUSTOM_SOURCE = "__custom__";
  */
 type InlineEdit = {
   sourceId: PcSpellSourceId;
-  spellId: PcSpellGrantId;
+  spellId: PcSpellId;
   draft: SpellDraft;
-  original: PcSpellGrant;
+  original: PcSpell;
   sourceMeta: Omit<PcSpellSource, "spells">;
 };
 
@@ -521,7 +521,7 @@ export function SpellListEditor({ onClose }: { onClose: () => void }) {
     setError(undefined);
   };
 
-  const remove = (sourceId: PcSpellSourceId, spellId: PcSpellGrantId) =>
+  const remove = (sourceId: PcSpellSourceId, spellId: PcSpellId) =>
     setSources(sources.map(source => (source.id === sourceId ? { ...source, spells: source.spells.filter(spell => spell.id !== spellId) } : source)));
 
   const submit = async () => {

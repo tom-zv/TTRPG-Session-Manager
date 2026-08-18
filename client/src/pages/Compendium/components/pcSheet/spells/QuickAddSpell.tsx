@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { MdAdd } from "react-icons/md";
-import type { PcSpellGrant, PcSpellGrantId, PcSpellSource } from "shared/DTO/pcSheets/types.js";
+import type { PcSpell, PcSpellId, PcSpellSource } from "shared/DTO/pcSheets/types.js";
 import { SPELL_SCHOOLS, type SpellSchool, type SpellSummary } from "shared/domain/dnd5e/spell.js";
 import { Button } from "src/components/Button/Button.js";
 import { Popover } from "src/components/Popover/Popover.js";
@@ -11,14 +11,14 @@ import { newLocalId, useBuildSave } from "../features/buildChanges.js";
 import { detailsFromCatalogSpell } from "./SpellListEditor.js";
 import styles from "./QuickAddSpell.module.css";
 
-type AvailabilityChoice = "auto" | PcSpellGrant["availability"];
+type AvailabilityChoice = "auto" | PcSpell["availability"];
 
 const LEVELS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] as const;
 
 const capitalize = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
 
 /** Smart availability default for a source: cantrips are known; spellbook/preparable sources prepare leveled spells. */
-function defaultGrantMode(source: PcSpellSource, level: number): { availability: PcSpellGrant["availability"]; inSpellbook?: true } {
+function defaultSpellMode(source: PcSpellSource, level: number): { availability: PcSpell["availability"]; inSpellbook?: true } {
   if (level === 0) return { availability: "learned" };
   const usesSpellbook = source.ritualFromSpellbook === true || source.spells.some(spell => spell.inSpellbook);
   if (usesSpellbook) return { availability: "preparable", inSpellbook: true };
@@ -90,11 +90,11 @@ export function QuickAddSpell({ source, onOpenEditor }: QuickAddSpellProps) {
     committingRef.current = pendingPick.id;
     const summary = pendingPick;
     const detail = pickedDetail.data;
-    const defaults = defaultGrantMode(source, summary.level);
+    const defaults = defaultSpellMode(source, summary.level);
     const chosenAvailability = summary.level === 0 ? "learned" : availability === "auto" ? defaults.availability : availability;
     const inSpellbook = summary.level > 0 && chosenAvailability === "preparable" && defaults.inSpellbook ? true : undefined;
-    const grant: PcSpellGrant = {
-      id: newLocalId("spell") as PcSpellGrantId,
+    const feature: PcSpell = {
+      id: newLocalId("spell") as PcSpellId,
       name: summary.name,
       source: summary.source,
       level: summary.level,
@@ -106,7 +106,7 @@ export function QuickAddSpell({ source, onOpenEditor }: QuickAddSpellProps) {
     void save.save(
       build => ({
         ...build,
-        spellSources: build.spellSources.map(entry => (entry.id === source.id ? { ...entry, spells: [...entry.spells, grant] } : entry)),
+        spellSources: build.spellSources.map(entry => (entry.id === source.id ? { ...entry, spells: [...entry.spells, feature] } : entry)),
       }),
       { describe: () => `Added ${summary.name} to ${source.origin.name}.` },
     ).then(outcome => {

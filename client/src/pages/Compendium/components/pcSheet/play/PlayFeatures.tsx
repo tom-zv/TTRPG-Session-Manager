@@ -1,15 +1,15 @@
-import type { PcBuild, PcFeatureGrant, PcGrantId } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcFeature, PcFeatureId } from "shared/DTO/pcSheets/types.js";
 import { usePcSheetAdapter } from "../adapter.js";
-import { GrantPreview } from "./GrantPreview.js";
+import { FeaturePreview } from "./FeaturePreview.js";
 import { PlayChooser } from "./PlayChooser.js";
-import { grantsInAttacks } from "./playEntries.js";
+import { featuresInAttacks } from "./playEntries.js";
 import { SheetPreview } from "./SheetPreview.js";
 import styles from "./PlayTab.module.css";
 
 /** Species and background traits never appear on Play; the Features tab keeps them. */
-const PLAY_CATEGORIES: PcFeatureGrant["category"][] = ["class", "subclass", "feat", "item", "other"];
+const PLAY_CATEGORIES: PcFeature["category"][] = ["class", "subclass", "feat", "item", "other"];
 
-const GROUPS: { label: string; categories: PcFeatureGrant["category"][] }[] = [
+const GROUPS: { label: string; categories: PcFeature["category"][] }[] = [
   { label: "Class & subclass", categories: ["class", "subclass"] },
   { label: "Feats", categories: ["feat"] },
   { label: "Items", categories: ["item"] },
@@ -27,39 +27,39 @@ const SPELL_MECHANICS = new Set([
 /** Progression markers from the class tables ("Wizard Subclass", "Subclass Feature"); they have no effect of their own. */
 const PLACEHOLDER = / subclass$|^subclass feature$/;
 
-export const playEligible = (grant: PcFeatureGrant) => PLAY_CATEGORIES.includes(grant.category);
+export const playEligible = (feature: PcFeature) => PLAY_CATEGORIES.includes(feature.category);
 
 /**
- * Whether Play suggests a grant when the player has not chosen. Leaves out what the header or another
+ * Whether Play suggests a feature when the player has not chosen. Leaves out what the header or another
  * module already shows: identity-only entries ("Wizard", "Diviner"), timed entries and those an attack
  * stands for (listed under Actions), spellcasting and class spell lists (Spells tab) and Ability Score Improvement (in the scores).
  */
-export function playSuggested(grant: PcFeatureGrant, build: PcBuild): boolean {
-  if (!playEligible(grant) || grant.timing || grantsInAttacks(build).has(grant.id)) return false;
-  const name = grant.name.trim().toLowerCase();
+export function playSuggested(feature: PcFeature, build: PcBuild): boolean {
+  if (!playEligible(feature) || feature.timing || featuresInAttacks(build).has(feature.id)) return false;
+  const name = feature.name.trim().toLowerCase();
   const identities = build.classes.flatMap(entry => [entry.origin.name, entry.subclass?.name])
     .filter((value): value is string => !!value)
     .map(value => value.trim().toLowerCase());
   if (identities.includes(name) || COVERED_NAMES.has(name) || PLACEHOLDER.test(name)) return false;
-  // A class or subclass spell list ("Oath of Devotion Spells") is read on Spells; a feat that grants
+  // A class or subclass spell list ("Oath of Devotion Spells") is read on Spells; a feat that features
   // spells (Magic Initiate) is still the player's own pick and stays suggested.
-  if (grant.category !== "class" && grant.category !== "subclass") return true;
-  return (!/ spells$/.test(name) || SPELL_MECHANICS.has(name)) && !build.spellSources.some(source => source.grantId === grant.id);
+  if (feature.category !== "class" && feature.category !== "subclass") return true;
+  return (!/ spells$/.test(name) || SPELL_MECHANICS.has(name)) && !build.spellSources.some(source => source.featureId === feature.id);
 }
 
 /** `pinned` is the player's choice when set (true shows, false hides); otherwise the suggestion. */
-export const playShown = (grant: PcFeatureGrant, build: PcBuild) =>
-  playEligible(grant) && (grant.pinned ?? playSuggested(grant, build));
+export const playShown = (feature: PcFeature, build: PcBuild) =>
+  playEligible(feature) && (feature.pinned ?? playSuggested(feature, build));
 
-/** The build with each eligible grant's `pinned` set only where the choice differs from the suggestion. */
+/** The build with each eligible feature's `pinned` set only where the choice differs from the suggestion. */
 export function withPlayChoices(build: PcBuild, shown: ReadonlySet<string>): PcBuild {
   return {
     ...build,
-    features: build.features.map(grant => {
-      if (!playEligible(grant)) return grant;
-      const want = shown.has(grant.id);
-      const next = { ...grant };
-      if (want === playSuggested(grant, build)) delete next.pinned;
+    features: build.features.map(feature => {
+      if (!playEligible(feature)) return feature;
+      const want = shown.has(feature.id);
+      const next = { ...feature };
+      if (want === playSuggested(feature, build)) delete next.pinned;
       else next.pinned = want;
       return next;
     }),
@@ -67,25 +67,25 @@ export function withPlayChoices(build: PcBuild, shown: ReadonlySet<string>): PcB
 }
 
 type PlayFeaturesProps = {
-  /** Every acquired grant: structured features, then legacy stat-block rows. */
-  grants: PcFeatureGrant[];
-  onOpenInFeatures?: (grantId: PcGrantId) => void;
+  /** Every acquired feature: structured features, then legacy stat-block rows. */
+  features: PcFeature[];
+  onOpenInFeatures?: (featureId: PcFeatureId) => void;
 };
 
-/** Grants the player keeps in sight on Play; the chooser decides which (structured grants only). */
-export function usePlayFeatures(grants: PcFeatureGrant[]): PcFeatureGrant[] {
+/** Features the player keeps in sight on Play; the chooser decides which (structured features only). */
+export function usePlayFeatures(features: PcFeature[]): PcFeature[] {
   const { sheet } = usePcSheetAdapter();
-  const structured = new Set(sheet.build.features.map(grant => grant.id));
-  return grants.filter(grant => structured.has(grant.id)
-    ? playShown(grant, sheet.build)
-    : playEligible(grant) && !grant.timing);
+  const structured = new Set(sheet.build.features.map(feature => feature.id));
+  return features.filter(feature => structured.has(feature.id)
+    ? playShown(feature, sheet.build)
+    : playEligible(feature) && !feature.timing);
 }
 
-/** Picks which structured grants Play keeps in sight. */
+/** Picks which structured features Play keeps in sight. */
 export function ChooseFeatures() {
   const { sheet } = usePcSheetAdapter();
   const { build } = sheet;
-  const inAttacks = grantsInAttacks(build);
+  const inAttacks = featuresInAttacks(build);
   return (
     <PlayChooser
       noun="features"
@@ -93,12 +93,12 @@ export function ChooseFeatures() {
       empty="No class, feat, item or custom features yet."
       groups={GROUPS.map(group => ({
         label: group.label,
-        entries: build.features.filter(grant => group.categories.includes(grant.category)).map(grant => ({
-          key: grant.id,
-          label: grant.name,
-          hint: grant.timing || inAttacks.has(grant.id) ? "in Actions" : undefined,
-          suggested: playSuggested(grant, build),
-          shown: playShown(grant, build),
+        entries: build.features.filter(feature => group.categories.includes(feature.category)).map(feature => ({
+          key: feature.id,
+          label: feature.name,
+          hint: feature.timing || inAttacks.has(feature.id) ? "in Actions" : undefined,
+          suggested: playSuggested(feature, build),
+          shown: playShown(feature, build),
         })),
       }))}
       apply={withPlayChoices}
@@ -106,22 +106,22 @@ export function ChooseFeatures() {
   );
 }
 
-/** The chosen grants as preview chips, in category order. */
-export function PlayFeatureChips({ grants, onOpenInFeatures }: PlayFeaturesProps) {
-  const shown = usePlayFeatures(grants);
+/** The chosen features as preview chips, in category order. */
+export function PlayFeatureChips({ features, onOpenInFeatures }: PlayFeaturesProps) {
+  const shown = usePlayFeatures(features);
   if (shown.length === 0) return <p className={styles.muted}>No features chosen for Play.</p>;
-  const order = (grant: PcFeatureGrant) => GROUPS.findIndex(group => group.categories.includes(grant.category));
+  const order = (feature: PcFeature) => GROUPS.findIndex(group => group.categories.includes(feature.category));
   const sorted = [...shown].sort((a, b) => order(a) - order(b));
   return (
     <ul className={styles.nameList}>
-      {sorted.map(grant => (
-        <li key={grant.id} className={styles.nameChip} data-category={grant.category}>
+      {sorted.map(feature => (
+        <li key={feature.id} className={styles.nameChip} data-category={feature.category}>
           <SheetPreview
-            label={grant.name}
-            closeLabel={`Close ${grant.name}`}
-            preview={<GrantPreview grant={grant} onOpenInFeatures={onOpenInFeatures} />}
+            label={feature.name}
+            closeLabel={`Close ${feature.name}`}
+            preview={<FeaturePreview feature={feature} onOpenInFeatures={onOpenInFeatures} />}
           >
-            {grant.name}
+            {feature.name}
           </SheetPreview>
         </li>
       ))}

@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import type { PcAbility, PcAttack, PcGrantId, PcTiming } from "shared/DTO/pcSheets/types.js";
+import type { PcAbility, PcAttack, PcAttackId, PcTiming } from "shared/DTO/pcSheets/types.js";
 import { Button } from "src/components/Button/Button.js";
 import { usePcSheetAdapter } from "../adapter.js";
 import { CommandNote } from "../CommandNote.js";
@@ -54,10 +54,10 @@ export function AttackForm({ attack, onDone }: { attack?: PcAttack; onDone: () =
   const [addAbility, setAddAbility] = useState(firstDamage ? firstDamage.ability !== undefined : true);
   const [range, setRange] = useState(attack?.range ?? "");
   const [notes, setNotes] = useState(attack?.notes ?? "");
-  const [pickedFeature, setPickedFeature] = useState<string | undefined>(attack && (attack.grantId ?? ""));
+  const [pickedFeature, setPickedFeature] = useState<string | undefined>(attack && (attack.featureId ?? ""));
   // A new attack named after a feature belongs to it unless the player says otherwise.
-  const feature = pickedFeature
-    ?? features.find(grant => grant.name.trim().toLowerCase() === name.trim().toLowerCase())?.id ?? "";
+  const partOf = pickedFeature
+    ?? features.find(feature => feature.name.trim().toLowerCase() === name.trim().toLowerCase())?.id ?? "";
   const [error, setError] = useState<string>();
 
   const nextRoll = (): PcAttack["roll"] => {
@@ -87,11 +87,11 @@ export function AttackForm({ attack, onDone }: { attack?: PcAttack; onDone: () =
     if (problem) return;
     const next: PcAttack = {
       ...attack,
-      id: attack?.id ?? newLocalId("attack") as PcGrantId,
+      id: attack?.id ?? newLocalId("attack") as PcAttackId,
       name: name.trim(), timing, roll: nextRoll(), damage: nextDamage(),
       range: range.trim() || undefined,
       notes: notes.trim() || undefined,
-      grantId: features.find(grant => grant.id === feature)?.id,
+      featureId: features.find(feature => feature.id === partOf)?.id,
     };
     const outcome = await save(
       build => ({
@@ -197,9 +197,9 @@ export function AttackForm({ attack, onDone }: { attack?: PcAttack; onDone: () =
       {features.length > 0 && (
         <div className={styles.field}>
           <label htmlFor={ids.feature}>Part of feature</label>
-          <select id={ids.feature} value={feature} onChange={event => setPickedFeature(event.target.value)}>
+          <select id={ids.feature} value={partOf} onChange={event => setPickedFeature(event.target.value)}>
             <option value="">None</option>
-            {features.map(grant => <option key={grant.id} value={grant.id}>{grant.name}</option>)}
+            {features.map(feature => <option key={feature.id} value={feature.id}>{feature.name}</option>)}
           </select>
         </div>
       )}

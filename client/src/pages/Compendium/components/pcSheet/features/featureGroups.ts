@@ -1,19 +1,19 @@
-import type { PcBuild, PcFeatureCatalogEntry, PcFeatureGrant, PcGrantId, PcSheet, PcSpecialFeatureFamily } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcFeatureCatalogEntry, PcFeature, PcFeatureId, PcSheet, PcSpecialFeatureFamily } from "shared/DTO/pcSheets/types.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
-import { acquiredGrants } from "../play/AcquiredNames.js";
+import { acquiredFeatures } from "../play/AcquiredNames.js";
 
 export type FeatureView = "source" | "level";
 export type FeatureSort = "name" | "level";
 
 export type FeatureEntry = {
-  grant: PcFeatureGrant;
-  parentId?: PcGrantId;
+  feature: PcFeature;
+  parentId?: PcFeatureId;
   family?: PcSpecialFeatureFamily;
   reference: boolean;
   timelineLevel?: number;
 };
 
-const SOURCES: { label: string; family?: PcSpecialFeatureFamily; categories?: PcFeatureGrant["category"][] }[] = [
+const SOURCES: { label: string; family?: PcSpecialFeatureFamily; categories?: PcFeature["category"][] }[] = [
   { label: "Class & subclass", categories: ["class", "subclass"] },
   { label: "Combat maneuvers", family: "maneuver" },
   { label: "Eldritch Invocations", family: "invocation" },
@@ -27,45 +27,45 @@ const SOURCES: { label: string; family?: PcSpecialFeatureFamily; categories?: Pc
 
 const normalizedName = (name: string) => name.trim().toLowerCase();
 
-export function featureSourceName(grant: PcFeatureGrant): string | undefined {
-  return normalizedName(grant.name) === normalizedName(grant.source.name) ? undefined : grant.source.name;
+export function featureSourceName(feature: PcFeature): string | undefined {
+  return normalizedName(feature.name) === normalizedName(feature.source.name) ? undefined : feature.source.name;
 }
 
-function isBuildReference(grant: PcFeatureGrant, build: PcBuild): boolean {
-  if (grant.category === "background") return true;
-  if (grant.timing || grant.actionLabel || grant.poolIds?.length) return false;
-  const name = normalizedName(grant.name);
-  if (grant.category === "class") return build.classes.some(entry => name === normalizedName(entry.origin.name));
-  if (grant.category === "subclass") return build.classes.some(entry => entry.subclass && name === normalizedName(entry.subclass.name));
-  return grant.category === "species" && name === normalizedName(build.species?.name ?? "")
-    && !grant.paragraphs.some(text => text.trim()) && grant.choices.length === 0;
+function isBuildReference(feature: PcFeature, build: PcBuild): boolean {
+  if (feature.category === "background") return true;
+  if (feature.timing || feature.actionLabel || feature.poolIds?.length) return false;
+  const name = normalizedName(feature.name);
+  if (feature.category === "class") return build.classes.some(entry => name === normalizedName(entry.origin.name));
+  if (feature.category === "subclass") return build.classes.some(entry => entry.subclass && name === normalizedName(entry.subclass.name));
+  return feature.category === "species" && name === normalizedName(build.species?.name ?? "")
+    && !feature.paragraphs.some(text => text.trim()) && feature.choices.length === 0;
 }
 
-const isStartingOrigin = (grant: PcFeatureGrant) => grant.category === "background" || grant.category === "species";
-const isClassGrant = (grant: PcFeatureGrant) => grant.category === "class" || grant.category === "subclass";
+const isStartingOrigin = (feature: PcFeature) => feature.category === "background" || feature.category === "species";
+const isClassFeature = (feature: PcFeature) => feature.category === "class" || feature.category === "subclass";
 
-function isStartingClass(grant: PcFeatureGrant, build: PcBuild): boolean {
+function isStartingClass(feature: PcFeature, build: PcBuild): boolean {
   const starting = build.classes.find(entry => entry.id === build.startingClassId);
-  return grant.category === "class" && starting !== undefined && (
-    grant.source.catalogId !== undefined && grant.source.catalogId === starting.origin.catalogId
-    || normalizedName(grant.source.name) === normalizedName(starting.origin.name)
+  return feature.category === "class" && starting !== undefined && (
+    feature.source.catalogId !== undefined && feature.source.catalogId === starting.origin.catalogId
+    || normalizedName(feature.source.name) === normalizedName(starting.origin.name)
   );
 }
 
-function characterClassLevel(grant: PcFeatureGrant, build: PcBuild, level?: number): number | undefined {
+function characterClassLevel(feature: PcFeature, build: PcBuild, level?: number): number | undefined {
   if (level === undefined) return undefined;
   if (build.classes.length === 1 && level <= build.classes[0].level) return level;
-  if (level === 1 && isStartingClass(grant, build)) return 1;
+  if (level === 1 && isStartingClass(feature, build)) return 1;
   return undefined;
 }
 
-function ruleLevel(grant: PcFeatureGrant, build: PcBuild, catalog?: PcFeatureCatalogEntry): number | undefined {
-  if (isStartingOrigin(grant)) return 1;
+function ruleLevel(feature: PcFeature, build: PcBuild, catalog?: PcFeatureCatalogEntry): number | undefined {
+  if (isStartingOrigin(feature)) return 1;
   // Feat and optional-feature levels describe prerequisites.
-  if (grant.category === "feat" || catalog?.kind === "feat" || catalog?.kind === "optionalFeature") return undefined;
-  if (grant.source.book && !catalog) return undefined;
-  if (catalog?.kind === "class" && isStartingClass(grant, build)) return 1;
-  if (isClassGrant(grant)) return characterClassLevel(grant, build, grant.level);
+  if (feature.category === "feat" || catalog?.kind === "feat" || catalog?.kind === "optionalFeature") return undefined;
+  if (feature.source.book && !catalog) return undefined;
+  if (catalog?.kind === "class" && isStartingClass(feature, build)) return 1;
+  if (isClassFeature(feature)) return characterClassLevel(feature, build, feature.level);
   return undefined;
 }
 
@@ -74,31 +74,31 @@ export function featureEntries(sheet: PcSheet): FeatureEntry[] {
   const catalog = (id?: number) => id === undefined ? undefined : featureCatalog?.[id];
   const pools = sheet.calculated.pools;
   const superiorityDice = new Set(pools.filter(pool => /^superiority dice(?: \(d\d+\))?$/i.test(pool.label.trim())).map(pool => pool.id));
-  const acquired = acquiredGrants(build.features, sheet.legacyFeatures);
-  const directOptions = new Set(acquired.map(grant => grant.source.catalogId));
+  const acquired = acquiredFeatures(build.features, sheet.legacyFeatures);
+  const directOptions = new Set(acquired.map(feature => feature.source.catalogId));
   const fixedOriginFeats = new Set([build.species, build.background].flatMap(origin => catalog(origin?.catalogId)?.grantedFeatIds ?? []));
   const pickedLevels = new Map<number, number>();
   const entries: FeatureEntry[] = [];
 
-  for (const grant of acquired) {
-    const option = catalog(grant.source.catalogId);
-    const isResource = ["superiority dice", "combat superiority"].includes(normalizedName(grant.name));
-    const sharesDice = !isResource && grant.poolIds?.some(id => superiorityDice.has(id));
-    const maneuver = grant.combatManeuver ?? (option?.family === "maneuver" || option?.family === undefined && sharesDice);
+  for (const feature of acquired) {
+    const option = catalog(feature.source.catalogId);
+    const isResource = ["superiority dice", "combat superiority"].includes(normalizedName(feature.name));
+    const sharesDice = !isResource && feature.poolIds?.some(id => superiorityDice.has(id));
+    const maneuver = feature.combatManeuver ?? (option?.family === "maneuver" || option?.family === undefined && sharesDice);
     const family = maneuver ? "maneuver" : option?.family === "maneuver" ? undefined : option?.family;
-    const timelineLevel = grant.acquiredAtLevel ?? ruleLevel(grant, build, option);
+    const timelineLevel = feature.acquiredAtLevel ?? ruleLevel(feature, build, option);
     entries.push({
-      grant, family, timelineLevel, reference: isBuildReference(grant, build),
+      feature, family, timelineLevel, reference: isBuildReference(feature, build),
     });
-    for (const choice of grant.choices) {
+    for (const choice of feature.choices) {
       const progression = option?.progression?.find(entry => entry.key === choice.key);
       for (const selection of choice.selections) {
         if (selection.catalogId === undefined) continue;
         const pick = catalog(selection.catalogId);
         if (!pick) continue;
-        const starterFeat = pick.originFeat && isStartingOrigin(grant);
+        const starterFeat = pick.originFeat && isStartingOrigin(feature);
         const timeline = progression
-          ? characterClassLevel(grant, build, progression.level)
+          ? characterClassLevel(feature, build, progression.level)
           : starterFeat || pick.family ? timelineLevel : undefined;
         if (timeline !== undefined) {
           const previous = pickedLevels.get(selection.catalogId) ?? timeline;
@@ -106,15 +106,15 @@ export function featureEntries(sheet: PcSheet): FeatureEntry[] {
         }
         const progressionFeat = pick.kind === "feat" && progression !== undefined;
         if (directOptions.has(selection.catalogId) || !pick.family && !starterFeat && !progressionFeat) continue;
-        const poolIds = pick.family === "maneuver" ? grant.poolIds?.filter(id => superiorityDice.has(id)) : undefined;
+        const poolIds = pick.family === "maneuver" ? feature.poolIds?.filter(id => superiorityDice.has(id)) : undefined;
         // The pick's rules are stored on its parent, so this row opens the source feature for edits.
         entries.push({
-          grant: {
-            id: `choice:${JSON.stringify([grant.id, choice.key, selection.key])}` as PcGrantId,
-            name: selection.label, source: { name: grant.name }, category: pick.kind === "feat" ? "feat" : grant.category,
+          feature: {
+            id: `choice:${JSON.stringify([feature.id, choice.key, selection.key])}` as PcFeatureId,
+            name: selection.label, source: { name: feature.name }, category: pick.kind === "feat" ? "feat" : feature.category,
             choices: [], paragraphs: selection.paragraphs ?? [], poolIds,
           },
-          parentId: grant.id, family: pick.family,
+          parentId: feature.id, family: pick.family,
           reference: false, timelineLevel: timeline,
         });
       }
@@ -122,9 +122,9 @@ export function featureEntries(sheet: PcSheet): FeatureEntry[] {
   }
 
   return entries.map(entry => {
-    const { grant } = entry;
-    if (entry.parentId || grant.acquiredAtLevel !== undefined || grant.source.catalogId === undefined) return entry;
-    const id = grant.source.catalogId;
+    const { feature } = entry;
+    if (entry.parentId || feature.acquiredAtLevel !== undefined || feature.source.catalogId === undefined) return entry;
+    const id = feature.source.catalogId;
     const pickedLevel = pickedLevels.get(id);
     if (catalog(id)?.originFeat && fixedOriginFeats.has(id)) return { ...entry, timelineLevel: 1 };
     return pickedLevel === undefined ? entry : { ...entry, timelineLevel: pickedLevel };
@@ -141,7 +141,7 @@ export function sortedFeatures(entries: FeatureEntry[], sort: FeatureSort = "nam
       const difference = (left.timelineLevel ?? noLevel) - (right.timelineLevel ?? noLevel);
       if (difference) return difference;
     }
-    return compareNames(left.grant.name, right.grant.name);
+    return compareNames(left.feature.name, right.feature.name);
   });
 }
 
@@ -156,6 +156,6 @@ export function groupFeatures(entries: FeatureEntry[], view: FeatureView, source
   }
   return SOURCES.map(({ label, family, categories }) => ({
     label,
-    entries: ordered.filter(entry => family ? entry.family === family : !entry.family && categories?.includes(entry.grant.category)),
+    entries: ordered.filter(entry => family ? entry.family === family : !entry.family && categories?.includes(entry.feature.category)),
   })).filter(group => group.entries.length > 0);
 }

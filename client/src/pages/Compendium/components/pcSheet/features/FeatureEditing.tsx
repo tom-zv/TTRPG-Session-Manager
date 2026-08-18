@@ -1,5 +1,5 @@
 import { useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
-import type { PcFeatureGrant, PcManualPoolId, PcPoolDefinition } from "shared/DTO/pcSheets/types.js";
+import type { PcFeature, PcManualPoolId, PcPoolDefinition } from "shared/DTO/pcSheets/types.js";
 import { isPcManualPoolId } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { Button } from "src/components/Button/Button.js";
 import Dialog from "src/components/Dialog/Dialog.js";
@@ -7,10 +7,10 @@ import { usePcSheetAdapter } from "../adapter.js";
 import { usePcCatalogAdapter } from "../catalogAdapter.js";
 import { CommandNote } from "../CommandNote.js";
 import { recoveryLabel } from "../play/PlayTab.js";
-import { configFromPool, namesUnavailableLink, removeGrant, replaceGrant, useBuildSave, type BuildSave } from "./buildChanges.js";
+import { configFromPool, namesUnavailableLink, removeFeature, replaceFeature, useBuildSave, type BuildSave } from "./buildChanges.js";
 import { ChoiceFields, choicesFromDrafts, draftsFromChoices, type ChoiceDrafts } from "./ChoiceFields.js";
-import { GrantFeatureEditor } from "./GrantFeatureEditor.js";
-import { applyUses, grantManualPools, poolSharers } from "./grantUses.js";
+import { PcFeatureEditor } from "./PcFeatureEditor.js";
+import { applyUses, featureManualPools, poolSharers } from "./featureUses.js";
 import { draftFromConfig, ResourceConfigFields, resourceFromDraft, type ResourceDraft } from "./ResourceConfigFields.js";
 import styles from "./FeaturesTab.module.css";
 
@@ -28,7 +28,7 @@ function SaveFeedback({ save }: { save: BuildSave }) {
   );
 }
 
-function RemoveSection({ grant, onRemoved }: { grant: PcFeatureGrant; onRemoved: () => void }) {
+function RemoveSection({ feature, onRemoved }: { feature: PcFeature; onRemoved: () => void }) {
   const removeRef = useRef<HTMLButtonElement>(null);
   const [confirming, setConfirming] = useState(false);
   return (
@@ -36,7 +36,7 @@ function RemoveSection({ grant, onRemoved }: { grant: PcFeatureGrant; onRemoved:
       <Button ref={removeRef} size="sm" variant="danger-ghost" aria-expanded={confirming} onClick={() => setConfirming(!confirming)}>
         Remove feature
       </Button>
-      {confirming && <RemoveConfirm grant={grant} onRemoved={onRemoved} onClose={() => {
+      {confirming && <RemoveConfirm feature={feature} onRemoved={onRemoved} onClose={() => {
         setConfirming(false);
         removeRef.current?.focus();
       }} />}
@@ -44,9 +44,9 @@ function RemoveSection({ grant, onRemoved }: { grant: PcFeatureGrant; onRemoved:
   );
 }
 
-function ChoicesForm({ grant, onClose }: { grant: PcFeatureGrant; onClose: () => void }) {
+function ChoicesForm({ feature, onClose }: { feature: PcFeature; onClose: () => void }) {
   const catalog = usePcCatalogAdapter();
-  const load = catalog?.useDetail(grant.source.catalogId ?? null);
+  const load = catalog?.useDetail(feature.source.catalogId ?? null);
   const save = useBuildSave();
   const definitions = load?.data?.choices ?? [];
   const [drafts, setDrafts] = useState<ChoiceDrafts | null>(null);
@@ -61,20 +61,20 @@ function ChoicesForm({ grant, onClose }: { grant: PcFeatureGrant; onClose: () =>
   if (!load || load.status === "error") return note("The catalog entry is not available, so its choices cannot be changed here.");
   if (load.status === "loading" || !load.data) return note("Loading choices…", "status");
   if (definitions.length === 0) return note("This option has no choices.");
-  const value = drafts ?? draftsFromChoices(definitions, grant.choices);
+  const value = drafts ?? draftsFromChoices(definitions, feature.choices);
   return (
     <form
       noValidate
       className={styles.form}
-      aria-label={`Edit choices for ${grant.name}`}
+      aria-label={`Edit choices for ${feature.name}`}
       onSubmit={async event => {
         event.preventDefault();
-        const result = choicesFromDrafts(definitions, value, grant.choices);
+        const result = choicesFromDrafts(definitions, value, feature.choices);
         setErrors(result.errors);
         if (Object.keys(result.errors).length > 0) return;
         setUnavailable(false);
-        const outcome = await save.save(build => replaceGrant(build, grant.id, current => ({ ...current, choices: result.choices })), {
-          describe: () => `Choices for ${grant.name} saved.`,
+        const outcome = await save.save(build => replaceFeature(build, feature.id, current => ({ ...current, choices: result.choices })), {
+          describe: () => `Choices for ${feature.name} saved.`,
         });
         if (outcome?.kind === "ok") onClose();
         else if (outcome?.kind === "invalid" && namesUnavailableLink(outcome.issues)) setUnavailable(true);
@@ -91,10 +91,10 @@ function ChoicesForm({ grant, onClose }: { grant: PcFeatureGrant; onClose: () =>
   );
 }
 
-/** Which of a grant's tracked uses to configure, when it has more than one. */
-function UsesForm({ grant, onClose }: { grant: PcFeatureGrant; onClose: () => void }) {
+/** Which of a feature's tracked uses to configure, when it has more than one. */
+function UsesForm({ feature, onClose }: { feature: PcFeature; onClose: () => void }) {
   const { sheet } = usePcSheetAdapter();
-  const manual = grantManualPools(sheet.build, grant);
+  const manual = featureManualPools(sheet.build, feature);
   const [poolId, setPoolId] = useState(manual[0]?.id);
   const selectId = useId();
   const pool = manual.find(entry => entry.id === poolId);
@@ -108,25 +108,25 @@ function UsesForm({ grant, onClose }: { grant: PcFeatureGrant; onClose: () => vo
           </select>
         </div>
       )}
-      <PoolForm key={pool?.id ?? "new"} grant={grant} pool={pool} onClose={onClose} />
+      <PoolForm key={pool?.id ?? "new"} feature={feature} pool={pool} onClose={onClose} />
     </div>
   );
 }
 
-function PoolForm({ grant, pool, onClose }: { grant: PcFeatureGrant; pool: PcPoolDefinition | undefined; onClose: () => void }) {
+function PoolForm({ feature, pool, onClose }: { feature: PcFeature; pool: PcPoolDefinition | undefined; onClose: () => void }) {
   const { sheet } = usePcSheetAdapter();
   const save = useBuildSave();
   // The values the form opened with: a save applies only the fields changed from these to the latest pool.
   const [opening] = useState(() => (pool ? configFromPool(pool) : undefined));
   const [draft, setDraft] = useState<ResourceDraft>(() => draftFromConfig(opening));
   const [error, setError] = useState<string>();
-  const sharedWith = pool ? poolSharers(sheet.build, pool.id, grant.id) : [];
+  const sharedWith = pool ? poolSharers(sheet.build, pool.id, feature.id) : [];
   const detailedRecovery = pool && (pool.recovery.length > 1 || pool.recovery.some(rule => rule.kind === "fixed" || rule.kind === "choice"));
   return (
     <form
       noValidate
       className={styles.form}
-      aria-label={`Configure uses for ${grant.name}`}
+      aria-label={`Configure uses for ${feature.name}`}
       onSubmit={async event => {
         event.preventDefault();
         const config = resourceFromDraft(draft);
@@ -135,7 +135,7 @@ function PoolForm({ grant, pool, onClose }: { grant: PcFeatureGrant; pool: PcPoo
           return;
         }
         setError(undefined);
-        const outcome = await save.save(build => applyUses(build, grant.id, pool?.id, config, opening), { describe: () => `Uses for ${grant.name} saved.` });
+        const outcome = await save.save(build => applyUses(build, feature.id, pool?.id, config, opening), { describe: () => `Uses for ${feature.name} saved.` });
         if (outcome?.kind === "ok") onClose();
       }}
     >
@@ -155,11 +155,11 @@ function PoolForm({ grant, pool, onClose }: { grant: PcFeatureGrant; pool: PcPoo
   );
 }
 
-function RemoveConfirm({ grant, onClose, onRemoved }: { grant: PcFeatureGrant; onClose: () => void; onRemoved?: () => void }) {
+function RemoveConfirm({ feature, onClose, onRemoved }: { feature: PcFeature; onClose: () => void; onRemoved?: () => void }) {
   const save = useBuildSave();
   return (
-    <div className={styles.confirm} role="group" aria-label={`Remove ${grant.name}`}>
-      <p>Remove {grant.name} from this character? Its uses and any spells it grants go with it.</p>
+    <div className={styles.confirm} role="group" aria-label={`Remove ${feature.name}`}>
+      <p>Remove {feature.name} from this character? Its uses and any spells it grants go with it.</p>
       <SaveFeedback save={save} />
       <div className={styles.actions}>
         <Button
@@ -168,11 +168,11 @@ function RemoveConfirm({ grant, onClose, onRemoved }: { grant: PcFeatureGrant; o
           disabled={save.command.locked}
           loading={save.command.pending}
           onClick={async () => {
-            const outcome = await save.save(build => removeGrant(build, grant.id), { describe: () => `${grant.name} removed.` });
+            const outcome = await save.save(build => removeFeature(build, feature.id), { describe: () => `${feature.name} removed.` });
             if (outcome?.kind === "ok") onRemoved?.();
           }}
         >
-          Remove {grant.name}
+          Remove {feature.name}
         </Button>
         <Button size="sm" onClick={onClose}>Keep it</Button>
       </div>
@@ -180,7 +180,7 @@ function RemoveConfirm({ grant, onClose, onRemoved }: { grant: PcFeatureGrant; o
   );
 }
 
-type GrantEditing = {
+type FeatureEditing = {
   edit?: ReactNode;
   choices?: ReactNode;
   uses?: ReactNode;
@@ -188,13 +188,13 @@ type GrantEditing = {
 };
 
 /** Full-feature controls share one dialog and restore focus to the control that opened it. */
-export function useGrantEditor(grant: PcFeatureGrant, onRemoved: () => void): GrantEditing {
+export function useFeatureEditing(feature: PcFeature, onRemoved: () => void): FeatureEditing {
   const { sheet, context } = usePcSheetAdapter();
   const catalog = usePcCatalogAdapter();
   const [editing, setEditing] = useState<Editing>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const editable = context.capabilities.editBuild && sheet.build.features.some(entry => entry.id === grant.id);
-  const option = catalog?.useDetail(editable ? grant.source.catalogId ?? null : null);
+  const editable = context.capabilities.editBuild && sheet.build.features.some(entry => entry.id === feature.id);
+  const option = catalog?.useDetail(editable ? feature.source.catalogId ?? null : null);
   if (!editable) return {};
   const definitions = option?.status === "ready" ? option.data?.choices ?? [] : [];
 
@@ -209,18 +209,18 @@ export function useGrantEditor(grant: PcFeatureGrant, onRemoved: () => void): Gr
     choices: definitions.length > 0 && (
       <Button size="sm" variant="ghost" className={styles.featureControl} onClick={event => openSection("choices", event)}>Edit choices</Button>
     ),
-    uses: grant.poolIds?.some(isPcManualPoolId) && (
+    uses: feature.poolIds?.some(isPcManualPoolId) && (
       <Button size="sm" variant="ghost" className={styles.featureControl} onClick={event => openSection("uses", event)}>
         Configure uses
       </Button>
     ),
     panel: editing === "details" ? (
-      <GrantFeatureEditor grant={grant} definitions={definitions} onClose={close} returnFocusRef={triggerRef}
+      <PcFeatureEditor feature={feature} definitions={definitions} onClose={close} returnFocusRef={triggerRef}
         renderFeedback={save => <SaveFeedback save={save} />}
-        removal={<RemoveSection grant={grant} onRemoved={onRemoved} />} />
+        removal={<RemoveSection feature={feature} onRemoved={onRemoved} />} />
     ) : editing && (
-      <Dialog isOpen onClose={close} title={`${EDIT_LABELS[editing]} · ${grant.name}`} className={styles.formDialog} returnFocusRef={triggerRef}>
-        {editing === "choices" ? <ChoicesForm grant={grant} onClose={close} /> : <UsesForm grant={grant} onClose={close} />}
+      <Dialog isOpen onClose={close} title={`${EDIT_LABELS[editing]} · ${feature.name}`} className={styles.formDialog} returnFocusRef={triggerRef}>
+        {editing === "choices" ? <ChoicesForm feature={feature} onClose={close} /> : <UsesForm feature={feature} onClose={close} />}
       </Dialog>
     ),
   };

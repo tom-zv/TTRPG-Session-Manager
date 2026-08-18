@@ -1,11 +1,11 @@
 import { useId, useState } from "react";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import type { PcFeatureGrant, PcGrantId, PcTiming } from "shared/DTO/pcSheets/types.js";
+import type { PcFeature, PcFeatureId, PcTiming } from "shared/DTO/pcSheets/types.js";
 import { Button } from "src/components/Button/Button.js";
 import { CommandNote } from "../CommandNote.js";
 import { recoveryLabel } from "../play/PlayTab.js";
 import {
-  addGrant, CATALOG_KIND_CATEGORY, catalogOrigin, catalogParagraphs, namesUnavailableLink, newLocalId,
+  addFeature, CATALOG_KIND_CATEGORY, catalogOrigin, catalogParagraphs, namesUnavailableLink, newLocalId,
   OPTIONAL_TIMING_OPTIONS, recoveryRules, useBuildSave,
 } from "./buildChanges.js";
 import { ChoiceFields, choicesFromDrafts, type ChoiceDrafts } from "./ChoiceFields.js";
@@ -15,8 +15,8 @@ import styles from "./FeaturesTab.module.css";
 
 type AcquireOptionFormProps = {
   detail: PcCatalogOptionDetail;
-  /** After the save succeeded, with the new grant's ID. */
-  onDone: (grantId: PcGrantId) => void;
+  /** After the save succeeded, with the new feature's ID. */
+  onDone: (featureId: PcFeatureId) => void;
   onCancel: () => void;
 };
 
@@ -45,8 +45,8 @@ export function AcquireOptionForm({ detail, onDone, onCancel }: AcquireOptionFor
     setErrors(choiceErrors);
     setResourceError(uses && "error" in uses ? uses.error : undefined);
     if (Object.keys(choiceErrors).length > 0 || (uses && "error" in uses)) return;
-    const grant: PcFeatureGrant = {
-      id: newLocalId("grant") as PcGrantId,
+    const feature: PcFeature = {
+      id: newLocalId("feature") as PcFeatureId,
       name: detail.name,
       source: catalogOrigin(detail),
       category: CATALOG_KIND_CATEGORY[detail.kind],
@@ -56,8 +56,8 @@ export function AcquireOptionForm({ detail, onDone, onCancel }: AcquireOptionFor
       paragraphs: catalogParagraphs(detail),
     };
     setUnavailable(false);
-    const outcome = await save(build => addGrant(build, grant, uses), { describe: () => `${detail.name} added.` });
-    if (outcome?.kind === "ok") onDone(grant.id);
+    const outcome = await save(build => addFeature(build, feature, uses), { describe: () => `${detail.name} added.` });
+    if (outcome?.kind === "ok") onDone(feature.id);
     else if (outcome?.kind === "invalid" && namesUnavailableLink(outcome.issues)) setUnavailable(true);
   };
 

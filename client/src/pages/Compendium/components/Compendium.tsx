@@ -51,10 +51,10 @@ export const Compendium: React.FC = () => {
   const [buildGuarded, setBuildGuarded] = useState(false);
   const {
     section, selection, edits, showSection, select, editRecord, endEdit,
-    playerView, changeEntityView, sheetTab, sheetGrant, changeSheetTab,
+    playerView, changeEntityView, sheetTab, sheetFeature, changeSheetTab,
   } = useCompendiumUrl(isActive, { guarded: buildGuarded, mayLeave: mayLeaveSheet });
   const sheetNavigation = {
-    tab: sheetTab, grant: sheetGrant, onTabChange: changeSheetTab, leaveGuard, onBuildGuardedChange: setBuildGuarded,
+    tab: sheetTab, feature: sheetFeature, onTabChange: changeSheetTab, leaveGuard, onBuildGuardedChange: setBuildGuarded,
   };
   const { isLoading: authLoading } = useAuth();
   // Item, spell and entity reads, My Characters and the GM's Party badges follow the campaign selected in the shell.
