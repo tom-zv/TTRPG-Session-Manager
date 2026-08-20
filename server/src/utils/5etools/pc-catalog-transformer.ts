@@ -4,6 +4,7 @@ import {
   type PcCatalogProficiency, type PcCatalogRelationKind, type PcCatalogSection, type PcCatalogSpellFilter,
   type PcCatalogSuggestion, type PcCatalogValue,
 } from "shared/DTO/pcCatalog/types.js";
+import { PC_HIT_DICE } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { ABILITY_NAMES, SIZE_NAMES } from "./constants.js";
 import { ITEM_COPY_PROFILE, resolveCopies, type UpstreamRecord } from "./copy.js";
 import { asArray, isRecord, titleCase, uniqueBy } from "./primitives.js";
@@ -815,7 +816,8 @@ function normalizeRow(input: InputRow, index: Map<string, InputRow>, variants: I
   if (!variantPositions.length || records(raw.additionalSpells).length <= 1) normalizeSpells(raw, context);
   if (isRecord(raw.hd)) {
     const count = integer(raw.hd.number);
-    const faces = integer(raw.hd.faces);
+    const upstreamFaces = integer(raw.hd.faces);
+    const faces = PC_HIT_DICE.find(die => die === upstreamFaces);
     if (count && faces) metadata.hitDie = { count, faces };
   }
   const savingThrows = strings(raw.proficiency).filter(ability => Object.hasOwn(ABILITY_NAMES, ability));

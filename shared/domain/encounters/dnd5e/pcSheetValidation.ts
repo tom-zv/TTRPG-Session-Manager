@@ -1,12 +1,14 @@
 import type {
   PcAttack, PcBuild, PcBuildSave, PcCastingPayment, PcClass, PcCondition, PcFeatureChoice, PcFeatureChoiceSelection, PcFeature,
-  PcModifierInput, PcOrigin, PcRecoveryRule, PcRest, PcSheetCommand, PcSheetCommandKind,
+  PcModifierInput, PcOrigin, PcPoolDefinition, PcRecoveryRule, PcRest, PcSheetCommand, PcSheetCommandKind,
   PcSpell, PcSpellSource,
 } from "shared/DTO/pcSheets/types.js";
+import type { PcCatalogResource, PcCatalogSpellcasting, PcPactSlots } from "shared/DTO/pcCatalog/types.js";
 import type { WriteIssue, WriteValidation } from "../../writeValidation.js";
 import { isPlainObject } from "../settings.js";
 import { validateDnD5eEntityWrite } from "./entityValidation.js";
 import { ABILITY_KEYS } from "./playerCharacter.js";
+import { PC_HIT_DICE } from "./pcClassRules.js";
 import { expectedPcCommandDomains } from "./pcResources.js";
 import {
   isPcInteger, isPcManualPoolId, isPcStructuredId, pcConditionExpiry, PC_COIN_VALUES, PC_LIMITS,
@@ -45,8 +47,10 @@ function fields(value: unknown, path: string, shape: Record<string, Check>): Wri
 
 const object = <T extends object>(shape: { [K in keyof T]-?: Check }): Check =>
   (value, path) => fields(value, path, shape);
-const list = (check: Check, max: number = PC_LIMITS.entries): Check => (value, path) => {
-  if (!Array.isArray(value) || value.length > max) return issue(path, `Expected an array of at most ${max} entries.`);
+const list = (check: Check, max: number = PC_LIMITS.entries, min = 0): Check => (value, path) => {
+  if (!Array.isArray(value) || value.length > max || value.length < min) {
+    return issue(path, min ? `Expected an array of ${min} to ${max} entries.` : `Expected an array of at most ${max} entries.`);
+  }
   for (const [index, entry] of value.entries()) {
     const error = check(entry, `${path}.${index}`);
     if (error) return error;
@@ -93,9 +97,42 @@ const rowId = matches(value => typeof value === "string" && value.length <= PC_L
 const catalogId = integer(1, PC_LIMITS.revision);
 const origin = object<PcOrigin>({
   name: label, book: optional(shortText), page: optional(amount), catalogId: optional(catalogId),
+  catalogRevision: optional(integer(0, PC_LIMITS.revision)),
+});
+
+const byLevel = (check: Check) => list(check, PC_LIMITS.level, 1);
+const progressionTable = byLevel(amount);
+const slotCount = integer(0, PC_LIMITS.combatBonus);
+const fraction = (max: number) => matches(value => typeof value === "number" && value >= 0 && value <= max, `Expected a number from 0 to ${max}.`);
+const factor = fraction(PC_LIMITS.combatBonus);
+const spellcastingShape = object<PcCatalogSpellcasting>({
+  ability: optional(ability), progression: choices("full", "half", "third", "pact", "custom", "none"), roundUp: optional(flag),
+  slotsByLevel: optional(byLevel(list(slotCount, 9))), multiclassWeight: optional(fraction(1)),
+  pactByLevel: optional(byLevel(object<PcPactSlots>({ slots: slotCount, slotLevel: integer(1, 9) }))),
+  cantripsByLevel: optional(progressionTable), preparation: choices("prepared", "known", "none"),
+  countByLevel: optional(progressionTable), countFormula: optional(object({ ability, levelFactor: factor })),
+  ritualCasting: optional(flag),
+});
+/** A class or subclass spellcasting block, in the catalog and as copied onto a build. */
+export const checkPcSpellcasting: Check = (value, path) => {
+  const error = spellcastingShape(value, path);
+  if (error) return error;
+  const { progression, slotsByLevel } = value as PcCatalogSpellcasting;
+  if (progression === "custom" && !slotsByLevel) return issue(`${path}.slotsByLevel`, "A custom progression needs a slot table.");
+};
+const capacityRule = (extra: Record<string, Check> = {}) => taggedVariant<PcCatalogResource["capacity"]["kind"]>("kind", {
+  fixed: object({ kind: choices("fixed"), amount, ...extra }),
+  table: object({ kind: choices("table"), by: choices("classLevel", "characterLevel"), table: progressionTable, ...extra }),
+  formula: object({
+    kind: choices("formula"), by: choices("classLevel", "characterLevel", "proficiency"), factor,
+    plus: optional(combatBonus), ability: optional(ability), minimum: optional(combatTotal), ...extra,
+  }),
 });
 const pcClass = object<PcClass>({
-  id, origin, subclass: optional(origin), level: integer(1, PC_LIMITS.level), hitDie: choices(6, 8, 10, 12),
+  id, origin, subclass: optional(origin), level: integer(1, PC_LIMITS.level), hitDie: choices(...PC_HIT_DICE),
+  rules: optional(object<NonNullable<PcClass["rules"]>>({
+    spellcasting: optional(checkPcSpellcasting), subclassSpellcasting: optional(checkPcSpellcasting),
+  })),
   rulesClass: optional(choices("bard", "cleric", "druid", "fighter", "paladin", "ranger", "rogue", "sorcerer", "warlock", "wizard", "custom")),
   preparedByLevel: optional(list(amount, PC_LIMITS.level)), spellcasting: optional(choices("full", "half", "third", "pact", "none")),
 });
@@ -141,6 +178,8 @@ const recovery = taggedVariant<PcRecoveryRule["kind"]>("kind", {
   choice: object({ kind: choices("choice"), on: restKind, amount: positive, condition: optional(label) }),
   manual: object({ kind: choices("manual"), on: choices("dawn", "manual"), description: optional(longText) }),
 });
+/** One limited-use resource of a catalog option. */
+export const checkPcCatalogResource = object<PcCatalogResource>({ key: id, label, capacity: capacityRule(), recovery: list(recovery) });
 const attackRoll = taggedVariant<PcAttack["roll"]["kind"]>("kind", {
   attack: object({ kind: choices("attack"), ability, proficient: flag, adjustment: optional(combatBonus), override: optional(combatBonus) }),
   save: object({ kind: choices("save"), ability, adjustment: optional(combatBonus), override: optional(combatTotal) }),
@@ -180,7 +219,10 @@ const build = object<PcBuild>({
     backstory: optional(longText), notes: optional(longText), playNotes: optional(longText),
   }),
   features: list(feature), spellSources: list(spellSource),
-  pools: list(object({ id: manualPoolId, label, capacity: amount, source: origin, recovery: list(recovery), pinned: optional(flag) })),
+  pools: list(object<PcPoolDefinition>({
+    id: manualPoolId, label, capacity: amount, scaling: optional(capacityRule({ classId: optional(id) })),
+    source: origin, recovery: list(recovery), pinned: optional(flag),
+  })),
   attacks: list(attack), skills: modifierMap(Object.keys(PC_SKILL_ABILITIES)), saves: modifierMap(ABILITY_KEYS),
   jackOfAllTrades: optional(flag), proficiencyOverride: optional(integer(0, PC_LIMITS.proficiency)),
   initiative: optional(modifier),
@@ -259,7 +301,7 @@ const payment = taggedVariant<PcCastingPayment["kind"]>("kind", {
 });
 const recoveries = optional(list(object({ poolId, amount: positive, conditionMet: optional(confirmed) })));
 const shortRestSelection = {
-  hitDice: optional(list(object({ poolId, roll: integer(1, 12) }), PC_LIMITS.level)),
+  hitDice: optional(list(object({ poolId, roll: integer(1, Math.max(...PC_HIT_DICE)) }), PC_LIMITS.level)),
   recoveries,
   arcaneRecovery: optional(object({ classId: id, slots: list(object({ poolId, amount: positive }), 5) })),
 };
@@ -270,7 +312,7 @@ const rest = taggedVariant<PcRest["kind"]>("kind", {
   }),
   long: (value, path) => fields(value, path, {
     kind: choices("long"), completed: flag,
-    ...(isInput(value) && value.completed === true ? { recoveries }
+    ...(isInput(value) && value.completed === true ? { dawn: optional(flag), recoveries }
       : { completedShortRest: optional(object(shortRestSelection)) }),
   }),
 });

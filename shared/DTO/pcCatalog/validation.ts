@@ -1,5 +1,7 @@
 import { ABILITY_KEYS } from "shared/domain/encounters/dnd5e/playerCharacter.js";
+import { PC_HIT_DICE } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { PC_SKILL_ABILITIES } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { checkPcCatalogResource, checkPcSpellcasting } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import type { WriteIssue, WriteValidation } from "shared/domain/writeValidation.js";
 import {
   PC_CATALOG_KINDS, type PcCatalogChoiceInput, type PcCatalogCreateInput, type PcCatalogMetadata,
@@ -17,7 +19,7 @@ const issue = (path: string, message: string): WriteIssue => ({ path, message })
 const matches = (test: (value: unknown) => boolean, message: string): Check =>
   (value, path) => test(value) ? undefined : issue(path, message);
 const optional = (check: Check): Check => (value, path) => value === undefined ? undefined : check(value, path);
-const oneOf = (...values: (string | boolean)[]): Check =>
+const oneOf = (...values: (string | number | boolean)[]): Check =>
   matches(value => values.some(allowed => allowed === value), `Expected one of: ${values.join(", ")}.`);
 const integer = (min: number, max: number): Check =>
   matches(value => typeof value === "number" && Number.isInteger(value) && value >= min && value <= max,
@@ -73,7 +75,7 @@ const suggestion = object<PcCatalogSuggestion>({
   group: optional(label), mode: optional(oneOf("innate", "known", "prepared", "expanded")),
 });
 const metadata = object<PcCatalogMetadata>({
-  hitDie: optional(object({ count: integer(1, 20), faces: integer(2, 100) })),
+  hitDie: optional(object({ count: integer(1, 20), faces: oneOf(...PC_HIT_DICE) })),
   savingThrows: optional(list(ability)),
   startingProficiencies: optional(list(proficiency)),
   multiclassProficiencies: optional(list(proficiency)),
@@ -88,6 +90,9 @@ const metadata = object<PcCatalogMetadata>({
   spellSuggestions: optional(list(suggestion)),
   equipmentSuggestions: optional(list(suggestion)),
   spellcastingAbility: optional(ability),
+  spellcasting: optional(checkPcSpellcasting),
+  resources: optional(list(checkPcCatalogResource)),
+  primaryAbilities: optional(list(ability)),
 });
 
 const choiceBase = { key: label, label, level: optional(level) };
@@ -177,6 +182,9 @@ function validateOption<T extends PcCatalogOptionInput>(value: unknown, shape: C
   if (sectionLength + (input.description?.length ?? 0) + (input.prerequisiteText?.length ?? 0) > PC_CATALOG_LIMITS.text) {
     return { ok: false, issues: [issue("description", `Use at most ${PC_CATALOG_LIMITS.text} characters across the description and sections.`)] };
   }
+  const resourceKeys = input.metadata?.resources?.map(resource => resource.key) ?? [];
+  const duplicate = resourceKeys.findIndex((key, index) => resourceKeys.indexOf(key) !== index);
+  if (duplicate !== -1) return { ok: false, issues: [issue(`metadata.resources.${duplicate}.key`, "Resource keys must be unique.")] };
   const choiceIssue = checkChoices(input.choices ?? []);
   return choiceIssue ? { ok: false, issues: [choiceIssue] } : { ok: true, value: input };
 }

@@ -1,3 +1,5 @@
+import type { PcAbility, PcRecoveryRule } from "../pcSheets/types.js";
+
 export const PC_CATALOG_KINDS = [
   "class", "subclass", "classFeature", "subclassFeature", "species", "lineage", "background", "feat", "optionalFeature",
 ] as const;
@@ -96,8 +98,62 @@ export interface PcCatalogSuggestion {
   mode?: "innate" | "known" | "prepared" | "expanded";
 }
 
+/** Indexed by level minus one. A table shorter than the level keeps its last entry. */
+export type PcProgressionTable = number[];
+
+export interface PcPactSlots {
+  slots: number;
+  slotLevel: number;
+}
+
+export interface PcCatalogSpellcasting {
+  ability?: PcAbility;
+  /** How this class or subclass feeds the shared slot table. */
+  progression: "full" | "half" | "third" | "pact" | "custom" | "none";
+  /**
+   * half/third/custom: round the multiclass contribution up instead of down. A lone half or third
+   * caster then has slots from class level 1 (Artificer, 2024 Paladin) instead of 2 or 3.
+   */
+  roundUp?: boolean;
+  /**
+   * `custom`: slots per spell level for each class level, used when this is the character's only
+   * source of shared slots. In a multiclass it adds `multiclassWeight` (default 0) per class level.
+   */
+  slotsByLevel?: number[][];
+  /** `custom`: from 0 to 1, where 1 counts every class level like a full caster. */
+  multiclassWeight?: number;
+  /** `pact`: slot count and slot level per class level. Defaults to the Warlock table. */
+  pactByLevel?: PcPactSlots[];
+  cantripsByLevel?: PcProgressionTable;
+  preparation: "prepared" | "known" | "none";
+  /** Prepared or known spells per level. */
+  countByLevel?: PcProgressionTable;
+  /** Used when no table is given: ability modifier + floor(level × levelFactor), minimum 1. */
+  countFormula?: { ability: PcAbility; levelFactor: number };
+  ritualCasting?: boolean;
+}
+
+export interface PcCatalogResource {
+  /** Stable within the option. */
+  key: string;
+  label: string;
+  capacity:
+    | { kind: "fixed"; amount: number }
+    | { kind: "table"; by: "classLevel" | "characterLevel"; table: PcProgressionTable }
+    | {
+        /** floor(level or proficiency × factor) + plus + ability modifier, at least `minimum` (default 0). */
+        kind: "formula";
+        by: "classLevel" | "characterLevel" | "proficiency";
+        factor: number;
+        plus?: number;
+        ability?: PcAbility;
+        minimum?: number;
+      };
+  recovery: PcRecoveryRule[];
+}
+
 export interface PcCatalogMetadata {
-  hitDie?: { count: number; faces: number };
+  hitDie?: { count: number; faces: 4 | 6 | 8 | 10 | 12 | 20 };
   savingThrows?: string[];
   startingProficiencies?: PcCatalogProficiency[];
   multiclassProficiencies?: PcCatalogProficiency[];
@@ -109,7 +165,11 @@ export interface PcCatalogMetadata {
   senses?: Record<string, number>;
   spellSuggestions?: PcCatalogSuggestion[];
   equipmentSuggestions?: PcCatalogSuggestion[];
+  /** Older stored rows only. New rows write `spellcasting.ability`. */
   spellcastingAbility?: string;
+  spellcasting?: PcCatalogSpellcasting;
+  resources?: PcCatalogResource[];
+  primaryAbilities?: PcAbility[];
 }
 
 export interface PcCatalogOptionDetail extends PcCatalogOptionSummary {

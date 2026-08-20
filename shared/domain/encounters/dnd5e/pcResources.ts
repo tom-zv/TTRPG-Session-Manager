@@ -5,7 +5,7 @@ import type {
 } from "shared/DTO/pcSheets/types.js";
 import { applyDamage } from "./entity.js";
 import { INVENTORY_LIMITS } from "./inventory.js";
-import { calculatePcSheet, hasPcConditionExpired, isPcInteger, pcConditionExpiry, pcPoolSpent, PC_COIN_VALUES, PC_LIMITS } from "./pcSheet.js";
+import { calculatePcSheet, hasPcConditionExpired, isPcInteger, pcConditionExpiry, pcPoolSpent, pcPoolUsed, PC_COIN_VALUES, PC_LIMITS } from "./pcSheet.js";
 
 type Domain = keyof PcRevisions;
 type ExpectedDomains = readonly Domain[];
@@ -224,13 +224,14 @@ function planRest(sheet: PcSheet, rest: PcRest, asOf?: number): Plan {
     }
     choices.set(selection.poolId, selection);
   }
+  const dawn = benefits.kind === "long" && benefits.dawn === true;
   for (const pool of pools) {
     const rules = pool.recovery.filter(rule => rule.on === benefits.kind);
     const choice = choices.get(pool.id);
-    const count = pcPoolSpent(spent, pool.id);
+    const count = pcPoolUsed(spent, pool);
     const full = rules.some(rule => rule.kind === "all");
     const fixed = rules.find(rule => rule.kind === "fixed" && !rule.condition);
-    let regain = full ? count : fixed?.kind === "fixed" ? Math.min(fixed.amount, count) : 0;
+    let regain = fixed?.kind === "fixed" ? Math.min(fixed.amount, count) : 0;
     if (choice) {
       const eligible = !full && rules.some(rule => {
         if (rule.kind !== "choice" && !(rule.kind === "fixed" && rule.condition)) return false;
@@ -242,7 +243,9 @@ function planRest(sheet: PcSheet, rest: PcRest, asOf?: number): Plan {
       regain = Math.max(regain, choice.amount);
       choices.delete(pool.id);
     }
-    if (regain > 0) spend(spent, pool.id, count - regain);
+    // A full recovery also clears a count the current level hides, so a later level gain finds the pool full.
+    if (full || (dawn && pool.recovery.some(rule => rule.on === "dawn"))) spend(spent, pool.id, 0);
+    else if (regain > 0) spend(spent, pool.id, count - regain);
   }
   if (choices.size > 0) return conflict("resource", "A recovery refers to an unavailable pool.", "play");
 

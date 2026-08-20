@@ -164,6 +164,103 @@ describe("PC sheet commands", () => {
     expect(result).toMatchObject({ rest: { completed: "long", expires: [untilRest] } });
   });
 
+  test("a long rest that spans a dawn refills every dawn pool, described or not", () => {
+    const relic = "relic" as PcManualPoolId;
+    const sheet = projection(["rest"], {
+      build: { ...build, pools: [...build.pools, {
+        id: relic, label: "Relic", capacity: 5, source: { name: "Relic" },
+        recovery: [{ on: "dawn", kind: "manual", description: "All uses return at dawn." }],
+      }] },
+      play: { ...initialPcPlayState(), spent: { [focus]: 2, [relic]: 3 } },
+    });
+    const spentAfter = (dawn?: boolean) => commit(sheet, applyPcSheetCommand(sheet, {
+      kind: "rest", expected: { build: 0, play: 0 }, rest: { kind: "long", completed: true, dawn },
+    })).play.spent;
+    expect(spentAfter(true)).toEqual({});
+    expect(spentAfter(false)).toEqual({ [focus]: 2, [relic]: 3 });
+    expect(spentAfter()).toEqual({ [focus]: 2, [relic]: 3 });
+  });
+
+  test.each([
+    ["a long rest", { on: "long", kind: "all" }, false],
+    ["a dawn", { on: "dawn", kind: "manual" }, true],
+  ] as const)("%s refills a scaled pool that has no uses at the current level, a level change alone does not", (_, rule, dawn) => {
+    const runes = "runes" as PcManualPoolId;
+    const atLevel = (level: number, play: PcSheet["play"]) => projection(["rest"], { play, build: {
+      ...build, classes: [{ ...wizard, level }], spellSources: [], pools: [{
+        id: runes, label: "Runes", capacity: 0, scaling: { kind: "table", by: "classLevel", table: [0, 3], classId: wizard.id },
+        source: { name: "Rune" }, recovery: [rule],
+      }],
+    } });
+    const remaining = (sheet: PcSheet) => sheet.calculated.pools.find(pool => pool.id === runes)?.current;
+    const lowered = atLevel(1, { ...initialPcPlayState(), spent: { [runes]: 3 } });
+    expect(remaining(atLevel(2, lowered.play))).toBe(0);
+    const rested = commit(lowered, applyPcSheetCommand(lowered, {
+      kind: "rest", expected: { build: 0, play: 0 }, rest: { kind: "long", completed: true, dawn },
+    }));
+    expect(remaining(atLevel(2, rested.play))).toBe(3);
+  });
+
+  test("a known caster pays for a known spell with a slot, while a prepared caster's book entries stay uncastable", () => {
+    const hex = "hex" as PcSpellId;
+    const copied = "copied" as PcSpellId;
+    const pactGift = "gift" as PcSpellId;
+    const cast = (preparation: "known" | "prepared" | undefined, spellId: PcSpellId) => {
+      const seer: PcClass = preparation
+        ? { ...wizard, level: 1, spellcasting: undefined, rules: { spellcasting: { progression: "full", preparation, countByLevel: [1] } } }
+        : { ...wizard, level: 1 };
+      const sheet = projection(["cast"], { build: { ...build, classes: [seer], pools: [], spellSources: [{
+        id: wizardSource, origin: seer.origin, classId: seer.id, spells: [
+          { id: "spark" as PcSpellId, name: "Spark", level: 0, availability: "learned" },
+          { id: hex, name: "Hex", level: 1, availability: "learned" },
+          { id: copied, name: "Alarm", level: 1, availability: "learned", inSpellbook: true },
+          { id: pactGift, name: "Disguise Self", level: 1, availability: "learned", atWill: true, withSlot: false },
+          { id: "later" as PcSpellId, name: "Web", level: 2, availability: "learned" },
+        ],
+      }] } });
+      return { preparation: sheet.calculated.spellPreparation[0], result: applyPcSheetCommand(sheet, {
+        kind: "cast", sourceId: wizardSource, spellId, payment: { kind: "slot", poolId: "slot:1" }, expected: { build: 0, play: 0 },
+      }) };
+    };
+    const known = cast("known", hex);
+    expect(known.preparation).toMatchObject({ known: true, count: 1, limit: 1 });
+    expect(known.result).toMatchObject({ ok: true, cast: { castLevel: 1 }, change: { play: { spent: { "slot:1": 1 } } } });
+    for (const { preparation, result } of [cast("prepared", hex), cast(undefined, hex)]) {
+      expect(preparation.count).toBe(0);
+      expect(result).toMatchObject({ ok: false, issue: { reason: "eligibility" } });
+    }
+    for (const spellId of [copied, pactGift]) {
+      expect(cast("known", spellId).result).toMatchObject({ ok: false, issue: { reason: "eligibility" } });
+    }
+  });
+
+  test("restoring a scaled pool whose maximum shrank gives back a use at once", () => {
+    const runes = "runes" as PcManualPoolId;
+    const sheet = projection(["restorePool", "rest"], {
+      build: { ...build, pools: [{
+        id: runes, label: "Runes", capacity: 0, scaling: { kind: "formula", by: "classLevel", factor: 1, classId: wizard.id },
+        source: { name: "Rune" }, recovery: [{ on: "short", kind: "fixed", amount: 1 }],
+      }], spellSources: [] },
+      play: { ...initialPcPlayState(), spent: { [runes]: 9 } },
+    });
+    const expected = { build: 0, play: 0 };
+    for (const result of [
+      applyPcSheetCommand(sheet, { kind: "restorePool", poolId: runes, amount: 1, expected }),
+      applyPcSheetCommand(sheet, { kind: "rest", rest: { kind: "short", completed: true }, expected }),
+    ]) {
+      expect(commit(sheet, result).calculated.pools.find(pool => pool.id === runes)).toMatchObject({ capacity: 4, current: 1 });
+    }
+  });
+
+  test("a d20 Hit Die heals its full roll", () => {
+    const giant: PcClass = { ...wizard, hitDie: 20 };
+    const sheet = projection(["rest"], { build: { ...build, classes: [giant, warlock] }, currentHp: 1 });
+    const result = applyPcSheetCommand(sheet, { kind: "rest", expected: { build: 0, play: 0 }, rest: {
+      kind: "short", completed: true, hitDice: [{ poolId: `hd:${giant.id}`, roll: 18 }],
+    } });
+    expect(result).toMatchObject({ ok: true, change: { currentHp: 18 } });
+  });
+
   test("an invalid compound rest, empty pool, negative amount and impossible coin spend leave the input intact", () => {
     const sheet = projection(["rest", "spendPool", "spendCoin"], {
       currentHp: 6, play: { ...initialPcPlayState(), spent: { [ward]: 4 } },

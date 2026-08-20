@@ -1,7 +1,7 @@
 import type { CoreEncounter } from "../../domain/encounters/coreEncounter.js";
 import type { DnD5eEntityDetails, DnD5eEntityState, SpellEntry } from "../../domain/encounters/dnd5e/entity.js";
 import type { DnD5eInventoryEntry } from "../../domain/encounters/dnd5e/inventory.js";
-import type { PcCatalogKind, PcCatalogOrigin } from "../pcCatalog/types.js";
+import type { PcCatalogKind, PcCatalogOrigin, PcCatalogResource, PcCatalogSpellcasting } from "../pcCatalog/types.js";
 
 type LocalId<Kind extends string> = string & { readonly pcIdKind: Kind };
 
@@ -31,6 +31,8 @@ export interface PcOrigin {
   book?: string;
   page?: number;
   catalogId?: PcCatalogOptionId;
+  /** The option's revision when it was acquired. */
+  catalogRevision?: number;
 }
 
 export type PcRulesClass = "bard" | "cleric" | "druid" | "fighter" | "paladin" | "ranger" | "rogue" | "sorcerer" | "warlock" | "wizard" | "custom";
@@ -40,7 +42,12 @@ export interface PcClass {
   origin: PcOrigin;
   subclass?: PcOrigin;
   level: number;
-  hitDie: 6 | 8 | 10 | 12;
+  hitDie: 4 | 6 | 8 | 10 | 12 | 20;
+  /**
+   * Rules copied from the class and subclass at acquisition. While present, the class name and
+   * `rulesClass` decide nothing.
+   */
+  rules?: { spellcasting?: PcCatalogSpellcasting; subclassSpellcasting?: PcCatalogSpellcasting };
   rulesClass?: PcRulesClass;
   /** Class/subclass table, indexed by level minus one. */
   preparedByLevel?: number[];
@@ -223,7 +230,10 @@ export type PcRecoveryRule =
 export interface PcPoolDefinition {
   id: PcManualPoolId;
   label: string;
+  /** The manual number, ignored while `scaling` is present. */
   capacity: number;
+  /** `classId` names the class whose level `by: "classLevel"` reads. */
+  scaling?: PcCatalogResource["capacity"] & { classId?: PcClassId };
   source: PcOrigin;
   recovery: PcRecoveryRule[];
   /** Accepted from stored builds but not read; `playChoices.limitedUses` decides what Play counts. */
@@ -297,7 +307,9 @@ export interface PcPoolView {
   source: PcOrigin;
   capacity: number;
   current: number;
+  /** Never above the capacity for a pool with `scaling`. Other pools show the stored count. */
   spent: number;
+  scaling?: PcPoolDefinition["scaling"];
   recovery: PcRecoveryRule[];
   pinned?: boolean;
   kind: "manual" | "hitDie" | "slot" | "pact" | "arcaneRecovery";
@@ -309,6 +321,7 @@ export interface PcPoolView {
 export interface PcSpellView extends PcSpell {
   sourceId: PcSpellSourceId;
   eligible: boolean;
+  /** Ready to cast, including a known caster's known spells. */
   prepared: boolean;
   canPrepare: boolean;
   attack?: number;
@@ -332,7 +345,15 @@ export interface PcCalculatedSheet {
   attacks: (PcAttack & { rollValue: number | string | undefined; damageValues: { expression: string; type: string; beams?: number }[] })[];
   cantripMultiplier: number;
   spells: PcSpellView[];
-  spellPreparation: { sourceId: PcSpellSourceId; maxLevel: number; limit?: number; count: number }[];
+  spellPreparation: {
+    sourceId: PcSpellSourceId;
+    maxLevel: number;
+    limit?: number;
+    count: number;
+    cantripLimit?: number;
+    /** The class knows its spells: `limit` and `count` cover spells known, which need no preparation. */
+    known?: true;
+  }[];
   effectiveCasterLevel: number;
   pools: PcPoolView[];
   copperValue: number;
@@ -438,7 +459,8 @@ interface PcRestSelection {
 
 export type PcRest =
   | ({ kind: "short"; completed: true } & PcRestSelection)
-  | { kind: "long"; completed: true; recoveries?: PcRestSelection["recoveries"] }
+  /** `dawn`: the rest spans a dawn, so pools that recover at dawn refill too. */
+  | { kind: "long"; completed: true; dawn?: boolean; recoveries?: PcRestSelection["recoveries"] }
   | { kind: "short"; completed: false }
   | { kind: "long"; completed: false; completedShortRest?: PcRestSelection };
 

@@ -35,6 +35,17 @@ describe("PC sheet write decoding", () => {
     expect(validatePcBuildSave({ ...save, build: { ...build, features } })).toMatchObject({ ok: true });
   });
 
+  test("decodes the class rules, scaled pools and acquired revision a build carries", () => {
+    const spellcasting = { progression: "custom", preparation: "known", slotsByLevel: [[1], [2, 1]], multiclassWeight: 0.5 };
+    const classes = [{ ...wizard, hitDie: 20, origin: { ...wizard.origin, catalogRevision: 3 }, rules: { spellcasting } }];
+    const pools = [{
+      id: "runes", label: "Rune Charges", capacity: 0, source: { name: "Runeguard" }, recovery: [],
+      scaling: { kind: "formula", by: "classLevel", factor: 2, classId: "wizard" },
+    }];
+    const body = { ...save, build: { ...build, classes, pools } };
+    expect(validatePcBuildSave(body)).toEqual({ ok: true, value: body });
+  });
+
   test("keeps each Play choice by its entry key", () => {
     const playChoices = { actions: { "spell:book:shield": true, dagger: false }, limitedUses: { slots: false } };
     expect(validatePcBuildSave({ ...save, build: { ...build, playChoices } }))
@@ -44,6 +55,15 @@ describe("PC sheet write decoding", () => {
   test.each([
     ["expectedRevision", { ...save, expectedRevision: undefined }],
     ["build.classes.0.hitDie", { ...save, build: { ...build, classes: [{ ...wizard, hitDie: 7 }] } }],
+    ["build.classes.0.rules.subclassSpellcasting.slotsByLevel", { ...save, build: {
+      ...build, classes: [{ ...wizard, rules: { subclassSpellcasting: { progression: "custom", preparation: "known" } } }],
+    } }],
+    ["build.classes.0.rules.spellcasting.multiclassWeight", { ...save, build: { ...build, classes: [{
+      ...wizard, rules: { spellcasting: { progression: "custom", preparation: "known", slotsByLevel: [[1]], multiclassWeight: 100 } },
+    }] } }],
+    ["build.pools.0.scaling.table", { ...save, build: { ...build, pools: [{
+      id: "ward", label: "Ward", source: { name: "Ward" }, capacity: 1, recovery: [], scaling: { kind: "table", by: "classLevel", table: [] },
+    }] } }],
     ["build.classes.0.id", { ...save, build: { ...build, classes: [{ ...wizard, id: 17 }] } }],
     ["build.proficiencyOverride", { ...save, build: { ...build, proficiencyOverride: -500 } }],
     ["build.armor.manual", { ...save, build: { ...build, armor: { options: [], manual: -1_000_000_000 } } }],
@@ -71,6 +91,7 @@ describe("PC sheet write decoding", () => {
     { kind: "rest", expected, rest: { kind: "long", completed: false, completedShortRest: {
       hitDice: [{ poolId: "hd:wizard", roll: 6 }], recoveries: [{ poolId: "ward", amount: 1, conditionMet: true }],
     } } },
+    { kind: "rest", expected, rest: { kind: "long", completed: true, dawn: true } },
     { kind: "cast", expected, sourceId: "book", spellId: "spell", payment: { kind: "slot", poolId: "slot:2" } },
     { kind: "setCharges", expected: { inventory: 5 }, rowId: "r-copy", current: 0 },
   ])("accepts a complete $kind command with its revisions", body => {
@@ -84,7 +105,7 @@ describe("PC sheet write decoding", () => {
     ["expected.inventory", { kind: "setCharges", rowId: "r-copy", current: 1, expected: { inventory: "1" } }],
     ["rest.kind", { kind: "rest", expected, rest: { kind: "nap", completed: true } }],
     ["rest.hitDice.0.roll", { kind: "rest", expected, rest: {
-      kind: "short", completed: true, hitDice: [{ poolId: "hd:wizard", roll: 13 }],
+      kind: "short", completed: true, hitDice: [{ poolId: "hd:wizard", roll: 21 }],
     } }],
     ["conditions.0.id", { kind: "setConditions", expected, conditions: [{ id: 7, name: "Mage Armor" }] }],
     ["conditions.0.expiresOn", { kind: "setConditions", expected, conditions: [{ id: "x", name: "Mage Armor", expiresOn: "nap" }] }],

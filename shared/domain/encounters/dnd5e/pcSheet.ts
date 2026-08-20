@@ -1,9 +1,10 @@
 import type {
   PcAbility, PcAttack, PcBuild, PcCalculatedModifier, PcCalculatedSheet, PcClass, PcCoin, PcCondition,
   PcFeature, PcFieldIssue, PcInventoryRow, PcModifierInput, PcPlayState,
-  PcPoolId, PcPoolView, PcRank, PcRevisions, PcRulesClass, PcSheet, PcSheetContext, PcSkill, PcSpellSource, PcSpellView,
+  PcPoolDefinition, PcPoolId, PcPoolView, PcRank, PcRevisions, PcSheet, PcSheetContext, PcSkill, PcSpellSource, PcSpellView,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
+import { classCasting, hasArcaneRecovery, pcRulesClass, PC_HIT_DICE, poolCapacity, spellcastingSlots } from "./pcClassRules.js";
 import { ABILITY_KEYS } from "./playerCharacter.js";
 
 export const PC_SHEET_VERSION = 1;
@@ -31,56 +32,8 @@ export const PC_SKILL_ABILITIES: Readonly<Record<PcSkill, PcAbility>> = {
   religion: "int", "sleight of hand": "dex", stealth: "dex", survival: "wis",
 };
 
-// The 2024 multiclass table, indexed by effective caster level.
-const SPELL_SLOTS: readonly (readonly number[])[] = [
-  [], [2], [3], [4, 2], [4, 3], [4, 3, 2], [4, 3, 3], [4, 3, 3, 1],
-  [4, 3, 3, 2], [4, 3, 3, 3, 1], [4, 3, 3, 3, 2], [4, 3, 3, 3, 2, 1],
-  [4, 3, 3, 3, 2, 1], [4, 3, 3, 3, 2, 1, 1], [4, 3, 3, 3, 2, 1, 1],
-  [4, 3, 3, 3, 2, 1, 1, 1], [4, 3, 3, 3, 2, 1, 1, 1],
-  [4, 3, 3, 3, 2, 1, 1, 1, 1], [4, 3, 3, 3, 3, 1, 1, 1, 1],
-  [4, 3, 3, 3, 3, 2, 1, 1, 1], [4, 3, 3, 3, 3, 2, 2, 1, 1],
-];
-
-
-const BARD_PREPARATION = [4, 5, 6, 7, 9, 10, 11, 12, 14, 15, 16, 16, 17, 17, 18, 18, 19, 20, 21, 22];
-const HALF_CASTER_PREPARATION = [2, 3, 4, 5, 6, 6, 7, 7, 9, 9, 10, 10, 11, 11, 12, 12, 14, 14, 15, 15];
-const THIRD_CASTER_PREPARATION = [0, 0, 3, 4, 4, 4, 5, 6, 6, 7, 8, 8, 9, 10, 10, 11, 11, 11, 12, 13];
-const CLASS_PREPARATION: Partial<Record<PcRulesClass, readonly number[]>> = {
-  bard: BARD_PREPARATION,
-  cleric: BARD_PREPARATION,
-  druid: BARD_PREPARATION,
-  paladin: HALF_CASTER_PREPARATION,
-  ranger: HALF_CASTER_PREPARATION,
-  sorcerer: [2, 4, ...BARD_PREPARATION.slice(2)],
-  warlock: [2, 3, 4, 5, 6, 7, 8, 9, 10, 10, 11, 11, 12, 12, 13, 13, 14, 14, 15, 15],
-  wizard: [...BARD_PREPARATION.slice(0, 13), 18, 19, 21, 22, 23, 24, 25],
-};
-const CLASS_CASTING_ABILITY: Partial<Record<PcRulesClass, PcAbility>> = {
-  bard: "cha", cleric: "wis", druid: "wis", paladin: "cha", ranger: "wis", sorcerer: "cha", warlock: "cha", wizard: "int",
-};
-
-function rulesClass(entry: PcClass): PcRulesClass {
-  const name = entry.origin.name.trim().toLowerCase();
-  return entry.rulesClass ?? (Object.hasOwn(CLASS_CASTING_ABILITY, name) || name === "fighter" || name === "rogue"
-    ? name as PcRulesClass : "custom");
-}
-
-function progression(entry: PcClass): NonNullable<PcClass["spellcasting"]> {
-  if (entry.spellcasting !== undefined) return entry.spellcasting;
-  const kind = rulesClass(entry);
-  if (kind === "paladin" || kind === "ranger") return "half";
-  if (kind === "warlock") return "pact";
-  const subclass = entry.subclass?.name.trim().toLowerCase();
-  if ((kind === "fighter" && subclass === "eldritch knight") || (kind === "rogue" && subclass === "arcane trickster")) return "third";
-  return Object.hasOwn(CLASS_CASTING_ABILITY, kind) ? "full" : "none";
-}
-
-function preparationLimit(source: PcSpellSource, entry: PcClass | undefined): number | undefined {
-  if (source.preparedLimit !== undefined || !entry) return source.preparedLimit;
-  const casting = progression(entry);
-  if (casting === "none") return 0;
-  const defaults = casting === "third" ? THIRD_CASTER_PREPARATION : CLASS_PREPARATION[rulesClass(entry)];
-  return (entry.preparedByLevel ?? defaults)?.[entry.level - 1];
+function preparationLimit(source: PcSpellSource, entry: PcClass | undefined, modifiers: Record<PcAbility, number>): number | undefined {
+  return source.preparedLimit ?? (entry && classCasting(entry).preparedLimit(modifiers));
 }
 
 export function initialPcBuild(entity: DnD5eEntityDetails): PcBuild {
@@ -124,6 +77,12 @@ export function pcPoolSpent(spent: PcPlayState["spent"], id: PcPoolId): number {
   return Object.hasOwn(spent, id) ? spent[id] ?? 0 : 0;
 }
 
+/** Spent uses as the sheet counts them: a scaled pool whose maximum shrank is fully spent, not overspent. */
+export function pcPoolUsed(spent: PcPlayState["spent"], pool: Pick<PcPoolView, "id" | "capacity" | "scaling">): number {
+  const count = pcPoolSpent(spent, pool.id);
+  return pool.scaling ? Math.min(count, pool.capacity) : count;
+}
+
 function modifier(score: number): number {
   return Math.floor((score - 10) / 2);
 }
@@ -149,69 +108,38 @@ export function calculatePcModifier(
   };
 }
 
-function multiclassContribution(entry: PcClass): number {
-  switch (progression(entry)) {
-    case "full": return entry.level;
-    case "half": return Math.ceil(entry.level / 2);
-    case "third": return Math.floor(entry.level / 3);
-    default: return 0;
-  }
-}
-
-function singleClassCasterLevel(entry: PcClass): number {
-  // EK and AT first get Spellcasting at level 3. Their single-class progression is
-  // ahead of their rounded-down contribution when combined with another Spellcasting class.
-  return progression(entry) === "third" && entry.level >= 3
-    ? Math.ceil(entry.level / 3)
-    : multiclassContribution(entry);
-}
-
-function pactLevel(level: number): number {
-  return Math.min(5, Math.ceil(level / 2));
-}
-
-function pactCapacity(level: number): number {
-  if (level >= 17) return 4;
-  if (level >= 11) return 3;
-  return level >= 2 ? 2 : 1;
-}
-
-function maximumClassSpellLevel(entry: PcClass): number {
-  return progression(entry) === "pact"
-    ? pactLevel(entry.level)
-    : (SPELL_SLOTS[singleClassCasterLevel(entry)]?.length ?? 0);
-}
-
-function buildPools(build: PcBuild): { pools: Omit<PcPoolView, "spent" | "current">[]; effectiveCasterLevel: number } {
-  const pools: Omit<PcPoolView, "spent" | "current">[] = build.pools.map(pool => ({ ...pool, kind: "manual" }));
-  const spellcasters = build.classes.filter(entry => multiclassContribution(entry) > 0);
-  const effectiveCasterLevel = spellcasters.length === 1
-    ? singleClassCasterLevel(spellcasters[0])
-    : spellcasters.reduce((sum, entry) => sum + multiclassContribution(entry), 0);
+function buildPools(
+  build: PcBuild, manualCapacity: (pool: PcPoolDefinition) => number = pool => pool.capacity,
+): { pools: Omit<PcPoolView, "spent" | "current">[]; effectiveCasterLevel: number } {
+  const pools: Omit<PcPoolView, "spent" | "current">[] = build.pools
+    .map(pool => ({ ...pool, capacity: manualCapacity(pool), kind: "manual" }));
   const long = [{ on: "long", kind: "all" }] as const;
   for (const entry of build.classes) {
     pools.push({
       id: `hd:${entry.id}`, label: `${entry.origin.name} d${entry.hitDie}`, kind: "hitDie",
       capacity: entry.level, die: entry.hitDie, classId: entry.id, source: entry.origin, recovery: [...long],
     });
-    if (progression(entry) === "pact") {
-      const slotLevel = pactLevel(entry.level);
+    const { pact } = classCasting(entry);
+    if (pact && pact.slots > 0) {
       pools.push({
-        id: `pact:${entry.id}`, label: `Pact Magic (level ${slotLevel})`, kind: "pact", slotLevel,
-        capacity: pactCapacity(entry.level), classId: entry.id, source: entry.origin, recovery: [{ on: "short", kind: "all" }, ...long],
+        id: `pact:${entry.id}`, label: `Pact Magic (level ${pact.slotLevel})`, kind: "pact", slotLevel: pact.slotLevel,
+        capacity: pact.slots, classId: entry.id, source: entry.origin, recovery: [{ on: "short", kind: "all" }, ...long],
       });
     }
   }
 
-  const slotSource = spellcasters.length === 1 ? spellcasters[0].origin : { name: "Spellcasting" };
-  (SPELL_SLOTS[effectiveCasterLevel] ?? []).forEach((capacity, index) => pools.push({
-    id: `slot:${index + 1}`, label: `Level ${index + 1} spell slots`, kind: "slot",
-    slotLevel: index + 1, capacity, source: slotSource, recovery: [...long],
-  }));
+  const { slots, only, effectiveCasterLevel } = spellcastingSlots(build.classes);
+  slots.forEach((capacity, index) => {
+    // A custom table can skip spell levels.
+    if (capacity > 0) pools.push({
+      id: `slot:${index + 1}`, label: `Level ${index + 1} spell slots`, kind: "slot",
+      slotLevel: index + 1, capacity, source: only?.origin ?? { name: "Spellcasting" }, recovery: [...long],
+    });
+  });
 
   // Acquired features remain displayable even when rules also supply a built-in tracker.
   for (const entry of build.classes) {
-    if (progression(entry) === "full" && rulesClass(entry) === "wizard") {
+    if (hasArcaneRecovery(entry)) {
       pools.push({
         id: `arcane-recovery:${entry.id}`, label: "Arcane Recovery", kind: "arcaneRecovery",
         capacity: 1, classId: entry.id, source: entry.origin, recovery: [...long],
@@ -222,24 +150,25 @@ function buildPools(build: PcBuild): { pools: Omit<PcPoolView, "spent" | "curren
 }
 
 function sourceSpellLevel(entry: PcClass | undefined): number {
-  if (!entry) return 9;
-  return maximumClassSpellLevel(entry) || -1;
+  return entry ? classCasting(entry).maxSpellLevel : 9;
 }
 
 function spellViews(build: PcBuild, play: PcPlayState, modifiers: Record<PcAbility, number>, proficiency: number): PcSpellView[] {
   return build.spellSources.flatMap(source => {
     const entry = build.classes.find(candidate => candidate.id === source.classId);
     const maxLevel = sourceSpellLevel(entry);
+    const casting = entry && classCasting(entry);
     return source.spells.map(spell => {
-      const classAbility = entry ? CLASS_CASTING_ABILITY[rulesClass(entry)] ?? (progression(entry) === "third" ? "int" : undefined) : undefined;
-      const ability = spell.ability ?? source.ability ?? classAbility;
+      const ability = spell.ability ?? source.ability ?? casting?.ability;
       const abilityModifier = ability === undefined ? undefined : modifiers[ability];
       const base = abilityModifier === undefined ? undefined : abilityModifier + proficiency;
       // Class preparation caps do not limit separate feature/item access like Mystic Arcanum.
       const eligible = spell.level <= maxLevel;
+      // A known caster's book entries and slotless extras are not spells known.
+      const known = casting?.knowsSpells && spell.availability === "learned" && !spell.inSpellbook && spell.withSlot !== false;
       return {
         ...spell, sourceId: source.id, ability, abilityModifier, proficiency, eligible,
-        prepared: eligible && (spell.level === 0 || spell.availability === "alwaysPrepared"
+        prepared: eligible && (spell.level === 0 || spell.availability === "alwaysPrepared" || known === true
           || (spell.availability === "preparable" && play.preparedSpellIds.includes(spell.id))),
         canPrepare: eligible && spell.level > 0 && spell.availability === "preparable",
         attack: spell.attackOverride ?? source.attackOverride ?? base,
@@ -312,7 +241,7 @@ export function calculatePcSheet(
   ])) as PcCalculatedSheet["abilities"];
   const oldSkills = splitLegacyTotals(entity.skills, Object.keys(PC_SKILL_ABILITIES));
   const oldSaves = splitLegacyTotals(entity.saves, ABILITY_KEYS);
-  const jack = build.jackOfAllTrades ?? build.classes.some(entry => entry.level >= 2 && rulesClass(entry) === "bard");
+  const jack = build.jackOfAllTrades ?? build.classes.some(entry => entry.level >= 2 && pcRulesClass(entry) === "bard");
   const totalFor = (ability: PcAbility, old: string | undefined, input?: PcModifierInput, rank?: PcRank) =>
     calculatePcModifier(ability, entity.abilityScores[ability], proficiency,
       { totalOverride: old, ...input }, rank);
@@ -340,13 +269,17 @@ export function calculatePcSheet(
   const spells = spellViews(build, play, modifiers, proficiency);
   const spellPreparation = build.spellSources.map(source => {
     const entry = build.classes.find(candidate => candidate.id === source.classId);
+    const casting = entry && classCasting(entry);
     return {
       sourceId: source.id, maxLevel: sourceSpellLevel(entry),
-      limit: preparationLimit(source, entry),
-      count: spells.filter(spell => spell.sourceId === source.id && spell.canPrepare && spell.prepared).length,
+      limit: preparationLimit(source, entry, modifiers),
+      count: spells.filter(spell => spell.sourceId === source.id && spell.level > 0
+        && spell.prepared && spell.availability !== "alwaysPrepared").length,
+      cantripLimit: casting?.cantripLimit,
+      ...(casting?.knowsSpells ? { known: true as const } : {}),
     };
   });
-  const { pools, effectiveCasterLevel } = buildPools(build);
+  const { pools, effectiveCasterLevel } = buildPools(build, pool => poolCapacity(pool, { classes: build.classes, characterLevel: level, proficiency, modifiers }));
   const limit = build.attunementLimit ?? PC_LIMITS.attunement;
   const used = items.filter(item => item.copy?.attuned).length;
   return {
@@ -358,7 +291,7 @@ export function calculatePcSheet(
     attacks: deriveAttacks(build.attacks, modifiers, proficiency, spells, cantripMultiplier),
     cantripMultiplier, spells, spellPreparation, effectiveCasterLevel,
     pools: pools.map(pool => {
-      const spent = pcPoolSpent(play.spent, pool.id);
+      const spent = pcPoolUsed(play.spent, pool);
       return { ...pool, spent, current: Math.max(0, pool.capacity - spent) };
     }),
     copperValue: (Object.keys(PC_COIN_VALUES) as PcCoin[])
@@ -455,11 +388,15 @@ export function validatePcBuild(build: PcBuild): PcFieldIssue[] {
   }
 
   for (const entry of build.classes) {
-    if (![6, 8, 10, 12].includes(entry.hitDie)) issue("classes.hitDie", "Expected a d6, d8, d10 or d12.");
+    if (!PC_HIT_DICE.includes(entry.hitDie)) issue("classes.hitDie", "Expected a d4, d6, d8, d10, d12 or d20.");
     if (entry.preparedByLevel?.some(limit => !isPcInteger(limit))) issue("classes.preparedByLevel", "Invalid preparation table.");
   }
   for (const pool of build.pools) {
     if (!isPcInteger(pool.capacity) || !isPcManualPoolId(pool.id)) issue("pools", "Invalid manual pool ID or capacity.");
+    const { scaling } = pool;
+    if (scaling && (scaling.classId === undefined ? "by" in scaling && scaling.by === "classLevel" : !classes.has(scaling.classId))) {
+      issue("pools.scaling.classId", "Uses that scale with a class level need one of the character's classes.");
+    }
     if (pool.recovery.some(rule => (rule.kind === "fixed" || rule.kind === "choice") && !isPcInteger(rule.amount, 1))) {
       issue("pools.recovery", "Recovery amounts must be positive bounded integers.");
     }
