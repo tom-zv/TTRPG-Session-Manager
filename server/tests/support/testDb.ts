@@ -52,9 +52,10 @@ export async function loadSchema(): Promise<void> {
   }
 }
 
-// INSERTs in the create scripts seed core.systems (dnd5e), dnd5e.damage_types
-// (the 13 standard types) and audio.folders (IDs 1-5). Preserve those rows only.
-const seedTables = new Set(['core.systems', 'dnd5e.damage_types', 'audio.folders']);
+// Preserve the create scripts' seeds when resetting data created by tests.
+const seedTables = new Set([
+  'core.systems', 'dnd5e.damage_types', 'dnd5e.sources', 'dnd5e.vocabulary_terms', 'audio.folders',
+]);
 
 export async function resetData(): Promise<void> {
   await assertTestDatabase();
@@ -73,6 +74,8 @@ export async function resetData(): Promise<void> {
       }
       await connection.query("DELETE FROM core.systems WHERE name <> 'dnd5e'");
       await connection.query("DELETE FROM dnd5e.damage_types WHERE name NOT IN ('acid', 'bludgeoning', 'cold', 'fire', 'force', 'lightning', 'necrotic', 'piercing', 'poison', 'psychic', 'radiant', 'slashing', 'thunder')");
+      await connection.query("DELETE FROM dnd5e.sources WHERE kind = 'homebrew' AND code <> 'homebrew'");
+      await connection.query("DELETE FROM dnd5e.vocabulary_terms WHERE built_in = 0");
       await connection.query('DELETE FROM audio.folders WHERE id NOT IN (1, 2, 3, 4, 5)');
     } finally {
       await connection.query('SET FOREIGN_KEY_CHECKS = 1');

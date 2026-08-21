@@ -1,0 +1,112 @@
+import mysql, { type RowDataPacket } from "mysql2/promise";
+import type { Dnd5eSource, VocabularyKind, VocabularyTerm } from "shared/DTO/dnd5eLibrary/types.js";
+import { dnd5ePool, type SqlExecutor } from "src/db.js";
+
+interface SourceRow extends RowDataPacket, Omit<Dnd5eSource, "createdAt"> {
+  created_at: Date;
+}
+
+interface TermRow extends RowDataPacket, Omit<VocabularyTerm, "builtIn"> {
+  built_in: number;
+}
+
+function sourceDto(row: SourceRow): Dnd5eSource {
+  const { code, name, kind, edition, created_at } = row;
+  return { code, name, kind, edition, createdAt: created_at.toISOString() };
+}
+
+function termDto(row: TermRow): VocabularyTerm {
+  const { kind, code, label, built_in, position } = row;
+  return { kind, code, label, builtIn: Boolean(built_in), position };
+}
+
+const sourceColumns = "code, name, kind, edition, created_at";
+const termColumns = "kind, code, label, built_in, position";
+
+export async function listSources(): Promise<Dnd5eSource[]> {
+  const [rows] = await dnd5ePool.execute<SourceRow[]>(`SELECT ${sourceColumns} FROM dnd5e.sources ORDER BY name, code`);
+  return rows.map(sourceDto);
+}
+
+export async function listTerms(): Promise<VocabularyTerm[]> {
+  const [rows] = await dnd5ePool.execute<TermRow[]>(
+    `SELECT ${termColumns} FROM dnd5e.vocabulary_terms ORDER BY kind, built_in DESC, position, code`,
+  );
+  return rows.map(termDto);
+}
+
+export async function findSource(executor: SqlExecutor, code: string, lock = false): Promise<Dnd5eSource | null> {
+  const [rows] = await executor.execute<SourceRow[]>(
+    `SELECT ${sourceColumns} FROM dnd5e.sources WHERE code = ?${lock ? " FOR UPDATE" : ""}`, [code],
+  );
+  return rows[0] ? sourceDto(rows[0]) : null;
+}
+
+export async function findTerm(
+  executor: SqlExecutor, kind: VocabularyKind, code: string, lock = false,
+): Promise<VocabularyTerm | null> {
+  const [rows] = await executor.execute<TermRow[]>(
+    `SELECT ${termColumns} FROM dnd5e.vocabulary_terms WHERE kind = ? AND code = ?${lock ? " FOR UPDATE" : ""}`,
+    [kind, code],
+  );
+  return rows[0] ? termDto(rows[0]) : null;
+}
+
+export async function insertSource(
+  executor: SqlExecutor, code: string, name: string, edition: Dnd5eSource["edition"],
+): Promise<void> {
+  await executor.execute(
+    "INSERT INTO dnd5e.sources (code, name, kind, edition) VALUES (?, ?, 'homebrew', ?)", [code, name, edition],
+  );
+}
+
+export async function insertSourceIfMissing(executor: SqlExecutor, code: string): Promise<void> {
+  await executor.execute(
+    `INSERT INTO dnd5e.sources (code, name, kind) VALUES (?, ?, 'homebrew')
+     ON DUPLICATE KEY UPDATE code = code`, [code, code],
+  );
+}
+
+export async function insertTerm(
+  executor: SqlExecutor, term: Pick<VocabularyTerm, "kind" | "code" | "label" | "position">,
+): Promise<void> {
+  await executor.execute(
+    "INSERT INTO dnd5e.vocabulary_terms (kind, code, label, position) VALUES (?, ?, ?, ?)",
+    [term.kind, term.code, term.label, term.position],
+  );
+}
+
+export async function updateSource(executor: SqlExecutor, oldCode: string, source: Dnd5eSource): Promise<void> {
+  await executor.execute(
+    "UPDATE dnd5e.sources SET code = ?, name = ?, edition = ? WHERE code = ?",
+    [source.code, source.name, source.edition, oldCode],
+  );
+}
+
+export async function updateTerm(executor: SqlExecutor, oldCode: string, term: VocabularyTerm): Promise<void> {
+  await executor.execute(
+    "UPDATE dnd5e.vocabulary_terms SET code = ?, label = ?, position = ? WHERE kind = ? AND code = ?",
+    [term.code, term.label, term.position, term.kind, oldCode],
+  );
+}
+
+export async function deleteSource(executor: SqlExecutor, code: string): Promise<void> {
+  await executor.execute("DELETE FROM dnd5e.sources WHERE code = ?", [code]);
+}
+
+export async function deleteTerm(executor: SqlExecutor, kind: VocabularyKind, code: string): Promise<void> {
+  await executor.execute("DELETE FROM dnd5e.vocabulary_terms WHERE kind = ? AND code = ?", [kind, code]);
+}
+
+export type UsageColumn = readonly [table: string, column: string];
+
+export async function countUsage(executor: SqlExecutor, code: string, columns: readonly UsageColumn[]): Promise<number> {
+  if (columns.length === 0) return 0;
+  const counts = columns.map(([table, column]) =>
+    `(SELECT COUNT(*) FROM ${mysql.escapeId(table)} WHERE ${mysql.escapeId(column)} COLLATE utf8mb4_0900_as_ci = ?)`,
+  );
+  const [rows] = await executor.execute<(RowDataPacket & { count: number })[]>(
+    `SELECT ${counts.join(" + ")} AS count`, columns.map(() => code),
+  );
+  return Number(rows[0].count);
+}

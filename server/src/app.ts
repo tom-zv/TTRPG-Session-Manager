@@ -10,6 +10,7 @@ import entityRoutes from './api/encounter/entities/entityRoutes.js';
 import spellRoutes from './api/encounter/spells/spellRoutes.js';
 import itemRoutes from './api/encounter/items/itemRoutes.js';
 import pcCatalogRoutes from './api/pcCatalog/pcCatalogRoutes.js';
+import { sourceRoutes, vocabularyRoutes } from './api/dnd5eLibrary/dnd5eLibraryRoutes.js';
 import { HttpError } from './api/HttpErrors.js';
 import { INVENTORY_LIMITS } from 'shared/domain/encounters/dnd5e/inventory.js';
 import encounterRoutes from './api/encounter/encounters/encounterRoutes.js';
@@ -96,6 +97,8 @@ export function createApp() {
   // Notes parse their own bodies after the GM check, so they come before the app-wide parsers.
   app.use('/api/notes', notesRoutes);
   app.use('/api/dnd5e/pc-options', pcCatalogRoutes);
+  app.use('/api/dnd5e/sources', sourceRoutes);
+  app.use('/api/dnd5e/vocabulary', vocabularyRoutes);
   app.use(express.json());
   app.use(express.urlencoded({ extended: true }));
 
