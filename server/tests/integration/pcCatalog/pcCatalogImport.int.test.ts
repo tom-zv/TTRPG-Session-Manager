@@ -77,9 +77,14 @@ async function links(id: number) {
 
 async function homebrew(name: string, campaignId: number | null, content = emptyContent) {
   const [result] = await dnd5ePool.execute<ResultSetHeader>(
-    "INSERT INTO dnd5e.pc_catalog_options (kind, name, families, search_text, content, campaign_id) VALUES ('feat', ?, '[]', '', ?, ?)",
-    [name, content, campaignId],
+    "INSERT INTO dnd5e.pc_catalog_options (kind, name, families, search_text, content, availability) VALUES ('feat', ?, '[]', '', ?, ?)",
+    [name, content, campaignId === null ? "all" : "listed"],
   );
+  if (campaignId !== null) {
+    await dnd5ePool.execute(
+      "INSERT INTO dnd5e.pc_catalog_campaigns (option_id, campaign_id, is_hidden) VALUES (?, ?, 0)", [result.insertId, campaignId],
+    );
+  }
   return result.insertId;
 }
 
@@ -187,6 +192,18 @@ describe("PC catalog import CLI", () => {
     expect((await links(fighter.id)).map(link => link.target_key)).toEqual(previousLinks.map(link => link.target_key).reverse());
   }, 30_000);
 });
+
+test("a re-import that only adds a link to a missing option stores it", async () => {
+  await cli();
+  const fighter = await option("class:fighter|xphb");
+  const prior = await links(fighter.id);
+  const changed = pcCatalogFixtures();
+  changed.fighter.class[0].classFeatures.push("Action Surge|Fighter|XPHB|20");
+  await cli([], changed);
+  expect(await links(fighter.id)).toEqual([...prior, {
+    position: prior.length, relation: "progression", target_key: "classFeature:action surge|fighter|xphb|20|xphb", target_id: null,
+  }]);
+}, 30_000);
 
 describe("PC option assignment lookup", () => {
   test("keeps pending reference text and offers only resolved, visible choices", async () => {

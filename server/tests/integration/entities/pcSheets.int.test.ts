@@ -22,15 +22,21 @@ const wizard = (build: PcBuild, level = 3): PcBuild => ({
   ...build, startingClassId: WIZARD, classes: [{ id: WIZARD, origin: { name: 'Wizard' }, level, hitDie: 6 }],
 });
 
+async function listOption(id: number, campaignId: number, hidden = false) {
+  await dnd5ePool.execute("UPDATE dnd5e.pc_catalog_options SET availability = 'listed' WHERE id = ?", [id]);
+  await dnd5ePool.execute('INSERT INTO dnd5e.pc_catalog_campaigns (option_id, campaign_id, is_hidden) VALUES (?, ?, ?)', [id, campaignId, hidden]);
+}
+
 async function catalogOption(
   kind: string, name: string, options: { hidden?: boolean; campaignId?: number; text?: string; choices?: unknown[]; families?: string[] } = {},
 ) {
   const content = JSON.stringify({ sections: [{ text: options.text ?? `${name} rules.` }], metadata: {}, choices: options.choices ?? [] });
   const [result] = await dnd5ePool.execute<ResultSetHeader>(
-    `INSERT INTO dnd5e.pc_catalog_options (kind, name, source, families, search_text, content, campaign_id, is_hidden)
+    `INSERT INTO dnd5e.pc_catalog_options (kind, name, source, families, search_text, content, availability, is_hidden)
      VALUES (?, ?, 'HB', ?, '', ?, ?, ?)`,
-    [kind, name, JSON.stringify(options.families ?? []), content, options.campaignId ?? null, options.hidden ? 1 : 0],
+    [kind, name, JSON.stringify(options.families ?? []), content, options.campaignId ? 'listed' : 'all', options.hidden ? 1 : 0],
   );
+  if (options.campaignId) await listOption(result.insertId, options.campaignId, options.hidden);
   return result.insertId;
 }
 
@@ -477,7 +483,7 @@ describe('acquired catalog and spell links follow the viewer\'s campaign scope',
 
     // Hidden (class, Tough, the spell in this campaign), moved to another campaign (Magic Origin), deleted (Sage).
     await dnd5ePool.execute('UPDATE dnd5e.pc_catalog_options SET is_hidden = 1 WHERE id IN (?, ?)', [classOption, tough]);
-    await dnd5ePool.execute('UPDATE dnd5e.pc_catalog_options SET campaign_id = ? WHERE id = ?', [elsewhere.id, origin]);
+    await listOption(origin, elsewhere.id);
     await dnd5ePool.execute('DELETE FROM dnd5e.pc_catalog_options WHERE id = ?', [background]);
     await asToken(http.put(`/api/dnd5e/spells/${spell.id}/visibility?campaignId=${campaign.id}`), gm.token)
       .send({ scope: 'campaign', hidden: true }).expect(200);

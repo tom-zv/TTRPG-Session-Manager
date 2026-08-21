@@ -1,7 +1,8 @@
 import type { NextFunction, Request, Response } from "express";
-import { PC_CATALOG_KINDS } from "shared/DTO/pcCatalog/types.js";
+import { PC_CATALOG_KINDS, PC_CATALOG_ORIGINS } from "shared/DTO/pcCatalog/types.js";
 import {
-  PC_CATALOG_LIMITS, validatePcCatalogCreate, validatePcCatalogOption, validatePcCatalogVisibility,
+  PC_CATALOG_LIMITS, validatePcCatalogCampaigns, validatePcCatalogCreate, validatePcCatalogDuplicate, validatePcCatalogOption,
+  validatePcCatalogVisibility,
 } from "shared/DTO/pcCatalog/validation.js";
 import type { WriteValidation } from "shared/domain/writeValidation.js";
 import { ValidationError } from "src/api/HttpErrors.js";
@@ -10,7 +11,7 @@ import pcCatalogService from "./pcCatalogService.js";
 import type { PcCatalogListQuery } from "./types.js";
 
 const limits = PC_CATALOG_LIMITS;
-const listKeys = ["campaignId", "q", "kind", "source", "edition", "family", "parentId", "level", "limit", "offset"];
+const listKeys = ["campaignId", "q", "kind", "source", "edition", "family", "parentId", "level", "origin", "limit", "offset"];
 
 function whole(value: unknown, field: string, min: number, max: number): number | undefined {
   if (value === undefined) return undefined;
@@ -57,6 +58,7 @@ function readListQuery({ query }: Request): PcCatalogListQuery {
     family: text(query.family, "family", limits.name),
     parentId: whole(query.parentId, "parentId", 1, limits.id),
     level: whole(query.level, "level", 1, limits.level),
+    origin: oneOf(query.origin, "origin", PC_CATALOG_ORIGINS),
     limit: whole(query.limit, "limit", 1, limits.pageSize) ?? limits.defaultPageSize,
     offset: whole(query.offset, "offset", 0, limits.offset) ?? 0,
   };
@@ -97,9 +99,51 @@ async function replaceOption(req: Request, res: Response, next: NextFunction) {
 async function setVisibility(req: Request, res: Response, next: NextFunction) {
   try {
     const scope = await viewer(req);
-    const { hidden } = checked(validatePcCatalogVisibility(req.body));
-    res.json(await pcCatalogService.setVisibility(scope, idOf(req), hidden));
+    res.json(await pcCatalogService.setVisibility(scope, idOf(req), checked(validatePcCatalogVisibility(req.body))));
   } catch (error) { next(error); }
 }
 
-export default { listOptions, getOption, createOption, replaceOption, setVisibility };
+async function getOfficial(req: Request, res: Response, next: NextFunction) {
+  try {
+    res.json(await pcCatalogService.getOfficial(await viewer(req), idOf(req)));
+  } catch (error) { next(error); }
+}
+
+async function resetOption(req: Request, res: Response, next: NextFunction) {
+  try {
+    res.json(await pcCatalogService.resetOption(await viewer(req), idOf(req)));
+  } catch (error) { next(error); }
+}
+
+async function duplicateOption(req: Request, res: Response, next: NextFunction) {
+  try {
+    const scope = await viewer(req);
+    res.status(201).json(await pcCatalogService.duplicateOption(scope, idOf(req), checked(validatePcCatalogDuplicate(req.body === undefined ? {} : req.body))));
+  } catch (error) { next(error); }
+}
+
+async function deleteOption(req: Request, res: Response, next: NextFunction) {
+  try {
+    const scope = await viewer(req, ["campaignId", "cascade"]);
+    const cascade = oneOf(req.query.cascade, "cascade", ["1"] as const) !== undefined;
+    await pcCatalogService.deleteOption(scope, idOf(req), cascade);
+    res.status(204).end();
+  } catch (error) { next(error); }
+}
+
+async function getCampaigns(req: Request, res: Response, next: NextFunction) {
+  try {
+    res.json(await pcCatalogService.getCampaigns(await viewer(req), idOf(req)));
+  } catch (error) { next(error); }
+}
+
+async function setCampaigns(req: Request, res: Response, next: NextFunction) {
+  try {
+    const scope = await viewer(req);
+    res.json(await pcCatalogService.setCampaigns(scope, idOf(req), checked(validatePcCatalogCampaigns(req.body))));
+  } catch (error) { next(error); }
+}
+
+export default {
+  listOptions, getOption, createOption, replaceOption, getOfficial, resetOption, duplicateOption, deleteOption, setVisibility, getCampaigns, setCampaigns,
+};

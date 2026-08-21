@@ -1,4 +1,5 @@
 import type { PcAbility, PcRecoveryRule } from "../pcSheets/types.js";
+import type { CompendiumCampaigns, CompendiumGmState, CompendiumPlacement } from "shared/domain/compendiumScope.js";
 
 export const PC_CATALOG_KINDS = [
   "class", "subclass", "classFeature", "subclassFeature", "species", "lineage", "background", "feat", "optionalFeature",
@@ -6,7 +7,9 @@ export const PC_CATALOG_KINDS = [
 
 export type PcCatalogKind = typeof PC_CATALOG_KINDS[number];
 export type PcCatalogEdition = "2014" | "2024";
-export type PcCatalogOrigin = "imported" | "homebrew";
+export const PC_CATALOG_ORIGINS = ["imported", "edited", "homebrew"] as const;
+/** `edited`: an imported option changed in the app. */
+export type PcCatalogOrigin = typeof PC_CATALOG_ORIGINS[number];
 
 export interface PcCatalogOptionIdentity {
   id: number;
@@ -19,10 +22,16 @@ export interface PcCatalogOptionIdentity {
   families?: string[];
 }
 
+/** The option's campaigns and visibility as the read's campaign sees them. */
+export interface PcCatalogPlacement extends CompendiumGmState {
+  /** Null for an every-campaign option, else the campaign this read is in (`campaignIds` has them all). */
+  campaignId: number | null;
+}
+
 export interface PcCatalogOptionSummary extends PcCatalogOptionIdentity {
   parent?: PcCatalogOptionIdentity;
   /** Included for GM administration. */
-  placement?: { campaignId: number | null; hidden: boolean };
+  placement?: PcCatalogPlacement;
 }
 
 export interface PcCatalogSection {
@@ -180,10 +189,14 @@ export interface PcCatalogOptionDetail extends PcCatalogOptionSummary {
   choices: PcCatalogChoice[];
   references: PcCatalogReference[];
   /**
-   * GM-only, homebrew-only authoring copy. Send it unchanged as the `PUT /:id` body to keep every
+   * GM-only authoring copy. Send it unchanged as the `PUT /:id` body to keep every
    * guard, prerequisite branch, link and choice target. Player responses never include it.
    */
   authoring?: PcCatalogOptionAuthoring;
+  /** Rises whenever the option's rules, text or links change. */
+  revision?: number;
+  /** GM only: the option this one was duplicated from. */
+  derivedFromId?: number;
 }
 
 export interface PcCatalogAssignmentQuery {
@@ -200,6 +213,7 @@ export interface PcCatalogQuery {
   family?: string;
   parentId?: number;
   level?: number;
+  origin?: PcCatalogOrigin;
   limit?: number;
   offset?: number;
 }
@@ -215,11 +229,17 @@ type LinkedChoice = Extract<PcCatalogChoice, { options: PcCatalogOptionIdentity[
 
 export type PcCatalogChoiceInput =
   | Exclude<PcCatalogChoice, LinkedChoice>
-  | (Omit<LinkedChoice, "options"> & { optionIds: number[] });
+  | (Omit<LinkedChoice, "options"> & {
+      optionIds: number[];
+      /** Server-issued: choices whose option is not imported yet. Send them back unchanged. */
+      pendingKeys?: string[];
+    });
 
 export interface PcCatalogSectionInput extends PcCatalogSection {
   /** Hide this text when a linked option is outside the reader's visibility. */
   requiresOptionIds?: number[];
+  /** Server-issued: guards whose option is not imported yet. Send them back unchanged. */
+  requiresPendingKeys?: string[];
 }
 
 export interface PcCatalogReferenceInput {
@@ -256,10 +276,38 @@ export type PcCatalogOptionAuthoring = Omit<PcCatalogOptionInput, "description" 
   & Required<Pick<PcCatalogOptionInput, "sections" | "source" | "metadata" | "choices" | "references">>;
 
 export interface PcCatalogCreateInput extends PcCatalogOptionInput {
-  /** Defaults to the current campaign if supplied, otherwise global. */
-  placement?: "global" | "campaign";
+  /**
+   * Defaults to the current campaign if supplied, otherwise global. "global" and "campaign" start
+   * visible; the object form names the campaigns and the starting visibility.
+   */
+  placement?: "global" | "campaign" | CompendiumPlacement;
 }
 
+/** See CompendiumVisibilityInput. Without a scope it applies to the read's campaign, else the library. */
 export interface PcCatalogVisibilityInput {
-  hidden: boolean;
+  hidden: boolean | null;
+  scope?: "campaign" | "library";
+}
+
+/** `GET` and `PUT /:id/campaigns` (GM). See CompendiumCampaignsInput. */
+export interface PcCatalogCampaigns {
+  campaignIds: CompendiumCampaigns;
+}
+
+/** The option as the read's campaign sees it, or null once that campaign no longer has it. */
+export interface PcCatalogCampaignsResult {
+  option: PcCatalogOptionDetail | null;
+}
+
+/** `POST /:id/duplicate` (GM). The copy starts hidden, in the read's campaign or else the library. */
+export interface PcCatalogDuplicateInput {
+  /** Defaults to the original's name with "(copy)". */
+  name?: string;
+  /** Defaults to "homebrew". */
+  source?: string;
+}
+
+/** The 409 details of `DELETE /:id` without `?cascade=1` while other options belong to this one. */
+export interface PcCatalogDeleteConflict {
+  descendants: number;
 }

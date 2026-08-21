@@ -1,13 +1,16 @@
-import type { PoolConnection, ResultSetHeader, RowDataPacket } from "mysql2/promise";
+import type { PoolConnection, RowDataPacket } from "mysql2/promise";
 import type { PcCatalogPage } from "shared/DTO/pcCatalog/types.js";
 import { dnd5ePool } from "src/db.js";
-import { pcCatalogOptionVisibility, projectPcCatalogIdentity, type PcCatalogVisibility } from "src/services/pcCatalog/pcCatalogRepository.js";
-import type { PcCatalogIncomingLink, PcCatalogListQuery, PcCatalogListRow, PcCatalogStoredOption, PcCatalogWriteRow } from "./types.js";
+import {
+  insertPcCatalogCampaigns, pcCatalogOptionVisibility, pcCatalogOriginSql, pcCatalogPlacementSql, projectPcCatalogIdentity,
+  projectPcCatalogPlacement, type PcCatalogOfficial, type PcCatalogVisibility,
+} from "src/services/pcCatalog/pcCatalogRepository.js";
+import type { PcCatalogIncomingLink, PcCatalogListQuery, PcCatalogListRow, PcCatalogTargetRow, PcCatalogWriteRow } from "./types.js";
 
 function listConditions(query: PcCatalogListQuery) {
   const conditions: string[] = [];
   const params: Array<string | number> = [];
-  for (const field of ["kind", "source", "edition", "level"] as const) {
+  for (const field of ["kind", "source", "edition", "level", "origin"] as const) {
     const value = query[field];
     if (value === undefined) continue;
     conditions.push(`o.${field} = ?`);
@@ -64,15 +67,15 @@ export async function listOptions(scope: PcCatalogVisibility, query: PcCatalogLi
   const [rows] = await dnd5ePool.query<PcCatalogListRow[]>(
     `WITH visible_options AS (
         SELECT o.id, o.kind, o.name, o.source, o.edition, o.level, o.families, o.search_text, o.content,
-          o.import_key IS NOT NULL AS imported
+          ${pcCatalogOriginSql("o")} AS origin
         FROM dnd5e.pc_catalog_options o WHERE ${visibility.sql}
       ),
       matches AS (SELECT o.id, o.name FROM visible_options o ${filters.sql}),
       page_rows AS (SELECT id FROM matches ORDER BY name, id LIMIT ? OFFSET ?)
-    SELECT totals.total, o.id, o.kind, o.name, o.source, o.import_key IS NOT NULL AS imported,
-      o.edition, o.level, o.families, o.campaign_id, o.is_hidden,
+    SELECT totals.total, o.id, o.kind, o.name, o.source, ${pcCatalogOriginSql("o")} AS origin,
+      o.edition, o.level, o.families, ${pcCatalogPlacementSql("o")},
       (SELECT JSON_OBJECT('id', p.id, 'kind', p.kind, 'name', p.name, 'source', p.source,
-              'imported', p.imported, 'edition', p.edition, 'level', p.level, 'families', p.families)
+              'origin', p.origin, 'edition', p.edition, 'level', p.level, 'families', p.families)
        FROM dnd5e.pc_catalog_relations r
        JOIN visible_options p ON p.id = r.target_id AND p.kind = r.target_kind
        WHERE r.option_id = o.id AND r.relation = 'parent'
@@ -81,13 +84,13 @@ export async function listOptions(scope: PcCatalogVisibility, query: PcCatalogLi
     LEFT JOIN page_rows page ON TRUE
     LEFT JOIN dnd5e.pc_catalog_options o ON o.id = page.id
     ORDER BY o.name, o.id`,
-    [...visibility.params, ...filters.params, limit, offset],
+    [...visibility.params, ...filters.params, limit, offset, scope.campaignId],
   );
   return {
-    rows: rows.flatMap(({ id, parent, campaign_id, is_hidden, ...row }) => id === null ? [] : [{
+    rows: rows.flatMap(({ id, parent, ...row }) => id === null ? [] : [{
       ...projectPcCatalogIdentity({ id, ...row }),
       parent: parent ? projectPcCatalogIdentity(parent) : undefined,
-      placement: scope.includeHidden ? { campaignId: campaign_id, hidden: Boolean(is_hidden) } : undefined,
+      placement: scope.includeHidden ? projectPcCatalogPlacement(row, scope.campaignId) : undefined,
     }]),
     total: rows[0].total, limit, offset,
   };
@@ -100,18 +103,63 @@ export async function lockActiveCampaign(connection: PoolConnection, id: number)
   return rows.length > 0;
 }
 
-export async function lockOptions(
-  connection: PoolConnection, scope: PcCatalogVisibility, ids: number[], mode: "UPDATE" | "SHARE",
-): Promise<PcCatalogWriteRow[]> {
-  if (ids.length === 0) return [];
-  const visibility = pcCatalogOptionVisibility("o", scope);
+/** Locks an option the scope can write: live and available there. */
+export async function lockOption(connection: PoolConnection, scope: PcCatalogVisibility, id: number): Promise<PcCatalogWriteRow | undefined> {
+  const visibility = pcCatalogOptionVisibility("o", { ...scope, includeHidden: true });
   const [rows] = await connection.execute<PcCatalogWriteRow[]>(
-    `SELECT o.id, o.campaign_id, o.kind, o.import_key IS NOT NULL AS imported
-     FROM dnd5e.pc_catalog_options o WHERE o.id IN (${ids.map(() => "?").join(", ")}) AND ${visibility.sql}
-     ORDER BY o.id FOR ${mode}`,
-    [...ids, ...visibility.params],
+    `SELECT o.id, o.kind, o.availability, o.is_hidden, o.locally_edited, o.official
+     FROM dnd5e.pc_catalog_options o WHERE o.id = ? AND ${visibility.sql} FOR UPDATE`,
+    [id, ...visibility.params],
+  );
+  return rows[0];
+}
+
+/**
+ * Share-locks link targets, so none is deleted or changes kind while a link is written. `available`:
+ * live, and in every one of the given campaigns (null: every campaign).
+ */
+export async function lockTargets(connection: PoolConnection, ids: number[], campaignIds: number[] | null): Promise<PcCatalogTargetRow[]> {
+  if (ids.length === 0) return [];
+  const listed = campaignIds?.length ? `OR (
+    SELECT COUNT(*) FROM dnd5e.pc_catalog_campaigns c WHERE c.option_id = o.id AND c.campaign_id IN (${campaignIds.map(() => "?").join(", ")})
+  ) = ${campaignIds.length}` : "";
+  const [rows] = await connection.execute<PcCatalogTargetRow[]>(
+    `SELECT o.id, o.kind, o.deleted_at IS NOT NULL AS deleted, o.deleted_at IS NULL AND (o.availability = 'all' ${listed}) AS available
+     FROM dnd5e.pc_catalog_options o WHERE o.id IN (${ids.map(() => "?").join(", ")}) ORDER BY o.id FOR SHARE`,
+    [...campaignIds ?? [], ...ids],
   );
   return rows;
+}
+
+/** Locks the live options below `id` through parent links, level by level. */
+export async function lockDescendants(connection: PoolConnection, id: number): Promise<number[]> {
+  const found = new Set<number>([id]);
+  for (let parents = [id]; parents.length > 0;) {
+    const [rows] = await connection.execute<Array<RowDataPacket & { id: number }>>(
+      `SELECT o.id FROM dnd5e.pc_catalog_relations r JOIN dnd5e.pc_catalog_options o ON o.id = r.option_id
+       WHERE r.relation = 'parent' AND r.target_id IN (${parents.map(() => "?").join(", ")}) AND o.deleted_at IS NULL FOR UPDATE`,
+      parents,
+    );
+    parents = [...new Set(rows.map(row => row.id))].filter(child => !found.has(child));
+    for (const child of parents) found.add(child);
+  }
+  found.delete(id);
+  return [...found];
+}
+
+export async function softDeleteOptions(connection: PoolConnection, ids: number[]): Promise<void> {
+  await connection.execute(
+    `UPDATE dnd5e.pc_catalog_options SET deleted_at = CURRENT_TIMESTAMP WHERE id IN (${ids.map(() => "?").join(", ")})`, ids,
+  );
+}
+
+/** Undefined: no such option in scope. Null: the option has no official version. */
+export async function fetchOfficial(scope: PcCatalogVisibility, id: number): Promise<PcCatalogOfficial | null | undefined> {
+  const visibility = pcCatalogOptionVisibility("o", scope);
+  const [rows] = await dnd5ePool.execute<Array<RowDataPacket & { official: PcCatalogOfficial | null }>>(
+    `SELECT o.official FROM dnd5e.pc_catalog_options o WHERE o.id = ? AND ${visibility.sql}`, [id, ...visibility.params],
+  );
+  return rows[0]?.official;
 }
 
 export async function lockParents(connection: PoolConnection, id: number): Promise<number[]> {
@@ -122,51 +170,71 @@ export async function lockParents(connection: PoolConnection, id: number): Promi
   return rows.map(row => row.target_id);
 }
 
+/** Whether `ancestorId` is `id` or above it through parent links. */
+export async function isAtOrBelow(connection: PoolConnection, id: number, ancestorId: number): Promise<boolean> {
+  const visited = new Set<number>();
+  const pending = [id];
+  for (const current of pending) {
+    if (current === ancestorId) return true;
+    if (visited.has(current)) continue;
+    visited.add(current);
+    pending.push(...await lockParents(connection, current));
+  }
+  return false;
+}
+
+/**
+ * Links to this option from options that are not deleted. The subquery does not lock, so it looks
+ * for deleted owners: an owner too new for this transaction's snapshot still counts.
+ */
 export async function lockIncomingLinks(connection: PoolConnection, id: number): Promise<PcCatalogIncomingLink[]> {
   const [rows] = await connection.execute<PcCatalogIncomingLink[]>(
-    "SELECT option_id, relation FROM dnd5e.pc_catalog_relations WHERE target_id = ? FOR SHARE", [id],
+    `SELECT r.option_id, r.relation FROM dnd5e.pc_catalog_relations r
+     WHERE r.target_id = ? AND NOT EXISTS (
+       SELECT 1 FROM dnd5e.pc_catalog_options o WHERE o.id = r.option_id AND o.deleted_at IS NOT NULL
+     ) FOR SHARE`, [id],
   );
   return rows;
 }
 
-export async function saveOption(
-  connection: PoolConnection, option: PcCatalogStoredOption, campaignId: number | null, existingId?: number,
-): Promise<number> {
-  const { content, links } = option;
-  const searchText = [...content.sections, ...content.prerequisites ?? []]
-    .filter(section => !section.requires?.length)
-    .map(({ title, text }) => [title, text].filter(Boolean).join(" ")).join("\n");
-  const values = [
-    option.kind, option.name, option.source ?? "homebrew", option.edition ?? null, option.level ?? null,
-    JSON.stringify(option.families ?? []), searchText, JSON.stringify(content),
-  ];
-  let id = existingId;
-  if (id === undefined) {
-    const [result] = await connection.execute<ResultSetHeader>(
-      `INSERT INTO dnd5e.pc_catalog_options (kind, name, source, edition, level, families, search_text, content, campaign_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [...values, campaignId],
-    );
-    id = result.insertId;
-  } else {
-    await connection.execute(
-      `UPDATE dnd5e.pc_catalog_options SET kind = ?, name = ?, source = ?, edition = ?, level = ?, families = ?,
-        search_text = ?, content = ? WHERE id = ?`,
-      [...values, id],
-    );
-    await connection.execute("DELETE FROM dnd5e.pc_catalog_relations WHERE option_id = ?", [id]);
-  }
-  if (links.length) {
-    await connection.execute(
-      `INSERT INTO dnd5e.pc_catalog_relations (option_id, position, relation, target_kind, target_id, level, grants_subclass)
-       VALUES ${links.map(() => "(?, ?, ?, ?, ?, ?, ?)").join(", ")}`,
-      links.flatMap(({ relation, target, level, grantsSubclass }, position) =>
-        [id, position, relation, target.kind, target.id, level ?? null, grantsSubclass ? 1 : 0]),
-    );
-  }
-  return id;
+/** An option's campaign rows (overrides or its list), locked for a write. */
+export async function lockOptionCampaigns(connection: PoolConnection, id: number): Promise<Map<number, boolean>> {
+  const [rows] = await connection.execute<Array<RowDataPacket & { campaign_id: number; is_hidden: number }>>(
+    "SELECT campaign_id, is_hidden FROM dnd5e.pc_catalog_campaigns WHERE option_id = ? ORDER BY campaign_id FOR UPDATE", [id],
+  );
+  return new Map(rows.map(row => [row.campaign_id, Boolean(row.is_hidden)]));
 }
 
-export async function updateVisibility(connection: PoolConnection, id: number, hidden: boolean): Promise<void> {
+export async function replaceOptionCampaigns(
+  connection: PoolConnection, id: number, availability: "all" | "listed", rows: Array<{ campaignId: number; hidden: boolean }>,
+): Promise<void> {
+  await connection.execute("UPDATE dnd5e.pc_catalog_options SET availability = ? WHERE id = ?", [availability, id]);
+  await connection.execute("DELETE FROM dnd5e.pc_catalog_campaigns WHERE option_id = ?", [id]);
+  await insertPcCatalogCampaigns(connection, id, rows);
+}
+
+/** The campaigns that exist, share-locked so none is removed while a list is written. */
+export async function lockCampaigns(connection: PoolConnection, ids: number[]): Promise<number[]> {
+  const [rows] = await connection.execute<Array<RowDataPacket & { id: number }>>(
+    `SELECT id FROM core.campaigns WHERE id IN (${ids.map(() => "?").join(", ")}) FOR SHARE`, ids,
+  );
+  return rows.map(row => row.id);
+}
+
+/** The library default. */
+export async function setLibraryHidden(connection: PoolConnection, id: number, hidden: boolean): Promise<void> {
   await connection.execute("UPDATE dnd5e.pc_catalog_options SET is_hidden = ? WHERE id = ?", [hidden, id]);
+}
+
+/** The flag in one campaign: an 'all' option's override (null removes it), a listed option's own. */
+export async function setCampaignHidden(connection: PoolConnection, id: number, campaignId: number, hidden: boolean | null): Promise<void> {
+  if (hidden === null) {
+    await connection.execute("DELETE FROM dnd5e.pc_catalog_campaigns WHERE option_id = ? AND campaign_id = ?", [id, campaignId]);
+    return;
+  }
+  await connection.execute(
+    `INSERT INTO dnd5e.pc_catalog_campaigns (option_id, campaign_id, is_hidden) VALUES (?, ?, ?)
+     ON DUPLICATE KEY UPDATE is_hidden = VALUES(is_hidden)`,
+    [id, campaignId, hidden],
+  );
 }

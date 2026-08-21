@@ -86,6 +86,27 @@ function publicInput(detail: PcCatalogOptionDetail): PcCatalogOptionInput {
   };
 }
 
+/** A copy's starting input: links that are still waiting for an import belong to the original only. */
+function withoutPending(input: PcCatalogOptionInput): PcCatalogOptionInput {
+  const section = (entry: PcCatalogSectionInput): PcCatalogSectionInput => {
+    const copy = { ...entry };
+    delete copy.requiresPendingKeys;
+    return copy;
+  };
+  const { sections, prerequisites, choices } = input;
+  return {
+    ...input,
+    ...(sections ? { sections: sections.map(section) } : {}),
+    ...(prerequisites ? { prerequisites: prerequisites.map(section) } : {}),
+    ...(choices ? { choices: choices.flatMap((choice): PcCatalogChoiceInput[] => {
+      if (!("optionIds" in choice) || !choice.pendingKeys) return [choice];
+      const copy = { ...choice };
+      delete copy.pendingKeys;
+      return copy.optionIds.length >= copy.count ? [copy] : [];
+    }) } : {}),
+  };
+}
+
 /** The draft an authoring mode starts from, or why it cannot start. */
 function initialDraft(mode: OptionAuthoringMode): Draft | { error: string } {
   if (mode.kind === "create") {
@@ -98,7 +119,8 @@ function initialDraft(mode: OptionAuthoringMode): Draft | { error: string } {
   // An edit is a whole replacement, so it must start from the GM authoring body (step 04): it keeps
   // every guard, prerequisite branch, link and choice target that the public fields leave out.
   if (mode.kind === "edit" && !detail.authoring) return { error: "This option's authoring copy is not available. Reload it and try again." };
-  const input: PcCatalogOptionInput = detail.authoring ?? publicInput(detail);
+  const source: PcCatalogOptionInput = detail.authoring ?? publicInput(detail);
+  const input = mode.kind === "copy" ? withoutPending(source) : source;
   // A variant link says the target names this option as its parent. Those are the original's
   // children, so a copy cannot carry them (step 04 refuses the create).
   const references = (input.references ?? []).filter(reference => mode.kind === "edit" || reference.relation !== "variant");

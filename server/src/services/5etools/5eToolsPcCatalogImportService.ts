@@ -1,5 +1,11 @@
-import type { ResultSetHeader, RowDataPacket } from "mysql2/promise";
+import { isDeepStrictEqual } from "node:util";
+import type { PoolConnection, RowDataPacket } from "mysql2/promise";
+import { isAtOrBelow, lockIncomingLinks } from "src/api/pcCatalog/pcCatalogModel.js";
 import { dnd5ePool, withTransaction } from "src/db.js";
+import {
+  insertPcCatalogOption, lockStoredPcCatalogOption, pcCatalogParentId, resolvePcCatalogOfficial,
+  updatePcCatalogOption, type PcCatalogOfficial, type PcCatalogStoredOption,
+} from "src/services/pcCatalog/pcCatalogRepository.js";
 import type { PcCatalogImportPlan, PcCatalogImportRow } from "src/utils/5etools/pc-catalog-transformer.js";
 import type { FiveEToolsImportMode } from "./5eToolsEntityImportService.js";
 
@@ -7,28 +13,17 @@ interface ImportOptions {
   revision: string;
   mode: FiveEToolsImportMode;
   continueOnError: boolean;
+  /** Also overwrite options edited or deleted in the app. Deleted ones stay deleted. */
+  force?: boolean;
 }
 
 type WriteStatus = "inserted" | "updated" | "skipped";
 
 interface ImportedRow extends RowDataPacket {
   id: number;
-}
-
-interface ImportTarget extends ImportedRow {
-  import_key: string;
-  kind: PcCatalogImportRow["kind"];
-}
-
-function valuesFor(row: PcCatalogImportRow, revision: string) {
-  // Guarded text can be projected for a visible detail but cannot be used as unconditional search text.
-  const search = [...row.content.sections, ...(row.content.prerequisites ?? [])]
-    .filter(section => !section.requires?.length)
-    .map(({ title, text }) => [title, text].filter(Boolean).join(" ")).join("\n");
-  return [
-    row.kind, row.name, row.source, row.edition ?? null, row.page ?? null, row.level ?? null, JSON.stringify(row.families),
-    search, JSON.stringify(row.content), JSON.stringify(row.upstream), revision,
-  ];
+  official: PcCatalogOfficial | null;
+  locally_edited: number;
+  deleted: number;
 }
 
 function isRetryable(error: unknown, retryDuplicate: boolean): boolean {
@@ -46,56 +41,68 @@ async function retryWrite<T>(write: () => Promise<T>, retryDuplicate = false): P
   }
 }
 
-async function writeRow(row: PcCatalogImportRow, { revision, mode }: ImportOptions): Promise<WriteStatus> {
+/** A new option below a deleted one starts deleted, so a wider import does not bring back part of a deleted class. */
+async function hasDeletedParent(connection: PoolConnection, option: PcCatalogStoredOption): Promise<boolean> {
+  const parentId = pcCatalogParentId(option);
+  if (parentId === undefined) return false;
+  const [rows] = await connection.execute<RowDataPacket[]>(
+    "SELECT id FROM dnd5e.pc_catalog_options WHERE id = ? AND deleted_at IS NOT NULL FOR SHARE", [parentId],
+  );
+  return rows.length > 0;
+}
+
+/** As the JSON columns hold it, without undefined fields. */
+const plain = (value: unknown): unknown => JSON.parse(JSON.stringify(value));
+
+/** Other options' links do not fit the official version. Their own forced import may still resolve it. */
+class LinkConflict extends Error {}
+
+/** Replaces the live option. Only an option edited in the app can conflict with links made to it since. */
+async function overwriteOption(connection: PoolConnection, { id, locally_edited }: ImportedRow, official: PcCatalogOfficial): Promise<void> {
+  const stored = await lockStoredPcCatalogOption(connection, id);
+  const incoming = locally_edited ? await lockIncomingLinks(connection, id) : [];
+  const option = await resolvePcCatalogOfficial(connection, official, { lock: true });
+  if (locally_edited) {
+    if (stored.kind !== option.kind && incoming.length) throw new LinkConflict("A referenced option cannot change kind.");
+    const parentId = pcCatalogParentId(option);
+    if (parentId !== undefined && await isAtOrBelow(connection, parentId, id)) throw new LinkConflict("The parent would create a cycle.");
+  } else if (isDeepStrictEqual(plain(stored), plain(option))) return;
+  await updatePcCatalogOption(connection, id, option, { edited: false });
+}
+
+/**
+ * Refreshes the option's official version. The live option follows it when it changed, except where
+ * the GM edited or deleted the option (unless forced). Deletion, campaigns and visibility always stay.
+ */
+async function writeRow({ key, upstream, ...row }: PcCatalogImportRow, { revision, mode, force }: ImportOptions): Promise<WriteStatus> {
+  const official = plain(row) as PcCatalogOfficial;
   return retryWrite(() => withTransaction(dnd5ePool, async connection => {
-    const [existing] = await connection.execute<ImportedRow[]>(
-      "SELECT id FROM dnd5e.pc_catalog_options WHERE import_key = ? FOR UPDATE",
-      [row.key],
+    const [[prior]] = await connection.execute<ImportedRow[]>(
+      `SELECT id, official, locally_edited, deleted_at IS NOT NULL AS deleted
+       FROM dnd5e.pc_catalog_options WHERE import_key = ? FOR UPDATE`,
+      [key],
     );
-    const prior = existing[0];
     if (prior && mode === "skip") return "skipped";
     if (prior && mode === "insert") throw new Error("already imported");
 
-    const values = valuesFor(row, revision);
+    const kept = Boolean(prior && (prior.locally_edited || prior.deleted));
     let id: number;
-    if (prior) {
-      id = prior.id;
-      await connection.execute(
-        `UPDATE dnd5e.pc_catalog_options
-         SET kind = ?, name = ?, source = ?, edition = ?, page = ?, level = ?, families = ?,
-             search_text = ?, content = ?, upstream = ?, import_revision = ?
-         WHERE id = ?`,
-        [...values, id],
-      );
-      await connection.execute("DELETE FROM dnd5e.pc_catalog_relations WHERE option_id = ?", [id]);
+    let deleted = false;
+    if (!prior) {
+      const option = await resolvePcCatalogOfficial(connection, official, { lock: true });
+      id = await insertPcCatalogOption(connection, option, { importKey: key });
+      deleted = await hasDeletedParent(connection, option);
     } else {
-      const [inserted] = await connection.execute<ResultSetHeader>(
-        `INSERT INTO dnd5e.pc_catalog_options
-           (import_key, kind, name, source, edition, page, level, families, search_text, content, upstream, import_revision)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [row.key, ...values],
-      );
-      id = inserted.insertId;
+      id = prior.id;
+      if (kept ? force : !isDeepStrictEqual(prior.official, official)) await overwriteOption(connection, prior, official);
     }
-    if (row.references.length) {
-      const keys = [...new Set(row.references.map(({ target }) => target.key))];
-      const [targets] = await connection.execute<ImportTarget[]>(
-        `SELECT id, import_key, kind FROM dnd5e.pc_catalog_options WHERE import_key IN (${keys.map(() => "?").join(", ")})`,
-        keys,
-      );
-      const byKey = new Map(targets.map(target => [target.import_key, target]));
-      const tuples = row.references.map(() => "(?, ?, ?, ?, ?, ?, ?, ?)").join(", ");
-      await connection.execute(
-        `INSERT INTO dnd5e.pc_catalog_relations
-           (option_id, position, relation, target_kind, target_key, target_id, level, grants_subclass)
-         VALUES ${tuples}`,
-        row.references.flatMap(({ relation, target, level, grantsSubclass }, position) => {
-          const match = byKey.get(target.key);
-          return [id, position, relation, target.kind, target.key, match?.kind === target.kind ? match.id : null, level ?? null, grantsSubclass ? 1 : 0];
-        }),
-      );
-    }
-    return prior ? "updated" : "inserted";
+    await connection.execute(
+      `UPDATE dnd5e.pc_catalog_options SET official = ?, upstream = ?, import_revision = ?${deleted ? ", deleted_at = CURRENT_TIMESTAMP" : ""}
+       WHERE id = ?`,
+      [JSON.stringify(official), JSON.stringify(upstream), revision, id],
+    );
+    if (!prior) return "inserted";
+    return kept && !force ? "skipped" : "updated";
   }), mode !== "insert");
 }
 
@@ -103,13 +110,21 @@ export async function import5eToolsPcCatalog(plan: PcCatalogImportPlan, options:
   const result = { inserted: 0, updated: 0, skipped: 0, failed: [] as Array<{ key: string; message: string }> };
   if (plan.invalid.length && !options.continueOnError) return result;
 
-  for (const row of plan.rows) {
-    try {
-      const status = await writeRow(row, options);
-      result[status] += 1;
-    } catch (error) {
-      result.failed.push({ key: row.key, message: error instanceof Error ? error.message : String(error) });
-      if (!options.continueOnError) break;
+  // A conflicting row waits until the rest of the plan is written, then gets one more try.
+  const deferred: PcCatalogImportRow[] = [];
+  passes: for (const rows of [plan.rows, deferred]) {
+    for (const row of rows) {
+      try {
+        const status = await writeRow(row, options);
+        result[status] += 1;
+      } catch (error) {
+        if (error instanceof LinkConflict && rows !== deferred) {
+          deferred.push(row);
+          continue;
+        }
+        result.failed.push({ key: row.key, message: error instanceof Error ? error.message : String(error) });
+        if (!options.continueOnError) break passes;
+      }
     }
   }
   // Restrict reconciliation to pending imported references so skip mode and partial imports

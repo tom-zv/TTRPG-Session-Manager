@@ -1,5 +1,7 @@
-import { describe, expect, test } from "vitest";
-import type { PcCatalogCreateInput, PcCatalogOptionDetail, PcCatalogPage, PcCatalogQuery } from "shared/DTO/pcCatalog/types.js";
+import type { RowDataPacket } from "mysql2/promise";
+import { describe, expect, test, vi } from "vitest";
+import type { PcCatalogCreateInput, PcCatalogMetadata, PcCatalogOptionDetail, PcCatalogPage, PcCatalogQuery } from "shared/DTO/pcCatalog/types.js";
+import type { Dnd5eSource } from "shared/DTO/dnd5eLibrary/types.js";
 import campaignService from "../../../src/api/campaigns/campaignService.js";
 import { dnd5ePool } from "../../../src/db.js";
 import { import5eToolsPcCatalog } from "../../../src/services/5etools/5eToolsPcCatalogImportService.js";
@@ -16,8 +18,10 @@ const globalOption = { ...basic, placement: "global" } satisfies PcCatalogCreate
 const missingId = 2_147_483_647;
 type Account = Awaited<ReturnType<typeof createPlayer>>;
 
-async function importCatalog() {
+async function importCatalog({ surge = "Take a second action.", late = false, force = false, revision = "fixture-revision", rules = {} as PcCatalogMetadata, failures = [] as unknown[], only = "" } = {}) {
   const { fighter, warlock, ...fixtures } = pcCatalogFixtures();
+  fighter.classFeature[0].entries = [surge];
+  if (late) fighter.classFeature.push({ ...fighter.classFeature[0], level: 19, entries: ["A later printing."] });
   const plan = buildPcCatalogImportPlan({
     ...fixtures,
     classFiles: [{ file: "class/fighter.json", data: {
@@ -28,13 +32,17 @@ async function importCatalog() {
         entries: [
           "See {@classFeature Action Surge|Fighter|XPHB|2|XPHB|Hidden maneuver} in the progression.",
           "See {@classFeature Action Surge|Fighter|XPHB|19|XPHB|Unpublished maneuver} in the progression.",
+          { type: "options", name: "Pick a surge", count: 1, entries: [2, 19].map(level =>
+            ({ type: "refClassFeature", classFeature: `Action Surge|Fighter|XPHB|${level}` })) },
         ],
       }],
     } }, { file: "class/warlock.json", data: warlock }],
   }, createSourceFilter({ only: ["XPHB"] }));
-  const result = await import5eToolsPcCatalog(plan, { revision: "fixture-revision", mode: "upsert", continueOnError: false });
+  Object.assign(plan.rows.find(row => row.key === "class:fighter|xphb")!.content.metadata, rules);
+  if (only) plan.rows = plan.rows.filter(row => row.key === only);
+  const result = await import5eToolsPcCatalog(plan, { revision, mode: "upsert", continueOnError: false, force });
   expect(plan.invalid).toEqual([]);
-  expect(result.failed).toEqual([]);
+  expect(result.failed).toEqual(failures);
 }
 
 async function setup() {
@@ -65,7 +73,19 @@ async function setup() {
     const req = http.put(`${mount}/${id}/visibility`);
     return asToken(campaignId === undefined ? req : req.query({ campaignId }), account.token).send({ hidden });
   };
-  return { http, gm, member, outsider, home, away, listRequest, list, detailRequest, detail, createRequest, create, replace, visibility };
+  const scoped = (campaignId?: number) => campaignId === undefined ? {} : { campaignId };
+  const setCampaigns = (account: Account, id: number, campaignIds: number[] | null, campaignId?: number) =>
+    asToken(http.put(`${mount}/${id}/campaigns`).query(scoped(campaignId)), account.token).send({ campaignIds });
+  const official = (account: Account, id: number) => asToken(http.get(`${mount}/${id}/official`), account.token);
+  const reset = (account: Account, id: number) => asToken(http.post(`${mount}/${id}/reset`), account.token);
+  const duplicate = (account: Account, id: number, body: object = {}, campaignId?: number) =>
+    asToken(http.post(`${mount}/${id}/duplicate`).query(scoped(campaignId)), account.token).send(body);
+  const remove = (account: Account, id: number, query: Record<string, unknown> = {}) =>
+    asToken(http.delete(`${mount}/${id}`).query(query), account.token);
+  return {
+    http, gm, member, outsider, home, away, listRequest, list, detailRequest, detail, createRequest, create, replace, visibility,
+    setCampaigns, official, reset, duplicate, remove,
+  };
 }
 
 describe("PC option discovery and administration", () => {
@@ -136,9 +156,6 @@ describe("PC option discovery and administration", () => {
     await createRequest(gm, { ...globalOption, upstream: { raw: "private" } }).expect(400);
     await createRequest(gm, { ...globalOption, placement: "campaign" }).expect(400);
     await createRequest(gm, { ...globalOption, references: [{ relation: "mention", optionId: local.id }] }, home.id).expect(400);
-    const priorImport = await detail(gm, fighter.id);
-    await replace(gm, fighter.id, { ...basic, kind: "class" }).expect(400);
-    expect(await detail(gm, fighter.id)).toEqual(priorImport);
     expect(await detail(gm, local.id, home.id)).toEqual(edited);
 
     const variant = await create({ ...basic, name: "Variant Dial", parentId: global.id });
@@ -158,7 +175,7 @@ describe("PC option discovery and administration", () => {
 
   test("hiding options immediately redacts linked rules, counts, descendants and assignments for players", async () => {
     await importCatalog();
-    const { gm, member, outsider, home, away, list, detail, detailRequest, visibility, create } = await setup();
+    const { gm, member, outsider, home, away, list, detail, detailRequest, visibility, setCampaigns, create } = await setup();
     const scope = { campaignId: home.id };
     const initial = await list(member, { ...scope, limit: 100 });
     const id = (name: string, kind: PcCatalogOptionDetail["kind"], level?: number) =>
@@ -186,7 +203,7 @@ describe("PC option discovery and administration", () => {
     });
     expect(await find("Advanced instruction")).toMatchObject({ total: 1, rows: [{ id: reference.id }] });
 
-    await visibility(gm, surge, true, home.id).expect(200);
+    await visibility(gm, surge, true).expect(200);
     const hidden = await detailRequest(member, surge, home.id).expect(404);
     const missing = await detailRequest(member, missingId, home.id).expect(404);
     expect(hidden.body).toEqual(missing.body);
@@ -224,10 +241,10 @@ describe("PC option discovery and administration", () => {
       sections: [{ title: "Duties", text: "Care for a local sanctuary." }], references: [],
     });
 
-    // Simulate a previously imported parent whose placement later changed. Its global descendants
+    // An imported parent whose placement later changed. Its global descendants
     // still resolve the parent ID, and now cascade when that parent falls outside the read scope.
     await visibility(gm, surge, false).expect(200);
-    await dnd5ePool.execute("UPDATE dnd5e.pc_catalog_options SET campaign_id = ? WHERE id = ?", [home.id, fighter]);
+    await setCampaigns(gm, fighter, [home.id], home.id).expect(200);
     await detailRequest(outsider, critical, away.id).expect(404);
     expect(await lookup(critical, away.id)).toBeNull();
     expect(await list(outsider, { campaignId: away.id, parentId: champion })).toMatchObject({ total: 0, rows: [] });
@@ -348,6 +365,366 @@ describe("PC option discovery and administration", () => {
       expect(await detail(gm, current.id)).toEqual(current);
     } finally {
       await dnd5ePool.query("DROP TRIGGER dnd5e.pc_catalog_api_relation_failure");
+    }
+  });
+});
+
+describe("PC option lifecycle", () => {
+  async function links(id: number) {
+    const [rows] = await dnd5ePool.execute<RowDataPacket[]>(
+      `SELECT position, relation, target_kind, target_key, target_id, level, grants_subclass
+       FROM dnd5e.pc_catalog_relations WHERE option_id = ? ORDER BY position`, [id]);
+    return rows;
+  }
+  async function imported() {
+    await importCatalog();
+    const api = await setup();
+    const { rows } = await api.list(api.gm, { limit: 100 });
+    const idOf = (kind: PcCatalogOptionDetail["kind"], name: string, level?: number) =>
+      rows.find(row => row.kind === kind && row.name === name && (level === undefined || row.level === level))!.id;
+    return { ...api, idOf, rows };
+  }
+
+  test("every imported option's authoring copy saves back unchanged, and an unchanged save does not mark it edited", async () => {
+    const { gm, rows, detail, replace } = await imported();
+    for (const { id } of rows) {
+      const before = await detail(gm, id);
+      expect((await replace(gm, id, before.authoring!).expect(200)).body).toEqual(before);
+    }
+  });
+
+  test("editing an imported class keeps its guards, choices and pending links, and reset restores the official version", async () => {
+    const api = await imported();
+    const { gm, member, home, idOf, detail, list, replace, official, reset } = api;
+    const fighter = idOf("class", "Fighter");
+    const before = await detail(gm, fighter);
+    const priorLinks = await links(fighter);
+    expect(priorLinks.some(link => link.target_id === null)).toBe(true);
+    expect((await official(gm, fighter).expect(200)).body).toEqual(before.authoring);
+
+    const edited = (await replace(gm, fighter, { ...before.authoring!, name: "Weapon Master" }).expect(200)).body as PcCatalogOptionDetail;
+    expect(edited).toEqual({
+      ...before, name: "Weapon Master", origin: "edited", revision: before.revision! + 1,
+      authoring: { ...before.authoring, name: "Weapon Master" },
+    });
+    expect(await links(fighter)).toEqual(priorLinks);
+    expect(await list(gm, { origin: "edited" })).toMatchObject({ total: 1, rows: [{ id: fighter, origin: "edited" }] });
+    expect((await list(gm, { origin: "imported", q: "Weapon Master" })).total).toBe(0);
+    expect((await official(gm, fighter).expect(200)).body).toEqual(before.authoring);
+    const playerView = await detail(member, fighter, home.id);
+    for (const key of ["authoring", "official", "placement", "derivedFromId"]) expect(playerView).not.toHaveProperty(key);
+
+    // The missing feature arrives: the edited class links it in its place, under its guard and in its choice.
+    await importCatalog({ late: true });
+    const resolved = await detail(member, fighter, home.id);
+    expect(resolved).toMatchObject({ name: "Weapon Master", choices: expect.arrayContaining([
+      expect.objectContaining({ label: "Pick a surge", options: [expect.objectContaining({ level: 2 }), expect.objectContaining({ level: 19 })] }),
+    ]) });
+    const late = resolved.references.find(reference => reference.level === 19)!.option.id;
+    await api.visibility(gm, late, true).expect(200);
+    expect((await detail(member, fighter, home.id)).sections).toEqual([{ text: "See Hidden maneuver in the progression." }]);
+
+    expect((await reset(gm, fighter).expect(200)).body).toMatchObject({ name: "Fighter", origin: "imported", revision: before.revision! + 2 });
+    expect((await links(fighter)).map(link => link.target_key)).toEqual(priorLinks.map(link => link.target_key));
+  });
+
+  test("a reset keeps links that are still pending", async () => {
+    const { gm, idOf, detail, replace, reset } = await imported();
+    const fighter = idOf("class", "Fighter");
+    const before = await detail(gm, fighter);
+    const priorLinks = await links(fighter);
+    await replace(gm, fighter, { kind: "class", name: "Rebuilt", description: "Nothing left." }).expect(200);
+    expect((await links(fighter)).every(link => link.target_id === null)).toBe(true);
+    expect((await reset(gm, fighter).expect(200)).body).toEqual({ ...before, revision: before.revision! + 2 });
+    expect(await links(fighter)).toEqual(priorLinks);
+  });
+
+  test("class rules survive an import, an edit, a reset and a duplicate unchanged", async () => {
+    const rules = {
+      primaryAbilities: ["str", "dex"],
+      spellcasting: {
+        ability: "wis", progression: "custom", roundUp: true, slotsByLevel: [[2], [3, 1]], multiclassWeight: 0.5,
+        preparation: "prepared", cantripsByLevel: [2, 3], countFormula: { ability: "wis", levelFactor: 0.5 }, ritualCasting: true,
+      },
+      resources: [{
+        key: "runes", label: "Rune Charges", capacity: { kind: "formula", by: "classLevel", factor: 2, plus: 1, ability: "wis", minimum: 1 },
+        recovery: [{ on: "long", kind: "all" }],
+      }],
+    } satisfies PcCatalogMetadata;
+    await importCatalog({ rules });
+    const { gm, list, detail, official, replace, reset, duplicate } = await setup();
+    const fighter = (await list(gm, { kind: "class", q: "Fighter" })).rows[0].id;
+    const { metadata, authoring } = await detail(gm, fighter);
+    expect(metadata).toMatchObject(rules);
+    expect((await official(gm, fighter).expect(200)).body.metadata).toEqual(metadata);
+    expect((await replace(gm, fighter, { ...authoring!, name: "Runeguard" }).expect(200)).body).toMatchObject({ origin: "edited", metadata });
+    const copy = (await duplicate(gm, fighter).expect(201)).body as PcCatalogOptionDetail;
+    expect(copy.metadata).toEqual(metadata);
+    expect(copy.authoring!.metadata).toEqual(metadata);
+    await replace(gm, fighter, { ...authoring!, metadata: {} }).expect(200);
+    expect((await reset(gm, fighter).expect(200)).body).toMatchObject({ origin: "imported", metadata });
+  });
+
+  test("creating, editing and duplicating an option registers an unknown source as homebrew", async () => {
+    const { http, gm, create, replace, duplicate } = await setup();
+    const option = await create({ ...globalOption, source: "TIDEVALE" });
+    await replace(gm, option.id, { ...basic, source: "ASHVALE" }).expect(200);
+    await duplicate(gm, option.id, { source: "FROSTVALE" }).expect(201);
+    await replace(gm, option.id, { ...basic, source: "REFUSED", parentId: missingId }).expect(400);
+    const { sources } = (await asToken(http.get("/api/dnd5e/sources"), gm.token).expect(200)).body as { sources: Dnd5eSource[] };
+    for (const code of ["TIDEVALE", "ASHVALE", "FROSTVALE"]) {
+      expect(sources).toContainEqual(expect.objectContaining({ code, name: code, kind: "homebrew" }));
+    }
+    expect(sources.map(source => source.code)).not.toContain("REFUSED");
+  });
+
+  test("a pending key is accepted only for a link already waiting on that option", async () => {
+    const { gm, idOf, detail, create, createRequest, replace } = await imported();
+    const fighter = idOf("class", "Fighter");
+    const before = await detail(gm, fighter);
+    const priorLinks = await links(fighter);
+    const pendingKey = before.authoring!.sections.flatMap(section => section.requiresPendingKeys ?? [])[0];
+    expect(pendingKey).toBeTypeOf("string");
+    const resolvedKey = priorLinks.find(link => link.target_id !== null)!.target_key as string;
+    for (const key of ["feat:alert|xphb", resolvedKey]) {
+      const refused = await replace(gm, fighter, { ...before.authoring!, sections: [{ text: "Forged.", requiresPendingKeys: [key] }] }).expect(400);
+      expect(refused.body.details).toEqual([expect.objectContaining({ path: "sections.0.requiresPendingKeys" })]);
+    }
+    const choices = [{ kind: "catalog", key: "forged", label: "Forged", count: 1, optionIds: [], pendingKeys: ["feat:alert|xphb"] }];
+    const refused = await replace(gm, fighter, { ...before.authoring!, choices }).expect(400);
+    expect(refused.body.details).toEqual([expect.objectContaining({ path: "choices.0.pendingKeys" })]);
+    expect(await detail(gm, fighter)).toEqual(before);
+    expect(await links(fighter)).toEqual(priorLinks);
+    // Another option's pending key is no use elsewhere, nor on a new option.
+    const guarded = { ...globalOption, sections: [{ text: "Forged.", requiresPendingKeys: [pendingKey] }] };
+    await createRequest(gm, guarded).expect(400);
+    const homebrew = await create(globalOption);
+    await replace(gm, homebrew.id, { ...basic, sections: guarded.sections }).expect(400);
+    expect(await detail(gm, homebrew.id)).toEqual(homebrew);
+  });
+
+  test("a re-import refreshes the official version but leaves edited, deleted and repeated options alone unless forced", async () => {
+    const api = await imported();
+    const { gm, idOf, detail, detailRequest, replace, official, remove, list } = api;
+    const surge = idOf("classFeature", "Action Surge", 2);
+    const alert = idOf("feat", "Alert");
+    const champion = idOf("subclass", "Champion");
+    const snapshot = async () => (await dnd5ePool.execute<RowDataPacket[]>(
+      "SELECT id, revision, updated_at, import_revision, official FROM dnd5e.pc_catalog_options ORDER BY id"))[0];
+    const first = await snapshot();
+    const firstLinks = await links(idOf("class", "Fighter"));
+    // updated_at has whole seconds, so move it back to make an unwanted write show.
+    await dnd5ePool.execute("UPDATE dnd5e.pc_catalog_options SET updated_at = '2020-01-01 00:00:00'");
+    await importCatalog();
+    expect(await snapshot()).toEqual(first.map(row => ({ ...row, updated_at: new Date(2020, 0, 1) })));
+    expect(await links(idOf("class", "Fighter"))).toEqual(firstLinks);
+
+    await replace(gm, surge, { ...(await detail(gm, surge)).authoring!, sections: [{ text: "House rule." }] }).expect(200);
+    await remove(gm, alert).expect(204);
+    await remove(gm, champion, { cascade: 1 }).expect(204);
+    await importCatalog({ surge: "Official errata.", revision: "next-revision" });
+    expect(await detail(gm, surge)).toMatchObject({ origin: "edited", sections: [{ text: "House rule." }] });
+    expect((await official(gm, surge).expect(200)).body).toMatchObject({ sections: [{ text: "Official errata." }] });
+    expect((await snapshot()).every(row => row.import_revision === "next-revision")).toBe(true);
+    await detailRequest(gm, alert).expect(404);
+
+    // A feature new to this import stays deleted with its subclass.
+    await dnd5ePool.execute("DELETE FROM dnd5e.pc_catalog_options WHERE id = ?", [idOf("subclassFeature", "Improved Critical")]);
+    await importCatalog({ surge: "Official errata.", force: true });
+    expect((await list(gm, { q: "Improved Critical" })).total).toBe(0);
+    expect(await detail(gm, surge)).toMatchObject({ origin: "imported", sections: [{ text: "Official errata." }] });
+    await detailRequest(gm, alert).expect(404);
+  });
+
+  test("a duplicate is homebrew under the same parent, and deleting a parent needs a cascade", async () => {
+    const { gm, member, home, idOf, detail, detailRequest, duplicate, replace, reset, official, remove, list } = await imported();
+    const fighter = idOf("class", "Fighter");
+    const champion = idOf("subclass", "Champion");
+    const copy = (await duplicate(gm, champion, {}, home.id).expect(201)).body as PcCatalogOptionDetail;
+    const original = await detail(gm, champion);
+    expect(copy).toMatchObject({
+      name: "Champion (copy)", source: "homebrew", origin: "homebrew", derivedFromId: champion, parent: { id: fighter },
+      sections: original.sections, references: original.references, choices: original.choices,
+      placement: { campaignId: home.id, campaignIds: [home.id], hidden: true },
+    });
+    await reset(gm, copy.id).expect(404);
+    const elf = idOf("species", "Elf");
+    const elves = (await duplicate(gm, elf, { name: "Star Elf", source: "IRONVALE" }).expect(201)).body as PcCatalogOptionDetail;
+    expect(elves).toMatchObject({ name: "Star Elf", source: "IRONVALE", choices: (await detail(gm, elf)).choices, metadata: (await detail(gm, elf)).metadata });
+    expect((await replace(gm, elves.id, elves.authoring!).expect(200)).body).toEqual(elves);
+    await official(gm, elves.id).expect(409);
+    await reset(gm, elves.id).expect(409);
+
+    const before = await list(gm, { limit: 100 });
+    const refused = await remove(gm, fighter).expect(409);
+    expect(refused.body.details.descendants).toBeGreaterThan(1);
+    expect(await list(gm, { limit: 100 })).toEqual(before);
+    await remove(gm, fighter, { cascade: 1 }).expect(204);
+    for (const id of [fighter, champion, idOf("subclassFeature", "Improved Critical")]) {
+      await detailRequest(gm, id).expect(404);
+      expect(await findAssignablePcOption({ optionId: id, campaignId: home.id })).toBeNull();
+    }
+    expect((await list(gm, { limit: 100 })).rows.map(row => row.id)).not.toContain(champion);
+    await detailRequest(gm, copy.id, home.id).expect(404);
+    expect((await list(member, { campaignId: home.id, q: "Action Surge", kind: "classFeature" })).total).toBe(0);
+  });
+
+  test("a deleted or moved link target survives an edit but cannot be linked anew", async () => {
+    const { gm, home, away, create, createRequest, detail, replace, remove, setCampaigns } = await setup();
+    const [secret, moved] = await Promise.all(["Secret", "Moved"].map(name => create({ ...globalOption, name })));
+    const sections = [{ text: "Guarded.", requiresOptionIds: [secret.id, moved.id] }];
+    const owner = await create({ ...globalOption, sections });
+    await remove(gm, secret.id).expect(204);
+    await setCampaigns(gm, moved.id, [away.id]).expect(200);
+    const { authoring } = await detail(gm, owner.id);
+    expect(authoring).toEqual(owner.authoring);
+    await replace(gm, owner.id, { ...authoring!, name: "Renamed" }).expect(200);
+    expect((await detail(gm, owner.id)).authoring).toEqual({ ...authoring, name: "Renamed" });
+    for (const { id } of [secret, moved]) {
+      await createRequest(gm, { ...globalOption, sections: [{ text: "New.", requiresOptionIds: [id] }] }, home.id).expect(400);
+      await replace(gm, owner.id, { ...authoring!, parentId: id }).expect(400);
+    }
+  });
+
+  test("options are placed per campaign, with a library default each campaign can override", async () => {
+    const { http, gm, member, outsider, home, away, create, createRequest, detail, detailRequest, visibility, setCampaigns, list } = await setup();
+    const campaigns = async (id: number, campaignId?: number) => (await asToken(
+      http.get(`${mount}/${id}/campaigns`).query(campaignId === undefined ? {} : { campaignId }), gm.token).expect(200)).body as unknown;
+    const option = await create(globalOption);
+    expect(await campaigns(option.id)).toEqual({ campaignIds: null });
+    await visibility(gm, option.id, true, home.id).expect(200);
+    await detailRequest(member, option.id, home.id).expect(404);
+    await detail(outsider, option.id, away.id);
+    expect((await detail(gm, option.id, home.id)).placement).toEqual({ campaignId: null, hidden: true, libraryHidden: false, overridden: true });
+
+    const answer = await setCampaigns(gm, option.id, [away.id], home.id).expect(200);
+    expect(answer.body).toEqual({ option: null });
+    expect(await campaigns(option.id, away.id)).toEqual({ campaignIds: [away.id] });
+    await detailRequest(gm, option.id).expect(404);
+    await detailRequest(member, option.id, home.id).expect(404);
+    await detail(outsider, option.id, away.id);
+    expect((await list(member, { campaignId: home.id })).total).toBe(0);
+    await setCampaigns(gm, option.id, [2_147_483_647], away.id).expect(400);
+    await setCampaigns(gm, option.id, [], away.id).expect(400);
+    await setCampaigns(gm, option.id, null, away.id).expect(200);
+    await detail(member, option.id, home.id);
+
+    const hidden = await create({ ...basic, placement: { campaignIds: [home.id, away.id], hidden: true } }, home.id);
+    expect(hidden.placement).toEqual({ campaignId: home.id, hidden: true, campaignIds: [home.id, away.id].sort((a, b) => a - b) });
+    await createRequest(gm, { ...basic, placement: { campaignIds: [away.id], hidden: true } }, home.id).expect(400);
+    await asToken(http.put(`${mount}/${hidden.id}/visibility`).query({ campaignId: home.id }), gm.token)
+      .send({ scope: "library", hidden: false }).expect(400);
+  });
+
+  test("a create that repeats a campaign in its placement lists it once and can link to options there", async () => {
+    const { home, create } = await setup();
+    const local = await create(basic, home.id);
+    const created = await create({
+      ...basic, placement: { campaignIds: [home.id, home.id], hidden: false }, references: [{ relation: "mention", optionId: local.id }],
+    }, home.id);
+    expect(created).toMatchObject({ placement: { campaignIds: [home.id], hidden: false }, references: [{ option: { id: local.id } }] });
+  });
+
+  test("a forced import does not change the kind of an option that others still link to", async () => {
+    const { gm, member, home, idOf, detail, replace, create, remove } = await imported();
+    const alert = idOf("feat", "Alert");
+    await replace(gm, alert, { kind: "class", name: "Sentinel", description: "Now a class." }).expect(200);
+    const subclass = await create({ kind: "subclass", name: "Watcher", description: "Keep watch.", parentId: alert, placement: "global" });
+    await importCatalog({ force: true, failures: [{ key: "feat:alert|xphb", message: expect.stringContaining("cannot change kind") }] });
+    expect(await detail(member, subclass.id, home.id)).toMatchObject({ parent: { id: alert, kind: "class", origin: "edited" } });
+
+    // A deleted option no longer holds its target's kind.
+    await remove(gm, subclass.id).expect(204);
+    await importCatalog({ force: true });
+    expect(await detail(gm, alert)).toMatchObject({ kind: "feat", name: "Alert", origin: "imported" });
+    await replace(gm, alert, { kind: "class", name: "Sentinel", description: "Now a class." }).expect(200);
+
+    // Agonizing Blast comes after Alert, and its own reset drops the link that blocked Alert.
+    const blast = idOf("optionalFeature", "Agonizing Blast");
+    await replace(gm, blast, { ...(await detail(gm, blast)).authoring!, references: [{ relation: "mention", optionId: alert }] }).expect(200);
+    await importCatalog({ force: true });
+    expect(await detail(gm, alert)).toMatchObject({ kind: "feat", origin: "imported" });
+    expect(await detail(gm, blast)).toMatchObject({ origin: "imported" });
+  });
+
+  test("a forced import of part of the catalog does not put an option below itself", async () => {
+    const { gm, idOf, detail, replace } = await imported();
+    const initiate = idOf("feat", "Magic Initiate");
+    const cleric = idOf("feat", "Magic Initiate – Cleric");
+    await replace(gm, initiate, { kind: "feat", name: "Magic Initiate", description: "No variants." }).expect(200);
+    await replace(gm, cleric, { kind: "feat", name: "Cleric Initiate", description: "On its own." }).expect(200);
+    await replace(gm, initiate, { kind: "feat", name: "Magic Initiate", description: "Now below it.", parentId: cleric }).expect(200);
+    const before = await detail(gm, cleric);
+    await importCatalog({ force: true, only: "feat:magic initiate; cleric|xphb", failures: [
+      { key: "feat:magic initiate; cleric|xphb", message: expect.stringContaining("cycle") },
+    ] });
+    expect(await detail(gm, cleric)).toEqual(before);
+    await importCatalog({ force: true });
+    expect(await detail(gm, cleric)).toMatchObject({ parent: { id: initiate }, origin: "imported" });
+  });
+
+  test("a reset waits for a concurrent kind change of its parent instead of linking to the old kind", async () => {
+    const { gm, member, home, idOf, detail, replace, reset } = await imported();
+    const fighter = idOf("class", "Fighter");
+    const champion = idOf("subclass", "Champion");
+    await replace(gm, champion, { kind: "subclass", name: "Detached", description: "On its own." }).expect(200);
+    const other = await dnd5ePool.getConnection();
+    try {
+      await other.beginTransaction();
+      await other.execute("UPDATE dnd5e.pc_catalog_options SET kind = 'feat' WHERE id = ?", [fighter]);
+      const pending = reset(gm, champion).then(answer => answer);
+      await vi.waitFor(async () => {
+        const [rows] = await other.query<RowDataPacket[]>("SELECT 1 FROM performance_schema.data_lock_waits");
+        expect(rows.length).toBeGreaterThan(0);
+      }, { timeout: 10_000 });
+      await other.commit();
+      expect((await pending).status).toBe(200);
+    } finally {
+      await other.rollback();
+      other.release();
+    }
+    expect((await links(champion)).find(link => link.relation === "parent")).toMatchObject({ target_kind: "class", target_id: null });
+    expect(await detail(member, champion, home.id)).toMatchObject({ name: "Champion", origin: "imported" });
+  });
+
+  test("a forced import leaves the revision of an unchanged deleted option alone", async () => {
+    const { gm, idOf, remove } = await imported();
+    const alert = idOf("feat", "Alert");
+    await remove(gm, alert).expect(204);
+    await importCatalog({ force: true });
+    const [[row]] = await dnd5ePool.execute<RowDataPacket[]>(
+      "SELECT revision, deleted_at IS NOT NULL AS deleted FROM dnd5e.pc_catalog_options WHERE id = ?", [alert]);
+    expect(row).toEqual({ revision: 1, deleted: 1 });
+  });
+
+  test("a lineage choice cannot offer a pending link to another kind of option", async () => {
+    const { gm, idOf, detail, replace } = await imported();
+    const fighter = idOf("class", "Fighter");
+    const before = await detail(gm, fighter);
+    const pendingKeys = before.authoring!.choices.flatMap(choice => "optionIds" in choice ? choice.pendingKeys ?? [] : []);
+    expect(pendingKeys).toHaveLength(1);
+    const choices = [{ kind: "lineage", key: "x", label: "X", count: 1, optionIds: [], pendingKeys }];
+    await replace(gm, fighter, { ...before.authoring!, choices }).expect(400);
+    expect(await detail(gm, fighter)).toEqual(before);
+  });
+
+  test("an unusable source code is reported on the source field, and a null duplicate body is refused", async () => {
+    const { http, gm, create, createRequest } = await setup();
+    const refused = await createRequest(gm, { ...globalOption, source: ".." }).expect(400);
+    expect(refused.body.details).toEqual([expect.objectContaining({ path: "source" })]);
+    const { id } = await create(globalOption);
+    await asToken(http.post(`${mount}/${id}/duplicate`), gm.token).set("Content-Type", "application/json").send("null").expect(400);
+    await asToken(http.post(`${mount}/${id}/duplicate`), gm.token).expect(201);
+  });
+
+  test("a player is refused every lifecycle route", async () => {
+    const { http, member, home, create } = await setup();
+    const { id } = await create(globalOption);
+    for (const [method, path] of [
+      ["get", "/official"], ["get", "/campaigns"], ["put", "/campaigns"], ["post", "/reset"], ["post", "/duplicate"], ["delete", ""],
+    ] as const) {
+      const answer = await asToken(http[method](`${mount}/${id}${path}`).query({ campaignId: home.id }), member.token);
+      expect(answer.status, `${method} ${path}`).toBe(403);
     }
   });
 });
