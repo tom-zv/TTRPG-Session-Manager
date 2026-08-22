@@ -35,7 +35,7 @@ function summaryFields(row: ItemSummaryDB): Omit<ItemSummary, "gm"> {
   return {
     id: row.id,
     kind: row.kind,
-    origin: row.import_key === null ? "homebrew" : "imported",
+    origin: row.import_key === null ? "homebrew" : row.locally_edited ? "edited" : "imported",
     name: row.name,
     source: row.source,
     ...(row.category !== null ? { category: row.category } : {}),
@@ -82,6 +82,7 @@ export function itemDbToDomain(row: ItemDB, viewer: ItemViewer): Item {
             locallyEdited: row.locally_edited,
             ...(row.import_key !== null ? { importKey: row.import_key } : {}),
             ...(row.import_revision !== null ? { importRevision: row.import_revision } : {}),
+            ...(row.derived_from_id !== null ? { derivedFromId: row.derived_from_id } : {}),
           },
         }
       : {}),

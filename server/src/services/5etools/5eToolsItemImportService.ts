@@ -7,6 +7,7 @@ import {
   insertImportedItem,
   listImportedItemReferences,
   refreshImportedFamilyCategory,
+  refreshItemOfficial,
   replaceItemAliases,
   replaceItemRelations,
   updateImportedItem,
@@ -110,18 +111,20 @@ export async function import5eToolsItems(
       const family = record.familyKey
         ? await findImportedItem(connection, record.familyKey, { lock: "share" })
         : undefined;
-      const skip = (reason: string): never => {
-        throw Object.assign(new RecordSkipped(reason), { itemId: existing?.id });
-      };
-      if (existing?.deleted) skip(SKIP_REASONS.deleted);
-      if (family?.deleted) skip(SKIP_REASONS.familyDeleted);
-      if (existing && mode === "insert") throw new Error(`${SKIP_REASONS.exists} (use --mode upsert or skip)`);
-      if (existing && mode === "skip") skip(SKIP_REASONS.exists);
-      if (existing?.locallyEdited && !options.force) skip(SKIP_REASONS.edited);
+      // A row the import leaves alone still gets the latest upstream version and revision (`official`),
+      // except under `--mode skip`, which touches nothing.
+      let skipReason: string | undefined;
+      if (existing?.deleted) skipReason = SKIP_REASONS.deleted;
+      else if (family?.deleted) skipReason = SKIP_REASONS.familyDeleted;
+      else {
+        if (existing && mode === "insert") throw new Error(`${SKIP_REASONS.exists} (use --mode upsert or skip)`);
+        if (existing && mode === "skip") throw Object.assign(new RecordSkipped(SKIP_REASONS.exists), { itemId: existing.id });
+        if (existing?.locallyEdited && !options.force) skipReason = SKIP_REASONS.edited;
+      }
 
-      const familyId = record.familyKey ? requireParent(record.familyKey, family, "family", "Family") : null;
+      const familyId = skipReason || !record.familyKey ? null : requireParent(record.familyKey, family, "family", "Family");
       const base = record.baseKey ? (await lookup(connection, [record.baseKey]))(record.baseKey) : undefined;
-      const baseItemId = resolveBase(record, base, warnings);
+      const baseItemId = skipReason ? (base?.kind === "concrete" && base.importKey.startsWith("base:") ? base.id : null) : resolveBase(record, base, warnings);
 
       const relationTargets = record.relations.map(relation => {
         const candidates = referenceKeys.get(refUid(relation.memberRef));
@@ -145,7 +148,16 @@ export async function import5eToolsItems(
         };
       });
 
-      const write = { record, familyId, baseItemId, revision: options.revision };
+      if (existing && skipReason) {
+        await refreshItemOfficial(connection, existing.id, { record, baseItemId, relations, revision: options.revision });
+        await connection.commit();
+        summary.skipped += 1;
+        summary.results.push({ ...label, itemId: existing.id, status: "skipped", reason: skipReason, warnings });
+        continue;
+      }
+      if (skipReason) throw new RecordSkipped(skipReason);
+
+      const write = { record, familyId, baseItemId, revision: options.revision, relations };
       let itemId: number;
       if (existing) {
         itemId = existing.id;

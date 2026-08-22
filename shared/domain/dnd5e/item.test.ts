@@ -1,5 +1,12 @@
 import { describe, expect, test } from 'vitest';
-import { itemAliasKey, validateItemInput, type ItemInput } from './item.js';
+import {
+  BUILT_IN_ITEM_VOCABULARY,
+  ITEM_RELATION_MEMBER_LIMIT,
+  itemAliasKey,
+  validateItemInput,
+  validateItemRelationsInput,
+  type ItemInput,
+} from './item.js';
 
 const valid = (): ItemInput => ({
   name: 'Ember Blade',
@@ -133,5 +140,47 @@ describe('GM item input', () => {
         { path: 'details.spells.2', message: 'Spell 3 must name a spell.' },
       ],
     });
+  });
+});
+
+describe('item vocabulary', () => {
+  const custom = {
+    ...BUILT_IN_ITEM_VOCABULARY,
+    itemCategory: [...BUILT_IN_ITEM_VOCABULARY.itemCategory, 'sidearm'],
+    itemRarity: [...BUILT_IN_ITEM_VOCABULARY.itemRarity, 'mythic'],
+    itemProperty: [...BUILT_IN_ITEM_VOCABULARY.itemProperty, 'Barbed'],
+    damageType: [...BUILT_IN_ITEM_VOCABULARY.damageType, 'sonic'],
+  };
+  const unusual = (): ItemInput => ({
+    ...valid(),
+    category: 'sidearm',
+    rarity: 'mythic',
+    details: { properties: ['barbed'], damage: { dice: '1d6', type: 'Sonic' } },
+  });
+
+  test('a term outside the list is refused at its path until the list names it', () => {
+    const refused = validateItemInput(unusual());
+    expect(refused.ok ? [] : refused.issues.map(issue => issue.path)).toEqual(
+      expect.arrayContaining(['category', 'rarity', 'details.properties.0', 'details.damage.type']),
+    );
+    expect(validateItemInput(unusual(), custom)).toMatchObject({
+      ok: true,
+      value: { category: 'sidearm', rarity: 'mythic', details: { properties: ['Barbed'], damage: { type: 'sonic' } } },
+    });
+  });
+
+  test('a term is stored as its code whatever case the form sent', () => {
+    expect(validateItemInput({ ...valid(), rarity: 'Very Rare', category: 'Melee Weapon' })).toMatchObject({
+      ok: true,
+      value: { rarity: 'very rare', category: 'melee weapon' },
+    });
+  });
+
+  test('a relations body is a list of distinct item IDs', () => {
+    expect(validateItemRelationsInput({ memberIds: [3, 1] })).toEqual({ ok: true, value: { memberIds: [3, 1] } });
+    for (const memberIds of [[1, 1], [0], [1.5], ['2'], 'x', Array.from({ length: ITEM_RELATION_MEMBER_LIMIT + 1 }, (_, i) => i + 1)]) {
+      expect(validateItemRelationsInput({ memberIds }).ok).toBe(false);
+    }
+    expect(validateItemRelationsInput({}).ok).toBe(false);
   });
 });

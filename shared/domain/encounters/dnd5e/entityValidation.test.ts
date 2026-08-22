@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { validateDnD5eEntityWrite } from './entityValidation.js';
+import { BUILT_IN_ENTITY_VOCABULARY, validateDnD5eEntityWrite } from './entityValidation.js';
 
 function issuePaths(fields: Record<string, unknown>): string[] {
   const result = validateDnD5eEntityWrite({ name: 'Storm Herald', ...fields });
@@ -7,6 +7,11 @@ function issuePaths(fields: Record<string, unknown>): string[] {
   return result.issues.map(issue => issue.path);
 }
 
+function builtInPaths(fields: Record<string, unknown>): string[] {
+  const result = validateDnD5eEntityWrite({ name: 'Storm Herald', ...fields }, 'create', BUILT_IN_ENTITY_VOCABULARY);
+  if (result.ok) throw new Error('Expected an invalid entity');
+  return result.issues.map(issue => issue.path);
+}
 describe('entity write validation', () => {
   test('reports schema limits on scalars and nested entries at their request paths', () => {
     expect(issuePaths({
@@ -105,3 +110,46 @@ describe('entity write validation', () => {
     expect(result).toMatchObject({ ok: true, value: { name: 'Storm Herald 😀', senses: ['Ténèbres 😀 60 ft.'] } });
   });
 });
+
+describe('entity vocabulary and source', () => {
+  const custom = {
+    damageType: [...BUILT_IN_ENTITY_VOCABULARY.damageType, 'sonic'],
+    condition: [...BUILT_IN_ENTITY_VOCABULARY.condition, 'bewitched'],
+    creatureSize: [...BUILT_IN_ENTITY_VOCABULARY.creatureSize, 'colossal'],
+  };
+  const unusual = {
+    name: 'Echo',
+    size: 'Colossal',
+    resistances: [{ damageType: 'SONIC' }],
+    conditionImmunities: [{ conditionName: 'Bewitched' }],
+  };
+
+  test('a term outside the list is refused at its path until the list names it', () => {
+    expect(builtInPaths(unusual)).toEqual(expect.arrayContaining(['size', 'resistances.0.damageType', 'conditionImmunities.0.conditionName']));
+    expect(validateDnD5eEntityWrite(unusual, 'create', custom)).toMatchObject({
+      ok: true,
+      value: { size: 'colossal', resistances: [{ damageType: 'sonic' }], conditionImmunities: [{ conditionName: 'bewitched' }] },
+    });
+  });
+
+  test('the built-in terms are the default', () => {
+    expect(validateDnD5eEntityWrite({ name: 'Imp', size: 'Tiny', immunities: [{ damageType: 'Fire' }] })).toMatchObject({
+      ok: true,
+      value: { size: 'tiny', immunities: [{ damageType: 'fire' }] },
+    });
+  });
+
+  test('a write may name its source, trimmed and limited to 32 characters, and never sets other provenance', () => {
+    expect(validateDnD5eEntityWrite({ name: 'Imp', source: ' Brine ', page: 4, importRevision: 'x', origin: 'imported' })).toMatchObject({
+      ok: true,
+      value: { source: 'Brine' },
+    });
+    const result = validateDnD5eEntityWrite({ name: 'Imp', page: 4, importRevision: 'x', origin: 'imported', derivedFromId: 2 });
+    expect(result.ok && result.value).not.toHaveProperty('page');
+    expect(result.ok && result.value).not.toHaveProperty('origin');
+    expect(result.ok && result.value.source).toBeUndefined();
+    expect(issuePaths({ source: 'x'.repeat(33) })).toEqual(['source']);
+    expect(issuePaths({ source: ' ' })).toEqual(['source']);
+  });
+});
+

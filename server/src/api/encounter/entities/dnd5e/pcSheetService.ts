@@ -379,7 +379,7 @@ async function lockSheet(connection: PoolConnection, entityId: number, viewer: P
   if (!inventory) throw notFound();
   const entity = await dnd5eModel.readEntity(connection, entityId);
   if (!entity || entity.role !== "pc") throw notFound();
-  if (templateEdit) await dnd5eModel.claimTemplateEdit(connection, entityId, true);
+  if (templateEdit) await dnd5eModel.lockTemplate(connection, entityId);
   const row = await lockPcSheetRow(connection, entityId);
   const currentHp = await readPcCurrentHp(connection, entityId);
   const context = await contextFor(connection, entityId, viewer, row);

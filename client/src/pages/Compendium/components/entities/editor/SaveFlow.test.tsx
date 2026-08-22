@@ -197,7 +197,7 @@ describe("saving an imported entity", () => {
     expect(details().getByText("AC").nextElementSibling).toHaveTextContent("12");
   });
 
-  test("Edit the original instead, once confirmed, PUTs with overwriteImported; Save as a copy returns to POST", async () => {
+  test("Edit the original instead, once confirmed, PUTs the edit in place; Save as a copy returns to POST", async () => {
     const user = userEvent.setup();
     const requests = serveCatalog([owlbear]);
     render(`/compendium?entity=${owlbear.templateId}`);
@@ -219,7 +219,8 @@ describe("saving an imported entity", () => {
 
     await waitFor(() => expect(requests.puts).toHaveLength(1));
     expect(requests.posts).toEqual([]);
-    expect(requests.puts[0]).toMatchObject({ id: owlbear.templateId, body: { overwriteImported: true, data: { ac: 14 } } });
+    expect(requests.puts[0]).toMatchObject({ id: owlbear.templateId, body: { data: { ac: 14 } } });
+    expect(requests.puts[0]?.body).not.toHaveProperty("overwriteImported");
     expect(requests.puts[0]?.body.data).not.toHaveProperty("settings");
     await waitFor(() => expect(currentUrl()).toBe(`/compendium?entity=${owlbear.templateId}`));
     expect(await details().findByText("Edited")).toBeVisible();

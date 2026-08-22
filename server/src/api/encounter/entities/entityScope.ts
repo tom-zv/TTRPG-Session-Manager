@@ -61,10 +61,12 @@ export interface EntityLockDB {
   rows: Map<number, boolean>;
 }
 
-/** Locks the core entity row and its campaign rows; null when the entity does not exist. */
+/** Locks the core entity row and its campaign rows; null when the entity does not exist or is soft-deleted. */
 export async function lockEntityScope(db: Queryable, id: number): Promise<EntityLockDB | null> {
   const [entities] = await db.execute<RowDataPacket[]>(
-    "SELECT availability, is_hidden FROM core.entities WHERE id = ? FOR UPDATE",
+    // The template row is locked after the core row (the lock order of a delete); a soft-deleted one is gone.
+    `SELECT c.availability, c.is_hidden FROM core.entities c LEFT JOIN dnd5e.entities e ON e.id = c.id
+     WHERE c.id = ? AND e.deleted_at IS NULL FOR UPDATE`,
     [id]
   );
   const entity = entities[0];

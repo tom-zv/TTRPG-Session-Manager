@@ -7,29 +7,40 @@ import type { CompendiumPlacement } from "shared/domain/compendiumScope.js";
 import {
   ITEM_CATEGORIES,
   ITEM_KINDS,
+  ITEM_LIMITS,
   ITEM_RARITIES,
   itemAliasKey,
   validateItemInput,
+  type ItemDuplicateInput,
   type ItemFacets,
   type ItemInput,
+  type ItemKind,
   type ItemMemberRelation,
   type ItemOrigin,
   type ItemRef,
   type ItemCampaignsInput,
   type ItemVisibilityInput,
+  type ItemVocabulary,
 } from "shared/domain/dnd5e/item.js";
+import { registerSource, vocabularyCodes } from "src/api/dnd5eLibrary/dnd5eLibraryService.js";
+import { replaceItemRelations } from "src/services/5etools/5eToolsItemImportRepository.js";
 import { itemDbToInput, itemInputToDb } from "src/utils/format-transformers/encounter-transformers/dnd5e/item-transformer.js";
 import {
   fetchFamilySpecifics,
   fetchItemById,
   fetchItemFacetRows,
   fetchItemPage,
+  fetchGroupMemberIds,
   fetchItemsByNameOrAlias,
   fetchRelationMembers,
   findBaseCandidate,
   insertHomebrewItem,
   isDuplicateEntryError,
   lockItem,
+  lockMemberCandidates,
+  markItemLocallyEdited,
+  replaceFamilyMembers,
+  replaceGroupMembers,
   replaceItemAliases,
   findCampaigns,
   lockItemCampaigns,
@@ -83,8 +94,19 @@ async function checkCampaigns(connection: PoolConnection, campaignIds: number[])
   if (missing.length > 0) throw new ValidationError(`Campaign ${missing.join(", ")} does not exist.`);
 }
 
-const ORIGINS: ItemOrigin[] = ["imported", "homebrew"];
+const ORIGINS: ItemOrigin[] = ["imported", "edited", "homebrew"];
 const inOrder = <T>(order: readonly T[], values: Set<T>) => order.filter(value => values.has(value));
+// The built-in terms in their order, then the GM's own alphabetically.
+const termsInOrder = (order: readonly string[], values: Set<string>) => [
+  ...order.filter(value => values.has(value)),
+  ...[...values].filter(value => !order.includes(value)).sort((a, b) => a.localeCompare(b, "en", { sensitivity: "base" })),
+];
+
+/** The stored terms a write is checked against. */
+async function itemVocabulary(): Promise<ItemVocabulary> {
+  const { itemCategory, itemRarity, itemProperty, damageType } = await vocabularyCodes();
+  return { itemCategory, itemRarity, itemProperty, damageType };
+}
 
 export interface ItemListPage {
   rows: ItemSummaryDB[];
@@ -109,9 +131,9 @@ async function listItems(filter: ItemListFilter, viewer: ItemViewer): Promise<It
     limit: filter.limit ?? null,
     facets: {
       kinds: inOrder(ITEM_KINDS, collect("kind")),
-      categories: inOrder(ITEM_CATEGORIES, collect("category") as Set<(typeof ITEM_CATEGORIES)[number]>),
+      categories: termsInOrder(ITEM_CATEGORIES, collect("category") as Set<string>),
       origins: inOrder(ORIGINS, collect("origin")),
-      rarities: inOrder(ITEM_RARITIES, collect("rarity")),
+      rarities: termsInOrder(ITEM_RARITIES, collect("rarity")),
       sources: [...collect("source")].sort((a, b) => a.localeCompare(b, "en", { sensitivity: "base" })),
     },
   };
@@ -223,26 +245,37 @@ async function checkBaseItem(connection: PoolConnection, baseItemId: number, ite
   }
 }
 
-// Created items are standalone concrete homebrew: no import identity, no family. A duplicate of an
-// imported item is created this way too. It is in every campaign or in the listed ones, which
-// include the campaign it is created in, and the answer reads it there.
-async function createItem(input: ItemInput, placement: CompendiumPlacement, viewer: ItemViewer): Promise<ItemDB> {
+// Created items are homebrew: no import identity, and no family unless a relations write adds one.
+// Concrete by default; a family or group is in every campaign and has no base item. It is in every
+// campaign or in the listed ones, which include the campaign it is created in, and the answer reads
+// it there.
+async function createItem(
+  input: ItemInput,
+  placement: CompendiumPlacement,
+  viewer: ItemViewer,
+  kind: ItemKind = "concrete",
+): Promise<ItemDB> {
   if (placement.campaignIds !== null && (viewer.campaignId === null || !placement.campaignIds.includes(viewer.campaignId))) {
     throw new ValidationError("A new item's campaigns must include the campaign it is created in.");
+  }
+  if (kind !== "concrete") {
+    if (placement.campaignIds !== null) throw new ValidationError("A family or group is in every campaign.");
+    if (input.baseItemId !== undefined) throw new ValidationError("Only concrete items can name a base item.");
   }
   return withConflicts(() => inTransaction(async connection => {
     if (placement.campaignIds !== null) await checkCampaigns(connection, placement.campaignIds);
     if (input.baseItemId !== undefined) await checkBaseItem(connection, input.baseItemId);
-    const itemId = await insertHomebrewItem(connection, itemInputToDb(input), placement);
+    await registerSource(connection, input.source);
+    const itemId = await insertHomebrewItem(connection, itemInputToDb(input), placement, { kind });
     await replaceItemAliases(connection, itemId, input.aliases);
     return requireItem(connection, itemId, viewer);
   }));
 }
 
 // Compares two form snapshots after the shared validator has normalized both.
-function sameInput(a: ItemInput, b: ItemInput): boolean {
+function sameInput(a: ItemInput, b: ItemInput, vocabulary: ItemVocabulary): boolean {
   const canonical = (input: ItemInput) => {
-    const validated = validateItemInput(input);
+    const validated = validateItemInput(input, vocabulary);
     return validated.ok ? JSON.stringify({ ...validated.value, aliases: [...validated.value.aliases].sort() }) : null;
   };
   const left = canonical(a);
@@ -250,8 +283,9 @@ function sameInput(a: ItemInput, b: ItemInput): boolean {
 }
 
 /**
- * Replaces an item's editable fields. Its role, import identity, family link and stored source
- * record are kept. A change to an imported item marks it locally edited, so imports skip it.
+ * Replaces an item's editable fields in place. Its role, import identity, family link and stored
+ * source record are kept. A change to an imported item marks it edited, so imports skip it until it
+ * is reset or forced.
  */
 async function updateItem(id: number, input: ItemInput, viewer: ItemViewer): Promise<ItemDB> {
   return withConflicts(() => inTransaction(async connection => {
@@ -262,8 +296,9 @@ async function updateItem(id: number, input: ItemInput, viewer: ItemViewer): Pro
     if (locked.kind !== "concrete") {
       if (input.baseItemId !== undefined) throw new ValidationError("Only concrete items can name a base item.");
       baseItemId = null;
-    } else if (locked.family_id !== null) {
+    } else if (locked.family_id !== null && locked.import_key !== null) {
       // A generated specific is its family applied to one base printing; that pair is its identity.
+      // A homebrew item a GM attached to a family is free to change its base.
       if (input.baseItemId !== undefined && input.baseItemId !== locked.base_item_id) {
         throw identityConflict("A generated item's base printing cannot change. Duplicate it as homebrew instead.");
       }
@@ -280,13 +315,101 @@ async function updateItem(id: number, input: ItemInput, viewer: ItemViewer): Pro
     if (baseItemId === null) delete next.baseItemId;
     const stored: ItemInput = { ...itemDbToInput(current) };
     if (locked.base_item_id !== null) stored.baseItemId = locked.base_item_id;
-    if (sameInput(next, stored)) return current;
+    if (sameInput(next, stored, await itemVocabulary())) return current;
 
     const locallyEdited = locked.locally_edited || locked.import_key !== null;
+    await registerSource(connection, next.source);
     await updateItemRow(connection, id, itemInputToDb(next, locked.details.upstream), locallyEdited);
     await replaceItemAliases(connection, id, next.aliases);
     return requireItem(connection, id, viewer);
   }));
+}
+
+/** The upstream version of an imported item, as the PUT body takes it. 409 for homebrew. */
+async function getOfficialItem(id: number, viewer: ItemViewer): Promise<ItemInput> {
+  return inTransaction(async connection => {
+    const { locked } = await lockInScope(connection, id, viewer);
+    if (!locked.official) throw new HttpError(409, "This item has no official version.");
+    return locked.official.input;
+  });
+}
+
+/**
+ * Restores the official version through the update path, its aliases and (for a group or pack) its
+ * member rows, and clears `locally_edited`. Visibility, campaigns, deletion and family membership
+ * are the GM's and stay.
+ */
+async function resetItem(id: number, viewer: ItemViewer): Promise<ItemDB> {
+  return withConflicts(() => inTransaction(async connection => {
+    const { locked } = await lockInScope(connection, id, viewer);
+    if (!locked.official) throw new HttpError(409, "This item has no official version.");
+    const { input, relations } = locked.official;
+    await updateItemRow(connection, id, itemInputToDb(input), false);
+    await replaceItemAliases(connection, id, input.aliases);
+    await replaceItemRelations(connection, id, relations);
+    return requireItem(connection, id, viewer);
+  }));
+}
+
+/**
+ * A homebrew copy of any item, family and group included. See ItemDuplicateInput. The copy is hidden
+ * and listed for the read's campaign (every campaign for a library read, a family or a group).
+ */
+async function duplicateItem(id: number, copy: ItemDuplicateInput, viewer: ItemViewer): Promise<ItemDB> {
+  return withConflicts(() => inTransaction(async connection => {
+    const { locked } = await lockInScope(connection, id, viewer);
+    const current = await requireItem(connection, id, viewer);
+    const source = copy.source ?? "homebrew";
+    const name = copy.name ?? `${[...current.name].slice(0, ITEM_LIMITS.name - " (copy)".length).join("")} (copy)`;
+    const input: ItemInput = { ...itemDbToInput(current), name, source, aliases: [] };
+    if (locked.kind !== "concrete") delete input.baseItemId;
+    else if (input.baseItemId !== undefined) {
+      const base = await findBaseCandidate(connection, input.baseItemId);
+      if (!base || base.deleted || base.kind !== "concrete" || base.hasFamily) delete input.baseItemId;
+    }
+    await registerSource(connection, source);
+    const campaignIds = locked.kind === "concrete" && viewer.campaignId !== null ? [viewer.campaignId] : null;
+    const copyId = await insertHomebrewItem(
+      connection, itemInputToDb(input), { campaignIds, hidden: true }, { kind: locked.kind, derivedFromId: id },
+    );
+    if (locked.kind === "group") {
+      const memberIds = await fetchGroupMemberIds(connection, id);
+      const byId = new Map((await lockMemberCandidates(connection, memberIds)).map(member => [member.id, member]));
+      const members = memberIds.flatMap(memberId => byId.get(memberId) ?? []).filter(member => !member.deleted);
+      await replaceGroupMembers(connection, copyId, members);
+    }
+    return requireItem(connection, copyId, viewer);
+  }));
+}
+
+/**
+ * Sets the members of a family or group (see ItemRelationsInput). A family keeps its generated
+ * specifics; an imported group becomes edited, so a re-import leaves its members alone.
+ */
+async function setItemRelations(id: number, memberIds: number[], viewer: ItemViewer): Promise<ItemDB> {
+  return inTransaction(async connection => {
+    const { locked } = await lockInScope(connection, id, viewer);
+    if (locked.kind === "concrete") throw new ValidationError("Only a family or a group has members.");
+    const candidates = await lockMemberCandidates(connection, memberIds);
+    const byId = new Map(candidates.map(candidate => [candidate.id, candidate]));
+    for (const memberId of memberIds) {
+      const member = byId.get(memberId);
+      if (!member || member.deleted) throw new ValidationError(`Item ${memberId} does not exist.`);
+      if (member.kind !== "concrete") throw new ValidationError(`${member.name} is not a single item, so it cannot be a member.`);
+      if (locked.kind === "family") {
+        if (member.import_key !== null) throw new ValidationError(`${member.name} is imported; duplicate it to add it to a family.`);
+        if (member.availability !== "all") throw new ValidationError(`${member.name} is limited to some campaigns; a family member is in every campaign.`);
+        if (member.family_id !== null && member.family_id !== id) throw new ValidationError(`${member.name} already belongs to another family.`);
+      }
+    }
+    if (locked.kind === "family") {
+      await replaceFamilyMembers(connection, id, memberIds);
+    } else {
+      await replaceGroupMembers(connection, id, memberIds.map(memberId => byId.get(memberId)!));
+      await markItemLocallyEdited(connection, id);
+    }
+    return requireItem(connection, id, viewer);
+  });
 }
 
 /** See CompendiumVisibilityInput. */
@@ -342,12 +465,17 @@ async function deleteItem(id: number, viewer: ItemViewer): Promise<void> {
 
 export default {
   viewerFor,
+  itemVocabulary,
   listItems,
   getItem,
   getItemMembers,
   resolveItems,
   createItem,
   updateItem,
+  getOfficialItem,
+  resetItem,
+  duplicateItem,
+  setItemRelations,
   setItemVisibility,
   setItemCampaigns,
   deleteItem,

@@ -22,6 +22,7 @@ import {
 import { readEntitySettings, type EntitySettings } from "shared/domain/encounters/dnd5e/settings.js";
 import { mergeSettings } from "shared/domain/encounters/settings.js";
 import { readJsonNumberArrayColumn, readJsonObjectColumn } from "src/utils/jsonColumn.js";
+import type { UpdateEntityRequest } from "shared/domain/encounters/dnd5e/entityValidation.js";
 import { NotFoundError } from "src/api/HttpErrors.js";
 import type { PartyCharacterScope } from "../types.js";
 import { ENTITY_SCOPE_COLUMNS, ENTITY_SCOPE_JOIN, entityVisibleTo, mapEntityScope, type EntityViewer } from "../entityScope.js";
@@ -30,6 +31,7 @@ import { ENTITY_SCOPE_COLUMNS, ENTITY_SCOPE_JOIN, entityVisibleTo, mapEntityScop
 function extractDnD5eTableFields(data: DnD5eEntityUpdateDB) {
   return {
     role: data.role,
+    source: data.source,
     settings: data.settings,
     creature_type: data.creature_type,
     type_tags: data.type_tags,
@@ -55,7 +57,8 @@ function extractDnD5eTableFields(data: DnD5eEntityUpdateDB) {
 const CONTROLLER_IDS_SELECT = "(SELECT JSON_ARRAYAGG(ue.user_id) FROM core.user_entities ue WHERE ue.entity_id = c.id)";
 
 /** Read-only provenance columns. Expects the dnd5e entity row aliased as `e`. */
-const PROVENANCE_SELECT = "e.source, e.page, e.import_key IS NOT NULL AS imported, e.locally_edited";
+const PROVENANCE_SELECT = `e.source, e.page, e.import_key IS NOT NULL AS imported, e.locally_edited,
+    e.import_revision, e.deleted_at, e.derived_from_id`;
 
 const ENTITY_SELECT = `
   SELECT
@@ -371,32 +374,53 @@ export async function insertEntity(
   await upsertSpellcasting(connection, entityId, data.spellcasting, false);
 }
 
+/** An entity template locked for a write, as the lifecycle writes need to know it. */
+export interface LockedTemplate {
+  importKey: string | null;
+  /** The upstream version in the PUT write shape; null for homebrew. */
+  official: UpdateEntityRequest | null;
+  deleted: boolean;
+}
+
 /**
- * Locks an entity for an app edit of its template: the core row first, then the D&D row, which is
- * the order a cascading DELETE of the core row uses, so an edit and a delete cannot deadlock. A row with an import identity may only be
- * edited when the GM confirmed overwriting it, which marks it locally edited so re-imports skip it.
- * The importer writes through updateEntity directly and never calls this.
+ * Locks an entity for a write of its template: the core row first, then the D&D row, which is the
+ * order a cascading DELETE of the core row uses, so a write and a delete cannot deadlock.
  */
-export async function claimTemplateEdit(
-  connection: PoolConnection,
-  entityId: number,
-  overwriteImported: boolean
-): Promise<"editable" | "imported"> {
+export async function lockTemplate(connection: PoolConnection, entityId: number): Promise<LockedTemplate> {
   const [core] = await connection.execute<RowDataPacket[]>(
     "SELECT id FROM core.entities WHERE id = ? FOR UPDATE",
     [entityId]
   );
   if (core.length === 0) throw new NotFoundError(`Entity with id ${entityId} not found`);
   const [rows] = await connection.execute<RowDataPacket[]>(
-    "SELECT import_key FROM dnd5e.entities WHERE id = ? FOR UPDATE",
+    "SELECT import_key, official, deleted_at FROM dnd5e.entities WHERE id = ? FOR UPDATE",
     [entityId]
   );
   if (rows.length === 0) throw new NotFoundError(`Entity with id ${entityId} not found`);
-  if (rows[0].import_key === null) return "editable";
-  if (!overwriteImported) return "imported";
+  return {
+    importKey: rows[0].import_key as string | null,
+    official: rows[0].official === null ? null : readJsonObjectColumn(rows[0].official) as UpdateEntityRequest,
+    deleted: rows[0].deleted_at !== null,
+  };
+}
 
-  await connection.execute("UPDATE dnd5e.entities SET locally_edited = 1 WHERE id = ?", [entityId]);
-  return "editable";
+/** An app edit of an imported entity: re-imports skip it until it is reset or forced. */
+export async function markLocallyEdited(connection: PoolConnection, entityId: number): Promise<void> {
+  await connection.execute("UPDATE dnd5e.entities SET locally_edited = 1 WHERE id = ? AND import_key IS NOT NULL", [entityId]);
+}
+
+/** Reset: the live row is the official version again. */
+export async function clearLocallyEdited(connection: PoolConnection, entityId: number): Promise<void> {
+  await connection.execute("UPDATE dnd5e.entities SET locally_edited = 0 WHERE id = ?", [entityId]);
+}
+
+/** A homebrew copy's provenance: no import identity, with the entity it came from. */
+export async function setDerivedFrom(connection: PoolConnection, entityId: number, sourceId: number): Promise<void> {
+  await connection.execute("UPDATE dnd5e.entities SET derived_from_id = ? WHERE id = ?", [sourceId, entityId]);
+}
+
+export async function softDeleteEntity(connection: PoolConnection, entityId: number): Promise<void> {
+  await connection.execute("UPDATE dnd5e.entities SET deleted_at = CURRENT_TIMESTAMP WHERE id = ?", [entityId]);
 }
 
 export async function updateEntity(
@@ -504,7 +528,7 @@ export async function getEntitiesByIds(entityIds: number[]): Promise<DnD5eEntity
 const FEATURED_NPC_SQL = "(e.role = 'npc' AND COALESCE(JSON_EXTRACT(e.settings, '$.compendium.featured') = TRUE, FALSE))";
 
 /** shared hasInventory() in SQL: player characters and featured NPCs. Used by dnd5eInventoryModel. */
-export const HAS_INVENTORY_SQL = `(e.role = 'pc' OR ${FEATURED_NPC_SQL})`;
+export const HAS_INVENTORY_SQL = `e.deleted_at IS NULL AND (e.role = 'pc' OR ${FEATURED_NPC_SQL})`;
 
 // One summary projection for every list, so the general and the party-character lists agree.
 const SUMMARY_COLUMNS = `c.id, c.name, e.role, e.cr, e.hp, e.creature_type, e.size,
@@ -521,7 +545,7 @@ const SUMMARY_SELECT = `
  * the caller.
  */
 export const PARTY_CHARACTER_WHERE = `
-  e.role = 'pc'
+  e.role = 'pc' AND e.deleted_at IS NULL
   AND EXISTS (SELECT 1 FROM core.user_entities ue WHERE ue.entity_id = c.id AND ue.user_id = ?)
   AND EXISTS (SELECT 1 FROM core.campaign_party cp WHERE cp.entity_id = c.id AND cp.campaign_id = ?)`;
 
@@ -540,7 +564,7 @@ const mapScopedSummary = (row: RowDataPacket): DnD5eEntitySummaryDB =>
 
 export async function getEntitySummaries(viewer: EntityViewer): Promise<DnD5eEntitySummaryDB[]> {
   const [rows] = await dnd5ePool.query<RowDataPacket[]>(
-    `${SCOPED_SUMMARY_SELECT} WHERE ${entityVisibleTo(viewer)} ORDER BY c.name`,
+    `${SCOPED_SUMMARY_SELECT} WHERE e.deleted_at IS NULL AND ${entityVisibleTo(viewer)} ORDER BY c.name`,
     [viewer.campaignId]
   );
   return rows.map(mapScopedSummary);
@@ -553,7 +577,7 @@ export async function getEntitySummaryById(
   db: PoolConnection | typeof dnd5ePool = dnd5ePool
 ): Promise<DnD5eEntitySummaryDB | null> {
   const [rows] = await db.query<RowDataPacket[]>(
-    `${SCOPED_SUMMARY_SELECT} WHERE c.id = ? AND ${entityVisibleTo(viewer)}`,
+    `${SCOPED_SUMMARY_SELECT} WHERE c.id = ? AND e.deleted_at IS NULL AND ${entityVisibleTo(viewer)}`,
     [viewer.campaignId, entityId]
   );
   return rows[0] ? mapScopedSummary(rows[0]) : null;
@@ -562,7 +586,7 @@ export async function getEntitySummaryById(
 /** One entity as the viewer may browse it in the read's campaign, or null when it is not available to them there. */
 export async function getBrowsableEntityById(viewer: EntityViewer, entityId: number): Promise<DnD5eEntityDB | null> {
   const [rows] = await dnd5ePool.query<RowDataPacket[]>(
-    `${ENTITY_SELECT} ${ENTITY_SCOPE_JOIN} WHERE c.id = ? AND ${entityVisibleTo(viewer)}`,
+    `${ENTITY_SELECT} ${ENTITY_SCOPE_JOIN} WHERE c.id = ? AND e.deleted_at IS NULL AND ${entityVisibleTo(viewer)}`,
     [viewer.campaignId, entityId]
   );
   if (rows.length === 0) return null;
@@ -661,7 +685,11 @@ export default {
   getPartyCharacterById,
   isPartyCharacter,
   updateEntity,
-  claimTemplateEdit,
+  lockTemplate,
+  markLocallyEdited,
+  clearLocallyEdited,
+  setDerivedFrom,
+  softDeleteEntity,
   insertEntity,
   createDefaultEntityState,
 };
@@ -711,7 +739,9 @@ export async function patchSettings(entityId: number, patch: EntitySettings): Pr
   try {
     await connection.beginTransaction();
     const [rows] = await connection.execute<RowDataPacket[]>(
-      "SELECT settings FROM dnd5e.entities WHERE id = ? FOR UPDATE", [entityId],
+      // Core row first, as a delete locks them; a soft-deleted entity is not found.
+      `SELECT e.settings FROM core.entities c JOIN dnd5e.entities e ON e.id = c.id
+       WHERE c.id = ? AND e.deleted_at IS NULL FOR UPDATE`, [entityId],
     );
     if (!rows[0]) throw new NotFoundError("Entity not found");
     const settings = mergeSettings<EntitySettings>(readJsonObjectColumn(rows[0].settings), patch);

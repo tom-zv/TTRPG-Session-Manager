@@ -232,7 +232,8 @@ describe('5etools item import', () => {
       await pending;
     }
     expect(statusOf(await pending, specific)?.status).toBe('skipped');
-    expect((await row(specific)).import_revision).toBe(REVISION);
+    // The live row is left alone, but its upstream version and revision follow the import.
+    expect((await row(specific)).import_revision).toBe(revision);
   }, 12_000);
 
   test('records missing from a partial input are left untouched', async () => {

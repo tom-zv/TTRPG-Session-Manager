@@ -1,5 +1,6 @@
 import type { PoolConnection, RowDataPacket } from "mysql2/promise";
 import type { EntityTagDB } from "src/utils/5etools/monster-transformer.js";
+import type { UpdateEntityRequest } from "shared/domain/encounters/dnd5e/entityValidation.js";
 
 // Importer-only SQL for entity identity, provenance and tags.
 
@@ -17,6 +18,8 @@ export const entityImportKey = (name: string, source: string): string =>
 export interface ImportedEntityRow {
   id: number;
   locallyEdited: boolean;
+  /** Deleted in the app: an import keeps it deleted. */
+  deleted: boolean;
 }
 
 /**
@@ -43,19 +46,23 @@ export async function findImportedEntity(
   if (!core[0]) return undefined;
 
   const [rows] = await connection.execute<RowDataPacket[]>(
-    "SELECT id, locally_edited FROM dnd5e.entities WHERE id = ? AND import_key = ? FOR UPDATE",
+    "SELECT id, locally_edited, deleted_at FROM dnd5e.entities WHERE id = ? AND import_key = ? FOR UPDATE",
     [id, importKey]
   );
-  return rows[0] ? { id, locallyEdited: Boolean(rows[0].locally_edited) } : undefined;
+  return rows[0] ? { id, locallyEdited: Boolean(rows[0].locally_edited), deleted: rows[0].deleted_at !== null } : undefined;
 }
 
 export interface EntityProvenanceWrite {
   importKey: string;
   source: string;
   page: number | null;
+  /** Upstream commit or input hash; NULL when the caller gave none. */
+  revision: string | null;
+  /** The upstream version in the PUT write shape. */
+  official: UpdateEntityRequest;
 }
 
-// An import makes the row upstream data again, so it clears locally_edited.
+// An import of the live row makes it upstream data again, so it clears locally_edited.
 export async function writeEntityProvenance(
   connection: PoolConnection,
   entityId: number,
@@ -63,9 +70,25 @@ export async function writeEntityProvenance(
 ): Promise<void> {
   await connection.execute(
     `UPDATE dnd5e.entities
-     SET import_key = ?, source = ?, page = ?, imported_at = CURRENT_TIMESTAMP, locally_edited = 0
+     SET import_key = ?, source = ?, page = ?, imported_at = CURRENT_TIMESTAMP, locally_edited = 0,
+         import_revision = ?, official = ?
      WHERE id = ?`,
-    [provenance.importKey, provenance.source, provenance.page, entityId]
+    [provenance.importKey, provenance.source, provenance.page, provenance.revision, JSON.stringify(provenance.official), entityId]
+  );
+}
+
+/**
+ * Refreshes only the upstream version and revision of a row the import leaves alone (edited in the
+ * app, or deleted), so a later reset or diff sees what upstream says now.
+ */
+export async function refreshEntityOfficial(
+  connection: PoolConnection,
+  entityId: number,
+  provenance: Pick<EntityProvenanceWrite, "revision" | "official">
+): Promise<void> {
+  await connection.execute(
+    "UPDATE dnd5e.entities SET import_revision = ?, official = ? WHERE id = ?",
+    [provenance.revision, JSON.stringify(provenance.official), entityId]
   );
 }
 

@@ -13,11 +13,14 @@ import {
   entityImportKey,
   findImportedEntity,
   replaceImportedEntityTags,
+  refreshEntityOfficial,
   writeEntityProvenance,
   writeImportedEntityTags,
   type EntityProvenanceWrite,
 } from "./5eToolsEntityImportRepository.js";
+import { vocabularyCodes } from "src/api/dnd5eLibrary/dnd5eLibraryService.js";
 import { transform5eToolsMonster } from "src/utils/5etools/monster-transformer.js";
+import { dnd5eEntityWriteDbToOfficial } from "src/utils/format-transformers/encounter-transformers/dnd5e/entity-transformer.js";
 import type {
   FiveEToolsMonster,
   EntityTagDB,
@@ -28,8 +31,10 @@ export type FiveEToolsImportMode = "insert" | "upsert" | "skip";
 export interface FiveEToolsImportOptions {
   mode?: FiveEToolsImportMode;
   continueOnError?: boolean;
-  /** Overwrite entities edited in the app (locally_edited = 1) too, which clears the flag. */
+  /** Overwrite entities edited in the app (locally_edited = 1) too, which clears the flag. Never restores a deleted one. */
   force?: boolean;
+  /** Upstream commit or input hash, stored in import_revision. */
+  revision?: string;
 }
 
 export interface FiveEToolsImportItemResult {
@@ -52,6 +57,7 @@ export interface FiveEToolsImportResult {
 }
 
 export const ENTITY_SKIP_REASONS = {
+  deleted: "deleted in the app",
   exists: "already imported",
   edited: "edited in the app (use --force to overwrite)",
 } as const;
@@ -84,13 +90,18 @@ export async function import5eToolsEntities(
     results: [],
   };
 
+  const vocabulary = await vocabularyCodes();
+
   for (const monster of monsters) {
     const transformed = transform5eToolsMonster(monster);
     const label = { name: transformed.entity.name, source: transformed.source };
     const warnings = [...transformed.warnings];
 
     try {
-      const provenance = importProvenance(transformed.entity.name, transformed.tags, transformed.page, warnings);
+      assertKnownTerms(transformed.entity, vocabulary);
+      const provenance = importProvenance(
+        transformed.entity, transformed.tags, transformed.page, warnings, options.revision ?? null,
+      );
       const payload: WritePayload = {
         entity: transformed.entity,
         tags: transformed.tags.filter(tag => !PROVENANCE_TAG_TYPES.has(tag.tag_type)),
@@ -102,13 +113,20 @@ export async function import5eToolsEntities(
         const existing = await findImportedEntity(connection, provenance.importKey);
         const skipReason = existing && (mode === "skip"
           ? ENTITY_SKIP_REASONS.exists
+          : existing.deleted ? ENTITY_SKIP_REASONS.deleted
           : existing.locallyEdited && !options.force ? ENTITY_SKIP_REASONS.edited : undefined);
         if (existing && mode === "insert") {
           throw new Error(`${ENTITY_SKIP_REASONS.exists} (use --mode upsert or skip)`);
         }
 
         if (existing && skipReason) {
-          await connection.rollback();
+          // `--mode skip` leaves the row untouched. Otherwise the live row stays as the GM left it,
+          // but its upstream version and revision follow the import.
+          if (mode === "skip") await connection.rollback();
+          else {
+            await refreshEntityOfficial(connection, existing.id, provenance);
+            await connection.commit();
+          }
           connection.release();
           summary.skipped += 1;
           summary.results.push({ ...label, entityId: existing.id, status: "skipped", reason: skipReason, warnings });
@@ -147,19 +165,40 @@ export async function import5eToolsEntities(
   return summary;
 }
 
+/** A monster whose size, damage type or condition is not in the vocabulary registry fails, like an app write. */
+function assertKnownTerms(
+  entity: DnD5eEntityWriteDB,
+  vocabulary: Awaited<ReturnType<typeof vocabularyCodes>>
+): void {
+  const known = (kind: "creatureSize" | "damageType" | "condition", value: string) =>
+    vocabulary[kind].some(code => code.toLowerCase() === value.toLowerCase());
+  const unknown: string[] = [];
+  if (!known("creatureSize", entity.size)) unknown.push(`size "${entity.size}"`);
+  for (const row of [...(entity.resistances ?? []), ...(entity.immunities ?? []), ...(entity.vulnerabilities ?? [])]) {
+    if (!known("damageType", row.damage_type)) unknown.push(`damage type "${row.damage_type}"`);
+  }
+  for (const row of entity.condition_immunities ?? []) {
+    if (!known("condition", row.condition_name)) unknown.push(`condition "${row.condition_name}"`);
+  }
+  if (unknown.length) throw new Error(`Not in the vocabulary: ${[...new Set(unknown)].join(", ")}. Add the term first.`);
+}
+
 /** Identity from the stored name and the normalized source tag, as the migration backfill reads them. */
 function importProvenance(
-  name: string,
+  entity: DnD5eEntityWriteDB,
   tags: EntityTagDB[],
   page: number | undefined,
-  warnings: string[]
+  warnings: string[],
+  revision: string | null
 ): EntityProvenanceWrite {
+  const name = entity.name;
   const source = tags.find(tag => tag.tag_type === "source")?.tag;
   if (!source) throw new Error("The monster has no source, so it has no import identity.");
 
   const validPage = page !== undefined && Number.isInteger(page) && page >= 0 && page <= MAX_PAGE;
   if (page !== undefined && !validPage) warnings.push(`page ${page} is not a page number from 0 to ${MAX_PAGE}; stored without one.`);
-  return { importKey: entityImportKey(name, source), source, page: validPage ? page : null };
+  const official = { ...dnd5eEntityWriteDbToOfficial(asModelWriteData(entity)), source };
+  return { importKey: entityImportKey(name, source), source, page: validPage ? page : null, revision, official };
 }
 
 export async function close5eToolsImportPools(): Promise<void> {
@@ -180,7 +219,9 @@ async function updateImportedEntity(
   payload: WritePayload
 ): Promise<number> {
   await updateCoreEntity(connection, entityId, payload.entity);
-  await updateDnd5eEntity(connection, entityId, asModelWriteData(payload.entity));
+  // The importer owns the stat block, not the GM's role: a forced import must not reset an NPC to
+  // "creature" (X3). Settings are left alone for the same reason; the transformer never sets them.
+  await updateDnd5eEntity(connection, entityId, { ...asModelWriteData(payload.entity), role: undefined, settings: undefined });
   await replaceImportedEntityTags(connection, entityId, payload.tags);
 
   return entityId;

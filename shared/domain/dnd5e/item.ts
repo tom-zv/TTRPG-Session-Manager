@@ -1,6 +1,7 @@
 import type { SpellRef } from "./spell.js";
 import type { WriteIssue, WriteValidation } from "../writeValidation.js";
 import type { CompendiumCampaignsInput, CompendiumPlacement, CompendiumVisibilityInput } from "../compendiumScope.js";
+import { BUILT_IN_VOCABULARY } from "shared/DTO/dnd5eLibrary/types.js";
 
 // D&D 5e item catalog (dnd5e.items). Catalog items are references for the table: they never change
 // a character's or an encounter's statistics.
@@ -8,15 +9,18 @@ import type { CompendiumCampaignsInput, CompendiumPlacement, CompendiumVisibilit
 /** Catalog roles shared by imported and locally authored items. */
 export const ITEM_KINDS = ["concrete", "family", "group"] as const;
 export type ItemKind = typeof ITEM_KINDS[number];
-export type ItemOrigin = "imported" | "homebrew";
+/** `edited`: an imported item saved in the app. Re-imports skip it until it is reset or forced. */
+export type ItemOrigin = "imported" | "edited" | "homebrew";
 
+/** The built-in `itemCategory` terms. The GM can add terms (shared/DTO/dnd5eLibrary/types.ts). */
 export const ITEM_CATEGORIES = [
   "melee weapon", "ranged weapon", "ammunition", "light armor", "medium armor", "heavy armor",
   "shield", "gear", "tool", "mount", "vehicle", "potion", "scroll", "ring", "rod", "staff",
   "wand", "wondrous item", "treasure", "other",
 ] as const;
-export type ItemCategory = typeof ITEM_CATEGORIES[number];
+export type ItemCategory = string;
 
+/** The built-in `itemRarity` terms. The GM can add terms. */
 export const ITEM_RARITIES = [
   "none",
   "common",
@@ -29,7 +33,7 @@ export const ITEM_RARITIES = [
   "unknown",
   "unknown (magic)",
 ] as const;
-export type ItemRarity = typeof ITEM_RARITIES[number];
+export type ItemRarity = string;
 
 export const ITEM_WEAPON_CATEGORIES = ["simple", "martial"] as const;
 export type ItemWeaponCategory = typeof ITEM_WEAPON_CATEGORIES[number];
@@ -129,6 +133,8 @@ export interface ItemGmState extends ItemVisibility {
   locallyEdited: boolean;
   importKey?: string;         // absent for homebrew
   importRevision?: string;
+  /** The item this one was duplicated from. */
+  derivedFromId?: number;
 }
 
 /** Index row: what the browser lists, sorts and filters by. */
@@ -266,8 +272,9 @@ export function validateItemResolveRequest(input: unknown): ItemResolveValidatio
 // ─── GM input ─────────────────────────────────────────────────────────────────
 
 /**
- * What POST and PUT /api/dnd5e/items accept: the form's full snapshot. Kind and import identity are
- * not input; a created item is concrete homebrew and an edited item keeps its role and identity.
+ * What POST and PUT /api/dnd5e/items accept: the form's full snapshot. Import identity is not input;
+ * a created item is homebrew (concrete unless `kind` says otherwise) and an edited item keeps its
+ * role and identity. Editing an imported item saves in place and marks it edited.
  */
 export interface ItemInput {
   name: string;
@@ -284,10 +291,41 @@ export interface ItemInput {
   details: ItemDetails;
 }
 
-/** POST /api/dnd5e/items: the form's snapshot and where the new item lives. */
+/**
+ * POST /api/dnd5e/items: the form's snapshot and where the new item lives. A homebrew family or group
+ * is created with `kind`; it is in every campaign (`placement.campaignIds` null) and has no base item.
+ */
 export interface ItemCreateRequest extends ItemInput {
+  kind?: ItemKind;
   placement: CompendiumPlacement;
 }
+
+/**
+ * POST /api/dnd5e/items/:id/duplicate (GM): a homebrew copy with `derivedFromId`, hidden, listed for
+ * the read's campaign (a family or group is in every campaign). `name` defaults to "<name> (copy)" and
+ * `source` to 'homebrew'. Aliases are not copied, so name and alias resolution stay unambiguous; a
+ * duplicated group keeps its members and a duplicated family starts without members.
+ */
+export interface ItemDuplicateInput {
+  name?: string;
+  source?: string;
+}
+
+/** GET /api/dnd5e/items/:id/official (GM): the upstream version as the PUT body takes it. */
+export interface ItemOfficialResult {
+  official: ItemInput;
+}
+
+/**
+ * PUT /api/dnd5e/items/:id/relations (GM). The full ordered member list: of a family, the homebrew
+ * concrete items that belong to it (generated specifics are the importer's and stay); of a group, its
+ * members. Members are live concrete items; family members must be homebrew and in every campaign.
+ */
+export interface ItemRelationsInput {
+  memberIds: number[];
+}
+
+export const ITEM_RELATION_MEMBER_LIMIT = 500;
 
 /** PUT /api/dnd5e/items/:id/visibility (GM); see CompendiumVisibilityInput. */
 export type ItemVisibilityInput = CompendiumVisibilityInput;
@@ -324,6 +362,37 @@ export const itemAliasKey = (alias: string): string => alias.trim().toLowerCase(
 
 export type ItemValidation = WriteValidation<ItemInput>;
 
+/**
+ * The terms an item is checked against: the GM-extensible lists. The server passes the stored
+ * vocabulary; without it the built-in terms apply.
+ */
+export interface ItemVocabulary {
+  itemCategory: readonly string[];
+  itemRarity: readonly string[];
+  itemProperty: readonly string[];
+  damageType: readonly string[];
+}
+
+export const BUILT_IN_ITEM_VOCABULARY: ItemVocabulary = {
+  itemCategory: BUILT_IN_VOCABULARY.itemCategory,
+  itemRarity: BUILT_IN_VOCABULARY.itemRarity,
+  itemProperty: BUILT_IN_VOCABULARY.itemProperty,
+  damageType: BUILT_IN_VOCABULARY.damageType,
+};
+
+export type ItemRelationsValidation = { ok: true; value: ItemRelationsInput } | { ok: false; error: string };
+
+export function validateItemRelationsInput(input: unknown): ItemRelationsValidation {
+  if (!isRecord(input) || !Array.isArray(input.memberIds)) return { ok: false, error: "memberIds must be a list of item IDs." };
+  const ids = input.memberIds as unknown[];
+  if (ids.length > ITEM_RELATION_MEMBER_LIMIT) return { ok: false, error: `At most ${ITEM_RELATION_MEMBER_LIMIT} members.` };
+  if (!ids.every(id => typeof id === "number" && Number.isInteger(id) && id >= 1 && id <= ITEM_ID_MAX)) {
+    return { ok: false, error: "memberIds must be a list of item IDs." };
+  }
+  if (new Set(ids).size !== ids.length) return { ok: false, error: "A member can be listed once." };
+  return { ok: true, value: { memberIds: ids as number[] } };
+}
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -334,7 +403,7 @@ const isAbsent = (value: unknown) => value === undefined || value === null || va
  * dropped, and only known fields kept, so a client echoing `upstream` or other stored data cannot
  * write it. Otherwise lists every problem as a message for the user.
  */
-export function validateItemInput(input: unknown): ItemValidation {
+export function validateItemInput(input: unknown, vocabulary: ItemVocabulary = BUILT_IN_ITEM_VOCABULARY): ItemValidation {
   if (!isRecord(input)) return { ok: false, issues: [{ path: "", message: "The item must be an object." }] };
   const issues: WriteIssue[] = [];
   const issue = (path: string, message: string) => issues.push({ path, message });
@@ -416,12 +485,13 @@ export function validateItemInput(input: unknown): ItemValidation {
   const name = text(input, "name", "Name", ITEM_LIMITS.name, true);
   const source = text(input, "source", "Source", ITEM_LIMITS.source, true);
   const page = whole(input, "page", "Page", 1, ITEM_LIMITS.page);
+  // A term matches its code regardless of case (the vocabulary column's collation) and is stored as its code.
+  const term = (terms: readonly string[], value: unknown) =>
+    typeof value === "string" ? terms.find(code => code.toLowerCase() === value.trim().toLowerCase()) : undefined;
   const categoryInput = input.category;
-  const category = (ITEM_CATEGORIES as readonly unknown[]).includes(categoryInput)
-    ? categoryInput as ItemCategory
-    : undefined;
+  const category = term(vocabulary.itemCategory, categoryInput);
   if (!isAbsent(categoryInput) && category === undefined) issue("category", "Choose an item category.");
-  const rarity = (ITEM_RARITIES as readonly unknown[]).includes(input.rarity) ? input.rarity as ItemRarity : undefined;
+  const rarity = term(vocabulary.itemRarity, input.rarity);
   if (!rarity) issue("rarity", "Choose a rarity.");
   const requiresAttunement = flag(input, "requiresAttunement", "Requires attunement", true);
   const note = text(input, "attunementNote", "Attunement note", ITEM_LIMITS.attunementNote, false);
@@ -452,13 +522,20 @@ export function validateItemInput(input: unknown): ItemValidation {
       if (!isRecord(raw.damage)) issue("details.damage", "Damage must be an object.");
       else {
         const dice = text(raw.damage, "dice", "Damage dice", ITEM_LIMITS.shortText, true, "details.damage.");
-        const damageType = text(raw.damage, "type", "Damage type", ITEM_LIMITS.shortText, false, "details.damage.");
+        const typeText = text(raw.damage, "type", "Damage type", ITEM_LIMITS.shortText, false, "details.damage.");
+        const damageType = typeText === undefined ? undefined : term(vocabulary.damageType, typeText);
+        if (typeText !== undefined && damageType === undefined) issue("details.damage.type", "Choose a damage type.");
         const versatileDice = text(raw.damage, "versatileDice", "Versatile damage", ITEM_LIMITS.shortText, false, "details.damage.");
         if (dice) details.damage = dropUndefined({ dice, type: damageType, versatileDice });
       }
     }
     details.range = short("range", "Range");
-    details.properties = names(raw, "properties", "Properties", ITEM_LIMITS.shortText, ITEM_LIMITS.list, false, prefix);
+    const properties = names(raw, "properties", "Properties", ITEM_LIMITS.shortText, ITEM_LIMITS.list, false, prefix);
+    details.properties = properties?.map((property, index) => {
+      const known = term(vocabulary.itemProperty, property);
+      if (known === undefined) issue(`details.properties.${index}`, `${property} is not an item property.`);
+      return known ?? property;
+    });
     details.mastery = names(raw, "mastery", "Mastery", ITEM_LIMITS.shortText, ITEM_LIMITS.list, false, prefix);
     details.armorClass = whole(raw, "armorClass", "Armor class", 0, ITEM_LIMITS.armorClass, prefix);
     details.strength = whole(raw, "strength", "Strength requirement", 1, ITEM_LIMITS.strength, prefix);

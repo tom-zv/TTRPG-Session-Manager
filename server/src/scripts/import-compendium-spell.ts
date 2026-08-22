@@ -36,7 +36,7 @@ The same name and source as an existing spell produces a conflict.`,
     conditions: [],
     aliases: [],
   },
-  validate: validateSpellInput,
+  validate: input => validateSpellInput(input),
   async insert(input) {
     const { default: spellService } = await import("src/api/encounter/spells/spellService.js");
     // An import is shared and shown, as imported spells are; see shared/domain/compendiumScope.ts.

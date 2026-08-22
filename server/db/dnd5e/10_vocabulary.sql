@@ -1,3 +1,4 @@
+-- Open lists. Damage types live here too (the former dnd5e.damage_types table was folded in).
 CREATE TABLE IF NOT EXISTS dnd5e.vocabulary_terms (
     kind ENUM('damageType', 'condition', 'spellSchool', 'itemCategory', 'itemRarity', 'itemProperty', 'creatureSize', 'featureFamily') NOT NULL,
     code VARCHAR(64) COLLATE utf8mb4_0900_as_ci NOT NULL,

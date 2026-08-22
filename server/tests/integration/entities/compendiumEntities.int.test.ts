@@ -66,6 +66,7 @@ describe('entity summaries', () => {
     const response = await asToken(http.get('/api/dnd5e/entities/summary'), gm.token).expect(200);
     const summaries = (response.body as { entities: DnD5eEntitySummary[] }).entities;
     expect(summaries.find(item => item.templateId === goblin.templateId)).toEqual({
+      origin: 'homebrew',
       templateId: goblin.templateId,
       name: 'Goblin',
       role: 'creature',

@@ -2,6 +2,7 @@ import type { PoolConnection, ResultSetHeader, RowDataPacket } from "mysql2/prom
 import {
   ITEM_ID_MAX,
   itemAliasKey,
+  itemUid,
   type ItemCategory,
   type ItemKind,
   type ItemOrigin,
@@ -9,7 +10,7 @@ import {
   type ItemRelation,
   type StoredItemDetails,
 } from "shared/domain/dnd5e/item.js";
-import type { ItemDB, ItemLockDB, ItemSummaryDB, ItemViewer, ItemWriteDB } from "./types.js";
+import type { ItemDB, ItemLockDB, ItemOfficial, ItemSummaryDB, ItemViewer, ItemWriteDB } from "./types.js";
 
 type SqlValue = string | number | boolean | null | Array<string | number>;
 
@@ -56,7 +57,7 @@ const CAMPAIGN_IDS = `IF(i.availability = 'listed', (SELECT GROUP_CONCAT(c.campa
   FROM dnd5e.item_campaigns c WHERE c.item_id = i.id), NULL)`;
 
 const SUMMARY_COLUMNS = `i.id, i.kind, i.import_key, i.name, i.source, i.category, i.rarity, i.requires_attunement,
-  i.attunement_note, i.value_cp, i.weight_lb, ${ITEM_HIDDEN} AS is_hidden, i.is_hidden AS library_hidden,
+  i.attunement_note, i.value_cp, i.weight_lb, i.locally_edited, ${ITEM_HIDDEN} AS is_hidden, i.is_hidden AS library_hidden,
   (i.availability = 'all' AND iv.is_hidden IS NOT NULL) AS overridden, ${CAMPAIGN_IDS} AS campaign_ids,
   i.family_id, f.name AS family_name,
   f.source AS family_source, ${FAMILY_HIDDEN} AS family_hidden, i.base_item_id, b.name AS base_name, b.source AS base_source`;
@@ -85,6 +86,7 @@ const mapSummaryRow = (row: RowDataPacket): ItemSummaryDB => ({
   attunement_note: row.attunement_note as string | null,
   value_cp: decimal(row.value_cp),
   weight_lb: decimal(row.weight_lb),
+  locally_edited: Boolean(row.locally_edited),
   is_hidden: Boolean(row.is_hidden),
   library_hidden: Boolean(row.library_hidden),
   overridden: Boolean(row.overridden),
@@ -160,7 +162,14 @@ function listConditions(filter: ItemListFilter, viewer: ItemViewer) {
   within("i.category", filter.categories);
   within("i.rarity", filter.rarities);
   within("i.source", filter.sources);
-  if (filter.origins?.length === 1) where.push(filter.origins[0] === "homebrew" ? "i.import_key IS NULL" : "i.import_key IS NOT NULL");
+  if (filter.origins?.length) {
+    const origin: Record<ItemOrigin, string> = {
+      homebrew: "i.import_key IS NULL",
+      imported: "(i.import_key IS NOT NULL AND i.locally_edited = 0)",
+      edited: "(i.import_key IS NOT NULL AND i.locally_edited = 1)",
+    };
+    where.push(`(${[...new Set(filter.origins)].map(name => origin[name]).join(" OR ")})`);
+  }
   if (filter.attunement !== undefined) {
     where.push("i.requires_attunement = ?");
     values.push(filter.attunement);
@@ -198,14 +207,16 @@ export interface ItemFacetRow {
 export async function fetchItemFacetRows(db: PoolConnection, scope: ItemListScope, viewer: ItemViewer): Promise<ItemFacetRow[]> {
   const { where, values } = scopeConditions(scope, viewer);
   const [rows] = await db.query<RowDataPacket[]>(
-    `SELECT DISTINCT i.kind, i.category, i.import_key IS NULL AS homebrew, i.rarity, i.source
+    `SELECT DISTINCT i.kind, i.category,
+       CASE WHEN i.import_key IS NULL THEN 'homebrew' WHEN i.locally_edited THEN 'edited' ELSE 'imported' END AS origin,
+       i.rarity, i.source
      ${COUNT_FROM} WHERE ${where.join(" AND ")}`,
     [scopeValue(viewer), ...values]
   );
   return rows.map(row => ({
     kind: row.kind as ItemKind,
     category: row.category as ItemCategory | null,
-    origin: row.homebrew ? "homebrew" : "imported",
+    origin: row.origin as ItemOrigin,
     rarity: row.rarity as ItemRarity,
     source: row.source as string,
   }));
@@ -215,7 +226,7 @@ export async function fetchItemFacetRows(db: PoolConnection, scope: ItemListScop
 
 export async function fetchItemById(db: PoolConnection, id: number, viewer: ItemViewer): Promise<ItemDB | null> {
   const [rows] = await db.query<RowDataPacket[]>(
-    `SELECT ${SUMMARY_COLUMNS}, i.page, i.details, i.locally_edited, i.import_revision
+    `SELECT ${SUMMARY_COLUMNS}, i.page, i.details, i.import_revision, i.derived_from_id
      ${fromItems(viewer)} WHERE i.id = ? AND ${visibleTo(viewer)}`,
     [scopeValue(viewer), id]
   );
@@ -225,8 +236,8 @@ export async function fetchItemById(db: PoolConnection, id: number, viewer: Item
     ...mapSummaryRow(row),
     page: row.page as number | null,
     details: row.details as StoredItemDetails,
-    locally_edited: Boolean(row.locally_edited),
     import_revision: row.import_revision as string | null,
+    derived_from_id: row.derived_from_id as number | null,
   }]);
   return item;
 }
@@ -318,7 +329,8 @@ export async function fetchItemsByNameOrAlias(
  */
 export async function lockItem(db: PoolConnection, id: number): Promise<ItemLockDB | null> {
   const [rows] = await db.execute<RowDataPacket[]>(
-    `SELECT id, kind, import_key, family_id, base_item_id, availability, is_hidden, locally_edited, deleted_at, details
+    `SELECT id, kind, import_key, name, source, family_id, base_item_id, availability, is_hidden, locally_edited,
+            deleted_at, details, official
      FROM dnd5e.items WHERE id = ? FOR UPDATE`,
     [id]
   );
@@ -343,6 +355,9 @@ export async function lockItem(db: PoolConnection, id: number): Promise<ItemLock
     locally_edited: Boolean(row.locally_edited),
     deleted: row.deleted_at !== null || familyDeleted,
     details: row.details as StoredItemDetails,
+    official: row.official === null ? null : row.official as ItemOfficial,
+    name: row.name as string,
+    source: row.source as string,
   };
 }
 
@@ -372,16 +387,20 @@ const WRITE_COLUMNS = [
 const writeValues = (item: ItemWriteDB): Array<string | number | boolean | null> =>
   WRITE_COLUMNS.map(column => (column === "details" ? JSON.stringify(item.details) : item[column]));
 
-/** A GM-made item: concrete, with no import identity and no family, in every campaign or the listed ones. */
+/**
+ * A GM-made item with no import identity: concrete, or a family or group in every campaign. It is in
+ * every campaign or the listed ones; a duplicate names the item it came from.
+ */
 export async function insertHomebrewItem(
   db: PoolConnection,
   item: ItemWriteDB,
-  placement: { campaignIds: number[] | null; hidden: boolean }
+  placement: { campaignIds: number[] | null; hidden: boolean },
+  options: { kind?: ItemKind; derivedFromId?: number } = {}
 ): Promise<number> {
   const [result] = await db.execute<ResultSetHeader>(
-    `INSERT INTO dnd5e.items (kind, ${WRITE_COLUMNS.join(", ")}, availability, is_hidden)
-     VALUES ('concrete', ${WRITE_COLUMNS.map(() => "?").join(", ")}, ?, ?)`,
-    [...writeValues(item), placement.campaignIds === null ? "all" : "listed", placement.hidden]
+    `INSERT INTO dnd5e.items (kind, ${WRITE_COLUMNS.join(", ")}, availability, is_hidden, derived_from_id)
+     VALUES (?, ${WRITE_COLUMNS.map(() => "?").join(", ")}, ?, ?, ?)`,
+    [options.kind ?? "concrete", ...writeValues(item), placement.campaignIds === null ? "all" : "listed", placement.hidden, options.derivedFromId ?? null]
   );
   if (placement.campaignIds !== null) {
     await insertItemCampaigns(db, result.insertId, placement.campaignIds.map(campaignId => ({ campaignId, hidden: placement.hidden })));
@@ -466,3 +485,74 @@ export async function softDeleteItem(db: PoolConnection, id: number): Promise<vo
 
 export const isDuplicateEntryError = (error: unknown): boolean =>
   typeof error === "object" && error !== null && "code" in error && error.code === "ER_DUP_ENTRY";
+
+// ─── Membership (GM) ──────────────────────────────────────────────────────────
+
+export interface MemberCandidate {
+  id: number;
+  kind: ItemKind;
+  import_key: string | null;
+  availability: "all" | "listed";
+  family_id: number | null;
+  name: string;
+  source: string;
+  deleted: boolean;
+}
+
+/** Locks the candidate members in ascending id order, so two membership writes cannot deadlock. */
+export async function lockMemberCandidates(db: PoolConnection, ids: number[]): Promise<MemberCandidate[]> {
+  if (ids.length === 0) return [];
+  const [rows] = await db.query<RowDataPacket[]>(
+    `SELECT id, kind, import_key, availability, family_id, name, source, deleted_at
+     FROM dnd5e.items WHERE id IN (?) ORDER BY id FOR UPDATE`,
+    [ids]
+  );
+  return rows.map(row => ({
+    id: row.id as number,
+    kind: row.kind as ItemKind,
+    import_key: row.import_key as string | null,
+    availability: row.availability as "all" | "listed",
+    family_id: row.family_id as number | null,
+    name: row.name as string,
+    source: row.source as string,
+    deleted: row.deleted_at !== null,
+  }));
+}
+
+/**
+ * Makes `memberIds` the homebrew members of the family. Generated specifics belong to the importer
+ * and keep their family.
+ */
+export async function replaceFamilyMembers(db: PoolConnection, familyId: number, memberIds: number[]): Promise<void> {
+  await db.execute("UPDATE dnd5e.items SET family_id = NULL WHERE family_id = ? AND import_key IS NULL", [familyId]);
+  if (memberIds.length === 0) return;
+  await db.query("UPDATE dnd5e.items SET family_id = ? WHERE id IN (?)", [familyId, memberIds]);
+}
+
+/** Replaces a group's members, in the order given. Pack contents are not touched. */
+export async function replaceGroupMembers(
+  db: PoolConnection,
+  groupId: number,
+  members: Array<{ id: number; name: string; source: string }>
+): Promise<void> {
+  await db.execute("DELETE FROM dnd5e.item_relations WHERE item_id = ? AND relation = 'group_member'", [groupId]);
+  if (members.length === 0) return;
+  await db.query(
+    "INSERT INTO dnd5e.item_relations (item_id, relation, position, member_ref, member_item_id, quantity) VALUES ?",
+    [members.map((member, position) => [groupId, "group_member", position, itemUid(member.name, member.source), member.id, null])]
+  );
+}
+
+/** Marks an imported row as edited in the app (a membership change is an in-app write). */
+export async function markItemLocallyEdited(db: PoolConnection, id: number): Promise<void> {
+  await db.execute("UPDATE dnd5e.items SET locally_edited = 1 WHERE id = ? AND import_key IS NOT NULL", [id]);
+}
+
+/** The ordered group members of an item, for a duplicate. */
+export async function fetchGroupMemberIds(db: PoolConnection, groupId: number): Promise<number[]> {
+  const [rows] = await db.execute<RowDataPacket[]>(
+    "SELECT member_item_id FROM dnd5e.item_relations WHERE item_id = ? AND relation = 'group_member' AND member_item_id IS NOT NULL ORDER BY position",
+    [groupId]
+  );
+  return rows.map(row => row.member_item_id as number);
+}

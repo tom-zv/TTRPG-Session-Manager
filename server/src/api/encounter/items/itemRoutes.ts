@@ -22,11 +22,23 @@ router.get("/:id", itemController.getItemById);
 // GET /items/:id/members - A page of a family's specifics, a group's members or a pack's contents
 router.get("/:id/members", itemController.getItemMembers);
 
-// POST /items - Create a homebrew item, also used to duplicate one (body: ItemInput)
+// POST /items - Create a homebrew item (body: ItemCreateRequest); `kind` makes a family or a group
 router.post("/", requireGm, trimBodyStrings, itemController.createItem);
 
-// PUT /items/:id - Replace an item's editable fields; marks imported items as edited
+// PUT /items/:id - Replace an item's editable fields in place; an imported item becomes edited
 router.put("/:id", requireGm, trimBodyStrings, itemController.updateItem);
+
+// GET /items/:id/official - The upstream version in the PUT body shape (409 for homebrew)
+router.get("/:id/official", requireGm, itemController.getOfficialItem);
+
+// POST /items/:id/reset - Restore the upstream version and clear the edited flag (409 for homebrew)
+router.post("/:id/reset", requireGm, itemController.resetItem);
+
+// POST /items/:id/duplicate - A homebrew copy of any item, a family or group included (body: ItemDuplicateInput)
+router.post("/:id/duplicate", requireGm, trimBodyStrings, itemController.duplicateItem);
+
+// PUT /items/:id/relations - The members of a family or group (body: ItemRelationsInput)
+router.put("/:id/relations", requireGm, itemController.setItemRelations);
 
 // PUT /items/:id/visibility - Hide or show an item to players (body: ItemVisibilityInput)
 router.put("/:id/visibility", requireGm, itemController.setItemVisibility);

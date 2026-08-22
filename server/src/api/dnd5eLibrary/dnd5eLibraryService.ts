@@ -1,5 +1,6 @@
-import type {
-  Dnd5eSource, SourceCreateInput, SourceUpdateInput, VocabularyKind, VocabularyTerm, VocabularyTermUpdateInput,
+import {
+  BUILT_IN_VOCABULARY,
+  type Dnd5eSource, type SourceCreateInput, SourceUpdateInput, VocabularyKind, VocabularyTerm, VocabularyTermUpdateInput,
 } from "shared/DTO/dnd5eLibrary/types.js";
 import { SOURCE_CODE_LIMIT, TERM_CODE_LIMIT, validateLibraryCode } from "shared/DTO/dnd5eLibrary/validation.js";
 import { ConflictError, NotFoundError, ValidationError } from "src/api/HttpErrors.js";
@@ -18,7 +19,13 @@ const termUsage: Partial<Record<VocabularyKind, readonly model.UsageColumn[]>> =
     ["dnd5e.entity_resistances", "damage_type"],
     ["dnd5e.entity_immunities", "damage_type"],
     ["dnd5e.entity_vulnerabilities", "damage_type"],
+    { table: "dnd5e.items", column: "details", path: "$.damage.type" },
   ],
+  condition: [["dnd5e.entity_condition_immunities", "condition_name"]],
+  creatureSize: [["dnd5e.entities", "size"]],
+  itemCategory: [["dnd5e.items", "category"]],
+  itemRarity: [["dnd5e.items", "rarity"]],
+  itemProperty: [{ table: "dnd5e.items", column: "details", path: "$.properties", list: true }],
 };
 
 async function checkUsage(executor: SqlExecutor, code: string, columns: readonly model.UsageColumn[]): Promise<void> {
@@ -57,6 +64,13 @@ export async function registerOfficialSource(
   const validated = validateLibraryCode(code, SOURCE_CODE_LIMIT);
   if (!validated.ok) throw new ValidationError("Invalid source code.", validated.issues);
   await model.upsertOfficialSource(executor, validated.value, validated.value, edition);
+}
+
+/** Every term's code by kind, for the validators of records that store terms. */
+export async function vocabularyCodes(): Promise<Record<VocabularyKind, string[]>> {
+  const codes = Object.fromEntries(Object.keys(BUILT_IN_VOCABULARY).map(kind => [kind, [] as string[]])) as Record<VocabularyKind, string[]>;
+  for (const term of await model.listTerms()) codes[term.kind].push(term.code);
+  return codes;
 }
 
 async function lockedSource(executor: SqlExecutor, code: string) {

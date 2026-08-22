@@ -3,16 +3,18 @@ import itemService from "./itemService.js";
 import { ValidationError } from "../../HttpErrors.js";
 import type { AuthRequest } from "src/middleware/userAuth.js";
 import {
-  ITEM_CATEGORIES,
   ITEM_ID_MAX,
   ITEM_KINDS,
   ITEM_LIMITS,
   ITEM_LIST_LIMITS,
-  ITEM_RARITIES,
   validateItemInput,
+  validateItemRelationsInput,
   validateItemResolveRequest,
   type ItemCampaignsResult,
+  type ItemDuplicateInput,
   type ItemInput,
+  type ItemKind,
+  type ItemOfficialResult,
   type ItemListResult,
   type ItemMembersResult,
   type ItemOrigin,
@@ -71,6 +73,16 @@ class QueryReader {
     return value || undefined;
   }
 
+  /** Terms from a vocabulary the GM can extend: any text, so an unknown term just matches nothing. */
+  terms(key: string, max: number, count: number): string[] | undefined {
+    const values = this.strings(key)?.flatMap(value => value.split(",")).map(value => value.trim()).filter(Boolean);
+    if (!values || values.length === 0) return undefined;
+    if (values.length > count || values.some(value => value.length > max)) {
+      this.errors.push(`${key} can list at most ${count} values of at most ${max} characters.`);
+    }
+    return [...new Set(values)];
+  }
+
   oneOf<T extends string>(key: string, allowed: readonly T[]): T[] | undefined {
     const values = this.strings(key)?.flatMap(value => value.split(",")).map(value => value.trim()).filter(Boolean);
     if (!values || values.length === 0) return undefined;
@@ -125,7 +137,7 @@ class QueryReader {
   }
 }
 
-const ORIGINS: readonly ItemOrigin[] = ["imported", "homebrew"];
+const ORIGINS: readonly ItemOrigin[] = ["imported", "edited", "homebrew"];
 
 function readListFilter(req: Request): ItemListFilter {
   const reader = new QueryReader(req.query as Record<string, unknown>);
@@ -135,9 +147,9 @@ function readListFilter(req: Request): ItemListFilter {
     q,
     includeSpecifics: specifics ?? q !== undefined,
     kinds: reader.oneOf("kinds", ITEM_KINDS),
-    categories: reader.oneOf("categories", ITEM_CATEGORIES),
+    categories: reader.terms("categories", ITEM_LIMITS.shortText, ITEM_LIMITS.list),
     origins: reader.oneOf("origins", ORIGINS),
-    rarities: reader.oneOf("rarities", ITEM_RARITIES),
+    rarities: reader.terms("rarities", ITEM_LIMITS.shortText, ITEM_LIMITS.list),
     sources: reader.names("sources", ITEM_LIMITS.source, ITEM_LIMITS.list),
     attunement: reader.flag("attunement"),
     offset: reader.offset(),
@@ -206,8 +218,8 @@ async function resolveItems(req: Request, res: Response, next: NextFunction) {
   }
 }
 
-function readItemInput(req: Request): ItemInput {
-  const validated = validateItemInput(req.body);
+async function readItemInput(req: Request): Promise<ItemInput> {
+  const validated = validateItemInput(req.body, await itemService.itemVocabulary());
   if (!validated.ok) throw new ValidationError("Invalid item data.", validated.issues);
   return validated.value;
 }
@@ -218,7 +230,9 @@ async function createItem(req: Request, res: Response, next: NextFunction) {
     const body: unknown = req.body;
     const placement = validatePlacement(typeof body === "object" && body !== null && "placement" in body ? body.placement : undefined);
     if (!placement.ok) throw new ValidationError(placement.error);
-    const item = await itemService.createItem(readItemInput(req), placement.value, viewer);
+    const kind: unknown = typeof body === "object" && body !== null && "kind" in body ? body.kind : undefined;
+    if (kind !== undefined && !(ITEM_KINDS as readonly unknown[]).includes(kind)) throw new ValidationError("kind must be concrete, family or group.");
+    const item = await itemService.createItem(await readItemInput(req), placement.value, viewer, kind as ItemKind | undefined);
     res.status(201).json({ item: itemDbToDomain(item, viewer) });
   } catch (err) {
     next(err);
@@ -229,7 +243,69 @@ async function updateItem(req: Request, res: Response, next: NextFunction) {
   try {
     const viewer = await viewerOf(req);
     const id = readItemId(req);
-    const item = await itemService.updateItem(id, readItemInput(req), viewer);
+    const item = await itemService.updateItem(id, await readItemInput(req), viewer);
+    res.status(200).json({ item: itemDbToDomain(item, viewer) });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/** GET /items/:id/official (GM): the upstream version as the PUT body takes it. 409 for homebrew. */
+async function getOfficialItem(req: Request, res: Response, next: NextFunction) {
+  try {
+    const viewer = await viewerOf(req);
+    const official = await itemService.getOfficialItem(readItemId(req), viewer);
+    const result: ItemOfficialResult = { official };
+    res.status(200).json(result);
+  } catch (err) {
+    next(err);
+  }
+}
+
+/** POST /items/:id/reset (GM): restore the official version and clear the edited flag. 409 for homebrew. */
+async function resetItem(req: Request, res: Response, next: NextFunction) {
+  try {
+    const viewer = await viewerOf(req);
+    const item = await itemService.resetItem(readItemId(req), viewer);
+    res.status(200).json({ item: itemDbToDomain(item, viewer) });
+  } catch (err) {
+    next(err);
+  }
+}
+
+function readDuplicateInput(body: unknown): ItemDuplicateInput {
+  if (body === undefined || body === null) return {};
+  if (typeof body !== "object" || Array.isArray(body)) throw new ValidationError("The duplicate body must be an object.");
+  const { name, source } = body as Record<string, unknown>;
+  const text = (value: unknown, field: string, max: number): string | undefined => {
+    if (value === undefined) return undefined;
+    if (typeof value !== "string" || !value.trim() || [...value.trim()].length > max) {
+      throw new ValidationError(`${field} must be 1 to ${max} characters.`);
+    }
+    return value.trim();
+  };
+  return { name: text(name, "name", ITEM_LIMITS.name), source: text(source, "source", ITEM_LIMITS.source) };
+}
+
+/** POST /items/:id/duplicate (GM): 201 with the homebrew copy. */
+async function duplicateItem(req: Request, res: Response, next: NextFunction) {
+  try {
+    const viewer = await viewerOf(req);
+    const item = await itemService.duplicateItem(readItemId(req), readDuplicateInput(req.body), viewer);
+    res.status(201).json({ item: itemDbToDomain(item, viewer) });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/** PUT /items/:id/relations (GM): the members of a family or group (body: ItemRelationsInput). */
+async function setItemRelations(req: Request, res: Response, next: NextFunction) {
+  try {
+    const viewer = await viewerOf(req);
+    const id = readItemId(req);
+    const input = validateItemRelationsInput(req.body);
+    if (!input.ok) throw new ValidationError(input.error);
+    const item = await itemService.setItemRelations(id, input.value.memberIds, viewer);
     res.status(200).json({ item: itemDbToDomain(item, viewer) });
   } catch (err) {
     next(err);
@@ -280,6 +356,10 @@ export default {
   resolveItems,
   createItem,
   updateItem,
+  getOfficialItem,
+  resetItem,
+  duplicateItem,
+  setItemRelations,
   setItemVisibility,
   setItemCampaigns,
   deleteItem,

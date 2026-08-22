@@ -11,6 +11,9 @@ import type { SystemType } from "shared/domain/encounters/coreEncounter.js";
 import type { DnD5eInventory, DnD5eInventoryAppend, DnD5eInventoryItem } from "shared/domain/encounters/dnd5e/inventory.js";
 import dnd5eInventoryModel from "./dnd5e/dnd5eInventoryModel.js";
 import { syncPcBuildWithTemplateWrite } from "./dnd5e/pcSheetModel.js";
+import { registerSource } from "src/api/dnd5eLibrary/dnd5eLibraryService.js";
+import { dnd5eEntityDbToDomain, dnd5eEntityToWriteDb } from "src/utils/format-transformers/encounter-transformers/dnd5e/entity-transformer.js";
+import type { CreateEntityRequest, UpdateEntityRequest } from "shared/domain/encounters/dnd5e/entityValidation.js";
 
 // Map systems to their entity types
 export type EntityDB<T extends SystemType> = 
@@ -276,6 +279,7 @@ async function insertEntity<T extends SystemType>(
 
     switch (system) {
       case "dnd5e":
+        if (data.source !== undefined) await registerSource(connection, data.source);
         await dnd5eModel.insertEntity(
           connection,
           entityId,
@@ -296,53 +300,136 @@ async function insertEntity<T extends SystemType>(
   }
 }
 
+/** The scope and template locks every lifecycle write takes, in the order a delete of the core row uses. */
+async function lockTemplateInScope(connection: PoolConnection, id: number, viewer: EntityViewer) {
+  const locked = await lockEntityScope(connection, id);
+  if (!locked || !isInScope(locked, viewer)) return null;
+  const template = await dnd5eModel.lockTemplate(connection, id);
+  return template.deleted ? null : template;
+}
+
 /**
- * An app edit of an entity template. Returns "imported", writing nothing, when the entity has an
- * import identity and `overwriteImported` was not given.
+ * Writes the template columns and children. A PC's overlapping fields update its build, which writes
+ * its own through, and the sheet's revisions advance for what changed.
+ */
+async function writeTemplate(connection: PoolConnection, id: number, data: DnD5eEntityUpdateDB): Promise<void> {
+  const pc = await syncPcBuildWithTemplateWrite(connection, id, data);
+  await updateCoreEntity(connection, id, pc.data);
+  await dnd5eModel.updateEntity(connection, id, pc.data);
+  await pc.finish();
+}
+
+async function inScopedTransaction<R>(work: (connection: PoolConnection) => Promise<R>): Promise<R> {
+  const connection = await corePool.getConnection();
+  try {
+    await connection.query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
+    await connection.beginTransaction();
+    const result = await work(connection);
+    await connection.commit();
+    return result;
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+}
+
+/**
+ * An app edit of an entity template, in place: an imported entity becomes locally edited, so
+ * re-imports skip it. A new `source` code is registered as a homebrew source in the same transaction.
  */
 async function updateEntity<T extends SystemType>(
   system: T,
   id: number,
   data: DnD5eEntityUpdateDB,
-  viewer: EntityViewer,
-  options: { overwriteImported?: boolean } = {}
-): Promise<"updated" | "imported" | "outOfScope"> {
+  viewer: EntityViewer
+): Promise<"updated" | "outOfScope"> {
   await getEntityById(system, id);
+  if (system !== "dnd5e") throw new ValidationError(`Unsupported system: ${String(system)}`);
+  return inScopedTransaction(async connection => {
+    // A GM edits only the entities in the campaign they read in. Locks the core row first.
+    if (!await lockTemplateInScope(connection, id, viewer)) return "outOfScope";
+    if (data.source !== undefined) await registerSource(connection, data.source);
+    await writeTemplate(connection, id, data);
+    await dnd5eModel.markLocallyEdited(connection, id);
+    return "updated";
+  });
+}
 
-  // Start transaction
+/** The stored upstream version in the PUT write shape; "none" for homebrew. */
+async function getOfficialEntity<T extends SystemType>(
+  system: T,
+  id: number,
+  viewer: EntityViewer
+): Promise<UpdateEntityRequest | "outOfScope" | "none"> {
+  if (system !== "dnd5e") throw new ValidationError(`Unsupported system: ${String(system)}`);
+  return inScopedTransaction(async connection => {
+    const template = await lockTemplateInScope(connection, id, viewer);
+    if (!template) return "outOfScope";
+    return template.official ?? "none";
+  });
+}
+
+/** Applies the stored official version through the update path and clears `locally_edited`. */
+async function resetEntity<T extends SystemType>(
+  system: T,
+  id: number,
+  viewer: EntityViewer
+): Promise<"reset" | "outOfScope" | "none"> {
+  if (system !== "dnd5e") throw new ValidationError(`Unsupported system: ${String(system)}`);
+  return inScopedTransaction(async connection => {
+    const template = await lockTemplateInScope(connection, id, viewer);
+    if (!template) return "outOfScope";
+    if (!template.official) return "none";
+    await writeTemplate(connection, id, dnd5eEntityToWriteDb(template.official));
+    await dnd5eModel.clearLocallyEdited(connection, id);
+    return "reset";
+  });
+}
+
+/** Creates the homebrew copy of an entity in the caller's scope; null when the original is not available there. */
+async function duplicateEntity<T extends SystemType>(
+  system: T,
+  id: number,
+  copy: { name?: string; source?: string },
+  viewer: EntityViewer
+): Promise<number | "outOfScope" | "playerCharacter"> {
+  if (system !== "dnd5e") throw new ValidationError(`Unsupported system: ${String(system)}`);
   const connection = await corePool.getConnection();
   try {
-    await connection.query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
     await connection.beginTransaction();
-    // A GM edits only the entities in the campaign they read in. Locks the core row first, as the
-    // template claim below does.
-    const locked = await lockEntityScope(connection, id);
-    if (!locked || !isInScope(locked, viewer)) {
+    if (!await lockTemplateInScope(connection, id, viewer)) {
       await connection.rollback();
       return "outOfScope";
     }
-    // Handle system-specific updates
-    switch (system) {
-      case "dnd5e":
-        if (await dnd5eModel.claimTemplateEdit(connection, id, options.overwriteImported === true) === "imported") {
-          await connection.rollback();
-          return "imported";
-        }
-        {
-          // A PC: overlapping fields update its build, which writes its own through, and the
-          // sheet's revisions advance for what changed.
-          const pc = await syncPcBuildWithTemplateWrite(connection, id, data);
-          await updateCoreEntity(connection, id, pc.data);
-          await dnd5eModel.updateEntity(connection, id, pc.data);
-          await pc.finish();
-        }
-        break;
-      default:
-        throw new ValidationError(`Unsupported system: ${String(system)}`);
+    const original = await dnd5eModel.readEntity(connection, id);
+    if (!original) {
+      await connection.rollback();
+      return "outOfScope";
     }
-
+    if (original.role === "pc") {
+      await connection.rollback();
+      return "playerCharacter";
+    }
+    const source = copy.source ?? "homebrew";
+    await registerSource(connection, source);
+    const write = dnd5eEntityToWriteDb(dnd5eEntityDbToDomain(original) as CreateEntityRequest);
+    write.name = copy.name ?? `${[...original.name].slice(0, 128 - " (copy)".length).join("")} (copy)`;
+    write.source = source;
+    write.image_url = original.image_url;
+    const entityId = await insertCoreEntity(connection, write);
+    await replaceEntityCampaigns(
+      connection,
+      entityId,
+      viewer.campaignId === null ? "all" : "listed",
+      viewer.campaignId === null ? [] : [{ campaignId: viewer.campaignId, hidden: true }],
+      true
+    );
+    await dnd5eModel.insertEntity(connection, entityId, write);
+    await dnd5eModel.setDerivedFrom(connection, entityId, id);
     await connection.commit();
-    return "updated";
+    return entityId;
   } catch (error) {
     await connection.rollback();
     throw error;
@@ -385,13 +472,14 @@ async function insertPartyCharacter<T extends SystemType>(
   }
 }
 
-/** Replace the users who control an entity. Returns false when the entity does not exist. */
+/** Replace the users who control an entity. Returns false when the entity does not exist or is soft-deleted. */
 export async function setEntityControllers(entityId: number, userIds: number[]): Promise<boolean> {
   const connection = await corePool.getConnection();
   try {
     await connection.beginTransaction();
     const [entities] = await connection.execute<RowDataPacket[]>(
-      "SELECT id FROM core.entities WHERE id = ? FOR UPDATE", [entityId]
+      `SELECT c.id FROM core.entities c LEFT JOIN dnd5e.entities e ON e.id = c.id
+       WHERE c.id = ? AND e.deleted_at IS NULL FOR UPDATE`, [entityId]
     );
     if (!entities[0]) {
       await connection.rollback();
@@ -413,10 +501,21 @@ export async function setEntityControllers(entityId: number, userIds: number[]):
   }
 }
 
-/** Deletes the entity in the caller's transaction, which already locked its scope. */
+/**
+ * Deletes the entity in the caller's transaction, which already locked its scope. A player character
+ * is removed outright. Any other template is soft-deleted: its id stays valid for snapshots, and an
+ * import never brings it back. False when there is nothing to delete.
+ */
 async function deleteEntity(id: number, connection: PoolConnection): Promise<boolean> {
-  const [result] = await connection.execute<ResultSetHeader>("DELETE FROM core.entities WHERE id = ?", [id]);
-  return result.affectedRows > 0;
+  const template = await dnd5eModel.lockTemplate(connection, id);
+  if (template.deleted) return false;
+  const [roles] = await connection.execute<RowDataPacket[]>("SELECT role FROM dnd5e.entities WHERE id = ?", [id]);
+  if (roles[0]?.role === "pc") {
+    const [result] = await connection.execute<ResultSetHeader>("DELETE FROM core.entities WHERE id = ?", [id]);
+    return result.affectedRows > 0;
+  }
+  await dnd5eModel.softDeleteEntity(connection, id);
+  return true;
 }
 
 export default {
@@ -434,6 +533,9 @@ export default {
   updateCoreEntity,
   insertEntity,
   updateEntity,
+  getOfficialEntity,
+  resetEntity,
+  duplicateEntity,
   insertPartyCharacter,
   setEntityControllers,
   deleteEntity

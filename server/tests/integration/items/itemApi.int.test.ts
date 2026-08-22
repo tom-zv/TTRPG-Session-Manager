@@ -542,9 +542,11 @@ describe('GM item authoring', () => {
     expect(edited.item).toMatchObject({ id: bladeId, name: 'Stonecutter of Clan Hammer', aliases: ['Hammerblade'], base: before.base });
     expect(edited.item.gm).toMatchObject({ locallyEdited: true, importKey: 'named:stonemaker blade|hb' });
     const [[stored]] = await dnd5ePool.query<RowDataPacket[]>(
-      "SELECT details->'$.upstream' IS NOT NULL AS has_upstream FROM items WHERE id = ?", [bladeId],
+      "SELECT official->'$.upstream' IS NOT NULL AS has_upstream, details->'$.upstream' IS NULL AS clean_details FROM items WHERE id = ?",
+      [bladeId],
     );
-    expect(stored.has_upstream).toBe(1);
+    // The preserved upstream record lives in `official`, not in `details`.
+    expect(stored).toMatchObject({ has_upstream: 1, clean_details: 1 });
     await hide(bladeId);
 
     await reimport();

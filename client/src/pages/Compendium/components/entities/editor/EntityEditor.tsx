@@ -346,7 +346,6 @@ export const EntityEditor = forwardRef<EntityEditorHandle, EntityEditorProps>(fu
           id,
           data: checked.value,
           campaignId: viewer.campaignId,
-          ...(current.mode === "overwrite" ? { overwriteImported: true as const } : {}),
         });
         acknowledged = { id, signature, entity: saved };
         dispatch({ type: "acknowledge", snapshot: { draft: current.draft, modes: current.modes } });

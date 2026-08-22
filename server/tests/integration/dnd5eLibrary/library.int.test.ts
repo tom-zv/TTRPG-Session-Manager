@@ -101,7 +101,6 @@ test("a custom damage type referenced by an existing entity cannot be deleted", 
   const http = createHttpAgent();
   const gm = await createGm();
   await asToken(http.post(`${damageTermsPath}/sonic`), gm.token).send({ label: "Sonic" }).expect(201);
-  await dnd5ePool.execute("INSERT INTO dnd5e.damage_types (name) VALUES ('sonic')");
   const [entity] = await dnd5ePool.execute<ResultSetHeader>("INSERT INTO core.entities (name) VALUES ('Echo')");
   await dnd5ePool.execute("INSERT INTO dnd5e.entities (id, ability_scores) VALUES (?, JSON_OBJECT())", [entity.insertId]);
   await dnd5ePool.execute("INSERT INTO dnd5e.entity_resistances (entity_id, damage_type) VALUES (?, 'sonic')", [entity.insertId]);

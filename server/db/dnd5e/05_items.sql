@@ -16,17 +16,22 @@ CREATE TABLE IF NOT EXISTS dnd5e.items (
     source VARCHAR(32) NOT NULL DEFAULT 'homebrew',
     page SMALLINT UNSIGNED NULL,
     -- Browser summary and filter fields
-    category VARCHAR(32) NULL,                 -- app category, e.g. 'melee weapon'
-    rarity ENUM('none','common','uncommon','rare','very rare','legendary','artifact','varies','unknown','unknown (magic)') NOT NULL DEFAULT 'none',
+    category VARCHAR(64) NULL,                 -- an itemCategory vocabulary term, e.g. 'melee weapon'
+    rarity VARCHAR(64) NOT NULL DEFAULT 'none', -- an itemRarity vocabulary term
     requires_attunement TINYINT(1) NOT NULL DEFAULT 0,
     attunement_note VARCHAR(255) NULL,          -- 'by a wizard'; NULL for none or plain attunement
     value_cp DECIMAL(15,4) NULL,                -- price in copper pieces, exact
     weight_lb DECIMAL(12,4) NULL,               -- pounds, exact (0.075 for a sling bullet)
     -- Heterogeneous item attributes, validated as shared StoredItemDetails: description (rich text),
-    -- weapon/armor fields, properties, charges, attached spells, preserved upstream JSON.
+    -- weapon/armor fields, properties, charges, attached spells.
     details JSON NOT NULL,
+    -- The record as the importer last produced it: the ItemInput write shape plus the preserved
+    -- upstream JSON ({ input, upstream, relations }). Written on every import, even when the live
+    -- row is skipped. NULL for homebrew.
+    official JSON NULL,
     -- Generated specifics point at their variant family and the base printing they were made from.
-    -- A concrete item may also name its base item. RESTRICT: the app soft-deletes, never hard-deletes.
+    -- A concrete item may also name its base item. A GM may also attach homebrew concrete items to a family.
+    -- RESTRICT: the app soft-deletes, never hard-deletes.
     family_id INT NULL,
     base_item_id INT NULL,
     -- 'all': every campaign. 'listed': only the campaigns in item_campaigns (at least one). Only a
@@ -39,6 +44,7 @@ CREATE TABLE IF NOT EXISTS dnd5e.items (
     locally_edited TINYINT(1) NOT NULL DEFAULT 0,  -- edited in the app; the importer skips these rows unless --force
     is_hidden TINYINT(1) NOT NULL DEFAULT 0,       -- hidden from players ('all': the library default; 'listed': the default for a campaign added later); a hidden family also hides its specifics
     deleted_at TIMESTAMP NULL,                     -- soft deletion; a re-import never resurrects the row
+    derived_from_id INT NULL,                      -- the item this one was duplicated from
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     UNIQUE KEY uq_items_import_key (import_key),
@@ -49,10 +55,12 @@ CREATE TABLE IF NOT EXISTS dnd5e.items (
     INDEX idx_items_rarity (rarity),
     CONSTRAINT fk_items_family FOREIGN KEY (family_id) REFERENCES dnd5e.items (id),
     CONSTRAINT fk_items_base_item FOREIGN KEY (base_item_id) REFERENCES dnd5e.items (id),
-    CONSTRAINT chk_items_import_key CHECK (kind = 'concrete' OR import_key IS NOT NULL),
+    CONSTRAINT fk_items_derived_from FOREIGN KEY (derived_from_id) REFERENCES dnd5e.items (id) ON DELETE SET NULL,
+    -- Families and groups may be homebrew (no import_key). Only a concrete item has a base item or belongs
+    -- to a family; a generated specific also has an import_key and a base item (the importer writes them).
     CONSTRAINT chk_items_concrete_refs CHECK (
         (kind = 'concrete' OR base_item_id IS NULL)
-        AND (family_id IS NULL OR (kind = 'concrete' AND base_item_id IS NOT NULL AND import_key IS NOT NULL))
+        AND (family_id IS NULL OR kind = 'concrete')
     ),
     CONSTRAINT chk_items_listed CHECK (
         availability = 'all' OR (kind = 'concrete' AND family_id IS NULL)

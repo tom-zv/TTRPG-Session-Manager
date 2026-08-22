@@ -9,7 +9,8 @@ interface CompendiumImport<T> {
   kind: "entity" | "spell" | "item";
   usage: string;
   example: T;
-  validate(input: unknown): WriteValidation<T>;
+  /** `dryRun` never connects to MySQL, so a command that checks stored terms uses built-in ones then. */
+  validate(input: unknown, dryRun: boolean): WriteValidation<T> | Promise<WriteValidation<T>>;
   insert(input: T): Promise<number>;
 }
 
@@ -26,6 +27,10 @@ async function readInput(file: string | undefined, kind: string): Promise<unknow
   } catch (error) {
     throw new Error(`Expected one JSON ${kind} object. ${error instanceof Error ? error.message : error}`);
   }
+}
+
+function describeIssues(issues: { path: string; message: string }[], kind: string): string {
+  return issues.map(issue => `${issue.path || kind}: ${issue.message}`).join("\n");
 }
 
 async function run<T extends { name: string }>(command: CompendiumImport<T>): Promise<void> {
@@ -47,11 +52,11 @@ async function run<T extends { name: string }>(command: CompendiumImport<T>): Pr
   }
   if (positionals.length > 1) throw new Error("Pass a single JSON file. Use --help for usage.");
 
-  const result = command.validate(await readInput(positionals[0], command.kind));
-  if (!result.ok) {
-    throw new Error(result.issues.map(issue => `${issue.path || command.kind}: ${issue.message}`).join("\n"));
-  }
-  if (values["dry-run"]) {
+  const input = await readInput(positionals[0], command.kind);
+  const dryRun = values["dry-run"] === true;
+  if (dryRun) {
+    const result = await command.validate(input, true);
+    if (!result.ok) throw new Error(describeIssues(result.issues, command.kind));
     console.log(JSON.stringify(result.value, null, 2));
     return;
   }
@@ -59,13 +64,17 @@ async function run<T extends { name: string }>(command: CompendiumImport<T>): Pr
   // The app loads dotenv when the pools are imported. Keep the receipt alone on stdout.
   process.env.DOTENV_CONFIG_QUIET = "true";
   const { audioPool, corePool, dnd5ePool } = await import("src/db.js");
+  let value: T;
   let insertId: number;
   try {
-    insertId = await command.insert(result.value);
+    const result = await command.validate(input, false);
+    if (!result.ok) throw new Error(describeIssues(result.issues, command.kind));
+    value = result.value;
+    insertId = await command.insert(value);
   } finally {
     await Promise.all([audioPool.end(), corePool.end(), dnd5ePool.end()]);
   }
-  console.log(JSON.stringify({ insertId, name: result.value.name }));
+  console.log(JSON.stringify({ insertId, name: value.name }));
 }
 
 

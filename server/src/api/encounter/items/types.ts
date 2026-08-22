@@ -1,4 +1,23 @@
-import type { ItemCategory, ItemKind, ItemRarity, StoredItemDetails } from "shared/domain/dnd5e/item.js";
+import type { ItemCategory, ItemInput, ItemKind, ItemRarity, StoredItemDetails } from "shared/domain/dnd5e/item.js";
+
+/** A relation row of an item as the importer resolved it (dnd5e.item_relations). */
+export interface ItemOfficialRelation {
+  relation: "group_member" | "pack_content";
+  position: number;
+  memberRef: string;
+  memberItemId: number | null;
+  quantity: number | null;
+}
+
+/**
+ * dnd5e.items.official: the record as the importer last produced it. `input` is the PUT write shape;
+ * `upstream` is the preserved source record (effects read it); `relations` are the member rows.
+ */
+export interface ItemOfficial {
+  input: ItemInput;
+  upstream?: Record<string, unknown>;
+  relations: ItemOfficialRelation[];
+}
 
 /**
  * Who is reading, and in which campaign: GMs see hidden items, players only visible ones, both
@@ -27,6 +46,7 @@ export interface ItemSummaryDB {
   library_hidden: boolean;            // the stored flag: an 'all' item's library default
   overridden: boolean;                // the read's campaign overrides an 'all' item's default
   campaign_ids: number[] | null;      // a listed item's campaigns; null for an 'all' item
+  locally_edited: boolean;
   family_id: number | null;
   family_name: string | null;
   family_source: string | null;
@@ -40,8 +60,8 @@ export interface ItemSummaryDB {
 export interface ItemDB extends ItemSummaryDB {
   page: number | null;
   details: StoredItemDetails;
-  locally_edited: boolean;
   import_revision: string | null;
+  derived_from_id: number | null;
 }
 
 // Columns the item API writes. Kind, import identity, family and provenance are never written here.
@@ -71,4 +91,7 @@ export interface ItemLockDB {
   locally_edited: boolean;
   deleted: boolean;
   details: StoredItemDetails;
+  official: ItemOfficial | null;
+  name: string;
+  source: string;
 }

@@ -165,7 +165,8 @@ function rarityBucketFor(row: PcInventoryRow): RarityBucketKey {
   const rarity: ItemRarity | undefined = row.item?.rarity ?? (row.itemId === undefined ? row.rarity : undefined);
   if (!rarity || rarity === "unknown") return "unclassified";
   if (rarity === "varies" || rarity === "unknown (magic)") return "magic-other";
-  return rarity;
+  // A rarity the GM added has no bucket of its own.
+  return RARITY_BUCKET_ORDER.some(bucket => bucket.key === rarity) ? rarity as RarityBucketKey : "unclassified";
 }
 
 function sortRows(items: readonly PcInventoryRow[], sortBy: GearSortBy): PcInventoryRow[] {

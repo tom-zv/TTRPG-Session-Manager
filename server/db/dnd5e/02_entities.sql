@@ -12,7 +12,7 @@ CREATE TABLE
         current_hp INT NULL,                         -- player characters: HP carried over from the last finished combat; NULL means full
         hp_formula VARCHAR(255) NULL,                -- e.g. '6d10 + 12', or a summon's rules text ('5 + five times your Ranger level ...')
         speeds JSON,                                 -- {type: INT} e.g. {walk: 30, fly: 60}
-        size ENUM ('tiny', 'small', 'medium', 'large', 'huge', 'gargantuan') NOT NULL DEFAULT 'medium',
+        size VARCHAR(64) NOT NULL DEFAULT 'medium', -- a creatureSize vocabulary term
         alignment VARCHAR(64) NOT NULL DEFAULT 'unaligned',
         ability_scores JSON NOT NULL,                -- {"str": 10, "dex": 10, "con": 10, "int": 10, "wis": 10, "cha": 10}
         saves JSON,                                  -- {"str": "+6", "con": "+4"}
@@ -30,8 +30,13 @@ CREATE TABLE
         page SMALLINT UNSIGNED NULL,
         imported_at TIMESTAMP NULL,
         locally_edited TINYINT(1) NOT NULL DEFAULT 0, -- an imported row edited in the app; re-imports skip it unless --force
+        import_revision VARCHAR(64) NULL,            -- upstream commit or input hash of the last import that touched the row
+        official JSON NULL,                          -- the record as the importer last produced it, in the PUT write shape; written on every import, even when the live row is skipped
+        deleted_at TIMESTAMP NULL,                   -- soft delete; an import never brings the row back
+        derived_from_id INT NULL,                    -- the entity this one was duplicated from
         UNIQUE KEY uq_dnd5e_entities_import_key (import_key),
-        CONSTRAINT fk_dnd5e_entities_core_entity FOREIGN KEY (id) REFERENCES core.entities (id) ON DELETE CASCADE
+        CONSTRAINT fk_dnd5e_entities_core_entity FOREIGN KEY (id) REFERENCES core.entities (id) ON DELETE CASCADE,
+        CONSTRAINT fk_dnd5e_entities_derived_from FOREIGN KEY (derived_from_id) REFERENCES dnd5e.entities (id) ON DELETE SET NULL
     );
 CREATE TABLE
     IF NOT EXISTS dnd5e.entity_traits (
@@ -66,8 +71,7 @@ CREATE TABLE
         damage_type VARCHAR(64) NOT NULL,
         condition_note VARCHAR(256) NULL,            -- e.g. 'from nonmagical weapons that aren't silvered'
         INDEX idx_entity_resistances_entity (entity_id),
-        CONSTRAINT fk_entity_resist_entity FOREIGN KEY (entity_id) REFERENCES dnd5e.entities (id) ON DELETE CASCADE,
-        CONSTRAINT fk_entity_resist_damage_type FOREIGN KEY (damage_type) REFERENCES dnd5e.damage_types (name) ON DELETE CASCADE
+        CONSTRAINT fk_entity_resist_entity FOREIGN KEY (entity_id) REFERENCES dnd5e.entities (id) ON DELETE CASCADE
     );
 CREATE TABLE
     IF NOT EXISTS dnd5e.entity_immunities (
@@ -76,8 +80,7 @@ CREATE TABLE
         damage_type VARCHAR(64) NOT NULL,
         condition_note VARCHAR(256) NULL,
         INDEX idx_entity_immunities_entity (entity_id),
-        CONSTRAINT fk_entity_immune_entity FOREIGN KEY (entity_id) REFERENCES dnd5e.entities (id) ON DELETE CASCADE,
-        CONSTRAINT fk_entity_immune_damage_type FOREIGN KEY (damage_type) REFERENCES dnd5e.damage_types (name) ON DELETE CASCADE
+        CONSTRAINT fk_entity_immune_entity FOREIGN KEY (entity_id) REFERENCES dnd5e.entities (id) ON DELETE CASCADE
     );
 CREATE TABLE
     IF NOT EXISTS dnd5e.entity_vulnerabilities (
@@ -86,8 +89,7 @@ CREATE TABLE
         damage_type VARCHAR(64) NOT NULL,
         condition_note VARCHAR(256) NULL,
         INDEX idx_entity_vulnerabilities_entity (entity_id),
-        CONSTRAINT fk_entity_vuln_entity FOREIGN KEY (entity_id) REFERENCES dnd5e.entities (id) ON DELETE CASCADE,
-        CONSTRAINT fk_entity_vuln_damage_type FOREIGN KEY (damage_type) REFERENCES dnd5e.damage_types (name) ON DELETE CASCADE
+        CONSTRAINT fk_entity_vuln_entity FOREIGN KEY (entity_id) REFERENCES dnd5e.entities (id) ON DELETE CASCADE
     );
 CREATE TABLE
     IF NOT EXISTS dnd5e.entity_condition_immunities (

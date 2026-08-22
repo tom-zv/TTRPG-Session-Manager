@@ -154,18 +154,16 @@ export class EntityApi {
   }
 
   /**
-   * Update an existing entity. An imported one is changed in place only with `overwriteImported`;
-   * without it the server answers 409.
+   * Update an existing entity in place. An imported one becomes locally edited (origin `edited`).
    * @returns The updated entity
    */
   static async updateEntity<T extends SystemType>(
     system: T,
     id: number,
     updateData: UpdateEntityRequest,
-    campaignId: number | null,
-    options: { overwriteImported?: true } = {}
+    campaignId: number | null
   ): Promise<EntityDetailsBySystem<T>> {
-    const body: UpdateEntityBody = { data: updateData, ...options };
+    const body: UpdateEntityBody = { data: updateData };
     const response = await fetch(`/api/${system}/entities/${id}${inCampaign(campaignId)}`, {
       method: 'PUT',
       headers: authenticatedJsonHeaders(),

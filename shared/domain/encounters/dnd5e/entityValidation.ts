@@ -12,10 +12,15 @@ import { isPlainObject } from "../settings.js";
 import { validateEntitySettingsPatch } from "./settings.js";
 import type { WriteIssue, WriteValidation } from "../../writeValidation.js";
 import type { CompendiumPlacement } from "../../compendiumScope.js";
+import { BUILT_IN_VOCABULARY } from "shared/DTO/dnd5eLibrary/types.js";
 
-/** Read-only provenance columns. A write never sets them: POST stores homebrew, the importer owns the rest. */
-export type EntityProvenanceField = "source" | "page" | "imported" | "locallyEdited";
-export type DnD5eEntityWrite = Omit<DnD5eEntityDetails, "templateId" | "createdAt" | "controllerUserIds" | EntityProvenanceField>;
+/**
+ * Provenance the importer and the server own: a write never sets them. `source` is the exception: the
+ * GM names it (a new code registers a homebrew source), and a create without one stores 'homebrew'.
+ */
+export type EntityProvenanceField = "source" | "page" | "imported" | "locallyEdited" | "origin" | "derivedFromId" | "importRevision";
+export type DnD5eEntityWrite = Omit<DnD5eEntityDetails, "templateId" | "createdAt" | "controllerUserIds" | EntityProvenanceField>
+  & { source?: string };
 export type CreateEntityRequest = DnD5eEntityWrite;
 
 /**
@@ -53,12 +58,29 @@ export type UpdateEntityRequest = Partial<{
 }>;
 
 /**
- * The PUT body. Updating an entity that has an import identity returns 409 unless
- * `overwriteImported` confirms the in-place edit; the entity is then marked locally edited.
+ * The PUT body. Editing an imported entity saves in place and marks it locally edited (`origin`
+ * `edited`); GET .../official and POST .../reset restore the upstream version.
  */
 export interface UpdateEntityBody {
   data: UpdateEntityRequest;
-  overwriteImported?: true;
+}
+
+/**
+ * POST /entities/:id/duplicate?campaignId= (GM): a homebrew copy with `derivedFromId`, hidden, listed
+ * for the read's campaign (every campaign for a library read). `name` defaults to "<name> (copy)" and
+ * `source` to 'homebrew'. Not for player characters.
+ */
+export interface DuplicateEntityBody {
+  name?: string;
+  source?: string;
+}
+
+/**
+ * GET /entities/:id/official: the upstream version as the PUT body takes it. `role` and `settings`
+ * are the GM's and never part of it.
+ */
+export interface EntityOfficialResult {
+  official: UpdateEntityRequest;
 }
 
 export type EntityWriteIssue = WriteIssue;
@@ -70,6 +92,7 @@ export const ENTITY_LIMITS = {
   cr: 8,
   hpFormula: 255,
   alignment: 64,
+  source: 32,
   sense: 128,
   entryName: 64,
   actionType: 64,
@@ -88,8 +111,23 @@ export const DAMAGE_TYPES = [
   "piercing", "poison", "psychic", "radiant", "slashing", "thunder",
 ] as const;
 
+/**
+ * The terms a write is checked against: the GM-extensible lists (shared/DTO/dnd5eLibrary/types.ts).
+ * The server passes the stored vocabulary; without it the built-in terms apply.
+ */
+export interface EntityVocabulary {
+  damageType: readonly string[];
+  condition: readonly string[];
+  creatureSize: readonly string[];
+}
+
+export const BUILT_IN_ENTITY_VOCABULARY: EntityVocabulary = {
+  damageType: BUILT_IN_VOCABULARY.damageType,
+  condition: BUILT_IN_VOCABULARY.condition,
+  creatureSize: BUILT_IN_VOCABULARY.creatureSize,
+};
+
 const ROLES = ["pc", "npc", "creature"] as const satisfies readonly DnD5eEntityWrite["role"][];
-const SIZES = ["tiny", "small", "medium", "large", "huge", "gargantuan"] as const satisfies readonly DnD5eEntityWrite["size"][];
 const ABILITIES = ["str", "dex", "con", "int", "wis", "cha"] as const;
 const DEFAULT_ABILITIES = { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 };
 const descriptionEncoder = new TextEncoder();
@@ -102,11 +140,16 @@ const unpairedSurrogate = /\p{Cs}/u;
 type Reader<T> = (value: unknown, path: string) => T | undefined;
 type Input = Record<string, unknown>;
 
-export function validateDnD5eEntityWrite(value: unknown, mode?: "create"): WriteValidation<CreateEntityRequest>;
-export function validateDnD5eEntityWrite(value: unknown, mode: "update"): WriteValidation<UpdateEntityRequest>;
+export function validateDnD5eEntityWrite(
+  value: unknown, mode?: "create", vocabulary?: EntityVocabulary,
+): WriteValidation<CreateEntityRequest>;
+export function validateDnD5eEntityWrite(
+  value: unknown, mode: "update", vocabulary?: EntityVocabulary,
+): WriteValidation<UpdateEntityRequest>;
 export function validateDnD5eEntityWrite(
   value: unknown,
   mode: "create" | "update" = "create",
+  vocabulary?: EntityVocabulary,
 ): WriteValidation<CreateEntityRequest | UpdateEntityRequest> {
   if (!isPlainObject(value)) return { ok: false, issues: [{ path: "", message: "Entity data must be an object." }] };
 
@@ -145,6 +188,15 @@ export function validateDnD5eEntityWrite(
     const trimmed = typeof raw === "string" ? raw.trim() : undefined;
     return choices.find(candidate => candidate === trimmed)
       ?? issue(path, `Must be one of ${choices.join(", ")}.`);
+  };
+  // A term matches its code regardless of case (the vocabulary column's collation) and is stored as its code.
+  // Without a vocabulary (the client's preview check) damage types and sizes use the built-in terms and
+  // condition names stay free text; the server always passes the registry's terms.
+  const terms = vocabulary ?? BUILT_IN_ENTITY_VOCABULARY;
+  const term = (kind: keyof EntityVocabulary): Reader<string> => (raw, path) => {
+    const trimmed = typeof raw === "string" ? raw.trim().toLowerCase() : undefined;
+    return terms[kind].find(code => code.toLowerCase() === trimmed)
+      ?? issue(path, `Must be one of the ${kind} terms: ${terms[kind].join(", ")}.`);
   };
   const flag: Reader<boolean> = (raw, path) =>
     typeof raw === "boolean" ? raw : issue(path, "Must be true or false.");
@@ -200,14 +252,11 @@ export function validateDnD5eEntityWrite(
   const conditionNote = (entry: Input, path: string) =>
     optional(text(limits.conditionNote))(entry.conditionNote ?? undefined, `${path}.conditionNote`);
   const damage = row((entry, path) => ({
-    damageType: choice(DAMAGE_TYPES)(
-      typeof entry.damageType === "string" ? entry.damageType.toLowerCase() : entry.damageType,
-      `${path}.damageType`,
-    ) ?? "",
+    damageType: term("damageType")(entry.damageType, `${path}.damageType`) ?? "",
     conditionNote: conditionNote(entry, path),
   }));
   const condition = row((entry, path) => ({
-    conditionName: text(limits.conditionName, true)(entry.conditionName, `${path}.conditionName`) ?? "",
+    conditionName: (vocabulary ? term("condition") : text(limits.conditionName, true))(entry.conditionName, `${path}.conditionName`) ?? "",
     conditionNote: conditionNote(entry, path),
   }));
   const spell = row<SpellEntry>((entry, path) => ({
@@ -290,7 +339,8 @@ export function validateDnD5eEntityWrite(
     hp: read("hp", nonnegativeInt),
     hpFormula: nullable("hpFormula", text(limits.hpFormula)),
     speeds: nullable("speeds", map(nonnegativeInt)),
-    size: read("size", choice(SIZES)),
+    size: read("size", term("creatureSize")),
+    source: read("source", text(limits.source, true)),
     alignment: read("alignment", text(limits.alignment)),
     abilityScores,
     saves: nullable("saves", map(text(undefined, true), true)),

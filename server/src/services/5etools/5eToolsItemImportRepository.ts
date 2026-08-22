@@ -1,6 +1,7 @@
 import type { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from "mysql2/promise";
-import { itemAliasKey, type ItemKind, type ItemRelation } from "shared/domain/dnd5e/item.js";
+import { itemAliasKey, type ItemDetails, type ItemInput, type ItemKind, type ItemRelation, type StoredItemDetails } from "shared/domain/dnd5e/item.js";
 import type { ItemImportRecord } from "src/utils/5etools/item-transformer.js";
+import type { ItemOfficial } from "src/api/encounter/items/types.js";
 
 // Importer-only SQL for dnd5e.items. The importer never writes is_hidden or deleted_at: GM
 // visibility and deletion survive every import mode.
@@ -51,17 +52,48 @@ export interface ItemImportWrite {
   familyId: number | null;
   baseItemId: number | null;
   revision: string;
+  relations: ItemRelationWrite[];
+}
+
+function splitUpstream(stored: StoredItemDetails): { details: ItemDetails; upstream?: Record<string, unknown> } {
+  const { upstream, ...details } = stored;
+  return { details, ...(upstream ? { upstream } : {}) };
+}
+
+/**
+ * The record as the importer produced it: the PUT write shape, the preserved upstream record and
+ * the resolved member rows. The live `details` column holds the normalized fields only.
+ */
+export function officialItem({ record, baseItemId, relations }: Pick<ItemImportWrite, "record" | "baseItemId" | "relations">): ItemOfficial {
+  const { details, upstream } = splitUpstream(record.details);
+  const input: ItemInput = {
+    name: record.name,
+    source: record.source,
+    ...(record.page !== undefined ? { page: record.page } : {}),
+    ...(record.category !== undefined ? { category: record.category } : {}),
+    rarity: record.rarity,
+    requiresAttunement: record.requiresAttunement,
+    ...(record.attunementNote !== undefined ? { attunementNote: record.attunementNote } : {}),
+    ...(record.valueCp !== undefined ? { valueCp: record.valueCp } : {}),
+    ...(record.weightLb !== undefined ? { weightLb: record.weightLb } : {}),
+    aliases: record.aliases,
+    ...(baseItemId !== null ? { baseItemId } : {}),
+    details,
+  };
+  return { input, ...(upstream ? { upstream } : {}), relations };
 }
 
 const WRITE_COLUMNS = [
   "kind", "name", "source", "page", "category", "rarity", "requires_attunement", "attunement_note",
-  "value_cp", "weight_lb", "details", "family_id", "base_item_id", "import_revision",
+  "value_cp", "weight_lb", "details", "official", "family_id", "base_item_id", "import_revision",
 ] as const;
 
 // DECIMAL(15,4)/(12,4): send the exact 4-place text so MySQL never sees a binary float.
 const exactDecimal = (value: number | undefined) => value === undefined ? null : value.toFixed(4);
 
-function writeValues({ record, familyId, baseItemId, revision }: ItemImportWrite): Array<string | number | boolean | null> {
+function writeValues(write: ItemImportWrite): Array<string | number | boolean | null> {
+  const { record, familyId, baseItemId, revision } = write;
+  const { details } = splitUpstream(record.details);
   return [
     record.kind,
     record.name,
@@ -73,7 +105,8 @@ function writeValues({ record, familyId, baseItemId, revision }: ItemImportWrite
     record.attunementNote ?? null,
     exactDecimal(record.valueCp),
     exactDecimal(record.weightLb),
-    JSON.stringify(record.details),
+    JSON.stringify(details),
+    JSON.stringify(officialItem(write)),
     familyId,
     baseItemId,
     revision,
@@ -96,6 +129,21 @@ export async function updateImportedItem(db: Queryable, id: number, write: ItemI
      SET ${WRITE_COLUMNS.map(column => `${column} = ?`).join(", ")}, imported_at = CURRENT_TIMESTAMP, locally_edited = 0
      WHERE id = ?`,
     [...writeValues(write), id]
+  );
+}
+
+/**
+ * Refreshes only the upstream version and revision of a row the import leaves alone (edited in the
+ * app, or deleted), so a later reset or diff sees what upstream says now.
+ */
+export async function refreshItemOfficial(
+  db: Queryable,
+  id: number,
+  write: Pick<ItemImportWrite, "record" | "baseItemId" | "relations" | "revision">
+): Promise<void> {
+  await db.execute(
+    "UPDATE dnd5e.items SET official = ?, import_revision = ? WHERE id = ?",
+    [JSON.stringify(officialItem(write)), write.revision, id]
   );
 }
 
@@ -127,11 +175,13 @@ export async function replaceItemRelations(db: Queryable, itemId: number, relati
 
 export async function listImportedItemReferences(db: Queryable) {
   const [rows] = await db.query<RowDataPacket[]>(`
-    SELECT i.import_key, i.name, i.source,
-           JSON_UNQUOTE(i.details->'$.upstream.uid') AS upstream_uid, r.member_ref AS legacy_ref
+    SELECT i.import_key, i.name, i.source, u.upstream_uid, r.member_ref AS legacy_ref
     FROM dnd5e.items i
+    -- The preserved upstream record lives in official; rows imported before that kept it in details.
+    JOIN (SELECT id, COALESCE(JSON_UNQUOTE(official->'$.upstream.uid'), JSON_UNQUOTE(details->'$.upstream.uid')) AS upstream_uid
+          FROM dnd5e.items) u ON u.id = i.id
     LEFT JOIN dnd5e.item_relations r
-      ON r.member_item_id = i.id AND i.import_key LIKE 'specific:%' AND i.details->'$.upstream.uid' IS NULL
+      ON r.member_item_id = i.id AND i.import_key LIKE 'specific:%' AND u.upstream_uid IS NULL
     WHERE i.import_key IS NOT NULL
   `);
   return rows.map(row => ({

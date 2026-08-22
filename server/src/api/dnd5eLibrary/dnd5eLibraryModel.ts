@@ -108,15 +108,40 @@ export async function deleteTerm(executor: SqlExecutor, kind: VocabularyKind, co
   await executor.execute("DELETE FROM dnd5e.vocabulary_terms WHERE kind = ? AND code = ?", [kind, code]);
 }
 
-export type UsageColumn = readonly [table: string, column: string];
+/**
+ * Where a code is stored: a plain column, or a value inside a JSON column at `path`. `list` paths
+ * name an array of codes (`$.properties`), counted entry by entry.
+ */
+export type UsageColumn = readonly [table: string, column: string] | UsageJson;
+export interface UsageJson {
+  table: string;
+  column: string;
+  /** A constant JSON path such as `$.damage.type`; for a list, the array's path without `[*]`. */
+  path: string;
+  list?: true;
+}
+
+const MATCH = "COLLATE utf8mb4_0900_as_ci = ?";
+
+function usageCount(usage: UsageColumn): string {
+  if (Array.isArray(usage)) {
+    const [table, column] = usage as readonly [string, string];
+    return `(SELECT COUNT(*) FROM ${mysql.escapeId(table)} WHERE ${mysql.escapeId(column)} ${MATCH})`;
+  }
+  const { table, column, path, list } = usage as UsageJson;
+  if (list) {
+    return `(SELECT COUNT(*) FROM ${mysql.escapeId(table)} t,
+      JSON_TABLE(t.${mysql.escapeId(column)}, ${mysql.escape(`${path}[*]`)} COLUMNS (entry VARCHAR(255) PATH '$')) jt
+      WHERE jt.entry ${MATCH})`;
+  }
+  return `(SELECT COUNT(*) FROM ${mysql.escapeId(table)}
+    WHERE JSON_UNQUOTE(JSON_EXTRACT(${mysql.escapeId(column)}, ${mysql.escape(path)})) ${MATCH})`;
+}
 
 export async function countUsage(executor: SqlExecutor, code: string, columns: readonly UsageColumn[]): Promise<number> {
   if (columns.length === 0) return 0;
-  const counts = columns.map(([table, column]) =>
-    `(SELECT COUNT(*) FROM ${mysql.escapeId(table)} WHERE ${mysql.escapeId(column)} COLLATE utf8mb4_0900_as_ci = ?)`,
-  );
   const [rows] = await executor.execute<(RowDataPacket & { count: number })[]>(
-    `SELECT ${counts.join(" + ")} AS count`, columns.map(() => code),
+    `SELECT ${columns.map(usageCount).join(" + ")} AS count`, columns.map(() => code),
   );
   return Number(rows[0].count);
 }

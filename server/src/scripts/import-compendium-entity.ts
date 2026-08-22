@@ -1,5 +1,6 @@
 import { SPELLCASTING_DISPLAYS, SPELL_FREQUENCIES } from "shared/domain/encounters/dnd5e/entity.js";
 import {
+  BUILT_IN_ENTITY_VOCABULARY,
   validateDnD5eEntityWrite,
   type CreateEntityRequest,
 } from "shared/domain/encounters/dnd5e/entityValidation.js";
@@ -75,7 +76,12 @@ await runCompendiumImport<CreateEntityRequest>({
   kind: "entity",
   usage,
   example,
-  validate: validateDnD5eEntityWrite,
+  async validate(input, dryRun) {
+    // A real insert checks the stored terms (GM-added ones included); --dry-run has no database.
+    if (dryRun) return validateDnD5eEntityWrite(input, "create", BUILT_IN_ENTITY_VOCABULARY);
+    const { default: entityService } = await import("src/api/encounter/entities/entityService.js");
+    return validateDnD5eEntityWrite(input, "create", await entityService.entityVocabulary());
+  },
   async insert(entity) {
     const { default: entityService } = await import("src/api/encounter/entities/entityService.js");
     // Like other imports: in every campaign and shown.

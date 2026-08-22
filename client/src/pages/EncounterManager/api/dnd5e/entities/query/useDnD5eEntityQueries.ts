@@ -58,9 +58,9 @@ export function useCreateDnD5eEntity() {
 export function useUpdateDnD5eEntity() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, data, campaignId, overwriteImported }: {
-      id: number; data: UpdateEntityRequest; campaignId: number | null; overwriteImported?: true;
-    }) => DnD5eEntityApi.updateEntity(id, data, campaignId, overwriteImported ? { overwriteImported } : {}),
+    mutationFn: ({ id, data, campaignId }: {
+      id: number; data: UpdateEntityRequest; campaignId: number | null;
+    }) => DnD5eEntityApi.updateEntity(id, data, campaignId),
     onSuccess: entity => {
       updateTemplateCache(queryClient, entity);
       void queryClient.invalidateQueries({ queryKey: SPELL_KEYS.casterLists() });

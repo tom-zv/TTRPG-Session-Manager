@@ -20,6 +20,8 @@ import type { PoolConnection, RowDataPacket } from "mysql2/promise";
 import { corePool, withTransaction } from "src/db.js";
 import { lockTemplateAuthority } from "src/services/encounters/dnd5e/pcEncounterAuthority.js";
 import type { CompendiumCampaignsInput, CompendiumPlacement, CompendiumVisibilityInput } from "shared/domain/compendiumScope.js";
+import type { EntityVocabulary, UpdateEntityRequest } from "shared/domain/encounters/dnd5e/entityValidation.js";
+import { vocabularyCodes } from "src/api/dnd5eLibrary/dnd5eLibraryService.js";
 import { findCampaigns } from "../items/itemModel.js";
 import {
   isInScope,
@@ -30,6 +32,12 @@ import {
   type EntityLockDB,
   type EntityViewer,
 } from "./entityScope.js";
+
+/** The stored terms a write is checked against. */
+async function entityVocabulary(): Promise<EntityVocabulary> {
+  const { damageType, condition, creatureSize } = await vocabularyCodes();
+  return { damageType, condition, creatureSize };
+}
 
 async function getEntityById<T extends SystemType>(system: T, id: number): Promise<EntityDB<T>> {
   return getEntityByIdFromModel(system, id);
@@ -343,22 +351,48 @@ async function insertEntity<T extends SystemType>(
 }
 
 /**
- * Update an entity template (GM). An imported entity is a 409 unless `overwriteImported` confirms
- * editing the original in place; the edit then marks it locally edited, so re-imports skip it.
+ * Update an entity template (GM) in place. An imported entity becomes locally edited (origin
+ * `edited`), so re-imports skip it until it is reset or forced.
  */
 async function updateEntity<T extends SystemType>(
   system: T,
   id: number,
   data: DnD5eEntityUpdateDB,
-  viewer: EntityViewer,
-  options: { overwriteImported?: boolean } = {}
+  viewer: EntityViewer
 ): Promise<EntityDB<T>> {
-  const result = await entityModel.updateEntity(system, id, data, viewer, options);
+  const result = await entityModel.updateEntity(system, id, data, viewer);
   if (result === "outOfScope") throw notFound();
-  if (result === "imported") {
-    throw new HttpError(409, "This entity was imported. Save the changes as a homebrew copy, or confirm overwriting the imported original.");
-  }
   return getEntityById(system, id);
+}
+
+/** The upstream version of an imported entity, as the PUT body takes it. 409 for homebrew. */
+async function getOfficialEntity<T extends SystemType>(system: T, id: number, viewer: EntityViewer): Promise<UpdateEntityRequest> {
+  const official = await entityModel.getOfficialEntity(system, id, viewer);
+  if (official === "outOfScope") throw notFound();
+  if (official === "none") throw new ConflictError("This entity has no official version.");
+  return official;
+}
+
+/** Restores the official version and clears `locally_edited`. 409 for homebrew. */
+async function resetEntity<T extends SystemType>(system: T, id: number, viewer: EntityViewer): Promise<EntityDB<T>> {
+  const result = await entityModel.resetEntity(system, id, viewer);
+  if (result === "outOfScope") throw notFound();
+  if (result === "none") throw new ConflictError("This entity has no official version.");
+  return getEntityById(system, id);
+}
+
+/** A homebrew copy of the entity (GM): hidden, listed for the read's campaign. Returns the new entity and its summary. */
+async function duplicateEntity<T extends SystemType>(
+  system: T,
+  id: number,
+  copy: { name?: string; source?: string },
+  viewer: EntityViewer
+): Promise<{ insertId: number; summary: EntitySummaryDB<T> }> {
+  const insertId = await entityModel.duplicateEntity(system, id, copy, viewer);
+  if (insertId === "outOfScope") throw notFound();
+  if (insertId === "playerCharacter") throw new ValidationError("A player character cannot be duplicated.");
+  const summary = await inCoreTransaction(connection => requireSummary(system, viewer, insertId, connection));
+  return { insertId, summary };
 }
 
 /** Assign the users who may run this entity in an encounter. An empty list leaves it to the GM. */
@@ -379,7 +413,7 @@ async function setEntityControllers(entityId: number, userIds: number[]): Promis
   return uniqueIds;
 }
 
-/** Delete an entity (GM) in the viewer's campaign; one not in it is a 404. */
+/** Delete an entity (GM) in the viewer's campaign; one not in it is a 404. Soft delete, except for a player character. */
 async function deleteEntity(id: number, viewer: EntityViewer): Promise<boolean> {
   const result = await withTransaction(corePool, async connection => {
     await lockInScope(connection, id, viewer);
@@ -403,6 +437,7 @@ async function deleteEntity(id: number, viewer: EntityViewer): Promise<boolean> 
 
 export default {
   viewerFor,
+  entityVocabulary,
   getBrowsableEntity,
   setEntityVisibility,
   setEntityCampaigns,
@@ -417,6 +452,9 @@ export default {
   appendInventoryItem,
   insertEntity,
   updateEntity,
+  getOfficialEntity,
+  resetEntity,
+  duplicateEntity,
   setEntityControllers,
   deleteEntity
 }

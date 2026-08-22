@@ -1,12 +1,15 @@
 import { Request, Response, NextFunction } from "express";
 import entityService from "./entityService.js";
-import { ValidationError } from "../../HttpErrors.js";
+import { NotFoundError, ValidationError } from "../../HttpErrors.js";
 import type { AuthRequest } from "src/middleware/userAuth.js";
 import { parseId } from "src/api/campaigns/campaignController.js";
 import { isSupportedSystem } from "shared/domain/encounters/coreEncounter.js";
 import {
   validateDnD5eEntityWrite,
+  ENTITY_LIMITS,
   type CreateEntityResponse,
+  type DuplicateEntityBody,
+  type EntityOfficialResult,
   type EntityScopeResult,
 } from "shared/domain/encounters/dnd5e/entityValidation.js";
 import { isCompendiumId, validateCampaignsInput, validatePlacement, validateVisibilityInput } from "shared/domain/compendiumScope.js";
@@ -57,6 +60,8 @@ async function getEntityById(
     const entity = user.is_gm && req.query.campaignId === undefined
       ? await entityService.getEntityById(system, entityId)
       : await entityService.getBrowsableEntity(system, await viewerOf(req), entityId);
+    // A soft-deleted entity keeps its ID for encounter snapshots, but a read by ID no longer finds it.
+    if (entity.deleted_at) throw new NotFoundError("Entity not found");
     res.status(200).json({ entity: user.is_gm ? dnd5eEntityDbToDomain(entity) : dnd5eEntityDbToReference(entity) });
   } catch (error) {
     next(error);
@@ -294,7 +299,7 @@ async function insertEntity(req: Request, res: Response, next: NextFunction) {
     }
 
     const viewer = await viewerOf(req);
-    const result = validateDnD5eEntityWrite(req.body?.data);
+    const result = validateDnD5eEntityWrite(req.body?.data, "create", await entityService.entityVocabulary());
     if (!result.ok) throw new ValidationError("Invalid entity data.", result.issues);
     const placement = validatePlacement(req.body?.placement);
     if (!placement.ok) throw new ValidationError(placement.error);
@@ -321,23 +326,80 @@ async function updateEntity(req: Request, res: Response, next: NextFunction) {
       throw new ValidationError("Unsupported system.");
     }
 
-    const result = validateDnD5eEntityWrite(req.body?.data, "update");
+    const result = validateDnD5eEntityWrite(req.body?.data, "update", await entityService.entityVocabulary());
     if (!result.ok) throw new ValidationError("Invalid entity data.", result.issues);
-    const overwriteImported: unknown = req.body?.overwriteImported;
-    if (overwriteImported !== undefined && typeof overwriteImported !== "boolean") {
-      throw new ValidationError("overwriteImported must be true or false.");
-    }
 
     const viewer = await viewerOf(req);
-    const entity = await entityService.updateEntity(system, entityId, dnd5eEntityToWriteDb(result.value), viewer, {
-      overwriteImported: overwriteImported === true,
-    });
+    const entity = await entityService.updateEntity(system, entityId, dnd5eEntityToWriteDb(result.value), viewer);
     notifyEntityTemplateUpdated(entityId);
     notifyPcSheetChanged(entityId);
     res.status(200).json({ entity: dnd5eEntityDbToDomain(entity) });
   } catch (error) {
     next(error);
   }
+}
+
+/** GET /entities/:id/official?campaignId= (GM): the upstream version as the PUT body takes it. 409 for homebrew. */
+async function getOfficialEntity(req: Request, res: Response, next: NextFunction) {
+  const { id, system } = req.params as { id: string; system?: string };
+  try {
+    const entityId = parseEntityId(id);
+    if (!isSupportedSystem(system)) throw new ValidationError("Unsupported system.");
+    const official = await entityService.getOfficialEntity(system, entityId, await viewerOf(req));
+    const answer: EntityOfficialResult = { official };
+    res.status(200).json(answer);
+  } catch (error) {
+    next(error);
+  }
+}
+
+/** POST /entities/:id/reset?campaignId= (GM): restore the official version; answers the entity. 409 for homebrew. */
+async function resetEntity(req: Request, res: Response, next: NextFunction) {
+  const { id, system } = req.params as { id: string; system?: string };
+  try {
+    const entityId = parseEntityId(id);
+    if (!isSupportedSystem(system)) throw new ValidationError("Unsupported system.");
+    const entity = await entityService.resetEntity(system, entityId, await viewerOf(req));
+    notifyEntityTemplateUpdated(entityId);
+    res.status(200).json({ entity: dnd5eEntityDbToDomain(entity) });
+  } catch (error) {
+    next(error);
+  }
+}
+
+/** POST /entities/:id/duplicate?campaignId= (GM): body DuplicateEntityBody; 201 with the new entity and its summary. */
+async function duplicateEntity(req: Request, res: Response, next: NextFunction) {
+  const { id, system } = req.params as { id: string; system?: string };
+  try {
+    const entityId = parseEntityId(id);
+    if (!isSupportedSystem(system)) throw new ValidationError("Unsupported system.");
+    const viewer = await viewerOf(req);
+    const body = validateDuplicateBody(req.body);
+    const { insertId, summary } = await entityService.duplicateEntity(system, entityId, body, viewer);
+    const entity = await entityService.getEntityById(system, insertId);
+    const answer: CreateEntityResponse = {
+      insertId,
+      entity: dnd5eEntityDbToDomain(entity),
+      summary: dnd5eEntitySummaryDbToDomain(summary, viewer),
+    };
+    res.status(201).json(answer);
+  } catch (error) {
+    next(error);
+  }
+}
+
+function validateDuplicateBody(body: unknown): DuplicateEntityBody {
+  if (body === undefined || body === null) return {};
+  if (typeof body !== "object" || Array.isArray(body)) throw new ValidationError("The duplicate body must be an object.");
+  const { name, source } = body as Record<string, unknown>;
+  const text = (value: unknown, field: string, max: number): string | undefined => {
+    if (value === undefined) return undefined;
+    if (typeof value !== "string" || !value.trim() || [...value.trim()].length > max) {
+      throw new ValidationError(`${field} must be 1 to ${max} characters.`);
+    }
+    return value.trim();
+  };
+  return { name: text(name, "name", ENTITY_LIMITS.name), source: text(source, "source", ENTITY_LIMITS.source) };
 }
 
 async function setEntityControllers(
@@ -440,6 +502,9 @@ export default {
   appendEntityInventoryItem,
   insertEntity,
   updateEntity,
+  getOfficialEntity,
+  resetEntity,
+  duplicateEntity,
   setEntityControllers,
   deleteEntity
 };

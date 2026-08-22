@@ -94,7 +94,11 @@ export const isSpellFrequency = (value: unknown): value is SpellFrequency =>
 export const isSpellcastingDisplay = (value: unknown): value is SpellcastingDisplay =>
   typeof value === "string" && (SPELLCASTING_DISPLAYS as readonly string[]).includes(value);
 
-export type DnD5eEntitySize = 'tiny' | 'small' | 'medium' | 'large' | 'huge' | 'gargantuan';
+/** A `creatureSize` vocabulary term (shared/DTO/dnd5eLibrary/types.ts); the GM can add terms. */
+export type DnD5eEntitySize = string;
+
+/** Where a record stands against its import: untouched, edited in the app, or authored in the app. */
+export type EntityOrigin = "imported" | "edited" | "homebrew";
 
 export interface DnD5eEntityDetails extends CoreEntity {
   settings?: EntitySettings;
@@ -130,13 +134,23 @@ export interface DnD5eEntityDetails extends CoreEntity {
   spellcasting?: EntitySpellcasting[];
   legendaryActionCount?: number;
   legendaryHeader?: string[];
-  /** Read-only provenance; writes ignore it. The source book of an imported entity, or 'homebrew'. */
+  /** The source code (shared/DTO/dnd5eLibrary/types.ts). A write may set it; an unknown code registers a homebrew source. */
   source: string;
+  /** Read-only provenance; writes ignore it. */
   page?: number;
   /** Has an import identity, so a 5etools re-import matches this row. */
   imported: boolean;
   /** An imported entity saved in the app. Re-imports skip it unless forced. */
   locallyEdited: boolean;
+  /**
+   * Derived: `imported`, `edited` (imported and saved in the app) or `homebrew`. Every server answer
+   * carries it; it is optional only so existing fixtures that build an entity by hand still compile.
+   */
+  origin?: EntityOrigin;
+  /** The entity this one was duplicated from; GM reads only. */
+  derivedFromId?: number;
+  /** Upstream commit or input hash of the last import that touched the row; GM reads only. */
+  importRevision?: string;
 }
 
 // Summary types for lightweight list display
@@ -154,6 +168,8 @@ export interface DnD5eEntitySummary {
   page?: number;
   imported: boolean;
   locallyEdited: boolean;
+  /** Every server answer carries it (see DnD5eEntityDetails). */
+  origin?: EntityOrigin;
   /** GM reads: campaigns and visibility in the read's campaign. */
   gm?: CompendiumGmState;
 }

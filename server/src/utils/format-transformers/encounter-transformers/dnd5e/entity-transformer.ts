@@ -1,5 +1,5 @@
 import { DnD5eEntityUpdateDB, DnD5eEntityWriteDB, DnD5eEntitySummaryDB, DnD5eEntityDB, EntitySpellcastingDB } from "src/api/encounter/entities/dnd5e/types.js";
-import { DnD5eEntityDetails, DnD5eEntitySummary, EntitySpellcasting } from "shared/domain/encounters/dnd5e/entity.js";
+import type { DnD5eEntityDetails, DnD5eEntitySummary, EntityOrigin, EntitySpellcasting } from "shared/domain/encounters/dnd5e/entity.js";
 import type { CreateEntityRequest, UpdateEntityRequest } from "shared/domain/encounters/dnd5e/entityValidation.js";
 import { readEntitySettings } from "shared/domain/encounters/dnd5e/settings.js";
 import { readJsonNumberArrayColumn, readJsonObjectColumn } from "src/utils/jsonColumn.js";
@@ -12,6 +12,7 @@ export function dnd5eEntityToWriteDb(entity: UpdateEntityRequest): DnD5eEntityUp
     image_url: entity.imageUrl,
 
     role: entity.role,
+    source: entity.source,
     settings: entity.settings,
     creature_type: entity.creatureType,
     type_tags: entity.typeTags,
@@ -42,6 +43,46 @@ export function dnd5eEntityToWriteDb(entity: UpdateEntityRequest): DnD5eEntityUp
   };
 }
 
+/**
+ * An importer's write as the PUT body takes it (the stored `official` version). It leaves out what
+ * the GM owns (`role`, `settings`) and the GM's image; lists and nullable columns are always present,
+ * so applying it restores a field the GM changed or added.
+ */
+export function dnd5eEntityWriteDbToOfficial(db: DnD5eEntityWriteDB): UpdateEntityRequest {
+  return {
+    name: db.name,
+    ...(db.image_url ? { imageUrl: db.image_url } : {}),
+    source: db.source,
+    creatureType: db.creature_type ?? null,
+    typeTags: db.type_tags ?? null,
+    cr: db.cr ?? null,
+    ac: db.ac,
+    hp: db.hp,
+    hpFormula: db.hp_formula ?? null,
+    speeds: db.speeds,
+    size: db.size,
+    alignment: db.alignment,
+    abilityScores: db.ability_scores,
+    saves: db.saves ?? null,
+    skills: db.skills ?? null,
+    passivePerception: db.passive_perception ?? null,
+    senses: db.senses ?? [],
+    languages: db.languages ?? null,
+    legendaryActionCount: db.legendary_action_count ?? 0,
+    legendaryHeader: db.legendary_header ?? null,
+    resistances: (db.resistances ?? []).map(r => ({ damageType: r.damage_type, ...(r.condition_note ? { conditionNote: r.condition_note } : {}) })),
+    immunities: (db.immunities ?? []).map(r => ({ damageType: r.damage_type, ...(r.condition_note ? { conditionNote: r.condition_note } : {}) })),
+    vulnerabilities: (db.vulnerabilities ?? []).map(r => ({ damageType: r.damage_type, ...(r.condition_note ? { conditionNote: r.condition_note } : {}) })),
+    conditionImmunities: (db.condition_immunities ?? []).map(c => ({ conditionName: c.condition_name, ...(c.condition_note ? { conditionNote: c.condition_note } : {}) })),
+    traits: (db.traits ?? []).map((t, i) => ({ name: t.name, description: t.description, sortOrder: t.sort_order ?? i })),
+    actions: (db.actions ?? []).map((a, i) => ({ name: a.name, description: a.description, actionType: a.action_type, sortOrder: a.sort_order ?? i })),
+    spellcasting: (db.spellcasting ?? []).map(spellcastingDbToDomain),
+  };
+}
+
+const originOf = (db: DnD5eEntityDB | DnD5eEntitySummaryDB): EntityOrigin =>
+  !db.imported ? "homebrew" : db.locally_edited ? "edited" : "imported";
+
 export function dnd5eEntityDbToDomain(db: DnD5eEntityDB): DnD5eEntityDetails {
   return {
     templateId: db.id,
@@ -70,6 +111,8 @@ export function dnd5eEntityDbToDomain(db: DnD5eEntityDB): DnD5eEntityDetails {
     legendaryActionCount: db.legendary_action_count,
     legendaryHeader: db.legendary_header,
     ...provenanceDbToDomain(db),
+    ...(db.derived_from_id != null ? { derivedFromId: db.derived_from_id } : {}),
+    ...(db.import_revision ? { importRevision: db.import_revision } : {}),
 
     resistances: db.resistances?.map(r => ({ damageType: r.damage_type, conditionNote: r.condition_note })),
     immunities: db.immunities?.map(r => ({ damageType: r.damage_type, conditionNote: r.condition_note })),
@@ -106,15 +149,18 @@ export function dnd5eEntityDbToReference(db: DnD5eEntityDB): DnD5eEntityDetails 
   const reference = dnd5eEntityDbToDomain(db);
   delete reference.controllerUserIds;
   delete reference.settings;
+  delete reference.derivedFromId;
+  delete reference.importRevision;
   return reference;
 }
 
-function provenanceDbToDomain(db: DnD5eEntityDB | DnD5eEntitySummaryDB): Pick<DnD5eEntityDetails, "source" | "page" | "imported" | "locallyEdited"> {
+function provenanceDbToDomain(db: DnD5eEntityDB | DnD5eEntitySummaryDB): Pick<DnD5eEntityDetails, "source" | "page" | "imported" | "locallyEdited" | "origin"> {
   return {
     source: db.source,
     ...(db.page != null ? { page: db.page } : {}),
     imported: Boolean(db.imported),
     locallyEdited: Boolean(db.locally_edited),
+    origin: originOf(db),
   };
 }
 

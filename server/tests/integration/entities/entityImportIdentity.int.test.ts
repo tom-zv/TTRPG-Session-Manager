@@ -15,8 +15,7 @@ async function setup() {
   const http = createHttpAgent();
   const { token } = await createGm();
   const post = (data: unknown) => asToken(http.post(entitiesUrl), token).send({ data, placement: { campaignIds: null, hidden: false } });
-  const put = (id: number, data: unknown, overwriteImported?: boolean) =>
-    asToken(http.put(`${entitiesUrl}/${id}`), token).send({ data, ...(overwriteImported === undefined ? {} : { overwriteImported }) });
+  const put = (id: number, data: unknown) => asToken(http.put(`${entitiesUrl}/${id}`), token).send({ data });
   const get = async (id: number) =>
     ((await asToken(http.get(`${entitiesUrl}/${id}`), token).expect(200)).body as { entity: DnD5eEntityDetails }).entity;
   const summaries = async () =>
@@ -36,28 +35,24 @@ async function importedGoblinId(): Promise<number> {
   return result.entityId;
 }
 
-test('a PUT on an imported entity is refused until the overwrite is confirmed, which marks it edited', async () => {
+test('a PUT on an imported entity saves in place with no flag and marks it edited', async () => {
   const { put, get, summaries } = await setup();
   const id = await importedGoblinId();
   const imported = await get(id);
-  expect(imported).toMatchObject({ source: 'MM', page: 166, imported: true, locallyEdited: false, hp: 7 });
+  expect(imported).toMatchObject({ source: 'MM', page: 166, imported: true, locallyEdited: false, origin: 'imported', hp: 7 });
 
-  const refused = await put(id, { hp: 9 }).expect(409);
-  expect(refused.body).toMatchObject({ message: expect.any(String) });
-  expect(await get(id)).toEqual(imported);
-
-  const saved = await put(id, { hp: 9 }, true).expect(200);
-  expect(saved.body).toMatchObject({ entity: { hp: 9, source: 'MM', imported: true, locallyEdited: true } });
+  const saved = await put(id, { hp: 9 }).expect(200);
+  expect(saved.body).toMatchObject({ entity: { hp: 9, source: 'MM', imported: true, locallyEdited: true, origin: 'edited' } });
   expect(await get(id)).toEqual((saved.body as { entity: DnD5eEntityDetails }).entity);
   expect(await summaries()).toEqual([expect.objectContaining({
-    templateId: id, source: 'MM', page: 166, imported: true, locallyEdited: true,
+    templateId: id, source: 'MM', page: 166, imported: true, locallyEdited: true, origin: 'edited',
   })]);
 });
 
 test('a re-import skips an edited entity, and a forced re-import overwrites it and clears the mark', async () => {
   const { put, get } = await setup();
   const id = await importedGoblinId();
-  await put(id, { hp: 9 }, true).expect(200);
+  await put(id, { hp: 9 }).expect(200);
 
   const updatedUpstream = { ...goblin, hp: { average: 11, formula: '3d6 + 1' } };
   expect(await importGoblin({}, updatedUpstream)).toMatchObject({
@@ -72,7 +67,7 @@ test('a re-import skips an edited entity, and a forced re-import overwrites it a
 test('a renamed imported entity still matches its import key on re-import', async () => {
   const { put, get, summaries } = await setup();
   const id = await importedGoblinId();
-  await put(id, { name: 'Gale Goblin' }, true).expect(200);
+  await put(id, { name: 'Gale Goblin' }).expect(200);
 
   expect(await importGoblin()).toMatchObject({ status: 'skipped', entityId: id });
   expect(await importGoblin({ force: true })).toMatchObject({ status: 'updated', entityId: id });
@@ -80,19 +75,21 @@ test('a renamed imported entity still matches its import key on re-import', asyn
   expect(await summaries()).toHaveLength(1);
 });
 
-test('a POST that sends provenance fields is still stored as homebrew', async () => {
+test('a POST takes the source but no other provenance field, and stays homebrew', async () => {
   const { post, put, get } = await setup();
   const created = await post({
     name: 'Storm Goblin', source: 'MM', page: 166, imported: true, locallyEdited: true, importKey: 'storm goblin|mm',
+    origin: 'edited', derivedFromId: 1,
   }).expect(201);
   const { entity } = created.body as { entity: DnD5eEntityDetails };
-  expect(entity).toMatchObject({ source: 'homebrew', imported: false, locallyEdited: false });
+  expect(entity).toMatchObject({ source: 'MM', imported: false, locallyEdited: false, origin: 'homebrew' });
   expect(entity).not.toHaveProperty('page');
+  expect(entity).not.toHaveProperty('derivedFromId');
 
-  // Homebrew needs no overwrite confirmation, and the import creates its own row.
+  // Homebrew is edited in place too, and the import creates its own row.
   await put(entity.templateId, { hp: 4 }).expect(200);
   expect(await importGoblin()).toMatchObject({ status: 'inserted' });
-  expect(await get(entity.templateId)).toMatchObject({ hp: 4, source: 'homebrew', imported: false });
+  expect(await get(entity.templateId)).toMatchObject({ hp: 4, source: 'MM', imported: false, origin: 'homebrew' });
 });
 
 /** Waits until some transaction is blocked on a row lock. */

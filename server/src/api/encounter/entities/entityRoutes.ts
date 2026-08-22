@@ -40,7 +40,14 @@ router.get("/:id", entityController.getEntityById);
 router.post("/", requireGm, trimBodyStrings, entityController.insertEntity);
 
 // PUT /entities/:id?campaignId= - Update an entity available in that campaign (else 404)
+//   Editing an imported entity saves in place and marks it edited.
 router.put("/:id", requireGm, trimBodyStrings, entityController.updateEntity);
+// GET /entities/:id/official?campaignId= - The upstream version in the PUT body shape (409 for homebrew)
+router.get("/:id/official", requireGm, entityController.getOfficialEntity);
+// POST /entities/:id/reset?campaignId= - Restore the upstream version and clear the edited flag (409 for homebrew)
+router.post("/:id/reset", requireGm, entityController.resetEntity);
+// POST /entities/:id/duplicate?campaignId= - A homebrew copy, hidden, listed in that campaign. Body: DuplicateEntityBody
+router.post("/:id/duplicate", requireGm, trimBodyStrings, entityController.duplicateEntity);
 router.patch("/:id/settings", requireGm, patchEntitySettings);
 
 // PUT /entities/:id/visibility?campaignId= - Hide or show to players (body: CompendiumVisibilityInput)
@@ -75,7 +82,7 @@ router.post("/:id/pc-sheet/commands", trimBodyStrings, pcSheetController.runPcSh
 // Body: { userIds: number[] }
 router.put("/:id/controllers", requireGm, entityController.setEntityControllers);
 
-// DELETE /entities/:id?campaignId= - Delete an entity available in that campaign (else 404)
+// DELETE /entities/:id?campaignId= - Delete (soft, except a player character) an entity available in that campaign (else 404)
 router.delete("/:id", requireGm, entityController.deleteEntity);
 
 export default router;

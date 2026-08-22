@@ -65,7 +65,7 @@ export interface DnD5eEntityDB extends CoreEntityDB {
   hp: number;
   hp_formula?: string;
   speeds: { [key: string]: number };
-  size: 'tiny' | 'small' | 'medium' | 'large' | 'huge' | 'gargantuan';
+  size: DnD5eEntitySize;
   alignment: string;
   ability_scores: {
     str: number;
@@ -89,21 +89,24 @@ export interface DnD5eEntityDB extends CoreEntityDB {
   spellcasting?: EntitySpellcastingDB[];
   legendary_action_count?: number;
   legendary_header?: string[];
-  // Read-only provenance (ENTITY_SELECT). Only the importer writes these columns.
+  // Provenance (ENTITY_SELECT). `source` is writable; the rest is written by the importer and the server.
   source: string;
   page?: number | null;
   imported: number | boolean;
   locally_edited: number | boolean;
+  import_revision?: string | null;
+  deleted_at?: Date | string | null;
+  derived_from_id?: number | null;
 }
 
-/** Selected by every entity and summary read; written only by the importer. */
-export type ProvenanceColumn = "source" | "page" | "imported" | "locally_edited";
+/** Selected by every entity and summary read; never taken from a request body. */
+export type ProvenanceColumn = "source" | "page" | "imported" | "locally_edited" | "import_revision" | "deleted_at" | "derived_from_id";
 
 type NullableWriteColumn =
   | "image_url" | "creature_type" | "type_tags" | "cr" | "hp_formula" | "speeds" | "saves" | "skills"
   | "passive_perception" | "languages" | "legendary_header";
 
-type WritableColumns = Omit<DnD5eEntityDB, "id" | "created_at" | "controller_user_ids" | ProvenanceColumn>;
+type WritableColumns = Omit<DnD5eEntityDB, "id" | "created_at" | "controller_user_ids" | ProvenanceColumn> & { source?: string };
 export type DnD5eEntityWriteDB = {
   [K in keyof WritableColumns]: WritableColumns[K] | (K extends NullableWriteColumn ? null : never);
 };

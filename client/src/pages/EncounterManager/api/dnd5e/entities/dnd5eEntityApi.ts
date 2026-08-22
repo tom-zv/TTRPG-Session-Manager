@@ -74,10 +74,9 @@ export class DnD5eEntityApi {
   static async updateEntity(
     id: number,
     updateData: UpdateEntityRequest,
-    campaignId: number | null,
-    options: { overwriteImported?: true } = {}
+    campaignId: number | null
   ): Promise<DnD5eEntityDetails> {
-    return EntityApi.updateEntity('dnd5e', id, updateData, campaignId, options);
+    return EntityApi.updateEntity('dnd5e', id, updateData, campaignId);
   }
 
   static async deleteEntity(id: number, campaignId: number | null): Promise<boolean> {

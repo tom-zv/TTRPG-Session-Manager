@@ -39,7 +39,7 @@ type ItemFiltersProps = {
   actions?: React.ReactNode;
 };
 
-const ORIGIN_LABELS: Record<ItemOrigin, string> = { imported: "Imported", homebrew: "Homebrew" };
+const ORIGIN_LABELS: Record<ItemOrigin, string> = { imported: "Imported", edited: "Edited", homebrew: "Homebrew" };
 
 const withCurrent = <Value extends string>(values: readonly Value[] | undefined, current: Value | "") =>
   current && !(values ?? []).includes(current) ? [...(values ?? []), current] : [...(values ?? [])];
