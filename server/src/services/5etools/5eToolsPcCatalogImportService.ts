@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import type { PoolConnection, RowDataPacket } from "mysql2/promise";
+import { registerOfficialSource } from "src/api/dnd5eLibrary/dnd5eLibraryService.js";
 import { isAtOrBelow, lockIncomingLinks } from "src/api/pcCatalog/pcCatalogModel.js";
 import { dnd5ePool, withTransaction } from "src/db.js";
 import {
@@ -17,7 +18,7 @@ interface ImportOptions {
   force?: boolean;
 }
 
-type WriteStatus = "inserted" | "updated" | "skipped";
+type WriteStatus = "inserted" | "updated" | "unchanged" | "skipped";
 
 interface ImportedRow extends RowDataPacket {
   id: number;
@@ -58,7 +59,7 @@ const plain = (value: unknown): unknown => JSON.parse(JSON.stringify(value));
 class LinkConflict extends Error {}
 
 /** Replaces the live option. Only an option edited in the app can conflict with links made to it since. */
-async function overwriteOption(connection: PoolConnection, { id, locally_edited }: ImportedRow, official: PcCatalogOfficial): Promise<void> {
+async function overwriteOption(connection: PoolConnection, { id, locally_edited }: ImportedRow, official: PcCatalogOfficial): Promise<boolean> {
   const stored = await lockStoredPcCatalogOption(connection, id);
   const incoming = locally_edited ? await lockIncomingLinks(connection, id) : [];
   const option = await resolvePcCatalogOfficial(connection, official, { lock: true });
@@ -66,8 +67,9 @@ async function overwriteOption(connection: PoolConnection, { id, locally_edited 
     if (stored.kind !== option.kind && incoming.length) throw new LinkConflict("A referenced option cannot change kind.");
     const parentId = pcCatalogParentId(option);
     if (parentId !== undefined && await isAtOrBelow(connection, parentId, id)) throw new LinkConflict("The parent would create a cycle.");
-  } else if (isDeepStrictEqual(plain(stored), plain(option))) return;
+  } else if (isDeepStrictEqual(plain(stored), plain(option))) return false;
   await updatePcCatalogOption(connection, id, option, { edited: false });
+  return true;
 }
 
 /**
@@ -85,16 +87,21 @@ async function writeRow({ key, upstream, ...row }: PcCatalogImportRow, { revisio
     if (prior && mode === "skip") return "skipped";
     if (prior && mode === "insert") throw new Error("already imported");
 
+    await registerOfficialSource(connection, official.source, official.edition ?? null);
+
     const kept = Boolean(prior && (prior.locally_edited || prior.deleted));
     let id: number;
     let deleted = false;
+    let changed = false;
     if (!prior) {
       const option = await resolvePcCatalogOfficial(connection, official, { lock: true });
       id = await insertPcCatalogOption(connection, option, { importKey: key });
       deleted = await hasDeletedParent(connection, option);
     } else {
       id = prior.id;
-      if (kept ? force : !isDeepStrictEqual(prior.official, official)) await overwriteOption(connection, prior, official);
+      if (kept ? force : !isDeepStrictEqual(prior.official, official)) {
+        changed = await overwriteOption(connection, prior, official);
+      }
     }
     await connection.execute(
       `UPDATE dnd5e.pc_catalog_options SET official = ?, upstream = ?, import_revision = ?${deleted ? ", deleted_at = CURRENT_TIMESTAMP" : ""}
@@ -102,12 +109,13 @@ async function writeRow({ key, upstream, ...row }: PcCatalogImportRow, { revisio
       [JSON.stringify(official), JSON.stringify(upstream), revision, id],
     );
     if (!prior) return "inserted";
-    return kept && !force ? "skipped" : "updated";
+    if (kept && !force) return "skipped";
+    return changed ? "updated" : "unchanged";
   }), mode !== "insert");
 }
 
 export async function import5eToolsPcCatalog(plan: PcCatalogImportPlan, options: ImportOptions) {
-  const result = { inserted: 0, updated: 0, skipped: 0, failed: [] as Array<{ key: string; message: string }> };
+  const result = { inserted: 0, updated: 0, unchanged: 0, skipped: 0, failed: [] as Array<{ key: string; message: string }> };
   if (plan.invalid.length && !options.continueOnError) return result;
 
   // A conflicting row waits until the rest of the plan is written, then gets one more try.
@@ -129,7 +137,7 @@ export async function import5eToolsPcCatalog(plan: PcCatalogImportPlan, options:
   }
   // Restrict reconciliation to pending imported references so skip mode and partial imports
   // leave authored content and resolved links alone.
-  if (result.inserted > 0 || result.updated > 0 || result.skipped > 0) {
+  if (result.inserted > 0 || result.updated > 0 || result.unchanged > 0 || result.skipped > 0) {
     await retryWrite(() => dnd5ePool.execute(
       `UPDATE dnd5e.pc_catalog_relations r
        JOIN dnd5e.pc_catalog_options t ON t.import_key = r.target_key AND t.kind = r.target_kind

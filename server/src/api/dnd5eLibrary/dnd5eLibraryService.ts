@@ -1,5 +1,5 @@
 import type {
-  SourceCreateInput, SourceUpdateInput, VocabularyKind, VocabularyTerm, VocabularyTermUpdateInput,
+  Dnd5eSource, SourceCreateInput, SourceUpdateInput, VocabularyKind, VocabularyTerm, VocabularyTermUpdateInput,
 } from "shared/DTO/dnd5eLibrary/types.js";
 import { SOURCE_CODE_LIMIT, TERM_CODE_LIMIT, validateLibraryCode } from "shared/DTO/dnd5eLibrary/validation.js";
 import { ConflictError, NotFoundError, ValidationError } from "src/api/HttpErrors.js";
@@ -48,6 +48,15 @@ export async function registerSource(executor: SqlExecutor, code: string): Promi
   const validated = validateLibraryCode(code, SOURCE_CODE_LIMIT);
   if (!validated.ok) throw new ValidationError("Invalid source code.", validated.issues);
   await model.insertSourceIfMissing(executor, validated.value);
+}
+
+/** Importers use this so an upstream book is registered as official rather than homebrew. */
+export async function registerOfficialSource(
+  executor: SqlExecutor, code: string, edition: Dnd5eSource["edition"] = null,
+): Promise<void> {
+  const validated = validateLibraryCode(code, SOURCE_CODE_LIMIT);
+  if (!validated.ok) throw new ValidationError("Invalid source code.", validated.issues);
+  await model.upsertOfficialSource(executor, validated.value, validated.value, edition);
 }
 
 async function lockedSource(executor: SqlExecutor, code: string) {

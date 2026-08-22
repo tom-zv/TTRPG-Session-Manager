@@ -1,9 +1,11 @@
 import {
   PC_CATALOG_KINDS,
   type PcCatalogChoice, type PcCatalogEdition, type PcCatalogKind, type PcCatalogMetadata,
-  type PcCatalogProficiency, type PcCatalogRelationKind, type PcCatalogSection, type PcCatalogSpellFilter,
-  type PcCatalogSuggestion, type PcCatalogValue,
+  type PcCatalogProficiency, type PcCatalogRelationKind, type PcCatalogResource, type PcCatalogSection,
+  type PcCatalogSpellcasting, type PcCatalogSpellFilter, type PcCatalogSuggestion, type PcCatalogValue,
+  type PcProgressionTable,
 } from "shared/DTO/pcCatalog/types.js";
+import type { PcAbility } from "shared/DTO/pcSheets/types.js";
 import { PC_HIT_DICE } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { ABILITY_NAMES, SIZE_NAMES } from "./constants.js";
 import { ITEM_COPY_PROFILE, resolveCopies, type UpstreamRecord } from "./copy.js";
@@ -755,6 +757,154 @@ function normalizePrerequisites(raw: unknown, context: NormalizeContext): PcCata
   });
 }
 
+function abilityCode(value: unknown): PcAbility | undefined {
+  const code = text(value);
+  return code && Object.hasOwn(ABILITY_NAMES, code) ? code as PcAbility : undefined;
+}
+
+function progressionTable(value: unknown): PcProgressionTable | undefined {
+  if (!Array.isArray(value) || value.length < 1 || value.length > 20) return undefined;
+  const numbers = value.map(entry => integer(entry, 0, 999));
+  return numbers.every(entry => entry !== undefined) ? numbers : undefined;
+}
+
+function parsePreparedFormula(value: unknown): PcCatalogSpellcasting["countFormula"] | undefined {
+  const formula = text(value);
+  if (!formula) return undefined;
+  const terms = formula.split("+").map(part => part.trim()).filter(Boolean);
+  if (terms.length !== 2) return undefined;
+  let ability: PcAbility | undefined;
+  let levelFactor: number | undefined;
+  for (const term of terms) {
+    const abilityMatch = /^<\$(str|dex|con|int|wis|cha)_mod\$>$/i.exec(term);
+    if (abilityMatch) {
+      ability = abilityMatch[1].toLowerCase() as PcAbility;
+      continue;
+    }
+    const levelMatch = /^<\$level\$>(?:\s*([/*])\s*(\d+(?:\.\d+)?))?$/i.exec(term);
+    if (levelMatch) {
+      const [, operator, rawNumber] = levelMatch;
+      const operand = rawNumber ? Number(rawNumber) : 1;
+      if (operator === "/" && operand > 0) levelFactor = 1 / operand;
+      else if (operator === "*" && operand >= 0) levelFactor = operand;
+      else if (!operator) levelFactor = 1;
+    }
+  }
+  return ability && levelFactor !== undefined && Number.isFinite(levelFactor) && levelFactor >= 0 && levelFactor <= 99
+    ? { ability, levelFactor } : undefined;
+}
+
+function extractCustomSlots(raw: UpstreamRecord, kind: PcCatalogKind): number[][] | undefined {
+  const groups = records(raw[kind === "subclass" ? "subclassTableGroups" : "classTableGroups"]);
+  for (const group of groups) {
+    if (!Array.isArray(group.rowsSpellProgression)) continue;
+    const rows = group.rowsSpellProgression;
+    if (rows.length < 1 || rows.length > 20) continue;
+    const parsed = rows.map(row => {
+      if (!Array.isArray(row) || row.length > 9) return undefined;
+      const slots = row.map(cell => integer(cell, 0, 99));
+      return slots.every(slot => slot !== undefined) ? slots : undefined;
+    });
+    if (parsed.every(row => row !== undefined)) return parsed;
+  }
+  return undefined;
+}
+
+function normalizeClassSpellcasting(
+  raw: UpstreamRecord, kind: PcCatalogKind, edition?: PcCatalogEdition,
+): PcCatalogSpellcasting | undefined {
+  if (kind !== "class" && kind !== "subclass") return undefined;
+  let progression: PcCatalogSpellcasting["progression"] | undefined;
+  let roundUp: true | undefined;
+  let slotsByLevel: number[][] | undefined;
+  switch (text(raw.casterProgression)) {
+    case "full": progression = "full"; break;
+    case "1/2":
+      progression = "half";
+      if (edition === "2024") roundUp = true;
+      break;
+    case "artificer":
+      progression = "half";
+      roundUp = true;
+      break;
+    case "1/3": progression = "third"; break;
+    case "pact": progression = "pact"; break;
+    default: {
+      const customSlots = extractCustomSlots(raw, kind);
+      if (!customSlots) return undefined;
+      progression = "custom";
+      slotsByLevel = customSlots;
+    }
+  }
+  const ability = abilityCode(raw.spellcastingAbility);
+  const cantripsByLevel = progressionTable(raw.cantripProgression);
+  const preparedTable = progressionTable(raw.preparedSpellsProgression);
+  const preparedFormula = parsePreparedFormula(raw.preparedSpells);
+  const knownTable = progressionTable(raw.spellsKnownProgression);
+  const preparation: PcCatalogSpellcasting["preparation"] = preparedTable || preparedFormula
+    ? "prepared" : knownTable ? "known" : "none";
+  const countByLevel = preparedTable ?? (preparedFormula ? undefined : knownTable);
+  const countFormula = preparedTable ? undefined : preparedFormula;
+  return {
+    ...(ability ? { ability } : {}),
+    progression,
+    ...(roundUp ? { roundUp } : {}),
+    ...(slotsByLevel ? { slotsByLevel } : {}),
+    ...(cantripsByLevel ? { cantripsByLevel } : {}),
+    preparation,
+    ...(countByLevel ? { countByLevel } : {}),
+    ...(countFormula ? { countFormula } : {}),
+  };
+}
+
+const NON_RESOURCE_FILTER = /\{@filter\s+[^{}]*\|(?:spells|optionalfeatures|psionics)(?:\||})/i;
+const NON_RESOURCE_LABEL = /^(?:cantrips?(?: known)?|spells? (?:known|prepared)|prepared spells|spell slots|slot level|invocations?(?: known)?|infusions? known|plans? known|weapon mastery|talents? known|disciplines? known|magic items|infused items|psi limit|\d+(?:st|nd|rd|th))$/i;
+
+function tableCellCount(value: unknown): number | undefined {
+  const num = integer(value, 0, 999);
+  if (num !== undefined) return num;
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  if (trimmed === "—" || trimmed === "-" || trimmed === "–") return 0;
+  return /^\d+$/.test(trimmed) ? integer(Number(trimmed), 0, 999) : undefined;
+}
+
+function normalizeClassResources(raw: UpstreamRecord): PcCatalogResource[] | undefined {
+  const resources: PcCatalogResource[] = [];
+  const usedKeys = new Set<string>();
+  for (const group of records(raw.classTableGroups)) {
+    const title = text(group.title);
+    if (title && /spell slots/i.test(title)) continue;
+    if (!Array.isArray(group.colLabels) || !Array.isArray(group.rows) || group.rows.length < 1 || group.rows.length > 20) continue;
+    if (!group.rows.every(Array.isArray)) continue;
+    group.colLabels.forEach((rawCol: unknown, colIndex: number) => {
+      const colLabel = text(rawCol);
+      if (!colLabel || NON_RESOURCE_FILTER.test(colLabel)) return;
+      const label = render5eToolsText(colLabel).trim();
+      if (!label || NON_RESOURCE_LABEL.test(label)) return;
+      const cells = (group.rows as unknown[][]).map(row => tableCellCount(row[colIndex]));
+      if (!cells.every(cell => cell !== undefined) || !cells.some(cell => cell > 0)) return;
+      const baseKey = label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 56) || `resource-${resources.length + 1}`;
+      let key = baseKey;
+      for (let suffix = 2; usedKeys.has(key); suffix += 1) key = `${baseKey}-${suffix}`;
+      usedKeys.add(key);
+      resources.push({ key, label, capacity: { kind: "table", by: "classLevel", table: cells }, recovery: [{ on: "long", kind: "all" }] });
+    });
+  }
+  return resources.length ? resources : undefined;
+}
+
+function normalizePrimaryAbilities(raw: UpstreamRecord): PcAbility[] | undefined {
+  const abilities: PcAbility[] = [];
+  for (const entry of records(raw.primaryAbility)) {
+    for (const [key, enabled] of Object.entries(entry)) {
+      const ability = enabled === true ? abilityCode(key) : undefined;
+      if (ability && !abilities.includes(ability)) abilities.push(ability);
+    }
+  }
+  return abilities.length ? abilities : undefined;
+}
+
 function normalizeRow(input: InputRow, index: Map<string, InputRow>, variants: InputRow[], plan: PcCatalogImportPlan): PcCatalogImportRow {
   const { identity, normalized: raw } = input;
   const prerequisiteLevels = records(raw.prerequisite).map(branch => prerequisiteLevel(branch.level));
@@ -815,15 +965,25 @@ function normalizeRow(input: InputRow, index: Map<string, InputRow>, variants: I
   const { metadata } = row.content;
   if (!variantPositions.length || records(raw.additionalSpells).length <= 1) normalizeSpells(raw, context);
   if (isRecord(raw.hd)) {
-    const count = integer(raw.hd.number);
+    const count = integer(raw.hd.number, 1, 20);
     const upstreamFaces = integer(raw.hd.faces);
     const faces = PC_HIT_DICE.find(die => die === upstreamFaces);
     if (count && faces) metadata.hitDie = { count, faces };
   }
   const savingThrows = strings(raw.proficiency).filter(ability => Object.hasOwn(ABILITY_NAMES, ability));
   if (savingThrows.length) metadata.savingThrows = savingThrows;
-  const spellcastingAbility = text(raw.spellcastingAbility);
-  if (spellcastingAbility && Object.hasOwn(ABILITY_NAMES, spellcastingAbility)) metadata.spellcastingAbility = spellcastingAbility;
+  const spellcasting = normalizeClassSpellcasting(raw, row.kind, row.edition);
+  if (spellcasting) metadata.spellcasting = spellcasting;
+  else {
+    const spellcastingAbility = abilityCode(raw.spellcastingAbility);
+    if (spellcastingAbility) metadata.spellcastingAbility = spellcastingAbility;
+  }
+  if (row.kind === "class") {
+    const resources = normalizeClassResources(raw);
+    if (resources) metadata.resources = resources;
+    const primaryAbilities = normalizePrimaryAbilities(raw);
+    if (primaryAbilities) metadata.primaryAbilities = primaryAbilities;
+  }
   if (isRecord(raw.startingProficiencies)) metadata.startingProficiencies = normalizeProficiencies(raw.startingProficiencies, context, "starting");
   if (isRecord(raw.multiclassing) && isRecord(raw.multiclassing.proficienciesGained)) {
     metadata.multiclassProficiencies = normalizeProficiencies(raw.multiclassing.proficienciesGained, context, "multiclass");

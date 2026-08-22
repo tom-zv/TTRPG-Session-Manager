@@ -1,4 +1,6 @@
 import { describe, expect, test } from "vitest";
+import type { PcClass } from "shared/DTO/pcSheets/types.js";
+import { PC_HIT_DICE, spellcastingSlots } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { pcCatalogFixtureInputs } from "../../../tests/fixtures/5eToolsPcCatalog.js";
 import { buildPcCatalogImportPlan, type PcCatalogImportRow } from "./pc-catalog-transformer.js";
 import { createSourceFilter } from "./source-filter.js";
@@ -133,5 +135,211 @@ describe("PC option import planning", () => {
     expect(hexblades.map(row => row.key)).toEqual(["subclass:hexblade|warlock|xphb|xge"]);
     const curses = plan.rows.filter(row => row.kind === "subclassFeature" && row.name === "Hexblade's Curse");
     expect(curses.map(row => row.key)).toEqual(["subclassFeature:hexblade's curse|warlock|xphb|hexblade|xge|3|xge"]);
+  });
+
+  test("maps class and subclass spellcasting progressions, tables, formulas, and custom slot rows", () => {
+    const empty = { races: { race: [] }, backgrounds: { background: [] }, feats: { feat: [] }, optionalFeatures: { optionalfeature: [] } };
+    const plan = buildPcCatalogImportPlan({
+      ...empty,
+      classFiles: [{
+        file: "class/casters.json",
+        data: {
+          class: [
+            {
+              name: "Wizard", source: "XPHB", edition: "one", hd: { number: 1, faces: 6 },
+              primaryAbility: [{ int: true }],
+              casterProgression: "full", spellcastingAbility: "int",
+              cantripProgression: [3, 3, 3, 4], preparedSpellsProgression: [4, 5, 6, 7],
+            },
+            {
+              name: "Wizard", source: "PHB", edition: "classic", hd: { number: 1, faces: 6 },
+              casterProgression: "full", spellcastingAbility: "int",
+              cantripProgression: [3, 3, 3, 4], preparedSpells: "<$level$> + <$int_mod$>",
+            },
+            {
+              name: "Paladin", source: "PHB", edition: "classic", hd: { number: 1, faces: 10 },
+              casterProgression: "1/2", spellcastingAbility: "cha",
+              preparedSpells: "<$level$> / 2 + <$cha_mod$>",
+            },
+            {
+              name: "Paladin", source: "XPHB", edition: "one", hd: { number: 1, faces: 10 },
+              primaryAbility: [{ str: true, cha: true }],
+              casterProgression: "artificer", spellcastingAbility: "cha",
+              preparedSpellsProgression: [2, 3, 4, 5, 6],
+            },
+            {
+              name: "Ranger", source: "PHB", edition: "classic", hd: { number: 1, faces: 10 },
+              casterProgression: "1/2", spellcastingAbility: "wis",
+              spellsKnownProgression: [0, 2, 3, 3, 4],
+            },
+            {
+              name: "Ranger", source: "XPHB", edition: "one", hd: { number: 1, faces: 10 },
+              casterProgression: "1/2", spellcastingAbility: "wis",
+              preparedSpellsProgression: [2, 3, 4, 5, 6],
+            },
+            {
+              name: "Artificer", source: "TCE", edition: "classic", hd: { number: 1, faces: 8 },
+              casterProgression: "artificer", spellcastingAbility: "int",
+              cantripProgression: [2, 2, 2], preparedSpells: "<$level$> / 2 + <$int_mod$>",
+            },
+            {
+              name: "Warlock", source: "XPHB", edition: "one", hd: { number: 1, faces: 8 },
+              casterProgression: "pact", spellcastingAbility: "cha",
+              cantripProgression: [2, 2, 2], preparedSpellsProgression: [2, 3, 4],
+            },
+            {
+              name: "Fighter", source: "XPHB", edition: "one", hd: { number: 1, faces: 10 },
+            },
+            {
+              name: "Rogue", source: "PHB", edition: "classic", hd: { number: 1, faces: 8 },
+            },
+            {
+              name: "Runecaster", source: "HB", hd: { number: 1, faces: 8 },
+              spellcastingAbility: "wis",
+              classTableGroups: [{
+                title: "Spell Slots per Spell Level",
+                colLabels: ["1st", "2nd"],
+                rowsSpellProgression: [[1, 0], [2, 0], [2, 1]],
+              }],
+            },
+          ],
+          subclass: [
+            {
+              name: "Eldritch Knight", shortName: "Eldritch Knight", source: "XPHB", edition: "one",
+              className: "Fighter", classSource: "XPHB",
+              casterProgression: "1/3", spellcastingAbility: "int",
+              cantripProgression: [0, 0, 2, 2], preparedSpellsProgression: [0, 0, 3, 4],
+            },
+            {
+              name: "Arcane Trickster", shortName: "Arcane Trickster", source: "PHB", edition: "classic",
+              className: "Rogue", classSource: "PHB",
+              casterProgression: "1/3", spellcastingAbility: "int",
+              cantripProgression: [0, 0, 3, 3], spellsKnownProgression: [0, 0, 3, 4],
+            },
+          ],
+        },
+      }],
+    }, createSourceFilter({ exclude: [], includeReprinted: true }));
+
+    expect(plan.invalid).toEqual([]);
+    const find = (name: string, source: string, kind: PcCatalogImportRow["kind"] = "class") => {
+      const row = plan.rows.find(candidate => candidate.name === name && candidate.source === source && candidate.kind === kind);
+      if (!row) throw new Error(`Missing ${kind} ${name} (${source})`);
+      return row;
+    };
+
+    expect(find("Wizard", "XPHB").content.metadata.spellcasting).toEqual({
+      ability: "int", progression: "full", cantripsByLevel: [3, 3, 3, 4], preparation: "prepared", countByLevel: [4, 5, 6, 7],
+    });
+    expect(find("Wizard", "PHB").content.metadata.spellcasting).toEqual({
+      ability: "int", progression: "full", cantripsByLevel: [3, 3, 3, 4], preparation: "prepared", countFormula: { ability: "int", levelFactor: 1 },
+    });
+    const paladin2014 = find("Paladin", "PHB").content.metadata.spellcasting;
+    const paladin2024 = find("Paladin", "XPHB").content.metadata.spellcasting;
+    expect(paladin2014).toEqual({
+      ability: "cha", progression: "half", preparation: "prepared", countFormula: { ability: "cha", levelFactor: 0.5 },
+    });
+    expect(paladin2024).toEqual({
+      ability: "cha", progression: "half", roundUp: true, preparation: "prepared", countByLevel: [2, 3, 4, 5, 6],
+    });
+    expect(find("Ranger", "PHB").content.metadata.spellcasting).toEqual({
+      ability: "wis", progression: "half", preparation: "known", countByLevel: [0, 2, 3, 3, 4],
+    });
+    expect(find("Ranger", "XPHB").content.metadata.spellcasting).toEqual({
+      ability: "wis", progression: "half", roundUp: true, preparation: "prepared", countByLevel: [2, 3, 4, 5, 6],
+    });
+    expect(find("Artificer", "TCE").content.metadata.spellcasting).toEqual({
+      ability: "int", progression: "half", roundUp: true, cantripsByLevel: [2, 2, 2],
+      preparation: "prepared", countFormula: { ability: "int", levelFactor: 0.5 },
+    });
+    expect(find("Warlock", "XPHB").content.metadata.spellcasting).toEqual({
+      ability: "cha", progression: "pact", cantripsByLevel: [2, 2, 2], preparation: "prepared", countByLevel: [2, 3, 4],
+    });
+    const eldritchKnight = find("Eldritch Knight", "XPHB", "subclass").content.metadata.spellcasting;
+    expect(eldritchKnight).toEqual({
+      ability: "int", progression: "third", cantripsByLevel: [0, 0, 2, 2], preparation: "prepared", countByLevel: [0, 0, 3, 4],
+    });
+    expect(find("Arcane Trickster", "PHB", "subclass").content.metadata.spellcasting).toEqual({
+      ability: "int", progression: "third", cantripsByLevel: [0, 0, 3, 3], preparation: "known", countByLevel: [0, 0, 3, 4],
+    });
+    expect(find("Runecaster", "HB").content.metadata.spellcasting).toEqual({
+      ability: "wis", progression: "custom", slotsByLevel: [[1, 0], [2, 0], [2, 1]], preparation: "none",
+    });
+
+    // Verify imported rules against official slot tables (02-Q1).
+    const classEntry = (level: number, rules: PcClass["rules"]): PcClass => ({
+      id: "c1" as PcClass["id"], origin: { name: "Test" }, level, hitDie: 10, rules,
+    });
+    expect(spellcastingSlots([classEntry(1, { spellcasting: paladin2014 })]).slots).toEqual([]);
+    expect(spellcastingSlots([classEntry(5, { spellcasting: paladin2014 })]).slots).toEqual([4, 2]);
+    expect(spellcastingSlots([classEntry(1, { spellcasting: paladin2024 })]).slots).toEqual([2]);
+    expect(spellcastingSlots([classEntry(5, { spellcasting: paladin2024 })]).slots).toEqual([4, 2]);
+    expect(spellcastingSlots([classEntry(4, { subclassSpellcasting: eldritchKnight })]).slots).toEqual([3]);
+  });
+
+  test("maps numeric class-table counts to resources, skips dice or text columns, and maps all hit dice and primary abilities", () => {
+    const empty = { races: { race: [] }, backgrounds: { background: [] }, feats: { feat: [] }, optionalFeatures: { optionalfeature: [] } };
+    const plan = buildPcCatalogImportPlan({
+      ...empty,
+      classFiles: [{
+        file: "class/resources.json",
+        data: {
+          class: [
+            {
+              name: "Barbarian", source: "XPHB", edition: "one", hd: { number: 1, faces: 12 },
+              primaryAbility: [{ str: true }],
+              classTableGroups: [{
+                colLabels: ["Rages", "Rage Damage", "Weapon Mastery", "Magic Items"],
+                rows: [
+                  ["2", { type: "bonus", value: 2 }, "2", 2],
+                  ["2", { type: "bonus", value: 2 }, "2", 2],
+                  ["3", { type: "bonus", value: 2 }, "2", 3],
+                  ["3", { type: "bonus", value: 2 }, "3", 3],
+                ],
+              }],
+            },
+            {
+              name: "Barbarian", source: "PHB", edition: "classic", hd: { number: 1, faces: 12 },
+              classTableGroups: [{
+                colLabels: ["Rages", "Rage Damage"],
+                rows: [["2", { type: "bonus", value: 2 }], ["Unlimited", { type: "bonus", value: 4 }]],
+              }],
+            },
+            {
+              name: "Monk", source: "XPHB", edition: "one", hd: { number: 1, faces: 8 },
+              primaryAbility: [{ dex: true, wis: true }],
+              classTableGroups: [{
+                colLabels: ["Martial Arts", "Focus Points", "Unarmored Movement"],
+                rows: [
+                  [{ type: "dice", toRoll: [{ number: 1, faces: 6 }] }, 0, { type: "bonusSpeed", value: 0 }],
+                  [{ type: "dice", toRoll: [{ number: 1, faces: 6 }] }, 2, { type: "bonusSpeed", value: 10 }],
+                  [{ type: "dice", toRoll: [{ number: 1, faces: 6 }] }, 3, { type: "bonusSpeed", value: 10 }],
+                ],
+              }],
+            },
+            ...PC_HIT_DICE.map(faces => ({
+              name: `Die ${faces}`, source: "HB", hd: { number: 1, faces },
+            })),
+          ],
+        },
+      }],
+    }, createSourceFilter({ exclude: [], includeReprinted: true }));
+
+    expect(plan.invalid).toEqual([]);
+    const barb2024 = plan.rows.find(row => row.name === "Barbarian" && row.source === "XPHB")!;
+    expect(barb2024.content.metadata.primaryAbilities).toEqual(["str"]);
+    expect(barb2024.content.metadata.resources).toEqual([{
+      key: "rages", label: "Rages", capacity: { kind: "table", by: "classLevel", table: [2, 2, 3, 3] }, recovery: [{ on: "long", kind: "all" }],
+    }]);
+    const barb2014 = plan.rows.find(row => row.name === "Barbarian" && row.source === "PHB")!;
+    expect(barb2014.content.metadata.resources).toBeUndefined();
+    const monk = plan.rows.find(row => row.name === "Monk" && row.source === "XPHB")!;
+    expect(monk.content.metadata.primaryAbilities).toEqual(["dex", "wis"]);
+    expect(monk.content.metadata.resources).toEqual([{
+      key: "focus-points", label: "Focus Points", capacity: { kind: "table", by: "classLevel", table: [0, 2, 3] }, recovery: [{ on: "long", kind: "all" }],
+    }]);
+    for (const faces of PC_HIT_DICE) {
+      expect(byName(plan.rows, `Die ${faces}`).content.metadata.hitDie).toEqual({ count: 1, faces });
+    }
   });
 });

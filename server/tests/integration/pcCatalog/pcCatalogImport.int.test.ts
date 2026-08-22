@@ -120,7 +120,7 @@ describe("PC catalog import CLI", () => {
     await expect(cli(["--mode", "insert"], changed)).rejects.toMatchObject({ code: 1, stdout: expect.stringContaining("already imported") });
     expect((await option("feat:alert|xphb")).import_revision).toBe(revision);
 
-    expect(await cli([], changed)).toContain("Inserted: 0; updated: 19;");
+    expect(await cli([], changed)).toContain("Inserted: 0; updated: 1; unchanged: 18; skipped: 0; failed: 0.");
     const final = await options();
     expect(final.filter(row => row.import_key !== null).map(row => row.id)).toEqual(imported.map(row => row.id));
     expect(final.find(row => row.id === handMade)).toMatchObject({ import_key: null, name: "Alert", import_revision: null });
@@ -187,9 +187,42 @@ describe("PC catalog import CLI", () => {
     } finally {
       await dnd5ePool.query("DROP TRIGGER dnd5e.pc_catalog_test_relation_failure");
     }
-    expect(await cli([], changed)).toContain("updated: 19");
+    expect(await cli([], changed)).toContain("Inserted: 0; updated: 1; unchanged: 18; skipped: 0; failed: 0.");
     expect(await option("class:fighter|xphb")).toMatchObject({ id: fighter.id, name: "FIGHTER" });
     expect((await links(fighter.id)).map(link => link.target_key)).toEqual(previousLinks.map(link => link.target_key).reverse());
+  }, 30_000);
+
+  test("stores class spellcasting metadata, registers new official sources, and reports unchanged rows on rerun", async () => {
+    const fixtures = pcCatalogFixtures();
+    fixtures.feats.feat.push({ name: "Star Touched", source: "NEWBOOK", category: "O", entries: ["Touched by starlight."] });
+    await dnd5ePool.execute("DELETE FROM dnd5e.sources WHERE code = 'NEWBOOK'");
+    try {
+      const first = await cli(["--sources", "XPHB,NEWBOOK"], fixtures);
+      expect(first).toContain("Inserted: 20; updated: 0; unchanged: 0; skipped: 0; failed: 0.");
+
+      const warlock = await option("class:warlock|xphb");
+      const warlockDetail = await readPcCatalogOption({ optionId: warlock.id, campaignId: null, includeHidden: true });
+      expect(warlockDetail?.metadata).toMatchObject({
+        primaryAbilities: ["cha"],
+        spellcasting: {
+          ability: "cha", progression: "pact", cantripsByLevel: [2, 2, 2, 3, 3],
+          preparation: "prepared", countByLevel: [2, 3, 4, 5, 6],
+        },
+      });
+
+      const [sourceRows] = await dnd5ePool.execute<(RowDataPacket & { code: string; name: string; kind: string })[]>(
+        "SELECT code, name, kind FROM dnd5e.sources WHERE code IN ('XPHB', 'NEWBOOK') ORDER BY code",
+      );
+      expect(sourceRows).toEqual([
+        { code: "NEWBOOK", name: "NEWBOOK", kind: "official" },
+        { code: "XPHB", name: "Player's Handbook (2024)", kind: "official" },
+      ]);
+
+      const second = await cli(["--sources", "XPHB,NEWBOOK"], fixtures);
+      expect(second).toContain("Inserted: 0; updated: 0; unchanged: 20; skipped: 0; failed: 0.");
+    } finally {
+      await dnd5ePool.execute("DELETE FROM dnd5e.sources WHERE code = 'NEWBOOK'");
+    }
   }, 30_000);
 });
 

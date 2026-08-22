@@ -11,6 +11,7 @@ export function pcCatalogFixtures() {
     fighter: {
       class: [{
         name: "Fighter", source: "XPHB", edition: "one", hd: { number: 1, faces: 10 }, proficiency: ["str", "con"],
+        primaryAbility: [{ str: true }, { dex: true }],
         startingProficiencies: { skills: [{ choose: { from: ["insight", "athletics", "history"], count: 2 } }], weapons: ["simple", "martial"] },
         multiclassing: { proficienciesGained: { armor: ["light", "medium"] } },
         classFeatures: [
@@ -52,7 +53,10 @@ export function pcCatalogFixtures() {
     },
     warlock: {
       class: [{
-        name: "Warlock", source: "XPHB", hd: { number: 1, faces: 8 },
+        name: "Warlock", source: "XPHB", edition: "one", hd: { number: 1, faces: 8 },
+        primaryAbility: [{ cha: true }],
+        casterProgression: "pact", spellcastingAbility: "cha",
+        cantripProgression: [2, 2, 2, 3, 3], preparedSpellsProgression: [2, 3, 4, 5, 6],
         optionalfeatureProgression: [{ name: "Eldritch Invocations", featureType: ["EI"], progression: [1, 3, 3, 3, 5] }],
       }],
     },

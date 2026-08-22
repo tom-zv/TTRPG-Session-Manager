@@ -67,6 +67,16 @@ export async function insertSourceIfMissing(executor: SqlExecutor, code: string)
   );
 }
 
+export async function upsertOfficialSource(
+  executor: SqlExecutor, code: string, name = code, edition: Dnd5eSource["edition"] = null,
+): Promise<void> {
+  await executor.execute(
+    `INSERT INTO dnd5e.sources (code, name, kind, edition) VALUES (?, ?, 'official', ?)
+     ON DUPLICATE KEY UPDATE kind = 'official'`,
+    [code, name, edition],
+  );
+}
+
 export async function insertTerm(
   executor: SqlExecutor, term: Pick<VocabularyTerm, "kind" | "code" | "label" | "position">,
 ): Promise<void> {
