@@ -51,6 +51,7 @@ export const SPELLCASTING_DISPLAYS = ["trait", "action", "bonus action", "reacti
 export type SpellcastingDisplay = typeof SPELLCASTING_DISPLAYS[number];
 
 export interface SpellEntry {
+  spellId?: number;         // the catalog spell, when known; the server sets it on stat blocks
   name: string;
   source?: string;          // source book, e.g. 'XPHB'
   note?: string;            // e.g. 'level 5 version', 'self only'

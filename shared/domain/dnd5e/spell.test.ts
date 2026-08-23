@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { validateSpellInput, type SpellInput } from './spell.js';
+import { buildSpellLookup, resolveSpell, validateSpellInput, type SpellInput } from './spell.js';
 
 const valid: SpellInput = {
   name: 'Ember Lance', source: 'homebrew', level: 2, school: 'evocation', ritual: false, concentration: false,
@@ -43,4 +43,15 @@ test('bad components identify the group and a non-object identifies the whole sp
   expect(validateSpellInput(null)).toEqual({
     ok: false, issues: [{ path: '', message: 'The spell must be an object.' }],
   });
+});
+
+test('a reference with an id never becomes a same-name spell; without an id, or without known ids, the name decides', () => {
+  const shield = { name: 'Shield', source: 'XPHB', aliases: [] };
+  const lookup = buildSpellLookup([{ ...shield, id: 2 }]);
+  expect(resolveSpell(lookup, { spellId: 2, name: 'Old Name' })?.id).toBe(2);
+  // Spell 1 is deleted, or hidden from this viewer.
+  expect(resolveSpell(lookup, { spellId: 1, name: 'Shield' })).toBeUndefined();
+  expect(resolveSpell(lookup, { spellId: 1, name: 'Shield', source: 'XPHB' })).toBeUndefined();
+  expect(resolveSpell(lookup, { name: 'Shield' })?.id).toBe(2);
+  expect(resolveSpell(buildSpellLookup([shield]), { spellId: 1, name: 'Shield' })).toEqual(shield);
 });

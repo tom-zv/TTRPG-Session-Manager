@@ -3,11 +3,15 @@ import spellService from "./spellService.js";
 import { ValidationError } from "../../HttpErrors.js";
 import type { AuthRequest } from "src/middleware/userAuth.js";
 import { isCompendiumId, validateCampaignsInput, validatePlacement, validateVisibilityInput } from "shared/domain/compendiumScope.js";
-import { validateSpellInput, type SpellCampaignsResult, type SpellCastersResult, type SpellInput } from "shared/domain/dnd5e/spell.js";
+import {
+  SPELL_ORIGINS, validateSpellDuplicate, validateSpellInput, validateSpellLists,
+  type SpellCampaignsResult, type SpellInput, type SpellListQuery, type SpellOrigin, type SpellWriteResult,
+} from "shared/domain/dnd5e/spell.js";
 import {
   spellDbToDomain,
   spellDbToSummary,
 } from "src/utils/format-transformers/encounter-transformers/dnd5e/spell-transformer.js";
+import type { SpellWithTags } from "./spellModel.js";
 import type { SpellViewer } from "./types.js";
 
 async function viewerOf(req: Request): Promise<SpellViewer> {
@@ -25,10 +29,28 @@ function readSpellId(req: Request): number {
   return id;
 }
 
+function readListQuery({ origin, source, listOptionId }: Request["query"]): SpellListQuery {
+  const query: SpellListQuery = {};
+  if (origin !== undefined) {
+    if (!(SPELL_ORIGINS as readonly unknown[]).includes(origin)) throw new ValidationError(`origin must be one of: ${SPELL_ORIGINS.join(", ")}.`);
+    query.origin = origin as SpellOrigin;
+  }
+  if (source !== undefined) {
+    if (typeof source !== "string" || !source.trim()) throw new ValidationError("source must be a source code.");
+    query.source = source.trim();
+  }
+  if (listOptionId !== undefined) {
+    const id = typeof listOptionId === "string" && /^\d+$/.test(listOptionId) ? Number(listOptionId) : NaN;
+    if (!isCompendiumId(id)) throw new ValidationError("listOptionId must be a PC option ID.");
+    query.listOptionId = id;
+  }
+  return query;
+}
+
 async function getAllSpells(req: Request, res: Response, next: NextFunction) {
   try {
     const viewer = await viewerOf(req);
-    const spells = await spellService.getAllSpells(viewer);
+    const spells = await spellService.getAllSpells(viewer, readListQuery(req.query));
     res.status(200).json({ spells: spells.map(({ spell, tags }) => spellDbToSummary(spell, tags, viewer)) });
   } catch (err) {
     next(err);
@@ -45,23 +67,21 @@ async function getSpellById(req: Request, res: Response, next: NextFunction) {
   }
 }
 
-async function getSpellCasters(req: Request, res: Response, next: NextFunction) {
+async function getSpellUsage(req: Request, res: Response, next: NextFunction) {
   try {
     const scope = req.query.scope ?? "campaign";
     if (scope !== "campaign" && scope !== "affected") {
-      throw new ValidationError("Caster scope must be campaign or affected.");
+      throw new ValidationError("Usage scope must be campaign or affected.");
     }
     const viewer = await viewerOf(req);
-    const entities = await spellService.getSpellCasters(readSpellId(req), viewer, scope);
-    const result: SpellCastersResult = { entities };
-    res.status(200).json(result);
+    res.status(200).json(await spellService.getSpellUsage(readSpellId(req), viewer, scope));
   } catch (err) {
     next(err);
   }
 }
 
-function readSpellInput(req: Request): SpellInput {
-  const validated = validateSpellInput(req.body);
+async function readSpellInput(req: Request): Promise<SpellInput> {
+  const validated = validateSpellInput(req.body, await spellService.getSchools());
   if (!validated.ok) throw new ValidationError("Invalid spell data.", validated.issues);
   return validated.value;
 }
@@ -72,19 +92,71 @@ async function createSpell(req: Request, res: Response, next: NextFunction) {
     const body: unknown = req.body;
     const placement = validatePlacement(typeof body === "object" && body !== null && "placement" in body ? body.placement : undefined);
     if (!placement.ok) throw new ValidationError(placement.error);
-    const { spell, tags } = await spellService.createSpell(readSpellInput(req), placement.value, viewer);
+    const { spell, tags } = await spellService.createSpell(await readSpellInput(req), placement.value, viewer);
     res.status(201).json({ spell: spellDbToDomain(spell, tags, viewer) });
   } catch (err) {
     next(err);
   }
 }
 
+const writeResult = ({ spell, tags, renamed }: SpellWithTags & Pick<SpellWriteResult, "renamed">, viewer: SpellViewer): SpellWriteResult =>
+  ({ spell: spellDbToDomain(spell, tags, viewer), renamed });
+
 async function updateSpell(req: Request, res: Response, next: NextFunction) {
   try {
     const viewer = await viewerOf(req);
     const id = readSpellId(req);
-    const { spell, tags } = await spellService.updateSpell(id, readSpellInput(req), viewer);
-    res.status(200).json({ spell: spellDbToDomain(spell, tags, viewer) });
+    res.status(200).json(writeResult(await spellService.updateSpell(id, await readSpellInput(req), viewer), viewer));
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function getOfficial(req: Request, res: Response, next: NextFunction) {
+  try {
+    const viewer = await viewerOf(req);
+    res.status(200).json({ spell: await spellService.getOfficial(readSpellId(req), viewer) });
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function resetSpell(req: Request, res: Response, next: NextFunction) {
+  try {
+    const viewer = await viewerOf(req);
+    res.status(200).json(writeResult(await spellService.resetSpell(readSpellId(req), viewer), viewer));
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function duplicateSpell(req: Request, res: Response, next: NextFunction) {
+  try {
+    const viewer = await viewerOf(req);
+    const input = validateSpellDuplicate(req.body === undefined ? {} : req.body);
+    if (!input.ok) throw new ValidationError("Invalid spell data.", input.issues);
+    const { spell, tags } = await spellService.duplicateSpell(readSpellId(req), input.value, viewer);
+    res.status(201).json({ spell: spellDbToDomain(spell, tags, viewer) });
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function getLists(req: Request, res: Response, next: NextFunction) {
+  try {
+    const viewer = await viewerOf(req);
+    res.status(200).json(await spellService.getLists(readSpellId(req), viewer));
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function setLists(req: Request, res: Response, next: NextFunction) {
+  try {
+    const viewer = await viewerOf(req);
+    const lists = validateSpellLists(req.body);
+    if (!lists.ok) throw new ValidationError("Invalid spell lists.", lists.issues);
+    res.status(200).json(await spellService.setLists(readSpellId(req), lists.value, viewer));
   } catch (err) {
     next(err);
   }
@@ -130,9 +202,14 @@ async function deleteSpell(req: Request, res: Response, next: NextFunction) {
 export default {
   getAllSpells,
   getSpellById,
-  getSpellCasters,
+  getSpellUsage,
   createSpell,
   updateSpell,
+  getOfficial,
+  resetSpell,
+  duplicateSpell,
+  getLists,
+  setLists,
   setSpellVisibility,
   setSpellCampaigns,
   deleteSpell,

@@ -25,6 +25,7 @@ import { readJsonNumberArrayColumn, readJsonObjectColumn } from "src/utils/jsonC
 import type { UpdateEntityRequest } from "shared/domain/encounters/dnd5e/entityValidation.js";
 import { NotFoundError } from "src/api/HttpErrors.js";
 import type { PartyCharacterScope } from "../types.js";
+import { createSpellLinker } from "../../spells/spellModel.js";
 import { ENTITY_SCOPE_COLUMNS, ENTITY_SCOPE_JOIN, entityVisibleTo, mapEntityScope, type EntityViewer } from "../entityScope.js";
 
 // Extract only the columns that live on the dnd5e.entities main row
@@ -149,7 +150,7 @@ async function fetchSpellcastingForEntities(
     scIds
   );
   const [spellRows] = await pool.execute<RowDataPacket[]>(
-    `SELECT spellcasting_id, spell_name, spell_source, note, spell_level, usage_freq, usage_detail
+    `SELECT spellcasting_id, spell_id, spell_name, spell_source, note, spell_level, usage_freq, usage_detail
      FROM dnd5e.entity_spells WHERE spellcasting_id IN (${scPlaceholders})
      ORDER BY spellcasting_id, sort_order, id`,
     scIds
@@ -177,6 +178,7 @@ async function fetchSpellcastingForEntities(
     const block = blocks.get(row.spellcasting_id as number);
     if (!block) continue;
     const spell: SpellEntry = {
+      ...(row.spell_id !== null ? { spellId: row.spell_id as number } : {}),
       name: row.spell_name as string,
       ...(row.spell_source ? { source: row.spell_source as string } : {}),
       ...(row.note ? { note: row.note as string } : {}),
@@ -302,6 +304,9 @@ async function upsertActions(conn: PoolConnection, entityId: number, actions: En
 
 async function upsertSpellcasting(conn: PoolConnection, entityId: number, spellcasting: EntitySpellcastingDB[] | undefined, isUpdate: boolean): Promise<void> {
   if (spellcasting === undefined) return;
+  const linkSpell = await createSpellLinker(conn, entityId, spellcasting.flatMap(
+    sc => [...sc.levels ?? [], ...sc.frequency_groups ?? []].flatMap(group => group.spells ?? [])
+  ));
   if (isUpdate) await conn.execute(`DELETE FROM dnd5e.entity_spellcasting WHERE entity_id = ?`, [entityId]);
 
   for (let scIndex = 0; scIndex < spellcasting.length; scIndex++) {
@@ -326,13 +331,15 @@ async function upsertSpellcasting(conn: PoolConnection, entityId: number, spellc
 
     // One running sort_order per block keeps level spells and frequency groups in stored order.
     let spellOrder = 0;
-    const insertSpell = (spell: SpellEntry, level: number | null, freq: string | null, detail: string | null) =>
-      conn.execute(
+    const insertSpell = (spell: SpellEntry, level: number | null, freq: string | null, detail: string | null) => {
+      const { spellId, name, source } = linkSpell(spell);
+      return conn.execute(
         `INSERT INTO dnd5e.entity_spells
-           (spellcasting_id, spell_name, spell_source, note, spell_level, usage_freq, usage_detail, sort_order)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-        [scId, spell.name, spell.source ?? null, spell.note ?? null, level, freq, detail, spellOrder++]
+           (spellcasting_id, spell_id, spell_name, spell_source, note, spell_level, usage_freq, usage_detail, sort_order)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [scId, spellId, name, source, spell.note ?? null, level, freq, detail, spellOrder++]
       );
+    };
 
     for (const lvl of sc.levels ?? []) {
       await conn.execute(

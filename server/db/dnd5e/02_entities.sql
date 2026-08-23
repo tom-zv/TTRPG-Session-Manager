@@ -140,10 +140,13 @@ CREATE TABLE IF NOT EXISTS dnd5e.entity_spell_slots (
 );
 
 -- Spell entries for both slot-based (spell_level) and usage-based (usage_freq) casting
+-- spell_id references dnd5e.spells, which 04_spells.sql creates later.
+SET @entity_spells_fk_checks = @@FOREIGN_KEY_CHECKS, FOREIGN_KEY_CHECKS = 0;
 CREATE TABLE IF NOT EXISTS dnd5e.entity_spells (
     id INT AUTO_INCREMENT PRIMARY KEY,
     spellcasting_id INT NOT NULL,
-    spell_name VARCHAR(64) NOT NULL,  -- matches dnd5e.spells by name + source (no FK: either side may be imported first)
+    spell_id INT NULL,                -- the catalog spell; NULL while the name matches none, or several without a source
+    spell_name VARCHAR(64) NOT NULL,  -- shown as is, and matched with the source when there is no id
     spell_source VARCHAR(16) NULL,    -- source book, e.g. 'XPHB'
     note VARCHAR(512) NULL,           -- e.g. 'level 5 version', 'self only'
     spell_level INT,
@@ -152,5 +155,8 @@ CREATE TABLE IF NOT EXISTS dnd5e.entity_spells (
     usage_detail VARCHAR(32),  -- count plus optional 'e' (each): '1e', '2'; recharge minimum or legendary cost; NULL for 'will'
     sort_order SMALLINT NOT NULL DEFAULT 0,
     INDEX idx_entity_spells_spellcasting (spellcasting_id),
-    CONSTRAINT fk_entity_spells_spellcasting FOREIGN KEY (spellcasting_id) REFERENCES dnd5e.entity_spellcasting (id) ON DELETE CASCADE
+    INDEX idx_entity_spells_spell (spell_id),
+    CONSTRAINT fk_entity_spells_spellcasting FOREIGN KEY (spellcasting_id) REFERENCES dnd5e.entity_spellcasting (id) ON DELETE CASCADE,
+    CONSTRAINT fk_entity_spells_spell FOREIGN KEY (spell_id) REFERENCES dnd5e.spells (id) ON DELETE SET NULL
 );
+SET FOREIGN_KEY_CHECKS = @entity_spells_fk_checks;

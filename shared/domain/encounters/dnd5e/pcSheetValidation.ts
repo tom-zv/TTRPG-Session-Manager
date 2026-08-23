@@ -158,7 +158,7 @@ const feature = object<PcFeature>({
   timing: optional(timing), actionLabel: optional(shortText), paragraphs, sourceParagraphs: optional(paragraphs), poolIds: optional(list(poolId)), pinned: optional(flag),
 });
 const pcSpell = object<PcSpell>({
-  id: featureId, name: label, source: optional(shortText), note: optional(longText), level: integer(0, 9),
+  id: featureId, spellId: optional(catalogId), name: label, source: optional(shortText), note: optional(longText), level: integer(0, 9),
   availability: choices("learned", "preparable", "alwaysPrepared"),
   inSpellbook: optional(flag), ritual: optional(flag), withSlot: optional(flag), atWill: optional(flag),
   freeUsePoolId: optional(poolId), ability: optional(ability), attackOverride: optional(combatBonus), dcOverride: optional(combatTotal),

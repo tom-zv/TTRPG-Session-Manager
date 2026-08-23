@@ -259,7 +259,7 @@ describe('paths that do not follow the catalog', () => {
     }).expect(201);
     const spellId = (spell.body as { spell: { id: number } }).spell.id;
     const casters = async (campaignId: number, query = '') =>
-      ((await asToken(http.get(`/api/dnd5e/spells/${spellId}/casters?campaignId=${campaignId}${query}`), gm.token).expect(200)).body as
+      ((await asToken(http.get(`/api/dnd5e/spells/${spellId}/usage?campaignId=${campaignId}${query}`), gm.token).expect(200)).body as
         { entities: Array<{ name: string }> }).entities.map(entity => entity.name);
     expect(await casters(brine.id)).toEqual(['Ember Mage']);
     await setCampaigns(caster.templateId, ashes.id, [ashes.id]).expect(200);

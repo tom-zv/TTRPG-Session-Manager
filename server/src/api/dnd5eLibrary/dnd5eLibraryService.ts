@@ -26,6 +26,7 @@ const termUsage: Partial<Record<VocabularyKind, readonly model.UsageColumn[]>> =
   itemCategory: [["dnd5e.items", "category"]],
   itemRarity: [["dnd5e.items", "rarity"]],
   itemProperty: [{ table: "dnd5e.items", column: "details", path: "$.properties", list: true }],
+  spellSchool: [["dnd5e.spells", "school"]],
 };
 
 async function checkUsage(executor: SqlExecutor, code: string, columns: readonly model.UsageColumn[]): Promise<void> {

@@ -1,6 +1,8 @@
-import type { CompendiumCampaignsInput, CompendiumPlacement, CompendiumVisibilityInput } from "../compendiumScope.js";
+import { isCompendiumId, type CompendiumCampaignsInput, type CompendiumPlacement, type CompendiumVisibilityInput } from "../compendiumScope.js";
 import type { WriteIssue, WriteValidation } from "../writeValidation.js";
+import type { PcCatalogKind } from "../../DTO/pcCatalog/types.js";
 
+/** The built-in codes of the `spellSchool` vocabulary; the GM can add more. */
 export const SPELL_SCHOOLS = [
   "abjuration",
   "conjuration",
@@ -11,7 +13,8 @@ export const SPELL_SCHOOLS = [
   "necromancy",
   "transmutation",
 ] as const;
-export type SpellSchool = typeof SPELL_SCHOOLS[number];
+/** A `spellSchool` vocabulary code. */
+export type SpellSchool = string;
 
 export const SPELL_CASTING_UNITS = ["action", "bonus action", "reaction", "minute", "hour"] as const;
 export type SpellCastingUnit = typeof SPELL_CASTING_UNITS[number];
@@ -20,6 +23,10 @@ export const SPELL_TAG_TYPES = ["class", "damage", "save", "condition", "attack"
 export type SpellTagType = typeof SPELL_TAG_TYPES[number];
 
 export type SpellAttackKind = "melee" | "ranged";
+
+/** `imported`: as the importer wrote it. `edited`: imported, then changed in the app. `homebrew`: made in the app. */
+export const SPELL_ORIGINS = ["imported", "edited", "homebrew"] as const;
+export type SpellOrigin = typeof SPELL_ORIGINS[number];
 
 // Source of spells made in the app.
 export const HOMEBREW_SPELL_SOURCE = "homebrew";
@@ -56,6 +63,10 @@ export interface SpellSummary {
   damageTypes: string[];
   saves: string[];            // ability names: 'dexterity', 'wisdom'
   aliases: string[];
+  /** On every server answer; the editor's unsaved spell has none. */
+  origin?: SpellOrigin;
+  /** A renamed imported spell's upstream name and source, in lower case. Imported text still uses them. */
+  formerly?: { name: string; source: string };
   gm?: SpellVisibility;
 }
 
@@ -73,7 +84,42 @@ export interface Spell extends Omit<SpellSummary, "gm"> {
   conditions: string[];
   attack?: SpellAttackKind;
   locallyEdited: boolean;
+  derivedFromId?: number;     // GM only: the spell this one was duplicated from
   gm?: SpellGmState;
+}
+
+/** GET /api/dnd5e/spells filters. `listOptionId`: on that class's or subclass's spell list. */
+export interface SpellListQuery {
+  origin?: SpellOrigin;
+  source?: string;
+  listOptionId?: number;
+}
+
+/** The records a rename or a source change updated, each counted once. */
+export interface SpellRenameResult {
+  entities: number;
+  items: number;
+  spells: number;
+  options: number;
+  characters: number;
+  total: number;
+}
+
+/** PUT /api/dnd5e/spells/:id and POST /api/dnd5e/spells/:id/reset. `renamed`: the name or source changed. */
+export interface SpellWriteResult {
+  spell: Spell;
+  renamed?: SpellRenameResult;
+}
+
+/** POST /api/dnd5e/spells/:id/duplicate. Defaults: "<name> (copy)" and the homebrew source. */
+export interface SpellDuplicateInput {
+  name?: string;
+  source?: string;
+}
+
+/** GET and PUT /api/dnd5e/spells/:id/lists (GM): the classes and subclasses, in the read's campaign, whose list has the spell. */
+export interface SpellLists {
+  optionIds: number[];
 }
 
 /** POST /api/dnd5e/spells: the form's snapshot and where the new spell lives. */
@@ -92,33 +138,49 @@ export interface SpellCampaignsResult {
   spell: Spell | null;
 }
 
-/** GM caster reads list the selected campaign by default. Affected casters can resolve the spell
- * in at least one campaign and are used for warnings before renaming or deleting the spell. */
-export type SpellCasterScope = "campaign" | "affected";
+/** GM usage reads list the selected campaign by default. Affected records share at least one
+ * campaign with the spell and are used for warnings before renaming or deleting it. */
+export type SpellUsageScope = "campaign" | "affected";
+/** The Compendium's name for it, which lists only the entities of a SpellUsage. */
+export type SpellCasterScope = SpellUsageScope;
 
-export interface SpellCastersResult {
+/** GET /api/dnd5e/spells/:id/usage (GM): the records that use the spell, by name. */
+export interface SpellUsage {
+  /** Stat blocks with the spell in a spell list. */
   entities: Array<{ id: number; name: string }>;
+  /** Items that let their wielder cast it. */
+  items: Array<{ id: number; name: string; source: string }>;
+  /** Classes and subclasses with it on their spell list. */
+  options: Array<{ id: number; kind: PcCatalogKind; name: string; source: string }>;
+  /** Player characters with it on their sheet. */
+  characters: Array<{ id: number; name: string }>;
 }
 
 // A mention of a spell: a monster's spell list entry or an inline {@spell Name|SRC} tag.
 export interface SpellRef {
+  /** The catalog spell, for stored references that know it. */
+  spellId?: number;
   name: string;
   source?: string;
 }
 
-type SpellLookupEntry = Pick<SpellSummary, "name" | "source" | "aliases">;
+type SpellLookupEntry = Pick<SpellSummary, "name" | "source" | "aliases" | "formerly"> & { id?: number };
 
 export interface SpellLookup<T extends SpellLookupEntry> {
+  byId: Map<number, T>;
   byName: Map<string, T[]>;
   byAlias: Map<string, T[]>;
+  byFormerName: Map<string, T[]>;
 }
 
 export const spellKey = (name: string, source?: string): string =>
   `${name.trim().toLowerCase()}|${source?.trim().toLowerCase() ?? ""}`;
 
 export function buildSpellLookup<T extends SpellLookupEntry>(spells: readonly T[]): SpellLookup<T> {
+  const byId = new Map<number, T>();
   const byName = new Map<string, T[]>();
   const byAlias = new Map<string, T[]>();
+  const byFormerName = new Map<string, T[]>();
   const add = (map: Map<string, T[]>, key: string, spell: T) => {
     const normalized = key.trim().toLowerCase();
     const list = map.get(normalized);
@@ -127,27 +189,34 @@ export function buildSpellLookup<T extends SpellLookupEntry>(spells: readonly T[
   };
 
   for (const spell of spells) {
+    if (spell.id !== undefined) byId.set(spell.id, spell);
     add(byName, spell.name, spell);
     for (const alias of spell.aliases) add(byAlias, alias, spell);
+    if (spell.formerly) add(byFormerName, spell.formerly.name, spell);
   }
-  return { byName, byAlias };
+  return { byId, byName, byAlias, byFormerName };
 }
 
-// Name + source, then alias + source. A reference without a source prefers homebrew, then the first match.
+// A reference with an id means that spell only: when the viewer does not have it (deleted or hidden), a
+// namesake is not a substitute. The name decides without an id, or in a lookup built without ids: name +
+// source, then alias + source. A reference without a source prefers homebrew, then the first match. The
+// upstream name of a renamed imported spell comes last.
 // A reference whose source has no match stays unresolved: it names a book that is not imported.
 export function resolveSpell<T extends SpellLookupEntry>(lookup: SpellLookup<T>, ref: SpellRef): T | undefined {
+  if (ref.spellId !== undefined && lookup.byId.size > 0) return lookup.byId.get(ref.spellId);
   const name = ref.name.trim().toLowerCase();
   const source = ref.source?.trim().toLowerCase();
+  const former = lookup.byFormerName.get(name) ?? [];
   const candidates = lookup.byName.get(name) ?? [];
   const aliasCandidates = lookup.byAlias.get(name) ?? [];
 
   if (source) {
     const bySource = (spell: T) => spell.source.toLowerCase() === source;
-    return candidates.find(bySource) ?? aliasCandidates.find(bySource);
+    return candidates.find(bySource) ?? aliasCandidates.find(bySource) ?? former.find(spell => spell.formerly?.source === source);
   }
 
   const all = [...candidates, ...aliasCandidates];
-  return all.find(spell => spell.source.toLowerCase() === HOMEBREW_SPELL_SOURCE) ?? all[0];
+  return all.find(spell => spell.source.toLowerCase() === HOMEBREW_SPELL_SOURCE) ?? all[0] ?? former[0];
 }
 
 const capitalize = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
@@ -211,14 +280,17 @@ export const SPELL_LIMITS = {
   tag: 64,
 } as const;
 
+/** At most this many classes and subclasses in one PUT .../lists. */
+const SPELL_LIST_LIMIT = 1000;
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 const isWholeNumber = (value: unknown, min = 0): value is number =>
   typeof value === "number" && Number.isInteger(value) && value >= min;
 
-/** Validates a spell snapshot and reports every problem by input path. */
-export function validateSpellInput(input: unknown): WriteValidation<SpellInput> {
+/** Validates a spell snapshot and reports every problem by input path. `schools`: the codes of the `spellSchool` vocabulary. */
+export function validateSpellInput(input: unknown, schools: readonly string[] = SPELL_SCHOOLS): WriteValidation<SpellInput> {
   if (!isRecord(input)) return { ok: false, issues: [{ path: "", message: "The spell must be an object." }] };
   const issues: WriteIssue[] = [];
   const issue = (path: string, message: string) => issues.push({ path, message });
@@ -255,7 +327,7 @@ export function validateSpellInput(input: unknown): WriteValidation<SpellInput> 
   text("source", "Source", true);
   if (input.page !== undefined && !isWholeNumber(input.page, 1)) issue("page", "Page must be a whole number of at least 1.");
   if (!isWholeNumber(input.level) || (input.level as number) > 9) issue("level", "Level must be a whole number from 0 (cantrip) to 9.");
-  if (!(SPELL_SCHOOLS as readonly unknown[]).includes(input.school)) issue("school", "Choose a school of magic.");
+  if (!(schools as readonly unknown[]).includes(input.school)) issue("school", "Choose a school of magic.");
   flag("ritual", "Ritual");
   flag("concentration", "Concentration");
   text("castingTime", "Casting time", true);
@@ -289,4 +361,24 @@ export function validateSpellInput(input: unknown): WriteValidation<SpellInput> 
     issue("attack", "Spell attack must be melee or ranged.");
   }
   return issues.length > 0 ? { ok: false, issues } : { ok: true, value: input as unknown as SpellInput };
+}
+
+/** Validates a duplicate request; an absent field takes its default. */
+export function validateSpellDuplicate(input: unknown): WriteValidation<SpellDuplicateInput> {
+  if (!isRecord(input)) return { ok: false, issues: [{ path: "", message: "The duplicate request must be an object." }] };
+  const issues = (["name", "source"] as const).flatMap((key): WriteIssue[] => {
+    const value = input[key];
+    return value === undefined || typeof value === "string" && value.trim() && value.length <= SPELL_LIMITS[key]
+      ? [] : [{ path: key, message: `Enter a ${key} of 1 to ${SPELL_LIMITS[key]} characters.` }];
+  });
+  const { name, source } = input as SpellDuplicateInput;
+  return issues.length > 0 ? { ok: false, issues } : { ok: true, value: { name, source } };
+}
+
+/** Validates PUT .../lists; duplicates are dropped. */
+export function validateSpellLists(input: unknown): WriteValidation<SpellLists> {
+  const optionIds = isRecord(input) ? input.optionIds : undefined;
+  return Array.isArray(optionIds) && optionIds.length <= SPELL_LIST_LIMIT && optionIds.every(isCompendiumId)
+    ? { ok: true, value: { optionIds: [...new Set(optionIds)] } }
+    : { ok: false, issues: [{ path: "optionIds", message: `Spell lists must be at most ${SPELL_LIST_LIMIT} option IDs.` }] };
 }

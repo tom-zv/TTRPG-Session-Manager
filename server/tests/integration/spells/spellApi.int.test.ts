@@ -196,14 +196,14 @@ describe('campaign scope', () => {
     await asToken(http.put(`${path}/${fireball}/campaigns?campaignId=${coast.id}`), ann.token).send({ campaignIds: null }).expect(403);
   });
 
-  test('casters stay GM-only and follow the campaign', async () => {
+  test('usage stays GM-only and follows the campaign', async () => {
     const { http, gm, ann, ashes, brine, setCampaigns, id } = await setup();
     const fireball = id('Fireball');
-    await asToken(http.get(`${path}/${fireball}/casters?campaignId=${ashes.id}`), ann.token).expect(403);
-    const casters = await asToken(http.get(`${path}/${fireball}/casters?campaignId=${ashes.id}`), gm.token).expect(200);
-    expect(casters.body).toEqual({ entities: [] });
+    await asToken(http.get(`${path}/${fireball}/usage?campaignId=${ashes.id}`), ann.token).expect(403);
+    const usage = await asToken(http.get(`${path}/${fireball}/usage?campaignId=${ashes.id}`), gm.token).expect(200);
+    expect(usage.body).toEqual({ entities: [], items: [], options: [], characters: [] });
     await setCampaigns(fireball, ashes.id, [ashes.id]).expect(200);
-    await asToken(http.get(`${path}/${fireball}/casters?campaignId=${brine.id}`), gm.token).expect(404);
+    await asToken(http.get(`${path}/${fireball}/usage?campaignId=${brine.id}`), gm.token).expect(404);
   });
 
   test('re-importing keeps campaign lists, overrides and library defaults', async () => {

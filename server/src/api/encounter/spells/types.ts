@@ -1,4 +1,4 @@
-import type { SpellCastingUnit, SpellSchool, SpellTagType } from "shared/domain/dnd5e/spell.js";
+import type { SpellCastingUnit, SpellInput, SpellSchool, SpellTagType } from "shared/domain/dnd5e/spell.js";
 
 // dnd5e.spells row, as written by the importer and the API.
 export interface SpellWriteDB {
@@ -45,7 +45,9 @@ export interface SpellScopeDB {
 
 export interface SpellDB extends SpellWriteDB, SpellScopeDB {
   id: number;
+  import_key: string | null;
   locally_edited: boolean;
+  derived_from_id: number | null;
   created_at: Date;
   updated_at: Date;
 }
@@ -57,11 +59,16 @@ export interface SpellTagDB {
 
 export type SpellSummaryDB = Pick<SpellDB,
   "id" | "name" | "source" | "level" | "school" | "ritual" | "concentration" |
-  "casting_time" | "casting_unit" | "comp_v" | "comp_s" | "comp_m"> & SpellScopeDB;
+  "casting_time" | "casting_unit" | "comp_v" | "comp_s" | "comp_m" | "import_key" | "locally_edited"> & SpellScopeDB;
 
-/** What the service needs to know about a row before it writes it, read under a row lock. */
+/** What a write needs to know about a row. */
 export interface SpellLockDB {
   id: number;
   availability: "all" | "listed";
   library_hidden: boolean;            // the stored is_hidden
+  locally_edited: boolean;
+  deleted: boolean;
+  official: SpellInput | null;        // null for homebrew
+  spell: SpellWriteDB;
+  tags: SpellTagDB[];
 }

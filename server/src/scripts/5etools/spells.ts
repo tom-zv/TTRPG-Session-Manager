@@ -1,11 +1,14 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import {
   buildSpellClassLookup,
+  buildSpellListLookup,
   parse5eToolsSpells,
   transform5eToolsSpell,
   type FiveEToolsSpell,
   type SpellClassLookup,
+  type SpellListLookup,
 } from "src/utils/5etools/spell-transformer.js";
 import {
   COMMON_USAGE,
@@ -38,7 +41,7 @@ data/${CLASS_LOOKUP_FILE}.
 Spells:
   --file <file>            Import one spell file.
   --classes <file>         The class lookup for --file (without it, spells have no class lists).
-  --force                  Also overwrite spells edited in the app.
+  --force                  Also overwrite spells edited or deleted in the app (deleted ones stay deleted).
 ${COMMON_USAGE}
 `,
   defaults: () => ({}),
@@ -54,7 +57,7 @@ ${COMMON_USAGE}
 };
 
 async function runSpellImport(options: SpellOptions, context: RunContext): Promise<boolean> {
-  const { spells: all, classLookup, origin } = await loadSpells(options, context);
+  const { spells: all, classLookup, listLookup, revision, origin } = await loadSpells(options, context);
   if (!classLookup) console.log("No class lookup: spells are imported without class lists.");
 
   const reasons: string[] = [];
@@ -79,10 +82,12 @@ async function runSpellImport(options: SpellOptions, context: RunContext): Promi
     continueOnError: options.continueOnError,
     force: options.force,
     classLookup,
+    listLookup,
+    revision,
   });
 
   console.log(`Imported ${result.total} spell(s).`);
-  console.log(`Inserted: ${result.inserted}; updated: ${result.updated}; skipped: ${result.skipped}; failed: ${result.failed}.`);
+  console.log(`Inserted: ${result.inserted}; updated: ${result.updated}; unchanged: ${result.unchanged}; skipped: ${result.skipped}; failed: ${result.failed}.`);
   printList(result.results.flatMap(item => item.warnings.map(warning => `warning: ${item.name}: ${warning}`)), options.verbose, "warning(s)");
   const skippedEdits = result.results.filter(item => item.status === "skipped" && options.mode !== "skip");
   for (const item of skippedEdits) console.log(`skipped: ${item.name}: ${item.reason ?? ""}`);
@@ -92,12 +97,27 @@ async function runSpellImport(options: SpellOptions, context: RunContext): Promi
   return result.failed === 0;
 }
 
-async function loadSpells(options: SpellOptions, context: RunContext): Promise<{ spells: FiveEToolsSpell[]; classLookup?: SpellClassLookup; origin: string }> {
+interface LoadedSpells {
+  spells: FiveEToolsSpell[];
+  classLookup?: SpellClassLookup;
+  listLookup?: SpellListLookup;
+  revision: string;
+  origin: string;
+}
+
+const hashOf = (input: unknown) => createHash("sha256").update(JSON.stringify(input)).digest("hex");
+
+async function loadSpells(options: SpellOptions, context: RunContext): Promise<LoadedSpells> {
   if (options.file) {
     const filePath = path.resolve(process.cwd(), options.file);
-    const spells = parse5eToolsSpells(await readJson(filePath));
-    const classLookup = options.classes ? buildSpellClassLookup(await readJson(path.resolve(process.cwd(), options.classes))) : undefined;
-    return { spells, classLookup, origin: filePath };
+    const content = await readJson(filePath);
+    const lookup = options.classes ? await readJson(path.resolve(process.cwd(), options.classes)) : undefined;
+    return {
+      spells: parse5eToolsSpells(content),
+      ...(lookup === undefined ? {} : { classLookup: buildSpellClassLookup(lookup), listLookup: buildSpellListLookup(lookup) }),
+      revision: hashOf([content, lookup]),
+      origin: filePath,
+    };
   }
   const mirror = await context.mirror();
   // Spells do not copy each other, so books the selection leaves out are not downloaded.
@@ -106,6 +126,8 @@ async function loadSpells(options: SpellOptions, context: RunContext): Promise<{
   return {
     spells: contents.flatMap(parse5eToolsSpells),
     classLookup: buildSpellClassLookup(lookup),
+    listLookup: buildSpellListLookup(lookup),
+    revision: mirror.revision ?? hashOf([lookup, ...contents]),
     origin: `${files.length} spell file(s)`,
   };
 }

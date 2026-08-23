@@ -10,6 +10,9 @@ export type FiveEToolsSpell = Record<string, unknown>;
 // Class names per spell from 5etools generated/gendata-spell-source-lookup.json.
 export type SpellClassLookup = (name: string, source: string) => string[];
 
+/** The classes and subclasses with a spell on their list, as the PC catalog's import keys. */
+export type SpellListLookup = (name: string, source: string) => string[];
+
 export interface FiveEToolsSpellImportPayload {
   spell: SpellWriteDB;
   tags: SpellTagDB[];
@@ -70,6 +73,41 @@ export function buildSpellClassLookup(input: unknown): SpellClassLookup {
       .flatMap(([, byName]) => Object.keys(byName as Record<string, unknown>));
     return unique(names).sort();
   };
+}
+
+const keyPart = (value: string) => value.trim().replace(/\s+/g, " ").toLowerCase().replace(/%/g, "%25").replace(/\|/g, "%7C");
+/** As pc-catalog-transformer.ts builds them. */
+const optionKey = (kind: "class" | "subclass", ...parts: string[]) => `${kind}:${parts.map(keyPart).join("|")}`;
+const recordEntries = (value: unknown) => Object.entries(isRecord(value) ? value : {});
+
+/**
+ * Reads the same lookup file. Every source counts here: a list is linked only where the class is
+ * imported. Optional class additions (classVariant) are left out, as in the class tags.
+ */
+export function buildSpellListLookup(input: unknown): SpellListLookup {
+  return (name, source) => {
+    const bySource = isRecord(input) ? input[source.toLowerCase()] : undefined;
+    const entry = isRecord(bySource) ? bySource[name.toLowerCase()] : undefined;
+    if (!isRecord(entry)) return [];
+    return unique([
+      ...recordEntries(entry.class).flatMap(([classSource, classes]) =>
+        recordEntries(classes).map(([className]) => optionKey("class", className, classSource))),
+      ...recordEntries(entry.subclass).flatMap(([classSource, classes]) =>
+        recordEntries(classes).flatMap(([className, subclassSources]) =>
+          recordEntries(subclassSources).flatMap(([subclassSource, subclasses]) =>
+            recordEntries(subclasses).map(([shortName]) => optionKey("subclass", shortName, className, classSource, subclassSource))))),
+    ]).sort();
+  };
+}
+
+/** The lists a spell names itself (homebrew files), or undefined without any. */
+export function spellOwnLists(spell: FiveEToolsSpell): string[] | undefined {
+  const classes = isRecord(spell.classes) ? asArray(spell.classes.fromClassList).filter(isRecord) : [];
+  const keys = classes.flatMap(entry => {
+    const name = asString(entry.name);
+    return name ? [optionKey("class", name, asString(entry.source) ?? "PHB")] : [];
+  });
+  return keys.length > 0 ? keys : undefined;
 }
 
 // Throws when a required field (name, level, school) is missing or invalid.

@@ -1,3 +1,4 @@
+import { formerSpellName } from "src/utils/5etools/spell-references.js";
 import type { SpellDB, SpellScopeDB, SpellSummaryDB, SpellTagDB, SpellViewer, SpellWriteDB } from "src/api/encounter/spells/types.js";
 import type { Spell, SpellAttackKind, SpellGmState, SpellInput, SpellSummary, SpellVisibility } from "shared/domain/dnd5e/spell.js";
 
@@ -24,6 +25,7 @@ export function spellDbToSummary(spell: SpellSummaryDB, tags: SpellTagDB[], view
 }
 
 function baseSummary(spell: SpellSummaryDB, tags: SpellTagDB[]): Omit<SpellSummary, "gm"> {
+  const formerly = formerSpellName(spell);
   return {
     id: spell.id,
     name: spell.name,
@@ -39,6 +41,8 @@ function baseSummary(spell: SpellSummaryDB, tags: SpellTagDB[]): Omit<SpellSumma
     damageTypes: tagValues(tags, "damage"),
     saves: tagValues(tags, "save"),
     aliases: tagValues(tags, "alias"),
+    origin: spell.import_key === null ? "homebrew" : spell.locally_edited ? "edited" : "imported",
+    ...(formerly ? { formerly } : {}),
   };
 }
 
@@ -60,6 +64,39 @@ export function spellDbToDomain(spell: SpellDB, tags: SpellTagDB[], viewer: Spel
     ...(attacks.length > 0 ? { attack: attacks[0] as SpellAttackKind } : {}),
     locallyEdited: spell.locally_edited,
     ...(viewer.isGm ? { gm: gmState(spell) } : {}),
+    ...(viewer.isGm && spell.derived_from_id !== null ? { derivedFromId: spell.derived_from_id } : {}),
+  };
+}
+
+/** The write shape of a stored or transformed spell; spellInputToDb turns it back. */
+export function spellDbToInput(spell: SpellWriteDB, tags: SpellTagDB[]): SpellInput {
+  const attack = tagValues(tags, "attack")[0] as SpellAttackKind | undefined;
+  return {
+    name: spell.name,
+    source: spell.source,
+    ...(spell.page !== null ? { page: spell.page } : {}),
+    level: spell.level,
+    school: spell.school,
+    ritual: spell.ritual,
+    concentration: spell.concentration,
+    castingTime: spell.casting_time,
+    castingUnit: spell.casting_unit,
+    ...(spell.casting_trigger ? { castingTrigger: spell.casting_trigger } : {}),
+    range: spell.range_text,
+    ...(spell.range_feet !== null ? { rangeFeet: spell.range_feet } : {}),
+    components: { v: spell.comp_v, s: spell.comp_s, m: spell.comp_m },
+    ...(spell.material ? { material: spell.material } : {}),
+    ...(spell.material_cost_cp !== null ? { materialCostCp: spell.material_cost_cp } : {}),
+    materialConsumed: spell.material_consumed,
+    duration: spell.duration,
+    description: spell.description,
+    ...(spell.higher_levels ? { higherLevels: spell.higher_levels } : {}),
+    classes: tagValues(tags, "class"),
+    damageTypes: tagValues(tags, "damage"),
+    saves: tagValues(tags, "save"),
+    conditions: tagValues(tags, "condition"),
+    ...(attack ? { attack } : {}),
+    aliases: tagValues(tags, "alias"),
   };
 }
 

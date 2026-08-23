@@ -1,5 +1,5 @@
 import type { CompendiumCampaigns, CompendiumPlacement } from "shared/domain/compendiumScope.js";
-import type { Spell, SpellCampaignsResult, SpellCastersResult, SpellCasterScope, SpellInput, SpellSummary, SpellVisibilityInput } from "shared/domain/dnd5e/spell.js";
+import type { Spell, SpellCampaignsResult, SpellCasterScope, SpellInput, SpellSummary, SpellUsage, SpellVisibilityInput } from "shared/domain/dnd5e/spell.js";
 import { authenticatedJsonHeaders } from "src/api/requestHeaders.js";
 import { writeFailure } from "src/api/writeFailure.js";
 
@@ -45,10 +45,10 @@ export const SpellApi = {
   },
 
   /** GM only: casters in the selected campaign or all affected campaigns. */
-  async getCasters(id: number, campaignId: number | null, scope: SpellCasterScope, signal?: AbortSignal): Promise<SpellCastersResult["entities"]> {
-    const url = scoped(`${BASE}/${id}/casters`, campaignId);
+  async getCasters(id: number, campaignId: number | null, scope: SpellCasterScope, signal?: AbortSignal): Promise<SpellUsage["entities"]> {
+    const url = scoped(`${BASE}/${id}/usage`, campaignId);
     const path = scope === "affected" ? `${url}${campaignId === null ? "?" : "&"}scope=affected` : url;
-    const data = await requestJson<SpellCastersResult>(path, "Failed to load the spell's casters", { signal });
+    const data = await requestJson<SpellUsage>(path, "Failed to load the spell's casters", { signal });
     return data.entities;
   },
 

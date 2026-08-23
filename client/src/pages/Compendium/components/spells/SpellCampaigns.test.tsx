@@ -138,7 +138,7 @@ function serveSpells(spells: Spell[], options: { hiddenIn?: Record<number, numbe
       const entry = stored.get(Number(params.id));
       return entry && available(entry, campaignId) ? json({ spell: detailOf(entry, campaignId) }) : apiError(404, "Spell not found");
     }),
-    http.get("/api/dnd5e/spells/:id/casters", () => json({ entities: [] })),
+    http.get("/api/dnd5e/spells/:id/usage", () => json({ entities: [] })),
     http.post("/api/dnd5e/spells", async ({ request }) => {
       const campaignId = campaignOf(request.url);
       const { placement, ...input } = (await request.json()) as SpellInput & { placement: CompendiumPlacement };
@@ -223,7 +223,7 @@ beforeEach(() => {
 
 function serveBrineCaster(affectedReady = Promise.resolve()) {
   serveSpells([fireball]);
-  server.use(http.get("/api/dnd5e/spells/:id/casters", async ({ request }) => {
+  server.use(http.get("/api/dnd5e/spells/:id/usage", async ({ request }) => {
     const query = new URL(request.url).searchParams;
     const affected = query.get("scope") === "affected";
     if (affected) await affectedReady;

@@ -109,7 +109,7 @@ function serveSpells(spells: Spell[], options: { rejectPut?: WriteIssue[]; caste
       const spell = library.stored.get(Number(params.id));
       return spell ? json({ spell }) : apiError(404, "Spell not found");
     }),
-    http.get("/api/dnd5e/spells/:id/casters", ({ params }) =>
+    http.get("/api/dnd5e/spells/:id/usage", ({ params }) =>
       json({ entities: (options.casters?.[Number(params.id)] ?? []).map((name, index) => ({ id: index + 1, name })) })),
     http.post("/api/dnd5e/spells", async ({ request }) => {
       const body = (await request.json()) as SpellInput;

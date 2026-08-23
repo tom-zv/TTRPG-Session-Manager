@@ -11,6 +11,8 @@ const toSummary = (spell: Spell): SpellSummary => ({
   id: spell.id,
   name: spell.name,
   source: spell.source,
+  origin: spell.origin,
+  ...(spell.formerly ? { formerly: spell.formerly } : {}),
   level: spell.level,
   school: spell.school,
   ritual: spell.ritual,

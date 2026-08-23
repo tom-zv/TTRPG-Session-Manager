@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import type { PoolConnection, RowDataPacket } from "mysql2/promise";
 import { registerOfficialSource } from "src/api/dnd5eLibrary/dnd5eLibraryService.js";
+import { linkImportedSpellLists } from "src/api/encounter/spells/spellModel.js";
 import { isAtOrBelow, lockIncomingLinks } from "src/api/pcCatalog/pcCatalogModel.js";
 import { dnd5ePool, withTransaction } from "src/db.js";
 import {
@@ -144,6 +145,8 @@ export async function import5eToolsPcCatalog(plan: PcCatalogImportPlan, options:
        SET r.target_id = t.id
        WHERE r.target_id IS NULL AND r.target_key IS NOT NULL`,
     ));
+    // Spells imported before their classes existed get their class lists now.
+    await retryWrite(() => withTransaction(dnd5ePool, linkImportedSpellLists, "READ COMMITTED"));
   }
   return result;
 }

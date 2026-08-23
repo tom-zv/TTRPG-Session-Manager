@@ -1,6 +1,26 @@
 import type { DnD5eEntityDB } from "src/api/encounter/entities/dnd5e/types.js";
 import { parseInlineTags } from "shared/domain/dnd5e/richText.js";
-import { buildSpellLookup, resolveSpell, spellKey, type SpellRef } from "shared/domain/dnd5e/spell.js";
+import { buildSpellLookup, resolveSpell, spellKey, type SpellLookup, type SpellRef, type SpellSummary } from "shared/domain/dnd5e/spell.js";
+
+export type SpellRefEntry = Pick<SpellSummary, "id" | "name" | "source" | "aliases" | "formerly">;
+
+/**
+ * The spell a stored reference can be tied to by id. Unlike resolveSpell, a reference without a
+ * source must match exactly one spell: which of several it means depends on the reader's campaign.
+ */
+export function identifySpell<T extends SpellRefEntry>(lookup: SpellLookup<T>, ref: SpellRef): T | undefined {
+  const name = ref.name.trim().toLowerCase();
+  const matches = new Set([...lookup.byName.get(name) ?? [], ...lookup.byAlias.get(name) ?? []]);
+  const candidates = matches.size > 0 ? matches.size : lookup.byFormerName.get(name)?.length ?? 0;
+  return ref.source || candidates === 1 ? resolveSpell(lookup, { name: ref.name, source: ref.source }) : undefined;
+}
+
+/** A renamed imported spell's upstream name and source, from its import key (spellKey). */
+export function formerSpellName(spell: { import_key: string | null; name: string; source: string }): { name: string; source: string } | undefined {
+  if (!spell.import_key || spell.import_key === spellKey(spell.name, spell.source)) return undefined;
+  const separator = spell.import_key.lastIndexOf("|");
+  return { name: spell.import_key.slice(0, separator), source: spell.import_key.slice(separator + 1) };
+}
 
 type EntityText = Pick<DnD5eEntityDB, "name" | "traits" | "actions" | "spellcasting" | "legendary_header">;
 
@@ -30,7 +50,7 @@ export function collectEntitySpellRefs(entity: EntityText): SpellRef[] {
 
 export function findUnresolvedSpellRefs(
   entities: EntityText[],
-  spells: Array<{ name: string; source: string; aliases: string[] }>
+  spells: Array<Omit<SpellRefEntry, "id">>
 ): UnresolvedSpellRef[] {
   const lookup = buildSpellLookup(spells);
   const unresolved = new Map<string, UnresolvedSpellRef>();
