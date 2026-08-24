@@ -532,7 +532,10 @@ export function validateItemInput(input: unknown, vocabulary: ItemVocabulary = B
     details.range = short("range", "Range");
     const properties = names(raw, "properties", "Properties", ITEM_LIMITS.shortText, ITEM_LIMITS.list, false, prefix);
     details.properties = properties?.map((property, index) => {
-      const known = term(vocabulary.itemProperty, property);
+      // A property may carry a short qualifier: "Two-Handed (unless mounted)".
+      const qualifier = /^(.+?)(\s*\(.+\))$/.exec(property);
+      const base = qualifier ? term(vocabulary.itemProperty, qualifier[1]) : undefined;
+      const known = term(vocabulary.itemProperty, property) ?? (base && qualifier ? `${base}${qualifier[2]}` : undefined);
       if (known === undefined) issue(`details.properties.${index}`, `${property} is not an item property.`);
       return known ?? property;
     });

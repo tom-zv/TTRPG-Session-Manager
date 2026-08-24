@@ -176,6 +176,15 @@ describe('item vocabulary', () => {
     });
   });
 
+  test('a known property may carry a qualifier in brackets; an unknown one still may not', () => {
+    const withProperties = (properties: string[]) => validateItemInput({ ...valid(), details: { properties } });
+    expect(withProperties(['two-handed (unless mounted)'])).toMatchObject({
+      ok: true,
+      value: { details: { properties: ['Two-Handed (unless mounted)'] } },
+    });
+    expect(withProperties(['Barbed (unless mounted)']).ok).toBe(false);
+  });
+
   test('a relations body is a list of distinct item IDs', () => {
     expect(validateItemRelationsInput({ memberIds: [3, 1] })).toEqual({ ok: true, value: { memberIds: [3, 1] } });
     for (const memberIds of [[1, 1], [0], [1.5], ['2'], 'x', Array.from({ length: ITEM_RELATION_MEMBER_LIMIT + 1 }, (_, i) => i + 1)]) {

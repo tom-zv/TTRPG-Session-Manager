@@ -123,19 +123,33 @@ export interface UsageJson {
 
 const MATCH = "COLLATE utf8mb4_0900_as_ci = ?";
 
+const SOFT_DELETED_TABLES = new Set(["dnd5e.entities", "dnd5e.spells", "dnd5e.items", "dnd5e.pc_catalog_options"]);
+const ENTITY_CHILD_TABLES = new Set([
+  "dnd5e.entity_resistances", "dnd5e.entity_immunities", "dnd5e.entity_vulnerabilities", "dnd5e.entity_condition_immunities",
+]);
+
+/** A condition that keeps a soft-deleted record (or a child of one) out of the count; `alias` prefixes its columns. */
+function liveOnly(table: string, alias = ""): string {
+  if (SOFT_DELETED_TABLES.has(table)) return ` AND ${alias}deleted_at IS NULL`;
+  if (ENTITY_CHILD_TABLES.has(table)) {
+    return ` AND ${alias}entity_id IN (SELECT id FROM dnd5e.entities WHERE deleted_at IS NULL)`;
+  }
+  return "";
+}
+
 function usageCount(usage: UsageColumn): string {
   if (Array.isArray(usage)) {
     const [table, column] = usage as readonly [string, string];
-    return `(SELECT COUNT(*) FROM ${mysql.escapeId(table)} WHERE ${mysql.escapeId(column)} ${MATCH})`;
+    return `(SELECT COUNT(*) FROM ${mysql.escapeId(table)} WHERE ${mysql.escapeId(column)} ${MATCH}${liveOnly(table)})`;
   }
   const { table, column, path, list } = usage as UsageJson;
   if (list) {
     return `(SELECT COUNT(*) FROM ${mysql.escapeId(table)} t,
       JSON_TABLE(t.${mysql.escapeId(column)}, ${mysql.escape(`${path}[*]`)} COLUMNS (entry VARCHAR(255) PATH '$')) jt
-      WHERE jt.entry ${MATCH})`;
+      WHERE jt.entry ${MATCH}${liveOnly(table, "t.")})`;
   }
   return `(SELECT COUNT(*) FROM ${mysql.escapeId(table)}
-    WHERE JSON_UNQUOTE(JSON_EXTRACT(${mysql.escapeId(column)}, ${mysql.escape(path)})) ${MATCH})`;
+    WHERE JSON_UNQUOTE(JSON_EXTRACT(${mysql.escapeId(column)}, ${mysql.escape(path)})) ${MATCH}${liveOnly(table)})`;
 }
 
 export async function countUsage(executor: SqlExecutor, code: string, columns: readonly UsageColumn[]): Promise<number> {

@@ -110,3 +110,22 @@ test("a custom damage type referenced by an existing entity cannot be deleted", 
   const terms = (await asToken(http.get(termsPath), gm.token).expect(200)).body.terms as VocabularyTerm[];
   expect(terms).toContainEqual(expect.objectContaining({ code: "sonic", builtIn: false }));
 });
+
+test("a source or term used only by soft-deleted records can be deleted", async () => {
+  const http = createHttpAgent();
+  const gm = await createGm();
+  await registerSource(dnd5ePool, "GHOSTBOOK");
+  await dnd5ePool.execute(
+    `INSERT INTO dnd5e.spells (name, source, level, school, casting_time, casting_unit, range_text, duration, description, deleted_at)
+     VALUES ('Ghost Ward', 'GHOSTBOOK', 0, 'abjuration', '1 action', 'action', 'Self', 'Instantaneous', 'A ward.', NOW())`,
+  );
+  await asToken(http.post(`${damageTermsPath}/spectral`), gm.token).send({ label: "Spectral" }).expect(201);
+  const [entity] = await dnd5ePool.execute<ResultSetHeader>("INSERT INTO core.entities (name) VALUES ('Wisp')");
+  await dnd5ePool.execute(
+    "INSERT INTO dnd5e.entities (id, ability_scores, deleted_at) VALUES (?, JSON_OBJECT(), NOW())", [entity.insertId],
+  );
+  await dnd5ePool.execute("INSERT INTO dnd5e.entity_resistances (entity_id, damage_type) VALUES (?, 'spectral')", [entity.insertId]);
+
+  await asToken(http.delete(`${damageTermsPath}/spectral`), gm.token).expect(204);
+  await asToken(http.delete(`${sourcesPath}/GHOSTBOOK`), gm.token).expect(204);
+});
