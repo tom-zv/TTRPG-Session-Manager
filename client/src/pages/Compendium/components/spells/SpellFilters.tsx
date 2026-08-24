@@ -1,5 +1,7 @@
 import React from "react";
-import { SPELL_SCHOOLS, type SpellSchool } from "shared/domain/dnd5e/spell.js";
+import type { SpellSchool } from "shared/domain/dnd5e/spell.js";
+import { termOptions } from "../../api/query/libraryVocabulary.js";
+import { useVocabulary } from "../../api/query/useLibrary.js";
 import {
   CASTING_FILTER_OPTIONS,
   EMPTY_SPELL_FILTERS,
@@ -41,6 +43,7 @@ export const SpellFilters: React.FC<SpellFiltersProps> = ({
   total,
   actions,
 }) => {
+  useVocabulary(); // the school list follows the GM's custom schools
   const update = (patch: Partial<SpellFilterState>) => onChange({ ...filters, ...patch });
   const toggleLevel = (level: number) =>
     update({
@@ -103,7 +106,7 @@ export const SpellFilters: React.FC<SpellFiltersProps> = ({
           onChange={event => update({ school: event.target.value as SpellSchool | "" })}
         >
           <option value="">Any school</option>
-          {SPELL_SCHOOLS.map(school => <option key={school} value={school}>{capitalize(school)}</option>)}
+          {termOptions("spellSchool").map(school => <option key={school.value} value={school.value}>{school.label}</option>)}
         </select>
         <select
           className={styles.select}

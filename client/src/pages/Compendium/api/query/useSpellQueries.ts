@@ -1,12 +1,14 @@
 import { useContext } from "react";
 import { queryOptions, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { CompendiumCampaigns, CompendiumPlacement } from "shared/domain/compendiumScope.js";
-import type { Spell, SpellCasterScope, SpellInput, SpellVisibilityInput } from "shared/domain/dnd5e/spell.js";
+import type { Spell, SpellCasterScope, SpellWriteResult, SpellInput, SpellVisibilityInput } from "shared/domain/dnd5e/spell.js";
 import { ReferenceVisit, type ReferenceVisitKey } from "../../hooks/ReferenceVisit.js";
 import { useItemViewer } from "../../hooks/useItemViewer.js";
 import { SpellApi } from "../spellApi.js";
 import { reachesOtherCampaigns } from "./itemCache.js";
-import { canReadItems, type ItemViewer } from "./itemKeys.js";
+import { ENTITY_KEYS } from "src/pages/EncounterManager/api/dnd5e/entities/query/keys.js";
+import { canReadItems, ITEM_KEYS, type ItemViewer } from "./itemKeys.js";
+import { PC_CATALOG_KEYS, PC_SHEET_KEYS } from "./pcSheetKeys.js";
 import { SPELL_KEYS } from "./keys.js";
 import { reconcileSpellWrite, type SpellMutationScope } from "./spellCache.js";
 
@@ -89,10 +91,14 @@ type SpellWrite = { id: number; scope: SpellMutationScope };
 type PendingWrites = { count: number; overlapped: boolean };
 const pendingSpellWrites = new WeakMap<QueryClient, Map<number, PendingWrites>>();
 
+const spellOf = (answer: Spell | SpellWriteResult | null | void): Spell | null =>
+  answer && "spell" in answer ? answer.spell : answer ?? null;
+
 /** A write to a stored spell. Overlapping writes to one spell stay marked until all settle (see reconcileSpellWrite). */
-function useExistingSpellWrite<Variables extends SpellWrite, Answer extends Spell | null | void>(
+function useExistingSpellWrite<Variables extends SpellWrite, Answer extends Spell | SpellWriteResult | null | void>(
   mutationFn: (variables: Variables) => Promise<Answer>,
   affectsOtherCampaigns: (answer: Answer, variables: Variables) => boolean,
+  afterWrite?: (answer: Answer, queryClient: QueryClient) => Promise<void> | void,
 ) {
   const queryClient = useQueryClient();
   return useMutation({
@@ -112,17 +118,29 @@ function useExistingSpellWrite<Variables extends SpellWrite, Answer extends Spel
         },
       };
     },
-    onSuccess: (answer, variables, write) => reconcileSpellWrite(queryClient, variables.scope, {
-      id: variables.id, spell: answer ?? null, shared: affectsOtherCampaigns(answer, variables),
-    }, write.hasOverlap),
+    onSuccess: async (answer, variables, write) => {
+      await reconcileSpellWrite(queryClient, variables.scope, {
+        id: variables.id, spell: spellOf(answer), shared: affectsOtherCampaigns(answer, variables),
+      }, write.hasOverlap);
+      await afterWrite?.(answer, queryClient);
+    },
     onSettled: (_answer, _error, _variables, write) => write?.finish(),
   });
+}
+
+/** Entities, items, PC options, sheets and the other spells that the repair may have rewritten. */
+async function refreshAfterSpellRename(queryClient: QueryClient) {
+  await Promise.all([
+    ENTITY_KEYS.all, ITEM_KEYS.all, PC_CATALOG_KEYS.all, PC_SHEET_KEYS.all, SPELL_KEYS.all,
+  ].map(queryKey => queryClient.invalidateQueries({ queryKey })));
 }
 
 export function useUpdateSpell() {
   return useExistingSpellWrite(
     ({ id, input, scope }: SpellWrite & { input: SpellInput }) => SpellApi.updateSpell(id, input, scope.viewer.campaignId),
-    spell => reachesOtherCampaigns(spell.gm?.campaignIds),
+    ({ spell }) => reachesOtherCampaigns(spell.gm?.campaignIds),
+    // A rename or source change rewrote references in other records, and nothing refetches by itself.
+    ({ renamed }, queryClient) => renamed && renamed.total > 0 ? refreshAfterSpellRename(queryClient) : undefined,
   );
 }
 

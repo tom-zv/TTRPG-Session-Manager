@@ -1,7 +1,7 @@
 import React, { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { FiMoreHorizontal } from "react-icons/fi";
 import { defaultPlacement, type CompendiumPlacement } from "shared/domain/compendiumScope.js";
-import type { Spell, SpellSummary } from "shared/domain/dnd5e/spell.js";
+import type { Spell, SpellRenameResult, SpellSummary } from "shared/domain/dnd5e/spell.js";
 import { useCampaignList, useSelectedCampaign } from "src/app/contexts/CampaignSelectionContext.js";
 import { useItemViewer } from "../../hooks/useItemViewer.js";
 import { reachesOtherCampaigns } from "../../api/query/itemCache.js";
@@ -47,6 +47,7 @@ import {
 } from "./spellFilters.js";
 import browserStyles from "../browser/Browser.module.css";
 import styles from "./SpellBrowser.module.css";
+import { Button } from "src/components/Button/Button.js";
 import { CreateButton } from "src/components/CreateButton/CreateButton.js";
 
 type SpellBrowserProps = {
@@ -167,11 +168,13 @@ export const SpellBrowser: React.FC<SpellBrowserProps> = ({ isActive, selectedId
     setSlot(current => current?.serial === serial ? { ...current, save } : current), []);
   const updatePlacement = useCallback((serial: number, placement: CompendiumPlacement) =>
     setSlot(current => current?.serial === serial ? { ...current, placement } : current), []);
-  const finishSave = useCallback((serial: number, saved: Spell) => {
+  const [repaired, setRepaired] = useState<{ spell: string; renamed: SpellRenameResult } | null>(null);
+  const finishSave = useCallback((serial: number, saved: Spell, renamed?: SpellRenameResult) => {
     const origin = slotRef.current;
     // A save that lands after the draft is gone (unmounted, or another account signed in) changes nothing here.
     if (!mounted.current || !origin || origin.serial !== serial) return;
     setSlot(current => current?.serial === serial ? null : current);
+    setRepaired(renamed && renamed.total > 0 ? { spell: saved.name, renamed } : null);
     // After a create the URL names the new spell, in place of ?spell=new; not after a campaign switch.
     if (editingRef.current && sameEdit(origin.edit, editingRef.current)) {
       onEditEnd(campaignRef.current === origin.campaignId ? saved.id : undefined);
@@ -275,7 +278,7 @@ export const SpellBrowser: React.FC<SpellBrowserProps> = ({ isActive, selectedId
           setSlot(null);
           onEditEnd();
         }}
-        onSaved={saved => finishSave(shownSlot.serial, saved)}
+        onSaved={(saved, renamed) => finishSave(shownSlot.serial, saved, renamed)}
       />
     );
   } else if (editing && keptSlot) {
@@ -370,7 +373,15 @@ export const SpellBrowser: React.FC<SpellBrowserProps> = ({ isActive, selectedId
           )}
         </>
       }
-      detail={detail}
+      detail={repaired ? (
+        <>
+          <p className={browserStyles.status} role="status">
+            {repairText(repaired.spell, repaired.renamed)}{" "}
+            <Button size="sm" variant="ghost" onClick={() => setRepaired(null)}>Dismiss</Button>
+          </p>
+          {detail}
+        </>
+      ) : detail}
       detailLabel="Spell details"
       dialogTitle={shownSlot && showingNew ? "New spell" : selectedSummary?.name ?? "Spell"}
       // The campaigns dialog takes over the narrow reader's dialog until it closes.
@@ -614,3 +625,13 @@ const SpellCasters: React.FC<{ spellId: number }> = ({ spellId }) => {
     </section>
   );
 };
+
+const REPAIR_FAMILIES = [
+  ["entities", "creature"], ["items", "item"], ["spells", "spell"], ["options", "option"], ["characters", "character"],
+] as const;
+
+/** "Saving Fireball repaired 3 references: 2 creatures, 1 character." */
+function repairText(spell: string, renamed: SpellRenameResult): string {
+  const parts = REPAIR_FAMILIES.flatMap(([key, noun]) => renamed[key] > 0 ? [`${renamed[key]} ${noun}${renamed[key] === 1 ? "" : "s"}`] : []);
+  return `Saving ${spell} repaired ${renamed.total} reference${renamed.total === 1 ? "" : "s"}${parts.length ? `: ${parts.join(", ")}` : ""}.`;
+}

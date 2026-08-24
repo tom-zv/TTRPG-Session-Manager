@@ -1,4 +1,5 @@
-import { SPELL_LIMITS, SPELL_SCHOOLS, validateSpellInput, type SpellAttackKind, type SpellSchool } from "shared/domain/dnd5e/spell.js";
+import { sourceOptions, spellSchoolCodes, termOptions } from "../../../../api/query/libraryVocabulary.js";
+import { SPELL_LIMITS, validateSpellInput, type SpellAttackKind, type SpellSchool } from "shared/domain/dnd5e/spell.js";
 import { fail, type FieldOption, type FieldParse, type FieldSpec, type TokenListSpec } from "../../../sheetEditor/fieldSpec.js";
 import { capitalize } from "../../spellFilters.js";
 import {
@@ -26,7 +27,7 @@ export type SpellTokens = TokenListSpec<SpellDraft, SpellModes>;
  * rules and messages are `validateSpellInput`'s; a problem elsewhere in the draft does not block it.
  */
 const checked = (draft: SpellDraft, patch: Partial<SpellDraft>, path: string): FieldParse<SpellDraft, SpellModes> => {
-  const result = validateSpellInput(draftToInput({ ...draft, ...patch }));
+  const result = validateSpellInput(draftToInput({ ...draft, ...patch }), spellSchoolCodes());
   const issue = result.ok ? undefined : result.issues.find(candidate => candidate.path === path);
   return issue ? fail(issue.message) : { ok: true, patch };
 };
@@ -55,7 +56,13 @@ const flagField = (id: string, label: string, key: FlagKey, path: string, yes: s
 });
 
 export const NAME_FIELD = textField("name", "Name", "name", "name");
-export const SOURCE_FIELD = textField("source", "Source", "source", "source");
+/** Free text with the registered sources offered; a code that is not registered becomes a homebrew source when the record is saved. */
+export const SOURCE_FIELD: SpellField = {
+  ...textField("source", "Source", "source", "source"),
+  get suggestions() {
+    return sourceOptions();
+  },
+};
 export const PAGE_FIELD = textField("page", "Page", "page", "page", { placeholder: "+ page", inputMode: "numeric" });
 
 /** The level, in the sheet's words ("Cantrip", "Level 3"). */
@@ -70,7 +77,9 @@ export const LEVEL_FIELD: SpellField = {
 export const SCHOOL_FIELD: SpellField = {
   id: "school",
   label: "School",
-  options: SPELL_SCHOOLS.map(school => ({ value: school, label: capitalize(school) })),
+  get options() {
+    return termOptions("spellSchool");
+  },
   read: draft => draft.school,
   parse: (text, draft) => checked(draft, { school: text as SpellSchool }, "school"),
 };

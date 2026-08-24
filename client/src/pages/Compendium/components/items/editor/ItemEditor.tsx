@@ -4,6 +4,8 @@ import { validateItemInput, type Item, type ItemDetails, type ItemInput } from "
 import type { WriteIssue } from "shared/domain/writeValidation.js";
 import { WriteValidationError } from "src/api/writeFailure.js";
 import { useMediaQuery } from "src/hooks/useMediaQuery.js";
+import { itemVocabulary } from "../../../api/query/libraryVocabulary.js";
+import { useEditorLibrary } from "../../../api/query/useLibrary.js";
 import type { ItemMutationScope } from "../../../api/query/itemCache.js";
 import { useCreateItem, useUpdateItem } from "../../../api/query/useItemQueries.js";
 import { NARROW_BROWSER_QUERY } from "../../browser/BrowserLayout.js";
@@ -110,6 +112,8 @@ export const ItemEditor = forwardRef<ItemEditorHandle, ItemEditorProps>(function
   { record, state, onChange, saveProgress, onSaveProgress, buffer, originalCharges, mutationScope, placement, actions, notice, onSelect, onCancel, onSaved },
   ref,
 ) {
+  // Rendering follows the shared vocabulary, which the field specs and validation read.
+  useEditorLibrary();
   const latestRef = useRef(state);
   useLayoutEffect(() => {
     latestRef.current = state;
@@ -140,7 +144,7 @@ export const ItemEditor = forwardRef<ItemEditorHandle, ItemEditorProps>(function
   const hideStat = useCallback((key: string) => setAddedStats(current => current.filter(entry => entry !== key)), []);
 
   const validateDraft = useCallback((draft: ItemDraft): CheckedDraft => {
-    const result = validateItemInput(draftToInput(draft, originalCharges));
+    const result = validateItemInput(draftToInput(draft, originalCharges), itemVocabulary());
     return result.ok ? { ok: true, value: result.value } : { ok: false, issues: result.issues };
   }, [originalCharges]);
 

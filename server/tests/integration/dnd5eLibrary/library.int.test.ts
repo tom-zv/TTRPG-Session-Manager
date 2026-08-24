@@ -128,4 +128,23 @@ test("a source or term used only by soft-deleted records can be deleted", async 
 
   await asToken(http.delete(`${damageTermsPath}/spectral`), gm.token).expect(204);
   await asToken(http.delete(`${sourcesPath}/GHOSTBOOK`), gm.token).expect(204);
+  const sources = (await asToken(http.get(sourcesPath), gm.token).expect(200)).body.sources as Dnd5eSource[];
+  expect(sources.map(source => source.code)).not.toContain("GHOSTBOOK");
+});
+
+test("the source list counts live records on each source", async () => {
+  const http = createHttpAgent();
+  const gm = await createGm();
+  await registerSource(dnd5ePool, "TALLYBOOK");
+  const insertSpell = (name: string, deleted: boolean) => dnd5ePool.execute(
+    `INSERT INTO dnd5e.spells (name, source, level, school, casting_time, casting_unit, range_text, duration, description, deleted_at)
+     VALUES (?, 'tallybook', 0, 'abjuration', '1 action', 'action', 'Self', 'Instantaneous', 'A ward.', ${deleted ? "NOW()" : "NULL"})`,
+    [name],
+  );
+  await insertSpell("Tally One", false);
+  await insertSpell("Tally Two", false);
+  await insertSpell("Tally Gone", true);
+  const sources = (await asToken(http.get(sourcesPath), gm.token).expect(200)).body.sources as Dnd5eSource[];
+  expect(sources.find(source => source.code === "TALLYBOOK")?.recordCount).toBe(2);
+  expect(sources.find(source => source.code === "XPHB")?.recordCount).toEqual(expect.any(Number));
 });

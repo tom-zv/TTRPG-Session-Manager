@@ -26,6 +26,7 @@ import {
   ROLE_FIELD,
   SENSES,
   SIZE_FIELD,
+  SOURCE_FIELD,
   TYPE_TAGS,
   abilityScoreField,
   defenseTokens,
@@ -61,6 +62,8 @@ export const LiveSubtitle: React.FC = () => {
       {tags.length > 0 ? <>{" ("}{tagList}{")"}</> : tagList}
       {", "}
       <LiveSpecField spec={ALIGNMENT_FIELD} />
+      {" · "}
+      <LiveSpecField spec={SOURCE_FIELD} />
     </>
   );
 };

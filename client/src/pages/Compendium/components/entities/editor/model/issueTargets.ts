@@ -11,6 +11,7 @@ const FIELD_TARGETS: Record<string, string> = {
   typeTags: "subtitle",
   alignment: "subtitle",
   role: "subtitle",
+  source: "subtitle",
   hpFormula: "hp",
   passivePerception: "senses",
 };
@@ -24,7 +25,7 @@ const OWN_TARGETS = new Set([
 const FIELD_PLACES: Record<string, string> = {
   name: "Name", ac: "Armor Class", hp: "Hit Points", hpFormula: "HP formula", cr: "Challenge Rating",
   imageUrl: "Token image", speeds: "Speed", size: "Size", creatureType: "Creature type", typeTags: "Type tags",
-  alignment: "Alignment", role: "Role", saves: "Saving Throws", skills: "Skills",
+  alignment: "Alignment", role: "Role", source: "Source", saves: "Saving Throws", skills: "Skills",
   passivePerception: "Passive Perception", senses: "Senses", languages: "Languages",
   resistances: "Resistances", immunities: "Immunities", vulnerabilities: "Vulnerabilities",
   conditionImmunities: "Condition Immunities", legendaryActionCount: "Legendary actions per round",

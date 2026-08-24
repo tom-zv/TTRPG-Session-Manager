@@ -2,8 +2,9 @@ import mysql, { type RowDataPacket } from "mysql2/promise";
 import type { Dnd5eSource, VocabularyKind, VocabularyTerm } from "shared/DTO/dnd5eLibrary/types.js";
 import { dnd5ePool, type SqlExecutor } from "src/db.js";
 
-interface SourceRow extends RowDataPacket, Omit<Dnd5eSource, "createdAt"> {
+interface SourceRow extends RowDataPacket, Omit<Dnd5eSource, "createdAt" | "recordCount"> {
   created_at: Date;
+  record_count?: number | string;
 }
 
 interface TermRow extends RowDataPacket, Omit<VocabularyTerm, "builtIn"> {
@@ -11,8 +12,11 @@ interface TermRow extends RowDataPacket, Omit<VocabularyTerm, "builtIn"> {
 }
 
 function sourceDto(row: SourceRow): Dnd5eSource {
-  const { code, name, kind, edition, created_at } = row;
-  return { code, name, kind, edition, createdAt: created_at.toISOString() };
+  const { code, name, kind, edition, created_at, record_count } = row;
+  return {
+    code, name, kind, edition, createdAt: created_at.toISOString(),
+    ...(record_count === undefined ? {} : { recordCount: Number(record_count) }),
+  };
 }
 
 function termDto(row: TermRow): VocabularyTerm {
@@ -24,7 +28,20 @@ const sourceColumns = "code, name, kind, edition, created_at";
 const termColumns = "kind, code, label, built_in, position";
 
 export async function listSources(): Promise<Dnd5eSource[]> {
-  const [rows] = await dnd5ePool.execute<SourceRow[]>(`SELECT ${sourceColumns} FROM dnd5e.sources ORDER BY name, code`);
+  // Live records only, like the usage check that guards a delete.
+  const [rows] = await dnd5ePool.execute<SourceRow[]>(
+    `SELECT s.code, s.name, s.kind, s.edition, s.created_at, COALESCE(used.total, 0) AS record_count
+     FROM dnd5e.sources s
+     LEFT JOIN (
+       SELECT source, COUNT(*) AS total FROM (
+         SELECT source FROM dnd5e.entities WHERE deleted_at IS NULL
+         UNION ALL SELECT source FROM dnd5e.spells WHERE deleted_at IS NULL
+         UNION ALL SELECT source FROM dnd5e.items WHERE deleted_at IS NULL
+         UNION ALL SELECT source FROM dnd5e.pc_catalog_options WHERE deleted_at IS NULL
+       ) records GROUP BY source
+     ) used ON used.source COLLATE utf8mb4_0900_as_ci = s.code
+     ORDER BY s.name, s.code`,
+  );
   return rows.map(sourceDto);
 }
 

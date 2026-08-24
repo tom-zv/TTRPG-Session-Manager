@@ -1,7 +1,5 @@
 import {
-  ITEM_CATEGORIES,
   ITEM_LIMITS,
-  ITEM_RARITIES,
   ITEM_WEAPON_CATEGORIES,
   OPTIONAL_ITEM_ATTUNEMENT,
   itemAliasKey,
@@ -12,9 +10,10 @@ import {
   type ItemWeaponCategory,
 } from "shared/domain/dnd5e/item.js";
 import type { SpellRef } from "shared/domain/dnd5e/spell.js";
-import { fail, type FieldParse, type FieldSpec, type TokenListSpec } from "../../../sheetEditor/fieldSpec.js";
+import { fail, type FieldOption, type FieldParse, type FieldSpec, type TokenListSpec } from "../../../sheetEditor/fieldSpec.js";
 import { capitalize } from "../../itemFormat.js";
-import { MASTERY_PRESETS, PROPERTY_PRESETS, RECHARGE_OPTIONS, draftToInput, type ItemDraft } from "./itemDraft.js";
+import { currentTerms, itemVocabulary, sourceOptions, termOptions } from "../../../../api/query/libraryVocabulary.js";
+import { MASTERY_PRESETS, RECHARGE_OPTIONS, draftToInput, type ItemDraft } from "./itemDraft.js";
 
 // The item sheet's fields, each defined once: the live presentation draws them as inputs on the
 // sheet, the targets presentation inside its popover editors. A field's id is its issue target id.
@@ -29,7 +28,7 @@ export type ItemTokens = TokenListSpec<ItemDraft, ItemModes>;
  * rules and messages are `validateItemInput`'s; a problem elsewhere in the draft does not block it.
  */
 const checked = (draft: ItemDraft, patch: Partial<ItemDraft>, path: string): FieldParse<ItemDraft, ItemModes> => {
-  const result = validateItemInput(draftToInput({ ...draft, ...patch }));
+  const result = validateItemInput(draftToInput({ ...draft, ...patch }), itemVocabulary());
   const issue = result.ok ? undefined : result.issues.find(candidate => candidate.path === path);
   return issue ? fail(issue.message) : { ok: true, patch };
 };
@@ -46,27 +45,35 @@ const textField = (id: string, label: string, key: TextKey, path: string, extra:
 });
 
 export const NAME_FIELD = textField("name", "Name", "name", "name");
-export const SOURCE_FIELD = textField("source", "Source", "source", "source");
+/** Free text with the registered sources offered; a code that is not registered becomes a homebrew source when the record is saved. */
+export const SOURCE_FIELD: ItemField = {
+  ...textField("source", "Source", "source", "source"),
+  get suggestions() {
+    return sourceOptions();
+  },
+};
 export const PAGE_FIELD = textField("page", "Page", "page", "page", { placeholder: "+ page", inputMode: "numeric" });
 
 /** A generated or grouped item says what it is first; its category is then optional. */
 export const categoryField = (kind: ItemKind): ItemField => ({
   id: "category",
   label: "Category",
-  options: [
-    { value: "", label: kind === "concrete" ? "Item" : "no category" },
-    ...ITEM_CATEGORIES.map(category => ({ value: category, label: capitalize(category) })),
-  ],
+  // Read on every render, so a category added in Sources & lists is offered at once.
+  get options() {
+    return [{ value: "", label: kind === "concrete" ? "Item" : "no category" }, ...termOptions("itemCategory")];
+  },
   read: draft => draft.category,
   parse: (text, draft) => checked(draft, { category: text as ItemCategory | "" }, "category"),
 });
 
-const RARITY_LABELS: Partial<Record<ItemRarity, string>> = { none: "no rarity", unknown: "unknown rarity" };
+const RARITY_LABELS: Partial<Record<string, string>> = { none: "no rarity", unknown: "unknown rarity" };
 
 export const RARITY_FIELD: ItemField = {
   id: "rarity",
   label: "Rarity",
-  options: ITEM_RARITIES.map(rarity => ({ value: rarity, label: RARITY_LABELS[rarity] ?? rarity })),
+  get options() {
+    return currentTerms("itemRarity").map(term => ({ value: term.code, label: RARITY_LABELS[term.code] ?? term.label.toLowerCase() }));
+  },
   read: draft => draft.rarity,
   parse: (text, draft) => checked(draft, { rarity: text as ItemRarity }, "rarity"),
 };
@@ -136,7 +143,7 @@ export const DESCRIPTION_FIELD: ItemField = {
 export const spellAddition = (draft: ItemDraft, spell: SpellRef): FieldParse<ItemDraft, ItemModes> => {
   const spells = [...(draft.spells ?? []), spell];
   const at = `details.spells.${spells.length - 1}`;
-  const result = validateItemInput(draftToInput({ ...draft, spells }));
+  const result = validateItemInput(draftToInput({ ...draft, spells }), itemVocabulary());
   const issue = result.ok ? undefined : result.issues.find(candidate =>
     candidate.path === "details.spells" || candidate.path === at || candidate.path.startsWith(`${at}.`));
   return issue ? fail(issue.message) : { ok: true, patch: { spells } };
@@ -161,7 +168,9 @@ export const ALIASES: ItemTokens = {
 };
 
 /** Properties or mastery: an emptied list that was never set stays absent, as stored. */
-const detailList = (key: "properties" | "mastery", label: string, noun: string, presets: readonly string[]): ItemTokens => ({
+const detailList = (
+  key: "properties" | "mastery", label: string, noun: string, suggestions: () => readonly FieldOption[],
+): ItemTokens => ({
   id: key,
   label,
   noun,
@@ -170,11 +179,13 @@ const detailList = (key: "properties" | "mastery", label: string, noun: string, 
   write: writeList(label, ITEM_LIMITS.list, (tokens, draft) => ({
     [key]: tokens.length === 0 && !draft[key]?.length ? draft[key] : tokens,
   })),
-  suggestions: presets.map(value => ({ value, label: value })),
+  get suggestions() {
+    return suggestions();
+  },
 });
 
-export const PROPERTIES = detailList("properties", "Properties", "property", PROPERTY_PRESETS);
-export const MASTERY = detailList("mastery", "Mastery", "mastery", MASTERY_PRESETS);
+export const PROPERTIES = detailList("properties", "Properties", "property", () => termOptions("itemProperty"));
+export const MASTERY = detailList("mastery", "Mastery", "mastery", () => MASTERY_PRESETS.map(value => ({ value, label: value })));
 
 /**
  * A line of the stats list. It is shown while `present`; "+ stat" offers the others (every stat,

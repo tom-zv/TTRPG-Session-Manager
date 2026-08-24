@@ -1,14 +1,16 @@
 import React, { useEffect, useId, useRef, useState } from "react";
 import type { ItemCategory } from "shared/domain/dnd5e/item.js";
 import { Popover } from "src/components/Popover/Popover.js";
+import { useVocabulary } from "../../api/query/useLibrary.js";
+import { termsOfKind } from "../../api/query/libraryVocabulary.js";
 import { capitalize } from "./itemFormat.js";
 import browserStyles from "../browser/Browser.module.css";
 import styles from "./CategoryPicker.module.css";
 
 type Group = "Weapons" | "Armor" | "Magic" | "Gear";
 
-/** Every category's group and its short name inside the group. A new category must be placed here. */
-const CATEGORY_PLACES: Record<ItemCategory, { group: Group; short: string }> = {
+/** Every built-in category's group and its short name inside the group. A custom category (added in Sources & lists) joins a "Custom" group under its own label. */
+const CATEGORY_PLACES: Record<string, { group: Group; short: string }> = {
   "melee weapon": { group: "Weapons", short: "Melee" },
   "ranged weapon": { group: "Weapons", short: "Ranged" },
   ammunition: { group: "Weapons", short: "Ammunition" },
@@ -32,7 +34,7 @@ const CATEGORY_PLACES: Record<ItemCategory, { group: Group; short: string }> = {
 };
 
 const GROUPS: readonly Group[] = ["Weapons", "Armor", "Magic", "Gear"];
-const entries = Object.entries(CATEGORY_PLACES) as Array<[ItemCategory, { group: Group; short: string }]>;
+const entries = Object.entries(CATEGORY_PLACES);
 const CATEGORIES_BY_GROUP = GROUPS.map(group => ({
   group,
   categories: entries.filter(([, place]) => place.group === group).map(([category, place]) => ({ category, short: place.short })),
@@ -59,6 +61,13 @@ export const CategoryPicker: React.FC<CategoryPickerProps> = ({ value, available
     if (open) firstFocusRef.current?.focus();
   }, [open]);
 
+  const vocabulary = useVocabulary();
+  const custom = termsOfKind(vocabulary.data ?? [], "itemCategory").filter(term => !term.builtIn);
+  const groups = custom.length === 0
+    ? CATEGORIES_BY_GROUP
+    : [...CATEGORIES_BY_GROUP, { group: "Custom", categories: custom.map(term => ({ category: term.code, short: term.label })) }];
+  const labelOf = (category: ItemCategory) => custom.find(term => term.code === category)?.label ?? capitalize(category);
+
   const choose = (category: ItemCategory | "") => {
     onChange(category);
     setOpen(false);
@@ -72,13 +81,13 @@ export const CategoryPicker: React.FC<CategoryPickerProps> = ({ value, available
         ref={anchorRef}
         type="button"
         className={`${browserStyles.select} ${value ? browserStyles.selectSet : ""}`}
-        aria-label={value ? `Category: ${capitalize(value)}` : "Category"}
+        aria-label={value ? `Category: ${labelOf(value)}` : "Category"}
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
         onClick={() => setOpen(current => !current)}
       >
-        {value ? capitalize(value) : "Any category"}
+        {value ? labelOf(value) : "Any category"}
       </button>
       {open && (
         <Popover id={panelId} label="Item category" anchorRef={anchorRef} className={styles.panel} onClose={() => setOpen(false)}>
@@ -92,7 +101,7 @@ export const CategoryPicker: React.FC<CategoryPickerProps> = ({ value, available
             Any category
           </button>
           <div className={styles.groups}>
-            {CATEGORIES_BY_GROUP.map(({ group, categories }) => (
+            {groups.map(({ group, categories }) => (
               <div key={group} className={styles.group} role="group" aria-label={group}>
                 <span className={styles.groupName} aria-hidden="true">{group}</span>
                 {categories.map(({ category, short }) => {
@@ -104,7 +113,7 @@ export const CategoryPicker: React.FC<CategoryPickerProps> = ({ value, available
                       type="button"
                       className={`${styles.option} ${active ? styles.optionActive : ""}`}
                       aria-pressed={active}
-                      aria-label={capitalize(category)}
+                      aria-label={labelOf(category)}
                       disabled={!isAvailable(category)}
                       onClick={() => choose(category)}
                     >

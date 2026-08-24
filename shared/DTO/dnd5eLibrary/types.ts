@@ -36,6 +36,8 @@ export interface Dnd5eSource {
   kind: "official" | "homebrew";
   edition: SourceEdition | null;
   createdAt: string;
+  /** Live entities, spells, items and options on this source. Only the list endpoint sets it. */
+  recordCount?: number;
 }
 
 export interface VocabularyTerm {

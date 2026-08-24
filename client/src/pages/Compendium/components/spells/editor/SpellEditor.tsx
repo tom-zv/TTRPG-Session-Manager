@@ -1,9 +1,11 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { defaultPlacement, type CompendiumPlacement } from "shared/domain/compendiumScope.js";
-import { HOMEBREW_SPELL_SOURCE, validateSpellInput, type Spell, type SpellInput } from "shared/domain/dnd5e/spell.js";
+import { HOMEBREW_SPELL_SOURCE, validateSpellInput, type Spell, type SpellInput, type SpellRenameResult } from "shared/domain/dnd5e/spell.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
 import { WriteValidationError } from "src/api/writeFailure.js";
 import { useMediaQuery } from "src/hooks/useMediaQuery.js";
+import { spellSchoolCodes } from "../../../api/query/libraryVocabulary.js";
+import { useEditorLibrary } from "../../../api/query/useLibrary.js";
 import type { SpellMutationScope } from "../../../api/query/spellCache.js";
 import { useCreateSpell, useSpellCasters, useUpdateSpell } from "../../../api/query/useSpellQueries.js";
 import { NARROW_BROWSER_QUERY } from "../../browser/BrowserLayout.js";
@@ -96,7 +98,8 @@ type SpellEditorProps = {
   renderSpell?: SpellTokenRenderer;
   /** Leave edit mode without saving (after a confirm when there are changes). */
   onCancel: () => void;
-  onSaved: (spell: Spell) => void;
+  /** `renamed`: what a rename or source change repaired in other records (an update only). */
+  onSaved: (spell: Spell, renamed?: SpellRenameResult) => void;
 };
 
 const finite = (value: number | undefined) => (value === undefined || Number.isNaN(value) ? undefined : value);
@@ -128,7 +131,7 @@ const toSheetSpell = (record: Spell, draft: SpellDraft): Spell => {
 type CheckedDraft = { ok: true; value: SpellInput } | { ok: false; issues: WriteIssue[] };
 
 const validateDraft = (draft: SpellDraft): CheckedDraft => {
-  const result = validateSpellInput(draftToInput(draft));
+  const result = validateSpellInput(draftToInput(draft), spellSchoolCodes());
   return result.ok ? { ok: true, value: result.value } : { ok: false, issues: result.issues };
 };
 
@@ -146,6 +149,7 @@ export const SpellEditor = forwardRef<SpellEditorHandle, SpellEditorProps>(funct
   { record, state, onChange, saveProgress, onSaveProgress, buffer, mutationScope, placement, notice, actions, renderSpell, onCancel, onSaved },
   ref,
 ) {
+  useEditorLibrary();
   const latestRef = useRef(state);
   useLayoutEffect(() => {
     latestRef.current = state;
@@ -284,10 +288,12 @@ export const SpellEditor = forwardRef<SpellEditorHandle, SpellEditorProps>(funct
     onSaveProgress({ pending: true, error: null });
     setSavingLocally(true);
     try {
-      const saved = isNew
-        ? await create.mutateAsync({ input: checked.value, placement: createPlacement, scope: mutationScope })
-        : await update.mutateAsync({ id: record.id, input: checked.value, scope: mutationScope });
-      onSaved(saved);
+      if (isNew) {
+        onSaved(await create.mutateAsync({ input: checked.value, placement: createPlacement, scope: mutationScope }));
+      } else {
+        const { spell, renamed } = await update.mutateAsync({ id: record.id, input: checked.value, scope: mutationScope });
+        onSaved(spell, renamed);
+      }
     } catch (error) {
       if (error instanceof WriteValidationError) {
         const rejected = latestRef.current;

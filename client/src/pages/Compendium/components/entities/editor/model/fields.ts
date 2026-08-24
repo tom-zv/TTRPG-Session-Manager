@@ -7,6 +7,7 @@ import {
   titleCase,
   type AbilityKey,
 } from "src/pages/EncounterManager/components/dnd5e/Shared/dnd5eUtils.js";
+import { findTermCode, sourceOptions } from "../../../../api/query/libraryVocabulary.js";
 import { fail, type FieldParse, type FieldSpec, type TokenListSpec } from "../../../sheetEditor/fieldSpec.js";
 import { parseWhole } from "../../../sheetEditor/InlineField.js";
 import { clearable, keepAbsent } from "../../../sheetEditor/PopoverForm.js";
@@ -18,14 +19,14 @@ import { draftEntries, insertItem, readLayout, writeLayout, type LayoutItem } fr
 import { getAutoPassivePerception, type EntityDraftModes, type ProficiencyField } from "./inference.js";
 import {
   ALIGNMENT_OPTIONS,
-  CONDITION_OPTIONS,
+  conditionOptions,
   CREATURE_TYPE_OPTIONS,
-  DAMAGE_TYPE_OPTIONS,
+  damageTypeOptions,
   LANGUAGE_OPTIONS,
   ROLE_OPTIONS,
   SAVE_OPTIONS,
   SENSE_OPTIONS,
-  SIZE_OPTIONS,
+  sizeOptions,
   SKILL_OPTIONS,
 } from "./options.js";
 
@@ -73,11 +74,29 @@ export const NAME_FIELD: EntityField = {
 export const SIZE_FIELD: EntityField = {
   id: "size",
   label: "Size",
-  options: SIZE_OPTIONS,
+  get options() {
+    return sizeOptions();
+  },
   read: draft => draft.size,
   parse: text => {
-    const size = SIZE_OPTIONS.find(option => option.value === text)?.value;
+    const size = findTermCode("creatureSize", text);
     return size ? ok({ size }) : fail("Choose a size.");
+  },
+};
+
+/** The source code; one that is not registered becomes a homebrew source when the entity is saved. */
+export const SOURCE_FIELD: EntityField = {
+  id: "source",
+  label: "Source",
+  placeholder: "source",
+  get suggestions() {
+    return sourceOptions();
+  },
+  read: draft => draft.source ?? "",
+  parse: text => {
+    const source = text.trim();
+    if (!source) return fail("A source is required.");
+    return textField(source, ENTITY_LIMITS.source, () => ({ source }));
   },
 };
 
@@ -410,7 +429,7 @@ const DEFENSE_LABELS: Record<DefenseField, string> = {
   conditionImmunities: "Condition Immunities",
 };
 
-export const defenseOptions = (field: DefenseField) => (field === "conditionImmunities" ? CONDITION_OPTIONS : DAMAGE_TYPE_OPTIONS);
+export const defenseOptions = (field: DefenseField) => (field === "conditionImmunities" ? conditionOptions() : damageTypeOptions());
 
 /** A defense row's note fits the write contract. */
 export const defenseNoteProblem = (row: DefenseRow): string | undefined => {
@@ -465,13 +484,13 @@ const storedIndex = (field: DefenseField, draft: EntityDraft, row: DefenseRow) =
   defenseRows(field, draft).findIndex(stored => stored.name === row.name && stored.note === row.note);
 
 /**
- * A changed defense's problem. A damage type must be one of the 13 types. A condition must be one
+ * A changed defense's problem. A damage type must be one of the damage types (the built-in ones and the GM's). A condition must be one
  * of the conditions, or a name already stored on this line (the write contract allows any name,
  * and the editors keep offering it). Its note must fit.
  */
 const defenseRowProblem = (field: DefenseField, row: DefenseRow, draft: EntityDraft): string | undefined => {
   const name = defenseKey(row.name);
-  const known = defenseOptions(field).some(option => option.value === name)
+  const known = defenseOptions(field).some(option => option.value.toLowerCase() === name)
     || (field === "conditionImmunities" && defenseRows(field, draft).some(stored => defenseKey(stored.name) === name));
   if (!known) return field === "conditionImmunities" ? `${row.name} is not a condition.` : `${row.name} is not a damage type.`;
   return defenseNoteProblem(row);
@@ -519,7 +538,9 @@ export const defenseTokens = (field: DefenseField): EntityTokens => {
     id: field,
     label: DEFENSE_LABELS[field],
     noun: DEFENSE_NOUNS[field],
-    suggestions: defenseOptions(field),
+    get suggestions() {
+      return defenseOptions(field);
+    },
     read: draft => defenseRows(field, draft).map(formatDefense),
     key: (token, draft, index) => defenseKey(readDefense(field, token, draft, index).name),
     check: (token, draft, index) => {
@@ -530,7 +551,8 @@ export const defenseTokens = (field: DefenseField): EntityTokens => {
     normalize: (token, draft, index) => {
       const row = readDefense(field, token, draft, index);
       const stored = defenseRows(field, draft).find(other => defenseKey(other.name) === defenseKey(row.name));
-      return formatDefense({ name: stored?.name ?? defenseKey(row.name), note: row.note });
+      const code = findTermCode(field === "conditionImmunities" ? "condition" : "damageType", row.name);
+      return formatDefense({ name: stored?.name ?? code ?? defenseKey(row.name), note: row.note });
     },
     // A token is read against the stored row it came from, so removing an earlier token keeps it.
     write: (tokens, draft, _modes, origins) =>

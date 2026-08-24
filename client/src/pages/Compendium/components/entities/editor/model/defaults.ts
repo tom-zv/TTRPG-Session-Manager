@@ -35,6 +35,7 @@ export const loadEntityDraft = (entity: EntityDraft): EntityDraft => structuredC
   name: entity.name,
   imageUrl: entity.imageUrl,
   role: entity.role,
+  source: entity.source,
   settings: entity.settings,
   creatureType: entity.creatureType,
   typeTags: entity.typeTags,

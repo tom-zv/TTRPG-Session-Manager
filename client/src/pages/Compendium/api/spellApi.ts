@@ -1,5 +1,5 @@
 import type { CompendiumCampaigns, CompendiumPlacement } from "shared/domain/compendiumScope.js";
-import type { Spell, SpellCampaignsResult, SpellCasterScope, SpellInput, SpellSummary, SpellUsage, SpellVisibilityInput } from "shared/domain/dnd5e/spell.js";
+import type { Spell, SpellWriteResult, SpellCampaignsResult, SpellCasterScope, SpellInput, SpellSummary, SpellUsage, SpellVisibilityInput } from "shared/domain/dnd5e/spell.js";
 import { authenticatedJsonHeaders } from "src/api/requestHeaders.js";
 import { writeFailure } from "src/api/writeFailure.js";
 
@@ -61,12 +61,12 @@ export const SpellApi = {
     return data.spell;
   },
 
-  async updateSpell(id: number, input: SpellInput, campaignId: number | null): Promise<Spell> {
-    const data = await requestJson<{ spell: Spell }>(scoped(`${BASE}/${id}`, campaignId), "Failed to save the spell", {
+  /** The saved spell, and `renamed` (counts per family) when its name or source changed and the references were repaired. */
+  async updateSpell(id: number, input: SpellInput, campaignId: number | null): Promise<SpellWriteResult> {
+    return await requestJson<SpellWriteResult>(scoped(`${BASE}/${id}`, campaignId), "Failed to save the spell", {
       method: "PUT",
       body: JSON.stringify(input),
     });
-    return data.spell;
   },
 
   async setVisibility(id: number, change: SpellVisibilityInput, campaignId: number | null): Promise<Spell> {

@@ -1,6 +1,5 @@
-import { DAMAGE_TYPES } from "shared/domain/encounters/dnd5e/entityValidation.js";
+import { termOptions } from "../../../../api/query/libraryVocabulary.js";
 import type {
-  ConditionImmunity,
   DnD5eEntityDetails,
   EntityAction,
   SpellcastingDisplay,
@@ -30,14 +29,8 @@ export const ROLE_OPTIONS = [
   { value: "pc", label: "Player character" },
 ] satisfies Array<LabeledOption<DnD5eEntityDetails["role"]>>;
 
-export const SIZE_OPTIONS = [
-  { value: "tiny", label: "Tiny" },
-  { value: "small", label: "Small" },
-  { value: "medium", label: "Medium" },
-  { value: "large", label: "Large" },
-  { value: "huge", label: "Huge" },
-  { value: "gargantuan", label: "Gargantuan" },
-] satisfies Array<LabeledOption<DnD5eEntityDetails["size"]>>;
+/** Sizes, damage types and conditions are custom-list kinds: read when used, so a term added in Sources & lists is offered at once. */
+export const sizeOptions = () => termOptions("creatureSize");
 
 export const ALIGNMENT_OPTIONS = [
   { value: "unaligned", label: "Unaligned" },
@@ -89,25 +82,9 @@ export const ABILITY_PRESETS: Array<{
   { label: "Caster", scores: { str: 8, dex: 12, con: 12, int: 14, wis: 14, cha: 16 } },
 ];
 
-export const DAMAGE_TYPE_OPTIONS = capitalizedOptions(DAMAGE_TYPES);
+export const damageTypeOptions = () => termOptions("damageType");
 
-export const CONDITION_OPTIONS = [
-  { value: "blinded", label: "Blinded" },
-  { value: "charmed", label: "Charmed" },
-  { value: "deafened", label: "Deafened" },
-  { value: "exhaustion", label: "Exhaustion" },
-  { value: "frightened", label: "Frightened" },
-  { value: "grappled", label: "Grappled" },
-  { value: "incapacitated", label: "Incapacitated" },
-  { value: "invisible", label: "Invisible" },
-  { value: "paralyzed", label: "Paralyzed" },
-  { value: "petrified", label: "Petrified" },
-  { value: "poisoned", label: "Poisoned" },
-  { value: "prone", label: "Prone" },
-  { value: "restrained", label: "Restrained" },
-  { value: "stunned", label: "Stunned" },
-  { value: "unconscious", label: "Unconscious" },
-] satisfies Array<LabeledOption<ConditionImmunity["conditionName"]>>;
+export const conditionOptions = () => termOptions("condition");
 
 export const SKILL_OPTIONS = [
   { value: "acrobatics", label: "Acrobatics", ability: "dex" },

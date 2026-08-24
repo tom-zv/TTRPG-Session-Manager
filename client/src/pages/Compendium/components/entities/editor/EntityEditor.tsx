@@ -14,6 +14,8 @@ import {
 } from "src/pages/EncounterManager/api/dnd5e/entities/query/useDnD5eEntityQueries.js";
 import { WriteValidationError } from "src/api/writeFailure.js";
 import { useMediaQuery } from "src/hooks/useMediaQuery.js";
+import { entityVocabulary } from "../../../api/query/libraryVocabulary.js";
+import { useEditorLibrary } from "../../../api/query/useLibrary.js";
 import type { ItemViewer } from "../../../api/query/itemKeys.js";
 import { defaultPlacement, type CompendiumPlacement } from "shared/domain/compendiumScope.js";
 import { NARROW_BROWSER_QUERY } from "../../browser/BrowserLayout.js";
@@ -148,10 +150,10 @@ type CheckedDraft =
 const validateDraft = (state: EntityDraftState): CheckedDraft => {
   const write = getEntityDraftWrite(state);
   if (state.target === "new" || state.mode === "copy") {
-    const result = validateDnD5eEntityWrite(createInput(write), "create");
+    const result = validateDnD5eEntityWrite(createInput(write), "create", entityVocabulary());
     return result.ok ? { ok: true, create: true, value: result.value } : result;
   }
-  const result = validateDnD5eEntityWrite(withoutSettings(write), "update");
+  const result = validateDnD5eEntityWrite(withoutSettings(write), "update", entityVocabulary());
   return result.ok ? { ok: true, create: false, id: state.target, value: result.value } : result;
 };
 
@@ -165,6 +167,7 @@ export const EntityEditor = forwardRef<EntityEditorHandle, EntityEditorProps>(fu
   { entity, state, onChange, saveProgress, onSaveProgress, buffer, children, viewer, placement, notice, actions, onCancel, onSaved },
   ref,
 ) {
+  useEditorLibrary();
   // The draft as of the last dispatch, before React re-renders. Save and the history buttons first
   // settle the open editor, whose commit has to be visible to them in the same click.
   const latestRef = useRef(state);
