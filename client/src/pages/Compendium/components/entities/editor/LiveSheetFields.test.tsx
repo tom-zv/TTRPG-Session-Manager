@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, test } from "vitest";
 import type { DnD5eEntityDetails, DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.js";
 import type { EntityWriteIssue, UpdateEntityRequest } from "shared/domain/encounters/dnd5e/entityValidation.js";
 import { installLayoutApis, installMatchMedia, setPrimaryPointer, setViewportWidth } from "src/test/fakes/matchMedia.js";
-import { json } from "src/test/msw/handlers.js";
+import { builtInTermRows, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testUser, testCampaign } from "src/test/render.js";
 import { Compendium } from "../../Compendium.js";
@@ -69,6 +69,15 @@ const gm = testUser({ id: 1, username: "gm", isGm: true });
 function serveCatalog({ rejectPut, holdPut }: { rejectPut?: EntityWriteIssue[]; holdPut?: Promise<void> } = {}) {
   const puts: { id: number; data: UpdateEntityRequest }[] = [];
   server.use(
+    // The stored conditions below are custom terms: a save is checked against the vocabulary.
+    http.get("/api/dnd5e/vocabulary", () => json({
+      terms: [
+        ...builtInTermRows(),
+        ...["Dazed", "Dazed (magical)"].map((code, position) => ({
+          kind: "condition" as const, code, label: code, builtIn: false, position: 100 + position,
+        })),
+      ],
+    })),
     http.get("/api/dnd5e/spells", () => json({ spells: [] })),
     http.get("/api/dnd5e/entities/summary", () => json({ entities: CATALOG.map(toSummary) })),
     http.post("/api/dnd5e/entities/batch", async ({ request }) => {

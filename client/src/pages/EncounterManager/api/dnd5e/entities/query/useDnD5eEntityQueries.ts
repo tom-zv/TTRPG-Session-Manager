@@ -7,6 +7,7 @@ import { useAuth } from 'src/app/contexts/AuthContext.js';
 import type { ItemViewer } from 'src/pages/Compendium/api/query/itemKeys.js';
 import { ENTITY_KEYS } from './keys.js';
 import { SPELL_KEYS } from 'src/pages/Compendium/api/query/keys.js';
+import { refreshSources } from 'src/pages/Compendium/api/query/useLibrary.js';
 import { entityTemplateQuery } from '../../../../services/dnd5e/entityTemplateLoader.js';
 import {
   addCreatedSummary,
@@ -51,6 +52,7 @@ export function useCreateDnD5eEntity() {
       updateTemplateCache(queryClient, data.entity);
       addCreatedSummary(queryClient, viewer, data.summary);
       void queryClient.invalidateQueries({ queryKey: SPELL_KEYS.casterLists() });
+      void refreshSources(queryClient);
     },
   });
 }
@@ -64,6 +66,7 @@ export function useUpdateDnD5eEntity() {
     onSuccess: entity => {
       updateTemplateCache(queryClient, entity);
       void queryClient.invalidateQueries({ queryKey: SPELL_KEYS.casterLists() });
+      void refreshSources(queryClient);
     },
   });
 }
@@ -84,6 +87,7 @@ export function useDeleteDnD5eEntity() {
     onSuccess: (_, { id }) => {
       removeTemplateCache(queryClient, id);
       void queryClient.invalidateQueries({ queryKey: SPELL_KEYS.casterLists() });
+      void refreshSources(queryClient);
     },
   });
 }

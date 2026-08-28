@@ -373,7 +373,7 @@ describe("GM editing on the spell sheet", () => {
     await waitFor(() => expect(currentUrl()).toBe(`/compendium?spell=new&from=${fireball.id}`));
     const fields = await screen.findByRole("toolbar", { name: "Editing" }).then(() => sheet());
     expect(toolbar().getByText("New spell")).toBeVisible();
-    expect(fields.getByRole("textbox", { name: "Source" })).toHaveValue("homebrew");
+    expect(fields.getByRole("combobox", { name: "Source" })).toHaveValue("homebrew");
     expect(fields.getByRole("textbox", { name: "Page" })).toHaveValue("");
     await retype(user, fields.getByRole("textbox", { name: "Name" }), "Ember Ball");
     await user.keyboard("{Enter}");

@@ -6,6 +6,7 @@ import { PcCatalogApi } from "../pcCatalogApi.js";
 import type { ItemMutationScope } from "./itemCache.js";
 import { canReadItems, ITEM_KEYS, type ItemViewer } from "./itemKeys.js";
 import { PC_CATALOG_KEYS, PC_SHEET_KEYS } from "./pcSheetKeys.js";
+import { refreshSources } from "./useLibrary.js";
 
 type CatalogFilters = Omit<PcCatalogQuery, "campaignId">;
 const readable = (viewer: ItemViewer | null): viewer is ItemViewer => viewer !== null && canReadItems(viewer);
@@ -39,6 +40,7 @@ export function forgetOtherPcCatalogScopes(queryClient: QueryClient, viewer: Ite
 }
 
 async function refreshCatalog(queryClient: QueryClient, scope: ItemMutationScope) {
+  void refreshSources(queryClient);
   if (!scope.isCurrent()) return;
   await Promise.all([
     queryClient.cancelQueries({ queryKey: PC_CATALOG_KEYS.all }),

@@ -9,6 +9,7 @@ export type EntityDraft = {
 export const createDefaultEntity = (role: DnD5eEntityWrite["role"] = "creature"): DnD5eEntityWrite => ({
   name: "New Entity",
   role,
+  source: "homebrew",
   ac: 10,
   hp: 1,
   speeds: { walk: 30 },
@@ -66,5 +67,7 @@ export const loadEntityDraft = (entity: EntityDraft): EntityDraft => structuredC
 export const duplicateEntity = (entity: EntityDraft): EntityDraft => {
   const draft = loadEntityDraft(entity);
   delete draft.settings;
+  // A copy is homebrew: it does not keep its original's source.
+  draft.source = "homebrew";
   return draft;
 };

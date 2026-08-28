@@ -68,10 +68,12 @@ describe("entity draft", () => {
 
       expect(state.dirty).toBe(false);
       expect(state.modes.passivePerception).toBe(manualPassive ? "manual" : "auto");
-      expect(getEntityDraftWrite(state)).toEqual(original);
+      // The source is the one provenance field the editor owns, so it round-trips with the stat block.
+      const written = { ...original, source: "MM" };
+      expect(getEntityDraftWrite(state)).toEqual(written);
       expect(validateDnD5eEntityWrite(getEntityDraftWrite(state), "update")).toEqual({
         ok: true,
-        value: original,
+        value: written,
       });
     }));
   });

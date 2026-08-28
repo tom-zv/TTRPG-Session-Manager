@@ -206,6 +206,6 @@ test('categories, rarities, properties and damage types come from the vocabulary
     expect(refusal.body).toMatchObject({ count: 1 });
   }
   await send('delete', `/items/${made.id}`).expect(204);
-  const stillUsed = await asToken(http.delete('/api/dnd5e/vocabulary/itemRarity/mythic'), gm.token);
-  expect(stillUsed.status).toBe(409); // a soft-deleted item still stores the term
+  // Only live records count: a term used by a deleted item can go (05-R5).
+  await asToken(http.delete('/api/dnd5e/vocabulary/itemRarity/mythic'), gm.token).expect(204);
 });

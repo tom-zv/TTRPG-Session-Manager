@@ -26,6 +26,7 @@ import type { ReferenceVisitKey } from "../../hooks/ReferenceVisit.js";
 import { ItemApi } from "../itemApi.js";
 import { reachesOtherCampaigns, reconcileItemWrite, type ItemMutationScope } from "./itemCache.js";
 import { ITEM_KEYS, canReadItems, type ItemViewer } from "./itemKeys.js";
+import { refreshSources } from "./useLibrary.js";
 
 // Like the rest of the Compendium, item reads never refresh on a timer or on focus. Mutations
 // update the cache from the server's answers (see itemCache.ts). Every read is in the viewer's
@@ -167,9 +168,12 @@ export function useCreateItem() {
   return useMutation({
     mutationFn: ({ input, placement, scope }: { input: ItemInput; placement: CompendiumPlacement; scope: ItemMutationScope }) =>
       ItemApi.create(input, placement, scope.viewer.campaignId),
-    onSuccess: (item, { placement, scope }) => reconcileItemWrite(queryClient, scope, {
-      id: item.id, item, shared: reachesOtherCampaigns(placement.campaignIds),
-    }),
+    onSuccess: (item, { placement, scope }) => {
+      void refreshSources(queryClient);
+      return reconcileItemWrite(queryClient, scope, {
+        id: item.id, item, shared: reachesOtherCampaigns(placement.campaignIds),
+      });
+    },
   });
 }
 
@@ -180,6 +184,7 @@ const pendingItemWrites = new WeakMap<QueryClient, Map<number, PendingWrites>>()
 function useExistingItemWrite<Variables extends ItemWrite, Answer extends Item | null | void>(
   mutationFn: (variables: Variables) => Promise<Answer>,
   affectsOtherCampaigns: (answer: Answer, variables: Variables) => boolean,
+  afterWrite?: (queryClient: QueryClient) => unknown,
 ) {
   const queryClient = useQueryClient();
   return useMutation({
@@ -201,9 +206,12 @@ function useExistingItemWrite<Variables extends ItemWrite, Answer extends Item |
     },
     // Overlapping requests can commit or deliver in either order. Keep all of them marked
     // until they settle so the last response also re-reads the campaign's current projection.
-    onSuccess: (answer, variables, write) => reconcileItemWrite(queryClient, variables.scope, {
-      id: variables.id, item: answer ?? null, shared: affectsOtherCampaigns(answer, variables),
-    }, write.hasOverlap),
+    onSuccess: async (answer, variables, write) => {
+      await reconcileItemWrite(queryClient, variables.scope, {
+        id: variables.id, item: answer ?? null, shared: affectsOtherCampaigns(answer, variables),
+      }, write.hasOverlap);
+      await afterWrite?.(queryClient);
+    },
     onSettled: (_answer, _error, _variables, write) => write?.finish(),
   });
 }
@@ -213,6 +221,7 @@ export function useUpdateItem() {
     ({ id, input, scope }: ItemWrite & { input: ItemInput }) =>
       ItemApi.update(id, input, scope.viewer.campaignId),
     item => reachesOtherCampaigns(item.gm?.campaignIds),
+    refreshSources,
   );
 }
 
@@ -241,6 +250,7 @@ export function useDeleteItem() {
     ({ id, scope }: ItemWrite & { shared: boolean }) =>
       ItemApi.remove(id, scope.viewer.campaignId),
     (_answer, { shared }) => shared,
+    refreshSources,
   );
 }
 

@@ -10,6 +10,7 @@ import { ENTITY_KEYS } from "src/pages/EncounterManager/api/dnd5e/entities/query
 import { canReadItems, ITEM_KEYS, type ItemViewer } from "./itemKeys.js";
 import { PC_CATALOG_KEYS, PC_SHEET_KEYS } from "./pcSheetKeys.js";
 import { SPELL_KEYS } from "./keys.js";
+import { refreshSources } from "./useLibrary.js";
 import { reconcileSpellWrite, type SpellMutationScope } from "./spellCache.js";
 
 // Like the rest of the Compendium, spell reads never refresh on a timer or on focus; mutations
@@ -81,9 +82,12 @@ export function useCreateSpell() {
   return useMutation({
     mutationFn: ({ input, placement, scope }: { input: SpellInput; placement: CompendiumPlacement; scope: SpellMutationScope }) =>
       SpellApi.createSpell(input, placement, scope.viewer.campaignId),
-    onSuccess: (spell, { placement, scope }) => reconcileSpellWrite(queryClient, scope, {
-      id: spell.id, spell, shared: reachesOtherCampaigns(placement.campaignIds),
-    }),
+    onSuccess: (spell, { placement, scope }) => {
+      void refreshSources(queryClient);
+      return reconcileSpellWrite(queryClient, scope, {
+        id: spell.id, spell, shared: reachesOtherCampaigns(placement.campaignIds),
+      });
+    },
   });
 }
 
@@ -140,7 +144,10 @@ export function useUpdateSpell() {
     ({ id, input, scope }: SpellWrite & { input: SpellInput }) => SpellApi.updateSpell(id, input, scope.viewer.campaignId),
     ({ spell }) => reachesOtherCampaigns(spell.gm?.campaignIds),
     // A rename or source change rewrote references in other records, and nothing refetches by itself.
-    ({ renamed }, queryClient) => renamed && renamed.total > 0 ? refreshAfterSpellRename(queryClient) : undefined,
+    ({ renamed }, queryClient) => {
+      void refreshSources(queryClient);
+      return renamed && renamed.total > 0 ? refreshAfterSpellRename(queryClient) : undefined;
+    },
   );
 }
 
@@ -168,5 +175,6 @@ export function useDeleteSpell() {
   return useExistingSpellWrite(
     ({ id, scope }: SpellWrite & { shared: boolean }) => SpellApi.deleteSpell(id, scope.viewer.campaignId),
     (_answer, { shared }) => shared,
+    (_answer, queryClient) => refreshSources(queryClient),
   );
 }

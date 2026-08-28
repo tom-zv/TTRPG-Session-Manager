@@ -700,7 +700,7 @@ describe("GM editing on the item sheet", () => {
     await waitFor(() => expect(currentUrl()).toBe(`/compendium?item=new&from=${plusOnePhb.id}`));
     const fields = await screen.findByRole("toolbar", { name: "Editing" }).then(() => sheet());
     expect(toolbar().getByText("New item")).toBeVisible();
-    expect(fields.getByRole("textbox", { name: "Source" })).toHaveValue("homebrew");
+    expect(fields.getByRole("combobox", { name: "Source" })).toHaveValue("homebrew");
     expect(fields.getByRole("textbox", { name: "Page" })).toHaveValue("");
     // A standalone copy may change its base.
     expect(fields.getByRole("button", { name: "Edit Base item, Longsword (PHB)" })).toBeVisible();
@@ -1610,7 +1610,7 @@ describe("Step 04 review corrections", () => {
     const fields = await editStaff(700);
 
     await user.click(fields.getByRole("button", { name: "Edit Source, homebrew" }));
-    expect(within(fields.getByRole("group", { name: "Edit Source, homebrew" })).getByRole("textbox", { name: "Source" })).toHaveValue("homebrew");
+    expect(within(fields.getByRole("group", { name: "Edit Source, homebrew" })).getByRole("combobox", { name: "Source" })).toHaveValue("homebrew");
     await user.click(fields.getByRole("button", { name: "+ Also called" }));
     expect(fields.getByRole("group", { name: "Edit Also called" })).toBeVisible();
     await user.click(fields.getByRole("button", { name: "+ spell" }));

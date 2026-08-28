@@ -336,3 +336,32 @@ describe("Compendium focus mode", () => {
     expect(filtersToggle()).toHaveAttribute("aria-expanded", "true");
   });
 });
+
+describe("the Library section", () => {
+  test("is a GM's tab: a player has none, and a link to it shows Spells", async () => {
+    renderCompendium("/compendium?section=library");
+    expect(await spellList()).toBeVisible();
+    expect(screen.queryByRole("tab", { name: /^Library/ })).not.toBeInTheDocument();
+    expect(sectionTab("Spells")).toHaveAttribute("aria-selected", "true");
+  });
+
+  test("a GM opens Sources & lists from its tab, in the URL", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.get("/api/dnd5e/entities/summary", () => json({ entities: [] })),
+      http.get("/api/dnd5e/sources", () => json({ sources: [] })),
+    );
+    localStorage.setItem("test-user-gm", "true");
+    renderWithProviders(
+      <>
+        <Compendium />
+        <RouterProbe />
+      </>,
+      { route: "/compendium", user: testUser({ isGm: true }), campaigns: [testCampaign()] },
+    );
+    await user.click(await screen.findByRole("tab", { name: /^Library/ }));
+    expect(await screen.findByRole("heading", { name: "Sources" })).toBeVisible();
+    expect(await screen.findByRole("heading", { name: "Custom lists" })).toBeVisible();
+    await waitFor(() => expect(currentUrl()).toBe("/compendium?section=library"));
+  });
+});
