@@ -3,10 +3,12 @@ import type { CompendiumCampaigns } from "shared/domain/compendiumScope.js";
 import type {
   Item,
   ItemCampaignsResult,
+  ItemDuplicateInput,
   ItemInput,
   ItemListParams,
   ItemListResult,
   ItemMembersResult,
+  ItemOfficialResult,
   ItemRef,
   ItemResolveResult,
   ItemVisibilityInput,
@@ -116,6 +118,25 @@ export const ItemApi = {
     const response = await request(scoped(`${BASE}/${id}/campaigns`, campaignId), { method: "PUT", body: JSON.stringify({ campaignIds }) });
     if (!response.ok) return failWith(response, "Failed to change the item's campaigns");
     return ((await response.json()) as ItemCampaignsResult).item;
+  },
+
+  /** GM only: the upstream version as the PUT body takes it; fails for a homebrew item. */
+  async getOfficial(id: number, campaignId: number | null, signal?: AbortSignal): Promise<ItemInput> {
+    const response = await request(scoped(`${BASE}/${id}/official`, campaignId), { signal });
+    if (!response.ok) return failWith(response, "Failed to load the official item");
+    return ((await response.json()) as ItemOfficialResult).official;
+  },
+
+  /** GM only: restores the official version and clears the edited mark. */
+  async reset(id: number, campaignId: number | null): Promise<Item> {
+    const response = await request(scoped(`${BASE}/${id}/reset`, campaignId), { method: "POST" });
+    return itemFrom(response, "Failed to reset the item");
+  },
+
+  /** GM only: a homebrew copy of any item, hidden, listed for the campaign read. */
+  async duplicate(id: number, input: ItemDuplicateInput, campaignId: number | null): Promise<Item> {
+    const response = await request(scoped(`${BASE}/${id}/duplicate`, campaignId), { method: "POST", body: JSON.stringify(input) });
+    return itemFrom(response, "Failed to duplicate the item");
   },
 
   async remove(id: number, campaignId: number | null): Promise<void> {

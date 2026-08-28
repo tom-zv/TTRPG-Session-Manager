@@ -1,5 +1,8 @@
 import type { CompendiumCampaigns, CompendiumPlacement } from "shared/domain/compendiumScope.js";
-import type { Spell, SpellWriteResult, SpellCampaignsResult, SpellCasterScope, SpellInput, SpellSummary, SpellUsage, SpellVisibilityInput } from "shared/domain/dnd5e/spell.js";
+import type {
+  Spell, SpellCampaignsResult, SpellCasterScope, SpellDuplicateInput, SpellInput, SpellSummary, SpellUsage, SpellVisibilityInput,
+  SpellWriteResult,
+} from "shared/domain/dnd5e/spell.js";
 import { authenticatedJsonHeaders } from "src/api/requestHeaders.js";
 import { writeFailure } from "src/api/writeFailure.js";
 
@@ -82,6 +85,26 @@ export const SpellApi = {
     const data = await requestJson<SpellCampaignsResult>(scoped(`${BASE}/${id}/campaigns`, campaignId), "Failed to change the spell's campaigns", {
       method: "PUT",
       body: JSON.stringify({ campaignIds }),
+    });
+    return data.spell;
+  },
+
+  /** GM only: the imported version as the PUT body takes it; fails for a homebrew spell. */
+  async getOfficial(id: number, campaignId: number | null, signal?: AbortSignal): Promise<SpellInput> {
+    const data = await requestJson<{ spell: SpellInput }>(scoped(`${BASE}/${id}/official`, campaignId), "Failed to load the official spell", { signal });
+    return data.spell;
+  },
+
+  /** GM only: restores the official version; `renamed` counts the references that followed a name change. */
+  async resetSpell(id: number, campaignId: number | null): Promise<SpellWriteResult> {
+    return requestJson<SpellWriteResult>(scoped(`${BASE}/${id}/reset`, campaignId), "Failed to reset the spell", { method: "POST" });
+  },
+
+  /** GM only: a homebrew copy, hidden, in the campaign read. */
+  async duplicateSpell(id: number, input: SpellDuplicateInput, campaignId: number | null): Promise<Spell> {
+    const data = await requestJson<{ spell: Spell }>(scoped(`${BASE}/${id}/duplicate`, campaignId), "Failed to duplicate the spell", {
+      method: "POST",
+      body: JSON.stringify(input),
     });
     return data.spell;
   },

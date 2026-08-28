@@ -1,0 +1,107 @@
+.dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  max-width: 36rem;
+}
+
+.dialog p {
+  margin: 0;
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: var(--fs-md);
+  color: var(--text-secondary);
+}
+
+.field input {
+  padding: 0.35rem 0.5rem;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--fs-md);
+}
+
+.diff {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-sm);
+}
+
+.diff th,
+.diff td {
+  padding: 0.3rem 0.5rem;
+  border-bottom: 1px solid var(--border-color);
+  text-align: left;
+  vertical-align: top;
+}
+
+.diff th {
+  color: var(--text-secondary);
+  font-weight: var(--fw-semibold);
+}
+
+.diffScroll {
+  max-height: 50vh;
+  overflow: auto;
+}
+
+.value {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
+.empty {
+  color: var(--text-tertiary);
+  font-style: italic;
+}
+
+.removed {
+  color: var(--danger-text);
+}
+
+.added {
+  color: var(--accent-text);
+}
+
+.note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: var(--fs-sm);
+  color: var(--text-secondary);
+}
+
+/* Narrow reader: stack each changed field so the two values keep their width. */
+@media (max-width: 520px) {
+  .diff,
+  .diff tbody,
+  .diff tr,
+  .diff td {
+    display: block;
+  }
+
+  .diff thead {
+    display: none;
+  }
+
+  .diff td[data-label]::before {
+    content: attr(data-label) ": ";
+    font-weight: var(--fw-semibold);
+    color: var(--text-secondary);
+  }
+}

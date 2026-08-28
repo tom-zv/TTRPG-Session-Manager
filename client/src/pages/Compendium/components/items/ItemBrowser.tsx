@@ -1,17 +1,20 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { MdContentCopy, MdDelete, MdEdit, MdPersonAdd } from "react-icons/md";
+import { MdContentCopy, MdEdit, MdPersonAdd } from "react-icons/md";
 import { defaultPlacement, type CompendiumPlacement } from "shared/domain/compendiumScope.js";
 import { HOMEBREW_ITEM_SOURCE, type Item, type ItemDetails, type ItemSummary } from "shared/domain/dnd5e/item.js";
 import { useCampaignList, useSelectedCampaign } from "src/app/contexts/CampaignSelectionContext.js";
-import Dialog from "src/components/Dialog/Dialog.js";
 import { reachesOtherCampaigns, type ItemMutationScope } from "../../api/query/itemCache.js";
 import { ITEM_KEYS, type ItemViewer } from "../../api/query/itemKeys.js";
+import { OFFICIAL_KEYS } from "../../api/query/keys.js";
+import { ItemApi } from "../../api/itemApi.js";
 import {
   useDeleteItem,
+  useDuplicateItem,
   useItem,
   useItemIndex,
   useSetItemCampaigns,
+  useResetItem,
   useSetItemVisibility,
   type ItemIndexFilters,
 } from "../../api/query/useItemQueries.js";
@@ -27,6 +30,9 @@ import { createEditorBuffer, type EditorBuffer } from "../sheetEditor/SheetEditC
 import { PlacementFields } from "../sheetEditor/PlacementFields.js";
 import { CampaignsDialog } from "../sheetEditor/CampaignsDialog.js";
 import { campaignVisibilityActions } from "../sheetEditor/visibilityActions.js";
+import { OriginBadge } from "../provenance/OriginBadge.js";
+import { ProvenanceNote } from "../provenance/ProvenanceNote.js";
+import { ProvenanceDialogs, provenanceActions, type ProvenanceAdapter, type ProvenanceOverlay } from "../provenance/provenanceActions.js";
 import {
   ItemEditor,
   createItemDraftState,
@@ -37,7 +43,6 @@ import {
 import { blankItemDraft, itemToDraft } from "./editor/model/itemDraft.js";
 import { KIND_LABELS, capitalize, formatItemLink } from "./itemFormat.js";
 import browserStyles from "../browser/Browser.module.css";
-import styles from "./Items.module.css";
 import { CreateButton } from "src/components/CreateButton/CreateButton.js";
 import { Badge } from "src/components/Badge/Badge.js";
 
@@ -121,7 +126,7 @@ const renderItemRow = (item: ItemSummary) => (
     <span className={browserStyles.rowName}>
       {item.name}
       {item.kind !== "concrete" && <Badge>{KIND_LABELS[item.kind]}</Badge>}
-      {item.origin === "homebrew" && <Badge>Homebrew</Badge>}
+      <OriginBadge origin={item.origin} />
       {item.gm?.campaignIds !== undefined && <Badge appearance="outline">Some campaigns</Badge>}
       {item.gm && (item.gm.hidden || item.gm.hiddenByFamily) && <Badge appearance="outline">Hidden</Badge>}
     </span>
@@ -320,7 +325,7 @@ type ItemCatalogProps = Pick<ItemBrowserProps, "isActive" | "selectedId" | "onSe
   draft: DraftProps;
 };
 
-type ItemOverlay = { kind: "delete"; item: Item } | { kind: "give"; item: Item } | { kind: "campaigns"; item: Item };
+type ItemOverlay = { kind: ProvenanceOverlay | "give" | "campaigns"; item: Item };
 
 /** While hidden it keeps only the list: it reads nothing, and the reader and dialogs are closed. */
 const ItemCatalog: React.FC<ItemCatalogProps> = ({
@@ -448,7 +453,7 @@ const ItemCatalog: React.FC<ItemCatalogProps> = ({
         actions={isGm ? {
           onEdit: item => draft.onEdit({ target: item.id, from: null }),
           onDuplicate: item => draft.onEdit({ target: "new", from: item.id }),
-          onDelete: item => setOverlay({ kind: "delete", item }),
+          onProvenance: (kind, item) => setOverlay({ kind, item }),
           onGive: item => setOverlay({ kind: "give", item }),
         } : undefined}
       />
@@ -548,13 +553,17 @@ const ItemCatalog: React.FC<ItemCatalogProps> = ({
             onSelect(null);
           }}
         />
-      ) : overlay?.kind === "delete" ? (
-        <DeleteItemDialog
+      ) : overlay ? (
+        <ItemProvenanceDialogs
           item={overlay.item}
+          overlay={overlay.kind as ProvenanceOverlay}
           mutationScope={mutationScope}
           onClose={closeOverlay}
+          onDuplicated={copy => {
+            // The copy is hidden and listed here; show it.
+            onSelect(copy.id);
+          }}
           onDeleted={() => {
-            closeOverlay();
             detailState.close();
             onSelect(null);
             window.setTimeout(() => searchRef.current?.focus(), 0);
@@ -567,8 +576,10 @@ const ItemCatalog: React.FC<ItemCatalogProps> = ({
 
 type ItemDetailActions = {
   onEdit: (item: Item) => void;
+  /** A concrete item is copied through the editor, so its copy can be changed before it is saved. */
   onDuplicate: (item: Item) => void;
-  onDelete: (item: Item) => void;
+  /** Reset to official, Duplicate or Delete: each opens its dialog. */
+  onProvenance: (kind: ProvenanceOverlay, item: Item) => void;
   /** Concrete items only: a family or group is given as one of its printings. */
   onGive: (item: Item) => void;
 };
@@ -594,17 +605,24 @@ const ItemDetail: React.FC<ItemDetailProps> = ({ mutationScope, selectedId, onSe
   // Hidden, deleted and missing items all read the same.
   if (!item) return <p className={browserStyles.status}>That item is not available.</p>;
 
-  const menuItems: ActionMenuItem[] = actions ? [
+  const shared = actions ? provenanceActions({
+    origin: item.origin,
+    open: kind => actions.onProvenance(kind, item),
+    // A concrete item is copied into the editor instead (below); a family or group by the dialog.
+    without: item.kind === "concrete" ? ["duplicate"] : [],
+  }) : null;
+  const menuItems: ActionMenuItem[] = actions && shared ? [
     { label: "Edit", icon: <MdEdit />, onSelect: () => actions.onEdit(item) },
-    // Settled for this editor: new definitions are concrete homebrew; families and groups are not duplicated.
     ...(item.kind === "concrete"
       ? [
         { label: "Give to character…", icon: <MdPersonAdd />, onSelect: () => actions.onGive(item) },
         { label: "Duplicate as homebrew", icon: <MdContentCopy />, onSelect: () => actions.onDuplicate(item) },
       ]
       : []),
+    ...shared.reset,
+    ...shared.duplicate,
     ...(visibilityActions ? visibilityActions(item) : []),
-    { label: "Delete…", icon: <MdDelete />, onSelect: () => actions.onDelete(item) },
+    ...shared.remove,
   ] : [];
 
   return (
@@ -613,39 +631,55 @@ const ItemDetail: React.FC<ItemDetailProps> = ({ mutationScope, selectedId, onSe
       viewer={viewer}
       onSelect={onSelect}
       headerAction={actions ? <ActionMenu label={`Actions for ${item.name}`} items={menuItems} /> : undefined}
-      notice={visibilityNotice?.(item)}
+      notice={(
+        <>
+          <ProvenanceNote origin={item.origin} source={item.source} />
+          {visibilityNotice?.(item)}
+        </>
+      )}
     />
   );
 };
 
-const DeleteItemDialog: React.FC<{ item: Item; mutationScope: ItemMutationScope; onClose: () => void; onDeleted: () => void }> = ({
-  item,
-  mutationScope,
-  onClose,
-  onDeleted,
-}) => {
-  const deleteItem = useDeleteItem();
+/** Reset, Duplicate and Delete for one item, wired to the item hooks. */
+const ItemProvenanceDialogs: React.FC<{
+  item: Item;
+  overlay: ProvenanceOverlay;
+  mutationScope: ItemMutationScope;
+  onClose: () => void;
+  onDuplicated: (copy: Item) => void;
+  onDeleted: () => void;
+}> = ({ item, overlay, mutationScope, onClose, onDuplicated, onDeleted }) => {
+  const reset = useResetItem();
+  const duplicate = useDuplicateItem();
+  const remove = useDeleteItem();
+  const { viewer } = mutationScope;
+  const adapter: ProvenanceAdapter = {
+    noun: "item",
+    name: item.name,
+    // The item in the shape of its write body; a specific's base link is the body's `baseItemId`.
+    current: { ...item, baseItemId: item.base?.id },
+    optionalKeys: ["page", "category", "attunementNote", "valueCp", "weightLb", "baseItemId"],
+    officialKey: OFFICIAL_KEYS.item(viewer, item.id),
+    loadOfficial: () => ItemApi.getOfficial(item.id, viewer.campaignId),
+    reset: () => reset.mutateAsync({ id: item.id, scope: mutationScope }),
+    duplicate: input => duplicate.mutateAsync({ id: item.id, input, scope: mutationScope }),
+    remove: async () => {
+      await remove.mutateAsync({ id: item.id, scope: mutationScope, shared: reachesOtherCampaigns(item.gm?.campaignIds) });
+    },
+    deleteNote: <>
+      Inventories that list it keep their rows.
+      {item.kind === "family" && " Its specific items leave the catalog with it."}
+    </>,
+  };
   return (
-    <Dialog isOpen onClose={onClose} title={`Delete ${item.name}?`}>
-      <div className={styles.confirm}>
-        <p>
-          {item.name} leaves the catalog for everyone. Inventories that list it keep their rows.
-          {item.kind === "family" && " Its specific items leave the catalog with it."}
-        </p>
-        {deleteItem.error && <p className={browserStyles.statusError} role="alert">{deleteItem.error.message}</p>}
-        <div className={browserStyles.actionRow}>
-          <button type="button" className={browserStyles.secondaryButton} onClick={onClose}>Cancel</button>
-          <button
-            type="button"
-            className={browserStyles.dangerButton}
-            disabled={deleteItem.isPending}
-            onClick={() => deleteItem.mutate({ id: item.id, scope: mutationScope, shared: reachesOtherCampaigns(item.gm?.campaignIds) }, { onSuccess: onDeleted })}
-          >
-            {deleteItem.isPending ? "Deleting…" : "Delete item"}
-          </button>
-        </div>
-      </div>
-    </Dialog>
+    <ProvenanceDialogs
+      overlay={overlay}
+      adapter={adapter}
+      onClose={onClose}
+      onDuplicated={copy => onDuplicated(copy as Item)}
+      onDeleted={onDeleted}
+    />
   );
 };
 

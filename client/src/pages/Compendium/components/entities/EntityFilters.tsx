@@ -11,6 +11,7 @@ import {
 import { MdStar, MdStarBorder } from "react-icons/md";
 import { BrowserToolbar } from "../browser/BrowserToolbar.js";
 import { SortSelect } from "../browser/SortSelect.js";
+import { OriginFilter } from "../provenance/OriginFilter.js";
 import browserStyles from "../browser/Browser.module.css";
 import styles from "./Entities.module.css";
 
@@ -48,6 +49,8 @@ export const EntityFilters: React.FC<EntityFiltersProps> = ({
     filters.creatureType !== "",
     filters.size !== "",
     filters.crMin !== "" || filters.crMax !== "",
+    filters.origin !== "",
+    filters.source !== "",
   ].filter(Boolean).length;
 
   return (
@@ -137,6 +140,13 @@ export const EntityFilters: React.FC<EntityFiltersProps> = ({
             {options.crs.map(cr => <option key={cr} value={cr}>CR {cr}</option>)}
           </select>
         </span>
+        <OriginFilter
+          origin={filters.origin}
+          onOriginChange={origin => update({ origin })}
+          source={filters.source}
+          onSourceChange={source => update({ source })}
+          sources={options.sources}
+        />
       </div>
     </BrowserToolbar>
   );

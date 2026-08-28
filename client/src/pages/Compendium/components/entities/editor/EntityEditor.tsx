@@ -20,7 +20,7 @@ import type { ItemViewer } from "../../../api/query/itemKeys.js";
 import { defaultPlacement, type CompendiumPlacement } from "shared/domain/compendiumScope.js";
 import { NARROW_BROWSER_QUERY } from "../../browser/BrowserLayout.js";
 import { SheetEditContext, type EditorBuffer } from "../../sheetEditor/SheetEditContext.js";
-import { ConfirmPrompt, SheetEditorToolbar, handleSheetEditorKeyDown, useSheetHistory } from "../../sheetEditor/SheetEditorToolbar.js";
+import { SheetEditorToolbar, handleSheetEditorKeyDown, useSheetHistory } from "../../sheetEditor/SheetEditorToolbar.js";
 import { firstIssueJump, type IssueJump, type PlacedIssue } from "../../sheetEditor/issues.js";
 import { useOpenEditor } from "../../sheetEditor/useOpenEditor.js";
 import { usePresentation, type SheetPresentation } from "../../sheetEditor/usePresentation.js";
@@ -37,7 +37,6 @@ import type { EntityDraft } from "./model/defaults.js";
 import { getAutoPassivePerception } from "./model/inference.js";
 import { isSharedFieldId, isSpellListId, placeIssues } from "./model/issueTargets.js";
 import { changedSettings } from "./model/settingsPatch.js";
-import styles from "./EntityEditor.module.css";
 
 type EntityEditorProps = {
   /** What the sheet renders under the draft: the loaded template, or a homebrew shell for a new one. */
@@ -149,7 +148,7 @@ type CheckedDraft =
 /** The request Save would send, checked by the shared validator. */
 const validateDraft = (state: EntityDraftState): CheckedDraft => {
   const write = getEntityDraftWrite(state);
-  if (state.target === "new" || state.mode === "copy") {
+  if (state.target === "new") {
     const result = validateDnD5eEntityWrite(createInput(write), "create", entityVocabulary());
     return result.ok ? { ok: true, create: true, value: result.value } : result;
   }
@@ -159,9 +158,9 @@ const validateDraft = (state: EntityDraftState): CheckedDraft => {
 
 /**
  * Edit mode for the Compendium sheet: the toolbar (changes, issues, Undo and Redo, Cancel, Save),
- * the copy or overwrite destination for imported entities, and the save rules. Save validates the whole
+ * and the save rules. An imported entity is edited in place (it becomes "Edited"; Reset restores it). Save validates the whole
  * draft first; an existing template is PUT without its settings, followed by a PATCH of only the
- * settings that changed. A new entity or a copy of an imported one is POSTed with its settings.
+ * settings that changed. A new entity is POSTed with its settings.
  */
 export const EntityEditor = forwardRef<EntityEditorHandle, EntityEditorProps>(function EntityEditor(
   { entity, state, onChange, saveProgress, onSaveProgress, buffer, children, viewer, placement, notice, actions, onCancel, onSaved },
@@ -227,11 +226,9 @@ export const EntityEditor = forwardRef<EntityEditorHandle, EntityEditorProps>(fu
       setJumpAfterRender(firstTarget(rejection.issues, getEntityDraftWrite(rejection.state), presentation));
     }
   }
-  const [confirming, setConfirming] = useState<"cancel" | "overwrite" | null>(null);
+  const [confirming, setConfirming] = useState<"cancel" | null>(null);
   const confirmRef = useRef<HTMLButtonElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
-  const overwriteRef = useRef<HTMLButtonElement>(null);
-  const copyInsteadRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (confirming) confirmRef.current?.focus();
@@ -339,7 +336,7 @@ export const EntityEditor = forwardRef<EntityEditorHandle, EntityEditorProps>(fu
         return;
       }
       const id = checked.id;
-      const signature = JSON.stringify({ data: checked.value, mode: current.mode });
+      const signature = JSON.stringify({ data: checked.value });
       let acknowledged = saveProgress.acknowledged;
       let saved: DnD5eEntityDetails;
       if (acknowledged?.id === id && acknowledged.signature === signature) {
@@ -394,21 +391,12 @@ export const EntityEditor = forwardRef<EntityEditorHandle, EntityEditorProps>(fu
   // An open editor may hold a first edit the draft has not seen yet, so Save stays available. A
   // live field's text that did not apply holds Save until it is fixed or reverted (Escape).
   const canSave = (state.dirty || activeId !== null || pendingLive.length > 0 || state.target === "new") && !saving && unapplied === 0;
-  // The destination of a save in flight cannot change under it.
-  const setMode = (mode: "copy" | "overwrite") => {
-    if (saving) return false;
-    dispatch({ type: "set-mode", mode });
-    return true;
-  };
-
   const dismissConfirm = () => {
-    const kind = confirming;
     setConfirming(null);
-    window.requestAnimationFrame(() => (kind === "cancel" ? cancelRef : overwriteRef).current?.focus());
+    window.requestAnimationFrame(() => cancelRef.current?.focus());
   };
 
   const name = entity.name;
-  const imported = entity.imported && state.target !== "new";
   const changes = state.history.past.length;
 
   return (
@@ -455,46 +443,10 @@ export const EntityEditor = forwardRef<EntityEditorHandle, EntityEditorProps>(fu
                   ? { name: write.name || name, onDiscard: onCancel, onKeep: dismissConfirm }
                   : null}
                 keepRef={confirmRef}
-                prompt={confirming === "overwrite" && (
-                  <ConfirmPrompt
-                    label={`Edit the imported ${name}?`}
-                    message={`Re-imports will skip ${name}, and the encounters that use it will change.`}
-                    confirmLabel="Edit the original"
-                    confirmDisabled={saving}
-                    onConfirm={() => {
-                      if (!setMode("overwrite")) return;
-                      setConfirming(null);
-                      window.requestAnimationFrame(() => copyInsteadRef.current?.focus());
-                    }}
-                    keepLabel="Keep saving a copy"
-                    onKeep={dismissConfirm}
-                    keepRef={confirmRef}
-                  />
-                )}
               >
                 {actions}
               </SheetEditorToolbar>
             </>
-          )}
-          saveDestination={imported && (
-            <span className={styles.destination} role="note" data-mode={state.mode}>
-              <span className={styles.visuallyHidden}>
-                {state.mode === "overwrite"
-                  ? `Saving changes the imported ${name} (${entity.source}) itself. Re-imports will skip it.`
-                  : `Saving creates a homebrew copy. The imported ${name} (${entity.source}) is unchanged.`}
-              </span>
-              {state.mode === "overwrite" ? (
-                <>
-                  <span aria-hidden="true">Saves over the original</span>
-                  <button ref={copyInsteadRef} type="button" disabled={saving} aria-label="Save as a copy instead" onClick={() => setMode("copy")}>Save as a copy</button>
-                </>
-              ) : (
-                <>
-                  <span aria-hidden="true">Saves as a homebrew copy</span>
-                  <button ref={overwriteRef} type="button" disabled={saving} aria-label="Edit the original instead" onClick={() => setConfirming("overwrite")}>Edit the original</button>
-                </>
-              )}
-            </span>
           )}
         >
           {children}

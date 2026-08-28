@@ -181,22 +181,6 @@ describe("entity draft", () => {
     expect(entityDraftReducer(branched, { type: "commit", patch: { ac: 10 } }).dirty).toBe(false);
   });
 
-  it("requires a destination action for overwrite and keeps the chosen destination across undo", () => {
-    const entity = { ...createDefaultEntity(), imported: true };
-    const initial = createEntityDraftState({ target: 17, entity });
-    expect(initial.mode).toBe("copy");
-    const overwrite = entityDraftReducer(initial, { type: "set-mode", mode: "overwrite" });
-    expect(overwrite.mode).toBe("overwrite");
-    expect(overwrite.dirty).toBe(false);
-    const edit = entityDraftReducer(overwrite, { type: "commit", patch: { name: "Watcher" } });
-    const copy = entityDraftReducer(edit, { type: "set-mode", mode: "copy" });
-    expect(entityDraftReducer(copy, { type: "undo" }).mode).toBe("copy");
-
-    const homebrew = createEntityDraftState({ target: 18, entity: createDefaultEntity() });
-    expect(entityDraftReducer(homebrew, { type: "set-mode", mode: "overwrite" }).mode).toBe("update");
-    expect(createEntityDraftState({ target: "new", entity }).mode).toBe("update");
-  });
-
   it.each(["creature", "npc", "pc"] as const)("creates a valid %s with the approved default stats", role => {
     const result = validateDnD5eEntityWrite(createDefaultEntity(role));
 

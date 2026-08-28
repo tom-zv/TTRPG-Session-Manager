@@ -1,4 +1,4 @@
-/* Edit mode of the entity sheet: the save destination and the settings strip. */
+/* Edit mode of the entity sheet: the settings strip. */
 
 .visuallyHidden {
   position: absolute;
@@ -18,44 +18,4 @@
   border: 1px solid var(--border-color);
   border-radius: var(--radius-sm);
   font-size: var(--fs-md);
-}
-
-/* Where a save goes: a quiet line of its own under the subtitle. Saving over an imported original
-   is the consequential choice, so that mode is tinted. */
-.destination {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-self: flex-start;
-  align-items: baseline;
-  gap: 0.15rem 0.5rem;
-  padding: 0.1rem 0.55rem;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--accent-secondary) 10%, transparent);
-  color: var(--text-secondary);
-  font-size: var(--fs-xs);
-  font-style: normal;
-}
-
-.destination[data-mode="overwrite"] {
-  background: color-mix(in srgb, var(--accent-warning) 14%, transparent);
-}
-
-.destination button {
-  min-height: 0;
-  padding: 0;
-  background: none;
-  color: var(--accent-secondary);
-  font: inherit;
-  text-decoration: underline;
-  text-underline-offset: 0.15em;
-}
-
-.destination button:focus-visible {
-  outline: 2px solid var(--focus-ring);
-}
-
-@media (pointer: coarse) {
-  .destination button {
-    min-height: 44px;
-  }
 }

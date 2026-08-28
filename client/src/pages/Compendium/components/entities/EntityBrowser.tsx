@@ -2,12 +2,19 @@ import React, { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMe
 import { defaultPlacement, type CompendiumPlacement } from "shared/domain/compendiumScope.js";
 import type { DnD5eEntityDetails, DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.js";
 import {
+  useDeleteDnD5eEntity,
   useDnD5eEntity,
   useDnD5eEntitySummaries,
+  useResetDnD5eEntity,
   useSetEntityCampaigns,
   useSetEntityVisibility,
 } from "src/pages/EncounterManager/api/dnd5e/entities/query/useDnD5eEntityQueries.js";
 import { MdContentCopy, MdEdit } from "react-icons/md";
+import DnD5eEntityApi from "src/pages/EncounterManager/api/dnd5e/entities/dnd5eEntityApi.js";
+import { OFFICIAL_KEYS } from "../../api/query/keys.js";
+import { originOf } from "../provenance/OriginBadge.js";
+import { ProvenanceNote } from "../provenance/ProvenanceNote.js";
+import { ProvenanceDialogs, provenanceActions, type ProvenanceOverlay } from "../provenance/provenanceActions.js";
 import { useCampaignList, useSelectedCampaign } from "src/app/contexts/CampaignSelectionContext.js";
 import { ActionMenu, type ActionMenuItem } from "../ActionMenu/ActionMenu.js";
 import { CampaignsDialog } from "../sheetEditor/CampaignsDialog.js";
@@ -104,8 +111,8 @@ const draftName = (slot: DraftSlot) => slot.state.draft.name.trim() || (slot.edi
 /** An entry of the previous campaign's list, without that campaign's visibility state. */
 const withoutGm = (summary: DnD5eEntitySummary): DnD5eEntitySummary => ({ ...summary, gm: undefined });
 
-/** Whether saving creates an entity: a new one, a duplicate, or a copy of an imported one. */
-const createsEntity = (slot: DraftSlot) => slot.edit.target === "new" || slot.state.mode === "copy";
+/** Whether saving creates an entity: a new one or a duplicate of a player character. */
+const createsEntity = (slot: DraftSlot) => slot.edit.target === "new";
 const isWorthKeepingEntity = (slot: DraftSlot) => isWorthKeeping(slot)
   || (createsEntity(slot) && JSON.stringify(slot.placement) !== JSON.stringify(defaultPlacement(slot.campaignId)));
 
@@ -220,7 +227,7 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
   }, [onEditEnd]);
 
   // The campaigns dialog belongs to the selection it was opened for.
-  const [overlay, setOverlay] = useState<DnD5eEntitySummary | null>(null);
+  const [overlay, setOverlay] = useState<{ kind: "campaigns" | ProvenanceOverlay; summary: DnD5eEntitySummary } | null>(null);
   const selectionScope = `${campaignId}:${selectedId}`;
   const [seenSelection, setSeenSelection] = useState(selectionScope);
   if (selectionScope !== seenSelection) {
@@ -233,7 +240,7 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
       gm: summary.gm,
       campaignId,
       change: change => visibility.mutate({ id: summary.templateId, change, viewer: scope.viewer }),
-      onCampaigns: () => setOverlay(summary),
+      onCampaigns: () => setOverlay({ kind: "campaigns", summary }),
     })
     : [];
   const visibilityNotice = (id: number) => (visibility.error && visibility.variables?.id === id
@@ -285,6 +292,7 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
 
   const detailProps = {
     selectedId, scope, onEdit, partyIds, visibilityActions, visibilityNotice, campaignName,
+    onProvenance: (kind: ProvenanceOverlay, summary: DnD5eEntitySummary) => setOverlay({ kind, summary }),
     canAuthor: !switching, isActive, sheetNavigation,
     onBuildOpen: selectedId === null ? undefined : () => {
       setSetupId(undefined);
@@ -298,7 +306,7 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
   let detail: React.ReactNode;
   if (slotShown) {
     const target = slot.edit.target;
-    const inventory = target !== "new" && slot.state.mode !== "copy" && hasInventory(slot.entity)
+    const inventory = target !== "new" && hasInventory(slot.entity)
       && <InventorySection entityId={target} scope={scope} canEdit />;
     const stored = target === "new" ? undefined : entities?.find(entity => entity.templateId === target);
     const storedActions = stored && !createsEntity(slot) ? visibilityActions(stored) : [];
@@ -440,14 +448,28 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
   return (
     <>
       {content}
-      {overlay && (
+      {overlay?.kind === "campaigns" && (
         <EntityCampaignsDialog
-          summary={overlay}
+          summary={overlay.summary}
           scope={scope}
           onClose={() => setOverlay(null)}
           onRemoved={() => {
             setOverlay(null);
-            if (slot?.edit.target === overlay.templateId) setSlot(null);
+            if (slot?.edit.target === overlay.summary.templateId) setSlot(null);
+            if (editing) onEditEnd(null);
+            detailState.close();
+            onSelect(null);
+          }}
+        />
+      )}
+      {overlay && overlay.kind !== "campaigns" && (
+        <EntityProvenanceDialogs
+          overlay={overlay.kind}
+          summary={overlay.summary}
+          scope={scope}
+          onClose={() => setOverlay(null)}
+          onDeleted={() => {
+            if (slot?.edit.target === overlay.summary.templateId) setSlot(null);
             if (editing) onEditEnd(null);
             detailState.close();
             onSelect(null);
@@ -455,6 +477,43 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
         />
       )}
     </>
+  );
+};
+
+/** Reset to official and Delete for one entity (a player character has neither), wired to the entity hooks. */
+const EntityProvenanceDialogs: React.FC<{
+  overlay: ProvenanceOverlay;
+  summary: DnD5eEntitySummary;
+  scope: ItemMutationScope;
+  onClose: () => void;
+  onDeleted: () => void;
+}> = ({ overlay, summary, scope, onClose, onDeleted }) => {
+  const { data: entity } = useDnD5eEntity(summary.templateId);
+  const reset = useResetDnD5eEntity();
+  const remove = useDeleteDnD5eEntity();
+  const { viewer } = scope;
+  return (
+    <ProvenanceDialogs
+      overlay={overlay}
+      onClose={onClose}
+      onDeleted={onDeleted}
+      adapter={{
+        noun: "entity",
+        name: summary.name,
+        current: entity ?? summary,
+        optionalKeys: [
+          "imageUrl", "creatureType", "typeTags", "cr", "hpFormula", "speeds", "saves", "skills",
+          "passivePerception", "languages", "legendaryHeader",
+        ],
+        officialKey: OFFICIAL_KEYS.entity(viewer, summary.templateId),
+        loadOfficial: () => DnD5eEntityApi.getOfficial(summary.templateId, viewer.campaignId),
+        reset: () => reset.mutateAsync({ id: summary.templateId, campaignId: viewer.campaignId }),
+        remove: async () => {
+          await remove.mutateAsync({ id: summary.templateId, campaignId: viewer.campaignId });
+        },
+        deleteNote: <>An entity in an encounter cannot be deleted; remove it from the encounter first.</>,
+      }}
+    />
   );
 };
 
@@ -490,6 +549,8 @@ type EntityDetailProps = {
   visibilityActions: (summary: DnD5eEntitySummary) => ActionMenuItem[];
   visibilityNotice: (id: number) => React.ReactNode;
   campaignName: (id: number) => string;
+  /** Opens Reset to official or Delete for the entity. */
+  onProvenance: (kind: ProvenanceOverlay, summary: DnD5eEntitySummary) => void;
   canAuthor: boolean;
   isActive: boolean;
   sheetNavigation: PcSheetNavigation;
@@ -500,7 +561,7 @@ type EntityDetailProps = {
 };
 
 const EntityDetail: React.FC<EntityDetailProps> = ({
-  summary, selectedId, scope, onEdit, partyIds, visibilityActions, visibilityNotice, campaignName, canAuthor, isActive,
+  summary, selectedId, scope, onEdit, partyIds, visibilityActions, visibilityNotice, campaignName, onProvenance, canAuthor, isActive,
   sheetNavigation, onBuildOpen, onBuildSetup, onBuildClose, flush,
 }) => {
   // Only a template in the index is loaded; an unknown ID shows a message instead of a failed request.
@@ -511,6 +572,12 @@ const EntityDetail: React.FC<EntityDetailProps> = ({
   if (error) return <p className={`${browserStyles.status} ${browserStyles.statusError}`} role="alert">{error.message}</p>;
   if (isLoading || !entity) return <p className={browserStyles.status}>Loading {summary.name}…</p>;
   const isPc = entity.role === "pc";
+  // A player character is reset, copied and removed through its sheet and party, not here.
+  const shared = provenanceActions({
+    origin: originOf(summary),
+    open: kind => onProvenance(kind, summary),
+    without: isPc ? ["reset", "duplicate", "delete"] : ["duplicate"],
+  });
   const headerAction = canAuthor && (
     <ActionMenu
       label={`Actions for ${entity.name}`}
@@ -520,7 +587,9 @@ const EntityDetail: React.FC<EntityDetailProps> = ({
           ? (onBuildOpen ? [{ label: "Edit build", icon: <MdEdit />, onSelect: onBuildOpen }] : [])
           : [{ label: "Edit", icon: <MdEdit />, onSelect: () => onEdit({ target: entity.templateId, from: null }) }]),
         { label: "Duplicate", icon: <MdContentCopy />, onSelect: () => onEdit({ target: "new", from: entity.templateId }) },
+        ...shared.reset,
         ...visibilityActions(summary),
+        ...shared.remove,
       ]}
     />
   );
@@ -528,6 +597,7 @@ const EntityDetail: React.FC<EntityDetailProps> = ({
   const scopeLine = summary.gm ? itemScopeLine({ ...summary.gm, hiddenByFamily: false }, campaignName) : null;
   const notice = (
     <>
+      <ProvenanceNote origin={originOf(summary)} source={summary.source} />
       {scopeLine && <p className={styles.visibility} role="status">{scopeLine}</p>}
       {visibilityNotice(summary.templateId)}
     </>

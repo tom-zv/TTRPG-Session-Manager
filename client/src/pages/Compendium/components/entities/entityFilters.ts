@@ -1,4 +1,5 @@
 import type { DnD5eEntitySize, DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.js";
+import { originOf, type RecordOrigin } from "../provenance/OriginBadge.js";
 
 /**
  * The GM's entity views. PCs are every player character, in the party or not (the list marks party
@@ -29,6 +30,8 @@ export type EntityFilterState = {
   /** Inclusive CR bounds, as CR strings from the index ("1/4", "5"); "" means no bound. */
   crMin: string;
   crMax: string;
+  origin: RecordOrigin | "";
+  source: string;
 };
 
 export const EMPTY_ENTITY_FILTERS: EntityFilterState = {
@@ -38,6 +41,8 @@ export const EMPTY_ENTITY_FILTERS: EntityFilterState = {
   size: "",
   crMin: "",
   crMax: "",
+  origin: "",
+  source: "",
 };
 
 const SIZE_ORDER: readonly DnD5eEntitySize[] = ["tiny", "small", "medium", "large", "huge", "gargantuan"];
@@ -76,6 +81,8 @@ export function filterEntities(entities: readonly DnD5eEntitySummary[], filters:
     if (search && !entity.name.toLowerCase().includes(search)) return false;
     if (filters.creatureType && entity.creatureType?.toLowerCase() !== filters.creatureType.toLowerCase()) return false;
     if (filters.size && entity.size !== filters.size) return false;
+    if (filters.origin && originOf(entity) !== filters.origin) return false;
+    if (filters.source && entity.source !== filters.source) return false;
     if (crBounded) {
       const cr = parseCr(entity.cr);
       if (cr === null) return false;
@@ -116,14 +123,16 @@ export function sortEntities(entities: readonly DnD5eEntitySummary[], sort: Enti
   }
 }
 
-export type EntityFilterOptions = { creatureTypes: string[]; sizes: DnD5eEntitySize[]; crs: string[] };
+export type EntityFilterOptions = { creatureTypes: string[]; sizes: DnD5eEntitySize[]; crs: string[]; sources: string[] };
 
 /** Filter choices from the loaded index: creature types by name, sizes small to large, CRs by value. */
 export function collectEntityFilterOptions(entities: readonly DnD5eEntitySummary[]): EntityFilterOptions {
   const creatureTypes = new Map<string, string>();
   const sizes = new Set<DnD5eEntitySize>();
   const crs = new Map<number, string>();
+  const sources = new Set<string>();
   for (const entity of entities) {
+    if (entity.source) sources.add(entity.source);
     const type = entity.creatureType?.trim();
     if (type && !creatureTypes.has(type.toLowerCase())) creatureTypes.set(type.toLowerCase(), type);
     sizes.add(entity.size);
@@ -134,6 +143,7 @@ export function collectEntityFilterOptions(entities: readonly DnD5eEntitySummary
     creatureTypes: [...creatureTypes.values()].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" })),
     sizes: SIZE_ORDER.filter(size => sizes.has(size)),
     crs: [...crs.entries()].sort(([a], [b]) => a - b).map(([, label]) => label),
+    sources: [...sources].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" })),
   };
 }
 
@@ -143,4 +153,6 @@ export const hasActiveEntityFilters = (filters: EntityFilterState): boolean =>
   filters.creatureType !== "" ||
   filters.size !== "" ||
   filters.crMin !== "" ||
-  filters.crMax !== "";
+  filters.crMax !== "" ||
+  filters.origin !== "" ||
+  filters.source !== "";

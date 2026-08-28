@@ -1,6 +1,6 @@
 import { keepPreviousData, useQuery, useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import DnD5eEntityApi from '../dnd5eEntityApi.js';
-import type { CreateEntityRequest, UpdateEntityRequest } from 'shared/domain/encounters/dnd5e/entityValidation.js';
+import type { CreateEntityRequest, DuplicateEntityBody, UpdateEntityRequest } from 'shared/domain/encounters/dnd5e/entityValidation.js';
 import type { CompendiumCampaigns, CompendiumPlacement, CompendiumVisibilityInput } from 'shared/domain/compendiumScope.js';
 import type { EntitySettings } from 'shared/domain/encounters/dnd5e/settings.js';
 import { useAuth } from 'src/app/contexts/AuthContext.js';
@@ -8,6 +8,7 @@ import type { ItemViewer } from 'src/pages/Compendium/api/query/itemKeys.js';
 import { ENTITY_KEYS } from './keys.js';
 import { SPELL_KEYS } from 'src/pages/Compendium/api/query/keys.js';
 import { refreshSources } from 'src/pages/Compendium/api/query/useLibrary.js';
+import { ENTITY_CATALOG_KEYS } from 'src/pages/Compendium/api/query/entityCatalogKeys.js';
 import { entityTemplateQuery } from '../../../../services/dnd5e/entityTemplateLoader.js';
 import {
   addCreatedSummary,
@@ -80,6 +81,39 @@ export function usePatchDnD5eEntitySettings() {
   });
 }
 
+/** Restores the upstream version and clears the edited mark. */
+export function useResetDnD5eEntity() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, campaignId }: { id: number; campaignId: number | null }) => DnD5eEntityApi.resetEntity(id, campaignId),
+    onSuccess: entity => {
+      updateTemplateCache(queryClient, entity);
+      void queryClient.invalidateQueries({ queryKey: SPELL_KEYS.casterLists() });
+      void queryClient.invalidateQueries({ queryKey: ENTITY_CATALOG_KEYS.all });
+      void refreshSources(queryClient);
+    },
+  });
+}
+
+/** A homebrew copy: stored like a created entity, in the campaign it was made in. */
+export function useDuplicateDnD5eEntity() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, body, viewer }: { id: number; body: DuplicateEntityBody; viewer: ItemViewer }) =>
+      DnD5eEntityApi.duplicateEntity(id, body, viewer.campaignId),
+    onSuccess: (data, { viewer }) => {
+      updateTemplateCache(queryClient, data.entity);
+      addCreatedSummary(queryClient, viewer, data.summary);
+      void queryClient.invalidateQueries({ queryKey: SPELL_KEYS.casterLists() });
+      void refreshSources(queryClient);
+    },
+  });
+}
+
+/**
+ * A soft delete: the entity leaves every cached list (the GM's summaries, a player's catalog) and
+ * its template and sheet reads are dropped, since a deleted entity answers 404 everywhere.
+ */
 export function useDeleteDnD5eEntity() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -88,6 +122,7 @@ export function useDeleteDnD5eEntity() {
       removeTemplateCache(queryClient, id);
       void queryClient.invalidateQueries({ queryKey: SPELL_KEYS.casterLists() });
       void refreshSources(queryClient);
+      void queryClient.invalidateQueries({ queryKey: ENTITY_CATALOG_KEYS.all });
     },
   });
 }

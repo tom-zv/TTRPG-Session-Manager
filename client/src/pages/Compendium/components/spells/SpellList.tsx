@@ -2,6 +2,7 @@ import React from "react";
 import type { SpellSummary } from "shared/domain/dnd5e/spell.js";
 import { Badge } from "src/components/Badge/Badge.js";
 import { BrowserList, type SelectVia } from "../browser/BrowserList.js";
+import { OriginBadge } from "../provenance/OriginBadge.js";
 import { capitalize, formatSpellLevelShort } from "./spellFilters.js";
 import browserStyles from "../browser/Browser.module.css";
 import styles from "./SpellBrowser.module.css";
@@ -20,6 +21,7 @@ const renderSpellRow = (spell: SpellSummary) => (
   <>
     <span className={browserStyles.rowName}>
       {spell.name}
+      {spell.origin && <OriginBadge origin={spell.origin} />}
       {spell.concentration && <abbr className={styles.badge} title="Concentration">C</abbr>}
       {spell.ritual && <abbr className={styles.badge} title="Ritual">R</abbr>}
       {spell.gm?.campaignIds !== undefined && <Badge appearance="outline">Some campaigns</Badge>}

@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type {
-  PcCatalogCreateInput, PcCatalogOptionInput, PcCatalogQuery, PcCatalogVisibilityInput,
+  PcCatalogCreateInput, PcCatalogDuplicateInput, PcCatalogOptionInput, PcCatalogQuery, PcCatalogVisibilityInput,
 } from "shared/DTO/pcCatalog/types.js";
+import type { CompendiumCampaigns } from "shared/domain/compendiumScope.js";
 import { PcCatalogApi } from "../pcCatalogApi.js";
 import type { ItemMutationScope } from "./itemCache.js";
 import { canReadItems, ITEM_KEYS, type ItemViewer } from "./itemKeys.js";
@@ -76,6 +77,59 @@ export function useSetPcCatalogVisibility() {
   return useMutation({
     mutationFn: ({ scope, id, input }: { scope: ItemMutationScope; id: number; input: PcCatalogVisibilityInput }) =>
       PcCatalogApi.setVisibility(scope.viewer.campaignId, id, input),
+    onSuccess: (_answer, { scope }) => refreshCatalog(queryClient, scope),
+  });
+}
+
+/** Restores the official version of an edited option; links, campaigns and visibility stay. */
+export function useResetPcCatalogOption() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ scope, id }: { scope: ItemMutationScope; id: number }) => PcCatalogApi.reset(scope.viewer.campaignId, id),
+    onSuccess: (_answer, { scope }) => refreshCatalog(queryClient, scope),
+  });
+}
+
+/** A homebrew copy of the option, under the same parent. */
+export function useDuplicatePcCatalogOption() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ scope, id, input }: { scope: ItemMutationScope; id: number; input: PcCatalogDuplicateInput }) =>
+      PcCatalogApi.duplicate(scope.viewer.campaignId, id, input),
+    onSuccess: (_answer, { scope }) => refreshCatalog(queryClient, scope),
+  });
+}
+
+/**
+ * A soft delete. Without `cascade` the server refuses while live options belong to the option and
+ * the call rejects with `PcCatalogDependantsError`; sheets drop the deleted options from their lookups.
+ */
+export function useDeletePcCatalogOption() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ scope, id, cascade }: { scope: ItemMutationScope; id: number; cascade: boolean }) =>
+      PcCatalogApi.remove(scope.viewer.campaignId, id, cascade),
+    onSuccess: (_answer, { scope }) => refreshCatalog(queryClient, scope),
+  });
+}
+
+/** The campaigns an option is in now (GM). Read when "Available in…" opens, so it never shows a stale list. */
+export function usePcCatalogCampaigns(viewer: ItemViewer | null, id: number | null) {
+  return useQuery({
+    queryKey: readable(viewer) && id !== null ? [...PC_CATALOG_KEYS.viewer(viewer), "campaigns", id] : PC_CATALOG_KEYS.none(),
+    queryFn: ({ signal }) => PcCatalogApi.campaigns(viewer?.campaignId ?? null, id ?? 0, signal),
+    enabled: readable(viewer) && id !== null,
+    staleTime: 0,
+    gcTime: 0,
+  });
+}
+
+/** Every campaign (null) or only the listed ones; the answer's option is null once this campaign no longer has it. */
+export function useSetPcCatalogCampaigns() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ scope, id, campaignIds }: { scope: ItemMutationScope; id: number; campaignIds: CompendiumCampaigns }) =>
+      PcCatalogApi.setCampaigns(scope.viewer.campaignId, id, campaignIds),
     onSuccess: (_answer, { scope }) => refreshCatalog(queryClient, scope),
   });
 }

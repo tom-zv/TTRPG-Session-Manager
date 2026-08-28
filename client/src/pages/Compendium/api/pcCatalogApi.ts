@@ -1,7 +1,9 @@
 import type {
-  PcCatalogCreateInput, PcCatalogOptionDetail, PcCatalogOptionInput, PcCatalogPage, PcCatalogQuery,
+  PcCatalogCampaigns, PcCatalogCampaignsResult, PcCatalogCreateInput, PcCatalogDeleteConflict, PcCatalogDuplicateInput,
+  PcCatalogOptionAuthoring, PcCatalogOptionDetail, PcCatalogOptionInput, PcCatalogPage, PcCatalogQuery,
   PcCatalogVisibilityInput,
 } from "shared/DTO/pcCatalog/types.js";
+import type { CompendiumCampaigns } from "shared/domain/compendiumScope.js";
 import { authenticatedJsonHeaders } from "src/api/requestHeaders.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
 import { WriteValidationError, writeFailure } from "src/api/writeFailure.js";
@@ -13,9 +15,17 @@ export class PcCatalogHttpError extends Error {
   }
 }
 
+/** A delete the server refused because live options belong to this one. */
+export class PcCatalogDependantsError extends Error {
+  constructor(readonly count: number) {
+    super(`${count} other options belong to this one.`);
+    this.name = "PcCatalogDependantsError";
+  }
+}
+
 const root = "/api/dnd5e/pc-options";
 
-function url(path: string, query: PcCatalogQuery): string {
+function url(path: string, query: PcCatalogQuery & { cascade?: 1 }): string {
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(query)) {
     if (value !== undefined) params.set(key, String(value));
@@ -25,7 +35,7 @@ function url(path: string, query: PcCatalogQuery): string {
 }
 
 async function request<T>(path: string, query: PcCatalogQuery, options: {
-  method?: "GET" | "POST" | "PUT";
+  method?: "GET" | "POST" | "PUT" | "DELETE";
   body?: unknown;
   signal?: AbortSignal;
 } = {}): Promise<T | null> {
@@ -62,4 +72,35 @@ export const PcCatalogApi = {
     write<PcCatalogOptionDetail>(`/${id}`, campaignId, "PUT", input),
   setVisibility: (campaignId: number | null, id: number, input: PcCatalogVisibilityInput) =>
     write<PcCatalogOptionDetail>(`/${id}/visibility`, campaignId, "PUT", input),
+  /** GM: the official version in the write shape; fails (409) for a homebrew option. */
+  async official(campaignId: number | null, id: number, signal?: AbortSignal): Promise<PcCatalogOptionAuthoring> {
+    const response = await fetch(url(`/${id}/official`, campaignId === null ? {} : { campaignId }), {
+      headers: authenticatedJsonHeaders(), credentials: "include", signal,
+    });
+    if (!response.ok) throw new PcCatalogHttpError((await writeFailure(response, "Failed to load the official option")).message, response.status);
+    return await response.json() as PcCatalogOptionAuthoring;
+  },
+  /** GM: restores the official version; answers the option. */
+  reset: (campaignId: number | null, id: number) => write<PcCatalogOptionDetail>(`/${id}/reset`, campaignId, "POST", {}),
+  duplicate: (campaignId: number | null, id: number, input: PcCatalogDuplicateInput) =>
+    write<PcCatalogOptionDetail>(`/${id}/duplicate`, campaignId, "POST", input),
+  /** GM: soft delete. Without `cascade` the server refuses while other options belong to this one and says how many. */
+  async remove(campaignId: number | null, id: number, cascade: boolean): Promise<void> {
+    const response = await fetch(url(`/${id}`, { ...(campaignId === null ? {} : { campaignId }), ...(cascade ? { cascade: 1 } : {}) }), {
+      method: "DELETE", headers: authenticatedJsonHeaders(), credentials: "include",
+    });
+    if (response.ok) return;
+    const body: unknown = await response.clone().json().catch(() => ({}));
+    const details = typeof body === "object" && body !== null ? (body as { details?: Partial<PcCatalogDeleteConflict> }).details : undefined;
+    if (response.status === 409 && typeof details?.descendants === "number") throw new PcCatalogDependantsError(details.descendants);
+    throw new PcCatalogHttpError((await writeFailure(response, "Failed to delete the option")).message, response.status);
+  },
+  async campaigns(campaignId: number | null, id: number, signal?: AbortSignal): Promise<PcCatalogCampaigns> {
+    const answer = await request<PcCatalogCampaigns>(`/${id}/campaigns`, campaignId === null ? {} : { campaignId }, { signal });
+    if (answer === null) throw new Error("This option is no longer available.");
+    return answer;
+  },
+  /** GM: every campaign (null) or only the listed ones; `option` is null once the read's campaign no longer has it. */
+  setCampaigns: (campaignId: number | null, id: number, campaignIds: CompendiumCampaigns) =>
+    write<PcCatalogCampaignsResult>(`/${id}/campaigns`, campaignId, "PUT", { campaignIds }),
 };

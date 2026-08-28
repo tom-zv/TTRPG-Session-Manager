@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { SpellSummary } from "shared/domain/dnd5e/spell.js";
-import { EMPTY_SPELL_FILTERS, filterSpells, sortSpells } from "./spellFilters.js";
+import { EMPTY_SPELL_FILTERS, collectSpellFilterOptions, filterSpells, hasActiveSpellFilters, sortSpells } from "./spellFilters.js";
 
 const spell = (overrides: Partial<SpellSummary>): SpellSummary => ({
   id: 1,
@@ -41,3 +41,27 @@ describe("spell filters", () => {
     expect(names(sortSpells([fireball, shield, alarm, fireBolt], "level"))).toEqual(["Fire Bolt", "Alarm", "Shield", "Fireball"]);
   });
 });
+
+describe("spell origin and source filters", () => {
+  const official = spell({ id: 10, name: "Cure Wounds", source: "XPHB", origin: "imported" });
+  const edited = spell({ id: 11, name: "Fireball", source: "XPHB", origin: "edited" });
+  const mine = spell({ id: 12, name: "Table Blast", source: "homebrew", origin: "homebrew" });
+  const index = [official, edited, mine];
+
+  test("the origin filter keeps spells of that origin only", () => {
+    expect(names(filterSpells(index, { ...EMPTY_SPELL_FILTERS, origin: "edited" }))).toEqual(["Fireball"]);
+    expect(names(filterSpells(index, { ...EMPTY_SPELL_FILTERS, origin: "homebrew" }))).toEqual(["Table Blast"]);
+  });
+
+  test("origin and source combine, and either counts as an active filter", () => {
+    expect(names(filterSpells(index, { ...EMPTY_SPELL_FILTERS, origin: "imported", source: "XPHB" }))).toEqual(["Cure Wounds"]);
+    expect(filterSpells(index, { ...EMPTY_SPELL_FILTERS, origin: "homebrew", source: "XPHB" })).toEqual([]);
+    expect(hasActiveSpellFilters({ ...EMPTY_SPELL_FILTERS, source: "XPHB" })).toBe(true);
+    expect(hasActiveSpellFilters(EMPTY_SPELL_FILTERS)).toBe(false);
+  });
+
+  test("the source choices are the distinct sources, in order", () => {
+    expect(collectSpellFilterOptions(index).sources).toEqual(["homebrew", "XPHB"]);
+  });
+});
+

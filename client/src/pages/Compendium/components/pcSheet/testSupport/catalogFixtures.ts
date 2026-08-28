@@ -207,6 +207,7 @@ export function createFakeCatalog({ gm = false, campaignId = 1, options = catalo
         // The source column's default MySQL collation ignores case (step 04's SQL equality).
         && (!query.source || row.source.toLowerCase() === query.source.toLowerCase())
         && (query.level === undefined || row.level === query.level)
+        && (!query.origin || row.origin === query.origin)
         && (!query.family || row.families?.includes(query.family))
         && (query.parentId === undefined || row.parent?.id === query.parentId),
       ).sort((a, b) => a.name.localeCompare(b.name) || a.id - b.id);

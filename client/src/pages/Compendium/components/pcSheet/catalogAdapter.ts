@@ -1,7 +1,9 @@
 import { createContext, useContext } from "react";
 import type {
-  PcCatalogCreateInput, PcCatalogOptionDetail, PcCatalogOptionInput, PcCatalogPage, PcCatalogQuery,
+  PcCatalogCreateInput, PcCatalogDuplicateInput, PcCatalogOptionAuthoring, PcCatalogOptionDetail, PcCatalogOptionInput,
+  PcCatalogPage, PcCatalogQuery,
 } from "shared/DTO/pcCatalog/types.js";
+import type { CompendiumCampaigns } from "shared/domain/compendiumScope.js";
 import type { Spell, SpellSummary } from "shared/domain/dnd5e/spell.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
 
@@ -37,6 +39,24 @@ export type PcSpellSearch = {
 };
 
 /**
+ * The GM's lifecycle actions on a stored option: reset to official, duplicate, delete and campaign
+ * placement. Every member rejects with the server's message on failure.
+ */
+export type PcCatalogLifecycle = {
+  /** The query key of an option's official read, so the Reset dialog reads it fresh. */
+  officialKey: (id: number) => readonly unknown[];
+  /** The official version in the write shape; rejects for a homebrew option. */
+  official: (id: number) => Promise<PcCatalogOptionAuthoring>;
+  reset: (id: number) => Promise<PcCatalogOptionDetail>;
+  duplicate: (id: number, input: PcCatalogDuplicateInput) => Promise<PcCatalogOptionDetail>;
+  /** Rejects with `DependantsError` while live options belong to this one and `cascade` is off. */
+  remove: (id: number, cascade: boolean) => Promise<void>;
+  campaigns: (id: number) => Promise<CompendiumCampaigns>;
+  /** `inCampaign` false: the read's campaign no longer has the option. */
+  setCampaigns: (id: number, campaignIds: CompendiumCampaigns) => Promise<{ inCampaign: boolean }>;
+};
+
+/**
  * Catalog seam for the Features lookup, option authoring and spell pickers (surfaces U9). Step 08
  * implements it over React Query; hosts (10, 11) provide it. Components never import query modules.
  *
@@ -60,6 +80,8 @@ export type PcCatalogAdapter = {
   update: (id: number, input: PcCatalogOptionInput) => Promise<PcCatalogWriteOutcome>;
   /** GM: hide or show any row. Hosts refresh every catalog read for the campaign afterwards. */
   setVisibility: (id: number, hidden: boolean) => Promise<PcCatalogWriteOutcome>;
+  /** GM, standalone Compendium library: reset, duplicate, delete and campaigns. Absent where the host offers none. */
+  lifecycle?: PcCatalogLifecycle;
 };
 
 export const PcCatalogAdapterContext = createContext<PcCatalogAdapter | null>(null);

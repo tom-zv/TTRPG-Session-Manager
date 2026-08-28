@@ -2,6 +2,8 @@ import EntityApi from "../../entityApi.js";
 import type {
   CreateEntityRequest,
   CreateEntityResponse,
+  DuplicateEntityBody,
+  EntityOfficialResult,
   EntityScopeResult,
   UpdateEntityRequest,
 } from "shared/domain/encounters/dnd5e/entityValidation.js";
@@ -9,6 +11,10 @@ import type { CompendiumCampaigns, CompendiumPlacement, CompendiumVisibilityInpu
 import type { DnD5eEntityDetails, DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.js";
 import type { EntitySettings } from "shared/domain/encounters/dnd5e/settings.js";
 import { authenticatedJsonHeaders } from "src/api/requestHeaders.js";
+import { writeFailure } from "src/api/writeFailure.js";
+
+/** Compendium reads and GM writes name the campaign they are in; none is a GM's library read. */
+const inCampaign = (campaignId: number | null) => campaignId === null ? "" : `?campaignId=${campaignId}`;
 
 /**
  * API wrapper for DnD5e specific entity operations
@@ -77,6 +83,40 @@ export class DnD5eEntityApi {
     campaignId: number | null
   ): Promise<DnD5eEntityDetails> {
     return EntityApi.updateEntity('dnd5e', id, updateData, campaignId);
+  }
+
+  /** GM: the upstream version as the PUT body takes it; fails for a homebrew entity. */
+  static async getOfficial(id: number, campaignId: number | null, signal?: AbortSignal): Promise<EntityOfficialResult["official"]> {
+    const response = await fetch(`/api/dnd5e/entities/${id}/official${inCampaign(campaignId)}`, {
+      headers: authenticatedJsonHeaders(),
+      credentials: "include",
+      signal,
+    });
+    if (!response.ok) throw await writeFailure(response, "Failed to load the official entity");
+    return ((await response.json()) as EntityOfficialResult).official;
+  }
+
+  /** GM: restores the upstream version and clears the edited mark; answers the entity. */
+  static async resetEntity(id: number, campaignId: number | null): Promise<DnD5eEntityDetails> {
+    const response = await fetch(`/api/dnd5e/entities/${id}/reset${inCampaign(campaignId)}`, {
+      method: "POST",
+      headers: authenticatedJsonHeaders(),
+      credentials: "include",
+    });
+    if (!response.ok) throw await writeFailure(response, "Failed to reset the entity");
+    return ((await response.json()) as { entity: DnD5eEntityDetails }).entity;
+  }
+
+  /** GM: a homebrew copy (not for player characters), hidden, listed in the campaign read. */
+  static async duplicateEntity(id: number, body: DuplicateEntityBody, campaignId: number | null): Promise<CreateEntityResponse> {
+    const response = await fetch(`/api/dnd5e/entities/${id}/duplicate${inCampaign(campaignId)}`, {
+      method: "POST",
+      headers: authenticatedJsonHeaders(),
+      credentials: "include",
+      body: JSON.stringify(body),
+    });
+    if (!response.ok) throw await writeFailure(response, "Failed to duplicate the entity");
+    return await response.json() as CreateEntityResponse;
   }
 
   static async deleteEntity(id: number, campaignId: number | null): Promise<boolean> {

@@ -1,12 +1,22 @@
-import { useContext, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   PC_CATALOG_KINDS, type PcCatalogChoice, type PcCatalogKind, type PcCatalogOptionDetail, type PcCatalogOptionIdentity,
-  type PcCatalogOptionSummary, type PcCatalogQuery,
+  type PcCatalogOptionSummary, type PcCatalogOrigin, type PcCatalogQuery,
 } from "shared/DTO/pcCatalog/types.js";
 import type { PcFeatureId, PcSheet } from "shared/DTO/pcSheets/types.js";
+import { useAsyncAction } from "../../provenance/useAsyncAction.js";
 import { Badge } from "src/components/Badge/Badge.js";
 import { Button } from "src/components/Button/Button.js";
+import type { CompendiumCampaigns } from "shared/domain/compendiumScope.js";
+import { MdGroups } from "react-icons/md";
+import Dialog from "src/components/Dialog/Dialog.js";
+import { ActionMenu } from "../../ActionMenu/ActionMenu.js";
 import { BrowserToolbar } from "../../browser/BrowserToolbar.js";
+import { OriginBadge } from "../../provenance/OriginBadge.js";
+import { OriginFilter } from "../../provenance/OriginFilter.js";
+import { ProvenanceNote } from "../../provenance/ProvenanceNote.js";
+import { ProvenanceDialogs, provenanceActions, type ProvenanceOverlay } from "../../provenance/provenanceActions.js";
+import { CampaignsDialog } from "../../sheetEditor/CampaignsDialog.js";
 import { PcSheetAdapterContext } from "../adapter.js";
 import { usePcCatalogAdapter, type PcCatalogAdapter } from "../catalogAdapter.js";
 import type { PcSheetLayout } from "../usePcSheetLayout.js";
@@ -91,6 +101,7 @@ export function OptionPreview({ detail, fixedKind, onOpenReference }: {
         <h4 id={headingId} className={styles.detailName}>{detail.name}</h4>
         <span className={styles.muted}>{formatOptionMeta(detail, fixedKind)}{detail.page !== undefined ? `, page ${detail.page}` : ""}</span>
       </header>
+      <ProvenanceNote origin={detail.origin} source={detail.source} />
       {detail.prerequisiteText && <p className={styles.guidance}>Prerequisite (guidance, not enforced): {detail.prerequisiteText}</p>}
       {detail.sections.map((section, index) => (
         <p key={index}>{section.title && <strong>{section.title}. </strong>}{section.text}</p>
@@ -151,11 +162,90 @@ function HideShowButton({ catalog, id, hidden, name }: { catalog: PcCatalogAdapt
   );
 }
 
+/** The GM's reset, duplicate, delete and campaigns for one stored option, through the host's lifecycle. */
+function OptionLifecycleMenu({ catalog, detail, onOpen, onGone }: {
+  catalog: PcCatalogAdapter; detail: PcCatalogOptionDetail; onOpen: (id: number) => void; onGone: () => void;
+}) {
+  const [overlay, setOverlay] = useState<ProvenanceOverlay | "campaigns" | null>(null);
+  const lifecycle = catalog.lifecycle;
+  if (!lifecycle) return null;
+  const shared = provenanceActions({ origin: detail.origin, open: setOverlay });
+  return (
+    <>
+      <ActionMenu
+        label={`Actions for ${detail.name}`}
+        items={[
+          ...shared.reset,
+          ...shared.duplicate,
+          { label: "Available in…", icon: <MdGroups />, onSelect: () => setOverlay("campaigns") },
+          ...shared.remove,
+        ]}
+      />
+      {overlay === "campaigns" ? (
+        <OptionCampaignsDialog name={detail.name} id={detail.id} lifecycle={lifecycle} onClose={() => setOverlay(null)} onGone={() => { setOverlay(null); onGone(); }} />
+      ) : (
+        <ProvenanceDialogs
+          overlay={overlay}
+          onClose={() => setOverlay(null)}
+          onDuplicated={copy => onOpen((copy as PcCatalogOptionDetail).id)}
+          onDeleted={onGone}
+          adapter={{
+            noun: "option",
+            name: detail.name,
+            current: detail.authoring ?? detail,
+            optionalKeys: ["edition", "level", "families", "prerequisiteText", "prerequisites", "parentId", "page"],
+            officialKey: lifecycle.officialKey(detail.id),
+            loadOfficial: () => lifecycle.official(detail.id),
+            reset: () => lifecycle.reset(detail.id),
+            duplicate: input => lifecycle.duplicate(detail.id, input),
+            remove: ({ cascade }) => lifecycle.remove(detail.id, cascade),
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+/** "Available in…" for an option: reads its campaigns when opened, so the list is never stale. */
+function OptionCampaignsDialog({ name, id, lifecycle, onClose, onGone }: {
+  name: string; id: number; lifecycle: NonNullable<PcCatalogAdapter["lifecycle"]>; onClose: () => void; onGone: () => void;
+}) {
+  const [initial, setInitial] = useState<{ value: CompendiumCampaigns } | { error: string } | null>(null);
+  const action = useAsyncAction();
+  useEffect(() => {
+    let current = true;
+    lifecycle.campaigns(id).then(
+      value => { if (current) setInitial({ value }); },
+      (error: unknown) => { if (current) setInitial({ error: error instanceof Error ? error.message : "Could not read the campaigns." }); },
+    );
+    return () => { current = false; };
+  }, [lifecycle, id]);
+  if (initial === null || "error" in initial) {
+    return (
+      <Dialog isOpen onClose={onClose} title={`Campaigns for ${name}`}>
+        <p role={initial ? "alert" : "status"}>{initial ? initial.error : "Reading the campaigns…"}</p>
+      </Dialog>
+    );
+  }
+  return (
+    <CampaignsDialog
+      name={name}
+      initial={initial.value}
+      pending={action.pending}
+      error={action.error}
+      onClose={onClose}
+      onSave={campaignIds => void action.run(() => lifecycle.setCampaigns(id, campaignIds)).then(result => {
+        if (result.ok) { if (result.answer.inCampaign) onClose(); else onGone(); }
+      })}
+    />
+  );
+}
+
 type Pane = { kind: "preview" } | { kind: "acquire" } | { kind: "author"; mode: OptionAuthoringMode };
 
-function DetailPane({ catalog, id, row, fixedKind, pane, setPane, onOpen, onPick, pickLabel, canAcquire, onAcquired }: {
+function DetailPane({ catalog, id, row, fixedKind, pane, setPane, onOpen, onGone, onPick, pickLabel, canAcquire, onAcquired }: {
   catalog: PcCatalogAdapter; id: number; row?: PcCatalogOptionSummary; fixedKind?: PcCatalogKind; pane: Pane; setPane: (pane: Pane) => void;
-  onOpen: (id: number) => void; onPick?: (option: PcCatalogOptionDetail) => void; pickLabel: string;
+  onOpen: (id: number) => void; onGone: () => void; onPick?: (option: PcCatalogOptionDetail) => void; pickLabel: string;
   canAcquire: boolean; onAcquired: (featureId: PcFeatureId) => void;
 }) {
   const load = catalog.useDetail(id);
@@ -192,12 +282,12 @@ function DetailPane({ catalog, id, row, fixedKind, pane, setPane, onOpen, onPick
         )}
         {catalog.canAuthor && !onPick && (
           <>
-            {/* An imported option is never changed: its edit saves a homebrew copy. */}
-            <Button size="sm" onClick={() => setPane({
-              kind: "author", mode: detail.origin === "homebrew" ? { kind: "edit", detail } : { kind: "copy", detail, customize: true },
-            })}>Edit {detail.name}</Button>
-            <Button size="sm" onClick={() => setPane({ kind: "author", mode: { kind: "copy", detail } })}>Copy {detail.name}</Button>
+            {/* Any option is edited in place; an imported one then reads "Edited" and can be reset. */}
+            <Button size="sm" onClick={() => setPane({ kind: "author", mode: { kind: "edit", detail } })}>Edit {detail.name}</Button>
+            {/* Without a lifecycle host, Copy opens the authoring form on a copy. */}
+            {!catalog.lifecycle && <Button size="sm" onClick={() => setPane({ kind: "author", mode: { kind: "copy", detail } })}>Copy {detail.name}</Button>}
             <HideShowButton catalog={catalog} id={detail.id} hidden={hidden} name={detail.name} />
+            <OptionLifecycleMenu catalog={catalog} detail={detail} onOpen={onOpen} onGone={onGone} />
           </>
         )}
       </div>
@@ -219,6 +309,7 @@ export function OptionLibrary({
   const [q, setQ] = useState("");
   const [kind, setKind] = useState<PcCatalogKind | "">("");
   const [source, setSource] = useState("");
+  const [origin, setOrigin] = useState<PcCatalogOrigin | "">("");
   const [level, setLevel] = useState("");
   const [family, setFamily] = useState("");
   const [parent, setParent] = useState<PcCatalogOptionIdentity>();
@@ -245,6 +336,7 @@ export function OptionLibrary({
     q: q.trim() || undefined,
     kind: activeKind,
     source: filter.source ?? (source.trim() || undefined),
+    origin: origin || undefined,
     level: filter.level ?? (level ? Number(level) : undefined),
     family: filter.family ?? (family.trim() || undefined),
     parentId: filter.parentId ?? parent?.id,
@@ -312,8 +404,8 @@ export function OptionLibrary({
         label="Find options"
         search={{ value: q, onChange: resetPage(setQ), placeholder: "Search options", label: "Search options by name or text", maxLength: 128 }}
         resultLabel={page.status === "ready" ? `${total} option${total === 1 ? "" : "s"}` : "Searching…"}
-        onClear={q || kind || source || level || family || parent ? () => {
-          setQ(""); setKind(""); setSource(""); setLevel(""); setFamily(""); setParent(undefined); setOffset(0);
+        onClear={q || kind || source || origin || level || family || parent ? () => {
+          setQ(""); setKind(""); setSource(""); setOrigin(""); setLevel(""); setFamily(""); setParent(undefined); setOffset(0);
         } : undefined}
         actions={catalog.canAuthor && !onPick ? (
           <Button size="sm" data-new-option="" onClick={() => { open(); setCreating(true); setSelected(null); setOpener("new"); }}>New option</Button>
@@ -335,6 +427,10 @@ export function OptionLibrary({
               <input id={`${baseId}-source`} value={source} onChange={event => resetPage(setSource)(event.target.value)} />
             </div>
           )}
+          <div className={styles.field}>
+            <label htmlFor={`${baseId}-origin`}>Origin</label>
+            <OriginFilter id={`${baseId}-origin`} origin={origin} onOriginChange={resetPage(setOrigin)} />
+          </div>
           {visibleFilters.includes("level") && filter.level === undefined && (
             <div className={styles.field}>
               <label htmlFor={`${baseId}-level`}>Level</label>
@@ -390,6 +486,7 @@ export function OptionLibrary({
                   >
                     <span className={styles.rowName}>{row.name}</span>{" "}
                     <span className={styles.muted}>{formatOptionMeta(row, activeKind)}</span>
+                    <OriginBadge origin={row.origin} />
                     {acquired.has(row.id) && <Badge tone="info" appearance="outline">Already acquired</Badge>}
                     {catalog.canAuthor && row.placement?.hidden && <Badge tone="warning" appearance="outline">Hidden</Badge>}
                   </button>
@@ -421,6 +518,7 @@ export function OptionLibrary({
       pane={pane}
       setPane={setPane}
       onOpen={id => { open(); setSelected(id); setPane({ kind: "preview" }); }}
+      onGone={() => { setSelected(null); setCreating(false); setOpener(null); }}
       onPick={onPick}
       pickLabel={pickLabel}
       canAcquire={canAcquire}

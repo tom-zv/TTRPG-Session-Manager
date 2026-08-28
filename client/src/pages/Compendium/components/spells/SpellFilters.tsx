@@ -14,6 +14,7 @@ import {
 } from "./spellFilters.js";
 import { BrowserToolbar } from "../browser/BrowserToolbar.js";
 import { SortSelect } from "../browser/SortSelect.js";
+import { OriginFilter } from "../provenance/OriginFilter.js";
 import styles from "../browser/Browser.module.css";
 
 const SPELL_SORTS: ReadonlyArray<{ value: SpellSort; label: string; description: string }> = [
@@ -26,7 +27,7 @@ type SpellFiltersProps = {
   onChange: (filters: SpellFilterState) => void;
   sort: SpellSort;
   onSortChange: (sort: SpellSort) => void;
-  options: { classes: string[]; damageTypes: string[]; saves: string[] };
+  options: { classes: string[]; damageTypes: string[]; saves: string[]; sources: string[] };
   resultCount: number;
   total: number;
   /** Extra controls at the end of the result bar, e.g. "New spell". */
@@ -61,6 +62,8 @@ export const SpellFilters: React.FC<SpellFiltersProps> = ({
     filters.save !== "",
     filters.concentration,
     filters.ritual,
+    filters.origin !== "",
+    filters.source !== "",
   ].filter(Boolean).length;
 
   return (
@@ -159,6 +162,16 @@ export const SpellFilters: React.FC<SpellFiltersProps> = ({
           />
           Ritual
         </label>
+      </div>
+
+      <div className={styles.filterRow}>
+        <OriginFilter
+          origin={filters.origin}
+          onOriginChange={origin => update({ origin })}
+          source={filters.source}
+          onSourceChange={source => update({ source })}
+          sources={options.sources}
+        />
       </div>
     </BrowserToolbar>
   );

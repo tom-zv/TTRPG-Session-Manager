@@ -3,11 +3,7 @@ import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import { beforeEach, describe, expect, test } from "vitest";
 import type { DnD5eEntityDetails, DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.js";
-import {
-  validateDnD5eEntityWrite,
-  type CreateEntityRequest,
-  type UpdateEntityBody,
-} from "shared/domain/encounters/dnd5e/entityValidation.js";
+import type { CreateEntityRequest, UpdateEntityBody } from "shared/domain/encounters/dnd5e/entityValidation.js";
 import { installLayoutApis, installMatchMedia, setViewportWidth } from "src/test/fakes/matchMedia.js";
 import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
@@ -171,50 +167,16 @@ beforeEach(() => {
 });
 
 describe("saving an imported entity", () => {
-  test("Save POSTs a homebrew copy, selects it, and leaves the original untouched", async () => {
-    const user = userEvent.setup();
-    const requests = serveCatalog([goblin, owlbear]);
-    render(`/compendium?entity=${owlbear.templateId}`);
-    await startEditing(user, "Owlbear");
-
-    expect(details().getByRole("note")).toHaveTextContent("Saving creates a homebrew copy. The imported Owlbear (MM) is unchanged.");
-    await setAc(user, 12, 14);
-    await user.click(toolbar().getByRole("button", { name: "Save" }));
-
-    await waitFor(() => expect(currentUrl()).toBe("/compendium?entity=101"));
-    expect(requests.puts).toEqual([]);
-    expect(requests.posts).toHaveLength(1);
-    expect(requests.posts[0]).toMatchObject({ name: "Owlbear", ac: 14, hp: 59, actions: [{ name: "Beak" }] });
-    expect(validateDnD5eEntityWrite(requests.posts[0], "create").ok).toBe(true);
-    expect(await screen.findByRole("article", { name: "Owlbear" })).toBeVisible();
-    expect(details().getByText("Homebrew")).toBeVisible();
-    expect(details().queryByRole("toolbar", { name: "Editing" })).not.toBeInTheDocument();
-    expect(screen.getByRole("option", { name: /^Owlbear.*Homebrew/ })).toHaveAttribute("aria-selected", "true");
-
-    // The imported original is still listed and still reads as before.
-    await pressRow("Owlbear.*MM");
-    expect(await details().findByRole("article", { name: "Owlbear" })).toBeVisible();
-    expect(details().getByText("AC").nextElementSibling).toHaveTextContent("12");
-  });
-
-  test("Edit the original instead, once confirmed, PUTs the edit in place; Save as a copy returns to POST", async () => {
+  test("Save PUTs the edit in place with no copy prompt, and the entity reads as Edited", async () => {
     const user = userEvent.setup();
     const requests = serveCatalog([owlbear]);
     render(`/compendium?entity=${owlbear.templateId}`);
     await startEditing(user, "Owlbear");
+
+    // An imported entity is edited in place: nothing asks where the save goes.
+    expect(details().queryByRole("note")).not.toBeInTheDocument();
+    expect(details().queryByRole("button", { name: /original|copy/i })).not.toBeInTheDocument();
     await setAc(user, 12, 14);
-
-    await user.click(details().getByRole("button", { name: "Edit the original instead" }));
-    const confirm = within(details().getByRole("group", { name: "Edit the imported Owlbear?" }));
-    expect(confirm.getByText(/Re-imports will skip Owlbear, and the encounters that use it will change/)).toBeVisible();
-    expect(confirm.getByRole("button", { name: "Keep saving a copy" })).toHaveFocus();
-    await user.click(confirm.getByRole("button", { name: "Edit the original" }));
-
-    expect(details().getByRole("note")).toHaveTextContent("Saving changes the imported Owlbear (MM) itself.");
-    // Switching back and forth again ends on overwrite: the choice is not part of Undo.
-    await user.click(details().getByRole("button", { name: "Save as a copy instead" }));
-    await user.click(details().getByRole("button", { name: "Edit the original instead" }));
-    await user.click(details().getByRole("button", { name: "Edit the original" }));
     await user.click(toolbar().getByRole("button", { name: "Save" }));
 
     await waitFor(() => expect(requests.puts).toHaveLength(1));
@@ -223,7 +185,9 @@ describe("saving an imported entity", () => {
     expect(requests.puts[0]?.body).not.toHaveProperty("overwriteImported");
     expect(requests.puts[0]?.body.data).not.toHaveProperty("settings");
     await waitFor(() => expect(currentUrl()).toBe(`/compendium?entity=${owlbear.templateId}`));
-    expect(await details().findByText("Edited")).toBeVisible();
+    // The sheet's badge and the origin note both say so.
+    expect((await details().findAllByText("Edited")).length).toBeGreaterThan(0);
+    expect(within(details().getByTestId("provenance-note")).getByText("Edited")).toBeVisible();
   });
 });
 
@@ -477,29 +441,6 @@ describe("Step 06 corrections", () => {
     expect(screen.queryByRole("region", { name: "Unsaved changes" })).not.toBeInTheDocument();
   });
 
-  test("06-R1: the destination of an imported entity's save cannot change while it is in flight", async () => {
-    const user = userEvent.setup();
-    const gate = deferred();
-    const requests = serveCatalog([owlbear], { holdPost: gate.promise });
-    render(`/compendium?entity=${owlbear.templateId}`);
-    await startEditing(user, "Owlbear");
-    await setAc(user, 12, 14);
-    await user.click(details().getByRole("button", { name: "Edit the original instead" }));
-    await user.click(toolbar().getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(requests.posts).toHaveLength(1));
-
-    const confirm = within(details().getByRole("group", { name: "Edit the imported Owlbear?" }));
-    expect(confirm.getByRole("button", { name: "Edit the original" })).toBeDisabled();
-    await user.click(confirm.getByRole("button", { name: "Keep saving a copy" }));
-    expect(details().getByRole("button", { name: "Edit the original instead" })).toBeDisabled();
-    expect(details().getByRole("note")).toHaveTextContent("Saving creates a homebrew copy.");
-
-    await act(async () => gate.resolve());
-    await waitFor(() => expect(currentUrl()).toBe("/compendium?entity=101"));
-    expect(requests.puts).toEqual([]);
-    expect(requests.posts).toHaveLength(1);
-  });
-
   test("06-R2: a valid open editor settles before navigation, Cancel and unload; an invalid one stays", async () => {
     const user = userEvent.setup();
     serveCatalog([goblin, mara]);
@@ -751,48 +692,18 @@ describe("Step 06 corrections", () => {
     expect(details().getByText("AC").nextElementSibling).toHaveTextContent("12");
   });
 
-  test("06-R4: copy mode hides the original inventory and its POST carries no inventory", async () => {
-    const user = userEvent.setup();
-    const importedFeatured: DnD5eEntityDetails = {
-      ...owlbear,
-      templateId: 17,
-      name: "Featured Owlbear",
-      role: "npc",
-      settings: { compendium: { featured: true } },
-    };
-    const requests = serveCatalog([importedFeatured]);
-    render(`/compendium?entity=${importedFeatured.templateId}`);
-    await startEditing(user, "Featured Owlbear");
-
-    expect(details().queryByText("Inventory")).not.toBeInTheDocument();
-    expect(details().queryByRole("button", { name: "Add item" })).not.toBeInTheDocument();
-    await setAc(user, 12, 14);
-    await user.click(toolbar().getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(requests.posts).toHaveLength(1));
-    expect(requests.inventoryPuts).toBe(0);
-    expect(requests.posts[0]).not.toHaveProperty("inventory");
-  });
-
-  test("06-R5: copy and Duplicate preserve an absent speed map", async () => {
-    const user = userEvent.setup();
+  test("06-R5: a duplicate of an entity without a speed map saves an empty one", async () => {
     const speedless = { ...owlbear, speeds: null } as unknown as DnD5eEntityDetails;
     const requests = serveCatalog([speedless]);
-    render(`/compendium?entity=${speedless.templateId}`);
-    await startEditing(user, "Owlbear");
-    expect(details().getByText("Speed").nextElementSibling).toHaveTextContent("—");
-    await setAc(user, 12, 14);
+    render(`/compendium?entity=new&from=${speedless.templateId}`);
+    const user = userEvent.setup();
+    await screen.findByRole("toolbar", { name: "Editing" });
     await user.click(toolbar().getByRole("button", { name: "Save" }));
     await waitFor(() => expect(requests.posts).toHaveLength(1));
     expect(requests.posts[0]?.speeds).toEqual({});
-
-    await pressRow("Owlbear.*MM");
-    await startEditing(user, "Owlbear", "Duplicate");
-    await user.click(toolbar().getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(requests.posts).toHaveLength(2));
-    expect(requests.posts[1]?.speeds).toEqual({});
   });
 
-  test("06-R6: Escape dismisses each narrow-reader confirmation and restores its origin", async () => {
+  test("06-R6: Escape dismisses the narrow-reader discard confirmation and restores its origin", async () => {
     installMatchMedia(800);
     const user = userEvent.setup();
     serveCatalog([owlbear]);
@@ -802,17 +713,6 @@ describe("Step 06 corrections", () => {
     await reader().findByRole("article", { name: "Owlbear" });
     await user.click(reader().getByRole("button", { name: "Actions for Owlbear" }));
     await user.click(screen.getByRole("menuitem", { name: "Edit" }));
-
-    await user.click(reader().getByRole("button", { name: "Edit the original instead" }));
-    const overwrite = within(reader().getByRole("group", { name: "Edit the imported Owlbear?" }));
-    expect(overwrite.getByRole("button", { name: "Keep saving a copy" })).toHaveFocus();
-    await user.keyboard("{Escape}");
-    expect(screen.getByRole("dialog", { name: "Owlbear" })).toBeVisible();
-    expect(reader().queryByRole("group", { name: "Edit the imported Owlbear?" })).not.toBeInTheDocument();
-    await waitFor(() => expect(reader().getByRole("button", { name: "Edit the original instead" })).toHaveFocus());
-    await user.click(reader().getByRole("button", { name: "Edit the original instead" }));
-    await user.click(reader().getByRole("button", { name: "Edit the original" }));
-    await waitFor(() => expect(reader().getByRole("button", { name: "Save as a copy instead" })).toHaveFocus());
 
     await user.click(reader().getByRole("button", { name: "Edit Armor Class, 12" }));
     await user.keyboard("14{Enter}");

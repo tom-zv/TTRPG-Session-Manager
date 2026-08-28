@@ -109,3 +109,23 @@ describe("filter choices from the loaded index", () => {
     expect(options.crs).toEqual(["0", "1/4", "1/2", "2", "10"]);
   });
 });
+
+describe("entity origin and source filters", () => {
+  const official = entity(20, "Owlbear", { imported: true, source: "MM" });
+  const edited = entity(21, "Goblin Boss", { imported: true, locallyEdited: true, source: "MM" });
+  const mine = entity(22, "House Drake", { source: "homebrew" });
+  const index = [official, edited, mine];
+  const ids = (entities: DnD5eEntitySummary[]) => entities.map(item => item.templateId);
+
+  test("the origin filter follows the entity's flags", () => {
+    expect(ids(filterEntities(index, { ...EMPTY_ENTITY_FILTERS, origin: "imported" }))).toEqual([20]);
+    expect(ids(filterEntities(index, { ...EMPTY_ENTITY_FILTERS, origin: "edited" }))).toEqual([21]);
+    expect(ids(filterEntities(index, { ...EMPTY_ENTITY_FILTERS, origin: "homebrew" }))).toEqual([22]);
+  });
+
+  test("the source filter narrows by source code and the choices list each source once", () => {
+    expect(ids(filterEntities(index, { ...EMPTY_ENTITY_FILTERS, source: "MM" }))).toEqual([20, 21]);
+    expect(collectEntityFilterOptions(index).sources).toEqual(["homebrew", "MM"]);
+  });
+});
+

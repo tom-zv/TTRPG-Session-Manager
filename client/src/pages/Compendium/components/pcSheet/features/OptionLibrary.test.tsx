@@ -4,7 +4,8 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { renderWithProviders } from "src/test/render.js";
 import type { PcCommandOutcome } from "../adapter.js";
-import { PcCatalogAdapterContext } from "../catalogAdapter.js";
+import { PcCatalogAdapterContext, type PcCatalogLifecycle } from "../catalogAdapter.js";
+import { DependantsError } from "../../provenance/DeleteRecordDialog.js";
 import { CATALOG_IDS, catalogOptions, createFakeCatalog, type FakeCatalogOptions } from "../testSupport/catalogFixtures.js";
 import { nerisVoss } from "../testSupport/fixtures.js";
 import { renderSheet, saveLocally } from "../testSupport/renderSheet.js";
@@ -17,14 +18,15 @@ beforeEach(() => {
 
 type Options = {
   props?: Partial<OptionLibraryProps>;
+  lifecycle?: PcCatalogLifecycle;
   catalog?: FakeCatalogOptions;
   saveBuild?: Parameters<typeof renderSheet>[1]["saveBuild"];
 };
 
-function renderLibrary({ props = {}, catalog: catalogOptions, saveBuild }: Options = {}) {
+function renderLibrary({ props = {}, catalog: catalogOptions, saveBuild, lifecycle }: Options = {}) {
   const catalog = createFakeCatalog(catalogOptions);
   const result = renderSheet(
-    <PcCatalogAdapterContext.Provider value={catalog.adapter}>
+    <PcCatalogAdapterContext.Provider value={lifecycle ? { ...catalog.adapter, lifecycle } : catalog.adapter}>
       <OptionLibrary mode="assign" layout="wide" {...props} />
     </PcCatalogAdapterContext.Provider>,
     { sheet: nerisVoss, saveBuild },
@@ -109,7 +111,7 @@ describe("Browsing options", () => {
     expect(screen.queryByRole("combobox", { name: "Level" })).not.toBeInTheDocument();
     expect(screen.queryByRole("textbox", { name: "Option family" })).not.toBeInTheDocument();
     expect(screen.queryByRole("combobox", { name: "Find parent" })).not.toBeInTheDocument();
-    expect(optionRow(/^Acolyte/)).toHaveAccessibleName("Acolyte XPHB · 2024");
+    expect(optionRow(/^Acolyte/)).toHaveAccessibleName(/^Acolyte XPHB · 2024\s*Official$/);
 
     await user.selectOptions(kind, "");
     expect(screen.getByRole("combobox", { name: "Level" })).toHaveValue("");
@@ -326,7 +328,7 @@ describe("GM authoring and visibility", () => {
     expect(within(options()).queryByRole("button", { name: /Sealed Rite/ })).not.toBeInTheDocument();
   });
 
-  test("create shows placement, editing homebrew does not, and editing an imported option saves a homebrew copy", async () => {
+  test("create shows placement and editing a stored option does not", async () => {
     const user = userEvent.setup();
     const { catalog } = renderLibrary({ catalog: { gm: true } });
     await user.click(screen.getByRole("button", { name: "New option" }));
@@ -343,20 +345,23 @@ describe("GM authoring and visibility", () => {
     expect(catalog.calls.updates).toHaveLength(1);
     expect(catalog.calls.updates[0]).toMatchObject({ id: CATALOG_IDS.cinderWard, input: { name: "Cinder Ward", choices: [{ key: "effect" }] } });
 
+  });
+
+  test("editing an imported option saves it in place, with no copy prompt", async () => {
+    const user = userEvent.setup();
+    const fighterAuthoring = { kind: "class" as const, name: "Fighter", source: "XPHB", edition: "2024" as const, metadata: {}, sections: [{ text: "A master of martial combat." }], choices: [], references: [] };
+    const { catalog } = renderLibrary({ catalog: { gm: true, options: catalogOptions().map(row => row.id === CATALOG_IDS.fighter ? { ...row, authoring: fighterAuthoring } : row) } });
     await user.click(optionRow(/^Fighter/));
-    expect(screen.getByRole("button", { name: "Copy Fighter" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Hide Fighter" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Edit Fighter" }));
-    const customize = screen.getByRole("form", { name: "Edit Fighter" });
-    expect(within(customize).getByRole("note")).toHaveTextContent(/creates a homebrew copy of Fighter/);
-    const text = within(customize).getByRole("textbox", { name: "Section 1" });
+    const edit = screen.getByRole("form", { name: "Edit Fighter" });
+    expect(edit).not.toHaveTextContent(/homebrew copy/i);
+    const text = within(edit).getByRole("textbox", { name: "Section 1" });
     await user.clear(text);
     await user.type(text, "Our table's fighter.");
-    await user.click(within(customize).getByRole("button", { name: "Save as custom copy" }));
-    expect(catalog.calls.creates).toMatchObject([{ name: "Fighter", source: "homebrew", sections: [{ text: "Our table's fighter." }] }]);
-    expect(catalog.calls.updates).toHaveLength(1);
-    // The saved copy opens, not the original.
-    expect(await screen.findByRole("article", { name: "Fighter" })).toHaveTextContent("Our table's fighter.");
+    await user.click(within(edit).getByRole("button", { name: "Save option" }));
+    expect(catalog.calls.creates).toEqual([]);
+    expect(catalog.calls.updates).toMatchObject([{ id: CATALOG_IDS.fighter, input: { name: "Fighter", source: "XPHB", sections: [{ text: "Our table's fighter." }] } }]);
   });
 
   test("editing a stored choice keeps its key and the values that stay", async () => {
@@ -601,5 +606,107 @@ describe("GM authoring and visibility", () => {
     // Without a campaign, a new option is global.
     expect(screen.queryByRole("radio", { name: "This campaign" })).not.toBeInTheDocument();
     expect(screen.getByRole("radio", { name: "Every campaign (global)" })).toBeChecked();
+  });
+});
+
+
+describe("Provenance", () => {
+  const stubLifecycle = (overrides: Partial<PcCatalogLifecycle> = {}): PcCatalogLifecycle => ({
+    officialKey: id => ["official", id],
+    official: vi.fn(async () => ({ kind: "class" as const, name: "Fighter", source: "XPHB", metadata: {}, sections: [{ text: "Official text." }], choices: [], references: [] })),
+    reset: vi.fn(async id => { throw new Error(`unexpected reset ${id}`); }),
+    duplicate: vi.fn(async id => { throw new Error(`unexpected duplicate ${id}`); }),
+    remove: vi.fn(async () => undefined),
+    campaigns: vi.fn(async () => null),
+    setCampaigns: vi.fn(async () => ({ inCampaign: true })),
+    ...overrides,
+  });
+
+  test("rows show Official and Homebrew, and the origin filter narrows the search", async () => {
+    const user = userEvent.setup();
+    const { catalog } = renderLibrary({ catalog: { gm: true } });
+    expect(within(optionRow(/^Fighter/)).getByText("Official")).toBeVisible();
+    expect(within(optionRow(/Cinder Ward/)).getByText("Homebrew")).toBeVisible();
+
+    await user.selectOptions(screen.getByRole("combobox", { name: "Origin" }), "homebrew");
+    expect(catalog.calls.searches.some(query => query.origin === "homebrew")).toBe(true);
+    expect(within(options()).queryByRole("button", { name: /^Fighter/ })).not.toBeInTheDocument();
+    expect(optionRow(/Cinder Ward/)).toBeVisible();
+  });
+
+  test("a player sees the badge and filter but no lifecycle actions", async () => {
+    const user = userEvent.setup();
+    renderLibrary({ lifecycle: stubLifecycle() });
+    expect(screen.getByRole("combobox", { name: "Origin" })).toBeVisible();
+    await user.click(optionRow(/^Fighter/));
+    expect(screen.getByTestId("provenance-note")).toHaveTextContent("Official");
+    expect(screen.queryByRole("button", { name: "Actions for Fighter" })).not.toBeInTheDocument();
+  });
+
+  test("Reset to official is offered only for an edited option, and shows the changed fields", async () => {
+    const user = userEvent.setup();
+    const lifecycle = stubLifecycle({ reset: vi.fn(async () => { throw new Error("The server said no."); }) });
+    const edited = { kind: "class" as const, name: "Fighter", source: "XPHB", metadata: {}, sections: [{ text: "Our table's text." }], choices: [], references: [] };
+    renderLibrary({
+      lifecycle,
+      catalog: { gm: true, options: catalogOptions().map(row => row.id === CATALOG_IDS.fighter ? { ...row, origin: "edited" as const, authoring: edited } : row) },
+    });
+    await user.click(optionRow(/^Wizard/));
+    await user.click(screen.getByRole("button", { name: "Actions for Wizard" }));
+    expect(screen.queryByRole("menuitem", { name: "Reset to official…" })).not.toBeInTheDocument();
+    await user.keyboard("{Escape}");
+
+    await user.click(optionRow(/^Fighter/));
+    await user.click(screen.getByRole("button", { name: "Actions for Fighter" }));
+    await user.click(screen.getByRole("menuitem", { name: "Reset to official…" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Reset Fighter to official?" }));
+    expect(await dialog.findByRole("table")).toHaveTextContent("Our table's text.");
+    expect(dialog.getByRole("table")).toHaveTextContent("Official text.");
+    await user.click(dialog.getByRole("button", { name: "Reset to official" }));
+    // A failed reset keeps the dialog open with the error, after one attempt.
+    expect(await dialog.findByRole("alert")).toHaveTextContent("The server said no.");
+    expect(lifecycle.reset).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("dialog", { name: "Reset Fighter to official?" })).toBeVisible();
+  });
+
+  test("Delete asks again with the dependants when the server reports them, then deletes with the cascade", async () => {
+    const user = userEvent.setup();
+    const remove = vi.fn(async (_id: number, cascade: boolean) => {
+      if (!cascade) throw new DependantsError(3);
+    });
+    renderLibrary({ lifecycle: stubLifecycle({ remove }), catalog: { gm: true } });
+    await user.click(optionRow(/^Wizard/));
+    await user.click(screen.getByRole("button", { name: "Actions for Wizard" }));
+    await user.click(screen.getByRole("menuitem", { name: "Delete…" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Delete Wizard?" }));
+    await user.click(dialog.getByRole("button", { name: "Delete option" }));
+    expect(await dialog.findByRole("alert")).toHaveTextContent("3 other options belong to Wizard and are deleted with it.");
+    await user.click(dialog.getByRole("button", { name: "Delete all 4" }));
+    expect(remove.mock.calls).toEqual([[CATALOG_IDS.wizard, false], [CATALOG_IDS.wizard, true]]);
+    expect(screen.queryByRole("dialog", { name: "Delete Wizard?" })).not.toBeInTheDocument();
+  });
+
+  test("Duplicate opens the copy, and Available in… saves the chosen campaigns", async () => {
+    const user = userEvent.setup();
+    const copy = { ...catalogOptions().find(row => row.id === CATALOG_IDS.cinderWard)!, id: 9001, name: "Cinder Ward (copy)" };
+    const duplicate = vi.fn(async () => copy);
+    const setCampaigns = vi.fn(async () => ({ inCampaign: true }));
+    renderLibrary({
+      lifecycle: stubLifecycle({ duplicate, setCampaigns, campaigns: vi.fn(async () => [1]) }),
+      catalog: { gm: true, options: [...catalogOptions(), copy] },
+    });
+    await user.click(optionRow(/^Cinder Ward(?! \(copy\))/));
+    await user.click(screen.getByRole("button", { name: "Actions for Cinder Ward" }));
+    await user.click(screen.getByRole("menuitem", { name: "Available in…" }));
+    const campaigns = within(await screen.findByRole("dialog", { name: "Campaigns for Cinder Ward" }));
+    await user.click(campaigns.getByRole("button", { name: "Save campaigns" }));
+    expect(setCampaigns).toHaveBeenCalledWith(CATALOG_IDS.cinderWard, [1]);
+
+    await user.click(screen.getByRole("button", { name: "Actions for Cinder Ward" }));
+    await user.click(screen.getByRole("menuitem", { name: "Duplicate…" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Duplicate Cinder Ward" }));
+    await user.click(dialog.getByRole("button", { name: "Duplicate" }));
+    expect(duplicate).toHaveBeenCalledWith(CATALOG_IDS.cinderWard, {});
+    expect(await screen.findByRole("article", { name: "Cinder Ward (copy)" })).toBeVisible();
   });
 });

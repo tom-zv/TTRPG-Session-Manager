@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { FiChevronDown } from "react-icons/fi";
 import { ITEM_LIST_LIMITS, type ItemCategory, type ItemFacets, type ItemKind, type ItemOrigin, type ItemRarity } from "shared/domain/dnd5e/item.js";
+import { OriginFilter } from "../provenance/OriginFilter.js";
 import { BrowserToolbar } from "../browser/BrowserToolbar.js";
 import { CategoryPicker } from "./CategoryPicker.js";
 import { KIND_LABELS, capitalize } from "./itemFormat.js";
@@ -38,8 +39,6 @@ type ItemFiltersProps = {
   resultLabel: string;
   actions?: React.ReactNode;
 };
-
-const ORIGIN_LABELS: Record<ItemOrigin, string> = { imported: "Imported", edited: "Edited", homebrew: "Homebrew" };
 
 const withCurrent = <Value extends string>(values: readonly Value[] | undefined, current: Value | "") =>
   current && !(values ?? []).includes(current) ? [...(values ?? []), current] : [...(values ?? [])];
@@ -111,19 +110,14 @@ export const ItemFilters: React.FC<ItemFiltersProps> = ({ filters, onChange, fac
             <option value="">Any kind</option>
             {withCurrent(facets?.kinds, filters.kind).map(kind => <option key={kind} value={kind}>{KIND_LABELS[kind]}</option>)}
           </select>
-          <select className={styles.select} aria-label="Source" value={filters.source} onChange={event => update({ source: event.target.value })}>
-            <option value="">Any source</option>
-            {withCurrent(facets?.sources, filters.source).map(source => <option key={source} value={source}>{source}</option>)}
-          </select>
-          <select
-            className={styles.select}
-            aria-label="Origin"
-            value={filters.origin}
-            onChange={event => update({ origin: event.target.value as ItemOrigin | "" })}
-          >
-            <option value="">Imported and homebrew</option>
-            {withCurrent(facets?.origins, filters.origin).map(origin => <option key={origin} value={origin}>{ORIGIN_LABELS[origin]}</option>)}
-          </select>
+          <OriginFilter
+            origin={filters.origin}
+            onOriginChange={origin => update({ origin })}
+            origins={facets?.origins}
+            source={filters.source}
+            onSourceChange={source => update({ source })}
+            sources={facets?.sources ?? []}
+          />
         </div>
       )}
     </BrowserToolbar>

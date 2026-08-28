@@ -1,4 +1,4 @@
-import type { SpellCastingUnit, SpellSchool, SpellSummary } from "shared/domain/dnd5e/spell.js";
+import type { SpellCastingUnit, SpellOrigin, SpellSchool, SpellSummary } from "shared/domain/dnd5e/spell.js";
 
 export type CastingFilter = "" | "action" | "bonus action" | "reaction" | "longer";
 export type SpellSort = "name" | "level";
@@ -13,6 +13,8 @@ export interface SpellFilterState {
   ritual: boolean;
   damageType: string;
   save: string;
+  origin: SpellOrigin | "";
+  source: string;
 }
 
 export const EMPTY_SPELL_FILTERS: SpellFilterState = {
@@ -25,6 +27,8 @@ export const EMPTY_SPELL_FILTERS: SpellFilterState = {
   ritual: false,
   damageType: "",
   save: "",
+  origin: "",
+  source: "",
 };
 
 export const SPELL_LEVELS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] as const;
@@ -49,7 +53,9 @@ export function hasActiveSpellFilters(filters: SpellFilterState): boolean {
     filters.concentration ||
     filters.ritual ||
     filters.damageType !== "" ||
-    filters.save !== ""
+    filters.save !== "" ||
+    filters.origin !== "" ||
+    filters.source !== ""
   );
 }
 
@@ -72,6 +78,8 @@ export function filterSpells(spells: readonly SpellSummary[], filters: SpellFilt
     if (filters.ritual && !spell.ritual) return false;
     if (filters.damageType && !spell.damageTypes.includes(filters.damageType)) return false;
     if (filters.save && !spell.saves.includes(filters.save)) return false;
+    if (filters.origin && spell.origin !== filters.origin) return false;
+    if (filters.source && spell.source !== filters.source) return false;
     return true;
   });
 }
@@ -88,6 +96,7 @@ export function collectSpellFilterOptions(spells: readonly SpellSummary[]) {
     classes: sorted(spells.flatMap(spell => spell.classes)),
     damageTypes: sorted(spells.flatMap(spell => spell.damageTypes)),
     saves: sorted(spells.flatMap(spell => spell.saves)),
+    sources: sorted(spells.map(spell => spell.source)),
   };
 }
 

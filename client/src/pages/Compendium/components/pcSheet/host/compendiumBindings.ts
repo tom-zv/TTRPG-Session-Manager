@@ -1,11 +1,13 @@
 import { useMemo } from "react";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { SpellSummary } from "shared/domain/dnd5e/spell.js";
-import { PcCatalogHttpError } from "../../../api/pcCatalogApi.js";
+import { PcCatalogApi, PcCatalogDependantsError, PcCatalogHttpError } from "../../../api/pcCatalogApi.js";
+import { OFFICIAL_KEYS } from "../../../api/query/keys.js";
 import {
-  useCreatePcCatalogOption, usePcCatalogDetail, usePcCatalogList,
-  useSetPcCatalogVisibility, useUpdatePcCatalogOption,
+  useCreatePcCatalogOption, useDeletePcCatalogOption, useDuplicatePcCatalogOption, usePcCatalogDetail, usePcCatalogList,
+  useResetPcCatalogOption, useSetPcCatalogCampaigns, useSetPcCatalogVisibility, useUpdatePcCatalogOption,
 } from "../../../api/query/usePcCatalog.js";
+import { DependantsError } from "../../provenance/DeleteRecordDialog.js";
 import { useSpell, useSpellIndex } from "../../../api/query/useSpellQueries.js";
 import { useItemViewer } from "../../../hooks/useItemViewer.js";
 import type { ItemMutationScope } from "../../../api/query/itemCache.js";
@@ -68,6 +70,10 @@ export function useCompendiumPcCatalog(scope: ItemMutationScope): PcCatalogAdapt
   const { mutateAsync: create } = useCreatePcCatalogOption();
   const { mutateAsync: update } = useUpdatePcCatalogOption();
   const { mutateAsync: setVisibility } = useSetPcCatalogVisibility();
+  const { mutateAsync: reset } = useResetPcCatalogOption();
+  const { mutateAsync: duplicate } = useDuplicatePcCatalogOption();
+  const { mutateAsync: remove } = useDeletePcCatalogOption();
+  const { mutateAsync: setCampaigns } = useSetPcCatalogCampaigns();
   return useMemo(() => ({
     campaignId: scope.viewer.campaignId,
     canAuthor: scope.viewer.isGm,
@@ -75,5 +81,20 @@ export function useCompendiumPcCatalog(scope: ItemMutationScope): PcCatalogAdapt
     create: input => catalogWrite(scope, () => create({ scope, input })),
     update: (id, input) => catalogWrite(scope, () => update({ scope, id, input })),
     setVisibility: (id, hidden) => catalogWrite(scope, () => setVisibility({ scope, id, input: { hidden } })),
-  }), [scope, create, update, setVisibility]);
+    lifecycle: scope.viewer.isGm ? {
+      officialKey: id => OFFICIAL_KEYS.option(scope.viewer, id),
+      official: id => PcCatalogApi.official(scope.viewer.campaignId, id),
+      reset: id => reset({ scope, id }),
+      duplicate: (id, input) => duplicate({ scope, id, input }),
+      remove: async (id, cascade) => {
+        try {
+          await remove({ scope, id, cascade });
+        } catch (error) {
+          throw error instanceof PcCatalogDependantsError ? new DependantsError(error.count) : error;
+        }
+      },
+      campaigns: async id => (await PcCatalogApi.campaigns(scope.viewer.campaignId, id)).campaignIds,
+      setCampaigns: async (id, campaignIds) => ({ inCampaign: (await setCampaigns({ scope, id, campaignIds })).option !== null }),
+    } : undefined,
+  }), [scope, create, update, setVisibility, reset, duplicate, remove, setCampaigns]);
 }

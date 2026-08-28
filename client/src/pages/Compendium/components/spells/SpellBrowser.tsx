@@ -5,10 +5,13 @@ import type { Spell, SpellRenameResult, SpellSummary } from "shared/domain/dnd5e
 import { useCampaignList, useSelectedCampaign } from "src/app/contexts/CampaignSelectionContext.js";
 import { useItemViewer } from "../../hooks/useItemViewer.js";
 import { reachesOtherCampaigns } from "../../api/query/itemCache.js";
+import { OFFICIAL_KEYS } from "../../api/query/keys.js";
+import { SpellApi } from "../../api/spellApi.js";
 import { canReadItems } from "../../api/query/itemKeys.js";
 import type { SpellMutationScope } from "../../api/query/spellCache.js";
 import {
   useDeleteSpell,
+  useResetSpell,
   useSetSpellCampaigns,
   useSetSpellVisibility,
   useSpell,
@@ -25,6 +28,8 @@ import { UnsavedBar, isWorthKeeping, useUnloadWarning } from "../sheetEditor/Dra
 import { PlacementFields } from "../sheetEditor/PlacementFields.js";
 import { createEditorBuffer, type EditorBuffer } from "../sheetEditor/SheetEditContext.js";
 import { campaignVisibilityActions } from "../sheetEditor/visibilityActions.js";
+import { ProvenanceNote } from "../provenance/ProvenanceNote.js";
+import { ProvenanceDialogs } from "../provenance/provenanceActions.js";
 import { SpellCard } from "./SpellCard.js";
 import { SpellFilters } from "./SpellFilters.js";
 import { SpellList } from "./SpellList.js";
@@ -191,7 +196,7 @@ export const SpellBrowser: React.FC<SpellBrowserProps> = ({ isActive, selectedId
   });
   const editorRef = useRef<SpellEditorHandle>(null);
 
-  const [overlay, setOverlay] = useState<{ kind: "campaigns"; spell: Spell } | null>(null);
+  const [overlay, setOverlay] = useState<{ kind: "campaigns" | "reset"; spell: Spell } | null>(null);
   const selectionScope = `${owner}:${campaignId}:${selectedId}`;
   const selectionRef = useRef(selectionScope);
   useLayoutEffect(() => { selectionRef.current = selectionScope; }, [selectionScope]);
@@ -306,6 +311,7 @@ export const SpellBrowser: React.FC<SpellBrowserProps> = ({ isActive, selectedId
           scope: mutationScope,
           onEdit: spell => onEdit({ target: spell.id, from: null }),
           onDuplicate: spell => onEdit({ target: "new", from: spell.id }),
+          onReset: spell => setOverlay({ kind: "reset", spell }),
           onDeleted: () => {
             if (!mounted.current || selectionRef.current !== selectionScope) return;
             detailState.close();
@@ -387,7 +393,10 @@ export const SpellBrowser: React.FC<SpellBrowserProps> = ({ isActive, selectedId
       // The campaigns dialog takes over the narrow reader's dialog until it closes.
       hasSelection={(selectedSummary !== undefined || showingNew) && overlay === null}
     />
-    {overlay && (
+    {overlay?.kind === "reset" && (
+      <SpellResetDialog spell={overlay.spell} mutationScope={mutationScope} onClose={() => setOverlay(null)} />
+    )}
+    {overlay?.kind === "campaigns" && (
       <SpellCampaignsDialog
         spell={overlay.spell}
         mutationScope={mutationScope}
@@ -436,10 +445,38 @@ const SpellCampaignsDialog: React.FC<{ spell: Spell; mutationScope: SpellMutatio
   );
 };
 
+/** "Reset to official" for an edited spell, with the field diff. */
+const SpellResetDialog: React.FC<{ spell: Spell; mutationScope: SpellMutationScope; onClose: () => void }> = ({
+  spell,
+  mutationScope,
+  onClose,
+}) => {
+  const reset = useResetSpell();
+  const { viewer } = mutationScope;
+  return (
+    <ProvenanceDialogs
+      overlay="reset"
+      onClose={onClose}
+      adapter={{
+        noun: "spell",
+        name: spell.name,
+        // The spell in the shape of its write body: the lists and tags it carries are not part of it.
+        current: spell,
+        optionalKeys: ["page", "castingTrigger", "rangeFeet", "material", "materialCostCp", "higherLevels", "attack"],
+        officialKey: OFFICIAL_KEYS.spell(viewer, spell.id),
+        loadOfficial: () => SpellApi.getOfficial(spell.id, viewer.campaignId),
+        reset: () => reset.mutateAsync({ id: spell.id, scope: mutationScope }),
+      }}
+    />
+  );
+};
+
 type SpellDetailActions = {
   scope: SpellMutationScope;
   onEdit: (spell: Spell) => void;
   onDuplicate: (spell: Spell) => void;
+  /** Opens "Reset to official" for an edited spell. */
+  onReset: (spell: Spell) => void;
   onDeleted: () => void;
   visibilityActions: (spell: Spell) => ActionMenuItem[];
   visibilityNotice: (spell: Spell) => React.ReactNode;
@@ -480,7 +517,12 @@ const SpellDetail: React.FC<SpellDetailProps> = ({ summary, selectedId, onSelect
       renderSpell={renderSpell}
       headingId={`spell-heading-${summary.id}`}
       headerAction={actions && spell ? <SpellOptionsMenu key={spell.id} spell={spell} actions={actions} /> : undefined}
-      notice={actions && spell ? actions.visibilityNotice(spell) : undefined}
+      notice={spell ? (
+        <>
+          <ProvenanceNote origin={spell.origin ?? "homebrew"} source={spell.source} formerly={spell.formerly} />
+          {actions?.visibilityNotice(spell)}
+        </>
+      ) : undefined}
       footer={actions ? <SpellCasters spellId={summary.id} /> : undefined}
     />
   );
@@ -587,6 +629,13 @@ const SpellOptionsMenu: React.FC<{ spell: Spell; actions: SpellDetailActions }> 
                   Duplicate as homebrew
                 </button>
               </li>
+              {spell.origin === "edited" && (
+                <li role="none">
+                  <button type="button" role="menuitem" onClick={() => { close(false); actions.onReset(spell); }}>
+                    Reset to official…
+                  </button>
+                </li>
+              )}
               {actions.visibilityActions(spell).map(item => (
                 <li role="none" key={item.label}>
                   <button type="button" role="menuitem" onClick={() => { close(false); item.onSelect?.(); }}>

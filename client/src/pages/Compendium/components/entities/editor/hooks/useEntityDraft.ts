@@ -20,8 +20,6 @@ import {
   type ProficiencyModes,
 } from "../model/inference.js";
 
-export type EntityDraftSaveMode = "update" | "copy" | "overwrite";
-
 export type EntityDraftSnapshot = SheetDraftSnapshot<EntityDraft, EntityDraftModes>;
 
 interface EntityDraftInitial {
@@ -31,20 +29,16 @@ interface EntityDraftInitial {
 
 export interface EntityDraftState extends SheetDraftState<EntityDraft, EntityDraftModes> {
   target: EntityDraftInitial["target"];
-  mode: EntityDraftSaveMode;
 }
 
-export type EntityDraftAction =
-  // A proficiency editor's commit carries its replacement record and the selected modes together.
-  | SheetDraftAction<EntityDraft, EntityDraftModes>
-  | { type: "set-mode"; mode: "copy" | "overwrite" };
+// A proficiency editor's commit carries its replacement record and the selected modes together.
+export type EntityDraftAction = SheetDraftAction<EntityDraft, EntityDraftModes>;
 
 export const createEntityDraftState = ({ target, entity }: EntityDraftInitial): EntityDraftState => {
   const draft = loadEntityDraft(entity);
   return {
     target,
     ...createSheetDraftState({ draft, modes: inferEntityModes(draft) }),
-    mode: target !== "new" && entity.imported ? "copy" : "update",
   };
 };
 
@@ -101,9 +95,6 @@ const sheetDraftReducer = createSheetDraftReducer(normalizeEntityCommit);
 
 export const entityDraftReducer = (state: EntityDraftState, action: EntityDraftAction): EntityDraftState => {
   switch (action.type) {
-    case "set-mode":
-      // Overwrite consent changes only through a destination action, including after Undo.
-      return state.mode === "update" || state.mode === action.mode ? state : { ...state, mode: action.mode };
     case "acknowledge":
       // The server accepted this snapshot's stat block (a PUT) while its settings are still unsaved.
       // Later changes compare stats with what is stored now, and settings with their own baseline,

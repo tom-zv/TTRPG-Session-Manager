@@ -1,7 +1,7 @@
 import { useContext } from "react";
 import { queryOptions, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { CompendiumCampaigns, CompendiumPlacement } from "shared/domain/compendiumScope.js";
-import type { Spell, SpellCasterScope, SpellWriteResult, SpellInput, SpellVisibilityInput } from "shared/domain/dnd5e/spell.js";
+import type { Spell, SpellCasterScope, SpellDuplicateInput, SpellWriteResult, SpellInput, SpellVisibilityInput } from "shared/domain/dnd5e/spell.js";
 import { ReferenceVisit, type ReferenceVisitKey } from "../../hooks/ReferenceVisit.js";
 import { useItemViewer } from "../../hooks/useItemViewer.js";
 import { SpellApi } from "../spellApi.js";
@@ -177,4 +177,32 @@ export function useDeleteSpell() {
     (_answer, { shared }) => shared,
     (_answer, queryClient) => refreshSources(queryClient),
   );
+}
+
+/** Restores the official version; the answer replaces the spell in this campaign's cache. */
+export function useResetSpell() {
+  return useExistingSpellWrite(
+    ({ id, scope }: SpellWrite) => SpellApi.resetSpell(id, scope.viewer.campaignId),
+    ({ spell }) => reachesOtherCampaigns(spell.gm?.campaignIds),
+    // The official name or source may differ from the edited one: references elsewhere were rewritten.
+    ({ renamed }, queryClient) => {
+      void refreshSources(queryClient);
+      return renamed && renamed.total > 0 ? refreshAfterSpellRename(queryClient) : undefined;
+    },
+  );
+}
+
+/** A homebrew copy: stored like a created spell, in the campaign it was made in. */
+export function useDuplicateSpell() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, input, scope }: { id: number; input: SpellDuplicateInput; scope: SpellMutationScope }) =>
+      SpellApi.duplicateSpell(id, input, scope.viewer.campaignId),
+    onSuccess: (spell, { scope }) => {
+      void refreshSources(queryClient);
+      return reconcileSpellWrite(queryClient, scope, {
+        id: spell.id, spell, shared: reachesOtherCampaigns(spell.gm?.campaignIds),
+      });
+    },
+  });
 }

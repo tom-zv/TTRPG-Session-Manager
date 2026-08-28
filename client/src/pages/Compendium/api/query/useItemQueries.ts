@@ -15,6 +15,7 @@ import {
   ITEM_LIST_LIMITS,
   ITEM_RESOLVE_LIMIT,
   type Item,
+  type ItemDuplicateInput,
   type ItemInput,
   type ItemListParams,
   type ItemRef,
@@ -243,6 +244,30 @@ export function useSetItemCampaigns() {
       ItemApi.setCampaigns(id, campaignIds, scope.viewer.campaignId),
     () => true,
   );
+}
+
+/** Restores the official version and clears the edited mark. */
+export function useResetItem() {
+  return useExistingItemWrite(
+    ({ id, scope }: ItemWrite) => ItemApi.reset(id, scope.viewer.campaignId),
+    item => reachesOtherCampaigns(item.gm?.campaignIds),
+    refreshSources,
+  );
+}
+
+/** A homebrew copy of any item: stored like a created one, in the campaign it was made in. */
+export function useDuplicateItem() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, input, scope }: { id: number; input: ItemDuplicateInput; scope: ItemMutationScope }) =>
+      ItemApi.duplicate(id, input, scope.viewer.campaignId),
+    onSuccess: (item, { scope }) => {
+      void refreshSources(queryClient);
+      return reconcileItemWrite(queryClient, scope, {
+        id: item.id, item, shared: reachesOtherCampaigns(item.gm?.campaignIds),
+      });
+    },
+  });
 }
 
 export function useDeleteItem() {

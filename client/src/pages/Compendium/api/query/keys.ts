@@ -19,3 +19,15 @@ export const SPELL_KEYS = {
   /** A disabled read (signed out, or a player without a campaign) asks nothing. */
   none: () => [...SPELL_KEYS.all, "none"] as const,
 };
+
+/**
+ * The official version a Reset dialog reads, per family. It is read fresh each time the dialog
+ * opens (no cache lifetime), so a write only has to drop what a dialog left behind.
+ */
+export const OFFICIAL_KEYS = {
+  all: ["compendium", "dnd5e", "official"] as const,
+  spell: (viewer: ItemViewer, id: number) => [...OFFICIAL_KEYS.all, "spell", ITEM_KEYS.scopeSegment(viewer), id] as const,
+  item: (viewer: ItemViewer, id: number) => [...OFFICIAL_KEYS.all, "item", ITEM_KEYS.scopeSegment(viewer), id] as const,
+  entity: (viewer: ItemViewer, id: number) => [...OFFICIAL_KEYS.all, "entity", ITEM_KEYS.scopeSegment(viewer), id] as const,
+  option: (viewer: ItemViewer, id: number) => [...OFFICIAL_KEYS.all, "option", ITEM_KEYS.scopeSegment(viewer), id] as const,
+};

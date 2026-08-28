@@ -1,0 +1,87 @@
+/** One field that differs between a record as it is now and its official version. */
+export type FieldChange = {
+  /** Dotted path from the record's root, e.g. "details.damage.type". */
+  path: string;
+  /** The path as words, e.g. "Details › Damage › Type". */
+  label: string;
+  /** Lines of the value now; empty when the field is empty. */
+  current: string[];
+  /** Lines of the official value; empty when the field is empty. */
+  official: string[];
+};
+
+export type DiffOptions = {
+  /**
+   * Top-level fields the official version may leave out although the record has them (an optional
+   * write field). Restoring the official version clears them, so they count as changes.
+   */
+  optionalKeys?: readonly string[];
+};
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** Missing, null, an empty text and an empty list all mean "nothing here". */
+const isEmpty = (value: unknown): boolean =>
+  value === undefined || value === null || value === "" || (Array.isArray(value) && value.length === 0)
+  || (isPlainObject(value) && Object.values(value).every(isEmpty));
+
+const stable = (value: unknown): string => {
+  if (Array.isArray(value)) return `[${value.map(stable).join(",")}]`;
+  if (isPlainObject(value)) {
+    const keys = Object.keys(value).filter(key => !isEmpty(value[key])).sort();
+    return `{${keys.map(key => `${JSON.stringify(key)}:${stable(value[key])}`).join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+};
+
+const sameValue = (left: unknown, right: unknown): boolean =>
+  (isEmpty(left) && isEmpty(right)) || stable(left) === stable(right);
+
+const humanize = (segment: string): string => {
+  const words = segment.replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+};
+
+const scalar = (value: unknown): string => (typeof value === "string" ? value : stable(value));
+
+/** A value as display lines: a list is one line per entry, an object one line per field. */
+export function valueLines(value: unknown): string[] {
+  if (isEmpty(value)) return [];
+  if (Array.isArray(value)) return value.map(scalar);
+  if (isPlainObject(value)) {
+    return Object.entries(value).filter(([, entry]) => !isEmpty(entry)).map(([key, entry]) => `${humanize(key)}: ${scalar(entry)}`);
+  }
+  return [String(value)];
+}
+
+function collect(current: unknown, official: unknown, path: string[], changes: FieldChange[]): void {
+  if (sameValue(current, official)) return;
+  if (isPlainObject(current) && isPlainObject(official)) {
+    for (const key of new Set([...Object.keys(official), ...Object.keys(current)])) {
+      collect(current[key], official[key], [...path, key], changes);
+    }
+    return;
+  }
+  changes.push({
+    path: path.join("."),
+    label: path.map(humanize).join(" › "),
+    current: valueLines(current),
+    official: valueLines(official),
+  });
+}
+
+/**
+ * The fields Reset would change. `current` is the record in the family's write shape (or a read
+ * with the same field names) and `official` the stored official write body. Only changed fields are
+ * listed; nested objects are compared field by field, and a list is one field shown line by line.
+ * Fields only `current` has are ignored unless named in `optionalKeys`, since they are server-owned.
+ */
+export function diffFields(current: unknown, official: unknown, options: DiffOptions = {}): FieldChange[] {
+  if (!isPlainObject(official)) return [];
+  const source = isPlainObject(current) ? current : {};
+  const changes: FieldChange[] = [];
+  const keys = new Set([...Object.keys(official), ...(options.optionalKeys ?? [])]);
+  for (const key of keys) collect(source[key], official[key], [key], changes);
+  return changes;
+}
