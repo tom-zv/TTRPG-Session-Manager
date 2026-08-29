@@ -9,7 +9,7 @@ import dnd5eModel from "./dnd5e/dnd5eEntityModel.js";
 import { ValidationError } from "src/api/HttpErrors.js";
 import type { SystemType } from "shared/domain/encounters/coreEncounter.js";
 import type { DnD5eInventory, DnD5eInventoryAppend, DnD5eInventoryItem } from "shared/domain/encounters/dnd5e/inventory.js";
-import dnd5eInventoryModel from "./dnd5e/dnd5eInventoryModel.js";
+import dnd5eInventoryModel, { readRowsWithRules } from "./dnd5e/dnd5eInventoryModel.js";
 import { syncPcBuildWithTemplateWrite } from "./dnd5e/pcSheetModel.js";
 import { registerSource } from "src/api/dnd5eLibrary/dnd5eLibraryService.js";
 import { dnd5eEntityDbToDomain, dnd5eEntityToWriteDb } from "src/utils/format-transformers/encounter-transformers/dnd5e/entity-transformer.js";
@@ -312,8 +312,9 @@ async function lockTemplateInScope(connection: PoolConnection, id: number, viewe
  * Writes the template columns and children. A PC's overlapping fields update its build, which writes
  * its own through, and the sheet's revisions advance for what changed.
  */
-async function writeTemplate(connection: PoolConnection, id: number, data: DnD5eEntityUpdateDB): Promise<void> {
-  const pc = await syncPcBuildWithTemplateWrite(connection, id, data);
+async function writeTemplate(connection: PoolConnection, id: number, data: DnD5eEntityUpdateDB, { campaignId }: EntityViewer): Promise<void> {
+  // Items count as the campaign's players see them, whoever saves.
+  const pc = await syncPcBuildWithTemplateWrite(connection, id, data, () => readRowsWithRules(connection, id, { isGm: true, campaignId }));
   await updateCoreEntity(connection, id, pc.data);
   await dnd5eModel.updateEntity(connection, id, pc.data);
   await pc.finish();
@@ -351,7 +352,7 @@ async function updateEntity<T extends SystemType>(
     // A GM edits only the entities in the campaign they read in. Locks the core row first.
     if (!await lockTemplateInScope(connection, id, viewer)) return "outOfScope";
     if (data.source !== undefined) await registerSource(connection, data.source);
-    await writeTemplate(connection, id, data);
+    await writeTemplate(connection, id, data, viewer);
     await dnd5eModel.markLocallyEdited(connection, id);
     return "updated";
   });
@@ -382,7 +383,7 @@ async function resetEntity<T extends SystemType>(
     const template = await lockTemplateInScope(connection, id, viewer);
     if (!template) return "outOfScope";
     if (!template.official) return "none";
-    await writeTemplate(connection, id, dnd5eEntityToWriteDb(template.official));
+    await writeTemplate(connection, id, dnd5eEntityToWriteDb(template.official), viewer);
     await dnd5eModel.clearLocallyEdited(connection, id);
     return "reset";
   });

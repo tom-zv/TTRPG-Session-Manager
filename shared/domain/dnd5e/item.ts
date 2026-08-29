@@ -2,9 +2,10 @@ import type { SpellRef } from "./spell.js";
 import type { WriteIssue, WriteValidation } from "../writeValidation.js";
 import type { CompendiumCampaignsInput, CompendiumPlacement, CompendiumVisibilityInput } from "../compendiumScope.js";
 import { BUILT_IN_VOCABULARY } from "shared/DTO/dnd5eLibrary/types.js";
+import type { PcAbility, PcRestKind } from "shared/DTO/pcSheets/types.js";
 
-// D&D 5e item catalog (dnd5e.items). Catalog items are references for the table: they never change
-// a character's or an encounter's statistics.
+// D&D 5e item catalog (dnd5e.items). An item's structured effects reach the sheet of a player
+// character who carries it (shared/domain/encounters/dnd5e/pcItemEffects.ts). Nothing else reads them.
 
 /** Catalog roles shared by imported and locally authored items. */
 export const ITEM_KINDS = ["concrete", "family", "group"] as const;
@@ -88,6 +89,61 @@ export interface ItemDamage {
   versatileDice?: string;     // two-handed damage: '1d10'
 }
 
+/** What a carried row must be for an effect to apply. */
+export const ITEM_EFFECT_REQUIREMENTS = ["equipped", "attuned", "carried"] as const;
+export type ItemEffectRequirement = typeof ITEM_EFFECT_REQUIREMENTS[number];
+
+export type ItemSpellCost =
+  | { kind: "charges"; amount: number }
+  | { kind: "perRest"; uses: number; rest: PcRestKind | "dawn" }
+  | { kind: "atWill" };
+
+export const ITEM_DEFENSE_MODES = ["resist", "immune", "vulnerable", "conditionImmune"] as const;
+
+type ItemEffectRule =
+  /** `base`: armor, plus Dexterity up to `dexCap` (0: no Dexterity at all). `bonus`: added to the total. */
+  | { kind: "armorClass"; mode: "base" | "bonus"; value: number; dexCap?: number }
+  /** Attacks made with this item. */
+  | { kind: "attack"; attackBonus?: number; damageBonus?: number }
+  | { kind: "saves" | "abilityChecks" | "spellAttack" | "spellDc"; bonus: number }
+  /** `max`: a bonus raises the score no higher than this. */
+  | { kind: "abilityScore"; ability: PcAbility; mode: "set" | "bonus"; value: number; max?: number }
+  | { kind: "defense"; mode: typeof ITEM_DEFENSE_MODES[number]; value: string }
+  /** The item grants this speed in feet; a higher own speed stays. */
+  | { kind: "speed"; mode: string; value: number }
+  /** `level`: the item casts the spell at this level instead of its own. */
+  | { kind: "spell"; spellId?: number; name: string; source?: string; level?: number; cost: ItemSpellCost };
+
+/** `requires` defaults to `attuned` on an item that requires attunement, else to `equipped`. */
+export type ItemEffect = ItemEffectRule & { requires?: ItemEffectRequirement };
+export type ItemEffectKind = ItemEffect["kind"];
+export const ITEM_EFFECT_KINDS = [
+  "armorClass", "attack", "saves", "abilityChecks", "spellAttack", "spellDc", "abilityScore", "defense", "speed", "spell",
+] as const satisfies readonly ItemEffectKind[];
+
+/** When an item's charges come back, and how many. Without `amount` all of them do. */
+export interface ItemRecharge {
+  on: PcRestKind | "dawn";
+  amount?: number | { count: number; sides: number; plus: number };
+}
+
+// A daily item has always passed its dusk or midnight once the next dawn comes, so all three are one.
+const RECHARGE_TIMES: Readonly<Record<string, ItemRecharge["on"]>> = {
+  dawn: "dawn", dusk: "dawn", midnight: "dawn", restShort: "short", restLong: "long",
+};
+
+/** The stored recharge text as a rule; undefined when the app cannot apply it ("special", prose amounts). */
+export function itemRecharge({ recharge, rechargeAmount }: Pick<ItemDetails, "recharge" | "rechargeAmount">): ItemRecharge | undefined {
+  const on = recharge !== undefined && Object.hasOwn(RECHARGE_TIMES, recharge) ? RECHARGE_TIMES[recharge] : undefined;
+  if (!on) return undefined;
+  const text = rechargeAmount?.trim().toLowerCase() ?? "";
+  if (text === "" || text === "all") return { on };
+  if (/^\d{1,4}$/.test(text)) return { on, amount: Number(text) };
+  const dice = /^(\d{0,2})d(\d{1,3})(?:\s*([+-])\s*(\d{1,3}))?$/.exec(text);
+  if (!dice || Number(dice[2]) === 0) return undefined;
+  return { on, amount: { count: Number(dice[1] || 1), sides: Number(dice[2]), plus: Number(dice[4] ?? 0) * (dice[3] === "-" ? -1 : 1) } };
+}
+
 /**
  * Normalized details for display and authoring.
  */
@@ -106,8 +162,10 @@ export interface ItemDetails {
   bonusAc?: string;
   charges?: number | string;  // fixed initial count or formula, e.g. 1d6 + 1
   recharge?: string;          // 'dawn', 'restLong'
-  rechargeAmount?: string;    // '1d6 + 4'
+  rechargeAmount?: string;    // '1d6 + 4'; itemRecharge reads both as a rule
   spells?: SpellRef[];        // spells the item lets its wielder cast, matched by name + source
+  /** What the item does on a character sheet. A PUT without it keeps the stored effects; [] removes them. */
+  effects?: ItemEffect[];
 }
 
 /** JSON persisted in dnd5e.items.details. Project normalized fields for API responses. */
@@ -352,6 +410,10 @@ export const ITEM_LIMITS = {
   description: 65535,
   shortText: 64,
   list: 50,
+  effects: 100,
+  bonus: 30,
+  speed: 1000,
+  spellUses: 99,
   armorClass: 99,
   strength: 30,
   charges: 9999,
@@ -371,6 +433,8 @@ export interface ItemVocabulary {
   itemRarity: readonly string[];
   itemProperty: readonly string[];
   damageType: readonly string[];
+  /** Built-in terms when left out. */
+  condition?: readonly string[];
 }
 
 export const BUILT_IN_ITEM_VOCABULARY: ItemVocabulary = {
@@ -378,6 +442,7 @@ export const BUILT_IN_ITEM_VOCABULARY: ItemVocabulary = {
   itemRarity: BUILT_IN_VOCABULARY.itemRarity,
   itemProperty: BUILT_IN_VOCABULARY.itemProperty,
   damageType: BUILT_IN_VOCABULARY.damageType,
+  condition: BUILT_IN_VOCABULARY.condition,
 };
 
 export type ItemRelationsValidation = { ok: true; value: ItemRelationsInput } | { ok: false; error: string };
@@ -504,6 +569,96 @@ export function validateItemInput(input: unknown, vocabulary: ItemVocabulary = B
   const aliases = names(input, "aliases", "Aliases", ITEM_LIMITS.alias, ITEM_LIMITS.aliases, true);
   const baseItemId = whole(input, "baseItemId", "Base item", 1, ITEM_ID_MAX);
 
+  const required = (entry: Record<string, unknown>, key: string, label: string, min: number, max: number, prefix: string) => {
+    if (entry[key] === undefined || entry[key] === null) issue(prefix + key, `${label} is required.`);
+    return whole(entry, key, label, min, max, prefix);
+  };
+  const choice = <T extends string>(entry: Record<string, unknown>, key: string, label: string, allowed: readonly T[], prefix: string): T | undefined => {
+    const value = allowed.find(candidate => candidate === entry[key]);
+    if (value === undefined) issue(prefix + key, `${label} must be one of: ${allowed.join(", ")}.`);
+    return value;
+  };
+  const readCost = (value: unknown, prefix: string): ItemSpellCost | undefined => {
+    if (!isRecord(value)) {
+      issue(prefix.slice(0, -1), "Choose what casting the spell costs.");
+      return undefined;
+    }
+    const kind = choice(value, "kind", "Cost", ["charges", "perRest", "atWill"], prefix);
+    if (kind === "charges") {
+      const amount = required(value, "amount", "Charges", 1, ITEM_LIMITS.charges, prefix);
+      return amount === undefined ? undefined : { kind, amount };
+    }
+    if (kind === "perRest") {
+      const uses = required(value, "uses", "Uses", 1, ITEM_LIMITS.spellUses, prefix);
+      const rest = choice(value, "rest", "Recovery", ["short", "long", "dawn"], prefix);
+      return uses === undefined || rest === undefined ? undefined : { kind, uses, rest };
+    }
+    return kind && { kind };
+  };
+  // Undefined after an issue.
+  const readRule = (entry: Record<string, unknown>, prefix: string): ItemEffectRule | undefined => {
+    const bonusLimit = ITEM_LIMITS.bonus;
+    const kind = choice(entry, "kind", "Effect", ITEM_EFFECT_KINDS, prefix);
+    switch (kind) {
+      case undefined:
+        return undefined;
+      case "armorClass": {
+        const mode = choice(entry, "mode", "Armor Class effect", ["base", "bonus"], prefix);
+        const value = mode === "bonus"
+          ? required(entry, "value", "Armor Class bonus", -bonusLimit, bonusLimit, prefix)
+          : required(entry, "value", "Armor Class", 0, ITEM_LIMITS.armorClass, prefix);
+        const dexCap = mode === "base" ? whole(entry, "dexCap", "Maximum Dexterity bonus", 0, bonusLimit, prefix) : undefined;
+        return mode && value !== undefined ? dropUndefined({ kind, mode, value, dexCap }) : undefined;
+      }
+      case "attack": {
+        const attackBonus = whole(entry, "attackBonus", "Attack bonus", -bonusLimit, bonusLimit, prefix);
+        const damageBonus = whole(entry, "damageBonus", "Damage bonus", -bonusLimit, bonusLimit, prefix);
+        if (isAbsent(entry.attackBonus) && isAbsent(entry.damageBonus)) issue(`${prefix}attackBonus`, "An attack effect needs an attack or damage bonus.");
+        return dropUndefined({ kind, attackBonus, damageBonus });
+      }
+      case "saves":
+      case "abilityChecks":
+      case "spellAttack":
+      case "spellDc": {
+        const bonus = required(entry, "bonus", "Bonus", -bonusLimit, bonusLimit, prefix);
+        return bonus === undefined ? undefined : { kind, bonus };
+      }
+      case "abilityScore": {
+        const ability = choice(entry, "ability", "Ability", ["str", "dex", "con", "int", "wis", "cha"], prefix);
+        const mode = choice(entry, "mode", "Ability score effect", ["set", "bonus"], prefix);
+        const value = required(entry, "value", "Ability score", mode === "bonus" ? -bonusLimit : 1, bonusLimit, prefix);
+        const max = mode === "bonus" ? whole(entry, "max", "Maximum score", 1, bonusLimit, prefix) : undefined;
+        return ability && mode && value !== undefined ? dropUndefined({ kind, ability, mode, value, max }) : undefined;
+      }
+      case "defense": {
+        const mode = choice(entry, "mode", "Defense", ITEM_DEFENSE_MODES, prefix);
+        const condition = mode === "conditionImmune";
+        const value = term(condition ? vocabulary.condition ?? BUILT_IN_VOCABULARY.condition : vocabulary.damageType, entry.value);
+        if (value === undefined) issue(`${prefix}value`, condition ? "Choose a condition." : "Choose a damage type.");
+        return mode && value !== undefined ? { kind, mode, value } : undefined;
+      }
+      case "speed": {
+        const mode = text(entry, "mode", "Movement", ITEM_LIMITS.shortText, true, prefix)?.toLowerCase();
+        const value = required(entry, "value", "Speed", 0, ITEM_LIMITS.speed, prefix);
+        return mode && value !== undefined ? { kind, mode, value } : undefined;
+      }
+      case "spell": {
+        const spellId = whole(entry, "spellId", "Spell ID", 1, ITEM_ID_MAX, prefix);
+        const spellName = text(entry, "name", "Spell", ITEM_LIMITS.name, true, prefix);
+        const spellSource = text(entry, "source", "Spell source", ITEM_LIMITS.source, false, prefix);
+        const level = whole(entry, "level", "Cast level", 1, 9, prefix);
+        const cost = readCost(entry.cost, `${prefix}cost.`);
+        return spellName && cost ? dropUndefined({ kind, spellId, name: spellName, source: spellSource, level, cost }) : undefined;
+      }
+    }
+  };
+  const readEffect = (entry: Record<string, unknown>, prefix: string): ItemEffect | undefined => {
+    const rule = readRule(entry, prefix);
+    if (isAbsent(entry.requires)) return rule;
+    const requires = choice(entry, "requires", "Requires", ITEM_EFFECT_REQUIREMENTS, prefix);
+    return rule && requires && { ...rule, requires };
+  };
+
   const details: ItemDetails = {};
   const raw = input.details;
   if (!isRecord(raw)) {
@@ -562,6 +717,21 @@ export function validateItemInput(input: unknown, vocabulary: ItemVocabulary = B
           const spellName = text(spell, "name", `Spell ${index + 1}`, ITEM_LIMITS.name, true, `details.spells.${index}.`);
           const spellSource = text(spell, "source", `Spell ${index + 1} source`, ITEM_LIMITS.source, false, `details.spells.${index}.`);
           return spellName ? [spellSource ? { name: spellName, source: spellSource } : { name: spellName }] : [];
+        });
+      }
+    }
+    if (raw.effects !== undefined) {
+      if (!Array.isArray(raw.effects) || raw.effects.length > ITEM_LIMITS.effects) {
+        issue("details.effects", `Effects must be a list of at most ${ITEM_LIMITS.effects} effects.`);
+      } else {
+        details.effects = raw.effects.flatMap((entry: unknown, index): ItemEffect[] => {
+          const path = `details.effects.${index}`;
+          if (!isRecord(entry)) {
+            issue(path, `Effect ${index + 1} must be an object.`);
+            return [];
+          }
+          const effect = readEffect(entry, `${path}.`);
+          return effect ? [effect] : [];
         });
       }
     }

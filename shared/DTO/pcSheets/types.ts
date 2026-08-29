@@ -1,6 +1,7 @@
 import type { CoreEncounter } from "../../domain/encounters/coreEncounter.js";
 import type { DnD5eEntityDetails, DnD5eEntityState, SpellEntry } from "../../domain/encounters/dnd5e/entity.js";
 import type { DnD5eInventoryEntry } from "../../domain/encounters/dnd5e/inventory.js";
+import type { ItemEffect, ItemRecharge, ItemSpellCost } from "../../domain/dnd5e/item.js";
 import type { PcCatalogKind, PcCatalogOrigin, PcCatalogResource, PcCatalogSpellcasting } from "../pcCatalog/types.js";
 
 type LocalId<Kind extends string> = string & { readonly pcIdKind: Kind };
@@ -78,12 +79,49 @@ export interface PcModifierInput {
   totalOverride?: number | string | null;
 }
 
+/** A bonus from a carried item, by the row's saved name. */
+export interface PcItemBonus {
+  rowId: PcInventoryRowId;
+  item: string;
+  amount: number;
+}
+
+/** One active effect of a carried item. Unequipping or unattuning the row removes it. */
+export interface PcItemModifier {
+  rowId: PcInventoryRowId;
+  item: string;
+  effect: Exclude<ItemEffect, { kind: "spell" }>;
+  /** A manual Armor Class, a better armor or shield, or a higher score replaces it: it adds nothing now. */
+  overruled?: true;
+}
+
+export interface PcItemSpell {
+  name: string;
+  spellId?: number;
+  source?: string;
+  /** Cast at this level instead of the spell's own. */
+  level?: number;
+  /** Charges are the row's (`spendCharge`); uses per rest are `poolId`'s (`spendPool`). */
+  cost: ItemSpellCost;
+  poolId?: PcItemPoolId;
+}
+
+export interface PcItemSpellSource {
+  rowId: PcInventoryRowId;
+  item: string;
+  attack: number;
+  dc: number;
+  spells: PcItemSpell[];
+}
+
 export interface PcCalculatedModifier {
   ability: PcAbility;
   abilityModifier: number;
   rank: PcRank;
   proficiency: number;
   adjustment: number;
+  /** Included in `derived`. */
+  items?: PcItemBonus[];
   conditional: PcConditionalBonus[];
   derived: number;
   total: number | string;
@@ -230,7 +268,9 @@ export interface PcStory {
   playNotes?: string;
 }
 
-export type PcPoolId = PcManualPoolId | `hd:${PcClassId}` | `slot:${number}` | `pact:${PcClassId}` | `arcane-recovery:${PcClassId}`;
+/** Uses of one spell of a carried item: `item:<row>:<spell name>`. */
+export type PcItemPoolId = `item:${PcInventoryRowId}:${string}`;
+export type PcPoolId = PcManualPoolId | PcItemPoolId | `hd:${PcClassId}` | `slot:${number}` | `pact:${PcClassId}` | `arcane-recovery:${PcClassId}`;
 export type PcRestKind = "short" | "long";
 export type PcRecoveryRule =
   | { on: PcRestKind; kind: "all" }
@@ -283,7 +323,11 @@ export interface PcBuild {
   proficiencyOverride?: number;
   initiative?: PcModifierInput;
   passivePerceptionOverride?: number | null;
-  armor: { options: PcArmorOption[]; selectedId?: PcArmorId; manual?: number };
+  /**
+   * A missing `manual` without a selected option reads the stat block's AC as a manual one. null
+   * opts into deriving: from the selected option or unarmored, plus equipped items.
+   */
+  armor: { options: PcArmorOption[]; selectedId?: PcArmorId; manual?: number | null };
   attunementLimit?: number;
   /** Defaults to reducing exhaustion and clearing ordinary temporary HP on a long rest. */
   rest?: { keepExhaustion?: boolean; keepTempHp?: boolean };
@@ -327,7 +371,7 @@ export interface PcPoolView {
   scaling?: PcPoolDefinition["scaling"];
   recovery: PcRecoveryRule[];
   pinned?: boolean;
-  kind: "manual" | "hitDie" | "slot" | "pact" | "arcaneRecovery";
+  kind: "manual" | "hitDie" | "slot" | "pact" | "arcaneRecovery" | "item";
   classId?: PcClassId;
   die?: PcClass["hitDie"];
   slotLevel?: number;
@@ -345,6 +389,8 @@ export interface PcSpellView extends PcSpell {
   proficiency: number;
 }
 
+export type PcCalculatedAttack = PcAttack & { rollValue: number | string | undefined; damageValues: { expression: string; type: string; beams?: number }[] };
+
 export interface PcCalculatedSheet {
   level: number;
   proficiency: number;
@@ -357,7 +403,14 @@ export interface PcCalculatedSheet {
   passivePerception: { total: number; derived: number; override?: number };
   initiative: PcCalculatedModifier;
   ac: { total: number; unarmored: number; manual?: number; selectedId?: PcArmorId; options: (PcArmorOption & { total: number })[] };
-  attacks: (PcAttack & { rollValue: number | string | undefined; damageValues: { expression: string; type: string; beams?: number }[] })[];
+  attacks: PcCalculatedAttack[];
+  /** One per equipped weapon, with its bonuses, under the ID `item:<row>`. Not part of the build until the player adds it. */
+  suggestedAttacks: (PcCalculatedAttack & { rowId: PcInventoryRowId })[];
+  itemModifiers: PcItemModifier[];
+  itemSpells: PcItemSpellSource[];
+  /** The stat block's speeds and defenses with those of items. The stat block itself never holds item effects on them. */
+  speeds: DnD5eEntityDetails["speeds"];
+  defenses: Record<"resist" | "immune" | "vulnerable" | "conditionImmune", { value: string; note?: string; rowId?: PcInventoryRowId; item?: string }[]>;
   cantripMultiplier: number;
   spells: PcSpellView[];
   spellPreparation: {
@@ -395,6 +448,7 @@ export interface PcItemCopyState {
 export interface PcItemRules {
   attunement?: { identity: string; prerequisite?: string; optional?: true };
   chargeCapacity?: number;
+  recharge?: ItemRecharge;
 }
 
 export interface PcRevisions {

@@ -1,10 +1,14 @@
 import type {
   PcAbility, PcAttack, PcBuild, PcCalculatedModifier, PcCalculatedSheet, PcClass, PcCoin, PcCondition,
-  PcFeature, PcFieldIssue, PcInventoryRow, PcModifierInput, PcPlayState,
+  PcFeature, PcFieldIssue, PcInventoryRow, PcItemBonus, PcModifierInput, PcPlayState,
   PcPoolDefinition, PcPoolId, PcPoolView, PcRank, PcRevisions, PcSheet, PcSheetContext, PcSkill, PcSpellSource, PcSpellView,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
 import { classCasting, hasArcaneRecovery, pcRulesClass, PC_HIT_DICE, poolCapacity, spellcastingSlots } from "./pcClassRules.js";
+import {
+  itemAbilityScore, itemArmorClass, itemBonuses, itemBonusTotal, itemDefenses, itemSpeeds, itemSpellPools, itemSpellSources,
+  overruleItemArmorClass, projectItemEffects, suggestedAttacks,
+} from "./pcItemEffects.js";
 import { ABILITY_KEYS } from "./playerCharacter.js";
 
 export const PC_SHEET_VERSION = 1;
@@ -66,7 +70,7 @@ export function isPcInteger(value: unknown, min = 0, max: number = PC_LIMITS.amo
 
 /** Generated pool keys and object prototype members are reserved. */
 export function isPcManualPoolId(id: string): boolean {
-  return !/^(hd|slot|pact|arcane-recovery):/.test(id) && !Object.hasOwn(Object.prototype, id);
+  return !/^(hd|slot|pact|arcane-recovery|item):/.test(id) && !Object.hasOwn(Object.prototype, id);
 }
 
 export function isPcStructuredId(id: string): boolean {
@@ -96,14 +100,15 @@ function legacyTotal(text: string): number | string {
 /** Use a different ability for a situational check while keeping the skill's training. */
 export function calculatePcModifier(
   ability: PcAbility, score: number, bonus: number, input: PcModifierInput = {}, defaultRank: PcRank = "none",
+  items: PcItemBonus[] = [],
 ): PcCalculatedModifier {
   const rank = input.rank === undefined || input.rank === "none" ? defaultRank : input.rank;
   const proficiency = { none: 0, half: Math.floor(bonus / 2), proficient: bonus, expertise: bonus * 2 }[rank];
   const abilityModifier = modifier(score);
   const adjustment = input.adjustment ?? 0;
-  const derived = abilityModifier + proficiency + adjustment;
+  const derived = abilityModifier + proficiency + adjustment + itemBonusTotal(items);
   const override = typeof input.totalOverride === "string" ? legacyTotal(input.totalOverride) : input.totalOverride ?? undefined;
-  return { ability, abilityModifier, rank, proficiency, adjustment, conditional: input.conditional ?? [], derived, total: override ?? derived, override,
+  return { ability, abilityModifier, rank, proficiency, adjustment, ...(items.length > 0 ? { items } : {}), conditional: input.conditional ?? [], derived, total: override ?? derived, override,
     overrideText: typeof input.totalOverride === "string" ? input.totalOverride : undefined,
   };
 }
@@ -153,7 +158,7 @@ function sourceSpellLevel(entry: PcClass | undefined): number {
   return entry ? classCasting(entry).maxSpellLevel : 9;
 }
 
-function spellViews(build: PcBuild, play: PcPlayState, modifiers: Record<PcAbility, number>, proficiency: number): PcSpellView[] {
+function spellViews(build: PcBuild, play: PcPlayState, modifiers: Record<PcAbility, number>, proficiency: number, items: { attack: number; dc: number }): PcSpellView[] {
   return build.spellSources.flatMap(source => {
     const entry = build.classes.find(candidate => candidate.id === source.classId);
     const maxLevel = sourceSpellLevel(entry);
@@ -171,8 +176,8 @@ function spellViews(build: PcBuild, play: PcPlayState, modifiers: Record<PcAbili
         prepared: eligible && (spell.level === 0 || spell.availability === "alwaysPrepared" || known === true
           || (spell.availability === "preparable" && play.preparedSpellIds.includes(spell.id))),
         canPrepare: eligible && spell.level > 0 && spell.availability === "preparable",
-        attack: spell.attackOverride ?? source.attackOverride ?? base,
-        dc: spell.dcOverride ?? source.dcOverride ?? (base === undefined ? undefined : 8 + base),
+        attack: spell.attackOverride ?? source.attackOverride ?? (base === undefined ? undefined : base + items.attack),
+        dc: spell.dcOverride ?? source.dcOverride ?? (base === undefined ? undefined : 8 + base + items.dc),
       };
     });
   });
@@ -216,7 +221,8 @@ function deriveAttacks(
   });
 }
 
-type LegacyEntity = Pick<DnD5eEntityDetails, "skills" | "saves" | "passivePerception" | "abilityScores" | "ac">;
+type LegacyEntity = Pick<DnD5eEntityDetails, "skills" | "saves" | "passivePerception" | "abilityScores" | "ac">
+  & Partial<Pick<DnD5eEntityDetails, "speeds" | "resistances" | "immunities" | "vulnerabilities" | "conditionImmunities">>;
 
 function splitLegacyTotals(legacy: Record<string, string> | undefined, keys: readonly string[]) {
   const standard: Record<string, string> = {};
@@ -235,21 +241,26 @@ export function calculatePcSheet(
   const level = build.classes.reduce((sum, entry) => sum + entry.level, 0);
   const derivedProficiency = 2 + Math.floor((Math.max(level, 1) - 1) / 4);
   const proficiency = build.proficiencyOverride ?? derivedProficiency;
-  const modifiers = Object.fromEntries(ABILITY_KEYS.map(key => [key, modifier(entity.abilityScores[key])])) as Record<PcAbility, number>;
+  const { modifiers: itemModifiers, spells: itemSpells } = projectItemEffects(items);
+  const scores = Object.fromEntries(ABILITY_KEYS.map(key =>
+    [key, itemAbilityScore(itemModifiers, key, entity.abilityScores[key])])) as Record<PcAbility, number>;
+  const modifiers = Object.fromEntries(ABILITY_KEYS.map(key => [key, modifier(scores[key])])) as Record<PcAbility, number>;
+  const checkBonuses = itemBonuses(itemModifiers, "abilityChecks");
+  const saveBonuses = itemBonuses(itemModifiers, "saves");
   const abilities = Object.fromEntries(ABILITY_KEYS.map(key => [
-    key, { score: entity.abilityScores[key], modifier: modifiers[key] },
+    key, { score: scores[key], modifier: modifiers[key] },
   ])) as PcCalculatedSheet["abilities"];
   const oldSkills = splitLegacyTotals(entity.skills, Object.keys(PC_SKILL_ABILITIES));
   const oldSaves = splitLegacyTotals(entity.saves, ABILITY_KEYS);
   const jack = build.jackOfAllTrades ?? build.classes.some(entry => entry.level >= 2 && pcRulesClass(entry) === "bard");
-  const totalFor = (ability: PcAbility, old: string | undefined, input?: PcModifierInput, rank?: PcRank) =>
-    calculatePcModifier(ability, entity.abilityScores[ability], proficiency,
-      { totalOverride: old, ...input }, rank);
+  const totalFor = (ability: PcAbility, old: string | undefined, bonuses: PcItemBonus[], input?: PcModifierInput, rank?: PcRank) =>
+    calculatePcModifier(ability, scores[ability], proficiency,
+      { totalOverride: old, ...input }, rank, bonuses);
   const skills = Object.fromEntries((Object.entries(PC_SKILL_ABILITIES) as [PcSkill, PcAbility][]).map(([key, ability]) => [
-    key, totalFor(ability, oldSkills.standard[key], build.skills[key], jack ? "half" : "none"),
+    key, totalFor(ability, oldSkills.standard[key], checkBonuses, build.skills[key], jack ? "half" : "none"),
   ])) as PcCalculatedSheet["skills"];
   const saves = Object.fromEntries(ABILITY_KEYS.map(ability => [
-    ability, totalFor(ability, oldSaves.standard[ability], build.saves[ability]),
+    ability, totalFor(ability, oldSaves.standard[ability], saveBonuses, build.saves[ability]),
   ])) as PcCalculatedSheet["saves"];
   const perception = skills.perception;
   const passive = 10 + (typeof perception.total === "number" ? perception.total : perception.derived);
@@ -264,9 +275,21 @@ export function calculatePcSheet(
       + (option.shieldBonus ?? 0) + (option.adjustment ?? 0),
   }));
   const selectedArmor = options.find(option => option.id === build.armor.selectedId);
-  const manual = build.armor.manual ?? (selectedArmor ? undefined : entity.ac);
+  // Without an explicit null, the stat block's AC is a manual one. It also holds the last written total,
+  // so adding item effects to it would add them again on every save.
+  const manual = build.armor.manual ?? (selectedArmor || build.armor.manual === null ? undefined : entity.ac);
+  if (manual !== undefined) overruleItemArmorClass(itemModifiers);
+  const ownShield = selectedArmor?.shieldBonus ?? 0;
+  const armorClass = manual
+    ?? itemArmorClass(itemModifiers, items, { base: (selectedArmor?.total ?? unarmored) - ownShield, shield: ownShield }, modifiers.dex);
   const cantripMultiplier = level >= 17 ? 4 : level >= 11 ? 3 : level >= 5 ? 2 : 1;
-  const spells = spellViews(build, play, modifiers, proficiency);
+  const itemCasting = {
+    attack: itemBonusTotal(itemBonuses(itemModifiers, "spellAttack")), dc: itemBonusTotal(itemBonuses(itemModifiers, "spellDc")),
+  };
+  const spells = spellViews(build, play, modifiers, proficiency, itemCasting);
+  const castingAbilities = [...build.classes.map(entry => classCasting(entry).ability), ...build.spellSources.map(source => source.ability)]
+    .flatMap(ability => ability === undefined ? [] : [modifiers[ability]]);
+  const itemCast = proficiency + (castingAbilities.length > 0 ? Math.max(...castingAbilities) : 0);
   const spellPreparation = build.spellSources.map(source => {
     const entry = build.classes.find(candidate => candidate.id === source.classId);
     const casting = entry && classCasting(entry);
@@ -286,11 +309,17 @@ export function calculatePcSheet(
     level, proficiency, derivedProficiency, abilities, skills, saves,
     customSkills: oldSkills.custom, customSaves: oldSaves.custom,
     passivePerception: { total: passiveOverride ?? passive, derived: 10 + perception.derived, override: passiveOverride },
-    initiative: totalFor("dex", undefined, build.initiative),
-    ac: { total: manual ?? selectedArmor?.total ?? unarmored, unarmored, manual, options, selectedId: selectedArmor?.id },
+    initiative: totalFor("dex", undefined, checkBonuses, build.initiative),
+    ac: { total: armorClass, unarmored, manual, options, selectedId: selectedArmor?.id },
     attacks: deriveAttacks(build.attacks, modifiers, proficiency, spells, cantripMultiplier),
+    suggestedAttacks: deriveAttacks(suggestedAttacks(items, itemModifiers, modifiers, build), modifiers, proficiency, spells, cantripMultiplier)
+      .map(attack => ({ ...attack, rowId: attack.id.slice("item:".length) })),
+    itemModifiers,
+    itemSpells: itemSpellSources(itemSpells, { attack: itemCast + itemCasting.attack, dc: 8 + itemCast + itemCasting.dc }),
+    speeds: itemSpeeds(itemModifiers, entity.speeds ?? {}),
+    defenses: itemDefenses(itemModifiers, entity),
     cantripMultiplier, spells, spellPreparation, effectiveCasterLevel,
-    pools: pools.map(pool => {
+    pools: [...pools, ...itemSpellPools(itemSpells)].map(pool => {
       const spent = pcPoolUsed(play.spent, pool);
       return { ...pool, spent, current: Math.max(0, pool.capacity - spent) };
     }),
@@ -383,7 +412,7 @@ export function validatePcBuild(build: PcBuild): PcFieldIssue[] {
   if (build.proficiencyOverride !== undefined && !isPcInteger(build.proficiencyOverride, 0, PC_LIMITS.proficiency)) {
     issue("proficiencyOverride", "Invalid proficiency bonus.");
   }
-  if (build.armor.manual !== undefined && !isPcInteger(build.armor.manual, 0, PC_LIMITS.combatBonus)) {
+  if (build.armor.manual !== undefined && build.armor.manual !== null && !isPcInteger(build.armor.manual, 0, PC_LIMITS.combatBonus)) {
     issue("armor.manual", "Invalid manual armor class.");
   }
 

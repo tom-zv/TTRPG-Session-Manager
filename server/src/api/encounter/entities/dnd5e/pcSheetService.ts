@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { projectPcAuthority, type PcSheetChange } from "src/services/encounters/dnd5e/pcEncounterAuthority.js";
 import type { PoolConnection, RowDataPacket } from "mysql2/promise";
@@ -33,7 +33,7 @@ import { isInScope, lockEntityScope } from "../entityScope.js";
 import dnd5eModel from "./dnd5eEntityModel.js";
 import type { DnD5eEntityDB } from "./types.js";
 import {
-  lockInventoryForWrite, newInventoryRowId, projectInventory, readInventory, storeLockedInventory, type LockedInventory,
+  attachItemRules, lockInventoryForWrite, newInventoryRowId, projectInventory, readInventory, storeLockedInventory, type LockedInventory,
 } from "./dnd5eInventoryModel.js";
 import {
   clampPcCurrentHp, lockPcSheetRow, normalizePcBuildOverrides, pcStatBlockFields, samePcJson, readPcCurrentHp, readPcItemRules,
@@ -944,7 +944,8 @@ async function storeBuild(
 
   const lockedPlay = locked.row.play ?? initialPcPlayState();
   const play = reconcilePcPlayState(build, lockedPlay);
-  const calculated = calculatePcSheet(entity, build, play, locked.inventory.items as PcInventoryRow[]);
+  const carried = await attachItemRules(connection, locked.inventory.items, inventoryViewer(viewer));
+  const calculated = calculatePcSheet(entity, build, play, carried);
   const data = dnd5eEntityToWriteDb({ ...patch, ...pcStatBlockFields(build, calculated) });
   const currentHp = patch.hp !== undefined ? clampPcCurrentHp(locked.currentHp, patch.hp) : locked.currentHp;
   const currentDb = dnd5eEntityToWriteDb(currentDomain) as Record<string, unknown>;
@@ -1007,7 +1008,7 @@ function withCustomAttunement(items: DnD5eIdentifiedInventoryItem[], command: Pc
 
 /** The planner's rows as stored rows: projected fields dropped, the stack's provisional marker removed. */
 function storedRows(items: PcInventoryRow[], stack: string | undefined): DnD5eStoredInventoryItem[] {
-  return items.map(({ name, quantity, notes, itemId, rowId, copy, category, rarity, requiresAttunement, chargeCapacity }) => {
+  return items.map(({ name, quantity, notes, itemId, rowId, copy, category, rarity, requiresAttunement, chargeCapacity, equipped }) => {
     let state = copy;
     if (state && rowId === stack) {
       const rest = { ...state };
@@ -1022,6 +1023,7 @@ function storedRows(items: PcInventoryRow[], stack: string | undefined): DnD5eSt
       ...(itemId === undefined && rarity !== undefined ? { rarity } : {}),
       ...(itemId === undefined && requiresAttunement ? { requiresAttunement: true } : {}),
       ...(itemId === undefined && chargeCapacity !== undefined ? { chargeCapacity } : {}),
+      ...(equipped ? { equipped } : {}),
       ...(state ? { copy: state } : {}),
     };
   });
@@ -1092,7 +1094,7 @@ async function runPcSheetCommand(user: SheetUser, campaignId: number, entityId: 
     const { items, stack } = withCustomAttunement(locked.inventory.items, command);
     const input = projectPcSheet({
       entity: dnd5eEntityDbToDomain(locked.entity), build: locked.row.build, play: locked.row.play, currentHp: locked.currentHp,
-      inventory: items as PcInventoryRow[],
+      inventory: await attachItemRules(connection, items, inventoryViewer(viewer)),
       revisions: { build: locked.row.buildRevision, play: locked.row.playRevision, inventory: locked.inventory.revision },
       context: locked.context, asOf,
     });
@@ -1102,11 +1104,12 @@ async function runPcSheetCommand(user: SheetUser, campaignId: number, entityId: 
       return rules ? [[row.rowId, rules] as const] : [];
     }));
     const splitRowId = newInventoryRowId();
-    const outcome = applyPcSheetCommand(input, command, { itemRules, splitRowId, asOf });
+    const outcome = applyPcSheetCommand(input, command, { itemRules, splitRowId, asOf, rollDie: sides => randomInt(1, sides + 1) });
     if (!outcome.ok) throw await rejected(connection, locked, viewer, outcome.issue);
 
     const { change } = outcome;
     let inventory: DnD5eIdentifiedInventory | undefined;
+    let entity = locked.entity;
     if (change.items) {
       const rows = storedRows(change.items, stack);
       const splits = "rowId" in command && rows.some(row => row.rowId === splitRowId)
@@ -1115,6 +1118,8 @@ async function runPcSheetCommand(user: SheetUser, campaignId: number, entityId: 
       if (saved.status === "full") throw await conflict(connection, locked, viewer, "stock", "The inventory has no space for this change.", "inventory");
       if (saved.status === "invalidLink") throw await conflict(connection, locked, viewer, "eligibility", "A linked item is unavailable.", "inventory");
       inventory = saved.inventory;
+      // Attuning or unattuning can change the stat block.
+      entity = await dnd5eModel.readEntity(connection, entityId) ?? entity;
     }
 
     let row = locked.row;
@@ -1138,7 +1143,7 @@ async function runPcSheetCommand(user: SheetUser, campaignId: number, entityId: 
     }
     inventory ??= await projectInventory(connection, locked.inventory.items, locked.inventory.revision, inventoryViewer(viewer));
     const anyChange = change.items !== undefined || change.play !== undefined || change.currentHp !== undefined;
-    return { sheet: await project(connection, viewer, locked.entity, row, currentHp, inventory, locked.context), changed: anyChange };
+    return { sheet: await project(connection, viewer, entity, row, currentHp, inventory, locked.context), changed: anyChange };
   });
   if (changed) runtime.changed({ entityId, reason: "sheet" });
   return sheet;

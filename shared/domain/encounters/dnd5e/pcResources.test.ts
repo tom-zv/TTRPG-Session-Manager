@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type {
-  PcBuild, PcClass, PcConditionId, PcInventoryRow, PcManualPoolId, PcSheet, PcSheetCommand, PcSheetCommandKind,
+  PcBuild, PcClass, PcConditionId, PcInventoryRow, PcItemRules, PcManualPoolId, PcSheet, PcSheetCommand, PcSheetCommandKind,
   PcSpellId, PcSpellSourceId,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
@@ -508,4 +508,54 @@ describe("refreshing an origin", () => {
       expect(applyPcSheetCommand(sheet, command, options)).toMatchObject({ ok: false, issue: { reason: "eligibility" } });
     }
   });
+});
+
+describe("items recharging on a rest", () => {
+  const wand = (current: number, more: Partial<PcInventoryRow> = {}): PcInventoryRow =>
+    ({ rowId: "wand", name: "Wand", quantity: 1, copy: { attuned: true, charges: { current, max: 7 } }, ...more });
+  const rest = (kind: "short" | "long", recharge: PcItemRules["recharge"], options: { dawn?: boolean; rollDie?: (sides: number) => number; current?: number } = {}) => {
+    const sheet = projection(["rest"], { inventory: [wand(options.current ?? 1)] });
+    const result = applyPcSheetCommand(sheet, {
+      kind: "rest", expected: { build: 0, play: 0 },
+      rest: kind === "long" ? { kind, completed: true, dawn: options.dawn } : { kind, completed: true },
+    }, { itemRules: new Map([["wand", { chargeCapacity: 7, ...(recharge ? { recharge } : {}) }]]), rollDie: options.rollDie });
+    return commit(sheet, result);
+  };
+  const charges = (sheet: PcSheet) => sheet.inventory.items[0].copy?.charges?.current;
+
+  test("dawn charges come back only with a dawn, rolled and up to the maximum", () => {
+    const rule = { on: "dawn", amount: { count: 1, sides: 6, plus: 1 } } as const;
+    expect(charges(rest("long", rule, { rollDie: () => 3 }))).toBe(1);
+    const rested = rest("long", rule, { dawn: true, rollDie: sides => sides - 3 });
+    expect(charges(rested)).toBe(5);
+    expect(rested.revisions.inventory).toBe(1);
+    // At the item's capacity the copy is no longer tracked, but stays attuned.
+    expect(rest("long", rule, { dawn: true, rollDie: () => 6 }).inventory.items[0].copy).toEqual({ attuned: true });
+  });
+
+  test("a short-rest item recharges on both rests, a long-rest one only on a long rest, and one without a rule never", () => {
+    expect(charges(rest("short", { on: "short", amount: 2 }))).toBe(3);
+    expect(charges(rest("long", { on: "short", amount: 2 }))).toBe(3);
+    expect(charges(rest("short", { on: "long", amount: 2 }))).toBe(1);
+    expect(charges(rest("long", { on: "long", amount: 2 }))).toBe(3);
+    expect(charges(rest("long", undefined, { dawn: true }))).toBe(1);
+  });
+
+  test("a preview without dice leaves a rolled recharge out, and a roll below zero takes no charge", () => {
+    const rule = { on: "long", amount: { count: 1, sides: 4, plus: -3 } } as const;
+    expect(charges(rest("long", rule))).toBe(1);
+    expect(charges(rest("long", rule, { rollDie: () => 1 }))).toBe(1);
+  });
+});
+
+test("splitting a copy out of an equipped stack leaves only the copy equipped", () => {
+  const sheet = projection(["attune"], { inventory: [{ rowId: "rings", name: "Ring", quantity: 3, equipped: true }] });
+  const attuned = commit(sheet, applyPcSheetCommand(
+    sheet, { kind: "attune", expected: { build: 0, inventory: 0 }, rowId: "rings", completedRest: true },
+    { itemRules: new Map([["rings", { attunement: { identity: "ring" } }]]), splitRowId: "copy" },
+  ));
+  expect(attuned.inventory.items).toEqual([
+    { rowId: "rings", name: "Ring", quantity: 2 },
+    { rowId: "copy", name: "Ring", quantity: 1, equipped: true, copy: { attuned: true } },
+  ]);
 });

@@ -556,3 +556,10 @@ export async function fetchGroupMemberIds(db: PoolConnection, groupId: number): 
   );
   return rows.map(row => row.member_item_id as number);
 }
+
+/** Which of these spells exist and are not deleted. */
+export async function findLiveSpellIds(connection: PoolConnection, ids: number[]): Promise<number[]> {
+  if (ids.length === 0) return [];
+  const [rows] = await connection.query<RowDataPacket[]>("SELECT id FROM dnd5e.spells WHERE id IN (?) AND deleted_at IS NULL", [ids]);
+  return rows.map(row => row.id as number);
+}

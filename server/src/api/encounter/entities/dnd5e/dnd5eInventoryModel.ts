@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { PoolConnection, RowDataPacket } from "mysql2/promise";
 import { dnd5ePool } from "src/db.js";
 import { ValidationError } from "src/api/HttpErrors.js";
-import type { ItemRarity } from "shared/domain/dnd5e/item.js";
+import type { ItemCategory, ItemDamage, ItemEffect, ItemRarity } from "shared/domain/dnd5e/item.js";
 import {
   INVENTORY_LIMITS,
   resolveInventoryRowIds,
@@ -12,6 +12,7 @@ import {
   type DnD5eIdentifiedInventoryItem,
   type DnD5eInventoryAppend,
   type DnD5eInventoryItem,
+  type DnD5eInventoryItemRules,
   type DnD5eInventoryRowId,
   type DnD5eStoredInventoryItem,
 } from "shared/domain/encounters/dnd5e/inventory.js";
@@ -21,6 +22,7 @@ import type {
   InventoryViewer,
 } from "../entityModel.js";
 import { PARTY_CHARACTER_WHERE, HAS_INVENTORY_SQL, isPartyCharacter } from "./dnd5eEntityModel.js";
+import { syncPcStatBlock } from "./pcSheetModel.js";
 
 // ─── Inventory ────────────────────────────────────────────────────────────────
 // The JSON column dnd5e.entities.inventory and its counter inventory_revision. They are kept out of
@@ -32,7 +34,10 @@ import { PARTY_CHARACTER_WHERE, HAS_INVENTORY_SQL, isPartyCharacter } from "./dn
 //   (not deleted, in every campaign or listed for that one, not hidden there, and its family neither; see
 //   itemModel.ts), and otherwise just the saved name, quantity and notes;
 // - a GM always gets `itemId`. Out-of-campaign and deleted links read as the saved name and stay
-//   editable. Links available in this scope show its effective hidden flag.
+//   editable. Links available in this scope show its effective hidden flag;
+// - both get the item's `rules` (what it does on a character sheet) only while the players of that
+//   campaign see the item, so GM and player calculate the same sheet.
+// Every write of a player character's list also refreshes the stat-block totals items change (syncPcStatBlock).
 //
 // Row identity (see DnD5eInventoryRowId): every read gives each row a `rowId`, derived for rows stored
 // before IDs existed. Every write persists the IDs of all rows it keeps and mints `r-` IDs for new
@@ -61,7 +66,36 @@ type CatalogLink = {
   hidden: boolean;
   deleted: boolean;
   inScope: boolean;
+  rules: DnD5eInventoryItemRules | undefined;
 };
+
+/** The catalog columns behind DnD5eInventoryItemRules. JSON_OBJECT gives null for a missing detail. */
+const RULES_SQL = `i.requires_attunement, JSON_OBJECT(
+              'effects', JSON_EXTRACT(i.details, '$.effects'), 'damage', JSON_EXTRACT(i.details, '$.damage'),
+              'weaponCategory', JSON_EXTRACT(i.details, '$.weaponCategory'), 'range', JSON_EXTRACT(i.details, '$.range'),
+              'properties', JSON_EXTRACT(i.details, '$.properties'), 'mastery', JSON_EXTRACT(i.details, '$.mastery')) AS rules`;
+
+type StoredRules = {
+  effects: ItemEffect[] | null; damage: ItemDamage | null; weaponCategory: string | null; range: string | null;
+  properties: string[] | null; mastery: string[] | null;
+};
+
+function readRules(row: RowDataPacket): DnD5eInventoryItemRules | undefined {
+  const { effects, damage, weaponCategory, range, properties, mastery } =
+    (typeof row.rules === "string" ? JSON.parse(row.rules) : row.rules) as StoredRules;
+  if (!effects?.length && !damage) return undefined;
+  return {
+    ...(row.category ? { category: row.category as ItemCategory } : {}),
+    ...(row.requires_attunement ? { requiresAttunement: true } : {}),
+    ...(effects?.length ? { effects } : {}),
+    ...(damage ? {
+      weapon: {
+        damage, ...(weaponCategory ? { weaponCategory } : {}), ...(range ? { range } : {}),
+        ...(properties?.length ? { properties } : {}), ...(mastery?.length ? { mastery } : {}),
+      },
+    } : {}),
+  };
+}
 
 type InventoryReplaceResult = EntityInventoryReplaceResult<"dnd5e">;
 type InventoryAppendResult = EntityInventoryAppendResult<"dnd5e">;
@@ -88,7 +122,7 @@ async function fetchCatalogLinks(
   const unique = [...new Set(ids)];
   if (unique.length === 0) return new Map();
   const [rows] = await db.execute<RowDataPacket[]>(
-    `SELECT i.id, i.name, i.source, i.category, i.rarity, i.kind,
+    `SELECT i.id, i.name, i.source, i.category, i.rarity, i.kind, ${RULES_SQL},
             (COALESCE(iv.is_hidden, i.is_hidden) = 1 OR COALESCE(fv.is_hidden, f.is_hidden, 0) = 1) AS hidden,
             (i.availability = 'all' OR iv.item_id IS NOT NULL) AS in_scope,
             (i.deleted_at IS NOT NULL OR f.deleted_at IS NOT NULL) AS deleted
@@ -110,6 +144,7 @@ async function fetchCatalogLinks(
     hidden: Boolean(row.hidden),
     deleted: Boolean(row.deleted),
     inScope: Boolean(row.in_scope),
+    rules: readRules(row),
   }]));
 }
 
@@ -225,6 +260,7 @@ function reconcileRows(
       const s = continues[i];
       const previous = s === undefined ? undefined : stored[s];
       const itemId = effectiveLink(i);
+      const equipped = row.equipped ?? previous?.equipped;
       return {
         name: row.name,
         quantity: row.quantity,
@@ -234,6 +270,7 @@ function reconcileRows(
         ...(itemId === undefined && row.rarity !== undefined ? { rarity: row.rarity } : {}),
         ...(itemId === undefined && row.requiresAttunement ? { requiresAttunement: true } : {}),
         ...(itemId === undefined && row.chargeCapacity !== undefined ? { chargeCapacity: row.chargeCapacity } : {}),
+        ...(equipped ? { equipped } : {}),
         rowId: previous?.rowId ?? newInventoryRowId(),
         ...(previous?.copy ? { copy: previous.copy } : {}),
       };
@@ -251,8 +288,32 @@ function projectLink(link: CatalogLink, includeHidden: boolean) {
   };
 }
 
+/** Stored rows with what their items do on a character sheet, as the campaign's players see them. */
+const withRules = (items: DnD5eIdentifiedInventoryItem[], links: Map<number, CatalogLink>): DnD5eIdentifiedInventoryEntry[] =>
+  items.map(row => {
+    const link = row.itemId === undefined ? undefined : links.get(row.itemId);
+    return link?.rules && playerSees(link) ? { ...row, rules: link.rules } : row;
+  });
+
+/** The stored rows with their `rules`, for calculating the sheet on the server. Not a viewer's projection: links stay. */
+export async function attachItemRules(
+  connection: PoolConnection, items: DnD5eIdentifiedInventoryItem[], viewer: InventoryViewer,
+): Promise<DnD5eIdentifiedInventoryEntry[]> {
+  return withRules(items, await fetchCatalogLinks(connection, linkedIds(items), false, campaignOf(viewer)));
+}
+
+/** A character's carried rows with their `rules`, for a template write that holds the entity row. */
+export async function readRowsWithRules(
+  connection: PoolConnection, entityId: number, viewer: InventoryViewer,
+): Promise<DnD5eIdentifiedInventoryEntry[]> {
+  const [rows] = await connection.execute<RowDataPacket[]>(
+    "SELECT inventory, COALESCE(inventory_revision, 0) AS revision FROM dnd5e.entities WHERE id = ?", [entityId]
+  );
+  return rows[0] ? attachItemRules(connection, readInventoryColumn(entityId, Number(rows[0].revision), rows[0].inventory), viewer) : [];
+}
+
 function toEntries(items: DnD5eIdentifiedInventoryItem[], links: Map<number, CatalogLink>, viewer: InventoryViewer): DnD5eIdentifiedInventoryEntry[] {
-  return items.map(({ itemId, ...row }) => {
+  return withRules(items, links).map(({ itemId, ...row }) => {
     if (itemId === undefined) return row;
     const link = links.get(itemId);
     const available = link !== undefined && !link.deleted;
@@ -482,6 +543,7 @@ export async function storeLockedInventory(
   const invalid = checkLinks(locked.items, identified, continued, links, writer);
   if (invalid) return invalid;
   const revision = await writeInventory(connection, locked.entityId, identified);
+  await syncPcStatBlock(connection, locked.entityId, withRules(identified, links));
   return { status: "saved", items: identified, inventory: { items: toEntries(identified, links, writer), revision } };
 }
 
@@ -524,6 +586,7 @@ export async function replaceInventory(
     if (invalid) return invalid;
 
     const revision = await writeInventory(connection, entityId, items);
+    await syncPcStatBlock(connection, entityId, withRules(items, links));
     return { status: "saved", inventory: { items: toEntries(items, links, writer), revision } };
   });
 }
@@ -552,7 +615,9 @@ export async function appendInventoryItem(
       },
     ];
     const revision = await writeInventory(connection, entityId, items);
-    return { status: "saved", inventory: await projectInventory(connection, items, revision, writer, true) };
+    const links = await fetchCatalogLinks(connection, linkedIds(items), true, campaignOf(writer));
+    await syncPcStatBlock(connection, entityId, withRules(items, links));
+    return { status: "saved", inventory: { items: toEntries(items, links, writer), revision } };
   });
 }
 

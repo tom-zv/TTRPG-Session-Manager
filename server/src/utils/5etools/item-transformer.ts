@@ -1,4 +1,5 @@
 import {
+  ITEM_DEFENSE_MODES,
   ITEM_LIMITS,
   ITEM_RARITIES,
   OPTIONAL_ITEM_ATTUNEMENT,
@@ -7,10 +8,12 @@ import {
   validateItemInput,
   type ItemCategory,
   type ItemDetails,
+  type ItemEffect,
   type ItemImportIdentity,
   type ItemKind,
   type ItemRarity,
   type ItemRelation,
+  type ItemSpellCost,
   type StoredItemDetails,
 } from "shared/domain/dnd5e/item.js";
 import type { SpellRef } from "shared/domain/dnd5e/spell.js";
@@ -630,6 +633,7 @@ function buildDetails(
   };
   const dice = text(record.dmg1);
   const weaponCategory = asString(record.weaponCategory)?.toLowerCase();
+  const effects = itemEffects(record);
   const charges = typeof record.charges === "number" ? record.charges : text(record.charges);
 
   return {
@@ -655,6 +659,7 @@ function buildDetails(
     ...(asString(record.recharge) ? { recharge: asString(record.recharge) } : {}),
     ...(text(record.rechargeAmount) ? { rechargeAmount: text(record.rechargeAmount) } : {}),
     ...listField("spells", attachedSpells(record.attachedSpells)),
+    ...(effects.length > 0 ? { effects } : {}),
   };
 }
 
@@ -711,11 +716,102 @@ function attachedSpells(value: unknown): SpellRef[] {
   else if (isRecord(value)) {
     for (const field of ["will", "daily", "rest", "charges", "limited", "ritual", "other"]) collect(value[field]);
   }
-  return names.flatMap(ref => {
-    const [name = "", source = ""] = ref.split("|").map(part => part.trim());
-    if (!name) return [];
-    return [source ? { name, source: source.toUpperCase() } : { name }];
-  });
+  return names.flatMap(spellRef);
+}
+
+function spellRef(ref: string): SpellRef[] {
+  const [name = "", source = ""] = ref.split("|").map(part => part.trim());
+  if (!name) return [];
+  return [source ? { name, source: source.toUpperCase() } : { name }];
+}
+
+const signed = (value: unknown): number | undefined => {
+  const parsed = typeof value === "string" ? Number(value) : asNumber(value);
+  return parsed !== undefined && Number.isInteger(parsed) && parsed !== 0 ? parsed : undefined;
+};
+
+const ARMOR_DEX_CAPS: Readonly<Record<string, number | undefined>> = { LA: undefined, MA: 2, HA: 0 };
+const ABILITIES = ["str", "dex", "con", "int", "wis", "cha"] as const;
+
+/**
+ * The upstream rules fields as effects. A consumable (potion, scroll) acts once when used, not while
+ * carried, and barding is for mounts, so they have none. Upstream data without fixed numbers stays text: chosen ability increases,
+ * speeds equal to another, and attached spells without a cost (plain lists, `limited`, `other`).
+ */
+function itemEffects(record: UpstreamRecord): ItemEffect[] {
+  if (asArray(record.miscTags).includes("CNS") || record.barding === true) return [];
+  const effects: ItemEffect[] = [];
+  const type = (asString(record.type) ?? "").split("|")[0].trim().toUpperCase();
+  const attunes = normalizeAttunement(record.reqAttune, () => undefined).requires;
+
+  // Worn armor protects anyone; only its magic needs attunement.
+  const worn = attunes ? { requires: "equipped" as const } : {};
+  const ac = asNumber(record.ac);
+  if (ac !== undefined && type === "S") effects.push({ kind: "armorClass", mode: "bonus", value: ac, ...worn });
+  else if (ac !== undefined && Object.hasOwn(ARMOR_DEX_CAPS, type)) {
+    const dexCap = record.dexterityMax === null ? undefined : asNumber(record.dexterityMax) ?? ARMOR_DEX_CAPS[type];
+    effects.push({ kind: "armorClass", mode: "base", value: ac, ...(dexCap !== undefined ? { dexCap } : {}), ...worn });
+  }
+  const bonusAc = signed(record.bonusAc);
+  if (bonusAc !== undefined) effects.push({ kind: "armorClass", mode: "bonus", value: bonusAc });
+
+  const weapon = signed(record.bonusWeapon) ?? 0;
+  const attackBonus = weapon + (signed(record.bonusWeaponAttack) ?? 0);
+  const damageBonus = weapon + (signed(record.bonusWeaponDamage) ?? 0);
+  if (attackBonus || damageBonus) {
+    effects.push({ kind: "attack", ...(attackBonus ? { attackBonus } : {}), ...(damageBonus ? { damageBonus } : {}) });
+  }
+  for (const [kind, value] of [
+    ["saves", record.bonusSavingThrow], ["abilityChecks", record.bonusAbilityCheck],
+    ["spellAttack", record.bonusSpellAttack], ["spellDc", record.bonusSpellSaveDc],
+  ] as const) {
+    const bonus = signed(value);
+    if (bonus !== undefined) effects.push({ kind, bonus });
+  }
+
+  if (isRecord(record.ability)) {
+    const fixed = isRecord(record.ability.static) ? record.ability.static : {};
+    // A manual or tome also lists an increase, but adds it once and for good. A lasting one needs
+    // attunement and states its maximum.
+    const max = /maximum of (\d+)/.exec(JSON.stringify(record.entries ?? ""))?.[1];
+    for (const ability of ABILITIES) {
+      const set = asNumber(fixed[ability]);
+      if (set !== undefined) effects.push({ kind: "abilityScore", ability, mode: "set", value: set });
+      const bonus = signed(record.ability[ability]);
+      if (bonus !== undefined && attunes && max) effects.push({ kind: "abilityScore", ability, mode: "bonus", value: bonus, max: Number(max) });
+    }
+  }
+  for (const mode of ITEM_DEFENSE_MODES) {
+    for (const value of asArray(record[mode])) {
+      // A conditional entry is an object; the description says when it applies.
+      if (typeof value === "string") effects.push({ kind: "defense", mode, value });
+    }
+  }
+
+  if (isRecord(record.attachedSpells)) {
+    const { will, charges, daily, rest } = record.attachedSpells;
+    const add = (refs: unknown, cost: ItemSpellCost) => {
+      for (const ref of asArray(refs)) {
+        if (typeof ref !== "string") continue;
+        // "fireball#5": cast at level 5.
+        const level = /#(\d)/.exec(ref)?.[1];
+        effects.push(...spellRef(ref.replace(/#\w+/, "")).map((spell): ItemEffect =>
+          ({ kind: "spell", ...spell, ...(level ? { level: Number(level) } : {}), cost })));
+      }
+    };
+    // "3" charges; "1e": once for each spell.
+    const eachAmount = (value: unknown, cost: (amount: number) => ItemSpellCost) => {
+      for (const [key, refs] of Object.entries(isRecord(value) ? value : {})) {
+        const amount = /^(\d+)e?$/.exec(key)?.[1];
+        if (amount !== undefined) add(refs, Number(amount) === 0 ? { kind: "atWill" } : cost(Number(amount)));
+      }
+    };
+    add(will, { kind: "atWill" });
+    eachAmount(charges, amount => ({ kind: "charges", amount }));
+    eachAmount(daily, uses => ({ kind: "perRest", uses, rest: "dawn" }));
+    eachAmount(rest, uses => ({ kind: "perRest", uses, rest: "short" }));
+  }
+  return effects;
 }
 
 // "{#itemEntry Armor of Resistance|DMG}" -> the template's entries, with {{item.resist}} filled from the item.

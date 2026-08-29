@@ -11,7 +11,9 @@ import {
   ITEM_RARITIES,
   itemAliasKey,
   validateItemInput,
+  type ItemDetails,
   type ItemDuplicateInput,
+  type ItemEffect,
   type ItemFacets,
   type ItemInput,
   type ItemKind,
@@ -22,6 +24,8 @@ import {
   type ItemVisibilityInput,
   type ItemVocabulary,
 } from "shared/domain/dnd5e/item.js";
+import { buildSpellLookup, resolveSpell } from "shared/domain/dnd5e/spell.js";
+import { fetchSpellRefIndex } from "src/api/encounter/spells/spellModel.js";
 import { registerSource, vocabularyCodes } from "src/api/dnd5eLibrary/dnd5eLibraryService.js";
 import { replaceItemRelations } from "src/services/5etools/5eToolsItemImportRepository.js";
 import { itemDbToInput, itemInputToDb } from "src/utils/format-transformers/encounter-transformers/dnd5e/item-transformer.js";
@@ -34,6 +38,7 @@ import {
   fetchItemsByNameOrAlias,
   fetchRelationMembers,
   findBaseCandidate,
+  findLiveSpellIds,
   insertHomebrewItem,
   isDuplicateEntryError,
   lockItem,
@@ -104,8 +109,8 @@ const termsInOrder = (order: readonly string[], values: Set<string>) => [
 
 /** The stored terms a write is checked against. */
 async function itemVocabulary(): Promise<ItemVocabulary> {
-  const { itemCategory, itemRarity, itemProperty, damageType } = await vocabularyCodes();
-  return { itemCategory, itemRarity, itemProperty, damageType };
+  const { itemCategory, itemRarity, itemProperty, damageType, condition } = await vocabularyCodes();
+  return { itemCategory, itemRarity, itemProperty, damageType, condition };
 }
 
 export interface ItemListPage {
@@ -225,6 +230,28 @@ async function inTransaction<T>(
 
 const identityConflict = (message: string) => new HttpError(409, message);
 
+/** See ItemDetails.effects: left out keeps the stored effects, an empty list removes them. */
+function withStoredEffects(details: ItemDetails, stored: ItemEffect[] | undefined): ItemDetails {
+  const { effects = stored, ...rest } = details;
+  return effects?.length ? { ...rest, effects } : rest;
+}
+
+/** Ties spell effects to the live spell they name. An id the request sends is kept while that spell exists. */
+async function withSpellIds(connection: PoolConnection, input: ItemInput): Promise<ItemInput> {
+  const spells = input.details.effects?.filter(effect => effect.kind === "spell") ?? [];
+  if (spells.length === 0) return input;
+  const live = new Set(await findLiveSpellIds(connection, spells.flatMap(spell => spell.spellId ?? [])));
+  const lookup = buildSpellLookup(await fetchSpellRefIndex(connection, [...new Set(spells.map(spell => spell.name))]));
+  const effects = input.details.effects?.map((effect): ItemEffect => {
+    if (effect.kind !== "spell" || (effect.spellId !== undefined && live.has(effect.spellId))) return effect;
+    const named = { ...effect };
+    delete named.spellId;
+    const spell = resolveSpell(lookup, named);
+    return spell ? { ...named, spellId: spell.id } : named;
+  });
+  return { ...input, details: { ...input.details, effects } };
+}
+
 async function withConflicts<T>(work: () => Promise<T>): Promise<T> {
   try {
     return await work();
@@ -266,7 +293,7 @@ async function createItem(
     if (placement.campaignIds !== null) await checkCampaigns(connection, placement.campaignIds);
     if (input.baseItemId !== undefined) await checkBaseItem(connection, input.baseItemId);
     await registerSource(connection, input.source);
-    const itemId = await insertHomebrewItem(connection, itemInputToDb(input), placement, { kind });
+    const itemId = await insertHomebrewItem(connection, itemInputToDb(await withSpellIds(connection, { ...input, details: withStoredEffects(input.details, undefined) })), placement, { kind });
     await replaceItemAliases(connection, itemId, input.aliases);
     return requireItem(connection, itemId, viewer);
   }));
@@ -311,7 +338,9 @@ async function updateItem(id: number, input: ItemInput, viewer: ItemViewer): Pro
       baseItemId = input.baseItemId;
     }
 
-    const next: ItemInput = { ...input, ...(baseItemId !== null ? { baseItemId } : {}) };
+    const next: ItemInput = {
+      ...input, details: withStoredEffects(input.details, current.details.effects), ...(baseItemId !== null ? { baseItemId } : {}),
+    };
     if (baseItemId === null) delete next.baseItemId;
     const stored: ItemInput = { ...itemDbToInput(current) };
     if (locked.base_item_id !== null) stored.baseItemId = locked.base_item_id;
@@ -319,7 +348,7 @@ async function updateItem(id: number, input: ItemInput, viewer: ItemViewer): Pro
 
     const locallyEdited = locked.locally_edited || locked.import_key !== null;
     await registerSource(connection, next.source);
-    await updateItemRow(connection, id, itemInputToDb(next, locked.details.upstream), locallyEdited);
+    await updateItemRow(connection, id, itemInputToDb(await withSpellIds(connection, next), locked.details.upstream), locallyEdited);
     await replaceItemAliases(connection, id, next.aliases);
     return requireItem(connection, id, viewer);
   }));

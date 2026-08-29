@@ -20,8 +20,12 @@ const termUsage: Partial<Record<VocabularyKind, readonly model.UsageColumn[]>> =
     ["dnd5e.entity_immunities", "damage_type"],
     ["dnd5e.entity_vulnerabilities", "damage_type"],
     { table: "dnd5e.items", column: "details", path: "$.damage.type" },
+    { table: "dnd5e.items", column: "details", path: "$.effects", list: true, entry: "$.value" },
   ],
-  condition: [["dnd5e.entity_condition_immunities", "condition_name"]],
+  condition: [
+    ["dnd5e.entity_condition_immunities", "condition_name"],
+    { table: "dnd5e.items", column: "details", path: "$.effects", list: true, entry: "$.value" },
+  ],
   creatureSize: [["dnd5e.entities", "size"]],
   itemCategory: [["dnd5e.items", "category"]],
   itemRarity: [["dnd5e.items", "rarity"]],

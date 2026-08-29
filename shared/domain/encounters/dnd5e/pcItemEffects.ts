@@ -1,0 +1,235 @@
+import type { ItemEffect, ItemSpellCost } from "shared/domain/dnd5e/item.js";
+import type {
+  PcAbility, PcAttack, PcAttackId, PcBuild, PcCalculatedSheet, PcInventoryRow, PcItemBonus, PcItemModifier, PcItemPoolId, PcItemSpell,
+  PcItemSpellSource, PcPoolView, PcRecoveryRule,
+} from "shared/DTO/pcSheets/types.js";
+import type { DnD5eEntityDetails } from "./entity.js";
+
+// What carried items do on a player character's sheet. Only `calculatePcSheet` applies it, from the
+// `rules` the server adds to a row (see DnD5eInventoryItemRules): a hidden or deleted item has none.
+
+const ABILITY_SCORE_MAX = 30;
+
+type EffectOf<K extends ItemEffect["kind"]> = Extract<ItemEffect, { kind: K }>;
+type ModifierOf<K extends PcItemModifier["effect"]["kind"]> = PcItemModifier & { effect: EffectOf<K> };
+
+/** The effects that apply to the character, each with the row it comes from. */
+export interface PcItemProjection {
+  modifiers: PcItemModifier[];
+  spells: { row: PcInventoryRow; effect: EffectOf<"spell"> }[];
+}
+
+function applies(row: PcInventoryRow, effect: ItemEffect): boolean {
+  switch (effect.requires ?? (row.rules?.requiresAttunement ? "attuned" : "equipped")) {
+    case "carried": return true;
+    case "equipped": return row.equipped === true;
+    case "attuned": return row.copy?.attuned === true;
+  }
+}
+
+export function projectItemEffects(rows: readonly PcInventoryRow[]): PcItemProjection {
+  const projection: PcItemProjection = { modifiers: [], spells: [] };
+  for (const row of rows) {
+    for (const effect of row.rules?.effects ?? []) {
+      if (!applies(row, effect)) continue;
+      if (effect.kind === "spell") projection.spells.push({ row, effect });
+      else projection.modifiers.push({ rowId: row.rowId, item: row.name, effect });
+    }
+  }
+  return projection;
+}
+
+const ofKind = <K extends PcItemModifier["effect"]["kind"]>(modifiers: readonly PcItemModifier[], kind: K): ModifierOf<K>[] =>
+  modifiers.filter((modifier): modifier is ModifierOf<K> => modifier.effect.kind === kind);
+
+const sum = (values: readonly number[]) => values.reduce((total, value) => total + value, 0);
+
+/** The named item bonuses to one kind of roll. */
+export function itemBonuses(modifiers: readonly PcItemModifier[], kind: "saves" | "abilityChecks" | "spellAttack" | "spellDc"): PcItemBonus[] {
+  return ofKind(modifiers, kind).map(({ rowId, item, effect }) => ({ rowId, item, amount: effect.bonus }));
+}
+export const itemBonusTotal = (bonuses: readonly PcItemBonus[]): number => sum(bonuses.map(bonus => bonus.amount));
+
+/**
+ * A score with its items: the highest `set` when it beats the own score, then every bonus, each up to
+ * its own maximum. Sets that change nothing are marked overruled.
+ */
+export function itemAbilityScore(modifiers: readonly PcItemModifier[], ability: PcAbility, own: number): number {
+  const scores = ofKind(modifiers, "abilityScore").filter(({ effect }) => effect.ability === ability);
+  let score = own;
+  let best: PcItemModifier | undefined;
+  for (const modifier of scores) {
+    if (modifier.effect.mode !== "set") continue;
+    if (modifier.effect.value > score) {
+      if (best) best.overruled = true;
+      best = modifier;
+      score = modifier.effect.value;
+    } else modifier.overruled = true;
+  }
+  for (const { effect } of scores) {
+    if (effect.mode !== "bonus") continue;
+    const limit = effect.value > 0 ? Math.max(score, effect.max ?? ABILITY_SCORE_MAX) : ABILITY_SCORE_MAX;
+    score = Math.max(1, Math.min(limit, score + effect.value));
+  }
+  return score;
+}
+
+/**
+ * Armor Class from the character's own calculation and the items. One armor counts, the best with its
+ * own bonuses, since calculations never combine; one shield counts, the build's or the best carried
+ * one; bonuses of other items add up.
+ */
+export function itemArmorClass(
+  modifiers: readonly PcItemModifier[], rows: readonly PcInventoryRow[], own: { base: number; shield: number }, dexterity: number,
+): number {
+  const armor = ofKind(modifiers, "armorClass");
+  const bonusOf = (rowId: string) =>
+    sum(armor.filter(modifier => modifier.rowId === rowId && modifier.effect.mode === "bonus").map(({ effect }) => effect.value));
+  const armorRows = new Set<string>();
+  let base = own.base;
+  let worn: PcItemModifier | undefined;
+  for (const modifier of armor) {
+    const { mode, value, dexCap } = modifier.effect;
+    if (mode !== "base") continue;
+    armorRows.add(modifier.rowId);
+    const total = value + (dexCap === 0 ? 0 : Math.min(dexterity, dexCap ?? Infinity)) + bonusOf(modifier.rowId);
+    if (total <= base) continue;
+    worn = modifier;
+    base = total;
+  }
+
+  const shieldRows = new Set(rows.filter(row => row.rules?.category === "shield" && !armorRows.has(row.rowId)).map(row => row.rowId));
+  let shield = own.shield;
+  let held: string | undefined;
+  for (const rowId of shieldRows) {
+    if (bonusOf(rowId) <= shield) continue;
+    held = rowId;
+    shield = bonusOf(rowId);
+  }
+
+  let other = 0;
+  for (const modifier of armor) {
+    const { rowId, effect } = modifier;
+    if (armorRows.has(rowId)) {
+      if (effect.mode === "base" ? modifier !== worn : rowId !== worn?.rowId) modifier.overruled = true;
+    } else if (shieldRows.has(rowId)) {
+      if (rowId !== held) modifier.overruled = true;
+    } else other += effect.value;
+  }
+  return base + shield + other;
+}
+
+/** A manual Armor Class replaces every item effect on it. */
+export function overruleItemArmorClass(modifiers: readonly PcItemModifier[]): void {
+  for (const modifier of ofKind(modifiers, "armorClass")) modifier.overruled = true;
+}
+
+export function itemSpeeds(modifiers: readonly PcItemModifier[], own: DnD5eEntityDetails["speeds"]): DnD5eEntityDetails["speeds"] {
+  const speeds = { ...own };
+  for (const { effect } of ofKind(modifiers, "speed")) speeds[effect.mode] = Math.max(speeds[effect.mode] ?? 0, effect.value);
+  return speeds;
+}
+
+type DefenseEntity = Partial<Pick<DnD5eEntityDetails, "resistances" | "immunities" | "vulnerabilities" | "conditionImmunities">>;
+
+/** The character's own defenses, then those of items. */
+export function itemDefenses(modifiers: readonly PcItemModifier[], entity: DefenseEntity): PcCalculatedSheet["defenses"] {
+  const damage = (entries: DefenseEntity["resistances"]) =>
+    (entries ?? []).map(({ damageType, conditionNote }) => ({ value: damageType, ...(conditionNote ? { note: conditionNote } : {}) }));
+  const defenses: PcCalculatedSheet["defenses"] = {
+    resist: damage(entity.resistances),
+    immune: damage(entity.immunities),
+    vulnerable: damage(entity.vulnerabilities),
+    conditionImmune: (entity.conditionImmunities ?? [])
+      .map(({ conditionName, conditionNote }) => ({ value: conditionName, ...(conditionNote ? { note: conditionNote } : {}) })),
+  };
+  for (const { rowId, item, effect } of ofKind(modifiers, "defense")) defenses[effect.mode].push({ value: effect.value, rowId, item });
+  return defenses;
+}
+
+// ─── Weapons ──────────────────────────────────────────────────────────────────
+
+/** Training entries are free text: "Martial weapons", "Longswords". Without any, assume the character can use it. */
+function isTrained(training: readonly string[], row: PcInventoryRow): boolean {
+  const words = [row.rules?.weapon?.weaponCategory, row.name].flatMap(word => word?.toLowerCase() ?? []);
+  return training.length === 0 || training.some(entry => {
+    const text = entry.trim().toLowerCase();
+    return text !== "" && words.some(word => text.includes(word) || word.includes(text.replace(/s$/, "")));
+  });
+}
+
+/** An attack for each equipped weapon, with the bonuses of its own active effects. The player can add it to the build. */
+export function suggestedAttacks(
+  rows: readonly PcInventoryRow[], modifiers: readonly PcItemModifier[], abilities: Record<PcAbility, number>, build: PcBuild,
+): PcAttack[] {
+  return rows.flatMap((row): PcAttack[] => {
+    const weapon = row.rules?.weapon;
+    if (!weapon || !row.equipped) return [];
+    const own = ofKind(modifiers, "attack").filter(modifier => modifier.rowId === row.rowId);
+    const adjustment = sum(own.map(({ effect }) => effect.attackBonus ?? 0));
+    const flat = sum(own.map(({ effect }) => effect.damageBonus ?? 0));
+    const finesse = weapon.properties?.some(property => /^finesse\b/i.test(property));
+    const ability = row.rules?.category === "ranged weapon" || (finesse && abilities.dex > abilities.str) ? "dex" : "str";
+    const dice = /^(\d+)d(\d+)$/.exec(weapon.damage.dice.replaceAll(" ", ""));
+    const fixed = /^\d+$/.test(weapon.damage.dice) ? Number(weapon.damage.dice) : 0;
+    const damage = dice || fixed
+      ? { ...(dice ? { dice: { count: Number(dice[1]), sides: Number(dice[2]) } } : {}), ...(fixed + flat ? { flat: fixed + flat } : {}), ability } as const
+      : { expression: `${weapon.damage.dice}${signed(flat + abilities[ability])}` };
+    return [{
+      id: `item:${row.rowId}` as PcAttackId, name: row.name, timing: "action",
+      roll: { kind: "attack", ability, proficient: isTrained(build.training.weapons, row), ...(adjustment ? { adjustment } : {}) },
+      damage: [{ type: weapon.damage.type ?? "", ...damage }],
+      ...(weapon.range ? { range: weapon.range } : {}),
+      ...(weapon.mastery?.length ? { mastery: weapon.mastery.join(", ") } : {}),
+      ...(weapon.properties?.length ? { properties: [...weapon.properties] } : {}),
+      ...(weapon.damage.versatileDice ? { notes: `Two-handed: ${weapon.damage.versatileDice}` } : {}),
+    }];
+  });
+}
+
+const signed = (value: number) => value === 0 ? "" : value > 0 ? `+${value}` : String(value);
+
+// ─── Spells ───────────────────────────────────────────────────────────────────
+
+const POOL_NAME_LENGTH = 50;
+/** Uses are spent under the row and spell name, within PC_LIMITS.localId. */
+const poolId = (row: PcInventoryRow, name: string): PcItemPoolId =>
+  `item:${row.rowId}:${name.trim().toLowerCase().slice(0, POOL_NAME_LENGTH).trim()}`;
+
+const RECOVERY: Readonly<Record<Extract<ItemSpellCost, { kind: "perRest" }>["rest"], readonly PcRecoveryRule[]>> = {
+  short: [{ on: "short", kind: "all" }, { on: "long", kind: "all" }],
+  long: [{ on: "long", kind: "all" }],
+  dawn: [{ on: "dawn", kind: "manual" }],
+};
+
+/** The uses of spells an item casts a number of times per rest or day. */
+export function itemSpellPools(spells: PcItemProjection["spells"]): Omit<PcPoolView, "spent" | "current">[] {
+  const pools = new Map<string, Omit<PcPoolView, "spent" | "current">>();
+  for (const { row, effect } of spells) {
+    if (effect.cost.kind !== "perRest") continue;
+    const id = poolId(row, effect.name);
+    if (!pools.has(id)) pools.set(id, {
+      id, label: `${row.name}: ${effect.name}`, kind: "item", capacity: effect.cost.uses, source: { name: row.name },
+      recovery: [...RECOVERY[effect.cost.rest]],
+    });
+  }
+  return [...pools.values()];
+}
+
+/** One spell source per item. Attack and DC use the character's best spellcasting ability, or none. */
+export function itemSpellSources(
+  spells: PcItemProjection["spells"], rolls: { attack: number; dc: number },
+): PcItemSpellSource[] {
+  const sources = new Map<string, PcItemSpellSource>();
+  for (const { row, effect } of spells) {
+    const source = sources.get(row.rowId) ?? { rowId: row.rowId, item: row.name, ...rolls, spells: [] };
+    const { name, spellId, source: book, level, cost } = effect;
+    const spell: PcItemSpell = {
+      name, ...(spellId !== undefined ? { spellId } : {}), ...(book ? { source: book } : {}), ...(level ? { level } : {}), cost,
+      ...(cost.kind === "perRest" ? { poolId: poolId(row, name) } : {}),
+    };
+    source.spells.push(spell);
+    sources.set(row.rowId, source);
+  }
+  return [...sources.values()];
+}

@@ -108,6 +108,18 @@ describe('renaming a spell', () => {
     expect(await monsterSpells(rival.templateId)).toEqual([{ spellId: other.id, name: 'Ember Lance', source: 'ASHES' }]);
   });
 
+  test('the spell an item casts links on save and follows, also where only the effect names it', async () => {
+    const { http, gm, create, rename, createItem } = await setup();
+    const lance = await create();
+    const cost = { kind: 'charges', amount: 1 } as const;
+    const wand = await createItem({ effects: [{ kind: 'spell', name: 'Ember Lance', cost }] });
+    expect(wand.details.effects).toEqual([{ kind: 'spell', name: 'Ember Lance', spellId: lance.id, cost }]);
+
+    expect((await rename(lance, { name: 'Cinder Spear' })).renamed).toMatchObject({ items: 1, total: 1 });
+    const { item } = (await asToken(http.get(`/api/dnd5e/items/${wand.id}`), gm.token).expect(200)).body as { item: Item };
+    expect(item.details.effects).toMatchObject([{ name: 'Cinder Spear', spellId: lance.id }]);
+  });
+
   test('monster text and PC options follow too, and a tag without a source follows only a name nobody else has', async () => {
     const { http, gm, create, rename, createEntity, readEntity, createOption } = await setup();
     const lance = await create();

@@ -28,6 +28,7 @@ export function projectItemDetails(stored: StoredItemDetails): ItemDetails {
   if (stored.properties) details.properties = [...stored.properties];
   if (stored.mastery) details.mastery = [...stored.mastery];
   if (stored.spells) details.spells = stored.spells.map(({ name, source }) => (source ? { name, source } : { name }));
+  if (stored.effects) details.effects = structuredClone(stored.effects);
   return details as ItemDetails;
 }
 

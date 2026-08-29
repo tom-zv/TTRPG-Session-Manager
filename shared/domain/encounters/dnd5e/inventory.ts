@@ -3,6 +3,8 @@ import {
   ITEM_ID_MAX,
   ITEM_RARITIES,
   type ItemCategory,
+  type ItemDamage,
+  type ItemEffect,
   type ItemRarity,
 } from "../../dnd5e/item.js";
 import { isFeaturedNpc, type EntitySettings } from "./settings.js";
@@ -30,6 +32,11 @@ export type DnD5eInventoryItem = {
   rarity?: ItemRarity;
   requiresAttunement?: boolean;
   chargeCapacity?: number;
+  /**
+   * Worn or wielded, so the item's `equipped` effects apply. Stored only while true. A write that
+   * leaves it out keeps the flag of the row it continues; false clears it.
+   */
+  equipped?: boolean;
 };
 
 /**
@@ -80,12 +87,25 @@ export type DnD5eInventoryItemLink = {
 };
 
 /**
+ * What a linked item does on a player character's sheet. Present only while the players of the
+ * read's campaign can see the item, also in a GM's read, so every viewer calculates the same sheet.
+ */
+export type DnD5eInventoryItemRules = {
+  category?: ItemCategory;
+  requiresAttunement?: true;
+  effects?: ItemEffect[];
+  /** A weapon's own attack. */
+  weapon?: { damage: ItemDamage; weaponCategory?: string; range?: string; properties?: string[]; mastery?: string[] };
+};
+
+/**
  * Read-only fields added by the server. Server reads always set `rowId`; it stays optional in this
  * general transport type so callers and fixtures that omit it still compile (the PC sheet uses
  * DnD5eIdentifiedInventoryEntry). A write may echo server-owned `copy` state, which is ignored.
  */
 export type DnD5eInventoryEntry = DnD5eInventoryItem & {
   item?: DnD5eInventoryItemLink;
+  rules?: DnD5eInventoryItemRules;
   /** GM only. The stored link belongs to another campaign. */
   catalogOutOfScope?: true;
   copy?: DnD5eInventoryCopyState;
@@ -178,6 +198,8 @@ function validateWriteRow(row: string, raw: unknown): DnD5eInventoryItem {
   const name = validateRowName(row, raw.name);
   const { quantity, notes, itemId } = validateRowFields(row, raw);
   const rowId = validateRowId(row, raw.rowId);
+  const { equipped } = raw;
+  if (equipped !== undefined && equipped !== null && typeof equipped !== "boolean") throw new Error(`${row}: equipped must be true or false`);
   let customMeta: Pick<DnD5eInventoryItem, "category" | "rarity" | "requiresAttunement" | "chargeCapacity"> = {};
   if (itemId === undefined) {
     const { category, rarity, requiresAttunement, chargeCapacity } = raw;
@@ -212,6 +234,7 @@ function validateWriteRow(row: string, raw: unknown): DnD5eInventoryItem {
     ...(notes !== undefined ? { notes } : {}),
     ...(itemId !== undefined ? { itemId } : {}),
     ...(rowId !== undefined ? { rowId } : {}),
+    ...(typeof equipped === "boolean" ? { equipped } : {}),
     ...customMeta,
   };
 }
@@ -285,10 +308,10 @@ function validateCopyState(row: string, raw: unknown, quantity: number): DnD5eIn
 export function validateStoredInventory(value: unknown): DnD5eStoredInventoryItem[] {
   return validateList(value).map((raw: unknown, index) => {
     const row = `Item ${index + 1}`;
-    const item = validateWriteRow(row, raw);
+    const { equipped, ...item } = validateWriteRow(row, raw);
     const record = raw as Record<string, unknown>;
     const copy = validateCopyState(row, record.copy, item.quantity);
-    return { ...item, ...(copy ? { copy } : {}) };
+    return { ...item, ...(equipped ? { equipped } : {}), ...(copy ? { copy } : {}) };
   });
 }
 

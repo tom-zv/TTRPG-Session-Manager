@@ -3,9 +3,9 @@ import type { PoolConnection, RowDataPacket } from "mysql2/promise";
 import type { SqlExecutor } from "src/db.js";
 import { ConflictError, ValidationError } from "src/api/HttpErrors.js";
 import type {
-  PcAbility, PcBuild, PcCalculatedModifier, PcCalculatedSheet, PcItemRules, PcModifierInput, PcPlayState, PcSkill,
+  PcAbility, PcBuild, PcCalculatedModifier, PcCalculatedSheet, PcInventoryRow, PcItemRules, PcModifierInput, PcPlayState, PcSkill,
 } from "shared/DTO/pcSheets/types.js";
-import { OPTIONAL_ITEM_ATTUNEMENT } from "shared/domain/dnd5e/item.js";
+import { itemRecharge, OPTIONAL_ITEM_ATTUNEMENT } from "shared/domain/dnd5e/item.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import type { UpdateEntityRequest } from "shared/domain/encounters/dnd5e/entityValidation.js";
 import { ABILITY_KEYS } from "shared/domain/encounters/dnd5e/playerCharacter.js";
@@ -13,8 +13,8 @@ import { PC_BUILD_ENTITY_FIELDS } from "shared/domain/encounters/dnd5e/pcSheetVa
 import {
   calculatePcSheet, initialPcPlayState, validatePcBuild, PC_LIMITS, PC_SKILL_ABILITIES,
 } from "shared/domain/encounters/dnd5e/pcSheet.js";
-import { dnd5eEntityDbToDomain } from "src/utils/format-transformers/encounter-transformers/dnd5e/entity-transformer.js";
-import { readEntity } from "./dnd5eEntityModel.js";
+import { dnd5eEntityDbToDomain, dnd5eEntityToWriteDb } from "src/utils/format-transformers/encounter-transformers/dnd5e/entity-transformer.js";
+import { readEntity, updateEntity } from "./dnd5eEntityModel.js";
 import type { DnD5eEntityUpdateDB } from "./types.js";
 
 // ─── PC sheet storage (dnd5e.pc_sheets) ───────────────────────────────────────
@@ -154,20 +154,26 @@ export async function readPcCurrentHp(db: SqlExecutor, entityId: number): Promis
 }
 
 /**
- * Trusted attunement and charge rules of linked catalog items, by item ID, whatever the viewer may
- * see of them. The identity is the catalog item, so copies of one item share it.
+ * Trusted attunement, charge and recharge rules of linked catalog items, by item ID, whatever the
+ * viewer may see of them. A deleted item, or one of a deleted family, has none. The identity is the catalog item, so copies of one item share it.
  */
 export async function readPcItemRules(db: SqlExecutor, itemIds: number[]): Promise<Map<number, PcItemRules>> {
   const unique = [...new Set(itemIds)];
   if (unique.length === 0) return new Map();
   const [rows] = await db.execute<RowDataPacket[]>(
-    `SELECT id, requires_attunement, attunement_note, JSON_EXTRACT(details, '$.charges') AS charges
-     FROM dnd5e.items WHERE id IN (${unique.map(() => "?").join(", ")})`,
+    `SELECT i.id, i.requires_attunement, i.attunement_note, JSON_EXTRACT(i.details, '$.charges') AS charges,
+            JSON_UNQUOTE(JSON_EXTRACT(i.details, '$.recharge')) AS recharge,
+            JSON_UNQUOTE(JSON_EXTRACT(i.details, '$.rechargeAmount')) AS recharge_amount
+     FROM dnd5e.items i LEFT JOIN dnd5e.items f ON f.id = i.family_id
+     WHERE i.id IN (${unique.map(() => "?").join(", ")}) AND i.deleted_at IS NULL AND f.deleted_at IS NULL`,
     unique
   );
   return new Map(rows.map(row => {
     const charges = readJsonColumn<unknown>(row.charges);
     const note = row.attunement_note as string | null;
+    const recharge = itemRecharge({
+      recharge: (row.recharge as string | null) ?? undefined, rechargeAmount: (row.recharge_amount as string | null) ?? undefined,
+    });
     const optional = !row.requires_attunement && note === OPTIONAL_ITEM_ATTUNEMENT;
     const rules: PcItemRules = {
       ...(row.requires_attunement || optional
@@ -182,6 +188,7 @@ export async function readPcItemRules(db: SqlExecutor, itemIds: number[]): Promi
       ...(typeof charges === "number" && Number.isSafeInteger(charges) && charges >= 1
         ? { chargeCapacity: Math.min(charges, PC_LIMITS.charges) }
         : {}),
+      ...(recharge ? { recharge } : {}),
     };
     return [row.id as number, rules];
   }));
@@ -240,9 +247,9 @@ export function normalizePcBuildOverrides(
 const statText = (modifier: PcCalculatedModifier): string => modifier.overrideText
   ?? (typeof modifier.total === "number" ? (modifier.total >= 0 ? `+${modifier.total}` : String(modifier.total)) : modifier.total);
 
-// The stat block lists trained, adjusted or overridden totals, as hand-written stat blocks do.
+// The stat block lists trained, adjusted, overridden or item-improved totals, as hand-written stat blocks do.
 const notable = (modifier: PcCalculatedModifier) => modifier.rank === "proficient" || modifier.rank === "expertise"
-  || modifier.override !== undefined || modifier.adjustment !== 0;
+  || modifier.override !== undefined || modifier.adjustment !== 0 || modifier.items !== undefined;
 
 function statTotals<K extends string>(totals: Record<K, PcCalculatedModifier>, keys: readonly K[], custom: Record<string, string>) {
   return { ...Object.fromEntries(keys.filter(key => notable(totals[key])).map(key => [key, statText(totals[key])])), ...custom };
@@ -260,6 +267,24 @@ export function pcStatBlockFields(build: PcBuild, calculated: PcCalculatedSheet)
   } satisfies UpdateEntityRequest;
 }
 
+/**
+ * After an inventory write under the entity's lock: brings the stat-block totals that worn items change
+ * up to date. The build is the same, so its revision is too. Before a first build the stat block is the
+ * GM's own. `rows` carry their `rules`.
+ */
+export async function syncPcStatBlock(connection: PoolConnection, entityId: number, rows: readonly PcInventoryRow[]): Promise<void> {
+  const { build, play } = await readPcSheetRow(connection, entityId);
+  if (!build) return;
+  const stored = await readEntity(connection, entityId);
+  if (!stored || stored.role !== "pc") return;
+  const entity = dnd5eEntityDbToDomain(stored);
+  const { ac, skills, saves, passivePerception } =
+    pcStatBlockFields(build, calculatePcSheet(entity, build, play ?? initialPcPlayState(), rows));
+  const current = { ac: entity.ac, skills: entity.skills ?? {}, saves: entity.saves ?? {}, passivePerception: entity.passivePerception };
+  const next = { ac, skills, saves, passivePerception };
+  if (!samePcJson(current, next)) await updateEntity(connection, entityId, dnd5eEntityToWriteDb(next));
+}
+
 function sameTotal(text: string, modifier: PcCalculatedModifier): boolean {
   const trimmed = text.trim();
   return /^[+-]?\d+$/.test(trimmed) ? modifier.total === Number(trimmed) : trimmed === statText(modifier).trim();
@@ -268,15 +293,18 @@ function sameTotal(text: string, modifier: PcCalculatedModifier): boolean {
 /**
  * A legacy total that differs from the build's current total becomes that key's manual override. A
  * key the build lists on the stat block that the sent object leaves out or blanks is cleared: the
- * build stops training, adjusting or overriding it (conditional bonuses stay).
+ * build stops training, adjusting or overriding it (conditional bonuses stay). What the stat block
+ * already showed is not an edit: an item changed or hidden since the last write leaves it outdated.
  */
 function adoptLegacyTotals<K extends string>(
   inputs: Partial<Record<K, PcModifierInput>>, legacy: Record<string, string> | null,
-  totals: Record<K, PcCalculatedModifier>, keys: readonly K[],
+  shown: Record<string, string> | undefined, totals: Record<K, PcCalculatedModifier>, keys: readonly K[],
 ): void {
   const sent = standardTotals(legacy, keys);
+  const before = standardTotals(shown, keys);
   for (const key of keys) {
     const text = sent.get(key);
+    if (text === before.get(key)) continue;
     if (text === undefined || text.trim() === "") {
       if (!notable(totals[key])) continue;
       const conditional = inputs[key]?.conditional;
@@ -318,9 +346,10 @@ export interface PcTemplateWrite {
  *   (PC_BUILD_ENTITY_FIELDS) advances the build revision once, so an older build save is stale.
  * - A changed maximum HP clamps stored current HP and advances the play and carry revisions.
  * NPCs and role changes keep the legacy behaviour unchanged.
+ * `loadRows` reads the carried rows with their `rules`, only for a character with a build.
  */
 export async function syncPcBuildWithTemplateWrite(
-  connection: PoolConnection, entityId: number, data: DnD5eEntityUpdateDB,
+  connection: PoolConnection, entityId: number, data: DnD5eEntityUpdateDB, loadRows: () => Promise<readonly PcInventoryRow[]>,
 ): Promise<PcTemplateWrite> {
   const stored = await readEntity(connection, entityId);
   if (!stored || stored.role !== "pc") return { data, finish: () => Promise.resolve() };
@@ -339,14 +368,16 @@ export async function syncPcBuildWithTemplateWrite(
   let synced = data;
   if (row.build) {
     const play = row.play ?? initialPcPlayState();
-    const calculated = calculatePcSheet(before, row.build, play);
+    const rows = await loadRows();
+    const calculated = calculatePcSheet(before, row.build, play, rows);
     const edited = structuredClone(row.build);
     if (data.languages !== undefined) edited.training.languages = [...(data.languages ?? [])];
     if (data.alignment !== undefined) edited.story.alignment = data.alignment;
-    if (data.skills !== undefined) adoptLegacyTotals(edited.skills, data.skills, calculated.skills, SKILLS);
-    if (data.saves !== undefined) adoptLegacyTotals<PcAbility>(edited.saves, data.saves, calculated.saves, ABILITY_KEYS);
-    if (data.ac !== undefined && data.ac !== calculated.ac.total) edited.armor = { ...edited.armor, manual: data.ac };
-    if (data.passive_perception !== undefined && data.passive_perception !== calculated.passivePerception.total) {
+    if (data.skills !== undefined) adoptLegacyTotals(edited.skills, data.skills, before.skills, calculated.skills, SKILLS);
+    if (data.saves !== undefined) adoptLegacyTotals<PcAbility>(edited.saves, data.saves, before.saves, calculated.saves, ABILITY_KEYS);
+    if (data.ac !== undefined && data.ac !== before.ac && data.ac !== calculated.ac.total) edited.armor = { ...edited.armor, manual: data.ac };
+    if (data.passive_perception !== undefined && data.passive_perception !== (before.passivePerception ?? null)
+      && data.passive_perception !== calculated.passivePerception.total) {
       edited.passivePerceptionOverride = data.passive_perception;
     }
 
@@ -364,7 +395,7 @@ export async function syncPcBuildWithTemplateWrite(
       throw new ValidationError("Invalid entity data.", issues.map(issue => ({ path: issue.field, message: issue.message })));
     }
     if (!samePcJson(normalized, row.build)) build = normalized;
-    const fields = pcStatBlockFields(normalized, calculatePcSheet(next, normalized, play));
+    const fields = pcStatBlockFields(normalized, calculatePcSheet(next, normalized, play, rows));
     synced = {
       ...data,
       languages: fields.languages,

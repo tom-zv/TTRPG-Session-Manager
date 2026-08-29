@@ -1,0 +1,182 @@
+import { describe, expect, test } from "vitest";
+import type { ItemEffect } from "shared/domain/dnd5e/item.js";
+import type { PcArmorId, PcBuild, PcClass, PcInventoryRow } from "shared/DTO/pcSheets/types.js";
+import type { DnD5eEntityDetails } from "./entity.js";
+import { initialPcBuild, initialPcPlayState, calculatePcSheet } from "./pcSheet.js";
+
+const entity: DnD5eEntityDetails = {
+  templateId: 7, name: "Sorrel", createdAt: "", role: "pc", size: "medium", alignment: "", hp: 20, ac: 15,
+  abilityScores: { str: 10, dex: 14, con: 12, int: 16, wis: 12, cha: 8 },
+  speeds: { walk: 30 }, source: "homebrew", imported: false, locallyEdited: false,
+  resistances: [{ damageType: "cold", conditionNote: "while raging" }],
+};
+const wizard: PcClass = { id: "w" as PcClass["id"], origin: { name: "Wizard" }, level: 5, hitDie: 6, spellcasting: "full" };
+
+/** A build that derives its Armor Class. */
+const derived: PcBuild = { ...initialPcBuild(entity), classes: [wizard], armor: { options: [], manual: null } };
+
+const worn = (name: string, effects: ItemEffect[], more: Partial<PcInventoryRow> = {}): PcInventoryRow =>
+  ({ rowId: name, name, quantity: 1, equipped: true, ...more, rules: { effects, ...more.rules } });
+
+const calculate = (items: PcInventoryRow[], build = derived) => calculatePcSheet(entity, build, initialPcPlayState(), items);
+
+const acBonus = (value: number): ItemEffect => ({ kind: "armorClass", mode: "bonus", value });
+const acBase = (value: number, dexCap?: number): ItemEffect => ({ kind: "armorClass", mode: "base", value, ...(dexCap !== undefined ? { dexCap } : {}) });
+const shield = (name: string, value: number) => worn(name, [acBonus(value)], { rules: { category: "shield" } });
+
+describe("Armor Class", () => {
+  test("armor, one shield and other bonuses add up, and each item is named", () => {
+    const { ac, itemModifiers } = calculate([worn("Half plate", [acBase(15, 2)]), shield("Shield", 2), worn("Ring", [acBonus(1)])]);
+    expect(ac.total).toBe(20);
+    expect(itemModifiers.map(modifier => modifier.item)).toEqual(["Half plate", "Shield", "Ring"]);
+  });
+
+  test("heavy armor ignores Dexterity, the better armor and shield count, and the rest is marked overruled", () => {
+    const { ac, itemModifiers } = calculate([
+      worn("Leather", [acBase(11)]), worn("Plate", [acBase(18, 0)]), shield("Shield", 2), shield("Shield +1", 3),
+    ]);
+    expect(ac.total).toBe(21);
+    expect(itemModifiers.filter(modifier => modifier.overruled).map(modifier => modifier.item)).toEqual(["Leather", "Shield"]);
+  });
+
+  test("magic armor counts with its own bonus, which is lost with the armor", () => {
+    const leather = worn("+3 Leather", [acBase(11), acBonus(3)]);
+    expect(calculate([leather, worn("Chain shirt", [acBase(13, 2)])]).ac.total).toBe(16);
+    const { ac, itemModifiers } = calculate([leather, worn("Plate", [acBase(18, 0)])]);
+    expect(ac.total).toBe(18);
+    expect(itemModifiers.map(modifier => modifier.overruled)).toEqual([true, true, undefined]);
+  });
+
+  test("a carried shield does not stack with the selected armor option's own", () => {
+    const own: PcBuild = { ...derived, armor: { selectedId: "a" as PcArmorId, options: [{ id: "a" as PcArmorId, label: "Scale", base: 14, shieldBonus: 2 }] } };
+    expect(calculate([shield("Shield", 2)], own).ac.total).toBe(16);
+    expect(calculate([shield("Shield +1", 3)], own).ac.total).toBe(17);
+  });
+
+  test("a manual Armor Class wins over every item, also the stat block's before anyone derives it", () => {
+    const items = [worn("Plate", [acBase(18, 0)]), shield("Shield", 2)];
+    for (const [manual, total] of [[12, 12], [undefined, 15]] as const) {
+      const { ac, itemModifiers } = calculate(items, { ...derived, armor: { options: [], ...(manual !== undefined ? { manual } : {}) } });
+      expect(ac.total).toBe(total);
+      expect(itemModifiers.every(modifier => modifier.overruled)).toBe(true);
+    }
+  });
+});
+
+describe("ability scores, saves and checks", () => {
+  const set = (value: number): ItemEffect => ({ kind: "abilityScore", ability: "str", mode: "set", value });
+  const raise = (value: number, max?: number): ItemEffect => ({ kind: "abilityScore", ability: "str", mode: "bonus", value, ...(max ? { max } : {}) });
+
+  test("of two items setting a score the highest applies, and bonuses stack on it", () => {
+    const { abilities, skills, itemModifiers } = calculate([
+      worn("Gauntlets", [set(19)]), worn("Belt", [set(21)]), worn("Tome", [raise(2)]), worn("Stone", [raise(1)]),
+    ]);
+    expect(abilities.str).toEqual({ score: 24, modifier: 7 });
+    expect(skills.athletics.total).toBe(7);
+    expect(itemModifiers.filter(modifier => modifier.overruled).map(modifier => modifier.item)).toEqual(["Gauntlets"]);
+    expect(calculate([worn("Belt", [set(21)]), worn("Gauntlets", [set(19)])]).abilities.str.score).toBe(21);
+  });
+
+  test("a set below the character's own score changes nothing, and a bonus stops at its maximum without lowering a higher score", () => {
+    expect(calculate([worn("Weak belt", [set(8)])]).abilities.str.score).toBe(10);
+    expect(calculate([worn("Stone", [raise(4, 12)])]).abilities.str.score).toBe(12);
+    expect(calculate([worn("Belt", [set(25)]), worn("Stone", [raise(2, 20)])]).abilities.str.score).toBe(25);
+  });
+
+  test("save and check bonuses are named on each total, reach initiative and passive Perception, and leave overrides alone", () => {
+    const build: PcBuild = { ...derived, saves: { wis: { totalOverride: 9 } } };
+    const { saves, skills, initiative, passivePerception } = calculate([
+      worn("Cloak", [{ kind: "saves", bonus: 1 }]), worn("Luckstone", [{ kind: "saves", bonus: 1 }, { kind: "abilityChecks", bonus: 1 }]),
+    ], build);
+    expect(saves.dex.total).toBe(4);
+    expect(saves.dex.items?.map(({ item, amount }) => [item, amount])).toEqual([["Cloak", 1], ["Luckstone", 1]]);
+    expect(saves.wis.total).toBe(9);
+    expect(skills.arcana.total).toBe(4);
+    expect(initiative.total).toBe(3);
+    expect(passivePerception.total).toBe(12);
+  });
+});
+
+describe("what makes an effect apply", () => {
+  const saves = (requires?: ItemEffect["requires"]): ItemEffect => ({ kind: "saves", bonus: 1, ...(requires ? { requires } : {}) });
+  const bonus = (row: PcInventoryRow) => calculate([row]).saves.str.total;
+
+  test("an item that needs attunement does nothing while only worn", () => {
+    const cloak = worn("Cloak", [saves()], { rules: { requiresAttunement: true } });
+    expect(bonus(cloak)).toBe(0);
+    expect(bonus({ ...cloak, equipped: false, copy: { attuned: true } })).toBe(1);
+  });
+
+  test("other items must be equipped, unless the effect says otherwise", () => {
+    expect(bonus(worn("Ring", [saves()], { equipped: undefined }))).toBe(0);
+    expect(bonus(worn("Ring", [saves()]))).toBe(1);
+    expect(bonus(worn("Luck charm", [saves("carried")], { equipped: undefined }))).toBe(1);
+    expect(bonus(worn("Idol", [saves("attuned")]))).toBe(0);
+  });
+
+  test("a row without rules, as for a hidden or deleted item, adds nothing but still fills its attunement slot", () => {
+    const row: PcInventoryRow = { rowId: "r", name: "Cloak", quantity: 1, equipped: true, itemId: 4, copy: { attuned: true } };
+    expect(calculate([row])).toEqual({ ...calculate([]), attunement: { limit: 3, used: 1, available: 2 } });
+  });
+});
+
+test("item speeds replace only lower ones, and item defenses are listed with their item after the character's own", () => {
+  const { speeds, defenses } = calculate([
+    worn("Boots", [{ kind: "speed", mode: "walk", value: 20 }, { kind: "speed", mode: "fly", value: 60 }]),
+    worn("Ring of fire", [{ kind: "defense", mode: "resist", value: "fire" }, { kind: "defense", mode: "conditionImmune", value: "charmed" }]),
+  ]);
+  expect(speeds).toEqual({ walk: 30, fly: 60 });
+  expect(defenses.resist).toEqual([
+    { value: "cold", note: "while raging" }, { value: "fire", rowId: "Ring of fire", item: "Ring of fire" },
+  ]);
+  expect(defenses.conditionImmune.map(entry => entry.value)).toEqual(["charmed"]);
+});
+
+describe("weapons", () => {
+  const plusOne: ItemEffect = { kind: "attack", attackBonus: 1, damageBonus: 1 };
+  const sword = (more: Partial<PcInventoryRow> = {}) => worn("+1 Rapier", [plusOne], {
+    ...more, rules: { category: "melee weapon", weapon: { damage: { dice: "1d8", type: "piercing" }, weaponCategory: "martial", properties: ["Finesse"] } },
+  });
+
+  test("an equipped +1 weapon suggests an attack with +1 to hit and damage, using the better finesse ability", () => {
+    const { suggestedAttacks, attacks } = calculate([sword()]);
+    expect(suggestedAttacks).toMatchObject([{
+      rowId: "+1 Rapier", name: "+1 Rapier", rollValue: 2 + 3 + 1, damageValues: [{ expression: "1d8+3", type: "piercing" }],
+    }]);
+    expect(attacks).toEqual([]);
+    expect(calculate([sword({ equipped: undefined })]).suggestedAttacks).toEqual([]);
+  });
+
+  test("the bonus of one weapon does not reach another, and weapon training decides proficiency", () => {
+    const club: PcInventoryRow = {
+      rowId: "club", name: "Club", quantity: 1, equipped: true,
+      rules: { category: "melee weapon", weapon: { damage: { dice: "1d4", type: "bludgeoning" }, weaponCategory: "simple" } },
+    };
+    const trained: PcBuild = { ...derived, training: { ...derived.training, weapons: ["Simple weapons"] } };
+    expect(calculate([sword(), club], trained).suggestedAttacks.map(attack => attack.rollValue)).toEqual([2 + 1, 3]);
+  });
+});
+
+describe("spells", () => {
+  const fireball = (cost: Extract<ItemEffect, { kind: "spell" }>["cost"]): ItemEffect => ({ kind: "spell", name: "Fireball", spellId: 12, level: 5, cost });
+
+  test("a wand casts its spell for charges, with the character's DC and item bonuses", () => {
+    const { itemSpells, pools } = calculate([
+      worn("Wand", [fireball({ kind: "charges", amount: 3 })]),
+      worn("Rod", [{ kind: "spellAttack", bonus: 1 }, { kind: "spellDc", bonus: 2 }]),
+    ]);
+    expect(itemSpells).toEqual([{
+      rowId: "Wand", item: "Wand", attack: 3 + 3 + 1, dc: 8 + 3 + 3 + 2,
+      spells: [{ name: "Fireball", spellId: 12, level: 5, cost: { kind: "charges", amount: 3 } }],
+    }]);
+    expect(pools.some(pool => pool.kind === "item")).toBe(false);
+  });
+
+  test("a spell used a number of times per rest has its own uses, which go with the item", () => {
+    const ring = worn("Ring", [fireball({ kind: "perRest", uses: 2, rest: "long" })]);
+    const sheet = calculate([ring]);
+    const pool = sheet.pools.find(entry => entry.id === sheet.itemSpells[0].spells[0].poolId);
+    expect(pool).toMatchObject({ kind: "item", label: "Ring: Fireball", capacity: 2, current: 2, recovery: [{ on: "long", kind: "all" }] });
+    expect(calculate([{ ...ring, equipped: undefined }]).pools.some(entry => entry.kind === "item")).toBe(false);
+  });
+});

@@ -3,6 +3,7 @@ import {
   BUILT_IN_ITEM_VOCABULARY,
   ITEM_RELATION_MEMBER_LIMIT,
   itemAliasKey,
+  itemRecharge,
   validateItemInput,
   validateItemRelationsInput,
   type ItemInput,
@@ -191,5 +192,53 @@ describe('item vocabulary', () => {
       expect(validateItemRelationsInput({ memberIds }).ok).toBe(false);
     }
     expect(validateItemRelationsInput({}).ok).toBe(false);
+  });
+});
+
+describe('item effects', () => {
+  const withEffects = (effects: unknown, vocabulary?: typeof BUILT_IN_ITEM_VOCABULARY) =>
+    validateItemInput({ ...valid(), details: { effects } }, vocabulary);
+
+  test('every kind of effect is kept, with unknown fields dropped and terms stored as their code', () => {
+    const effects = [
+      { kind: 'armorClass', mode: 'base', value: 14, dexCap: 2, requires: 'equipped' },
+      { kind: 'attack', attackBonus: 1, damageBonus: 2 },
+      { kind: 'saves', bonus: -2 },
+      { kind: 'abilityScore', ability: 'str', mode: 'bonus', value: 2, max: 20, requires: 'carried' },
+      { kind: 'defense', mode: 'resist', value: 'fire' },
+      { kind: 'speed', mode: 'fly', value: 60 },
+      { kind: 'spell', spellId: 4, name: 'Fireball', source: 'XPHB', level: 5, cost: { kind: 'charges', amount: 3 } },
+      { kind: 'spell', name: 'Light', cost: { kind: 'perRest', uses: 1, rest: 'dawn' } },
+    ];
+    const result = withEffects([{ ...effects[0], extra: 1 }, ...effects.slice(1, 4), { ...effects[4], value: ' FIRE ' }, ...effects.slice(5)]);
+    expect(result.ok && result.value.details.effects).toEqual(effects);
+    expect(withEffects([])).toMatchObject({ ok: true, value: { details: { effects: [] } } });
+  });
+
+  test('a problem names the field of the effect it is in', () => {
+    const result = withEffects([
+      { kind: 'curse' }, { kind: 'armorClass', mode: 'bonus' }, { kind: 'attack' }, { kind: 'defense', mode: 'conditionImmune', value: 'fire' },
+      { kind: 'spell', name: 'Light', cost: { kind: 'charges', amount: 0 } }, { kind: 'saves', bonus: 1, requires: 'worn' },
+    ]);
+    expect(result.ok ? [] : result.issues.map(issue => issue.path)).toEqual([
+      'details.effects.0.kind', 'details.effects.1.value', 'details.effects.2.attackBonus', 'details.effects.3.value',
+      'details.effects.4.cost.amount', 'details.effects.5.requires',
+    ]);
+  });
+
+  test("the GM's own damage types and conditions are accepted once they are in the vocabulary", () => {
+    const effects = [{ kind: 'defense', mode: 'resist', value: 'void' }, { kind: 'defense', mode: 'conditionImmune', value: 'hexed' }];
+    expect(withEffects(effects).ok).toBe(false);
+    expect(withEffects(effects, { ...BUILT_IN_ITEM_VOCABULARY, damageType: ['void'], condition: ['hexed'] }).ok).toBe(true);
+  });
+
+  test('recharge text reads as a rule, and text the app cannot apply as none', () => {
+    expect(itemRecharge({ recharge: 'dawn', rechargeAmount: '1d6 + 4' })).toEqual({ on: 'dawn', amount: { count: 1, sides: 6, plus: 4 } });
+    expect(itemRecharge({ recharge: 'midnight', rechargeAmount: '1d4 - 1' })).toEqual({ on: 'dawn', amount: { count: 1, sides: 4, plus: -1 } });
+    expect(itemRecharge({ recharge: 'restShort', rechargeAmount: '3' })).toEqual({ on: 'short', amount: 3 });
+    expect(itemRecharge({ recharge: 'restLong' })).toEqual({ on: 'long' });
+    expect(itemRecharge({ recharge: 'special', rechargeAmount: '3' })).toBeUndefined();
+    expect(itemRecharge({ recharge: 'dawn', rechargeAmount: 'half the rest' })).toBeUndefined();
+    expect(itemRecharge({ rechargeAmount: '3' })).toBeUndefined();
   });
 });

@@ -1,5 +1,6 @@
 import type { PoolConnection, RowDataPacket } from "mysql2/promise";
 import type { PcBuild } from "shared/DTO/pcSheets/types.js";
+import type { ItemEffect } from "shared/domain/dnd5e/item.js";
 import { spellKey, type SpellRef, type SpellRenameResult } from "shared/domain/dnd5e/spell.js";
 import { fetchSpellRefIndex } from "src/api/encounter/spells/spellModel.js";
 
@@ -104,7 +105,8 @@ async function findCandidates(connection: PoolConnection, record: RenamedRecord)
     ].join(" UNION "), [...ENTITY_TEXTS.map(() => text), json])),
     items: new Set(await readIds(connection,
       `SELECT id FROM dnd5e.items WHERE deleted_at IS NULL
-         AND (${jsonText("details->'$.description'")} LIKE ? OR ${jsonText("details->'$.spells'")} LIKE ?)`, [json, json])),
+         AND (${jsonText("details->'$.description'")} LIKE ? OR ${jsonText("details->'$.spells'")} LIKE ?
+           OR ${jsonText("details->'$.effects'")} LIKE ?)`, [json, json, json])),
     options: new Set(await readIds(connection,
       `SELECT id FROM dnd5e.pc_catalog_options WHERE deleted_at IS NULL AND ${jsonText("content")} LIKE ?`, [json])),
     spells: new Set(await readIds(connection,
@@ -154,7 +156,7 @@ async function repairCandidates(connection: PoolConnection, ids: ReferencingIds,
     }
   }
   if (ids.items.size > 0) {
-    const [rows] = await connection.query<Array<RowDataPacket & { id: number; details: { description?: string; spells?: SpellRef[] } }>>(
+    const [rows] = await connection.query<Array<RowDataPacket & { id: number; details: { description?: string; spells?: SpellRef[]; effects?: ItemEffect[] } }>>(
       "SELECT id, details FROM dnd5e.items WHERE id IN (?) FOR UPDATE", [[...ids.items]],
     );
     for (const { id, details } of rows) {
@@ -162,6 +164,7 @@ async function repairCandidates(connection: PoolConnection, ids: ReferencingIds,
         ...details,
         ...(details.description ? { description: renameTags(details.description, record) } : {}),
         ...(details.spells ? { spells: details.spells.map(spell => renameReference(spell, record)) } : {}),
+        ...(details.effects ? { effects: details.effects.map(effect => effect.kind === "spell" ? renameReference(effect, record) : effect) } : {}),
       };
       if (sameJson(next, details)) continue;
       await connection.execute("UPDATE dnd5e.items SET details = ? WHERE id = ?", [JSON.stringify(next), id]);

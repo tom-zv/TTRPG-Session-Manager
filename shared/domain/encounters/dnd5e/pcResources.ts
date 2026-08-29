@@ -40,6 +40,8 @@ export interface PcCommandOptions {
    * fit it. Without it the command is refused, so a client never predicts one.
    */
   refresh?: { option: PcCatalogOptionDetail; choices?: PcFeatureChoice[] };
+  /** Rolls one die for an item's recharge. Without it (a client preview) a rolled recharge is left out. */
+  rollDie?: (sides: number) => number;
   /** Server time in epoch milliseconds for expiration of timed effects. */
   asOf?: number;
 }
@@ -201,7 +203,42 @@ function restBenefits(rest: PcRest): Extract<PcRest, { completed: true }> | unde
   }
 }
 
-function planRest(sheet: PcSheet, rest: PcRest, asOf?: number): Plan {
+/**
+ * Charges that come back with a rest, by each item's own recharge. A short-rest item also recharges
+ * on a long one. A copy back at the item's capacity stops being tracked, as with `setCharges`.
+ */
+function rechargeItems(
+  items: PcInventoryRow[], rest: { kind: PcRestKind; dawn: boolean }, { itemRules, rollDie }: PcCommandOptions,
+): PcInventoryRow[] | undefined {
+  let changed = false;
+  const recharged = items.map(row => {
+    const charges = row.copy?.charges;
+    const rules = itemRules?.get(row.rowId);
+    const recharge = rules?.recharge;
+    if (!charges || !recharge || charges.current >= charges.max) return row;
+    const due = recharge.on === "dawn" ? rest.dawn : recharge.on === "short" || rest.kind === "long";
+    if (!due) return row;
+    let amount = charges.max;
+    if (typeof recharge.amount === "number") amount = recharge.amount;
+    else if (recharge.amount) {
+      if (!rollDie) return row;
+      const { count, sides, plus } = recharge.amount;
+      amount = plus;
+      for (let die = 0; die < count; die++) amount += rollDie(sides);
+    }
+    const current = Math.min(charges.max, charges.current + Math.max(0, amount));
+    if (current === charges.current) return row;
+    changed = true;
+    const copy: PcItemCopyState = { ...row.copy, charges: { ...charges, current } };
+    if (current === rules.chargeCapacity) delete copy.charges;
+    const updated: PcInventoryRow = { ...row, copy };
+    if (Object.keys(copy).length === 0) delete updated.copy;
+    return updated;
+  });
+  return changed ? recharged : undefined;
+}
+
+function planRest(sheet: PcSheet, rest: PcRest, options: PcCommandOptions): Plan {
   const benefits = restBenefits(rest);
   if (!benefits) return { change: {}, rest: { completed: null, healed: 0, expires: [] } };
   const { vitals, play, build } = sheet;
@@ -265,12 +302,14 @@ function planRest(sheet: PcSheet, rest: PcRest, asOf?: number): Plan {
   const long = benefits.kind === "long";
   const expires = play.conditions.filter(condition => {
     if (condition.expiresOn === "short" || (long && condition.expiresOn === "long")) return true;
-    return hasPcConditionExpired(condition, asOf);
+    return hasPcConditionExpired(condition, options.asOf);
   });
+  const items = rechargeItems(sheet.inventory.items, { kind: benefits.kind, dawn }, options);
   const expiredIds = new Set(expires.map(condition => condition.id));
   return {
     change: {
       ...(hp !== vitals.currentHp ? { currentHp: hp } : {}),
+      ...(items ? { items } : {}),
       play: {
         ...play, spent,
         tempHp: long && !build.rest?.keepTempHp ? 0 : play.tempHp,
@@ -300,8 +339,11 @@ function setCopyState(
   }
   if (items.length >= INVENTORY_LIMITS.items) return conflict("stock", "The inventory has no space to split this copy.", "inventory");
   if (!splitRowId || items.some(item => item.rowId === splitRowId)) return invalid("splitRowId", "An unused copy ID is required.");
+  // The copy in use is the equipped one.
+  const stack: PcInventoryRow = { ...row, quantity: row.quantity - 1 };
+  delete stack.equipped;
   return items.flatMap(item => item.rowId === row.rowId
-    ? [{ ...row, quantity: row.quantity - 1 }, { ...row, rowId: splitRowId, quantity: 1, copy: state }]
+    ? [stack, { ...row, rowId: splitRowId, quantity: 1, copy: state }]
     : [item]);
 }
 
@@ -431,7 +473,7 @@ function planCommand(sheet: PcSheet, command: PcSheetCommand, options: PcCommand
     case "cast":
       return planSpell(sheet, command);
     case "rest":
-      return planRest(sheet, command.rest, options.asOf);
+      return planRest(sheet, command.rest, options);
     case "addCoin":
     case "spendCoin": {
       if (!isPcInteger(command.amount, 1)) return invalid("amount", "Expected a positive bounded whole number.");
@@ -475,7 +517,8 @@ export function applyPcSheetCommand(sheet: PcSheet, command: PcSheetCommand, opt
     play: sheet.revisions.play + Number(change.play !== undefined || change.currentHp !== undefined),
     inventory: sheet.revisions.inventory + Number(change.items !== undefined),
   };
-  for (const domain of expectedPcCommandDomains(command.kind)) {
+  // A rest can also write the inventory.
+  for (const domain of Object.keys(revisions) as Domain[]) {
     if (!isPcInteger(revisions[domain], 0, PC_LIMITS.revision)) return conflict("resource", "The revision limit has been reached.", domain);
   }
   return { ok: true, ...result, revisions };

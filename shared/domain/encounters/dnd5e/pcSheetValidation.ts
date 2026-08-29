@@ -76,6 +76,8 @@ const longText = text(PC_LIMITS.text);
 const paragraphs = list(longText);
 const combatBonus = integer(-PC_LIMITS.combatBonus, PC_LIMITS.combatBonus);
 const combatTotal = integer(0, PC_LIMITS.combatBonus);
+/** null asks for the derived value. */
+const derivedOr = (check: Check): Check => (value, path) => value === null ? undefined : check(value, path);
 const ability = choices(...ABILITY_KEYS);
 const timing = choices("action", "bonus action", "reaction", "other");
 const restKind = choices("short", "long");
@@ -86,7 +88,7 @@ const poolId = matches(value => {
   if (typeof value !== "string") return false;
   if (!localId(value)) return false;
   if (/^slot:[1-9]$/.test(value)) return true;
-  const generated = /^(?:hd|pact|arcane-recovery):(.+)$/.exec(value);
+  const generated = /^(?:hd|pact|arcane-recovery|item):(.+)$/.exec(value);
   if (generated) return localId(generated[1]);
   return isPcManualPoolId(value);
 }, "Expected a manual or generated pool ID.");
@@ -228,13 +230,13 @@ const build = object<PcBuild>({
   attacks: list(attack), skills: modifierMap(Object.keys(PC_SKILL_ABILITIES)), saves: modifierMap(ABILITY_KEYS),
   jackOfAllTrades: optional(flag), proficiencyOverride: optional(integer(0, PC_LIMITS.proficiency)),
   initiative: optional(modifier),
-  passivePerceptionOverride: optional((value, path) => value === null ? undefined : combatTotal(value, path)),
+  passivePerceptionOverride: optional(derivedOr(combatTotal)),
   armor: object({
     options: list(object({
       id, label, base: combatTotal, ability: optional(ability), maximumAbilityBonus: optional(combatBonus),
       shieldBonus: optional(combatTotal), adjustment: optional(combatBonus), condition: optional(label),
     })),
-    selectedId: optional(id), manual: optional(combatTotal),
+    selectedId: optional(id), manual: optional(derivedOr(combatTotal)),
   }),
   attunementLimit: optional(integer(0, PC_LIMITS.combatBonus)),
   rest: optional(object({ keepExhaustion: optional(flag), keepTempHp: optional(flag) })),

@@ -136,6 +136,8 @@ export interface UsageJson {
   /** A constant JSON path such as `$.damage.type`; for a list, the array's path without `[*]`. */
   path: string;
   list?: true;
+  /** The code's constant path inside a list entry that is an object. */
+  entry?: string;
 }
 
 const MATCH = "COLLATE utf8mb4_0900_as_ci = ?";
@@ -159,10 +161,10 @@ function usageCount(usage: UsageColumn): string {
     const [table, column] = usage as readonly [string, string];
     return `(SELECT COUNT(*) FROM ${mysql.escapeId(table)} WHERE ${mysql.escapeId(column)} ${MATCH}${liveOnly(table)})`;
   }
-  const { table, column, path, list } = usage as UsageJson;
+  const { table, column, path, list, entry = "$" } = usage as UsageJson;
   if (list) {
     return `(SELECT COUNT(*) FROM ${mysql.escapeId(table)} t,
-      JSON_TABLE(t.${mysql.escapeId(column)}, ${mysql.escape(`${path}[*]`)} COLUMNS (entry VARCHAR(255) PATH '$')) jt
+      JSON_TABLE(t.${mysql.escapeId(column)}, ${mysql.escape(`${path}[*]`)} COLUMNS (entry VARCHAR(255) PATH ${mysql.escape(entry)})) jt
       WHERE jt.entry ${MATCH}${liveOnly(table, "t.")})`;
   }
   return `(SELECT COUNT(*) FROM ${mysql.escapeId(table)}

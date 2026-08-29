@@ -262,3 +262,57 @@ describe("item import plan", () => {
     expect(plan.unresolved).toContainEqual(expect.objectContaining({ label: "Explorer's Pack|HB", message: expect.stringContaining("longsword|phb") }));
   });
 });
+
+describe("imported item effects", () => {
+  const effectsOf = (item: Record<string, unknown>) => {
+    const plan = buildItemImportPlan(itemSources({ items: [{ name: "Relic", source: "HB", rarity: "rare", entries: ["Hums."], ...item }] }));
+    expect(plan.failures.filter(failure => failure.label === "Relic|HB")).toEqual([]);
+    return find(plan, "named:relic|hb").details.effects;
+  };
+
+  test("armor gives its own Armor Class to anyone who wears it; its magic follows the item's attunement", () => {
+    expect(effectsOf({ type: "S", ac: 2, bonusAc: "+2" })).toEqual([
+      { kind: "armorClass", mode: "bonus", value: 2 }, { kind: "armorClass", mode: "bonus", value: 2 },
+    ]);
+    expect(effectsOf({ type: "HA", ac: 18, bonusAc: "+1", reqAttune: true })).toEqual([
+      { kind: "armorClass", mode: "base", value: 18, dexCap: 0, requires: "equipped" }, { kind: "armorClass", mode: "bonus", value: 1 },
+    ]);
+    expect(effectsOf({ type: "LA|XPHB", ac: 12 })).toEqual([{ kind: "armorClass", mode: "base", value: 12 }]);
+  });
+
+  test("weapon, save, check and spell bonuses, defenses and fixed ability scores become effects", () => {
+    expect(effectsOf({
+      type: "M", dmg1: "1d8", dmgType: "S", reqAttune: true, bonusWeapon: "+1", bonusWeaponDamage: "+2", bonusSavingThrow: "-2",
+      bonusAbilityCheck: "+1", bonusSpellAttack: "+2", bonusSpellSaveDc: "+3", resist: ["fire", { resist: ["cold"], note: "at night" }],
+      conditionImmune: ["charmed"], ability: { static: { str: 21 }, con: 2 }, entries: ["Your Constitution increases by 2, to a maximum of 20."],
+    })).toEqual([
+      { kind: "attack", attackBonus: 1, damageBonus: 3 },
+      { kind: "saves", bonus: -2 }, { kind: "abilityChecks", bonus: 1 }, { kind: "spellAttack", bonus: 2 }, { kind: "spellDc", bonus: 3 },
+      { kind: "abilityScore", ability: "str", mode: "set", value: 21 },
+      { kind: "abilityScore", ability: "con", mode: "bonus", value: 2, max: 20 },
+      { kind: "defense", mode: "resist", value: "fire" }, { kind: "defense", mode: "conditionImmune", value: "charmed" },
+    ]);
+  });
+
+  test("attached spells keep what they cost; the plain name list stays, and a spell without a cost is only in it", () => {
+    const plan = buildItemImportPlan(itemSources({ items: [{
+      name: "Relic", source: "HB", rarity: "rare", entries: ["Hums."], charges: 7, recharge: "dawn", rechargeAmount: "{@dice 1d6 + 1}",
+      attachedSpells: { will: ["light|xphb"], charges: { "0": ["mending"], "3": ["fireball#5|xphb"] }, daily: { "1e": ["fly"] }, rest: { "2": ["bane"] }, other: ["wish"] },
+    }] }));
+    const { details } = find(plan, "named:relic|hb");
+    expect(details.effects).toEqual([
+      { kind: "spell", name: "light", source: "XPHB", cost: { kind: "atWill" } },
+      { kind: "spell", name: "mending", cost: { kind: "atWill" } },
+      { kind: "spell", name: "fireball", source: "XPHB", level: 5, cost: { kind: "charges", amount: 3 } },
+      { kind: "spell", name: "fly", cost: { kind: "perRest", uses: 1, rest: "dawn" } },
+      { kind: "spell", name: "bane", cost: { kind: "perRest", uses: 2, rest: "short" } },
+    ]);
+    expect(details).toMatchObject({ charges: 7, recharge: "dawn", rechargeAmount: "1d6 + 1" });
+    expect(details.spells).toContainEqual({ name: "wish" });
+  });
+
+  test("what works once and for good has no lasting effect: a potion, or a manual that raises a score", () => {
+    expect(effectsOf({ type: "P", miscTags: ["CNS"], resist: ["fire"] })).toBeUndefined();
+    expect(effectsOf({ ability: { con: 2 }, entries: ["Your Constitution increases by 2, to a maximum of 30."] })).toBeUndefined();
+  });
+});
