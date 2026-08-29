@@ -2,10 +2,14 @@ import { act, waitFor } from "@testing-library/react";
 import { http } from "msw";
 import { describe, expect, test } from "vitest";
 import type { DnD5eInventory, DnD5eInventoryAppend, DnD5eInventoryReplacement } from "shared/domain/encounters/dnd5e/inventory.js";
+import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
+import { useEncounterEntityTemplates } from "src/pages/EncounterManager/api/dnd5e/encounters/query/useDnD5eEncounterQueries.js";
+import { ENTITY_KEYS } from "src/pages/EncounterManager/api/dnd5e/entities/query/keys.js";
 import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderHookWithProviders } from "src/test/render.js";
 import { INVENTORY_KEYS } from "./inventoryKeys.js";
+import { MY_CHARACTER_KEYS } from "./myCharacterKeys.js";
 import { useAppendInventoryItem, useInventory, useSaveInventory } from "./useInventoryQueries.js";
 
 // 13-F013: answers for one inventory arrive out of order. The cache keeps the highest revision it
@@ -155,5 +159,67 @@ describe("inventory answers out of order (13-F013)", () => {
 
     await waitFor(() => expect(result.current.inventory.data?.items[0].item).toEqual({ name: "Lantern of Echoes", source: "HB", hidden: true }));
     expect(result.current.inventory.data?.revision).toBe(3);
+  });
+});
+
+describe("the stat block after an inventory write", () => {
+  const character = (ac: number): DnD5eEntityDetails => ({
+    templateId: ENTITY, name: "Bram", createdAt: "", source: "homebrew", imported: false, locallyEdited: false, role: "pc",
+    ac, hp: 33, speeds: { walk: 30 }, size: "medium", alignment: "", abilityScores: { str: 10, dex: 14, con: 12, int: 8, wis: 10, cha: 10 },
+  });
+
+  /** An open board, and a server where each carried item adds 1 to AC 15. */
+  function openBoard(items: DnD5eInventory["items"]) {
+    const { fake, state } = serveInventory({ items, revision: 1 });
+    const templates = { requests: 0, holds: [] as Promise<void>[] };
+    server.use(http.post("/api/dnd5e/entities/batch", async () => {
+      templates.requests += 1;
+      const answer = { entities: [character(15 + state.items.length)] };
+      await templates.holds.shift();
+      return json(answer);
+    }));
+    const { result, queryClient } = renderHookWithProviders(() => ({
+      board: useEncounterEntityTemplates(5, [ENTITY]), save: useSaveInventory(ENTITY), give: useAppendInventoryItem(),
+    }));
+    const shownAc = () => [
+      result.current.board.data?.[ENTITY]?.ac,
+      // What the stat-block editor opens with and sends back.
+      queryClient.getQueryData<DnD5eEntityDetails>(ENTITY_KEYS.template(ENTITY))?.ac,
+    ];
+    return { fake, templates, result, queryClient, shownAc };
+  }
+  const remove = { replacement: { items: [], expectedRevision: 1 }, scope };
+
+  test("removing or giving an item updates the AC on the open board and in the cached template", async () => {
+    const { result, queryClient, shownAc } = openBoard([{ name: "Cloak of Protection", quantity: 1 }]);
+    await waitFor(() => expect(shownAc()).toEqual([16, 16]));
+    const myCharacter = MY_CHARACTER_KEYS.detail(2, 7, ENTITY);
+    queryClient.setQueryData(myCharacter, character(16));
+
+    await act(() => result.current.save.mutateAsync(remove));
+    await waitFor(() => expect(shownAc()).toEqual([15, 15]));
+    expect(queryClient.getQueryState(myCharacter)?.isInvalidated).toBe(true);
+
+    await act(() => result.current.give.mutateAsync(give));
+    await waitFor(() => expect(shownAc()).toEqual([16, 16]));
+  });
+
+  test("the AC updates when the browser that saved has closed before the answer", async () => {
+    const { result, shownAc } = openBoard([{ name: "Cloak of Protection", quantity: 1 }]);
+    await waitFor(() => expect(shownAc()).toEqual([16, 16]));
+
+    await act(() => result.current.save.mutateAsync({ ...remove, scope: { viewer, isCurrent: () => false } }));
+    await waitFor(() => expect(shownAc()).toEqual([15, 15]));
+  });
+
+  test("a template read that started before the save does not bring the old AC back", async () => {
+    const oldAnswer = deferred();
+    const { result, templates, shownAc } = openBoard([{ name: "Cloak of Protection", quantity: 1 }]);
+    templates.holds.push(oldAnswer.promise);
+    await waitFor(() => expect(templates.requests).toBe(1));
+
+    await act(() => result.current.save.mutateAsync(remove));
+    oldAnswer.release();
+    await waitFor(() => expect(shownAc()).toEqual([15, 15]));
   });
 });

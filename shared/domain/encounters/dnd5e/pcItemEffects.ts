@@ -19,7 +19,16 @@ export interface PcItemProjection {
   spells: { row: PcInventoryRow; effect: EffectOf<"spell"> }[];
 }
 
+const hasArmorBase = (row: PcInventoryRow) =>
+  row.rules?.effects?.some(effect => effect.kind === "armorClass" && effect.mode === "base") ?? false;
+
+/** Armor and shields, also homebrew ones that list only their bonus. */
+const isWornForArmorClass = (row: PcInventoryRow) =>
+  hasArmorBase(row) || /^(?:shield|(?:light|medium|heavy) armor)$/.test(row.rules?.category ?? "");
+
 function applies(row: PcInventoryRow, effect: ItemEffect): boolean {
+  // Attunement alone does not put armor on.
+  if (effect.kind === "armorClass" && !row.equipped && isWornForArmorClass(row)) return false;
   switch (effect.requires ?? (row.rules?.requiresAttunement ? "attuned" : "equipped")) {
     case "carried": return true;
     case "equipped": return row.equipped === true;
@@ -85,13 +94,12 @@ export function itemArmorClass(
   const armor = ofKind(modifiers, "armorClass");
   const bonusOf = (rowId: string) =>
     sum(armor.filter(modifier => modifier.rowId === rowId && modifier.effect.mode === "bonus").map(({ effect }) => effect.value));
-  const armorRows = new Set<string>();
+  const armorRows = new Set(rows.filter(hasArmorBase).map(row => row.rowId));
   let base = own.base;
   let worn: PcItemModifier | undefined;
   for (const modifier of armor) {
     const { mode, value, dexCap } = modifier.effect;
     if (mode !== "base") continue;
-    armorRows.add(modifier.rowId);
     const total = value + (dexCap === 0 ? 0 : Math.min(dexterity, dexCap ?? Infinity)) + bonusOf(modifier.rowId);
     if (total <= base) continue;
     worn = modifier;

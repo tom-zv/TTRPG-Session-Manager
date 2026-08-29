@@ -280,6 +280,25 @@ describe("imported item effects", () => {
     expect(effectsOf({ type: "LA|XPHB", ac: 12 })).toEqual([{ kind: "armorClass", mode: "base", value: 12 }]);
   });
 
+  test("an Armor Class bonus that holds only sometimes, or for others, stays text", () => {
+    const acOf = (entry: string, item: Record<string, unknown> = {}) => effectsOf({ bonusAc: "+2", reqAttune: true, entries: [entry], ...item });
+    for (const conditional of [
+      "While wearing these bracers, you gain a +2 bonus to {@variantrule Armor Class|XPHB} if you are wearing no armor and using no {@item Shield|XPHB}.",
+      "You have a +2 bonus to AC while wearing these bracers, if you do not wear armor.",
+      "You can take a {@variantrule Reaction|XPHB}, gaining a +2 bonus to your {@variantrule Armor Class|XPHB} against the triggering attack.",
+      "The chariot's riders gain a +2 bonus to their AC.",
+      "The creatures you chose gain a +2 bonus to attack rolls and AC.",
+      "You can transfer some or all of the sword's bonus to your Armor Class.",
+    ]) expect({ conditional, effects: acOf(conditional) }).toEqual({ conditional, effects: undefined });
+    // The shield itself still protects.
+    expect(acOf("You gain a +2 bonus to AC against ranged attacks while you wield this shield.", { type: "S", ac: 2 }))
+      .toEqual([{ kind: "armorClass", mode: "bonus", value: 2, requires: "equipped" }]);
+    for (const lasting of [
+      "While wearing this armor, you gain a +2 bonus to AC, and you have advantage on saving throws against dragons. If it burns, it is destroyed.",
+      "You gain a +2 bonus to AC and to saving throws against spells.",
+    ]) expect({ lasting, effects: acOf(lasting) }).toEqual({ lasting, effects: [{ kind: "armorClass", mode: "bonus", value: 2 }] });
+  });
+
   test("weapon, save, check and spell bonuses, defenses and fixed ability scores become effects", () => {
     expect(effectsOf({
       type: "M", dmg1: "1d8", dmgType: "S", reqAttune: true, bonusWeapon: "+1", bonusWeaponDamage: "+2", bonusSavingThrow: "-2",

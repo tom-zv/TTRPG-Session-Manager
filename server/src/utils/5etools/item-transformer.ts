@@ -633,7 +633,7 @@ function buildDetails(
   };
   const dice = text(record.dmg1);
   const weaponCategory = asString(record.weaponCategory)?.toLowerCase();
-  const effects = itemEffects(record);
+  const effects = itemEffects(record, description);
   const charges = typeof record.charges === "number" ? record.charges : text(record.charges);
 
   return {
@@ -731,14 +731,24 @@ const signed = (value: unknown): number | undefined => {
 };
 
 const ARMOR_DEX_CAPS: Readonly<Record<string, number | undefined>> = { LA: undefined, MA: 2, HA: 0 };
+/**
+ * Upstream `bonusAc` does not say when the bonus applies, only the text does: "+2 bonus to AC if you are
+ * wearing no armor", "against ranged attacks", "for every two allies", for other creatures, or moved
+ * from a weapon's attack bonus.
+ */
+const CONDITIONAL_AC = new RegExp([
+  String.raw`\bbonus to (?:your |their )?(?:AC|Armor Class)(?: against\b| for every\b|[^.\n]*\b(?:if|as long as|until)\b)`,
+  String.raw`\b(?:creatures?|allies|riders|transfer)\b[^.\n]*\bbonus to (?:your |their |attack rolls and )?(?:AC|Armor Class)\b`,
+].join("|"));
 const ABILITIES = ["str", "dex", "con", "int", "wis", "cha"] as const;
 
 /**
  * The upstream rules fields as effects. A consumable (potion, scroll) acts once when used, not while
  * carried, and barding is for mounts, so they have none. Upstream data without fixed numbers stays text: chosen ability increases,
- * speeds equal to another, and attached spells without a cost (plain lists, `limited`, `other`).
+ * speeds equal to another, attached spells without a cost (plain lists, `limited`, `other`), and an
+ * Armor Class bonus with a condition.
  */
-function itemEffects(record: UpstreamRecord): ItemEffect[] {
+function itemEffects(record: UpstreamRecord, description: string): ItemEffect[] {
   if (asArray(record.miscTags).includes("CNS") || record.barding === true) return [];
   const effects: ItemEffect[] = [];
   const type = (asString(record.type) ?? "").split("|")[0].trim().toUpperCase();
@@ -753,7 +763,7 @@ function itemEffects(record: UpstreamRecord): ItemEffect[] {
     effects.push({ kind: "armorClass", mode: "base", value: ac, ...(dexCap !== undefined ? { dexCap } : {}), ...worn });
   }
   const bonusAc = signed(record.bonusAc);
-  if (bonusAc !== undefined) effects.push({ kind: "armorClass", mode: "bonus", value: bonusAc });
+  if (bonusAc !== undefined && !CONDITIONAL_AC.test(description)) effects.push({ kind: "armorClass", mode: "bonus", value: bonusAc });
 
   const weapon = signed(record.bonusWeapon) ?? 0;
   const attackBonus = weapon + (signed(record.bonusWeaponAttack) ?? 0);

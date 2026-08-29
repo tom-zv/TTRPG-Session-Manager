@@ -53,6 +53,25 @@ describe("Armor Class", () => {
     expect(calculate([shield("Shield +1", 3)], own).ac.total).toBe(17);
   });
 
+  test("magic armor and shields protect only while worn, and their magic also needs the attunement", () => {
+    const attuned = { rules: { requiresAttunement: true as const }, copy: { attuned: true as const } };
+    const mail = worn("+1 Scale mail", [{ ...acBase(14, 2), requires: "equipped" }, acBonus(1)], attuned);
+    const held = worn("+1 Shield", [{ ...acBonus(2), requires: "equipped" }, acBonus(1)], { ...attuned, rules: { ...attuned.rules, category: "shield" } });
+    // Homebrew armor with only its magic entered, such as "+1 armor".
+    const plain = worn("+1 Armor", [acBonus(1)], { ...attuned, rules: { ...attuned.rules, category: "medium armor" } });
+    // The player's armor option already counts the mail's bonus.
+    const option: PcBuild = {
+      ...derived, armor: { selectedId: "a" as PcArmorId, options: [{ id: "a" as PcArmorId, label: "+1 Scale mail", base: 15, ability: "dex", maximumAbilityBonus: 2 }] },
+    };
+    for (const build of [option, derived]) {
+      const before = calculate([], build).ac;
+      for (const row of [mail, held, plain]) expect(calculate([{ ...row, equipped: undefined }], build).ac).toEqual(before);
+    }
+    expect(calculate([mail], option).ac.total).toBe(17);
+    expect([mail, held, plain].map(row => calculate([row]).ac.total)).toEqual([17, 15, 13]);
+    expect([mail, held, plain].map(row => calculate([{ ...row, copy: undefined }]).ac.total)).toEqual([16, 14, 12]);
+  });
+
   test("a manual Armor Class wins over every item, also the stat block's before anyone derives it", () => {
     const items = [worn("Plate", [acBase(18, 0)]), shield("Shield", 2)];
     for (const [manual, total] of [[12, 12], [undefined, 15]] as const) {

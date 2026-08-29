@@ -1,9 +1,12 @@
-import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, type QueryClient, type QueryFilters } from "@tanstack/react-query";
 import type { DnD5eInventory, DnD5eInventoryAppend, DnD5eInventoryReplacement } from "shared/domain/encounters/dnd5e/inventory.js";
+import { ENCOUNTER_KEYS } from "src/pages/EncounterManager/api/dnd5e/encounters/query/keys.js";
+import { ENTITY_KEYS } from "src/pages/EncounterManager/api/dnd5e/entities/query/keys.js";
 import { InventoryApi, InventoryConflictError } from "../inventoryApi.js";
 import type { ItemMutationScope } from "./itemCache.js";
 import { INVENTORY_KEYS } from "./inventoryKeys.js";
 import type { ItemViewer } from "./itemKeys.js";
+import { MY_CHARACTER_KEYS } from "./myCharacterKeys.js";
 import { invalidatePcSheetsForEntity } from "./usePcSheet.js";
 
 type CachedInventory = DnD5eInventory | null;
@@ -38,7 +41,32 @@ export function useInventory(viewer: ItemViewer, entityId: number, options: { en
 async function cancelReads(queryClient: QueryClient, { viewer, isCurrent }: ItemMutationScope, entityId: number) {
   if (isCurrent()) await queryClient.cancelQueries({ queryKey: INVENTORY_KEYS.projection(viewer, entityId), exact: true });
 }
+
+/**
+ * An inventory write also changes a character's AC, skills, saves and passive Perception on the stat
+ * block (syncPcStatBlock on the server). A cached copy left behind would show the old numbers on the
+ * board, and the stat-block editor would send them back as manual values. Summaries hold none of them.
+ */
+function refreshStatBlock(queryClient: QueryClient, entityId: number) {
+  const copies: QueryFilters[] = [
+    // The template first: the encounters' maps are built from it.
+    { queryKey: ENTITY_KEYS.template(entityId) },
+    {
+      queryKey: [...ENCOUNTER_KEYS.all, "entityTemplates"],
+      predicate: ({ queryKey }) => Array.isArray(queryKey[4]) && queryKey[4].includes(entityId),
+    },
+    { queryKey: MY_CHARACTER_KEYS.all, predicate: ({ queryKey }) => queryKey.at(-2) === "detail" && queryKey.at(-1) === entityId },
+  ];
+  for (const filter of copies) {
+    // A read that started before the write must not land after it.
+    void queryClient.cancelQueries(filter);
+    void queryClient.invalidateQueries(filter);
+  }
+}
+
 async function storeAnswer(queryClient: QueryClient, scope: ItemMutationScope, entityId: number, answer: DnD5eInventory) {
+  // Not the viewer's own data: the board needs it even after the browser that saved has closed.
+  refreshStatBlock(queryClient, entityId);
   const { viewer, isCurrent, isCampaignCurrent } = scope;
   if (!isCurrent()) return;
   const otherProjections = {

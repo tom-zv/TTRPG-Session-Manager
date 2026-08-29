@@ -16,6 +16,12 @@ function sheetRequest(req: Request) {
   return { user: (req as AuthRequest).userSession!.userDb, campaignId, entityId };
 }
 
+/**
+ * Commands that write the stat block too: a refreshed origin is a build change, and an item's
+ * effects start or stop with its attunement or its last charge.
+ */
+const WRITES_STAT_BLOCK: ReadonlySet<string> = new Set(["refreshOrigin", "attune", "endAttunement", "consumeItem"]);
+
 /** GET /entities/:id/pc-sheet?campaignId=: the scoped PcSheet. */
 async function getPcSheet(req: Request, res: Response, next: NextFunction) {
   try {
@@ -47,8 +53,7 @@ async function runPcSheetCommand(req: Request, res: Response, next: NextFunction
     const command = validatePcSheetCommand(req.body);
     if (!command.ok) throw new ValidationError("Invalid command.", command.issues);
     const sheet = await pcSheetService.runPcSheetCommand(user, campaignId, entityId, command.value);
-    // A refreshed origin is a build change, which writes the stat block too.
-    if (command.value.kind === "refreshOrigin") notifyEntityTemplateUpdated(entityId);
+    if (WRITES_STAT_BLOCK.has(command.value.kind)) notifyEntityTemplateUpdated(entityId);
     res.status(200).json(sheet);
   } catch (error) {
     next(error);

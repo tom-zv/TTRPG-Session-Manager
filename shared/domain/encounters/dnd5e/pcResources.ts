@@ -230,7 +230,7 @@ function rechargeItems(
     if (current === charges.current) return row;
     changed = true;
     const copy: PcItemCopyState = { ...row.copy, charges: { ...charges, current } };
-    if (current === rules.chargeCapacity) delete copy.charges;
+    if (current === charges.max && charges.max === rules.chargeCapacity) delete copy.charges;
     const updated: PcInventoryRow = { ...row, copy };
     if (Object.keys(copy).length === 0) delete updated.copy;
     return updated;

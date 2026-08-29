@@ -511,10 +511,10 @@ describe("refreshing an origin", () => {
 });
 
 describe("items recharging on a rest", () => {
-  const wand = (current: number, more: Partial<PcInventoryRow> = {}): PcInventoryRow =>
-    ({ rowId: "wand", name: "Wand", quantity: 1, copy: { attuned: true, charges: { current, max: 7 } }, ...more });
-  const rest = (kind: "short" | "long", recharge: PcItemRules["recharge"], options: { dawn?: boolean; rollDie?: (sides: number) => number; current?: number } = {}) => {
-    const sheet = projection(["rest"], { inventory: [wand(options.current ?? 1)] });
+  const wand = (current: number, max = 7): PcInventoryRow =>
+    ({ rowId: "wand", name: "Wand", quantity: 1, copy: { attuned: true, charges: { current, max } } });
+  const rest = (kind: "short" | "long", recharge: PcItemRules["recharge"], options: { dawn?: boolean; rollDie?: (sides: number) => number; max?: number } = {}) => {
+    const sheet = projection(["rest"], { inventory: [wand(1, options.max)] });
     const result = applyPcSheetCommand(sheet, {
       kind: "rest", expected: { build: 0, play: 0 },
       rest: kind === "long" ? { kind, completed: true, dawn: options.dawn } : { kind, completed: true },
@@ -539,6 +539,11 @@ describe("items recharging on a rest", () => {
     expect(charges(rest("short", { on: "long", amount: 2 }))).toBe(1);
     expect(charges(rest("long", { on: "long", amount: 2 }))).toBe(3);
     expect(charges(rest("long", undefined, { dawn: true }))).toBe(1);
+  });
+
+  test("a copy with its own maximum stays tracked when a recharge lands on the item's capacity", () => {
+    const rested = rest("long", { on: "long", amount: 6 }, { max: 10 });
+    expect(rested.inventory.items[0].copy?.charges).toEqual({ current: 7, max: 10 });
   });
 
   test("a preview without dice leaves a rolled recharge out, and a roll below zero takes no charge", () => {

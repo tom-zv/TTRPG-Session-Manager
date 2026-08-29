@@ -254,6 +254,8 @@ async function replaceEntityInventory(req: Request, res: Response, next: NextFun
           validateExpectedRevision("expectedRevision" in body ? body.expectedRevision : undefined));
         const user = (req as AuthRequest).userSession!.userDb;
         const saved = await entityService.replaceInventory(system, entityId, items, expectedRevision, user, inventoryCampaign(req));
+        // Carried items change a character's stat block, which open boards show.
+        notifyEntityTemplateUpdated(entityId);
         res.status(200).json(saved);
         break;
       }
@@ -279,6 +281,7 @@ async function appendEntityInventoryItem(req: Request, res: Response, next: Next
         const append = validated(() => validateInventoryAppend(req.body));
         const user = (req as AuthRequest).userSession!.userDb;
         const saved = await entityService.appendInventoryItem(system, entityId, append, user, inventoryCampaign(req));
+        notifyEntityTemplateUpdated(entityId);
         res.status(201).json(saved);
         break;
       }
