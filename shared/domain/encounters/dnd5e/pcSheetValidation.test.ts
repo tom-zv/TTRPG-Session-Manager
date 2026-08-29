@@ -46,6 +46,12 @@ describe("PC sheet write decoding", () => {
     expect(validatePcBuildSave(body)).toEqual({ ok: true, value: body });
   });
 
+  test("decodes confirmed acquire-plan lines beside the build", () => {
+    const acquire = [{ optionId: 12, classId: "wizard", classLevel: 1, keys: ["12:classRules:class"],
+      selections: [{ key: "skills", selections: [{ key: "arcana", label: "Arcana" }] }] }];
+    expect(validatePcBuildSave({ ...save, acquire })).toEqual({ ok: true, value: { ...save, acquire } });
+  });
+
   test("keeps each Play choice by its entry key", () => {
     const playChoices = { actions: { "spell:book:shield": true, dagger: false }, limitedUses: { slots: false } };
     expect(validatePcBuildSave({ ...save, build: { ...build, playChoices } }))
@@ -64,6 +70,8 @@ describe("PC sheet write decoding", () => {
     ["build.pools.0.scaling.table", { ...save, build: { ...build, pools: [{
       id: "ward", label: "Ward", source: { name: "Ward" }, capacity: 1, recovery: [], scaling: { kind: "table", by: "classLevel", table: [] },
     }] } }],
+    ["acquire.0.keys", { ...save, acquire: [{ optionId: 12 }] }],
+    ["acquire.0.apply", { ...save, acquire: [{ optionId: 12, keys: [], apply: { kind: "hitDie", hitDie: 20 } }] }],
     ["build.classes.0.id", { ...save, build: { ...build, classes: [{ ...wizard, id: 17 }] } }],
     ["build.proficiencyOverride", { ...save, build: { ...build, proficiencyOverride: -500 } }],
     ["build.armor.manual", { ...save, build: { ...build, armor: { options: [], manual: -1_000_000_000 } } }],
@@ -94,6 +102,7 @@ describe("PC sheet write decoding", () => {
     { kind: "rest", expected, rest: { kind: "long", completed: true, dawn: true } },
     { kind: "cast", expected, sourceId: "book", spellId: "spell", payment: { kind: "slot", poolId: "slot:2" } },
     { kind: "setCharges", expected: { inventory: 5 }, rowId: "r-copy", current: 0 },
+    { kind: "refreshOrigin", expected: { build: 2 }, originRef: "class:a:b", keys: ["12:feature:4"] },
   ])("accepts a complete $kind command with its revisions", body => {
     expect(validatePcSheetCommand(body)).toEqual({ ok: true, value: body });
   });
@@ -112,6 +121,7 @@ describe("PC sheet write decoding", () => {
     ["payment.kind", { kind: "cast", expected, sourceId: "book", spellId: "spell", payment: { kind: "barter" } }],
     ["poolId", { kind: "spendPool", expected, poolId: "slot:10", amount: 1 }],
     ["rowId", { kind: "setCharges", expected, rowId: 7, current: 0 }],
+    ["originRef", { kind: "refreshOrigin", expected, originRef: "item:wizard" }],
     ["coin", { kind: "addCoin", expected, coin: "silver", amount: 1 }],
   ] as const)("reports malformed commands at %s", (path, body) => {
     expect(validatePcSheetCommand(body)).toMatchObject({ ok: false, issues: [{ path }] });

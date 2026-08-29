@@ -391,6 +391,21 @@ export async function readPcCatalogOption(
   };
 }
 
+interface OptionStateRow extends RowDataPacket {
+  id: number;
+  revision: number;
+  deleted: number;
+}
+
+/** The current revision and deletion of the options a character links, whatever their visibility. */
+export async function readPcCatalogOptionStates(ids: number[], executor: SqlExecutor = dnd5ePool): Promise<Map<number, { revision: number; deleted: boolean }>> {
+  if (ids.length === 0) return new Map();
+  const [rows] = await executor.execute<OptionStateRow[]>(
+    `SELECT id, revision, deleted_at IS NOT NULL AS deleted FROM dnd5e.pc_catalog_options WHERE id IN (${ids.map(() => "?").join(", ")})`, ids,
+  );
+  return new Map(rows.map(row => [row.id, { revision: row.revision, deleted: Boolean(row.deleted) }]));
+}
+
 export function findAssignablePcOption(
   query: PcCatalogAssignmentQuery,
   executor: SqlExecutor = dnd5ePool,

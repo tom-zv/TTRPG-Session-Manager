@@ -31,9 +31,18 @@ export interface PcOrigin {
   book?: string;
   page?: number;
   catalogId?: PcCatalogOptionId;
-  /** The option's revision when it was acquired. */
+  /** Server-owned: the option's revision when it was acquired or last refreshed. */
   catalogRevision?: number;
+  /** Server-owned: ability increases this acquisition already added, which the scores themselves cannot show. */
+  applied?: string[];
 }
+
+/** One catalog-linked origin of a build. */
+export type PcOriginRef =
+  | `class:${PcClassId}` | `subclass:${PcClassId}` | "species" | "background"
+  | `feature:${PcFeatureId}` | `spellSource:${PcSpellSourceId}` | `pool:${PcManualPoolId}`;
+/** `changed`: the option was edited after it was acquired. `removed`: it was deleted. */
+export type PcCatalogState = "current" | "changed" | "removed";
 
 export type PcRulesClass = "bard" | "cleric" | "druid" | "fighter" | "paladin" | "ranger" | "rogue" | "sorcerer" | "warlock" | "wizard" | "custom";
 
@@ -45,7 +54,8 @@ export interface PcClass {
   hitDie: 4 | 6 | 8 | 10 | 12 | 20;
   /**
    * Rules copied from the class and subclass at acquisition. While present, the class name and
-   * `rulesClass` decide nothing.
+   * `rulesClass` decide nothing. Each block is server-owned while its class or subclass links the
+   * catalog; a custom one is typed by the user.
    */
   rules?: { spellcasting?: PcCatalogSpellcasting; subclassSpellcasting?: PcCatalogSpellcasting };
   rulesClass?: PcRulesClass;
@@ -232,9 +242,14 @@ export interface PcPoolDefinition {
   label: string;
   /** The manual number, ignored while `scaling` is present. */
   capacity: number;
-  /** `classId` names the class whose level `by: "classLevel"` reads. */
+  /**
+   * `classId` names the class whose level `by: "classLevel"` reads. Server-owned on a catalog pool:
+   * a save can only leave it out, which makes the pool manual.
+   */
   scaling?: PcCatalogResource["capacity"] & { classId?: PcClassId };
   source: PcOrigin;
+  /** Server-owned: the `PcCatalogResource` of the source option this pool tracks. */
+  resourceKey?: string;
   recovery: PcRecoveryRule[];
   /** Accepted from stored builds but not read; `playChoices.limitedUses` decides what Play counts. */
   pinned?: boolean;
@@ -440,6 +455,66 @@ export interface PcSheet {
   legacyFeatures: PcFeature[];
   /** Catalog metadata for visible options linked from this build. */
   featureCatalog?: Partial<Record<PcCatalogOptionId, PcFeatureCatalogEntry>>;
+  /**
+   * Each origin acquired from the catalog, also one whose link the viewer cannot see. An option that
+   * is hidden or outside the campaign reads as `current` where the viewer cannot see it.
+   */
+  catalogStates?: Partial<Record<PcOriginRef, PcCatalogState>>;
+  /** Only in the answer to `refreshOrigin`: the choices that no longer fit and were dropped. */
+  refreshIssues?: PcFieldIssue[];
+}
+
+/** The entity fields an acquired option can change. */
+export type PcAcquireEntity = Pick<DnD5eEntityDetails, "abilityScores" | "speeds" | "senses">;
+
+/** What one acquire-plan line adds. IDs, rules text and spell details are filled in when it is applied. */
+export type PcBuildPatch =
+  | { kind: "hitDie"; hitDie: PcClass["hitDie"] }
+  | { kind: "classRules"; block: keyof NonNullable<PcClass["rules"]>; spellcasting?: PcCatalogSpellcasting }
+  | { kind: "save"; ability: PcAbility }
+  | { kind: "skill"; skill: PcSkill }
+  | { kind: "training"; list: keyof PcBuild["training"]; value: string }
+  | { kind: "speed"; mode: string; distance: number }
+  | { kind: "sense"; sense: string; distance: number }
+  | { kind: "abilityIncrease"; ability: PcAbility; amount: number; mark: string }
+  | { kind: "spellSource" }
+  | { kind: "spell"; spell: { name: string; source?: string; spellId?: number; mode: "known" | "innate" | "prepared" } }
+  | { kind: "pool"; resource: PcCatalogResource }
+  | { kind: "feature"; optionId: PcCatalogOptionId; name: string; optionKind: PcCatalogKind; level?: number };
+
+export interface PcAcquireLine {
+  /** Stable: `<optionId>:<kind>:<detail>`. */
+  key: string;
+  kind: PcBuildPatch["kind"];
+  label: string;
+  /** Missing while the line waits for a choice or a class; its key is refused until then. */
+  apply?: PcBuildPatch;
+  /** The build already has it. Its key is accepted and adds nothing. */
+  alreadyPresent?: true;
+  /** Why the line starts unticked: an open choice, an increase the user may have made, or no class to scale with. */
+  unticked?: "choice" | "abilityIncrease" | "class";
+}
+
+export interface PcAcquirePlan {
+  lines: PcAcquireLine[];
+}
+
+/**
+ * The confirmed lines of one option's plan. The save's build already holds the class, subclass, species
+ * or background itself. Anything else is held as a feature: `featureId`, else the last one from this
+ * option, else the plan's own `feature` line adds it. One entry covers one option; a granted feature's
+ * own pools, spells and nested features come from a further entry for that feature.
+ */
+export interface PcAcquireRequest {
+  optionId: PcCatalogOptionId;
+  /** Required for a class or subclass; for a feature, the class its level and uses follow. */
+  classId?: PcClassId;
+  /** Defaults to the class's level in the saved build, and is never above it. */
+  classLevel?: number;
+  featureId?: PcFeatureId;
+  /** Answers to the option's choices. On a feature they replace its stored answers to the same choices. */
+  selections?: PcFeatureChoice[];
+  keys: string[];
 }
 
 export interface PcBuildSave {
@@ -449,6 +524,8 @@ export interface PcBuildSave {
     "name" | "imageUrl" | "abilityScores" | "hp" | "ac" | "speeds" | "size" | "alignment" | "passivePerception"
     | "saves" | "skills" | "senses" | "languages" | "resistances" | "immunities" | "vulnerabilities" | "conditionImmunities"
     | "traits" | "actions" | "spellcasting">>;
+  /** Applied in order to `build` and `entity`. The server resolves every plan itself. */
+  acquire?: PcAcquireRequest[];
 }
 
 interface PcRestSelection {
@@ -494,6 +571,11 @@ export type PcSheetCommand =
     | { kind: "setCharges"; rowId: PcInventoryRowId; current: number }
     | { kind: "endAttunement"; rowId: PcInventoryRowId; completedRest: true }
   ))
+  /**
+   * Updates one origin to its option's current text and rules, with the pools and spell sources that
+   * came with it. Custom text stays. `keys` also adds those lines of the option's acquire plan.
+   */
+  | (PcExpected<"build"> & { kind: "refreshOrigin"; originRef: PcOriginRef; keys?: string[] })
   | (PcExpected<"build" | "inventory"> & {
     kind: "attune"; rowId: PcInventoryRowId; completedRest: true; prerequisiteMet?: true;
   });

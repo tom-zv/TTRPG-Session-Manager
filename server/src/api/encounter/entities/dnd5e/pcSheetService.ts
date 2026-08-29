@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { projectPcAuthority, type PcSheetChange } from "src/services/encounters/dnd5e/pcEncounterAuthority.js";
 import type { PoolConnection, RowDataPacket } from "mysql2/promise";
@@ -6,9 +7,10 @@ import { ConflictError, NotFoundError, ValidationError } from "src/api/HttpError
 import campaignService from "src/api/campaigns/campaignService.js";
 import type { UserDB } from "src/api/users/types.js";
 import type {
-  PcBuild, PcBuildSave, PcConflictReason, PcFeatureCatalogEntry, PcFeatureChoice, PcFeatureChoiceSelection, PcFeature, PcInventoryRow, PcOrigin,
+  PcAcquireEntity, PcAcquireRequest, PcBuild, PcBuildSave, PcCatalogState, PcClass, PcClassId, PcCommandIssue, PcConflictReason, PcFeatureCatalogEntry, PcFeatureChoice,
+  PcFeatureChoiceSelection, PcFeature, PcFeatureId, PcFieldIssue, PcInventoryRow, PcOrigin, PcPoolDefinition,
   PcRevisions, PcSheet,
-  PcSheetAuthority, PcSheetCommand, PcSheetCommandKind, PcSheetContext,
+  PcSheetAuthority, PcSheetCommand, PcSheetCommandKind, PcSheetContext, PcSpell, PcSpellSource,
 } from "shared/DTO/pcSheets/types.js";
 import type { PcCatalogChoice, PcCatalogKind, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
@@ -17,9 +19,14 @@ import type { WriteIssue } from "shared/domain/writeValidation.js";
 import {
   calculatePcSheet, initialPcPlayState, projectPcSheet, reconcilePcPlayState, validatePcBuild, PC_LIMITS,
 } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { buildSpellLookup, resolveSpell } from "shared/domain/dnd5e/spell.js";
+import {
+  applyAcquireLines, detachRemovedClasses, isPcOriginKind, parsePcOriginRef, pcAcquireOwner, pcBuildOrigins,
+  pcCatalogOrigin as originOf, pcCatalogParagraphs as sectionParagraphs, pcOriginAt, resolveAcquirePlan, type PcAcquireContext,
+} from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { applyPcSheetCommand, PERSISTENT_VITALS_COMMANDS } from "shared/domain/encounters/dnd5e/pcResources.js";
-import { findAssignablePcOption, pcCatalogOptionVisibility } from "src/services/pcCatalog/pcCatalogRepository.js";
-import { fetchSpellById, type SpellWithTags } from "src/api/encounter/spells/spellModel.js";
+import { findAssignablePcOption, pcCatalogOptionVisibility, readPcCatalogOptionStates } from "src/services/pcCatalog/pcCatalogRepository.js";
+import { fetchSpellById, fetchSpellRefIndex, type SpellWithTags } from "src/api/encounter/spells/spellModel.js";
 import { dnd5eEntityDbToDomain, dnd5eEntityToWriteDb } from "src/utils/format-transformers/encounter-transformers/dnd5e/entity-transformer.js";
 import { updateCoreEntity, type InventoryViewer } from "../entityModel.js";
 import { isInScope, lockEntityScope } from "../entityScope.js";
@@ -90,7 +97,7 @@ const COMMANDS = Object.keys({
   setHp: true, damage: true, setPrepared: true, spendPool: true, restorePool: true, correctPool: true, cast: true, rest: true,
   setTempHp: true, setConditions: true, setExhaustion: true, setInspiration: true, setXp: true, addCoin: true,
   spendCoin: true, consumeItem: true, spendCharge: true, setCharges: true,
-  endAttunement: true, attune: true,
+  endAttunement: true, attune: true, refreshOrigin: true,
 } satisfies Record<PcSheetCommandKind, true>) as PcSheetCommandKind[];
 
 const notFound = () => new NotFoundError("Character not found");
@@ -175,17 +182,6 @@ const SPECIAL_FEATURE_FAMILIES = [
   { family: "metamagic", pattern: /^(MM|metamagic)$/i },
 ] as const;
 
-function buildOrigins(build: PcBuild): PcOrigin[] {
-  return [
-    ...build.classes.flatMap(entry => entry.subclass ? [entry.origin, entry.subclass] : [entry.origin]),
-    ...(build.species ? [build.species] : []),
-    ...(build.background ? [build.background] : []),
-    ...build.features.map(feature => feature.source),
-    ...build.spellSources.map(source => source.origin),
-    ...build.pools.map(pool => pool.source),
-  ];
-}
-
 const buildSelections = (build: PcBuild): PcFeatureChoiceSelection[] =>
   build.features.flatMap(feature => feature.choices.flatMap(choice => choice.selections));
 
@@ -195,7 +191,7 @@ async function linkScope(connection: PoolConnection, build: PcBuild | null, view
   if (!build) return { options, spells };
   const selections = buildSelections(build);
   const optionIds = [...new Set([
-    ...buildOrigins(build).flatMap(origin => origin.catalogId ?? []),
+    ...pcBuildOrigins(build).flatMap(({ origin }) => origin.catalogId ?? []),
     ...selections.flatMap(selection => selection.catalogId ?? []),
   ])];
   const spellIds = [...new Set(selections.flatMap(selection => selection.spellId ?? []))];
@@ -233,9 +229,29 @@ async function linkScope(connection: PoolConnection, build: PcBuild | null, view
 
 function redactOrigin(origin: PcOrigin, scope: LinkScope): PcOrigin {
   if (origin.catalogId === undefined || scope.options.has(origin.catalogId)) return origin;
-  const redacted = { ...origin };
-  delete redacted.catalogId;
-  return redacted;
+  return typedOrigin(origin);
+}
+
+/** An origin without its catalog link and what the server keeps beside it. */
+function typedOrigin({ name, book, page }: PcOrigin): PcOrigin {
+  return { name, ...(book !== undefined ? { book } : {}), ...(page !== undefined ? { page } : {}) };
+}
+
+/**
+ * How each acquired origin compares with the catalog now. An origin acquired before revisions were
+ * recorded has nothing to compare. An option this viewer cannot see (hidden, or not in the campaign)
+ * never shows that it changed.
+ */
+async function catalogStates(connection: PoolConnection, build: PcBuild | null, scope: LinkScope): Promise<PcSheet["catalogStates"]> {
+  const origins = build ? pcBuildOrigins(build).filter(({ origin }) => origin.catalogId !== undefined) : [];
+  if (origins.length === 0) return undefined;
+  const options = await readPcCatalogOptionStates([...new Set(origins.flatMap(({ origin }) => origin.catalogId ?? []))], connection);
+  return Object.fromEntries(origins.map(({ ref, origin }): [string, PcCatalogState] => {
+    const option = options.get(origin.catalogId!);
+    if (!option || option.deleted) return [ref, "removed"];
+    const changed = scope.options.has(origin.catalogId!) && origin.catalogRevision !== undefined && origin.catalogRevision !== option.revision;
+    return [ref, changed ? "changed" : "current"];
+  }));
 }
 
 function redactSelection(selection: PcFeatureChoiceSelection, scope: LinkScope): PcFeatureChoiceSelection {
@@ -298,7 +314,12 @@ async function project(
     context,
     asOf: Date.now(),
   });
-  return scope.options.size ? { ...sheet, featureCatalog: Object.fromEntries(scope.options) } : sheet;
+  const states = await catalogStates(connection, row.build, scope);
+  return {
+    ...sheet,
+    ...(scope.options.size ? { featureCatalog: Object.fromEntries(scope.options) } : {}),
+    ...(states ? { catalogStates: states } : {}),
+  };
 }
 
 // ─── Read ─────────────────────────────────────────────────────────────────────
@@ -401,13 +422,6 @@ const buildIssue = (path: string, message: string) => new ValidationError("Inval
 
 // ─── Catalog references ───────────────────────────────────────────────────────
 
-const sectionParagraphs = (detail: PcCatalogOptionDetail): string[] =>
-  detail.sections.map(section => section.title ? `${section.title}. ${section.text}` : section.text);
-
-const originOf = (detail: PcCatalogOptionDetail): PcOrigin => ({
-  name: detail.name, book: detail.source, ...(detail.page !== undefined ? { page: detail.page } : {}), catalogId: detail.id,
-});
-
 const LINKED_CHOICES: readonly PcCatalogChoice["kind"][] = ["lineage", "variant", "catalog", "feat", "optionalFeature"];
 const linked = (selection: PcFeatureChoiceSelection) => selection.catalogId !== undefined || selection.spellId !== undefined;
 const sameOriginText = (a: PcOrigin, b: PcOrigin) => a.name === b.name && a.book === b.book && a.page === b.page;
@@ -424,8 +438,23 @@ function spellFits(filter: Extract<PcCatalogChoice, { kind: "spell" }>["filter"]
   return true;
 }
 
-const spellParagraphs = (spell: SpellWithTags["spell"]): string[] =>
-  spell.description.split(/\n\s*\n/).map(text => text.trim()).filter(text => text.length > 0);
+const textParagraphs = (value: string): string[] => value.split(/\n\s*\n/).map(text => text.trim()).filter(text => text.length > 0);
+
+/** A compendium spell as a character acquires it, with its text. */
+function acquiredSpell({ spell }: SpellWithTags): Omit<PcSpell, "id" | "availability"> {
+  const components = [spell.comp_v ? "V" : "", spell.comp_s ? "S" : "", spell.comp_m ? (spell.material ? `M (${spell.material})` : "M") : ""];
+  const cost = [spell.material_cost_cp ? `worth ${spell.material_cost_cp / 100} GP` : "", spell.material_consumed ? "consumed" : ""];
+  const clip = (parts: string[]) => parts.filter(Boolean).join(", ").slice(0, PC_LIMITS.label);
+  const materialCost = clip(cost);
+  return {
+    name: spell.name, source: spell.source, spellId: spell.id, level: spell.level, ...(spell.ritual ? { ritual: true } : {}),
+    details: {
+      castingTime: spell.casting_time, range: spell.range_text, duration: spell.duration, components: clip(components),
+      ...(spell.concentration ? { concentration: true } : {}), ...(materialCost ? { materialCost } : {}),
+      paragraphs: textParagraphs(spell.description), ...(spell.higher_levels ? { higherLevels: textParagraphs(spell.higher_levels) } : {}),
+    },
+  };
+}
 
 /** Linked picks get server-owned keys (`pick-<n>`), so a redacted pick never shows its target's ID. */
 function withPickKeys(selections: PcFeatureChoiceSelection[]): PcFeatureChoiceSelection[] {
@@ -454,6 +483,40 @@ function withFeatureText(feature: PcFeature, previous: PcFeature): PcFeature {
   return feature.sourceParagraphs && !samePcJson(feature.paragraphs, acquired)
     ? { ...feature, sourceParagraphs: acquired }
     : { ...withoutSourceText(feature), paragraphs: acquired };
+}
+
+/**
+ * A catalog class or subclass keeps the rules the server copied from its option, whatever the request
+ * says; a newly linked one gets them through its acquire plan. A custom one keeps its typed rules.
+ */
+function withOwnedRules(entry: PcClass, previous: PcClass | undefined): PcClass {
+  const block = (key: "spellcasting" | "subclassSpellcasting", origin: PcOrigin | undefined, before: PcOrigin | undefined) => {
+    if (!origin) return undefined;
+    if (origin.catalogId === undefined) return entry.rules?.[key];
+    return before?.catalogId === origin.catalogId ? previous?.rules?.[key] : undefined;
+  };
+  const spellcasting = block("spellcasting", entry.origin, previous?.origin);
+  const subclassSpellcasting = block("subclassSpellcasting", entry.subclass, previous?.subclass);
+  const ruled = entry.origin.catalogId === undefined ? entry.rules !== undefined
+    : previous?.origin.catalogId === entry.origin.catalogId && previous.rules !== undefined;
+  const next = { ...entry };
+  delete next.rules;
+  return ruled || subclassSpellcasting
+    ? { ...next, rules: { ...(spellcasting ? { spellcasting } : {}), ...(subclassSpellcasting ? { subclassSpellcasting } : {}) } }
+    : next;
+}
+
+/** A catalog pool's scaling comes from its option. A request can drop it, which makes the pool manual. */
+function withOwnedScaling(pool: PcPoolDefinition, previous: PcPoolDefinition | undefined): PcPoolDefinition {
+  const next = { ...pool };
+  delete next.resourceKey;
+  if (pool.source.catalogId === undefined) return next;
+  delete next.scaling;
+  const held = previous?.source.catalogId === pool.source.catalogId ? previous : undefined;
+  return {
+    ...next, ...(held?.resourceKey !== undefined ? { resourceKey: held.resourceKey } : {}),
+    ...(pool.scaling && held?.scaling ? { scaling: held.scaling } : {}),
+  };
 }
 
 /**
@@ -513,7 +576,7 @@ class BuildResolver {
 
   async origin(origin: PcOrigin, previous: PcOrigin | undefined, path: string, kinds?: readonly PcCatalogKind[]): Promise<PcOrigin> {
     const requested = this.restore(origin, previous);
-    if (requested.catalogId === undefined) return requested;
+    if (requested.catalogId === undefined) return typedOrigin(requested);
     if (previous?.catalogId === requested.catalogId) return previous;
     return originOf(await this.require(requested.catalogId, `${path}.catalogId`, kinds));
   }
@@ -565,7 +628,7 @@ class BuildResolver {
           const found = selection.spellId === undefined || selection.catalogId !== undefined || selection.weight !== undefined ? null
             : await fetchSpellById(this.connection, selection.spellId, { isGm: false, campaignId: this.viewer.campaignId });
           if (!found || !spellFits(definition.filter, found)) throw issue(`selections.${s}.spellId`, "The spell is not available.");
-          selections.push({ key: "", label: found.spell.name, paragraphs: spellParagraphs(found.spell), spellId: found.spell.id });
+          selections.push({ key: "", label: found.spell.name, paragraphs: textParagraphs(found.spell.description), spellId: found.spell.id });
         }
         if (new Set(selections.map(selection => selection.spellId)).size !== selections.length) throw issue("selections", "A selection is repeated.");
         return { key: choice.key, selections: withPickKeys(selections) };
@@ -630,7 +693,7 @@ class BuildResolver {
       const at = choices.findIndex(choice => choice.distribution !== undefined
         || choice.selections.some(selection => linked(selection) || selection.weight !== undefined));
       if (at >= 0) throw buildIssue(`${path}.choices.${at}`, "Only a catalog feature's choices link or weigh selections.");
-      return { ...feature, source, choices };
+      return { ...feature, source: typedOrigin(source), choices };
     }
     const sameSource = previous?.source.catalogId === catalogId;
     if (sameSource && samePcJson(previous.choices, choices)) {
@@ -644,6 +707,154 @@ class BuildResolver {
       : { ...withoutSourceText(feature), name: detail.name, source: originOf(detail), paragraphs: sectionParagraphs(detail), choices: resolved };
   }
 
+  /**
+   * A held feature's answers against the option as it is now. An answer that no longer fits is dropped
+   * and reported. A pick the campaign hides at the moment cannot be judged, so it stays.
+   */
+  async fitChoices(detail: PcCatalogOptionDetail, stored: PcFeatureChoice[]): Promise<{ choices: PcFeatureChoice[]; issues: PcFieldIssue[] }> {
+    const choices: PcFeatureChoice[] = [];
+    const issues: PcFieldIssue[] = [];
+    for (const choice of stored) {
+      const judged: PcFeatureChoiceSelection[] = [];
+      for (const selection of choice.selections) {
+        const hidden = selection.catalogId !== undefined ? !await this.option(selection.catalogId)
+          : selection.spellId !== undefined && !await this.spell(selection.spellId);
+        if (!hidden) judged.push(selection);
+      }
+      const definition = detail.choices.find(entry => entry.key === choice.key);
+      let fits = judged.length < choice.selections.length;
+      if (definition && (judged.length > 0 || !fits)) {
+        try {
+          await this.choice(definition, { ...choice, selections: judged }, undefined, choice.key);
+          fits = true;
+        } catch (error) {
+          if (!(error instanceof ValidationError)) throw error;
+          fits = false;
+        }
+      }
+      if (fits) choices.push(choice);
+      else issues.push({
+        field: `choices.${choice.key}`,
+        message: `${definition?.label ?? "A choice"} no longer fits and was removed: ${choice.selections.map(selection => selection.label).join(", ") || "no selection"}.`,
+      });
+    }
+    return { choices, issues };
+  }
+
+  private spell(id: number): Promise<SpellWithTags | null> {
+    return fetchSpellById(this.connection, id, { isGm: false, campaignId: this.viewer.campaignId });
+  }
+
+  private async findSpells(refs: { name: string; source?: string }[]): Promise<(ref: { name: string; source?: string }) => number | undefined> {
+    const lookup = buildSpellLookup(await fetchSpellRefIndex(this.connection, [...new Set(refs.map(ref => ref.name))]));
+    return ref => resolveSpell(lookup, { name: ref.name, source: ref.source })?.id;
+  }
+
+  /**
+   * Links new sheet spells to the compendium spell they name, so they follow a rename. A held spell
+   * keeps its link. A new link must name a spell this viewer can read.
+   */
+  private async linkSpells(sources: PcSpellSource[], stored: PcBuild | null): Promise<PcSpellSource[]> {
+    const held = new Map(stored?.spellSources.flatMap(source => source.spells).map(spell => [spell.id, spell]));
+    const heldIds = new Set([...held.values()].map(spell => spell.spellId));
+    const viewer = { isGm: this.viewer.isGm, campaignId: this.viewer.campaignId };
+    const isSame = (spell: PcSpell) => {
+      const previous = held.get(spell.id);
+      return previous !== undefined && previous.name === spell.name && previous.source === spell.source;
+    };
+    const unlinked = sources.flatMap(source => source.spells)
+      .filter(spell => spell.spellId === undefined && spell.source !== undefined && !isSame(spell));
+    const find = unlinked.length ? await this.findSpells(unlinked) : undefined;
+    const linkedSources: PcSpellSource[] = [];
+    for (const [s, source] of sources.entries()) {
+      const spells: PcSpell[] = [];
+      for (const [index, spell] of source.spells.entries()) {
+        let spellId = spell.spellId;
+        if (spellId !== undefined) {
+          if (!heldIds.has(spellId) && !await fetchSpellById(this.connection, spellId, viewer)) {
+            throw buildIssue(`build.spellSources.${s}.spells.${index}.spellId`, "The spell is not available.");
+          }
+        } else if (isSame(spell)) spellId = held.get(spell.id)?.spellId;
+        else if (spell.source !== undefined) {
+          const match = find?.(spell);
+          if (match !== undefined && await fetchSpellById(this.connection, match, viewer)) spellId = match;
+        }
+        spells.push(spellId === undefined || spellId === spell.spellId ? spell : { ...spell, spellId });
+      }
+      linkedSources.push({ ...source, spells });
+    }
+    return linkedSources;
+  }
+
+  /**
+   * Applies the confirmed lines of one option's acquire plan. The plan is resolved here from the option
+   * a player of the campaign sees, so a request can only pick from what the option grants. A refused
+   * key, option or owner is a 400 on its path.
+   */
+  async acquire(
+    state: { build: PcBuild; entity: PcAcquireEntity }, request: PcAcquireRequest, path: string,
+  ): Promise<{ build: PcBuild; entity: PcAcquireEntity }> {
+    const issue = (field: string, message: string) => buildIssue(path ? `${path}.${field}` : field, message);
+    const { classId, featureId, keys } = request;
+    const option = await this.require(request.optionId, path ? `${path}.optionId` : "originRef");
+    let { build } = state;
+    const entry = build.classes.find(candidate => candidate.id === classId);
+    if (classId !== undefined && !entry) throw issue("classId", "Unknown class.");
+    if (request.classLevel !== undefined && (!entry || request.classLevel > entry.level)) {
+      throw issue("classLevel", "The character has not reached this class level.");
+    }
+    const owner = pcAcquireOwner(option, { build, classId, featureId });
+    if (!owner && isPcOriginKind(option.kind)) {
+      throw issue(option.kind === "class" || option.kind === "subclass" ? "classId" : "optionId", `The character does not have this ${option.kind}.`);
+    }
+    if (!owner && featureId !== undefined) throw issue("featureId", "The character does not have this feature.");
+
+    let selections: PcFeatureChoice[] | undefined;
+    if (request.selections) {
+      const feature = build.features.find(candidate => `feature:${candidate.id}` === owner);
+      selections = await this.choices(option, request.selections, feature?.choices ?? [], path ? `${path}.selections` : "selections");
+      if (feature) {
+        const answered = new Map([...feature.choices, ...selections].map(choice => [choice.key, choice]));
+        selections = [...answered.values()];
+        build = { ...build, features: build.features.map(candidate => candidate === feature ? { ...feature, choices: [...answered.values()] } : candidate) };
+      }
+    }
+
+    const context: PcAcquireContext & { entity: PcAcquireEntity } = {
+      build, entity: state.entity, classId, classLevel: request.classLevel, featureId, selections,
+      characterLevel: Math.max(1, build.classes.reduce((sum, candidate) => sum + candidate.level, 0)),
+    };
+    const { lines } = resolveAcquirePlan(option, context);
+    const confirmed = new Map<string, string>();
+    for (const [index, key] of keys.entries()) {
+      const line = lines.find(candidate => candidate.key === key);
+      if (!line) throw issue(`keys.${index}`, "The option does not grant this.");
+      if (!line.apply && !line.alreadyPresent) {
+        throw issue(`keys.${index}`, line.unticked === "class" ? "Choose the class this belongs to." : "Answer the choice first.");
+      }
+      confirmed.set(key, `keys.${index}`);
+    }
+    if (!owner && !isPcOriginKind(option.kind) && keys.length > 0 && !confirmed.has(`${option.id}:feature:${option.id}`)) {
+      throw issue("keys", "Add the feature itself first.");
+    }
+
+    const added = lines.filter(line => confirmed.has(line.key) && !line.alreadyPresent);
+    const options = new Map<number, PcCatalogOptionDetail>();
+    const spells = new Map<string, Omit<PcSpell, "id" | "availability">>();
+    for (const { key, apply } of added) {
+      const at = confirmed.get(key)!;
+      if (apply?.kind === "feature") options.set(apply.optionId, await this.require(apply.optionId, path ? `${path}.${at}` : at));
+      if (apply?.kind === "spell") {
+        const { spell } = apply;
+        const id = spell.spellId ?? (await this.findSpells([spell]))(spell);
+        const found = id === undefined ? null : await this.spell(id);
+        if (!found) throw issue(at, `${spell.name} is not available.`);
+        spells.set(key, acquiredSpell(found));
+      }
+    }
+    return applyAcquireLines(option, context, added, { options, spells, newId: prefix => `${prefix}-${randomUUID()}` });
+  }
+
   async build(build: PcBuild, stored: PcBuild | null): Promise<PcBuild> {
     this.scope = await linkScope(this.connection, stored, this.viewer);
     const byId = <T extends { id: string }>(list: readonly T[] | undefined, id: string) => list?.find(entry => entry.id === id);
@@ -651,11 +862,11 @@ class BuildResolver {
     for (const [index, entry] of build.classes.entries()) {
       const previous = byId(stored?.classes, entry.id);
       const path = `build.classes.${index}`;
-      classes.push({
+      classes.push(withOwnedRules({
         ...entry,
         origin: await this.origin(entry.origin, previous?.origin, `${path}.origin`, ["class"]),
         ...(entry.subclass ? { subclass: await this.origin(entry.subclass, previous?.subclass, `${path}.subclass`, ["subclass"]) } : {}),
-      });
+      }, previous));
     }
     const features = [];
     for (const [index, feature] of build.features.entries()) {
@@ -667,7 +878,8 @@ class BuildResolver {
     }
     const pools = [];
     for (const [index, pool] of build.pools.entries()) {
-      pools.push({ ...pool, source: await this.origin(pool.source, byId(stored?.pools, pool.id)?.source, `build.pools.${index}.source`) });
+      const previous = byId(stored?.pools, pool.id);
+      pools.push(withOwnedScaling({ ...pool, source: await this.origin(pool.source, previous?.source, `build.pools.${index}.source`) }, previous));
     }
     return {
       ...build,
@@ -675,7 +887,7 @@ class BuildResolver {
       ...(build.species ? { species: await this.origin(build.species, stored?.species, "build.species", ["species"]) } : {}),
       ...(build.background ? { background: await this.origin(build.background, stored?.background, "build.background", ["background"]) } : {}),
       features,
-      spellSources,
+      spellSources: await this.linkSpells(spellSources, stored),
       pools,
     };
   }
@@ -685,7 +897,7 @@ class BuildResolver {
 
 /**
  * Save the build under its expected revision with the shared stat-block fields it carries: catalog
- * references resolve on the server, the build owns languages, alignment and the derived skills,
+ * references resolve and confirmed acquire-plan lines apply on the server, the build owns languages, alignment and the derived skills,
  * saves, AC and passive Perception and writes them through to the stat block, and the locked play
  * state is reconciled. Stale: 409 with the latest sheet; invalid: 400 by path; nothing is written.
  */
@@ -700,67 +912,81 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
       throw await conflict(connection, locked, viewer, "resource", "The revision limit has been reached.", "build");
     }
     const patch = save.entity ?? {};
-    const maxHpChanged = patch.hp !== undefined && patch.hp !== locked.entity.hp;
-    if (maxHpChanged && locked.context.authority.kind !== "persistent") {
+    if (patch.hp !== undefined && patch.hp !== locked.entity.hp && locked.context.authority.kind !== "persistent") {
       throw await conflict(connection, locked, viewer, "liveAuthority", "Change maximum HP on the live encounter board.", "play");
     }
-    const resolved = await new BuildResolver(connection, viewer).build(save.build, locked.row.build);
+    const resolver = new BuildResolver(connection, viewer);
     const currentDomain = dnd5eEntityDbToDomain(locked.entity);
-    const entity: DnD5eEntityDetails = { ...currentDomain, ...patch };
-    const build = normalizePcBuildOverrides(resolved, entity, locked.row.build);
-    const issues = validatePcBuild(build);
-    if (issues.length > 0) {
-      throw new ValidationError("Invalid character build.", issues.map((issue): WriteIssue => ({ path: `build.${issue.field}`, message: issue.message })));
-    }
-
-    const lockedPlay = locked.row.play ?? initialPcPlayState();
-    const play = reconcilePcPlayState(build, lockedPlay);
-    const calculated = calculatePcSheet(entity, build, play, locked.inventory.items as PcInventoryRow[]);
-    const data = dnd5eEntityToWriteDb({ ...patch, ...pcStatBlockFields(build, calculated) });
-    const currentHp = patch.hp !== undefined ? clampPcCurrentHp(locked.currentHp, patch.hp) : locked.currentHp;
-    const currentDb = dnd5eEntityToWriteDb(currentDomain) as Record<string, unknown>;
-    const entityUnchanged = Object.entries(data).every(([key, value]) => isDeepStrictEqual(value, currentDb[key]));
-    if (
-      locked.row.build !== null
-      && entityUnchanged
-      && play === lockedPlay
-      && currentHp === locked.currentHp
-      && samePcJson(build, locked.row.build)
-    ) {
-      const inventory = await projectInventory(connection, locked.inventory.items, locked.inventory.revision, inventoryViewer(viewer));
-      return {
-        sheet: await project(connection, viewer, locked.entity, locked.row, locked.currentHp, inventory, locked.context),
-        changed: false,
-      };
-    }
-
-    await updateCoreEntity(connection, entityId, data);
-    await dnd5eModel.updateEntity(connection, entityId, data);
-    // A new maximum HP is a vitals change: stored current HP is lowered to it (null stays full),
-    // and the play and carry revisions advance with it.
-    if (currentHp !== locked.currentHp) await storePcCurrentHp(connection, entityId, currentHp);
-
-    const row: PcSheetRow = { ...locked.row, build, buildRevision: locked.row.buildRevision + 1 };
-    await storePcBuild(connection, entityId, build, row.buildRevision);
-    if (play !== lockedPlay || maxHpChanged) {
-      if (row.playRevision >= PC_LIMITS.revision || (maxHpChanged && row.carryRevision >= PC_LIMITS.revision)) {
-        throw await conflict(connection, locked, viewer, "resource", "The revision limit has been reached.", "play");
-      }
-      row.play = play;
-      row.playRevision += 1;
-      row.carryRevision += Number(maxHpChanged);
-      await storePcPlay(connection, entityId, play !== lockedPlay ? play : null, { play: row.playRevision, carry: row.carryRevision });
-    }
-
-    const saved = await dnd5eModel.readEntity(connection, entityId);
-    const inventory = await projectInventory(connection, locked.inventory.items, locked.inventory.revision, inventoryViewer(viewer));
-    return {
-      sheet: await project(connection, viewer, saved ?? locked.entity, row, currentHp, inventory, locked.context),
-      changed: true,
-    };
+    const resolved = detachRemovedClasses(locked.row.build, await resolver.build(save.build, locked.row.build), currentDomain);
+    let state = { build: resolved, entity: acquireEntity({ ...currentDomain, ...patch }) };
+    for (const [index, request] of (save.acquire ?? []).entries()) state = await resolver.acquire(state, request, `acquire.${index}`);
+    return storeBuild(connection, entityId, viewer, locked, state.build, save.acquire?.length ? { ...patch, ...state.entity } : patch);
   });
   if (changed) runtime.changed({ entityId, reason: "sheet" });
   return sheet;
+}
+
+const acquireEntity = ({ abilityScores, speeds, senses }: PcAcquireEntity): PcAcquireEntity =>
+  ({ abilityScores, speeds, ...(senses ? { senses } : {}) });
+
+/** Stores a resolved build and its stat-block patch under the locked revision plus one, or nothing when both are unchanged. */
+async function storeBuild(
+  connection: PoolConnection, entityId: number, viewer: PcSheetViewer, locked: LockedSheet, resolved: PcBuild, patch: NonNullable<PcBuildSave["entity"]>,
+): Promise<{ sheet: PcSheet; changed: boolean }> {
+  const currentDomain = dnd5eEntityDbToDomain(locked.entity);
+  const maxHpChanged = patch.hp !== undefined && patch.hp !== locked.entity.hp;
+  const entity: DnD5eEntityDetails = { ...currentDomain, ...patch };
+  const build = normalizePcBuildOverrides(resolved, entity, locked.row.build);
+  const issues = validatePcBuild(build);
+  if (issues.length > 0) {
+    throw new ValidationError("Invalid character build.", issues.map((issue): WriteIssue => ({ path: `build.${issue.field}`, message: issue.message })));
+  }
+
+  const lockedPlay = locked.row.play ?? initialPcPlayState();
+  const play = reconcilePcPlayState(build, lockedPlay);
+  const calculated = calculatePcSheet(entity, build, play, locked.inventory.items as PcInventoryRow[]);
+  const data = dnd5eEntityToWriteDb({ ...patch, ...pcStatBlockFields(build, calculated) });
+  const currentHp = patch.hp !== undefined ? clampPcCurrentHp(locked.currentHp, patch.hp) : locked.currentHp;
+  const currentDb = dnd5eEntityToWriteDb(currentDomain) as Record<string, unknown>;
+  const entityUnchanged = Object.entries(data).every(([key, value]) => isDeepStrictEqual(value, currentDb[key]));
+  if (
+    locked.row.build !== null
+    && entityUnchanged
+    && play === lockedPlay
+    && currentHp === locked.currentHp
+    && samePcJson(build, locked.row.build)
+  ) {
+    const inventory = await projectInventory(connection, locked.inventory.items, locked.inventory.revision, inventoryViewer(viewer));
+    return {
+      sheet: await project(connection, viewer, locked.entity, locked.row, locked.currentHp, inventory, locked.context),
+      changed: false,
+    };
+  }
+
+  await updateCoreEntity(connection, entityId, data);
+  await dnd5eModel.updateEntity(connection, entityId, data);
+  // A new maximum HP is a vitals change: stored current HP is lowered to it (null stays full),
+  // and the play and carry revisions advance with it.
+  if (currentHp !== locked.currentHp) await storePcCurrentHp(connection, entityId, currentHp);
+
+  const row: PcSheetRow = { ...locked.row, build, buildRevision: locked.row.buildRevision + 1 };
+  await storePcBuild(connection, entityId, build, row.buildRevision);
+  if (play !== lockedPlay || maxHpChanged) {
+    if (row.playRevision >= PC_LIMITS.revision || (maxHpChanged && row.carryRevision >= PC_LIMITS.revision)) {
+      throw await conflict(connection, locked, viewer, "resource", "The revision limit has been reached.", "play");
+    }
+    row.play = play;
+    row.playRevision += 1;
+    row.carryRevision += Number(maxHpChanged);
+    await storePcPlay(connection, entityId, play !== lockedPlay ? play : null, { play: row.playRevision, carry: row.carryRevision });
+  }
+
+  const saved = await dnd5eModel.readEntity(connection, entityId);
+  const inventory = await projectInventory(connection, locked.inventory.items, locked.inventory.revision, inventoryViewer(viewer));
+  return {
+    sheet: await project(connection, viewer, saved ?? locked.entity, row, currentHp, inventory, locked.context),
+    changed: true,
+  };
 }
 
 // ─── Commands ─────────────────────────────────────────────────────────────────
@@ -807,12 +1033,58 @@ const carriedChanged = (before: PcSheetRow["play"], after: PcSheetRow["play"]): 
   return from.tempHp !== to.tempHp || from.exhaustion !== to.exhaustion || !samePcJson(from.conditions, to.conditions);
 };
 
+async function rejected(connection: PoolConnection, locked: LockedSheet, viewer: PcSheetViewer, issue: PcCommandIssue): Promise<Error> {
+  return issue.kind === "invalid"
+    ? new ValidationError("Invalid command.", issue.issues.map((entry): WriteIssue => ({ path: entry.field, message: entry.message })))
+    : conflict(connection, locked, viewer, issue.reason, issue.message, issue.domain);
+}
+
+/**
+ * `refreshOrigin`: a build write, so it takes a build save's locks and writes the stat block through.
+ * The option is read as the campaign's players see it, also for a GM: a hidden or deleted one is refused.
+ */
+async function refreshOrigin(
+  user: SheetUser, campaignId: number, entityId: number, command: Extract<PcSheetCommand, { kind: "refreshOrigin" }>,
+): Promise<PcSheet> {
+  const viewer = await viewerFor(user, campaignId);
+  const { sheet, changed, issues } = await inTransaction(async connection => {
+    const locked = await lockSheet(connection, entityId, viewer, true);
+    const { build, buildRevision } = locked.row;
+    const entity = dnd5eEntityDbToDomain(locked.entity);
+    const resolver = new BuildResolver(connection, viewer);
+    const { kind, id } = parsePcOriginRef(command.originRef);
+    const catalogId = build && command.expected.build === buildRevision ? pcOriginAt(build, command.originRef)?.catalogId : undefined;
+    const option = catalogId === undefined ? null : await resolver.option(catalogId);
+    const feature = kind === "feature" ? build?.features.find(entry => entry.id === id) : undefined;
+    const fitted = option && feature ? await resolver.fitChoices(option, feature.choices) : undefined;
+    const outcome = applyPcSheetCommand(projectPcSheet({
+      entity, build, play: locked.row.play, currentHp: locked.currentHp,
+      revisions: { build: buildRevision, play: locked.row.playRevision, inventory: locked.inventory.revision }, context: locked.context,
+    }), command, option ? { refresh: { option, choices: fitted?.choices } } : {});
+    if (!outcome.ok) throw await rejected(connection, locked, viewer, outcome.issue);
+
+    let state = { build: outcome.change.build!, entity: acquireEntity(entity) };
+    if (command.keys?.length) {
+      if (kind === "pool" || kind === "spellSource") throw new ValidationError("Invalid command.", [{ path: "keys", message: "Add lines through the option itself." }]);
+      state = await resolver.acquire(state, {
+        optionId: option!.id, keys: command.keys,
+        ...(kind === "class" || kind === "subclass" ? { classId: id as PcClassId } : {}),
+        ...(kind === "feature" ? { featureId: id as PcFeatureId } : {}),
+      }, "");
+    }
+    return { ...await storeBuild(connection, entityId, viewer, locked, state.build, command.keys?.length ? state.entity : {}), issues: fitted?.issues };
+  });
+  if (changed) runtime.changed({ entityId, reason: "sheet" });
+  return issues?.length ? { ...sheet, refreshIssues: issues } : sheet;
+}
+
 /**
  * One validated command over the locked character, sheet and gear, using the shared planner with
  * trusted per-row item rules (whatever the viewer may see of a link). Gear is stored first, so a
  * rejection at any point leaves every row, counter and revision as it was.
  */
 async function runPcSheetCommand(user: SheetUser, campaignId: number, entityId: number, command: PcSheetCommand): Promise<PcSheet> {
+  if (command.kind === "refreshOrigin") return refreshOrigin(user, campaignId, entityId, command);
   const viewer = await viewerFor(user, campaignId);
   const { sheet, changed } = await inTransaction(async connection => {
     const locked = await lockSheet(connection, entityId, viewer, false);
@@ -831,13 +1103,7 @@ async function runPcSheetCommand(user: SheetUser, campaignId: number, entityId: 
     }));
     const splitRowId = newInventoryRowId();
     const outcome = applyPcSheetCommand(input, command, { itemRules, splitRowId, asOf });
-    if (!outcome.ok) {
-      const { issue } = outcome;
-      if (issue.kind === "invalid") {
-        throw new ValidationError("Invalid command.", issue.issues.map((entry): WriteIssue => ({ path: entry.field, message: entry.message })));
-      }
-      throw await conflict(connection, locked, viewer, issue.reason, issue.message, issue.domain);
-    }
+    if (!outcome.ok) throw await rejected(connection, locked, viewer, outcome.issue);
 
     const { change } = outcome;
     let inventory: DnD5eIdentifiedInventory | undefined;

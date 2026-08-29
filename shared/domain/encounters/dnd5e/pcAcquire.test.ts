@@ -1,0 +1,239 @@
+import { describe, expect, test } from "vitest";
+import type { PcCatalogMetadata, PcCatalogOptionDetail, PcCatalogReference } from "shared/DTO/pcCatalog/types.js";
+import type { PcBuild, PcClass, PcClassId, PcFeature, PcFeatureId, PcManualPoolId, PcSpellId, PcSpellSource, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
+import type { DnD5eEntityDetails } from "./entity.js";
+import { applyAcquireLines, detachRemovedClasses, refreshPcOrigin, resolveAcquirePlan, type PcAcquireContext } from "./pcAcquire.js";
+import { calculatePcSheet, initialPcBuild, initialPcPlayState, validatePcBuild } from "./pcSheet.js";
+
+const entity: DnD5eEntityDetails = {
+  templateId: 7, name: "Aster", createdAt: "", role: "pc", size: "medium", alignment: "", hp: 20, ac: 13,
+  abilityScores: { str: 10, dex: 14, con: 12, int: 10, wis: 16, cha: 10 },
+  speeds: { walk: 30 }, source: "homebrew", imported: false, locallyEdited: false,
+};
+
+const option = (id: number, kind: PcCatalogOptionDetail["kind"], name: string, patch: Partial<PcCatalogOptionDetail> = {}): PcCatalogOptionDetail => ({
+  id, kind, name, source: "IRONVALE", origin: "homebrew", revision: 1, sections: [{ text: `${name} rules.` }], metadata: {}, choices: [], references: [], ...patch,
+});
+const gains = (level: number, target: PcCatalogOptionDetail): PcCatalogReference => ({ relation: "progression", option: target, level });
+
+const runes = option(11, "classFeature", "Rune Charge", { level: 1 });
+const ward = option(12, "classFeature", "Stone Ward", { level: 3 });
+const strike = option(13, "classFeature", "Rune Strike", { level: 4 });
+const rules: PcCatalogMetadata = {
+  hitDie: { count: 1, faces: 12 },
+  savingThrows: ["con", "wis"],
+  startingProficiencies: [{ kind: "armor", value: "heavy", label: "Heavy" }],
+  multiclassProficiencies: [{ kind: "armor", value: "light", label: "Light" }],
+  spellcasting: { ability: "wis", progression: "half", preparation: "prepared", countByLevel: [2, 3, 4, 5] },
+  resources: [{ key: "runes", label: "Rune Charges", capacity: { kind: "formula", by: "classLevel", factor: 2 }, recovery: [{ on: "long", kind: "all" }] }],
+};
+const runeguard = option(10, "class", "Runeguard", {
+  metadata: rules, references: [gains(1, runes), gains(3, ward), gains(4, strike)],
+  choices: [{ key: "starting-skill-1", label: "Choose skill proficiencies", kind: "skill", context: "starting", count: 2,
+    values: [{ value: "arcana", label: "Arcana" }, { value: "history", label: "History" }, { value: "insight", label: "Insight" }] }],
+});
+
+const ID = "rune" as PcClassId;
+const classOf = (patch: Partial<PcClass> = {}): PcClass => ({ id: ID, origin: { name: "Runeguard", catalogId: 10 }, level: 3, hitDie: 8, ...patch });
+const withClass = (entry = classOf(), patch: Partial<PcBuild> = {}): PcBuild => ({ ...initialPcBuild(entity), classes: [entry], ...patch });
+
+function acquire(detail: PcCatalogOptionDetail, build: PcBuild, context: Partial<PcAcquireContext> = {}, include: (key: string) => boolean = () => true) {
+  const input = { build, entity, characterLevel: build.classes.reduce((sum, entry) => sum + entry.level, 0), ...context };
+  const { lines } = resolveAcquirePlan(detail, input);
+  let next = 0;
+  return applyAcquireLines(detail, { ...input, entity: input.entity ?? entity }, lines.filter(line => include(line.key)), {
+    options: new Map([detail, runes, ward, strike].map(entry => [entry.id, entry])),
+    spells: new Map(lines.filter(line => line.kind === "spell").map(line => [line.key, { name: line.label, level: 1 }])),
+    newId: prefix => `${prefix}-${build.features.length}-${next += 1}`,
+  });
+}
+const fresh = (detail: PcCatalogOptionDetail, build: PcBuild, context: Partial<PcAcquireContext> = {}) =>
+  resolveAcquirePlan(detail, { build, entity, characterLevel: 3, ...context }).lines.filter(line => !line.alreadyPresent);
+
+describe("a class's acquire plan", () => {
+  test("a caster at level 3 gets its die, rules, saves, class spells, scaled uses and features; level 4 adds only what is new", () => {
+    const lines = fresh(runeguard, withClass(), { classId: ID });
+    expect(lines.map(line => line.key)).toEqual([
+      "10:hitDie:class", "10:classRules:class", "10:save:con", "10:save:wis", "10:training:armor.heavy",
+      "10:feature:11", "10:feature:12", "10:spellSource:class", "10:skill:choice.starting-skill-1", "10:pool:runes",
+    ]);
+
+    const { build } = acquire(runeguard, withClass(), { classId: ID });
+    expect(validatePcBuild(build)).toEqual([]);
+    expect(build.classes[0]).toMatchObject({ hitDie: 12, rules: { spellcasting: rules.spellcasting } });
+    expect(build.spellSources).toEqual([expect.objectContaining({ classId: ID })]);
+    const sheet = calculatePcSheet(entity, build, initialPcPlayState());
+    expect(sheet.pools).toEqual(expect.arrayContaining([
+      expect.objectContaining({ label: "Rune Charges", capacity: 6 }), expect.objectContaining({ id: "slot:1", capacity: 3 }),
+    ]));
+    expect(sheet.spellPreparation[0].limit).toBe(4);
+    expect(build.features.find(feature => feature.name === "Rune Charge")?.poolIds).toEqual([build.pools[0].id]);
+
+    const repeated = acquire(runeguard, build, { classId: ID });
+    expect(repeated.build).toEqual(build);
+
+    const levelled = { ...build, classes: [{ ...build.classes[0], level: 4 }] };
+    expect(fresh(runeguard, levelled, { classId: ID }).filter(line => line.unticked === undefined).map(line => line.key)).toEqual(["10:feature:13"]);
+  });
+
+  test("a second class brings its multiclass proficiencies and no saving throws", () => {
+    const first = classOf({ id: "first" as PcClassId, origin: { name: "Fighter" }, level: 1 });
+    const keys = fresh(runeguard, { ...withClass(), classes: [first, classOf()], startingClassId: first.id }, { classId: ID }).map(line => line.key);
+    expect(keys).toContain("10:training:armor.light");
+    expect(keys.filter(key => /save|heavy|starting/.test(key))).toEqual([]);
+  });
+
+  test("an open choice is listed unticked with nothing to apply, and an answer turns it into lines", () => {
+    const open = fresh(runeguard, withClass(), { classId: ID }).find(line => line.kind === "skill");
+    expect(open).toMatchObject({ unticked: "choice" });
+    expect(open).not.toHaveProperty("apply");
+
+    const selections = [{ key: "starting-skill-1", selections: [{ key: "arcana", label: "Arcana" }, { key: "insight", label: "Insight" }] }];
+    expect(fresh(runeguard, withClass(), { classId: ID, selections }).filter(line => line.kind === "skill").map(line => line.label)).toEqual(["Arcana", "Insight"]);
+    expect(acquire(runeguard, withClass(), { classId: ID, selections }).build.skills).toMatchObject({ arcana: { rank: "proficient" }, insight: { rank: "proficient" } });
+  });
+
+  test("a class spell list made before class links existed is linked, not doubled", () => {
+    const old = { id: "old" as PcSpellSourceId, origin: { name: "Runeguard" }, ability: "wis" as const, spells: [] };
+    expect(acquire(runeguard, withClass(classOf(), { spellSources: [old] }), { classId: ID }).build.spellSources).toEqual([{ ...old, classId: ID }]);
+  });
+
+  test("spells already in a class list made before class links existed are not added again", () => {
+    const life = option(21, "subclass", "Life Domain", { metadata: {
+      spellSuggestions: ["Bless", "Cure Wounds", "Aid"].map(name => ({ name, source: "XPHB", mode: "prepared" })),
+    } });
+    const old: PcSpellSource = { id: "old" as PcSpellSourceId, origin: { name: "Cleric" }, ability: "wis", spells: ["Bless", "Cure Wounds"]
+      .map(name => ({ id: name as PcSpellId, name, level: 1, availability: "preparable" })) };
+    const build = withClass(classOf({ origin: { name: "Cleric" }, level: 5, subclass: { name: "Life Domain", catalogId: 21 } }), { spellSources: [old] });
+    expect(fresh(life, build, { classId: ID }).map(line => line.label)).toEqual(["Aid"]);
+
+    const acquired = acquire(life, build, { classId: ID }).build;
+    expect(acquired.spellSources).toEqual([{ ...old, classId: ID, spells: [...old.spells, expect.objectContaining({ name: "Aid" })] }]);
+    expect(acquire(life, acquired, { classId: ID }).build).toEqual(acquired);
+  });
+
+  test("a subclass's casting reaches a class that does not cast, and never replaces the spell slots of an older Wizard", () => {
+    const stonebound = option(20, "subclass", "Stonebound", { metadata: { spellcasting: { ability: "int", progression: "third", preparation: "known" } } });
+    const subclass = { name: "Stonebound", catalogId: 20 };
+    const slots = (name: string) => {
+      const build = withClass(classOf({ origin: { name }, subclass }));
+      return calculatePcSheet(entity, acquire(stonebound, build, { classId: ID }).build, initialPcPlayState()).pools
+        .filter(pool => pool.kind === "slot").map(pool => pool.capacity);
+    };
+    expect(slots("Fighter")).toEqual([2]);
+    expect(slots("Wizard")).toEqual([4, 2]);
+  });
+});
+
+describe("other options", () => {
+  test("a species raises scores once, only when ticked, and sets its speed and senses", () => {
+    const dwarf = option(30, "species", "Hill Dwarf", {
+      metadata: { speeds: { walk: 25 }, senses: { darkvision: 60 }, abilityIncreases: [{ ability: "con", amount: 2 }] },
+    });
+    const build = withClass(classOf(), { species: { name: "Hill Dwarf", catalogId: 30 } });
+    expect(fresh(dwarf, build).find(line => line.kind === "abilityIncrease")).toMatchObject({ label: "CON +2", unticked: "abilityIncrease" });
+
+    const once = acquire(dwarf, build);
+    expect(once.entity).toMatchObject({ speeds: { walk: 25 }, senses: ["darkvision 60 ft."], abilityScores: { con: 14 } });
+    expect(acquire(dwarf, once.build, { entity: once.entity })).toEqual(once);
+  });
+
+  test("a feat adds itself with its spells and uses, under its own spell source", () => {
+    const gift = option(40, "feat", "Runic Gift", { metadata: {
+      spellcastingAbility: "wis", spellSuggestions: [{ name: "Shield", source: "PHB", mode: "innate" }, { name: "Bane", source: "PHB", mode: "expanded" }],
+      resources: [{ key: "gift", label: "Gift", capacity: { kind: "formula", by: "proficiency", factor: 1 }, recovery: [] }],
+    } });
+    const { build } = acquire(gift, withClass());
+    const [feature] = build.features;
+    expect(feature).toMatchObject({ name: "Runic Gift", category: "feat", acquiredAtLevel: 3, poolIds: [build.pools[0].id], paragraphs: ["Runic Gift rules."] });
+    expect(build.spellSources).toEqual([expect.objectContaining({
+      featureId: feature.id, ability: "wis", spells: [expect.objectContaining({ name: "Shield", availability: "alwaysPrepared" })],
+    })]);
+    expect(acquire(gift, build).build).toEqual(build);
+  });
+
+  test("features offered by a choice are granted only as a pick", () => {
+    const style = option(50, "classFeature", "Style", {
+      references: [ward, strike].map(target => ({ relation: "feature", option: target })),
+      choices: [{ key: "style", label: "Choose a style", kind: "catalog", count: 1, options: [strike] }],
+    });
+    expect(fresh(style, withClass(), { classId: ID }).filter(line => line.kind === "feature").map(line => line.key))
+      .toEqual(["50:feature:50", "50:feature:12", "50:feature:choice.style"]);
+  });
+});
+
+describe("refreshing an origin", () => {
+  const changed = { ...runeguard, revision: 2, metadata: {
+    ...rules, hitDie: { count: 1, faces: 10 as const }, spellcasting: { ...rules.spellcasting!, progression: "full" as const },
+    resources: [{ ...rules.resources![0], capacity: { kind: "formula" as const, by: "classLevel" as const, factor: 3 } }],
+  } };
+
+  test("a class takes the new die, casting and formula, and a pool the player made manual keeps its number", () => {
+    const { build } = acquire(runeguard, withClass(), { classId: ID });
+    const refreshed = refreshPcOrigin(build, `class:${ID}`, changed)!;
+    expect(refreshed.classes[0]).toMatchObject({ hitDie: 10, origin: { catalogRevision: 2 }, rules: { spellcasting: { progression: "full" } } });
+    expect(refreshed.pools[0]).toMatchObject({ scaling: { factor: 3, classId: ID }, source: { catalogRevision: 2 } });
+    expect(refreshed.spellSources[0].origin.catalogRevision).toBe(2);
+
+    const manual = { ...build, pools: build.pools.map(pool => ({ ...pool, capacity: 5, scaling: undefined })) };
+    expect(refreshPcOrigin(manual, `class:${ID}`, changed)!.pools[0]).toMatchObject({ capacity: 5, scaling: undefined, source: { catalogRevision: 2 } });
+  });
+
+  test("a feature's custom text and name stay beside the new acquired text", () => {
+    const feature = acquire(runes, withClass(), { classId: ID }).build.features[0];
+    const custom: PcFeature = { ...feature, name: "My Runes", paragraphs: ["Our rule."], sourceParagraphs: feature.paragraphs };
+    const next = { ...runes, name: "Runes", revision: 2, sections: [{ text: "New rules." }] };
+    const refresh = (entry: PcFeature) => refreshPcOrigin(withClass(classOf(), { features: [entry] }), `feature:${entry.id}`, next)!.features[0];
+    expect(refresh(custom)).toMatchObject({ name: "My Runes", paragraphs: ["Our rule."], sourceParagraphs: ["New rules."] });
+    expect(refresh(feature)).toMatchObject({ name: "Runes", paragraphs: ["New rules."] });
+  });
+
+  test("an older Fighter that casts through its subclass's name keeps casting", () => {
+    const fighter = option(60, "class", "Fighter", { metadata: { hitDie: { count: 1, faces: 10 } } });
+    const build = withClass(classOf({ origin: { name: "Fighter", catalogId: 60 }, subclass: { name: "Eldritch Knight" } }));
+    const refreshed = refreshPcOrigin(build, `class:${ID}`, fighter)!;
+    expect(calculatePcSheet(entity, refreshed, initialPcPlayState()).effectiveCasterLevel).toBe(1);
+  });
+});
+
+test("removing a class removes its acquired uses, keeps the player's own at their last maximum, and leaves a valid build", () => {
+  const { build: acquired } = acquire(runeguard, withClass(), { classId: ID });
+  const own = { id: "own" as PcManualPoolId, label: "Own", capacity: 1, source: { name: "House rule" }, recovery: [],
+    scaling: { kind: "formula" as const, by: "classLevel" as const, factor: 1, ability: "wis" as const, classId: ID } };
+  const before = { ...acquired, pools: [...acquired.pools, own] };
+  const after = detachRemovedClasses(before, { ...before, classes: [] }, entity);
+  expect(validatePcBuild(after)).toEqual([]);
+  expect(after.pools).toEqual([{ id: "own", label: "Own", capacity: 6, source: { name: "House rule" }, recovery: [] }]);
+  expect(after.spellSources).toHaveLength(1);
+});
+
+describe("a feature and a spell that use a built-in pool the change takes away", () => {
+  const wizard = option(70, "class", "Wizard", { metadata: {
+    hitDie: { count: 1, faces: 6 }, spellcasting: { ability: "int", progression: "full", preparation: "prepared" },
+  } });
+  const uses = `arcane-recovery:${ID}` as const;
+  const build = withClass(classOf({ origin: { name: "Wizard", catalogId: 70 }, hitDie: 6 }), {
+    features: [{ id: "recovery" as PcFeatureId, name: "Arcane Recovery", source: { name: "Wizard" }, category: "class", choices: [], paragraphs: [],
+      poolIds: [uses, "slot:1", "own" as PcManualPoolId] }],
+    pools: [{ id: "own" as PcManualPoolId, label: "Own", capacity: 1, source: { name: "House rule" }, recovery: [] }],
+    spellSources: [{ id: "book" as PcSpellSourceId, origin: { name: "Wizard" }, classId: ID,
+      spells: [{ id: "shield" as PcSpellId, name: "Shield", level: 1, availability: "preparable", freeUsePoolId: uses }] }],
+  });
+
+  test.each<[string, (before: PcBuild) => PcBuild, string[]]>([
+    ["levelling up with the class's rules", before => acquire(wizard, { ...before, classes: [{ ...before.classes[0], level: 4 }] }, { classId: ID }).build, ["slot:1", "own"]],
+    ["refreshing the class", before => refreshPcOrigin(before, `class:${ID}`, wizard)!, ["slot:1", "own"]],
+    ["removing the class", before => detachRemovedClasses(before, { ...before, classes: [] }, entity), ["own"]],
+  ])("%s leaves a valid build with the links that still work", (_, change, links) => {
+    expect(validatePcBuild(build)).toEqual([]);
+    const after = change(build);
+    expect(validatePcBuild(after)).toEqual([]);
+    expect(after.features[0].poolIds).toEqual(links);
+    expect(after.spellSources[0].spells).toEqual([{ id: "shield", name: "Shield", level: 1, availability: "preparable" }]);
+  });
+
+  test("a link that was already broken is left for validation to refuse", () => {
+    const broken = { ...build, features: [{ ...build.features[0], poolIds: ["slot:9" as const] }] };
+    expect(validatePcBuild(refreshPcOrigin(broken, `class:${ID}`, wizard)!)).toContainEqual(expect.objectContaining({ field: "features.poolIds" }));
+  });
+});

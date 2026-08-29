@@ -46,7 +46,10 @@ async function runPcSheetCommand(req: Request, res: Response, next: NextFunction
     const { user, campaignId, entityId } = sheetRequest(req);
     const command = validatePcSheetCommand(req.body);
     if (!command.ok) throw new ValidationError("Invalid command.", command.issues);
-    res.status(200).json(await pcSheetService.runPcSheetCommand(user, campaignId, entityId, command.value));
+    const sheet = await pcSheetService.runPcSheetCommand(user, campaignId, entityId, command.value);
+    // A refreshed origin is a build change, which writes the stat block too.
+    if (command.value.kind === "refreshOrigin") notifyEntityTemplateUpdated(entityId);
+    res.status(200).json(sheet);
   } catch (error) {
     next(error);
   }

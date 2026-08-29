@@ -1,5 +1,5 @@
 import type {
-  PcAttack, PcBuild, PcBuildSave, PcCastingPayment, PcClass, PcCondition, PcFeatureChoice, PcFeatureChoiceSelection, PcFeature,
+  PcAcquireRequest, PcAttack, PcBuild, PcBuildSave, PcCastingPayment, PcClass, PcCondition, PcFeatureChoice, PcFeatureChoiceSelection, PcFeature,
   PcModifierInput, PcOrigin, PcPoolDefinition, PcRecoveryRule, PcRest, PcSheetCommand, PcSheetCommandKind,
   PcSpell, PcSpellSource,
 } from "shared/DTO/pcSheets/types.js";
@@ -8,6 +8,7 @@ import type { WriteIssue, WriteValidation } from "../../writeValidation.js";
 import { isPlainObject } from "../settings.js";
 import { validateDnD5eEntityWrite } from "./entityValidation.js";
 import { ABILITY_KEYS } from "./playerCharacter.js";
+import { parsePcOriginRef } from "./pcAcquire.js";
 import { PC_HIT_DICE } from "./pcClassRules.js";
 import { expectedPcCommandDomains } from "./pcResources.js";
 import {
@@ -97,7 +98,7 @@ const rowId = matches(value => typeof value === "string" && value.length <= PC_L
 const catalogId = integer(1, PC_LIMITS.revision);
 const origin = object<PcOrigin>({
   name: label, book: optional(shortText), page: optional(amount), catalogId: optional(catalogId),
-  catalogRevision: optional(integer(0, PC_LIMITS.revision)),
+  catalogRevision: optional(integer(0, PC_LIMITS.revision)), applied: optional(list(shortText)),
 });
 
 const byLevel = (check: Check) => list(check, PC_LIMITS.level, 1);
@@ -143,18 +144,19 @@ const modifier = object<PcModifierInput>({
   totalOverride: optional((value, path) => value === null ? undefined
     : typeof value === "string" ? shortText(value, path) : combatBonus(value, path)),
 });
+const featureChoices = list(object<PcFeatureChoice>({
+  key: id, distribution: optional(list(integer(1, PC_LIMITS.combatBonus), ABILITY_KEYS.length)),
+  selections: list(object<PcFeatureChoiceSelection>({
+    key: id, label, paragraphs: optional(paragraphs), catalogId: optional(catalogId), spellId: optional(catalogId),
+    weight: optional(integer(1, PC_LIMITS.combatBonus)),
+  })),
+}));
 const feature = object<PcFeature>({
   id: featureId, name: label, source: origin, category: choices("class", "subclass", "species", "background", "feat", "item", "other"),
   level: optional(integer(1, PC_LIMITS.level)),
   acquiredAtLevel: optional(integer(1, PC_LIMITS.level)),
   combatManeuver: optional(flag),
-  choices: list(object<PcFeatureChoice>({
-    key: id, distribution: optional(list(integer(1, PC_LIMITS.combatBonus), ABILITY_KEYS.length)),
-    selections: list(object<PcFeatureChoiceSelection>({
-      key: id, label, paragraphs: optional(paragraphs), catalogId: optional(catalogId), spellId: optional(catalogId),
-      weight: optional(integer(1, PC_LIMITS.combatBonus)),
-    })),
-  })),
+  choices: featureChoices,
   timing: optional(timing), actionLabel: optional(shortText), paragraphs, sourceParagraphs: optional(paragraphs), poolIds: optional(list(poolId)), pinned: optional(flag),
 });
 const pcSpell = object<PcSpell>({
@@ -221,7 +223,7 @@ const build = object<PcBuild>({
   features: list(feature), spellSources: list(spellSource),
   pools: list(object<PcPoolDefinition>({
     id: manualPoolId, label, capacity: amount, scaling: optional(capacityRule({ classId: optional(id) })),
-    source: origin, recovery: list(recovery), pinned: optional(flag),
+    source: origin, resourceKey: optional(id), recovery: list(recovery), pinned: optional(flag),
   })),
   attacks: list(attack), skills: modifierMap(Object.keys(PC_SKILL_ABILITIES)), saves: modifierMap(ABILITY_KEYS),
   jackOfAllTrades: optional(flag), proficiencyOverride: optional(integer(0, PC_LIMITS.proficiency)),
@@ -283,14 +285,22 @@ function validateEntityPatch(value: unknown): WriteValidation<EntityPatch> {
   return { ok: true, value: patch };
 }
 
+/** Acquire-plan keys hold catalog names and choice keys, so they are longer than a label. */
+const acquireKeys = list(text(1024, true));
+const acquire = list(object<PcAcquireRequest>({
+  optionId: catalogId, classId: optional(id), classLevel: optional(integer(1, PC_LIMITS.level)), featureId: optional(featureId),
+  selections: optional(featureChoices), keys: acquireKeys,
+}), 100);
+
 /** Decode transport fields. Resolve scoped catalog references and validate the resulting build before saving. */
 export function validatePcBuildSave(value: unknown): WriteValidation<PcBuildSave> {
-  const invalid = fields(value, "", { expectedRevision: integer(0, PC_LIMITS.revision), build, entity: () => undefined });
+  const invalid = fields(value, "", { expectedRevision: integer(0, PC_LIMITS.revision), build, entity: () => undefined, acquire: optional(acquire) });
   if (invalid) return { ok: false, issues: [invalid] };
-  const { expectedRevision, build: decodedBuild, entity } = value as PcBuildSave;
-  if (entity === undefined) return { ok: true, value: { expectedRevision, build: decodedBuild } };
+  const { expectedRevision, build: decodedBuild, entity, acquire: requests } = value as PcBuildSave;
+  const decoded: PcBuildSave = { expectedRevision, build: decodedBuild, ...(requests ? { acquire: requests } : {}) };
+  if (entity === undefined) return { ok: true, value: decoded };
   const parsed = validateEntityPatch(entity);
-  return parsed.ok ? { ok: true, value: { expectedRevision, build: decodedBuild, entity: parsed.value } } : parsed;
+  return parsed.ok ? { ok: true, value: { ...decoded, entity: parsed.value } } : parsed;
 }
 
 const payment = taggedVariant<PcCastingPayment["kind"]>("kind", {
@@ -327,6 +337,11 @@ export function validPcConditions(value: unknown): value is PcCondition[] {
     && Array.isArray(value) && new Set(value.map((entry: PcCondition) => entry.id)).size === value.length;
 }
 
+const originRef = matches(value => {
+  if (value === "species" || value === "background") return true;
+  const { kind, id } = typeof value === "string" ? parsePcOriginRef(value) : { kind: "", id: "" };
+  return ["class", "subclass", "feature", "spellSource", "pool"].includes(kind) && localId(id);
+}, "Expected one of the character's origins.");
 const coin = choices(...Object.keys(PC_COIN_VALUES));
 const spellIds = { sourceId: id, spellId: featureId };
 const commandFields = {
@@ -339,6 +354,7 @@ const commandFields = {
   spendCharge: { rowId, amount: integer(1, PC_LIMITS.charges) }, setCharges: { rowId, current: integer(0, PC_LIMITS.charges) },
   endAttunement: { rowId, completedRest: confirmed },
   attune: { rowId, completedRest: confirmed, prerequisiteMet: optional(confirmed) },
+  refreshOrigin: { originRef, keys: optional(acquireKeys) },
 } satisfies Record<PcSheetCommandKind, Record<string, Check>>;
 
 /** Decode shape and bounds before checking capability, revisions and state-dependent constraints. */

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type {
   PcBuild, PcClass, PcConditionId, PcInventoryRow, PcManualPoolId, PcSheet, PcSheetCommand, PcSheetCommandKind,
   PcSpellId, PcSpellSourceId,
@@ -482,5 +483,29 @@ describe("PC sheet commands", () => {
     }));
     expect(updated.vitals.currentHp).toBe(8);
     expect(updated.play.spent).toEqual({ [ward]: 1 });
+  });
+});
+
+describe("refreshing an origin", () => {
+  const origin = { name: "Wizard", catalogId: 12, catalogRevision: 1 };
+  const sheet = projection(["refreshOrigin"], { build: { ...build, classes: [{ ...wizard, origin }] }, revisions: { build: 4 } });
+  const command = { kind: "refreshOrigin", originRef: `class:${wizard.id}`, expected: { build: 4 } } as const;
+  const option: PcCatalogOptionDetail = {
+    id: 12, kind: "class", name: "Wizard", source: "XPHB", origin: "edited", revision: 2, sections: [], choices: [], references: [],
+    metadata: { hitDie: { count: 1, faces: 8 } },
+  };
+
+  test("changes the build only, under its expected revision", () => {
+    expect(applyPcSheetCommand(sheet, command, { refresh: { option } })).toMatchObject({
+      ok: true, revisions: { build: 5, play: 0, inventory: 0 }, change: { build: { classes: [{ hitDie: 8, origin: { catalogRevision: 2 } }] } },
+    });
+    expect(applyPcSheetCommand(sheet, { ...command, expected: { build: 3 } }, { refresh: { option } }))
+      .toMatchObject({ ok: false, issue: { reason: "stale", domain: "build" } });
+  });
+
+  test("is refused without the option, and for an option the origin does not link", () => {
+    for (const options of [{}, { refresh: { option: { ...option, id: 13 } } }]) {
+      expect(applyPcSheetCommand(sheet, command, options)).toMatchObject({ ok: false, issue: { reason: "eligibility" } });
+    }
   });
 });

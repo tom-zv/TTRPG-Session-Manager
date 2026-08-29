@@ -1,10 +1,12 @@
+import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type {
-  PcCastingPayment, PcCoin, PcCommandIssue, PcConflictReason, PcInventoryRow, PcInventoryRowId,
+  PcBuild, PcCastingPayment, PcCoin, PcCommandIssue, PcConflictReason, PcFeatureChoice, PcInventoryRow, PcInventoryRowId,
   PcItemCopyState, PcItemRules, PcPlayState, PcPoolId, PcPoolView, PcRest, PcRestKind,
   PcRevisions, PcSheet, PcSheetCommand, PcSheetCommandKind, PcSpellId, PcSpellSourceId,
 } from "shared/DTO/pcSheets/types.js";
 import { applyDamage } from "./entity.js";
 import { INVENTORY_LIMITS } from "./inventory.js";
+import { refreshPcOrigin } from "./pcAcquire.js";
 import { calculatePcSheet, hasPcConditionExpired, isPcInteger, pcConditionExpiry, pcPoolSpent, pcPoolUsed, PC_COIN_VALUES, PC_LIMITS } from "./pcSheet.js";
 
 type Domain = keyof PcRevisions;
@@ -17,6 +19,7 @@ const EXPECTED_DOMAINS: Readonly<Record<PcSheetCommandKind, ExpectedDomains>> = 
   setXp: ["play"], addCoin: ["play"], spendCoin: ["play"],
   consumeItem: ["inventory"], spendCharge: ["inventory"], setCharges: ["inventory"], endAttunement: ["inventory"],
   attune: ["build", "inventory"],
+  refreshOrigin: ["build"],
 };
 
 export const PERSISTENT_VITALS_COMMANDS: ReadonlySet<PcSheetCommandKind> = new Set([
@@ -32,11 +35,17 @@ export interface PcCommandOptions {
   itemRules?: ReadonlyMap<PcInventoryRowId, PcItemRules>;
   /** Candidate allocated by the caller. Required only when creating an individual copy. */
   splitRowId?: PcInventoryRowId;
+  /**
+   * The option a `refreshOrigin` names, as the server reads it, and the feature's answers that still
+   * fit it. Without it the command is refused, so a client never predicts one.
+   */
+  refresh?: { option: PcCatalogOptionDetail; choices?: PcFeatureChoice[] };
   /** Server time in epoch milliseconds for expiration of timed effects. */
   asOf?: number;
 }
 
 interface PcCommandChange {
+  build?: PcBuild;
   play?: PcPlayState;
   currentHp?: number;
   items?: PcInventoryRow[];
@@ -435,6 +444,11 @@ function planCommand(sheet: PcSheet, command: PcSheetCommand, options: PcCommand
     case "attune":
     case "endAttunement":
       return planGear(sheet, command, options);
+    case "refreshOrigin": {
+      const { refresh } = options;
+      const build = refresh && refreshPcOrigin(sheet.build, command.originRef, refresh.option, refresh.choices);
+      return build ? { change: { build } } : conflict("eligibility", "The Compendium option is not available for this update.", "build");
+    }
   }
 }
 
@@ -457,6 +471,7 @@ export function applyPcSheetCommand(sheet: PcSheet, command: PcSheetCommand, opt
   const { change } = result;
   const revisions = {
     ...sheet.revisions,
+    build: sheet.revisions.build + Number(change.build !== undefined),
     play: sheet.revisions.play + Number(change.play !== undefined || change.currentHp !== undefined),
     inventory: sheet.revisions.inventory + Number(change.items !== undefined),
   };

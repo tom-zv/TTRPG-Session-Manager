@@ -1,0 +1,251 @@
+import type { RowDataPacket } from 'mysql2/promise';
+import { describe, expect, test } from 'vitest';
+import type { DnD5eEntityDetails } from 'shared/domain/encounters/dnd5e/entity.js';
+import type { SpellCreateRequest, Spell } from 'shared/domain/dnd5e/spell.js';
+import type { PcCatalogCreateInput, PcCatalogOptionDetail } from 'shared/DTO/pcCatalog/types.js';
+import type { PcAcquireRequest, PcBuild, PcClass, PcClassId, PcSheet, PcSheetConflict } from 'shared/DTO/pcSheets/types.js';
+import { resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire.js';
+import { dnd5ePool } from 'src/db.js';
+import { createCampaign, createGm, createPlayer } from '../../support/factories.js';
+import { asToken, createHttpAgent } from '../../support/http.js';
+
+const ID = 'rune' as PcClassId;
+const classRules = {
+  hitDie: { count: 1, faces: 12 }, savingThrows: ['con', 'wis'],
+  spellcasting: { ability: 'wis', progression: 'half', preparation: 'prepared', countByLevel: [2, 3, 4, 5] },
+  resources: [{ key: 'runes', label: 'Rune Charges', capacity: { kind: 'formula', by: 'classLevel', factor: 2 }, recovery: [{ on: 'long', kind: 'all' }] }],
+} satisfies PcCatalogCreateInput['metadata'];
+
+async function setup() {
+  const http = createHttpAgent();
+  const [gm, owner] = await Promise.all([createGm(), createPlayer()]);
+  const campaign = await createCampaign(gm.user, { members: [owner.user] });
+  const elsewhere = await createCampaign(gm.user);
+  const { templateId: id } = ((await asToken(http.post(`/api/dnd5e/entities/mine?campaignId=${campaign.id}`), owner.token).send({
+    name: 'Brann', size: 'medium', ac: 12, hp: 20, speed: 30, imageUrl: null, abilityScores: { str: 8, dex: 14, con: 12, int: 10, wis: 16, cha: 10 },
+  }).expect(201)).body as { entity: DnD5eEntityDetails }).entity;
+
+  const url = (path = '') => `/api/dnd5e/entities/${id}/pc-sheet${path}?campaignId=${campaign.id}`;
+  const read = async (token = owner.token) => (await asToken(http.get(url()), token).expect(200)).body as PcSheet;
+  const save = (body: object, token = owner.token) => asToken(http.put(url('/build')), token).send(body);
+  const command = (body: object, token = owner.token) => asToken(http.post(url('/commands')), token).send(body);
+  const stored = async () => {
+    const [rows] = await dnd5ePool.execute<RowDataPacket[]>('SELECT build, build_revision FROM dnd5e.pc_sheets WHERE entity_id = ?', [id]);
+    return rows[0] as { build: PcBuild; build_revision: number } | undefined;
+  };
+
+  const options = '/api/dnd5e/pc-options';
+  const create = async (input: PcCatalogCreateInput, from?: number) =>
+    (await asToken(http.post(from ? `${options}?campaignId=${from}` : options), gm.token).send({ placement: 'global', ...input }).expect(201)).body as PcCatalogOptionDetail;
+  const detail = async (optionId: number) =>
+    (await asToken(http.get(`${options}/${optionId}?campaignId=${campaign.id}`), gm.token).expect(200)).body as PcCatalogOptionDetail;
+  const edit = async (optionId: number, change: Partial<PcCatalogCreateInput>) =>
+    asToken(http.put(`${options}/${optionId}`), gm.token).send({ ...(await detail(optionId)).authoring, ...change }).expect(200);
+  const hide = (optionId: number, hidden = true) => asToken(http.put(`${options}/${optionId}/visibility`), gm.token).send({ hidden }).expect(200);
+  const remove = (optionId: number) => asToken(http.delete(`${options}/${optionId}?cascade=1`), gm.token);
+  const createSpell = async (name: string, hidden = false) => ((await asToken(http.post('/api/dnd5e/spells'), gm.token).send({
+    name, source: 'IRONVALE', level: 1, school: 'evocation', ritual: false, concentration: false, castingTime: '1 action', castingUnit: 'action',
+    range: 'Self', components: { v: true, s: false, m: false }, materialConsumed: false, duration: 'Instantaneous', description: `${name} rules.`,
+    classes: [], damageTypes: [], saves: [], conditions: [], aliases: [], placement: { campaignIds: null, hidden },
+  } satisfies SpellCreateRequest).expect(201)).body as { spell: Spell }).spell.id;
+
+  /** A Runeguard with a feature at levels 1 and 4. */
+  const runeguard = async () => {
+    const [charge, strike] = [
+      await create({ kind: 'classFeature', name: 'Rune Charge', description: 'Charge a rune.', level: 1 }),
+      await create({ kind: 'classFeature', name: 'Rune Strike', description: 'Strike with a rune.', level: 4 }),
+    ];
+    const option = await create({
+      kind: 'class', name: 'Runeguard', description: 'Guards runes.', metadata: classRules,
+      references: [{ relation: 'progression', optionId: charge.id, level: 1 }, { relation: 'progression', optionId: strike.id, level: 4 }],
+    });
+    return { option: await detail(option.id), charge, strike };
+  };
+  /** The save a client sends after its preview: the class in the build and every ticked line. */
+  const levelTo = (sheet: PcSheet, option: PcCatalogOptionDetail, level: number) => {
+    const held = sheet.build.classes.find(entry => entry.id === ID);
+    const entry: PcClass = held ? { ...held, level } : { id: ID, origin: { name: option.name, catalogId: option.id }, level, hitDie: 8 };
+    const build = { ...sheet.build, startingClassId: ID, classes: [entry] };
+    const keys = resolveAcquirePlan(option, { build, entity: sheet.entity, classId: ID, characterLevel: level }).lines
+      .filter(line => !line.alreadyPresent && !line.unticked).map(line => line.key);
+    return { expectedRevision: sheet.revisions.build, build, acquire: [{ optionId: option.id, classId: ID, classLevel: level, keys }] };
+  };
+  const acquired = async (level = 3) => {
+    const made = await runeguard();
+    return { ...made, sheet: (await save(levelTo(await read(), made.option, level)).expect(200)).body as PcSheet };
+  };
+  return { id, gm, elsewhere, read, save, command, stored, create, detail, edit, hide, remove, createSpell, runeguard, levelTo, acquired };
+}
+
+describe('acquiring catalog options with a build save', () => {
+  test('a class gives slots, DC and scaled uses, its prepared spell is cast with a slot, and levelling up adds only the new feature', async () => {
+    const { save, command, read, createSpell, acquired, levelTo, stored } = await setup();
+    const { option, sheet, charge, strike } = await acquired();
+    const pool = (from: PcSheet, label: string) => from.calculated.pools.find(entry => entry.label === label);
+    expect(sheet.build.classes[0]).toMatchObject({ hitDie: 12, origin: { name: 'Runeguard', catalogRevision: option.revision } });
+    expect(sheet.build.features.map(feature => [feature.name, feature.paragraphs])).toEqual([['Rune Charge', ['Charge a rune.']]]);
+    expect(pool(sheet, 'Rune Charges')?.capacity).toBe(6);
+    expect(sheet.calculated.saves.wis.total).toBe(5);
+
+    // Added by name, as the spell picker does. The server links the Compendium spell.
+    const spellId = await createSpell('Rune Bolt');
+    const [source] = sheet.build.spellSources;
+    const withSpell = (await save({ expectedRevision: 1, build: { ...sheet.build, spellSources: [{
+      ...source, spells: [{ id: 'bolt', name: 'Rune Bolt', source: 'IRONVALE', level: 1, availability: 'preparable' }],
+    }] } }).expect(200)).body as PcSheet;
+    expect(withSpell.calculated.spells[0]).toMatchObject({ spellId, dc: 13, eligible: true });
+    const cast = { sourceId: source.id, spellId: 'bolt', expected: { build: 2, play: 0 } };
+    await command({ ...cast, kind: 'setPrepared', prepared: true }).expect(200);
+    const after = (await command({ ...cast, kind: 'cast', payment: { kind: 'slot', poolId: 'slot:1' }, expected: { build: 2, play: 1 } }).expect(200)).body as PcSheet;
+    expect(after.calculated.pools.find(entry => entry.id === 'slot:1')).toMatchObject({ capacity: 3, current: 2 });
+
+    // The same plan again adds nothing, also when its lines are confirmed once more.
+    const { expectedRevision, build, acquire: [plan] } = levelTo(await read(), option, 3);
+    expect(plan.keys).toEqual([]);
+    const before = (await stored())?.build;
+    const keys = [`${option.id}:classRules:class`, `${option.id}:spellSource:class`, `${option.id}:pool:runes`, `${option.id}:feature:${charge.id}`];
+    const again = (await save({ expectedRevision, build, acquire: [{ ...plan, keys }] }).expect(200)).body as PcSheet;
+    expect((await stored())?.build).toEqual(before);
+
+    const request = levelTo(again, option, 4);
+    expect(request.acquire[0].keys).toEqual([`${option.id}:feature:${strike.id}`]);
+    const levelled = (await save(request).expect(200)).body as PcSheet;
+    expect(levelled.build.features.map(feature => feature.name)).toEqual(['Rune Charge', 'Rune Strike']);
+    expect(pool(levelled, 'Rune Charges')?.capacity).toBe(8);
+  });
+
+  test('a forged key, an unreached level, or a hidden or foreign option is refused and the stored build stays', async () => {
+    const { save, read, stored, create, hide, elsewhere, acquired } = await setup();
+    const { option, strike } = await acquired();
+    const secret = await create({ kind: 'feat', name: 'Secret Pact', description: 'Hidden.' });
+    await hide(secret.id);
+    const foreign = await create({ kind: 'feat', name: 'Away Pact', description: 'Elsewhere.', placement: 'campaign' }, elsewhere.id);
+    const before = await stored();
+    const { build } = await read();
+    const refuse = async (request: Partial<PcAcquireRequest>, path: string) => {
+      const response = await save({ expectedRevision: 1, build: { ...build, story: { notes: 'Changed.' } }, acquire: [{ optionId: option.id, classId: ID, keys: [], ...request }] }).expect(400);
+      expect(response.body.details).toEqual([expect.objectContaining({ path })]);
+    };
+    await refuse({ keys: [`${option.id}:classRules:class`, `${option.id}:pool:wishes`] }, 'acquire.0.keys.1');
+    await refuse({ keys: [`${option.id}:feature:${strike.id}`] }, 'acquire.0.keys.0');
+    await refuse({ classLevel: 4 }, 'acquire.0.classLevel');
+    for (const { id } of [secret, foreign]) await refuse({ optionId: id, classId: undefined, keys: [`${id}:feature:${id}`] }, 'acquire.0.optionId');
+    expect(await stored()).toEqual(before);
+  });
+
+  test('a catalog class keeps the rules its option gave, whatever a save claims, while a custom class keeps typed ones', async () => {
+    const { save, acquired } = await setup();
+    const { sheet } = await acquired();
+    const typed = { spellcasting: { progression: 'full', ability: 'int', preparation: 'known' } } as const;
+    const custom: PcClass = { id: 'hedge' as PcClassId, origin: { name: 'Wizard', catalogRevision: 9 }, subclass: { name: 'Hedge' }, level: 1, hitDie: 4, rules: typed };
+    const saved = (await save({ expectedRevision: 1, build: {
+      ...sheet.build, species: { name: 'Stoneborn' }, background: { name: 'Quarrier' },
+      classes: [{ ...sheet.build.classes[0], origin: { ...sheet.build.classes[0].origin, catalogRevision: 99 }, rules: typed }, custom],
+      pools: sheet.build.pools.map(pool => ({ ...pool, scaling: { kind: 'fixed', amount: 99 } })),
+    } }).expect(200)).body as PcSheet;
+    expect(saved.build.classes[0]).toEqual(sheet.build.classes[0]);
+    expect(saved.build.pools).toEqual(sheet.build.pools);
+    expect(saved.build.classes[1]).toEqual({ ...custom, origin: { name: 'Wizard' } });
+    expect(saved.build).toMatchObject({ species: { name: 'Stoneborn' }, background: { name: 'Quarrier' } });
+
+    // Removing the class takes its uses along instead of making the save invalid.
+    const removed = (await save({ expectedRevision: 2, build: { ...saved.build, startingClassId: undefined, classes: [saved.build.classes[1]] } }).expect(200)).body as PcSheet;
+    expect(removed.build.pools).toEqual([]);
+  });
+
+  test('a feat stores its answers and adds its spells once, and a spell players cannot see is refused', async () => {
+    const { save, read, create, detail, createSpell } = await setup();
+    const spellId = await createSpell('Rune Veil');
+    await createSpell('Forbidden Rune', true);
+    const gift = await detail((await create({
+      kind: 'feat', name: 'Runic Gift', description: 'A gift.',
+      metadata: { spellSuggestions: [{ name: 'Rune Veil', source: 'ironvale', mode: 'known' }, { name: 'Forbidden Rune', source: 'ironvale', mode: 'known' }],
+        abilityIncreases: [{ ability: 'con', amount: 1 }] },
+      choices: [{ key: 'skill', label: 'Skill', kind: 'skill', count: 1, values: [{ value: 'arcana', label: 'Arcana' }] }],
+    })).id);
+    const { build } = await read();
+    const key = (detail: string) => `${gift.id}:${detail}`;
+    const request: PcAcquireRequest = {
+      optionId: gift.id, selections: [{ key: 'skill', selections: [{ key: 'arcana', label: 'Forged' }] }],
+      keys: [key(`feature:${gift.id}`), key('skill:choice.skill.arcana'), key('abilityIncrease:fixed.con'), key('spell:rune veil|ironvale')],
+    };
+    await save({ expectedRevision: 0, build, acquire: [{ ...request, keys: [...request.keys, key('spell:forbidden rune|ironvale')] }] }).expect(400);
+    const saved = (await save({ expectedRevision: 0, build, acquire: [request] }).expect(200)).body as PcSheet;
+    expect(saved.build.features).toEqual([expect.objectContaining({ name: 'Runic Gift', choices: [{ key: 'skill', selections: [{ key: 'arcana', label: 'Arcana' }] }] })]);
+    expect(saved.build.spellSources[0]).toMatchObject({ featureId: saved.build.features[0].id, spells: [{ spellId, details: { paragraphs: ['Rune Veil rules.'] } }] });
+    expect(saved.calculated.skills.arcana.rank).toBe('proficient');
+    expect(saved.entity.abilityScores.con).toBe(13);
+
+    const again = (await save({ expectedRevision: 1, build: saved.build, acquire: [{ ...request, selections: undefined }] }).expect(200)).body as PcSheet;
+    expect(again.build).toEqual(saved.build);
+    expect(again.entity.abilityScores.con).toBe(13);
+  });
+});
+
+describe('catalog changes after an option was acquired', () => {
+  test('an edited class reads as changed until a refresh updates its rules, and a deleted one as removed on a sheet that still renders', async () => {
+    const { command, read, edit, remove, acquired } = await setup();
+    const { option, sheet } = await acquired();
+    const ref = `class:${ID}` as const;
+    expect(new Set(Object.values(sheet.catalogStates ?? {}))).toEqual(new Set(['current']));
+
+    await edit(option.id, { metadata: { ...classRules, spellcasting: { ...classRules.spellcasting, progression: 'full' },
+      resources: [{ ...classRules.resources[0], capacity: { kind: 'formula', by: 'classLevel', factor: 3 } }] } });
+    const changed = await read();
+    expect(changed.catalogStates?.[ref]).toBe('changed');
+    expect(changed.calculated).toEqual(sheet.calculated);
+
+    const refresh = { kind: 'refreshOrigin', originRef: ref, expected: { build: 1 } };
+    const stale = (await command({ ...refresh, expected: { build: 0 } }).expect(409)).body as PcSheetConflict;
+    expect(stale).toMatchObject({ reason: 'stale', domain: 'build', sheet: { revisions: { build: 1 } } });
+    const refreshed = (await command(refresh).expect(200)).body as PcSheet;
+    expect(refreshed.revisions.build).toBe(2);
+    expect(new Set(Object.values(refreshed.catalogStates ?? {}))).toEqual(new Set(['current']));
+    expect(refreshed.calculated.effectiveCasterLevel).toBe(3);
+    expect(refreshed.calculated.pools.find(pool => pool.label === 'Rune Charges')?.capacity).toBe(9);
+
+    await remove(option.id);
+    const removed = await read();
+    expect(removed.catalogStates?.[ref]).toBe('removed');
+    // A deleted option's links are left out of the sheet, its numbers are not.
+    const numbers = ({ calculated }: PcSheet) => [calculated.saves, calculated.effectiveCasterLevel, calculated.pools.map(({ label, capacity, current }) => [label, capacity, current])];
+    expect(numbers(removed)).toEqual(numbers(refreshed));
+    await command({ ...refresh, expected: { build: 2 } }).expect(409);
+    expect((await read()).revisions.build).toBe(2);
+  });
+
+  test('a refreshed feature keeps custom text and fitting answers, and reports the answers it dropped', async () => {
+    const { save, command, read, create, edit } = await setup();
+    const value = (name: string) => ({ value: name, label: name });
+    const choice = (key: string, ...names: string[]) => ({ key, label: key, kind: 'skill' as const, count: 1, values: names.map(value) });
+    const feat = await create({ kind: 'feat', name: 'Adept', description: 'Old text.', choices: [choice('first', 'arcana', 'history'), choice('second', 'nature', 'history')] });
+    const answers = [{ key: 'first', selections: [{ key: 'arcana', label: 'arcana' }] }, { key: 'second', selections: [{ key: 'nature', label: 'nature' }] }];
+    const { build } = await read();
+    const held = (await save({ expectedRevision: 0, build, acquire: [{ optionId: feat.id, selections: answers, keys: [`${feat.id}:feature:${feat.id}`] }] }).expect(200)).body as PcSheet;
+    await save({ expectedRevision: 1, build: { ...held.build, features: held.build.features.map(feature =>
+      ({ ...feature, paragraphs: ['Our text.'], sourceParagraphs: feature.paragraphs })) } }).expect(200);
+
+    await edit(feat.id, { sections: [{ text: 'New text.' }], choices: [choice('first', 'arcana'), choice('second', 'history')] });
+    const refreshed = (await command({ kind: 'refreshOrigin', originRef: `feature:${held.build.features[0].id}`, expected: { build: 2 } }).expect(200)).body as PcSheet;
+    expect(refreshed.build.features[0]).toMatchObject({ paragraphs: ['Our text.'], sourceParagraphs: ['New text.'], choices: [answers[0]] });
+    expect(refreshed.refreshIssues).toEqual([expect.objectContaining({ field: 'choices.second' })]);
+    expect(await read()).not.toHaveProperty('refreshIssues');
+  });
+
+  test('a hidden option never shows players that it changed and cannot be refreshed, and an origin without a revision is current', async () => {
+    const { id, gm, command, read, edit, hide, acquired } = await setup();
+    const { option } = await acquired();
+    const ref = `class:${ID}` as const;
+    await edit(option.id, { name: 'Runewarden' });
+    await hide(option.id);
+    const player = await read();
+    expect(player.catalogStates?.[ref]).toBe('current');
+    expect(player.build.classes[0].origin).toEqual({ name: 'Runeguard', book: 'homebrew' });
+    expect((await read(gm.token)).catalogStates?.[ref]).toBe('changed');
+    await command({ kind: 'refreshOrigin', originRef: ref, expected: { build: 1 } }).expect(409);
+
+    await hide(option.id, false);
+    await dnd5ePool.execute("UPDATE dnd5e.pc_sheets SET build = JSON_REMOVE(build, '$.classes[0].origin.catalogRevision') WHERE entity_id = ?", [id]);
+    expect((await read()).catalogStates?.[ref]).toBe('current');
+  });
+});
