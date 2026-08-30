@@ -67,6 +67,10 @@ export function setCell<T>(table: readonly T[] | undefined, index: number, text:
   }
   const value = codec.parse(typed);
   if (value === undefined) return { ok: false, message: `Level ${index + 1}: enter ${codec.expected}.` };
+  return putValue(current, index, value, codec);
+}
+
+function putValue<T>(current: readonly T[], index: number, value: T, codec: CellCodec<T>): TableEdit<T> {
   const gap = Array.from({ length: Math.max(0, index - current.length) }, () => current.at(-1) ?? codec.empty);
   const next = [...current, ...gap];
   next[index] = value;
@@ -74,7 +78,12 @@ export function setCell<T>(table: readonly T[] | undefined, index: number, text:
 }
 
 /** The values in pasted text: a spreadsheet row or column, or a list with commas or spaces. */
-export const pastedCells = (text: string): string[] => text.trim().split(/[\s,;]+/).filter(Boolean);
+export function pastedCells(text: string): string[] {
+  const body = text.replace(/[\r\n]+$/, "");
+  // A spreadsheet's tabs and rows keep their empty cells, so a later value stays at its level.
+  if (!/[\t\r\n]/.test(body)) return body.trim().split(/[\s,;]+/).filter(Boolean);
+  return body.split(/\t|\r\n|\r|\n/).flatMap(cell => cell.trim() === "" ? [""] : cell.trim().split(/[\s,;]+/).filter(Boolean));
+}
 
 /** Pasted values from one level on. Nothing changes when one does not fit. */
 export function pasteCells<T>(table: readonly T[] | undefined, start: number, cells: readonly string[], codec: CellCodec<T>): TableEdit<T> {
@@ -86,7 +95,8 @@ export function pasteCells<T>(table: readonly T[] | undefined, start: number, ce
   }
   let next = table && [...table];
   for (const [offset, cell] of cells.entries()) {
-    const result = setCell(next, start + offset, cell, codec);
+    // A blank cell is the codec's empty value, not a clearing of the level.
+    const result = cell.trim() === "" ? putValue(next ?? [], start + offset, codec.empty, codec) : setCell(next, start + offset, cell, codec);
     if (!result.ok) return result;
     next = result.table;
   }

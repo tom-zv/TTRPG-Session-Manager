@@ -1,19 +1,20 @@
-import type { PcCatalogChoiceInput, PcCatalogSpellFilter, PcCatalogValue } from "shared/DTO/pcCatalog/types.js";
+import { PC_CATALOG_KINDS, type PcCatalogChoiceInput, type PcCatalogSpellFilter, type PcCatalogValue } from "shared/DTO/pcCatalog/types.js";
 import { PC_CATALOG_LIMITS } from "shared/DTO/pcCatalog/validation.js";
 import { sourceOptions, termOptions } from "../../../api/query/libraryVocabulary.js";
 import { usePcCatalogAdapter, type PcCatalogAdapter } from "../../pcSheet/catalogAdapter.js";
+import { PARENT_KINDS } from "../../pcSheet/features/OptionAuthoringForm.js";
 import { ABILITY_NAMES } from "../../pcSheet/play/AbilitiesAndSkills.js";
 import { AddToList } from "../../sheetEditor/AddToList.js";
 import { LiveSelect, LiveSpecField, LiveToggle, LiveTokenList, RemoveLiveEntry } from "../../sheetEditor/live/LiveField.js";
 import { LiveSourceText } from "../../sheetEditor/live/LiveSourceText.js";
 import {
-  allSkills, CHOICE_KIND_LABELS, formatDistributions, LINKED_KINDS, NEW_CHOICES, newChoice, parseDistributions, type FamilyChoice, type FiniteChoice,
+  allSkills, CHOICE_KIND_LABELS, formatDistributions, LINKED_KINDS, NEW_CHOICES, newChoice, parseDistributions, withoutDroppedOffers, type FamilyChoice, type FiniteChoice,
   type LinkedChoice, type SpellChoice, type WeightedChoice,
 } from "./model/choices.js";
 import type { OptionDraft, OptionModes } from "./model/optionDraft.js";
 import { entryLens, familyTokenOptions, lensField, numberField, skillTokenOptions, textField, textTokens, tokenField, withField, type Lens, type OptionTokens } from "./model/optionFields.js";
 import { AbilityToggles, Group, Line, LinkedOptionList } from "./EditorParts.js";
-import { useOptionEdit } from "./OptionEditContext.js";
+import { useOptionEdit, useOptionLinks } from "./OptionEditContext.js";
 import styles from "./OptionEditor.module.css";
 
 const lensOf = <C extends PcCatalogChoiceInput>(key: string) => entryLens("choices", key) as unknown as Lens<C>;
@@ -97,11 +98,17 @@ function FiniteFields({ choice }: { choice: FiniteChoice }) {
 
 function LinkedFields({ choice }: { choice: LinkedChoice }) {
   const edit = useOptionEdit();
-  const lens = lensOf<LinkedChoice>(choice.key);
+  const { storedChoices } = useOptionLinks();
+  const kinds = choice.kind === "variant"
+    ? PC_CATALOG_KINDS.filter(kind => PARENT_KINDS[kind]?.includes(edit.draft.kind))
+    : LINKED_KINDS[choice.kind];
   return (
     <Line label="From">
-      <LinkedOptionList label={`Options in ${choice.label}`} noun={`option for ${choice.label}`} kinds={LINKED_KINDS[choice.kind]} ids={choice.optionIds}
-        onChange={optionIds => edit.commit(lens.set({ ...choice, optionIds }, edit.draft, edit.modes))} />
+      <LinkedOptionList label={`Options in ${choice.label}`} noun={`option for ${choice.label}`} kinds={kinds} ids={choice.optionIds}
+        onChange={optionIds => {
+          const choices = edit.draft.choices.map(entry => entry.key === choice.key ? { ...choice, optionIds } : entry);
+          return edit.commit({ choices, references: withoutDroppedOffers(edit.draft.references, edit.draft.choices, choices, storedChoices) });
+        }} />
       {choice.pendingKeys && <span className={styles.hint}>{choice.pendingKeys.length} more not imported yet (kept).</span>}
     </Line>
   );
@@ -221,6 +228,7 @@ function ChoiceFields({ choice, catalog }: { choice: PcCatalogChoiceInput; catal
  */
 export function ChoiceListEditor() {
   const edit = useOptionEdit();
+  const { storedChoices } = useOptionLinks();
   const catalog = usePcCatalogAdapter();
   const { choices } = edit.draft;
   return (
@@ -235,7 +243,10 @@ export function ChoiceListEditor() {
                 <strong><LiveSpecField spec={textField(lens, "label", { id: `${id}.label`, label: "Choice name" }, { required: true })} alsoTargets={[id]} /></strong>{" "}
                 <span className={styles.hint}>{CHOICE_KIND_LABELS[choice.kind]}</span>
               </span>
-              <RemoveLiveEntry label={`Remove choice ${choice.label}`} focusId="choices" onRemove={() => edit.commit({ choices: choices.filter(entry => entry.key !== choice.key) })} />
+              <RemoveLiveEntry label={`Remove choice ${choice.label}`} focusId="choices" onRemove={() => {
+                const remaining = choices.filter(entry => entry.key !== choice.key);
+                return edit.commit({ choices: remaining, references: withoutDroppedOffers(edit.draft.references, choices, remaining, storedChoices) });
+              }} />
             </div>
             <Line label="Picks">
               {"count" in choice && <LiveSpecField spec={numberField(lensOf<typeof choice>(choice.key), "count", { id: `${id}.count`, label: `${choice.label} picks` }, { min: 1, max: PC_CATALOG_LIMITS.entries, required: true })} />}

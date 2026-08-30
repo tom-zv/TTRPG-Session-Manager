@@ -7,6 +7,7 @@ import { formatFactor, parseFactor } from "./fractions.js";
 import { runeWarden } from "./optionDraft.fixtures.js";
 import { blankOptionDraft, draftToInput, inputToDraft, optionModes, type OptionDraft, type OptionModes } from "./optionDraft.js";
 import { addRow, LEVEL, proficiencyTokens, ruleFields, spellcastingLens } from "./optionFields.js";
+import { withoutDroppedOffers } from "./choices.js";
 import { formulaTable, NUMBER_CELL, pasteCells, pastedCells, setCell, SLOTS_CELL } from "./progressionTable.js";
 
 const draftOf = (input: PcCatalogOptionAuthoring) => {
@@ -91,6 +92,9 @@ describe("progression tables", () => {
     expect(pasteCells(undefined, 0, pastedCells(row.join("\t")), NUMBER_CELL)).toEqual({ ok: true, table: row });
     expect(pasteCells([9], 0, [...row, 21].map(String), NUMBER_CELL)).toMatchObject({ ok: false, message: expect.stringContaining("20 levels") });
     expect(pasteCells(undefined, 0, pastedCells("2, 3/1\n-"), SLOTS_CELL)).toEqual({ ok: true, table: [[2], [3, 1], []] });
+    expect(pasteCells(undefined, 0, pastedCells("\t2\t2\t3\n"), NUMBER_CELL)).toEqual({ ok: true, table: [0, 2, 2, 3] });
+    // A column copied on Windows ends its rows with \r\n: one row break, not two.
+    expect(pastedCells("2\r\n3\r\n\r\n4\r\n")).toEqual(["2", "3", "", "4"]);
   });
 
   test("typing past the end repeats the last entry; only the last entry can be cleared", () => {
@@ -98,5 +102,31 @@ describe("progression tables", () => {
     expect(setCell([2, 3], 0, "", NUMBER_CELL)).toMatchObject({ ok: false });
     expect(setCell([2, 3], 1, "", NUMBER_CELL)).toEqual({ ok: true, table: [2] });
     expect(setCell([2], 0, "", NUMBER_CELL)).toEqual({ ok: true, table: undefined });
+  });
+});
+
+describe("links of removed choice options", () => {
+  const feature = (optionId: number) => ({ relation: "feature" as const, optionId, level: 1 });
+  const choice = (key: string, optionIds: number[]) => ({ kind: "catalog" as const, key, label: key, count: 1, optionIds });
+  const before = [choice("order", [10, 11]), choice("other", [11])];
+
+  test("an option a choice stops offering loses its feature link", () => {
+    const after = [choice("order", [11]), before[1]];
+    expect(withoutDroppedOffers([feature(10), feature(11), feature(12)], before, after, before)).toEqual([feature(11), feature(12)]);
+  });
+
+  test("removing the whole choice drops the links of everything only it offered", () => {
+    expect(withoutDroppedOffers([feature(10), feature(11), feature(12)], before, [before[1]], before)).toEqual([feature(11), feature(12)]);
+  });
+
+  test("an option another choice still offers keeps its link, and other relations stay", () => {
+    const mention = { relation: "mention" as const, optionId: 10 };
+    expect(withoutDroppedOffers([feature(11), mention], before, [choice("order", [10]), choice("other", [])], before)).toEqual([mention]);
+  });
+
+  test("an always-given feature added to a choice and taken out again keeps its link", () => {
+    const stored = [choice("order", [10])];
+    const added = [choice("order", [10, 12])];
+    expect(withoutDroppedOffers([feature(10), feature(12)], added, stored, stored)).toEqual([feature(10), feature(12)]);
   });
 });

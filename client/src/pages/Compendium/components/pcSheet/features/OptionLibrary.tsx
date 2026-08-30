@@ -92,9 +92,9 @@ function choiceSummary(choice: PcCatalogChoice): string {
   }
 }
 
-/** A section's rich text with its title run in, or above it when the text starts with a list, table or heading. */
+/** A section's rich text with its title run in, or above it when the text starts with a list, a table or its own title. */
 const sectionSource = ({ title, text }: PcCatalogSection) =>
-  title ? `**${title}.**${/^\s*(?:[-*•|#>]|\d+\.)\s?/.test(text) && !text.startsWith("**") ? "\n\n" : " "}${text}` : text;
+  title ? `**${title}.**${/^\s*(?:- |\||\*\*)/.test(text) ? "\n\n" : " "}${text}` : text;
 
 /** An option's detail: text, prerequisites as guidance, choices and references. Never changes anything. */
 export function OptionPreview({ detail, fixedKind, onOpenReference }: {
@@ -119,7 +119,7 @@ export function OptionPreview({ detail, fixedKind, onOpenReference }: {
           <h5 className={styles.subheading}>Choices</h5>
           <ul className={styles.plainList}>
             {detail.choices.map(choice => (
-              <li key={choice.key}><strong>{choice.label}:</strong> {choiceSummary(choice)}</li>
+              <li key={choice.key}><strong>{choice.label}:</strong> {choice.kind === "manual" ? <RichText inline text={choice.text} /> : choiceSummary(choice)}</li>
             ))}
           </ul>
         </section>

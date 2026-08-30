@@ -65,4 +65,38 @@ describe("diffFields", () => {
   test("an unreadable official body has no differences", () => {
     expect(diffFields({ name: "A" }, null)).toEqual([]);
   });
+
+  test("manual choices are compared by their fields, not read as text sections", () => {
+    const changes = diffFields(
+      { choices: [{ kind: "manual", key: "oath", label: "Vow", text: "Swear." }] },
+      { choices: [{ kind: "manual", key: "oath", label: "Oath", text: "Swear." }] },
+    );
+    expect(changes).toHaveLength(1);
+    expect(changes[0].current).not.toEqual(changes[0].official);
+  });
+
+  test("choices and references are listed as text, only the changed entries", () => {
+    const pick = { kind: "catalog", key: "order", label: "Choose features", count: 1 };
+    const kept = { kind: "skill", key: "skills", label: "Skills", count: 2, values: [{ value: "arcana", label: "Arcana" }] };
+    const changes = diffFields(
+      {
+        choices: [kept, { ...pick, optionIds: [347] }],
+        references: [{ optionId: 347, relation: "feature" }, { optionId: 400, relation: "grant" }],
+      },
+      {
+        choices: [kept, { ...pick, optionIds: [347, 348] }],
+        references: [{ optionId: 347, relation: "feature" }, { optionId: 348, relation: "feature" }],
+      },
+    );
+    expect(changes).toEqual([
+      { path: "choices", label: "Choices", current: ["Choose features: choose 1 of option 347"], official: ["Choose features: choose 1 of option 347, option 348"] },
+      { path: "references", label: "References", current: ["grant: option 400"], official: ["feature: option 348"] },
+    ]);
+  });
+
+  test("a choice list or link list that one side lacks is still text", () => {
+    const [change] = diffFields({ references: [] }, { references: [{ optionId: 5, relation: "feature" }] });
+    expect(change).toMatchObject({ current: [], official: ["feature: option 5"] });
+    expect(diffFields({ choices: [{ kind: "manual", key: "k", label: "Vow", text: "Swear." }] }, { choices: [] })[0].current).toEqual(["Vow: Swear."]);
+  });
 });

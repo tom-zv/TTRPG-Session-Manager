@@ -3,6 +3,7 @@ import type { PcCatalogChoice, PcCatalogOptionSummary, PcCatalogSpellFilter } fr
 import type { PcFeatureChoice, PcFeatureChoiceSelection } from "shared/DTO/pcSheets/types.js";
 import type { SpellSummary } from "shared/domain/dnd5e/spell.js";
 import { Button } from "src/components/Button/Button.js";
+import { RichText } from "../../RichText/RichText.js";
 import { usePcCatalogAdapter } from "../catalogAdapter.js";
 import styles from "./FeaturesTab.module.css";
 
@@ -379,7 +380,7 @@ export function ChoiceFields({ definitions, value, onChange, errors = {} }: Choi
             {definition.kind === "spell" && <SpellPicker definition={definition} draft={draft} onChange={setPicks} />}
             {definition.kind === "manual" && (
               <>
-                <label htmlFor={`${baseId}-${definition.key}`} className={styles.muted}>{definition.text}</label>
+                <label htmlFor={`${baseId}-${definition.key}`} className={styles.muted}><RichText inline text={definition.text} /></label>
                 <textarea
                   id={`${baseId}-${definition.key}`}
                   rows={2}

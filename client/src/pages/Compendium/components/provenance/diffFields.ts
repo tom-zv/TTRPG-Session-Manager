@@ -47,8 +47,9 @@ const scalar = (value: unknown): string => (typeof value === "string" ? value : 
 
 type TextEntry = Record<string, unknown> & { text: string };
 /** An option's sections and prerequisites: lists of titled texts. */
+const TEXT_ENTRY_KEYS = new Set(["title", "text", "requiresOptionIds", "requiresPendingKeys"]);
 const isTextList = (value: unknown): value is TextEntry[] =>
-  Array.isArray(value) && value.every(entry => isPlainObject(entry) && typeof entry.text === "string");
+  Array.isArray(value) && value.every(entry => isPlainObject(entry) && typeof entry.text === "string" && Object.keys(entry).every(key => TEXT_ENTRY_KEYS.has(key)));
 
 /** "Title. text", with the conditions that hide the text from some readers. */
 const textLine = ({ title, text, requiresOptionIds, requiresPendingKeys }: TextEntry): string => {
@@ -56,9 +57,9 @@ const textLine = ({ title, text, requiresOptionIds, requiresPendingKeys }: TextE
   return `${title ? `${String(title)}. ` : ""}${text}${guards.length > 0 ? ` (shown only with option ${guards.join(", ")})` : ""}`;
 };
 
-/** The entries only one side has, as text. When just the order differs, every entry, so it can be seen. */
-function textListLines(entries: readonly TextEntry[], others: readonly TextEntry[]): string[] {
-  const without = (left: readonly TextEntry[], right: readonly TextEntry[]) => {
+/** The entries only one side has, as lines. When just the order differs, every entry, so it can be seen. */
+function changedLines<T>(entries: readonly T[], others: readonly T[], line: (entry: T) => string): string[] {
+  const without = (left: readonly T[], right: readonly T[]) => {
     const rest = right.map(stable);
     return left.filter(entry => {
       const at = rest.indexOf(stable(entry));
@@ -68,8 +69,30 @@ function textListLines(entries: readonly TextEntry[], others: readonly TextEntry
     });
   };
   const own = without(entries, others);
-  return (own.length === 0 && without(others, entries).length === 0 ? entries : own).map(textLine);
+  return (own.length === 0 && without(others, entries).length === 0 ? entries : own).map(line);
 }
+
+type ChoiceEntry = Record<string, unknown> & { kind: string; key: string };
+type LinkEntry = { optionId: number; relation: string };
+const isChoiceList = (value: unknown): value is ChoiceEntry[] =>
+  Array.isArray(value) && value.every(entry => isPlainObject(entry) && typeof entry.kind === "string" && typeof entry.key === "string");
+const isLinkList = (value: unknown): value is LinkEntry[] =>
+  Array.isArray(value) && value.every(entry => isPlainObject(entry) && typeof entry.optionId === "number" && typeof entry.relation === "string");
+
+const optionNames = (ids: unknown): string => (Array.isArray(ids) ? ids : []).map(id => `option ${String(id)}`).join(", ");
+const labelOf = (entry: unknown): string => (isPlainObject(entry) && typeof entry.label === "string" ? entry.label : String(entry));
+
+/** "Label: choose 2 of Arcana, Lore" for a choice; a link as "feature: option 347". */
+function choiceLine(choice: ChoiceEntry): string {
+  const { label, kind, count, optionIds, values, text, filter } = choice;
+  const offered = Array.isArray(optionIds) ? optionNames(optionIds)
+    : Array.isArray(values) ? values.map(labelOf).join(", ")
+      : typeof text === "string" ? text
+        : isPlainObject(filter) ? valueLines(filter).join("; ") : "";
+  const pick = typeof count === "number" ? `choose ${count}${offered ? " of " : ""}` : "";
+  return `${typeof label === "string" ? label : kind}: ${pick}${offered}`;
+}
+const linkLine = ({ optionId, relation }: LinkEntry): string => `${relation}: option ${optionId}`;
 
 /** A value as display lines: a list is one line per entry, an object one line per field. */
 export function valueLines(value: unknown): string[] {
@@ -92,12 +115,17 @@ function collect(current: unknown, official: unknown, path: string[], changes: F
   const left = current ?? [];
   const right = official ?? [];
   // Long texts: only the changed ones are listed.
-  const texts = isTextList(left) && isTextList(right);
+  const lines = (own: unknown, other: unknown): string[] => {
+    if (isTextList(left) && isTextList(right)) return changedLines(own as TextEntry[], other as TextEntry[], textLine);
+    if (isChoiceList(left) && isChoiceList(right)) return changedLines(own as ChoiceEntry[], other as ChoiceEntry[], choiceLine);
+    if (isLinkList(left) && isLinkList(right)) return changedLines(own as LinkEntry[], other as LinkEntry[], linkLine);
+    return valueLines(own === left ? current : official);
+  };
   changes.push({
     path: path.join("."),
     label: path.map(humanize).join(" › "),
-    current: texts ? textListLines(left, right) : valueLines(current),
-    official: texts ? textListLines(right, left) : valueLines(official),
+    current: lines(left, right),
+    official: lines(right, left),
   });
 }
 

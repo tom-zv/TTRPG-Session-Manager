@@ -1,4 +1,4 @@
-import type { PcCatalogChoiceInput, PcCatalogKind, PcCatalogValue } from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogChoiceInput, PcCatalogKind, PcCatalogReferenceInput, PcCatalogValue } from "shared/DTO/pcCatalog/types.js";
 import { ABILITY_NAMES, ABILITY_ORDER, SKILL_ORDER, skillName } from "../../../pcSheet/play/AbilitiesAndSkills.js";
 import { newEntryKey } from "./optionFields.js";
 
@@ -16,7 +16,28 @@ export const CHOICE_KIND_LABELS: Record<PcCatalogChoiceInput["kind"], string> = 
 };
 
 /** What a linked choice may list. */
-export const LINKED_KINDS: Partial<Record<PcCatalogChoiceInput["kind"], readonly PcCatalogKind[]>> = { lineage: ["lineage", "species"] };
+export const LINKED_KINDS: Partial<Record<PcCatalogChoiceInput["kind"], readonly PcCatalogKind[]>> = { lineage: ["lineage"] };
+
+const offeredIds = (choices: readonly PcCatalogChoiceInput[]): Set<number> =>
+  new Set(choices.flatMap(choice => "optionIds" in choice ? choice.optionIds : []));
+
+/**
+ * The links without the `feature` and `grant` links of options a choice stopped offering. An imported
+ * choice's targets are also such links, and one left behind would give the option to everyone.
+ * An option another choice still offers keeps its link, and so does one the stored option did not
+ * offer in a choice.
+ */
+export function withoutDroppedOffers(
+  references: readonly PcCatalogReferenceInput[], before: readonly PcCatalogChoiceInput[], after: readonly PcCatalogChoiceInput[],
+  stored: readonly PcCatalogChoiceInput[],
+): PcCatalogReferenceInput[] {
+  const kept = offeredIds(after);
+  const storedIds = offeredIds(stored);
+  // Only an option the stored choices offered has a link made for the choice. One this draft added
+  // to a choice may be an always-given feature, and its link stays.
+  const dropped = new Set([...offeredIds(before)].filter(id => !kept.has(id) && storedIds.has(id)));
+  return references.filter(({ relation, optionId }) => !((relation === "feature" || relation === "grant") && dropped.has(optionId)));
+}
 
 const abilities = (): PcCatalogValue[] => ABILITY_ORDER.map(value => ({ value, label: ABILITY_NAMES[value] }));
 export const allSkills = (): PcCatalogValue[] => SKILL_ORDER.map(value => ({ value, label: skillName(value) }));

@@ -25,7 +25,7 @@ import { ChoiceListEditor } from "./ChoiceListEditor.js";
 import { Group, Line } from "./EditorParts.js";
 import { LinkFields, ParentField } from "./LinkFields.js";
 import { linkName, OptionLinksContext, type OptionEditApi, type OptionLinks } from "./OptionEditContext.js";
-import { currentOptionSlot, updateOptionSlot, type OptionDraftSlot, type OptionDraftState, type OptionSaveProgress } from "./optionDraftStore.js";
+import { currentOptionSlot, dropOptionSlot, updateOptionSlot, type OptionDraftSlot, type OptionDraftState, type OptionSaveProgress } from "./optionDraftStore.js";
 import { RulesFields } from "./RulesFields.js";
 import { TextRows } from "./TextRows.js";
 import styles from "./OptionEditor.module.css";
@@ -108,10 +108,11 @@ export function OptionEditor({ slot, catalog, viewer, actions, onCancel, onSaved
   const linkApi = useMemo<OptionLinks>(() => ({
     links,
     globalOnly,
+    storedChoices: state.base.draft.choices,
     remember: option => updateOptionSlot(serial, current => ({
       links: { ...current.links, [option.id]: { name: option.name, kind: option.kind, campaignOnly: !isGlobalRow(option) } },
     })),
-  }), [links, globalOnly, serial]);
+  }), [links, globalOnly, serial, state.base.draft.choices]);
 
   const [checked, setChecked] = useState(false);
   const [issuesOpen, setIssuesOpen] = useState(progress.rejected !== undefined);
@@ -147,7 +148,9 @@ export function OptionEditor({ slot, catalog, viewer, actions, onCancel, onSaved
     const input = draftToInput(current.draft);
     const outcome = target === "new" ? await catalog.create({ ...input, placement }) : await catalog.update(target, input);
     if (outcome.kind === "ok") {
-      onSaved(outcome.detail);
+      // After the GM moved to another option, the save only clears the kept draft.
+      if (mounted.current) onSaved(outcome.detail);
+      else if (currentOptionSlot()?.serial === serial) dropOptionSlot();
     } else if (outcome.kind === "invalid") {
       setProgress({ pending: false, error: "Not saved.", rejected: { issues: outcome.issues, state: current } });
       setIssuesOpen(true);

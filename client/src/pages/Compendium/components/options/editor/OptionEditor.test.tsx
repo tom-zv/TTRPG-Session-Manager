@@ -134,9 +134,9 @@ describe("Option editor", () => {
     await user.click(screen.getByRole("button", { name: "Strength in Scores" }));
     await retype(user, field("Scores splits"), "1/1/1 or 2/1");
     await user.click(group("Variant").getByRole("button", { name: "Remove option for Variant Option 23" }));
-    await user.click(group("Variant").getByRole("button", { name: "Add option for Variant" }));
-    await user.selectOptions(pick("Option for Variant kind"), "Feat");
-    await user.type(pick("Find option for variant"), "cinder");
+    await user.click(group("Catalog").getByRole("button", { name: "Add option for Catalog" }));
+    await user.selectOptions(pick("Option for Catalog kind"), "Feat");
+    await user.type(pick("Find option for catalog"), "cinder");
     await user.click(screen.getByRole("option", { name: /^Cinder Ward ·/ }));
     await user.click(screen.getByRole("button", { name: "Spell: cantrips" }));
     expect(group("Spell").getByRole("status")).toHaveTextContent("Matches Chromatic Orb.");
@@ -149,11 +149,33 @@ describe("Option editor", () => {
     expect(changed).toEqual([
       { ...byKey("p"), values: [{ value: "smith's tools|xphb", label: "Smith's Tools" }, { value: "lute", label: "Lute" }] },
       { ...byKey("w"), values: [{ value: "int", label: "Intelligence" }, { value: "wis", label: "Wisdom" }, { value: "str", label: "Strength" }], distributions: [[1, 1, 1], [2, 1]] },
-      { ...byKey("v"), optionIds: [22, CATALOG_IDS.cinderWard] },
+      { ...byKey("v"), optionIds: [22] },
+      { ...byKey("c"), optionIds: [61, CATALOG_IDS.cinderWard] },
       { ...byKey("sp"), filter: { levels: [1], classes: ["Wizard"], sources: ["XPHB"], damageTypes: ["fire"], known: true } },
       { kind: "proficiency", key: "languages", label: "Languages", count: 1, values: [{ value: "draconic", label: "Draconic" }] },
     ]);
     expect(sent).toHaveLength(choices.length + 1);
+  });
+
+  test("taking an option out of a choice also drops its link, and Undo brings both back", async () => {
+    const { catalog, user } = await open(`/compendium?option=${WARDEN}&edit=1`);
+    const references = runeWarden().references;
+    await user.click(group("Variant").getByRole("button", { name: "Remove option for Variant Option 22" }));
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    expect(group("Variant").getByRole("button", { name: "Remove option for Variant Option 22" })).toBeInTheDocument();
+    await user.click(group("Variant").getByRole("button", { name: "Remove option for Variant Option 22" }));
+    await retype(user, field("Variant picks"), "1");
+    await save(user);
+    expect(catalog.calls.updates[0].input.references).toEqual(references.filter(reference => !(reference.relation === "grant" && reference.optionId === 22)));
+  });
+
+  test("a lineage choice picker offers lineages only, and a variant's only kinds that can have a class as parent", async () => {
+    const { user } = await open(`/compendium?option=${WARDEN}&edit=1`);
+    await user.click(group("Lineage").getByRole("button", { name: "Add option for Lineage" }));
+    expect(screen.queryByRole("combobox", { name: "Option for Lineage kind" })).not.toBeInTheDocument();
+    expect(pick("Find option for lineage")).toBeInTheDocument();
+    await user.click(group("Variant").getByRole("button", { name: "Add option for Variant" }));
+    expect(within(pick("Option for Variant kind")).getAllByRole("option").map(entry => entry.textContent)).toEqual(["Subclass", "Class feature"]);
   });
 
   test("a problem found before saving focuses its field and sends nothing", async () => {
@@ -177,6 +199,24 @@ describe("Option editor", () => {
     expect(await screen.findByRole("list", { name: "Issues" })).toHaveTextContent("Too secret.");
     await waitFor(() => expect(field("Section 3 text")).toHaveFocus());
     expect(field("Section 3 title")).toHaveValue("Sealed Lore");
+  });
+
+  test("a save answered after the GM opened another option leaves that option open", async () => {
+    const { catalog, user } = await open(`/compendium?option=${WARDEN}&edit=1`);
+    const { update } = catalog.adapter;
+    let release = () => {};
+    catalog.adapter.update = async (id, input) => {
+      await new Promise<void>(resolve => { release = resolve; });
+      return update(id, input);
+    };
+    await user.type(field("Name"), "!");
+    await save(user);
+    await user.click(screen.getByRole("button", { name: /^Fighter/ }));
+    expect(screen.getByRole("button", { name: "Discard" })).toBeDisabled();
+    release();
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Unsaved changes" })).not.toBeInTheDocument());
+    expect(screen.getByRole("article", { name: "Fighter" })).toBeInTheDocument();
+    expect(url()).toBe(`?option=${CATALOG_IDS.fighter}`);
   });
 
   test("a family the shared list does not know can be added to it", async () => {

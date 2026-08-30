@@ -1,5 +1,5 @@
 import { createContext, useContext } from "react";
-import type { PcCatalogKind, PcCatalogOptionSummary } from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogChoiceInput, PcCatalogKind, PcCatalogOptionSummary } from "shared/DTO/pcCatalog/types.js";
 import { useActiveSheetEdit, type SheetEditApi } from "../../sheetEditor/SheetEditContext.js";
 import type { OptionDraft, OptionModes } from "./model/optionDraft.js";
 
@@ -17,8 +17,10 @@ export type OptionLinks = {
   remember: (option: PcCatalogOptionSummary) => void;
   /** The edited option is in every campaign, so it can link only to options that are too. */
   globalOnly: boolean;
+  /** The choices as stored, before this draft: only their offered options have links made for a choice. */
+  storedChoices: readonly PcCatalogChoiceInput[];
 };
 
-export const OptionLinksContext = createContext<OptionLinks>({ links: {}, remember: () => {}, globalOnly: false });
+export const OptionLinksContext = createContext<OptionLinks>({ links: {}, remember: () => {}, globalOnly: false, storedChoices: [] });
 export const useOptionLinks = (): OptionLinks => useContext(OptionLinksContext);
 export const linkName = (links: OptionLinks["links"], id: number): string => links[id]?.name ?? `Option ${id}`;
