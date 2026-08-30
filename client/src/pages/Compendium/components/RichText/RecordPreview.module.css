@@ -39,3 +39,23 @@
   color: var(--text-primary);
   font-size: var(--fs-md);
 }
+
+.facts {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: var(--fs-md);
+}
+
+.description p {
+  margin: 0;
+}
+
+.description p + p {
+  margin-top: 0.4rem;
+}
+
+/* A mention that links to nothing, shown to the GM only; players read plain text. */
+.unresolved {
+  text-decoration: underline dotted var(--text-tertiary);
+  text-underline-offset: 2px;
+}

@@ -123,9 +123,10 @@ function writeLocation(params: URLSearchParams, location: CompendiumLocation): U
 /**
  * The search string of a link to a Compendium selection, e.g. from an inventory row to its item.
  * Following it switches tab and selection as a new history entry; unrelated parameters stay.
+ * A player's link to a creature names the "browse" view, since "mine" holds only their characters.
  */
-export function compendiumLinkSearch(params: URLSearchParams, section: CompendiumSection, id: number): string {
-  return `?${writeLocation(params, { section, id }).toString()}`;
+export function compendiumLinkSearch(params: URLSearchParams, section: CompendiumSection, id: number, view?: PlayerEntitiesView): string {
+  return `?${writeLocation(params, { section, id, view }).toString()}`;
 }
 
 const ownedParamsKey = (params: URLSearchParams) =>

@@ -8,6 +8,7 @@ import {
 } from "shared/domain/dnd5e/spell.js";
 import { useCampaignList } from "src/app/contexts/CampaignSelectionContext.js";
 import { RichText, type SpellTokenRenderer } from "../RichText/RichText.js";
+import { useReferenceLinks } from "../RichText/ReferenceLinks.js";
 import { useItemLinks } from "../items/ItemLink.js";
 import { itemScopeLine } from "../items/itemFormat.js";
 import { capitalize } from "./spellFilters.js";
@@ -61,8 +62,10 @@ export const SpellCard: React.FC<SpellCardProps> = ({
   // A compact card is a preview, which never edits.
   const editing = useSpellEdit() !== null && !compact && spell !== undefined;
   const HeadingTag = compact ? "h3" : "h2";
-  // A compact card is a preview: its item mentions stay plain text, so previews never nest.
-  const renderItem = useItemLinks([spell?.description, spell?.higherLevels], { enabled: !compact && !editing });
+  // A compact card is a preview: its other mentions stay plain text, so previews never nest.
+  const texts = [spell?.description, spell?.higherLevels];
+  const renderItem = useItemLinks(texts, { enabled: !compact && !editing });
+  const renderReference = useReferenceLinks(texts, { enabled: !compact && !editing });
   const levelSchool = `${formatSpellLevelSchool(summary.level, summary.school)}${summary.ritual ? " (ritual)" : ""}`;
   const source = `${summary.source}${spell?.page !== undefined ? `, page ${spell.page}` : ""}`;
   const higherLevelsHeading = summary.level === 0 ? "Cantrip Upgrade" : "Using a Higher-Level Spell Slot";
@@ -152,12 +155,12 @@ export const SpellCard: React.FC<SpellCardProps> = ({
             </div>
           </dl>
 
-          <RichText text={spell.description} renderSpell={renderSpell} renderItem={renderItem} className={styles.description} />
+          <RichText text={spell.description} renderSpell={renderSpell} renderItem={renderItem} renderReference={renderReference} className={styles.description} />
 
           {spell.higherLevels && (
             <section className={styles.higherLevels}>
               <h4>{higherLevelsHeading}</h4>
-              <RichText text={spell.higherLevels} renderSpell={renderSpell} renderItem={renderItem} />
+              <RichText text={spell.higherLevels} renderSpell={renderSpell} renderItem={renderItem} renderReference={renderReference} />
             </section>
           )}
 

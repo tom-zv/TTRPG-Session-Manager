@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import type { PcFeature, PcFeatureId } from "shared/DTO/pcSheets/types.js";
 import { Button } from "src/components/Button/Button.js";
+import { LinkedText } from "../../RichText/LinkedText.js";
 import { usePcSheetAdapter } from "../adapter.js";
 import { poolCounter, ResourceCounter } from "./ResourceCounter.js";
 import { useCloseSheetPreview } from "./SheetPreview.js";
@@ -39,13 +40,16 @@ export function splitRunIn(text: string): { title: string; body: string } | null
   return titled ? { title: match[1].trim(), body: match[2] } : null;
 }
 
-function Paragraph({ text }: { text: string }) {
+function Paragraph({ text, linked }: { text: string; linked: boolean }) {
   const runIn = splitRunIn(text);
-  if (!runIn) return <p>{text}</p>;
-  return <p><strong className={styles.runIn}>{runIn.title}.</strong> {runIn.body}</p>;
+  if (!runIn) return <p><LinkedText text={text} linked={linked} /></p>;
+  return <p><strong className={styles.runIn}>{runIn.title}.</strong> <LinkedText text={runIn.body} linked={linked} /></p>;
 }
 
-/** The body shared by the Play preview and step 09's Features detail: uses, choices and full text. */
+/**
+ * The body shared by the Play preview and step 09's Features detail: uses, choices and full text.
+ * Only the full detail links what its text mentions: the short one is itself a preview.
+ */
 export function FeatureDetail({ feature, configureUses, editChoices, full = false }: {
   feature: PcFeature; configureUses?: ReactNode; editChoices?: ReactNode; full?: boolean;
 }) {
@@ -62,12 +66,12 @@ export function FeatureDetail({ feature, configureUses, editChoices, full = fals
       {choice.selections.map(selection => (
         <li key={selection.key}>
           {selection.label}
-          {selection.paragraphs?.map((text, index) => <Paragraph key={index} text={text} />)}
+          {selection.paragraphs?.map((text, index) => <Paragraph key={index} text={text} linked={full} />)}
         </li>
       ))}
     </ul>
   ));
-  const rules = feature.paragraphs.map((text, index) => <Paragraph key={index} text={text} />);
+  const rules = feature.paragraphs.map((text, index) => <Paragraph key={index} text={text} linked={full} />);
 
   return (
     <div className={full ? styles.fullFeatureDetail : styles.featureDetail}>

@@ -137,6 +137,16 @@ describe('renaming a spell', () => {
     expect(JSON.stringify(detail.sections)).toContain(followed);
   });
 
+  test('X9: a deleted monster is neither rewritten nor counted', async () => {
+    const { http, gm, create, rename, createEntity } = await setup();
+    const lance = await create();
+    const mage = await createEntity('Mage', [{ name: 'Ember Lance' }], [{ name: 'Ward', description: 'Casts {@spell Ember Lance}.' }]);
+    await asToken(http.delete(`/api/dnd5e/entities/${mage.templateId}`), gm.token);
+    expect((await rename(lance, { name: 'Cinder Spear' })).renamed).toMatchObject({ entities: 0, total: 0 });
+    const [rows] = await dnd5ePool.query<RowDataPacket[]>('SELECT description FROM entity_traits WHERE entity_id = ?', [mage.templateId]);
+    expect(rows).toEqual([{ description: 'Casts {@spell Ember Lance}.' }]);
+  });
+
   test('a character’s spell with the id gets the new name in a new build revision', async () => {
     const { http, gm, campaign, create, rename, get } = await setup();
     const lance = await create();
@@ -380,10 +390,16 @@ describe('official versions, copies and usage', () => {
     const [{ id }] = await list();
     const option = await createOption('Emberblade');
     await setLists(id, [option.id]).expect(200);
+    // 05-R9: a class of another campaign keeps its list as it is.
+    const elsewhere = await createCampaign(gm.user, {});
+    const far = await createOption('Farblade', elsewhere.id);
+    await asToken(http.put(`${path}/${id}/lists`).query({ campaignId: elsewhere.id }), gm.token).send({ optionIds: [option.id, far.id] }).expect(200);
     const copy = async () => ((await asToken(http.post(`${path}/${id}/duplicate`).query({ campaignId: campaign.id }), gm.token).expect(201)).body as { spell: Spell }).spell;
     const first = await copy();
     expect(first).toMatchObject({ name: 'Fireball (copy)', source: 'homebrew', origin: 'homebrew', derivedFromId: id, gm: { hidden: true, campaignIds: [campaign.id] } });
     expect((await copy()).name).toBe('Fireball (copy 2)');
+    const [entries] = await dnd5ePool.query<RowDataPacket[]>('SELECT spell_id FROM spell_list_entries WHERE option_id = ?', [far.id]);
+    expect(entries).toEqual([{ spell_id: id }]);
     expect((await list({ campaignId: campaign.id, listOptionId: option.id })).map(spell => spell.name)).toEqual(['Fireball', 'Fireball (copy 2)', 'Fireball (copy)']);
     expect((await list({ campaignId: campaign.id, origin: 'homebrew' })).length).toBe(2);
     expect((await list({ campaignId: campaign.id, source: 'XPHB' })).map(spell => spell.id)).toEqual([id]);

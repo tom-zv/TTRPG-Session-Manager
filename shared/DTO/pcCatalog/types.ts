@@ -1,4 +1,5 @@
 import type { PcAbility, PcRecoveryRule } from "../pcSheets/types.js";
+import type { RenameResult } from "shared/domain/dnd5e/references.js";
 import type { CompendiumCampaigns, CompendiumGmState, CompendiumPlacement } from "shared/domain/compendiumScope.js";
 
 export const PC_CATALOG_KINDS = [
@@ -199,6 +200,11 @@ export interface PcCatalogOptionDetail extends PcCatalogOptionSummary {
   derivedFromId?: number;
 }
 
+/** `PUT /:id` and `POST /:id/reset`. `renamed`: the name, source or kind changed. */
+export interface PcCatalogWriteResult extends PcCatalogOptionDetail {
+  renamed?: RenameResult;
+}
+
 export interface PcCatalogAssignmentQuery {
   campaignId: number;
   optionId: number;
@@ -207,6 +213,8 @@ export interface PcCatalogAssignmentQuery {
 export interface PcCatalogQuery {
   campaignId?: number;
   q?: string;
+  /** "name": `q` searches names only, not the rules text. */
+  match?: "name";
   kind?: PcCatalogKind;
   source?: string;
   edition?: PcCatalogEdition;

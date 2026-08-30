@@ -1,6 +1,7 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { defaultPlacement, type CompendiumPlacement } from "shared/domain/compendiumScope.js";
-import { HOMEBREW_SPELL_SOURCE, validateSpellInput, type Spell, type SpellInput, type SpellRenameResult } from "shared/domain/dnd5e/spell.js";
+import { HOMEBREW_SPELL_SOURCE, validateSpellInput, type Spell, type SpellInput } from "shared/domain/dnd5e/spell.js";
+import type { RenameResult } from "shared/domain/dnd5e/references.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
 import { WriteValidationError } from "src/api/writeFailure.js";
 import { useMediaQuery } from "src/hooks/useMediaQuery.js";
@@ -99,7 +100,7 @@ type SpellEditorProps = {
   /** Leave edit mode without saving (after a confirm when there are changes). */
   onCancel: () => void;
   /** `renamed`: what a rename or source change repaired in other records (an update only). */
-  onSaved: (spell: Spell, renamed?: SpellRenameResult) => void;
+  onSaved: (spell: Spell, renamed?: RenameResult) => void;
 };
 
 const finite = (value: number | undefined) => (value === undefined || Number.isNaN(value) ? undefined : value);

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { renameReference, renameTags, type RenamedRecord } from "./renameReferences.js";
+import { mentions, renameReference, renameTags, type RenamedRecord } from "./renameReferences.js";
 
 const rename: RenamedRecord = {
   tag: "spell", from: { name: "Ember Lance", source: "HB" }, to: { name: "Cinder Spear", source: "HB" },
@@ -34,4 +34,20 @@ test("a reference that holds the id follows whatever its source says, and keeps 
   expect(renameReference({ name: "Ember Lance", note: "self only" }, record)).toEqual({ name: "Ember Lance", note: "self only" });
   expect(renameReference({ name: "Ember Lance", note: "self only" }, record, true)).toEqual({ name: "Cinder Spear", note: "self only" });
   expect(renameReference({ name: "Fire Lance", source: "HB" }, record, true)).toEqual({ name: "Fire Lance", source: "HB" });
+});
+
+test("an option tag follows by name, source and kind, and gains both when the new name is shared", () => {
+  const option: RenamedRecord = {
+    tag: "option", from: { name: "Runeguard", source: "HB", kind: "class" }, to: { name: "Glyphguard", source: "HB", kind: "class" },
+    others: [{ name: "Glyphguard", source: "PHB", kind: "feat" }],
+  };
+  expect(renameTags("{@option Runeguard} {@option Runeguard||class} {@option Runeguard|HB||a guard} {@option Runeguard|HB|feat}", option))
+    .toBe("{@option Glyphguard|HB|class} {@option Glyphguard||class} {@option Glyphguard|HB||a guard} {@option Runeguard|HB|feat}");
+});
+
+test("a tag that fits two items of one name and source means neither", () => {
+  const item: RenamedRecord = { ...rename, tag: "item", others: [{ name: "ember lance", source: "hb" }] };
+  expect(renameTags("{@item Ember Lance|HB} {@item Ember Lance}", item)).toBe("{@item Ember Lance|HB} {@item Ember Lance}");
+  expect(mentions("{@item Ember Lance|HB}", item)).toBe(false);
+  expect(mentions("{@item ember lance|hb|a lance}", { ...item, others: [] })).toBe(true);
 });

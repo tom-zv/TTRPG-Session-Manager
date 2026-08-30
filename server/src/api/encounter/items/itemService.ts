@@ -27,6 +27,8 @@ import {
 import { buildSpellLookup, resolveSpell } from "shared/domain/dnd5e/spell.js";
 import { fetchSpellRefIndex } from "src/api/encounter/spells/spellModel.js";
 import { registerSource, vocabularyCodes } from "src/api/dnd5eLibrary/dnd5eLibraryService.js";
+import type { RecordUsage, RenameResult } from "shared/domain/dnd5e/references.js";
+import { prepareRename, retryRename, sameRecord, StaleRename, type RecordName, type RenameRepair } from "src/services/references/renameReferences.js";
 import { replaceItemRelations } from "src/services/5etools/5eToolsItemImportRepository.js";
 import { itemDbToInput, itemInputToDb } from "src/utils/format-transformers/encounter-transformers/dnd5e/item-transformer.js";
 import {
@@ -34,6 +36,7 @@ import {
   fetchItemById,
   fetchItemFacetRows,
   fetchItemPage,
+  fetchItemUsage,
   fetchGroupMemberIds,
   fetchItemsByNameOrAlias,
   fetchRelationMembers,
@@ -44,6 +47,7 @@ import {
   lockItem,
   lockMemberCandidates,
   markItemLocallyEdited,
+  readItemNames,
   replaceFamilyMembers,
   replaceGroupMembers,
   replaceItemAliases,
@@ -154,6 +158,10 @@ async function requireItem(connection: PoolConnection, id: number, viewer: ItemV
   return item;
 }
 
+async function getItemUsage(id: number, viewer: ItemViewer): Promise<RecordUsage> {
+  return inTransaction(async connection => fetchItemUsage(connection, await requireItem(connection, id, viewer), viewer), "readSnapshot");
+}
+
 export interface ItemMembersPage {
   relation: ItemMemberRelation | null;
   rows: Array<ItemSummaryDB & { quantity?: number | null }>;
@@ -204,7 +212,7 @@ async function resolveItems(refs: ItemRef[], viewer: ItemViewer): Promise<Array<
 
 async function inTransaction<T>(
   work: (connection: PoolConnection) => Promise<T>,
-  mode: "write" | "readSnapshot" = "write",
+  mode: "write" | "readCommitted" | "readSnapshot" = "write",
 ): Promise<T> {
   const connection = await dnd5ePool.getConnection();
   try {
@@ -213,6 +221,7 @@ async function inTransaction<T>(
       await connection.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
       await connection.query("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY");
     } else {
+      if (mode === "readCommitted") await connection.query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
       await connection.beginTransaction();
     }
     const result = await work(connection);
@@ -309,13 +318,37 @@ function sameInput(a: ItemInput, b: ItemInput, vocabulary: ItemVocabulary): bool
   return left !== null && left === canonical(b);
 }
 
+type RenamedItem = ItemDB & { renamed?: RenameResult };
+
+/**
+ * A write that may rename the item. The records that refer to it are locked before the item (see
+ * prepareRename), so the rename is planned from an unlocked read. `write` runs `repair` after its save.
+ */
+async function writeItemNames(
+  id: number,
+  nameAfter: (official: RecordName | null) => RecordName | null,
+  write: (connection: PoolConnection, repair: () => Promise<RenameResult | undefined>) => Promise<RenamedItem>,
+): Promise<RenamedItem> {
+  return withConflicts(() => retryRename(() => inTransaction(async connection => {
+    const before = await readItemNames(connection, id);
+    const next = before && nameAfter(before.official);
+    const repair: (() => Promise<RenameRepair>) | null = next ? await prepareRename(connection, "item", id, before.current, next) : null;
+    const locked = await lockItem(connection, id);
+    const after = locked && nameAfter(locked.official?.input ?? null);
+    if (before && locked && !sameRecord(before.current, { name: locked.name, source: locked.source }) || next && after && !sameRecord(next, after)) {
+      throw new StaleRename("The item was renamed at the same time. Try again.");
+    }
+    return write(connection, async () => (await repair?.())?.counts);
+  }, "readCommitted")));
+}
+
 /**
  * Replaces an item's editable fields in place. Its role, import identity, family link and stored
  * source record are kept. A change to an imported item marks it edited, so imports skip it until it
- * is reset or forced.
+ * is reset or forced. A new name or source also repairs the references to the item.
  */
-async function updateItem(id: number, input: ItemInput, viewer: ItemViewer): Promise<ItemDB> {
-  return withConflicts(() => inTransaction(async connection => {
+async function updateItem(id: number, input: ItemInput, viewer: ItemViewer): Promise<RenamedItem> {
+  return writeItemNames(id, () => ({ name: input.name, source: input.source }), async (connection, repair) => {
     const { locked } = await lockInScope(connection, id, viewer);
     const current = await requireItem(connection, id, viewer);
 
@@ -350,8 +383,9 @@ async function updateItem(id: number, input: ItemInput, viewer: ItemViewer): Pro
     await registerSource(connection, next.source);
     await updateItemRow(connection, id, itemInputToDb(await withSpellIds(connection, next), locked.details.upstream), locallyEdited);
     await replaceItemAliases(connection, id, next.aliases);
-    return requireItem(connection, id, viewer);
-  }));
+    const renamed = await repair();
+    return { ...await requireItem(connection, id, viewer), renamed };
+  });
 }
 
 /** The upstream version of an imported item, as the PUT body takes it. 409 for homebrew. */
@@ -368,16 +402,17 @@ async function getOfficialItem(id: number, viewer: ItemViewer): Promise<ItemInpu
  * member rows, and clears `locally_edited`. Visibility, campaigns, deletion and family membership
  * are the GM's and stay.
  */
-async function resetItem(id: number, viewer: ItemViewer): Promise<ItemDB> {
-  return withConflicts(() => inTransaction(async connection => {
+async function resetItem(id: number, viewer: ItemViewer): Promise<RenamedItem> {
+  return writeItemNames(id, official => official, async (connection, repair) => {
     const { locked } = await lockInScope(connection, id, viewer);
     if (!locked.official) throw new HttpError(409, "This item has no official version.");
     const { input, relations } = locked.official;
     await updateItemRow(connection, id, itemInputToDb(input), false);
     await replaceItemAliases(connection, id, input.aliases);
     await replaceItemRelations(connection, id, relations);
-    return requireItem(connection, id, viewer);
-  }));
+    const renamed = await repair();
+    return { ...await requireItem(connection, id, viewer), renamed };
+  });
 }
 
 /**
@@ -497,6 +532,7 @@ export default {
   itemVocabulary,
   listItems,
   getItem,
+  getItemUsage,
   getItemMembers,
   resolveItems,
   createItem,

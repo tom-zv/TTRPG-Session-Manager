@@ -13,6 +13,8 @@ import dnd5eInventoryModel, { readRowsWithRules } from "./dnd5e/dnd5eInventoryMo
 import { syncPcBuildWithTemplateWrite } from "./dnd5e/pcSheetModel.js";
 import { registerSource } from "src/api/dnd5eLibrary/dnd5eLibraryService.js";
 import { dnd5eEntityDbToDomain, dnd5eEntityToWriteDb } from "src/utils/format-transformers/encounter-transformers/dnd5e/entity-transformer.js";
+import type { RenameResult } from "shared/domain/dnd5e/references.js";
+import { prepareRename, retryRename, sameRecord, StaleRename, type RecordName } from "src/services/references/renameReferences.js";
 import type { CreateEntityRequest, UpdateEntityRequest } from "shared/domain/encounters/dnd5e/entityValidation.js";
 
 // Map systems to their entity types
@@ -337,24 +339,63 @@ async function inScopedTransaction<R>(work: (connection: PoolConnection) => Prom
 }
 
 /**
+ * A template write that may rename the entity. The records that refer to it are locked before the
+ * entity (see prepareRename), so the rename is planned from an unlocked read. Player characters are
+ * not link targets. `write` runs `repair` after its save.
+ */
+async function writeNames<R>(
+  id: number,
+  nameAfter: (current: RecordName, official: RecordName | null) => RecordName,
+  write: (connection: PoolConnection, repair: () => Promise<RenameResult | undefined>) => Promise<R>
+): Promise<R> {
+  return retryRename(() => inScopedTransaction(async connection => {
+    const names = async () => {
+      const [rows] = await connection.execute<RowDataPacket[]>(
+        `SELECT c.name, COALESCE(e.source, '') AS source, e.official->>'$.name' AS official_name, e.official->>'$.source' AS official_source
+         FROM core.entities c JOIN dnd5e.entities e ON e.id = c.id WHERE c.id = ? AND e.role <> 'pc'`,
+        [id]
+      );
+      const row = rows[0];
+      if (!row) return null;
+      const from: RecordName = { name: row.name as string, source: row.source as string };
+      const official = row.official_name === null ? null : { name: row.official_name as string, source: (row.official_source as string | null) ?? "" };
+      return { from, to: nameAfter(from, official) };
+    };
+    const before = await names();
+    const repair = before && await prepareRename(connection, "creature", id, before.from, before.to);
+    await lockEntityScope(connection, id);
+    // Committed reads, so this one sees the entity as it is now locked.
+    const locked = await names();
+    if (before && locked && !(sameRecord(before.from, locked.from) && sameRecord(before.to, locked.to))) {
+      throw new StaleRename("The entity was renamed at the same time. Try again.");
+    }
+    return write(connection, async () => repair ? (await repair()).counts : undefined);
+  }));
+}
+
+/**
  * An app edit of an entity template, in place: an imported entity becomes locally edited, so
- * re-imports skip it. A new `source` code is registered as a homebrew source in the same transaction.
+ * re-imports skip it. A new name or source repairs the references to it, and a new `source` code is
+ * registered as a homebrew source, in the same transaction.
  */
 async function updateEntity<T extends SystemType>(
   system: T,
   id: number,
   data: DnD5eEntityUpdateDB,
   viewer: EntityViewer
-): Promise<"updated" | "outOfScope"> {
+): Promise<{ renamed?: RenameResult } | "outOfScope"> {
   await getEntityById(system, id);
   if (system !== "dnd5e") throw new ValidationError(`Unsupported system: ${String(system)}`);
-  return inScopedTransaction(async connection => {
+  const nameAfter = (current: RecordName) => ({
+    name: data.name ?? current.name, source: data.source === undefined ? current.source : data.source ?? "",
+  });
+  return writeNames(id, nameAfter, async (connection, repair) => {
     // A GM edits only the entities in the campaign they read in. Locks the core row first.
     if (!await lockTemplateInScope(connection, id, viewer)) return "outOfScope";
     if (data.source !== undefined) await registerSource(connection, data.source);
     await writeTemplate(connection, id, data, viewer);
     await dnd5eModel.markLocallyEdited(connection, id);
-    return "updated";
+    return { renamed: await repair() };
   });
 }
 
@@ -377,15 +418,15 @@ async function resetEntity<T extends SystemType>(
   system: T,
   id: number,
   viewer: EntityViewer
-): Promise<"reset" | "outOfScope" | "none"> {
+): Promise<{ renamed?: RenameResult } | "outOfScope" | "none"> {
   if (system !== "dnd5e") throw new ValidationError(`Unsupported system: ${String(system)}`);
-  return inScopedTransaction(async connection => {
+  return writeNames(id, (current, official) => official ?? current, async (connection, repair) => {
     const template = await lockTemplateInScope(connection, id, viewer);
     if (!template) return "outOfScope";
     if (!template.official) return "none";
     await writeTemplate(connection, id, dnd5eEntityToWriteDb(template.official), viewer);
     await dnd5eModel.clearLocallyEdited(connection, id);
-    return "reset";
+    return { renamed: await repair() };
   });
 }
 

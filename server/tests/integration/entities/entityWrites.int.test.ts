@@ -76,9 +76,11 @@ test('a partial PUT keeps omitted child collections and can clear a nullable sca
   });
 
   const changed = await put(entity.templateId, { name: '  Gale Herald  ', passivePerception: null }).expect(200);
-  expect(changed.body).toEqual({ entity: { ...entity, name: 'Gale Herald', passivePerception: null } });
+  expect(changed.body).toEqual({
+    entity: { ...entity, name: 'Gale Herald', passivePerception: null }, renamed: expect.objectContaining({ total: 0 }),
+  });
   const after = await get(entity.templateId).expect(200);
-  expect(after.body).toEqual(changed.body);
+  expect(after.body).toEqual({ entity: changed.body.entity });
   expect(after.body).toMatchObject({ entity: { senses: ['Darkvision 60 ft.'] } });
 });
 
@@ -140,9 +142,9 @@ test('an entity whose speeds were cleared can echo its read snapshot back in a P
   expect(snapshot.speeds).toBeNull();
 
   const renamed = await put(entity.templateId, { ...snapshot, name: 'Gale Herald' }).expect(200);
-  expect(renamed.body).toEqual({ entity: { ...snapshot, name: 'Gale Herald' } });
+  expect(renamed.body).toEqual({ entity: { ...snapshot, name: 'Gale Herald' }, renamed: expect.objectContaining({ total: 0 }) });
   const after = await get(entity.templateId).expect(200);
-  expect(after.body).toEqual(renamed.body);
+  expect(after.body).toEqual({ entity: renamed.body.entity });
 });
 
 test('a sense with an unpaired surrogate is rejected at its path before it reaches MySQL', async () => {

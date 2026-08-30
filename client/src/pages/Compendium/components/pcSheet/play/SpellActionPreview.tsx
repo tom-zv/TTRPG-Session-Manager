@@ -2,6 +2,7 @@ import { createContext, useContext, type ReactNode } from "react";
 import type { PcSpellView } from "shared/DTO/pcSheets/types.js";
 import { usePrefetchSpell } from "../../../api/query/useSpellQueries.js";
 import { useSpellResolver } from "../../../hooks/useSpellResolver.js";
+import { RichText } from "../../RichText/RichText.js";
 import { SpellPreview } from "../../spells/SpellLink.js";
 import { usePcSheetAdapter } from "../adapter.js";
 import { SheetPreview } from "./SheetPreview.js";
@@ -49,8 +50,8 @@ export function SheetSpellText({ spell }: { spell: PcSpellView }) {
         <span className={styles.muted}>{[spell.level === 0 ? "Cantrip" : `Level ${spell.level}`, source].filter(Boolean).join(" · ")}</span>
       </header>
       {facts.length > 0 && <p className={styles.muted}>{facts.filter(Boolean).join(" · ")}</p>}
-      {details?.paragraphs.map((text, index) => <p key={index}>{text}</p>)}
-      {details?.higherLevels?.map((text, index) => <p key={`higher-${index}`}>{text}</p>)}
+      {details?.paragraphs.map((text, index) => <p key={index}><RichText inline text={text} /></p>)}
+      {details?.higherLevels?.map((text, index) => <p key={`higher-${index}`}><RichText inline text={text} /></p>)}
       {!details && <p className={styles.muted}>This sheet has no rules text for this spell.</p>}
       {spell.note && <p className={styles.muted}>Cast as: {spell.note}</p>}
     </article>

@@ -1,4 +1,5 @@
 import type { SpellRef } from "./spell.js";
+import type { RenameResult } from "./references.js";
 import type { WriteIssue, WriteValidation } from "../writeValidation.js";
 import type { CompendiumCampaignsInput, CompendiumPlacement, CompendiumVisibilityInput } from "../compendiumScope.js";
 import { BUILT_IN_VOCABULARY } from "shared/DTO/dnd5eLibrary/types.js";
@@ -291,6 +292,12 @@ export interface ItemMembersResult {
 export const ITEM_RESOLVE_LIMIT = 100;
 
 /** POST /api/dnd5e/items/resolve. */
+/** PUT /items/:id and POST /items/:id/reset. `renamed`: the name or source changed. */
+export interface ItemWriteResult {
+  item: Item;
+  renamed?: RenameResult;
+}
+
 export interface ItemResolveRequest {
   refs: ItemRef[];
 }

@@ -3,6 +3,7 @@ import { PC_HIT_DICE } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { PC_SKILL_ABILITIES } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { checkPcCatalogResource, checkPcSpellcasting } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import { validateCampaignsInput, validatePlacement, validateVisibilityInput } from "shared/domain/compendiumScope.js";
+import type { OptionRef, OptionResolveRequest } from "shared/domain/dnd5e/references.js";
 import type { WriteIssue, WriteValidation } from "shared/domain/writeValidation.js";
 import {
   PC_CATALOG_KINDS, type PcCatalogCampaigns, type PcCatalogChoiceInput, type PcCatalogCreateInput, type PcCatalogDuplicateInput, type PcCatalogMetadata,
@@ -211,6 +212,16 @@ export const validatePcCatalogOption = (value: unknown): WriteValidation<PcCatal
 export function validatePcCatalogDuplicate(value: unknown): WriteValidation<PcCatalogDuplicateInput> {
   const error = duplicateShape(value, "");
   return error ? { ok: false, issues: [error] } : { ok: true, value: value as PcCatalogDuplicateInput };
+}
+
+const resolveShape = object<OptionResolveRequest>({
+  refs: list(object<OptionRef>({ name: text(PC_CATALOG_LIMITS.name), source: optional(text(PC_CATALOG_LIMITS.source)), kind: optional(oneOf(...PC_CATALOG_KINDS)) })),
+});
+
+/** At most OPTION_RESOLVE_LIMIT references, the limit of every list here. */
+export function validateOptionResolve(value: unknown): WriteValidation<OptionResolveRequest> {
+  const error = resolveShape(value, "");
+  return error ? { ok: false, issues: [error] } : { ok: true, value: value as OptionResolveRequest };
 }
 
 export function validatePcCatalogVisibility(value: unknown): WriteValidation<PcCatalogVisibilityInput> {

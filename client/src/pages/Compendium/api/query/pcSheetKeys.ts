@@ -1,4 +1,5 @@
 import type { PcCatalogQuery } from "shared/DTO/pcCatalog/types.js";
+import type { ReferenceVisitKey } from "../../hooks/ReferenceVisit.js";
 import { ITEM_KEYS, type ItemViewer } from "./itemKeys.js";
 
 export const PC_SHEET_KEYS = {
@@ -14,5 +15,11 @@ export const PC_CATALOG_KEYS = {
   list: (viewer: ItemViewer, query: Omit<PcCatalogQuery, "campaignId">) =>
     [...PC_CATALOG_KEYS.viewer(viewer), "list", query] as const,
   detail: (viewer: ItemViewer, id: number) => [...PC_CATALOG_KEYS.viewer(viewer), "detail", id] as const,
+  /** One batch of a text's {@option} references, for one visit. */
+  resolve: (viewer: ItemViewer, visit: ReferenceVisitKey, refs: readonly string[]) =>
+    [...PC_CATALOG_KEYS.viewer(viewer), "resolve", visit, refs] as const,
+  /** The option a link preview shows, for one visit. */
+  preview: (viewer: ItemViewer, visit: ReferenceVisitKey, id: number) =>
+    [...PC_CATALOG_KEYS.viewer(viewer), "preview", visit, id] as const,
   none: () => [...PC_CATALOG_KEYS.all, "none"] as const,
 };

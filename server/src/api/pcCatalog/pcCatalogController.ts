@@ -2,7 +2,7 @@ import type { NextFunction, Request, Response } from "express";
 import { PC_CATALOG_KINDS, PC_CATALOG_ORIGINS } from "shared/DTO/pcCatalog/types.js";
 import {
   PC_CATALOG_LIMITS, validatePcCatalogCampaigns, validatePcCatalogCreate, validatePcCatalogDuplicate, validatePcCatalogOption,
-  validatePcCatalogVisibility,
+  validateOptionResolve, validatePcCatalogVisibility,
 } from "shared/DTO/pcCatalog/validation.js";
 import type { WriteValidation } from "shared/domain/writeValidation.js";
 import { ValidationError } from "src/api/HttpErrors.js";
@@ -11,7 +11,7 @@ import pcCatalogService from "./pcCatalogService.js";
 import type { PcCatalogListQuery } from "./types.js";
 
 const limits = PC_CATALOG_LIMITS;
-const listKeys = ["campaignId", "q", "kind", "source", "edition", "family", "parentId", "level", "origin", "limit", "offset"];
+const listKeys = ["campaignId", "q", "match", "kind", "source", "edition", "family", "parentId", "level", "origin", "limit", "offset"];
 
 function whole(value: unknown, field: string, min: number, max: number): number | undefined {
   if (value === undefined) return undefined;
@@ -52,6 +52,7 @@ function idOf(req: Request): number {
 function readListQuery({ query }: Request): PcCatalogListQuery {
   return {
     q: text(query.q, "q", limits.query),
+    match: oneOf(query.match, "match", ["name"] as const),
     kind: oneOf(query.kind, "kind", PC_CATALOG_KINDS),
     source: text(query.source, "source", limits.source),
     edition: oneOf(query.edition, "edition", ["2014", "2024"] as const),
@@ -79,6 +80,19 @@ async function listOptions(req: Request, res: Response, next: NextFunction) {
 async function getOption(req: Request, res: Response, next: NextFunction) {
   try {
     res.json(await pcCatalogService.getOption(await viewer(req), idOf(req)));
+  } catch (error) { next(error); }
+}
+
+async function getUsage(req: Request, res: Response, next: NextFunction) {
+  try {
+    res.json(await pcCatalogService.getUsage(await viewer(req), idOf(req)));
+  } catch (error) { next(error); }
+}
+
+async function resolveOptions(req: Request, res: Response, next: NextFunction) {
+  try {
+    const scope = await viewer(req);
+    res.json(await pcCatalogService.resolveOptions(scope, checked(validateOptionResolve(req.body)).refs));
   } catch (error) { next(error); }
 }
 
@@ -145,5 +159,5 @@ async function setCampaigns(req: Request, res: Response, next: NextFunction) {
 }
 
 export default {
-  listOptions, getOption, createOption, replaceOption, getOfficial, resetOption, duplicateOption, deleteOption, setVisibility, getCampaigns, setCampaigns,
+  listOptions, resolveOptions, getOption, getUsage, createOption, replaceOption, getOfficial, resetOption, duplicateOption, deleteOption, setVisibility, getCampaigns, setCampaigns,
 };

@@ -108,6 +108,8 @@ describe("PC option discovery and administration", () => {
     expect(await list(member, { ...options, level: 17 })).toMatchObject({ total: 1, rows: [{ level: 17 }] });
     expect(await list(member, { campaignId: home.id, family: "EI", q: "known Warlock cantrips" }))
       .toMatchObject({ total: 1, rows: [{ kind: "optionalFeature", name: "Agonizing Blast" }] });
+    expect((await list(member, { campaignId: home.id, q: "known Warlock cantrips", match: "name" })).total).toBe(0);
+    expect((await list(member, { campaignId: home.id, q: "agonizing", match: "name" })).rows.map(row => row.name)).toEqual(["Agonizing Blast"]);
     const imported = await detail(member, fighter.id, home.id);
     expect(imported).toMatchObject({ source: "XPHB", page: 91, origin: "imported", metadata: { hitDie: { count: 1, faces: 10 } } });
     expect(JSON.stringify(imported)).not.toMatch(/placement|upstream|import_key|importRevision|fixture-revision|target_key|requires/i);
@@ -405,7 +407,7 @@ describe("PC option lifecycle", () => {
     const edited = (await replace(gm, fighter, { ...before.authoring!, name: "Weapon Master" }).expect(200)).body as PcCatalogOptionDetail;
     expect(edited).toEqual({
       ...before, name: "Weapon Master", origin: "edited", revision: before.revision! + 1,
-      authoring: { ...before.authoring, name: "Weapon Master" },
+      authoring: { ...before.authoring, name: "Weapon Master" }, renamed: expect.objectContaining({ total: 0 }),
     });
     expect(await links(fighter)).toEqual(priorLinks);
     expect(await list(gm, { origin: "edited" })).toMatchObject({ total: 1, rows: [{ id: fighter, origin: "edited" }] });
@@ -435,7 +437,9 @@ describe("PC option lifecycle", () => {
     const priorLinks = await links(fighter);
     await replace(gm, fighter, { kind: "class", name: "Rebuilt", description: "Nothing left." }).expect(200);
     expect((await links(fighter)).every(link => link.target_id === null)).toBe(true);
-    expect((await reset(gm, fighter).expect(200)).body).toEqual({ ...before, revision: before.revision! + 2 });
+    expect((await reset(gm, fighter).expect(200)).body).toEqual({
+      ...before, revision: before.revision! + 2, renamed: expect.objectContaining({ total: 0 }),
+    });
     expect(await links(fighter)).toEqual(priorLinks);
   });
 

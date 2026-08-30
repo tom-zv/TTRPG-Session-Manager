@@ -1995,7 +1995,7 @@ describe("The { reference menu in an item description", () => {
     expect(description).not.toHaveAttribute("role");
     expect(description).not.toHaveAttribute("aria-expanded");
     expect(description).toHaveAttribute("aria-autocomplete", "list");
-    expect(options()).toEqual(["Spell", "Item"]);
+    expect(options()).toEqual(["Spell", "Item", "Option (class, feat, species…)", "Creature", "Condition"]);
     await user.keyboard("s fireb");
     await screen.findByRole("option", { name: "Fireball (PHB)" });
     // "fireb" names no spell exactly, so it is also offered as written (a homebrew name), last.
@@ -2173,7 +2173,7 @@ describe("The { reference menu in an item description", () => {
     expect(description).toHaveAttribute("aria-controls", screen.getByRole("listbox", { name: "References" }).id);
     expect(screen.getByRole("listbox", { name: "References" }).id).toBe(closedList.id);
     expect(status).toHaveTextContent("Reference menu open. Spell");
-    expect(options()).toEqual(["Spell", "Item"]);
+    expect(options()).toEqual(["Spell", "Item", "Option (class, feat, species…)", "Creature", "Condition"]);
     await user.keyboard("{ArrowDown}");
     const references = within(screen.getByRole("listbox", { name: "References" }));
     expect(description).toHaveAttribute("aria-activedescendant", references.getByRole("option", { name: "Item" }).id);

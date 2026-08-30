@@ -1,9 +1,10 @@
 import React, { useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
-import type { ItemSummary } from "shared/domain/dnd5e/item.js";
+import { formatReferenceTag } from "shared/domain/dnd5e/richText.js";
 import type { ItemViewer } from "../../../api/query/itemKeys.js";
 import { formatItemLink } from "../../items/itemFormat.js";
 import { useItemMatches } from "../../items/useItemMatches.js";
-import { useSpellMatches, type SpellMatch } from "../useSpellMatches.js";
+import { formatOptionMeta } from "../../pcSheet/features/optionKindConfig.js";
+import { useSpellMatches } from "../useSpellMatches.js";
 import {
   findReferenceRun,
   lockReferenceType,
@@ -12,17 +13,21 @@ import {
   type ReferenceType,
   type TextEdit,
 } from "./referenceTrigger.js";
+import { useConditionMatches, useCreatureMatches, useOptionMatches } from "./useRecordMatches.js";
 import styles from "./LiveFields.module.css";
 
 /** Rows shown at once; typing narrows them. */
 const MAX_ROWS = 8;
-const TYPE_LABELS: Record<ReferenceType, string> = { spell: "Spell", item: "Item" };
+const TYPE_LABELS: Record<ReferenceType, string> = {
+  spell: "Spell", item: "Item", option: "Option (class, feat, species…)", creature: "Creature", condition: "Condition",
+};
+/** Why a match cannot be picked: a tag names a record by name, source and kind only. */
+const SHARED_NAME = "several share this name";
 
 type Row =
   | { kind: "type"; type: ReferenceType; label: string }
-  | { kind: "spell"; spell: SpellMatch; label: string }
-  | { kind: "unknown"; name: string; label: string }
-  | { kind: "item"; item: ItemSummary; label: string; meta?: string }
+  /** Picking it writes the tag. */
+  | { kind: "tag"; tag: string; label: string; meta?: string }
   /** Holds the rows' place (searching, nothing found); never highlighted or picked. */
   | { kind: "status"; label: string };
 
@@ -31,7 +36,7 @@ type ReferenceMenuOptions = {
   /** Applies an edit the menu makes to the text (a locked type or a picked tag). */
   onEdit: (text: string) => void;
   areaRef: RefObject<HTMLTextAreaElement | null>;
-  /** The signed-in viewer for the item search; without one only spells are offered. */
+  /** The signed-in viewer for the record searches; without one only spells are offered. */
   viewer?: ItemViewer;
 };
 
@@ -58,6 +63,11 @@ export function useReferenceMenu({ text, onEdit, areaRef, viewer }: ReferenceMen
   const itemQuery = searching?.type === "item" ? searching.query.trim() : "";
   const spells = useSpellMatches(spellQuery, MAX_ROWS, { enabled: searching?.type === "spell" });
   const items = useItemMatches(viewer, itemQuery, { limit: MAX_ROWS });
+  const optionQuery = searching?.type === "option" ? searching.query.trim() : "";
+  const options = useOptionMatches(viewer, optionQuery, MAX_ROWS);
+  const creatureQuery = searching?.type === "creature" ? searching.query.trim() : "";
+  const creatures = useCreatureMatches(creatureQuery, MAX_ROWS);
+  const conditions = useConditionMatches(searching?.type === "condition" ? searching.query : "", MAX_ROWS, searching?.type === "condition");
 
   const rows: Row[] = [];
   if (run?.stage === "type") {
@@ -69,9 +79,9 @@ export function useReferenceMenu({ text, onEdit, areaRef, viewer }: ReferenceMen
       // A name the index does not know may still be meant (a homebrew spell): offer it as written.
       const unknown = spells.exact.length === 0;
       for (const spell of spells.matches.slice(0, unknown ? MAX_ROWS - 1 : MAX_ROWS)) {
-        rows.push({ kind: "spell", spell, label: `${spell.name} (${spell.source})` });
+        rows.push({ kind: "tag", tag: referenceTag("spell", spell.name, spell.source), label: `${spell.name} (${spell.source})` });
       }
-      if (unknown) rows.push({ kind: "unknown", name: spellQuery, label: `${spellQuery} (not in the spell index)` });
+      if (unknown) rows.push({ kind: "tag", tag: referenceTag("spell", spellQuery), label: `${spellQuery} (not in the spell index)` });
     }
   } else if (searching?.type === "item") {
     if (!itemQuery) rows.push({ kind: "status", label: "Type an item name" });
@@ -81,13 +91,43 @@ export function useReferenceMenu({ text, onEdit, areaRef, viewer }: ReferenceMen
     else {
       for (const item of items.items) {
         rows.push({
-          kind: "item",
-          item,
+          kind: "tag",
+          tag: referenceTag("item", item.name, item.source),
           label: `${item.name} (${item.source})`,
           // A specific names its base printing, so two printings never look alike.
           meta: item.family && item.base ? formatItemLink(item.base) : undefined,
         });
       }
+    }
+  } else if (searching?.type === "option") {
+    if (!optionQuery) rows.push({ kind: "status", label: "Type the name of a class, feat, species or feature" });
+    else if (options.status !== "ready") rows.push({ kind: "status", label: options.status === "failed" ? "The option search failed." : "Searching…" });
+    else if (options.matches.length === 0) rows.push({ kind: "status", label: "No options match." });
+    for (const { record: option, shared } of optionQuery && options.status === "ready" ? options.matches : []) {
+      const label = `${option.name} (${option.source})`;
+      rows.push(shared
+        ? { kind: "status", label: `${label}: ${SHARED_NAME}` }
+        : {
+          kind: "tag", label, meta: formatOptionMeta({ ...option, source: "" }),
+          tag: formatReferenceTag({ type: "option", name: option.name, source: option.source, kind: option.kind }),
+        });
+    }
+  } else if (searching?.type === "creature") {
+    if (!creatureQuery) rows.push({ kind: "status", label: "Type a creature name" });
+    else if (creatures.status !== "ready") rows.push({ kind: "status", label: creatures.status === "failed" ? "The creature search failed." : "Searching…" });
+    else if (creatures.matches.length === 0) rows.push({ kind: "status", label: "No creatures match." });
+    for (const { record: creature, shared } of creatures.status === "ready" ? creatures.matches : []) {
+      const label = creature.source ? `${creature.name} (${creature.source})` : creature.name;
+      rows.push(shared
+        ? { kind: "status", label: `${label}: ${SHARED_NAME}` }
+        : { kind: "tag", label, meta: creature.cr && `CR ${creature.cr}`, tag: referenceTag("creature", creature.name, creature.source) });
+    }
+  } else if (searching?.type === "condition") {
+    if (conditions.length === 0) rows.push({ kind: "status", label: "No conditions match." });
+    for (const term of conditions) {
+      // The tag stores the code; a custom label that differs from it is what readers see.
+      const display = term.label.toLowerCase() === term.code.toLowerCase() ? undefined : term.label;
+      rows.push({ kind: "tag", label: term.label, tag: formatReferenceTag({ type: "condition", name: term.code, display }) });
     }
   }
   // An unclosed run keeps the menu open even with no rows, so its keys never fall through to the field.
@@ -124,9 +164,7 @@ export function useReferenceMenu({ text, onEdit, areaRef, viewer }: ReferenceMen
     const row = rows[index];
     if (!run || !row) return;
     if (row.kind === "type") apply(lockReferenceType(text, run, row.type));
-    else if (row.kind === "spell") apply(replaceReferenceRun(text, run, referenceTag("spell", row.spell.name, row.spell.source)));
-    else if (row.kind === "unknown") apply(replaceReferenceRun(text, run, referenceTag("spell", row.name)));
-    else if (row.kind === "item") apply(replaceReferenceRun(text, run, referenceTag("item", row.item.name, row.item.source)));
+    else if (row.kind === "tag") apply(replaceReferenceRun(text, run, row.tag));
   };
 
   /** Reads the caret from the textarea; a selected range is no caret. */
@@ -220,7 +258,7 @@ export function useReferenceMenu({ text, onEdit, areaRef, viewer }: ReferenceMen
           }}
         >
           <span className={styles.referenceLabel}>{row.label}</span>
-          {row.kind === "item" && row.meta && <span className={styles.referenceMeta}>{row.meta}</span>}
+          {row.kind === "tag" && row.meta && <span className={styles.referenceMeta}>{row.meta}</span>}
         </li>
       ))}
     </ul>

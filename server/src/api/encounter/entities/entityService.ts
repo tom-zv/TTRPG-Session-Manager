@@ -21,6 +21,7 @@ import { corePool, withTransaction } from "src/db.js";
 import { lockTemplateAuthority } from "src/services/encounters/dnd5e/pcEncounterAuthority.js";
 import type { CompendiumCampaignsInput, CompendiumPlacement, CompendiumVisibilityInput } from "shared/domain/compendiumScope.js";
 import type { EntityVocabulary, UpdateEntityRequest } from "shared/domain/encounters/dnd5e/entityValidation.js";
+import type { RenameResult } from "shared/domain/dnd5e/references.js";
 import { vocabularyCodes } from "src/api/dnd5eLibrary/dnd5eLibraryService.js";
 import { findCampaigns } from "../items/itemModel.js";
 import {
@@ -359,10 +360,10 @@ async function updateEntity<T extends SystemType>(
   id: number,
   data: DnD5eEntityUpdateDB,
   viewer: EntityViewer
-): Promise<EntityDB<T>> {
+): Promise<{ entity: EntityDB<T>; renamed?: RenameResult }> {
   const result = await entityModel.updateEntity(system, id, data, viewer);
   if (result === "outOfScope") throw notFound();
-  return getEntityById(system, id);
+  return { entity: await getEntityById(system, id), ...result };
 }
 
 /** The upstream version of an imported entity, as the PUT body takes it. 409 for homebrew. */
@@ -374,11 +375,13 @@ async function getOfficialEntity<T extends SystemType>(system: T, id: number, vi
 }
 
 /** Restores the official version and clears `locally_edited`. 409 for homebrew. */
-async function resetEntity<T extends SystemType>(system: T, id: number, viewer: EntityViewer): Promise<EntityDB<T>> {
+async function resetEntity<T extends SystemType>(
+  system: T, id: number, viewer: EntityViewer
+): Promise<{ entity: EntityDB<T>; renamed?: RenameResult }> {
   const result = await entityModel.resetEntity(system, id, viewer);
   if (result === "outOfScope") throw notFound();
   if (result === "none") throw new ConflictError("This entity has no official version.");
-  return getEntityById(system, id);
+  return { entity: await getEntityById(system, id), ...result };
 }
 
 /** A homebrew copy of the entity (GM): hidden, listed for the read's campaign. Returns the new entity and its summary. */

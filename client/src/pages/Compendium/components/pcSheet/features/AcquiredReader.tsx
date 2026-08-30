@@ -9,9 +9,8 @@ import { CommandNote } from "../CommandNote.js";
 import { placeFeature, readerPlacement, type PlacementChange } from "./featurePlacement.js";
 import { Button } from "src/components/Button/Button.js";
 import { ActionMenu, type ActionMenuItem } from "../../ActionMenu/ActionMenu.js";
-import { useItemLinks } from "../../items/ItemLink.js";
+import { useTextLinks } from "../../RichText/useTextLinks.js";
 import { RichText } from "../../RichText/RichText.js";
-import { renderSpellLink } from "../../spells/SpellLink.js";
 import { usePcSheetAdapter } from "../adapter.js";
 import { usePcSheetFrameState } from "../PcSheetFrame.js";
 import { FeatureDetail, featureSourceLine } from "../play/FeaturePreview.js";
@@ -68,10 +67,8 @@ function TrainingSection() {
 }
 
 function LegacyRules({ feature }: { feature: PcFeature }) {
-  const renderItem = useItemLinks(feature.paragraphs);
-  return feature.paragraphs.map((text, index) => (
-    <RichText key={index} text={text} renderItem={renderItem} renderSpell={renderSpellLink} />
-  ));
+  const links = useTextLinks(feature.paragraphs);
+  return feature.paragraphs.map((text, index) => <RichText key={index} text={text} {...links} />);
 }
 
 function FullFeature({ feature, headingRef, onRemoved, onOpenParent }: {

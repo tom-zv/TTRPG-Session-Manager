@@ -19,6 +19,7 @@ import {
   type ItemMembersResult,
   type ItemOrigin,
   type ItemResolveResult,
+  type ItemWriteResult,
 } from "shared/domain/dnd5e/item.js";
 import {
   itemDbToDomain,
@@ -182,6 +183,15 @@ async function getItemById(req: Request, res: Response, next: NextFunction) {
   }
 }
 
+async function getItemUsage(req: Request, res: Response, next: NextFunction) {
+  try {
+    const viewer = await viewerOf(req);
+    res.status(200).json(await itemService.getItemUsage(readItemId(req), viewer));
+  } catch (err) {
+    next(err);
+  }
+}
+
 async function getItemMembers(req: Request, res: Response, next: NextFunction) {
   try {
     const viewer = await viewerOf(req);
@@ -243,8 +253,9 @@ async function updateItem(req: Request, res: Response, next: NextFunction) {
   try {
     const viewer = await viewerOf(req);
     const id = readItemId(req);
-    const item = await itemService.updateItem(id, await readItemInput(req), viewer);
-    res.status(200).json({ item: itemDbToDomain(item, viewer) });
+    const { renamed, ...item } = await itemService.updateItem(id, await readItemInput(req), viewer);
+    const result: ItemWriteResult = { item: itemDbToDomain(item, viewer), renamed };
+    res.status(200).json(result);
   } catch (err) {
     next(err);
   }
@@ -266,8 +277,9 @@ async function getOfficialItem(req: Request, res: Response, next: NextFunction) 
 async function resetItem(req: Request, res: Response, next: NextFunction) {
   try {
     const viewer = await viewerOf(req);
-    const item = await itemService.resetItem(readItemId(req), viewer);
-    res.status(200).json({ item: itemDbToDomain(item, viewer) });
+    const { renamed, ...item } = await itemService.resetItem(readItemId(req), viewer);
+    const result: ItemWriteResult = { item: itemDbToDomain(item, viewer), renamed };
+    res.status(200).json(result);
   } catch (err) {
     next(err);
   }
@@ -352,6 +364,7 @@ async function deleteItem(req: Request, res: Response, next: NextFunction) {
 export default {
   listItems,
   getItemById,
+  getItemUsage,
   getItemMembers,
   resolveItems,
   createItem,

@@ -1,0 +1,75 @@
+import React, { useContext } from "react";
+import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import type { DnD5eEntityDetails, DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.js";
+import DnD5eEntityApi from "src/pages/EncounterManager/api/dnd5e/entities/dnd5eEntityApi.js";
+import {
+  ABILITY_KEYS, ABILITY_LABELS, calcMod, capitalize, formatCreatureSummary, formatHp, formatSignedNumber, formatSpeeds, titleCase,
+} from "src/pages/EncounterManager/components/dnd5e/Shared/DnD5eEntityCard/DnD5eEntityCard.utils.js";
+import { entityTemplateQuery } from "src/pages/EncounterManager/services/dnd5e/entityTemplateLoader.js";
+import { ENTITY_CATALOG_KEYS } from "../../api/query/entityCatalogKeys.js";
+import type { ItemViewer } from "../../api/query/itemKeys.js";
+import { ReferenceVisit, type ReferenceVisitKey } from "../../hooks/ReferenceVisit.js";
+import { RecordPreview } from "./RecordPreview.js";
+import { ReferencePreview } from "./ReferencePreview.js";
+import styles from "./RecordPreview.module.css";
+
+type CreatureQuery = {
+  queryKey: readonly unknown[];
+  queryFn: (context: { signal: AbortSignal }) => Promise<DnD5eEntityDetails | null>;
+  staleTime: number;
+};
+
+/** A GM reads the template their writes keep current; a player the reference sheet, per visit. */
+const creatureQuery = (queryClient: QueryClient, viewer: ItemViewer, visit: ReferenceVisitKey, id: number): CreatureQuery =>
+  (viewer.isGm ? entityTemplateQuery(queryClient, id) : {
+    queryKey: ENTITY_CATALOG_KEYS.reference(viewer, id, visit),
+    queryFn: ({ signal }) => DnD5eEntityApi.getEntityById(id, viewer.campaignId, signal),
+    staleTime: Infinity,
+  });
+
+type CreatureLinkProps = { viewer: ItemViewer; creature: DnD5eEntitySummary; children: React.ReactNode };
+
+/** A creature mention with a preview (see ReferencePreview). */
+export const CreatureLink: React.FC<CreatureLinkProps> = ({ viewer, creature, children }) => {
+  const queryClient = useQueryClient();
+  const visit = useContext(ReferenceVisit);
+  const query = creatureQuery(queryClient, viewer, visit, creature.templateId);
+  return (
+    <ReferencePreview
+      label={creature.name}
+      closeLabel="Close creature preview"
+      prefetch={() => void queryClient.prefetchQuery(query)}
+      preview={<CreaturePreview query={query} creature={creature} />}
+    >
+      {children}
+    </ReferencePreview>
+  );
+};
+
+/** The stat line only; the whole stat block is on the creature's page. */
+const CreaturePreview: React.FC<{ query: CreatureQuery; creature: DnD5eEntitySummary }> = ({ query: options, creature }) => {
+  const query = useQuery(options);
+  const entity = query.data;
+  return (
+    <RecordPreview
+      noun="creature"
+      section="entities"
+      id={creature.templateId}
+      name={entity?.name ?? creature.name}
+      subtitle={entity ? formatCreatureSummary(entity) : `${capitalize(creature.size)} ${titleCase(creature.creatureType || creature.role)}`}
+      source={entity?.source ?? creature.source}
+      hidden={creature.gm?.hidden}
+      query={query}
+    >
+      {entity && (
+        <>
+          <p className={styles.facts}><strong>AC</strong> {entity.ac} · <strong>HP</strong> {formatHp(entity)}{entity.cr && <> · <strong>CR</strong> {entity.cr}</>}</p>
+          <p className={styles.facts}><strong>Speed</strong> {formatSpeeds(entity.speeds)}</p>
+          <p className={styles.facts}>
+            {ABILITY_KEYS.map(ability => `${ABILITY_LABELS[ability]} ${formatSignedNumber(calcMod(entity.abilityScores[ability]))}`).join(" · ")}
+          </p>
+        </>
+      )}
+    </RecordPreview>
+  );
+};

@@ -13,4 +13,6 @@ export const ENTITY_CATALOG_KEYS = {
   index: (viewer: ItemViewer, visit: ReferenceVisitKey) => [...ENTITY_CATALOG_KEYS.viewer(viewer), "index", visit] as const,
   reference: (viewer: ItemViewer, id: number, visit: ReferenceVisitKey) =>
     [...ENTITY_CATALOG_KEYS.viewer(viewer), "reference", id, visit] as const,
+  /** The list a text's {@creature} links are matched against; dropped when no text shows one. */
+  links: (viewer: ItemViewer, visit: ReferenceVisitKey) => [...ENTITY_CATALOG_KEYS.viewer(viewer), "links", visit] as const,
 };

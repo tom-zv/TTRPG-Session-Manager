@@ -1,60 +1,104 @@
 import type { PoolConnection, RowDataPacket } from "mysql2/promise";
 import type { PcBuild } from "shared/DTO/pcSheets/types.js";
+import type { PcCatalogKind } from "shared/DTO/pcCatalog/types.js";
 import type { ItemEffect } from "shared/domain/dnd5e/item.js";
-import { spellKey, type SpellRef, type SpellRenameResult } from "shared/domain/dnd5e/spell.js";
+import type { RenameResult } from "shared/domain/dnd5e/references.js";
+import { fitsReferenceTag } from "shared/domain/dnd5e/richText.js";
+import { spellKey, type SpellRef } from "shared/domain/dnd5e/spell.js";
 import { fetchSpellRefIndex } from "src/api/encounter/spells/spellModel.js";
 
 // Repairs the references to a renamed catalog record: the {@tag name|source} text of the four
 // Compendium families, and the names stored next to a spell's id. `official` columns keep the
 // upstream text, and a repair does not mark a record as edited.
 
-interface RecordName {
+export interface RecordName {
   name: string;
   source: string;
+  /** Options only. */
+  kind?: PcCatalogKind;
 }
 
-/** A catalog record before and after a rename or a source change, and how references without a source follow it. */
-export interface RenamedRecord {
-  tag: "spell";
-  from: RecordName;
-  to: RecordName;
-  /**
-   * The old name belongs to this record alone, so a reference without a source means it. Otherwise
-   * such a reference stays, and resolves to the record that still has the name.
-   */
-  followUnsourced: boolean;
-  /** Another record has the new name, so a repaired reference without a source gets one. */
-  qualifyUnsourced: boolean;
+/** A reference as its author wrote it. A part left out fits any record with the name. */
+interface NameReference {
+  name: string;
+  source?: string;
+  kind?: string;
 }
+
+/** A catalog record before and after a rename or a source change, and how incomplete references follow it. */
+export type RenamedRecord = { from: RecordName; to: RecordName } & (
+  | {
+    tag: "spell";
+    /**
+     * The old name belongs to this record alone, so a reference without a source means it. Otherwise
+     * such a reference stays, and resolves to the record that still has the name.
+     */
+    followUnsourced: boolean;
+    /** Another record has the new name, so a repaired reference without a source gets one. */
+    qualifyUnsourced: boolean;
+  }
+  | {
+    tag: "item" | "option" | "creature";
+    /** Other live records with the old or the new name: these families allow the same name and source twice. */
+    others: RecordName[];
+  }
+);
 
 const TAG_PATTERN = /\{@(\w+) ([^{}]*)\}/g;
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+const fits = (reference: NameReference, record: RecordName) => same(reference.name, record.name)
+  && (!reference.source || same(reference.source, record.source)) && (!reference.kind || reference.kind === record.kind);
+
+/** Whether the reference means the record under its old name, and no other record. */
+export function means(reference: NameReference, record: RenamedRecord): boolean {
+  if (!fits(reference, record.from)) return false;
+  return record.tag === "spell"
+    ? Boolean(reference.source) || record.followUnsourced
+    : !record.others.some(other => fits(reference, other));
+}
 
 /** The reference under its new name, or the same object when it does not mean the record. `linked`: it holds the record's id. */
-export function renameReference<T extends { name: string; source?: string }>(reference: T, record: RenamedRecord, linked = false): T {
+export function renameReference<T extends NameReference>(reference: T, record: RenamedRecord, linked = false): T {
   const { from, to } = record;
-  const named = same(reference.name, from.name);
-  if (!linked && (!named || (reference.source ? !same(reference.source, from.source) : !record.followUnsourced))) return reference;
+  if (!linked && !means(reference, record)) return reference;
   // A linked reference may use an alias or the player's own label, which stays.
+  const named = same(reference.name, from.name);
   const name = named ? to.name : reference.name;
-  const source = reference.source || (named && record.qualifyUnsourced) ? to.source : reference.source;
-  return name === reference.name && source === reference.source ? reference : { ...reference, name, source };
+  const kind = reference.kind && to.kind;
+  const qualify = named && (record.tag === "spell"
+    ? record.qualifyUnsourced
+    : record.others.some(other => fits({ name, source: reference.source && to.source, kind }, other)));
+  const source = reference.source || qualify ? to.source : reference.source;
+  const next = { name, source, ...(kind || qualify && to.kind ? { kind: to.kind } : {}) };
+  return name === reference.name && source === reference.source && next.kind === reference.kind ? reference : { ...reference, ...next };
 }
 
 /** Rewrites the tags that mean the record. Display text stays, unless it only repeated the old name. */
 export function renameTags(text: string, record: RenamedRecord): string {
-  // Such a name cannot be written in a tag.
-  if (/[{}|]/.test(record.to.name + record.to.source)) return text;
+  if (!fitsReferenceTag(record.to.name + record.to.source)) return text;
   return text.replace(TAG_PATTERN, (match, tag: string, body: string) => {
     if (tag.toLowerCase() !== record.tag) return match;
-    const [name, source = "", display = "", ...rest] = body.split("|").map(part => part.trim());
-    const reference = { name, source };
+    const reference = tagReference(record, body);
     const renamed = renameReference(reference, record);
     if (renamed === reference) return match;
-    const parts = [renamed.name, renamed.source, same(display, name) ? "" : display, ...rest];
-    while (parts.at(-1) === "") parts.pop();
-    return `{@${tag} ${parts.join("|")}}`;
+    const { name, source, kind, display, rest } = renamed;
+    const parts = [name, source, ...(record.tag === "option" ? [kind] : []), same(display, reference.name) ? "" : display, ...rest];
+    while (!parts.at(-1)) parts.pop();
+    return `{@${tag} ${parts.map(part => part ?? "").join("|")}}`;
   });
+}
+
+/** The parts of a tag: an {@option} has its kind before the display text. */
+function tagReference(record: RenamedRecord, body: string) {
+  const [name, source = "", ...more] = body.split("|").map(part => part.trim());
+  const kind = record.tag === "option" ? more.shift() || undefined : undefined;
+  const [display = "", ...rest] = more;
+  return { name, source, kind, display, rest };
+}
+
+/** Whether a tag in the text means the record (`from`). */
+export function mentions(text: string, record: RenamedRecord): boolean {
+  return [...text.matchAll(TAG_PATTERN)].some(([, tag, body]) => tag.toLowerCase() === record.tag && means(tagReference(record, body), record));
 }
 
 /** renameTags on every string of a JSON value. */
@@ -65,7 +109,7 @@ function renameTagsIn<T>(value: T, record: RenamedRecord): T {
   return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, renameTagsIn(entry as unknown, record)])) as T;
 }
 
-interface ReferencingIds {
+export interface ReferencingIds {
   entities: Set<number>;
   items: Set<number>;
   options: Set<number>;
@@ -94,12 +138,17 @@ async function readIds(connection: PoolConnection, sql: string, values: unknown[
   return rows.map(row => row.id);
 }
 
-/** Records that may hold such a reference. Takes no locks; the repair checks each one again. */
-async function findCandidates(connection: PoolConnection, record: RenamedRecord): Promise<ReferencingIds> {
+/** A soft-deleted entity keeps its text as it is. */
+async function liveEntities(connection: PoolConnection, ids: number[]): Promise<Set<number>> {
+  return new Set(ids.length > 0 ? await readIds(connection, "SELECT id FROM dnd5e.entities WHERE id IN (?) AND deleted_at IS NULL", [ids]) : []);
+}
+
+/** Live records that may hold such a reference. Takes no locks; the caller checks each one again. */
+export async function findCandidates(connection: PoolConnection, record: RenamedRecord): Promise<ReferencingIds> {
   const text = tagPattern(record);
   const json = jsonPattern(record.from.name);
   return {
-    entities: new Set(await readIds(connection, [
+    entities: await liveEntities(connection, await readIds(connection, [
       ...ENTITY_TEXTS.map(({ from, owner }) => `SELECT ${owner} AS id FROM ${from} WHERE t.description LIKE ?`),
       `SELECT id FROM dnd5e.entities WHERE ${jsonText("legendary_header")} LIKE ?`,
     ].join(" UNION "), [...ENTITY_TEXTS.map(() => text), json])),
@@ -127,10 +176,24 @@ async function lockCandidates(connection: PoolConnection, ids: ReferencingIds): 
   }
 }
 
+type ItemSpellDetails = { spells?: SpellRef[]; effects?: ItemEffect[] };
+
+/** An item's spell list and spell effects after a spell's rename. One that holds another spell's id stays. */
+function renameItemSpells({ spells, effects }: ItemSpellDetails, spellId: number, record: RenamedRecord): ItemSpellDetails {
+  const rename = <T extends SpellRef>(spell: T): T =>
+    spell.spellId === undefined || spell.spellId === spellId ? renameReference(spell, record, spell.spellId === spellId) : spell;
+  return {
+    ...(spells ? { spells: spells.map(rename) } : {}),
+    ...(effects ? { effects: effects.map(effect => effect.kind === "spell" ? rename(effect) : effect) } : {}),
+  };
+}
+
 const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 /** Rewrites the locked candidates' text and structured names, and returns the records that changed. */
-async function repairCandidates(connection: PoolConnection, ids: ReferencingIds, record: RenamedRecord): Promise<ReferencingIds> {
+async function repairCandidates(
+  connection: PoolConnection, ids: ReferencingIds, recordId: number, record: RenamedRecord,
+): Promise<ReferencingIds> {
   const touched: ReferencingIds = { entities: new Set(), items: new Set(), options: new Set(), spells: new Set() };
   if (ids.entities.size > 0) {
     for (const { table, from, owner } of ENTITY_TEXTS) {
@@ -156,15 +219,14 @@ async function repairCandidates(connection: PoolConnection, ids: ReferencingIds,
     }
   }
   if (ids.items.size > 0) {
-    const [rows] = await connection.query<Array<RowDataPacket & { id: number; details: { description?: string; spells?: SpellRef[]; effects?: ItemEffect[] } }>>(
+    const [rows] = await connection.query<Array<RowDataPacket & { id: number; details: ItemSpellDetails & { description?: string } }>>(
       "SELECT id, details FROM dnd5e.items WHERE id IN (?) FOR UPDATE", [[...ids.items]],
     );
     for (const { id, details } of rows) {
       const next = {
         ...details,
         ...(details.description ? { description: renameTags(details.description, record) } : {}),
-        ...(details.spells ? { spells: details.spells.map(spell => renameReference(spell, record)) } : {}),
-        ...(details.effects ? { effects: details.effects.map(effect => effect.kind === "spell" ? renameReference(effect, record) : effect) } : {}),
+        ...(record.tag === "spell" ? renameItemSpells(details, recordId, record) : {}),
       };
       if (sameJson(next, details)) continue;
       await connection.execute("UPDATE dnd5e.items SET details = ? WHERE id = ?", [JSON.stringify(next), id]);
@@ -173,12 +235,13 @@ async function repairCandidates(connection: PoolConnection, ids: ReferencingIds,
   }
   if (ids.options.size > 0) {
     const [rows] = await connection.query<Array<RowDataPacket & {
-      id: number; search_text: string; content: { metadata?: { spellSuggestions?: Array<{ name: string; source: string }> } };
+      id: number; search_text: string; content: { metadata?: Partial<Record<"spellSuggestions" | "equipmentSuggestions", Array<{ name: string; source: string }>>> };
     }>>("SELECT id, search_text, content FROM dnd5e.pc_catalog_options WHERE id IN (?) FOR UPDATE", [[...ids.options]]);
     for (const { id, search_text, content } of rows) {
       const next = renameTagsIn(content, record);
-      const suggestions = next.metadata?.spellSuggestions;
-      if (next.metadata && suggestions) next.metadata.spellSuggestions = suggestions.map(spell => renameReference(spell, record));
+      const list = record.tag === "spell" ? "spellSuggestions" as const : record.tag === "item" ? "equipmentSuggestions" as const : null;
+      const suggestions = list && next.metadata?.[list];
+      if (next.metadata && suggestions) next.metadata[list] = suggestions.map(suggestion => renameReference(suggestion, record));
       if (sameJson(next, content)) continue;
       await connection.execute(
         "UPDATE dnd5e.pc_catalog_options SET content = ?, search_text = ?, revision = revision + 1 WHERE id = ?",
@@ -260,11 +323,11 @@ export async function planSpellRename(
 const isDeadlock = (error: unknown): boolean =>
   typeof error === "object" && error !== null && "code" in error && error.code === "ER_LOCK_DEADLOCK";
 
-/** The spell changed between the read that planned a rename and its lock. */
+/** The record changed between the read that planned a rename and its lock. */
 export class StaleRename extends Error {}
 
 /** A write that also locks other records, retried on a deadlock. */
-export async function retrySpellWrite<T>(write: () => Promise<T>): Promise<T> {
+export async function retryRename<T>(write: () => Promise<T>): Promise<T> {
   for (let attempt = 1; ; attempt += 1) {
     try {
       return await write();
@@ -274,10 +337,22 @@ export async function retrySpellWrite<T>(write: () => Promise<T>): Promise<T> {
   }
 }
 
-export interface SpellRename {
-  counts: SpellRenameResult;
+export interface RenameRepair {
+  counts: RenameResult;
   /** Characters whose sheet changed; signal them after the commit. */
   characterIds: number[];
+}
+
+/** The counts of a repair. The saved text is the GM's: a record that mentions itself is not another record. */
+function countRepair(touched: ReferencingIds, characterIds: number[] = []): RenameRepair {
+  const { entities, items, spells, options } = touched;
+  return {
+    characterIds,
+    counts: {
+      entities: entities.size, items: items.size, spells: spells.size, options: options.size, characters: characterIds.length,
+      total: new Set([...entities, ...characterIds]).size + items.size + spells.size + options.size,
+    },
+  };
 }
 
 /**
@@ -286,31 +361,76 @@ export interface SpellRename {
  */
 export async function prepareSpellRename(
   connection: PoolConnection, spellId: number, record: RenamedRecord,
-): Promise<() => Promise<SpellRename>> {
+): Promise<() => Promise<RenameRepair>> {
   const ids = await findCandidates(connection, record);
-  for (const id of await readIds(connection,
+  const holders = await readIds(connection,
     `SELECT sc.entity_id AS id FROM dnd5e.entity_spells es JOIN dnd5e.entity_spellcasting sc ON sc.id = es.spellcasting_id
        WHERE es.spell_id = ? OR (es.spell_id IS NULL AND es.spell_name = ?)
      UNION SELECT entity_id FROM dnd5e.pc_sheets
        WHERE JSON_CONTAINS(build->'$.spellSources[*].spells[*].spellId', CAST(? AS JSON))`,
     [spellId, record.from.name, String(spellId)],
-  )) ids.entities.add(id);
+  );
+  for (const id of await liveEntities(connection, holders)) ids.entities.add(id);
   ids.spells.add(spellId);
   await lockCandidates(connection, ids);
 
   return async () => {
-    const touched = await repairCandidates(connection, ids, record);
+    const touched = await repairCandidates(connection, ids, spellId, record);
     for (const id of await repairEntitySpells(connection, ids.entities, spellId, record)) touched.entities.add(id);
     const characterIds = await repairSheetSpells(connection, ids.entities, spellId, record);
-    // The saved text is the GM's; a spell that mentions itself is not another record.
     touched.spells.delete(spellId);
-    const { entities, items, spells, options } = touched;
-    return {
-      characterIds,
-      counts: {
-        entities: entities.size, items: items.size, spells: spells.size, options: options.size, characters: characterIds.length,
-        total: new Set([...entities, ...characterIds]).size + items.size + spells.size + options.size,
-      },
-    };
+    return countRepair(touched, characterIds);
   };
 }
+
+const NAMED_FAMILIES = {
+  item: {
+    family: "items",
+    sql: `SELECT i.name, i.source FROM dnd5e.items i LEFT JOIN dnd5e.items f ON f.id = i.family_id
+      WHERE i.name IN (?) AND i.id <> ? AND i.deleted_at IS NULL AND f.deleted_at IS NULL`,
+  },
+  option: {
+    family: "options",
+    sql: "SELECT name, source, kind FROM dnd5e.pc_catalog_options WHERE name IN (?) AND id <> ? AND deleted_at IS NULL",
+  },
+  // A player character is not a link target.
+  creature: {
+    family: "entities",
+    sql: `SELECT c.name, COALESCE(e.source, '') AS source FROM core.entities c JOIN dnd5e.entities e ON e.id = c.id
+      WHERE c.name IN (?) AND c.id <> ? AND e.role <> 'pc' AND e.deleted_at IS NULL`,
+  },
+} as const satisfies Record<string, { family: keyof ReferencingIds; sql: string }>;
+
+type NamedTag = keyof typeof NAMED_FAMILIES;
+
+/** An item, option or creature as references name it, and the other records such a name may mean. */
+export async function readNamedRecord(
+  connection: PoolConnection, tag: NamedTag, id: number, from: RecordName, to: RecordName = from,
+): Promise<RenamedRecord> {
+  const [others] = await connection.query<Array<RowDataPacket & RecordName>>(NAMED_FAMILIES[tag].sql, [[from.name, to.name], id]);
+  return { tag, from, to, others };
+}
+
+/**
+ * For an item, option or creature about to be saved as `to`: locks it and every record that may refer
+ * to it, and returns the repair to run after the save. Null when its name, source and kind stay
+ * (letter case aside). Call it before locking the record, and throw StaleRename if the locked record
+ * is no longer `from`.
+ */
+export async function prepareRename(
+  connection: PoolConnection, tag: NamedTag, id: number, from: RecordName, to: RecordName,
+): Promise<(() => Promise<RenameRepair>) | null> {
+  if (sameRecord(from, to)) return null;
+  const { family } = NAMED_FAMILIES[tag];
+  const record = await readNamedRecord(connection, tag, id, from, to);
+  const ids = await findCandidates(connection, record);
+  ids[family].add(id);
+  await lockCandidates(connection, ids);
+  return async () => {
+    const touched = await repairCandidates(connection, ids, id, record);
+    touched[family].delete(id);
+    return countRepair(touched);
+  };
+}
+
+export const sameRecord = (a: RecordName, b: RecordName): boolean => same(a.name, b.name) && same(a.source, b.source) && a.kind === b.kind;

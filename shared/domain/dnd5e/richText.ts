@@ -1,7 +1,12 @@
-// Text format for spell, item and monster descriptions.
+import { PC_CATALOG_KINDS, type PcCatalogKind } from "../../DTO/pcCatalog/types.js";
+
+// Text format for spell, item, option and monster descriptions.
 //
-// Inline: plain text plus references, {@spell Name}, {@spell Name|SRC} or {@spell Name|SRC|display text},
-// and {@item ...} in the same form. Other {@tag}s read as their display text.
+// Inline: plain text plus references:
+//   {@spell Name}, {@spell Name|SRC} or {@spell Name|SRC|display text}
+//   {@item ...}, {@creature ...} and {@condition code} in the same form
+//   {@option Name|SRC|kind|display text}, where the kind is a PcCatalogKind (or left out)
+// Other {@tag}s, and an {@option} with an unknown kind, read as their display text.
 // Blocks (spell descriptions): blocks are separated by a blank line.
 //   **Lead-in.** Rest of the paragraph.
 //   - list item            (every line of the block starts with "- ")
@@ -18,7 +23,11 @@ interface Reference {
 export type InlineToken =
   | { type: "text"; text: string }
   | ({ type: "spell" } & Reference)
-  | ({ type: "item" } & Reference);
+  | ({ type: "item" } & Reference)
+  | ({ type: "creature" } & Reference)
+  /** The name is a code of the `condition` vocabulary. */
+  | ({ type: "condition" } & Reference)
+  | ({ type: "option"; kind?: PcCatalogKind } & Reference);
 
 export type ReferenceToken = Exclude<InlineToken, { type: "text" }>;
 
@@ -33,7 +42,7 @@ export type RichTextBlock =
   | { type: "table"; caption?: string; header: string[]; rows: string[][] };
 
 // Tags the renderer turns into components. Others render as their display text.
-const KEPT_TAGS = new Set<ReferenceToken["type"]>(["spell", "item"]);
+const KEPT_TAGS = new Set<ReferenceToken["type"]>(["spell", "item", "creature", "condition", "option"]);
 const isKeptTag = (tag: string): tag is ReferenceToken["type"] => KEPT_TAGS.has(tag as ReferenceToken["type"]);
 const TAG_PATTERN = /\{@(\w+)(?: ([^{}]*))?\}/g;
 
@@ -52,14 +61,18 @@ export function parseInlineTags(text: string): InlineToken[] {
     last = match.index + match[0].length;
 
     const tag = match[1].toLowerCase();
-    const [first = "", second = "", third = ""] = (match[2] ?? "").split("|").map(part => part.trim());
-    if (isKeptTag(tag) && first) {
-      tokens.push({
-        type: tag,
-        name: first,
-        ...(second ? { source: second } : {}),
-        ...(third && third !== first ? { display: third } : {}),
-      });
+    const [first = "", second = "", third = "", fourth = ""] = (match[2] ?? "").split("|").map(part => part.trim());
+    const kind = PC_CATALOG_KINDS.find(known => known === third);
+    const display = tag === "option" ? fourth : third;
+    const reference = {
+      name: first,
+      ...(second ? { source: second } : {}),
+      ...(display && display !== first ? { display } : {}),
+    };
+    if (tag === "option" && first && (kind || !third)) {
+      tokens.push({ type: "option", ...reference, ...(kind ? { kind } : {}) });
+    } else if (isKeptTag(tag) && tag !== "option" && first) {
+      tokens.push({ type: tag, ...reference });
     } else {
       pushText(third || first);
     }
@@ -67,6 +80,16 @@ export function parseInlineTags(text: string): InlineToken[] {
   pushText(text.slice(last));
   return tokens;
 }
+
+/** The tag that parses back to `token`. */
+export function formatReferenceTag(token: ReferenceToken): string {
+  const parts = [token.name, token.source, ...(token.type === "option" ? [token.kind] : []), token.display];
+  while (!parts.at(-1)) parts.pop();
+  return `{@${token.type} ${parts.map(part => part ?? "").join("|")}}`;
+}
+
+/** Whether a tag can hold the text; `{`, `}` and `|` are the format's own. */
+export const fitsReferenceTag = (text: string): boolean => !/[{}|]/.test(text);
 
 export const inlineTokenText = (token: InlineToken): string =>
   token.type === "text" ? token.text : token.display ?? token.name;

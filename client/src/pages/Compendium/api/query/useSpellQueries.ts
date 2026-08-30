@@ -1,7 +1,7 @@
 import { useContext } from "react";
 import { queryOptions, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { CompendiumCampaigns, CompendiumPlacement } from "shared/domain/compendiumScope.js";
-import type { Spell, SpellCasterScope, SpellDuplicateInput, SpellWriteResult, SpellInput, SpellVisibilityInput } from "shared/domain/dnd5e/spell.js";
+import type { Spell, SpellUsageScope, SpellDuplicateInput, SpellWriteResult, SpellInput, SpellVisibilityInput } from "shared/domain/dnd5e/spell.js";
 import { ReferenceVisit, type ReferenceVisitKey } from "../../hooks/ReferenceVisit.js";
 import { useItemViewer } from "../../hooks/useItemViewer.js";
 import { SpellApi } from "../spellApi.js";
@@ -63,7 +63,7 @@ export function usePrefetchSpell() {
   };
 }
 
-export function useSpellCasters(id: number | null, options: { enabled?: boolean; scope?: SpellCasterScope } = {}) {
+export function useSpellCasters(id: number | null, options: { enabled?: boolean; scope?: SpellUsageScope } = {}) {
   const viewer = useItemViewer();
   const scope = options.scope ?? "campaign";
   return useQuery({

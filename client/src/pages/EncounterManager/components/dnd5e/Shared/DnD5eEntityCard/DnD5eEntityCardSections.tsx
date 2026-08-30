@@ -24,13 +24,16 @@ import {
   titleCase,
 } from "./DnD5eEntityCard.utils.js";
 import styles from "./DnD5eEntityCard.module.css";
-// Monster text keeps {@spell} and {@item} tags; they render as links with a preview.
-import { RichText, type ItemTokenRenderer, type SpellTokenRenderer } from "src/pages/Compendium/components/RichText/RichText.js";
+// Monster text keeps its reference tags ({@spell}, {@item}, …); they render as links with a preview.
+import { RichText, type ItemTokenRenderer, type ReferenceTokenRenderer, type SpellTokenRenderer } from "src/pages/Compendium/components/RichText/RichText.js";
+import { useReferenceLinks } from "src/pages/Compendium/components/RichText/ReferenceLinks.js";
 import { SpellLink, renderSpellLink } from "src/pages/Compendium/components/spells/SpellLink.js";
 import { useItemLinks } from "src/pages/Compendium/components/items/ItemLink.js";
 
 // The item links of the sections being shown, resolved once for all their text.
 export const ItemLinks = createContext<ItemTokenRenderer | undefined>(undefined);
+// Likewise their option, creature and condition links.
+export const ReferenceLinks = createContext<ReferenceTokenRenderer | undefined>(undefined);
 // How spell mentions and spell lists render. Without a renderer they are plain text, as the
 // Compendium's edit mode needs, where a click on the text means edit.
 export const SpellLinks = createContext<SpellTokenRenderer | undefined>(renderSpellLink);
@@ -116,13 +119,17 @@ export const EntityEntrySections: React.FC<EntityEntrySectionsProps> = ({ entity
       .map(section => ({ ...section, entries: section.entries.filter(entry => kinds.includes(entry.kind)) }))
       .filter(section => section.entries.length > 0);
   }, [entity, kinds]);
-  const renderItem = useItemLinks(sectionTexts(entity, sections));
+  const texts = sectionTexts(entity, sections);
+  const renderItem = useItemLinks(texts);
+  const renderReference = useReferenceLinks(texts);
 
   return (
     <ItemLinks.Provider value={renderItem}>
-      {sections.map((section) => (
-        <EntrySection key={section.key} section={section} entity={entity} />
-      ))}
+      <ReferenceLinks.Provider value={renderReference}>
+        {sections.map((section) => (
+          <EntrySection key={section.key} section={section} entity={entity} />
+        ))}
+      </ReferenceLinks.Provider>
     </ItemLinks.Provider>
   );
 };
@@ -321,7 +328,7 @@ const SpellListLine: React.FC<SpellListLineProps> = ({ label, spells }) => {
         <React.Fragment key={`${index}-${spell.name}`}>
           {index > 0 && ", "}
           <span className={styles.spellListSpells}>
-            {linked ? <SpellLink name={spell.name} source={spell.source} note={spell.note} /> : spell.name}
+            {linked ? <SpellLink name={spell.name} source={spell.source} spellId={spell.spellId} note={spell.note} /> : spell.name}
           </span>
           {spell.note && <span className={styles.spellNote}> ({spell.note})</span>}
         </React.Fragment>
@@ -332,8 +339,9 @@ const SpellListLine: React.FC<SpellListLineProps> = ({ label, spells }) => {
 
 const MonsterText: React.FC<{ text: string; className?: string }> = ({ text, className }) => {
   const renderItem = useContext(ItemLinks);
+  const renderReference = useContext(ReferenceLinks);
   const renderSpell = useContext(SpellLinks);
-  return <RichText inline text={text} renderSpell={renderSpell} renderItem={renderItem} className={className} />;
+  return <RichText inline text={text} renderSpell={renderSpell} renderItem={renderItem} renderReference={renderReference} className={className} />;
 };
 
 const formatEntryName = (name: string): string =>

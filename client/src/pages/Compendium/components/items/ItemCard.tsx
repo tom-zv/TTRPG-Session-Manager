@@ -4,6 +4,7 @@ import { useItemMembers } from "../../api/query/useItemQueries.js";
 import type { ItemViewer } from "../../api/query/itemKeys.js";
 import { RichText } from "../RichText/RichText.js";
 import { SpellLink, renderSpellLink } from "../spells/SpellLink.js";
+import { useReferenceLinks } from "../RichText/ReferenceLinks.js";
 import { useItemLinks } from "./ItemLink.js";
 import {
   capitalize,
@@ -95,6 +96,7 @@ export const ItemCard: React.FC<ItemCardProps> = ({ item, viewer, onSelect, head
   const headingId = `item-heading-${item.id}`;
   const attunement = formatAttunement(item);
   const renderItem = useItemLinks([details.description]);
+  const renderReference = useReferenceLinks([details.description]);
   const linkButton = (link: ItemLink) => (
     <button type="button" className={styles.itemLink} onClick={() => onSelect(link.id)}>{formatItemLink(link)}</button>
   );
@@ -180,7 +182,7 @@ export const ItemCard: React.FC<ItemCardProps> = ({ item, viewer, onSelect, head
       )}
 
       {editing ? <ItemDescriptionField /> : details.description && (
-        <RichText text={details.description} renderSpell={renderSpellLink} renderItem={renderItem} className={styles.description} />
+        <RichText text={details.description} renderSpell={renderSpellLink} renderItem={renderItem} renderReference={renderReference} className={styles.description} />
       )}
 
       {editing ? <ItemSpellsField /> : details.spells && details.spells.length > 0 && (

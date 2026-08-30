@@ -1,6 +1,7 @@
 import { isCompendiumId, type CompendiumCampaignsInput, type CompendiumPlacement, type CompendiumVisibilityInput } from "../compendiumScope.js";
 import type { WriteIssue, WriteValidation } from "../writeValidation.js";
 import type { PcCatalogKind } from "../../DTO/pcCatalog/types.js";
+import type { RenameResult } from "./references.js";
 
 /** The built-in codes of the `spellSchool` vocabulary; the GM can add more. */
 export const SPELL_SCHOOLS = [
@@ -95,20 +96,10 @@ export interface SpellListQuery {
   listOptionId?: number;
 }
 
-/** The records a rename or a source change updated, each counted once. */
-export interface SpellRenameResult {
-  entities: number;
-  items: number;
-  spells: number;
-  options: number;
-  characters: number;
-  total: number;
-}
-
 /** PUT /api/dnd5e/spells/:id and POST /api/dnd5e/spells/:id/reset. `renamed`: the name or source changed. */
 export interface SpellWriteResult {
   spell: Spell;
-  renamed?: SpellRenameResult;
+  renamed?: RenameResult;
 }
 
 /** POST /api/dnd5e/spells/:id/duplicate. Defaults: "<name> (copy)" and the homebrew source. */
@@ -141,8 +132,6 @@ export interface SpellCampaignsResult {
 /** GM usage reads list the selected campaign by default. Affected records share at least one
  * campaign with the spell and are used for warnings before renaming or deleting it. */
 export type SpellUsageScope = "campaign" | "affected";
-/** The Compendium's name for it, which lists only the entities of a SpellUsage. */
-export type SpellCasterScope = SpellUsageScope;
 
 /** GET /api/dnd5e/spells/:id/usage (GM): the records that use the spell, by name. */
 export interface SpellUsage {

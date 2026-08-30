@@ -333,10 +333,10 @@ async function updateEntity(req: Request, res: Response, next: NextFunction) {
     if (!result.ok) throw new ValidationError("Invalid entity data.", result.issues);
 
     const viewer = await viewerOf(req);
-    const entity = await entityService.updateEntity(system, entityId, dnd5eEntityToWriteDb(result.value), viewer);
+    const { entity, renamed } = await entityService.updateEntity(system, entityId, dnd5eEntityToWriteDb(result.value), viewer);
     notifyEntityTemplateUpdated(entityId);
     notifyPcSheetChanged(entityId);
-    res.status(200).json({ entity: dnd5eEntityDbToDomain(entity) });
+    res.status(200).json({ entity: dnd5eEntityDbToDomain(entity), renamed });
   } catch (error) {
     next(error);
   }
@@ -362,9 +362,9 @@ async function resetEntity(req: Request, res: Response, next: NextFunction) {
   try {
     const entityId = parseEntityId(id);
     if (!isSupportedSystem(system)) throw new ValidationError("Unsupported system.");
-    const entity = await entityService.resetEntity(system, entityId, await viewerOf(req));
+    const { entity, renamed } = await entityService.resetEntity(system, entityId, await viewerOf(req));
     notifyEntityTemplateUpdated(entityId);
-    res.status(200).json({ entity: dnd5eEntityDbToDomain(entity) });
+    res.status(200).json({ entity: dnd5eEntityDbToDomain(entity), renamed });
   } catch (error) {
     next(error);
   }

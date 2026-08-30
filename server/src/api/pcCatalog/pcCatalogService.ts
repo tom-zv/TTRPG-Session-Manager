@@ -3,10 +3,11 @@ import type { PoolConnection } from "mysql2/promise";
 import { defaultPlacement, type CompendiumCampaigns, type CompendiumPlacement } from "shared/domain/compendiumScope.js";
 import type {
   PcCatalogCampaigns, PcCatalogCampaignsResult, PcCatalogChoiceInput, PcCatalogCreateInput, PcCatalogDeleteConflict, PcCatalogDuplicateInput, PcCatalogKind,
-  PcCatalogOptionAuthoring, PcCatalogOptionInput, PcCatalogSectionInput, PcCatalogVisibilityInput,
+  PcCatalogOptionAuthoring, PcCatalogOptionIdentity, PcCatalogOptionInput, PcCatalogWriteResult, PcCatalogSectionInput, PcCatalogVisibilityInput,
 } from "shared/DTO/pcCatalog/types.js";
 import { validateLibraryCode } from "shared/DTO/dnd5eLibrary/validation.js";
 import { PC_CATALOG_LIMITS } from "shared/DTO/pcCatalog/validation.js";
+import type { OptionRef, OptionResolveResult, RecordUsage, RenameResult } from "shared/domain/dnd5e/references.js";
 import { HttpError, NotFoundError, ValidationError } from "src/api/HttpErrors.js";
 import type { UserDB } from "src/api/users/types.js";
 import campaignService from "src/api/campaigns/campaignService.js";
@@ -16,6 +17,7 @@ import {
   insertPcCatalogOption, isPendingLink, lockStoredPcCatalogOption, pcCatalogAuthoring, pcCatalogParentId, readPcCatalogOption,
   resolvePcCatalogOfficial, updatePcCatalogOption, type PcCatalogStoredLink, type PcCatalogStoredOption, type PcCatalogVisibility,
 } from "src/services/pcCatalog/pcCatalogRepository.js";
+import { prepareRename, sameRecord, StaleRename, type RecordName } from "src/services/references/renameReferences.js";
 import * as model from "./pcCatalogModel.js";
 import type { PcCatalogIncomingLink } from "./types.js";
 
@@ -46,7 +48,9 @@ async function getOption(scope: PcCatalogVisibility, optionId: number, executor?
  * One transaction, retried on a deadlock. Every write of an option's rules, here and in the importer,
  * locks in one order: the option, its links, the links to it, its targets by ID, then their parents.
  */
-async function writeInScope<T>(scope: PcCatalogVisibility, write: (connection: PoolConnection) => Promise<T>): Promise<T> {
+async function writeInScope<T>(
+  scope: PcCatalogVisibility, write: (connection: PoolConnection) => Promise<T>, isolation?: "READ COMMITTED",
+): Promise<T> {
   for (let attempt = 1; ; attempt += 1) {
     try {
       return await withTransaction(dnd5ePool, async connection => {
@@ -54,13 +58,36 @@ async function writeInScope<T>(scope: PcCatalogVisibility, write: (connection: P
           throw new NotFoundError("Campaign not found");
         }
         return write(connection);
-      });
+      }, isolation);
     } catch (error) {
       // Two edits can lock the same linked options in opposite orders.
-      if (attempt >= 3 || typeof error !== "object" || error === null || !("code" in error)
-        || error.code !== "ER_LOCK_DEADLOCK") throw error;
+      const deadlock = typeof error === "object" && error !== null && "code" in error && error.code === "ER_LOCK_DEADLOCK";
+      if (attempt >= 3 || !deadlock && !(error instanceof StaleRename)) throw error;
     }
   }
+}
+
+/**
+ * A write that may rename the option. The records that refer to it are locked before the option (see
+ * prepareRename), so the rename is planned from an unlocked read. `write` runs `repair` after its save.
+ */
+async function writeNames(
+  scope: PcCatalogVisibility, id: number, nameAfter: (official: RecordName | null) => RecordName | null,
+  write: (connection: PoolConnection, repair: () => Promise<RenameResult | undefined>) => Promise<PcCatalogWriteResult>,
+): Promise<PcCatalogWriteResult> {
+  return writeInScope(scope, async connection => {
+    const before = await model.readOptionNames(connection, id);
+    const next = before && nameAfter(before.official);
+    const repair = next && await prepareRename(connection, "option", id, before.current, next);
+    await requireWriteOption(connection, scope, id);
+    // Committed reads, so this one sees the option as it is now locked.
+    const locked = await model.readOptionNames(connection, id);
+    const after = locked && nameAfter(locked.official);
+    if (before && locked && !sameRecord(before.current, locked.current) || next && after && !sameRecord(next, after)) {
+      throw new StaleRename("The option was renamed at the same time. Try again.");
+    }
+    return write(connection, async () => repair ? (await repair()).counts : undefined);
+  }, "READ COMMITTED");
 }
 
 async function assertAcyclicParent(connection: PoolConnection, parentId: number, optionId: number): Promise<void> {
@@ -238,19 +265,25 @@ async function requireWriteOption(connection: PoolConnection, scope: PcCatalogVi
   return option;
 }
 
-/** Edits any option in place. A change marks an imported one as edited, so imports keep it; an unchanged body writes nothing. */
+/**
+ * Edits any option in place. A change marks an imported one as edited, so imports keep it; an
+ * unchanged body writes nothing. A new name, source or kind also repairs the references to it.
+ */
 async function replaceOption(scope: PcCatalogVisibility, id: number, input: PcCatalogOptionInput) {
-  return writeInScope(scope, async connection => {
+  const name = { name: input.name, source: input.source ?? "homebrew", kind: input.kind };
+  return writeNames(scope, id, () => name, async (connection, repair) => {
     const { availability } = await requireWriteOption(connection, scope, id);
     const stored = await lockStoredPcCatalogOption(connection, id);
     assertIncomingLinks(await model.lockIncomingLinks(connection, id), stored, input);
     const campaignIds = availability === "all" ? null : [...(await model.lockOptionCampaigns(connection, id)).keys()];
     const option = await buildOption(connection, input, campaignIds, { id, stored });
+    let renamed: RenameResult | undefined;
     if (!sameOption(stored, option)) {
       await registerOptionSource(connection, option.source);
       await updatePcCatalogOption(connection, id, option, { edited: true });
+      renamed = await repair();
     }
-    return getOption(scope, id, connection);
+    return { ...await getOption(scope, id, connection), renamed };
   });
 }
 
@@ -263,9 +296,10 @@ async function getOfficial(scope: PcCatalogVisibility, id: number): Promise<PcCa
 
 /** Restores the official version, with its pending links. Campaigns and visibility stay. */
 async function resetOption(scope: PcCatalogVisibility, id: number) {
-  return writeInScope(scope, async connection => {
+  return writeNames(scope, id, official => official, async (connection, repair) => {
     const { official, locally_edited } = await requireWriteOption(connection, scope, id);
     if (!official) throw noOfficial();
+    let renamed: RenameResult | undefined;
     if (locally_edited) {
       const stored = await lockStoredPcCatalogOption(connection, id);
       const incoming = await model.lockIncomingLinks(connection, id);
@@ -277,8 +311,9 @@ async function resetOption(scope: PcCatalogVisibility, id: number) {
         await assertAcyclicParent(connection, parentId, id);
       }
       await updatePcCatalogOption(connection, id, option, { edited: false });
+      renamed = await repair();
     }
-    return getOption(scope, id, connection);
+    return { ...await getOption(scope, id, connection), renamed };
   });
 }
 
@@ -361,7 +396,29 @@ async function setCampaigns(scope: PcCatalogVisibility, id: number, { campaignId
   });
 }
 
+async function getUsage(scope: PcCatalogVisibility, id: number): Promise<RecordUsage> {
+  const option = await getOption(scope, id);
+  return withTransaction(dnd5ePool, connection => model.fetchOptionUsage(connection, scope, option));
+}
+
+/** Each ref resolves to the one visible option that fits its name, and its source and kind when given. */
+async function resolveOptions(scope: PcCatalogVisibility, refs: OptionRef[]): Promise<OptionResolveResult> {
+  const key = (text: string) => text.trim().toLowerCase();
+  const byName = new Map<string, PcCatalogOptionIdentity[]>();
+  for (const option of await model.fetchOptionsByName(scope, [...new Set(refs.map(ref => ref.name.trim()))])) {
+    byName.set(key(option.name), [...byName.get(key(option.name)) ?? [], option]);
+  }
+  return {
+    results: refs.map(ref => {
+      const fitting = (byName.get(key(ref.name)) ?? []).filter(option =>
+        (!ref.source || key(option.source) === key(ref.source)) && (!ref.kind || option.kind === ref.kind));
+      return { ref, option: fitting.length === 1 ? fitting[0] : null };
+    }),
+  };
+}
+
 export default {
+  getUsage, resolveOptions,
   viewerFor, listOptions: model.listOptions, getOption, createOption, replaceOption, getOfficial, resetOption, duplicateOption, deleteOption,
   setVisibility, getCampaigns, setCampaigns,
 };

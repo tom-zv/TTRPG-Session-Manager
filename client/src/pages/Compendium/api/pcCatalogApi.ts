@@ -1,8 +1,9 @@
 import type {
   PcCatalogCampaigns, PcCatalogCampaignsResult, PcCatalogCreateInput, PcCatalogDeleteConflict, PcCatalogDuplicateInput,
   PcCatalogOptionAuthoring, PcCatalogOptionDetail, PcCatalogOptionInput, PcCatalogPage, PcCatalogQuery,
-  PcCatalogVisibilityInput,
+  PcCatalogVisibilityInput, PcCatalogWriteResult,
 } from "shared/DTO/pcCatalog/types.js";
+import type { OptionRef, OptionResolveResult, RecordUsage } from "shared/domain/dnd5e/references.js";
 import type { CompendiumCampaigns } from "shared/domain/compendiumScope.js";
 import { authenticatedJsonHeaders } from "src/api/requestHeaders.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
@@ -69,7 +70,18 @@ export const PcCatalogApi = {
   create: (campaignId: number | null, input: PcCatalogCreateInput) =>
     write<PcCatalogOptionDetail>("", campaignId, "POST", input),
   update: (campaignId: number | null, id: number, input: PcCatalogOptionInput) =>
-    write<PcCatalogOptionDetail>(`/${id}`, campaignId, "PUT", input),
+    write<PcCatalogWriteResult>(`/${id}`, campaignId, "PUT", input),
+  /** One visible option or null per reference, in order (at most OPTION_RESOLVE_LIMIT per call). */
+  async resolve(campaignId: number | null, refs: OptionRef[], signal?: AbortSignal): Promise<OptionResolveResult> {
+    const answer = await request<OptionResolveResult>("/resolve", campaignId === null ? {} : { campaignId }, { method: "POST", body: { refs }, signal });
+    return answer ?? { results: [] };
+  },
+  /** GM: the records that use the option. */
+  async usage(campaignId: number | null, id: number, signal?: AbortSignal): Promise<RecordUsage> {
+    const answer = await request<RecordUsage>(`/${id}/usage`, campaignId === null ? {} : { campaignId }, { signal });
+    if (answer === null) throw new Error("This option is no longer available.");
+    return answer;
+  },
   setVisibility: (campaignId: number | null, id: number, input: PcCatalogVisibilityInput) =>
     write<PcCatalogOptionDetail>(`/${id}/visibility`, campaignId, "PUT", input),
   /** GM: the official version in the write shape; fails (409) for a homebrew option. */
@@ -81,7 +93,7 @@ export const PcCatalogApi = {
     return await response.json() as PcCatalogOptionAuthoring;
   },
   /** GM: restores the official version; answers the option. */
-  reset: (campaignId: number | null, id: number) => write<PcCatalogOptionDetail>(`/${id}/reset`, campaignId, "POST", {}),
+  reset: (campaignId: number | null, id: number) => write<PcCatalogWriteResult>(`/${id}/reset`, campaignId, "POST", {}),
   duplicate: (campaignId: number | null, id: number, input: PcCatalogDuplicateInput) =>
     write<PcCatalogOptionDetail>(`/${id}/duplicate`, campaignId, "POST", input),
   /** GM: soft delete. Without `cascade` the server refuses while other options belong to this one and says how many. */

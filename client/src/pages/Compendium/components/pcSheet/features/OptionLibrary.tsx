@@ -19,7 +19,7 @@ import { OriginBadge } from "../../provenance/OriginBadge.js";
 import { OriginFilter } from "../../provenance/OriginFilter.js";
 import { ProvenanceNote } from "../../provenance/ProvenanceNote.js";
 import { ProvenanceDialogs, provenanceActions, type ProvenanceOverlay } from "../../provenance/provenanceActions.js";
-import { RichText } from "../../RichText/RichText.js";
+import { LinkedText } from "../../RichText/LinkedText.js";
 import { CampaignsDialog } from "../../sheetEditor/CampaignsDialog.js";
 import { PcSheetAdapterContext } from "../adapter.js";
 import { usePcCatalogAdapter, type PcCatalogAdapter } from "../catalogAdapter.js";
@@ -110,16 +110,16 @@ export function OptionPreview({ detail, fixedKind, onOpenReference }: {
         <span className={styles.muted}>{formatOptionMeta(detail, fixedKind)}{detail.page !== undefined ? `, page ${detail.page}` : ""}</span>
       </header>
       <ProvenanceNote origin={detail.origin} source={detail.source} />
-      {detail.prerequisiteText && <p className={styles.guidance}>Prerequisite (guidance, not enforced): <RichText inline text={detail.prerequisiteText} /></p>}
+      {detail.prerequisiteText && <p className={styles.guidance}>Prerequisite (guidance, not enforced): <LinkedText text={detail.prerequisiteText} /></p>}
       {detail.sections.map((section, index) => (
-        <RichText key={index} text={sectionSource(section)} />
+        <LinkedText key={index} block text={sectionSource(section)} />
       ))}
       {detail.choices.length > 0 && (
         <section aria-label="Choices">
           <h5 className={styles.subheading}>Choices</h5>
           <ul className={styles.plainList}>
             {detail.choices.map(choice => (
-              <li key={choice.key}><strong>{choice.label}:</strong> {choice.kind === "manual" ? <RichText inline text={choice.text} /> : choiceSummary(choice)}</li>
+              <li key={choice.key}><strong>{choice.label}:</strong> {choice.kind === "manual" ? <LinkedText text={choice.text} /> : choiceSummary(choice)}</li>
             ))}
           </ul>
         </section>

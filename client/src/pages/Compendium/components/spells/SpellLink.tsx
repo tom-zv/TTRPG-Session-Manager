@@ -11,6 +11,8 @@ import styles from "../RichText/ReferencePreview.module.css";
 type SpellLinkProps = {
   name: string;
   source?: string;
+  /** The catalog spell, where the mention stores it: it wins over the name. */
+  spellId?: number;
   /** How the creature casts it, e.g. "level 5 version". */
   note?: string;
   /** Text to show; defaults to the name. */
@@ -22,10 +24,10 @@ type SpellLinkProps = {
  * viewer's campaign (missing, hidden from players there, or not in that campaign) renders as its
  * authored text.
  */
-export const SpellLink: React.FC<SpellLinkProps> = ({ name, source, note, children }) => {
+export const SpellLink: React.FC<SpellLinkProps> = ({ name, source, spellId, note, children }) => {
   const { resolve } = useSpellResolver();
   const prefetch = usePrefetchSpell();
-  const summary = resolve({ name, source });
+  const summary = resolve({ name, source, spellId });
   const label = children ?? name;
   if (!summary) return <>{label}</>;
   return (

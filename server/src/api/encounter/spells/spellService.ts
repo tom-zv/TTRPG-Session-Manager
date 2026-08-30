@@ -10,15 +10,15 @@ import { SOURCE_CODE_LIMIT, validateLibraryCode } from "shared/DTO/dnd5eLibrary/
 import { defaultPlacement, type CompendiumPlacement } from "shared/domain/compendiumScope.js";
 import {
   SPELL_LIMITS, spellKey, type SpellCampaignsInput, type SpellDuplicateInput, type SpellInput, type SpellListQuery, type SpellLists,
-  type SpellRenameResult, type SpellUsage, type SpellUsageScope, type SpellVisibilityInput,
+  type SpellUsage, type SpellUsageScope, type SpellVisibilityInput,
 } from "shared/domain/dnd5e/spell.js";
-import { planSpellRename, prepareSpellRename, retrySpellWrite, StaleRename } from "src/services/references/renameReferences.js";
+import type { RenameResult } from "shared/domain/dnd5e/references.js";
+import { planSpellRename, prepareSpellRename, retryRename, StaleRename } from "src/services/references/renameReferences.js";
 import { spellInputToDb } from "src/utils/format-transformers/encounter-transformers/dnd5e/spell-transformer.js";
 import { notifyPcSheetChanged } from "../entities/dnd5e/pcSheetService.js";
 import { findCampaigns } from "../items/itemModel.js";
 import {
   changeSpellLists,
-  copySpellLists,
   fetchAllSpells,
   fetchListOptionIds,
   fetchSpellById,
@@ -180,7 +180,7 @@ async function createSpell(input: SpellInput, placement: CompendiumPlacement, vi
   });
 }
 
-/** A homebrew copy on the same spell lists, placed like a new spell. */
+/** A homebrew copy on the same spell lists of the read's campaign, placed like a new spell. */
 async function duplicateSpell(id: number, { name, source = "homebrew" }: SpellDuplicateInput, viewer: SpellViewer): Promise<SpellWithTags> {
   return inTransaction(async connection => {
     const { locked } = await lockInScope(connection, id, viewer);
@@ -193,7 +193,8 @@ async function duplicateSpell(id: number, { name, source = "homebrew" }: SpellDu
     };
     const spell = { ...locked.spell, name: name?.trim() ?? await copyName(), source: source.trim(), page: null };
     const copyId = await insertHomebrew(connection, { spell, tags: locked.tags }, defaultPlacement(viewer.campaignId), id);
-    await copySpellLists(connection, id, copyId);
+    // Only the lists this read shows: the copy starts in this campaign, not in those of the others.
+    await changeSpellLists(connection, copyId, [], await fetchListOptionIds(connection, viewer, { spellId: id }));
     return requireSpell(connection, copyId, viewer);
   });
 }
@@ -213,8 +214,8 @@ const sameSpell = (a: StoredSpell, b: StoredSpell) => isDeepStrictEqual(a.spell,
  */
 async function writeSpell(
   id: number, viewer: SpellViewer, edited: boolean, contentOf: (locked: SpellLockDB) => StoredSpell | null,
-): Promise<SpellWithTags & { renamed?: SpellRenameResult }> {
-  const { saved, characterIds } = await retrySpellWrite(() => inTransaction(async connection => {
+): Promise<SpellWithTags & { renamed?: RenameResult }> {
+  const { saved, characterIds } = await retryRename(() => inTransaction(async connection => {
     await requireSpell(connection, id, viewer);
     const before = await readSpellForWrite(connection, id);
     const planned = before && contentOf(before);
@@ -327,7 +328,7 @@ async function getLists(id: number, viewer: SpellViewer): Promise<SpellLists> {
  * elsewhere stay. A list is not part of the spell's text, so this does not mark the spell as edited.
  */
 async function setLists(id: number, { optionIds }: SpellLists, viewer: SpellViewer): Promise<SpellLists> {
-  return retrySpellWrite(() => inTransaction(async connection => {
+  return retryRename(() => inTransaction(async connection => {
     await lockInScope(connection, id, viewer);
     const available = new Set(await fetchListOptionIds(connection, viewer, optionIds));
     if (optionIds.some(optionId => !available.has(optionId))) {

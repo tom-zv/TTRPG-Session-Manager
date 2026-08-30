@@ -19,7 +19,9 @@ const catalogJson: express.RequestHandler = (req, res, next) => {
 const router = express.Router();
 router.use(userAuth());
 router.get("/", controller.listOptions);
+router.post("/resolve", catalogJson, controller.resolveOptions); // {@option} mentions (OptionResolveRequest)
 router.get("/:id", controller.getOption);
+router.get("/:id/usage", requireGm, controller.getUsage);
 router.post("/", requireGm, catalogJson, trimBodyStrings, controller.createOption);
 router.put("/:id", requireGm, catalogJson, trimBodyStrings, controller.replaceOption);
 router.delete("/:id", requireGm, controller.deleteOption); // soft delete; ?cascade=1 includes the options below it

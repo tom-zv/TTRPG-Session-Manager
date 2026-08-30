@@ -17,7 +17,7 @@ import {
   updateSpell,
 } from "src/api/encounter/spells/spellModel.js";
 import type { SpellLockDB } from "src/api/encounter/spells/types.js";
-import { planSpellRename, prepareSpellRename, retrySpellWrite, StaleRename } from "src/services/references/renameReferences.js";
+import { planSpellRename, prepareSpellRename, retryRename, StaleRename } from "src/services/references/renameReferences.js";
 import {
   spellOwnLists,
   transform5eToolsSpell,
@@ -147,7 +147,7 @@ export async function import5eToolsSpells(
     const label = { name: typeof raw.name === "string" ? raw.name : "(unnamed)", source: typeof raw.source === "string" ? raw.source : undefined };
     try {
       const payload = transform5eToolsSpell(raw, options.classLookup);
-      const written = await retrySpellWrite(() =>
+      const written = await retryRename(() =>
         withTransaction(dnd5ePool, connection => writeSpell(connection, raw, payload, options), "READ COMMITTED"));
       summary[written.status] += 1;
       summary.results.push({ ...label, ...written, warnings: payload.warnings });
@@ -163,7 +163,7 @@ export async function import5eToolsSpells(
     }
   }
 
-  await retrySpellWrite(() => withTransaction(dnd5ePool, linkImportedSpellLists, "READ COMMITTED"));
-  await retrySpellWrite(() => withTransaction(dnd5ePool, linkEntitySpells, "READ COMMITTED"));
+  await retryRename(() => withTransaction(dnd5ePool, linkImportedSpellLists, "READ COMMITTED"));
+  await retryRename(() => withTransaction(dnd5ePool, linkEntitySpells, "READ COMMITTED"));
   return summary;
 }

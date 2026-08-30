@@ -9,12 +9,16 @@ import styles from "./RichText.module.css";
 
 export type SpellTokenRenderer = (token: Extract<InlineToken, { type: "spell" }>, key: string) => React.ReactNode;
 export type ItemTokenRenderer = (token: Extract<InlineToken, { type: "item" }>, key: string) => React.ReactNode;
+export type LinkedRecordToken = Extract<InlineToken, { type: "option" | "creature" | "condition" }>;
+export type ReferenceTokenRenderer = (token: LinkedRecordToken, key: string) => React.ReactNode;
 
 type Renderers = {
   /** How {@spell} mentions render; plain text by default. */
   renderSpell?: SpellTokenRenderer;
   /** How {@item} mentions render; plain text by default. */
   renderItem?: ItemTokenRenderer;
+  /** How {@option}, {@creature} and {@condition} mentions render; plain text by default. */
+  renderReference?: ReferenceTokenRenderer;
 };
 
 type RichTextProps = Renderers & {
@@ -25,8 +29,8 @@ type RichTextProps = Renderers & {
 };
 
 // Renders the text format of shared/domain/dnd5e/richText.ts.
-export const RichText: React.FC<RichTextProps> = ({ text, inline = false, renderSpell, renderItem, className }) => {
-  const renderers = { renderSpell, renderItem };
+export const RichText: React.FC<RichTextProps> = ({ text, inline = false, renderSpell, renderItem, renderReference, className }) => {
+  const renderers = { renderSpell, renderItem, renderReference };
   if (inline) {
     return <span className={className}><InlineText text={text} {...renderers} /></span>;
   }
@@ -84,13 +88,14 @@ const Line: React.FC<Renderers & { line: RichTextLine }> = ({ line, ...renderers
   </>
 );
 
-const InlineText: React.FC<Renderers & { text: string }> = ({ text, renderSpell, renderItem }) => (
+const InlineText: React.FC<Renderers & { text: string }> = ({ text, renderSpell, renderItem, renderReference }) => (
   <>
     {parseInlineTags(text).map((token, index) => {
       const key = `${token.type}-${index}`;
       if (token.type === "text") return <React.Fragment key={key}>{token.text}</React.Fragment>;
       if (token.type === "spell" && renderSpell) return renderSpell(token, key);
       if (token.type === "item" && renderItem) return renderItem(token, key);
+      if (token.type !== "spell" && token.type !== "item" && renderReference) return renderReference(token, key);
       return <React.Fragment key={key}>{token.display ?? token.name}</React.Fragment>;
     })}
   </>

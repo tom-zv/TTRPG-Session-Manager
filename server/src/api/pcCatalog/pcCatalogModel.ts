@@ -1,10 +1,13 @@
 import type { PoolConnection, RowDataPacket } from "mysql2/promise";
-import type { PcCatalogPage } from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogOptionIdentity, PcCatalogPage } from "shared/DTO/pcCatalog/types.js";
+import type { RecordUsage } from "shared/domain/dnd5e/references.js";
 import { dnd5ePool } from "src/db.js";
 import {
   insertPcCatalogCampaigns, pcCatalogOptionVisibility, pcCatalogOriginSql, pcCatalogPlacementSql, projectPcCatalogIdentity,
   projectPcCatalogPlacement, type PcCatalogOfficial, type PcCatalogVisibility,
 } from "src/services/pcCatalog/pcCatalogRepository.js";
+import { readRecordUsage } from "src/services/references/recordUsage.js";
+import { readNamedRecord, type RecordName } from "src/services/references/renameReferences.js";
 import type { PcCatalogIncomingLink, PcCatalogListQuery, PcCatalogListRow, PcCatalogTargetRow, PcCatalogWriteRow } from "./types.js";
 
 function listConditions(query: PcCatalogListQuery) {
@@ -28,7 +31,10 @@ function listConditions(query: PcCatalogListQuery) {
     )`);
     params.push(query.parentId);
   }
-  if (query.q !== undefined) {
+  if (query.q !== undefined && query.match === "name") {
+    conditions.push("LOCATE(CONVERT(? USING utf8mb4) COLLATE utf8mb4_0900_ai_ci, o.name) > 0");
+    params.push(query.q);
+  } else if (query.q !== undefined) {
     // Unconditional text is stored separately. Search a guarded section only when every
     // resolved target is visible, matching the detail projection. LOCATE treats % and _ literally.
     // Keep the r.option_id = o.id correlation below: MySQL 8.0 does not count JSON_TABLE's outer
@@ -237,4 +243,53 @@ export async function setCampaignHidden(connection: PoolConnection, id: number, 
      ON DUPLICATE KEY UPDATE is_hidden = VALUES(is_hidden)`,
     [id, campaignId, hidden],
   );
+}
+
+// ─── References ──────────────────────────────────────────────────────────────
+
+/** Visible options with one of the names. The column ignores accents too, so the caller compares again. */
+export async function fetchOptionsByName(scope: PcCatalogVisibility, names: string[]): Promise<PcCatalogOptionIdentity[]> {
+  if (names.length === 0) return [];
+  const visibility = pcCatalogOptionVisibility("o", scope);
+  const [rows] = await dnd5ePool.query<PcCatalogListRow[]>(
+    `SELECT o.id, o.kind, o.name, o.source, ${pcCatalogOriginSql("o")} AS origin, o.edition, o.level, o.families
+     FROM dnd5e.pc_catalog_options o WHERE o.name IN (?) AND ${visibility.sql} ORDER BY o.id`,
+    [names, ...visibility.params],
+  );
+  return rows.flatMap(({ id, ...row }) => id === null ? [] : [projectPcCatalogIdentity({ id, ...row })]);
+}
+
+/** The option's name now and in its official version (null for homebrew), without locking it. */
+export async function readOptionNames(
+  connection: PoolConnection, id: number,
+): Promise<{ current: RecordName; official: RecordName | null } | null> {
+  const [rows] = await connection.execute<Array<RowDataPacket & RecordName & { official: PcCatalogOfficial | null }>>(
+    "SELECT kind, name, source, official FROM dnd5e.pc_catalog_options WHERE id = ?", [id],
+  );
+  if (!rows[0]) return null;
+  const { official, ...current } = rows[0];
+  return { current, official };
+}
+
+const holdsCatalogId = (value: unknown, id: number): boolean => typeof value === "object" && value !== null
+  && ("catalogId" in value && value.catalogId === id || Object.values(value).some(entry => holdsCatalogId(entry, id)));
+
+/**
+ * What uses an option: the characters that have it, the options that link to it and every text that
+ * links to it. The options that belong to it (its features, subclasses, lineages) are not uses.
+ */
+export async function fetchOptionUsage(
+  connection: PoolConnection, scope: PcCatalogVisibility, { id, name, source, kind }: PcCatalogOptionIdentity,
+): Promise<RecordUsage> {
+  const [sheets] = await connection.query<Array<RowDataPacket & { id: number; build: unknown }>>(
+    "SELECT entity_id AS id, build FROM dnd5e.pc_sheets WHERE build IS NOT NULL",
+  );
+  const [links] = await connection.execute<Array<RowDataPacket & { id: number }>>(
+    "SELECT DISTINCT option_id AS id FROM dnd5e.pc_catalog_relations WHERE target_id = ? AND relation <> 'parent'", [id],
+  );
+  const record = await readNamedRecord(connection, "option", id, { name, source, kind });
+  return readRecordUsage(connection, scope.campaignId, record, { family: "options", id }, {
+    entities: sheets.filter(({ build }) => holdsCatalogId(build, id)).map(sheet => sheet.id),
+    options: links.map(link => link.id),
+  });
 }

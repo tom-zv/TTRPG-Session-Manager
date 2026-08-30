@@ -10,6 +10,10 @@ import {
   type ItemRelation,
   type StoredItemDetails,
 } from "shared/domain/dnd5e/item.js";
+import type { RecordUsage } from "shared/domain/dnd5e/references.js";
+import { readRecordUsage } from "src/services/references/recordUsage.js";
+import { means, readNamedRecord, type RecordName } from "src/services/references/renameReferences.js";
+import { HAS_INVENTORY_SQL } from "../entities/dnd5e/dnd5eEntityModel.js";
 import type { ItemDB, ItemLockDB, ItemOfficial, ItemSummaryDB, ItemViewer, ItemWriteDB } from "./types.js";
 
 type SqlValue = string | number | boolean | null | Array<string | number>;
@@ -562,4 +566,54 @@ export async function findLiveSpellIds(connection: PoolConnection, ids: number[]
   if (ids.length === 0) return [];
   const [rows] = await connection.query<RowDataPacket[]>("SELECT id FROM dnd5e.spells WHERE id IN (?) AND deleted_at IS NULL", [ids]);
   return rows.map(row => row.id as number);
+}
+
+// ─── References ───────────────────────────────────────────────────────────────
+
+/** The item's name now and in its official version (null for homebrew), without locking it. */
+export async function readItemNames(
+  db: PoolConnection, id: number
+): Promise<{ current: RecordName; official: RecordName | null } | null> {
+  const [rows] = await db.execute<RowDataPacket[]>(
+    `SELECT name, source, official->>'$.input.name' AS official_name, official->>'$.input.source' AS official_source
+     FROM dnd5e.items WHERE id = ?`,
+    [id]
+  );
+  const row = rows[0];
+  if (!row) return null;
+  return {
+    current: { name: row.name as string, source: row.source as string },
+    official: row.official_name === null ? null : { name: row.official_name as string, source: row.official_source as string },
+  };
+}
+
+/**
+ * What uses an item: the entities that carry it, the items based on it or holding it as a group
+ * member or pack content, the options that suggest it as equipment, and every text that links to it.
+ * Generated specifics are left out: they are their family applied to this base.
+ */
+export async function fetchItemUsage(db: PoolConnection, item: ItemDB, viewer: ItemViewer): Promise<RecordUsage> {
+  const record = await readNamedRecord(db, "item", item.id, { name: item.name, source: item.source });
+  const ids = async (sql: string, values: SqlValue[]) => {
+    const [rows] = await db.execute<RowDataPacket[]>(sql, values);
+    return rows.map(row => row.id as number);
+  };
+  const [suggesting] = await db.execute<RowDataPacket[]>(
+    `SELECT id, content->'$.metadata.equipmentSuggestions' AS suggestions FROM dnd5e.pc_catalog_options
+     WHERE deleted_at IS NULL AND content->'$.metadata.equipmentSuggestions' IS NOT NULL`
+  );
+  return readRecordUsage(db, viewer.campaignId, record, { family: "items", id: item.id }, {
+    entities: await ids(
+      `SELECT e.id FROM dnd5e.entities e WHERE ${HAS_INVENTORY_SQL} AND JSON_CONTAINS(e.inventory->'$[*].itemId', CAST(? AS JSON))`,
+      [String(item.id)]
+    ),
+    items: await ids(
+      `SELECT id FROM dnd5e.items WHERE base_item_id = ? AND family_id IS NULL
+       UNION SELECT item_id FROM dnd5e.item_relations WHERE member_item_id = ?`,
+      [item.id, item.id]
+    ),
+    options: suggesting
+      .filter(row => (row.suggestions as Array<{ name: string; source: string }>).some(suggestion => means(suggestion, record)))
+      .map(row => row.id as number),
+  });
 }

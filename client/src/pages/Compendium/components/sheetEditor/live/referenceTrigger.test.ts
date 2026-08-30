@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { findReferenceRun, lockReferenceType, referenceTag, replaceReferenceRun } from "./referenceTrigger.js";
+import { findReferenceRun, lockReferenceType, referenceTag, replaceReferenceRun, type ReferenceType } from "./referenceTrigger.js";
 
 /** The run for text with the caret where `|` is. */
 const runAt = (marked: string) => {
@@ -34,12 +34,14 @@ describe("the { reference trigger", () => {
   });
 
   test.each([
-    ["{|", ["spell", "item"]],
+    ["{|", ["spell", "item", "option", "creature", "condition"]],
     ["{s|", ["spell"]],
     ["{SP|", ["spell"]],
     ["{i|", ["item"]],
     ["{@i|", ["item"]],
-    ["{@|", ["spell", "item"]],
+    ["{@|", ["spell", "item", "option", "creature", "condition"]],
+    ["{c|", ["creature", "condition"]],
+    ["{con|", ["condition"]],
     ["{x|", []],
     ["{s1|", []],
   ])("in the type stage %s offers %j", (marked, types) => {
@@ -52,6 +54,11 @@ describe("the { reference trigger", () => {
     expect(runAt("{item |")).toMatchObject({ stage: "search", type: "item", query: "" });
   });
 
+  test("a letter two types share locks the first, and a longer word the other", () => {
+    expect(runAt("{c owl|")).toMatchObject({ stage: "search", type: "creature", query: "owl" });
+    expect(runAt("{con bl|")).toMatchObject({ stage: "search", type: "condition", query: "bl" });
+  });
+
   test("a word that names no type locks nothing and searches nothing", () => {
     expect(runAt("{x fire|")).toMatchObject({ stage: "type", types: [] });
   });
@@ -60,10 +67,12 @@ describe("the { reference trigger", () => {
     ["Space or Enter on a typed letter keeps it and adds the space", "Glows {s|", "spell", "Glows {s ", 9],
     ["with only { typed the type's word is written", "{|", "item", "{item ", 6],
     ["with only {@ typed the @ stays", "A {@| B", "spell", "A {@spell  B", 10],
+    ["a letter that would lock another type becomes the type's word", "{c|", "condition", "{condition ", 11],
+    ["a letter that locks this type stays", "{c|", "creature", "{c ", 3],
   ])("locking a type: %s", (_case, marked, type, text, caret) => {
     const plain = marked.replace("|", "");
     const run = runAt(marked)!;
-    expect(lockReferenceType(plain, run, type as "spell" | "item")).toEqual({ text, caret });
+    expect(lockReferenceType(plain, run, type as ReferenceType)).toEqual({ text, caret });
   });
 
   test("a pick replaces the run from { to the caret, keeps the text after it, and puts the caret after the tag", () => {

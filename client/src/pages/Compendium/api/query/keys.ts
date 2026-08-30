@@ -1,5 +1,5 @@
 import type { ReferenceVisitKey } from "../../hooks/ReferenceVisit.js";
-import type { SpellCasterScope } from "shared/domain/dnd5e/spell.js";
+import type { SpellUsageScope } from "shared/domain/dnd5e/spell.js";
 import { ITEM_KEYS, type ItemViewer } from "./itemKeys.js";
 
 /**
@@ -14,7 +14,7 @@ export const SPELL_KEYS = {
   detail: (viewer: ItemViewer, id: number, visit: ReferenceVisitKey = 0) => [...SPELL_KEYS.viewer(viewer), "detail", id, visit] as const,
   /** Every caster list of every scope: entity writes change who lists a spell. */
   casterLists: () => [...SPELL_KEYS.all, "casters"] as const,
-  casters: (viewer: ItemViewer, id: number, scope: SpellCasterScope) =>
+  casters: (viewer: ItemViewer, id: number, scope: SpellUsageScope) =>
     [...SPELL_KEYS.casterLists(), ITEM_KEYS.scopeSegment(viewer), id, scope] as const,
   /** A disabled read (signed out, or a player without a campaign) asks nothing. */
   none: () => [...SPELL_KEYS.all, "none"] as const,

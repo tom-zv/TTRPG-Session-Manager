@@ -431,14 +431,6 @@ export async function changeSpellLists(db: Queryable, spellId: number, removed: 
   if (added.length > 0) await db.query("INSERT IGNORE INTO dnd5e.spell_list_entries (spell_id, option_id) VALUES ?", [added.map(id => [spellId, id])]);
 }
 
-/** Puts a copy on every list of its original. */
-export async function copySpellLists(db: Queryable, fromId: number, toId: number): Promise<void> {
-  await db.execute(
-    "INSERT INTO dnd5e.spell_list_entries (spell_id, option_id) SELECT ?, option_id FROM dnd5e.spell_list_entries WHERE spell_id = ?",
-    [toId, fromId]
-  );
-}
-
 /** Records the lists upstream puts the spell on. One it left takes its entry along; new ones wait for linkImportedSpellLists. */
 export async function replaceSpellListImports(db: Queryable, spellId: number, optionKeys: string[]): Promise<void> {
   const left = optionKeys.length > 0 ? " AND i.option_key NOT IN (?)" : "";

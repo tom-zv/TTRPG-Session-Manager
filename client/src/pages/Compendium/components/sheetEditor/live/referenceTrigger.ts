@@ -1,3 +1,5 @@
+import { formatReferenceTag } from "shared/domain/dnd5e/richText.js";
+
 /**
  * The `{` reference trigger in a rich-text source field: given the text and a collapsed caret, is
  * the caret inside an unclosed `{…` run, and what has been typed in it? The menu has no state of
@@ -7,7 +9,8 @@
  * `{s fire` · `{@item long` — a locked type and its query (stage "search").
  */
 
-export const REFERENCE_TYPES = ["spell", "item"] as const;
+/** In menu order; a prefix that fits two (`c`) locks the first. */
+export const REFERENCE_TYPES = ["spell", "item", "option", "creature", "condition"] as const;
 export type ReferenceType = (typeof REFERENCE_TYPES)[number];
 
 type RunBounds = {
@@ -57,7 +60,7 @@ export function findReferenceRun(text: string, caret: number | null): ReferenceR
   }
   const locked = LOCKED.exec(body);
   const types = locked ? typesFor(locked[2]) : [];
-  if (locked && types.length === 1) {
+  if (locked && types.length > 0) {
     return { start, end: caret, at: locked[1] === "@", stage: "search", type: types[0], query: locked[3] };
   }
   // Anything else typed after `{` matches no type: the run offers nothing.
@@ -66,16 +69,17 @@ export function findReferenceRun(text: string, caret: number | null): ReferenceR
 
 /** A reference tag in the text format of `shared/domain/dnd5e/richText.ts`. */
 export const referenceTag = (type: ReferenceType, name: string, source?: string): string =>
-  `{@${type} ${source ? `${name}|${source}` : name}}`;
+  formatReferenceTag({ type, name, ...(source ? { source } : {}) });
 
 export type TextEdit = { text: string; caret: number };
 
 /**
  * Locks a type from the type stage: what the user typed for it stays and a space follows, so the
- * query starts after it. With no letters typed yet (`{`, `{@`) the type's word is written out.
+ * query starts after it. With no letters typed yet (`{`, `{@`), or letters that would lock another
+ * type (`{c` for a condition), the type's word is written out.
  */
 export function lockReferenceType(text: string, run: ReferenceRun, type: ReferenceType): TextEdit {
-  const word = run.stage === "type" && run.word && type.startsWith(run.word.toLowerCase()) ? run.word : type;
+  const word = run.stage === "type" && run.word && typesFor(run.word)[0] === type ? run.word : type;
   const typed = `{${run.at ? "@" : ""}${word} `;
   return { text: text.slice(0, run.start) + typed + text.slice(run.end), caret: run.start + typed.length };
 }

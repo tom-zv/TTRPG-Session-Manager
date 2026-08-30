@@ -22,10 +22,14 @@ router.get("/:id", itemController.getItemById);
 // GET /items/:id/members - A page of a family's specifics, a group's members or a pack's contents
 router.get("/:id/members", itemController.getItemMembers);
 
+// GET /items/:id/usage - The records that use the item, in the read's campaign (RecordUsage)
+router.get("/:id/usage", requireGm, itemController.getItemUsage);
+
 // POST /items - Create a homebrew item (body: ItemCreateRequest); `kind` makes a family or a group
 router.post("/", requireGm, trimBodyStrings, itemController.createItem);
 
-// PUT /items/:id - Replace an item's editable fields in place; an imported item becomes edited
+// PUT /items/:id - Replace an item's editable fields in place; an imported item becomes edited. A new
+// name or source repairs the references to it (ItemWriteResult)
 router.put("/:id", requireGm, trimBodyStrings, itemController.updateItem);
 
 // GET /items/:id/official - The upstream version in the PUT body shape (409 for homebrew)
