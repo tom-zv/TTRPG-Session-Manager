@@ -1,0 +1,102 @@
+import { describe, expect, test } from "vitest";
+import type { PcCatalogOptionAuthoring } from "shared/DTO/pcCatalog/types.js";
+import { validatePcCatalogOption } from "shared/DTO/pcCatalog/validation.js";
+import { editToken } from "../../../sheetEditor/fieldSpec.js";
+import { createSheetDraftReducer, createSheetDraftState } from "../../../sheetEditor/sheetDraft.js";
+import { formatFactor, parseFactor } from "./fractions.js";
+import { runeWarden } from "./optionDraft.fixtures.js";
+import { blankOptionDraft, draftToInput, inputToDraft, optionModes, type OptionDraft, type OptionModes } from "./optionDraft.js";
+import { addRow, LEVEL, proficiencyTokens, ruleFields, spellcastingLens } from "./optionFields.js";
+import { formulaTable, NUMBER_CELL, pasteCells, pastedCells, setCell, SLOTS_CELL } from "./progressionTable.js";
+
+const draftOf = (input: PcCatalogOptionAuthoring) => {
+  const draft = inputToDraft(input);
+  return { draft, modes: optionModes(draft) };
+};
+const reduce = createSheetDraftReducer<OptionDraft, OptionModes>();
+
+describe("option draft", () => {
+  test("an untouched option writes back exactly its authoring copy", () => {
+    expect(validatePcCatalogOption(runeWarden()).ok).toBe(true);
+    expect(draftToInput(inputToDraft(runeWarden()))).toStrictEqual(runeWarden());
+  });
+
+  test("metadata the editor does not know survives an edit of another field", () => {
+    const input = { ...runeWarden(), metadata: { ...runeWarden().metadata, futureRule: { dice: 2 } } };
+    const state = reduce(createSheetDraftState(draftOf(input)), { type: "commit", patch: { name: "Renamed" } });
+    expect(draftToInput(state.draft)).toStrictEqual({ ...input, name: "Renamed" });
+  });
+
+  test("added rows that stay blank are left out, and a title without text is kept for the validator", () => {
+    const draft = blankOptionDraft("feat");
+    const modes = optionModes(draft);
+    expect(draftToInput({ ...draft, ...addRow("prerequisites", { text: " " }, draft, modes).patch })).not.toHaveProperty("prerequisites");
+    expect(draftToInput({ ...draft, sections: [{ text: "" }, { title: "Lore", text: "" }] }).sections).toEqual([{ title: "Lore", text: "" }]);
+  });
+
+  test("clearing an optional number removes it from the body", () => {
+    const { draft, modes } = draftOf(runeWarden());
+    const parsed = LEVEL.parse("", draft, modes);
+    if (!parsed.ok) throw new Error(parsed.message);
+    expect(draftToInput({ ...draft, ...parsed.patch })).not.toHaveProperty("level");
+  });
+
+  test("a spellcasting edit moves the older ability field into the block", () => {
+    const draft: OptionDraft = { ...blankOptionDraft("feat"), spellcastingAbility: "cha" };
+    const next = { ...draft, ...spellcastingLens.set({ progression: "none", preparation: "none" }, draft, optionModes(draft)) };
+    expect(draftToInput(next).metadata).toEqual({ spellcasting: { progression: "none", preparation: "none", ability: "cha" } });
+  });
+});
+
+describe("option rules by kind", () => {
+  test("a feat has no hit die, and a class has no size, unless the option already holds one", () => {
+    expect(ruleFields(blankOptionDraft("feat"))).not.toContain("hitDie");
+    expect(ruleFields(blankOptionDraft("class"))).toContain("hitDie");
+    expect(ruleFields(blankOptionDraft("class"))).not.toContain("sizes");
+    expect(ruleFields(inputToDraft(runeWarden()))).toContain("sizes");
+  });
+
+  test("editing one kind of proficiency keeps the other kinds' places and the untouched entries", () => {
+    const { draft, modes } = draftOf(runeWarden());
+    const armor = proficiencyTokens("startingProficiencies", "armor");
+    const [light, tools, shields] = runeWarden().metadata.startingProficiencies ?? [];
+    const apply = (index: number | null, text: string) => {
+      const result = editToken(armor, draft, modes, index, text);
+      if (!result.ok) throw new Error(result.message);
+      return result.patch.startingProficiencies;
+    };
+    expect(apply(0, "")).toEqual([tools, shields]);
+    expect(apply(0, "Heavy Armor")).toEqual([{ kind: "armor", value: "heavy armor", label: "Heavy Armor" }, tools, shields]);
+    expect(apply(null, "Heavy Armor")).toEqual([light, tools, shields, { kind: "armor", value: "heavy armor", label: "Heavy Armor" }]);
+  });
+});
+
+describe("level factors", () => {
+  test.each([["⅓", 1 / 3], ["1/3", 1 / 3], ["0.33", 1 / 3], [".667", 2 / 3], ["1½", 1.5], ["1 1/2", 1.5], ["0,25", 0.25], ["0.6", 0.6], ["2", 2]])("reads %s", (text, value) => {
+    expect(parseFactor(text)).toBeCloseTo(value, 12);
+  });
+  test.each(["", "a", "1/0", "-1", "1//2"])("refuses %j", text => expect(parseFactor(text)).toBeUndefined());
+  test("shows common fractions as fractions and any other number as stored", () => {
+    expect([1 / 3, 1.5, 2, 0.33, 0].map(formatFactor)).toEqual(["⅓", "1½", "2", "0.33", "0"]);
+  });
+});
+
+describe("progression tables", () => {
+  test("a third of the level starts at level 3", () => {
+    expect(formulaTable(1 / 3, 0, 0).slice(0, 6)).toEqual([0, 0, 1, 1, 1, 2]);
+  });
+
+  test("a pasted row fills from its cell, and more than 20 levels are refused whole", () => {
+    const row = Array.from({ length: 20 }, (_, index) => index + 1);
+    expect(pasteCells(undefined, 0, pastedCells(row.join("\t")), NUMBER_CELL)).toEqual({ ok: true, table: row });
+    expect(pasteCells([9], 0, [...row, 21].map(String), NUMBER_CELL)).toMatchObject({ ok: false, message: expect.stringContaining("20 levels") });
+    expect(pasteCells(undefined, 0, pastedCells("2, 3/1\n-"), SLOTS_CELL)).toEqual({ ok: true, table: [[2], [3, 1], []] });
+  });
+
+  test("typing past the end repeats the last entry; only the last entry can be cleared", () => {
+    expect(setCell([2], 3, "5", NUMBER_CELL)).toEqual({ ok: true, table: [2, 2, 2, 5] });
+    expect(setCell([2, 3], 0, "", NUMBER_CELL)).toMatchObject({ ok: false });
+    expect(setCell([2, 3], 1, "", NUMBER_CELL)).toEqual({ ok: true, table: [2] });
+    expect(setCell([2], 0, "", NUMBER_CELL)).toEqual({ ok: true, table: undefined });
+  });
+});

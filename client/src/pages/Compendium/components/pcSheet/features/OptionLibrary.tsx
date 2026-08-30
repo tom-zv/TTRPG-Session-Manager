@@ -1,7 +1,7 @@
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   PC_CATALOG_KINDS, type PcCatalogChoice, type PcCatalogKind, type PcCatalogOptionDetail, type PcCatalogOptionIdentity,
-  type PcCatalogOptionSummary, type PcCatalogOrigin, type PcCatalogQuery,
+  type PcCatalogOptionSummary, type PcCatalogOrigin, type PcCatalogQuery, type PcCatalogSection,
 } from "shared/DTO/pcCatalog/types.js";
 import type { PcFeatureId, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { useAsyncAction } from "../../provenance/useAsyncAction.js";
@@ -11,18 +11,22 @@ import type { CompendiumCampaigns } from "shared/domain/compendiumScope.js";
 import { MdGroups } from "react-icons/md";
 import Dialog from "src/components/Dialog/Dialog.js";
 import { ActionMenu } from "../../ActionMenu/ActionMenu.js";
+import { useOptionEditUrl } from "../../../hooks/useCompendiumUrl.js";
 import { BrowserToolbar } from "../../browser/BrowserToolbar.js";
+import { OptionEditorPane, OptionUnsavedBar } from "../../options/editor/OptionEditing.js";
+import { dropOptionSlot } from "../../options/editor/optionDraftStore.js";
 import { OriginBadge } from "../../provenance/OriginBadge.js";
 import { OriginFilter } from "../../provenance/OriginFilter.js";
 import { ProvenanceNote } from "../../provenance/ProvenanceNote.js";
 import { ProvenanceDialogs, provenanceActions, type ProvenanceOverlay } from "../../provenance/provenanceActions.js";
+import { RichText } from "../../RichText/RichText.js";
 import { CampaignsDialog } from "../../sheetEditor/CampaignsDialog.js";
 import { PcSheetAdapterContext } from "../adapter.js";
 import { usePcCatalogAdapter, type PcCatalogAdapter } from "../catalogAdapter.js";
 import type { PcSheetLayout } from "../usePcSheetLayout.js";
 import { AcquireOptionForm } from "./AcquireOptionForm.js";
 import { CATALOG_KIND_LABELS } from "./buildChanges.js";
-import { OptionAuthoringForm, OptionPicker, type OptionAuthoringMode } from "./OptionAuthoringForm.js";
+import { OptionPicker } from "./OptionAuthoringForm.js";
 import { formatOptionMeta, sanitizeQueryForKind, visibleFiltersForKind } from "./optionKindConfig.js";
 import styles from "./FeaturesTab.module.css";
 
@@ -88,6 +92,10 @@ function choiceSummary(choice: PcCatalogChoice): string {
   }
 }
 
+/** A section's rich text with its title run in, or above it when the text starts with a list, table or heading. */
+const sectionSource = ({ title, text }: PcCatalogSection) =>
+  title ? `**${title}.**${/^\s*(?:[-*•|#>]|\d+\.)\s?/.test(text) && !text.startsWith("**") ? "\n\n" : " "}${text}` : text;
+
 /** An option's detail: text, prerequisites as guidance, choices and references. Never changes anything. */
 export function OptionPreview({ detail, fixedKind, onOpenReference }: {
   detail: PcCatalogOptionDetail;
@@ -102,9 +110,9 @@ export function OptionPreview({ detail, fixedKind, onOpenReference }: {
         <span className={styles.muted}>{formatOptionMeta(detail, fixedKind)}{detail.page !== undefined ? `, page ${detail.page}` : ""}</span>
       </header>
       <ProvenanceNote origin={detail.origin} source={detail.source} />
-      {detail.prerequisiteText && <p className={styles.guidance}>Prerequisite (guidance, not enforced): {detail.prerequisiteText}</p>}
+      {detail.prerequisiteText && <p className={styles.guidance}>Prerequisite (guidance, not enforced): <RichText inline text={detail.prerequisiteText} /></p>}
       {detail.sections.map((section, index) => (
-        <p key={index}>{section.title && <strong>{section.title}. </strong>}{section.text}</p>
+        <RichText key={index} text={sectionSource(section)} />
       ))}
       {detail.choices.length > 0 && (
         <section aria-label="Choices">
@@ -163,8 +171,11 @@ function HideShowButton({ catalog, id, hidden, name }: { catalog: PcCatalogAdapt
 }
 
 /** The GM's reset, duplicate, delete and campaigns for one stored option, through the host's lifecycle. */
-function OptionLifecycleMenu({ catalog, detail, onOpen, onGone }: {
+function OptionLifecycleMenu({ catalog, detail, onOpen, onGone, onReset, dirty = false }: {
   catalog: PcCatalogAdapter; detail: PcCatalogOptionDetail; onOpen: (id: number) => void; onGone: () => void;
+  onReset?: () => void;
+  /** In the editor: the draft has changes, so a reset (which ends the edit) and a move to the copy wait. */
+  dirty?: boolean;
 }) {
   const [overlay, setOverlay] = useState<ProvenanceOverlay | "campaigns" | null>(null);
   const lifecycle = catalog.lifecycle;
@@ -175,8 +186,7 @@ function OptionLifecycleMenu({ catalog, detail, onOpen, onGone }: {
       <ActionMenu
         label={`Actions for ${detail.name}`}
         items={[
-          ...shared.reset,
-          ...shared.duplicate,
+          ...[...shared.reset, ...shared.duplicate].map(item => ({ ...item, disabled: dirty })),
           { label: "Available in…", icon: <MdGroups />, onSelect: () => setOverlay("campaigns") },
           ...shared.remove,
         ]}
@@ -188,6 +198,7 @@ function OptionLifecycleMenu({ catalog, detail, onOpen, onGone }: {
           overlay={overlay}
           onClose={() => setOverlay(null)}
           onDuplicated={copy => onOpen((copy as PcCatalogOptionDetail).id)}
+          onReset={onReset}
           onDeleted={onGone}
           adapter={{
             noun: "option",
@@ -241,11 +252,11 @@ function OptionCampaignsDialog({ name, id, lifecycle, onClose, onGone }: {
   );
 }
 
-type Pane = { kind: "preview" } | { kind: "acquire" } | { kind: "author"; mode: OptionAuthoringMode };
+type Pane = { kind: "preview" } | { kind: "acquire" };
 
-function DetailPane({ catalog, id, row, fixedKind, pane, setPane, onOpen, onGone, onPick, pickLabel, canAcquire, onAcquired }: {
+function DetailPane({ catalog, id, row, fixedKind, pane, setPane, onOpen, onEdit, onGone, onPick, pickLabel, canAcquire, onAcquired }: {
   catalog: PcCatalogAdapter; id: number; row?: PcCatalogOptionSummary; fixedKind?: PcCatalogKind; pane: Pane; setPane: (pane: Pane) => void;
-  onOpen: (id: number) => void; onGone: () => void; onPick?: (option: PcCatalogOptionDetail) => void; pickLabel: string;
+  onOpen: (id: number) => void; onEdit: () => void; onGone: () => void; onPick?: (option: PcCatalogOptionDetail) => void; pickLabel: string;
   canAcquire: boolean; onAcquired: (featureId: PcFeatureId) => void;
 }) {
   const load = catalog.useDetail(id);
@@ -262,13 +273,6 @@ function DetailPane({ catalog, id, row, fixedKind, pane, setPane, onOpen, onGone
   if (pane.kind === "acquire") {
     return <AcquireOptionForm detail={detail} onDone={featureId => { setPane({ kind: "preview" }); onAcquired(featureId); }} onCancel={() => setPane({ kind: "preview" })} />;
   }
-  if (!onPick && pane.kind === "author") {
-    return <OptionAuthoringForm mode={pane.mode} onDone={saved => {
-      setPane({ kind: "preview" });
-      // A copy is its own option: show it, not the original.
-      if (saved && saved.id !== id) onOpen(saved.id);
-    }} onCancel={() => setPane({ kind: "preview" })} />;
-  }
   // The search row is the visibility state the host last read; never flipped locally.
   const hidden = row?.placement?.hidden ?? detail.placement?.hidden ?? false;
   return (
@@ -283,9 +287,7 @@ function DetailPane({ catalog, id, row, fixedKind, pane, setPane, onOpen, onGone
         {catalog.canAuthor && !onPick && (
           <>
             {/* Any option is edited in place; an imported one then reads "Edited" and can be reset. */}
-            <Button size="sm" onClick={() => setPane({ kind: "author", mode: { kind: "edit", detail } })}>Edit {detail.name}</Button>
-            {/* Without a lifecycle host, Copy opens the authoring form on a copy. */}
-            {!catalog.lifecycle && <Button size="sm" onClick={() => setPane({ kind: "author", mode: { kind: "copy", detail } })}>Copy {detail.name}</Button>}
+            <Button size="sm" onClick={onEdit}>Edit {detail.name}</Button>
             <HideShowButton catalog={catalog} id={detail.id} hidden={hidden} name={detail.name} />
             <OptionLifecycleMenu catalog={catalog} detail={detail} onOpen={onOpen} onGone={onGone} />
           </>
@@ -321,13 +323,31 @@ export function OptionLibrary({
   /** The list control that opened the detail. Following references changes `selected`, not this. */
   const [opener, setOpener] = useState<number | "new" | null>(null);
   const [pane, setPane] = useState<Pane>({ kind: "preview" });
-  const [creating, setCreating] = useState(false);
+  // The Compendium's URL names the option in edit mode; a host without one keeps it here.
+  const url = useOptionEditUrl();
+  const [localEditing, setLocalEditing] = useState<number | "new" | null>(null);
+  const requested = onSelect ? url.editing : localEditing;
+  // Only a GM edits, and never from a picker: anyone else's edit URL reads as the option itself.
+  const authoring = catalog?.canAuthor === true && !onPick;
+  const editing = authoring ? requested : null;
+  const startEdit = onSelect ? url.edit : (target: number | "new") => {
+    setLocalEditing(target);
+    if (target !== "new") setLocalSelected(target);
+  };
+  /** Shows an option, or none, outside edit mode. While editing, the URL change also selects. */
+  const show = (id: number | null) => {
+    if (editing === null) setSelected(id);
+    else if (onSelect) url.end(id);
+    else {
+      setLocalEditing(null);
+      setLocalSelected(id);
+    }
+  };
   const [seenSelected, setSeenSelected] = useState(selected);
 
   if (selected !== seenSelected) {
     setSeenSelected(selected);
     setPane({ kind: "preview" });
-    if (selected !== null) setCreating(false);
   }
 
   const activeKind = filter.kind ?? (kind || undefined);
@@ -387,19 +407,19 @@ export function OptionLibrary({
     resetPage(setKind)(next);
   };
   const compact = layout === "compact";
-  const showingDetail = selected !== null || creating;
+  const showingDetail = selected !== null || editing !== null;
   const open = () => {
     if (compact) pendingFocus.current = { to: "detail" };
   };
   const back = () => {
-    pendingFocus.current = { to: "list", from: opener ?? (creating ? "new" : selected ?? "new") };
-    setSelected(null);
-    setCreating(false);
+    pendingFocus.current = { to: "list", from: opener ?? (editing === "new" ? "new" : selected ?? "new") };
+    show(null);
     setOpener(null);
   };
 
   const list = (
     <div className={styles.listPane}>
+      {authoring && <OptionUnsavedBar catalog={catalog} target={editing} onResume={target => { open(); startEdit(target); }} />}
       <BrowserToolbar
         label="Find options"
         search={{ value: q, onChange: resetPage(setQ), placeholder: "Search options", label: "Search options by name or text", maxLength: 128 }}
@@ -407,8 +427,8 @@ export function OptionLibrary({
         onClear={q || kind || source || origin || level || family || parent ? () => {
           setQ(""); setKind(""); setSource(""); setOrigin(""); setLevel(""); setFamily(""); setParent(undefined); setOffset(0);
         } : undefined}
-        actions={catalog.canAuthor && !onPick ? (
-          <Button size="sm" data-new-option="" onClick={() => { open(); setCreating(true); setSelected(null); setOpener("new"); }}>New option</Button>
+        actions={authoring ? (
+          <Button size="sm" data-new-option="" onClick={() => { open(); startEdit("new"); setOpener("new"); }}>New option</Button>
         ) : undefined}
       >
         <div className={styles.libraryFilters}>
@@ -481,8 +501,8 @@ export function OptionLibrary({
                     type="button"
                     className={`${styles.row} ${styles.libraryRow}`}
                     data-option-row={row.id}
-                    aria-current={selected === row.id ? "true" : undefined}
-                    onClick={() => { open(); setSelected(row.id); setOpener(row.id); setCreating(false); setPane({ kind: "preview" }); }}
+                    aria-current={selected === row.id && editing !== "new" ? "true" : undefined}
+                    onClick={() => { open(); show(row.id); setOpener(row.id); setPane({ kind: "preview" }); }}
                   >
                     <span className={styles.rowName}>{row.name}</span>{" "}
                     <span className={styles.muted}>{formatOptionMeta(row, activeKind)}</span>
@@ -506,8 +526,24 @@ export function OptionLibrary({
     </div>
   );
 
-  const detail = creating ? (
-    <OptionAuthoringForm mode={{ kind: "create" }} onDone={saved => { setCreating(false); if (saved) setSelected(saved.id); }} onCancel={() => setCreating(false)} />
+  const gone = () => { show(null); setOpener(null); };
+  const detail = editing !== null ? (
+    <OptionEditorPane
+      key={editing}
+      catalog={catalog}
+      target={editing}
+      onEnd={saved => show(saved?.id ?? selected)}
+      actions={(edited, dirty) => (
+        <OptionLifecycleMenu
+          catalog={catalog}
+          detail={edited}
+          dirty={dirty}
+          onOpen={id => { dropOptionSlot(); show(id); }}
+          onReset={() => { dropOptionSlot(); show(edited.id); }}
+          onGone={() => { dropOptionSlot(); gone(); }}
+        />
+      )}
+    />
   ) : selected !== null ? (
     <DetailPane
       key={selected}
@@ -518,7 +554,8 @@ export function OptionLibrary({
       pane={pane}
       setPane={setPane}
       onOpen={id => { open(); setSelected(id); setPane({ kind: "preview" }); }}
-      onGone={() => { setSelected(null); setCreating(false); setOpener(null); }}
+      onEdit={() => { open(); startEdit(selected); }}
+      onGone={gone}
       onPick={onPick}
       pickLabel={pickLabel}
       canAcquire={canAcquire}

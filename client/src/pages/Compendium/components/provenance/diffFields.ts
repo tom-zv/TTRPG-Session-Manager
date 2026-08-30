@@ -45,6 +45,32 @@ const humanize = (segment: string): string => {
 
 const scalar = (value: unknown): string => (typeof value === "string" ? value : stable(value));
 
+type TextEntry = Record<string, unknown> & { text: string };
+/** An option's sections and prerequisites: lists of titled texts. */
+const isTextList = (value: unknown): value is TextEntry[] =>
+  Array.isArray(value) && value.every(entry => isPlainObject(entry) && typeof entry.text === "string");
+
+/** "Title. text", with the conditions that hide the text from some readers. */
+const textLine = ({ title, text, requiresOptionIds, requiresPendingKeys }: TextEntry): string => {
+  const guards = [...valueLines(requiresOptionIds), ...valueLines(requiresPendingKeys)];
+  return `${title ? `${String(title)}. ` : ""}${text}${guards.length > 0 ? ` (shown only with option ${guards.join(", ")})` : ""}`;
+};
+
+/** The entries only one side has, as text. When just the order differs, every entry, so it can be seen. */
+function textListLines(entries: readonly TextEntry[], others: readonly TextEntry[]): string[] {
+  const without = (left: readonly TextEntry[], right: readonly TextEntry[]) => {
+    const rest = right.map(stable);
+    return left.filter(entry => {
+      const at = rest.indexOf(stable(entry));
+      if (at === -1) return true;
+      rest.splice(at, 1);
+      return false;
+    });
+  };
+  const own = without(entries, others);
+  return (own.length === 0 && without(others, entries).length === 0 ? entries : own).map(textLine);
+}
+
 /** A value as display lines: a list is one line per entry, an object one line per field. */
 export function valueLines(value: unknown): string[] {
   if (isEmpty(value)) return [];
@@ -63,18 +89,23 @@ function collect(current: unknown, official: unknown, path: string[], changes: F
     }
     return;
   }
+  const left = current ?? [];
+  const right = official ?? [];
+  // Long texts: only the changed ones are listed.
+  const texts = isTextList(left) && isTextList(right);
   changes.push({
     path: path.join("."),
     label: path.map(humanize).join(" › "),
-    current: valueLines(current),
-    official: valueLines(official),
+    current: texts ? textListLines(left, right) : valueLines(current),
+    official: texts ? textListLines(right, left) : valueLines(official),
   });
 }
 
 /**
  * The fields Reset would change. `current` is the record in the family's write shape (or a read
  * with the same field names) and `official` the stored official write body. Only changed fields are
- * listed; nested objects are compared field by field, and a list is one field shown line by line.
+ * listed; nested objects are compared field by field, and a list is one field shown line by line
+ * (a list of texts shows only the changed ones).
  * Fields only `current` has are ignored unless named in `optionalKeys`, since they are server-owned.
  */
 export function diffFields(current: unknown, official: unknown, options: DiffOptions = {}): FieldChange[] {

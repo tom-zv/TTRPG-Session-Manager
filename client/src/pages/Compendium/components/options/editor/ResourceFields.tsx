@@ -1,0 +1,219 @@
+import { useId, useState } from "react";
+import type { PcCatalogResource } from "shared/DTO/pcCatalog/types.js";
+import type { PcAbility, PcClass, PcRecoveryRule } from "shared/DTO/pcSheets/types.js";
+import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { poolCapacity } from "shared/domain/encounters/dnd5e/pcClassRules.js";
+import { LiveInput, LiveSelect, LiveSpecField, RemoveLiveEntry } from "../../sheetEditor/live/LiveField.js";
+import type { OptionDraft, OptionModes } from "./model/optionDraft.js";
+import { FACTOR_SUGGESTIONS, formatFactor, parseFactor } from "./model/fractions.js";
+import { ABILITY_OPTIONS, entryLens, lensField, newEntryKey, numberField, textField, withField, type Lens } from "./model/optionFields.js";
+import { NUMBER_CELL, TABLE_LEVELS } from "./model/progressionTable.js";
+import { Group, Line } from "./EditorParts.js";
+import { useOptionEdit } from "./OptionEditContext.js";
+import { FormulaFill, ProgressionTableInput } from "./ProgressionTableInput.js";
+import styles from "./OptionEditor.module.css";
+
+type Capacity = PcCatalogResource["capacity"];
+const CAPACITY_KINDS = [{ value: "fixed", label: "a fixed number" }, { value: "table", label: "a table by level" }, { value: "formula", label: "a formula" }];
+const LEVEL_SOURCES = [{ value: "classLevel", label: "class level" }, { value: "characterLevel", label: "character level" }];
+const FORMULA_SOURCES = [...LEVEL_SOURCES, { value: "proficiency", label: "proficiency bonus" }];
+
+const PREVIEW_MODIFIER = 3;
+const PREVIEW_MODIFIERS: Record<PcAbility, number> = {
+  str: PREVIEW_MODIFIER, dex: PREVIEW_MODIFIER, con: PREVIEW_MODIFIER, int: PREVIEW_MODIFIER, wis: PREVIEW_MODIFIER, cha: PREVIEW_MODIFIER,
+};
+/** The maximum a sheet would show for a single-class character of this level. */
+function capacityAt(capacity: Capacity, level: number): number {
+  const id = "preview" as PcClass["id"];
+  return poolCapacity({ capacity: 0, scaling: capacity.kind === "fixed" ? capacity : { ...capacity, classId: id } }, {
+    classes: [{ id, level } as PcClass], characterLevel: level, proficiency: 2 + Math.floor((level - 1) / 4), modifiers: PREVIEW_MODIFIERS,
+  });
+}
+
+/** Another kind of capacity, starting near what the resource had. */
+function switchCapacity(capacity: Capacity, kind: Capacity["kind"]): Capacity {
+  if (kind === capacity.kind) return capacity;
+  if (kind === "fixed") return { kind, amount: capacityAt(capacity, 1) };
+  const by = capacity.kind === "table" || (capacity.kind === "formula" && capacity.by !== "proficiency") ? capacity.by : "classLevel";
+  return kind === "formula" ? { kind, by, factor: 1 }
+    : { kind, by: by as "classLevel" | "characterLevel", table: Array.from({ length: TABLE_LEVELS }, (_, index) => capacityAt(capacity, index + 1)) };
+}
+
+const capacityLens = <K extends Capacity["kind"]>(key: string, kind: K): Lens<Extract<Capacity, { kind: K }>> => {
+  const resource = entryLens("resources", key);
+  return {
+    get: (draft, modes) => {
+      const capacity = resource.get(draft, modes)?.capacity;
+      return capacity?.kind === kind ? capacity as Extract<Capacity, { kind: K }> : undefined;
+    },
+    set: (capacity, draft, modes) => {
+      const value = resource.get(draft, modes);
+      return value ? resource.set({ ...value, capacity }, draft, modes) : {};
+    },
+  };
+};
+
+function CapacityFields({ resource }: { resource: PcCatalogResource }) {
+  const edit = useOptionEdit();
+  const previewId = useId();
+  const [level, setLevel] = useState(5);
+  const { key, label, capacity } = resource;
+  const id = `resources[${key}].capacity`;
+  const lens = entryLens("resources", key);
+  const change = (next: Capacity) => edit.commit(lens.set({ ...resource, capacity: next }, edit.draft, edit.modes));
+  const formula = capacityLens(key, "formula");
+  const table = capacityLens(key, "table");
+  return (
+    <>
+      <Line label="Uses">
+        <LiveSelect id={`${id}.kind`} alsoTargets={[id]} label={`${label} uses from`} value={capacity.kind} options={CAPACITY_KINDS} onChange={kind => change(switchCapacity(capacity, kind as Capacity["kind"]))} />
+        {capacity.kind === "fixed" && (
+          <span className={styles.pair}>: <LiveSpecField spec={numberField(capacityLens(key, "fixed"), "amount", { id: `${id}.amount`, label: `${label} uses` }, { min: 0, max: PC_LIMITS.amount, required: true })} /></span>
+        )}
+        {capacity.kind === "table" && (
+          <LiveSelect id={`${id}.by`} label={`${label} level`} value={capacity.by} options={LEVEL_SOURCES} onChange={by => change({ ...capacity, by: by as typeof capacity.by })} />
+        )}
+        {capacity.kind === "formula" && (
+          <>
+            <LiveSelect id={`${id}.by`} label={`${label} formula base`} value={capacity.by} options={FORMULA_SOURCES} onChange={by => change({ ...capacity, by: by as typeof capacity.by })} />
+            <span className={styles.pair}>× <LiveSpecField spec={lensField(formula, { id: `${id}.factor`, label: `${label} factor`, suggestions: FACTOR_SUGGESTIONS }, value => formatFactor(value.factor), (text, value) => {
+              const factor = parseFactor(text);
+              return factor === undefined || factor > PC_LIMITS.combatBonus ? { error: "Enter a factor such as ½ or 2." } : { ...value, factor };
+            })} /></span>
+            <span className={styles.pair}>plus <LiveSpecField spec={numberField(formula, "plus", { id: `${id}.plus`, label: `${label} bonus`, placeholder: "0" }, { min: -PC_LIMITS.combatBonus, max: PC_LIMITS.combatBonus })} /></span>
+            <span className={styles.pair}>plus <LiveSelect id={`${id}.ability`} label={`${label} ability modifier`} value={capacity.ability ?? ""}
+              options={[{ value: "", label: "no modifier" }, ...ABILITY_OPTIONS]}
+              onChange={ability => change(withField(capacity, "ability", (ability || undefined) as PcAbility | undefined))} /></span>
+            <span className={styles.pair}>at least <LiveSpecField spec={numberField(formula, "minimum", { id: `${id}.minimum`, label: `${label} minimum`, placeholder: "0" }, { min: 0, max: PC_LIMITS.combatBonus })} /></span>
+          </>
+        )}
+      </Line>
+      {capacity.kind === "table" && (
+        <ProgressionTableInput
+          id={`${id}.table`}
+          label={`${label} uses`}
+          codec={NUMBER_CELL}
+          required
+          lens={{
+            get: (draft, modes) => {
+              const value = table.get(draft, modes);
+              return value && { table: value.table };
+            },
+            set: (next, draft, modes) => {
+              const value = table.get(draft, modes);
+              return value && next.table ? table.set({ ...value, table: next.table }, draft, modes) : {};
+            },
+          }}
+          fill={apply => <FormulaFill label={`${label} uses`} onFill={apply} />}
+        />
+      )}
+      {capacity.kind !== "fixed" && (
+        <p className={styles.hint}>
+          <label htmlFor={previewId}>At level</label>{" "}
+          <select id={previewId} aria-label={`${label} preview level`} value={level} onChange={event => setLevel(Number(event.target.value))}>
+            {Array.from({ length: TABLE_LEVELS }, (_, index) => <option key={index} value={index + 1}>{index + 1}</option>)}
+          </select>
+          : <output htmlFor={previewId}>{capacityAt(capacity, level)}</output>
+          {capacity.kind === "formula" && capacity.ability && ` (with a +${PREVIEW_MODIFIER} modifier)`}
+        </p>
+      )}
+    </>
+  );
+}
+
+const RECOVERIES: ReadonlyArray<{ value: string; label: string; rule: PcRecoveryRule }> = [
+  { value: "long-all", label: "all on a long rest", rule: { on: "long", kind: "all" } },
+  { value: "short-all", label: "all on a short rest", rule: { on: "short", kind: "all" } },
+  { value: "short-fixed", label: "some on a short rest", rule: { on: "short", kind: "fixed", amount: 1 } },
+  { value: "long-fixed", label: "some on a long rest", rule: { on: "long", kind: "fixed", amount: 1 } },
+  { value: "short-choice", label: "up to some, player's choice, on a short rest", rule: { on: "short", kind: "choice", amount: 1 } },
+  { value: "long-choice", label: "up to some, player's choice, on a long rest", rule: { on: "long", kind: "choice", amount: 1 } },
+  { value: "dawn-manual", label: "at dawn", rule: { on: "dawn", kind: "manual" } },
+  { value: "manual-manual", label: "another way", rule: { on: "manual", kind: "manual" } },
+];
+const recoveryValue = (rule: PcRecoveryRule) => `${rule.on}-${rule.kind}`;
+
+function RecoveryFields({ resource }: { resource: PcCatalogResource }) {
+  const edit = useOptionEdit();
+  const { key, label, recovery } = resource;
+  const id = `resources[${key}].recovery`;
+  const lens = entryLens("resources", key);
+  const change = (next: PcRecoveryRule[]) => edit.commit(lens.set({ ...resource, recovery: next }, edit.draft, edit.modes));
+  const ruleLens = <K extends PcRecoveryRule["kind"]>(index: number, kind: K): Lens<Extract<PcRecoveryRule, { kind: K }>> => ({
+    get: (draft, modes) => {
+      const rule = lens.get(draft, modes)?.recovery[index];
+      return rule?.kind === kind ? rule as Extract<PcRecoveryRule, { kind: K }> : undefined;
+    },
+    set: (rule, draft, modes) => {
+      const value = lens.get(draft, modes);
+      return value ? lens.set({ ...value, recovery: value.recovery.map((entry, at) => at === index ? rule : entry) }, draft, modes) : {};
+    },
+  });
+  return (
+    <Line label="Regains">
+      {recovery.map((rule, index) => {
+        const place = `${label} recovery ${index + 1}`;
+        // "fixed" and "choice" share one member of the union, so either kind's lens reaches both.
+        const some = { get: (draft: OptionDraft, modes: OptionModes) => lens.get(draft, modes)?.recovery[index], set: ruleLens(index, rule.kind).set } as Lens<Extract<PcRecoveryRule, { amount: number }>>;
+        return (
+          <span key={index} className={styles.rule} role="group" aria-label={place}>
+            {RECOVERIES.find(entry => entry.value === recoveryValue(rule))?.label ?? recoveryValue(rule)}
+            {"amount" in rule && (
+              <>
+                : <LiveSpecField spec={numberField(some, "amount", { id: `${id}.${index}.amount`, label: `${place} amount` }, { min: 1, max: PC_LIMITS.amount, required: true })} />
+                <span className={styles.pair}>if <LiveSpecField spec={textField(some, "condition", { id: `${id}.${index}.condition`, label: `${place} condition`, placeholder: "always" }, { max: PC_LIMITS.label })} /></span>
+              </>
+            )}
+            {rule.kind === "manual" && (
+              <>: <LiveSpecField spec={textField(ruleLens(index, "manual"), "description", { id: `${id}.${index}.description`, label: `${place} description`, placeholder: "describe it" }, { max: PC_LIMITS.text })} /></>
+            )}
+            <RemoveLiveEntry label={`Remove ${place}`} targetIds={[`${id}.${index}`]} focusId={id} onRemove={() => change(recovery.filter((_, at) => at !== index))} />
+          </span>
+        );
+      })}
+      <LiveSelect id={id} label={`Add ${label} recovery`} value="" prompt="+ Add recovery" options={RECOVERIES} onChange={value => {
+        const rule = RECOVERIES.find(entry => entry.value === value)?.rule;
+        return rule && change([...recovery, rule]);
+      }} />
+    </Line>
+  );
+}
+
+/** Limited uses: how many, by level or formula, and how they come back. */
+export function ResourceFields() {
+  const edit = useOptionEdit();
+  const resources = edit.draft.resources ?? [];
+  return (
+    <Group legend="Resources">
+      {resources.map(resource => (
+        <div key={resource.key} className={styles.entry} role="group" aria-label={resource.label}>
+          <div className={styles.entryHead}>
+            <strong><LiveSpecField spec={textField(entryLens("resources", resource.key), "label", { id: `resources[${resource.key}].label`, label: "Resource name" }, { required: true })} alsoTargets={[`resources[${resource.key}]`]} /></strong>
+            <RemoveLiveEntry label={`Remove resource ${resource.label}`} focusId="resources" onRemove={() => {
+              const rest = resources.filter(entry => entry.key !== resource.key);
+              return edit.commit({ resources: rest.length > 0 ? rest : undefined });
+            }} />
+          </div>
+          <CapacityFields resource={resource} />
+          <RecoveryFields resource={resource} />
+        </div>
+      ))}
+      <LiveInput<OptionDraft, OptionModes>
+        id="resources"
+        label="Add a resource"
+        placeholder="+ Add a resource by name"
+        add
+        read={() => ""}
+        parse={(text, draft) => {
+          const name = text.trim();
+          if (!name) return { ok: true, patch: {} };
+          if (name.length > PC_LIMITS.label) return { ok: false, message: "That name is too long." };
+          const stored = draft.resources ?? [];
+          return { ok: true, patch: { resources: [...stored, {
+            key: newEntryKey(name, stored, "resource"), label: name, capacity: { kind: "fixed", amount: 1 }, recovery: [{ on: "long", kind: "all" }],
+          }] } };
+        }}
+      />
+    </Group>
+  );
+}

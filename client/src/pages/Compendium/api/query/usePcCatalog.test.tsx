@@ -8,7 +8,7 @@ import { renderHookWithProviders, testUser } from "src/test/render.js";
 import { nerisVoss, reprojectSheet } from "../../components/pcSheet/testSupport/fixtures.js";
 import { SPELL_KEYS } from "./keys.js";
 import { PC_CATALOG_KEYS } from "./pcSheetKeys.js";
-import { useCreatePcCatalogOption, usePcCatalogDetail, usePcCatalogList, useSetPcCatalogVisibility } from "./usePcCatalog.js";
+import { useCreatePcCatalogOption, useDeletePcCatalogOption, usePcCatalogDetail, usePcCatalogList, useSetPcCatalogVisibility } from "./usePcCatalog.js";
 import { useSpellIndex } from "./useSpellQueries.js";
 import { usePcSheet } from "./usePcSheet.js";
 
@@ -105,6 +105,47 @@ describe("PC catalog scoped data", () => {
       await expect(result.current.mutateAsync({ scope, input: { kind: "class", name: "Ward" } }))
         .rejects.toMatchObject({ status, message, ...(issues && { issues }) });
     });
+  });
+
+  test("deleting an open option refreshes the list without reading the deleted option again", async () => {
+    let deleted = false;
+    const reads: string[] = [];
+    server.use(
+      http.get("/api/dnd5e/pc-options", () => json({ rows: deleted ? [] : [parent], total: deleted ? 0 : 1, offset: 0, limit: 25 })),
+      http.get("/api/dnd5e/pc-options/:id", ({ params }) => {
+        reads.push(String(params.id));
+        return deleted ? apiError(404, "Not found") : json(parent);
+      }),
+      http.delete("/api/dnd5e/pc-options/:id", () => {
+        deleted = true;
+        return new Response(null, { status: 204 });
+      }),
+    );
+    const { result, rerender } = renderHookWithProviders(() => ({
+      list: usePcCatalogList(gm), detail: usePcCatalogDetail(gm, 1), remove: useDeletePcCatalogOption(),
+    }));
+    await waitFor(() => expect(result.current.detail.data?.name).toBe("Ward"));
+    await act(() => result.current.remove.mutateAsync({ scope, id: 1, cascade: false }));
+    rerender();
+    await waitFor(() => expect(result.current.list.data?.total).toBe(0));
+    expect(result.current.detail.fetchStatus).toBe("idle");
+    expect(reads).toEqual(["1"]);
+  });
+
+  test("a write answered after its section closed leaves the list stale for the next visit", async () => {
+    let names = ["Old"];
+    server.use(
+      http.get("/api/dnd5e/pc-options", () => json({ rows: names.map(name => ({ ...parent, name })), total: names.length, offset: 0, limit: 25 })),
+      http.post("/api/dnd5e/pc-options", () => {
+        names = ["New"];
+        return json(parent);
+      }),
+    );
+    const { result, queryClient } = renderHookWithProviders(() => ({ list: usePcCatalogList(gm), create: useCreatePcCatalogOption() }));
+    await waitFor(() => expect(result.current.list.data?.rows[0].name).toBe("Old"));
+    await act(() => result.current.create.mutateAsync({ scope: { ...scope, isCurrent: () => false }, input: { kind: "class", name: "Ward" } }));
+    expect(result.current.list.data?.rows[0].name).toBe("Old");
+    expect(queryClient.getQueryState(PC_CATALOG_KEYS.list(gm, {}))?.isInvalidated).toBe(true);
   });
 
   test("a player without a campaign cannot query private catalog options", async () => {

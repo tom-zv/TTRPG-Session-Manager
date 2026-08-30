@@ -40,16 +40,27 @@ export function forgetOtherPcCatalogScopes(queryClient: QueryClient, viewer: Ite
   });
 }
 
-async function refreshCatalog(queryClient: QueryClient, scope: ItemMutationScope) {
+/** `deletedId`: the option the write deleted. Its open detail is not read again, which could only answer 404. */
+async function refreshCatalog(queryClient: QueryClient, scope: ItemMutationScope, deletedId?: number) {
   void refreshSources(queryClient);
-  if (!scope.isCurrent()) return;
+  if (!scope.isCurrent()) {
+    // The section closed before the answer came. Nothing refetches now, but the next visit reads again.
+    await queryClient.invalidateQueries({ queryKey: PC_CATALOG_KEYS.all, refetchType: "none" });
+    return;
+  }
   await Promise.all([
     queryClient.cancelQueries({ queryKey: PC_CATALOG_KEYS.all }),
     queryClient.cancelQueries({ queryKey: PC_SHEET_KEYS.all }),
   ]);
   if (!scope.isCurrent()) return;
+  const isDeleted = ({ queryKey }: { queryKey: readonly unknown[] }) =>
+    deletedId !== undefined && queryKey.at(-2) === "detail" && queryKey.at(-1) === deletedId;
+  // The reader still shows the deleted option until it closes, so its query is only marked stale:
+  // a removed query with an observer would be fetched again on the next render.
+  queryClient.removeQueries({ queryKey: PC_CATALOG_KEYS.all, type: "inactive", predicate: isDeleted });
   await Promise.all([
-    queryClient.invalidateQueries({ queryKey: PC_CATALOG_KEYS.all }),
+    queryClient.invalidateQueries({ queryKey: PC_CATALOG_KEYS.all, predicate: isDeleted, refetchType: "none" }),
+    queryClient.invalidateQueries({ queryKey: PC_CATALOG_KEYS.all, predicate: query => !isDeleted(query) }),
     queryClient.invalidateQueries({ queryKey: PC_SHEET_KEYS.all }),
   ]);
 }
@@ -109,7 +120,7 @@ export function useDeletePcCatalogOption() {
   return useMutation({
     mutationFn: ({ scope, id, cascade }: { scope: ItemMutationScope; id: number; cascade: boolean }) =>
       PcCatalogApi.remove(scope.viewer.campaignId, id, cascade),
-    onSuccess: (_answer, { scope }) => refreshCatalog(queryClient, scope),
+    onSuccess: (_answer, { scope, id }) => refreshCatalog(queryClient, scope, id),
   });
 }
 

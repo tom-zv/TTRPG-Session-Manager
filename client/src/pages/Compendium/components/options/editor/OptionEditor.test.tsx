@@ -1,0 +1,222 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import { userEvent, type UserEvent } from "@testing-library/user-event";
+import { http } from "msw";
+import { useLocation, useNavigate } from "react-router-dom";
+import { beforeEach, describe, expect, test } from "vitest";
+import type { PcCatalogOptionAuthoring } from "shared/DTO/pcCatalog/types.js";
+import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
+import { json } from "src/test/msw/handlers.js";
+import { server } from "src/test/msw/server.js";
+import { renderWithProviders, testCampaign, testUser } from "src/test/render.js";
+import { useCompendiumUrl } from "../../../hooks/useCompendiumUrl.js";
+import { PcCatalogAdapterContext } from "../../pcSheet/catalogAdapter.js";
+import { OptionLibrary } from "../../pcSheet/features/OptionLibrary.js";
+import { CATALOG_IDS, catalogOptions, createFakeCatalog, type FakeCatalogOptions } from "../../pcSheet/testSupport/catalogFixtures.js";
+import { runeWarden } from "./model/optionDraft.fixtures.js";
+import { dropOptionSlot } from "./optionDraftStore.js";
+
+const WARDEN = 90;
+
+beforeEach(() => {
+  installMatchMedia(1280);
+  installLayoutApis();
+  dropOptionSlot();
+  server.use(http.get("/api/dnd5e/spells", () => json({ spells: [] })));
+});
+
+/** The Compendium's side: the URL owns the selection, and the section shows only on its tab. */
+function Host() {
+  const { section, selection, select, showSection } = useCompendiumUrl(true);
+  const location = useLocation();
+  const navigate = useNavigate();
+  return (
+    <>
+      <output aria-label="URL">{location.search}</output>
+      <button type="button" onClick={() => showSection("spells")}>Spells tab</button>
+      <button type="button" onClick={() => showSection("options")}>Options tab</button>
+      <button type="button" onClick={() => void navigate(-1)}>Back in history</button>
+      {section === "options" && <OptionLibrary mode="library" layout="wide" selectedId={selection.options} onSelect={id => select("options", id)} />}
+    </>
+  );
+}
+
+async function open(route: string, options: FakeCatalogOptions = {}, authoring: PcCatalogOptionAuthoring = runeWarden()) {
+  const { kind, name, source, sections } = authoring;
+  const catalog = createFakeCatalog({
+    gm: true,
+    options: [...catalogOptions(), { id: WARDEN, kind, name, source, origin: "imported", metadata: {}, choices: [], references: [], sections, authoring }],
+    ...options,
+  });
+  const user = userEvent.setup();
+  renderWithProviders(
+    <PcCatalogAdapterContext.Provider value={catalog.adapter}><Host /></PcCatalogAdapterContext.Provider>,
+    { user: testUser(), campaigns: [testCampaign()], route },
+  );
+  await screen.findByRole("textbox", { name: "Name" });
+  return { catalog, user };
+}
+
+const field = (name: string | RegExp) => screen.getByRole("textbox", { name });
+const pick = (name: string | RegExp) => screen.getByRole("combobox", { name });
+const group = (name: string) => within(screen.getByRole("group", { name }));
+const save = (user: UserEvent) => user.click(screen.getByRole("button", { name: "Save" }));
+const retype = async (user: UserEvent, control: HTMLElement, text: string) => {
+  await user.clear(control);
+  await user.type(control, `${text}{Enter}`);
+};
+const url = () => screen.getByRole("status", { name: "URL" }).textContent;
+
+describe("Option editor", () => {
+  test("a d12 half caster with a formula resource sends the rules as entered", async () => {
+    const { catalog, user } = await open("/compendium?option=new");
+    await user.selectOptions(group("Identity").getByRole("combobox", { name: "Kind" }), "Class");
+    await user.type(field("Name"), "Runeguard");
+    await user.type(field("Section 1 text"), "Carves runes.");
+    await user.selectOptions(pick("Hit die"), "d12");
+    await user.click(screen.getByRole("button", { name: "Strength saving throw" }));
+    await user.click(screen.getByRole("button", { name: "Constitution saving throw" }));
+    await user.type(pick("Add a starting armor proficiency"), "Shields{Enter}");
+    await user.selectOptions(pick("Spellcasting progression"), "half caster");
+    await user.selectOptions(pick("Spellcasting ability"), "Wisdom");
+    await user.click(screen.getByRole("button", { name: "Fill Prepared spells from formula" }));
+    await user.click(screen.getByRole("button", { name: "Fill 20 levels" }));
+
+    await user.type(field("Add a resource"), "Rune Power{Enter}");
+    const power = group("Rune Power");
+    await user.selectOptions(power.getByRole("combobox", { name: "Rune Power uses from" }), "a formula");
+    await retype(user, power.getByRole("combobox", { name: "Rune Power factor" }), "0.33");
+    await retype(user, power.getByRole("textbox", { name: "Rune Power minimum" }), "1");
+    await user.selectOptions(power.getByRole("combobox", { name: "Rune Power preview level" }), "9");
+    expect(power.getByRole("status")).toHaveTextContent("3");
+    await save(user);
+
+    expect(catalog.calls.creates).toEqual([{
+      kind: "class", name: "Runeguard", source: "homebrew", sections: [{ text: "Carves runes." }], choices: [], references: [],
+      placement: { campaignIds: [1], hidden: true },
+      metadata: {
+        hitDie: { count: 1, faces: 12 },
+        savingThrows: ["str", "con"],
+        startingProficiencies: [{ kind: "armor", value: "shields", label: "Shields" }],
+        spellcasting: {
+          progression: "half", ability: "wis", preparation: "prepared",
+          countByLevel: [0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10],
+        },
+        resources: [{ key: "rune-power", label: "Rune Power", capacity: { kind: "formula", by: "classLevel", factor: 1 / 3, minimum: 1 }, recovery: [{ on: "long", kind: "all" }] }],
+      },
+    }]);
+  });
+
+  test("a pasted table with 21 values is refused with a message and changes nothing", async () => {
+    const { user } = await open(`/compendium?option=${WARDEN}&edit=1`);
+    const table = group("Cantrips");
+    await user.click(table.getByRole("textbox", { name: "Cantrips, level 1" }));
+    await user.paste(Array.from({ length: 21 }, () => "3").join("\t"));
+    expect(table.getByRole("alert")).toHaveTextContent("A table has 20 levels.");
+    expect(table.getByRole("textbox", { name: "Cantrips, level 1" })).toHaveValue("0");
+    await user.paste(Array.from({ length: 20 }, () => "3").join("\t"));
+    expect(table.queryByRole("alert")).not.toBeInTheDocument();
+    expect(table.getByRole("textbox", { name: "Cantrips, level 20" })).toHaveValue("3");
+  });
+
+  test("Undo restores a removed choice", async () => {
+    const { user } = await open(`/compendium?option=${WARDEN}&edit=1`);
+    await user.click(screen.getByRole("button", { name: "Remove choice Oath" }));
+    expect(screen.queryByRole("group", { name: "Oath" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    expect(group("Oath").getByRole("textbox", { name: "Oath instructions" })).toHaveValue("Name your oath.");
+  });
+
+  test("choices of each shape are edited in place and keep their keys", async () => {
+    const { catalog, user } = await open(`/compendium?option=${WARDEN}&edit=1`);
+    const choices = runeWarden().choices;
+    const byKey = (key: string) => choices.find(choice => choice.key === key)!;
+    await user.type(field("Add a value for Tools"), "Lute{Enter}");
+    await user.click(screen.getByRole("button", { name: "Strength in Scores" }));
+    await retype(user, field("Scores splits"), "1/1/1 or 2/1");
+    await user.click(group("Variant").getByRole("button", { name: "Remove option for Variant Option 23" }));
+    await user.click(group("Variant").getByRole("button", { name: "Add option for Variant" }));
+    await user.selectOptions(pick("Option for Variant kind"), "Feat");
+    await user.type(pick("Find option for variant"), "cinder");
+    await user.click(screen.getByRole("option", { name: /^Cinder Ward ·/ }));
+    await user.click(screen.getByRole("button", { name: "Spell: cantrips" }));
+    expect(group("Spell").getByRole("status")).toHaveTextContent("Matches Chromatic Orb.");
+    await user.selectOptions(pick("Add a choice"), "Languages");
+    await user.type(field("Add a value for Languages"), "Draconic{Enter}");
+    await save(user);
+
+    const sent = catalog.calls.updates[0].input.choices ?? [];
+    const changed = sent.filter(choice => JSON.stringify(choice) !== JSON.stringify(choices.find(before => before.key === choice.key)));
+    expect(changed).toEqual([
+      { ...byKey("p"), values: [{ value: "smith's tools|xphb", label: "Smith's Tools" }, { value: "lute", label: "Lute" }] },
+      { ...byKey("w"), values: [{ value: "int", label: "Intelligence" }, { value: "wis", label: "Wisdom" }, { value: "str", label: "Strength" }], distributions: [[1, 1, 1], [2, 1]] },
+      { ...byKey("v"), optionIds: [22, CATALOG_IDS.cinderWard] },
+      { ...byKey("sp"), filter: { levels: [1], classes: ["Wizard"], sources: ["XPHB"], damageTypes: ["fire"], known: true } },
+      { kind: "proficiency", key: "languages", label: "Languages", count: 1, values: [{ value: "draconic", label: "Draconic" }] },
+    ]);
+    expect(sent).toHaveLength(choices.length + 1);
+  });
+
+  test("a problem found before saving focuses its field and sends nothing", async () => {
+    const { catalog, user } = await open(`/compendium?option=${WARDEN}&edit=1`);
+    await user.click(group("Variant").getByRole("button", { name: "Remove option for Variant Option 22" }));
+    await retype(user, field("Variant picks"), "2");
+    await save(user);
+    expect(screen.getByRole("list", { name: "Issues" })).toHaveTextContent("Choice Variant: Supply enough distinct options");
+    expect(group("Variant").getByRole("textbox", { name: "Choice name" })).toHaveFocus();
+    expect(catalog.calls.updates).toEqual([]);
+  });
+
+  test("a server refusal keeps the draft and points at the row it names, past blank ones", async () => {
+    const { user } = await open(`/compendium?option=${WARDEN}&edit=1`, {
+      answer: () => ({ kind: "invalid", issues: [{ path: "sections.1.text", message: "Too secret." }] }),
+    });
+    await user.click(screen.getByRole("button", { name: "Add section" }));
+    await user.click(screen.getByRole("button", { name: "Move section 3 up" }));
+    await user.click(screen.getByRole("button", { name: "Move section 2 up" }));
+    await save(user);
+    expect(await screen.findByRole("list", { name: "Issues" })).toHaveTextContent("Too secret.");
+    await waitFor(() => expect(field("Section 3 text")).toHaveFocus());
+    expect(field("Section 3 title")).toHaveValue("Sealed Lore");
+  });
+
+  test("a family the shared list does not know can be added to it", async () => {
+    const created: unknown[] = [];
+    server.use(http.post("/api/dnd5e/vocabulary/:kind/:code", async ({ params, request }) => {
+      created.push(params.kind, params.code, await request.json());
+      return json({ term: { kind: params.kind, code: params.code, label: "RUNE", builtIn: false, position: 99 } });
+    }));
+    const { user } = await open("/compendium?option=new");
+    await user.type(pick("Add a family"), "RUNE{Enter}");
+    await user.click(await screen.findByRole("button", { name: /Add .RUNE. to option families/ }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: /Add .RUNE. to option families/ })).not.toBeInTheDocument());
+    expect(created).toEqual(["featureFamily", "RUNE", { label: "RUNE" }]);
+  });
+});
+
+describe("Option editor URL", () => {
+  test("New, Back, a tab switch and a save keep the URL and the draft together", async () => {
+    const { user } = await open(`/compendium?option=${WARDEN}&edit=1`);
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(url()).toBe(`?option=${WARDEN}`);
+
+    await user.click(screen.getByRole("button", { name: "New option" }));
+    expect(url()).toBe("?option=new");
+    await user.type(field("Name"), "Wisp");
+    await user.click(screen.getByRole("button", { name: "Back in history" }));
+    expect(await screen.findByRole("article", { name: "Rune Warden" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Resume" }));
+    expect(field("Name")).toHaveValue("Wisp");
+
+    await user.click(screen.getByRole("button", { name: "Spells tab" }));
+    expect(screen.queryByRole("textbox", { name: "Name" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Options tab" }));
+    expect(url()).toBe("?option=new");
+    expect(field("Name")).toHaveValue("Wisp");
+
+    await user.type(field("Section 1 text"), "A light.");
+    await save(user);
+    expect(await screen.findByRole("article", { name: "Wisp" })).toBeInTheDocument();
+    expect(url()).toBe(`?option=${WARDEN + 1}`);
+    expect(screen.queryByRole("region", { name: "Unsaved changes" })).not.toBeInTheDocument();
+  });
+});

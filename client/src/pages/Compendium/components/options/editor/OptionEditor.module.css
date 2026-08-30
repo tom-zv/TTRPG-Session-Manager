@@ -1,0 +1,163 @@
+.editor {
+  display: grid;
+  gap: var(--spacing-md);
+  min-width: 0;
+}
+
+.name {
+  margin: 0;
+  font-size: var(--fs-xl);
+}
+
+.group {
+  display: grid;
+  gap: var(--spacing-sm);
+  min-width: 0;
+  margin: 0;
+  padding: var(--spacing-sm) var(--spacing-md);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+}
+
+.group > legend {
+  padding: 0 var(--spacing-xs);
+  font-weight: var(--fw-semibold);
+}
+
+.line {
+  display: grid;
+  grid-template-columns: 9rem minmax(0, 1fr);
+  gap: 2px var(--spacing-sm);
+  align-items: baseline;
+}
+
+.lineLabel,
+.tableLabel {
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
+.lineValue,
+.entryActions,
+.toggles,
+.suggestion,
+.inlineRow,
+.fill,
+.formula {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--spacing-xs) var(--spacing-sm);
+  min-width: 0;
+}
+
+.formula,
+.inlineRow {
+  align-items: center;
+}
+
+.pair {
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.rule {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--spacing-xs);
+}
+
+.entry {
+  display: grid;
+  gap: var(--spacing-xs);
+  min-width: 0;
+  padding: var(--spacing-sm);
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+}
+
+.entryHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+}
+
+.hint {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
+.error {
+  margin: 0;
+  color: var(--danger-text);
+  font-size: var(--fs-sm);
+}
+
+.guards > summary {
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+
+.links {
+  display: grid;
+  gap: var(--spacing-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.picker {
+  display: grid;
+  justify-items: start;
+  gap: var(--spacing-xs);
+}
+
+.table {
+  display: grid;
+  gap: var(--spacing-xs);
+  min-width: 0;
+}
+
+.cells {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(3rem, 1fr));
+  gap: var(--spacing-xs);
+}
+
+.cell {
+  display: grid;
+  justify-items: center;
+  padding: 2px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.cellLevel {
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+}
+
+.small {
+  width: 5rem;
+}
+
+@media (max-width: 800px) {
+  .line {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (pointer: coarse) {
+  .editor :is(input, select, button, summary) {
+    min-height: 44px;
+  }
+
+  .toggles button {
+    min-width: 44px;
+  }
+}

@@ -1,0 +1,66 @@
+import type { PcCatalogOptionAuthoring } from "shared/DTO/pcCatalog/types.js";
+
+/** An imported class's authoring copy that uses everything the contract holds: guards, prerequisite branches, every choice kind, links in stored order. */
+export const runeWarden = (): PcCatalogOptionAuthoring => ({
+  kind: "class",
+  name: "Rune Warden",
+  source: "TST",
+  edition: "2024",
+  level: 1,
+  families: ["FS:F"],
+  sections: [
+    { text: "A warden of {@spell Shield|XPHB}." },
+    { title: "Sealed Lore", text: "Only with the rite.", requiresOptionIds: [51], requiresPendingKeys: ["feat|lost rite|tst"] },
+  ],
+  prerequisites: [{ text: "Strength 13 or higher" }, { text: "The rite", requiresOptionIds: [51] }],
+  metadata: {
+    hitDie: { count: 1, faces: 12 },
+    savingThrows: ["str", "con"],
+    primaryAbilities: ["str"],
+    subclassEntryLevel: 3,
+    startingProficiencies: [
+      { kind: "armor", value: "light", label: "Light Armor" },
+      { kind: "tool", value: "smith's tools", label: "Smith's Tools", source: "XPHB" },
+      { kind: "armor", value: "shield", label: "Shields" },
+    ],
+    multiclassProficiencies: [],
+    proficiencies: [{ kind: "save", value: "wis", label: "Wisdom" }],
+    abilityIncreases: [{ ability: "str", amount: 2 }, { ability: "cha", amount: -1 }],
+    sizes: ["Medium"],
+    speeds: { walk: 30, climb: 0 },
+    senses: { darkvision: 60 },
+    spellSuggestions: [{ name: "Shield", source: "XPHB", level: 3, mode: "prepared" }],
+    equipmentSuggestions: [{ name: "Maul", source: "XPHB", quantity: 1, group: "A" }],
+    spellcastingAbility: "wis",
+    spellcasting: {
+      ability: "wis", progression: "custom", roundUp: true, slotsByLevel: [[], [2], [3, 1]], multiclassWeight: 1 / 3,
+      cantripsByLevel: [0, 2], preparation: "prepared", countFormula: { ability: "wis", levelFactor: 0.5 }, ritualCasting: true,
+    },
+    resources: [
+      { key: "rune-power", label: "Rune Power", capacity: { kind: "formula", by: "classLevel", factor: 1 / 3, plus: 1, ability: "wis", minimum: 1 }, recovery: [{ on: "long", kind: "all" }] },
+      { key: "surge", label: "Surge", capacity: { kind: "table", by: "characterLevel", table: [1, 2] }, recovery: [{ on: "short", kind: "fixed", amount: 1, condition: "While conscious" }, { on: "dawn", kind: "manual" }] },
+      { key: "luck", label: "Luck", capacity: { kind: "fixed", amount: 3 }, recovery: [] },
+    ],
+  },
+  choices: [
+    { kind: "ability", key: "a", label: "Ability", count: 1, amount: 2, values: [{ value: "str", label: "Might" }] },
+    { kind: "skill", key: "s", label: "Skills", level: 1, count: 2, context: "starting", values: [{ value: "arcana", label: "Arcana" }, { value: "history", label: "History" }] },
+    { kind: "proficiency", key: "p", label: "Tools", count: 1, context: "multiclass", values: [{ value: "smith's tools|xphb", label: "Smith's Tools" }] },
+    { kind: "weightedAbility", key: "w", label: "Scores", values: [{ value: "int", label: "Intelligence" }, { value: "wis", label: "Wisdom" }], distributions: [[2, 1], [1, 1]] },
+    { kind: "lineage", key: "l", label: "Lineage", count: 1, optionIds: [71], pendingKeys: ["lineage|lost|tst"] },
+    { kind: "variant", key: "v", label: "Variant", count: 1, optionIds: [22, 23] },
+    { kind: "catalog", key: "c", label: "Catalog", count: 1, optionIds: [61] },
+    { kind: "feat", key: "f", label: "Feat", count: 1, filter: { families: ["O"], sources: ["XPHB"] } },
+    { kind: "optionalFeature", key: "o", label: "Style", level: 2, count: 1, filter: { families: ["FS:F"] } },
+    { kind: "spell", key: "sp", label: "Spell", count: 2, filter: { levels: [0, 1], classes: ["Wizard"], sources: ["XPHB"], damageTypes: ["fire"], known: true } },
+    { kind: "manual", key: "m", label: "Oath", text: "Name your oath." },
+  ],
+  references: [
+    { relation: "mention", optionId: 51 },
+    { relation: "progression", optionId: 82, level: 3, grantsSubclass: true },
+    { relation: "progression", optionId: 81, level: 1 },
+    { relation: "grant", optionId: 22 },
+    { relation: "variant", optionId: 23 },
+    { relation: "feature", optionId: 31, level: 2 },
+  ],
+});

@@ -32,6 +32,16 @@ describe("diffFields", () => {
     }]);
   });
 
+  test("shows only the changed texts of a section list, as text", () => {
+    const kept = { text: "Unchanged." };
+    expect(diffFields(
+      { sections: [kept, { title: "Rage", text: "Mine." }] },
+      { sections: [kept, { title: "Rage", text: "Theirs.", requiresOptionIds: [51] }] },
+    )).toEqual([{ path: "sections", label: "Sections", current: ["Rage. Mine."], official: ["Rage. Theirs. (shown only with option 51)"] }]);
+    const order = diffFields({ sections: [kept, { text: "B" }] }, { sections: [{ text: "B" }, kept] });
+    expect(order).toMatchObject([{ current: ["Unchanged.", "B"], official: ["B", "Unchanged."] }]);
+  });
+
   test("a list differing only in order is a change", () => {
     expect(diffFields({ tags: ["a", "b"] }, { tags: ["b", "a"] })).toHaveLength(1);
   });

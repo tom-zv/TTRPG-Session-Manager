@@ -9,8 +9,8 @@ export type PlayerEntitiesView = "mine" | "browse";
 
 /**
  * A record open in edit mode: an existing one (`?entity=<id>&edit=1`), or a new one that is not
- * saved yet (`?entity=new`), optionally duplicated from another (`&from=<id>`). Items and spells use
- * the same forms with `item` and `spell`.
+ * saved yet (`?entity=new`), optionally duplicated from another (`&from=<id>`). Items, spells and
+ * options use the same forms with `item`, `spell` and `option`.
  */
 export type EditLocation = { target: number | "new"; from: number | null };
 
@@ -37,7 +37,7 @@ const ID_PARAMS: Record<CompendiumSection, string> = { spells: "spell", entities
 const OWNED_PARAMS = [SECTION_PARAM, ...Object.values(ID_PARAMS), EDIT_PARAM, FROM_PARAM, "tab", "feature", "view"];
 const SECTIONS: readonly string[] = ["spells", "entities", "items", "options", "library"];
 /** Sections whose records are never opened in the editor or addressed by id. */
-const RECORDLESS: readonly CompendiumSection[] = ["options", "library"];
+const RECORDLESS: readonly CompendiumSection[] = ["library"];
 
 const INITIAL_STATE: CompendiumState = {
   section: "spells",
@@ -297,5 +297,23 @@ export function useCompendiumUrl(isActive: boolean, guard?: CompendiumLeaveGuard
     section: state.section, selection: state.selection, edits: state.edits, showSection, select, editRecord, endEdit,
     playerView: state.playerView, changeEntityView,
     sheetTab: state.sheet.tab ?? ("play" as const), sheetFeature: state.sheet.feature, changeSheetTab,
+  };
+}
+
+/**
+ * The option in edit mode (`?option=<id>&edit=1`, `?option=new`), read and written through the URL,
+ * which the Compendium above follows as it does a link. The Options section mounts only while its
+ * tab is shown, so these never touch another tab's parameters.
+ */
+export function useOptionEditUrl() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const location = readLocation(searchParams);
+  return {
+    editing: location?.section === "options" ? location.edit?.target ?? null : null,
+    /** Opens an option, or a new one, in edit mode as a new history entry. */
+    edit: (target: number | "new") =>
+      setSearchParams(params => writeLocation(params, { section: "options", id: target === "new" ? null : target, edit: { target, from: null } })),
+    /** Leaves edit mode in place, with this option selected (null: none). */
+    end: (id: number | null) => setSearchParams(params => writeLocation(params, { section: "options", id }), { replace: true }),
   };
 }
