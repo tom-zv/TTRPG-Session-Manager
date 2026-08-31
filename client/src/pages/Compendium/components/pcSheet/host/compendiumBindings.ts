@@ -1,10 +1,10 @@
 import { useMemo } from "react";
-import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogWriteResult } from "shared/DTO/pcCatalog/types.js";
 import type { SpellSummary } from "shared/domain/dnd5e/spell.js";
 import { PcCatalogApi, PcCatalogDependantsError, PcCatalogHttpError } from "../../../api/pcCatalogApi.js";
 import { OFFICIAL_KEYS } from "../../../api/query/keys.js";
 import {
-  useCreatePcCatalogOption, useDeletePcCatalogOption, useDuplicatePcCatalogOption, usePcCatalogDetail, usePcCatalogList,
+  useCreatePcCatalogOption, useDeletePcCatalogOption, useDuplicatePcCatalogOption, usePcCatalogDetail, usePcCatalogList, usePcCatalogUsage,
   useResetPcCatalogOption, useSetPcCatalogCampaigns, useSetPcCatalogVisibility, useUpdatePcCatalogOption,
 } from "../../../api/query/usePcCatalog.js";
 import { DependantsError } from "../../provenance/DeleteRecordDialog.js";
@@ -32,6 +32,8 @@ const useSearch: PcCatalogAdapter["useSearch"] = (query, options) =>
 
 const useDetail: PcCatalogAdapter["useDetail"] = id => catalogLoad(usePcCatalogDetail(useItemViewer(), id));
 
+const useUsage: NonNullable<PcCatalogAdapter["lifecycle"]>["useUsage"] = id => catalogLoad(usePcCatalogUsage(useItemViewer(), id));
+
 function useSpellSearch(query: PcSpellSearch, options?: { enabled?: boolean }): PcCatalogLoad<SpellSummary[]> {
   const index = useSpellIndex(options);
   const text = query.q.trim().toLowerCase();
@@ -50,7 +52,7 @@ function useSpellSearch(query: PcSpellSearch, options?: { enabled?: boolean }): 
 const useSpellDetail: PcCatalogAdapter["useSpellDetail"] = id => catalogLoad(useSpell(id));
 
 async function catalogWrite(
-  scope: ItemMutationScope, write: () => Promise<PcCatalogOptionDetail>,
+  scope: ItemMutationScope, write: () => Promise<PcCatalogWriteResult>,
 ): Promise<PcCatalogWriteOutcome> {
   if (!scope.viewer.isGm || !scope.isCurrent() || scope.isCampaignCurrent?.() === false) return { kind: "unavailable" };
   try {
@@ -84,6 +86,7 @@ export function useCompendiumPcCatalog(scope: ItemMutationScope): PcCatalogAdapt
     lifecycle: scope.viewer.isGm ? {
       officialKey: id => OFFICIAL_KEYS.option(scope.viewer, id),
       official: id => PcCatalogApi.official(scope.viewer.campaignId, id),
+      useUsage,
       reset: id => reset({ scope, id }),
       duplicate: (id, input) => duplicate({ scope, id, input }),
       remove: async (id, cascade) => {

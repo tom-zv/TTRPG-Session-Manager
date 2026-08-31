@@ -7,6 +7,7 @@ import { PcCatalogApi } from "../pcCatalogApi.js";
 import type { ItemMutationScope } from "./itemCache.js";
 import { canReadItems, ITEM_KEYS, type ItemViewer } from "./itemKeys.js";
 import { PC_CATALOG_KEYS, PC_SHEET_KEYS } from "./pcSheetKeys.js";
+import { refreshAfterRename, refreshUsage, USAGE_KEYS } from "./referenceRefresh.js";
 import { refreshSources } from "./useLibrary.js";
 
 type CatalogFilters = Omit<PcCatalogQuery, "campaignId">;
@@ -32,6 +33,16 @@ export function usePcCatalogDetail(viewer: ItemViewer | null, id: number | null,
   });
 }
 
+/** GM only: what uses the option. Read again each time its page opens, since writes elsewhere change it. */
+export function usePcCatalogUsage(viewer: ItemViewer | null, id: number) {
+  return useQuery({
+    queryKey: viewer ? USAGE_KEYS.record(viewer, "option", id) : PC_CATALOG_KEYS.none(),
+    queryFn: ({ signal }) => PcCatalogApi.usage(viewer?.campaignId ?? null, id, signal),
+    enabled: viewer?.isGm === true,
+    staleTime: 0,
+  });
+}
+
 export function forgetOtherPcCatalogScopes(queryClient: QueryClient, viewer: ItemViewer): void {
   const segment = ITEM_KEYS.scopeSegment(viewer);
   queryClient.removeQueries({
@@ -43,6 +54,7 @@ export function forgetOtherPcCatalogScopes(queryClient: QueryClient, viewer: Ite
 /** `deletedId`: the option the write deleted. Its open detail is not read again, which could only answer 404. */
 async function refreshCatalog(queryClient: QueryClient, scope: ItemMutationScope, deletedId?: number) {
   void refreshSources(queryClient);
+  refreshUsage(queryClient, deletedId);
   if (!scope.isCurrent()) {
     // The section closed before the answer came. Nothing refetches now, but the next visit reads again.
     await queryClient.invalidateQueries({ queryKey: PC_CATALOG_KEYS.all, refetchType: "none" });
@@ -79,7 +91,10 @@ export function useUpdatePcCatalogOption() {
   return useMutation({
     mutationFn: ({ scope, id, input }: { scope: ItemMutationScope; id: number; input: PcCatalogOptionInput }) =>
       PcCatalogApi.update(scope.viewer.campaignId, id, input),
-    onSuccess: (_answer, { scope }) => refreshCatalog(queryClient, scope),
+    onSuccess: async ({ renamed }, { scope }) => {
+      await refreshCatalog(queryClient, scope);
+      await refreshAfterRename(queryClient, renamed);
+    },
   });
 }
 
@@ -97,7 +112,10 @@ export function useResetPcCatalogOption() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ scope, id }: { scope: ItemMutationScope; id: number }) => PcCatalogApi.reset(scope.viewer.campaignId, id),
-    onSuccess: (_answer, { scope }) => refreshCatalog(queryClient, scope),
+    onSuccess: async ({ renamed }, { scope }) => {
+      await refreshCatalog(queryClient, scope);
+      await refreshAfterRename(queryClient, renamed);
+    },
   });
 }
 
@@ -121,17 +139,6 @@ export function useDeletePcCatalogOption() {
     mutationFn: ({ scope, id, cascade }: { scope: ItemMutationScope; id: number; cascade: boolean }) =>
       PcCatalogApi.remove(scope.viewer.campaignId, id, cascade),
     onSuccess: (_answer, { scope, id }) => refreshCatalog(queryClient, scope, id),
-  });
-}
-
-/** The campaigns an option is in now (GM). Read when "Available in…" opens, so it never shows a stale list. */
-export function usePcCatalogCampaigns(viewer: ItemViewer | null, id: number | null) {
-  return useQuery({
-    queryKey: readable(viewer) && id !== null ? [...PC_CATALOG_KEYS.viewer(viewer), "campaigns", id] : PC_CATALOG_KEYS.none(),
-    queryFn: ({ signal }) => PcCatalogApi.campaigns(viewer?.campaignId ?? null, id ?? 0, signal),
-    enabled: readable(viewer) && id !== null,
-    staleTime: 0,
-    gcTime: 0,
   });
 }
 

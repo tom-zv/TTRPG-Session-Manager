@@ -27,6 +27,8 @@ export type ProvenanceAdapter = {
   remove?: (options: { cascade: boolean }) => Promise<void>;
   /** What else the delete changes (a family's specifics, creatures that name a spell). */
   deleteNote?: React.ReactNode;
+  /** The delete note is still loading: the delete waits for it. */
+  deleteWaiting?: boolean;
 };
 
 /** The shared GM entries, in the order every menu shows them. Reset is offered only for an edited official record. */
@@ -90,6 +92,7 @@ export const ProvenanceDialogs: React.FC<{
           name={adapter.name}
           noun={adapter.noun}
           remove={adapter.remove}
+          waiting={adapter.deleteWaiting}
           onClose={onClose}
           onDeleted={() => { onClose(); onDeleted?.(); }}
         >

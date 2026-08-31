@@ -1,6 +1,6 @@
 import type { CompendiumCampaigns, CompendiumPlacement } from "shared/domain/compendiumScope.js";
 import type {
-  Spell, SpellCampaignsResult, SpellUsageScope, SpellDuplicateInput, SpellInput, SpellSummary, SpellUsage, SpellVisibilityInput,
+  Spell, SpellCampaignsResult, SpellUsageScope, SpellDuplicateInput, SpellInput, SpellLists, SpellSummary, SpellUsage, SpellVisibilityInput,
   SpellWriteResult,
 } from "shared/domain/dnd5e/spell.js";
 import { authenticatedJsonHeaders } from "src/api/requestHeaders.js";
@@ -47,12 +47,24 @@ export const SpellApi = {
     return ((await response.json()) as { spell: Spell }).spell;
   },
 
-  /** GM only: casters in the selected campaign or all affected campaigns. */
-  async getCasters(id: number, campaignId: number | null, scope: SpellUsageScope, signal?: AbortSignal): Promise<SpellUsage["entities"]> {
+  /** GM only: what uses the spell in the selected campaign or all affected campaigns. */
+  async getUsage(id: number, campaignId: number | null, scope: SpellUsageScope, signal?: AbortSignal): Promise<SpellUsage> {
     const url = scoped(`${BASE}/${id}/usage`, campaignId);
     const path = scope === "affected" ? `${url}${campaignId === null ? "?" : "&"}scope=affected` : url;
-    const data = await requestJson<SpellUsage>(path, "Failed to load the spell's casters", { signal });
-    return data.entities;
+    return requestJson<SpellUsage>(path, "Failed to load what uses the spell", { signal });
+  },
+
+  /** GM only: the classes and subclasses in the campaign whose list has the spell. */
+  async getLists(id: number, campaignId: number | null): Promise<SpellLists> {
+    return requestJson<SpellLists>(scoped(`${BASE}/${id}/lists`, campaignId), "Failed to load the spell's class lists");
+  },
+
+  /** GM only: replaces those lists; answers them as stored. */
+  async setLists(id: number, lists: SpellLists, campaignId: number | null): Promise<SpellLists> {
+    return requestJson<SpellLists>(scoped(`${BASE}/${id}/lists`, campaignId), "Failed to change the spell's class lists", {
+      method: "PUT",
+      body: JSON.stringify(lists),
+    });
   },
 
   /** Created in `campaignId`, in the campaigns `placement` lists (or every one); answered as that campaign sees it. */

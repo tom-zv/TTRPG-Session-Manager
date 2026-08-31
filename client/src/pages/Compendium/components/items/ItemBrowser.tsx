@@ -2,7 +2,8 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import { useQueryClient } from "@tanstack/react-query";
 import { MdContentCopy, MdEdit, MdPersonAdd } from "react-icons/md";
 import { defaultPlacement, type CompendiumPlacement } from "shared/domain/compendiumScope.js";
-import { HOMEBREW_ITEM_SOURCE, type Item, type ItemDetails, type ItemSummary } from "shared/domain/dnd5e/item.js";
+import { HOMEBREW_ITEM_SOURCE, type Item, type ItemDetails, type ItemSummary, type ItemWriteResult } from "shared/domain/dnd5e/item.js";
+import type { RenameResult } from "shared/domain/dnd5e/references.js";
 import { useCampaignList, useSelectedCampaign } from "src/app/contexts/CampaignSelectionContext.js";
 import { reachesOtherCampaigns, type ItemMutationScope } from "../../api/query/itemCache.js";
 import { ITEM_KEYS, type ItemViewer } from "../../api/query/itemKeys.js";
@@ -13,6 +14,7 @@ import {
   useDuplicateItem,
   useItem,
   useItemIndex,
+  useItemUsage,
   useSetItemCampaigns,
   useResetItem,
   useSetItemVisibility,
@@ -32,6 +34,8 @@ import { CampaignsDialog } from "../sheetEditor/CampaignsDialog.js";
 import { campaignVisibilityActions } from "../sheetEditor/visibilityActions.js";
 import { OriginBadge } from "../provenance/OriginBadge.js";
 import { ProvenanceNote } from "../provenance/ProvenanceNote.js";
+import { RenameNotice, repairedBy, type Repaired } from "../provenance/RenameNotice.js";
+import { UsagePanel } from "../provenance/UsagePanel.js";
 import { ProvenanceDialogs, provenanceActions, type ProvenanceAdapter, type ProvenanceOverlay } from "../provenance/provenanceActions.js";
 import {
   ItemEditor,
@@ -209,11 +213,13 @@ export const ItemBrowser: React.FC<ItemBrowserProps> = ({ viewer, isActive, sele
     setSlot(current => current?.serial === serial ? { ...current, save } : current), []);
   const updatePlacement = useCallback((serial: number, placement: CompendiumPlacement) =>
     setSlot(current => current?.serial === serial ? { ...current, placement } : current), []);
-  const finishSave = useCallback((serial: number, saved: Item) => {
+  const [repaired, setRepaired] = useState<Repaired | null>(null);
+  const finishSave = useCallback((serial: number, saved: Item, renamed?: RenameResult) => {
     const origin = slotRef.current;
     // A save that lands after this browser is gone (another account signed in) changes nothing here.
     if (!viewerMounted.current || !origin || origin.serial !== serial) return;
     setSlot(current => current?.serial === serial ? null : current);
+    setRepaired(repairedBy(saved.name, renamed));
     // After a create the URL names the new item, in place of ?item=new.
     if (editingRef.current && sameEdit(origin.edit, editingRef.current)) {
       onEditEnd(campaignRef.current === origin.campaignId ? saved.id : undefined);
@@ -287,6 +293,8 @@ export const ItemBrowser: React.FC<ItemBrowserProps> = ({ viewer, isActive, sele
       detailState={detailState}
       mutationScope={mutationScope}
       draft={draft}
+      repaired={repaired}
+      onRepaired={setRepaired}
     />
   );
 };
@@ -313,7 +321,7 @@ type DraftProps = {
   onChange: (serial: number, state: ItemDraftState) => void;
   onSaveProgress: (serial: number, save: ItemSaveProgress) => void;
   onPlacementChange: (serial: number, placement: CompendiumPlacement) => void;
-  onSaved: (serial: number, saved: Item) => void;
+  onSaved: (serial: number, saved: Item, renamed?: RenameResult) => void;
 };
 
 type ItemCatalogProps = Pick<ItemBrowserProps, "isActive" | "selectedId" | "onSelect"> & {
@@ -323,13 +331,16 @@ type ItemCatalogProps = Pick<ItemBrowserProps, "isActive" | "selectedId" | "onSe
   detailState: BrowserDetail;
   mutationScope: ItemMutationScope;
   draft: DraftProps;
+  /** What the last save or reset repaired in other records, until dismissed. */
+  repaired: Repaired | null;
+  onRepaired: (repaired: Repaired | null) => void;
 };
 
 type ItemOverlay = { kind: ProvenanceOverlay | "give" | "campaigns"; item: Item };
 
 /** While hidden it keeps only the list: it reads nothing, and the reader and dialogs are closed. */
 const ItemCatalog: React.FC<ItemCatalogProps> = ({
-  isActive, selectedId, onSelect, filters, setFilters, indexFilters, detailState, mutationScope, draft,
+  isActive, selectedId, onSelect, filters, setFilters, indexFilters, detailState, mutationScope, draft, repaired, onRepaired,
 }) => {
   const { viewer } = mutationScope;
   const { isGm } = viewer;
@@ -422,7 +433,7 @@ const ItemCatalog: React.FC<ItemCatalogProps> = ({
         )}
         onSelect={onSelect}
         onCancel={() => draft.onEditEnd()}
-        onSaved={saved => draft.onSaved(slot.serial, saved)}
+        onSaved={(saved, renamed) => draft.onSaved(slot.serial, saved, renamed)}
       />
     );
   } else if (editing && keptSlot) {
@@ -534,7 +545,10 @@ const ItemCatalog: React.FC<ItemCatalogProps> = ({
             )}
           </>
         }
-        detail={detail}
+        detail={<>
+          <RenameNotice repaired={repaired} onDismiss={() => onRepaired(null)} />
+          {detail}
+        </>}
         detailLabel="Item details"
         dialogTitle={slot && showingNew ? "New item" : selected?.name ?? "Item"}
         // A give or delete confirmation takes over the narrow reader's dialog until it closes.
@@ -559,6 +573,7 @@ const ItemCatalog: React.FC<ItemCatalogProps> = ({
           overlay={overlay.kind as ProvenanceOverlay}
           mutationScope={mutationScope}
           onClose={closeOverlay}
+          onReset={({ item, renamed }) => onRepaired(repairedBy(item.name, renamed))}
           onDuplicated={copy => {
             // The copy is hidden and listed here; show it.
             onSelect(copy.id);
@@ -637,8 +652,14 @@ const ItemDetail: React.FC<ItemDetailProps> = ({ mutationScope, selectedId, onSe
           {visibilityNotice?.(item)}
         </>
       )}
+      footer={actions ? <ItemUsagePanel viewer={viewer} itemId={item.id} /> : undefined}
     />
   );
+};
+
+const ItemUsagePanel: React.FC<{ viewer: ItemViewer; itemId: number }> = ({ viewer, itemId }) => {
+  const { data, isLoading, error } = useItemUsage(viewer, itemId);
+  return <UsagePanel usage={data} loading={isLoading} error={error?.message} />;
 };
 
 /** Reset, Duplicate and Delete for one item, wired to the item hooks. */
@@ -647,9 +668,10 @@ const ItemProvenanceDialogs: React.FC<{
   overlay: ProvenanceOverlay;
   mutationScope: ItemMutationScope;
   onClose: () => void;
+  onReset: (answer: ItemWriteResult) => void;
   onDuplicated: (copy: Item) => void;
   onDeleted: () => void;
-}> = ({ item, overlay, mutationScope, onClose, onDuplicated, onDeleted }) => {
+}> = ({ item, overlay, mutationScope, onClose, onReset, onDuplicated, onDeleted }) => {
   const reset = useResetItem();
   const duplicate = useDuplicateItem();
   const remove = useDeleteItem();
@@ -677,6 +699,7 @@ const ItemProvenanceDialogs: React.FC<{
       overlay={overlay}
       adapter={adapter}
       onClose={onClose}
+      onReset={answer => onReset(answer as ItemWriteResult)}
       onDuplicated={copy => onDuplicated(copy as Item)}
       onDeleted={onDeleted}
     />

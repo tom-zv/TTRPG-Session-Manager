@@ -70,6 +70,9 @@ export function renameReference<T extends NameReference>(reference: T, record: R
     : record.others.some(other => fits({ name, source: reference.source && to.source, kind }, other)));
   const source = reference.source || qualify ? to.source : reference.source;
   const next = { name, source, ...(kind || qualify && to.kind ? { kind: to.kind } : {}) };
+  // Another record already has the new name, source and kind: the repaired tag would fit both. Leave it,
+  // so it keeps meaning this record, and renaming back restores the link.
+  if (!linked && record.tag !== "spell" && record.others.some(other => fits({ name, source: to.source, kind: to.kind }, other))) return reference;
   return name === reference.name && source === reference.source && next.kind === reference.kind ? reference : { ...reference, ...next };
 }
 
@@ -180,8 +183,11 @@ type ItemSpellDetails = { spells?: SpellRef[]; effects?: ItemEffect[] };
 
 /** An item's spell list and spell effects after a spell's rename. One that holds another spell's id stays. */
 function renameItemSpells({ spells, effects }: ItemSpellDetails, spellId: number, record: RenamedRecord): ItemSpellDetails {
-  const rename = <T extends SpellRef>(spell: T): T =>
-    spell.spellId === undefined || spell.spellId === spellId ? renameReference(spell, record, spell.spellId === spellId) : spell;
+  const rename = <T extends SpellRef>(spell: T): T => {
+    if (spell.spellId !== undefined && spell.spellId !== spellId) return spell;
+    // Only the name and source: an effect's own `kind` would read as an option's.
+    return { ...spell, ...renameReference({ name: spell.name, source: spell.source }, record, spell.spellId === spellId) };
+  };
   return {
     ...(spells ? { spells: spells.map(rename) } : {}),
     ...(effects ? { effects: effects.map(effect => effect.kind === "spell" ? rename(effect) : effect) } : {}),

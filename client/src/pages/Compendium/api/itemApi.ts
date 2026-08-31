@@ -12,7 +12,9 @@ import type {
   ItemRef,
   ItemResolveResult,
   ItemVisibilityInput,
+  ItemWriteResult,
 } from "shared/domain/dnd5e/item.js";
+import type { RecordUsage } from "shared/domain/dnd5e/references.js";
 import { authenticatedJsonHeaders } from "src/api/requestHeaders.js";
 import { writeFailure } from "src/api/writeFailure.js";
 
@@ -103,9 +105,11 @@ export const ItemApi = {
     return itemFrom(response, "Failed to create the item");
   },
 
-  async update(id: number, input: ItemInput, campaignId: number | null): Promise<Item> {
+  /** The saved item, and `renamed` (counts per family) when its name or source changed and the references were repaired. */
+  async update(id: number, input: ItemInput, campaignId: number | null): Promise<ItemWriteResult> {
     const response = await request(scoped(`${BASE}/${id}`, campaignId), { method: "PUT", body: JSON.stringify(input) });
-    return itemFrom(response, "Failed to save the item");
+    if (!response.ok) return failWith(response, "Failed to save the item");
+    return (await response.json()) as ItemWriteResult;
   },
 
   async setVisibility(id: number, change: ItemVisibilityInput, campaignId: number | null): Promise<Item> {
@@ -127,10 +131,18 @@ export const ItemApi = {
     return ((await response.json()) as ItemOfficialResult).official;
   },
 
-  /** GM only: restores the official version and clears the edited mark. */
-  async reset(id: number, campaignId: number | null): Promise<Item> {
+  /** GM only: restores the official version and clears the edited mark; `renamed` as in `update`. */
+  async reset(id: number, campaignId: number | null): Promise<ItemWriteResult> {
     const response = await request(scoped(`${BASE}/${id}/reset`, campaignId), { method: "POST" });
-    return itemFrom(response, "Failed to reset the item");
+    if (!response.ok) return failWith(response, "Failed to reset the item");
+    return (await response.json()) as ItemWriteResult;
+  },
+
+  /** GM only: the records in the campaign that use the item. */
+  async usage(id: number, campaignId: number | null, signal?: AbortSignal): Promise<RecordUsage> {
+    const response = await request(scoped(`${BASE}/${id}/usage`, campaignId), { signal });
+    if (!response.ok) return failWith(response, "Failed to load what uses the item");
+    return (await response.json()) as RecordUsage;
   },
 
   /** GM only: a homebrew copy of any item, hidden, listed for the campaign read. */

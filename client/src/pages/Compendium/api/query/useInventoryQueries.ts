@@ -4,6 +4,7 @@ import { ENCOUNTER_KEYS } from "src/pages/EncounterManager/api/dnd5e/encounters/
 import { ENTITY_KEYS } from "src/pages/EncounterManager/api/dnd5e/entities/query/keys.js";
 import { InventoryApi, InventoryConflictError } from "../inventoryApi.js";
 import type { ItemMutationScope } from "./itemCache.js";
+import { refreshUsage } from "./referenceRefresh.js";
 import { INVENTORY_KEYS } from "./inventoryKeys.js";
 import type { ItemViewer } from "./itemKeys.js";
 import { MY_CHARACTER_KEYS } from "./myCharacterKeys.js";
@@ -81,6 +82,7 @@ async function storeAnswer(queryClient: QueryClient, scope: ItemMutationScope, e
   }
   void queryClient.invalidateQueries(otherProjections);
   invalidatePcSheetsForEntity(queryClient, entityId);
+  refreshUsage(queryClient);
 }
 
 /**

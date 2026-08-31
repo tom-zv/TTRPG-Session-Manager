@@ -440,7 +440,7 @@ describe("GM editing on the spell sheet", () => {
     expect(library.writes).toEqual([]);
   });
 
-  test("renaming a spell that creatures name warns that their lists will show it as plain text", async () => {
+  test("renaming a spell that creatures name says that saving changes them too", async () => {
     const user = userEvent.setup();
     serveSpells([fireball], { casters: { [fireball.id]: ["Archmage", "Mage"] } });
     renderAsGm(`/compendium?spell=${fireball.id}`);

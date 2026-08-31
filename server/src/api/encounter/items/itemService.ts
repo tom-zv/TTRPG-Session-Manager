@@ -25,7 +25,7 @@ import {
   type ItemVocabulary,
 } from "shared/domain/dnd5e/item.js";
 import { buildSpellLookup, resolveSpell } from "shared/domain/dnd5e/spell.js";
-import { fetchSpellRefIndex } from "src/api/encounter/spells/spellModel.js";
+import { fetchSpellById, fetchSpellRefIndex } from "src/api/encounter/spells/spellModel.js";
 import { registerSource, vocabularyCodes } from "src/api/dnd5eLibrary/dnd5eLibraryService.js";
 import type { RecordUsage, RenameResult } from "shared/domain/dnd5e/references.js";
 import { prepareRename, retryRename, sameRecord, StaleRename, type RecordName, type RenameRepair } from "src/services/references/renameReferences.js";
@@ -245,12 +245,21 @@ function withStoredEffects(details: ItemDetails, stored: ItemEffect[] | undefine
   return effects?.length ? { ...rest, effects } : rest;
 }
 
-/** Ties spell effects to the live spell they name. An id the request sends is kept while that spell exists. */
-async function withSpellIds(connection: PoolConnection, input: ItemInput): Promise<ItemInput> {
+/**
+ * Ties spell effects to the spell they name, among those players see in each of the item's campaigns
+ * (by the library default for an item in every campaign). One with no such spell keeps only its name.
+ * An id the request sends is kept while that spell exists.
+ */
+async function withSpellIds(connection: PoolConnection, input: ItemInput, campaignIds: number[] | null): Promise<ItemInput> {
   const spells = input.details.effects?.filter(effect => effect.kind === "spell") ?? [];
   if (spells.length === 0) return input;
   const live = new Set(await findLiveSpellIds(connection, spells.flatMap(spell => spell.spellId ?? [])));
-  const lookup = buildSpellLookup(await fetchSpellRefIndex(connection, [...new Set(spells.map(spell => spell.name))]));
+  let candidates = await fetchSpellRefIndex(connection, [...new Set(spells.map(spell => spell.name))]);
+  for (const campaignId of campaignIds ?? [null]) {
+    const visible = await Promise.all(candidates.map(({ id }) => fetchSpellById(connection, id, { isGm: false, campaignId })));
+    candidates = candidates.filter((_, index) => visible[index] !== null);
+  }
+  const lookup = buildSpellLookup(candidates);
   const effects = input.details.effects?.map((effect): ItemEffect => {
     if (effect.kind !== "spell" || (effect.spellId !== undefined && live.has(effect.spellId))) return effect;
     const named = { ...effect };
@@ -302,7 +311,8 @@ async function createItem(
     if (placement.campaignIds !== null) await checkCampaigns(connection, placement.campaignIds);
     if (input.baseItemId !== undefined) await checkBaseItem(connection, input.baseItemId);
     await registerSource(connection, input.source);
-    const itemId = await insertHomebrewItem(connection, itemInputToDb(await withSpellIds(connection, { ...input, details: withStoredEffects(input.details, undefined) })), placement, { kind });
+    const linked = await withSpellIds(connection, { ...input, details: withStoredEffects(input.details, undefined) }, placement.campaignIds);
+    const itemId = await insertHomebrewItem(connection, itemInputToDb(linked), placement, { kind });
     await replaceItemAliases(connection, itemId, input.aliases);
     return requireItem(connection, itemId, viewer);
   }));
@@ -349,7 +359,7 @@ async function writeItemNames(
  */
 async function updateItem(id: number, input: ItemInput, viewer: ItemViewer): Promise<RenamedItem> {
   return writeItemNames(id, () => ({ name: input.name, source: input.source }), async (connection, repair) => {
-    const { locked } = await lockInScope(connection, id, viewer);
+    const { locked, rows } = await lockInScope(connection, id, viewer);
     const current = await requireItem(connection, id, viewer);
 
     let baseItemId: number | null;
@@ -381,7 +391,8 @@ async function updateItem(id: number, input: ItemInput, viewer: ItemViewer): Pro
 
     const locallyEdited = locked.locally_edited || locked.import_key !== null;
     await registerSource(connection, next.source);
-    await updateItemRow(connection, id, itemInputToDb(await withSpellIds(connection, next), locked.details.upstream), locallyEdited);
+    const linked = await withSpellIds(connection, next, locked.availability === "listed" ? [...rows.keys()] : null);
+    await updateItemRow(connection, id, itemInputToDb(linked, locked.details.upstream), locallyEdited);
     await replaceItemAliases(connection, id, next.aliases);
     const renamed = await repair();
     return { ...await requireItem(connection, id, viewer), renamed };

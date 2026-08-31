@@ -113,7 +113,6 @@ export const ItemFilters: React.FC<ItemFiltersProps> = ({ filters, onChange, fac
           <OriginFilter
             origin={filters.origin}
             onOriginChange={origin => update({ origin })}
-            origins={facets?.origins}
             source={filters.source}
             onSourceChange={source => update({ source })}
             sources={facets?.sources ?? []}

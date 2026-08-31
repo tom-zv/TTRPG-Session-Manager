@@ -1,4 +1,5 @@
 import React, { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { RenameResult } from "shared/domain/dnd5e/references.js";
 import { defaultPlacement, type CompendiumPlacement } from "shared/domain/compendiumScope.js";
 import type { DnD5eEntityDetails, DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.js";
 import {
@@ -10,10 +11,11 @@ import {
   useSetEntityVisibility,
 } from "src/pages/EncounterManager/api/dnd5e/entities/query/useDnD5eEntityQueries.js";
 import { MdContentCopy, MdEdit } from "react-icons/md";
-import DnD5eEntityApi from "src/pages/EncounterManager/api/dnd5e/entities/dnd5eEntityApi.js";
+import DnD5eEntityApi, { type EntityWriteResult } from "src/pages/EncounterManager/api/dnd5e/entities/dnd5eEntityApi.js";
 import { OFFICIAL_KEYS } from "../../api/query/keys.js";
 import { originOf } from "../provenance/OriginBadge.js";
 import { ProvenanceNote } from "../provenance/ProvenanceNote.js";
+import { RenameNotice, repairedBy, type Repaired } from "../provenance/RenameNotice.js";
 import { ProvenanceDialogs, provenanceActions, type ProvenanceOverlay } from "../provenance/provenanceActions.js";
 import { useCampaignList, useSelectedCampaign } from "src/app/contexts/CampaignSelectionContext.js";
 import { ActionMenu, type ActionMenuItem } from "../ActionMenu/ActionMenu.js";
@@ -214,10 +216,12 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
     setSlot(current => current?.serial === serial ? { ...current, save } : current), []);
   const updatePlacement = useCallback((serial: number, placement: CompendiumPlacement) =>
     setSlot(current => current?.serial === serial ? { ...current, placement } : current), []);
-  const finishSave = useCallback((serial: number, saved: DnD5eEntityDetails) => {
+  const [repaired, setRepaired] = useState<Repaired | null>(null);
+  const finishSave = useCallback((serial: number, saved: DnD5eEntityDetails, renamed?: RenameResult) => {
     const origin = slotRef.current;
     if (!origin || origin.serial !== serial) return;
     setSlot(current => current?.serial === serial ? null : current);
+    setRepaired(repairedBy(saved.name, renamed));
     // The URL names the saved template, unless the GM has since switched campaigns.
     if (editingRef.current && sameEdit(origin.edit, editingRef.current)) {
       const inOrigin = campaignRef.current === origin.campaignId;
@@ -334,7 +338,7 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
         ) : visibilityNotice(target as number)}
         actions={storedActions.length > 0 && <ActionMenu label={`Actions for ${slot.entity.name}`} items={storedActions} />}
         onCancel={() => endEdit()}
-        onSaved={saved => finishSave(slot.serial, saved)}
+        onSaved={(saved, renamed) => finishSave(slot.serial, saved, renamed)}
       >
         {inventory}
       </EntityEditor>
@@ -434,7 +438,10 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
             )}
           </>
         }
-        detail={detail}
+        detail={<>
+          <RenameNotice repaired={repaired} onDismiss={() => setRepaired(null)} />
+          {detail}
+        </>}
         detailLabel="Entity details"
         dialogTitle={slotShown && slot.edit.target === "new" ? "New entity" : selectedSummary?.name ?? "Entity"}
         // Only while shown: following an inventory link to an item must not leave this dialog over Items.
@@ -468,6 +475,7 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
           summary={overlay.summary}
           scope={scope}
           onClose={() => setOverlay(null)}
+          onReset={({ entity, renamed }) => setRepaired(repairedBy(entity.name, renamed))}
           onDeleted={() => {
             if (slot?.edit.target === overlay.summary.templateId) setSlot(null);
             if (editing) onEditEnd(null);
@@ -486,8 +494,9 @@ const EntityProvenanceDialogs: React.FC<{
   summary: DnD5eEntitySummary;
   scope: ItemMutationScope;
   onClose: () => void;
+  onReset: (answer: EntityWriteResult) => void;
   onDeleted: () => void;
-}> = ({ overlay, summary, scope, onClose, onDeleted }) => {
+}> = ({ overlay, summary, scope, onClose, onReset, onDeleted }) => {
   const { data: entity } = useDnD5eEntity(summary.templateId);
   const reset = useResetDnD5eEntity();
   const remove = useDeleteDnD5eEntity();
@@ -496,6 +505,7 @@ const EntityProvenanceDialogs: React.FC<{
     <ProvenanceDialogs
       overlay={overlay}
       onClose={onClose}
+      onReset={answer => onReset(answer as EntityWriteResult)}
       onDeleted={onDeleted}
       adapter={{
         noun: "entity",

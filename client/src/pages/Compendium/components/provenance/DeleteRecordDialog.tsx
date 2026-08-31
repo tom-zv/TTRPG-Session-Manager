@@ -17,6 +17,8 @@ type DeleteRecordDialogProps = {
   noun: string;
   /** What else the delete changes, after the standard sentence. */
   children?: React.ReactNode;
+  /** Still finding out what else the delete changes: it cannot be confirmed yet. */
+  waiting?: boolean;
   /** Deletes the record. Throw `DependantsError` to ask for the cascade; it is then called again with `cascade`. */
   remove: (options: { cascade: boolean }) => Promise<void>;
   onClose: () => void;
@@ -24,7 +26,7 @@ type DeleteRecordDialogProps = {
 };
 
 /** One delete confirmation for all four families. A delete is soft: the record leaves the lists, ids in sheets stay valid. */
-export const DeleteRecordDialog: React.FC<DeleteRecordDialogProps> = ({ name, noun, children, remove, onClose, onDeleted }) => {
+export const DeleteRecordDialog: React.FC<DeleteRecordDialogProps> = ({ name, noun, children, waiting = false, remove, onClose, onDeleted }) => {
   const [dependants, setDependants] = useState<number | null>(null);
   const action = useAsyncAction();
   const confirm = async () => {
@@ -49,7 +51,7 @@ export const DeleteRecordDialog: React.FC<DeleteRecordDialogProps> = ({ name, no
         )}
         <div className={browserStyles.actionRow}>
           <button type="button" className={browserStyles.secondaryButton} onClick={onClose}>Cancel</button>
-          <button type="button" className={browserStyles.dangerButton} disabled={action.pending} onClick={() => void confirm()}>
+          <button type="button" className={browserStyles.dangerButton} disabled={action.pending || waiting} onClick={() => void confirm()}>
             {action.pending ? "Deleting…" : asksCascade ? `Delete all ${(dependants ?? 0) + 1}` : `Delete ${noun}`}
           </button>
         </div>

@@ -25,6 +25,7 @@ import type { WriteIssue } from "shared/domain/writeValidation.js";
 import type { DnD5eInventory } from "shared/domain/encounters/dnd5e/inventory.js";
 import { INVENTORY_KEYS } from "../../api/query/inventoryKeys.js";
 import { ITEM_KEYS } from "../../api/query/itemKeys.js";
+import { USAGE_KEYS } from "../../api/query/referenceRefresh.js";
 import { Compendium } from "../Compendium.js";
 
 const gm = testUser({ id: 1, username: "gm", isGm: true });
@@ -633,7 +634,7 @@ describe("GM editing on the item sheet", () => {
     await waitFor(() => expect(catalog.writes).toHaveLength(1));
     const issue = await within(screen.getByRole("list", { name: "Issues" }))
       .findByRole("button", { name: "Damage type: Damage type rejected." });
-    const damageType = screen.getByRole("textbox", { name: "Damage type" });
+    const damageType = screen.getByRole("combobox", { name: "Damage type" });
     await waitFor(() => expect(damageType).toHaveFocus());
 
     const trigger = fields.getByRole("button", { name: /^Edit Damage/ });
@@ -1067,9 +1068,9 @@ describe("Item catalog regressions", () => {
   });
 
   test.each([
-    ["Damage type", "slashing", "type"],
-    ["Versatile damage", "1d10", "versatileDice"],
-  ])("13-F008: %s without dice keeps the draft open until dice are entered", async (label, value, field) => {
+    ["Damage type", "combobox", "slashing", "type"],
+    ["Versatile damage", "textbox", "1d10", "versatileDice"],
+  ])("13-F008: %s without dice keeps the draft open until dice are entered", async (label, role, value, field) => {
     const user = userEvent.setup();
     const catalog = serveCatalog([]);
     renderAs(gm, "/compendium?section=items");
@@ -1078,14 +1079,14 @@ describe("Item catalog regressions", () => {
     await typeInto(user, await sheet().findByRole("textbox", { name: "Name" }), "Test weapon");
     await user.keyboard("{Enter}");
     await user.selectOptions(sheet().getByRole("combobox", { name: "Add a stat" }), "damage");
-    await typeInto(user, sheet().getByRole("textbox", { name: label }), value);
+    await typeInto(user, sheet().getByRole(role, { name: label }), value);
     await user.keyboard("{Enter}");
     await user.click(saveButton());
 
     expect(await within(screen.getByRole("list", { name: "Issues" })).findByRole("button", { name: "Damage dice: Damage dice is required." })).toBeVisible();
     const dice = sheet().getByRole("textbox", { name: "Damage dice" });
     await waitFor(() => expect(dice).toHaveFocus());
-    expect(sheet().getByRole("textbox", { name: label })).toHaveValue(value);
+    expect(sheet().getByRole(role, { name: label })).toHaveValue(value);
     expect(catalog.writes).toEqual([]);
 
     await user.type(dice, "1d8{Enter}", { skipClick: true });
@@ -1718,6 +1719,7 @@ describe("Giving an item to a character", () => {
     serveCatalog(CATALOG);
     const appends = serveAppend();
     const { queryClient } = renderAs(gm, `/compendium?item=${plusOnePhb.id}`);
+    const invalidated = vi.spyOn(queryClient, "invalidateQueries");
 
     const dialog = within(await openItemAction(await card("+1 Longsword"), "Give to character…", "Give +1 Longsword"));
     expect(dialog.getByText(/made from Longsword \(PHB\)/)).toBeVisible();
@@ -1740,6 +1742,8 @@ describe("Giving an item to a character", () => {
     expect(queryClient.getQueryData<DnD5eInventory>(INVENTORY_KEYS.projection({ userId: gm.id, isGm: true, campaignId }, 11))?.items.map(row => row.name))
       .toEqual(["Rope", "+1 Longsword"]);
     expect(dialog.getByRole("link", { name: "Open Bram" })).toHaveAttribute("href", "/compendium?entity=11");
+    // The item page behind the dialog lists who holds the item, so its "Used by" data is stale now.
+    expect(invalidated).toHaveBeenCalledWith({ queryKey: USAGE_KEYS.all });
   });
 
   test("a hidden item is given only under a name the GM types for players", async () => {

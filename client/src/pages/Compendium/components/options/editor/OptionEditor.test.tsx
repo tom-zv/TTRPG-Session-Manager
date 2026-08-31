@@ -3,13 +3,13 @@ import { userEvent, type UserEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import { useLocation, useNavigate } from "react-router-dom";
 import { beforeEach, describe, expect, test } from "vitest";
-import type { PcCatalogOptionAuthoring } from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogOptionAuthoring, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testCampaign, testUser } from "src/test/render.js";
 import { useCompendiumUrl } from "../../../hooks/useCompendiumUrl.js";
-import { PcCatalogAdapterContext } from "../../pcSheet/catalogAdapter.js";
+import { PcCatalogAdapterContext, type PcCatalogLifecycle } from "../../pcSheet/catalogAdapter.js";
 import { OptionLibrary } from "../../pcSheet/features/OptionLibrary.js";
 import { CATALOG_IDS, catalogOptions, createFakeCatalog, type FakeCatalogOptions } from "../../pcSheet/testSupport/catalogFixtures.js";
 import { runeWarden } from "./model/optionDraft.fixtures.js";
@@ -40,13 +40,20 @@ function Host() {
   );
 }
 
-async function open(route: string, options: FakeCatalogOptions = {}, authoring: PcCatalogOptionAuthoring = runeWarden()) {
+const stored = (authoring: PcCatalogOptionAuthoring): PcCatalogOptionDetail => {
   const { kind, name, source, sections } = authoring;
+  return { id: WARDEN, kind, name, source, origin: "edited", metadata: {}, choices: [], references: [], sections, authoring };
+};
+
+async function open(
+  route: string, options: FakeCatalogOptions = {}, authoring: PcCatalogOptionAuthoring = runeWarden(), lifecycle?: PcCatalogLifecycle,
+) {
   const catalog = createFakeCatalog({
     gm: true,
-    options: [...catalogOptions(), { id: WARDEN, kind, name, source, origin: "imported", metadata: {}, choices: [], references: [], sections, authoring }],
+    options: [...catalogOptions(), stored(authoring)],
     ...options,
   });
+  catalog.adapter.lifecycle = lifecycle;
   const user = userEvent.setup();
   renderWithProviders(
     <PcCatalogAdapterContext.Provider value={catalog.adapter}><Host /></PcCatalogAdapterContext.Provider>,
@@ -217,6 +224,39 @@ describe("Option editor", () => {
     await waitFor(() => expect(screen.queryByRole("region", { name: "Unsaved changes" })).not.toBeInTheDocument());
     expect(screen.getByRole("article", { name: "Fighter" })).toBeInTheDocument();
     expect(url()).toBe(`?option=${CATALOG_IDS.fighter}`);
+  });
+
+  test("a save and a reset that rename the option say what they repaired, above the page that lists its uses", async () => {
+    const authoring = runeWarden();
+    const answer = (name: string, entities: number) => ({
+      ...stored(authoring), name, renamed: { entities, items: 0, spells: 0, options: 0, characters: 0, total: entities },
+    });
+    const { catalog, user } = await open(`/compendium?option=${WARDEN}&edit=1`, { answer: () => ({ kind: "ok", detail: answer("Glyph Warden", 2) }) }, authoring, {
+      officialKey: id => ["official", id], official: async () => ({ ...authoring, name: "Old Warden" }), reset: async () => answer("Old Warden", 1),
+      duplicate: async () => stored(authoring), remove: async () => {}, campaigns: async () => null, setCampaigns: async () => ({ inCampaign: true }),
+      useUsage: () => ({
+        data: { entities: [{ id: 2, name: "Bandit" }], items: [], spells: [], options: [], characters: [] }, status: "ready", retry: () => {},
+      }),
+    });
+    await retype(user, field("Name"), "Glyph Warden");
+    await save(user);
+    expect(await screen.findByText(/Saving Glyph Warden repaired 2 references: 2 creatures/)).toBeInTheDocument();
+    expect(catalog.calls.updates).toHaveLength(1);
+    expect(within(screen.getByRole("list", { name: "Creatures" })).getByRole("link", { name: "Bandit" })).toBeInTheDocument();
+
+    const reset = async () => {
+      await user.click(screen.getByRole("button", { name: "Actions for Rune Warden" }));
+      await user.click(screen.getByRole("menuitem", { name: /Reset/ }));
+      await user.click(await within(screen.getByRole("dialog")).findByRole("button", { name: /^Reset/ }));
+      expect(await screen.findByText(/Saving Old Warden repaired 1 reference: 1 creature/)).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Dismiss" }));
+      expect(screen.queryByText(/repaired/)).not.toBeInTheDocument();
+    };
+    await reset();
+    await user.click(screen.getByRole("button", { name: "Edit Rune Warden" }));
+    await screen.findByRole("textbox", { name: "Name" });
+    await reset();
+    expect(url()).toBe(`?option=${WARDEN}`);
   });
 
   test("a family the shared list does not know can be added to it", async () => {

@@ -91,14 +91,13 @@ export const EntitySheet: React.FC<{
   /** Controls in the header's corner, e.g. the GM's actions menu. */
   headerAction?: React.ReactNode;
   renderEditHeading?: (title: React.ReactNode) => React.ReactNode;
-  saveDestination?: React.ReactNode;
   /** Sections after the stat block that load on their own, e.g. the inventory. */
   children?: React.ReactNode;
   /** A PC in the selected campaign's party. */
   inParty?: boolean;
   /** Under the header: the GM's campaign and visibility line, a new entity's campaign fields, or an error. */
   notice?: React.ReactNode;
-}> = ({ entity, headerAction, renderEditHeading, saveDestination, children, inParty: partyMember = false, notice }) => {
+}> = ({ entity, headerAction, renderEditHeading, children, inParty: partyMember = false, notice }) => {
   const headingId = useId();
   const edit = useEntityEdit();
   const editing = edit !== null;
@@ -170,7 +169,6 @@ export const EntitySheet: React.FC<{
             {inParty && <Badge tone="accent" className={styles.inlineBadge}>Party</Badge>}
           </Subtitle>
           {/* Where a save goes, on a line of its own under the subtitle (edit mode only). */}
-          {saveDestination}
           <dl className={styles.vitals}>
             {stats.map(stat => (
               <div key={stat.label}>

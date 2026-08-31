@@ -6,10 +6,10 @@ import { ReferenceVisit, type ReferenceVisitKey } from "../../hooks/ReferenceVis
 import { useItemViewer } from "../../hooks/useItemViewer.js";
 import { SpellApi } from "../spellApi.js";
 import { reachesOtherCampaigns } from "./itemCache.js";
-import { ENTITY_KEYS } from "src/pages/EncounterManager/api/dnd5e/entities/query/keys.js";
-import { canReadItems, ITEM_KEYS, type ItemViewer } from "./itemKeys.js";
-import { PC_CATALOG_KEYS, PC_SHEET_KEYS } from "./pcSheetKeys.js";
+import { canReadItems, type ItemViewer } from "./itemKeys.js";
 import { SPELL_KEYS } from "./keys.js";
+import { PC_CATALOG_KEYS, PC_SHEET_KEYS } from "./pcSheetKeys.js";
+import { refreshAfterRename, refreshUsage } from "./referenceRefresh.js";
 import { refreshSources } from "./useLibrary.js";
 import { reconcileSpellWrite, type SpellMutationScope } from "./spellCache.js";
 
@@ -63,13 +63,14 @@ export function usePrefetchSpell() {
   };
 }
 
-export function useSpellCasters(id: number | null, options: { enabled?: boolean; scope?: SpellUsageScope } = {}) {
+/** GM only: the records that use the spell. Read again each time its page opens, since writes elsewhere change it. */
+export function useSpellUsage(id: number | null, options: { enabled?: boolean; scope?: SpellUsageScope } = {}) {
   const viewer = useItemViewer();
   const scope = options.scope ?? "campaign";
   return useQuery({
-    queryKey: viewer ? SPELL_KEYS.casters(viewer, id ?? 0, scope) : SPELL_KEYS.none(),
-    queryFn: ({ signal }) => SpellApi.getCasters(id ?? 0, viewer?.campaignId ?? null, scope, signal),
-    staleTime: SPELL_STALE_TIME,
+    queryKey: viewer ? SPELL_KEYS.usage(viewer, id ?? 0, scope) : SPELL_KEYS.none(),
+    queryFn: ({ signal }) => SpellApi.getUsage(id ?? 0, viewer?.campaignId ?? null, scope, signal),
+    staleTime: 0,
     enabled: id !== null && viewer?.isGm === true && (options.enabled ?? true),
   });
 }
@@ -126,17 +127,11 @@ function useExistingSpellWrite<Variables extends SpellWrite, Answer extends Spel
       await reconcileSpellWrite(queryClient, variables.scope, {
         id: variables.id, spell: spellOf(answer), shared: affectsOtherCampaigns(answer, variables),
       }, write.hasOverlap);
+      refreshUsage(queryClient);
       await afterWrite?.(answer, queryClient);
     },
     onSettled: (_answer, _error, _variables, write) => write?.finish(),
   });
-}
-
-/** Entities, items, PC options, sheets and the other spells that the repair may have rewritten. */
-async function refreshAfterSpellRename(queryClient: QueryClient) {
-  await Promise.all([
-    ENTITY_KEYS.all, ITEM_KEYS.all, PC_CATALOG_KEYS.all, PC_SHEET_KEYS.all, SPELL_KEYS.all,
-  ].map(queryKey => queryClient.invalidateQueries({ queryKey })));
 }
 
 export function useUpdateSpell() {
@@ -146,7 +141,7 @@ export function useUpdateSpell() {
     // A rename or source change rewrote references in other records, and nothing refetches by itself.
     ({ renamed }, queryClient) => {
       void refreshSources(queryClient);
-      return renamed && renamed.total > 0 ? refreshAfterSpellRename(queryClient) : undefined;
+      return refreshAfterRename(queryClient, renamed);
     },
   );
 }
@@ -187,7 +182,7 @@ export function useResetSpell() {
     // The official name or source may differ from the edited one: references elsewhere were rewritten.
     ({ renamed }, queryClient) => {
       void refreshSources(queryClient);
-      return renamed && renamed.total > 0 ? refreshAfterSpellRename(queryClient) : undefined;
+      return refreshAfterRename(queryClient, renamed);
     },
   );
 }
@@ -204,5 +199,19 @@ export function useDuplicateSpell() {
         id: spell.id, spell, shared: reachesOtherCampaigns(spell.gm?.campaignIds),
       });
     },
+  });
+}
+
+/** Puts the spell on one more class's list. The write replaces the lists, so they are read just before it. */
+export function useAddSpellToList() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, optionId, scope }: SpellWrite & { optionId: number }) => {
+      const { optionIds } = await SpellApi.getLists(id, scope.viewer.campaignId);
+      return SpellApi.setLists(id, { optionIds: [...optionIds, optionId] }, scope.viewer.campaignId);
+    },
+    // Spell reads carry the class names, and class reads their lists.
+    onSuccess: () => Promise.all([SPELL_KEYS.all, PC_CATALOG_KEYS.all, PC_SHEET_KEYS.all].map(
+      queryKey => queryClient.invalidateQueries({ queryKey }))),
   });
 }

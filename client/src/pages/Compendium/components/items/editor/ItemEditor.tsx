@@ -1,4 +1,5 @@
 import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { RenameResult } from "shared/domain/dnd5e/references.js";
 import { defaultPlacement, type CompendiumPlacement } from "shared/domain/compendiumScope.js";
 import { validateItemInput, type Item, type ItemDetails, type ItemInput } from "shared/domain/dnd5e/item.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
@@ -74,7 +75,7 @@ type ItemEditorProps = {
   onSelect: (id: number) => void;
   /** Leave edit mode without saving (after a confirm when there are changes). */
   onCancel: () => void;
-  onSaved: (item: Item) => void;
+  onSaved: (item: Item, renamed?: RenameResult) => void;
 };
 
 const finite = (value: number | undefined) => (value === undefined || Number.isNaN(value) ? undefined : value);
@@ -256,10 +257,12 @@ export const ItemEditor = forwardRef<ItemEditorHandle, ItemEditorProps>(function
     onSaveProgress({ pending: true, error: null });
     setSavingLocally(true);
     try {
-      const saved = isNew
-        ? await create.mutateAsync({ input: checked.value, placement: createPlacement, scope: mutationScope })
-        : await update.mutateAsync({ id: record.id, input: checked.value, scope: mutationScope });
-      onSaved(saved);
+      if (isNew) {
+        onSaved(await create.mutateAsync({ input: checked.value, placement: createPlacement, scope: mutationScope }));
+      } else {
+        const { item, renamed } = await update.mutateAsync({ id: record.id, input: checked.value, scope: mutationScope });
+        onSaved(item, renamed);
+      }
     } catch (error) {
       if (error instanceof WriteValidationError) {
         const rejected = latestRef.current;

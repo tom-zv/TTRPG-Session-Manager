@@ -14,6 +14,7 @@ import type {
   UpdateEntityBody,
   UpdateEntityRequest,
 } from "shared/domain/encounters/dnd5e/entityValidation.js";
+import type { RenameResult } from "shared/domain/dnd5e/references.js";
 import type { CompendiumCampaigns, CompendiumPlacement, CompendiumVisibilityInput } from "shared/domain/compendiumScope.js";
 
 interface EntityDetailsResponse<T = EntityDetailsBySystem<SystemType>> {
@@ -162,7 +163,7 @@ export class EntityApi {
     id: number,
     updateData: UpdateEntityRequest,
     campaignId: number | null
-  ): Promise<EntityDetailsBySystem<T>> {
+  ): Promise<{ entity: EntityDetailsBySystem<T>; renamed?: RenameResult }> {
     const body: UpdateEntityBody = { data: updateData };
     const response = await fetch(`/api/${system}/entities/${id}${inCampaign(campaignId)}`, {
       method: 'PUT',
@@ -173,8 +174,7 @@ export class EntityApi {
 
     if (!response.ok) throw await writeFailure(response, 'Failed to update entity');
 
-    const data: EntityDetailsResponse = await response.json();
-    return data.entity as EntityDetailsBySystem<T>;
+    return await response.json() as { entity: EntityDetailsBySystem<T>; renamed?: RenameResult };
   }
 
   /**

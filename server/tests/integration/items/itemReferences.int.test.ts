@@ -1,8 +1,10 @@
 import { expect, test } from 'vitest';
-import type { Item, ItemWriteResult } from 'shared/domain/dnd5e/item.js';
+import type { Item, ItemDetails, ItemWriteResult } from 'shared/domain/dnd5e/item.js';
 import type { PcCatalogOptionDetail } from 'shared/DTO/pcCatalog/types.js';
 import type { DnD5eEntityDetails } from 'shared/domain/encounters/dnd5e/entity.js';
 import type { RecordUsage } from 'shared/domain/dnd5e/references.js';
+import type { Spell } from 'shared/domain/dnd5e/spell.js';
+import { createCampaign } from '../../support/factories.js';
 import { createCompendium } from '../../support/compendium.js';
 
 const trait = (description: string) => ({ traits: [{ name: 'Hoard', description }] });
@@ -57,4 +59,65 @@ test('renaming an item repairs the tags and equipment that mean it, and leaves t
   await createItem('Screaming Lantern');
   expect((await rename('Silent Lantern')).renamed).toMatchObject({ total: 0 });
   expect((await rename('silent lantern')).renamed).toBeUndefined();
+});
+
+const spellInput = (name: string, source = 'homebrew') => ({
+  name, source, level: 2, school: 'evocation', ritual: false, concentration: false, castingTime: '1 action', castingUnit: 'action', range: '60 feet',
+  components: { v: true, s: true, m: false }, materialConsumed: false, duration: 'Instantaneous', description: 'Rules.',
+  classes: [], damageTypes: [], saves: [], conditions: [], aliases: [],
+});
+const casts = (name: string, patch: object = {}) => ({ kind: 'spell' as const, name, cost: { kind: 'charges' as const, amount: 1 }, ...patch });
+
+test('a spell an item casts follows that spell, and not an item, option or creature with the same name', async () => {
+  const { send, itemInput, createItem, createOption, createEntity } = await createCompendium();
+  const createSpell = async (name: string, source?: string) =>
+    ((await send('post', '/spells', { ...spellInput(name, source), placement: { campaignIds: null, hidden: true } }).expect(201)).body as { spell: Spell }).spell;
+  const ember = await createSpell('Ember');
+  const other = await createSpell('Ember', 'ASHES');
+  const details: ItemDetails = {
+    charges: 3, spells: [{ name: 'Ember', source: 'homebrew' }],
+    // By name only (a hidden spell gets no id), by id, and with another spell's id under this name.
+    effects: [undefined, ember.id, other.id].map(spellId => casts('Ember', { source: 'homebrew', spellId })),
+  };
+  const wand = await createItem('Wand', { details });
+  const read = async () => ((await send('get', `/items/${wand.id}`).expect(200)).body as { item: Item }).item.details;
+  const before = await read();
+  expect(before.effects?.map(effect => effect.kind === 'spell' && effect.spellId)).toEqual([undefined, ember.id, other.id]);
+
+  const item = await createItem('Ember');
+  const option = await createOption('Ember');
+  const creature = await createEntity('Ember');
+  const renames: Array<[string, object]> = [
+    [`/items/${item.id}`, itemInput('Ash')],
+    [`/pc-options/${option.id}`, { ...option.authoring, name: 'Ash' }],
+    [`/entities/${creature.templateId}`, { data: { name: 'Ash' } }],
+  ];
+  for (const [path, body] of renames) expect((await send('put', path, body).expect(200)).body).toMatchObject({ renamed: { total: 0 } });
+  expect(await read()).toEqual(before);
+
+  expect((await send('put', `/spells/${ember.id}`, spellInput('Cinder')).expect(200)).body).toMatchObject({ renamed: { items: 1, total: 1 } });
+  expect(await read()).toMatchObject({ spells: [{ name: 'Cinder' }], effects: [{ name: 'Cinder' }, { name: 'Cinder' }, { name: 'Ember' }] });
+});
+
+test('a spell effect links only to a spell that players see in each of the item’s campaigns', async () => {
+  const { gm, campaign, send, itemInput } = await createCompendium();
+  const second = await createCampaign(gm.user);
+  const createSpell = async (name: string, source: string, campaignIds: number[] | null, hidden = false) => {
+    const query = campaignIds ? `?campaignId=${campaignIds[0]}` : '';
+    return ((await send('post', `/spells${query}`, { ...spellInput(name, source), placement: { campaignIds, hidden } }).expect(201)).body as { spell: Spell }).spell.id;
+  };
+  // Without a source the homebrew spell would win, but it belongs to the first campaign only.
+  const local = await createSpell('Ember', 'homebrew', [campaign.id]);
+  const shared = await createSpell('Ember', 'ASHES', null);
+  await createSpell('Veil', 'homebrew', null, true);
+  const linked = async (campaignIds: number[] | null) => {
+    const query = campaignIds ? `?campaignId=${campaignIds[0]}` : '';
+    const body = { ...itemInput('Wand', { details: { charges: 3, effects: [casts('Ember'), casts('Veil')] } }), placement: { campaignIds, hidden: false } };
+    const { item } = (await send('post', `/items${query}`, body).expect(201)).body as { item: Item };
+    return item.details.effects?.map(effect => effect.kind === 'spell' ? effect.spellId : null);
+  };
+  expect(await linked([campaign.id])).toEqual([local, undefined]);
+  expect(await linked([second.id])).toEqual([shared, undefined]);
+  expect(await linked([campaign.id, second.id])).toEqual([shared, undefined]);
+  expect(await linked(null)).toEqual([shared, undefined]);
 });

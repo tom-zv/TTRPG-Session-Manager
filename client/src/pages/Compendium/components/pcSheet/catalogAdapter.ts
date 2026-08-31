@@ -1,9 +1,10 @@
 import { createContext, useContext } from "react";
 import type {
   PcCatalogCreateInput, PcCatalogDuplicateInput, PcCatalogOptionAuthoring, PcCatalogOptionDetail, PcCatalogOptionInput,
-  PcCatalogPage, PcCatalogQuery,
+  PcCatalogPage, PcCatalogQuery, PcCatalogWriteResult,
 } from "shared/DTO/pcCatalog/types.js";
 import type { CompendiumCampaigns } from "shared/domain/compendiumScope.js";
+import type { RecordUsage } from "shared/domain/dnd5e/references.js";
 import type { Spell, SpellSummary } from "shared/domain/dnd5e/spell.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
 
@@ -15,9 +16,9 @@ export type PcCatalogLoad<T> = {
   retry: () => void;
 };
 
-/** A GM catalog write's result. `ok` carries the refreshed detail when the host has it. */
+/** A GM catalog write's result. `ok` carries the refreshed detail when the host has it, with `renamed` after a rename. */
 export type PcCatalogWriteOutcome =
-  | { kind: "ok"; detail?: PcCatalogOptionDetail }
+  | { kind: "ok"; detail?: PcCatalogWriteResult }
   | { kind: "invalid"; issues: WriteIssue[] }
   | { kind: "unavailable" }
   | { kind: "failed"; message: string };
@@ -47,10 +48,12 @@ export type PcCatalogLifecycle = {
   officialKey: (id: number) => readonly unknown[];
   /** The official version in the write shape; rejects for a homebrew option. */
   official: (id: number) => Promise<PcCatalogOptionAuthoring>;
-  reset: (id: number) => Promise<PcCatalogOptionDetail>;
+  reset: (id: number) => Promise<PcCatalogWriteResult>;
   duplicate: (id: number, input: PcCatalogDuplicateInput) => Promise<PcCatalogOptionDetail>;
   /** Rejects with `DependantsError` while live options belong to this one and `cascade` is off. */
   remove: (id: number, cascade: boolean) => Promise<void>;
+  /** The records that use the option (a React hook, like the adapter's own reads). */
+  useUsage?: (id: number) => PcCatalogLoad<RecordUsage>;
   campaigns: (id: number) => Promise<CompendiumCampaigns>;
   /** `inCampaign` false: the read's campaign no longer has the option. */
   setCampaigns: (id: number, campaignIds: CompendiumCampaigns) => Promise<{ inCampaign: boolean }>;

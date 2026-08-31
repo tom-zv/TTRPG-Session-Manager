@@ -41,6 +41,8 @@ type ItemCardProps = {
   notice?: React.ReactNode;
   /** Edit mode: puts the title in the editor's toolbar row. */
   renderEditHeading?: (title: React.ReactNode) => React.ReactNode;
+  /** Extra content below the card, such as the GM's "Used by" panel. */
+  footer?: React.ReactNode;
 };
 
 const RELATION_TITLES: Record<ItemMemberRelation, string> = {
@@ -89,7 +91,7 @@ const statLines = (item: Item): StatLine[] => {
  * Inside an `ItemEditor` the same page is the edit surface, rendered from the draft: in the `live`
  * presentation its values are inputs, in `targets` each opens its editor (`editor/ItemSheetFields`).
  */
-export const ItemCard: React.FC<ItemCardProps> = ({ item, viewer, onSelect, headerAction, notice, renderEditHeading }) => {
+export const ItemCard: React.FC<ItemCardProps> = ({ item, viewer, onSelect, headerAction, notice, renderEditHeading, footer }) => {
   const { details } = item;
   const edit = useItemEdit();
   const editing = edit !== null;
@@ -203,6 +205,7 @@ export const ItemCard: React.FC<ItemCardProps> = ({ item, viewer, onSelect, head
 
       {/* A new item has no members yet. */}
       {item.id > 0 && <ItemMembers item={item} viewer={viewer} onSelect={onSelect} />}
+      {footer}
     </article>
   );
 };

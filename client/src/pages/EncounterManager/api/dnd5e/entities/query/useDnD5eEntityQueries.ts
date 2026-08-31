@@ -6,7 +6,7 @@ import type { EntitySettings } from 'shared/domain/encounters/dnd5e/settings.js'
 import { useAuth } from 'src/app/contexts/AuthContext.js';
 import type { ItemViewer } from 'src/pages/Compendium/api/query/itemKeys.js';
 import { ENTITY_KEYS } from './keys.js';
-import { SPELL_KEYS } from 'src/pages/Compendium/api/query/keys.js';
+import { refreshAfterRename, refreshUsage } from 'src/pages/Compendium/api/query/referenceRefresh.js';
 import { refreshSources } from 'src/pages/Compendium/api/query/useLibrary.js';
 import { ENTITY_CATALOG_KEYS } from 'src/pages/Compendium/api/query/entityCatalogKeys.js';
 import { entityTemplateQuery } from '../../../../services/dnd5e/entityTemplateLoader.js';
@@ -52,7 +52,7 @@ export function useCreateDnD5eEntity() {
     onSuccess: (data, { viewer }) => {
       updateTemplateCache(queryClient, data.entity);
       addCreatedSummary(queryClient, viewer, data.summary);
-      void queryClient.invalidateQueries({ queryKey: SPELL_KEYS.casterLists() });
+      refreshUsage(queryClient);
       void refreshSources(queryClient);
     },
   });
@@ -64,9 +64,10 @@ export function useUpdateDnD5eEntity() {
     mutationFn: ({ id, data, campaignId }: {
       id: number; data: UpdateEntityRequest; campaignId: number | null;
     }) => DnD5eEntityApi.updateEntity(id, data, campaignId),
-    onSuccess: entity => {
+    onSuccess: ({ entity, renamed }) => {
       updateTemplateCache(queryClient, entity);
-      void queryClient.invalidateQueries({ queryKey: SPELL_KEYS.casterLists() });
+      refreshUsage(queryClient);
+      void refreshAfterRename(queryClient, renamed);
       void refreshSources(queryClient);
     },
   });
@@ -86,9 +87,10 @@ export function useResetDnD5eEntity() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ id, campaignId }: { id: number; campaignId: number | null }) => DnD5eEntityApi.resetEntity(id, campaignId),
-    onSuccess: entity => {
+    onSuccess: ({ entity, renamed }) => {
       updateTemplateCache(queryClient, entity);
-      void queryClient.invalidateQueries({ queryKey: SPELL_KEYS.casterLists() });
+      refreshUsage(queryClient);
+      void refreshAfterRename(queryClient, renamed);
       void queryClient.invalidateQueries({ queryKey: ENTITY_CATALOG_KEYS.all });
       void refreshSources(queryClient);
     },
@@ -104,7 +106,7 @@ export function useDuplicateDnD5eEntity() {
     onSuccess: (data, { viewer }) => {
       updateTemplateCache(queryClient, data.entity);
       addCreatedSummary(queryClient, viewer, data.summary);
-      void queryClient.invalidateQueries({ queryKey: SPELL_KEYS.casterLists() });
+      refreshUsage(queryClient);
       void refreshSources(queryClient);
     },
   });
@@ -120,7 +122,7 @@ export function useDeleteDnD5eEntity() {
     mutationFn: ({ id, campaignId }: { id: number; campaignId: number | null }) => DnD5eEntityApi.deleteEntity(id, campaignId),
     onSuccess: (_, { id }) => {
       removeTemplateCache(queryClient, id);
-      void queryClient.invalidateQueries({ queryKey: SPELL_KEYS.casterLists() });
+      refreshUsage(queryClient);
       void refreshSources(queryClient);
       void queryClient.invalidateQueries({ queryKey: ENTITY_CATALOG_KEYS.all });
     },
@@ -155,8 +157,8 @@ function useScopeWrite<Variables extends ScopeWrite>(
     },
     onSuccess: ({ entity }, { id, viewer }, write) => {
       reconcileScopeWrite(queryClient, viewer, id, entity, write.pending.overlapped);
-      // Casters are listed among the entities in the GM's campaign.
-      void queryClient.invalidateQueries({ queryKey: SPELL_KEYS.casterLists() });
+      // Creatures that use a record are listed among the entities in the GM's campaign.
+      refreshUsage(queryClient);
     },
     onSettled: (_answer, _error, _variables, write) => write?.finish(),
   });

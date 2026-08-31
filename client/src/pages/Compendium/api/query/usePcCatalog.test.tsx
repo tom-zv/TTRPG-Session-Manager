@@ -8,7 +8,9 @@ import { renderHookWithProviders, testUser } from "src/test/render.js";
 import { nerisVoss, reprojectSheet } from "../../components/pcSheet/testSupport/fixtures.js";
 import { SPELL_KEYS } from "./keys.js";
 import { PC_CATALOG_KEYS } from "./pcSheetKeys.js";
-import { useCreatePcCatalogOption, useDeletePcCatalogOption, usePcCatalogDetail, usePcCatalogList, useSetPcCatalogVisibility } from "./usePcCatalog.js";
+import {
+  useCreatePcCatalogOption, useDeletePcCatalogOption, usePcCatalogDetail, usePcCatalogList, usePcCatalogUsage, useSetPcCatalogVisibility,
+} from "./usePcCatalog.js";
 import { useSpellIndex } from "./useSpellQueries.js";
 import { usePcSheet } from "./usePcSheet.js";
 
@@ -116,6 +118,10 @@ describe("PC catalog scoped data", () => {
         reads.push(String(params.id));
         return deleted ? apiError(404, "Not found") : json(parent);
       }),
+      http.get("/api/dnd5e/pc-options/:id/usage", ({ params }) => {
+        reads.push(`usage of ${String(params.id)}`);
+        return json({ entities: [], items: [], spells: [], options: [], characters: [] });
+      }),
       http.delete("/api/dnd5e/pc-options/:id", () => {
         deleted = true;
         return new Response(null, { status: 204 });
@@ -123,13 +129,16 @@ describe("PC catalog scoped data", () => {
     );
     const { result, rerender } = renderHookWithProviders(() => ({
       list: usePcCatalogList(gm), detail: usePcCatalogDetail(gm, 1), remove: useDeletePcCatalogOption(),
+      usage: usePcCatalogUsage(gm, 1), otherUsage: usePcCatalogUsage(gm, 2),
     }));
     await waitFor(() => expect(result.current.detail.data?.name).toBe("Ward"));
+    await waitFor(() => expect(result.current.usage.isSuccess && result.current.otherUsage.isSuccess).toBe(true));
+    const before = reads.length;
     await act(() => result.current.remove.mutateAsync({ scope, id: 1, cascade: false }));
     rerender();
     await waitFor(() => expect(result.current.list.data?.total).toBe(0));
     expect(result.current.detail.fetchStatus).toBe("idle");
-    expect(reads).toEqual(["1"]);
+    await waitFor(() => expect(reads.slice(before)).toEqual(["usage of 2"]));
   });
 
   test("a write answered after its section closed leaves the list stale for the next visit", async () => {

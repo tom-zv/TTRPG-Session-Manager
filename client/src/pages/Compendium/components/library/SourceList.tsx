@@ -50,15 +50,15 @@ export const SourceList: React.FC = () => {
       <form className={styles.addForm} onSubmit={add} aria-label="Add a source">
         <label className={styles.field}>
           <span>Code</span>
-          <input value={code} onChange={event => setCode(event.target.value)} maxLength={32} required placeholder="e.g. MYBOOK" />
+          <input name="source-code" value={code} onChange={event => setCode(event.target.value)} maxLength={32} required placeholder="e.g. MYBOOK" />
         </label>
         <label className={styles.field}>
           <span>Name</span>
-          <input value={name} onChange={event => setName(event.target.value)} maxLength={128} placeholder="Defaults to the code" />
+          <input name="source-name" value={name} onChange={event => setName(event.target.value)} maxLength={128} placeholder="Defaults to the code" />
         </label>
         <label className={styles.field}>
           <span>Edition</span>
-          <select value={edition} onChange={event => setEdition(event.target.value)}>
+          <select name="source-edition" value={edition} onChange={event => setEdition(event.target.value)}>
             <option value="">Any</option>
             <option value="2014">2014</option>
             <option value="2024">2024</option>
@@ -71,12 +71,13 @@ export const SourceList: React.FC = () => {
       <div className={styles.toolbar}>
         <input
           type="search"
+          name="source-search"
           aria-label="Search sources"
           placeholder="Search sources"
           value={search}
           onChange={event => setSearch(event.target.value)}
         />
-        <select aria-label="Show sources" value={filter} onChange={event => setFilter(event.target.value as OriginFilter)}>
+        <select name="source-kind" aria-label="Show sources" value={filter} onChange={event => setFilter(event.target.value as OriginFilter)}>
           <option value="all">All sources</option>
           <option value="homebrew">Homebrew</option>
           <option value="official">Official</option>
@@ -151,15 +152,15 @@ const SourceEditor: React.FC<{ source: Dnd5eSource; onDeleted: () => void }> = (
     <form className={styles.editor} onSubmit={save} aria-label={`Edit ${source.name}`}>
       <label className={styles.field}>
         <span>Name</span>
-        <input value={name} onChange={event => setName(event.target.value)} maxLength={128} required />
+        <input name="source-name" value={name} onChange={event => setName(event.target.value)} maxLength={128} required />
       </label>
       <label className={styles.field}>
         <span>Code</span>
-        <input value={code} onChange={event => setCode(event.target.value)} maxLength={32} required disabled={official} />
+        <input name="source-code" value={code} onChange={event => setCode(event.target.value)} maxLength={32} required disabled={official} />
       </label>
       <label className={styles.field}>
         <span>Edition</span>
-        <select value={edition} onChange={event => setEdition(event.target.value)}>
+        <select name="source-edition" value={edition} onChange={event => setEdition(event.target.value)}>
           <option value="">Any</option>
           <option value="2014">2014</option>
           <option value="2024">2024</option>

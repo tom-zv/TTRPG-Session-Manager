@@ -1,7 +1,7 @@
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   PC_CATALOG_KINDS, type PcCatalogChoice, type PcCatalogKind, type PcCatalogOptionDetail, type PcCatalogOptionIdentity,
-  type PcCatalogOptionSummary, type PcCatalogOrigin, type PcCatalogQuery, type PcCatalogSection,
+  type PcCatalogOptionSummary, type PcCatalogOrigin, type PcCatalogQuery, type PcCatalogSection, type PcCatalogWriteResult,
 } from "shared/DTO/pcCatalog/types.js";
 import type { PcFeatureId, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { useAsyncAction } from "../../provenance/useAsyncAction.js";
@@ -18,11 +18,13 @@ import { dropOptionSlot } from "../../options/editor/optionDraftStore.js";
 import { OriginBadge } from "../../provenance/OriginBadge.js";
 import { OriginFilter } from "../../provenance/OriginFilter.js";
 import { ProvenanceNote } from "../../provenance/ProvenanceNote.js";
+import { RenameNotice, repairedBy, type Repaired } from "../../provenance/RenameNotice.js";
+import { UsagePanel } from "../../provenance/UsagePanel.js";
 import { ProvenanceDialogs, provenanceActions, type ProvenanceOverlay } from "../../provenance/provenanceActions.js";
 import { LinkedText } from "../../RichText/LinkedText.js";
 import { CampaignsDialog } from "../../sheetEditor/CampaignsDialog.js";
 import { PcSheetAdapterContext } from "../adapter.js";
-import { usePcCatalogAdapter, type PcCatalogAdapter } from "../catalogAdapter.js";
+import { usePcCatalogAdapter, type PcCatalogAdapter, type PcCatalogLifecycle } from "../catalogAdapter.js";
 import type { PcSheetLayout } from "../usePcSheetLayout.js";
 import { AcquireOptionForm } from "./AcquireOptionForm.js";
 import { CATALOG_KIND_LABELS } from "./buildChanges.js";
@@ -173,7 +175,7 @@ function HideShowButton({ catalog, id, hidden, name }: { catalog: PcCatalogAdapt
 /** The GM's reset, duplicate, delete and campaigns for one stored option, through the host's lifecycle. */
 function OptionLifecycleMenu({ catalog, detail, onOpen, onGone, onReset, dirty = false }: {
   catalog: PcCatalogAdapter; detail: PcCatalogOptionDetail; onOpen: (id: number) => void; onGone: () => void;
-  onReset?: () => void;
+  onReset: (saved: PcCatalogWriteResult) => void;
   /** In the editor: the draft has changes, so a reset (which ends the edit) and a move to the copy wait. */
   dirty?: boolean;
 }) {
@@ -198,7 +200,7 @@ function OptionLifecycleMenu({ catalog, detail, onOpen, onGone, onReset, dirty =
           overlay={overlay}
           onClose={() => setOverlay(null)}
           onDuplicated={copy => onOpen((copy as PcCatalogOptionDetail).id)}
-          onReset={onReset}
+          onReset={answer => onReset(answer as PcCatalogWriteResult)}
           onDeleted={onGone}
           adapter={{
             noun: "option",
@@ -254,9 +256,10 @@ function OptionCampaignsDialog({ name, id, lifecycle, onClose, onGone }: {
 
 type Pane = { kind: "preview" } | { kind: "acquire" };
 
-function DetailPane({ catalog, id, row, fixedKind, pane, setPane, onOpen, onEdit, onGone, onPick, pickLabel, canAcquire, onAcquired }: {
+function DetailPane({ catalog, id, row, fixedKind, pane, setPane, onOpen, onEdit, onGone, onReset, onPick, pickLabel, canAcquire, onAcquired }: {
   catalog: PcCatalogAdapter; id: number; row?: PcCatalogOptionSummary; fixedKind?: PcCatalogKind; pane: Pane; setPane: (pane: Pane) => void;
-  onOpen: (id: number) => void; onEdit: () => void; onGone: () => void; onPick?: (option: PcCatalogOptionDetail) => void; pickLabel: string;
+  onOpen: (id: number) => void; onEdit: () => void; onGone: () => void; onReset: (saved: PcCatalogWriteResult) => void;
+  onPick?: (option: PcCatalogOptionDetail) => void; pickLabel: string;
   canAcquire: boolean; onAcquired: (featureId: PcFeatureId) => void;
 }) {
   const load = catalog.useDetail(id);
@@ -289,12 +292,18 @@ function DetailPane({ catalog, id, row, fixedKind, pane, setPane, onOpen, onEdit
             {/* Any option is edited in place; an imported one then reads "Edited" and can be reset. */}
             <Button size="sm" onClick={onEdit}>Edit {detail.name}</Button>
             <HideShowButton catalog={catalog} id={detail.id} hidden={hidden} name={detail.name} />
-            <OptionLifecycleMenu catalog={catalog} detail={detail} onOpen={onOpen} onGone={onGone} />
+            <OptionLifecycleMenu catalog={catalog} detail={detail} onOpen={onOpen} onGone={onGone} onReset={onReset} />
           </>
         )}
       </div>
+      {!onPick && catalog.lifecycle?.useUsage && <OptionUsage useUsage={catalog.lifecycle.useUsage} id={detail.id} />}
     </div>
   );
+}
+
+function OptionUsage({ useUsage, id }: { useUsage: NonNullable<PcCatalogLifecycle["useUsage"]>; id: number }) {
+  const { data, status, error } = useUsage(id);
+  return <UsagePanel usage={data} loading={status === "loading"} error={status === "error" ? error ?? "Could not load what uses this option." : undefined} />;
 }
 
 /**
@@ -343,6 +352,8 @@ export function OptionLibrary({
       setLocalSelected(id);
     }
   };
+  const [repaired, setRepaired] = useState<Repaired | null>(null);
+  const noteRepairs = (saved: PcCatalogWriteResult) => setRepaired(repairedBy(saved.name, saved.renamed));
   const [seenSelected, setSeenSelected] = useState(selected);
 
   if (selected !== seenSelected) {
@@ -508,6 +519,7 @@ export function OptionLibrary({
                     <span className={styles.muted}>{formatOptionMeta(row, activeKind)}</span>
                     <OriginBadge origin={row.origin} />
                     {acquired.has(row.id) && <Badge tone="info" appearance="outline">Already acquired</Badge>}
+                    {catalog.canAuthor && row.placement?.campaignIds !== undefined && <Badge appearance="outline">Some campaigns</Badge>}
                     {catalog.canAuthor && row.placement?.hidden && <Badge tone="warning" appearance="outline">Hidden</Badge>}
                   </button>
                 </li>
@@ -527,19 +539,22 @@ export function OptionLibrary({
   );
 
   const gone = () => { show(null); setOpener(null); };
-  const detail = editing !== null ? (
+  const shownDetail = editing !== null ? (
     <OptionEditorPane
       key={editing}
       catalog={catalog}
       target={editing}
-      onEnd={saved => show(saved?.id ?? selected)}
+      onEnd={saved => {
+        if (saved) noteRepairs(saved);
+        show(saved?.id ?? selected);
+      }}
       actions={(edited, dirty) => (
         <OptionLifecycleMenu
           catalog={catalog}
           detail={edited}
           dirty={dirty}
           onOpen={id => { dropOptionSlot(); show(id); }}
-          onReset={() => { dropOptionSlot(); show(edited.id); }}
+          onReset={saved => { dropOptionSlot(); noteRepairs(saved); show(edited.id); }}
           onGone={() => { dropOptionSlot(); gone(); }}
         />
       )}
@@ -556,12 +571,14 @@ export function OptionLibrary({
       onOpen={id => { open(); setSelected(id); setPane({ kind: "preview" }); }}
       onEdit={() => { open(); startEdit(selected); }}
       onGone={gone}
+      onReset={noteRepairs}
       onPick={onPick}
       pickLabel={pickLabel}
       canAcquire={canAcquire}
       onAcquired={featureId => onAcquired?.(featureId)}
     />
   ) : <p className={styles.muted}>Choose an option to preview it.</p>;
+  const detail = <><RenameNotice repaired={repaired} onDismiss={() => setRepaired(null)} />{shownDetail}</>;
 
   // eslint-disable-next-line react-hooks/refs -- `close` is an event handler, not called during render
   if (renderLayout) return renderLayout({ list, detail, showingDetail, close: back });

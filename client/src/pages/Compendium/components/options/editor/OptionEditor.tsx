@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { PC_CATALOG_KINDS, type PcCatalogEdition, type PcCatalogKind, type PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
+import { PC_CATALOG_KINDS, type PcCatalogEdition, type PcCatalogKind, type PcCatalogWriteResult } from "shared/DTO/pcCatalog/types.js";
 import { validatePcCatalogCreate, validatePcCatalogOption } from "shared/DTO/pcCatalog/validation.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
 import { useCampaignList } from "src/app/contexts/CampaignSelectionContext.js";
@@ -60,7 +60,7 @@ export function OptionEditor({ slot, catalog, viewer, actions, onCancel, onSaved
   /** The stored option's own actions, given whether the draft has changes. */
   actions?: (dirty: boolean) => ReactNode;
   onCancel: () => void;
-  onSaved: (option: PcCatalogOptionDetail | undefined) => void;
+  onSaved: (option: PcCatalogWriteResult | undefined) => void;
 }) {
   useEditorLibrary();
   const { serial, target, record, state, save: progress, buffer, placement, links } = slot;

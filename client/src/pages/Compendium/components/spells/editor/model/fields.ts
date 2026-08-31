@@ -5,8 +5,6 @@ import { capitalize } from "../../spellFilters.js";
 import {
   CASTING_TIME_PRESETS,
   CLASS_PRESETS,
-  CONDITION_PRESETS,
-  DAMAGE_TYPE_PRESETS,
   DURATION_PRESETS,
   RANGE_PRESETS,
   SAVE_PRESETS,
@@ -132,7 +130,7 @@ type ListKey = "classes" | "damageTypes" | "saves" | "conditions" | "aliases";
  * A spell's tag list. Damage types, saves and conditions are stored lowercase, so they are typed
  * that way too; their suggestions show capitalized, as the sheet reads them.
  */
-const tagList = (key: ListKey, label: string, noun: string, values: readonly string[] = [], lowercase = false): SpellTokens => ({
+const tagList = (key: ListKey, label: string, noun: string, suggestions?: () => readonly FieldOption[], lowercase = false): SpellTokens => ({
   id: key,
   label,
   noun,
@@ -140,13 +138,17 @@ const tagList = (key: ListKey, label: string, noun: string, values: readonly str
   check: token => (token.length > SPELL_LIMITS.tag ? `${label} can be at most ${SPELL_LIMITS.tag} characters each.` : undefined),
   ...(lowercase ? { normalize: (token: string) => token.toLowerCase() } : {}),
   write: tokens => ({ ok: true, patch: { [key]: tokens } }),
-  ...(values.length > 0 ? { suggestions: values.map(value => ({ value, label: capitalize(value) })) } : {}),
+  get suggestions() {
+    return suggestions?.();
+  },
 });
 
-export const CLASSES = tagList("classes", "Classes", "class", CLASS_PRESETS);
-export const DAMAGE_TYPES = tagList("damageTypes", "Damage types", "damage type", DAMAGE_TYPE_PRESETS, true);
-export const SAVES = tagList("saves", "Saving throws", "save", SAVE_PRESETS, true);
-export const CONDITIONS = tagList("conditions", "Conditions", "condition", CONDITION_PRESETS, true);
+const capitalized = (values: readonly string[]) => () => values.map(value => ({ value, label: capitalize(value) }));
+
+export const CLASSES = tagList("classes", "Classes", "class", capitalized(CLASS_PRESETS));
+export const DAMAGE_TYPES = tagList("damageTypes", "Damage types", "damage type", () => termOptions("damageType"), true);
+export const SAVES = tagList("saves", "Saving throws", "save", capitalized(SAVE_PRESETS), true);
+export const CONDITIONS = tagList("conditions", "Conditions", "condition", () => termOptions("condition"), true);
 export const ALIASES = tagList("aliases", "Also called", "alias");
 
 /** The token lists below the text, in the order the sheet draws them. */

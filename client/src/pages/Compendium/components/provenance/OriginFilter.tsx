@@ -9,8 +9,6 @@ type OriginFilterProps = {
   id?: string;
   origin: RecordOrigin | "";
   onOriginChange: (origin: RecordOrigin | "") => void;
-  /** The origins the list has; a chosen one stays listed. All three by default. */
-  origins?: readonly RecordOrigin[];
   /** Both together show the source facet; leave them out for a family that filters its source elsewhere. */
   source?: string;
   onSourceChange?: (source: string) => void;
@@ -22,7 +20,7 @@ const withCurrent = <Value extends string>(values: readonly Value[], current: Va
 
 /** The origin and source facets every browser offers: the same labels, the same order. */
 export const OriginFilter: React.FC<OriginFilterProps> = ({
-  id, origin, onOriginChange, origins = ALL_ORIGINS, source = "", onSourceChange, sources,
+  id, origin, onOriginChange, source = "", onSourceChange, sources,
 }) => (
   <>
     <select
@@ -33,7 +31,7 @@ export const OriginFilter: React.FC<OriginFilterProps> = ({
       onChange={event => onOriginChange(event.target.value as RecordOrigin | "")}
     >
       <option value="">Any origin</option>
-      {withCurrent(origins, origin).map(value => <option key={value} value={value}>{ORIGIN_LABELS[value]}</option>)}
+      {ALL_ORIGINS.map(value => <option key={value} value={value}>{ORIGIN_LABELS[value]}</option>)}
     </select>
     {onSourceChange && sources && (
       <select className={styles.select} aria-label="Source" value={source} onChange={event => onSourceChange(event.target.value)}>

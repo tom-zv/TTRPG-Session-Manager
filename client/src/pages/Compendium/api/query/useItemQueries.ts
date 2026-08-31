@@ -22,11 +22,13 @@ import {
   type ItemResolveResult,
   type ItemSummary,
   type ItemVisibilityInput,
+  type ItemWriteResult,
 } from "shared/domain/dnd5e/item.js";
 import type { ReferenceVisitKey } from "../../hooks/ReferenceVisit.js";
 import { ItemApi } from "../itemApi.js";
 import { reachesOtherCampaigns, reconcileItemWrite, type ItemMutationScope } from "./itemCache.js";
 import { ITEM_KEYS, canReadItems, type ItemViewer } from "./itemKeys.js";
+import { refreshAfterRename, refreshUsage, USAGE_KEYS } from "./referenceRefresh.js";
 import { refreshSources } from "./useLibrary.js";
 
 // Like the rest of the Compendium, item reads never refresh on a timer or on focus. Mutations
@@ -76,6 +78,16 @@ export const itemPreviewQuery = (viewer: ItemViewer, visit: ReferenceVisitKey, i
 /** null data: the item is not available to this viewer. */
 export function useItem(viewer: ItemViewer, id: number | null) {
   return useQuery({ ...itemDetailQuery(viewer, id ?? 0), enabled: id !== null && canReadItems(viewer) });
+}
+
+/** GM only: what uses the item. Read again each time its page opens, since writes elsewhere change it. */
+export function useItemUsage(viewer: ItemViewer, id: number) {
+  return useQuery({
+    queryKey: USAGE_KEYS.record(viewer, "item", id),
+    queryFn: ({ signal }) => ItemApi.usage(id, viewer.campaignId, signal),
+    staleTime: 0,
+    enabled: viewer.isGm,
+  });
 }
 
 /** One key per reference the server answers alike: it trims both parts and ignores the name's case. */
@@ -182,10 +194,13 @@ type ItemWrite = { id: number; scope: ItemMutationScope };
 type PendingWrites = { count: number; overlapped: boolean };
 const pendingItemWrites = new WeakMap<QueryClient, Map<number, PendingWrites>>();
 
-function useExistingItemWrite<Variables extends ItemWrite, Answer extends Item | null | void>(
+const itemOf = (answer: Item | ItemWriteResult | null | void): Item | null =>
+  answer && "item" in answer ? answer.item : answer ?? null;
+
+function useExistingItemWrite<Variables extends ItemWrite, Answer extends Item | ItemWriteResult | null | void>(
   mutationFn: (variables: Variables) => Promise<Answer>,
   affectsOtherCampaigns: (answer: Answer, variables: Variables) => boolean,
-  afterWrite?: (queryClient: QueryClient) => unknown,
+  afterWrite?: (queryClient: QueryClient, answer: Answer) => unknown,
 ) {
   const queryClient = useQueryClient();
   return useMutation({
@@ -209,20 +224,26 @@ function useExistingItemWrite<Variables extends ItemWrite, Answer extends Item |
     // until they settle so the last response also re-reads the campaign's current projection.
     onSuccess: async (answer, variables, write) => {
       await reconcileItemWrite(queryClient, variables.scope, {
-        id: variables.id, item: answer ?? null, shared: affectsOtherCampaigns(answer, variables),
+        id: variables.id, item: itemOf(answer), shared: affectsOtherCampaigns(answer, variables),
       }, write.hasOverlap);
-      await afterWrite?.(queryClient);
+      refreshUsage(queryClient);
+      await afterWrite?.(queryClient, answer);
     },
     onSettled: (_answer, _error, _variables, write) => write?.finish(),
   });
 }
 
+const afterItemSave = (queryClient: QueryClient, { renamed }: ItemWriteResult) => {
+  void refreshSources(queryClient);
+  return refreshAfterRename(queryClient, renamed);
+};
+
 export function useUpdateItem() {
   return useExistingItemWrite(
     ({ id, input, scope }: ItemWrite & { input: ItemInput }) =>
       ItemApi.update(id, input, scope.viewer.campaignId),
-    item => reachesOtherCampaigns(item.gm?.campaignIds),
-    refreshSources,
+    ({ item }) => reachesOtherCampaigns(item.gm?.campaignIds),
+    afterItemSave,
   );
 }
 
@@ -250,8 +271,8 @@ export function useSetItemCampaigns() {
 export function useResetItem() {
   return useExistingItemWrite(
     ({ id, scope }: ItemWrite) => ItemApi.reset(id, scope.viewer.campaignId),
-    item => reachesOtherCampaigns(item.gm?.campaignIds),
-    refreshSources,
+    ({ item }) => reachesOtherCampaigns(item.gm?.campaignIds),
+    afterItemSave,
   );
 }
 

@@ -126,15 +126,15 @@ describe("origin parts", () => {
     expect(screen.getAllByText(/^(Official|Edited|Homebrew)$/).map(node => node.textContent)).toEqual(["Official", "Edited", "Homebrew"]);
   });
 
-  test("the filter offers the origins it is given and keeps a chosen one listed", async () => {
+  test("the filter always offers every origin, and the sources it is given", async () => {
     const user = userEvent.setup();
     const onOrigin = vi.fn();
     const onSource = vi.fn();
     renderWithProviders(
-      <OriginFilter origin="edited" onOriginChange={onOrigin} origins={["homebrew"]} source="" onSourceChange={onSource} sources={["MM", "PHB"]} />,
+      <OriginFilter origin="edited" onOriginChange={onOrigin} source="" onSourceChange={onSource} sources={["MM", "PHB"]} />,
     );
     const origin = screen.getByRole("combobox", { name: "Origin" });
-    expect(within(origin).getAllByRole("option").map(option => option.textContent)).toEqual(["Any origin", "Homebrew", "Edited"]);
+    expect(within(origin).getAllByRole("option").map(option => option.textContent)).toEqual(["Any origin", "Official", "Edited", "Homebrew"]);
     await user.selectOptions(origin, "homebrew");
     expect(onOrigin).toHaveBeenCalledWith("homebrew");
     await user.selectOptions(screen.getByRole("combobox", { name: "Source" }), "PHB");

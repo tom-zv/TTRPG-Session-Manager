@@ -164,17 +164,7 @@ export const DURATION_PRESETS = [
   "Concentration, up to 8 hours", "Until dispelled", "Until dispelled or triggered", "Special",
 ];
 
-export const DAMAGE_TYPE_PRESETS = [
-  "acid", "bludgeoning", "cold", "fire", "force", "lightning", "necrotic", "piercing", "poison", "psychic", "radiant",
-  "slashing", "thunder",
-];
-
 export const SAVE_PRESETS = ["strength", "dexterity", "constitution", "intelligence", "wisdom", "charisma"];
-
-export const CONDITION_PRESETS = [
-  "blinded", "charmed", "deafened", "exhaustion", "frightened", "grappled", "incapacitated", "invisible", "paralyzed",
-  "petrified", "poisoned", "prone", "restrained", "stunned", "unconscious",
-];
 
 export const CLASS_PRESETS = [
   "Artificer", "Bard", "Cleric", "Druid", "Paladin", "Ranger", "Sorcerer", "Warlock", "Wizard",

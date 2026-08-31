@@ -233,21 +233,21 @@ function serveBrineCaster(affectedReady = Promise.resolve()) {
 }
 
 describe("Spells in a campaign", () => {
-  test("the current campaign's caster list and the delete confirmation reflect their respective scopes", async () => {
+  test("the current campaign's usage and the delete confirmation reflect their respective scopes", async () => {
     let release = () => {};
     serveBrineCaster(new Promise<void>(resolve => { release = resolve; }));
     renderAs(gm, `/compendium?spell=${fireball.id}`, [ashes, brine]);
 
     try {
-      const castBy = within(await screen.findByRole("region", { name: "Cast by" }));
-      expect(await castBy.findByText("No creature lists this spell.")).toBeVisible();
+      const usedBy = within(await screen.findByRole("region", { name: "Used by" }));
+      expect(await usedBy.findByText("Nothing in this campaign uses it.")).toBeVisible();
       await chooseAction("Fireball", "Delete…");
-      const confirm = within(screen.getByRole("group", { name: "Delete Fireball?" }));
+      const confirm = within(screen.getByRole("dialog", { name: "Delete Fireball?" }));
       expect(confirm.getByRole("button", { name: "Delete spell" })).toBeDisabled();
     } finally {
       release();
     }
-    const confirm = within(screen.getByRole("group", { name: "Delete Fireball?" }));
+    const confirm = within(screen.getByRole("dialog", { name: "Delete Fireball?" }));
     expect(await confirm.findByText(/1 creature names it/)).toBeVisible();
     expect(confirm.getByRole("button", { name: "Delete spell" })).toBeEnabled();
   });
@@ -443,6 +443,8 @@ describe("Spells in a campaign", () => {
       await user.click(confirm);
       await waitFor(() => expect(catalog.requests.find(request => request.method === "DELETE"))
         .toMatchObject({ campaignId: ashes.id }));
+      // Closing the dialog does not stop a delete already sent.
+      await user.click(screen.getByRole("button", { name: "Cancel" }));
 
       if (campaignName === "Brine") await openCampaign(brine);
       pressRow(within(await spellList()).getByRole("option", { name: /^Lightning Bolt/ }));

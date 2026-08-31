@@ -65,11 +65,11 @@ export const VocabularyList: React.FC = () => {
       <form className={styles.addForm} onSubmit={add} aria-label={`Add to ${VOCABULARY_KIND_LABELS[kind]}`}>
         <label className={styles.field}>
           <span>Code</span>
-          <input value={code} onChange={event => setCode(event.target.value)} maxLength={64} required placeholder="Stored value" />
+          <input name="term-code" value={code} onChange={event => setCode(event.target.value)} maxLength={64} required placeholder="Stored value" />
         </label>
         <label className={styles.field}>
           <span>Label</span>
-          <input value={label} onChange={event => setLabel(event.target.value)} maxLength={128} placeholder="Defaults to the code" />
+          <input name="term-label" value={label} onChange={event => setLabel(event.target.value)} maxLength={128} placeholder="Defaults to the code" />
         </label>
         <Button type="submit" variant="primary" size="sm" loading={create.isPending} disabled={!code.trim() || !loaded}>Add term</Button>
       </form>
@@ -113,6 +113,7 @@ const TermRow: React.FC<{ term: VocabularyTerm }> = ({ term }) => {
       <form className={styles.termRow} onSubmit={save}>
         <code className={styles.rowCode}>{term.code}</code>
         <input
+          name="term-label"
           aria-label={`Label for ${term.code}`}
           value={label}
           onChange={event => setLabel(event.target.value)}

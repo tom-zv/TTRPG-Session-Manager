@@ -86,11 +86,65 @@
   color: var(--text-secondary);
 }
 
+.usage {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border-color);
+}
+
+.usage h4 {
+  margin: 0;
+  font-size: var(--fs-sm);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-tertiary);
+}
+
+.usage p {
+  margin: 0;
+}
+
+.usageGroup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.6rem;
+  font-size: var(--fs-md);
+}
+
+.usageGroup h5 {
+  margin: 0;
+  font-size: var(--fs-md);
+  font-weight: var(--fw-semibold);
+  color: var(--text-secondary);
+}
+
+.usageGroup ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.9rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.usageGroup a {
+  color: var(--accent-secondary);
+}
+
+.usageMeta {
+  font-size: var(--fs-sm);
+  color: var(--text-tertiary);
+}
+
 /* Narrow reader: stack each changed field so the two values keep their width. */
 @media (max-width: 520px) {
   .diff,
   .diff tbody,
   .diff tr,
+  .diff th,
   .diff td {
     display: block;
   }

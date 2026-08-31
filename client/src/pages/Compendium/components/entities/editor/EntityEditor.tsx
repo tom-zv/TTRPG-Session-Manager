@@ -1,4 +1,5 @@
 import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { RenameResult } from "shared/domain/dnd5e/references.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import {
   ENTITY_LIMITS,
@@ -61,7 +62,7 @@ type EntityEditorProps = {
   /** Leave edit mode without saving; the draft is discarded (after a confirm when it has changes). */
   onCancel: () => void;
   /** The template as saved: the edited one, a new copy, or a created entity. */
-  onSaved: (entity: DnD5eEntityDetails) => void;
+  onSaved: (entity: DnD5eEntityDetails, renamed?: RenameResult) => void;
 };
 
 export type EntityEditorHandle = {
@@ -73,6 +74,7 @@ type AcknowledgedStatWrite = {
   id: number;
   signature: string;
   entity: DnD5eEntityDetails;
+  renamed?: RenameResult;
 };
 
 /**
@@ -339,15 +341,16 @@ export const EntityEditor = forwardRef<EntityEditorHandle, EntityEditorProps>(fu
       const signature = JSON.stringify({ data: checked.value });
       let acknowledged = saveProgress.acknowledged;
       let saved: DnD5eEntityDetails;
+      let renamed: RenameResult | undefined;
       if (acknowledged?.id === id && acknowledged.signature === signature) {
-        saved = acknowledged.entity;
+        ({ entity: saved, renamed } = acknowledged);
       } else {
-        saved = await update.mutateAsync({
+        ({ entity: saved, renamed } = await update.mutateAsync({
           id,
           data: checked.value,
           campaignId: viewer.campaignId,
-        });
-        acknowledged = { id, signature, entity: saved };
+        }));
+        acknowledged = { id, signature, entity: saved, renamed };
         dispatch({ type: "acknowledge", snapshot: { draft: current.draft, modes: current.modes } });
       }
       const settings = changedSettings(current.base.draft.settings ?? undefined, draft.settings ?? undefined);
@@ -364,7 +367,7 @@ export const EntityEditor = forwardRef<EntityEditorHandle, EntityEditorProps>(fu
           return;
         }
       }
-      onSaved(saved);
+      onSaved(saved, renamed);
     } catch (error) {
       if (error instanceof WriteValidationError) {
         // This editor may have unmounted (Back, Resume, a breakpoint) while the save was in flight.

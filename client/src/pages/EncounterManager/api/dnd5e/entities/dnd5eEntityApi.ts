@@ -7,11 +7,15 @@ import type {
   EntityScopeResult,
   UpdateEntityRequest,
 } from "shared/domain/encounters/dnd5e/entityValidation.js";
+import type { RenameResult } from "shared/domain/dnd5e/references.js";
 import type { CompendiumCampaigns, CompendiumPlacement, CompendiumVisibilityInput } from "shared/domain/compendiumScope.js";
 import type { DnD5eEntityDetails, DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.js";
 import type { EntitySettings } from "shared/domain/encounters/dnd5e/settings.js";
 import { authenticatedJsonHeaders } from "src/api/requestHeaders.js";
 import { writeFailure } from "src/api/writeFailure.js";
+
+/** A saved or reset entity; `renamed` counts the references repaired after a name or source change. */
+export type EntityWriteResult = { entity: DnD5eEntityDetails; renamed?: RenameResult };
 
 /** Compendium reads and GM writes name the campaign they are in; none is a GM's library read. */
 const inCampaign = (campaignId: number | null) => campaignId === null ? "" : `?campaignId=${campaignId}`;
@@ -81,7 +85,7 @@ export class DnD5eEntityApi {
     id: number,
     updateData: UpdateEntityRequest,
     campaignId: number | null
-  ): Promise<DnD5eEntityDetails> {
+  ): Promise<EntityWriteResult> {
     return EntityApi.updateEntity('dnd5e', id, updateData, campaignId);
   }
 
@@ -97,14 +101,14 @@ export class DnD5eEntityApi {
   }
 
   /** GM: restores the upstream version and clears the edited mark; answers the entity. */
-  static async resetEntity(id: number, campaignId: number | null): Promise<DnD5eEntityDetails> {
+  static async resetEntity(id: number, campaignId: number | null): Promise<EntityWriteResult> {
     const response = await fetch(`/api/dnd5e/entities/${id}/reset${inCampaign(campaignId)}`, {
       method: "POST",
       headers: authenticatedJsonHeaders(),
       credentials: "include",
     });
     if (!response.ok) throw await writeFailure(response, "Failed to reset the entity");
-    return ((await response.json()) as { entity: DnD5eEntityDetails }).entity;
+    return (await response.json()) as EntityWriteResult;
   }
 
   /** GM: a homebrew copy (not for player characters), hidden, listed in the campaign read. */

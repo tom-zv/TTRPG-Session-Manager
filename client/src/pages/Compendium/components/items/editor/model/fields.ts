@@ -103,7 +103,12 @@ export const ATTUNEMENT_NOTE_FIELD = textField("attunementNote", "Attunement not
 export const VALUE_FIELD = textField("valueCp", "Value (gp)", "valueGp", "valueCp", { placeholder: "+ value" });
 export const WEIGHT_FIELD = textField("weightLb", "Weight (lb.)", "weightLb", "weightLb", { placeholder: "+ weight" });
 export const DAMAGE_DICE_FIELD = textField("damageDice", "Damage dice", "damageDice", "details.damage.dice", { placeholder: "+ dice" });
-export const DAMAGE_TYPE_FIELD = textField("damageType", "Damage type", "damageType", "details.damage.type", { placeholder: "+ type" });
+export const DAMAGE_TYPE_FIELD: ItemField = {
+  ...textField("damageType", "Damage type", "damageType", "details.damage.type", { placeholder: "+ type" }),
+  get suggestions() {
+    return termOptions("damageType");
+  },
+};
 export const VERSATILE_FIELD = textField("versatileDice", "Versatile damage", "versatileDice", "details.damage.versatileDice", { placeholder: "+ versatile" });
 export const WEAPON_CATEGORY_FIELD: ItemField = {
   id: "weaponCategory",

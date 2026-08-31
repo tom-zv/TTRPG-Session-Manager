@@ -8,7 +8,7 @@ import { useMediaQuery } from "src/hooks/useMediaQuery.js";
 import { spellSchoolCodes } from "../../../api/query/libraryVocabulary.js";
 import { useEditorLibrary } from "../../../api/query/useLibrary.js";
 import type { SpellMutationScope } from "../../../api/query/spellCache.js";
-import { useCreateSpell, useSpellCasters, useUpdateSpell } from "../../../api/query/useSpellQueries.js";
+import { useCreateSpell, useSpellUsage, useUpdateSpell } from "../../../api/query/useSpellQueries.js";
 import { NARROW_BROWSER_QUERY } from "../../browser/BrowserLayout.js";
 import type { SpellTokenRenderer } from "../../RichText/RichText.js";
 import { SheetEditContext, type EditorBuffer } from "../../sheetEditor/SheetEditContext.js";
@@ -225,16 +225,16 @@ export const SpellEditor = forwardRef<SpellEditorHandle, SpellEditorProps>(funct
   );
   const sheetSpell = useMemo(() => toSheetSpell(record, state.draft), [record, state.draft]);
 
-  // Creatures name spells, so renaming one leaves their lists showing the old name as plain text.
-  const { data: casters, isLoading: checkingCasters, error: casterError } =
-    useSpellCasters(isNew ? null : record.id, { scope: "affected" });
+  // A rename also changes the records that name the spell; say so before it is saved.
+  const { data: usage, isLoading: checkingCasters, error: casterError } =
+    useSpellUsage(isNew ? null : record.id, { scope: "affected" });
   const changesName = (name: string) => !isNew && name.trim().toLowerCase() !== record.name.toLowerCase();
   const renamed = changesName(state.draft.name);
-  const casterCount = casters?.length ?? 0;
+  const casterCount = usage?.entities.length ?? 0;
   const renameWarning = renamed && casterCount > 0 && (
     <p className={styles.warning} role="status">
-      {casterCount} {casterCount === 1 ? "creature names" : "creatures name"} this spell as &ldquo;{record.name}&rdquo;. They link to spells
-      by name, so after the rename they show it as plain text until their spell lists are updated.
+      {casterCount} {casterCount === 1 ? "creature names" : "creatures name"} this spell as &ldquo;{record.name}&rdquo;. Saving
+      changes {casterCount === 1 ? "it" : "them"} to the new name.
     </p>
   );
 

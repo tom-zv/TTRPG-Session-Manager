@@ -51,3 +51,15 @@ test("a tag that fits two items of one name and source means neither", () => {
   expect(mentions("{@item Ember Lance|HB}", item)).toBe(false);
   expect(mentions("{@item ember lance|hb|a lance}", { ...item, others: [] })).toBe(true);
 });
+
+test("a rename onto a name another record already uses leaves the tags alone, so renaming back restores the link", () => {
+  const lantern = { name: "Lantern", source: "homebrew" };
+  const lamp = { name: "Lamp", source: "homebrew" };
+  const onto: RenamedRecord = { tag: "item", from: lantern, to: lamp, others: [lamp] };
+  expect(renameTags("{@item Lantern|homebrew} {@item Lantern}", onto)).toBe("{@item Lantern|homebrew} {@item Lantern}");
+  // A reference to the other record's old name, or a different source, does not collide.
+  const back: RenamedRecord = { tag: "item", from: lamp, to: lantern, others: [] };
+  expect(renameTags("{@item Lantern|homebrew}", back)).toBe("{@item Lantern|homebrew}");
+  const elsewhere: RenamedRecord = { ...onto, others: [{ name: "Lamp", source: "PHB" }] };
+  expect(renameTags("{@item Lantern|homebrew}", elsewhere)).toBe("{@item Lamp|homebrew}");
+});

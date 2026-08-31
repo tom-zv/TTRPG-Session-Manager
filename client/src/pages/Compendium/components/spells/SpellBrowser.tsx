@@ -1,8 +1,8 @@
 import React, { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { FiMoreHorizontal } from "react-icons/fi";
+import { MdContentCopy, MdEdit, MdPets, MdPlaylistAdd } from "react-icons/md";
 import { defaultPlacement, type CompendiumPlacement } from "shared/domain/compendiumScope.js";
 import type { RenameResult } from "shared/domain/dnd5e/references.js";
-import type { Spell, SpellSummary } from "shared/domain/dnd5e/spell.js";
+import type { Spell, SpellSummary, SpellWriteResult } from "shared/domain/dnd5e/spell.js";
 import { useCampaignList, useSelectedCampaign } from "src/app/contexts/CampaignSelectionContext.js";
 import { useItemViewer } from "../../hooks/useItemViewer.js";
 import { reachesOtherCampaigns } from "../../api/query/itemCache.js";
@@ -16,8 +16,8 @@ import {
   useSetSpellCampaigns,
   useSetSpellVisibility,
   useSpell,
-  useSpellCasters,
   useSpellIndex,
+  useSpellUsage,
 } from "../../api/query/useSpellQueries.js";
 import type { EditLocation } from "../../hooks/useCompendiumUrl.js";
 import { useSpellResolver } from "../../hooks/useSpellResolver.js";
@@ -30,7 +30,10 @@ import { PlacementFields } from "../sheetEditor/PlacementFields.js";
 import { createEditorBuffer, type EditorBuffer } from "../sheetEditor/SheetEditContext.js";
 import { campaignVisibilityActions } from "../sheetEditor/visibilityActions.js";
 import { ProvenanceNote } from "../provenance/ProvenanceNote.js";
-import { ProvenanceDialogs } from "../provenance/provenanceActions.js";
+import { ProvenanceDialogs, provenanceActions } from "../provenance/provenanceActions.js";
+import { RenameNotice, repairedBy, type Repaired } from "../provenance/RenameNotice.js";
+import { UsagePanel } from "../provenance/UsagePanel.js";
+import { AddToClassListDialog, AddToCreatureDialog } from "./AddSpellDialogs.js";
 import { SpellCard } from "./SpellCard.js";
 import { SpellFilters } from "./SpellFilters.js";
 import { SpellList } from "./SpellList.js";
@@ -53,7 +56,6 @@ import {
 } from "./spellFilters.js";
 import browserStyles from "../browser/Browser.module.css";
 import styles from "./SpellBrowser.module.css";
-import { Button } from "src/components/Button/Button.js";
 import { CreateButton } from "src/components/CreateButton/CreateButton.js";
 
 type SpellBrowserProps = {
@@ -174,13 +176,13 @@ export const SpellBrowser: React.FC<SpellBrowserProps> = ({ isActive, selectedId
     setSlot(current => current?.serial === serial ? { ...current, save } : current), []);
   const updatePlacement = useCallback((serial: number, placement: CompendiumPlacement) =>
     setSlot(current => current?.serial === serial ? { ...current, placement } : current), []);
-  const [repaired, setRepaired] = useState<{ spell: string; renamed: RenameResult } | null>(null);
+  const [repaired, setRepaired] = useState<Repaired | null>(null);
   const finishSave = useCallback((serial: number, saved: Spell, renamed?: RenameResult) => {
     const origin = slotRef.current;
     // A save that lands after the draft is gone (unmounted, or another account signed in) changes nothing here.
     if (!mounted.current || !origin || origin.serial !== serial) return;
     setSlot(current => current?.serial === serial ? null : current);
-    setRepaired(renamed && renamed.total > 0 ? { spell: saved.name, renamed } : null);
+    setRepaired(repairedBy(saved.name, renamed));
     // After a create the URL names the new spell, in place of ?spell=new; not after a campaign switch.
     if (editingRef.current && sameEdit(origin.edit, editingRef.current)) {
       onEditEnd(campaignRef.current === origin.campaignId ? saved.id : undefined);
@@ -197,7 +199,7 @@ export const SpellBrowser: React.FC<SpellBrowserProps> = ({ isActive, selectedId
   });
   const editorRef = useRef<SpellEditorHandle>(null);
 
-  const [overlay, setOverlay] = useState<{ kind: "campaigns" | "reset"; spell: Spell } | null>(null);
+  const [overlay, setOverlay] = useState<{ kind: SpellOverlay; spell: Spell } | null>(null);
   const selectionScope = `${owner}:${campaignId}:${selectedId}`;
   const selectionRef = useRef(selectionScope);
   useLayoutEffect(() => { selectionRef.current = selectionScope; }, [selectionScope]);
@@ -308,16 +310,11 @@ export const SpellBrowser: React.FC<SpellBrowserProps> = ({ isActive, selectedId
         summary={selectedSummary}
         selectedId={selectedId}
         onSelect={onSelect}
+        isActive={isActive}
         actions={isGm ? {
-          scope: mutationScope,
           onEdit: spell => onEdit({ target: spell.id, from: null }),
           onDuplicate: spell => onEdit({ target: "new", from: spell.id }),
-          onReset: spell => setOverlay({ kind: "reset", spell }),
-          onDeleted: () => {
-            if (!mounted.current || selectionRef.current !== selectionScope) return;
-            detailState.close();
-            onSelect(null);
-          },
+          onOverlay: (kind, spell) => setOverlay({ kind, spell }),
           visibilityActions,
           visibilityNotice,
         } : undefined}
@@ -380,23 +377,31 @@ export const SpellBrowser: React.FC<SpellBrowserProps> = ({ isActive, selectedId
           )}
         </>
       }
-      detail={repaired ? (
-        <>
-          <p className={browserStyles.status} role="status">
-            {repairText(repaired.spell, repaired.renamed)}{" "}
-            <Button size="sm" variant="ghost" onClick={() => setRepaired(null)}>Dismiss</Button>
-          </p>
-          {detail}
-        </>
-      ) : detail}
+      detail={<>
+        <RenameNotice repaired={repaired} onDismiss={() => setRepaired(null)} />
+        {detail}
+      </>}
       detailLabel="Spell details"
       dialogTitle={shownSlot && showingNew ? "New spell" : selectedSummary?.name ?? "Spell"}
-      // The campaigns dialog takes over the narrow reader's dialog until it closes.
+      // A dialog takes over the narrow reader's dialog until it closes.
       hasSelection={(selectedSummary !== undefined || showingNew) && overlay === null}
     />
-    {overlay?.kind === "reset" && (
-      <SpellResetDialog spell={overlay.spell} mutationScope={mutationScope} onClose={() => setOverlay(null)} />
+    {(overlay?.kind === "reset" || overlay?.kind === "delete") && (
+      <SpellProvenanceDialogs
+        overlay={overlay.kind}
+        spell={overlay.spell}
+        mutationScope={mutationScope}
+        onClose={() => setOverlay(null)}
+        onReset={({ spell, renamed }) => setRepaired(repairedBy(spell.name, renamed))}
+        onDeleted={() => {
+          if (!mounted.current || selectionRef.current !== selectionScope) return;
+          detailState.close();
+          onSelect(null);
+        }}
+      />
     )}
+    {overlay?.kind === "classList" && <AddToClassListDialog spell={overlay.spell} scope={mutationScope} onClose={() => setOverlay(null)} />}
+    {overlay?.kind === "creature" && <AddToCreatureDialog spell={overlay.spell} scope={mutationScope} onClose={() => setOverlay(null)} />}
     {overlay?.kind === "campaigns" && (
       <SpellCampaignsDialog
         spell={overlay.spell}
@@ -446,18 +451,27 @@ const SpellCampaignsDialog: React.FC<{ spell: Spell; mutationScope: SpellMutatio
   );
 };
 
-/** "Reset to official" for an edited spell, with the field diff. */
-const SpellResetDialog: React.FC<{ spell: Spell; mutationScope: SpellMutationScope; onClose: () => void }> = ({
-  spell,
-  mutationScope,
-  onClose,
-}) => {
+/** "Reset to official" and Delete for one spell, wired to the spell hooks. */
+const SpellProvenanceDialogs: React.FC<{
+  overlay: "reset" | "delete";
+  spell: Spell;
+  mutationScope: SpellMutationScope;
+  onClose: () => void;
+  onReset: (answer: SpellWriteResult) => void;
+  onDeleted: () => void;
+}> = ({ overlay, spell, mutationScope, onClose, onReset, onDeleted }) => {
   const reset = useResetSpell();
+  const remove = useDeleteSpell();
+  // The creatures in any of the spell's campaigns that would lose their link to it.
+  const affected = useSpellUsage(spell.id, { enabled: overlay === "delete", scope: "affected" });
+  const creatures = affected.data?.entities.length ?? 0;
   const { viewer } = mutationScope;
   return (
     <ProvenanceDialogs
-      overlay="reset"
+      overlay={overlay}
       onClose={onClose}
+      onReset={answer => onReset(answer as SpellWriteResult)}
+      onDeleted={onDeleted}
       adapter={{
         noun: "spell",
         name: spell.name,
@@ -467,18 +481,25 @@ const SpellResetDialog: React.FC<{ spell: Spell; mutationScope: SpellMutationSco
         officialKey: OFFICIAL_KEYS.spell(viewer, spell.id),
         loadOfficial: () => SpellApi.getOfficial(spell.id, viewer.campaignId),
         reset: () => reset.mutateAsync({ id: spell.id, scope: mutationScope }),
+        remove: async () => {
+          await remove.mutateAsync({ id: spell.id, scope: mutationScope, shared: reachesOtherCampaigns(spell.gm?.campaignIds) });
+        },
+        deleteWaiting: affected.isLoading,
+        deleteNote: affected.isLoading ? <p role="status">Checking affected creatures…</p>
+          : affected.error ? <p className={browserStyles.statusError} role="alert">Could not check which creatures name this spell.</p>
+            : creatures > 0 && <p>{creatures} {creatures === 1 ? "creature names" : "creatures name"} it. Their spell lists will show it as plain text.</p>,
       }}
     />
   );
 };
 
+type SpellOverlay = "campaigns" | "reset" | "delete" | "classList" | "creature";
+
 type SpellDetailActions = {
-  scope: SpellMutationScope;
   onEdit: (spell: Spell) => void;
   onDuplicate: (spell: Spell) => void;
-  /** Opens "Reset to official" for an edited spell. */
-  onReset: (spell: Spell) => void;
-  onDeleted: () => void;
+  /** Opens the dialog for the spell. */
+  onOverlay: (kind: SpellOverlay, spell: Spell) => void;
   visibilityActions: (spell: Spell) => ActionMenuItem[];
   visibilityNotice: (spell: Spell) => React.ReactNode;
 };
@@ -487,11 +508,13 @@ type SpellDetailProps = {
   summary?: SpellSummary;
   selectedId: number | null;
   onSelect: (id: number) => void;
-  /** GM only: edit, duplicate and delete. */
+  /** Whether the tab is shown: "Used by" is read again on each return to it. */
+  isActive?: boolean;
+  /** GM only. */
   actions?: SpellDetailActions;
 };
 
-const SpellDetail: React.FC<SpellDetailProps> = ({ summary, selectedId, onSelect, actions }) => {
+const SpellDetail: React.FC<SpellDetailProps> = ({ summary, selectedId, onSelect, isActive = true, actions }) => {
   const { data: spell, error } = useSpell(summary ? summary.id : null);
   const { resolve } = useSpellResolver();
 
@@ -517,171 +540,37 @@ const SpellDetail: React.FC<SpellDetailProps> = ({ summary, selectedId, onSelect
       error={error?.message ?? (spell === null ? "That spell is not available." : undefined)}
       renderSpell={renderSpell}
       headingId={`spell-heading-${summary.id}`}
-      headerAction={actions && spell ? <SpellOptionsMenu key={spell.id} spell={spell} actions={actions} /> : undefined}
+      headerAction={actions && spell ? <ActionMenu label={`Options for ${spell.name}`} items={spellMenu(spell, actions)} /> : undefined}
       notice={spell ? (
         <>
           <ProvenanceNote origin={spell.origin ?? "homebrew"} source={spell.source} formerly={spell.formerly} />
           {actions?.visibilityNotice(spell)}
         </>
       ) : undefined}
-      footer={actions ? <SpellCasters spellId={summary.id} /> : undefined}
+      footer={actions ? <SpellUsagePanel spellId={summary.id} isActive={isActive} /> : undefined}
     />
   );
 };
 
-// Edit, duplicate and delete are occasional GM tasks, so they sit behind a small "⋯" button.
-const SpellOptionsMenu: React.FC<{ spell: Spell; actions: SpellDetailActions }> = ({ spell, actions }) => {
-  const [open, setOpen] = useState(false);
-  const [confirming, setConfirming] = useState(false);
-  const deleteSpell = useDeleteSpell();
-  const { data: casters, isLoading: checkingCasters, error: casterError } =
-    useSpellCasters(spell.id, { enabled: confirming, scope: "affected" });
-  const wrapperRef = useRef<HTMLDivElement>(null);
-  const toggleRef = useRef<HTMLButtonElement>(null);
-  const cancelRef = useRef<HTMLButtonElement>(null);
-
-  const close = (returnFocus: boolean) => {
-    setOpen(false);
-    setConfirming(false);
-    if (returnFocus) toggleRef.current?.focus();
-  };
-
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (event: PointerEvent) => {
-      if (event.target instanceof Node && !wrapperRef.current?.contains(event.target)) close(false);
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.stopPropagation();
-        close(true);
-      }
-    };
-    document.addEventListener("pointerdown", onPointerDown, true);
-    document.addEventListener("keydown", onKeyDown, true);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown, true);
-      document.removeEventListener("keydown", onKeyDown, true);
-    };
-  }, [open]);
-
-  useEffect(() => {
-    if (confirming) cancelRef.current?.focus();
-    else if (open) wrapperRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus();
-  }, [open, confirming]);
-
-  const casterCount = casters?.length ?? 0;
-
-  return (
-    <div ref={wrapperRef} className={styles.optionsMenu}>
-      <button
-        ref={toggleRef}
-        type="button"
-        className={styles.optionsToggle}
-        aria-label={`Options for ${spell.name}`}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        onClick={() => (open ? close(false) : setOpen(true))}
-      >
-        <FiMoreHorizontal aria-hidden="true" />
-      </button>
-      {open && (
-        <div className={styles.optionsPanel}>
-          {confirming ? (
-            <div className={styles.confirm} role="group" aria-label={`Delete ${spell.name}?`}>
-              <p>
-                Delete {spell.name}?
-                {casterCount > 0 &&
-                  ` ${casterCount} ${casterCount === 1 ? "creature names" : "creatures name"} it. Their spell lists will show it as plain text.`}
-              </p>
-              {checkingCasters && <p role="status">Checking affected creatures…</p>}
-              {casterError && <p className={browserStyles.statusError}>Could not check which creatures name this spell.</p>}
-              {deleteSpell.error && <p className={browserStyles.statusError}>{deleteSpell.error.message}</p>}
-              <div className={browserStyles.actionRow}>
-                <button ref={cancelRef} type="button" className={browserStyles.secondaryButton} onClick={() => setConfirming(false)}>
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  className={browserStyles.dangerButton}
-                  disabled={deleteSpell.isPending || checkingCasters}
-                  // mutateAsync, not mutate's onSuccess: removing the spell from the index unmounts this
-                  // component, and TanStack skips per-call callbacks of an unmounted observer.
-                  onClick={() => {
-                    deleteSpell.mutateAsync({ id: spell.id, scope: actions.scope, shared: reachesOtherCampaigns(spell.gm?.campaignIds) })
-                      .then(actions.onDeleted, () => {
-                      // The error renders above from deleteSpell.error.
-                    });
-                  }}
-                >
-                  {deleteSpell.isPending ? "Deleting…" : "Delete spell"}
-                </button>
-              </div>
-            </div>
-          ) : (
-            <ul role="menu" aria-label={`Options for ${spell.name}`} className={styles.optionsList}>
-              <li role="none">
-                <button type="button" role="menuitem" onClick={() => { close(false); actions.onEdit(spell); }}>
-                  Edit
-                </button>
-              </li>
-              <li role="none">
-                <button type="button" role="menuitem" onClick={() => { close(false); actions.onDuplicate(spell); }}>
-                  Duplicate as homebrew
-                </button>
-              </li>
-              {spell.origin === "edited" && (
-                <li role="none">
-                  <button type="button" role="menuitem" onClick={() => { close(false); actions.onReset(spell); }}>
-                    Reset to official…
-                  </button>
-                </li>
-              )}
-              {actions.visibilityActions(spell).map(item => (
-                <li role="none" key={item.label}>
-                  <button type="button" role="menuitem" onClick={() => { close(false); item.onSelect?.(); }}>
-                    {item.label}
-                  </button>
-                </li>
-              ))}
-              <li role="none">
-                <button type="button" role="menuitem" className={styles.dangerItem} onClick={() => setConfirming(true)}>
-                  Delete…
-                </button>
-              </li>
-            </ul>
-          )}
-        </div>
-      )}
-    </div>
-  );
+const spellMenu = (spell: Spell, actions: SpellDetailActions): ActionMenuItem[] => {
+  const shared = provenanceActions({
+    origin: spell.origin ?? "homebrew",
+    open: kind => { if (kind !== "duplicate") actions.onOverlay(kind, spell); },
+    // A spell is copied through the editor, so its copy can be changed before it is saved.
+    without: ["duplicate"],
+  });
+  return [
+    { label: "Edit", icon: <MdEdit />, onSelect: () => actions.onEdit(spell) },
+    { label: "Duplicate as homebrew", icon: <MdContentCopy />, onSelect: () => actions.onDuplicate(spell) },
+    { label: "Add to class list…", icon: <MdPlaylistAdd />, onSelect: () => actions.onOverlay("classList", spell) },
+    { label: "Add to creature…", icon: <MdPets />, onSelect: () => actions.onOverlay("creature", spell) },
+    ...shared.reset,
+    ...actions.visibilityActions(spell),
+    ...shared.remove,
+  ];
 };
 
-const SpellCasters: React.FC<{ spellId: number }> = ({ spellId }) => {
-  const { data: casters, isLoading, error } = useSpellCasters(spellId);
-
-  return (
-    <section className={styles.casters} aria-label="Cast by">
-      <h4>Cast by</h4>
-      {isLoading ? (
-        <p className={browserStyles.hint}>Loading…</p>
-      ) : error ? (
-        <p className={browserStyles.statusError}>{error.message}</p>
-      ) : !casters || casters.length === 0 ? (
-        <p className={browserStyles.hint}>No creature lists this spell.</p>
-      ) : (
-        <p>{casters.map(caster => caster.name).join(", ")}</p>
-      )}
-    </section>
-  );
+const SpellUsagePanel: React.FC<{ spellId: number; isActive: boolean }> = ({ spellId, isActive }) => {
+  const { data, isLoading, error } = useSpellUsage(spellId, { enabled: isActive });
+  return <UsagePanel usage={data} loading={isLoading} error={error?.message} />;
 };
-
-const REPAIR_FAMILIES = [
-  ["entities", "creature"], ["items", "item"], ["spells", "spell"], ["options", "option"], ["characters", "character"],
-] as const;
-
-/** "Saving Fireball repaired 3 references: 2 creatures, 1 character." */
-function repairText(spell: string, renamed: RenameResult): string {
-  const parts = REPAIR_FAMILIES.flatMap(([key, noun]) => renamed[key] > 0 ? [`${renamed[key]} ${noun}${renamed[key] === 1 ? "" : "s"}`] : []);
-  return `Saving ${spell} repaired ${renamed.total} reference${renamed.total === 1 ? "" : "s"}${parts.length ? `: ${parts.join(", ")}` : ""}.`;
-}
