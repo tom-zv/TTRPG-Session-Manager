@@ -109,4 +109,10 @@ INSERT IGNORE INTO dnd5e.vocabulary_terms (kind, code, label, built_in, position
     ('featureFamily', 'MV:B', 'Maneuver, Battle Master', 1, 9),
     ('featureFamily', 'PB', 'Pact Boon', 1, 10),
     ('featureFamily', 'RN', 'Rune Knight Rune', 1, 11),
-    ('featureFamily', 'RP', 'Renown Perk', 1, 12);
+    ('featureFamily', 'RP', 'Renown Perk', 1, 12),
+    ('featureFamily', 'G', 'General Feat', 1, 13),
+    ('featureFamily', 'O', 'Origin Feat', 1, 14),
+    ('featureFamily', 'FS', 'Fighting Style Feat', 1, 15),
+    ('featureFamily', 'EB', 'Epic Boon', 1, 16),
+    ('featureFamily', 'D', 'Dragonmark Feat', 1, 17),
+    ('featureFamily', 'DG', 'Dragonmark General Feat', 1, 18);

@@ -24,7 +24,10 @@ export const BUILT_IN_VOCABULARY = {
     "Burst Fire", "Evolving Item", "Reload", "special", "Vestige of Divergence",
   ],
   creatureSize: ["tiny", "small", "medium", "large", "huge", "gargantuan"],
-  featureFamily: ["AI", "AS", "ED", "EI", "FS:B", "FS:F", "FS:P", "FS:R", "MM", "MV:B", "PB", "RN", "RP"],
+  featureFamily: [
+    "AI", "AS", "ED", "EI", "FS:B", "FS:F", "FS:P", "FS:R", "MM", "MV:B", "PB", "RN", "RP",
+    "G", "O", "FS", "EB", "D", "DG",
+  ],
 } as const;
 
 export type VocabularyKind = keyof typeof BUILT_IN_VOCABULARY;
