@@ -198,3 +198,14 @@
     min-width: var(--control-h-lg);
   }
 }
+.checkRow {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  min-height: var(--control-h-sm);
+}
+@media (pointer: coarse) {
+  .checkRow {
+    min-height: var(--control-h-lg);
+  }
+}

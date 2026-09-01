@@ -127,7 +127,7 @@ describe("Long rest", () => {
 
     await user.click(within(dialog).getByRole("button", { name: "Finish long rest" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Long rest" })).not.toBeInTheDocument());
-    expect(recorder.runs).toEqual([{ kind: "rest", rest: { kind: "long", completed: true }, expected: { build: 3, play: 12 } }]);
+    expect(recorder.runs).toEqual([{ kind: "rest", rest: { kind: "long", completed: true, dawn: true }, expected: { build: 3, play: 12 } }]);
   });
 });
 

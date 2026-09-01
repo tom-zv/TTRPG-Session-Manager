@@ -222,6 +222,16 @@ export function createFakeCatalog({ gm = false, campaignId = 1, options = catalo
       calls.details.push(id);
       return ready(visible().find(row => row.id === id));
     },
+    useDetails: ids => {
+      useVersion();
+      calls.details.push(...ids);
+      const shown = visible();
+      const options = new Map(ids.flatMap(id => {
+        const found = shown.find(row => row.id === id);
+        return found ? [[id, found] as const] : [];
+      }));
+      return { options, failed: new Set(ids.filter(id => !options.has(id))), loading: false, refresh: () => {} };
+    },
     useSpellSearch: (query, settings = {}) => {
       if (settings.enabled === false) return { data: undefined, status: "loading", retry: () => {} };
       calls.spellSearches.push(query);

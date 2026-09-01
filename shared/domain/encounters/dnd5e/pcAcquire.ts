@@ -16,7 +16,7 @@ import { calculatePcSheet, initialPcPlayState, PC_LIMITS, PC_SKILL_ABILITIES } f
 // refreshPcOrigin brings one held origin up to its option's current version.
 
 /** The feature category a catalog kind is filed under on the sheet. */
-const KIND_CATEGORY: Record<PcCatalogKind, PcFeature["category"]> = {
+export const PC_KIND_CATEGORY: Record<PcCatalogKind, PcFeature["category"]> = {
   class: "class", subclass: "subclass", classFeature: "class", subclassFeature: "subclass", species: "species",
   lineage: "species", background: "background", feat: "feat", optionalFeature: "class",
 };
@@ -109,6 +109,9 @@ function lostBuiltInPools(before: PcBuild, after: PcBuild): Set<string> {
   const left = new Set(builtInPoolIds(after));
   return new Set(builtInPoolIds(before).filter(id => !left.has(id)));
 }
+
+/** `next` without links to the built-in pools it no longer has, such as a slot level lost with a lower class level. */
+export const withoutLostPoolLinks = (previous: PcBuild, next: PcBuild): PcBuild => withoutPoolLinks(next, lostBuiltInPools(previous, next));
 
 function withoutPoolLinks(build: PcBuild, lost: ReadonlySet<string>): PcBuild {
   if (lost.size === 0) return build;
@@ -216,6 +219,22 @@ const sensePattern = (sense: string) => new RegExp(`^\\s*${sense}\\b\\D*(\\d+)`,
 const titleCase = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
 
 /**
+ * The choices that can be answered at the context's level. A class asks either its starting or its
+ * multiclass questions.
+ */
+export function pcAcquireChoices(option: PcCatalogOptionDetail, context: Pick<PcAcquireContext, "build" | "classId" | "classLevel" | "characterLevel">): PcCatalogChoice[] {
+  const entry = owningClass(option, context);
+  const classLevel = context.classLevel ?? entry?.level;
+  const limit = CLASS_KINDS.includes(option.kind) && classLevel !== undefined ? classLevel : context.characterLevel;
+  const starting = isStartingClass(option, context.build, entry);
+  return option.choices.filter(choice => (choice.level === undefined || choice.level <= limit)
+    && !("context" in choice && (choice.context === "starting" || choice.context === "multiclass") && (choice.context === "starting") !== starting));
+}
+
+const isStartingClass = (option: PcCatalogOptionDetail, build: PcBuild, entry: PcClass | undefined) =>
+  option.kind === "class" && (build.startingClassId ?? build.classes[0]?.id) === entry?.id;
+
+/**
  * What an option adds to a build, in the order it is applied. A line the build already satisfies is
  * marked `alreadyPresent`, so levelling up is the same call with the next class level.
  */
@@ -240,7 +259,7 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
       ...(line.present ? { alreadyPresent: true } : line.unticked ? { unticked: line.unticked } : {}),
     });
   };
-  const choices = option.choices.filter(choice => reached(choice.level));
+  const choices = pcAcquireChoices(option, context);
 
   const heldCount = (id: number) => build.features.filter(feature => feature.source.catalogId === id).length;
   const seen = new Map<number, number>();
@@ -277,7 +296,7 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
   }
 
   // Saving throws and full proficiencies come from the starting class only.
-  const starting = option.kind === "class" && (build.startingClassId ?? build.classes[0]?.id) === entry?.id;
+  const starting = isStartingClass(option, build, entry);
   const addSave = (value: string, detail = value) => {
     const ability = abilityOf(value);
     if (ability) add("save", detail, `${ability.toUpperCase()} saving throws`, {
@@ -362,7 +381,6 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
 
   for (const choice of choices) {
     if (choice.kind === "manual" || isCastingAbilityChoice(choice)) continue;
-    if ("context" in choice && (choice.context === "starting" || choice.context === "multiclass") && (choice.context === "starting") !== starting) continue;
     if (choice.kind === "spell" && !spellChoices.includes(choice)) continue;
     const picks = selectionsOf(choice, selections);
     const at = (value: string | number) => `choice.${choice.key}.${value}`;
@@ -514,7 +532,7 @@ export function applyAcquireLines(
         const id = data.newId("feature") as PcFeatureId;
         const isOwner = apply.optionId === option.id;
         build = { ...build, features: [...build.features, {
-          id, name: detail.name, source: pcCatalogOrigin(detail), category: KIND_CATEGORY[detail.kind],
+          id, name: detail.name, source: pcCatalogOrigin(detail), category: PC_KIND_CATEGORY[detail.kind],
           ...(apply.level !== undefined ? { level: apply.level } : {}),
           ...(gainedNow && build.classes.length > 0 ? { acquiredAtLevel: context.characterLevel } : {}),
           choices: isOwner ? selections : [], paragraphs: pcCatalogParagraphs(detail),

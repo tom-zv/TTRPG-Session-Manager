@@ -18,16 +18,18 @@ type Draft = {
   rolls: HitDieRoll[];
   recoveries: Partial<Record<PcPoolId, RecoveryChoice>>;
   arcane: Partial<Record<PcPoolId, number>>;
+  /** Long rest: the rest spans a dawn, so what recovers at dawn refills too (design §5 default). */
+  dawn: boolean;
 };
 
-const EMPTY: Draft = { rolls: [], recoveries: {}, arcane: {} };
+const EMPTY: Draft = { rolls: [], recoveries: {}, arcane: {}, dawn: true };
 
 /** The rest selection exactly as it will be sent. */
 export function restSelection(kind: PcRestKind, draft: Draft, sheet: PcSheet): PcRest {
   const recoveries = Object.entries(draft.recoveries)
     .filter((entry): entry is [PcPoolId, RecoveryChoice] => !!entry[1] && entry[1].amount > 0)
     .map(([poolId, choice]) => ({ poolId, amount: choice.amount, ...(choice.conditionMet ? { conditionMet: true as const } : {}) }));
-  if (kind === "long") return { kind: "long", completed: true, ...(recoveries.length ? { recoveries } : {}) };
+  if (kind === "long") return { kind: "long", completed: true, ...(draft.dawn ? { dawn: true } : {}), ...(recoveries.length ? { recoveries } : {}) };
   const tracker = sheet.calculated.pools.find(pool => pool.kind === "arcaneRecovery" && pool.current > 0);
   const slots = Object.entries(draft.arcane)
     .filter((entry): entry is [PcPoolId, number] => (entry[1] ?? 0) > 0)
@@ -312,6 +314,12 @@ export function RestDialog({ kind, onClose, returnFocusRef }: RestDialogProps) {
       >
         {kind === "short" && <HitDiceSection draft={draft} setDraft={setDraft} preview={preview} />}
         <RecoveryChoices kind={kind} draft={draft} setDraft={setDraft} />
+        {kind === "long" && (
+          <label className={styles.checkRow}>
+            <input type="checkbox" checked={draft.dawn} onChange={event => setDraft({ ...draft, dawn: event.target.checked })} />
+            The rest lasts past dawn
+          </label>
+        )}
         {kind === "short" && <ArcaneRecoveryChoice draft={draft} setDraft={setDraft} />}
         <section className={styles.preview} aria-labelledby={listId}>
           <h3 id={listId} className={styles.previewHeading}>Changes</h3>

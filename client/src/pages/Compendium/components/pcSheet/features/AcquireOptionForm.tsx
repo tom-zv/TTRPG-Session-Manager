@@ -1,16 +1,21 @@
-import { useId, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import type { PcFeature, PcFeatureId, PcTiming } from "shared/DTO/pcSheets/types.js";
+import type { PcClassId, PcFeature, PcFeatureId, PcTiming } from "shared/DTO/pcSheets/types.js";
+import { isPcOriginKind, PC_KIND_CATEGORY } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { Button } from "src/components/Button/Button.js";
+import { usePcSheetAdapter } from "../adapter.js";
+import { usePcCatalogAdapter, type PcCatalogAdapter } from "../catalogAdapter.js";
 import { CommandNote } from "../CommandNote.js";
 import { recoveryLabel } from "../play/PlayTab.js";
 import {
-  addFeature, CATALOG_KIND_CATEGORY, catalogOrigin, catalogParagraphs, namesUnavailableLink, newLocalId,
-  OPTIONAL_TIMING_OPTIONS, recoveryRules, useBuildSave,
+  addFeature, catalogOrigin, catalogParagraphs, CATALOG_KIND_LABELS, namesUnavailableLink, newLocalId, OPTIONAL_TIMING_OPTIONS, recoveryRules, useBuildSave,
 } from "./buildChanges.js";
 import { ChoiceFields, choicesFromDrafts, type ChoiceDrafts } from "./ChoiceFields.js";
+import { acquireItemId, NO_ANSWERS, refusedLines, type AcquireAnswers, type AcquireItem } from "./acquireDraft.js";
+import { AcquirePlanList } from "./AcquirePlanList.js";
 import { ResourceConfigFields, resourceFromDraft, type ResourceDraft } from "./ResourceConfigFields.js";
 import { suggestTiming } from "./suggestTiming.js";
+import { useAcquirePreview } from "./useAcquirePreview.js";
 import styles from "./FeaturesTab.module.css";
 
 type AcquireOptionFormProps = {
@@ -20,43 +25,168 @@ type AcquireOptionFormProps = {
   onCancel: () => void;
 };
 
+const CLASS_FEATURE_KINDS: readonly PcCatalogOptionDetail["kind"][] = ["classFeature", "subclassFeature", "optionalFeature"];
+
 /**
- * Adds a previewed catalog option to the character as one build change (surfaces U9): its
- * choices, optional limited uses and a summary. Prerequisites are guidance only.
+ * Adds a catalog option to the character as one build save (surfaces U9, design §6): the feature
+ * itself, and the acquire plan's ticked lines (uses, spells, proficiencies, features it grants) with
+ * their choices. Prerequisites are guidance only. A class, subclass, species or background is added
+ * as text only: what it grants comes with it in Edit build.
  */
-export function AcquireOptionForm({ detail, onDone, onCancel }: AcquireOptionFormProps) {
+export function AcquireOptionForm(props: AcquireOptionFormProps) {
+  const catalog = usePcCatalogAdapter();
+  return catalog && !isPcOriginKind(props.detail.kind)
+    ? <PlannedAcquireForm {...props} catalog={catalog} />
+    : <TextOnlyAcquireForm {...props} />;
+}
+
+function PlannedAcquireForm({ detail, onDone, onCancel, catalog }: AcquireOptionFormProps & { catalog: PcCatalogAdapter }) {
+  const { sheet } = usePcSheetAdapter();
   const { command, localIssues, save } = useBuildSave();
   const timingId = useId();
-  const [drafts, setDrafts] = useState<ChoiceDrafts>({});
+  const classFieldId = useId();
+  const [featureId] = useState(() => newLocalId("feature") as PcFeatureId);
+  const [answers, setAnswers] = useState<AcquireAnswers>(NO_ANSWERS);
   const [timing, setTiming] = useState<PcTiming | "">(() => suggestTiming(detail) ?? "");
   const [resource, setResource] = useState<ResourceDraft>(null);
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [classId, setClassId] = useState<PcClassId | "">("");
   const [resourceError, setResourceError] = useState<string>();
+  const [refused, setRefused] = useState<{ lines: Record<string, string>; other: string[] }>({ lines: {}, other: [] });
   const [unavailable, setUnavailable] = useState(false);
 
-  const preview = choicesFromDrafts(detail.choices, drafts);
-  const config = resourceFromDraft(resource);
-  const summaryUses = config && !("error" in config) ? recoveryLabel(recoveryRules(config)) : undefined;
+  const item: AcquireItem = useMemo(() => ({ optionId: detail.id, featureId, answered: true, ...(classId ? { classId } : {}) }), [detail.id, featureId, classId]);
+  const items = useMemo(() => [item], [item]);
+  const rootDrafts: ChoiceDrafts = answers.choices[acquireItemId(item)] ?? {};
+  // The feature carries its own answers, so the save checks them like any feature's.
+  const { choices } = choicesFromDrafts(detail.choices, rootDrafts);
+  const feature: PcFeature = {
+    id: featureId, name: detail.name, source: catalogOrigin(detail), category: PC_KIND_CATEGORY[detail.kind],
+    ...(detail.level !== undefined ? { level: detail.level } : {}), ...(timing ? { timing } : {}),
+    choices, paragraphs: catalogParagraphs(detail),
+  };
+  const uses = resourceFromDraft(resource);
+  const featureKey = JSON.stringify(feature);
+  // oxlint-disable-next-line react-hooks/exhaustive-deps -- `featureKey` stands for `feature`
+  const base = useMemo(() => ({ build: addFeature(sheet.build, feature), entity: sheet.entity }), [sheet.build, sheet.entity, featureKey]);
+  const { preview, refresh } = useAcquirePreview(catalog, base, items, answers);
+
+  const lines = preview.nodes.flatMap(node => node.lines);
+  const planHasPool = lines.some(line => line.line.kind === "pool");
+  const ticked = lines.filter(line => line.state === "add" && line.ticked).length;
   const timingLabel = timing ? OPTIONAL_TIMING_OPTIONS.find(entry => entry.value === timing)?.label : undefined;
+  const asksClass = sheet.build.classes.length > 0
+    && (CLASS_FEATURE_KINDS.includes(detail.kind) || lines.some(line => line.line.unticked === "class"));
+
+  const submit = async () => {
+    const trackedUses = planHasPool ? undefined : uses;
+    setResourceError(trackedUses && "error" in trackedUses ? trackedUses.error : undefined);
+    if (preview.invalid || preview.loading || (trackedUses && "error" in trackedUses)) return;
+    setUnavailable(false);
+    setRefused({ lines: {}, other: [] });
+    const outcome = await save(
+      build => addFeature(build, feature, trackedUses), { describe: () => `${detail.name} added.` }, preview.requests,
+    );
+    if (outcome?.kind === "ok") onDone(featureId);
+    else if (outcome?.kind === "invalid") {
+      if (outcome.issues.some(issue => issue.path.startsWith("acquire."))) {
+        // The Compendium changed since the preview was read: read it again and name what was refused.
+        setRefused(refusedLines(preview, outcome.issues));
+        refresh();
+      } else if (namesUnavailableLink(outcome.issues)) setUnavailable(true);
+    }
+  };
+
+  return (
+    <form
+      noValidate
+      className={styles.form}
+      aria-label={`Add ${detail.name}`}
+      onSubmit={event => {
+        event.preventDefault();
+        void submit();
+      }}
+    >
+      <h4 className={styles.formHeading}>Add {detail.name}</h4>
+      {detail.prerequisiteText && <p className={styles.muted}>Prerequisite (guidance): {detail.prerequisiteText}</p>}
+      {asksClass && (
+        <div className={styles.field}>
+          <label htmlFor={classFieldId}>Follows class</label>
+          <select id={classFieldId} value={classId} onChange={event => setClassId(event.target.value as PcClassId | "")}>
+            <option value="">{detail.parent ? "Its own class" : "None"}</option>
+            {sheet.build.classes.map(entry => <option key={entry.id} value={entry.id}>{entry.origin.name} {entry.level}</option>)}
+          </select>
+        </div>
+      )}
+      <section aria-label="This adds">
+        <h5 className={styles.subheading}>This adds</h5>
+        <AcquirePlanList preview={preview} answers={answers} onAnswers={setAnswers} refused={refused.lines} disabled={command.locked} />
+      </section>
+      <div className={styles.field}>
+        <label htmlFor={timingId}>Action timing</label>
+        <select id={timingId} value={timing} onChange={event => setTiming(event.target.value as PcTiming | "")}>
+          {OPTIONAL_TIMING_OPTIONS.map(entry => <option key={entry.value} value={entry.value}>{entry.label}</option>)}
+        </select>
+      </div>
+      {!planHasPool && <ResourceConfigFields value={resource} onChange={setResource} error={resourceError} />}
+      <section className={styles.summary} aria-label="Summary">
+        <h5 className={styles.subheading}>Summary</h5>
+        <ul className={styles.plainList}>
+          <li>{detail.name}</li>
+          {choices.map(choice => (
+            <li key={choice.key}>
+              {detail.choices.find(definition => definition.key === choice.key)?.label}: {choice.selections.map(pick => pick.label).join(", ")}
+            </li>
+          ))}
+          {timingLabel && <li>Action timing: {timingLabel}</li>}
+          {!planHasPool && uses && !("error" in uses) && <li>{uses.capacity} uses · {recoveryLabel(recoveryRules(uses))}</li>}
+          {ticked > 0 && <li>{ticked} {ticked === 1 ? "line" : "lines"} ticked above</li>}
+        </ul>
+      </section>
+      {refused.other.length > 0 && (
+        <ul className={styles.error} role="alert">
+          {refused.other.map((message, index) => <li key={index}>{message}</li>)}
+        </ul>
+      )}
+      {Object.keys(refused.lines).length > 0 && (
+        <p className={styles.error} role="alert">The Compendium changed since this opened. Check the marked lines and add again.</p>
+      )}
+      {preview.unavailable.length > 0 || unavailable ? (
+        <p className={styles.error} role="alert">No longer available. This option was hidden or removed after you opened it; nothing was added.</p>
+      ) : (
+        <CommandNote command={command} />
+      )}
+      {localIssues.length > 0 && (
+        <ul className={styles.error} role="alert">
+          {localIssues.map((issue, index) => <li key={index}>{issue.message}</li>)}
+        </ul>
+      )}
+      <div className={styles.actions}>
+        <Button type="submit" variant="primary" disabled={command.locked || preview.loading || preview.invalid} loading={command.pending}>
+          Add to character
+        </Button>
+        <Button onClick={onCancel}>Cancel</Button>
+      </div>
+    </form>
+  );
+}
+
+/** A class, subclass, species or background kept as a feature's text, or any option where the host has no catalog. */
+function TextOnlyAcquireForm({ detail, onDone, onCancel }: AcquireOptionFormProps) {
+  const { command, localIssues, save } = useBuildSave();
+  const [drafts, setDrafts] = useState<ChoiceDrafts>({});
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [unavailable, setUnavailable] = useState(false);
 
   const submit = async () => {
     const { choices, errors: choiceErrors } = choicesFromDrafts(detail.choices, drafts);
-    const uses = resourceFromDraft(resource);
     setErrors(choiceErrors);
-    setResourceError(uses && "error" in uses ? uses.error : undefined);
-    if (Object.keys(choiceErrors).length > 0 || (uses && "error" in uses)) return;
+    if (Object.keys(choiceErrors).length > 0) return;
     const feature: PcFeature = {
-      id: newLocalId("feature") as PcFeatureId,
-      name: detail.name,
-      source: catalogOrigin(detail),
-      category: CATALOG_KIND_CATEGORY[detail.kind],
-      ...(detail.level !== undefined ? { level: detail.level } : {}),
-      ...(timing ? { timing } : {}),
-      choices,
-      paragraphs: catalogParagraphs(detail),
+      id: newLocalId("feature") as PcFeatureId, name: detail.name, source: catalogOrigin(detail), category: PC_KIND_CATEGORY[detail.kind],
+      ...(detail.level !== undefined ? { level: detail.level } : {}), choices, paragraphs: catalogParagraphs(detail),
     };
     setUnavailable(false);
-    const outcome = await save(build => addFeature(build, feature, uses), { describe: () => `${detail.name} added.` });
+    const outcome = await save(build => addFeature(build, feature), { describe: () => `${detail.name} added.` });
     if (outcome?.kind === "ok") onDone(feature.id);
     else if (outcome?.kind === "invalid" && namesUnavailableLink(outcome.issues)) setUnavailable(true);
   };
@@ -72,28 +202,12 @@ export function AcquireOptionForm({ detail, onDone, onCancel }: AcquireOptionFor
       }}
     >
       <h4 className={styles.formHeading}>Add {detail.name}</h4>
-      {detail.prerequisiteText && <p className={styles.muted}>Prerequisite (guidance): {detail.prerequisiteText}</p>}
+      {isPcOriginKind(detail.kind) && (
+        <p className={styles.muted}>
+          This adds the {CATALOG_KIND_LABELS[detail.kind].toLowerCase()}'s text only. To get what it grants, choose it in Edit build.
+        </p>
+      )}
       <ChoiceFields definitions={detail.choices} value={drafts} onChange={setDrafts} errors={errors} />
-      <div className={styles.field}>
-        <label htmlFor={timingId}>Action timing</label>
-        <select id={timingId} value={timing} onChange={event => setTiming(event.target.value as PcTiming | "")}>
-          {OPTIONAL_TIMING_OPTIONS.map(entry => <option key={entry.value} value={entry.value}>{entry.label}</option>)}
-        </select>
-      </div>
-      <ResourceConfigFields value={resource} onChange={setResource} error={resourceError} />
-      <section className={styles.summary} aria-label="Summary">
-        <h5 className={styles.subheading}>Summary</h5>
-        <ul className={styles.plainList}>
-          <li>{detail.name}</li>
-          {preview.choices.map(choice => (
-            <li key={choice.key}>
-              {detail.choices.find(definition => definition.key === choice.key)?.label}: {choice.selections.map(pick => pick.label).join(", ")}
-            </li>
-          ))}
-          {timingLabel && <li>Action timing: {timingLabel}</li>}
-          {config && !("error" in config) && <li>{config.capacity} uses · {summaryUses}</li>}
-        </ul>
-      </section>
       {unavailable ? (
         <p className={styles.error} role="alert">No longer available. This option was hidden or removed after you opened it; nothing was added.</p>
       ) : (

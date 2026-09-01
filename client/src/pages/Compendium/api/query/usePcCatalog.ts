@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type {
   PcCatalogCreateInput, PcCatalogDuplicateInput, PcCatalogOptionInput, PcCatalogQuery, PcCatalogVisibilityInput,
 } from "shared/DTO/pcCatalog/types.js";
@@ -30,6 +30,24 @@ export function usePcCatalogDetail(viewer: ItemViewer | null, id: number | null,
     queryFn: ({ signal }) => PcCatalogApi.detail(id ?? 0, viewer?.campaignId ?? null, signal),
     enabled: readable(viewer) && id !== null && enabled,
     staleTime: Infinity,
+  });
+}
+
+/**
+ * Several options' details. Each is read again when this hook first asks for it (`staleTime: 0`), so a
+ * preview never works from a copy older than the dialog, but a re-render does not read again.
+ */
+export function usePcCatalogDetails(viewer: ItemViewer | null, ids: readonly number[]) {
+  return useQueries({
+    queries: ids.map(id => ({
+      queryKey: readable(viewer) ? PC_CATALOG_KEYS.detail(viewer, id) : PC_CATALOG_KEYS.none(),
+      queryFn: ({ signal }: { signal: AbortSignal }) => PcCatalogApi.detail(id, viewer?.campaignId ?? null, signal),
+      enabled: readable(viewer),
+      staleTime: 0,
+      refetchOnWindowFocus: false,
+      refetchOnReconnect: false,
+      retry: false,
+    })),
   });
 }
 

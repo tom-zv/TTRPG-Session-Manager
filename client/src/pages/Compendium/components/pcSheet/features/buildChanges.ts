@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { PcCatalogKind, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import type { PcBuild, PcFeature, PcFeatureId, PcManualPoolId, PcOrigin, PcPoolDefinition, PcTiming } from "shared/DTO/pcSheets/types.js";
+import type { PcAcquireRequest, PcBuild, PcFeature, PcFeatureId, PcManualPoolId, PcOrigin, PcPoolDefinition, PcTiming } from "shared/DTO/pcSheets/types.js";
 import { PC_LIMITS, validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
@@ -8,7 +8,7 @@ import { usePcSheetAdapter, type PcCommandOutcome } from "../adapter.js";
 import { useCommand, type CommandState, type SubmitOptions } from "../useCommand.js";
 
 /** A new character-local ID. Never in the reserved `legacy:` or generated pool namespaces. */
-export function newLocalId(prefix: "attack" | "feature" | "pool" | "source" | "spell"): string {
+export function newLocalId(prefix: "attack" | "class" | "feature" | "pool" | "source" | "spell"): string {
   const random = typeof crypto !== "undefined" && "randomUUID" in crypto
     ? crypto.randomUUID()
     : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
@@ -25,19 +25,6 @@ export function sameJson(a: unknown, b: unknown): boolean {
       : value;
   return JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
 }
-
-/** The feature category a catalog kind is filed under on the sheet. Optional features are class options. */
-export const CATALOG_KIND_CATEGORY: Record<PcCatalogKind, PcFeature["category"]> = {
-  class: "class",
-  subclass: "subclass",
-  classFeature: "class",
-  subclassFeature: "subclass",
-  species: "species",
-  lineage: "species",
-  background: "background",
-  feat: "feat",
-  optionalFeature: "class",
-};
 
 export const CATALOG_KIND_LABELS: Record<PcCatalogKind, string> = {
   class: "Class",
@@ -171,9 +158,9 @@ export type BuildSave = {
   localIssues: WriteIssue[];
   /**
    * Validates the edited build with step 01's validators and, when valid, sends one revisioned
-   * build save. Returns undefined when nothing was sent.
+   * build save, with the acquire plan lines the user confirmed. Returns undefined when nothing was sent.
    */
-  save: (edit: (build: PcBuild) => PcBuild, options?: SubmitOptions) => Promise<PcCommandOutcome | undefined>;
+  save: (edit: (build: PcBuild) => PcBuild, options?: SubmitOptions, acquire?: PcAcquireRequest[]) => Promise<PcCommandOutcome | undefined>;
   clear: () => void;
 };
 
@@ -183,10 +170,10 @@ export function useBuildSave(): BuildSave {
   const command = useCommand();
   const [localIssues, setLocalIssues] = useState<WriteIssue[]>([]);
 
-  const save: BuildSave["save"] = async (edit, options) => {
+  const save: BuildSave["save"] = async (edit, options, acquire) => {
     const { sheet } = adapter;
     const build = edit(sheet.build);
-    const change = { expectedRevision: sheet.revisions.build, build };
+    const change = { expectedRevision: sheet.revisions.build, build, ...(acquire?.length ? { acquire } : {}) };
     const decoded = validatePcBuildSave(change);
     const issues = decoded.ok ? toWriteIssues(validatePcBuild(build)) : decoded.issues;
     setLocalIssues(issues);

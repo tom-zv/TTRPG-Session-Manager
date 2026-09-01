@@ -1,0 +1,314 @@
+import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
+import type {
+  PcAcquireEntity, PcAcquireLine, PcAcquireRequest, PcBuild, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcManualPoolId, PcPoolId, PcSpell,
+} from "shared/DTO/pcSheets/types.js";
+import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
+import { applyAcquireLines, isPcOriginKind, pcAcquireChoices, pcAcquireOwner, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { pcRulesClass, poolCapacity } from "shared/domain/encounters/dnd5e/pcClassRules.js";
+import { calculatePcSheet, initialPcPlayState } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { newLocalId } from "./buildChanges.js";
+import { choicesFromDrafts, draftsFromChoices, type ChoiceDrafts } from "./ChoiceFields.js";
+import { castingText, scalingFor, scalingText } from "./rulesText.js";
+
+// What acquiring catalog options will do, for the preview and the save. The same rules the server runs
+// (resolveAcquirePlan, applyAcquireLines) are applied to a copy of the build, so a feature granted by a
+// class shows its own uses and choices before anything is saved. The save sends the ticked keys only.
+
+/** One option to acquire, or one the character holds and may get more from. */
+export type AcquireItem = {
+  optionId: number;
+  classId?: PcClassId;
+  featureId?: PcFeatureId;
+  /** The saved build already has this feature's answers. */
+  answered?: boolean;
+};
+
+/** Everything the user decided in a preview. It survives a conflict: the preview is worked out again around it. */
+export type AcquireAnswers = {
+  /** Lines turned on or off, by `AcquireLineView.id`. */
+  ticks: Record<string, boolean>;
+  /** Answers by `AcquireNode.id`. */
+  choices: Record<string, ChoiceDrafts>;
+};
+export const NO_ANSWERS: AcquireAnswers = { ticks: {}, choices: {} };
+
+export type AcquireLineView = {
+  id: string;
+  line: PcAcquireLine;
+  /** `open`: waits for an answer. `fixed`: part of what is being added, not a choice of its own. */
+  state: "add" | "held" | "open" | "fixed";
+  ticked: boolean;
+  detail?: string;
+  /** Why the line starts unticked. */
+  reason?: string;
+  /** Offered at an earlier level already, so it is kept apart from what is new. */
+  earlier?: boolean;
+  unavailable?: boolean;
+};
+
+export type AcquireNode = {
+  id: string;
+  option: PcCatalogOptionDetail;
+  /** 0 for a requested option, more for what it grants. */
+  depth: number;
+  fresh: boolean;
+  lines: AcquireLineView[];
+  choices: PcCatalogChoice[];
+  earlierChoices: PcCatalogChoice[];
+  drafts: ChoiceDrafts;
+  errors: Record<string, string>;
+};
+
+export type AcquirePreview = {
+  nodes: AcquireNode[];
+  requests: PcAcquireRequest[];
+  /** The node each request comes from, by position. */
+  requestNodes: string[];
+  /** The build and entity as they will be, with stand-in IDs. */
+  build: PcBuild;
+  entity: PcAcquireEntity;
+  /** Every option the preview reads. */
+  needed: number[];
+  loading: boolean;
+  /** Requested options that cannot be read. */
+  unavailable: number[];
+  /** An answer is half given. */
+  invalid: boolean;
+};
+
+export type AcquireCatalog = { options: ReadonlyMap<number, PcCatalogOptionDetail>; failed: ReadonlySet<number> };
+
+const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+export const characterLevelOf = (build: PcBuild) => Math.max(1, build.classes.reduce((sum, entry) => sum + entry.level, 0));
+
+function answersMerged(held: PcFeatureChoice[], given: PcFeatureChoice[]): PcFeatureChoice[] {
+  return [...new Map([...held, ...given].map(choice => [choice.key, choice])).values()];
+}
+
+/** A feature or counter the player typed by hand under the same name. */
+function typedTwin(build: PcBuild, { apply }: PcAcquireLine): string | undefined {
+  if (apply?.kind === "feature" && build.features.some(feature => feature.source.catalogId === undefined && sameName(feature.name, apply.name))) {
+    return "The character has a feature with this name.";
+  }
+  if (apply?.kind === "pool" && build.pools.some(pool => pool.resourceKey === undefined && sameName(pool.label, apply.resource.label))) {
+    return "The character has a counter with this name.";
+  }
+  return undefined;
+}
+
+/** Ticked lines in the groups they are sent in. An option granted twice goes in two groups, so each copy gets its own answers. */
+function batches(lines: PcAcquireLine[]): PcAcquireLine[][] {
+  const groups: PcAcquireLine[][] = [[]];
+  const copies = new Map<number, number>();
+  for (const line of lines) {
+    const copy = line.apply?.kind === "feature" ? copies.get(line.apply.optionId) ?? 0 : 0;
+    if (line.apply?.kind === "feature") copies.set(line.apply.optionId, copy + 1);
+    (groups[copy] ??= []).push(line);
+  }
+  return groups;
+}
+
+const MAX_DEPTH = 6;
+
+/** `previous`: the build before the change. What a held option offered to it starts unticked. */
+export function previewAcquire(
+  base: { build: PcBuild; entity: DnD5eEntityDetails; previous?: PcBuild }, items: readonly AcquireItem[], answers: AcquireAnswers, catalog: AcquireCatalog,
+): AcquirePreview {
+  let build = base.build;
+  let entity: PcAcquireEntity = base.entity;
+  const characterLevel = characterLevelOf(build);
+  const nodes: AcquireNode[] = [];
+  const requests: PcAcquireRequest[] = [];
+  const requestNodes: string[] = [];
+  const needed = new Set<number>();
+  const unavailable: number[] = [];
+  let loading = false;
+  let ids = 0;
+
+  const capacityText = (line: PcAcquireLine, classId: PcClassId | undefined): string | undefined => {
+    if (line.apply?.kind !== "pool") return undefined;
+    const scaling = scalingFor(line.apply.resource, classId);
+    const { proficiency, abilities } = calculatePcSheet({ ...base.entity, ...entity }, build, initialPcPlayState());
+    const modifiers = Object.fromEntries(Object.entries(abilities).map(([key, value]) => [key, value.modifier])) as Parameters<typeof poolCapacity>[1]["modifiers"];
+    const capacity = poolCapacity({ capacity: 0, scaling }, { classes: build.classes, characterLevel, proficiency, modifiers });
+    return `${capacity} ${capacity === 1 ? "use" : "uses"} · ${scalingText(scaling, build.classes)}`;
+  };
+
+  const visit = (item: AcquireItem, id: string, depth: number) => {
+    needed.add(item.optionId);
+    const option = catalog.options.get(item.optionId);
+    if (!option) {
+      if (!catalog.failed.has(item.optionId)) loading = true;
+      else if (depth === 0) unavailable.push(item.optionId);
+      return;
+    }
+    const { classId, featureId } = item;
+    const owner = pcAcquireOwner(option, { build, classId, featureId });
+    const feature = build.features.find(entry => `feature:${entry.id}` === owner);
+    const fresh = depth > 0 || !base.previous || pcAcquireOwner(option, { build: base.previous, classId, featureId }) !== owner || owner === undefined;
+    const earlierContext = fresh || !base.previous ? undefined
+      : { build: base.previous, entity, classId, featureId, characterLevel: characterLevelOf(base.previous) };
+    const earlierKeys = new Set(earlierContext && resolveAcquirePlan(option, earlierContext).lines.map(line => line.key));
+    const earlierQuestions = new Set(earlierContext && pcAcquireChoices(option, earlierContext).map(choice => choice.key));
+
+    // A class, species or background stores no answers, only what they add: free text has nowhere to go.
+    const reached = pcAcquireChoices(option, { build, classId, characterLevel })
+      .filter(choice => !isPcOriginKind(option.kind) || (choice.kind !== "manual" && !(choice.kind === "spell" && (choice.filter.known || choice.key.includes("-expanded-")))));
+    const typed = answers.choices[id] ?? {};
+    const isAnswered = (choice: PcCatalogChoice) => feature?.choices.some(entry => entry.key === choice.key) ?? false;
+    const asked = reached.filter(choice => fresh || !isAnswered(choice));
+    const { choices: given, errors } = choicesFromDrafts(reached, typed);
+    const selections = given.length > 0 ? answersMerged(feature?.choices ?? [], given) : undefined;
+    if (feature && selections) {
+      build = { ...build, features: build.features.map(entry => entry === feature ? { ...entry, choices: selections } : entry) };
+    }
+
+    const context = { build, entity, classId, featureId, characterLevel, selections };
+    const ownLine = `${option.id}:feature:${option.id}`;
+    const lines = resolveAcquirePlan(option, context).lines.filter(line => line.key !== ownLine).map((line): AcquireLineView => {
+      const view = { id: `${id}|${line.key}`, line };
+      const entry = build.classes.find(candidate => candidate.id === classId);
+      if (line.kind === "hitDie" && fresh) {
+        if (line.alreadyPresent) return { ...view, state: "fixed", ticked: true };
+        return { ...view, state: "add", ticked: answers.ticks[view.id] ?? false, reason: entry ? `You chose d${entry.hitDie}.` : undefined };
+      }
+      if (line.alreadyPresent) return { ...view, state: "held", ticked: true };
+      const earlier = earlierKeys.has(line.key) || undefined;
+      if (!line.apply) return { ...view, state: "open", ticked: false, earlier, reason: line.unticked === "class" ? "Choose the class it follows." : "Waits for your choice." };
+      if (line.apply.kind === "feature" && catalog.failed.has(line.apply.optionId)) {
+        return { ...view, state: "open", ticked: false, earlier, unavailable: true, reason: "Not available in this campaign." };
+      }
+      // An increase just picked for a new feat is meant. Any other may be in the scores already.
+      const picked = line.kind === "abilityIncrease" && !isPcOriginKind(option.kind) && given.some(choice => line.key.startsWith(`${option.id}:abilityIncrease:choice.${choice.key}.`));
+      const reason = earlier ? "Offered at an earlier level."
+        : line.unticked === "abilityIncrease" && !picked ? "Tick it if your scores do not include it yet."
+          : line.unticked === "choice" ? "Depends on a choice."
+            : typedTwin(build, line);
+      const detail = capacityText(line, classId)
+        ?? (line.apply.kind === "classRules" ? castingText(line.apply.spellcasting)
+          : line.apply.kind === "feature" && line.apply.level !== undefined ? `Level ${line.apply.level}` : undefined);
+      return { ...view, state: "add", earlier, reason, detail, ticked: answers.ticks[view.id] ?? reason === undefined };
+    });
+    nodes.push({
+      id, option, depth, fresh, lines, errors,
+      choices: asked.filter(choice => !earlierQuestions.has(choice.key)), earlierChoices: asked.filter(choice => earlierQuestions.has(choice.key)),
+      drafts: { ...draftsFromChoices(reached, item.answered ? [] : feature?.choices ?? []), ...typed },
+    });
+
+    for (const group of batches(lines.filter(view => view.state === "add" && view.ticked).map(view => view.line))) {
+      const sent = item.answered || given.length === 0 ? undefined : given;
+      if (group.length === 0 && !sent) continue;
+      requestNodes.push(id);
+      requests.push({
+        optionId: option.id, ...(classId ? { classId } : {}), ...(featureId ? { featureId } : {}), ...(sent ? { selections: sent } : {}), keys: group.map(line => line.key),
+      });
+      const before = new Set<PcFeature["id"]>(build.features.map(entry => entry.id));
+      const options = new Map(catalog.options);
+      for (const { apply } of group) {
+        if (apply?.kind !== "feature" || options.has(apply.optionId)) continue;
+        needed.add(apply.optionId);
+        loading = true;
+      }
+      const spells = new Map(group.flatMap(({ key, apply }) => apply?.kind === "spell"
+        ? [[key, { name: apply.spell.name, level: 1, ...(apply.spell.spellId !== undefined ? { spellId: apply.spell.spellId } : {}) } as Omit<PcSpell, "id" | "availability">] as const] : []));
+      const next = applyAcquireLines(option, { ...context, build, entity: { ...base.entity, ...entity } }, group, { options, spells, newId: prefix => `preview-${prefix}-${++ids}` });
+      build = next.build;
+      entity = { abilityScores: next.entity.abilityScores, speeds: next.entity.speeds, senses: next.entity.senses };
+      if (depth >= MAX_DEPTH) continue;
+      const added = new Set(build.features.filter(entry => !before.has(entry.id)).map(entry => entry.source.catalogId));
+      for (const { key, apply } of group) {
+        if (apply?.kind === "feature" && added.has(apply.optionId)) visit({ optionId: apply.optionId, ...(classId ? { classId } : {}) }, `${id}>${key}`, depth + 1);
+      }
+    }
+  };
+  for (const item of items) visit(item, acquireItemId(item), 0);
+  return {
+    nodes, requests, requestNodes, build, entity, needed: [...needed], loading, unavailable,
+    invalid: nodes.some(node => Object.keys(node.errors).length > 0),
+  };
+}
+
+/**
+ * What a build change acquires from the catalog: a class, subclass, species or background that is new
+ * or replaced, and for a class that went up, the class and its subclass again for the new levels. When
+ * the character level went up, held species, background and catalog features may give more too.
+ */
+export function changedAcquisitions(previous: PcBuild, next: PcBuild): AcquireItem[] {
+  const items: AcquireItem[] = [];
+  const levelledUp = previous.classes.length > 0 && characterLevelOf(next) > characterLevelOf(previous);
+  for (const entry of next.classes) {
+    const held = previous.classes.find(candidate => candidate.id === entry.id);
+    const optionId = entry.origin.catalogId;
+    const replaced = !held || held.origin.catalogId !== optionId;
+    const raised = !replaced && entry.level > held.level;
+    if (optionId !== undefined && (replaced || raised)) items.push({ optionId, classId: entry.id });
+    const subclassId = entry.subclass?.catalogId;
+    if (subclassId !== undefined && (replaced || raised || held?.subclass?.catalogId !== subclassId)) {
+      items.push({ optionId: subclassId, classId: entry.id });
+    }
+  }
+  for (const key of ["species", "background"] as const) {
+    const optionId = next[key]?.catalogId;
+    if (optionId !== undefined && (optionId !== previous[key]?.catalogId || levelledUp)) items.push({ optionId });
+  }
+  if (levelledUp) {
+    for (const feature of next.features) {
+      const optionId = feature.source.catalogId;
+      if (optionId !== undefined && previous.features.some(entry => entry.id === feature.id)) items.push({ optionId, featureId: feature.id });
+    }
+  }
+  return items;
+}
+
+export const acquireItemId = ({ optionId, classId, featureId }: AcquireItem) => [optionId, classId, featureId].filter(Boolean).join("@");
+
+// ─── Rules an older class had by name ─────────────────────────────────────────
+
+/** A benefit the class-name tables gave and the Compendium's class rules do not. */
+export type LostRule = { label: string; poolId?: PcPoolId; classId?: PcClassId };
+
+export function lostRules(entity: DnD5eEntityDetails, before: PcBuild, after: PcBuild): LostRule[] {
+  const pools = (build: PcBuild) => calculatePcSheet(entity, build, initialPcPlayState()).pools.filter(pool => pool.kind === "arcaneRecovery");
+  const left = new Set(pools(after).map(pool => pool.id));
+  const jack = (build: PcBuild) => build.jackOfAllTrades ?? build.classes.some(entry => entry.level >= 2 && pcRulesClass(entry) === "bard");
+  return [
+    ...pools(before).filter(pool => !left.has(pool.id)).map(pool => ({ label: pool.label, poolId: pool.id, classId: pool.classId })),
+    ...(jack(before) && !jack(after) ? [{ label: "Jack of All Trades" }] : []),
+  ];
+}
+
+/** Keeps lost rules as the player's own: a counter that refills on a long rest, or the half-proficiency setting. */
+export function keepRules(build: PcBuild, lost: readonly LostRule[]): PcBuild {
+  return lost.reduce<PcBuild>((current, { label, poolId, classId }) => {
+    if (!poolId) return { ...current, jackOfAllTrades: true };
+    const id = newLocalId("pool") as PcManualPoolId;
+    const name = current.classes.find(entry => entry.id === classId)?.origin.name ?? label;
+    return {
+      ...current,
+      pools: [...current.pools, { id, label, capacity: 1, source: { name }, recovery: [{ on: "long", kind: "all" }] }],
+      features: current.features.map(feature => feature.poolIds?.includes(poolId)
+        ? { ...feature, poolIds: feature.poolIds.map(linked => linked === poolId ? id : linked) } : feature),
+    };
+  }, build);
+}
+
+/**
+ * Where a refused save names a line: `acquire.<n>.keys.<m>` is that line of the n-th request. Other
+ * refusals of a request name its option.
+ */
+export function refusedLines(preview: AcquirePreview, issues: readonly { path: string; message: string }[]): { lines: Record<string, string>; other: string[] } {
+  const lines: Record<string, string> = {};
+  const other: string[] = [];
+  for (const { path, message } of issues) {
+    const match = /^acquire\.(\d+)(?:\.keys\.(\d+))?/.exec(path);
+    const request = match ? preview.requests[Number(match[1])] : undefined;
+    const node = match ? preview.requestNodes[Number(match[1])] : undefined;
+    const key = match?.[2] !== undefined ? request?.keys[Number(match[2])] : undefined;
+    if (node && key) lines[`${node}|${key}`] = message;
+    else {
+      const name = node ? preview.nodes.find(entry => entry.id === node)?.option.name : undefined;
+      other.push(name ? `${name}: ${message}` : message);
+    }
+  }
+  return { lines, other };
+}

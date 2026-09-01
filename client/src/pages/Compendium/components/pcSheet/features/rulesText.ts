@@ -1,0 +1,39 @@
+import type { PcCatalogResource, PcCatalogSpellcasting } from "shared/DTO/pcCatalog/types.js";
+import type { PcClass, PcPoolDefinition } from "shared/DTO/pcSheets/types.js";
+import { formatFactor } from "../../options/editor/model/fractions.js";
+
+type Scaling = PcCatalogResource["capacity"] & { classId?: PcClass["id"] };
+
+/** What a pool's maximum follows: "Runeguard level × 2", "Proficiency bonus, at least 1". */
+export function scalingText(scaling: Scaling, classes: readonly Pick<PcClass, "id" | "origin">[]): string {
+  if (scaling.kind === "fixed") return `Always ${scaling.amount}`;
+  const base = {
+    classLevel: `${classes.find(entry => entry.id === scaling.classId)?.origin.name ?? "Class"} level`,
+    characterLevel: "Character level",
+    proficiency: "Proficiency bonus",
+  }[scaling.by];
+  if (scaling.kind === "table") return `${base} table`;
+  const { factor, plus = 0, ability, minimum } = scaling;
+  return [
+    factor === 0 ? "" : factor === 1 ? base : `${base} × ${formatFactor(factor)}`,
+    plus === 0 && factor !== 0 ? "" : `${plus < 0 ? "−" : factor === 0 ? "" : "+"} ${Math.abs(plus)}`.trim(),
+    ability ? `+ ${ability.toUpperCase()} modifier` : "",
+  ].filter(Boolean).join(" ") + (minimum ? `, at least ${minimum}` : "");
+}
+
+/** The scaling a class or subclass pool gets once it is added for `classId`. */
+export const scalingFor = (resource: PcCatalogResource, classId: PcClass["id"] | undefined): NonNullable<PcPoolDefinition["scaling"]> =>
+  ({ ...resource.capacity, ...(classId ? { classId } : {}) });
+
+const PROGRESSIONS: Record<PcCatalogSpellcasting["progression"], string> = {
+  full: "Full caster", half: "Half caster", third: "Third caster", pact: "Pact Magic", custom: "Own slot table", none: "Casts without slots",
+};
+
+/** "Half caster · WIS · prepares spells", or that the rules have no spellcasting. */
+export function castingText(casting: PcCatalogSpellcasting | undefined): string {
+  if (!casting) return "No spellcasting";
+  return [
+    PROGRESSIONS[casting.progression], casting.ability?.toUpperCase(),
+    casting.preparation === "none" ? undefined : casting.preparation === "known" ? "knows spells" : "prepares spells",
+  ].filter(Boolean).join(" · ");
+}

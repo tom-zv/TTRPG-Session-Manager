@@ -1,17 +1,17 @@
-import { useMemo } from "react";
-import type { PcCatalogWriteResult } from "shared/DTO/pcCatalog/types.js";
+import { useMemo, useRef } from "react";
+import type { PcCatalogOptionDetail, PcCatalogWriteResult } from "shared/DTO/pcCatalog/types.js";
 import type { SpellSummary } from "shared/domain/dnd5e/spell.js";
 import { PcCatalogApi, PcCatalogDependantsError, PcCatalogHttpError } from "../../../api/pcCatalogApi.js";
 import { OFFICIAL_KEYS } from "../../../api/query/keys.js";
 import {
-  useCreatePcCatalogOption, useDeletePcCatalogOption, useDuplicatePcCatalogOption, usePcCatalogDetail, usePcCatalogList, usePcCatalogUsage,
+  useCreatePcCatalogOption, useDeletePcCatalogOption, useDuplicatePcCatalogOption, usePcCatalogDetail, usePcCatalogDetails, usePcCatalogList, usePcCatalogUsage,
   useResetPcCatalogOption, useSetPcCatalogCampaigns, useSetPcCatalogVisibility, useUpdatePcCatalogOption,
 } from "../../../api/query/usePcCatalog.js";
 import { DependantsError } from "../../provenance/DeleteRecordDialog.js";
 import { useSpell, useSpellIndex } from "../../../api/query/useSpellQueries.js";
 import { useItemViewer } from "../../../hooks/useItemViewer.js";
 import type { ItemMutationScope } from "../../../api/query/itemCache.js";
-import type { PcCatalogAdapter, PcCatalogLoad, PcCatalogWriteOutcome, PcSpellSearch } from "../catalogAdapter.js";
+import type { PcCatalogAdapter, PcCatalogDetails, PcCatalogLoad, PcCatalogWriteOutcome, PcSpellSearch } from "../catalogAdapter.js";
 
 function catalogLoad<T>(query: {
   data: T | null | undefined;
@@ -31,6 +31,28 @@ const useSearch: PcCatalogAdapter["useSearch"] = (query, options) =>
   catalogLoad(usePcCatalogList(useItemViewer(), query, options?.enabled));
 
 const useDetail: PcCatalogAdapter["useDetail"] = id => catalogLoad(usePcCatalogDetail(useItemViewer(), id));
+
+function useDetails(ids: readonly number[]): PcCatalogDetails {
+  const unique = [...new Set(ids)].sort((a, b) => a - b);
+  const results = usePcCatalogDetails(useItemViewer(), unique);
+  const signature = results.map((result, index) => `${unique[index]}:${result.dataUpdatedAt}:${result.errorUpdatedAt}:${result.isFetching}`).join();
+  // One object per change in what was read, so callers can memoize on it.
+  const last = useRef<{ signature: string; details: PcCatalogDetails }>(null);
+  if (last.current?.signature !== signature) {
+    const options = new Map<number, PcCatalogOptionDetail>();
+    const failed = new Set<number>();
+    results.forEach((result, index) => {
+      if (result.data) options.set(unique[index], result.data);
+      else if (result.error) failed.add(unique[index]);
+    });
+    last.current = { signature, details: {
+      options, failed,
+      loading: results.some(result => result.isFetching),
+      refresh: () => results.forEach(result => { void result.refetch(); }),
+    } };
+  }
+  return last.current.details;
+}
 
 const useUsage: NonNullable<PcCatalogAdapter["lifecycle"]>["useUsage"] = id => catalogLoad(usePcCatalogUsage(useItemViewer(), id));
 
@@ -79,7 +101,7 @@ export function useCompendiumPcCatalog(scope: ItemMutationScope): PcCatalogAdapt
   return useMemo(() => ({
     campaignId: scope.viewer.campaignId,
     canAuthor: scope.viewer.isGm,
-    useSearch, useDetail, useSpellSearch, useSpellDetail,
+    useSearch, useDetail, useDetails, useSpellSearch, useSpellDetail,
     create: input => catalogWrite(scope, () => create({ scope, input })),
     update: (id, input) => catalogWrite(scope, () => update({ scope, id, input })),
     setVisibility: (id, hidden) => catalogWrite(scope, () => setVisibility({ scope, id, input: { hidden } })),

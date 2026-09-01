@@ -23,6 +23,8 @@ type PcOptionPickerProps = {
   onPick: (option: PcCatalogOptionDetail) => void;
   onClose: () => void;
   pickLabel?: string;
+  /** Offers the typed name as a custom entry, for a player without a fitting option. */
+  onCustom?: (name: string) => void;
 };
 
 const PAGE_SIZE = 25;
@@ -45,7 +47,7 @@ function anchorStyle(anchor: DOMRect): CSSProperties {
 
 export function PcOptionPicker({
   isOpen, title, filter, anchorRef, presentation = anchorRef ? "anchored" : "modal",
-  returnFocusRef, onPick, onClose, pickLabel = "Select",
+  returnFocusRef, onPick, onClose, pickLabel = "Select", onCustom,
 }: PcOptionPickerProps) {
   const catalog = usePcCatalogAdapter();
   const searchRef = useRef<HTMLInputElement>(null);
@@ -86,18 +88,20 @@ export function PcOptionPicker({
           searchRef={searchRef}
           onPick={onPick}
           pickLabel={pickLabel}
+          onCustom={onCustom}
         />
       ) : <p role="status">Option lookup is not available here.</p>)}
     </Dialog>
   );
 }
 
-function PickerContent({ catalog, filter, searchRef, onPick, pickLabel }: {
+function PickerContent({ catalog, filter, searchRef, onPick, pickLabel, onCustom }: {
   catalog: PcCatalogAdapter;
   filter: PcOptionFilter;
   searchRef: RefObject<HTMLInputElement | null>;
   onPick: PcOptionPickerProps["onPick"];
   pickLabel: string;
+  onCustom?: PcOptionPickerProps["onCustom"];
 }) {
   const id = useId();
   const listId = `${id}-results`;
@@ -203,6 +207,14 @@ function PickerContent({ catalog, filter, searchRef, onPick, pickLabel }: {
           onKeyDown={handleSearchKey}
         />
       </div>
+      {onCustom && (
+        <div className={styles.custom}>
+          <Button size="sm" disabled={!q.trim()} onClick={() => onCustom(q.trim())}>
+            {q.trim() ? `Custom: “${q.trim()}”` : "Custom…"}
+          </Button>
+          {!q.trim() && <span className={fields.muted}>Type a name to use one that is not listed.</span>}
+        </div>
+      )}
       <div className={fields.libraryFilters}>
         {filter.kind === undefined && (
           <div className={fields.field}>

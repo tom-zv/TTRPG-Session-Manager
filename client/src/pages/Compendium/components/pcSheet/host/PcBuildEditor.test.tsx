@@ -258,7 +258,7 @@ test("anchored origin pickers hide irrelevant filters, ability cards show live m
   await waitFor(() => expect(bgPicker.getByRole("combobox", { name: "Search options" })).toHaveFocus());
   await bgPicker.findByRole("option", { name: /^Acolyte\b/ });
   await user.keyboard("{ArrowDown}{Enter}");
-  expect(await form.findByText("Acolyte")).toBeVisible();
+  expect(await form.findByRole("button", { name: "Choose background: Acolyte" })).toBeVisible();
   await waitFor(() => expect(backgroundTrigger).toHaveFocus());
 
   // Species picker sets catalogId and reveals the paired Choose lineage picker.

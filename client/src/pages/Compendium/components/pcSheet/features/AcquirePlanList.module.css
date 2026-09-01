@@ -1,0 +1,104 @@
+.plan {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+  min-width: 0;
+}
+.node {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  min-width: 0;
+  padding: var(--spacing-sm) var(--spacing-md);
+  border-radius: var(--radius-md);
+  background: var(--bg-secondary);
+}
+.node[data-depth="1"],
+.node[data-depth="2"] {
+  margin-inline-start: var(--spacing-md);
+}
+.nodeHeading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--spacing-xs) var(--spacing-sm);
+  margin: 0;
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+}
+.kind,
+.muted,
+.reason,
+.detail {
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-regular);
+}
+.reason {
+  color: var(--text-tertiary);
+}
+.group {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.groupHeading {
+  padding: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+}
+.lines {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr));
+  gap: 0 var(--spacing-md);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.line {
+  min-width: 0;
+}
+.lineLabel {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--spacing-xs);
+  min-height: var(--control-h-sm);
+  padding-block: var(--spacing-xs);
+}
+.lineLabel input {
+  flex: none;
+  margin-top: 0.15em;
+}
+.lineText {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.line[data-state="held"] .lineText > span:first-child {
+  color: var(--text-secondary);
+}
+.earlier > summary {
+  min-height: var(--control-h-sm);
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+.error {
+  margin: 0;
+  color: var(--danger-text);
+  font-size: var(--fs-xs);
+}
+
+@media (pointer: coarse) {
+  .lineLabel,
+  .earlier > summary {
+    min-height: var(--control-h-lg);
+    align-items: center;
+  }
+  .lineLabel input {
+    margin-top: 0;
+  }
+}

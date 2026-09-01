@@ -39,6 +39,16 @@ export type PcSpellSearch = {
   limit?: number;
 };
 
+/** Several options' details at once. */
+export type PcCatalogDetails = {
+  options: ReadonlyMap<number, PcCatalogOptionDetail>;
+  /** Options that cannot be read: hidden, removed or outside the campaign. */
+  failed: ReadonlySet<number>;
+  loading: boolean;
+  /** Reads every option again, e.g. after the server refused a line. */
+  refresh: () => void;
+};
+
 /**
  * The GM's lifecycle actions on a stored option: reset to official, duplicate, delete and campaign
  * placement. Every member rejects with the server's message on failure.
@@ -75,6 +85,11 @@ export type PcCatalogAdapter = {
   useSearch: (query: Omit<PcCatalogQuery, "campaignId">, options?: { enabled?: boolean }) => PcCatalogLoad<PcCatalogPage>;
   /** One option's detail; `null` reads nothing. */
   useDetail: (id: number | null) => PcCatalogLoad<PcCatalogOptionDetail>;
+  /**
+   * The details of `ids`, read fresh when the caller mounts or asks for an ID first: catalog edits in
+   * another browser are not pushed, and an acquire preview must match what the server will apply.
+   */
+  useDetails: (ids: readonly number[]) => PcCatalogDetails;
   useSpellSearch: (query: PcSpellSearch, options?: { enabled?: boolean }) => PcCatalogLoad<SpellSummary[]>;
   useSpellDetail: (id: number | null) => PcCatalogLoad<Spell>;
   /** GM: `POST /pc-options`. New rows start visible. */

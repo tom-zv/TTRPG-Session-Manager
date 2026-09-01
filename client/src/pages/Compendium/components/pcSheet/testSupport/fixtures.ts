@@ -10,7 +10,7 @@ import { initialPcPlayState, projectPcSheet, type PcSheetInput } from "shared/do
 export const ALL_PC_COMMANDS: PcSheetCommandKind[] = [
   "setHp", "setPrepared", "spendPool", "restorePool", "correctPool", "cast", "rest",
   "setTempHp", "setConditions", "setExhaustion", "setInspiration", "setXp", "addCoin", "spendCoin",
-  "consumeItem", "spendCharge", "setCharges", "endAttunement", "attune",
+  "consumeItem", "spendCharge", "setCharges", "endAttunement", "attune", "refreshOrigin",
 ];
 
 const LIVE_BLOCKED: PcSheetCommandKind[] = ["setHp", "setTempHp", "setConditions", "setExhaustion", "rest"];

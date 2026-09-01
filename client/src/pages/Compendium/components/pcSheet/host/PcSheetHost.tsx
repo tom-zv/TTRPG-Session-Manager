@@ -21,6 +21,7 @@ import { PcSheetFrame } from "../PcSheetFrame.js";
 import { CatalogSpellPreviews } from "../play/SpellActionPreview.js";
 import { SpellsTab } from "../spells/SpellsTab.js";
 import { usePcSheetLayout } from "../usePcSheetLayout.js";
+import { LevelUpButton } from "./LevelUpDialog.js";
 import { PcBuildEditor } from "./PcBuildEditor.js";
 import { useCompendiumPcCatalog } from "./compendiumBindings.js";
 import styles from "./PcSheetHost.module.css";
@@ -157,7 +158,7 @@ export function PcSheetHost(props: PcSheetHostProps) {
                       setSpellFocus(next === "spells" && focus && "spellKey" in focus ? focus : undefined);
                       onTabChange(next, focus);
                     }}
-                    headerAction={<>{inParty && <Badge tone="success">Party</Badge>}{headerAction}</>}
+                    headerAction={<>{inParty && <Badge tone="success">Party</Badge>}<LevelUpButton />{headerAction}</>}
                     notice={<>
                       {notice}
                       {onBuildSetup && <Button size="sm" disabled={!adapter.context.capabilities.editBuild} onClick={onBuildSetup}>Set up class, species and background</Button>}

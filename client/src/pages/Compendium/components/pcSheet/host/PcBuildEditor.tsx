@@ -4,6 +4,8 @@ import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type {
   PcAbility, PcBuild, PcBuildSave, PcClass, PcClassId, PcModifierInput, PcOrigin, PcPoolView, PcRank, PcSheet, PcSkill,
 } from "shared/DTO/pcSheets/types.js";
+import { detachRemovedClasses, withoutLostPoolLinks } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { PC_HIT_DICE } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { calculatePcSheet, PC_LIMITS, PC_SKILL_ABILITIES, validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import { ABILITY_KEYS, PLAYER_CHARACTER_LIMITS, PLAYER_CHARACTER_SIZES } from "shared/domain/encounters/dnd5e/playerCharacter.js";
@@ -15,9 +17,14 @@ import { clampNumber, formatNumberValue, parseNumber } from "src/components/Form
 import { useUnloadWarning } from "../../sheetEditor/DraftSlot.js";
 import { ConfirmPrompt } from "../../sheetEditor/SheetEditorToolbar.js";
 import { isBound, usePcSheetAdapter } from "../adapter.js";
+import { usePcCatalogAdapter } from "../catalogAdapter.js";
+import { changedAcquisitions, keepRules, lostRules, NO_ANSWERS, refusedLines, type AcquireAnswers } from "../features/acquireDraft.js";
+import { AcquirePlanList } from "../features/AcquirePlanList.js";
+import { useAcquirePreview } from "../features/useAcquirePreview.js";
 import type { PcOptionFilter } from "../features/OptionLibrary.js";
 import { PcOptionPicker } from "../features/PcOptionPicker.js";
-import { catalogOrigin, sameJson } from "../features/buildChanges.js";
+import { catalogOrigin, newLocalId, sameJson } from "../features/buildChanges.js";
+import { ClassRulesFields } from "./ClassRulesFields.js";
 import { MicroBadge } from "../ui/MicroBadge.js";
 import { SheetSection } from "../ui/SheetPrimitives.js";
 import styles from "./PcBuildEditor.module.css";
@@ -66,7 +73,6 @@ const ABILITIES: Record<PcAbility, string> = {
 
 const SKILLS = Object.keys(PC_SKILL_ABILITIES) as PcSkill[];
 const RANKS: Record<PcRank, string> = { none: "None", half: "Half", proficient: "Proficient", expertise: "Expertise" };
-const HIT_DICE: readonly PcClass["hitDie"][] = [6, 8, 10, 12];
 const titleCase = (name: string) => name[0].toUpperCase() + name.slice(1);
 const signed = (value: number) => value >= 0 ? `+${value}` : String(value);
 
@@ -166,9 +172,12 @@ type BuildFields = Pick<
   "startingClassId" | "species" | "lineage" | "background" | "advancement" | "progressionNotes" | "skills" | "saves"
 > & {
   basics: Record<Basic, string>;
-  classes: (Omit<PcClass, "level"> & { level: string })[];
+  /** A class's Hit Die stays unset until chosen when its option names none. */
+  classes: (Omit<PcClass, "level" | "hitDie"> & { level: string; hitDie?: PcClass["hitDie"] })[];
   abilityScores: Record<PcAbility, string>;
   training: Record<Training, string[]>;
+  /** Ticks and answers for what the new classes and origins add, so a conflict keeps them. */
+  acquire: AcquireAnswers;
 };
 
 function readBuildFields(sheet: PcSheet): BuildFields {
@@ -194,6 +203,7 @@ function readBuildFields(sheet: PcSheet): BuildFields {
     training: Object.fromEntries((Object.keys(TRAINING) as Training[]).map(key => [key, [...build.training[key]]])) as BuildFields["training"],
     skills: modifierFields(SKILLS, build.skills, calculated.skills),
     saves: modifierFields(ABILITY_KEYS, build.saves, calculated.saves),
+    acquire: NO_ANSWERS,
   };
 }
 
@@ -222,12 +232,15 @@ function mergeConflict(base: BuildFields, local: BuildFields, latest: BuildField
     training: mergeEntries(Object.keys(TRAINING) as Training[], key => TRAINING[key], base.training, local.training, latest.training),
     skills: mergeEntries(SKILLS, titleCase, base.skills, local.skills, latest.skills),
     saves: mergeEntries(ABILITY_KEYS, key => `${ABILITIES[key]} save`, base.saves, local.saves, latest.saves),
+    acquire: local.acquire,
   };
   return { fields, overlap };
 }
 
 function buildChange(base: PcSheet, fields: BuildFields): PcBuildSave {
-  const { basics, classes, abilityScores, training, ...build } = fields;
+  const { basics, classes, abilityScores, training } = fields;
+  const { startingClassId, species, lineage, background, advancement, progressionNotes, skills, saves } = fields;
+  const build = { startingClassId, species, lineage, background, advancement, progressionNotes, skills, saves };
   const { entity, armor } = basicsPatch(base, basics);
   return {
     expectedRevision: base.revisions.build,
@@ -235,7 +248,8 @@ function buildChange(base: PcSheet, fields: BuildFields): PcBuildSave {
       ...base.build,
       ...build,
       armor,
-      classes: classes.map(entry => ({ ...entry, level: Number(entry.level) })),
+      // An unset Hit Die is refused before saving; d8 only keeps the preview's numbers readable.
+      classes: classes.map(entry => ({ ...entry, level: Number(entry.level), hitDie: entry.hitDie ?? 8 })),
       training: Object.fromEntries((Object.keys(TRAINING) as Training[]).map(key =>
         [key, training[key].map(value => value.trim()).filter(Boolean)],
       )) as PcBuild["training"],
@@ -249,7 +263,7 @@ function buildChange(base: PcSheet, fields: BuildFields): PcBuildSave {
   };
 }
 
-type Picker = { label: string; filter: PcOptionFilter; onPick: (option: PcCatalogOptionDetail) => void };
+type Picker = { label: string; filter: PcOptionFilter; onPick: (option: PcCatalogOptionDetail) => void; onCustom: (name: string) => void };
 type Draft = { base: PcSheet; fields: BuildFields };
 
 function OriginPill({ label, pickLabel, clearLabel, origin, placeholder = "None selected", onPick, onClear }: {
@@ -423,6 +437,7 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange }: {
   onGuardedChange?: (guarded: boolean) => void;
 }) {
   const { sheet, context, saveBuild, refresh } = usePcSheetAdapter();
+  const catalog = usePcCatalogAdapter();
   const lineageId = useId();
   const notesId = useId();
   const advancementId = useId();
@@ -438,6 +453,7 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange }: {
   const [issues, setIssues] = useState<WriteIssue[]>([]);
   const [message, setMessage] = useState<{ text: string; failed?: boolean; alert?: boolean }>();
   const [overlap, setOverlap] = useState<string[]>([]);
+  const [refused, setRefused] = useState<Record<string, string>>({});
 
   const base = draft?.base ?? sheet;
   const baseline = readBuildFields(base);
@@ -512,12 +528,11 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange }: {
     [classes[index], classes[next]] = [classes[next], classes[index]];
     edit({ classes });
   };
-  const addClass = (option: PcCatalogOptionDetail) => {
-    const faces = option.metadata.hitDie?.faces;
-    const hitDie = faces === 6 || faces === 8 || faces === 10 || faces === 12 ? faces : 8;
-    const id = (crypto.randomUUID?.() ?? `class-${Date.now()}-${Math.random().toString(36).slice(2)}`) as PcClassId;
+  /** A catalog class takes its Hit Die from the option. A custom one starts with empty rules, so its name decides nothing. */
+  const addClass = (added: Pick<PcClass, "origin" | "rules"> & { hitDie?: PcClass["hitDie"] }) => {
+    const id = newLocalId("class") as PcClassId;
     edit({
-      classes: [...fields.classes, { id, origin: catalogOrigin(option), level: "1", hitDie }],
+      classes: [...fields.classes, { id, level: "1", ...added }],
       startingClassId: fields.startingClassId ?? fields.classes[0]?.id ?? id,
     });
   };
@@ -537,6 +552,14 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange }: {
       level: Number.isFinite(entry.level) ? Math.max(0, Math.trunc(entry.level)) : 0,
     })),
   };
+  // What removing or lowering a class leaves behind, as the server will settle it.
+  const settledBuild = withoutLostPoolLinks(base.build, detachRemovedClasses(base.build, previewBuild, base.entity));
+  const acquireItems = changedAcquisitions(base.build, settledBuild);
+  const { preview: acquirePreview, refresh: refreshCatalog } = useAcquirePreview(
+    catalog, { build: settledBuild, entity: previewEntity, previous: base.build }, acquireItems, fields.acquire,
+  );
+  const lost = acquireItems.length > 0 ? lostRules(base.entity, base.build, acquirePreview.build) : [];
+  const keptRules = lost.filter(rule => fields.acquire.ticks[`keep:${rule.label}`]);
   const preview = calculatePcSheet(previewEntity, previewBuild, sheet.play, sheet.inventory.items);
   const slots = preview.pools.filter(pool => pool.kind === "slot" || pool.kind === "pact");
   const isMulticlass = fields.classes.length > 1;
@@ -545,13 +568,25 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange }: {
 
   const save = async () => {
     if (saving.current || !context.capabilities.editBuild || !dirty || message?.failed) return;
-    const decoded = validatePcBuildSave(change);
+    const unset = fields.classes.findIndex(entry => entry.hitDie === undefined);
+    if (unset >= 0) {
+      setIssues([{ path: `classes.${unset}.hitDie`, message: `Choose a Hit Die for ${fields.classes[unset].origin.name}.` }]);
+      return;
+    }
+    if (acquirePreview.loading || acquirePreview.invalid) {
+      setIssues([{ path: "acquire", message: acquirePreview.loading ? "Still reading the Compendium." : "Finish or clear the half-answered choices." }]);
+      return;
+    }
+    const decoded = validatePcBuildSave({
+      ...change, build: keepRules(settledBuild, keptRules), ...(acquirePreview.requests.length > 0 ? { acquire: acquirePreview.requests } : {}),
+    });
     const invalid = decoded.ok
       ? validatePcBuild(decoded.value.build).map(issue => ({ path: issue.field, message: issue.message }))
       : decoded.issues;
     setIssues(invalid);
     setOverlap([]);
     setMessage(undefined);
+    setRefused({});
     if (!decoded.ok || invalid.length) return;
 
     setConfirmDiscard(false);
@@ -574,9 +609,17 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange }: {
           setMessage({ text: "The build changed elsewhere. Your edits are kept and other fields show the current build.", alert: true });
           break;
         }
-        case "invalid":
-          setIssues(outcome.issues);
+        case "invalid": {
+          // The Compendium changed since the preview was read: read it again and mark the refused lines.
+          const refusal = refusedLines(acquirePreview, outcome.issues);
+          if (Object.keys(refusal.lines).length > 0 || outcome.issues.some(issue => issue.path.startsWith("acquire."))) refreshCatalog();
+          setRefused(refusal.lines);
+          setIssues(outcome.issues.filter(issue => !/^acquire\.\d+\.keys\.\d+/.test(issue.path)));
+          if (Object.keys(refusal.lines).length > 0) {
+            setMessage({ text: "The Compendium changed since this preview. Check the marked lines and save again.", alert: true });
+          }
           break;
+        }
         case "failed":
           setMessage({ text: outcome.message, failed: true, alert: true });
           break;
@@ -752,14 +795,20 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange }: {
                           </div>
                           <div className={styles.inlineField}>
                             <span className={styles.inlineLabel}>HD</span>
-                            <select
-                              className={styles.hitDieSelect}
-                              aria-label={`${entry.origin.name} hit die`}
-                              value={entry.hitDie}
-                              onChange={event => editClass(entry.id, { hitDie: Number(event.target.value) as PcClass["hitDie"] })}
-                            >
-                              {HIT_DICE.map(faces => <option key={faces} value={faces}>d{faces}</option>)}
-                            </select>
+                            {entry.origin.catalogId !== undefined && entry.hitDie !== undefined ? (
+                              <span className={styles.hitDieValue} aria-label={`${entry.origin.name} hit die`}>d{entry.hitDie}</span>
+                            ) : (
+                              <select
+                                className={styles.hitDieSelect}
+                                aria-label={`${entry.origin.name} hit die`}
+                                aria-invalid={entry.hitDie === undefined || undefined}
+                                value={entry.hitDie ?? ""}
+                                onChange={event => editClass(entry.id, { hitDie: Number(event.target.value) as PcClass["hitDie"] })}
+                              >
+                                {entry.hitDie === undefined && <option value="" disabled>Choose…</option>}
+                                {PC_HIT_DICE.map(faces => <option key={faces} value={faces}>d{faces}</option>)}
+                              </select>
+                            )}
                           </div>
                         </div>
                         <div className={styles.classControls}>
@@ -803,6 +852,14 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange }: {
                           />
                         </div>
                       </div>
+                      {entry.origin.catalogId === undefined && (
+                        <ClassRulesFields
+                          className={entry.origin.name}
+                          rules={entry.rules}
+                          disabled={pending}
+                          onChange={rules => editClass(entry.id, { rules })}
+                        />
+                      )}
                       <div className={styles.subclassRow}>
                         <OriginPill
                           label="Subclass"
@@ -814,6 +871,7 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange }: {
                             label: `Choose ${entry.origin.name} subclass`,
                             filter: { kind: "subclass", parentId: entry.origin.catalogId },
                             onPick: option => editClass(entry.id, { subclass: catalogOrigin(option) }),
+                            onCustom: name => editClass(entry.id, { subclass: { name } }),
                           })}
                           onClear={() => editClass(entry.id, { subclass: undefined })}
                         />
@@ -831,7 +889,8 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange }: {
               onClick={event => openPicker(event.currentTarget, {
                 label: "Add class",
                 filter: { kind: "class" },
-                onPick: addClass,
+                onPick: option => addClass({ origin: catalogOrigin(option), hitDie: option.metadata.hitDie?.faces }),
+                onCustom: name => addClass({ origin: { name }, rules: {} }),
               })}
             >
               Add class
@@ -849,6 +908,7 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange }: {
                     label: "Choose species",
                     filter: { kind: "species" },
                     onPick: option => edit({ species: catalogOrigin(option), lineage: undefined }),
+                    onCustom: name => edit({ species: { name }, lineage: undefined }),
                   })}
                 />
                 <div className={styles.originField}>
@@ -871,6 +931,7 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange }: {
                           label: "Choose lineage",
                           filter: { kind: "lineage", parentId: fields.species?.catalogId },
                           onPick: option => edit({ lineage: option.name }),
+                          onCustom: name => edit({ lineage: name }),
                         })}
                       >
                         Choose lineage
@@ -889,6 +950,7 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange }: {
                     label: "Choose background",
                     filter: { kind: "background" },
                     onPick: option => edit({ background: catalogOrigin(option) }),
+                    onCustom: name => edit({ background: { name } }),
                   })}
                 />
                 <div className={styles.originField}>
@@ -923,6 +985,37 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange }: {
               />
             </div>
           </SheetSection>
+
+          {(acquireItems.length > 0 || lost.length > 0) && (
+            <SheetSection title="This adds" aside={<span className={styles.muted}>Saved with the build</span>}>
+              <div className={styles.acquirePanel}>
+                {lost.length > 0 && (
+                  <div className={styles.lostRules} role="group" aria-label="Rules the Compendium's class does not have">
+                    {lost.map(rule => (
+                      <label key={rule.label} className={styles.checkRow}>
+                        <input
+                          type="checkbox"
+                          checked={fields.acquire.ticks[`keep:${rule.label}`] ?? false}
+                          onChange={event => edit({ acquire: { ...fields.acquire, ticks: { ...fields.acquire.ticks, [`keep:${rule.label}`]: event.target.checked } } })}
+                        />
+                        <span>
+                          {rule.label} came from the class's name and the Compendium's rules do not include it, so it goes.
+                          Tick to keep it as your own {rule.poolId ? "counter" : "setting"}.
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+                )}
+                <AcquirePlanList
+                  preview={acquirePreview}
+                  answers={fields.acquire}
+                  onAnswers={acquire => edit({ acquire })}
+                  refused={refused}
+                  disabled={pending}
+                />
+              </div>
+            </SheetSection>
+          )}
 
           <SheetSection
             title="Ability scores"
@@ -1052,6 +1145,10 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange }: {
           picker?.onPick(option);
           setPicker(null);
         }}
+        onCustom={picker ? name => {
+          picker.onCustom(name);
+          setPicker(null);
+        } : undefined}
       />
     </>
   );
