@@ -1,0 +1,235 @@
+/* The Class table: GM authoring, desktop only. Wide tables scroll inside their own box. */
+
+.root {
+  display: grid;
+  gap: var(--spacing-sm);
+  min-width: 0;
+}
+
+.hint {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  text-align: start;
+}
+
+.error {
+  margin: 0;
+  color: var(--danger-text);
+  font-size: var(--fs-sm);
+}
+
+.scroll {
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.table caption {
+  padding-bottom: var(--spacing-xs);
+}
+
+.table th,
+.table td {
+  padding: var(--spacing-xs) var(--spacing-sm);
+  border-bottom: 1px solid var(--border-color);
+  text-align: start;
+  vertical-align: top;
+}
+
+.table thead th {
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+  white-space: nowrap;
+}
+
+.table tbody th {
+  white-space: nowrap;
+}
+
+.value {
+  color: var(--text-secondary);
+  text-align: center;
+  white-space: nowrap;
+}
+
+.table thead th:nth-child(n + 4) {
+  text-align: center;
+}
+
+.subclassRow {
+  background: var(--bg-secondary);
+}
+
+.subclassMark {
+  display: block;
+  color: var(--accent-text);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-medium);
+}
+
+.features {
+  min-width: 18rem;
+}
+
+.features:global(.drop-target.active),
+.feature:global(.drop-target.active) {
+  outline: 2px dashed var(--accent-primary);
+  outline-offset: -2px;
+}
+
+.featureList {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.feature {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-xs);
+  min-width: 0;
+  border-radius: var(--radius-sm);
+}
+
+.grip {
+  color: var(--text-tertiary);
+  cursor: grab;
+}
+
+.featureName {
+  font-weight: var(--fw-medium);
+}
+
+.level {
+  width: 3rem;
+}
+
+.featureActions {
+  display: inline-flex;
+  gap: 2px;
+  margin-inline-start: auto;
+}
+
+.add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--spacing-xs) var(--spacing-sm);
+}
+
+.add > label {
+  align-self: center;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
+.inlineForm {
+  display: grid;
+  grid-template-columns: 5rem minmax(0, 32rem);
+  gap: var(--spacing-xs) var(--spacing-sm);
+  align-items: baseline;
+  padding: var(--spacing-sm);
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+}
+
+.inlineForm > label {
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
+.inlineForm > .error,
+.formActions {
+  grid-column: 2;
+}
+
+.levelInput {
+  width: 4rem;
+}
+
+.formActions {
+  display: flex;
+  gap: var(--spacing-xs);
+}
+
+.created {
+  display: grid;
+  justify-items: start;
+  gap: var(--spacing-xs);
+  padding: var(--spacing-sm);
+  border-left: 3px solid var(--accent-warning);
+  background: var(--bg-secondary);
+}
+
+.created > p {
+  margin: 0;
+}
+
+.created[role="status"] {
+  border-left-color: var(--accent-info);
+}
+
+/* The Spell list tab. */
+
+.spellList {
+  display: grid;
+  gap: var(--spacing-sm);
+  min-width: 0;
+}
+
+.spellTools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-xs) var(--spacing-sm);
+}
+
+.counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-xs) var(--spacing-md);
+  margin: 0;
+  padding: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  list-style: none;
+}
+
+.spells {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.spell {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  padding: 2px var(--spacing-xs);
+  border-radius: var(--radius-sm);
+}
+
+.spell:hover {
+  background: var(--bg-secondary);
+}
+
+.spellMeta {
+  color: var(--text-tertiary);
+  font-size: var(--fs-sm);
+}
+
+.spell > :last-child {
+  margin-inline-start: auto;
+}

@@ -28,6 +28,9 @@ async function requestJson<T>(url: string, failure: string, init: RequestInit = 
   return response.json() as Promise<T>;
 }
 
+/** Each spell's list change still in flight in this tab; the next one for that spell waits for it. */
+const listChanges = new Map<number, Promise<unknown>>();
+
 export const SpellApi = {
   /** Every spell available to this viewer in the campaign, as a summary; the browser filters on the client. */
   async getIndex(campaignId: number | null, signal?: AbortSignal): Promise<SpellSummary[]> {
@@ -65,6 +68,32 @@ export const SpellApi = {
       method: "PUT",
       body: JSON.stringify(lists),
     });
+  },
+
+  /** GM only: the spells on a class's or subclass's list, as summaries. */
+  async getListSpells(optionId: number, campaignId: number | null, signal?: AbortSignal): Promise<SpellSummary[]> {
+    const query = new URLSearchParams({ listOptionId: String(optionId), ...(campaignId === null ? {} : { campaignId: String(campaignId) }) });
+    const data = await requestJson<{ spells: SpellSummary[] }>(`${BASE}?${query}`, "Failed to load the spell list", { signal });
+    return data.spells;
+  },
+
+  /**
+   * GM only: puts the spell on these classes' lists and takes it off those, keeping its other lists.
+   * The endpoint replaces the lists, so each change reads them just before writing, and changes to
+   * one spell run one after another in this tab: two quick changes never drop each other.
+   */
+  changeLists(id: number, { add = [], remove = [] }: { add?: number[]; remove?: number[] }, campaignId: number | null): Promise<SpellLists> {
+    const run = (listChanges.get(id) ?? Promise.resolve()).catch(() => undefined).then(async () => {
+      const { optionIds } = await SpellApi.getLists(id, campaignId);
+      const kept = optionIds.filter(optionId => !remove.includes(optionId));
+      return SpellApi.setLists(id, { optionIds: [...kept, ...add.filter(optionId => !kept.includes(optionId))] }, campaignId);
+    });
+    listChanges.set(id, run);
+    const settle = () => {
+      if (listChanges.get(id) === run) listChanges.delete(id);
+    };
+    run.then(settle, settle);
+    return run;
   },
 
   /** Created in `campaignId`, in the campaigns `placement` lists (or every one); answered as that campaign sees it. */

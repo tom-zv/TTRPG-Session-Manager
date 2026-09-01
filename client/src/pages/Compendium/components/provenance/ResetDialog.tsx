@@ -1,6 +1,7 @@
-import React from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import Dialog from "src/components/Dialog/Dialog.js";
+import { usePcCatalogAdapter, type PcCatalogAdapter } from "../pcSheet/catalogAdapter.js";
 import { diffFields, type FieldChange } from "./diffFields.js";
 import { useAsyncAction } from "./useAsyncAction.js";
 import browserStyles from "../browser/Browser.module.css";
@@ -53,6 +54,15 @@ const DiffTable: React.FC<{ changes: FieldChange[] }> = ({ changes }) => (
   </div>
 );
 
+/** Reads one linked option for its name. A hook per option, so each is its own component. */
+const OptionNameRead: React.FC<{ catalog: PcCatalogAdapter; id: number; onName: (id: number, name: string) => void }> = ({ catalog, id, onName }) => {
+  const name = catalog.useDetail(id).data?.name;
+  useEffect(() => {
+    if (name !== undefined) onName(id, name);
+  }, [id, name, onName]);
+  return null;
+};
+
 /**
  * "Reset to official": reads the stored official version, lists the fields that would change side
  * by side, and restores it on confirm. A failed reset keeps the dialog open with the error.
@@ -63,13 +73,25 @@ export const ResetDialog: React.FC<ResetDialogProps> = ({
   // Always read now: an import since the last look may have changed the official version.
   const official = useQuery({ queryKey: officialKey, queryFn: loadOfficial, gcTime: 0, staleTime: 0, retry: false });
   const action = useAsyncAction();
-  const changes = official.data === undefined ? [] : diffFields(current, official.data, { optionalKeys });
+  // An option's changed links name the options they point at, read through the catalog where there is one.
+  const catalog = usePcCatalogAdapter();
+  const [names, setNames] = useState<Readonly<Record<number, string>>>({});
+  const remember = useCallback((id: number, name: string) => setNames(known => known[id] === name ? known : { ...known, [id]: name }), []);
+  const unnamed = new Set<number>();
+  const changes = official.data === undefined ? [] : diffFields(current, official.data, {
+    optionalKeys,
+    optionName: id => {
+      if (names[id] === undefined) unnamed.add(id);
+      return names[id];
+    },
+  });
   const confirm = async () => {
     const result = await action.run(reset);
     if (result.ok) onReset(result.answer);
   };
   return (
     <Dialog isOpen onClose={onClose} title={`Reset ${name} to official?`}>
+      {catalog && [...unnamed].map(id => <OptionNameRead key={id} catalog={catalog} id={id} onName={remember} />)}
       <div className={styles.dialog}>
         <p>
           This {noun} goes back to the official version. Its campaigns, visibility and the links other records

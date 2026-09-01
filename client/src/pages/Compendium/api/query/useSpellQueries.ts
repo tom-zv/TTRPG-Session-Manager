@@ -1,7 +1,9 @@
 import { useContext } from "react";
 import { queryOptions, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { CompendiumCampaigns, CompendiumPlacement } from "shared/domain/compendiumScope.js";
-import type { Spell, SpellUsageScope, SpellDuplicateInput, SpellWriteResult, SpellInput, SpellVisibilityInput } from "shared/domain/dnd5e/spell.js";
+import type {
+  Spell, SpellUsageScope, SpellDuplicateInput, SpellSummary, SpellWriteResult, SpellInput, SpellVisibilityInput,
+} from "shared/domain/dnd5e/spell.js";
 import { ReferenceVisit, type ReferenceVisitKey } from "../../hooks/ReferenceVisit.js";
 import { useItemViewer } from "../../hooks/useItemViewer.js";
 import { SpellApi } from "../spellApi.js";
@@ -202,16 +204,53 @@ export function useDuplicateSpell() {
   });
 }
 
-/** Puts the spell on one more class's list. The write replaces the lists, so they are read just before it. */
+/** Puts the spell on one more class's list (see `SpellApi.changeLists`). */
 export function useAddSpellToList() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({ id, optionId, scope }: SpellWrite & { optionId: number }) => {
-      const { optionIds } = await SpellApi.getLists(id, scope.viewer.campaignId);
-      return SpellApi.setLists(id, { optionIds: [...optionIds, optionId] }, scope.viewer.campaignId);
+    mutationFn: ({ id, optionId, scope }: SpellWrite & { optionId: number }) => SpellApi.changeLists(id, { add: [optionId] }, scope.viewer.campaignId),
+    onSuccess: () => refreshListReads(queryClient),
+  });
+}
+
+/** A class's or subclass's spell list, read for the GM. */
+const spellListKey = (viewer: ItemViewer, optionId: number) => [...SPELL_KEYS.viewer(viewer), "list", optionId] as const;
+
+/**
+ * Spell reads carry their class names, class reads their lists, sheets the classes' spells, and
+ * "Used by" the lists a spell is on.
+ */
+function refreshListReads(queryClient: QueryClient): Promise<unknown> {
+  refreshUsage(queryClient);
+  return Promise.all([SPELL_KEYS.all, PC_CATALOG_KEYS.all, PC_SHEET_KEYS.all].map(queryKey => queryClient.invalidateQueries({ queryKey })));
+}
+
+/** GM only: the spells on a class's or subclass's list. */
+export function useSpellList(optionId: number | null) {
+  const viewer = useItemViewer();
+  return useQuery({
+    queryKey: viewer && optionId !== null ? spellListKey(viewer, optionId) : SPELL_KEYS.none(),
+    queryFn: ({ signal }) => SpellApi.getListSpells(optionId ?? 0, viewer?.campaignId ?? null, signal),
+    staleTime: SPELL_STALE_TIME,
+    enabled: optionId !== null && viewer?.isGm === true,
+  });
+}
+
+/**
+ * Adds a spell to a class's or subclass's list, or takes it off. The list shows the answer at once;
+ * the other reads that show lists are refreshed.
+ */
+export function useChangeSpellList() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ spell, optionId, change, scope }: { spell: SpellSummary; optionId: number; change: "add" | "remove"; scope: SpellMutationScope }) =>
+      SpellApi.changeLists(spell.id, change === "add" ? { add: [optionId] } : { remove: [optionId] }, scope.viewer.campaignId),
+    onSuccess: ({ optionIds }, { spell, optionId, scope }) => {
+      const listed = optionIds.includes(optionId);
+      queryClient.setQueryData<SpellSummary[]>(spellListKey(scope.viewer, optionId), spells => spells && (listed
+        ? spells.some(entry => entry.id === spell.id) ? spells : [...spells, spell]
+        : spells.filter(entry => entry.id !== spell.id)));
+      return refreshListReads(queryClient);
     },
-    // Spell reads carry the class names, and class reads their lists.
-    onSuccess: () => Promise.all([SPELL_KEYS.all, PC_CATALOG_KEYS.all, PC_SHEET_KEYS.all].map(
-      queryKey => queryClient.invalidateQueries({ queryKey }))),
   });
 }

@@ -125,6 +125,20 @@ describe("Option editor", () => {
     expect(table.getByRole("textbox", { name: "Cantrips, level 20" })).toHaveValue("3");
   });
 
+  test("11-R7: an unchanged draft follows a newer stored option, and a changed one keeps the GM's edits", async () => {
+    const authoring = runeWarden();
+    const { catalog, user } = await open(`/compendium?option=${WARDEN}&edit=1`, { options: [...catalogOptions(), { ...stored(authoring), revision: 1 }] });
+    // A spell rename elsewhere repaired the option's text, so its revision rose.
+    const repaired = (name: string, revision: number) => catalog.update(rows => rows.map(row => row.id === WARDEN
+      ? { ...row, revision, authoring: { ...authoring, sections: [{ text: `A warden of {@spell ${name}|XPHB}.` }, ...authoring.sections.slice(1)] } } : row));
+    repaired("Aegis", 2);
+    await waitFor(() => expect(field("Section 1 text")).toHaveValue("A warden of {@spell Aegis|XPHB}."));
+    await retype(user, field("Name"), "Glyph Warden");
+    repaired("Bulwark", 3);
+    expect(field("Section 1 text")).toHaveValue("A warden of {@spell Aegis|XPHB}.");
+    expect(field("Name")).toHaveValue("Glyph Warden");
+  });
+
   test("Undo restores a removed choice", async () => {
     const { user } = await open(`/compendium?option=${WARDEN}&edit=1`);
     await user.click(screen.getByRole("button", { name: "Remove choice Oath" }));
@@ -224,6 +238,22 @@ describe("Option editor", () => {
     await waitFor(() => expect(screen.queryByRole("region", { name: "Unsaved changes" })).not.toBeInTheDocument());
     expect(screen.getByRole("article", { name: "Fighter" })).toBeInTheDocument();
     expect(url()).toBe(`?option=${CATALOG_IDS.fighter}`);
+  });
+
+  test("the reset diff names the linked options that differ", async () => {
+    const authoring = runeWarden();
+    const { user } = await open(`/compendium?option=${WARDEN}&edit=1`, {}, authoring, {
+      officialKey: id => ["official", id], reset: async () => stored(authoring), duplicate: async () => stored(authoring), remove: async () => {},
+      campaigns: async () => null, setCampaigns: async () => ({ inCampaign: true }),
+      // The official version links Magic Initiate (Wizard) where the edited one links Agonizing Blast.
+      official: async () => ({ ...authoring, references: authoring.references.map(reference => reference.optionId === CATALOG_IDS.agonizingBlast
+        ? { ...reference, optionId: CATALOG_IDS.initiateWizard } : reference) }),
+    });
+    await user.click(screen.getByRole("button", { name: "Actions for Rune Warden" }));
+    await user.click(screen.getByRole("menuitem", { name: /Reset/ }));
+    const diff = within(await screen.findByRole("table"));
+    expect(await diff.findByText("feature: Agonizing Blast")).toBeInTheDocument();
+    expect(await diff.findByText("feature: Magic Initiate (Wizard)")).toBeInTheDocument();
   });
 
   test("a save and a reset that rename the option say what they repaired, above the page that lists its uses", async () => {
