@@ -298,7 +298,8 @@ function SourceBlock({ source, spells, layout, view, sort, collapsedLevels, onTo
   const ability = sample?.ability ?? source.ability;
   const preparation = sheet.calculated.spellPreparation.find(entry => entry.sourceId === source.id);
   const preparable = all.some(spell => spell.canPrepare);
-  const limitText = preparation ? `${preparation.count}${preparation.limit !== undefined ? ` / ${preparation.limit}` : ""} prepared` : "";
+  const limitText = preparation
+    ? `${preparation.count}${preparation.limit !== undefined ? ` / ${preparation.limit}` : ""} ${preparation.known ? "known" : "prepared"}` : "";
   const full = preparation?.limit !== undefined && preparation.count >= preparation.limit;
   const comparator = compareSpells(sort);
 

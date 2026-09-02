@@ -48,10 +48,10 @@ function Paragraph({ text, linked }: { text: string; linked: boolean }) {
 
 /**
  * The body shared by the Play preview and step 09's Features detail: uses, choices and full text.
- * Only the full detail links what its text mentions: the short one is itself a preview.
+ * The full detail and the Features tab's peek link what the text mentions; Play's short preview does not.
  */
-export function FeatureDetail({ feature, configureUses, editChoices, full = false }: {
-  feature: PcFeature; configureUses?: ReactNode; editChoices?: ReactNode; full?: boolean;
+export function FeatureDetail({ feature, configureUses, editChoices, full = false, linked = full }: {
+  feature: PcFeature; configureUses?: ReactNode; editChoices?: ReactNode; full?: boolean; linked?: boolean;
 }) {
   const { sheet } = usePcSheetAdapter();
   const pools = (feature.poolIds ?? []).flatMap(id => sheet.calculated.pools.filter(pool => pool.id === id));
@@ -66,12 +66,12 @@ export function FeatureDetail({ feature, configureUses, editChoices, full = fals
       {choice.selections.map(selection => (
         <li key={selection.key}>
           {selection.label}
-          {selection.paragraphs?.map((text, index) => <Paragraph key={index} text={text} linked={full} />)}
+          {selection.paragraphs?.map((text, index) => <Paragraph key={index} text={text} linked={linked} />)}
         </li>
       ))}
     </ul>
   ));
-  const rules = feature.paragraphs.map((text, index) => <Paragraph key={index} text={text} linked={full} />);
+  const rules = feature.paragraphs.map((text, index) => <Paragraph key={index} text={text} linked={linked} />);
 
   return (
     <div className={full ? styles.fullFeatureDetail : styles.featureDetail}>

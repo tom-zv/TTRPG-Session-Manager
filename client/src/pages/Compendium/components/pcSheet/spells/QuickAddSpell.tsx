@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { MdAdd } from "react-icons/md";
-import type { PcSpell, PcSpellId, PcSpellSource } from "shared/DTO/pcSheets/types.js";
+import type { PcClass, PcSpell, PcSpellId, PcSpellSource } from "shared/DTO/pcSheets/types.js";
 import { SPELL_SCHOOLS, type SpellSchool, type SpellSummary } from "shared/domain/dnd5e/spell.js";
 import { Button } from "src/components/Button/Button.js";
 import { Popover } from "src/components/Popover/Popover.js";
@@ -17,12 +17,26 @@ const LEVELS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] as const;
 
 const capitalize = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
 
-/** Smart availability default for a source: cantrips are known; spellbook/preparable sources prepare leveled spells. */
-function defaultSpellMode(source: PcSpellSource, level: number): { availability: PcSpell["availability"]; inSpellbook?: true } {
+type ClassPreparation = NonNullable<NonNullable<PcClass["rules"]>["spellcasting"]>["preparation"];
+
+/** How the class a source follows readies its spells, read as the sheet's casting rules read it. */
+function classPreparation(entry: PcClass | undefined): ClassPreparation | undefined {
+  const { spellcasting, subclassSpellcasting } = entry?.rules ?? {};
+  const rules = spellcasting && spellcasting.progression !== "none" ? spellcasting : subclassSpellcasting ?? spellcasting;
+  return rules?.preparation;
+}
+
+/**
+ * Smart availability default for a source: cantrips are known; spellbook/preparable sources prepare leveled
+ * spells, and so does a source whose class prepares, even before it holds a spell.
+ */
+function defaultSpellMode(source: PcSpellSource, level: number, preparation: ClassPreparation | undefined): { availability: PcSpell["availability"]; inSpellbook?: true } {
   if (level === 0) return { availability: "learned" };
   const usesSpellbook = source.ritualFromSpellbook === true || source.spells.some(spell => spell.inSpellbook);
   if (usesSpellbook) return { availability: "preparable", inSpellbook: true };
-  const prepares = source.preparedLimit !== undefined || source.spells.some(spell => spell.availability === "preparable");
+  if (preparation === "known") return { availability: "learned" };
+  const prepares = preparation === "prepared" || source.preparedLimit !== undefined
+    || source.spells.some(spell => spell.availability === "preparable");
   if (prepares) return { availability: "preparable" };
   return { availability: "learned" };
 }
@@ -39,8 +53,12 @@ type QuickAddSpellProps = {
  * one build write with source-appropriate defaults.
  */
 export function QuickAddSpell({ source, onOpenEditor }: QuickAddSpellProps) {
-  const { context } = usePcSheetAdapter();
+  const { context, sheet } = usePcSheetAdapter();
   const catalog = usePcCatalogAdapter();
+  // A class's own spells come from its list unless the player asks for every spell.
+  const sourceClass = source.classId === undefined ? undefined : sheet.build.classes.find(entry => entry.id === source.classId);
+  const listOptionId = sourceClass?.origin.catalogId;
+  const [allSpells, setAllSpells] = useState(false);
   const save = useBuildSave();
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
@@ -61,7 +79,10 @@ export function QuickAddSpell({ source, onOpenEditor }: QuickAddSpellProps) {
 
   const searchLevels = useMemo(() => (levelFilter === "" ? undefined : [Number(levelFilter)]), [levelFilter]);
   const search = catalog?.useSpellSearch(
-    { q: q.trim(), ...(searchLevels ? { levels: searchLevels } : {}), limit: schoolFilter ? 50 : 25 },
+    {
+      q: q.trim(), ...(searchLevels ? { levels: searchLevels } : {}), limit: schoolFilter ? 50 : 25,
+      ...(listOptionId !== undefined && !allSpells ? { listOptionId } : {}),
+    },
     { enabled: !!catalog && open },
   );
   const pickedDetail = catalog?.useSpellDetail(pendingPick?.id ?? null);
@@ -90,7 +111,7 @@ export function QuickAddSpell({ source, onOpenEditor }: QuickAddSpellProps) {
     committingRef.current = pendingPick.id;
     const summary = pendingPick;
     const detail = pickedDetail.data;
-    const defaults = defaultSpellMode(source, summary.level);
+    const defaults = defaultSpellMode(source, summary.level, classPreparation(sourceClass));
     const chosenAvailability = summary.level === 0 ? "learned" : availability === "auto" ? defaults.availability : availability;
     const inSpellbook = summary.level > 0 && chosenAvailability === "preparable" && defaults.inSpellbook ? true : undefined;
     const feature: PcSpell = {
@@ -119,7 +140,7 @@ export function QuickAddSpell({ source, onOpenEditor }: QuickAddSpellProps) {
         inputRef.current?.focus();
       }
     });
-  }, [availability, pendingPick, pickedDetail, save, source]);
+  }, [availability, pendingPick, pickedDetail, save, source, sourceClass]);
 
   if (!context.capabilities.editBuild || !catalog) return null;
 
@@ -224,6 +245,12 @@ export function QuickAddSpell({ source, onOpenEditor }: QuickAddSpellProps) {
                   <option key={school} value={school}>{capitalize(school)}</option>
                 ))}
               </select>
+              {listOptionId !== undefined && (
+                <label className={styles.allSpells}>
+                  <input type="checkbox" checked={allSpells} onChange={event => { setAllSpells(event.target.checked); setActiveIndex(0); }} />
+                  All spells
+                </label>
+              )}
             </div>
           </div>
           <div ref={listRef} id={listId} role="listbox" aria-label="Catalog spells" className={styles.list}>

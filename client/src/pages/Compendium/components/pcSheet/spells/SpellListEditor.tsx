@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { MdAdd, MdDeleteOutline, MdEdit } from "react-icons/md";
-import type { PcAbility, PcSpell, PcSpellId, PcSpellSource, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
+import type { PcAbility, PcClassId, PcSpell, PcSpellId, PcSpellSource, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import type { Spell, SpellSummary } from "shared/domain/dnd5e/spell.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { Button } from "src/components/Button/Button.js";
@@ -227,11 +227,20 @@ const spellOptionLabel = (spell: SpellSummary) =>
  * Quick search over the visible catalog spells, through the catalog seam (never the global spell
  * index, so a spell hidden from this viewer is not offered). Picking one fills the draft.
  */
-function CatalogSpellLookup({ onChoose, focusOnMount }: { onChoose: (spell: SpellSummary) => void; focusOnMount?: boolean }) {
+function CatalogSpellLookup({ onChoose, focusOnMount, listOptionId }: {
+  onChoose: (spell: SpellSummary) => void;
+  focusOnMount?: boolean;
+  /** The class list the search starts on, with "All spells" to leave it. */
+  listOptionId?: number;
+}) {
   const catalog = usePcCatalogAdapter();
   const [q, setQ] = useState("");
+  const [allSpells, setAllSpells] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
-  const result = catalog?.useSpellSearch({ q: q.trim(), limit: 10 }, { enabled: !!catalog && q.trim().length > 0 });
+  const result = catalog?.useSpellSearch(
+    { q: q.trim(), limit: 10, ...(listOptionId !== undefined && !allSpells ? { listOptionId } : {}) },
+    { enabled: !!catalog && q.trim().length > 0 },
+  );
   useEffect(() => {
     if (focusOnMount) inputRef.current?.focus();
   }, [focusOnMount]);
@@ -254,6 +263,12 @@ function CatalogSpellLookup({ onChoose, focusOnMount }: { onChoose: (spell: Spel
           setQ("");
         }}
       />
+      {listOptionId !== undefined && (
+        <label className={styles.inlineCheck}>
+          <input type="checkbox" checked={allSpells} onChange={event => setAllSpells(event.target.checked)} />
+          All spells, not only the class's list
+        </label>
+      )}
       {q.trim() && result.status === "error" && <p className={styles.error}>Could not search spells. <button type="button" className={styles.linkButton} onClick={result.retry}>Retry</button></p>}
       {q.trim() && result.status === "ready" && spells.length === 0 && <p className={styles.muted}>No visible spell matches. Switch to Custom to add a homebrew spell.</p>}
     </div>
@@ -393,7 +408,7 @@ export function SpellListEditor({ onClose }: { onClose: () => void }) {
   const { sheet } = usePcSheetAdapter();
   const catalog = usePcCatalogAdapter();
   const save = useBuildSave();
-  const ids = { customName: useId(), customAbility: useId() };
+  const ids = { customName: useId(), customAbility: useId(), customClass: useId() };
   const saveRef = useRef<HTMLButtonElement>(null);
   const [base, setBase] = useState(() => ({ revision: sheet.revisions.build, sources: sheet.build.spellSources }));
   const [sources, setSources] = useState<PcSpellSource[]>(() => sheet.build.spellSources);
@@ -403,6 +418,10 @@ export function SpellListEditor({ onClose }: { onClose: () => void }) {
   const [addPanel, setAddPanel] = useState<AddPanelState | null>(null);
   const [customName, setCustomName] = useState("");
   const [customAbility, setCustomAbility] = useState<PcAbility>("int");
+  /** A new source for a class casts with the class's ability and slots (design §6). */
+  const [customClassId, setCustomClassId] = useState<PcClassId | "">("");
+  const classListOf = (classId: PcClassId | undefined) =>
+    classId === undefined ? undefined : sheet.build.classes.find(entry => entry.id === classId)?.origin.catalogId;
   const [adding, setAdding] = useState<SpellDraft>(emptyDraft);
   const [editing, setEditing] = useState<InlineEdit | null>(null);
   const [filterQuery, setFilterQuery] = useState("");
@@ -494,7 +513,10 @@ export function SpellListEditor({ onClose }: { onClose: () => void }) {
         setError("Name the custom source.");
         return;
       }
-      const source: PcSpellSource = { id: newLocalId("source") as PcSpellSourceId, origin: { name: customName.trim() }, ability: customAbility, spells: [spell] };
+      const source: PcSpellSource = {
+        id: newLocalId("source") as PcSpellSourceId, origin: { name: customName.trim() },
+        ...(customClassId ? { classId: customClassId } : { ability: customAbility }), spells: [spell],
+      };
       setSources([...sources, source]);
       setAddPanel({ target: source.id, mode: addPanel.mode });
       setCustomName("");
@@ -581,6 +603,8 @@ export function SpellListEditor({ onClose }: { onClose: () => void }) {
         <>
           <CatalogSpellLookup
             focusOnMount={addPanel?.target !== CUSTOM_SOURCE}
+            listOptionId={classListOf(addPanel?.target === CUSTOM_SOURCE
+              ? customClassId || undefined : sources.find(source => source.id === addPanel?.target)?.classId)}
             onChoose={spell => setAdding({
               ...adding,
               name: spell.name,
@@ -647,12 +671,23 @@ export function SpellListEditor({ onClose }: { onClose: () => void }) {
               <label htmlFor={ids.customName}>Custom source name</label>
               <input id={ids.customName} value={customName} onChange={event => setCustomName(event.target.value)} />
             </div>
-            <div className={`${styles.field} ${styles.narrowField}`}>
-              <label htmlFor={ids.customAbility}>Casting ability</label>
-              <select id={ids.customAbility} value={customAbility} onChange={event => setCustomAbility(event.target.value as PcAbility)}>
-                {ABILITIES.map(entry => <option key={entry} value={entry}>{entry.toUpperCase()}</option>)}
-              </select>
-            </div>
+            {sheet.build.classes.length > 0 && (
+              <div className={styles.field}>
+                <label htmlFor={ids.customClass}>For class</label>
+                <select id={ids.customClass} value={customClassId} onChange={event => setCustomClassId(event.target.value as PcClassId | "")}>
+                  <option value="">None</option>
+                  {sheet.build.classes.map(entry => <option key={entry.id} value={entry.id}>{entry.origin.name}</option>)}
+                </select>
+              </div>
+            )}
+            {!customClassId && (
+              <div className={`${styles.field} ${styles.narrowField}`}>
+                <label htmlFor={ids.customAbility}>Casting ability</label>
+                <select id={ids.customAbility} value={customAbility} onChange={event => setCustomAbility(event.target.value as PcAbility)}>
+                  {ABILITIES.map(entry => <option key={entry} value={entry}>{entry.toUpperCase()}</option>)}
+                </select>
+              </div>
+            )}
           </div>
         ))}
         {sources.map(source => {

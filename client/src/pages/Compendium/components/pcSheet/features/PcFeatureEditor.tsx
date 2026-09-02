@@ -12,7 +12,7 @@ import {
 } from "./buildChanges.js";
 import { ChoiceFields, choicesFromDrafts, draftsFromChoices, type ChoiceDrafts } from "./ChoiceFields.js";
 import { FeatureEditor, filledSections, useDiscard } from "./FeatureEditor.js";
-import { applyUses, featureManualPools, poolSharers } from "./featureUses.js";
+import { applyUses, featureManualPools, poolScaling, poolSharers } from "./featureUses.js";
 import { draftFromConfig, ResourceConfigFields, resourceFromDraft, type ResourceDraft } from "./ResourceConfigFields.js";
 import styles from "./FeatureEditor.module.css";
 
@@ -234,7 +234,7 @@ export function PcFeatureEditor({ feature, definitions, renderFeedback, removal,
               {(uses.length > 1 || sharers.length > 0) && (
                 <p className={styles.note}>{entry.label}{sharers.length > 0 && `: shared with ${sharers.join(", ")}. Changes apply to all of them.`}</p>
               )}
-              <ResourceConfigFields value={entry.value} error={entry.error}
+              <ResourceConfigFields value={entry.value} error={entry.error} scaling={poolScaling(sheet, entry.poolId)}
                 onChange={value => setUses(uses.map((other, position) => (position === index ? { ...other, value } : other)))} />
             </div>
           );

@@ -4,6 +4,7 @@ import { usePcSheetAdapter } from "../adapter.js";
 import type { PcSheetLayout } from "../usePcSheetLayout.js";
 import { AcquiredReader } from "./AcquiredReader.js";
 import { AddMenu } from "./AddMenu.js";
+import { CatalogDriftNotice } from "./CatalogDriftNotice.js";
 
 export type FeaturesTabProps = {
   layout: PcSheetLayout;
@@ -27,13 +28,16 @@ export function FeaturesTab({ layout, focus, onFocusChange }: FeaturesTabProps) 
   };
 
   return (
-    <AcquiredReader
+    <>
+      <CatalogDriftNotice />
+      <AcquiredReader
       layout={layout}
       focusFeatureId={selection && selection.under === hostFeatureId ? selection.featureId : hostFeatureId}
       onSelect={select}
       toolbarAction={context.capabilities.editBuild ? (
         <AddMenu label="+ Add feature" icon={<>+ Add feature ▾</>} triggerClassName="btn btn-secondary btn-sm" offer={["catalog", "custom"]} onAdded={select} />
       ) : undefined}
-    />
+      />
+    </>
   );
 }

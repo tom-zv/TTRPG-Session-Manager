@@ -46,7 +46,7 @@ function reconcile(cached: PcSheet | null | undefined, incoming: PcSheet): PcShe
     && cached.context.authority.operationVersion > context.authority.operationVersion) {
     context = { ...context, authority: cached.context.authority };
   }
-  const { entity, build, legacyFeatures, featureCatalog } = buildSource;
+  const { entity, build, legacyFeatures, featureCatalog, catalogStates } = buildSource;
   const { play } = playSource;
   const { inventory } = inventorySource;
   const vitalsSource = playSource.context.authority.kind === "persistent" && context.authority.kind === "persistent"
@@ -55,8 +55,8 @@ function reconcile(cached: PcSheet | null | undefined, incoming: PcSheet): PcShe
     ...vitalsSource, maxHp: entity.hp,
     currentHp: Math.min(entity.hp, vitalsSource.currentHp),
   };
-  return {
-    ...incoming, entity, build, play, inventory, context, vitals, legacyFeatures, featureCatalog,
+  const sheet: PcSheet = {
+    ...incoming, entity, build, play, inventory, context, vitals, legacyFeatures, featureCatalog, catalogStates,
     revisions: {
       build: buildSource.revisions.build,
       play: playSource.revisions.play,
@@ -64,7 +64,14 @@ function reconcile(cached: PcSheet | null | undefined, incoming: PcSheet): PcShe
     },
     calculated: calculatePcSheet(entity, build, play, inventory.items),
   };
+  // Only the answer to `refreshOrigin` carries what it dropped; the cached sheet never does.
+  delete sheet.refreshIssues;
+  return sheet;
 }
+
+/** The answer's `refreshIssues` beside the reconciled sheet, for the control that sent the refresh. */
+const withRefreshIssues = (sheet: PcSheet, answer: PcSheet): PcSheet =>
+  answer.refreshIssues?.length ? { ...sheet, refreshIssues: answer.refreshIssues } : sheet;
 
 function storeInventory(client: QueryClient, scope: SheetScope, sheet: PcSheet) {
   client.setQueryData<DnD5eInventory | null>(INVENTORY_KEYS.projection(scope.viewer, scope.entityId), old =>
@@ -310,7 +317,7 @@ export function usePcSheet(viewer: ItemViewer | null, entityId: number | null, o
       const latest = client.getQueryData<PcSheet | null>(key);
       if (!latest) return { kind: "unavailable" };
       return result.kind === "conflict" ? { ...result, sheet: latest } : result.kind === "ok"
-        ? { kind: "ok", sheet: latest } : result;
+        ? { kind: "ok", sheet: withRefreshIssues(latest, result.sheet) } : result;
     }
     if (result.kind === "unavailable") {
       client.setQueryData(key, null);
@@ -320,7 +327,7 @@ export function usePcSheet(viewer: ItemViewer | null, entityId: number | null, o
       client.setQueryData(key, merged);
       storeInventory(client, scope, merged);
       invalidateRelated(client, scope);
-      return { ...result, sheet: merged };
+      return { ...result, sheet: withRefreshIssues(merged, result.sheet) };
     }
     return result;
   };

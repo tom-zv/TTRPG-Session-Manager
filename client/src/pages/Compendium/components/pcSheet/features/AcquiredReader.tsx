@@ -105,8 +105,8 @@ function FeaturePeek({ feature, onOpen }: { feature: PcFeature; onOpen: () => vo
         <span className={styles.muted}>{featureSourceLine(feature)}</span>
       </header>
       {isLegacy(feature)
-        ? feature.paragraphs.map((text, index) => <RichText key={index} text={text} />)
-        : <FeatureDetail feature={feature} />}
+        ? <LegacyRules feature={feature} />
+        : <FeatureDetail feature={feature} linked />}
       <div className={styles.featureFooter}>
         <Button size="sm" variant="ghost" onClick={() => { close(); onOpen(); }}>Open full feature</Button>
       </div>

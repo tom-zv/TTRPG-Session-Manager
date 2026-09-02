@@ -1,17 +1,22 @@
 import { useId } from "react";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { Button } from "src/components/Button/Button.js";
 import type { ResourceConfig } from "./buildChanges.js";
 import styles from "./FeaturesTab.module.css";
 
 /** The form's draft: `null` means the feature tracks no uses. Capacity stays text until valid. */
-export type ResourceDraft = { capacity: string; recovery: ResourceConfig["recovery"] } | null;
+export type ResourceDraft = { capacity: string; recovery: ResourceConfig["recovery"]; scaled?: true } | null;
 
 export const draftFromConfig = (config: ResourceConfig | undefined): ResourceDraft =>
-  config ? { capacity: String(config.capacity), recovery: config.recovery } : null;
+  config ? { capacity: String(config.capacity), recovery: config.recovery, ...(config.scaled ? { scaled: true as const } : {}) } : null;
+
+/** A scaled pool's rule and its maximum now, shown read-only (design §5 `scaling`). */
+export type ResourceScaling = { text: string; capacity: number };
 
 /** The config, `undefined` for no uses, or an error message for an invalid capacity. */
 export function resourceFromDraft(draft: ResourceDraft): ResourceConfig | undefined | { error: string } {
   if (!draft) return undefined;
+  if (draft.scaled) return { capacity: Number(draft.capacity) || 0, recovery: draft.recovery, scaled: true };
   const capacity = Number(draft.capacity);
   if (draft.capacity.trim() === "" || !Number.isSafeInteger(capacity) || capacity < 1 || capacity > PC_LIMITS.charges) {
     return { error: `Uses must be a whole number from 1 to ${PC_LIMITS.charges}.` };
@@ -31,10 +36,12 @@ type ResourceConfigFieldsProps = {
   onChange: (value: ResourceDraft) => void;
   error?: string;
   disabled?: boolean;
+  /** Present for a pool whose maximum follows a rule: shown read-only until "Make manual". */
+  scaling?: ResourceScaling;
 };
 
 /** Optional limited uses for a feature: capacity and recovery. */
-export function ResourceConfigFields({ value, onChange, error, disabled }: ResourceConfigFieldsProps) {
+export function ResourceConfigFields({ value, onChange, error, disabled, scaling }: ResourceConfigFieldsProps) {
   const capacityId = useId();
   const recoveryId = useId();
   const errorId = useId();
@@ -51,6 +58,15 @@ export function ResourceConfigFields({ value, onChange, error, disabled }: Resou
       </label>
       {value && (
         <div className={styles.fieldRow}>
+          {value.scaled && scaling ? (
+            <div className={styles.field}>
+              <span>Uses</span>
+              <span>{scaling.capacity} · {scaling.text}</span>
+              <Button size="sm" variant="ghost" onClick={() => onChange({ capacity: String(Math.max(1, scaling.capacity)), recovery: value.recovery })}>
+                Make manual
+              </Button>
+            </div>
+          ) : (
           <div className={styles.field}>
             <label htmlFor={capacityId}>Uses</label>
             <input
@@ -66,6 +82,7 @@ export function ResourceConfigFields({ value, onChange, error, disabled }: Resou
               onChange={event => onChange({ ...value, capacity: event.target.value })}
             />
           </div>
+          )}
           <div className={styles.field}>
             <label htmlFor={recoveryId}>Recovers on</label>
             <select

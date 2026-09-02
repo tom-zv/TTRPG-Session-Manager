@@ -1,9 +1,19 @@
-import type { PcBuild, PcFeature, PcFeatureId, PcManualPoolId, PcPoolDefinition } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcFeature, PcFeatureId, PcManualPoolId, PcPoolDefinition, PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { ResourceScaling } from "./ResourceConfigFields.js";
+import { scalingText } from "./rulesText.js";
 import { newLocalId, poolFromConfig, reconfigurePool, replaceFeature, type ResourceConfig } from "./buildChanges.js";
 
 /** The feature's own pools. Generated ones (slots, Hit Dice) are configured by the class. */
 export const featureManualPools = (build: PcBuild, feature: PcFeature): PcPoolDefinition[] =>
   (feature.poolIds ?? []).flatMap(id => build.pools.filter(pool => pool.id === id));
+
+/** A scaled pool's rule and current maximum, for Configure uses. */
+export function poolScaling(sheet: PcSheet, poolId: PcManualPoolId | undefined): ResourceScaling | undefined {
+  const pool = sheet.build.pools.find(entry => entry.id === poolId);
+  if (!pool?.scaling) return undefined;
+  const capacity = sheet.calculated.pools.find(entry => entry.id === pool.id)?.capacity ?? 0;
+  return { text: scalingText(pool.scaling, sheet.build.classes), capacity };
+}
 
 /** Names of the other features and spells that spend this pool. */
 export const poolSharers = (build: PcBuild, poolId: PcManualPoolId, featureId: PcFeatureId): string[] => [

@@ -65,9 +65,12 @@ export function AcquirePlanList({ preview, answers, onAnswers, refused = {}, dis
   );
 }
 
-/** A held option with nothing new to add or answer, such as most features on a level-up. */
-const isQuiet = (node: AcquireNode) => !node.fresh && node.choices.length === 0 && node.earlierChoices.length === 0
-  && node.lines.every(line => line.state === "held" || line.state === "fixed");
+/**
+ * A held option with nothing new to add or answer, such as most features on a level-up, or a granted
+ * option with nothing of its own: its parent already lists it as a feature line.
+ */
+const isQuiet = (node: AcquireNode) => node.choices.length === 0 && node.earlierChoices.length === 0
+  && (node.depth > 0 && node.lines.length === 0 || !node.fresh && node.lines.every(line => line.state === "held" || line.state === "fixed"));
 
 function PlanLines({ lines, onTick, refused, disabled }: {
   lines: AcquireLineView[];

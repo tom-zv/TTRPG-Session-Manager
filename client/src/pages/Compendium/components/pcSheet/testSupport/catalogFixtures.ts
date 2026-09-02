@@ -147,6 +147,8 @@ export type FakeCatalogOptions = {
   gm?: boolean;
   campaignId?: number | null;
   options?: PcCatalogOptionDetail[];
+  /** Spell IDs on each class's or subclass's list, by option ID. */
+  spellLists?: Record<number, number[]>;
   /** Answers the next write instead of applying it. */
   answer?: (call: { kind: "create" | "update" | "visibility"; id?: number }) => PcCatalogWriteOutcome | undefined;
 };
@@ -167,7 +169,7 @@ const matchesText = (detail: PcCatalogOptionDetail, q: string) => {
  * rows without placement or authoring. Writes change the store, and every mounted hook re-reads
  * it, the way a host invalidates its catalog queries after a write.
  */
-export function createFakeCatalog({ gm = false, campaignId = 1, options = catalogOptions(), answer }: FakeCatalogOptions = {}) {
+export function createFakeCatalog({ gm = false, campaignId = 1, options = catalogOptions(), answer, spellLists = {} }: FakeCatalogOptions = {}) {
   let rows = options.map(entry => ({ ...entry }));
   let version = 0;
   const listeners = new Set<() => void>();
@@ -241,7 +243,8 @@ export function createFakeCatalog({ gm = false, campaignId = 1, options = catalo
         && (!query.levels?.length || query.levels.includes(spell.level))
         && (!query.classes?.length || query.classes.some(entry => spell.classes.some(name => name.toLowerCase() === entry.toLowerCase())))
         && (!query.sources?.length || query.sources.includes(spell.source))
-        && (!query.damageTypes?.length || query.damageTypes.some(entry => spell.damageTypes.includes(entry.toLowerCase()))));
+        && (!query.damageTypes?.length || query.damageTypes.some(entry => spell.damageTypes.includes(entry.toLowerCase())))
+        && (query.listOptionId === undefined || (spellLists[query.listOptionId] ?? []).includes(spell.id)));
       return ready(found.slice(0, query.limit ?? 25));
     },
     useSpellDetail: id => {

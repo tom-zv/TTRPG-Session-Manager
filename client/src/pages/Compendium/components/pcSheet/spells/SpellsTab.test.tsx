@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { useState } from "react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
@@ -12,6 +12,7 @@ import { emptyCaster, NERIS_IDS, readOnlyContext, nerisVoss, reprojectSheet, SPE
 import { renderSheet, saveLocally, type RenderSheetOptions } from "../testSupport/renderSheet.js";
 import { detailsFromCatalogSpell } from "./SpellListEditor.js";
 import { SpellsTab } from "./SpellsTab.js";
+import { RUNE_IDS, runeguardTamsin } from "../testSupport/acquireFixtures.js";
 
 beforeEach(() => {
   installMatchMedia(1280);
@@ -629,5 +630,63 @@ describe("Quick add and editor organization", () => {
     await user.type(within(editor).getByRole("searchbox", { name: "Filter spells in editor" }), "misty");
     expect(within(editor).getByText("Misty Step")).toBeInTheDocument();
     expect(within(editor).queryByText("Shield")).not.toBeInTheDocument();
+  });
+});
+
+describe("Class spell lists (design §6, §7)", () => {
+  function renderRuneguard() {
+    const catalog = createFakeCatalog({ spellLists: { [RUNE_IDS.runeguard]: [104] } });
+    const result = renderSheet(
+      <PcCatalogAdapterContext.Provider value={catalog.adapter}><SpellsTab layout="wide" /></PcCatalogAdapterContext.Provider>,
+      { sheet: runeguardTamsin },
+    );
+    return { ...result, catalog };
+  }
+
+  test("quick add on a class's source searches the class's list, and All spells leaves it", async () => {
+    const user = userEvent.setup();
+    const { catalog } = renderRuneguard();
+    await user.click(within(block("Runeguard")).getByRole("button", { name: "Quick add spell to Runeguard" }));
+    const popover = screen.getByRole("dialog", { name: "Add spell to Runeguard" });
+    await user.type(within(popover).getByRole("searchbox", { name: "Search catalog to add to Runeguard" }), "s");
+    expect(await within(popover).findByRole("option", { name: /Shield/ })).toBeInTheDocument();
+    expect(within(popover).queryByRole("option", { name: /Misty Step/ })).not.toBeInTheDocument();
+    expect(catalog.calls.spellSearches.at(-1)).toMatchObject({ q: "s", listOptionId: RUNE_IDS.runeguard });
+
+    await user.click(within(popover).getByRole("checkbox", { name: "All spells" }));
+    expect(await within(popover).findByRole("option", { name: /Misty Step/ })).toBeInTheDocument();
+    expect(catalog.calls.spellSearches.at(-1)?.listOptionId).toBeUndefined();
+  });
+
+  test("a spell quick-added to a class that prepares, before its source holds any, can be prepared", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderRuneguard();
+    await user.click(within(block("Runeguard")).getByRole("button", { name: "Quick add spell to Runeguard" }));
+    const popover = screen.getByRole("dialog", { name: "Add spell to Runeguard" });
+    await user.type(within(popover).getByRole("searchbox", { name: "Search catalog to add to Runeguard" }), "s");
+    await user.click(await within(popover).findByRole("option", { name: /Shield/ }));
+
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].build.spellSources[0].spells).toEqual([expect.objectContaining({ name: "Shield", availability: "preparable" })]);
+  });
+
+  test("a new source for a class carries the class's ID instead of an ability", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderRuneguard();
+    await user.click(screen.getByRole("button", { name: "Edit spells" }));
+    const editor = screen.getByRole("region", { name: "Edit spell list" });
+    await user.click(within(editor).getByRole("button", { name: "+ Add custom source" }));
+    await user.type(within(editor).getByRole("textbox", { name: "Custom source name" }), "Rune Rites");
+    await user.selectOptions(within(editor).getByRole("combobox", { name: "For class" }), "Runeguard");
+    expect(within(editor).queryByRole("combobox", { name: "Casting ability" })).not.toBeInTheDocument();
+    await user.click(within(within(editor).getByRole("group", { name: "Add mode" })).getByRole("button", { name: "Custom" }));
+    await user.type(within(editor).getByRole("textbox", { name: "Spell name" }), "Stone Word");
+    await user.click(within(editor).getByRole("button", { name: "Add custom spell" }));
+    await user.click(within(editor).getByRole("button", { name: "Save spell list" }));
+
+    expect(recorder.saves).toHaveLength(1);
+    const added = recorder.saves[0].build.spellSources.at(-1);
+    expect(added).toMatchObject({ origin: { name: "Rune Rites" }, classId: RUNE_IDS.classId, spells: [{ name: "Stone Word" }] });
+    expect(added && "ability" in added).toBe(false);
   });
 });

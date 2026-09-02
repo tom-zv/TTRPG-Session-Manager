@@ -1,8 +1,10 @@
 import { useMemo, useRef } from "react";
+import { useQuery } from "@tanstack/react-query";
 import type { PcCatalogOptionDetail, PcCatalogWriteResult } from "shared/DTO/pcCatalog/types.js";
 import type { SpellSummary } from "shared/domain/dnd5e/spell.js";
 import { PcCatalogApi, PcCatalogDependantsError, PcCatalogHttpError } from "../../../api/pcCatalogApi.js";
-import { OFFICIAL_KEYS } from "../../../api/query/keys.js";
+import { OFFICIAL_KEYS, SPELL_KEYS } from "../../../api/query/keys.js";
+import { PcSheetApi } from "../../../api/pcSheetApi.js";
 import {
   useCreatePcCatalogOption, useDeletePcCatalogOption, useDuplicatePcCatalogOption, usePcCatalogDetail, usePcCatalogDetails, usePcCatalogList, usePcCatalogUsage,
   useResetPcCatalogOption, useSetPcCatalogCampaigns, useSetPcCatalogVisibility, useUpdatePcCatalogOption,
@@ -56,8 +58,22 @@ function useDetails(ids: readonly number[]): PcCatalogDetails {
 
 const useUsage: NonNullable<PcCatalogAdapter["lifecycle"]>["useUsage"] = id => catalogLoad(usePcCatalogUsage(useItemViewer(), id));
 
+/** A class list read when a picker asks for it: GM edits to lists are not pushed to other browsers. */
+function useSpellList(optionId: number | undefined, enabled: boolean) {
+  const viewer = useItemViewer();
+  return useQuery({
+    queryKey: viewer && optionId !== undefined ? [...SPELL_KEYS.viewer(viewer), "pc-sheet-list", optionId] : ["spells", "dnd5e", "none"],
+    queryFn: ({ signal }) => PcSheetApi.spellListIds(viewer?.campaignId ?? null, optionId ?? 0, signal),
+    enabled: enabled && viewer !== null && optionId !== undefined,
+    staleTime: 0,
+    refetchOnWindowFocus: false,
+  });
+}
+
 function useSpellSearch(query: PcSpellSearch, options?: { enabled?: boolean }): PcCatalogLoad<SpellSummary[]> {
   const index = useSpellIndex(options);
+  const list = useSpellList(query.listOptionId, options?.enabled ?? true);
+  const listed = list.data ? new Set(list.data) : undefined;
   const text = query.q.trim().toLowerCase();
   const classes = query.classes?.map(value => value.toLowerCase());
   const damageTypes = query.damageTypes?.map(value => value.toLowerCase());
@@ -66,8 +82,12 @@ function useSpellSearch(query: PcSpellSearch, options?: { enabled?: boolean }): 
     && (!query.levels?.length || query.levels.includes(spell.level))
     && (!classes?.length || spell.classes.some(value => classes.includes(value.toLowerCase())))
     && (!query.sources?.length || query.sources.includes(spell.source))
-    && (!damageTypes?.length || spell.damageTypes.some(value => damageTypes.includes(value.toLowerCase()))),
+    && (!damageTypes?.length || spell.damageTypes.some(value => damageTypes.includes(value.toLowerCase())))
+    && (query.listOptionId === undefined || listed?.has(spell.id) === true),
   ).slice(0, query.limit ?? 25);
+  if (query.listOptionId !== undefined && !list.data) {
+    return catalogLoad<SpellSummary[]>({ data: undefined, isLoading: list.isLoading || index.isLoading, error: list.error ?? index.error, refetch: () => list.refetch() });
+  }
   return catalogLoad({ ...index, data });
 }
 

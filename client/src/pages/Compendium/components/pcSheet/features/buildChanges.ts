@@ -70,6 +70,8 @@ export const isRedactedCatalogFeature = (feature: PcFeature) => feature.source.b
 export type ResourceConfig = {
   capacity: number;
   recovery: "short" | "long" | "dawn" | "manual";
+  /** The pool's maximum follows its scaling rule; `capacity` is not used. */
+  scaled?: true;
 };
 
 export const recoveryRules = (config: ResourceConfig): PcPoolDefinition["recovery"] =>
@@ -84,7 +86,7 @@ export function poolFromConfig(id: PcManualPoolId, label: string, source: PcOrig
 /** The config a pool's form starts from. Fixed/choice recoveries read as their rest kind. */
 export function configFromPool(pool: PcPoolDefinition): ResourceConfig {
   const rule = pool.recovery[0];
-  return { capacity: pool.capacity, recovery: rule?.on ?? "manual" };
+  return { capacity: pool.capacity, recovery: rule?.on ?? "manual", ...(pool.scaling ? { scaled: true as const } : {}) };
 }
 
 /**
@@ -95,7 +97,11 @@ export function configFromPool(pool: PcPoolDefinition): ResourceConfig {
  */
 export function reconfigurePool(pool: PcPoolDefinition, config: ResourceConfig, opening: ResourceConfig = configFromPool(pool)): PcPoolDefinition {
   const next: PcPoolDefinition = { ...pool };
-  if (config.capacity !== opening.capacity) next.capacity = config.capacity;
+  if (opening.scaled && !config.scaled) {
+    // Made manual: the number the player set replaces the scaling rule.
+    delete next.scaling;
+    next.capacity = config.capacity;
+  } else if (!config.scaled && config.capacity !== opening.capacity) next.capacity = config.capacity;
   if (config.recovery !== opening.recovery) next.recovery = recoveryRules(config);
   return next;
 }

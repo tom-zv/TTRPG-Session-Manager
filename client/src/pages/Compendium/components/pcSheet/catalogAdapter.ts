@@ -35,6 +35,8 @@ export type PcSpellSearch = {
   sources?: string[];
   /** Damage types, case-insensitive: a spell dealing any of them matches. */
   damageTypes?: string[];
+  /** Only spells on this class's or subclass's list (design §7). */
+  listOptionId?: number;
   /** At most this many results (default 25). */
   limit?: number;
 };

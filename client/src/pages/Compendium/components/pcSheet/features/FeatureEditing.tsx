@@ -10,7 +10,7 @@ import { recoveryLabel } from "../play/PlayTab.js";
 import { configFromPool, namesUnavailableLink, removeFeature, replaceFeature, useBuildSave, type BuildSave } from "./buildChanges.js";
 import { ChoiceFields, choicesFromDrafts, draftsFromChoices, type ChoiceDrafts } from "./ChoiceFields.js";
 import { PcFeatureEditor } from "./PcFeatureEditor.js";
-import { applyUses, featureManualPools, poolSharers } from "./featureUses.js";
+import { applyUses, featureManualPools, poolScaling, poolSharers } from "./featureUses.js";
 import { draftFromConfig, ResourceConfigFields, resourceFromDraft, type ResourceDraft } from "./ResourceConfigFields.js";
 import styles from "./FeaturesTab.module.css";
 
@@ -145,7 +145,7 @@ function PoolForm({ feature, pool, onClose }: { feature: PcFeature; pool: PcPool
       {sharedWith.length > 0 && (
         <p className={styles.muted}>Shared with {sharedWith.join(", ")}: changes apply to all of them, and it stays theirs if you stop tracking it here.</p>
       )}
-      <ResourceConfigFields value={draft} onChange={setDraft} error={error} />
+      <ResourceConfigFields value={draft} onChange={setDraft} error={error} scaling={poolScaling(sheet, pool?.id)} />
       <SaveFeedback save={save} />
       <div className={styles.actions}>
         <Button size="sm" type="submit" variant="primary" disabled={save.command.locked} loading={save.command.pending}>Save uses</Button>

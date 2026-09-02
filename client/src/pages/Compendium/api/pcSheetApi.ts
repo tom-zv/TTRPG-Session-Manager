@@ -56,8 +56,17 @@ async function write(
   }
 }
 
+/** The IDs of the spells on a class's or subclass's list (design §7), as the viewer sees them in the campaign. */
+async function spellListIds(campaignId: number | null, optionId: number, signal?: AbortSignal): Promise<number[]> {
+  const query = `listOptionId=${optionId}${campaignId === null ? "" : `&campaignId=${campaignId}`}`;
+  const response = await fetch(`/api/dnd5e/spells?${query}`, { headers: authenticatedJsonHeaders(), credentials: "include", signal });
+  if (!response.ok) throw await writeFailure(response, "Failed to load the class's spell list");
+  return ((await response.json()) as { spells: { id: number }[] }).spells.map(spell => spell.id);
+}
+
 export const PcSheetApi = {
   read,
+  spellListIds,
   saveBuild: (campaignId: number, entityId: number, build: PcBuildSave) =>
     write(campaignId, entityId, "/build", "PUT", build),
   command: (campaignId: number, entityId: number, command: PcSheetCommand) =>

@@ -2,9 +2,10 @@ import { useState } from "react";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import type { PcBuild, PcFeature, PcManualPoolId, PcPoolDefinition } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcFeature, PcManualPoolId, PcPoolDefinition, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { PcCatalogAdapterContext } from "../catalogAdapter.js";
+import { RUNE_IDS, runeguard, runeguardCatalog, runeguardTamsin } from "../testSupport/acquireFixtures.js";
 import { arcaneStudies, CATALOG_IDS, catalogOptions, createFakeCatalog, type FakeCatalogOptions } from "../testSupport/catalogFixtures.js";
 import {
   CATALOG_FEATURE_IDS, catalogNeris, heldPicksNeris, NERIS_IDS, nerisVoss, readOnlyContext, reprojectSheet,
@@ -771,5 +772,49 @@ describe("Acquisition level stamping", () => {
     await user.click(screen.getByRole("button", { name: "Add feature" }));
     const saved = recorder.saves[0].build.features.find(entry => entry.name === "Ember Tattoo");
     expect(saved?.acquiredAtLevel).toBe(nerisVoss.build.classes.reduce((sum, entry) => sum + entry.level, 0));
+  });
+});
+
+describe("Compendium drift (design §2 step 8)", () => {
+  const driftSheet = (state: "changed" | "removed") => ({
+    ...runeguardTamsin, catalogStates: { [`class:${RUNE_IDS.classId}`]: state, [`feature:${RUNE_IDS.wardFeature}`]: "current" as const },
+  });
+  const changedRuneguard = { ...runeguard, metadata: { ...runeguard.metadata, resources: [{
+    ...runeguard.metadata.resources![0], capacity: { kind: "formula" as const, by: "classLevel" as const, factor: 3 },
+  }] } };
+
+  test("a changed class shows a notice; the review lists the new rules and confirming sends refreshOrigin", async () => {
+    const user = userEvent.setup();
+    const runs: PcSheetCommand[] = [];
+    const catalog = createFakeCatalog({ options: [changedRuneguard, ...runeguardCatalog().slice(1)] });
+    renderSheet(
+      <PcCatalogAdapterContext.Provider value={catalog.adapter}><FeaturesTab layout="wide" /></PcCatalogAdapterContext.Provider>,
+      { sheet: driftSheet("changed"), run: (command, current) => {
+        runs.push(command);
+        return { kind: "ok", sheet: reprojectSheet(current, { revisions: { ...current.revisions, build: current.revisions.build + 1 } }) };
+      } },
+    );
+    const notices = within(screen.getByRole("region", { name: "Compendium changes" }));
+    expect(notices.getByText(/changed in the Compendium/)).toHaveTextContent("Runeguard changed in the Compendium");
+    await user.click(notices.getByRole("button", { name: "Review update" }));
+    const review = within(await screen.findByRole("region", { name: "Update Runeguard" }));
+    expect(review.getByText(/Rune Charges uses/).closest("li")).toHaveTextContent("Runeguard level × 2 → Runeguard level × 3");
+    // A level-4 feature is not reached at level 3; nothing else is offered.
+    expect(review.queryByRole("group", { name: "Also add" })).not.toBeInTheDocument();
+
+    await user.click(review.getByRole("button", { name: "Update Runeguard" }));
+    await waitFor(() => expect(runs).toHaveLength(1));
+    expect(runs[0]).toEqual({ kind: "refreshOrigin", originRef: `class:${RUNE_IDS.classId}`, expected: { build: 5 } });
+  });
+
+  test("a removed class shows the notice without an update", () => {
+    const catalog = createFakeCatalog({ options: runeguardCatalog().slice(1) });
+    renderSheet(
+      <PcCatalogAdapterContext.Provider value={catalog.adapter}><FeaturesTab layout="compact" /></PcCatalogAdapterContext.Provider>,
+      { sheet: driftSheet("removed") },
+    );
+    const notices = within(screen.getByRole("region", { name: "Compendium changes" }));
+    expect(notices.getByText(/removed from the Compendium/)).toHaveTextContent("Runeguard was removed from the Compendium. Tamsin Reed keeps its copy.");
+    expect(notices.queryByRole("button", { name: "Review update" })).not.toBeInTheDocument();
   });
 });

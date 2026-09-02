@@ -204,3 +204,18 @@
     height: var(--control-h);
   }
 }
+
+.allSpells {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--spacing-xs);
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+}
+
+@media (pointer: coarse) {
+  .allSpells {
+    min-height: var(--control-h-lg);
+  }
+}

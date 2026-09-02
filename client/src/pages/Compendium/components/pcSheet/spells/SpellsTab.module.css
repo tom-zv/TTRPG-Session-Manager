@@ -748,3 +748,17 @@
     color: var(--text-secondary);
   }
 }
+
+.inlineCheck {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  min-height: var(--control-h-sm);
+  font-size: var(--fs-xs);
+}
+
+@media (pointer: coarse) {
+  .inlineCheck {
+    min-height: var(--control-h-lg);
+  }
+}
