@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import type { PcBuild, PcFeature, PcManualPoolId, PcPoolDefinition, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcFeature, PcManualPoolId, PcPoolDefinition, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { PcCatalogAdapterContext } from "../catalogAdapter.js";
 import { RUNE_IDS, runeguard, runeguardCatalog, runeguardTamsin } from "../testSupport/acquireFixtures.js";
@@ -805,6 +805,100 @@ describe("Compendium drift (design §2 step 8)", () => {
     await user.click(review.getByRole("button", { name: "Update Runeguard" }));
     await waitFor(() => expect(runs).toHaveLength(1));
     expect(runs[0]).toEqual({ kind: "refreshOrigin", originRef: `class:${RUNE_IDS.classId}`, expected: { build: 5 } });
+  });
+
+  test("after an update the review names the answers it dropped, though the class no longer drifts", async () => {
+    const user = userEvent.setup();
+    const ref = `class:${RUNE_IDS.classId}` as const;
+    const catalog = createFakeCatalog({ options: [changedRuneguard, ...runeguardCatalog().slice(1)] });
+    renderSheet(
+      <PcCatalogAdapterContext.Provider value={catalog.adapter}><FeaturesTab layout="compact" /></PcCatalogAdapterContext.Provider>,
+      { sheet: driftSheet("changed"), run: (_command, current) => ({ kind: "ok", sheet: {
+        ...reprojectSheet(current, { revisions: { ...current.revisions, build: current.revisions.build + 1 } }),
+        catalogStates: { ...current.catalogStates, [ref]: "current" },
+        refreshIssues: [{ field: "choices.rune-path", message: "Rune Path: Ember Rune is no longer offered." }],
+      } }) },
+    );
+    await user.click(screen.getByRole("button", { name: "Review update" }));
+    await user.click(within(await screen.findByRole("region", { name: "Update Runeguard" })).getByRole("button", { name: "Update Runeguard" }));
+
+    const done = await screen.findByRole("region", { name: "Runeguard updated" });
+    expect(within(done).getByRole("alert")).toHaveTextContent("Rune Path: Ember Rune is no longer offered.");
+    expect(screen.queryByText(/changed in the Compendium/)).not.toBeInTheDocument();
+    await user.click(within(done).getByRole("button", { name: "Done" }));
+    expect(screen.queryByRole("region", { name: "Compendium changes" })).not.toBeInTheDocument();
+  });
+
+  test("keeping a lost rule saves nothing when the update is refused, and once when a retry goes through", async () => {
+    const user = userEvent.setup();
+    const ref = `class:${NERIS_IDS.wizard}` as const;
+    const linked = reprojectSheet(nerisVoss, { build: { ...nerisVoss.build, classes: nerisVoss.build.classes.map(entry => entry.id === NERIS_IDS.wizard
+      ? { ...entry, origin: { name: "Wizard", book: "XPHB", catalogId: CATALOG_IDS.wizard } } : entry) } });
+    const sheet = { ...linked, catalogStates: { [ref]: "changed" as const } };
+    let refuse = true;
+    const { recorder } = renderSheet(
+      <PcCatalogAdapterContext.Provider value={createFakeCatalog().adapter}><FeaturesTab layout="compact" /></PcCatalogAdapterContext.Provider>,
+      { sheet, run: (command, current) => {
+        if (refuse) return { kind: "conflict", sheet: current, reason: "The character has changed." };
+        if (command.kind !== "refreshOrigin") throw new Error("unexpected command");
+        // The server's refresh drops the class's name-keyed rules.
+        const build = { ...current.build, classes: current.build.classes.map(entry => entry.id === NERIS_IDS.wizard ? { ...entry, rulesClass: undefined, rules: {} } : entry) };
+        return { kind: "ok", sheet: { ...reprojectSheet(current, { build, revisions: { ...current.revisions, build: current.revisions.build + 1 } }), catalogStates: { [ref]: "current" } } };
+      } },
+    );
+    await user.click(screen.getByRole("button", { name: "Review update" }));
+    const review = within(await screen.findByRole("region", { name: "Update Wizard" }));
+    await user.click(review.getByRole("checkbox", { name: /Arcane Recovery came from the class's name/ }));
+    await user.click(review.getByRole("button", { name: "Update Wizard" }));
+    await waitFor(() => expect(recorder.runs).toHaveLength(1));
+    expect(recorder.saves).toHaveLength(0);
+
+    refuse = false;
+    await user.click(await screen.findByRole("button", { name: "Update Wizard" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    const counters = recorder.saves[0].build.pools.filter(pool => pool.label === "Arcane Recovery");
+    expect(counters).toHaveLength(1);
+    expect(recorder.saves[0].build.features.find(feature => feature.id === NERIS_IDS.arcaneRecovery)?.poolIds).toEqual([counters[0].id]);
+  });
+
+  test("a changed feature's review shows its earlier and its new rules text", async () => {
+    const user = userEvent.setup();
+    const [runeguardRow, sight, ward, surge] = runeguardCatalog();
+    const catalog = createFakeCatalog({ options: [runeguardRow, sight, { ...ward, revision: 2, sections: [{ text: "Rune Ward: carved deeper." }] }, surge] });
+    renderSheet(
+      <PcCatalogAdapterContext.Provider value={catalog.adapter}><FeaturesTab layout="compact" /></PcCatalogAdapterContext.Provider>,
+      { sheet: { ...runeguardTamsin, catalogStates: { [`feature:${RUNE_IDS.wardFeature}`]: "changed" as const } } },
+    );
+    await user.click(screen.getByRole("button", { name: "Review update" }));
+    const review = within(await screen.findByRole("region", { name: "Update Rune Ward" }));
+    await user.click(review.getByText("changed"));
+    expect(review.getByText(/^Before:/).closest("p")).toHaveTextContent("Rune Ward: a Runeguard feature.");
+    expect(review.getByText(/^Now:/).closest("p")).toHaveTextContent("Rune Ward: carved deeper.");
+  });
+
+  test("a change made in the Compendium elsewhere shows once the Features tab opens or the page is looked at again", async () => {
+    const ref = `class:${RUNE_IDS.classId}` as const;
+    let server: PcSheet = { ...runeguardTamsin, catalogStates: { [ref]: "current" } };
+    const catalog = createFakeCatalog({ options: runeguardCatalog() });
+    const { unmount } = renderSheet(
+      <PcCatalogAdapterContext.Provider value={catalog.adapter}><FeaturesTab layout="compact" /></PcCatalogAdapterContext.Provider>,
+      { sheet: { ...runeguardTamsin, catalogStates: { [ref]: "current" } }, refresh: () => server },
+    );
+    expect(screen.queryByText(/changed in the Compendium/)).not.toBeInTheDocument();
+
+    // The GM edits Runeguard in another browser while the tab stays open; the player comes back to the page.
+    server = { ...server, catalogStates: { [ref]: "changed" } };
+    act(() => document.dispatchEvent(new Event("visibilitychange")));
+    expect(await screen.findByText(/changed in the Compendium/)).toHaveTextContent("Runeguard changed in the Compendium");
+    unmount();
+
+    // Opening the tab reads the sheet again.
+    server = { ...server, catalogStates: { [ref]: "removed" } };
+    renderSheet(
+      <PcCatalogAdapterContext.Provider value={catalog.adapter}><FeaturesTab layout="compact" /></PcCatalogAdapterContext.Provider>,
+      { sheet: { ...runeguardTamsin, catalogStates: { [ref]: "current" } }, refresh: () => server },
+    );
+    expect(await screen.findByText(/removed from the Compendium/)).toBeInTheDocument();
   });
 
   test("a removed class shows the notice without an update", () => {

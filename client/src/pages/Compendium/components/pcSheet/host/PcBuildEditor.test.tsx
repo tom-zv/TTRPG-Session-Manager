@@ -496,3 +496,32 @@ test("Basics and defenses save as stat-block fields, and only the edited ones ar
   });
   expect(saves[0].build.armor).toEqual({ ...nerisVoss.build.armor, manual: 17 });
 });
+
+test("a catalog class whose stored Hit Die differs from its option can be corrected, and a class known by name gets no rules fields", async () => {
+  const sheet = reprojectSheet(nerisVoss, { build: {
+    ...nerisVoss.build,
+    classes: nerisVoss.build.classes.map(entry => entry.id === NERIS_IDS.warlock
+      ? { ...entry, origin: { name: "Warlock", book: "XPHB", catalogId: warlock.id }, hitDie: 10 } : entry),
+  } });
+  server.use(http.get(`/api/dnd5e/entities/${sheet.entity.templateId}/pc-sheet`, () => json(sheet)));
+  openHost(sheet.entity.templateId);
+  const form = within(await screen.findByRole("form", { name: "Edit build" }));
+
+  // The option says d8; the stored d10 (an old fallback or a hand pick) stays editable.
+  expect(await form.findByRole("combobox", { name: "Warlock hit die" })).toHaveValue("10");
+  // Wizard casts by its name: typed rules would replace that, so none are offered.
+  expect(form.queryByRole("group", { name: "Wizard rules" })).not.toBeInTheDocument();
+});
+
+test("a catalog class whose Hit Die matches its option shows it read-only", async () => {
+  const sheet = reprojectSheet(nerisVoss, { build: {
+    ...nerisVoss.build,
+    classes: nerisVoss.build.classes.map(entry => entry.id === NERIS_IDS.warlock
+      ? { ...entry, origin: { name: "Warlock", book: "XPHB", catalogId: warlock.id }, hitDie: 8 } : entry),
+  } });
+  server.use(http.get(`/api/dnd5e/entities/${sheet.entity.templateId}/pc-sheet`, () => json(sheet)));
+  openHost(sheet.entity.templateId);
+  const form = within(await screen.findByRole("form", { name: "Edit build" }));
+  expect(await form.findByLabelText("Warlock hit die")).toHaveTextContent("d8");
+  expect(form.queryByRole("combobox", { name: "Warlock hit die" })).not.toBeInTheDocument();
+});

@@ -51,6 +51,26 @@ export type PcCatalogDetails = {
   refresh: () => void;
 };
 
+/** One option's read as a host's query reports it. `data: null` is a settled read the server refused (hidden or removed). */
+export type PcCatalogDetailRead = {
+  data: PcCatalogOptionDetail | null | undefined;
+  status: "pending" | "success" | "error";
+  isFetching: boolean;
+};
+
+/** Sorts reads into options and failed: a refused read is failed, not still loading. */
+export function catalogDetailsFrom(
+  ids: readonly number[], reads: readonly PcCatalogDetailRead[], refresh: () => void,
+): PcCatalogDetails {
+  const options = new Map<number, PcCatalogOptionDetail>();
+  const failed = new Set<number>();
+  reads.forEach((read, index) => {
+    if (read.data) options.set(ids[index], read.data);
+    else if (read.status !== "pending") failed.add(ids[index]);
+  });
+  return { options, failed, loading: reads.some(read => read.isFetching), refresh };
+}
+
 /**
  * The GM's lifecycle actions on a stored option: reset to official, duplicate, delete and campaign
  * placement. Every member rejects with the server's message on failure.

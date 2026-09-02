@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { PcBuild, PcAttackId, PcSheet, PcSpell, PcSpellId } from "shared/DTO/pcSheets/types.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
+import Dialog from "src/components/Dialog/Dialog.js";
 import { testCampaign, testUser } from "src/test/render.js";
 import { PcCatalogAdapterContext } from "../catalogAdapter.js";
 import { CATALOG_SPELLS, catalogSpell, createFakeCatalog } from "../testSupport/catalogFixtures.js";
@@ -620,6 +621,20 @@ describe("Quick add and editor organization", () => {
     });
   });
 
+  test("inside the modal sheet, Quick add's popover opens within the modal so its spells can be picked", async () => {
+    const user = userEvent.setup();
+    const catalog = createFakeCatalog();
+    renderSheet(
+      <Dialog isOpen onClose={() => {}} title="Neris Voss sheet">
+        <PcCatalogAdapterContext.Provider value={catalog.adapter}><SpellsTab layout="compact" /></PcCatalogAdapterContext.Provider>
+      </Dialog>,
+      { sheet: nerisVoss },
+    );
+    await user.click(within(block("Wizard")).getByRole("button", { name: "Quick add spell to Wizard" }));
+    const modal = screen.getByRole("dialog", { name: "Neris Voss sheet" });
+    expect(within(modal).getByRole("dialog", { name: "Add spell to Wizard" })).toBeInTheDocument();
+  });
+
   test("Edit spells sections spells by level and filters them with its search input", async () => {
     const user = userEvent.setup();
     renderSpells();
@@ -664,6 +679,25 @@ describe("Class spell lists (design §6, §7)", () => {
     await user.click(within(block("Runeguard")).getByRole("button", { name: "Quick add spell to Runeguard" }));
     const popover = screen.getByRole("dialog", { name: "Add spell to Runeguard" });
     await user.type(within(popover).getByRole("searchbox", { name: "Search catalog to add to Runeguard" }), "s");
+    await user.click(await within(popover).findByRole("option", { name: /Shield/ }));
+
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].build.spellSources[0].spells).toEqual([expect.objectContaining({ name: "Shield", availability: "preparable" })]);
+  });
+
+  test("a spell quick-added to a class known by name that prepares, before its source holds any, can be prepared", async () => {
+    const user = userEvent.setup();
+    const cleric = "class-cleric" as PcBuild["classes"][number]["id"];
+    const sourceId = "source-cleric" as PcBuild["spellSources"][number]["id"];
+    const sheet = reprojectSheet(emptyCaster, { build: {
+      ...emptyCaster.build, startingClassId: cleric,
+      classes: [{ id: cleric, origin: { name: "Cleric" }, level: 1, hitDie: 8, rulesClass: "cleric" }],
+      spellSources: [{ id: sourceId, origin: { name: "Cleric" }, classId: cleric, spells: [] }],
+    } });
+    const { recorder } = renderSpells(sheet);
+    await user.click(within(block("Cleric")).getByRole("button", { name: "Quick add spell to Cleric" }));
+    const popover = screen.getByRole("dialog", { name: "Add spell to Cleric" });
+    await user.type(within(popover).getByRole("searchbox", { name: "Search catalog to add to Cleric" }), "shield");
     await user.click(await within(popover).findByRole("option", { name: /Shield/ }));
 
     await waitFor(() => expect(recorder.saves).toHaveLength(1));

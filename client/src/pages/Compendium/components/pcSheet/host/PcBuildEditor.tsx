@@ -17,7 +17,7 @@ import { clampNumber, formatNumberValue, parseNumber } from "src/components/Form
 import { useUnloadWarning } from "../../sheetEditor/DraftSlot.js";
 import { ConfirmPrompt } from "../../sheetEditor/SheetEditorToolbar.js";
 import { isBound, usePcSheetAdapter } from "../adapter.js";
-import { usePcCatalogAdapter } from "../catalogAdapter.js";
+import { usePcCatalogAdapter, type PcCatalogDetails } from "../catalogAdapter.js";
 import { changedAcquisitions, keepRules, lostRules, NO_ANSWERS, refusedLines, type AcquireAnswers } from "../features/acquireDraft.js";
 import { AcquirePlanList } from "../features/AcquirePlanList.js";
 import { useAcquirePreview } from "../features/useAcquirePreview.js";
@@ -73,6 +73,8 @@ const ABILITIES: Record<PcAbility, string> = {
 
 const SKILLS = Object.keys(PC_SKILL_ABILITIES) as PcSkill[];
 const RANKS: Record<PcRank, string> = { none: "None", half: "Half", proficient: "Proficient", expertise: "Expertise" };
+const noClassDetails = (): PcCatalogDetails => ({ options: new Map(), failed: new Set(), loading: false, refresh: () => {} });
+
 const titleCase = (name: string) => name[0].toUpperCase() + name.slice(1);
 const signed = (value: number) => value >= 0 ? `+${value}` : String(value);
 
@@ -558,7 +560,22 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange }: {
   const { preview: acquirePreview, refresh: refreshCatalog } = useAcquirePreview(
     catalog, { build: settledBuild, entity: previewEntity, previous: base.build }, acquireItems, fields.acquire,
   );
-  const lost = acquireItems.length > 0 ? lostRules(base.entity, base.build, acquirePreview.build) : [];
+  // Typed rules for a class known by name replace what its name gave it, as an acquisition does.
+  const rulesChanged = settledBuild.classes.some(entry => {
+    const was = base.build.classes.find(candidate => candidate.id === entry.id);
+    return was !== undefined && JSON.stringify(was.rules) !== JSON.stringify(entry.rules);
+  });
+  const lost = acquireItems.length > 0 || rulesChanged ? lostRules(base.entity, base.build, acquirePreview.build) : [];
+  // A catalog class's Hit Die is the option's: editable only to correct a stored die that differs from it.
+  const classDetails = (catalog?.useDetails ?? noClassDetails)(
+    fields.classes.flatMap(entry => entry.origin.catalogId === undefined ? [] : [entry.origin.catalogId]),
+  );
+  const fixedHitDie = (entry: { origin: PcOrigin; hitDie?: PcClass["hitDie"] }) => {
+    const optionId = entry.origin.catalogId;
+    if (optionId === undefined || entry.hitDie === undefined) return false;
+    const option = classDetails.options.get(optionId);
+    return option ? option.metadata.hitDie?.faces === entry.hitDie : !classDetails.failed.has(optionId);
+  };
   const keptRules = lost.filter(rule => fields.acquire.ticks[`keep:${rule.label}`]);
   const preview = calculatePcSheet(previewEntity, previewBuild, sheet.play, sheet.inventory.items);
   const slots = preview.pools.filter(pool => pool.kind === "slot" || pool.kind === "pact");
@@ -795,7 +812,7 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange }: {
                           </div>
                           <div className={styles.inlineField}>
                             <span className={styles.inlineLabel}>HD</span>
-                            {entry.origin.catalogId !== undefined && entry.hitDie !== undefined ? (
+                            {fixedHitDie(entry) ? (
                               <span className={styles.hitDieValue} aria-label={`${entry.origin.name} hit die`}>d{entry.hitDie}</span>
                             ) : (
                               <select
@@ -852,7 +869,7 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange }: {
                           />
                         </div>
                       </div>
-                      {entry.origin.catalogId === undefined && (
+                      {entry.origin.catalogId === undefined && (entry.rules !== undefined || !base.build.classes.some(was => was.id === entry.id)) && (
                         <ClassRulesFields
                           className={entry.origin.name}
                           rules={entry.rules}

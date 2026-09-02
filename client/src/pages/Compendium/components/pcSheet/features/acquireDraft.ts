@@ -5,7 +5,7 @@ import type {
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import { applyAcquireLines, isPcOriginKind, pcAcquireChoices, pcAcquireOwner, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcRulesClass, poolCapacity } from "shared/domain/encounters/dnd5e/pcClassRules.js";
-import { calculatePcSheet, initialPcPlayState } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { calculatePcSheet, initialPcPlayState, isPcManualPoolId } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { newLocalId } from "./buildChanges.js";
 import { choicesFromDrafts, draftsFromChoices, type ChoiceDrafts } from "./ChoiceFields.js";
 import { castingText, scalingFor, scalingText } from "./rulesText.js";
@@ -277,17 +277,25 @@ export function lostRules(entity: DnD5eEntityDetails, before: PcBuild, after: Pc
   ];
 }
 
-/** Keeps lost rules as the player's own: a counter that refills on a long rest, or the half-proficiency setting. */
-export function keepRules(build: PcBuild, lost: readonly LostRule[]): PcBuild {
+/**
+ * Keeps lost rules as the player's own: a counter that refills on a long rest, or the half-proficiency
+ * setting. The features that used a lost pool in `before` use the counter. A rule already kept as a
+ * counter of that name is not added twice.
+ */
+export function keepRules(build: PcBuild, lost: readonly LostRule[], before: PcBuild = build): PcBuild {
   return lost.reduce<PcBuild>((current, { label, poolId, classId }) => {
     if (!poolId) return { ...current, jackOfAllTrades: true };
-    const id = newLocalId("pool") as PcManualPoolId;
     const name = current.classes.find(entry => entry.id === classId)?.origin.name ?? label;
+    if (current.pools.some(pool => isPcManualPoolId(pool.id) && pool.label === label && pool.source.name === name)) return current;
+    const id = newLocalId("pool") as PcManualPoolId;
+    const users = new Set(before.features.filter(feature => feature.poolIds?.includes(poolId)).map(feature => feature.id));
     return {
       ...current,
       pools: [...current.pools, { id, label, capacity: 1, source: { name }, recovery: [{ on: "long", kind: "all" }] }],
-      features: current.features.map(feature => feature.poolIds?.includes(poolId)
-        ? { ...feature, poolIds: feature.poolIds.map(linked => linked === poolId ? id : linked) } : feature),
+      features: current.features.map(feature => !users.has(feature.id) ? feature : {
+        ...feature,
+        poolIds: feature.poolIds?.includes(poolId) ? feature.poolIds.map(linked => linked === poolId ? id : linked) : [...feature.poolIds ?? [], id],
+      }),
     };
   }, build);
 }

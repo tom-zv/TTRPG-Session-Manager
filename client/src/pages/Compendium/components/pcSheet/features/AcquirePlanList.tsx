@@ -1,4 +1,4 @@
-import type { PcAcquireLine } from "shared/DTO/pcSheets/types.js";
+import type { PcAcquireLine, PcBuild } from "shared/DTO/pcSheets/types.js";
 import { CATALOG_KIND_LABELS } from "./buildChanges.js";
 import { ChoiceFields } from "./ChoiceFields.js";
 import type { AcquireAnswers, AcquireLineView, AcquireNode, AcquirePreview } from "./acquireDraft.js";
@@ -21,14 +21,26 @@ type AcquirePlanListProps = {
   /** Line IDs the server refused on the last save, with its message. */
   refused?: Record<string, string>;
   disabled?: boolean;
+  /** Says which options can no longer be read. Off where the host says so itself. */
+  showUnavailable?: boolean;
 };
+
+/** The names the build gives the options it links by ID. */
+function linkedName(build: PcBuild, optionId: number): string | undefined {
+  const origins = [
+    ...build.classes.flatMap(entry => [entry.origin, entry.subclass]),
+    build.species, build.background,
+    ...build.features.map(feature => feature.source),
+  ];
+  return origins.find(origin => origin?.catalogId === optionId)?.name;
+}
 
 /**
  * What acquiring options adds, as a tick list per option (design §6): one section per option and per
  * feature it grants, its open choices, and its lines grouped by kind. A line the character holds reads
  * as held; one that waits for a choice is unticked with the reason.
  */
-export function AcquirePlanList({ preview, answers, onAnswers, refused = {}, disabled = false }: AcquirePlanListProps) {
+export function AcquirePlanList({ preview, answers, onAnswers, refused = {}, disabled = false, showUnavailable = true }: AcquirePlanListProps) {
   const tick = (line: AcquireLineView, ticked: boolean) => onAnswers({ ...answers, ticks: { ...answers.ticks, [line.id]: ticked } });
   const answer = (node: AcquireNode, drafts: AcquireAnswers["choices"][string]) =>
     onAnswers({ ...answers, choices: { ...answers.choices, [node.id]: drafts } });
@@ -36,6 +48,11 @@ export function AcquirePlanList({ preview, answers, onAnswers, refused = {}, dis
   return (
     <div className={styles.plan}>
       {preview.loading && <p className={styles.muted} role="status">Reading the Compendium…</p>}
+      {showUnavailable && preview.unavailable.map(optionId => (
+        <p key={optionId} className={styles.muted} role="status">
+          No longer available: {linkedName(preview.build, optionId) ?? "an option"} was hidden or removed in the Compendium, so it adds nothing.
+        </p>
+      ))}
       {preview.nodes.filter(node => !isQuiet(node)).map(node => (
         <section key={node.id} className={styles.node} data-depth={Math.min(node.depth, 2)} aria-label={`What ${node.option.name} adds`}>
           <h5 className={styles.nodeHeading}>
@@ -51,7 +68,13 @@ export function AcquirePlanList({ preview, answers, onAnswers, refused = {}, dis
               <ChoiceFields definitions={node.earlierChoices} value={node.drafts} onChange={drafts => answer(node, drafts)} errors={node.errors} />
             </details>
           )}
-          <PlanLines lines={node.lines.filter(line => !line.earlier)} onTick={tick} refused={refused} disabled={disabled} />
+          <PlanLines lines={node.lines.filter(line => !line.earlier && !tucked(node, line))} onTick={tick} refused={refused} disabled={disabled} />
+          {node.lines.some(line => !line.earlier && tucked(node, line)) && (
+            <details className={styles.earlier}>
+              <summary>{`Already has (${node.lines.filter(line => !line.earlier && tucked(node, line)).length})`}</summary>
+              <PlanLines lines={node.lines.filter(line => !line.earlier && tucked(node, line))} onTick={tick} refused={refused} disabled={disabled} />
+            </details>
+          )}
           {node.lines.some(line => line.earlier) && (
             <details className={styles.earlier}>
               <summary>Offered at an earlier level ({node.lines.filter(line => line.earlier).length})</summary>
@@ -61,9 +84,18 @@ export function AcquirePlanList({ preview, answers, onAnswers, refused = {}, dis
           {node.lines.length === 0 && node.choices.length === 0 && <p className={styles.muted}>Nothing new.</p>}
         </section>
       ))}
+      {!preview.loading && preview.unavailable.length === 0 && preview.nodes.length > 0 && preview.nodes.every(isQuiet) && (
+        <p className={styles.muted}>Nothing new.</p>
+      )}
     </div>
   );
 }
+
+/**
+ * On a level-up the lines the character already holds fold away, so what the level adds stands out.
+ * A first acquisition keeps them in place: there they explain why a line adds nothing.
+ */
+const tucked = (node: AcquireNode, line: AcquireLineView) => !node.fresh && line.state === "held";
 
 /**
  * A held option with nothing new to add or answer, such as most features on a level-up, or a granted

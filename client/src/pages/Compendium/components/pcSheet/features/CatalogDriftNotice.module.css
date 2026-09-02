@@ -35,6 +35,11 @@
   margin: 0;
   padding-inline-start: var(--spacing-md);
 }
+.longText {
+  margin: var(--spacing-xs) 0 0;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
 .changeLabel {
   color: var(--text-secondary);
   font-weight: var(--fw-semibold);

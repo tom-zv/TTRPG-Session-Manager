@@ -1,3 +1,7 @@
+/* Its own width: inside the sheet's side pane the dialog would otherwise shrink to its content. */
+.dialog {
+  width: min(36rem, calc(100vw - 32px));
+}
 .body {
   display: flex;
   flex-direction: column;

@@ -5,7 +5,7 @@ import type {
   PcCatalogCreateInput, PcCatalogOptionDetail, PcCatalogOptionIdentity, PcCatalogOptionInput, PcCatalogPage, PcCatalogQuery,
 } from "shared/DTO/pcCatalog/types.js";
 import type { Spell, SpellSummary } from "shared/domain/dnd5e/spell.js";
-import type { PcCatalogAdapter, PcCatalogLoad, PcCatalogWriteOutcome, PcSpellSearch } from "../catalogAdapter.js";
+import { catalogDetailsFrom, type PcCatalogAdapter, type PcCatalogLoad, type PcCatalogWriteOutcome, type PcSpellSearch } from "../catalogAdapter.js";
 
 const identity = (detail: PcCatalogOptionDetail): PcCatalogOptionIdentity => {
   const { id, kind, name, source, origin, edition, level, families } = detail;
@@ -228,11 +228,9 @@ export function createFakeCatalog({ gm = false, campaignId = 1, options = catalo
       useVersion();
       calls.details.push(...ids);
       const shown = visible();
-      const options = new Map(ids.flatMap(id => {
-        const found = shown.find(row => row.id === id);
-        return found ? [[id, found] as const] : [];
-      }));
-      return { options, failed: new Set(ids.filter(id => !options.has(id))), loading: false, refresh: () => {} };
+      // Like the host's read: a hidden or removed option settles as null (401/403/404), not as an error.
+      const reads = ids.map(id => ({ data: shown.find(row => row.id === id) ?? null, status: "success" as const, isFetching: false }));
+      return catalogDetailsFrom(ids, reads, () => {});
     },
     useSpellSearch: (query, settings = {}) => {
       if (settings.enabled === false) return { data: undefined, status: "loading", retry: () => {} };

@@ -30,10 +30,8 @@ export type LevelUpState = {
   answers: AcquireAnswers;
   /** Hit points gained before Constitution: typed, rolled or the average. */
   hitPoints: { method: "average" | "roll" | "manual"; value: string };
-  /** The character level the level-up started from. */
+  /** The character level the level-up started from. "Level up again" moves it to the current level. */
   startLevel: number;
-  /** The player confirmed levelling again after the sheet moved past `startLevel`. */
-  again?: boolean;
 };
 
 export const initialLevelUp = (build: PcBuild): LevelUpState => ({
@@ -110,7 +108,7 @@ export function LevelUpBody({ state, onState, onDone, onCancel }: LevelUpBodyPro
   const validRoll = rolled !== undefined && Number.isInteger(rolled) && rolled >= 1 && (!faces || rolled <= faces);
   const gained = validRoll ? Math.max(1, rolled + conAfter) + (conAfter - conBefore) * level : undefined;
   const bound = isBound(context);
-  const movedOn = level > state.startLevel && !state.again;
+  const movedOn = level > state.startLevel;
 
   const submit = async () => {
     if (!ready || preview.loading || command.locked) return;
@@ -278,7 +276,7 @@ export function LevelUpBody({ state, onState, onDone, onCancel }: LevelUpBodyPro
       {movedOn && (
         <div className={styles.warning} role="alert">
           <p>{sheet.entity.name} is already level {level}: the sheet changed since this opened, perhaps from this level-up.</p>
-          <Button size="sm" onClick={() => set({ again: true, startLevel: level })}>Level up again</Button>
+          <Button size="sm" onClick={() => set({ startLevel: level })}>Level up again</Button>
         </div>
       )}
       {refused.other.length > 0 && <ul className={styles.error} role="alert">{refused.other.map((text, index) => <li key={index}>{text}</li>)}</ul>}

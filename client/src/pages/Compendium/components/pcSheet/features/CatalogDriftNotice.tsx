@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild, PcClassId, PcFeatureId, PcOrigin, PcOriginRef, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { parsePcOriginRef, pcBuildOrigins, refreshPcOrigin, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
@@ -8,7 +8,7 @@ import { canRun, usePcSheetAdapter } from "../adapter.js";
 import { usePcCatalogAdapter, type PcCatalogAdapter } from "../catalogAdapter.js";
 import { CommandNote } from "../CommandNote.js";
 import { useCommand } from "../useCommand.js";
-import { characterLevelOf, keepRules, lostRules } from "./acquireDraft.js";
+import { characterLevelOf, keepRules, lostRules, type LostRule } from "./acquireDraft.js";
 import { castingText, scalingText } from "./rulesText.js";
 import styles from "./CatalogDriftNotice.module.css";
 
@@ -31,40 +31,88 @@ export function driftedOrigins(sheet: PcSheet): Drift[] {
  * update to. The review shows the differences worked out locally; `refreshOrigin` itself is never predicted.
  */
 export function CatalogDriftNotice() {
-  const { sheet } = usePcSheetAdapter();
+  const { sheet, refresh } = usePcSheetAdapter();
   const catalog = usePcCatalogAdapter();
+  // Catalog edits made elsewhere send the sheet no signal: read it again when the notices are shown
+  // and when the page is looked at again, so a change since the sheet was read appears.
+  const linked = pcBuildOrigins(sheet.build).some(({ origin }) => origin.catalogId !== undefined);
+  const reread = useRef(refresh);
+  useLayoutEffect(() => {
+    reread.current = refresh;
+  });
+  useEffect(() => {
+    if (!linked) return;
+    const read = () => { void reread.current().catch(() => {}); };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") read();
+    };
+    read();
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [linked]);
+  // A review stays open after its update succeeds, when the origin no longer drifts, to show what it dropped.
+  const [held, setHeld] = useState<Partial<Record<PcOriginRef, Drift>>>({});
   const drifts = driftedOrigins(sheet);
-  if (drifts.length === 0) return null;
+  const settled = Object.values(held).flatMap(drift => drift && !drifts.some(entry => entry.ref === drift.ref) ? [drift] : []);
+  const changed = [...drifts.filter(drift => drift.state === "changed"), ...settled];
+  const removed = drifts.filter(drift => drift.state === "removed");
+  if (changed.length === 0 && removed.length === 0) return null;
+  const hold = (drift: Drift, on: boolean) => setHeld(current => {
+    const next = { ...current };
+    if (on) next[drift.ref] = drift;
+    else delete next[drift.ref];
+    return next;
+  });
   return (
     <section className={styles.notices} aria-label="Compendium changes">
-      {drifts.map(drift => <DriftRow key={drift.ref} drift={drift} catalog={catalog} />)}
+      {changed.map(drift => (
+        <DriftRow key={drift.ref} drift={drift} catalog={catalog} settled={settled.includes(drift)} onHold={on => hold(drift, on)} />
+      ))}
+      {removed.length > 0 && (
+        <div className={styles.notice} data-state="removed">
+          <p className={styles.message}>
+            {removed.length === 1
+              ? <><strong>{removed[0].origin.name}</strong> was removed from the Compendium. {sheet.entity.name} keeps its copy.</>
+              : <>Removed from the Compendium: {removed.map((drift, index) => (
+                <span key={drift.ref}>{index > 0 && ", "}<strong>{drift.origin.name}</strong></span>
+              ))}. {sheet.entity.name} keeps their copies.</>}
+          </p>
+        </div>
+      )}
     </section>
   );
 }
 
-function DriftRow({ drift, catalog }: { drift: Drift; catalog: PcCatalogAdapter | null }) {
+function DriftRow({ drift, catalog, settled, onHold }: {
+  drift: Drift; catalog: PcCatalogAdapter | null; settled: boolean; onHold: (on: boolean) => void;
+}) {
   const { sheet, context } = usePcSheetAdapter();
   const [open, setOpen] = useState(false);
   const panelId = useId();
-  const canRefresh = drift.state === "changed" && catalog !== null && canRun(context, "refreshOrigin");
+  const canRefresh = catalog !== null && canRun(context, "refreshOrigin");
+  const close = () => {
+    setOpen(false);
+    onHold(false);
+  };
   return (
     <div className={styles.notice} data-state={drift.state}>
-      <p className={styles.message}>
-        {drift.state === "changed"
-          ? <><strong>{drift.origin.name}</strong> changed in the Compendium. {sheet.entity.name} keeps the earlier version until you update it.</>
-          : <><strong>{drift.origin.name}</strong> was removed from the Compendium. {sheet.entity.name} keeps its copy.</>}
-      </p>
-      {canRefresh && (
-        <Button size="sm" variant="secondary" aria-expanded={open} aria-controls={open ? panelId : undefined} onClick={() => setOpen(value => !value)}>
+      {!settled && (
+        <p className={styles.message}>
+          <strong>{drift.origin.name}</strong> changed in the Compendium. {sheet.entity.name} keeps the earlier version until you update it.
+        </p>
+      )}
+      {canRefresh && !settled && (
+        <Button size="sm" variant="secondary" aria-expanded={open} aria-controls={open ? panelId : undefined} onClick={() => (open ? close() : setOpen(true))}>
           {open ? "Close review" : "Review update"}
         </Button>
       )}
-      {open && catalog && <DriftReview id={panelId} drift={drift} catalog={catalog} onClose={() => setOpen(false)} />}
+      {(open || settled) && catalog && <DriftReview id={panelId} drift={drift} catalog={catalog} onHold={() => onHold(true)} onClose={close} />}
     </div>
   );
 }
 
-type Difference = { label: string; before: string; after: string };
+/** `long`: whole texts, shown on request rather than inline. */
+type Difference = { label: string; before: string; after: string; long?: boolean };
 
 function differences(before: PcBuild, after: PcBuild, ref: PcOriginRef): Difference[] {
   const changes: Difference[] = [];
@@ -90,7 +138,9 @@ function differences(before: PcBuild, after: PcBuild, ref: PcOriginRef): Differe
       const feature = build.features.find(entry => entry.id === id);
       return (feature?.sourceParagraphs ?? feature?.paragraphs)?.join("\n");
     };
-    if (text(before) !== text(after)) changes.push({ label: "Rules text", before: "earlier text", after: "updated text" });
+    const was = text(before) ?? "";
+    const now = text(after) ?? "";
+    if (was !== now) changes.push({ label: "Rules text", before: was || "none", after: now || "none", long: true });
   }
   for (const pool of after.pools) {
     const was = before.pools.find(entry => entry.id === pool.id);
@@ -108,7 +158,9 @@ function differences(before: PcBuild, after: PcBuild, ref: PcOriginRef): Differe
   return changes;
 }
 
-function DriftReview({ id, drift, catalog, onClose }: { id: string; drift: Drift; catalog: PcCatalogAdapter; onClose: () => void }) {
+function DriftReview({ id, drift, catalog, onHold, onClose }: {
+  id: string; drift: Drift; catalog: PcCatalogAdapter; onHold: () => void; onClose: () => void;
+}) {
   const adapter = usePcSheetAdapter();
   const { sheet } = adapter;
   const command = useCommand();
@@ -117,7 +169,45 @@ function DriftReview({ id, drift, catalog, onClose }: { id: string; drift: Drift
   const option: PcCatalogOptionDetail | undefined = catalogId === undefined ? undefined : details.options.get(catalogId);
   const [ticks, setTicks] = useState<Record<string, boolean>>({});
   const [keep, setKeep] = useState<Record<string, boolean>>({});
-  const [dropped, setDropped] = useState<string[]>([]);
+  /** After the update: the answers it dropped, and lost rules whose keeping was refused, with the build they came from. */
+  const [done, setDone] = useState<{ name: string; dropped: string[]; unkept: LostRule[]; before: PcBuild }>();
+
+  const keepNow = async (rules: LostRule[], before: PcBuild, expected: number, build: PcBuild) => {
+    const saved = await command.submit(() => adapter.saveBuild({ expectedRevision: expected, build: keepRules(build, rules, before) }), {
+      describe: () => `${rules.map(rule => rule.label).join(", ")} kept as your own.`,
+    });
+    return saved?.kind === "ok";
+  };
+
+  if (done) {
+    return (
+      <div id={id} className={styles.review} role="region" aria-label={`${done.name} updated`}>
+        <div role="alert" className={styles.dropped}>
+          <p>{done.name} updated from the Compendium.</p>
+          {done.dropped.length > 0 && (
+            <>
+              <p>These answers no longer fit and were dropped:</p>
+              <ul>{done.dropped.map((message, index) => <li key={index}>{message}</li>)}</ul>
+            </>
+          )}
+          {done.unkept.length > 0 && <p>{done.unkept.map(rule => rule.label).join(", ")} could not be kept.</p>}
+        </div>
+        <CommandNote command={command} />
+        <div className={styles.actions}>
+          {done.unkept.length > 0 && (
+            <Button size="sm" variant="primary" disabled={command.locked} loading={command.pending} onClick={() => void (async () => {
+              if (await keepNow(done.unkept, done.before, sheet.revisions.build, sheet.build)) {
+                setDone({ ...done, unkept: [] });
+              }
+            })()}>
+              Keep {done.unkept.map(rule => rule.label).join(", ")}
+            </Button>
+          )}
+          <Button size="sm" onClick={onClose}>Done</Button>
+        </div>
+      </div>
+    );
+  }
 
   if (!option) {
     return (
@@ -141,24 +231,21 @@ function DriftReview({ id, drift, catalog, onClose }: { id: string; drift: Drift
   const extra = plan.lines.filter(line => line.apply && !line.alreadyPresent && !line.unticked && line.key !== `${option.id}:feature:${option.id}`);
 
   const confirm = async () => {
-    let expected = sheet.revisions.build;
+    const before = sheet.build;
     const kept = lost.filter(rule => keep[rule.label]);
-    if (kept.length > 0) {
-      // Keeping a rule the update removes is the player's own change, saved first.
-      const saved = await command.submit(() => adapter.saveBuild({ expectedRevision: expected, build: keepRules(sheet.build, kept) }));
-      if (saved?.kind !== "ok") return;
-      expected = saved.sheet.revisions.build;
-    }
     const keys = extra.filter(line => ticks[line.key]).map(line => line.key);
+    // Stay on screen when the origin stops drifting, to report what the update dropped.
+    onHold();
     const outcome = await command.submit(
-      { kind: "refreshOrigin", originRef: drift.ref, ...(keys.length > 0 ? { keys } : {}), expected: { build: expected } },
+      { kind: "refreshOrigin", originRef: drift.ref, ...(keys.length > 0 ? { keys } : {}), expected: { build: sheet.revisions.build } },
       { describe: () => `${option.name} updated from the Compendium.` },
     );
-    if (outcome?.kind === "ok") {
-      const issues = outcome.sheet.refreshIssues ?? [];
-      if (issues.length > 0) setDropped(issues.map(issue => issue.message));
-      else onClose();
-    }
+    if (outcome?.kind !== "ok") return;
+    // Rules the player keeps are saved only once the update is in: a refused update keeps nothing.
+    const unkept = kept.length > 0 && !await keepNow(kept, before, outcome.sheet.revisions.build, outcome.sheet.build) ? kept : [];
+    const dropped = (outcome.sheet.refreshIssues ?? []).map(issue => issue.message);
+    if (dropped.length > 0 || unkept.length > 0) setDone({ name: option.name, dropped, unkept, before });
+    else onClose();
   };
 
   return (
@@ -167,7 +254,13 @@ function DriftReview({ id, drift, catalog, onClose }: { id: string; drift: Drift
         <ul className={styles.changes}>
           {changes.map(change => (
             <li key={change.label}>
-              <span className={styles.changeLabel}>{change.label}</span> {change.before} → <strong>{change.after}</strong>
+              {change.long ? (
+                <details>
+                  <summary><span className={styles.changeLabel}>{change.label}</span> changed</summary>
+                  <p className={styles.longText}><span className={styles.changeLabel}>Before:</span> {change.before}</p>
+                  <p className={styles.longText}><span className={styles.changeLabel}>Now:</span> {change.after}</p>
+                </details>
+              ) : <><span className={styles.changeLabel}>{change.label}</span> {change.before} → <strong>{change.after}</strong></>}
             </li>
           ))}
         </ul>
@@ -190,22 +283,13 @@ function DriftReview({ id, drift, catalog, onClose }: { id: string; drift: Drift
           ))}
         </fieldset>
       )}
-      {dropped.length > 0 && (
-        <div role="alert" className={styles.dropped}>
-          <p>Updated. These answers no longer fit and were dropped:</p>
-          <ul>{dropped.map((message, index) => <li key={index}>{message}</li>)}</ul>
-          <Button size="sm" onClick={onClose}>Done</Button>
-        </div>
-      )}
       <CommandNote command={command} />
-      {dropped.length === 0 && (
-        <div className={styles.actions}>
-          <Button size="sm" variant="primary" disabled={command.locked} loading={command.pending} onClick={() => void confirm()}>
-            Update {drift.origin.name}
-          </Button>
-          <Button size="sm" onClick={onClose}>Not now</Button>
-        </div>
-      )}
+      <div className={styles.actions}>
+        <Button size="sm" variant="primary" disabled={command.locked} loading={command.pending} onClick={() => void confirm()}>
+          Update {drift.origin.name}
+        </Button>
+        <Button size="sm" onClick={onClose}>Not now</Button>
+      </div>
     </div>
   );
 }

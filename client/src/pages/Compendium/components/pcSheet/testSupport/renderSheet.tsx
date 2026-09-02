@@ -37,7 +37,8 @@ export type RenderSheetOptions = {
   /** Answers a command; defaults to `applyLocally` against the current sheet. */
   run?: (command: PcSheetCommand, current: PcSheet) => Promise<PcCommandOutcome> | PcCommandOutcome;
   saveBuild?: (change: PcBuildChange, current: PcSheet) => Promise<PcCommandOutcome> | PcCommandOutcome;
-  refresh?: () => Promise<void>;
+  /** Answers a re-read; a returned sheet replaces the displayed one, as a host's read would. */
+  refresh?: (current: PcSheet) => Promise<PcSheet | void> | PcSheet | void;
   rollDie?: (sides: number) => number;
   /** App providers, e.g. a signed-in `user` and `campaigns` for catalog lookups. */
   providers?: ProviderOptions;
@@ -84,7 +85,11 @@ export function renderSheet(ui: ReactNode | ((adapter: PcSheetAdapter) => ReactN
         latest: () => latest.current,
         refresh: async () => {
           recorder.refreshes += 1;
-          await options.refresh?.();
+          const read = await options.refresh?.(latest.current);
+          if (read) {
+            latest.current = read;
+            setSheet(read);
+          }
         },
         rollDie: options.rollDie,
       };

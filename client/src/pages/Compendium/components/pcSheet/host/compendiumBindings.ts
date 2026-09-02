@@ -1,6 +1,6 @@
 import { useMemo, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
-import type { PcCatalogOptionDetail, PcCatalogWriteResult } from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogWriteResult } from "shared/DTO/pcCatalog/types.js";
 import type { SpellSummary } from "shared/domain/dnd5e/spell.js";
 import { PcCatalogApi, PcCatalogDependantsError, PcCatalogHttpError } from "../../../api/pcCatalogApi.js";
 import { OFFICIAL_KEYS, SPELL_KEYS } from "../../../api/query/keys.js";
@@ -13,7 +13,7 @@ import { DependantsError } from "../../provenance/DeleteRecordDialog.js";
 import { useSpell, useSpellIndex } from "../../../api/query/useSpellQueries.js";
 import { useItemViewer } from "../../../hooks/useItemViewer.js";
 import type { ItemMutationScope } from "../../../api/query/itemCache.js";
-import type { PcCatalogAdapter, PcCatalogDetails, PcCatalogLoad, PcCatalogWriteOutcome, PcSpellSearch } from "../catalogAdapter.js";
+import { catalogDetailsFrom, type PcCatalogAdapter, type PcCatalogDetails, type PcCatalogLoad, type PcCatalogWriteOutcome, type PcSpellSearch } from "../catalogAdapter.js";
 
 function catalogLoad<T>(query: {
   data: T | null | undefined;
@@ -41,17 +41,10 @@ function useDetails(ids: readonly number[]): PcCatalogDetails {
   // One object per change in what was read, so callers can memoize on it.
   const last = useRef<{ signature: string; details: PcCatalogDetails }>(null);
   if (last.current?.signature !== signature) {
-    const options = new Map<number, PcCatalogOptionDetail>();
-    const failed = new Set<number>();
-    results.forEach((result, index) => {
-      if (result.data) options.set(unique[index], result.data);
-      else if (result.error) failed.add(unique[index]);
-    });
-    last.current = { signature, details: {
-      options, failed,
-      loading: results.some(result => result.isFetching),
-      refresh: () => results.forEach(result => { void result.refetch(); }),
-    } };
+    last.current = {
+      signature,
+      details: catalogDetailsFrom(unique, results, () => results.forEach(result => { void result.refetch(); })),
+    };
   }
   return last.current.details;
 }

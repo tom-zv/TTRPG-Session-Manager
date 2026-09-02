@@ -1,8 +1,9 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { MdAdd } from "react-icons/md";
-import type { PcClass, PcSpell, PcSpellId, PcSpellSource } from "shared/DTO/pcSheets/types.js";
+import type { PcClass, PcSheet, PcSpell, PcSpellId, PcSpellSource } from "shared/DTO/pcSheets/types.js";
 import { SPELL_SCHOOLS, type SpellSchool, type SpellSummary } from "shared/domain/dnd5e/spell.js";
 import { Button } from "src/components/Button/Button.js";
+import { modalContainer } from "src/components/Popover/modalContainer.js";
 import { Popover } from "src/components/Popover/Popover.js";
 import { usePcSheetAdapter } from "../adapter.js";
 import { usePcCatalogAdapter } from "../catalogAdapter.js";
@@ -19,8 +20,14 @@ const capitalize = (value: string) => value.charAt(0).toUpperCase() + value.slic
 
 type ClassPreparation = NonNullable<NonNullable<PcClass["rules"]>["spellcasting"]>["preparation"];
 
-/** How the class a source follows readies its spells, read as the sheet's casting rules read it. */
-function classPreparation(entry: PcClass | undefined): ClassPreparation | undefined {
+/**
+ * How the class a source follows readies its spells: the sheet's resolved answer for the source (which
+ * also covers classes known by name), else the class's own rules.
+ */
+function classPreparation(sheet: PcSheet, source: PcSpellSource, entry: PcClass | undefined): ClassPreparation | undefined {
+  const resolved = sheet.calculated.spellPreparation.find(row => row.sourceId === source.id);
+  if (resolved?.known) return "known";
+  if (resolved?.limit !== undefined) return "prepared";
   const { spellcasting, subclassSpellcasting } = entry?.rules ?? {};
   const rules = spellcasting && spellcasting.progression !== "none" ? spellcasting : subclassSpellcasting ?? spellcasting;
   return rules?.preparation;
@@ -58,9 +65,12 @@ export function QuickAddSpell({ source, onOpenEditor }: QuickAddSpellProps) {
   // A class's own spells come from its list unless the player asks for every spell.
   const sourceClass = source.classId === undefined ? undefined : sheet.build.classes.find(entry => entry.id === source.classId);
   const listOptionId = sourceClass?.origin.catalogId;
+  const preparation = classPreparation(sheet, source, sourceClass);
   const [allSpells, setAllSpells] = useState(false);
   const save = useBuildSave();
   const [open, setOpen] = useState(false);
+  // Inside the modal sheet the popover must render in the modal, or the modal's backdrop covers it.
+  const [container, setContainer] = useState<HTMLElement>();
   const [q, setQ] = useState("");
   const [levelFilter, setLevelFilter] = useState<string>("");
   const [schoolFilter, setSchoolFilter] = useState<"" | SpellSchool>("");
@@ -111,7 +121,7 @@ export function QuickAddSpell({ source, onOpenEditor }: QuickAddSpellProps) {
     committingRef.current = pendingPick.id;
     const summary = pendingPick;
     const detail = pickedDetail.data;
-    const defaults = defaultSpellMode(source, summary.level, classPreparation(sourceClass));
+    const defaults = defaultSpellMode(source, summary.level, preparation);
     const chosenAvailability = summary.level === 0 ? "learned" : availability === "auto" ? defaults.availability : availability;
     const inSpellbook = summary.level > 0 && chosenAvailability === "preparable" && defaults.inSpellbook ? true : undefined;
     const feature: PcSpell = {
@@ -140,7 +150,7 @@ export function QuickAddSpell({ source, onOpenEditor }: QuickAddSpellProps) {
         inputRef.current?.focus();
       }
     });
-  }, [availability, pendingPick, pickedDetail, save, source, sourceClass]);
+  }, [availability, pendingPick, pickedDetail, preparation, save, source]);
 
   if (!context.capabilities.editBuild || !catalog) return null;
 
@@ -185,7 +195,13 @@ export function QuickAddSpell({ source, onOpenEditor }: QuickAddSpellProps) {
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={open ? popoverId : undefined}
-        onClick={() => (open ? close(false) : setOpen(true))}
+        onClick={() => {
+          if (open) close(false);
+          else {
+            setContainer(modalContainer(triggerRef.current));
+            setOpen(true);
+          }
+        }}
       >
         <MdAdd aria-hidden="true" />
       </button>
@@ -194,6 +210,7 @@ export function QuickAddSpell({ source, onOpenEditor }: QuickAddSpellProps) {
           id={popoverId}
           label={`Add spell to ${source.origin.name}`}
           anchorRef={triggerRef}
+          portalContainer={container}
           className={styles.popover}
           onClose={returnFocus => close(returnFocus)}
         >

@@ -119,7 +119,7 @@ function PlannedAcquireForm({ detail, onDone, onCancel, catalog }: AcquireOption
       )}
       <section aria-label="This adds">
         <h5 className={styles.subheading}>This adds</h5>
-        <AcquirePlanList preview={preview} answers={answers} onAnswers={setAnswers} refused={refused.lines} disabled={command.locked} />
+        <AcquirePlanList preview={preview} answers={answers} onAnswers={setAnswers} refused={refused.lines} disabled={command.locked} showUnavailable={false} />
       </section>
       <div className={styles.field}>
         <label htmlFor={timingId}>Action timing</label>

@@ -14,8 +14,8 @@ beforeEach(() => {
   installMatchMedia(1280);
 });
 
-function renderLevelUp(options: Partial<Parameters<typeof renderSheet>[1]> = {}) {
-  const catalog = createFakeCatalog({ options: runeguardCatalog() });
+function renderLevelUp(options: Partial<Parameters<typeof renderSheet>[1]> = {}, catalogOptions = runeguardCatalog()) {
+  const catalog = createFakeCatalog({ options: catalogOptions });
   const rendered = renderSheet(
     <PcCatalogAdapterContext.Provider value={catalog.adapter}><LevelUpButton /></PcCatalogAdapterContext.Provider>,
     { sheet: runeguardTamsin, ...options },
@@ -35,7 +35,11 @@ test("level 3 → 4 sends only the new level's keys, the level and the hit point
 
   const plan = within(dialog.getByRole("region", { name: "What Runeguard adds" }));
   expect(plan.getByRole("checkbox", { name: /Runic Surge/ })).toBeChecked();
-  // Held lines read as held and cannot be sent again.
+  // Held lines read as held, fold away under "Already has" and cannot be sent again.
+  const held = plan.getByText("Already has (8)").closest("details");
+  expect(held).not.toHaveAttribute("open");
+  expect(plan.getByRole("checkbox", { name: /Rune Ward/ }).closest("details")).toBe(held);
+  expect(plan.getByRole("checkbox", { name: /Runic Surge/ }).closest("details")).toBeNull();
   expect(plan.getByRole("checkbox", { name: /Rune Ward/ })).toBeDisabled();
   expect(plan.getByRole("checkbox", { name: /Rune Charges/ })).toBeDisabled();
   expect(plan.getByRole("checkbox", { name: /Hit Die d12/ })).toBeDisabled();
@@ -52,6 +56,30 @@ test("level 3 → 4 sends only the new level's keys, the level and the hit point
   expect(save.acquire).toEqual([
     { optionId: RUNE_IDS.runeguard, classId: RUNE_IDS.classId, keys: [`${RUNE_IDS.runeguard}:feature:${RUNE_IDS.runicSurge}`] },
   ]);
+});
+
+test("a class the GM hid since the sheet loaded says it is no longer available and still levels up", async () => {
+  const user = userEvent.setup();
+  const { recorder, catalog } = renderLevelUp();
+  // The host reads a hidden option as "not found", never as an error.
+  catalog.update(rows => rows.map(row => (row.id === RUNE_IDS.runeguard ? { ...row, placement: { campaignId: 1, hidden: true } } : row)));
+  const dialog = await openDialog(user);
+
+  expect(await dialog.findByText(/No longer available: Runeguard was hidden or removed/)).toBeVisible();
+  const confirm = dialog.getByRole("button", { name: "Level up to Runeguard 4" });
+  expect(confirm).toBeEnabled();
+  await user.click(confirm);
+  await waitFor(() => expect(recorder.saves).toHaveLength(1));
+  expect(recorder.saves[0].build.classes[0].level).toBe(4);
+  expect(recorder.saves[0].acquire).toBeUndefined();
+});
+
+test("a level that adds nothing says so", async () => {
+  const user = userEvent.setup();
+  const [runeguard, ...rest] = runeguardCatalog();
+  renderLevelUp({}, [{ ...runeguard, references: runeguard.references.filter(entry => entry.level !== 4) }, ...rest]);
+  const dialog = await openDialog(user);
+  expect(within(dialog.getByRole("region", { name: "This adds" })).getByText("Nothing new.")).toBeVisible();
 });
 
 test("unticking a new line leaves its key out", async () => {
@@ -122,4 +150,9 @@ test("after a save whose answer was lost, levelling again needs a confirmation",
   expect(dialog.getByRole("button", { name: "Level up to Runeguard 5" })).toBeDisabled();
   await user.click(dialog.getByRole("button", { name: "Level up again" }));
   expect(dialog.getByRole("button", { name: "Level up to Runeguard 5" })).toBeEnabled();
+
+  // A second lost answer is caught as well.
+  await user.click(dialog.getByRole("button", { name: "Level up to Runeguard 5" }));
+  expect(await dialog.findByText(/already level 5/)).toBeVisible();
+  expect(dialog.getByRole("button", { name: "Level up to Runeguard 6" })).toBeDisabled();
 });
