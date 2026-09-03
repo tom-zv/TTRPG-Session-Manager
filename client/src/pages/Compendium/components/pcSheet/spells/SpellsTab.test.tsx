@@ -146,6 +146,29 @@ describe("Spellcasting sources", () => {
   });
 });
 
+describe("Spells from items", () => {
+  test("a carried item's spells are listed under its name with their cost, and Cast pays it", async () => {
+    const user = userEvent.setup();
+    const sheet = reprojectSheet(nerisVoss, {
+      inventory: [{
+        rowId: "r-ring", name: "Ring of Embers", quantity: 1, equipped: true,
+        rules: { effects: [{ kind: "spell", name: "Burning Hands", cost: { kind: "perRest", uses: 2, rest: "dawn" } }] },
+      }],
+    });
+    const { recorder } = renderSpells(sheet);
+    const items = screen.getByRole("region", { name: "From items" });
+    const ring = within(items).getByRole("region", { name: "Spells from Ring of Embers" });
+    expect(ring).toHaveTextContent("Ring of Embers");
+    expect(ring).toHaveTextContent("Burning Hands");
+    expect(ring).toHaveTextContent("2 times per day (at dawn) · 2 / 2 left");
+    await user.click(within(ring).getByRole("button", { name: "Cast Burning Hands from Ring of Embers" }));
+    await waitFor(() => expect(recorder.runs).toEqual([{
+      kind: "spendPool", poolId: sheet.calculated.itemSpells[0].spells[0].poolId, amount: 1,
+      expected: { build: sheet.revisions.build, play: sheet.revisions.play },
+    }]));
+  });
+});
+
 describe("Focus and deep links", () => {
   test("a deep link to a row hidden by the filter scrolls to it once it is shown", async () => {
     const user = userEvent.setup();

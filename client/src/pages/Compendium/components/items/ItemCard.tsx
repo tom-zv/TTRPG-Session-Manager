@@ -8,11 +8,15 @@ import { useReferenceLinks } from "../RichText/ReferenceLinks.js";
 import { useItemLinks } from "./ItemLink.js";
 import {
   capitalize,
+  describeEffect,
+  EFFECT_REQUIREMENT_TEXT,
+  effectRequirement,
   formatAttunement,
   formatItemLink,
   formatItemType,
   formatItemValue,
   formatItemWeight,
+  formatRecharge,
   itemScopeLine,
 } from "./itemFormat.js";
 import { useCampaignList } from "src/app/contexts/CampaignSelectionContext.js";
@@ -27,6 +31,8 @@ import {
   ItemStatsField,
   ItemSubtitleField,
 } from "./editor/ItemSheetFields.js";
+import { ItemEffectsField } from "./editor/EffectsEditor.js";
+import effectStyles from "./editor/Effects.module.css";
 import browserStyles from "../browser/Browser.module.css";
 import styles from "./Items.module.css";
 
@@ -50,8 +56,6 @@ const RELATION_TITLES: Record<ItemMemberRelation, string> = {
   group_member: "Items in this group",
   pack_content: "Contents",
 };
-
-const recharges: Record<string, string> = { dawn: "at dawn", dusk: "at dusk", midnight: "at midnight", restLong: "after a long rest", restShort: "after a short rest" };
 
 type StatLine = { key: string; label: string; text: string };
 
@@ -77,9 +81,8 @@ const statLines = (item: Item): StatLine[] => {
   if (details.bonusWeapon) add("bonusWeapon", "Attack and damage", details.bonusWeapon);
   if (details.bonusAc) add("bonusAc", "AC bonus", details.bonusAc);
   if (details.charges !== undefined) add("charges", "Charges", String(details.charges));
-  if (details.recharge) {
-    add("recharge", "Recharge", [details.rechargeAmount, recharges[details.recharge] ?? details.recharge].filter(Boolean).join(" "));
-  }
+  const recharge = formatRecharge(details);
+  if (recharge) add("recharge", "Recharge", recharge);
   if (details.properties?.length) add("properties", "Properties", details.properties.join(", "));
   if (details.mastery?.length) add("mastery", "Mastery", details.mastery.join(", "));
   return lines;
@@ -200,6 +203,20 @@ export const ItemCard: React.FC<ItemCardProps> = ({ item, viewer, onSelect, head
               </React.Fragment>
             ))}
           </p>
+        </section>
+      )}
+
+      {editing ? <ItemEffectsField /> : details.effects && details.effects.length > 0 && (
+        <section className={styles.section} aria-label="Effects">
+          <h3>Effects</h3>
+          <ul className={effectStyles.list}>
+            {details.effects.map((effect, index) => (
+              <li key={`${index}-${effect.kind}`}>
+                {describeEffect(effect)}{" "}
+                <span className={effectStyles.when}>{EFFECT_REQUIREMENT_TEXT[effectRequirement(effect, item.requiresAttunement)]}</span>
+              </li>
+            ))}
+          </ul>
         </section>
       )}
 

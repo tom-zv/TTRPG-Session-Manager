@@ -1,4 +1,16 @@
-import { ITEM_LIMITS, OPTIONAL_ITEM_ATTUNEMENT, type ItemGmState, type ItemKind, type ItemLink, type ItemSummary, type ItemVisibility } from "shared/domain/dnd5e/item.js";
+import {
+  ITEM_LIMITS,
+  OPTIONAL_ITEM_ATTUNEMENT,
+  type ItemDetails,
+  type ItemEffect,
+  type ItemEffectRequirement,
+  type ItemGmState,
+  type ItemKind,
+  type ItemLink,
+  type ItemSpellCost,
+  type ItemSummary,
+  type ItemVisibility,
+} from "shared/domain/dnd5e/item.js";
 
 export const capitalize = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
 
@@ -54,4 +66,96 @@ export function itemScopeLine(
   }
   if (!gm.hidden && gm.hiddenByFamily) parts.push("Hidden from players with its family.");
   return parts.length > 0 ? parts.join(" ") : null;
+}
+
+const ABILITY_NAMES: Record<string, string> = {
+  str: "Strength", dex: "Dexterity", con: "Constitution", int: "Intelligence", wis: "Wisdom", cha: "Charisma",
+};
+
+const SPEED_NAMES: Record<string, string> = { walk: "Walking", fly: "Flying", swim: "Swimming", climb: "Climbing", burrow: "Burrowing" };
+
+const REST_NAMES: Record<Extract<ItemSpellCost, { kind: "perRest" }>["rest"], string> = {
+  short: "per short or long rest",
+  long: "per long rest",
+  dawn: "per day (at dawn)",
+};
+
+const signed = (value: number) => (value < 0 ? `−${Math.abs(value)}` : `+${value}`);
+const ordinal = (level: number) => `${level}${level === 1 ? "st" : level === 2 ? "nd" : level === 3 ? "rd" : "th"}`;
+
+/** "3 charges", "once per long rest", "2 times per day (at dawn)", "at will". */
+export function formatSpellCost(cost: ItemSpellCost): string {
+  switch (cost.kind) {
+    case "charges": return `${cost.amount} ${cost.amount === 1 ? "charge" : "charges"}`;
+    case "perRest": return `${cost.uses === 1 ? "once" : `${cost.uses} times`} ${REST_NAMES[cost.rest]}`;
+    case "atWill": return "at will";
+  }
+}
+
+/**
+ * An effect in the sheet's words: "+1 to Armor Class", "Armor Class 13 + Dex (max 2)", "Resistance to
+ * fire", "Fireball (5th level), 3 charges". Without the requirement; see `effectRequirement`.
+ */
+export function describeEffect(effect: ItemEffect): string {
+  switch (effect.kind) {
+    case "armorClass":
+      if (effect.mode === "bonus") return `${signed(effect.value)} to Armor Class`;
+      if (effect.dexCap === 0) return `Armor Class ${effect.value}`;
+      return `Armor Class ${effect.value} + Dex${effect.dexCap === undefined ? "" : ` (max ${effect.dexCap})`}`;
+    case "attack": {
+      const { attackBonus: attack, damageBonus: damage } = effect;
+      if (attack !== undefined && attack === damage) return `${signed(attack)} to attack and damage rolls`;
+      return [
+        attack !== undefined && `${signed(attack)} to attack rolls`,
+        damage !== undefined && `${signed(damage)} to damage rolls`,
+      ].filter(Boolean).join(", ");
+    }
+    case "saves": return `${signed(effect.bonus)} to saving throws`;
+    case "abilityChecks": return `${signed(effect.bonus)} to ability checks`;
+    case "spellAttack": return `${signed(effect.bonus)} to spell attack rolls`;
+    case "spellDc": return `${signed(effect.bonus)} to spell save DC`;
+    case "abilityScore": {
+      const name = ABILITY_NAMES[effect.ability] ?? effect.ability;
+      if (effect.mode === "set") return `${name} becomes ${effect.value}`;
+      return `${signed(effect.value)} ${name}${effect.max === undefined ? "" : ` (max ${effect.max})`}`;
+    }
+    case "defense":
+      switch (effect.mode) {
+        case "resist": return `Resistance to ${effect.value}`;
+        case "immune": return `Immunity to ${effect.value}`;
+        case "vulnerable": return `Vulnerability to ${effect.value}`;
+        case "conditionImmune": return `Immunity to the ${effect.value} condition`;
+      }
+      break;
+    case "speed": return `${SPEED_NAMES[effect.mode] ?? capitalize(effect.mode)} speed ${effect.value} ft.`;
+    case "spell": {
+      const level = effect.level ? ` (${ordinal(effect.level)} level)` : "";
+      return `${effect.name}${level}, ${formatSpellCost(effect.cost)}`;
+    }
+  }
+  return "";
+}
+
+/** What a carried copy must be for the effect to count: its own, or the item's default. */
+export const effectRequirement = (effect: ItemEffect, requiresAttunement: boolean | undefined): ItemEffectRequirement =>
+  effect.requires ?? (requiresAttunement ? "attuned" : "equipped");
+
+export const EFFECT_REQUIREMENT_TEXT: Record<ItemEffectRequirement, string> = {
+  equipped: "while equipped",
+  attuned: "while attuned",
+  carried: "while carried",
+};
+
+/** "+1 to Armor Class while attuned". */
+export const describeEffectWithRequirement = (effect: ItemEffect, requiresAttunement: boolean | undefined): string =>
+  `${describeEffect(effect)} ${EFFECT_REQUIREMENT_TEXT[effectRequirement(effect, requiresAttunement)]}`;
+
+const RECHARGE_TIMES: Record<string, string> = {
+  dawn: "at dawn", dusk: "at dusk", midnight: "at midnight", restLong: "after a long rest", restShort: "after a short rest",
+};
+
+/** "1d6 + 4 at dawn", "after a long rest", or null without a recharge time. */
+export function formatRecharge({ recharge, rechargeAmount }: Pick<ItemDetails, "recharge" | "rechargeAmount">): string | null {
+  if (!recharge) return null;
+  return [rechargeAmount, RECHARGE_TIMES[recharge] ?? recharge].filter(Boolean).join(" ");
 }

@@ -657,3 +657,122 @@ test("a rule/eligibility conflict shows its real reason without claiming a concu
   expect(conflictMessage("The character has changed.", "2 of 3 left.", "stale"))
     .toBe("Changed elsewhere, so this was not applied. The character has changed. 2 of 3 left.");
 });
+
+describe("Item effects on gear rows", () => {
+  const runeBlade = (patch: Partial<PcInventoryRow> = {}): PcInventoryRow => ({
+    rowId: "r-blade", name: "Rune Blade", quantity: 1, itemId: 40, item: { name: "Rune Blade", source: "IRONVALE", category: "melee weapon", rarity: "uncommon" },
+    rules: {
+      category: "melee weapon",
+      weapon: { damage: { dice: "1d8", type: "slashing" }, weaponCategory: "martial" },
+      effects: [{ kind: "attack", attackBonus: 1, damageBonus: 1 }],
+    },
+    ...patch,
+  });
+  const cloak: PcInventoryRow = {
+    rowId: "r-cloak", name: "Cloak of Protection", quantity: 1, itemId: 41, item: { name: "Cloak of Protection", source: "XDMG", category: "wondrous item", rarity: "uncommon" },
+    attunement: {}, copy: { attuned: true },
+    rules: { category: "wondrous item", requiresAttunement: true, effects: [{ kind: "armorClass", mode: "bonus", value: 1 }, { kind: "saves", bonus: 1 }] },
+  };
+  const wand: PcInventoryRow = {
+    rowId: "r-wand", name: "Wand of Fire", quantity: 1, itemId: 42, item: { name: "Wand of Fire", source: "IRONVALE", category: "wand", rarity: "rare" },
+    copy: { charges: { current: 7, max: 7 } },
+    rules: {
+      category: "wand",
+      effects: [
+        { kind: "spell", name: "Fireball", spellId: 12, cost: { kind: "charges", amount: 3 }, requires: "carried" },
+        { kind: "spell", name: "Burning Hands", cost: { kind: "perRest", uses: 1, rest: "long" }, requires: "carried" },
+      ],
+    },
+  };
+  const hiddenRing: PcInventoryRow = { rowId: "r-hidden", name: "Odd ring", quantity: 1, itemId: 43, item: { name: "Odd ring", source: "IRONVALE", hidden: true } };
+  const effectsSheet = (rows: PcInventoryRow[]) => reprojectSheet(gearHeavyNeris, { inventory: rows });
+
+  beforeEach(() => {
+    server.use(http.get("/api/dnd5e/items/:id", ({ params }) => json({
+      item: {
+        id: Number(params.id), kind: "concrete", origin: "homebrew", name: "Wand of Fire", source: "IRONVALE", rarity: "rare",
+        requiresAttunement: false, aliases: [], details: { charges: 7, recharge: "dawn", rechargeAmount: "1d6 + 1" },
+      },
+    })));
+  });
+
+  test("equipping sends the flag in the whole-list save and keeps the other rows' flags", async () => {
+    const user = userEvent.setup();
+    const saves: DnD5eInventoryReplacement[] = [];
+    const shield: PcInventoryRow = { rowId: "r-shield", name: "Shield", quantity: 1, equipped: true, rules: { category: "shield" } };
+    renderGear(effectsSheet([runeBlade(), shield]), { inventoryEdit: makeInventoryEdit(async replacement => void saves.push(replacement)) });
+
+    const toggle = within(row("Rune Blade")).getByRole("button", { name: "Equip Rune Blade" });
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    expect(within(row("Shield")).getByRole("button", { name: "Equip Shield" })).toHaveAttribute("aria-pressed", "true");
+    await user.click(toggle);
+    await waitFor(() => expect(saves).toHaveLength(1));
+    expect(saves[0].items.find(entry => entry.rowId === "r-blade")).toMatchObject({ itemId: 40, equipped: true });
+    expect(saves[0].items.find(entry => entry.rowId === "r-shield")).toMatchObject({ equipped: true });
+  });
+
+  test("the contributes line names each active bonus, says what waits for equipping, and a hidden item says nothing", () => {
+    renderGear(effectsSheet([runeBlade(), cloak, hiddenRing]));
+    expect(row("Cloak of Protection")).toHaveTextContent("Adds +1 to Armor Class · +1 to saving throws");
+    expect(row("Rune Blade")).toHaveTextContent("When equipped: +1 to attack and damage rolls");
+    expect(within(row("Rune Blade")).queryByText(/^Adds/)).not.toBeInTheDocument();
+    expect(row("Odd ring")).not.toHaveTextContent(/Adds|When equipped|When attuned/);
+    // Read-only viewers see the effects too, without the equip control.
+    expect(within(row("Rune Blade")).queryByRole("button", { name: "Equip Rune Blade" })).not.toBeInTheDocument();
+  });
+
+  test("Add attack copies the equipped weapon's suggested attack into the build once", async () => {
+    const user = userEvent.setup();
+    const sheet = effectsSheet([runeBlade({ equipped: true })]);
+    const { recorder } = renderGear(sheet);
+    expect(row("Rune Blade")).toHaveTextContent("Adds +1 to attack and damage rolls");
+
+    await user.click(within(row("Rune Blade")).getByRole("button", { name: "Add attack: Rune Blade" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    const { build, expectedRevision } = recorder.saves[0];
+    expect(expectedRevision).toBe(sheet.revisions.build);
+    expect(build.attacks).toHaveLength(sheet.build.attacks.length + 1);
+    const added = build.attacks.at(-1)!;
+    expect(added).toMatchObject({ id: "item:r-blade", name: "Rune Blade", roll: { kind: "attack", adjustment: 1 } });
+    expect(added).not.toHaveProperty("rollValue");
+    expect(added).not.toHaveProperty("rowId");
+    expect(await within(row("Rune Blade")).findByText("Its attack is in your Actions.")).toBeVisible();
+    expect(within(row("Rune Blade")).queryByRole("button", { name: /Add attack/ })).not.toBeInTheDocument();
+  });
+
+  test("casting an item spell pays its cost: charges from the row, or one use of its pool; the recharge rule shows", async () => {
+    const user = userEvent.setup();
+    const sheet = effectsSheet([wand]);
+    const { recorder } = renderGear(sheet);
+    const wandRow = row("Wand of Fire");
+    expect(wandRow).toHaveTextContent("Fireball");
+    expect(wandRow).toHaveTextContent("3 charges");
+    expect(wandRow).toHaveTextContent("once per long rest · 1 / 1 left");
+    expect(await within(wandRow).findByText("Recharges 1d6 + 1 at dawn")).toBeVisible();
+
+    await user.click(within(wandRow).getByRole("button", { name: "Cast Fireball from Wand of Fire" }));
+    await waitFor(() => expect(recorder.runs).toHaveLength(1));
+    expect(recorder.runs[0]).toEqual({ kind: "spendCharge", rowId: "r-wand", amount: 3, expected: { inventory: sheet.inventory.revision } });
+    await waitFor(() => expect(within(row("Wand of Fire")).getByRole("status", { name: "Wand of Fire charges remaining" })).toHaveTextContent("4 / 7"));
+
+    const pool = sheet.calculated.itemSpells[0].spells[1].poolId;
+    await user.click(within(row("Wand of Fire")).getByRole("button", { name: "Cast Burning Hands from Wand of Fire" }));
+    await waitFor(() => expect(recorder.runs).toHaveLength(2));
+    expect(recorder.runs[1]).toMatchObject({ kind: "spendPool", poolId: pool, amount: 1 });
+    expect(await within(row("Wand of Fire")).findByText(/once per long rest · 0 \/ 1 left/)).toBeVisible();
+    expect(within(row("Wand of Fire")).getByRole("button", { name: "Cast Burning Hands from Wand of Fire" })).toBeDisabled();
+  });
+
+  test("an item in a category the GM registered groups under that term's label", async () => {
+    server.use(http.get("/api/dnd5e/vocabulary", () => json({
+      terms: [{ kind: "itemCategory", code: "focus", label: "Spellcasting focus", builtIn: false, position: 30 }],
+    })));
+    renderGear(effectsSheet([
+      { rowId: "r-orb", name: "Crystal Orb", quantity: 1, itemId: 44, item: { name: "Crystal Orb", source: "IRONVALE", category: "focus", rarity: "none" } },
+      { rowId: "r-odd", name: "Odd stone", quantity: 1, itemId: 45, item: { name: "Odd stone", source: "IRONVALE", category: "pebble", rarity: "none" } },
+    ]));
+    expect(await within(inventory()).findByRole("heading", { name: "Spellcasting focus" })).toBeVisible();
+    expect(within(inventory()).getByRole("region", { name: "Spellcasting focus" })).toHaveTextContent("Crystal Orb");
+    expect(within(inventory()).getByRole("region", { name: "Custom & unclassified" })).toHaveTextContent("Odd stone");
+  });
+});

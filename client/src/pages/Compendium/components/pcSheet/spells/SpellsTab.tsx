@@ -14,6 +14,7 @@ import { poolCounter } from "../play/ResourceCounter.js";
 import { SheetSpellText, SpellActionName } from "../play/SpellActionPreview.js";
 import { MicroBadge } from "../ui/MicroBadge.js";
 import { PipCounter } from "../ui/PipCounter.js";
+import { ItemSpellList } from "../gear/ItemSpells.js";
 import { useCommand } from "../useCommand.js";
 import type { PcSheetLayout } from "../usePcSheetLayout.js";
 import { QuickAddSpell } from "./QuickAddSpell.js";
@@ -476,6 +477,11 @@ export function SpellsTab({ layout, focus }: SpellsTabProps) {
   const toggleLevel = (sectionKey: string) =>
     setCollapsedLevels({ ...collapsedLevels, [sectionKey]: !collapsedLevels[sectionKey] });
 
+  const itemHeadingId = useId();
+  const itemSources = sheet.calculated.itemSpells
+    .map(source => ({ ...source, spells: source.spells.filter(spell => !needle || spell.name.toLowerCase().includes(needle)) }))
+    .filter(source => source.spells.length > 0);
+
   return (
     <div ref={rootRef} className={styles.spells} data-layout={layout}>
       {slots.length > 0 && (
@@ -527,7 +533,9 @@ export function SpellsTab({ layout, focus }: SpellsTabProps) {
           )}
         </div>
       )}
-      {sheet.build.spellSources.length === 0 && !editing && <p className={styles.muted}>No spellcasting recorded.</p>}
+      {sheet.build.spellSources.length === 0 && sheet.calculated.itemSpells.length === 0 && !editing && (
+        <p className={styles.muted}>No spellcasting recorded.</p>
+      )}
       {editing ? <SpellListEditor onClose={closeEditor} /> : (
         <div className={styles.sources}>
           {sheet.build.spellSources.map(source => (
@@ -543,6 +551,15 @@ export function SpellsTab({ layout, focus }: SpellsTabProps) {
               onOpenEditor={() => setEditing(true)}
             />
           ))}
+          {/* Spells of carried items, under each item's name; casting pays the item's cost (Gear shows the same). */}
+          {itemSources.length > 0 && (
+            <section className={styles.source} aria-labelledby={itemHeadingId}>
+              <header className={styles.sourceHeader}>
+                <h3 id={itemHeadingId} className={styles.sourceName}>From items</h3>
+              </header>
+              {itemSources.map(source => <ItemSpellList key={source.rowId} source={source} showItem />)}
+            </section>
+          )}
         </div>
       )}
     </div>

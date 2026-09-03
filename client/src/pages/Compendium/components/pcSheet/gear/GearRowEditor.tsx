@@ -1,8 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { FiCheck, FiLink, FiX } from "react-icons/fi";
 import {
-  ITEM_CATEGORIES,
-  ITEM_RARITIES,
   type ItemCategory,
   type ItemRarity,
   type ItemSummary,
@@ -13,7 +11,7 @@ import { Button } from "src/components/Button/Button.js";
 import { Popover } from "src/components/Popover/Popover.js";
 import { ItemPicker } from "../../items/ItemPicker.js";
 import { MicroBadge } from "../ui/MicroBadge.js";
-import { isAttunable, isTrackedCopy } from "./gearGroups.js";
+import { customRowOptions, isAttunable, isTrackedCopy } from "./gearGroups.js";
 import type { InventoryWriter } from "./useInventoryWriter.js";
 import styles from "./GearTab.module.css";
 
@@ -22,18 +20,8 @@ export type EditFocus = "name" | "quantity" | "notes";
 type SelectOption = { value: string; label: string };
 type InvalidField = "name" | "quantity" | "chargeCap";
 
-const titleCase = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 const oneLine = (text: string): string => text.replace(/\s*\n\s*/g, " ");
 
-const CATEGORY_OPTIONS: readonly SelectOption[] = ITEM_CATEGORIES.map(entry => ({
-  value: entry,
-  label: titleCase(entry),
-}));
-
-const RARITY_OPTIONS: readonly SelectOption[] = ITEM_RARITIES.map(entry => ({
-  value: entry,
-  label: titleCase(entry),
-}));
 
 function parseChargeCap(text: string): number | undefined | { error: string } {
   const trimmed = text.trim();
@@ -120,7 +108,9 @@ function LiveInlineSelect({
   options: readonly SelectOption[];
   onChange: (value: string) => void;
 }) {
-  const shown = options.find(option => option.value === value)?.label ?? emptyLabel;
+  // A stored value the vocabulary no longer lists stays selectable.
+  const listed = value === "" || options.some(option => option.value === value);
+  const shown = options.find(option => option.value === value)?.label ?? (value || emptyLabel);
   return (
     <span className={styles.live} data-empty={value === "" || undefined}>
       <span className={styles.liveMirror} aria-hidden="true">{shown}</span>
@@ -131,6 +121,7 @@ function LiveInlineSelect({
         onChange={event => onChange(event.target.value)}
       >
         <option value="">{emptyLabel}</option>
+        {!listed && <option value={value}>{value}</option>}
         {options.map(option => (
           <option key={option.value} value={option.value}>{option.label}</option>
         ))}
@@ -471,7 +462,7 @@ export function GearRowEditor({
             label="Category"
             value={category}
             emptyLabel="Category"
-            options={CATEGORY_OPTIONS}
+            options={customRowOptions("itemCategory")}
             onChange={value => { setCategory(value as ItemCategory | ""); clearError(); }}
           />
           <span className={styles.metaSep} aria-hidden="true">·</span>
@@ -479,7 +470,7 @@ export function GearRowEditor({
             label="Rarity"
             value={rarity}
             emptyLabel="Rarity"
-            options={RARITY_OPTIONS}
+            options={customRowOptions("itemRarity")}
             onChange={value => { setRarity(value as ItemRarity | ""); clearError(); }}
           />
           <span className={styles.metaSep} aria-hidden="true">·</span>

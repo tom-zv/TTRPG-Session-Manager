@@ -4,6 +4,7 @@ import { canRun, isBound, usePcSheetAdapter } from "../adapter.js";
 import { CommandNote } from "../CommandNote.js";
 import type { PcQuickVitals } from "../PcSheetFrame.js";
 import { useCommand } from "../useCommand.js";
+import { describeEffect } from "../../items/itemFormat.js";
 import { formatModifier } from "./AbilitiesAndSkills.js";
 import { SheetPreview } from "./SheetPreview.js";
 import { HpAdjust, HpFields, VitalsPopover } from "./VitalsForm.js";
@@ -126,6 +127,7 @@ function ArmorClassBreakdown() {
   const { sheet } = usePcSheetAdapter();
   const { ac } = sheet.calculated;
   const manual = ac.manual !== undefined;
+  const itemArmor = sheet.calculated.itemModifiers.filter(modifier => modifier.effect.kind === "armorClass");
   return (
     <article className={styles.acPreview}>
       <header>
@@ -150,6 +152,18 @@ function ArmorClassBreakdown() {
         </ul>
       ) : (
         <p className={styles.muted}>Unarmored: {ac.unarmored}</p>
+      )}
+      {itemArmor.length > 0 && (
+        <ul className={styles.acOptions} aria-label="From items">
+          {itemArmor.map((modifier, index) => (
+            <li key={`${modifier.rowId}-${index}`} className={styles.acOption}>
+              <span className={styles.acOptionName}>
+                {modifier.item}
+                <span className={styles.muted}>{describeEffect(modifier.effect)}{modifier.overruled ? " (not counted)" : ""}</span>
+              </span>
+            </li>
+          ))}
+        </ul>
       )}
       {manual && <p className={styles.muted}>A manual Armor Class of {ac.manual} replaces these.</p>}
     </article>

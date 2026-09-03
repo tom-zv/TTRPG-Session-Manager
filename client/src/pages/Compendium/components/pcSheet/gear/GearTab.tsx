@@ -1,15 +1,18 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { FiCheck, FiEye, FiMinus, FiPlus, FiSearch, FiX } from "react-icons/fi";
-import {
-  ITEM_CATEGORIES,
-  ITEM_RARITIES,
-  type ItemCategory,
-  type ItemRarity,
-} from "shared/domain/dnd5e/item.js";
+import type { ItemCategory, ItemRarity } from "shared/domain/dnd5e/item.js";
 import { INVENTORY_LIMITS } from "shared/domain/encounters/dnd5e/inventory.js";
 import type { PcInventoryRow, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import { Button } from "src/components/Button/Button.js";
 import { InventoryConflictError } from "../../../api/inventoryApi.js";
+import { canReadItems } from "../../../api/query/itemKeys.js";
+import { currentTerms } from "../../../api/query/libraryVocabulary.js";
+import { useVocabulary } from "../../../api/query/useLibrary.js";
+import { itemDetailQuery } from "../../../api/query/useItemQueries.js";
+import { useItemViewer } from "../../../hooks/useItemViewer.js";
+import { formatRecharge } from "../../items/itemFormat.js";
+import { LinkedText } from "../../RichText/LinkedText.js";
 import { ActionMenu, type ActionMenuItem } from "../../ActionMenu/ActionMenu.js";
 import { useItemLinks } from "../../items/ItemLink.js";
 import { ItemPicker } from "../../items/ItemPicker.js";
@@ -25,12 +28,15 @@ import { useCommand, type CommandState } from "../useCommand.js";
 import type { PcSheetLayout } from "../usePcSheetLayout.js";
 import {
   chargeCapacity,
+  customRowOptions,
+  gearContributions,
   GEAR_FILTER_LABELS,
   GEAR_GROUP_LABELS,
   GEAR_SORT_LABELS,
   groupGearRows,
   isAttunable,
   isCharged,
+  isEquippable,
   isTrackedCopy,
   matchesGearFilter,
   matchesGearSearch,
@@ -40,6 +46,7 @@ import {
   type GearSortBy,
 } from "./gearGroups.js";
 import { GearRowEditor, type EditFocus } from "./GearRowEditor.js";
+import { RowItemSpells } from "./ItemSpells.js";
 import { Purse } from "./Purse.js";
 import { useInventoryWriter, type GearInventoryEdit, type InventoryWriter } from "./useInventoryWriter.js";
 import styles from "./GearTab.module.css";
@@ -58,10 +65,6 @@ const rowState = (sheet: PcSheet, rowId: string) => sheet.inventory.items.find(i
 
 function selectedIcon(selected: boolean) {
   return selected ? <FiCheck aria-hidden="true" /> : <span />;
-}
-
-function titleCase(text: string): string {
-  return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 function inventoryErrorMessage(error: unknown): string {
@@ -235,14 +238,14 @@ function CustomMetaFields({
         <span>Category</span>
         <select id={ids.category} value={category} onChange={event => onCategoryChange(event.target.value as ItemCategory | "")}>
           <option value="">Unclassified</option>
-          {ITEM_CATEGORIES.map(entry => <option key={entry} value={entry}>{titleCase(entry)}</option>)}
+          {customRowOptions("itemCategory").map(entry => <option key={entry.value} value={entry.value}>{entry.label}</option>)}
         </select>
       </label>
       <label className={styles.metaField} htmlFor={ids.rarity}>
         <span>Rarity</span>
         <select id={ids.rarity} value={rarity} onChange={event => onRarityChange(event.target.value as ItemRarity | "")}>
           <option value="">Unclassified</option>
-          {ITEM_RARITIES.map(entry => <option key={entry} value={entry}>{titleCase(entry)}</option>)}
+          {customRowOptions("itemRarity").map(entry => <option key={entry.value} value={entry.value}>{entry.label}</option>)}
         </select>
       </label>
       <label className={styles.metaFieldCharges} htmlFor={ids.charges}>
@@ -413,7 +416,21 @@ type RowForm =
   | { kind: "setCharges" }
   | { kind: "edit"; focus: EditFocus };
 
-/** Charges on an item row: pips for small pools, a counter for large ones, one spend for a stack. */
+/**
+ * When a linked item's charges come back ("Recharges 1d6 + 1 at dawn"), from the item's page. Mounted
+ * only for a row whose link the viewer sees (as its name's link is), so a hidden item shows nothing.
+ */
+function RechargeHint({ itemId }: { itemId: number }) {
+  const viewer = useItemViewer();
+  const query = useQuery({
+    ...itemDetailQuery(viewer ?? { userId: 0, isGm: false, campaignId: null }, itemId),
+    enabled: viewer !== null && canReadItems(viewer),
+  });
+  const recharge = query.data ? formatRecharge(query.data.details) : null;
+  return recharge ? <span className={styles.rechargeHint}>Recharges {recharge}</span> : null;
+}
+
+/** Charges on an item row: pips for small pools, a counter for large ones, one spend for a stack; then when they come back. */
 function Charges({ row }: { row: PcInventoryRow }) {
   const { sheet, context } = usePcSheetAdapter();
   const command = useCommand();
@@ -432,10 +449,19 @@ function Charges({ row }: { row: PcInventoryRow }) {
     return value ? `${label}: ${value.current} of ${value.capacity} left.` : `${row.name} is no longer in inventory.`;
   };
   const spend = (from: PcSheet): PcSheetCommand => ({ kind: "spendCharge", rowId: row.rowId, amount: 1, expected: { inventory: from.inventory.revision } });
-  if (row.copy?.charges || row.quantity <= 1) return <PipCounter label={label} hideLabel {...binding} read={read} />;
+  const hint = row.itemId !== undefined && row.item && !row.item.hidden && <RechargeHint itemId={row.itemId} />;
+  if (row.copy?.charges || row.quantity <= 1) {
+    return (
+      <div className={styles.chargeLine}>
+        <PipCounter label={label} hideLabel {...binding} read={read} />
+        {hint}
+      </div>
+    );
+  }
   return (
     <div className={styles.rowActions}>
       <span className={styles.muted}>{current} / {capacity} charges per copy</span>
+      {hint}
       {canRun(context, "spendCharge") && (
         <Button size="sm" disabled={command.blocked} aria-label={`Spend one ${label} use`}
           onClick={() => void command.submit(spend(sheet), {
@@ -444,6 +470,62 @@ function Charges({ row }: { row: PcInventoryRow }) {
           })}
         >Spend one charge</Button>
       )}
+      <CommandNote command={command} />
+    </div>
+  );
+}
+
+/**
+ * What the row adds to the sheet now ("+1 to Armor Class"), what waits for equipping or attuning, and
+ * its weapon's suggested attack with "Add attack", which copies it into the build's attacks.
+ */
+function RowRules({ row }: { row: PcInventoryRow }) {
+  const adapter = usePcSheetAdapter();
+  const { sheet, context } = adapter;
+  const command = useCommand();
+  const { active, waiting } = gearContributions(row, sheet.calculated);
+  const suggested = sheet.calculated.suggestedAttacks.find(attack => attack.rowId === row.rowId);
+  const added = suggested !== undefined && sheet.build.attacks.some(attack => attack.id === suggested.id);
+  const needs = (kind: "equipped" | "attuned") => waiting.filter(entry => entry.needs === kind).map(entry => entry.text);
+  const whenEquipped = needs("equipped");
+  const whenAttuned = needs("attuned");
+  if (active.length === 0 && waiting.length === 0 && !suggested) return null;
+
+  const addAttack = () => {
+    if (!suggested) return;
+    const { rollValue: _roll, damageValues: _damage, rowId: _row, ...attack } = suggested;
+    void command.submit(() => {
+      const from = adapter.latest?.() ?? sheet;
+      return adapter.saveBuild({ expectedRevision: from.revisions.build, build: { ...from.build, attacks: [...from.build.attacks, attack] } });
+    }, { describe: () => `${suggested.name} added to Actions.` });
+  };
+
+  return (
+    <div className={styles.rowRules}>
+      {active.length > 0 && (
+        <p className={styles.contributes}>
+          <span className={styles.rulesLabel}>Adds</span>{" "}
+          {active.map((entry, index) => (
+            <span key={index} className={styles.contribution} data-overruled={entry.overruled || undefined}>
+              {index > 0 && " · "}
+              {entry.text}
+              {entry.overruled && <span className={styles.muted}> (not counted)</span>}
+            </span>
+          ))}
+        </p>
+      )}
+      {whenEquipped.length > 0 && <p className={styles.waiting}>When equipped: {whenEquipped.join(" · ")}</p>}
+      {whenAttuned.length > 0 && <p className={styles.waiting}>When attuned: {whenAttuned.join(" · ")}</p>}
+      {suggested && (added ? (
+        <p className={styles.waiting}>Its attack is in your Actions.</p>
+      ) : context.capabilities.editBuild && (
+        <span className={styles.rowActions}>
+          <Button size="sm" variant="ghost" disabled={command.locked} loading={command.pending} aria-label={`Add attack: ${suggested.name}`} onClick={addAttack}>
+            <FiPlus aria-hidden="true" />
+            Add attack
+          </Button>
+        </span>
+      ))}
       <CommandNote command={command} />
     </div>
   );
@@ -501,6 +583,14 @@ function InventoryRow({
   const toggle = (next: RowForm) => setForm(current => (current?.kind === next.kind ? null : next));
 
   const consume = (from: PcSheet): PcSheetCommand => ({ kind: "consumeItem", rowId: row.rowId, amount: 1, expected: { inventory: from.inventory.revision } });
+
+  const toggleEquipped = async () => {
+    try {
+      await inventoryEdit?.update(items => items.map(entry => (entry.rowId === row.rowId ? { ...entry, equipped: !row.equipped } : entry)));
+    } catch (err) {
+      onInventoryError(inventoryErrorMessage(err));
+    }
+  };
 
   const removeRow = async () => {
     try {
@@ -577,7 +667,20 @@ function InventoryRow({
               </MicroBadge>
             )}
             {row.item?.hidden && <MicroBadge tone="neutral">Hidden</MicroBadge>}
+            {row.equipped && !inventoryEdit && <MicroBadge tone="accent">Equipped</MicroBadge>}
             <span className={styles.rowControls}>
+              {inventoryEdit && isEquippable(row) && (
+                <button
+                  type="button"
+                  className={styles.equipToggle}
+                  aria-pressed={row.equipped === true}
+                  aria-label={`Equip ${row.name}`}
+                  disabled={inventoryEdit.pending}
+                  onClick={() => void toggleEquipped()}
+                >
+                  {row.equipped ? "Equipped" : "Equip"}
+                </button>
+              )}
               {qtyMode === "stepper" && inventoryEdit ? (
                 <span className={styles.qtyStepper} role="group" aria-label={`Quantity for ${row.name}`}>
                   <button
@@ -622,7 +725,10 @@ function InventoryRow({
             </span>
           </div>
           {row.notes && (
-            inventoryEdit ? (
+            // Notes with references render their links; they are edited from "Edit item".
+            row.notes.includes("{@") ? (
+              <div className={styles.notes}><LinkedText text={row.notes} /></div>
+            ) : inventoryEdit ? (
               <button
                 type="button"
                 className={styles.notesButton}
@@ -635,6 +741,8 @@ function InventoryRow({
               <p className={styles.notes}>{row.notes}</p>
             )
           )}
+          <RowRules row={row} />
+          <RowItemSpells row={row} />
           {isCharged(row) && <Charges row={row} />}
           {(form?.kind === "attune" || form?.kind === "endAttunement") && (
             <AttunementForm key={form.kind} row={row} command={command} ending={form.kind === "endAttunement"} onClose={closeForm} />
@@ -703,7 +811,11 @@ export function GearTab({ layout, inventoryEdit: editing }: GearTabProps) {
 
   const needle = query.trim().toLocaleLowerCase();
   const filtered = items.filter(row => matchesGearFilter(row, filter) && matchesGearSearch(row, needle));
-  const groups = groupGearRows(filtered, groupBy, sortBy);
+  // Read here so the groups and the custom item selects follow the GM's terms once they load.
+  useVocabulary();
+  const categories = currentTerms("itemCategory");
+  const groups = groupGearRows(filtered, groupBy, sortBy,
+    category => categories.find(term => term.code.toLowerCase() === category.toLowerCase())?.label);
 
   const viewItems: ActionMenuItem[] = [
     ...GROUP_MODES.map((mode, index) => ({

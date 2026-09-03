@@ -1,0 +1,27 @@
+/* The item's Effects, in view mode as a list and in edit mode as chips. */
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.when {
+  color: var(--text-tertiary);
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem 0.6rem;
+  align-items: baseline;
+}
+
+.spell {
+  display: inline-flex;
+  gap: 0.4rem;
+  align-items: baseline;
+}

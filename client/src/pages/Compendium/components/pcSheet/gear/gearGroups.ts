@@ -1,6 +1,8 @@
-import type { ItemRarity } from "shared/domain/dnd5e/item.js";
+import { ITEM_CATEGORIES, ITEM_RARITIES, type ItemEffectRequirement, type ItemRarity } from "shared/domain/dnd5e/item.js";
 import type { DnD5eInventoryItem } from "shared/domain/encounters/dnd5e/inventory.js";
-import type { PcInventoryRow } from "shared/DTO/pcSheets/types.js";
+import type { PcCalculatedSheet, PcInventoryRow } from "shared/DTO/pcSheets/types.js";
+import { termOptions } from "../../../api/query/libraryVocabulary.js";
+import { describeEffect, effectRequirement } from "../../items/itemFormat.js";
 
 export type GearGroupBy = "type" | "rarity" | "flat";
 export type GearSortBy = "name" | "order";
@@ -45,6 +47,42 @@ export const isAttunable = (row: PcInventoryRow): boolean =>
 
 /** Whether the row carries server-owned per-copy state (attuned, charges, customAttunement). */
 export const isTrackedCopy = (row: PcInventoryRow): boolean => row.copy !== undefined;
+
+const WORN_CATEGORY = /^(?:shield|(?:light|medium|heavy) armor)$/;
+
+/** Worn or wielded makes a difference: a visible weapon, armor or shield, or an item with effects. Always true while equipped, so it can be taken off. */
+export const isEquippable = (row: PcInventoryRow): boolean =>
+  Boolean(row.equipped || row.rules?.weapon || row.rules?.effects?.length || WORN_CATEGORY.test(row.rules?.category ?? ""));
+
+export type GearContribution = { text: string; overruled?: true };
+export type GearContributions = {
+  /** Effects counted on the sheet now; an overruled one adds nothing (a better armor, a manual AC). */
+  active: GearContribution[];
+  /** Effects (spells aside) that wait for the row to be equipped or attuned, by what they need. */
+  waiting: { needs: Exclude<ItemEffectRequirement, "carried">; text: string }[];
+};
+
+/**
+ * What a carried row does on the sheet, in words, from the calculated sheet's item modifiers. Only rows
+ * whose item the players can see have rules, so a hidden item contributes nothing and says nothing.
+ */
+export function gearContributions(row: PcInventoryRow, calculated: Pick<PcCalculatedSheet, "itemModifiers">): GearContributions {
+  const active = calculated.itemModifiers
+    .filter(modifier => modifier.rowId === row.rowId)
+    .map((modifier): GearContribution => ({ text: describeEffect(modifier.effect), ...(modifier.overruled ? { overruled: true as const } : {}) }));
+  const worn = Boolean(row.rules?.effects?.some(effect => effect.kind === "armorClass" && effect.mode === "base"))
+    || WORN_CATEGORY.test(row.rules?.category ?? "");
+  const waiting = (row.rules?.effects ?? []).flatMap((effect): GearContributions["waiting"] => {
+    if (effect.kind === "spell") return [];
+    const needs = effectRequirement(effect, row.rules?.requiresAttunement);
+    // Attunement alone does not put armor on.
+    if (effect.kind === "armorClass" && worn && !row.equipped) return [{ needs: "equipped", text: describeEffect(effect) }];
+    if (needs === "equipped" && !row.equipped) return [{ needs, text: describeEffect(effect) }];
+    if (needs === "attuned" && !row.copy?.attuned) return [{ needs, text: describeEffect(effect) }];
+    return [];
+  });
+  return { active, waiting };
+}
 
 const STACKABLE_CATEGORIES = new Set(["potion", "scroll", "ammunition"]);
 
@@ -104,8 +142,10 @@ const TYPE_BUCKET_ORDER: readonly { key: TypeBucketKey; label: string }[] = [
   { key: "custom", label: "Custom & unclassified" },
 ];
 
+const rowCategory = (row: PcInventoryRow) => row.item?.category ?? (row.itemId === undefined ? row.category : undefined);
+
 function typeBucketFor(row: PcInventoryRow): TypeBucketKey {
-  const category = (row.item?.category ?? (row.itemId === undefined ? row.category : undefined))?.toLowerCase();
+  const category = rowCategory(row)?.toLowerCase();
   if (!category) return "custom";
   switch (category) {
     case "melee weapon":
@@ -176,24 +216,46 @@ function sortRows(items: readonly PcInventoryRow[], sortBy: GearSortBy): PcInven
   );
 }
 
+/**
+ * Rows in groups. `categoryLabel` names a registered item category (the vocabulary): a row whose
+ * category has no group of its own goes under that label, after the built-in groups, rather than
+ * under "Custom & unclassified".
+ */
 export function groupGearRows(
   items: readonly PcInventoryRow[],
   groupBy: GearGroupBy,
   sortBy: GearSortBy,
+  categoryLabel: (category: string) => string | undefined = () => undefined,
 ): GearGroup[] {
   if (items.length === 0) return [];
   if (groupBy === "flat") {
     return [{ key: "all", label: "", items: sortRows(items, sortBy) }];
   }
   const buckets = new Map<string, PcInventoryRow[]>();
-  const order = groupBy === "type" ? TYPE_BUCKET_ORDER : RARITY_BUCKET_ORDER;
+  const termGroups = new Map<string, string>();
+  const bucketOf = (row: PcInventoryRow): string => {
+    const bucket = typeBucketFor(row);
+    const category = rowCategory(row);
+    const label = bucket === "custom" && category ? categoryLabel(category) : undefined;
+    if (label === undefined) return bucket;
+    const key = `term:${category!.toLowerCase()}`;
+    termGroups.set(key, label);
+    return key;
+  };
   for (const row of items) {
-    const key = groupBy === "type" ? typeBucketFor(row) : rarityBucketFor(row);
+    const key = groupBy === "type" ? bucketOf(row) : rarityBucketFor(row);
     const list = buckets.get(key);
     if (list) list.push(row);
     else buckets.set(key, [row]);
   }
   const groups: GearGroup[] = [];
+  const order = groupBy === "type"
+    ? [
+      ...TYPE_BUCKET_ORDER.filter(bucket => bucket.key !== "custom"),
+      ...[...termGroups].map(([key, label]) => ({ key, label })).sort((left, right) => left.label.localeCompare(right.label)),
+      ...TYPE_BUCKET_ORDER.filter(bucket => bucket.key === "custom"),
+    ]
+    : RARITY_BUCKET_ORDER;
   for (const { key, label } of order) {
     const list = buckets.get(key);
     if (list && list.length > 0) {
@@ -215,5 +277,16 @@ export function toInventoryItems(items: readonly DnD5eInventoryItem[]): DnD5eInv
     ...(row.itemId === undefined && row.rarity !== undefined ? { rarity: row.rarity } : {}),
     ...(row.itemId === undefined && row.requiresAttunement ? { requiresAttunement: true } : {}),
     ...(row.itemId === undefined && row.chargeCapacity !== undefined ? { chargeCapacity: row.chargeCapacity } : {}),
+    // The server keeps a row's flag when a write leaves it out; sending it keeps an equip change in the same list.
+    ...(row.equipped !== undefined ? { equipped: row.equipped } : {}),
   }));
 }
+
+const ACCEPTED: Record<"itemCategory" | "itemRarity", readonly string[]> = { itemCategory: ITEM_CATEGORIES, itemRarity: ITEM_RARITIES };
+
+/**
+ * A custom row's category or rarity choices, with the vocabulary's labels. A carried row's validator
+ * (`inventory.ts`) accepts only the built-in codes, so a term the GM added is not offered here.
+ */
+export const customRowOptions = (kind: "itemCategory" | "itemRarity"): { value: string; label: string }[] =>
+  termOptions(kind).filter(option => ACCEPTED[kind].includes(option.value));

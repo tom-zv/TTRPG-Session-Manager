@@ -1,0 +1,145 @@
+import { act, screen, waitFor, within } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
+import { http } from "msw";
+import { beforeEach, describe, expect, test } from "vitest";
+import type { Item, ItemInput, ItemListResult } from "shared/domain/dnd5e/item.js";
+import type { SpellSummary } from "shared/domain/dnd5e/spell.js";
+import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
+import { apiError, json } from "src/test/msw/handlers.js";
+import { server } from "src/test/msw/server.js";
+import { renderWithProviders, testCampaign, testUser } from "src/test/render.js";
+import { Compendium } from "../../Compendium.js";
+
+const gm = testUser({ id: 1, username: "gm", isGm: true });
+
+const runeBlade: Item = {
+  id: 40,
+  kind: "concrete",
+  origin: "homebrew",
+  name: "Rune Blade",
+  source: "IRONVALE",
+  category: "melee weapon",
+  rarity: "uncommon",
+  requiresAttunement: false,
+  aliases: [],
+  details: { damage: { dice: "1d8", type: "slashing" } },
+};
+
+/** One item, its PUT (recorded), and a spell index holding Fireball. */
+function serveItem(start: Item) {
+  let stored = start;
+  const writes: ItemInput[] = [];
+  const summary = () => {
+    const { details: _details, page: _page, ...rest } = stored;
+    return rest;
+  };
+  server.use(
+    http.get("/api/dnd5e/items", () => json({
+      items: [summary()], total: 1, offset: 0, limit: null,
+      facets: { kinds: ["concrete"], categories: [], origins: ["homebrew"], rarities: [], sources: [] },
+    } as unknown as ItemListResult)),
+    http.get("/api/dnd5e/items/:id", ({ params }) => (Number(params.id) === stored.id ? json({ item: stored }) : apiError(404, "Item not found"))),
+    http.get("/api/dnd5e/items/:id/members", () => json({ relation: null, members: [], total: 0, offset: 0, limit: 50 })),
+    http.put("/api/dnd5e/items/:id", async ({ request }) => {
+      const body = (await request.json()) as ItemInput;
+      writes.push(body);
+      const { baseItemId: _base, ...rest } = body;
+      stored = { ...stored, ...rest };
+      return json({ item: stored });
+    }),
+    http.get("/api/dnd5e/spells", () => json({
+      spells: [{ id: 12, name: "Fireball", source: "XPHB", level: 3, school: "evocation" } as unknown as SpellSummary],
+    })),
+    http.get("/api/dnd5e/entities/summary", () => json({ entities: [] })),
+    http.get("/api/dnd5e/entities/mine", () => json({ entities: [] })),
+  );
+  return writes;
+}
+
+const renderItem = (item: Item) => {
+  localStorage.setItem("test-user-id", String(gm.id));
+  return renderWithProviders(<Compendium />, { route: `/compendium?item=${item.id}`, user: gm, campaigns: [testCampaign()] });
+};
+
+const toolbar = () => within(screen.getByRole("toolbar", { name: "Editing" }));
+const sheet = () => within(screen.getByRole("toolbar", { name: "Editing" }).closest("article")!);
+const popover = (name: string) => within(screen.getByRole("dialog", { name }));
+
+async function startEditing(name: string) {
+  const reader = await within(await screen.findByLabelText("Item details")).findByRole("article", { name });
+  await userEvent.click(await within(reader).findByRole("button", { name: /^Actions for/ }));
+  await userEvent.click(screen.getByRole("menuitem", { name: "Edit" }));
+  await screen.findByRole("toolbar", { name: "Editing" });
+  return sheet();
+}
+
+beforeEach(() => {
+  installLayoutApis();
+  installMatchMedia(1280);
+});
+
+describe("Item effects in the item editor", () => {
+  test("an AC bonus and a spell cast for charges are sent as the item's details.effects and read back in words", async () => {
+    const user = userEvent.setup();
+    const writes = serveItem(runeBlade);
+    renderItem(runeBlade);
+    const fields = await startEditing("Rune Blade");
+
+    await user.click(fields.getByRole("button", { name: "+ effect" }));
+    const armor = popover("Edit effect");
+    expect(armor.getByRole("combobox", { name: "Effect" })).toHaveValue("armorClass");
+    await user.type(armor.getByRole("textbox", { name: "Bonus" }), "1");
+    await user.click(armor.getByRole("button", { name: "Done" }));
+    expect(fields.getByRole("button", { name: "Edit Effect, +1 to Armor Class while equipped" })).toBeVisible();
+
+    await user.click(fields.getByRole("button", { name: "+ effect" }));
+    const spell = popover("Edit effect");
+    await user.selectOptions(spell.getByRole("combobox", { name: "Effect" }), "spell");
+    const search = spell.getByRole("combobox", { name: "Spell" });
+    act(() => search.focus());
+    await user.type(search, "Fire", { skipClick: true });
+    await user.click(await screen.findByRole("option", { name: "Fireball (XPHB)" }));
+    await user.clear(spell.getByRole("textbox", { name: "Charges per cast" }));
+    await user.type(spell.getByRole("textbox", { name: "Charges per cast" }), "3");
+    await user.selectOptions(spell.getByRole("combobox", { name: "Counts" }), "attuned");
+    await user.click(spell.getByRole("button", { name: "Done" }));
+    expect(fields.getByRole("button", { name: "Edit Effect, Fireball, 3 charges while attuned" })).toBeVisible();
+
+    await user.click(toolbar().getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0].details.effects).toEqual([
+      { kind: "armorClass", mode: "bonus", value: 1 },
+      { kind: "spell", name: "Fireball", source: "XPHB", cost: { kind: "charges", amount: 3 }, requires: "attuned" },
+    ]);
+    const page = await within(await screen.findByLabelText("Item details")).findByRole("article", { name: "Rune Blade" });
+    const effects = within(page).getByRole("region", { name: "Effects" });
+    expect(effects).toHaveTextContent("+1 to Armor Class while equipped");
+    expect(effects).toHaveTextContent("Fireball, 3 charges while attuned");
+  });
+
+  test("an effect with a missing value is refused with the field's message and never reaches the draft", async () => {
+    const user = userEvent.setup();
+    const writes = serveItem({ ...runeBlade, details: { ...runeBlade.details, effects: [{ kind: "saves", bonus: 1 }] } });
+    renderItem(runeBlade);
+    const fields = await startEditing("Rune Blade");
+
+    await user.click(fields.getByRole("button", { name: "+ effect" }));
+    const editor = popover("Edit effect");
+    await user.selectOptions(editor.getByRole("combobox", { name: "Effect" }), "defense");
+    await user.click(editor.getByRole("button", { name: "Done" }));
+    expect(editor.getByRole("alert")).toHaveTextContent("Choose a damage type.");
+    expect(editor.getByRole("combobox", { name: "Damage type" })).toHaveAttribute("aria-invalid", "true");
+
+    await user.selectOptions(editor.getByRole("combobox", { name: "Effect" }), "armorClass");
+    await user.click(editor.getByRole("button", { name: "Done" }));
+    expect(editor.getByRole("alert")).toHaveTextContent("Armor Class bonus is required.");
+    await user.click(editor.getByRole("button", { name: "Cancel" }));
+    expect(toolbar().getByRole("button", { name: "Save" })).toBeDisabled();
+
+    // Removing the stored effect sends an empty list, which clears it.
+    await user.click(fields.getByRole("button", { name: "Remove effect +1 to saving throws" }));
+    await user.click(toolbar().getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0].details.effects).toEqual([]);
+  });
+});

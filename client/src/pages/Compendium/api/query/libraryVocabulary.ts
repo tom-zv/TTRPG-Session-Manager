@@ -56,6 +56,7 @@ export const itemVocabulary = (): ItemVocabulary => ({
   itemRarity: termCodes("itemRarity"),
   itemProperty: termCodes("itemProperty"),
   damageType: termCodes("damageType"),
+  condition: termCodes("condition"),
 });
 
 export const spellSchoolCodes = (): string[] => termCodes("spellSchool");

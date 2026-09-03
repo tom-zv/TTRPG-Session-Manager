@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import type { PcAbility, PcCalculatedModifier, PcRank, PcSkill } from "shared/DTO/pcSheets/types.js";
 import { PC_SKILL_ABILITIES } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { SheetPreview } from "./SheetPreview.js";
@@ -108,6 +109,12 @@ function ModifierExplanation({ title, value }: { title: string; value: PcCalcula
             <dd>{formatModifier(value.adjustment)}</dd>
           </>
         )}
+        {value.items?.map(bonus => (
+          <Fragment key={bonus.rowId}>
+            <dt>{bonus.item}</dt>
+            <dd>{formatModifier(bonus.amount)}</dd>
+          </Fragment>
+        ))}
         {value.override !== undefined && (
           <>
             <dt>Manual total (derived {formatModifier(value.derived)})</dt>

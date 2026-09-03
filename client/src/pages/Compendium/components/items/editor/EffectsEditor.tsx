@@ -1,0 +1,290 @@
+import React from "react";
+import { ITEM_LIMITS, type ItemEffect, type ItemEffectKind, type ItemEffectRequirement } from "shared/domain/dnd5e/item.js";
+import { termOptions } from "../../../api/query/libraryVocabulary.js";
+import { EditTarget } from "../../sheetEditor/EditTarget.js";
+import { useEditorState } from "../../sheetEditor/SheetEditContext.js";
+import { Field, PopoverForm, SuggestionList } from "../../sheetEditor/PopoverForm.js";
+import { SpellSearch } from "../../sheetEditor/SpellSearch.js";
+import { RemoveLiveEntry } from "../../sheetEditor/live/LiveField.js";
+import liveStyles from "../../sheetEditor/live/LiveFields.module.css";
+import { describeEffect, effectRequirement, EFFECT_REQUIREMENT_TEXT } from "../itemFormat.js";
+import { useActiveItemEdit } from "./ItemEditContext.js";
+import {
+  EFFECT_KIND_OPTIONS,
+  EFFECT_MODES,
+  REQUIREMENT_OPTIONS,
+  SPEED_MODES,
+  blankEffectForm,
+  effectIssueField,
+  effectToForm,
+  formToEffect,
+  placeEffect,
+  withKind,
+  type EffectForm,
+} from "./model/effects.js";
+import styles from "../Items.module.css";
+import effectStyles from "./Effects.module.css";
+
+// The item sheet's Effects: what the item does on a character sheet that carries it. Each effect is a
+// chip that opens its editor (in both presentations, as a spell chip does); "+ effect" adds one.
+
+const ABILITY_OPTIONS = [
+  { value: "str", label: "Strength" },
+  { value: "dex", label: "Dexterity" },
+  { value: "con", label: "Constitution" },
+  { value: "int", label: "Intelligence" },
+  { value: "wis", label: "Wisdom" },
+  { value: "cha", label: "Charisma" },
+];
+
+const COST_OPTIONS = [
+  { value: "charges", label: "item charges" },
+  { value: "perRest", label: "uses per rest" },
+  { value: "atWill", label: "at will" },
+];
+
+const REST_OPTIONS = [
+  { value: "long", label: "long rest" },
+  { value: "short", label: "short or long rest" },
+  { value: "dawn", label: "dawn" },
+];
+
+type Errors = Record<string, string>;
+
+/** A select whose stored value outside its options stays selectable. */
+const Select: React.FC<{
+  id: string; value: string; options: readonly { value: string; label: string }[]; onChange: (value: string) => void; invalid?: boolean; prompt?: string;
+}> = ({ id, value, options, onChange, invalid, prompt }) => (
+  <select id={id} value={value} aria-invalid={invalid || undefined} onChange={event => onChange(event.target.value)}>
+    {prompt !== undefined && <option value="">{prompt}</option>}
+    {value !== "" && !options.some(option => option.value === value) && <option value={value}>{value}</option>}
+    {options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+  </select>
+);
+
+const NumberInput: React.FC<{ id: string; value: string; onChange: (value: string) => void; invalid?: boolean; placeholder?: string }> = (
+  { id, value, onChange, invalid, placeholder },
+) => (
+  <input id={id} inputMode="numeric" value={value} placeholder={placeholder} aria-invalid={invalid || undefined} onChange={event => onChange(event.target.value)} />
+);
+
+/** The fields of one kind of effect. `errors` is keyed by the validator's field (`value`, `cost.amount`). */
+const KindFields: React.FC<{ form: EffectForm; errors: Errors; set: (patch: Partial<EffectForm>) => void; onEscape: () => void }> = (
+  { form, errors, set, onEscape },
+) => {
+  const [spellQuery, setSpellQuery] = useEditorState("effect.spellQuery", "");
+  const number = (key: keyof EffectForm & string, label: string, placeholder?: string) => (
+    <Field label={label}>
+      {id => <NumberInput id={id} value={String(form[key] ?? "")} invalid={key in errors} placeholder={placeholder} onChange={value => set({ [key]: value })} />}
+    </Field>
+  );
+  const mode = (label: string) => (
+    <Field label={label}>
+      {id => <Select id={id} value={form.mode} options={EFFECT_MODES[form.kind] ?? []} invalid={"mode" in errors} onChange={value => set({ mode: value })} />}
+    </Field>
+  );
+  switch (form.kind) {
+    case "armorClass":
+      return (
+        <>
+          {mode("Type")}
+          {number("value", form.mode === "base" ? "Armor Class" : "Bonus")}
+          {form.mode === "base" && number("dexCap", "Maximum Dexterity bonus", "no limit")}
+        </>
+      );
+    case "attack":
+      return <>{number("attackBonus", "Attack bonus")}{number("damageBonus", "Damage bonus")}</>;
+    case "saves":
+    case "abilityChecks":
+    case "spellAttack":
+    case "spellDc":
+      return number("bonus", "Bonus");
+    case "abilityScore":
+      return (
+        <>
+          <Field label="Ability">
+            {id => <Select id={id} value={form.ability} options={ABILITY_OPTIONS} invalid={"ability" in errors} onChange={value => set({ ability: value })} />}
+          </Field>
+          {mode("Type")}
+          {number("value", form.mode === "set" ? "Score" : "Bonus")}
+          {form.mode === "bonus" && number("max", "Maximum score", "30")}
+        </>
+      );
+    case "defense": {
+      const condition = form.mode === "conditionImmune";
+      return (
+        <>
+          {mode("Type")}
+          <Field label={condition ? "Condition" : "Damage type"}>
+            {id => (
+              <Select
+                id={id}
+                value={form.value}
+                prompt={condition ? "Choose a condition" : "Choose a damage type"}
+                options={termOptions(condition ? "condition" : "damageType")}
+                invalid={"value" in errors}
+                onChange={value => set({ value })}
+              />
+            )}
+          </Field>
+        </>
+      );
+    }
+    case "speed":
+      return (
+        <>
+          <Field label="Movement">
+            {id => (
+              <>
+                <input id={id} list={`${id}-list`} value={form.mode} aria-invalid={"mode" in errors || undefined} onChange={event => set({ mode: event.target.value })} />
+                <SuggestionList id={`${id}-list`} options={SPEED_MODES.map(value => ({ value, label: value }))} />
+              </>
+            )}
+          </Field>
+          {number("value", "Speed (ft.)")}
+        </>
+      );
+    case "spell":
+      return (
+        <>
+          <Field label="Spell">
+            {id => form.spellName ? (
+              <span id={id} className={effectStyles.spell}>
+                {form.spellSource ? `${form.spellName} (${form.spellSource})` : form.spellName}{" "}
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => set({ spellName: "", spellSource: "", spellId: undefined })}>
+                  Change
+                </button>
+              </span>
+            ) : (
+              <SpellSearch
+                label="Spell"
+                allowUnknown
+                query={spellQuery}
+                onQueryChange={setSpellQuery}
+                onPick={spell => set({ spellName: spell.name, spellSource: spell.source ?? "", spellId: spell.spellId })}
+                onEscape={onEscape}
+              />
+            )}
+          </Field>
+          {number("level", "Cast at level", "spell's own")}
+          <Field label="Cost">
+            {id => <Select id={id} value={form.cost} options={COST_OPTIONS} onChange={value => set({ cost: value as EffectForm["cost"] })} />}
+          </Field>
+          {form.cost === "charges" && number("costAmount", "Charges per cast")}
+          {form.cost === "perRest" && (
+            <>
+              {number("costUses", "Uses")}
+              <Field label="Uses come back after a">
+                {id => <Select id={id} value={form.costRest} options={REST_OPTIONS} onChange={value => set({ costRest: value as EffectForm["costRest"] })} />}
+              </Field>
+            </>
+          )}
+        </>
+      );
+  }
+};
+
+/** The validator's field for each form value, so a message marks the right input. */
+const ERROR_KEYS: Record<string, keyof EffectForm> = {
+  "cost.amount": "costAmount",
+  "cost.uses": "costUses",
+  "cost.rest": "costRest",
+  name: "spellName",
+  source: "spellSource",
+};
+
+/**
+ * One effect's editor: its kind, the fields of that kind and when it counts. Done checks the effect
+ * with the shared validator and shows its message; nothing reaches the draft until it passes.
+ */
+const EffectEditor: React.FC<{ index?: number }> = ({ index }) => {
+  const edit = useActiveItemEdit();
+  const effects = edit.draft.effects ?? [];
+  const existing = index === undefined ? undefined : effects[index];
+  const [form, setForm] = useEditorState<EffectForm>("effect.form", () => (existing ? effectToForm(existing) : blankEffectForm()));
+  const [errors, setErrors] = useEditorState<Errors>("effect.errors", {});
+  const set = (patch: Partial<EffectForm>) => {
+    setForm(current => ({ ...current, ...patch }));
+    setErrors({});
+  };
+  const itemDefault = EFFECT_REQUIREMENT_TEXT[edit.draft.requiresAttunement ? "attuned" : "equipped"];
+  const limitReached = existing === undefined && effects.length >= ITEM_LIMITS.effects;
+  const apply = () => {
+    if (limitReached) {
+      setErrors({ "": `An item can have at most ${ITEM_LIMITS.effects} effects.` });
+      return false;
+    }
+    const placed = placeEffect(edit.draft, formToEffect(form), index ?? effects.length);
+    if (!placed.ok) {
+      setErrors(Object.fromEntries(placed.issues.map(issue => {
+        const field = effectIssueField(issue.path);
+        return [ERROR_KEYS[field] ?? field, issue.message];
+      })));
+      return false;
+    }
+    const problem = edit.commit({ effects: placed.effects });
+    if (problem) setErrors({ "": problem });
+    return !problem;
+  };
+  const messages = [...new Set(Object.values(errors))];
+  return (
+    <PopoverForm onApply={apply} error={messages.length > 0 ? messages.join(" ") : null}>
+      <Field label="Effect">
+        {id => (
+          <Select id={id} value={form.kind} options={EFFECT_KIND_OPTIONS} onChange={kind => {
+            setForm(current => withKind(current, kind as ItemEffectKind));
+            setErrors({});
+          }} />
+        )}
+      </Field>
+      <KindFields form={form} errors={errors} set={set} onEscape={() => edit.close(true)} />
+      <Field label="Counts">
+        {id => (
+          <Select
+            id={id}
+            value={form.requires}
+            prompt={`${itemDefault} (item default)`}
+            options={REQUIREMENT_OPTIONS}
+            onChange={value => set({ requires: value as ItemEffectRequirement | "" })}
+          />
+        )}
+      </Field>
+      {form.kind === "spell" && form.cost === "charges" && !edit.draft.charges && (
+        <p className={styles.hint}>Set the item&apos;s Charges and Recharge with “+ stat”.</p>
+      )}
+    </PopoverForm>
+  );
+};
+
+const effectKey = (effect: ItemEffect, index: number) => `${index}-${effect.kind}`;
+
+/** The effects as chips with their Remove, then "+ effect". */
+export const ItemEffectsField: React.FC = () => {
+  const edit = useActiveItemEdit();
+  const effects = edit.draft.effects ?? [];
+  return (
+    <section className={styles.section} aria-label="Effects">
+      <h3>Effects</h3>
+      {/* A block: an editor expands inside it on a narrow screen. */}
+      <div className={effectStyles.chips}>
+        {effects.map((effect, index) => {
+          const text = describeEffect(effect);
+          const when = EFFECT_REQUIREMENT_TEXT[effectRequirement(effect, edit.draft.requiresAttunement)];
+          return (
+            <span key={effectKey(effect, index)} className={liveStyles.entry}>
+              <EditTarget id={`effects.${index}`} label={`Effect, ${text} ${when}`} editor={<EffectEditor index={index} />}>
+                {text} <span className={effectStyles.when}>{when}</span>
+              </EditTarget>
+              <RemoveLiveEntry
+                label={`Remove effect ${text}`}
+                onRemove={() => edit.commit({ effects: effects.filter((_, other) => other !== index) })}
+                focusId="effects"
+              />
+            </span>
+          );
+        })}
+        <EditTarget id="effects" label="effect" placeholder editor={<EffectEditor />} />
+      </div>
+    </section>
+  );
+};

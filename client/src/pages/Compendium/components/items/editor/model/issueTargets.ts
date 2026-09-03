@@ -1,6 +1,7 @@
 import type { WriteIssue } from "shared/domain/writeValidation.js";
 import { placeIssues as placeSheetIssues, type IssuePlacement, type PlacedIssue } from "../../../sheetEditor/issues.js";
 import type { SheetPresentation } from "../../../sheetEditor/usePresentation.js";
+import { describeEffect } from "../../itemFormat.js";
 import type { ItemDraft } from "./itemDraft.js";
 
 // `validateItemInput`'s paths (step 03) mapped onto the item sheet: the live field that fixes each
@@ -41,10 +42,11 @@ const LIST_FIELDS: Record<string, string> = {
   "details.properties": "properties",
   "details.mastery": "mastery",
   "details.spells": "spells",
+  "details.effects": "effects",
 };
 
 /** Lists drawn the same in both presentations: an entry is its own target there too. */
-const CHIP_LISTS = new Set(["spells"]);
+const CHIP_LISTS = new Set(["spells", "effects"]);
 
 /** Each field's target in the targets presentation. Fields not listed are their own target. */
 const FIELD_REGIONS: Record<string, string> = {
@@ -87,7 +89,7 @@ const FIELD_PLACES: Record<string, string> = {
   weaponCategory: "Weapon category", damageDice: "Damage dice", damageType: "Damage type",
   versatileDice: "Versatile damage", range: "Range", armorClass: "Armor Class", strength: "Strength", stealth: "Stealth",
   bonusWeapon: "Attack and damage", bonusAc: "AC bonus", charges: "Charges", recharge: "Recharge",
-  rechargeAmount: "Recharge amount", aliases: "Also called", properties: "Properties", mastery: "Mastery", spells: "Spells",
+  rechargeAmount: "Recharge amount", aliases: "Also called", properties: "Properties", mastery: "Mastery", spells: "Spells", effects: "Effects",
 };
 
 /** Where a path is, in the sheet's words: "Weight", "Also called", "Spells: Fireball". */
@@ -99,6 +101,10 @@ const describePath = (path: string, draft: ItemDraft): string => {
     const position = path.split(".")[2];
     const spell = position === undefined ? undefined : draft.spells?.[Number(position)];
     return spell?.name ? `Spells: ${spell.name}` : "Spells";
+  }
+  if (field === "effects") {
+    const effect = index === undefined ? undefined : draft.effects?.[Number(index)];
+    return effect ? `Effects: ${describeEffect(effect)}` : "Effects";
   }
   const place = FIELD_PLACES[field] ?? field;
   return index === undefined ? place : `${place}: entry ${Number(index) + 1}`;

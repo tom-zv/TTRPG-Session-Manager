@@ -4,6 +4,7 @@ import {
   type Item,
   type ItemCategory,
   type ItemDetails,
+  type ItemEffect,
   type ItemInput,
   type ItemLink,
   type ItemRarity,
@@ -46,6 +47,8 @@ export interface ItemDraft {
   recharge: string;
   rechargeAmount: string;
   spells?: SpellRef[];
+  /** What the item does on a character sheet. Absent keeps the stored effects on save; [] removes them. */
+  effects?: ItemEffect[];
 }
 
 export const blankItemDraft = (): ItemDraft => ({
@@ -116,6 +119,7 @@ export function itemToDraft(item: Item, options: { duplicate?: boolean } = {}): 
     recharge: details.recharge ?? "",
     rechargeAmount: details.rechargeAmount ?? "",
     spells: details.spells,
+    effects: details.effects,
   };
 }
 
@@ -162,6 +166,7 @@ export function draftToInput(draft: ItemDraft, originalCharges?: ItemDetails["ch
     recharge: text(draft.recharge),
     rechargeAmount: text(draft.rechargeAmount),
     spells: draft.spells,
+    effects: draft.effects,
   };
   return {
     name: draft.name.trim(),

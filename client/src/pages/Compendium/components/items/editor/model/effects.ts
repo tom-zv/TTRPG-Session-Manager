@@ -1,0 +1,201 @@
+import {
+  ITEM_DEFENSE_MODES,
+  ITEM_EFFECT_KINDS,
+  ITEM_EFFECT_REQUIREMENTS,
+  validateItemInput,
+  type ItemEffect,
+  type ItemEffectKind,
+  type ItemEffectRequirement,
+} from "shared/domain/dnd5e/item.js";
+import type { WriteIssue } from "shared/domain/writeValidation.js";
+import { itemVocabulary } from "../../../../api/query/libraryVocabulary.js";
+import { EFFECT_REQUIREMENT_TEXT } from "../../itemFormat.js";
+import { draftToInput, type ItemDraft } from "./itemDraft.js";
+
+// One item effect as its editor holds it: text for every value, whatever the kind, so switching the
+// kind keeps what was typed. `formToEffect` builds the effect the shared validator checks.
+
+export type EffectForm = {
+  kind: ItemEffectKind;
+  /** Armor Class: base or bonus; ability score: set or bonus; defense: resist and the others; speed: the movement. */
+  mode: string;
+  value: string;
+  dexCap: string;
+  attackBonus: string;
+  damageBonus: string;
+  bonus: string;
+  ability: string;
+  max: string;
+  spellName: string;
+  spellSource: string;
+  spellId?: number;
+  level: string;
+  cost: "charges" | "perRest" | "atWill";
+  costAmount: string;
+  costUses: string;
+  costRest: "short" | "long" | "dawn";
+  /** Blank: the item's default (attuned for an item that requires attunement, else equipped). */
+  requires: ItemEffectRequirement | "";
+};
+
+export const EFFECT_KIND_LABELS: Record<ItemEffectKind, string> = {
+  armorClass: "Armor Class",
+  attack: "Attack and damage",
+  saves: "Saving throws",
+  abilityChecks: "Ability checks",
+  spellAttack: "Spell attack",
+  spellDc: "Spell save DC",
+  abilityScore: "Ability score",
+  defense: "Resistance or immunity",
+  speed: "Speed",
+  spell: "Spell",
+};
+
+export const EFFECT_KIND_OPTIONS = ITEM_EFFECT_KINDS.map(kind => ({ value: kind, label: EFFECT_KIND_LABELS[kind] }));
+
+export const DEFENSE_MODE_LABELS: Record<typeof ITEM_DEFENSE_MODES[number], string> = {
+  resist: "Resistance",
+  immune: "Immunity",
+  vulnerable: "Vulnerability",
+  conditionImmune: "Condition immunity",
+};
+
+export const REQUIREMENT_OPTIONS = ITEM_EFFECT_REQUIREMENTS.map(value => ({ value, label: EFFECT_REQUIREMENT_TEXT[value] }));
+
+/** The modes each kind offers; the first is the default. */
+export const EFFECT_MODES: Partial<Record<ItemEffectKind, readonly { value: string; label: string }[]>> = {
+  armorClass: [{ value: "bonus", label: "bonus" }, { value: "base", label: "base (armor)" }],
+  abilityScore: [{ value: "bonus", label: "bonus" }, { value: "set", label: "set to" }],
+  defense: ITEM_DEFENSE_MODES.map(mode => ({ value: mode, label: DEFENSE_MODE_LABELS[mode] })),
+};
+
+export const SPEED_MODES = ["walk", "fly", "swim", "climb", "burrow"];
+
+export const blankEffectForm = (kind: ItemEffectKind = "armorClass"): EffectForm => ({
+  kind,
+  mode: EFFECT_MODES[kind]?.[0]?.value ?? (kind === "speed" ? "fly" : ""),
+  value: "",
+  dexCap: "",
+  attackBonus: "",
+  damageBonus: "",
+  bonus: "",
+  ability: "str",
+  max: "",
+  spellName: "",
+  spellSource: "",
+  level: "",
+  cost: "charges",
+  costAmount: "1",
+  costUses: "1",
+  costRest: "long",
+  requires: "",
+});
+
+/** A changed kind takes that kind's default mode; every typed value stays. */
+export const withKind = (form: EffectForm, kind: ItemEffectKind): EffectForm => ({
+  ...form,
+  kind,
+  mode: EFFECT_MODES[kind]?.some(option => option.value === form.mode)
+    ? form.mode
+    : EFFECT_MODES[kind]?.[0]?.value ?? (kind === "speed" ? "fly" : ""),
+});
+
+const text = (value: number | undefined) => (value === undefined ? "" : String(value));
+
+export function effectToForm(effect: ItemEffect): EffectForm {
+  const form: EffectForm = { ...blankEffectForm(effect.kind), requires: effect.requires ?? "" };
+  switch (effect.kind) {
+    case "armorClass":
+      return { ...form, mode: effect.mode, value: text(effect.value), dexCap: text(effect.dexCap) };
+    case "attack":
+      return { ...form, attackBonus: text(effect.attackBonus), damageBonus: text(effect.damageBonus) };
+    case "saves":
+    case "abilityChecks":
+    case "spellAttack":
+    case "spellDc":
+      return { ...form, bonus: text(effect.bonus) };
+    case "abilityScore":
+      return { ...form, ability: effect.ability, mode: effect.mode, value: text(effect.value), max: text(effect.max) };
+    case "defense":
+      return { ...form, mode: effect.mode, value: effect.value };
+    case "speed":
+      return { ...form, mode: effect.mode, value: text(effect.value) };
+    case "spell":
+      return {
+        ...form,
+        spellName: effect.name,
+        spellSource: effect.source ?? "",
+        spellId: effect.spellId,
+        level: text(effect.level),
+        cost: effect.cost.kind,
+        costAmount: effect.cost.kind === "charges" ? String(effect.cost.amount) : form.costAmount,
+        costUses: effect.cost.kind === "perRest" ? String(effect.cost.uses) : form.costUses,
+        costRest: effect.cost.kind === "perRest" ? effect.cost.rest : form.costRest,
+      };
+  }
+}
+
+// Blank is absent; anything else is a number, NaN when it does not parse, so the validator names it.
+const number = (value: string) => (value.trim() === "" ? undefined : Number(value.trim().replace(/^\+/, "")));
+
+const compact = <T extends object>(value: T): T =>
+  Object.fromEntries(Object.entries(value).filter(([, entry]) => entry !== undefined)) as T;
+
+/**
+ * The effect as the form describes it, unchecked: a value left blank is left out, so the shared
+ * validator reports it as required.
+ */
+export function formToEffect(form: EffectForm): ItemEffect {
+  const requires = form.requires || undefined;
+  const effect = ((): Record<string, unknown> => {
+    switch (form.kind) {
+      case "armorClass":
+        return { kind: form.kind, mode: form.mode, value: number(form.value), dexCap: form.mode === "base" ? number(form.dexCap) : undefined };
+      case "attack":
+        return { kind: form.kind, attackBonus: number(form.attackBonus), damageBonus: number(form.damageBonus) };
+      case "saves":
+      case "abilityChecks":
+      case "spellAttack":
+      case "spellDc":
+        return { kind: form.kind, bonus: number(form.bonus) };
+      case "abilityScore":
+        return { kind: form.kind, ability: form.ability, mode: form.mode, value: number(form.value), max: form.mode === "bonus" ? number(form.max) : undefined };
+      case "defense":
+        return { kind: form.kind, mode: form.mode, value: form.value.trim() };
+      case "speed":
+        return { kind: form.kind, mode: form.mode.trim(), value: number(form.value) };
+      case "spell": {
+        const cost = form.cost === "charges"
+          ? { kind: "charges", amount: number(form.costAmount) }
+          : form.cost === "perRest"
+            ? { kind: "perRest", uses: number(form.costUses), rest: form.costRest }
+            : { kind: "atWill" };
+        const name = form.spellName.trim();
+        const source = form.spellSource.trim() || undefined;
+        return { kind: form.kind, spellId: form.spellId, name, source, level: number(form.level), cost: compact(cost) };
+      }
+    }
+  })();
+  return compact({ ...effect, requires }) as unknown as ItemEffect;
+}
+
+/**
+ * The draft's effects with `effect` at `index` (appended when `index` is the list's length), as the
+ * shared validator stores them, or its issues for that effect (paths under `details.effects.N`).
+ */
+export function placeEffect(
+  draft: ItemDraft, effect: ItemEffect, index: number,
+): { ok: true; effects: ItemEffect[] } | { ok: false; issues: WriteIssue[] } {
+  const effects = [...(draft.effects ?? [])];
+  effects.splice(index, index < effects.length ? 1 : 0, effect);
+  const result = validateItemInput(draftToInput({ ...draft, effects }), itemVocabulary());
+  const at = `details.effects.${index}`;
+  const issues = result.ok ? [] : result.issues.filter(issue =>
+    issue.path === "details.effects" || issue.path === at || issue.path.startsWith(`${at}.`));
+  if (issues.length > 0) return { ok: false, issues };
+  // Another field's issue does not block the effect; the stored shape (codes, lower-case movement) does apply.
+  return { ok: true, effects: result.ok ? result.value.details.effects ?? effects : effects };
+}
+
+/** An effect's field from its validator path: `details.effects.2.cost.amount` → `cost.amount`. */
+export const effectIssueField = (path: string): string => path.split(".").slice(3).join(".");

@@ -189,6 +189,26 @@ describe("Play on a wide sheet", () => {
     await user.click(allToggle);
     expect(skillButtons()).toHaveLength(18);
   });
+
+  test("item bonuses carry their item's name in the Armor Class and skill previews", async () => {
+    const user = userEvent.setup();
+    const sheet = reprojectSheet(nerisVoss, {
+      inventory: [{
+        rowId: "r-cloak", name: "Cloak of Protection", quantity: 1, copy: { attuned: true },
+        rules: { requiresAttunement: true, effects: [{ kind: "armorClass", mode: "bonus", value: 1 }, { kind: "abilityChecks", bonus: 1 }] },
+      }],
+    });
+    renderSheet(<PcSheetFrame tab="play" onTabChange={() => {}} layout="wide" />, { sheet });
+    const { ac } = sheet.calculated;
+    expect(ac.total).toBe(nerisVoss.calculated.ac.total + 1);
+    await user.click(within(region("Combat vitals")).getByRole("button", { name: new RegExp(`Armor Class ${ac.total}\\b`) }));
+    const armor = screen.getByRole("dialog", { name: new RegExp(`^Armor Class ${ac.total}\\b`) });
+    expect(within(armor).getByRole("list", { name: "From items" })).toHaveTextContent("Cloak of Protection+1 to Armor Class");
+    await user.keyboard("{Escape}");
+
+    await user.click(within(region("Skills")).getByRole("button", { name: /arcana/i }));
+    expect(screen.getByRole("dialog", { name: /arcana/i })).toHaveTextContent("Cloak of Protection+1");
+  });
 });
 
 describe("Play on a compact sheet", () => {

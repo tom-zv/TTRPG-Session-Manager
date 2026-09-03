@@ -998,6 +998,122 @@ button.coin:hover {
   gap: var(--spacing-xs) var(--spacing-sm);
 }
 
+/* Worn or wielded: a quiet pill beside the quantity; pressed reads as the accent. */
+
+.equipToggle {
+  display: inline-flex;
+  align-items: center;
+  min-height: 1.4rem;
+  padding: 0 0.45rem;
+  border: 1px solid color-mix(in srgb, var(--border-subtle) 75%, transparent);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+  line-height: 1;
+}
+
+.equipToggle:hover:not(:disabled) {
+  border-color: var(--border-color);
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.equipToggle[aria-pressed="true"] {
+  border-color: color-mix(in srgb, var(--accent-primary) 55%, transparent);
+  background: color-mix(in srgb, var(--accent-primary) 12%, transparent);
+  color: var(--text-primary);
+}
+
+/* What the item adds to the sheet, what waits for equipping or attuning, and its spells. */
+
+.rowRules {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.contributes,
+.waiting {
+  margin: 0;
+  font-size: var(--fs-xs);
+  line-height: var(--lh-tight);
+  overflow-wrap: anywhere;
+}
+
+.contributes {
+  color: var(--text-secondary);
+}
+
+.waiting {
+  color: var(--text-tertiary);
+}
+
+.rulesLabel {
+  color: var(--text-tertiary);
+}
+
+.contribution[data-overruled="true"] {
+  color: var(--text-tertiary);
+  text-decoration: line-through;
+}
+
+.contribution[data-overruled="true"] .muted {
+  text-decoration: none;
+}
+
+.itemSpells {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.itemSpellsHeading {
+  margin: 0;
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+}
+
+.itemSpellRows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.itemSpell {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--spacing-sm);
+  font-size: var(--fs-sm);
+}
+
+.itemSpellName {
+  font-weight: var(--fw-medium);
+  overflow-wrap: anywhere;
+}
+
+.castButton {
+  margin-inline-start: auto;
+}
+
+.chargeLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-xs) var(--spacing-sm);
+}
+
+.rechargeHint {
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+}
+
 .editActions {
   display: inline-flex;
   flex-wrap: wrap;
@@ -1045,6 +1161,8 @@ button.coin:hover {
   .qtyStep,
   .qtyValue,
   .qtyPill,
+  .equipToggle,
+  .castButton,
   .rowControls button,
   .rowActions button,
   .inlineForm button,
