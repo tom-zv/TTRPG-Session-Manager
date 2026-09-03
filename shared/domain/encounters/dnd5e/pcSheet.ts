@@ -82,8 +82,8 @@ export function pcPoolSpent(spent: PcPlayState["spent"], id: PcPoolId): number {
 }
 
 /** Spent uses as the sheet counts them: a scaled pool whose maximum shrank is fully spent, not overspent. */
-export function pcPoolUsed(spent: PcPlayState["spent"], pool: Pick<PcPoolView, "id" | "capacity" | "scaling">): number {
-  const count = pcPoolSpent(spent, pool.id);
+export function pcPoolUsed(spent: PcPlayState["spent"], pool: Pick<PcPoolView, "id" | "capacity" | "scaling" | "legacyId">): number {
+  const count = pool.legacyId !== undefined && !Object.hasOwn(spent, pool.id) ? pcPoolSpent(spent, pool.legacyId) : pcPoolSpent(spent, pool.id);
   return pool.scaling ? Math.min(count, pool.capacity) : count;
 }
 

@@ -525,3 +525,27 @@ test("a catalog class whose Hit Die matches its option shows it read-only", asyn
   expect(await form.findByLabelText("Warlock hit die")).toHaveTextContent("d8");
   expect(form.queryByRole("combobox", { name: "Warlock hit die" })).not.toBeInTheDocument();
 });
+
+test("clearing the Armor Class override sends a cleared override, so the sheet uses its calculated Armor Class again", async () => {
+  const user = userEvent.setup();
+  const overridden = reprojectSheet(nerisVoss, { build: { ...nerisVoss.build, armor: { ...nerisVoss.build.armor, manual: 17 } } });
+  const path = `/api/dnd5e/entities/${overridden.entity.templateId}/pc-sheet`;
+  const saves: PcBuildSave[] = [];
+  server.use(
+    http.get(path, () => json(overridden)),
+    http.put(`${path}/build`, async ({ request }) => {
+      saves.push(await request.json() as PcBuildSave);
+      return json(nerisVoss);
+    }),
+  );
+  openHost(overridden.entity.templateId);
+  const form = within(await screen.findByRole("form", { name: "Edit build" }));
+  const armorClass = form.getByLabelText("Armor Class");
+  expect(armorClass).toHaveValue(17);
+  await user.clear(armorClass);
+  await waitFor(() => expect(form.getByRole("button", { name: "Save" })).toBeEnabled());
+  await user.click(form.getByRole("button", { name: "Save" }));
+
+  await waitFor(() => expect(saves).toHaveLength(1));
+  expect(saves[0].build.armor).toEqual({ ...nerisVoss.build.armor, manual: null });
+});

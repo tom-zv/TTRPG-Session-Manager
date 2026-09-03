@@ -198,4 +198,17 @@ describe("spells", () => {
     expect(pool).toMatchObject({ kind: "item", label: "Ring: Fireball", capacity: 2, current: 2, recovery: [{ on: "long", kind: "all" }] });
     expect(calculate([{ ...ring, equipped: undefined }]).pools.some(entry => entry.kind === "item")).toBe(false);
   });
+
+  test("12-N3: uses of a linked spell are kept under its ID, so renaming the spell keeps them spent; a spell named only keeps its name key", () => {
+    const cost = { kind: "perRest", uses: 2, rest: "long" } as const;
+    const ring = worn("Ring", [fireball(cost)]);
+    const poolOf = (row: PcInventoryRow) => calculate([row]).itemSpells[0].spells[0].poolId!;
+    const id = poolOf(ring);
+    expect(id).toBe("item:Ring:#12");
+    expect(poolOf(worn("Ring", [{ kind: "spell", name: "Fire Storm", spellId: 12, cost }]))).toBe(id);
+    expect(poolOf(worn("Ring", [{ kind: "spell", name: "Fireball", cost }]))).toBe("item:Ring:fireball");
+    const spent = calculatePcSheet(entity, derived, { ...initialPcPlayState(), spent: { [id]: 1 } },
+      [worn("Ring", [{ kind: "spell", name: "Fire Storm", spellId: 12, cost }])]).pools.find(pool => pool.id === id);
+    expect(spent).toMatchObject({ current: 1, spent: 1 });
+  });
 });

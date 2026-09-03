@@ -429,6 +429,16 @@ describe('official versions, copies and usage', () => {
     }
   });
 
+  test('12-N1: usage lists an item that names the spell only in a spell effect', async () => {
+    const { create, createItem, get } = await setup();
+    const lance = await create();
+    const other = await create({ source: 'ASHES' });
+    const wand = await createItem({ effects: [{ kind: 'spell', name: 'Ember Lance', source: 'homebrew', cost: { kind: 'atWill' } }, { kind: 'saves', bonus: 1 }] });
+    expect(wand.details.spells).toBeUndefined();
+    expect((await get<SpellUsage>(`/${lance.id}/usage`)).items).toEqual([{ id: wand.id, name: 'Ember Wand', source: 'homebrew' }]);
+    expect((await get<SpellUsage>(`/${other.id}/usage`)).items).toEqual([]);
+  });
+
   test('a monster with a deleted spell does not count as using, or follow, a new spell with its name', async () => {
     const { create, remove, rename, createEntity, monsterSpells, get } = await setup();
     const old = await create();

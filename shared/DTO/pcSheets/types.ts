@@ -368,6 +368,11 @@ export interface PcPoolView {
   current: number;
   /** Never above the capacity for a pool with `scaling`. Other pools show the stored count. */
   spent: number;
+  /**
+   * An item spell's uses spent before its effect was linked to the spell's ID, under the spell's name.
+   * Counted while `id` holds no count; any write to the pool clears it.
+   */
+  legacyId?: PcPoolId;
   scaling?: PcPoolDefinition["scaling"];
   recovery: PcRecoveryRule[];
   pinned?: boolean;

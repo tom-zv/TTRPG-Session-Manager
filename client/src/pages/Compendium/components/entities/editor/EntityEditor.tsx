@@ -147,6 +147,24 @@ type CheckedDraft =
   | { ok: true; create: true; value: CreateEntityRequest }
   | { ok: true; create: false; id: number; value: UpdateEntityRequest };
 
+/** A player character's values that its sheet calculates from the build and carried items. */
+const PC_CALCULATED_FIELDS = ["ac", "saves", "skills", "passivePerception"] as const;
+
+/**
+ * 10-R8: a character's calculated values go out only when this draft changed them. A draft opened
+ * before an item change elsewhere still holds the old AC and saves; sending them back unchanged would
+ * store them as overrides of the new ones.
+ */
+const withoutUnchangedPcValues = (data: Partial<EntityDraft>, state: EntityDraftState): Partial<EntityDraft> => {
+  if (data.role !== "pc" && state.base.draft.role !== "pc") return data;
+  const base = getEntityDraftWrite(state.base);
+  const kept = { ...data };
+  for (const key of PC_CALCULATED_FIELDS) {
+    if (JSON.stringify(kept[key]) === JSON.stringify(base[key])) delete kept[key];
+  }
+  return kept;
+};
+
 /** The request Save would send, checked by the shared validator. */
 const validateDraft = (state: EntityDraftState): CheckedDraft => {
   const write = getEntityDraftWrite(state);
@@ -154,7 +172,7 @@ const validateDraft = (state: EntityDraftState): CheckedDraft => {
     const result = validateDnD5eEntityWrite(createInput(write), "create", entityVocabulary());
     return result.ok ? { ok: true, create: true, value: result.value } : result;
   }
-  const result = validateDnD5eEntityWrite(withoutSettings(write), "update", entityVocabulary());
+  const result = validateDnD5eEntityWrite(withoutUnchangedPcValues(withoutSettings(write), state), "update", entityVocabulary());
   return result.ok ? { ok: true, create: false, id: state.target, value: result.value } : result;
 };
 

@@ -1,5 +1,6 @@
 import type { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from "mysql2/promise";
 import type { PcBuild } from "shared/DTO/pcSheets/types.js";
+import type { ItemEffect } from "shared/domain/dnd5e/item.js";
 import { buildSpellLookup, spellKey, type SpellInput, type SpellListQuery, type SpellRef, type SpellUsage } from "shared/domain/dnd5e/spell.js";
 import { pcCatalogOptionVisibility } from "src/services/pcCatalog/pcCatalogRepository.js";
 import { formerSpellName, identifySpell, type SpellRefEntry } from "src/utils/5etools/spell-references.js";
@@ -526,11 +527,16 @@ export async function fetchSpellUsage(db: Queryable, spell: { id: number; source
     [...entityScope.joinValues, ...entityScope.whereValues]
   );
   const itemScope = usageScope(scope, "i", "dnd5e.item_campaigns", "item_id");
-  const [items] = await db.query<Array<RowDataPacket & { id: number; name: string; source: string; spells: SpellRef[] }>>(
-    `SELECT i.id, i.name, i.source, i.details->'$.spells' AS spells FROM dnd5e.items i
-     WHERE i.deleted_at IS NULL AND i.details->'$.spells' IS NOT NULL AND ${itemScope.sql} ORDER BY i.name, i.id`,
+  // An item names a spell in its list or in a spell effect (both carry a name, and an effect may carry the id).
+  const [items] = await db.query<Array<RowDataPacket & { id: number; name: string; source: string; spells: SpellRef[] | null; effects: ItemEffect[] | null }>>(
+    `SELECT i.id, i.name, i.source, i.details->'$.spells' AS spells, i.details->'$.effects' AS effects FROM dnd5e.items i
+     WHERE i.deleted_at IS NULL AND (i.details->'$.spells' IS NOT NULL OR i.details->'$.effects' IS NOT NULL) AND ${itemScope.sql}
+     ORDER BY i.name, i.id`,
     [itemScope.value]
   );
+  const itemUsesSpell = ({ spells, effects }: { spells: SpellRef[] | null; effects: ItemEffect[] | null }) =>
+    (Array.isArray(spells) && spells.some(usesSpell))
+    || (Array.isArray(effects) && effects.some(effect => effect.kind === "spell" && usesSpell(effect)));
   const optionScope = usageScope(scope, "o", "dnd5e.pc_catalog_campaigns", "option_id");
   const [options] = await db.query<RowDataPacket[]>(
     `SELECT o.id, o.kind, o.name, o.source FROM dnd5e.spell_list_entries l JOIN dnd5e.pc_catalog_options o ON o.id = l.option_id
@@ -539,7 +545,7 @@ export async function fetchSpellUsage(db: Queryable, spell: { id: number; source
   );
   return {
     entities: entities.map(row => ({ id: row.id as number, name: row.name as string })),
-    items: items.filter(item => item.spells.some(usesSpell)).map(({ id, name, source }) => ({ id, name, source })),
+    items: items.filter(itemUsesSpell).map(({ id, name, source }) => ({ id, name, source })),
     options: options.map(row => ({
       id: row.id as number, kind: row.kind as SpellUsage["options"][number]["kind"], name: row.name as string, source: row.source as string,
     })),

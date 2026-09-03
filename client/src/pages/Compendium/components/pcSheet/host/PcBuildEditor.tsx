@@ -164,7 +164,7 @@ function basicsPatch(base: PcSheet, basics: Record<Basic, string>): { entity: No
   const armor = { ...base.build.armor };
   if (changed("armorClass")) {
     if (basics.armorClass.trim()) armor.manual = Number(basics.armorClass);
-    else delete armor.manual;
+    else armor.manual = null;
   }
   return { entity, armor };
 }

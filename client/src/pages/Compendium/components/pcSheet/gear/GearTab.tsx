@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { FiCheck, FiEye, FiMinus, FiPlus, FiSearch, FiX } from "react-icons/fi";
 import type { ItemCategory, ItemRarity } from "shared/domain/dnd5e/item.js";
 import { INVENTORY_LIMITS } from "shared/domain/encounters/dnd5e/inventory.js";
-import type { PcInventoryRow, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
+import type { PcAttack, PcCalculatedSheet, PcInventoryRow, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import { Button } from "src/components/Button/Button.js";
 import { InventoryConflictError } from "../../../api/inventoryApi.js";
 import { canReadItems } from "../../../api/query/itemKeys.js";
@@ -25,6 +25,7 @@ import { MicroBadge } from "../ui/MicroBadge.js";
 import { PipCounter } from "../ui/PipCounter.js";
 import { SheetSection } from "../ui/SheetPrimitives.js";
 import { useCommand, type CommandState } from "../useCommand.js";
+import { useSheetReread } from "../useSheetReread.js";
 import type { PcSheetLayout } from "../usePcSheetLayout.js";
 import {
   chargeCapacity,
@@ -493,7 +494,10 @@ function RowRules({ row }: { row: PcInventoryRow }) {
 
   const addAttack = () => {
     if (!suggested) return;
-    const { rollValue: _roll, damageValues: _damage, rowId: _row, ...attack } = suggested;
+    const attack: PcAttack & Partial<PcCalculatedSheet["suggestedAttacks"][number]> = { ...suggested };
+    delete attack.rollValue;
+    delete attack.damageValues;
+    delete attack.rowId;
     void command.submit(() => {
       const from = adapter.latest?.() ?? sheet;
       return adapter.saveBuild({ expectedRevision: from.revisions.build, build: { ...from.build, attacks: [...from.build.attacks, attack] } });
@@ -791,6 +795,9 @@ export function GearTab({ layout, inventoryEdit: editing }: GearTabProps) {
   const [inventoryError, setInventoryError] = useState<string>();
   const gearRef = useRef<HTMLDivElement>(null);
   const { items, writer: inventoryEdit } = useInventoryWriter(editing, error => setInventoryError(inventoryErrorMessage(error)));
+  // Showing or hiding a carried item sends the sheet no signal; read it again when Gear opens and
+  // when the page is looked at again. A player cannot tell a hidden link from a plain row, so any row counts.
+  useSheetReread(items.length > 0);
 
   // Close the add panel if editing capability disappears (scope switch / read-only).
   if (adding && !inventoryEdit) setAdding(false);

@@ -14,7 +14,7 @@ import { poolCounter } from "../play/ResourceCounter.js";
 import { SheetSpellText, SpellActionName } from "../play/SpellActionPreview.js";
 import { MicroBadge } from "../ui/MicroBadge.js";
 import { PipCounter } from "../ui/PipCounter.js";
-import { ItemSpellList } from "../gear/ItemSpells.js";
+import { itemSpellGroups, ItemSpellList } from "../gear/ItemSpells.js";
 import { useCommand } from "../useCommand.js";
 import type { PcSheetLayout } from "../usePcSheetLayout.js";
 import { QuickAddSpell } from "./QuickAddSpell.js";
@@ -478,9 +478,10 @@ export function SpellsTab({ layout, focus }: SpellsTabProps) {
     setCollapsedLevels({ ...collapsedLevels, [sectionKey]: !collapsedLevels[sectionKey] });
 
   const itemHeadingId = useId();
-  const itemSources = sheet.calculated.itemSpells
-    .map(source => ({ ...source, spells: source.spells.filter(spell => !needle || spell.name.toLowerCase().includes(needle)) }))
-    .filter(source => source.spells.length > 0);
+  const itemGroups = itemSpellGroups(sheet);
+  const itemSources = itemGroups
+    .map(group => ({ ...group, spells: group.spells.filter(({ spell }) => !needle || spell.name.toLowerCase().includes(needle)) }))
+    .filter(group => group.spells.length > 0);
 
   return (
     <div ref={rootRef} className={styles.spells} data-layout={layout}>
@@ -533,7 +534,7 @@ export function SpellsTab({ layout, focus }: SpellsTabProps) {
           )}
         </div>
       )}
-      {sheet.build.spellSources.length === 0 && sheet.calculated.itemSpells.length === 0 && !editing && (
+      {sheet.build.spellSources.length === 0 && itemGroups.length === 0 && !editing && (
         <p className={styles.muted}>No spellcasting recorded.</p>
       )}
       {editing ? <SpellListEditor onClose={closeEditor} /> : (
@@ -557,7 +558,7 @@ export function SpellsTab({ layout, focus }: SpellsTabProps) {
               <header className={styles.sourceHeader}>
                 <h3 id={itemHeadingId} className={styles.sourceName}>From items</h3>
               </header>
-              {itemSources.map(source => <ItemSpellList key={source.rowId} source={source} showItem />)}
+              {itemSources.map(group => <ItemSpellList key={group.rowId} group={group} showItem />)}
             </section>
           )}
         </div>

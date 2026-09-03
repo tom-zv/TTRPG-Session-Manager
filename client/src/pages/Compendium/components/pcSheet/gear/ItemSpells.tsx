@@ -1,6 +1,7 @@
-import type { PcInventoryRow, PcItemSpell, PcItemSpellSource, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
+import { useId } from "react";
+import type { PcInventoryRow, PcItemSpell, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import { Button } from "src/components/Button/Button.js";
-import { formatSpellCost } from "../../items/itemFormat.js";
+import { effectRequirement, formatSpellCost } from "../../items/itemFormat.js";
 import { canRun, usePcSheetAdapter } from "../adapter.js";
 import { CommandNote } from "../CommandNote.js";
 import { useCommand } from "../useCommand.js";
@@ -40,35 +41,69 @@ function castCommand(sheet: PcSheet, rowId: string, spell: PcItemSpell): PcSheet
 
 const spellLabel = (spell: PcItemSpell) => (spell.level ? `${spell.name} (level ${spell.level})` : spell.name);
 
-function ItemSpellRow({ source, spell }: { source: PcItemSpellSource; spell: PcItemSpell }) {
+/** An item spell, and what its item still needs before it can be cast: being equipped or attuned. */
+export type ItemSpellEntry = { spell: PcItemSpell; needs?: "equipped" | "attuned" };
+/** One item's spells. `rolls` only while some of them count, from the calculated sheet. */
+export type ItemSpellGroup = { rowId: string; item: string; rolls?: { attack: number; dc: number }; spells: ItemSpellEntry[] };
+
+const NEEDS_TEXT = { equipped: "Needs equipping", attuned: "Needs attunement" } as const;
+
+/**
+ * Each carried item's spells: the ones that count now (`calculated.itemSpells`), then the ones that
+ * wait for the item to be equipped or attuned. A hidden item has no rules, so it lists nothing.
+ */
+export function itemSpellGroups(sheet: PcSheet, rows: readonly PcInventoryRow[] = sheet.inventory.items): ItemSpellGroup[] {
+  return rows.flatMap(row => {
+    const source = sheet.calculated.itemSpells.find(entry => entry.rowId === row.rowId);
+    const waiting = (row.rules?.effects ?? []).flatMap((effect): ItemSpellEntry[] => {
+      if (effect.kind !== "spell") return [];
+      const needs = effectRequirement(effect, row.rules?.requiresAttunement);
+      if (needs === "carried" || (needs === "equipped" ? row.equipped : row.copy?.attuned)) return [];
+      const { name, spellId, source: book, level, cost } = effect;
+      return [{ needs, spell: { name, ...(spellId !== undefined ? { spellId } : {}), ...(book ? { source: book } : {}), ...(level ? { level } : {}), cost } }];
+    });
+    const spells = [...(source?.spells.map(spell => ({ spell })) ?? []), ...waiting];
+    return spells.length > 0
+      ? [{ rowId: row.rowId, item: row.name, ...(source ? { rolls: { attack: source.attack, dc: source.dc } } : {}), spells }]
+      : [];
+  });
+}
+
+function ItemSpellRow({ group, entry: { spell, needs } }: { group: ItemSpellGroup; entry: ItemSpellEntry }) {
   const { sheet, context } = usePcSheetAdapter();
   const command = useCommand();
-  const left = remaining(sheet, source.rowId, spell);
+  const reasonId = useId();
+  const left = needs ? undefined : remaining(sheet, group.rowId, spell);
   const cost = spell.cost;
   const price = cost.kind === "charges" ? cost.amount : 1;
   const kind = cost.kind === "charges" ? "spendCharge" : "spendPool";
   const castable = cost.kind !== "atWill" && canRun(context, kind);
   const unit = cost.kind === "charges" ? "charges" : "uses";
+  const reason = needs ? NEEDS_TEXT[needs]
+    : castable && left !== undefined && left.current < price ? (cost.kind === "charges" ? "Not enough charges left" : "No uses left")
+      : undefined;
   const describe = (next: PcSheet) => {
-    const now = remaining(next, source.rowId, spell);
-    return now ? `${spell.name} from ${source.item}: ${now.current} of ${now.capacity} ${unit} left.` : `${source.item} is no longer available.`;
+    const now = remaining(next, group.rowId, spell);
+    return now ? `${spell.name} from ${group.item}: ${now.current} of ${now.capacity} ${unit} left.` : `${group.item} is no longer available.`;
   };
   return (
-    <li className={styles.itemSpell}>
+    <li className={styles.itemSpell} data-waiting={needs ? true : undefined}>
       <span className={styles.itemSpellName}>{spellLabel(spell)}</span>
       <span className={styles.muted}>
         {formatSpellCost(cost)}
         {left && cost.kind === "perRest" && ` · ${left.current} / ${left.capacity} left`}
       </span>
+      {reason && <span id={reasonId} className={styles.itemSpellReason}>{reason}</span>}
       {castable && (
         <Button
           size="sm"
           variant="ghost"
           className={styles.castButton}
-          disabled={command.blocked || left === undefined || left.current < price}
-          aria-label={`Cast ${spell.name} from ${source.item}`}
+          disabled={needs !== undefined || command.blocked || left === undefined || left.current < price}
+          aria-label={`Cast ${spell.name} from ${group.item}`}
+          aria-describedby={reason ? reasonId : undefined}
           onClick={() => {
-            const build = (from: PcSheet) => castCommand(from, source.rowId, spell);
+            const build = (from: PcSheet) => castCommand(from, group.rowId, spell);
             const first = build(sheet);
             if (first) void command.submit(first, { rebuild: build, describe: next => `Cast ${spell.name}. ${describe(next)}`, current: describe });
           }}
@@ -84,23 +119,24 @@ function ItemSpellRow({ source, spell }: { source: PcItemSpellSource; spell: PcI
 /**
  * One item's spells. `showItem` names the item above them, for a list outside its row (the Spells tab).
  */
-export function ItemSpellList({ source, showItem = false }: { source: PcItemSpellSource; showItem?: boolean }) {
+export function ItemSpellList({ group, showItem = false }: { group: ItemSpellGroup; showItem?: boolean }) {
   return (
-    <section className={styles.itemSpells} aria-label={`Spells from ${source.item}`}>
+    <section className={styles.itemSpells} aria-label={`Spells from ${group.item}`}>
       <p className={styles.itemSpellsHeading}>
-        {showItem ? <strong>{source.item}</strong> : "Spells"}
-        <span className={styles.muted}> · attack {signed(source.attack)}, save DC {source.dc}</span>
+        {showItem ? <strong>{group.item}</strong> : "Spells"}
+        {group.rolls && <span className={styles.muted}> · attack {signed(group.rolls.attack)}, save DC {group.rolls.dc}</span>}
       </p>
       <ul className={styles.itemSpellRows}>
-        {source.spells.map(spell => <ItemSpellRow key={`${spell.name}|${spell.poolId ?? spell.cost.kind}`} source={source} spell={spell} />)}
+        {/* One item can list a spell twice (at two levels, or with two costs). */}
+        {group.spells.map((entry, index) => <ItemSpellRow key={`${index}:${entry.spell.name}`} group={group} entry={entry} />)}
       </ul>
     </section>
   );
 }
 
-/** The row's spells, when the item's spells count now. */
+/** The row's spells: those that count now, and those waiting for the row to be equipped or attuned. */
 export function RowItemSpells({ row }: { row: PcInventoryRow }) {
   const { sheet } = usePcSheetAdapter();
-  const source = sheet.calculated.itemSpells.find(entry => entry.rowId === row.rowId);
-  return source && source.spells.length > 0 ? <ItemSpellList source={source} /> : null;
+  const [group] = itemSpellGroups(sheet, [row]);
+  return group ? <ItemSpellList group={group} /> : null;
 }

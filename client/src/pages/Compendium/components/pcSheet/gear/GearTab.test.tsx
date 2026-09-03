@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { ItemListResult, ItemSummary } from "shared/domain/dnd5e/item.js";
 import type { DnD5eInventoryReplacement } from "shared/domain/encounters/dnd5e/inventory.js";
 import type { PcInventoryRow, PcSheet } from "shared/DTO/pcSheets/types.js";
+import Dialog from "src/components/Dialog/Dialog.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
@@ -761,6 +762,61 @@ describe("Item effects on gear rows", () => {
     expect(recorder.runs[1]).toMatchObject({ kind: "spendPool", poolId: pool, amount: 1 });
     expect(await within(row("Wand of Fire")).findByText(/once per long rest · 0 \/ 1 left/)).toBeVisible();
     expect(within(row("Wand of Fire")).getByRole("button", { name: "Cast Burning Hands from Wand of Fire" })).toBeDisabled();
+  });
+
+  test("inside the modal sheet, a row's menu, a coin and the link picker open within the modal so a tap reaches them", async () => {
+    const user = userEvent.setup();
+    renderSheet(
+      <Dialog isOpen onClose={() => {}} title="Neris sheet"><GearTab layout="compact" inventoryEdit={makeInventoryEdit()} /></Dialog>,
+      { sheet: effectsSheet([cloak, runeBlade()]), providers: { user: { id: 1, username: "gm", isGm: true, createdAt: "", lastLogin: "" } } },
+    );
+    const modal = screen.getByRole("dialog", { name: "Neris sheet" });
+    await user.click(within(row("Cloak of Protection")).getByRole("button", { name: "More actions for Cloak of Protection" }));
+    expect(within(modal).getByRole("menuitem", { name: "End attunement" })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await user.click(within(purse()).getByRole("button", { name: /Gold: 74 GP/ }));
+    expect(within(modal).getByRole("dialog", { name: "Gold pieces" })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await chooseAction(user, "Rune Blade", "Edit item");
+    await user.click(screen.getByRole("button", { name: /Change catalog link/ }));
+    expect(within(modal).getByRole("dialog", { name: "Choose a catalog item for Rune Blade" })).toBeInTheDocument();
+  });
+
+  test("an item the GM shows to players appears when Gear opens or the page is looked at again", async () => {
+    const shown: PcInventoryRow = { ...hiddenRing, name: "Odd ring", item: { name: "Ring of Warding", source: "IRONVALE" }, copy: { attuned: true }, attunement: {},
+      rules: { requiresAttunement: true, effects: [{ kind: "armorClass", mode: "bonus", value: 1 }] } };
+    let stored = effectsSheet([hiddenRing]);
+    const { recorder } = renderSheet(<GearTab layout="wide" />, {
+      sheet: stored, refresh: () => stored, providers: { user: { id: 2, username: "player", isGm: false, createdAt: "", lastLogin: "" } },
+    });
+    await waitFor(() => expect(recorder.refreshes).toBe(1));
+    expect(row("Odd ring")).not.toHaveTextContent(/Adds/);
+
+    stored = effectsSheet([shown]);
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    try {
+      act(() => void document.dispatchEvent(new Event("visibilitychange")));
+      await waitFor(() => expect(inventory()).toHaveTextContent("Adds +1 to Armor Class"));
+    } finally {
+      visibility.mockRestore();
+    }
+  });
+
+  test("an item spell that cannot be cast stays listed with the reason and a disabled Cast", () => {
+    const staff: PcInventoryRow = {
+      rowId: "r-staff", name: "Staff of Frost", quantity: 1, itemId: 46, item: { name: "Staff of Frost", source: "IRONVALE", category: "staff", rarity: "rare" },
+      equipped: true, attunement: {}, copy: { charges: { current: 0, max: 10 } },
+      rules: { category: "staff", requiresAttunement: true, effects: [{ kind: "spell", name: "Cone of Cold", cost: { kind: "charges", amount: 5 } }] },
+    };
+    const emptyWand: PcInventoryRow = { ...wand, copy: { charges: { current: 1, max: 7 } } };
+    renderGear(effectsSheet([staff, emptyWand]));
+    const cone = within(row("Staff of Frost")).getByRole("button", { name: "Cast Cone of Cold from Staff of Frost" });
+    expect(cone).toBeDisabled();
+    expect(cone).toHaveAccessibleDescription("Needs attunement");
+    const fireball = within(row("Wand of Fire")).getByRole("button", { name: "Cast Fireball from Wand of Fire" });
+    expect(fireball).toBeDisabled();
+    expect(fireball).toHaveAccessibleDescription("Not enough charges left");
+    expect(within(row("Wand of Fire")).getByRole("button", { name: "Cast Burning Hands from Wand of Fire" })).toBeEnabled();
   });
 
   test("an item in a category the GM registered groups under that term's label", async () => {

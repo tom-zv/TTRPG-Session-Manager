@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useId, useState } from "react";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild, PcClassId, PcFeatureId, PcOrigin, PcOriginRef, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { parsePcOriginRef, pcBuildOrigins, refreshPcOrigin, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
@@ -8,6 +8,7 @@ import { canRun, usePcSheetAdapter } from "../adapter.js";
 import { usePcCatalogAdapter, type PcCatalogAdapter } from "../catalogAdapter.js";
 import { CommandNote } from "../CommandNote.js";
 import { useCommand } from "../useCommand.js";
+import { useSheetReread } from "../useSheetReread.js";
 import { characterLevelOf, keepRules, lostRules, type LostRule } from "./acquireDraft.js";
 import { castingText, scalingText } from "./rulesText.js";
 import styles from "./CatalogDriftNotice.module.css";
@@ -31,25 +32,11 @@ export function driftedOrigins(sheet: PcSheet): Drift[] {
  * update to. The review shows the differences worked out locally; `refreshOrigin` itself is never predicted.
  */
 export function CatalogDriftNotice() {
-  const { sheet, refresh } = usePcSheetAdapter();
+  const { sheet } = usePcSheetAdapter();
   const catalog = usePcCatalogAdapter();
   // Catalog edits made elsewhere send the sheet no signal: read it again when the notices are shown
   // and when the page is looked at again, so a change since the sheet was read appears.
-  const linked = pcBuildOrigins(sheet.build).some(({ origin }) => origin.catalogId !== undefined);
-  const reread = useRef(refresh);
-  useLayoutEffect(() => {
-    reread.current = refresh;
-  });
-  useEffect(() => {
-    if (!linked) return;
-    const read = () => { void reread.current().catch(() => {}); };
-    const onVisible = () => {
-      if (document.visibilityState === "visible") read();
-    };
-    read();
-    document.addEventListener("visibilitychange", onVisible);
-    return () => document.removeEventListener("visibilitychange", onVisible);
-  }, [linked]);
+  useSheetReread(pcBuildOrigins(sheet.build).some(({ origin }) => origin.catalogId !== undefined));
   // A review stays open after its update succeeds, when the origin no longer drifts, to show what it dropped.
   const [held, setHeld] = useState<Partial<Record<PcOriginRef, Drift>>>({});
   const drifts = driftedOrigins(sheet);

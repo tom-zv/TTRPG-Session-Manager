@@ -109,8 +109,8 @@ function ModifierExplanation({ title, value }: { title: string; value: PcCalcula
             <dd>{formatModifier(value.adjustment)}</dd>
           </>
         )}
-        {value.items?.map(bonus => (
-          <Fragment key={bonus.rowId}>
+        {value.items?.map((bonus, index) => (
+          <Fragment key={`${bonus.rowId}-${index}`}>
             <dt>{bonus.item}</dt>
             <dd>{formatModifier(bonus.amount)}</dd>
           </Fragment>

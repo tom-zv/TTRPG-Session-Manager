@@ -1098,6 +1098,16 @@ button.coin:hover {
   overflow-wrap: anywhere;
 }
 
+.itemSpell[data-waiting] .itemSpellName {
+  color: var(--text-secondary);
+}
+
+.itemSpellReason {
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+  font-style: italic;
+}
+
 .castButton {
   margin-inline-start: auto;
 }

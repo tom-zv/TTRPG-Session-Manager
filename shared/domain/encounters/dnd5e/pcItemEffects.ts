@@ -200,8 +200,13 @@ const signed = (value: number) => value === 0 ? "" : value > 0 ? `+${value}` : S
 // ─── Spells ───────────────────────────────────────────────────────────────────
 
 const POOL_NAME_LENGTH = 50;
-/** Uses are spent under the row and spell name, within PC_LIMITS.localId. */
-const poolId = (row: PcInventoryRow, name: string): PcItemPoolId =>
+/**
+ * Uses are spent under the row and the spell's ID (`item:<row>:#12`), so renaming the spell keeps them;
+ * an effect without an ID (imported by name) keys them by its name, within PC_LIMITS.localId.
+ */
+const poolId = (row: PcInventoryRow, { name, spellId }: Pick<EffectOf<"spell">, "name" | "spellId">): PcItemPoolId =>
+  spellId !== undefined ? `item:${row.rowId}:#${spellId}` : nameKey(row, name);
+const nameKey = (row: PcInventoryRow, name: string): PcItemPoolId =>
   `item:${row.rowId}:${name.trim().toLowerCase().slice(0, POOL_NAME_LENGTH).trim()}`;
 
 const RECOVERY: Readonly<Record<Extract<ItemSpellCost, { kind: "perRest" }>["rest"], readonly PcRecoveryRule[]>> = {
@@ -210,18 +215,28 @@ const RECOVERY: Readonly<Record<Extract<ItemSpellCost, { kind: "perRest" }>["res
   dawn: [{ on: "dawn", kind: "manual" }],
 };
 
-/** The uses of spells an item casts a number of times per rest or day. */
+/**
+ * The uses of spells an item casts a number of times per rest or day. A linked spell's pool also names
+ * the key its uses had before the link (`legacyId`), which counts while the pool's own key has none, so
+ * a use spent then stays spent; unless another of the item's spells still uses that key.
+ */
 export function itemSpellPools(spells: PcItemProjection["spells"]): Omit<PcPoolView, "spent" | "current">[] {
   const pools = new Map<string, Omit<PcPoolView, "spent" | "current">>();
   for (const { row, effect } of spells) {
     if (effect.cost.kind !== "perRest") continue;
-    const id = poolId(row, effect.name);
+    const id = poolId(row, effect);
+    const legacyId = effect.spellId !== undefined ? nameKey(row, effect.name) : undefined;
     if (!pools.has(id)) pools.set(id, {
       id, label: `${row.name}: ${effect.name}`, kind: "item", capacity: effect.cost.uses, source: { name: row.name },
-      recovery: [...RECOVERY[effect.cost.rest]],
+      recovery: [...RECOVERY[effect.cost.rest]], ...(legacyId ? { legacyId } : {}),
     });
   }
-  return [...pools.values()];
+  return [...pools.values()].map(pool => {
+    if (pool.legacyId === undefined || !pools.has(pool.legacyId)) return pool;
+    const own = { ...pool };
+    delete own.legacyId;
+    return own;
+  });
 }
 
 /** One spell source per item. Attack and DC use the character's best spellcasting ability, or none. */
@@ -234,7 +249,7 @@ export function itemSpellSources(
     const { name, spellId, source: book, level, cost } = effect;
     const spell: PcItemSpell = {
       name, ...(spellId !== undefined ? { spellId } : {}), ...(book ? { source: book } : {}), ...(level ? { level } : {}), cost,
-      ...(cost.kind === "perRest" ? { poolId: poolId(row, name) } : {}),
+      ...(cost.kind === "perRest" ? { poolId: poolId(row, effect) } : {}),
     };
     source.spells.push(spell);
     sources.set(row.rowId, source);

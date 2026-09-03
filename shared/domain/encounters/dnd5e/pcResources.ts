@@ -95,6 +95,12 @@ function spend(spent: PcPlayState["spent"], poolId: PcPoolId, count: number): vo
   else delete spent[poolId];
 }
 
+/** Writes a pool's count, which replaces any count it still read from its key before a link (`legacyId`). */
+function spendPool(spent: PcPlayState["spent"], pool: Pick<PcPoolView, "id" | "legacyId">, count: number): void {
+  spend(spent, pool.id, count);
+  if (pool.legacyId !== undefined) delete spent[pool.legacyId];
+}
+
 function planPool(sheet: PcSheet, command: Extract<PcSheetCommand, { poolId: PcPoolId }>): Plan {
   const { poolId, amount, kind } = command;
   if (!isPcInteger(amount, kind === "correctPool" ? 0 : 1)) return invalid("amount", "Expected a bounded whole number.");
@@ -117,7 +123,7 @@ function planPool(sheet: PcSheet, command: Extract<PcSheetCommand, { poolId: PcP
   }
   if (count === pool.spent) return { change: {} };
   const spent = { ...sheet.play.spent };
-  spend(spent, pool.id, count);
+  spendPool(spent, pool, count);
   return { change: { play: { ...sheet.play, spent } } };
 }
 
@@ -290,8 +296,8 @@ function planRest(sheet: PcSheet, rest: PcRest, options: PcCommandOptions): Plan
       choices.delete(pool.id);
     }
     // A full recovery also clears a count the current level hides, so a later level gain finds the pool full.
-    if (full || (dawn && pool.recovery.some(rule => rule.on === "dawn"))) spend(spent, pool.id, 0);
-    else if (regain > 0) spend(spent, pool.id, count - regain);
+    if (full || (dawn && pool.recovery.some(rule => rule.on === "dawn"))) spendPool(spent, pool, 0);
+    else if (regain > 0) spendPool(spent, pool, count - regain);
   }
   if (choices.size > 0) return conflict("resource", "A recovery refers to an unavailable pool.", "play");
 

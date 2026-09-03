@@ -553,6 +553,38 @@ describe("items recharging on a rest", () => {
   });
 });
 
+describe("15-R1: an item spell's uses after its effect is linked to the spell", () => {
+  const ring = (spellId?: number): PcInventoryRow => ({
+    rowId: "ring", name: "Ring", quantity: 1, equipped: true, copy: { attuned: true },
+    rules: { effects: [{ kind: "spell", name: "Misty Step", ...(spellId !== undefined ? { spellId } : {}), cost: { kind: "perRest", uses: 2, rest: "long" } }] },
+  });
+  const uses = (sheet: PcSheet) => sheet.calculated.pools.find(pool => pool.kind === "item")?.current;
+  const spentBeforeLink = (spellId?: number) => projection(["spendPool", "rest"], {
+    inventory: [ring(spellId)], play: { ...initialPcPlayState(), spent: { "item:ring:misty step": 1 } },
+  });
+
+  test("a use spent under the spell's name stays spent once the effect names the spell's ID", () => {
+    expect(uses(spentBeforeLink())).toBe(1);
+    expect(uses(spentBeforeLink(31))).toBe(1);
+  });
+
+  test("the next spend counts from the old use and replaces it, and a rest returns every use", () => {
+    const linked = spentBeforeLink(31);
+    const poolId = linked.calculated.itemSpells[0].spells[0].poolId!;
+    const spent = commit(linked, applyPcSheetCommand(linked, { kind: "spendPool", poolId, amount: 1, expected: { build: 0, play: 0 } }));
+    expect(uses(spent)).toBe(0);
+    expect(spent.play.spent).toEqual({ [poolId]: 2 });
+    const rested = commit(spent, applyPcSheetCommand(spent, {
+      kind: "rest", expected: { build: 0, play: spent.revisions.play }, rest: { kind: "long", completed: true },
+    }));
+    expect(uses(rested)).toBe(2);
+    // Resting before any new spend also clears the use kept under the name.
+    expect(uses(commit(linked, applyPcSheetCommand(linked, {
+      kind: "rest", expected: { build: 0, play: 0 }, rest: { kind: "long", completed: true },
+    })))).toBe(2);
+  });
+});
+
 test("splitting a copy out of an equipped stack leaves only the copy equipped", () => {
   const sheet = projection(["attune"], { inventory: [{ rowId: "rings", name: "Ring", quantity: 3, equipped: true }] });
   const attuned = commit(sheet, applyPcSheetCommand(

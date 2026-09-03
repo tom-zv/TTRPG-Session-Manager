@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { MdMoreVert } from "react-icons/md";
+import { modalContainer } from "src/components/Popover/modalContainer.js";
 import { Popover } from "src/components/Popover/Popover.js";
 import styles from "./ActionMenu.module.css";
 
@@ -30,7 +31,7 @@ type ActionMenuProps = {
   triggerClassName?: string;
   /** The menu's edge that lines up with the trigger's; "end" (right) by default. */
   align?: "start" | "end";
-  /** Anchor a portaled menu so a scroll container cannot clip its actions. */
+  /** Anchor a portaled menu so a scroll container cannot clip its actions. Inside a modal it portals into the modal. */
   floating?: boolean;
   /** Id of text that describes the trigger, e.g. its keyboard shortcuts. */
   describedBy?: string;
@@ -56,6 +57,8 @@ export const ActionMenu: React.FC<ActionMenuProps> = ({
 }) => {
   const menuId = useId();
   const [open, setOpen] = useState(false);
+  // A floating menu inside a modal portals into it: in the page body the modal's overlay covers it.
+  const [container, setContainer] = useState<HTMLElement>();
   // The submenu shown in place of the items, by its parent's index.
   const [submenu, setSubmenu] = useState<number | null>(null);
   // The item focus returns to when a submenu closes.
@@ -218,6 +221,7 @@ export const ActionMenu: React.FC<ActionMenuProps> = ({
         }}
         onClick={() => {
           if (!open && beforeOpen?.() === false) return;
+          if (!open && floating) setContainer(modalContainer(triggerRef.current));
           setSubmenu(null);
           setOpen(value => !value);
         }}
@@ -229,6 +233,7 @@ export const ActionMenu: React.FC<ActionMenuProps> = ({
           id={menuId}
           label={menuLabel}
           anchorRef={triggerRef}
+          portalContainer={container}
           role="menu"
           className={styles.floatingMenu}
           onClose={close}

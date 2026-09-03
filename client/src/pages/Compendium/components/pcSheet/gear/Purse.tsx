@@ -2,6 +2,7 @@ import { createRef, useEffect, useId, useRef, useState, type RefObject } from "r
 import type { PcCoin, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { Button } from "src/components/Button/Button.js";
+import { modalContainer } from "src/components/Popover/modalContainer.js";
 import { Popover } from "src/components/Popover/Popover.js";
 import { canRun, usePcSheetAdapter } from "../adapter.js";
 import { CommandNote } from "../CommandNote.js";
@@ -135,6 +136,8 @@ function CoinTile({ coin, open, popoverId, onToggle, anchorRef }: {
 export function Purse() {
   const { sheet, context } = usePcSheetAdapter();
   const [open, setOpen] = useState<PcCoin | null>(null);
+  // Inside the modal sheet the popover portals into it, or the sheet's overlay covers it.
+  const [container, setContainer] = useState<HTMLElement>();
   const popoverId = useId();
   const [anchors] = useState(() => Object.fromEntries(COINS.map(coin => [coin, createRef<HTMLButtonElement>()])) as Record<PcCoin, RefObject<HTMLButtonElement | null>>);
   const editable = canRun(context, "addCoin") || canRun(context, "spendCoin");
@@ -156,7 +159,10 @@ export function Purse() {
               coin={coin}
               open={open === coin}
               popoverId={popoverId}
-              onToggle={() => setOpen(open === coin ? null : coin)}
+              onToggle={() => {
+                setContainer(modalContainer(anchors[coin].current));
+                setOpen(open === coin ? null : coin);
+              }}
               anchorRef={editable ? anchors[coin] : undefined}
             />
           </li>
@@ -168,6 +174,7 @@ export function Purse() {
           id={popoverId}
           label={`${COIN_NAMES[open]} pieces`}
           anchorRef={anchors[open]}
+          portalContainer={container}
           className={styles.coinPopover}
           onClose={() => setOpen(null)}
         >

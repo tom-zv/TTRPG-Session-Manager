@@ -8,6 +8,7 @@ import {
 import { INVENTORY_LIMITS, type DnD5eInventoryItem } from "shared/domain/encounters/dnd5e/inventory.js";
 import type { PcInventoryRow } from "shared/DTO/pcSheets/types.js";
 import { Button } from "src/components/Button/Button.js";
+import { modalContainer } from "src/components/Popover/modalContainer.js";
 import { Popover } from "src/components/Popover/Popover.js";
 import { ItemPicker } from "../../items/ItemPicker.js";
 import { MicroBadge } from "../ui/MicroBadge.js";
@@ -186,6 +187,12 @@ export function GearRowEditor({
   const chargeCapRef = useRef<HTMLInputElement>(null);
   const linkButtonRef = useRef<HTMLButtonElement>(null);
   const pickerPopoverId = useId();
+  // Inside the modal sheet the picker portals into it, or the sheet's overlay covers it.
+  const [pickerContainer, setPickerContainer] = useState<HTMLElement>();
+  const togglePicker = () => {
+    setPickerContainer(modalContainer(formRef.current));
+    setPicking(open => !open);
+  };
   const onCloseRef = useRef(onClose);
   useEffect(() => {
     onCloseRef.current = onClose;
@@ -374,7 +381,7 @@ export function GearRowEditor({
               aria-expanded={picking}
               aria-controls={picking ? pickerPopoverId : undefined}
               title={`Linked to ${linkFullLabel} — click to change`}
-              onClick={() => setPicking(open => !open)}
+              onClick={togglePicker}
             >
               <FiLink aria-hidden="true" />
               <span className={styles.linkChipLabel}>{linkChipText}</span>
@@ -399,7 +406,7 @@ export function GearRowEditor({
             aria-expanded={picking}
             aria-controls={picking ? pickerPopoverId : undefined}
             title="Link to a catalog item"
-            onClick={() => setPicking(open => !open)}
+            onClick={togglePicker}
           >
             <FiLink aria-hidden="true" />
             <span>Link</span>
@@ -513,6 +520,7 @@ export function GearRowEditor({
           id={pickerPopoverId}
           label={`Choose a catalog item for ${row.name}`}
           anchorRef={linkButtonRef}
+          portalContainer={pickerContainer}
           className={styles.linkPickerPopover}
           onClose={() => setPicking(false)}
         >

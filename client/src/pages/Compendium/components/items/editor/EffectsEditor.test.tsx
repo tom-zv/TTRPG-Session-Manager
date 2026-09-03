@@ -30,8 +30,10 @@ function serveItem(start: Item) {
   let stored = start;
   const writes: ItemInput[] = [];
   const summary = () => {
-    const { details: _details, page: _page, ...rest } = stored;
-    return rest;
+    const summary: Partial<Item> = { ...stored };
+    delete summary.details;
+    delete summary.page;
+    return summary;
   };
   server.use(
     http.get("/api/dnd5e/items", () => json({
@@ -43,8 +45,9 @@ function serveItem(start: Item) {
     http.put("/api/dnd5e/items/:id", async ({ request }) => {
       const body = (await request.json()) as ItemInput;
       writes.push(body);
-      const { baseItemId: _base, ...rest } = body;
-      stored = { ...stored, ...rest };
+      const update: Partial<ItemInput> = { ...body };
+      delete update.baseItemId;
+      stored = { ...stored, ...update } as Item;
       return json({ item: stored });
     }),
     http.get("/api/dnd5e/spells", () => json({
