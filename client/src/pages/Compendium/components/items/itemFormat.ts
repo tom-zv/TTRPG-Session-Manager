@@ -12,6 +12,8 @@ import {
   type ItemVisibility,
 } from "shared/domain/dnd5e/item.js";
 
+import { currentTerms } from "../../api/query/libraryVocabulary.js";
+
 export const capitalize = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
 
 export const KIND_LABELS: Record<ItemKind, string> = { concrete: "Item", family: "Magic variant", group: "Group" };
@@ -40,9 +42,20 @@ export function formatAttunement(item: Pick<ItemSummary, "requiresAttunement" | 
 }
 
 /** "Wondrous item, rare" for the card's subtitle. Groups and families say what they are. */
+/** A GM-registered term's label for `code` ("RT" → "Rune Tools"); built-in codes read as they are. */
+const customLabel = (kind: "itemCategory" | "itemRarity", code: string): string | undefined =>
+  currentTerms(kind).find(term => !term.builtIn && term.code.toLowerCase() === code.toLowerCase())?.label;
+
+/**
+ * "Melee weapon, rare". A category or rarity the GM registered reads as its label; a component that
+ * shows it mounts `useVocabulary` so it follows the terms once they load.
+ */
 export function formatItemType(item: Pick<ItemSummary, "kind" | "category" | "rarity">): string {
-  const type = item.kind === "concrete" ? capitalize(item.category ?? "item") : KIND_LABELS[item.kind];
-  return item.rarity === "none" || item.rarity === "unknown" ? type : `${type}, ${item.rarity}`;
+  const category = item.category === undefined ? undefined : customLabel("itemCategory", item.category) ?? capitalize(item.category);
+  const type = item.kind === "concrete" ? category ?? "Item" : KIND_LABELS[item.kind];
+  if (item.rarity === "none" || item.rarity === "unknown") return type;
+  const rarity = customLabel("itemRarity", item.rarity);
+  return `${type}, ${rarity ? rarity.charAt(0).toLowerCase() + rarity.slice(1) : item.rarity}`;
 }
 
 /** "A", "A and B", "A, B and C". */
@@ -149,6 +162,20 @@ export const EFFECT_REQUIREMENT_TEXT: Record<ItemEffectRequirement, string> = {
 /** "+1 to Armor Class while attuned". */
 export const describeEffectWithRequirement = (effect: ItemEffect, requiresAttunement: boolean | undefined): string =>
   `${describeEffect(effect)} ${EFFECT_REQUIREMENT_TEXT[effectRequirement(effect, requiresAttunement)]}`;
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+
+/**
+ * An item (or its official write body) with `details.effects` in words, for the reset diff: each
+ * effect becomes `{ text }`, which the diff treats as a list of texts and shows only the changed ones.
+ */
+export function withEffectsInWords(record: unknown): unknown {
+  if (!isRecord(record) || !isRecord(record.details) || !Array.isArray(record.details.effects)) return record;
+  const attunement = record.requiresAttunement === true;
+  const effects = record.details.effects.map(effect => (isRecord(effect) && typeof effect.kind === "string"
+    ? { text: describeEffectWithRequirement(effect as ItemEffect, attunement) } : effect));
+  return { ...record, details: { ...record.details, effects } };
+}
 
 const RECHARGE_TIMES: Record<string, string> = {
   dawn: "at dawn", dusk: "at dusk", midnight: "at midnight", restLong: "after a long rest", restShort: "after a short rest",

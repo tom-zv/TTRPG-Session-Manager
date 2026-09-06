@@ -4,6 +4,7 @@ import type { ItemRef, ItemSummary } from "shared/domain/dnd5e/item.js";
 import { parseInlineTags } from "shared/domain/dnd5e/richText.js";
 import type { ItemViewer } from "../../api/query/itemKeys.js";
 import { itemPreviewQuery, itemRefKey, useItemReferences } from "../../api/query/useItemQueries.js";
+import { useVocabulary } from "../../api/query/useLibrary.js";
 import { ReferenceVisit, type ReferenceVisitKey } from "../../hooks/ReferenceVisit.js";
 import { useItemViewer } from "../../hooks/useItemViewer.js";
 import { RecordPreview } from "../RichText/RecordPreview.js";
@@ -72,6 +73,8 @@ type ItemPreviewProps = {
 
 const ItemPreview: React.FC<ItemPreviewProps> = ({ viewer, visit, summary }) => {
   const query = useQuery(itemPreviewQuery(viewer, visit, summary.id));
+  // Registered categories and rarities read as their labels once the terms load.
+  useVocabulary();
   const shown = query.data ?? summary;
   const attunement = formatAttunement(shown);
 

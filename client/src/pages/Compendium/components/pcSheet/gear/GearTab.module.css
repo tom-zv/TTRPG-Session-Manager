@@ -853,6 +853,23 @@ button.coin:hover {
   line-height: var(--lh-tight);
 }
 
+/* On a phone the in-place quantity and notes are wide enough to tap, not the width of their text. */
+.gear[data-layout="compact"] .liveQtyField,
+.gear[data-layout="compact"] .liveNotesInline,
+.gear[data-layout="compact"] .liveNotesField {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.gear[data-layout="compact"] .liveQtyField {
+  min-width: 2.5rem;
+}
+
+.gear[data-layout="compact"] .liveNotesInline,
+.gear[data-layout="compact"] .liveNotesField {
+  flex: 1 1 10rem;
+  min-width: 8rem;
+}
+
 .customMetaLine {
   display: flex;
   flex-wrap: wrap;

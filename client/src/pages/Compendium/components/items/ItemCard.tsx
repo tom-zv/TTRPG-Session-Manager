@@ -2,6 +2,7 @@ import React from "react";
 import type { Item, ItemLink, ItemMemberRelation } from "shared/domain/dnd5e/item.js";
 import { useItemMembers } from "../../api/query/useItemQueries.js";
 import type { ItemViewer } from "../../api/query/itemKeys.js";
+import { useVocabulary } from "../../api/query/useLibrary.js";
 import { RichText } from "../RichText/RichText.js";
 import { SpellLink, renderSpellLink } from "../spells/SpellLink.js";
 import { useReferenceLinks } from "../RichText/ReferenceLinks.js";
@@ -78,8 +79,10 @@ const statLines = (item: Item): StatLine[] => {
   if (details.armorClass !== undefined) add("armorClass", "Armor Class", String(details.armorClass));
   if (details.strength !== undefined) add("strength", "Strength", `Str ${details.strength}`);
   if (details.stealthDisadvantage) add("stealth", "Stealth", "Disadvantage");
-  if (details.bonusWeapon) add("bonusWeapon", "Attack and damage", details.bonusWeapon);
-  if (details.bonusAc) add("bonusAc", "AC bonus", details.bonusAc);
+  // A character sheet counts an item's effects, not these two stats; with effects, say so beside them.
+  const counted = details.effects?.length ? " (sheets count the effects)" : "";
+  if (details.bonusWeapon) add("bonusWeapon", "Attack and damage", `${details.bonusWeapon}${counted}`);
+  if (details.bonusAc) add("bonusAc", "AC bonus", `${details.bonusAc}${counted}`);
   if (details.charges !== undefined) add("charges", "Charges", String(details.charges));
   const recharge = formatRecharge(details);
   if (recharge) add("recharge", "Recharge", recharge);
@@ -107,6 +110,8 @@ export const ItemCard: React.FC<ItemCardProps> = ({ item, viewer, onSelect, head
   );
 
   const stats = statLines(item);
+  // Registered categories and rarities read as their labels once the terms load.
+  useVocabulary();
   const subtitle = [
     formatItemType(item),
     details.wondrous && item.category !== "wondrous item" ? ", wondrous" : "",

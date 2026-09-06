@@ -778,6 +778,44 @@ describe("GM editing on the item sheet", () => {
   });
 });
 
+test("15-U5: a category and rarity the GM registered read as their labels on the item's page", async () => {
+  server.use(http.get("/api/dnd5e/vocabulary", () => json({
+    terms: [
+      { kind: "itemCategory", code: "RT", label: "Rune Tools", builtIn: false, position: 40 },
+      { kind: "itemRarity", code: "runic", label: "Runic", builtIn: false, position: 40 },
+    ],
+  })));
+  const satchel = item(9, "Rune Satchel", { source: "homebrew", origin: "homebrew", category: "RT", rarity: "runic" });
+  serveCatalog([...CATALOG, satchel]);
+  renderAs(player, "/compendium?item=9");
+  expect(await within(await card("Rune Satchel")).findByText("Rune Tools, runic")).toBeVisible();
+});
+
+describe("Reset to official", () => {
+  test("15-U3: an edited item's effects read as words, and only the changed ones are listed", async () => {
+    const ring = item(8, "Ring of Protection", {
+      source: "DMG", origin: "edited", category: "ring", rarity: "rare", requiresAttunement: true,
+      details: { effects: [{ kind: "armorClass", mode: "bonus", value: 2 }, { kind: "saves", bonus: 1 }] },
+    });
+    const catalog = serveCatalog([...CATALOG, ring]);
+    catalog.stored.get(8)!.edited = true;
+    const official: ItemInput = {
+      name: "Ring of Protection", source: "DMG", category: "ring", rarity: "rare", requiresAttunement: true, aliases: [],
+      details: { effects: [{ kind: "armorClass", mode: "bonus", value: 1 }, { kind: "saves", bonus: 1 }] },
+    };
+    server.use(
+      http.get("/api/dnd5e/items/:id/official", () => json({ official })),
+      http.get("/api/dnd5e/items/:id/usage", () => json({ entities: [] })),
+    );
+    renderAs(gm, "/compendium?item=8");
+    const dialog = await openItemAction(await card("Ring of Protection"), "Reset to official…", "Reset Ring of Protection to official?");
+    const effects = (await within(dialog).findByRole("rowheader", { name: "Details › Effects" })).closest("tr")!;
+    const [now, officially] = within(effects).getAllByRole("cell");
+    expect(now).toHaveTextContent(/^\+2 to Armor Class while attuned$/);
+    expect(officially).toHaveTextContent(/^\+1 to Armor Class while attuned$/);
+  });
+});
+
 describe("Viewer changes", () => {
   test("a GM who leaves Items and returns finds the list where it was, with an open confirmation closed", async () => {
     serveCatalog(CATALOG);

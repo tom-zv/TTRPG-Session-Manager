@@ -45,7 +45,7 @@ import {
   type ItemSaveProgress,
 } from "./editor/ItemEditor.js";
 import { blankItemDraft, itemToDraft } from "./editor/model/itemDraft.js";
-import { KIND_LABELS, capitalize, formatItemLink } from "./itemFormat.js";
+import { KIND_LABELS, capitalize, formatItemLink, withEffectsInWords } from "./itemFormat.js";
 import browserStyles from "../browser/Browser.module.css";
 import { CreateButton } from "src/components/CreateButton/CreateButton.js";
 import { Badge } from "src/components/Badge/Badge.js";
@@ -680,10 +680,11 @@ const ItemProvenanceDialogs: React.FC<{
     noun: "item",
     name: item.name,
     // The item in the shape of its write body; a specific's base link is the body's `baseItemId`.
-    current: { ...item, baseItemId: item.base?.id },
+    // Effects on both sides read as words.
+    current: withEffectsInWords({ ...item, baseItemId: item.base?.id }),
     optionalKeys: ["page", "category", "attunementNote", "valueCp", "weightLb", "baseItemId"],
     officialKey: OFFICIAL_KEYS.item(viewer, item.id),
-    loadOfficial: () => ItemApi.getOfficial(item.id, viewer.campaignId),
+    loadOfficial: async () => withEffectsInWords(await ItemApi.getOfficial(item.id, viewer.campaignId)),
     reset: () => reset.mutateAsync({ id: item.id, scope: mutationScope }),
     duplicate: input => duplicate.mutateAsync({ id: item.id, input, scope: mutationScope }),
     remove: async () => {
