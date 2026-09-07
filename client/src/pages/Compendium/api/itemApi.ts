@@ -3,6 +3,7 @@ import type { CompendiumCampaigns } from "shared/domain/compendiumScope.js";
 import type {
   Item,
   ItemCampaignsResult,
+  ItemCreateRequest,
   ItemDuplicateInput,
   ItemInput,
   ItemListParams,
@@ -99,9 +100,15 @@ export const ItemApi = {
     return (await response.json()) as ItemResolveResult;
   },
 
-  /** Created in `campaignId`, in the campaigns `placement` lists (or every one); answered as that campaign sees it. */
-  async create(input: ItemInput, placement: CompendiumPlacement, campaignId: number | null): Promise<Item> {
-    const response = await request(scoped(BASE, campaignId), { method: "POST", body: JSON.stringify({ ...input, placement }) });
+  /**
+   * Created in `campaignId`, in the campaigns `placement` lists (or every one); answered as that campaign
+   * sees it. With `derivedFromId` (a "Duplicate as homebrew" draft) the same body goes to that item's
+   * duplicate endpoint, which records where the copy came from (ItemDuplicateRequest).
+   */
+  async create(input: ItemInput, placement: CompendiumPlacement, campaignId: number | null, derivedFromId?: number): Promise<Item> {
+    const body: ItemCreateRequest = { ...input, placement };
+    const url = derivedFromId === undefined ? BASE : `${BASE}/${derivedFromId}/duplicate`;
+    const response = await request(scoped(url, campaignId), { method: "POST", body: JSON.stringify(body) });
     return itemFrom(response, "Failed to create the item");
   },
 

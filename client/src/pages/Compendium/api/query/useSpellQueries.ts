@@ -83,8 +83,11 @@ export function useSpellUsage(id: number | null, options: { enabled?: boolean; s
 export function useCreateSpell() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ input, placement, scope }: { input: SpellInput; placement: CompendiumPlacement; scope: SpellMutationScope }) =>
-      SpellApi.createSpell(input, placement, scope.viewer.campaignId),
+    mutationFn: ({ input, placement, scope, derivedFromId }: {
+      input: SpellInput; placement: CompendiumPlacement; scope: SpellMutationScope;
+      /** The spell a "Duplicate as homebrew" draft was copied from; see SpellApi.createSpell. */
+      derivedFromId?: number;
+    }) => SpellApi.createSpell(input, placement, scope.viewer.campaignId, derivedFromId),
     onSuccess: (spell, { placement, scope }) => {
       void refreshSources(queryClient);
       return reconcileSpellWrite(queryClient, scope, {

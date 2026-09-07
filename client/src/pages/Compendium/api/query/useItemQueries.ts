@@ -179,8 +179,11 @@ export function useItemMembers(viewer: ItemViewer, id: number, options: { enable
 export function useCreateItem() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ input, placement, scope }: { input: ItemInput; placement: CompendiumPlacement; scope: ItemMutationScope }) =>
-      ItemApi.create(input, placement, scope.viewer.campaignId),
+    mutationFn: ({ input, placement, scope, derivedFromId }: {
+      input: ItemInput; placement: CompendiumPlacement; scope: ItemMutationScope;
+      /** The item a "Duplicate as homebrew" draft was copied from; see ItemApi.create. */
+      derivedFromId?: number;
+    }) => ItemApi.create(input, placement, scope.viewer.campaignId, derivedFromId),
     onSuccess: (item, { placement, scope }) => {
       void refreshSources(queryClient);
       return reconcileItemWrite(queryClient, scope, {

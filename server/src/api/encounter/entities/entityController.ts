@@ -293,6 +293,16 @@ async function appendEntityInventoryItem(req: Request, res: Response, next: Next
   }
 }
 
+/** A CreateEntityBody, validated: the template to write and where it lives. */
+async function readCreateBody(body: unknown) {
+  const fields = typeof body === "object" && body !== null ? body as Record<string, unknown> : {};
+  const result = validateDnD5eEntityWrite(fields.data, "create", await entityService.entityVocabulary());
+  if (!result.ok) throw new ValidationError("Invalid entity data.", result.issues);
+  const placement = validatePlacement(fields.placement);
+  if (!placement.ok) throw new ValidationError(placement.error);
+  return { data: dnd5eEntityToWriteDb(result.value), placement: placement.value };
+}
+
 async function insertEntity(req: Request, res: Response, next: NextFunction) {
   const { system } = req.params as { system?: string };
 
@@ -302,12 +312,8 @@ async function insertEntity(req: Request, res: Response, next: NextFunction) {
     }
 
     const viewer = await viewerOf(req);
-    const result = validateDnD5eEntityWrite(req.body?.data, "create", await entityService.entityVocabulary());
-    if (!result.ok) throw new ValidationError("Invalid entity data.", result.issues);
-    const placement = validatePlacement(req.body?.placement);
-    if (!placement.ok) throw new ValidationError(placement.error);
-
-    const { insertId, summary } = await entityService.insertEntity(system, dnd5eEntityToWriteDb(result.value), placement.value, viewer);
+    const { data, placement } = await readCreateBody(req.body);
+    const { insertId, summary } = await entityService.insertEntity(system, data, placement, viewer);
     const entity = await entityService.getEntityById(system, insertId);
     const answer: CreateEntityResponse = {
       insertId,
@@ -370,15 +376,22 @@ async function resetEntity(req: Request, res: Response, next: NextFunction) {
   }
 }
 
-/** POST /entities/:id/duplicate?campaignId= (GM): body DuplicateEntityBody; 201 with the new entity and its summary. */
+/** POST /entities/:id/duplicate?campaignId= (GM): body DuplicateEntityRequest; 201 with the new entity and its summary. */
 async function duplicateEntity(req: Request, res: Response, next: NextFunction) {
   const { id, system } = req.params as { id: string; system?: string };
   try {
     const entityId = parseEntityId(id);
     if (!isSupportedSystem(system)) throw new ValidationError("Unsupported system.");
     const viewer = await viewerOf(req);
-    const body = validateDuplicateBody(req.body);
-    const { insertId, summary } = await entityService.duplicateEntity(system, entityId, body, viewer);
+    const body: unknown = req.body;
+    let created;
+    if (typeof body === "object" && body !== null && "data" in body) {
+      const { data, placement } = await readCreateBody(body);
+      created = await entityService.insertEntity(system, data, placement, viewer, entityId);
+    } else {
+      created = await entityService.duplicateEntity(system, entityId, validateDuplicateBody(body), viewer);
+    }
+    const { insertId, summary } = created;
     const entity = await entityService.getEntityById(system, insertId);
     const answer: CreateEntityResponse = {
       insertId,

@@ -256,13 +256,16 @@ async function appendInventoryItem<T extends SystemType>(
 
 /**
  * Inserts an entity template with its campaigns and first visibility, in one transaction, so it is
- * never readable without them.
+ * never readable without them. With `derivedFrom` (a duplicate's full input, see
+ * DuplicateEntityRequest) the original must be a non-PC template in the viewer's scope, as for a
+ * short duplicate; it is recorded as `derived_from_id` and nothing else is read from it.
  */
 async function insertEntity<T extends SystemType>(
   system: T,
   data: DnD5eEntityWriteDB,
-  placement: CompendiumPlacement
-): Promise<number | null> {
+  placement: CompendiumPlacement,
+  derivedFrom?: { id: number; viewer: EntityViewer }
+): Promise<number | null | "outOfScope" | "playerCharacter"> {
   // Extract only core entity fields for core.entities table
   const coreData = extractCoreEntityFields(data);
 
@@ -270,6 +273,14 @@ async function insertEntity<T extends SystemType>(
   await connection.beginTransaction();
 
   try{
+    if (derivedFrom) {
+      const original = await lockTemplateInScope(connection, derivedFrom.id, derivedFrom.viewer)
+        && await dnd5eModel.readEntity(connection, derivedFrom.id);
+      if (!original || original.role === "pc") {
+        await connection.rollback();
+        return original ? "playerCharacter" : "outOfScope";
+      }
+    }
     const entityId = await insertCoreEntity(connection, coreData);
     await replaceEntityCampaigns(
       connection,
@@ -287,6 +298,7 @@ async function insertEntity<T extends SystemType>(
           entityId,
           data
         );
+        if (derivedFrom) await dnd5eModel.setDerivedFrom(connection, entityId, derivedFrom.id);
         break;
       default:
         throw new ValidationError(`Unsupported system: ${String(system)}`);

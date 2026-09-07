@@ -3,7 +3,8 @@ import type { DnD5eEntityDetails, DnD5eEntitySummary } from 'shared/domain/encou
 import type { CreateEntityResponse, EntityOfficialResult } from 'shared/domain/encounters/dnd5e/entityValidation.js';
 import { dnd5ePool } from 'src/db.js';
 import { import5eToolsEntities } from 'src/services/5etools/5eToolsEntityImportService.js';
-import { createCampaign, createGm } from '../../support/factories.js';
+import type { RowDataPacket } from 'mysql2/promise';
+import { createCampaign, createGm, createPlayer } from '../../support/factories.js';
 import { asToken, createHttpAgent } from '../../support/http.js';
 
 const entitiesUrl = '/api/dnd5e/entities';
@@ -111,6 +112,45 @@ test('a duplicate is a hidden homebrew copy that names its original', async () =
   await send('delete', `/${id}`).expect(200);
   await send('post', `/${id}/duplicate`).expect(404);
   expect(await get(entity.templateId)).toMatchObject({ derivedFromId: id });
+});
+
+test('a duplicate draft saved as a full create input is that new entity and names its original, which a create body cannot', async () => {
+  const { http, user, send, get, importedId } = await setup();
+  const id = await importedId();
+  const shared = { campaignIds: null, hidden: false };
+  const derivedFrom = async (entityId: number) =>
+    (await dnd5ePool.query<RowDataPacket[]>('SELECT derived_from_id FROM dnd5e.entities WHERE id = ?', [entityId]))[0][0]?.derived_from_id as number | null;
+
+  const draft = { data: { name: 'Rune Goblin', source: 'IRONVALE', hp: 12 }, placement: shared };
+  const { entity, summary } = (await send('post', `/${id}/duplicate`, draft).expect(201)).body as CreateEntityResponse;
+  // The input's stat block and placement, not the original's (hp 7) or a short duplicate's (hidden).
+  expect(entity).toMatchObject({ name: 'Rune Goblin', source: 'IRONVALE', hp: 12, origin: 'homebrew', derivedFromId: id });
+  expect(summary).toMatchObject({ origin: 'homebrew', gm: { hidden: false } });
+  expect(await get(entity.templateId)).toMatchObject({ derivedFromId: id });
+
+  await send('post', `/${id}/duplicate`, { ...draft, data: { name: '' } }).expect(400);
+  const [[{ copies }]] = await dnd5ePool.query<RowDataPacket[]>('SELECT COUNT(*) AS copies FROM dnd5e.entities WHERE derived_from_id = ?', [id]);
+  expect(copies).toBe(1);
+
+  // A create body cannot name an original.
+  const plain = (await send('post', '', { data: { name: 'Plain Goblin', derivedFromId: id }, placement: shared, derivedFromId: id })
+    .expect(201)).body as CreateEntityResponse;
+  expect(plain.entity).not.toHaveProperty('derivedFromId');
+  expect(await derivedFrom(plain.insertId)).toBeNull();
+
+  // Only a GM who can read the original, and never a player character.
+  const player = await createPlayer();
+  await asToken(http.post(`${entitiesUrl}/${id}/duplicate`), player.token).send(draft).expect(403);
+  const [here, there] = [await createCampaign(user), await createCampaign(user)];
+  const secret = (await send('post', `?campaignId=${here.id}`, { data: { name: 'Secret Goblin' }, placement: { campaignIds: [here.id], hidden: false } })
+    .expect(201)).body as CreateEntityResponse;
+  await send('post', `/${secret.insertId}/duplicate?campaignId=${there.id}`, { data: { name: 'Leaked Goblin' }, placement: { campaignIds: [there.id], hidden: false } })
+    .expect(404);
+  const hero = (await send('post', '', { data: { name: 'Hero', role: 'pc' }, placement: shared }).expect(201)).body as CreateEntityResponse;
+  await send('post', `/${hero.insertId}/duplicate`, { data: { name: 'Hero Copy' }, placement: shared }).expect(400);
+  const [[{ strays }]] = await dnd5ePool.query<RowDataPacket[]>(
+    "SELECT COUNT(*) AS strays FROM core.entities WHERE name IN ('Leaked Goblin', 'Hero Copy')");
+  expect(strays).toBe(0);
 });
 
 test('a player character cannot be duplicated', async () => {

@@ -326,13 +326,15 @@ async function appendInventoryItem<T extends SystemType>(
 
 /**
  * Create an entity template (GM) in every campaign or in the listed ones, which include the campaign
- * it is created in. Returns its ID and its summary as that campaign sees it.
+ * it is created in. Returns its ID and its summary as that campaign sees it. `derivedFromId`: the
+ * original of a duplicate's full input (see DuplicateEntityRequest); a 404 when it is not in scope.
  */
 async function insertEntity<T extends SystemType>(
   system: T,
   data: DnD5eEntityWriteDB,
   placement: CompendiumPlacement,
-  viewer: EntityViewer
+  viewer: EntityViewer,
+  derivedFromId?: number
 ): Promise<{ insertId: number; summary: EntitySummaryDB<T> }> {
   if (placement.campaignIds !== null && (viewer.campaignId === null || !placement.campaignIds.includes(viewer.campaignId))) {
     throw new ValidationError("A new entity's campaigns must include the campaign it is created in.");
@@ -341,7 +343,11 @@ async function insertEntity<T extends SystemType>(
     const campaignIds = placement.campaignIds;
     await inCoreTransaction(connection => checkCampaigns(connection, campaignIds));
   }
-  const insertId = await entityModel.insertEntity(system, data, placement);
+  const insertId = await entityModel.insertEntity(
+    system, data, placement, derivedFromId === undefined ? undefined : { id: derivedFromId, viewer }
+  );
+  if (insertId === "outOfScope") throw notFound();
+  if (insertId === "playerCharacter") throw new ValidationError("A player character cannot be duplicated.");
 
   if (!insertId) {
     throw new Error(`Failed to insert entity for system ${system}`);

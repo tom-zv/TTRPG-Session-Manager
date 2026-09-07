@@ -29,7 +29,7 @@ router.get("/:id/official", requireGm, spellController.getOfficial);
 // POST /spells/:id/reset - Restore the official version (SpellWriteResult)
 router.post("/:id/reset", requireGm, spellController.resetSpell);
 
-// POST /spells/:id/duplicate - Make a homebrew copy (body: SpellDuplicateInput)
+// POST /spells/:id/duplicate - Make a homebrew copy, or save a full create input as one (body: SpellDuplicateRequest)
 router.post("/:id/duplicate", requireGm, trimBodyStrings, spellController.duplicateSpell);
 
 // POST /spells - Create a spell (body: SpellCreateRequest)

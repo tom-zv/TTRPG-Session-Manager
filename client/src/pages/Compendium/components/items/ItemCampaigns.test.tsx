@@ -129,7 +129,8 @@ function serveCatalog(items: Item[], options: { hiddenIn?: Record<number, number
       return entry && available(entry, campaignId) ? json({ item: detailOf(entry, campaignId) }) : apiError(404, "Item not found");
     }),
     http.get("/api/dnd5e/items/:id/members", () => json({ relation: null, members: [], total: 0, offset: 0, limit: 50 })),
-    http.post("/api/dnd5e/items", async ({ request }) => {
+    // A create, or a "Duplicate as homebrew" draft's full input at its original's duplicate endpoint.
+    ...["/api/dnd5e/items", "/api/dnd5e/items/:id/duplicate"].map(path => http.post(path, async ({ request }) => {
       const campaignId = campaignOf(request.url);
       const { placement, ...input } = (await request.json()) as ItemInput & { placement: CompendiumPlacement };
       record("POST", request.url, { ...input, placement });
@@ -145,7 +146,7 @@ function serveCatalog(items: Item[], options: { hiddenIn?: Record<number, number
       stored.set(created.item.id, created);
       await state.afterCreate;
       return json({ item: detailOf(created, campaignId) }, 201);
-    }),
+    })),
     http.put("/api/dnd5e/items/:id", async ({ params, request }) => {
       const campaignId = campaignOf(request.url);
       const input = (await request.json()) as ItemInput;
@@ -432,8 +433,10 @@ describe("Items in a campaign", () => {
     await user.click(screen.getByRole("radio", { name: "Every campaign" }));
     await user.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(currentUrl()).toBe("/compendium?item=100"));
-    expect(catalog.requests.find(request => request.method === "POST")?.body)
-      .toMatchObject({ baseItemId: key.id, placement: { campaignIds: null, hidden: true } });
+    expect(catalog.requests.find(request => request.method === "POST")).toMatchObject({
+      path: `/api/dnd5e/items/${rope.id}/duplicate`,
+      body: { baseItemId: key.id, placement: { campaignIds: null, hidden: true } },
+    });
   });
 
   test("Available in… lists more campaigns, and taking the current one off removes the item here only", async () => {

@@ -118,6 +118,15 @@ function serveSpells(spells: Spell[], options: { rejectPut?: WriteIssue[]; caste
       library.stored.set(created.id, created);
       return json({ spell: created }, 201);
     }),
+    // A "Duplicate as homebrew" draft's full input, saved as a copy of :id (SpellDuplicateRequest).
+    http.post("/api/dnd5e/spells/:id/duplicate", async ({ params, request }) => {
+      const id = Number(params.id);
+      const body = (await request.json()) as SpellInput;
+      library.writes.push({ method: "DUPLICATE", id, body });
+      const created = { ...fromInput(nextId++, body), derivedFromId: id };
+      library.stored.set(created.id, created);
+      return json({ spell: created }, 201);
+    }),
     http.put("/api/dnd5e/spells/:id", async ({ params, request }) => {
       const id = Number(params.id);
       const body = (await request.json()) as SpellInput;
@@ -381,9 +390,11 @@ describe("GM editing on the spell sheet", () => {
 
     await waitFor(() => expect(currentUrl()).toBe("/compendium?spell=100"));
     expect(library.writes).toHaveLength(1);
-    // A duplicate defaults to the current campaign only, hidden.
+    // A duplicate defaults to the current campaign only, hidden, and is saved through the original's
+    // duplicate endpoint, which records where the copy came from.
     expect(library.writes[0]).toEqual({
-      method: "POST",
+      method: "DUPLICATE",
+      id: fireball.id,
       body: { ...fireballInput({ name: "Ember Ball", source: "homebrew", page: undefined }), placement: { campaignIds: [1], hidden: true } },
     });
     expect(library.writes[0].body).not.toHaveProperty("page");

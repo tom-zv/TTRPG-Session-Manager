@@ -67,6 +67,8 @@ type ItemEditorProps = {
   mutationScope: ItemMutationScope;
   /** A new item's ownership and first visibility; by default the campaign's own and hidden. */
   placement?: CompendiumPlacement;
+  /** A new item drafted from this one ("Duplicate as homebrew"): the save records it as the original. */
+  derivedFromId?: number;
   /** The item's actions outside the draft (Give, Hide from players), beside the toolbar. */
   actions?: React.ReactNode;
   /** Shown under the header, e.g. a failed visibility change. */
@@ -106,11 +108,15 @@ type CheckedDraft = { ok: true; value: ItemInput } | { ok: false; issues: WriteI
 /**
  * Edit mode for an item's Compendium sheet: the toolbar (changes, issues, Undo and Redo, Cancel,
  * Save) and the save rules, which are the old form's: the shared `validateItemInput` checks the
- * full snapshot first; an item is PUT whole, a new one (or a duplicate) is POSTed as homebrew. A
- * generated specific's base is never sent. The item caches update through the item mutations.
+ * full snapshot first; an item is PUT whole, a new one is POSTed as homebrew (a duplicate draft to its
+ * original's duplicate endpoint). A generated specific's base is never sent. The item caches update
+ * through the item mutations.
  */
 export const ItemEditor = forwardRef<ItemEditorHandle, ItemEditorProps>(function ItemEditor(
-  { record, state, onChange, saveProgress, onSaveProgress, buffer, originalCharges, mutationScope, placement, actions, notice, onSelect, onCancel, onSaved },
+  {
+    record, state, onChange, saveProgress, onSaveProgress, buffer, originalCharges, mutationScope, placement, derivedFromId, actions, notice,
+    onSelect, onCancel, onSaved,
+  },
   ref,
 ) {
   // Rendering follows the shared vocabulary, which the field specs and validation read.
@@ -258,7 +264,7 @@ export const ItemEditor = forwardRef<ItemEditorHandle, ItemEditorProps>(function
     setSavingLocally(true);
     try {
       if (isNew) {
-        onSaved(await create.mutateAsync({ input: checked.value, placement: createPlacement, scope: mutationScope }));
+        onSaved(await create.mutateAsync({ input: checked.value, placement: createPlacement, scope: mutationScope, derivedFromId }));
       } else {
         const { item, renamed } = await update.mutateAsync({ id: record.id, input: checked.value, scope: mutationScope });
         onSaved(item, renamed);

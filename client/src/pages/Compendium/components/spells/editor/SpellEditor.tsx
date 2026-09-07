@@ -92,6 +92,8 @@ type SpellEditorProps = {
   mutationScope: SpellMutationScope;
   /** A new spell's campaigns and first visibility (default: this campaign only, hidden). */
   placement?: CompendiumPlacement;
+  /** A new spell drafted from this one ("Duplicate as homebrew"): the save records it as the original. */
+  derivedFromId?: number;
   /** Shown under the header: the new spell's campaign fields, or a visibility error. */
   notice?: ReactNode;
   /** The stored spell's actions (visibility, campaigns), which act at once and are not part of the draft. */
@@ -147,7 +149,10 @@ const firstTarget = (issues: readonly WriteIssue[], draft: SpellDraft, shown: Sh
  * spell mutations.
  */
 export const SpellEditor = forwardRef<SpellEditorHandle, SpellEditorProps>(function SpellEditor(
-  { record, state, onChange, saveProgress, onSaveProgress, buffer, mutationScope, placement, notice, actions, renderSpell, onCancel, onSaved },
+  {
+    record, state, onChange, saveProgress, onSaveProgress, buffer, mutationScope, placement, derivedFromId, notice, actions, renderSpell,
+    onCancel, onSaved,
+  },
   ref,
 ) {
   useEditorLibrary();
@@ -290,7 +295,7 @@ export const SpellEditor = forwardRef<SpellEditorHandle, SpellEditorProps>(funct
     setSavingLocally(true);
     try {
       if (isNew) {
-        onSaved(await create.mutateAsync({ input: checked.value, placement: createPlacement, scope: mutationScope }));
+        onSaved(await create.mutateAsync({ input: checked.value, placement: createPlacement, scope: mutationScope, derivedFromId }));
       } else {
         const { spell, renamed } = await update.mutateAsync({ id: record.id, input: checked.value, scope: mutationScope });
         onSaved(spell, renamed);

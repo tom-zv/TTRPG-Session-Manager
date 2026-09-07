@@ -47,8 +47,11 @@ export function useDnD5eEntitySummaries(campaignId: number | null, options?: { e
 export function useCreateDnD5eEntity() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ entity, placement, viewer }: { entity: CreateEntityRequest; placement: CompendiumPlacement; viewer: ItemViewer }) =>
-      DnD5eEntityApi.createEntity(entity, placement, viewer.campaignId),
+    mutationFn: ({ entity, placement, viewer, derivedFromId }: {
+      entity: CreateEntityRequest; placement: CompendiumPlacement; viewer: ItemViewer;
+      /** The template a "Duplicate" draft was copied from; see EntityApi.createEntity. */
+      derivedFromId?: number;
+    }) => DnD5eEntityApi.createEntity(entity, placement, viewer.campaignId, derivedFromId),
     onSuccess: (data, { viewer }) => {
       updateTemplateCache(queryClient, data.entity);
       addCreatedSummary(queryClient, viewer, data.summary);

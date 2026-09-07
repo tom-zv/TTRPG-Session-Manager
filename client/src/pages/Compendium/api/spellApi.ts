@@ -1,6 +1,6 @@
 import type { CompendiumCampaigns, CompendiumPlacement } from "shared/domain/compendiumScope.js";
 import type {
-  Spell, SpellCampaignsResult, SpellUsageScope, SpellDuplicateInput, SpellInput, SpellLists, SpellSummary, SpellUsage, SpellVisibilityInput,
+  Spell, SpellCampaignsResult, SpellCreateRequest, SpellUsageScope, SpellDuplicateInput, SpellInput, SpellLists, SpellSummary, SpellUsage, SpellVisibilityInput,
   SpellWriteResult,
 } from "shared/domain/dnd5e/spell.js";
 import { authenticatedJsonHeaders } from "src/api/requestHeaders.js";
@@ -96,11 +96,17 @@ export const SpellApi = {
     return run;
   },
 
-  /** Created in `campaignId`, in the campaigns `placement` lists (or every one); answered as that campaign sees it. */
-  async createSpell(input: SpellInput, placement: CompendiumPlacement, campaignId: number | null): Promise<Spell> {
-    const data = await requestJson<{ spell: Spell }>(scoped(BASE, campaignId), "Failed to create the spell", {
+  /**
+   * Created in `campaignId`, in the campaigns `placement` lists (or every one); answered as that campaign
+   * sees it. With `derivedFromId` (a "Duplicate as homebrew" draft) the same body goes to that spell's
+   * duplicate endpoint, which records where the copy came from (SpellDuplicateRequest).
+   */
+  async createSpell(input: SpellInput, placement: CompendiumPlacement, campaignId: number | null, derivedFromId?: number): Promise<Spell> {
+    const body: SpellCreateRequest = { ...input, placement };
+    const url = derivedFromId === undefined ? BASE : `${BASE}/${derivedFromId}/duplicate`;
+    const data = await requestJson<{ spell: Spell }>(scoped(url, campaignId), "Failed to create the spell", {
       method: "POST",
-      body: JSON.stringify({ ...input, placement }),
+      body: JSON.stringify(body),
     });
     return data.spell;
   },

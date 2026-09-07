@@ -420,6 +420,7 @@ const ItemCatalog: React.FC<ItemCatalogProps> = ({
         originalCharges={slot.originalCharges}
         mutationScope={mutationScope}
         placement={slot.placement}
+        derivedFromId={slot.edit.target === "new" ? slot.edit.from ?? undefined : undefined}
         actions={actions}
         notice={record.id > 0 ? visibilityNotice(record) : (
           <PlacementFields

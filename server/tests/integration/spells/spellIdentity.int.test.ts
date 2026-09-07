@@ -407,6 +407,41 @@ describe('official versions, copies and usage', () => {
     await post(`/${id}/duplicate`, { name: 'Fireball', source: 'XPHB' }).expect(409);
   });
 
+  test('a duplicate draft saved as a full create input is that new spell, names its original and joins no list; a create body cannot', async () => {
+    const { http, gm, player, campaign, post, read, list, lists, createOption, setLists } = await setup();
+    await importSpells();
+    const [{ id }] = await list();
+    const option = await createOption('Emberblade');
+    await setLists(id, [option.id]).expect(200);
+
+    const draft = { ...input({ name: 'Rune Fire', source: 'IRONVALE' }), placement: SHARED };
+    const saved = ((await post(`/${id}/duplicate`, draft).expect(201)).body as { spell: Spell }).spell;
+    // The input's text and placement (a short duplicate is hidden), and a homebrew spell is never edited (A-U2).
+    expect(saved).toMatchObject({
+      name: 'Rune Fire', source: 'IRONVALE', description: 'A lance of fire.', origin: 'homebrew', locallyEdited: false, derivedFromId: id,
+      gm: { hidden: false },
+    });
+    expect(await read(saved.id)).toMatchObject({ derivedFromId: id, locallyEdited: false });
+    expect(await lists(saved.id)).toEqual([]);
+
+    await post(`/${id}/duplicate`, { ...draft, name: '' }).expect(400);
+    await asToken(http.post(`${path}/${id}/duplicate`), player.token).send({ ...draft, name: 'Stolen Fire' }).expect(403);
+    const plain = ((await post('', { ...input({ name: 'Plain Fire' }), placement: SHARED, derivedFromId: id }).expect(201)).body as { spell: Spell }).spell;
+    expect(plain).toMatchObject({ origin: 'homebrew', locallyEdited: false });
+    expect(plain).not.toHaveProperty('derivedFromId');
+    expect((await list({ origin: 'homebrew' })).map(spell => spell.name)).toEqual(['Plain Fire', 'Rune Fire']);
+
+    // A GM reading another campaign cannot copy a spell that campaign does not have.
+    const elsewhere = await createCampaign(gm.user, {});
+    const inCampaign = (route: string, campaignId: number, body: object) =>
+      asToken(http.post(`${path}${route}`).query({ campaignId }), gm.token).send(body);
+    const secret = ((await inCampaign('', campaign.id, { ...input({ name: 'Secret Fire' }), placement: { campaignIds: [campaign.id], hidden: false } })
+      .expect(201)).body as { spell: Spell }).spell;
+    await inCampaign(`/${secret.id}/duplicate`, elsewhere.id, { ...input({ name: 'Leaked Fire' }), placement: { campaignIds: [elsewhere.id], hidden: false } })
+      .expect(404);
+    expect((await list({ origin: 'homebrew' })).map(spell => spell.name)).not.toContain('Leaked Fire');
+  });
+
   test('usage lists the monster, item and class, and not those of a same-name spell from another source', async () => {
     const { create, createEntity, createItem, createOption, setLists, get, http, gm } = await setup();
     const lance = await create();

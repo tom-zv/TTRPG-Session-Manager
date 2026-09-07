@@ -93,6 +93,11 @@ type DraftSlot = {
   buffer: EditorBuffer;
   /** Where a created entity lives; this campaign only and hidden unless the GM changes it. */
   placement: CompendiumPlacement;
+  /**
+   * The template a "Duplicate" draft was copied from; its save records it as the original. A player
+   * character has no duplicate on the server, so its copy saves as a plain new template.
+   */
+  derivedFromId?: number;
 };
 
 const sameEdit = (left: EditLocation, right: EditLocation) =>
@@ -178,6 +183,7 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
           serial,
           ...slotScope,
           edit: editing,
+          ...(fromEntity && fromEntity.role !== "pc" ? { derivedFromId: fromEntity.templateId } : {}),
           entity: newEntityShell(draft),
           state: createEntityDraftState({ target: "new", entity: draft }),
           save: { pending: false, error: null },
@@ -326,6 +332,7 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
         buffer={slot.buffer}
         viewer={scope.viewer}
         placement={slot.placement}
+        derivedFromId={slot.derivedFromId}
         notice={createsEntity(slot) ? (
           <PlacementFields
             noun="entity"

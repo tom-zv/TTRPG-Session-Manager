@@ -60,6 +60,8 @@ const gm = testUser({ id: 1, username: "gm", isGm: true });
 
 type Requests = {
   posts: CreateEntityRequest[];
+  /** Per POST: the template whose duplicate endpoint took it (a "Duplicate" draft), or null for a plain create. */
+  derivedFrom: Array<number | null>;
   puts: Array<{ id: number; body: UpdateEntityBody }>;
   patches: Array<{ id: number; body: unknown }>;
   inventoryPuts: number;
@@ -87,7 +89,22 @@ function serveCatalog(
   const store = new Map(initial.map(entity => [entity.templateId, entity]));
   let nextId = 101;
   let patchAttempts = 0;
-  const requests: Requests = { posts: [], puts: [], patches: [], inventoryPuts: 0 };
+  const requests: Requests = { posts: [], derivedFrom: [], puts: [], patches: [], inventoryPuts: 0 };
+  // POST /entities, and a "Duplicate" draft's full input at /entities/:id/duplicate (DuplicateEntityRequest).
+  const create = async ({ request, params }: { request: Request; params: { id?: string | readonly string[] } }) => {
+    const { data } = (await request.json()) as { data: CreateEntityRequest };
+    const derivedFromId = typeof params.id === "string" ? Number(params.id) : null;
+    requests.posts.push(data);
+    requests.derivedFrom.push(derivedFromId);
+    await options.holdPost;
+    if (options.rejectPost) return json({ message: "Invalid entity data.", details: options.rejectPost }, 400);
+    const entity: DnD5eEntityDetails = {
+      ...data, templateId: nextId++, createdAt: "2026-02-01T00:00:00.000Z", source: "homebrew", imported: false, locallyEdited: false,
+      ...(derivedFromId !== null ? { derivedFromId } : {}),
+    };
+    store.set(entity.templateId, entity);
+    return json({ insertId: entity.templateId, entity, summary: toSummary(entity) }, 201);
+  };
   server.use(
     http.get("/api/dnd5e/spells", () => json({ spells: [] })),
     http.get("/api/dnd5e/entities/summary", () => json({ entities: [...store.values()].map(toSummary) })),
@@ -95,17 +112,8 @@ function serveCatalog(
       const { entityIds } = (await request.json()) as { entityIds: number[] };
       return json({ entities: entityIds.flatMap(id => store.get(id) ?? []) });
     }),
-    http.post("/api/dnd5e/entities", async ({ request }) => {
-      const { data } = (await request.json()) as { data: CreateEntityRequest };
-      requests.posts.push(data);
-      await options.holdPost;
-      if (options.rejectPost) return json({ message: "Invalid entity data.", details: options.rejectPost }, 400);
-      const entity: DnD5eEntityDetails = {
-        ...data, templateId: nextId++, createdAt: "2026-02-01T00:00:00.000Z", source: "homebrew", imported: false, locallyEdited: false,
-      };
-      store.set(entity.templateId, entity);
-      return json({ insertId: entity.templateId, entity, summary: toSummary(entity) }, 201);
-    }),
+    http.post("/api/dnd5e/entities", create),
+    http.post("/api/dnd5e/entities/:id/duplicate", create),
     http.put("/api/dnd5e/entities/:id", async ({ params, request }) => {
       const id = Number(params.id);
       const body = (await request.json()) as UpdateEntityBody;
@@ -280,6 +288,7 @@ describe("creating", () => {
     await user.click(toolbar().getByRole("button", { name: "Save" }));
 
     await waitFor(() => expect(currentUrl()).toBe("/compendium?entity=101"));
+    expect(requests.derivedFrom).toEqual([null]);
     expect(requests.posts).toEqual([expect.objectContaining({
       name: "Wolf", role: "creature", ac: 10, hp: 1, speeds: { walk: 30 }, size: "medium", alignment: "unaligned",
       abilityScores: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 }, settings: {},
@@ -302,7 +311,21 @@ describe("creating", () => {
     await waitFor(() => expect(requests.posts).toHaveLength(1));
     expect(requests.posts[0]).toMatchObject({ name: "Mara", role: "npc", cr: "2", ac: 12 });
     expect(requests.posts[0]).not.toHaveProperty("settings");
+    // Saved through Mara's duplicate endpoint, which records where the copy came from.
+    expect(requests.derivedFrom).toEqual([mara.templateId]);
     await waitFor(() => expect(currentUrl()).toBe("/compendium?entity=101"));
+  });
+
+  test("a player character's Duplicate saves as a plain new template: the server has no duplicate for one", async () => {
+    const hero = template(17, "Hero", { role: "pc" });
+    const requests = serveCatalog([hero]);
+    render(`/compendium?entity=new&from=${hero.templateId}`);
+    const user = userEvent.setup();
+    await screen.findByRole("toolbar", { name: "Editing" });
+    await user.click(toolbar().getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(requests.posts).toHaveLength(1));
+    expect(requests.posts[0]).toMatchObject({ name: "Hero", role: "pc" });
+    expect(requests.derivedFrom).toEqual([null]);
   });
 });
 

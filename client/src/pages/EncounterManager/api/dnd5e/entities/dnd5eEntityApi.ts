@@ -71,13 +71,17 @@ export class DnD5eEntityApi {
     return EntityApi.getEntityTemplatesByIds('dnd5e', ids, signal);
   }
 
-  /** Create an entity in every campaign or the listed ones (see shared/domain/compendiumScope.ts). */
+  /**
+   * Create an entity in every campaign or the listed ones (see shared/domain/compendiumScope.ts);
+   * `derivedFromId` as in EntityApi.createEntity.
+   */
   static async createEntity(
     entityData: CreateEntityRequest,
     placement: CompendiumPlacement,
-    campaignId: number | null
+    campaignId: number | null,
+    derivedFromId?: number
   ): Promise<CreateEntityResponse> {
-    return EntityApi.createEntity('dnd5e', entityData, placement, campaignId);
+    return EntityApi.createEntity('dnd5e', entityData, placement, campaignId, derivedFromId);
   }
 
   /** Update an entity in the GM's campaign; one not in it is a 404. */

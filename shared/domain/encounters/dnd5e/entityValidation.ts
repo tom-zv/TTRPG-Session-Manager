@@ -76,6 +76,14 @@ export interface DuplicateEntityBody {
 }
 
 /**
+ * The POST /entities/:id/duplicate body: the short form above, or (recognised by its `data`) a full
+ * CreateEntityBody, validated as POST /entities validates it. A full input makes the entity
+ * POST /entities would make from it, plus `derivedFromId` :id; nothing else comes from the original.
+ * This is how a "Duplicate as homebrew" draft is saved.
+ */
+export type DuplicateEntityRequest = DuplicateEntityBody | CreateEntityBody;
+
+/**
  * GET /entities/:id/official: the upstream version as the PUT body takes it. `role` and `settings`
  * are the GM's and never part of it.
  */

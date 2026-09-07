@@ -2,7 +2,9 @@ import { Request, Response, NextFunction } from "express";
 import spellService from "./spellService.js";
 import { ValidationError } from "../../HttpErrors.js";
 import type { AuthRequest } from "src/middleware/userAuth.js";
-import { isCompendiumId, validateCampaignsInput, validatePlacement, validateVisibilityInput } from "shared/domain/compendiumScope.js";
+import {
+  isCompendiumId, validateCampaignsInput, validatePlacement, validateVisibilityInput, type CompendiumPlacement,
+} from "shared/domain/compendiumScope.js";
 import {
   SPELL_ORIGINS, validateSpellDuplicate, validateSpellInput, validateSpellLists,
   type SpellCampaignsResult, type SpellInput, type SpellListQuery, type SpellOrigin, type SpellWriteResult,
@@ -86,13 +88,19 @@ async function readSpellInput(req: Request): Promise<SpellInput> {
   return validated.value;
 }
 
+/** A SpellCreateRequest: the input and where the spell lives. */
+async function readCreateRequest(req: Request): Promise<{ input: SpellInput; placement: CompendiumPlacement }> {
+  const body: unknown = req.body;
+  const placement = validatePlacement(typeof body === "object" && body !== null && "placement" in body ? body.placement : undefined);
+  if (!placement.ok) throw new ValidationError(placement.error);
+  return { input: await readSpellInput(req), placement: placement.value };
+}
+
 async function createSpell(req: Request, res: Response, next: NextFunction) {
   try {
     const viewer = await viewerOf(req);
-    const body: unknown = req.body;
-    const placement = validatePlacement(typeof body === "object" && body !== null && "placement" in body ? body.placement : undefined);
-    if (!placement.ok) throw new ValidationError(placement.error);
-    const { spell, tags } = await spellService.createSpell(await readSpellInput(req), placement.value, viewer);
+    const { input, placement } = await readCreateRequest(req);
+    const { spell, tags } = await spellService.createSpell(input, placement, viewer);
     res.status(201).json({ spell: spellDbToDomain(spell, tags, viewer) });
   } catch (err) {
     next(err);
@@ -130,12 +138,22 @@ async function resetSpell(req: Request, res: Response, next: NextFunction) {
   }
 }
 
+/** POST /spells/:id/duplicate (GM): 201 with the homebrew copy. The body is a SpellDuplicateRequest. */
 async function duplicateSpell(req: Request, res: Response, next: NextFunction) {
   try {
     const viewer = await viewerOf(req);
-    const input = validateSpellDuplicate(req.body === undefined ? {} : req.body);
-    if (!input.ok) throw new ValidationError("Invalid spell data.", input.issues);
-    const { spell, tags } = await spellService.duplicateSpell(readSpellId(req), input.value, viewer);
+    const id = readSpellId(req);
+    const body: unknown = req.body;
+    let saved: SpellWithTags;
+    if (typeof body === "object" && body !== null && "placement" in body) {
+      const { input, placement } = await readCreateRequest(req);
+      saved = await spellService.createSpell(input, placement, viewer, id);
+    } else {
+      const input = validateSpellDuplicate(body === undefined ? {} : body);
+      if (!input.ok) throw new ValidationError("Invalid spell data.", input.issues);
+      saved = await spellService.duplicateSpell(id, input.value, viewer);
+    }
+    const { spell, tags } = saved;
     res.status(201).json({ spell: spellDbToDomain(spell, tags, viewer) });
   } catch (err) {
     next(err);

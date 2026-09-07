@@ -84,7 +84,7 @@ export interface Spell extends Omit<SpellSummary, "gm"> {
   higherLevels?: string;      // rich text; heading depends on level
   conditions: string[];
   attack?: SpellAttackKind;
-  locallyEdited: boolean;
+  locallyEdited: boolean;     // an imported spell changed in the app (origin `edited`); never a homebrew one
   derivedFromId?: number;     // GM only: the spell this one was duplicated from
   gm?: SpellGmState;
 }
@@ -117,6 +117,14 @@ export interface SpellLists {
 export interface SpellCreateRequest extends SpellInput {
   placement: CompendiumPlacement;
 }
+
+/**
+ * The POST /api/dnd5e/spells/:id/duplicate body: the short form, or (recognised by its `placement`) a
+ * full SpellCreateRequest, validated as POST /spells validates it. A full input makes the spell
+ * POST /spells would make from it, plus `derivedFromId` :id; nothing else (spell lists included) comes
+ * from the original. This is how a "Duplicate as homebrew" draft is saved.
+ */
+export type SpellDuplicateRequest = SpellDuplicateInput | SpellCreateRequest;
 
 /** PUT /api/dnd5e/spells/:id/visibility (GM); see CompendiumVisibilityInput. */
 export type SpellVisibilityInput = CompendiumVisibilityInput;

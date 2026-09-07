@@ -376,6 +376,14 @@ export interface ItemDuplicateInput {
   source?: string;
 }
 
+/**
+ * The POST /api/dnd5e/items/:id/duplicate body: the short form above, or (recognised by its
+ * `placement`) a full ItemCreateRequest, validated as POST /items validates it. A full input makes the
+ * item POST /items would make from it, plus `derivedFromId` :id; nothing else comes from the original.
+ * This is how a "Duplicate as homebrew" draft is saved.
+ */
+export type ItemDuplicateRequest = ItemDuplicateInput | ItemCreateRequest;
+
 /** GET /api/dnd5e/items/:id/official (GM): the upstream version as the PUT body takes it. */
 export interface ItemOfficialResult {
   official: ItemInput;

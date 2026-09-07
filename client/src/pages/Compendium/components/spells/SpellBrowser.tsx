@@ -271,6 +271,7 @@ export const SpellBrowser: React.FC<SpellBrowserProps> = ({ isActive, selectedId
         buffer={shownSlot.buffer}
         mutationScope={mutationScope}
         placement={shownSlot.placement}
+        derivedFromId={shownSlot.edit.target === "new" ? shownSlot.edit.from ?? undefined : undefined}
         actions={shownSlot.record.id > 0 && <EditingActions record={shownSlot.record} visibilityActions={visibilityActions} />}
         notice={shownSlot.record.id > 0 ? visibilityNotice(shownSlot.record) : (
           <PlacementFields

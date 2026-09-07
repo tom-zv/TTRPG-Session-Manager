@@ -62,7 +62,9 @@ export function spellDbToDomain(spell: SpellDB, tags: SpellTagDB[], viewer: Spel
     ...(spell.higher_levels ? { higherLevels: spell.higher_levels } : {}),
     conditions: tagValues(tags, "condition"),
     ...(attacks.length > 0 ? { attack: attacks[0] as SpellAttackKind } : {}),
-    locallyEdited: spell.locally_edited,
+    // The column is also set on spells made in the app, so an import never adopts them; only an
+    // imported spell reads as edited.
+    locallyEdited: spell.import_key !== null && spell.locally_edited,
     ...(viewer.isGm ? { gm: gmState(spell) } : {}),
     ...(viewer.isGm && spell.derived_from_id !== null ? { derivedFromId: spell.derived_from_id } : {}),
   };

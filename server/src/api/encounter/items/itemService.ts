@@ -293,12 +293,14 @@ async function checkBaseItem(connection: PoolConnection, baseItemId: number, ite
 // Created items are homebrew: no import identity, and no family unless a relations write adds one.
 // Concrete by default; a family or group is in every campaign and has no base item. It is in every
 // campaign or in the listed ones, which include the campaign it is created in, and the answer reads
-// it there.
+// it there. `derivedFromId` (a duplicate's full input, see ItemDuplicateRequest) must be an item the
+// viewer can write, as for a short duplicate; it is recorded and nothing else is read from it.
 async function createItem(
   input: ItemInput,
   placement: CompendiumPlacement,
   viewer: ItemViewer,
   kind: ItemKind = "concrete",
+  derivedFromId?: number,
 ): Promise<ItemDB> {
   if (placement.campaignIds !== null && (viewer.campaignId === null || !placement.campaignIds.includes(viewer.campaignId))) {
     throw new ValidationError("A new item's campaigns must include the campaign it is created in.");
@@ -308,11 +310,12 @@ async function createItem(
     if (input.baseItemId !== undefined) throw new ValidationError("Only concrete items can name a base item.");
   }
   return withConflicts(() => inTransaction(async connection => {
+    if (derivedFromId !== undefined) await lockInScope(connection, derivedFromId, viewer);
     if (placement.campaignIds !== null) await checkCampaigns(connection, placement.campaignIds);
     if (input.baseItemId !== undefined) await checkBaseItem(connection, input.baseItemId);
     await registerSource(connection, input.source);
     const linked = await withSpellIds(connection, { ...input, details: withStoredEffects(input.details, undefined) }, placement.campaignIds);
-    const itemId = await insertHomebrewItem(connection, itemInputToDb(linked), placement, { kind });
+    const itemId = await insertHomebrewItem(connection, itemInputToDb(linked), placement, { kind, derivedFromId });
     await replaceItemAliases(connection, itemId, input.aliases);
     return requireItem(connection, itemId, viewer);
   }));

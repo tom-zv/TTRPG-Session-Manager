@@ -46,7 +46,8 @@ router.put("/:id", requireGm, trimBodyStrings, entityController.updateEntity);
 router.get("/:id/official", requireGm, entityController.getOfficialEntity);
 // POST /entities/:id/reset?campaignId= - Restore the upstream version and clear the edited flag (409 for homebrew)
 router.post("/:id/reset", requireGm, entityController.resetEntity);
-// POST /entities/:id/duplicate?campaignId= - A homebrew copy, hidden, listed in that campaign. Body: DuplicateEntityBody
+// POST /entities/:id/duplicate?campaignId= - A homebrew copy, hidden, listed in that campaign, or a full
+// create input saved as a copy of it. Body: DuplicateEntityRequest
 router.post("/:id/duplicate", requireGm, trimBodyStrings, entityController.duplicateEntity);
 router.patch("/:id/settings", requireGm, patchEntitySettings);
 

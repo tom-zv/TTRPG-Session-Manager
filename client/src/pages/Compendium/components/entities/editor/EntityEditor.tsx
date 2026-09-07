@@ -55,6 +55,8 @@ type EntityEditorProps = {
   viewer: ItemViewer;
   /** Where a created entity lives (a new one, a duplicate or a copy of an imported one). */
   placement?: CompendiumPlacement;
+  /** A new template drafted from this non-PC one ("Duplicate"): the save records it as the original. */
+  derivedFromId?: number;
   /** Under the sheet's header: a created entity's campaign fields, or a visibility error. */
   notice?: React.ReactNode;
   /** The stored entity's actions beside the toolbar (visibility, campaigns); they act at once. */
@@ -183,7 +185,7 @@ const validateDraft = (state: EntityDraftState): CheckedDraft => {
  * settings that changed. A new entity is POSTed with its settings.
  */
 export const EntityEditor = forwardRef<EntityEditorHandle, EntityEditorProps>(function EntityEditor(
-  { entity, state, onChange, saveProgress, onSaveProgress, buffer, children, viewer, placement, notice, actions, onCancel, onSaved },
+  { entity, state, onChange, saveProgress, onSaveProgress, buffer, children, viewer, placement, derivedFromId, notice, actions, onCancel, onSaved },
   ref,
 ) {
   useEditorLibrary();
@@ -351,6 +353,7 @@ export const EntityEditor = forwardRef<EntityEditorHandle, EntityEditorProps>(fu
           entity: checked.value,
           placement: placement ?? defaultPlacement(viewer.campaignId),
           viewer,
+          derivedFromId,
         });
         onSaved(created);
         return;

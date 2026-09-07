@@ -196,6 +196,16 @@ function serveCatalog(items: Item[], options: {
       catalog.stored.set(created.item.id, created);
       return json({ item: toDetail(created) }, 201);
     }),
+    // A "Duplicate as homebrew" draft's full input, saved as a copy of :id (ItemDuplicateRequest).
+    http.post("/api/dnd5e/items/:id/duplicate", async ({ params, request }) => {
+      const body = (await request.json()) as ItemInput;
+      const derivedFromId = Number(params.id);
+      catalog.writes.push({ method: "DUPLICATE", id: derivedFromId, body });
+      const created: Stored = { item: { ...fromInput(nextId++, body), origin: "homebrew" }, hidden: false, deleted: false };
+      catalog.stored.set(created.item.id, created);
+      const detail = toDetail(created);
+      return json({ item: { ...detail, gm: { ...detail.gm, derivedFromId } } }, 201);
+    }),
     http.put("/api/dnd5e/items/:id/visibility", async ({ params, request }) => {
       const stored = catalog.stored.get(Number(params.id))!;
       const { hidden } = (await request.json()) as { hidden: boolean };
@@ -708,7 +718,11 @@ describe("GM editing on the item sheet", () => {
     await user.click(saveButton());
 
     await waitFor(() => expect(currentUrl()).toBe("/compendium?item=100"));
-    expect(catalog.writes[0]).toMatchObject({ method: "POST", body: { name: "+1 Longsword", source: "homebrew", baseItemId: longswordPhb.id } });
+    // Saved through the original's duplicate endpoint, which records where the copy came from.
+    expect(catalog.writes).toMatchObject([{
+      method: "DUPLICATE", id: plusOnePhb.id,
+      body: { name: "+1 Longsword", source: "homebrew", baseItemId: longswordPhb.id, placement: { hidden: true } },
+    }]);
     expect(catalog.writes[0].body).not.toHaveProperty("page");
   });
 
@@ -1070,7 +1084,7 @@ describe("Item catalog regressions", () => {
     await waitFor(() => expect(currentUrl()).toBe("/compendium?item=100"));
     const saved = await screen.findByRole("dialog", { name: "Spare Bag" });
     await within(saved).findByRole("article", { name: "Spare Bag" });
-    expect(catalog.writes).toMatchObject([{ method: "POST", body: { name: "Spare Bag", source: "homebrew" } }]);
+    expect(catalog.writes).toMatchObject([{ method: "DUPLICATE", id: 6, body: { name: "Spare Bag", source: "homebrew" } }]);
     await user.keyboard("{Escape}");
     expect(within(await itemList()).getAllByRole("option", { name: /^(Bag of Holding|Spare Bag)/ })).toHaveLength(2);
     expect(screen.queryByRole("dialog", { hidden: true })).not.toBeInTheDocument();

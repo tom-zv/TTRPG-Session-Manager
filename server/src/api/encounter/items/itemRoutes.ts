@@ -38,7 +38,8 @@ router.get("/:id/official", requireGm, itemController.getOfficialItem);
 // POST /items/:id/reset - Restore the upstream version and clear the edited flag (409 for homebrew)
 router.post("/:id/reset", requireGm, itemController.resetItem);
 
-// POST /items/:id/duplicate - A homebrew copy of any item, a family or group included (body: ItemDuplicateInput)
+// POST /items/:id/duplicate - A homebrew copy of any item, a family or group included, or a full create
+// input saved as a copy of it (body: ItemDuplicateRequest)
 router.post("/:id/duplicate", requireGm, trimBodyStrings, itemController.duplicateItem);
 
 // PUT /items/:id/relations - The members of a family or group (body: ItemRelationsInput)

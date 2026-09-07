@@ -234,15 +234,21 @@ async function readItemInput(req: Request): Promise<ItemInput> {
   return validated.value;
 }
 
+/** An ItemCreateRequest: the input, where the item lives and its kind. */
+async function readCreateRequest(req: Request) {
+  const body: unknown = req.body;
+  const placement = validatePlacement(typeof body === "object" && body !== null && "placement" in body ? body.placement : undefined);
+  if (!placement.ok) throw new ValidationError(placement.error);
+  const kind: unknown = typeof body === "object" && body !== null && "kind" in body ? body.kind : undefined;
+  if (kind !== undefined && !(ITEM_KINDS as readonly unknown[]).includes(kind)) throw new ValidationError("kind must be concrete, family or group.");
+  return { input: await readItemInput(req), placement: placement.value, kind: kind as ItemKind | undefined };
+}
+
 async function createItem(req: Request, res: Response, next: NextFunction) {
   try {
     const viewer = await viewerOf(req);
-    const body: unknown = req.body;
-    const placement = validatePlacement(typeof body === "object" && body !== null && "placement" in body ? body.placement : undefined);
-    if (!placement.ok) throw new ValidationError(placement.error);
-    const kind: unknown = typeof body === "object" && body !== null && "kind" in body ? body.kind : undefined;
-    if (kind !== undefined && !(ITEM_KINDS as readonly unknown[]).includes(kind)) throw new ValidationError("kind must be concrete, family or group.");
-    const item = await itemService.createItem(await readItemInput(req), placement.value, viewer, kind as ItemKind | undefined);
+    const { input, placement, kind } = await readCreateRequest(req);
+    const item = await itemService.createItem(input, placement, viewer, kind);
     res.status(201).json({ item: itemDbToDomain(item, viewer) });
   } catch (err) {
     next(err);
@@ -299,11 +305,19 @@ function readDuplicateInput(body: unknown): ItemDuplicateInput {
   return { name: text(name, "name", ITEM_LIMITS.name), source: text(source, "source", ITEM_LIMITS.source) };
 }
 
-/** POST /items/:id/duplicate (GM): 201 with the homebrew copy. */
+/** POST /items/:id/duplicate (GM): 201 with the homebrew copy. The body is an ItemDuplicateRequest. */
 async function duplicateItem(req: Request, res: Response, next: NextFunction) {
   try {
     const viewer = await viewerOf(req);
-    const item = await itemService.duplicateItem(readItemId(req), readDuplicateInput(req.body), viewer);
+    const id = readItemId(req);
+    const body: unknown = req.body;
+    let item;
+    if (typeof body === "object" && body !== null && "placement" in body) {
+      const { input, placement, kind } = await readCreateRequest(req);
+      item = await itemService.createItem(input, placement, viewer, kind, id);
+    } else {
+      item = await itemService.duplicateItem(id, readDuplicateInput(body), viewer);
+    }
     res.status(201).json({ item: itemDbToDomain(item, viewer) });
   } catch (err) {
     next(err);

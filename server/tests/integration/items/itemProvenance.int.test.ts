@@ -12,7 +12,7 @@ import { dnd5ePool } from '../../../src/db.js';
 import { import5eToolsItems } from '../../../src/services/5etools/5eToolsItemImportService.js';
 import { buildItemImportPlan } from '../../../src/utils/5etools/item-transformer.js';
 import { itemSources } from '../../fixtures/5eToolsItems.js';
-import { createCampaign, createGm } from '../../support/factories.js';
+import { createCampaign, createGm, createPlayer } from '../../support/factories.js';
 import { asToken, createHttpAgent } from '../../support/http.js';
 
 const REVISION = 'c3a5185c8f3fc8937725fdc4be249eb7120057c7';
@@ -177,6 +177,44 @@ test('homebrew items have no official version, and a duplicate of an imported it
   expect((await read(bladeId)).gm).toMatchObject({ locallyEdited: false });
   await send('delete', `/items/${bladeId}`).expect(204);
   expect(await read(copy.id)).toMatchObject({ gm: { derivedFromId: bladeId } });
+});
+
+test('a duplicate draft saved as a full create input is that new item and names its original, which a create body cannot', async () => {
+  const { http, gm, send, read, id } = await setup();
+  const bladeId = id('Stonemaker Blade|HB');
+  const derivedFrom = async (itemId: number) =>
+    (await dnd5ePool.query<RowDataPacket[]>('SELECT derived_from_id FROM dnd5e.items WHERE id = ?', [itemId]))[0][0]?.derived_from_id as number | null;
+
+  const draft = homebrew({ name: '+1 Rune Blade', source: 'IRONVALE', aliases: ['Runeblade'], details: { description: 'It glows.' } });
+  const saved = ((await send('post', `/items/${bladeId}/duplicate`, draft).expect(201)).body as { item: Item }).item;
+  // The input's placement and aliases, not a short duplicate's (hidden, no aliases).
+  expect(saved).toMatchObject({
+    name: '+1 Rune Blade', source: 'IRONVALE', origin: 'homebrew', aliases: ['Runeblade'], details: { description: 'It glows.' },
+    gm: { derivedFromId: bladeId, hidden: false },
+  });
+  expect(await read(saved.id)).toMatchObject({ gm: { derivedFromId: bladeId } });
+  expect((await read(bladeId)).gm).toMatchObject({ locallyEdited: false });
+
+  // The full input is checked as a create is, and a refused one makes nothing.
+  await send('post', `/items/${bladeId}/duplicate`, homebrew({ name: '' })).expect(400);
+  const [[{ copies }]] = await dnd5ePool.query<RowDataPacket[]>('SELECT COUNT(*) AS copies FROM dnd5e.items WHERE derived_from_id = ?', [bladeId]);
+  expect(copies).toBe(1);
+
+  // A create body cannot name an original.
+  const plain = ((await send('post', '/items', { ...homebrew({ name: 'Plain Blade' }), derivedFromId: bladeId }).expect(201)).body as { item: Item }).item;
+  expect(plain.gm).not.toHaveProperty('derivedFromId');
+  expect(await derivedFrom(plain.id)).toBeNull();
+
+  // Only a GM who can read the original.
+  const player = await createPlayer();
+  await asToken(http.post(`/api/dnd5e/items/${bladeId}/duplicate`), player.token).send(draft).expect(403);
+  const [here, there] = [await createCampaign(gm.user), await createCampaign(gm.user)];
+  const secret = ((await send('post', `/items?campaignId=${here.id}`, homebrew({ name: 'Secret Blade', placement: { campaignIds: [here.id], hidden: false } }))
+    .expect(201)).body as { item: Item }).item;
+  await send('post', `/items/${secret.id}/duplicate?campaignId=${there.id}`, homebrew({ name: 'Leaked Blade', placement: { campaignIds: [there.id], hidden: false } }))
+    .expect(404);
+  const [[{ leaked }]] = await dnd5ePool.query<RowDataPacket[]>("SELECT COUNT(*) AS leaked FROM dnd5e.items WHERE name = 'Leaked Blade'");
+  expect(leaked).toBe(0);
 });
 
 test('categories, rarities, properties and damage types come from the vocabulary', async () => {

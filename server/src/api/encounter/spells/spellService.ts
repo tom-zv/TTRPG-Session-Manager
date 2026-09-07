@@ -169,14 +169,19 @@ async function insertHomebrew(
 }
 
 // A new spell is in every campaign or in the listed ones, which include the campaign it is created
-// in, and the answer reads it there.
-async function createSpell(input: SpellInput, placement: CompendiumPlacement, viewer: SpellViewer): Promise<SpellWithTags> {
+// in, and the answer reads it there. `derivedFromId` (a duplicate's full input, see
+// SpellDuplicateRequest) must be a spell the viewer can write, as for a short duplicate; it is
+// recorded and nothing else is read from it.
+async function createSpell(
+  input: SpellInput, placement: CompendiumPlacement, viewer: SpellViewer, derivedFromId?: number,
+): Promise<SpellWithTags> {
   if (placement.campaignIds !== null && (viewer.campaignId === null || !placement.campaignIds.includes(viewer.campaignId))) {
     throw new ValidationError("A new spell's campaigns must include the campaign it is created in.");
   }
   return inTransaction(async connection => {
+    if (derivedFromId !== undefined) await lockInScope(connection, derivedFromId, viewer);
     if (placement.campaignIds !== null) await checkCampaigns(connection, placement.campaignIds);
-    return requireSpell(connection, await insertHomebrew(connection, spellInputToDb(input), placement), viewer);
+    return requireSpell(connection, await insertHomebrew(connection, spellInputToDb(input), placement, derivedFromId), viewer);
   });
 }
 

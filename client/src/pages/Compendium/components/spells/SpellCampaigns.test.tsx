@@ -139,19 +139,20 @@ function serveSpells(spells: Spell[], options: { hiddenIn?: Record<number, numbe
       return entry && available(entry, campaignId) ? json({ spell: detailOf(entry, campaignId) }) : apiError(404, "Spell not found");
     }),
     http.get("/api/dnd5e/spells/:id/usage", () => json({ entities: [] })),
-    http.post("/api/dnd5e/spells", async ({ request }) => {
+    // A create, or a "Duplicate as homebrew" draft's full input at its original's duplicate endpoint.
+    ...["/api/dnd5e/spells", "/api/dnd5e/spells/:id/duplicate"].map(path => http.post(path, async ({ request }) => {
       const campaignId = campaignOf(request.url);
       const { placement, ...input } = (await request.json()) as SpellInput & { placement: CompendiumPlacement };
       record("POST", request.url, { ...input, placement });
       const created: Stored = {
-        spell: { ...spell(nextId++, input.name), ...input, locallyEdited: true },
+        spell: { ...spell(nextId++, input.name), ...input, locallyEdited: false },
         libraryHidden: placement.hidden,
         listed: placement.campaignIds,
         flags: new Map((placement.campaignIds ?? []).map(id => [id, placement.hidden])),
       };
       stored.set(created.spell.id, created);
       return json({ spell: detailOf(created, campaignId) }, 201);
-    }),
+    })),
     http.put("/api/dnd5e/spells/:id/visibility", async ({ params, request }) => {
       const campaignId = campaignOf(request.url);
       const change = (await request.json()) as CompendiumVisibilityInput;
@@ -360,8 +361,10 @@ describe("Spells in a campaign", () => {
     await user.click(toolbar().getByRole("button", { name: "Save" }));
 
     await waitFor(() => expect(currentUrl()).toBe("/compendium?spell=100"));
-    expect(catalog.requests.find(request => request.method === "POST"))
-      .toMatchObject({ campaignId: ashes.id, body: { name: "Fireball", source: "homebrew", placement: { campaignIds: [ashes.id], hidden: true } } });
+    expect(catalog.requests.find(request => request.method === "POST")).toMatchObject({
+      path: `/api/dnd5e/spells/${fireball.id}/duplicate`, campaignId: ashes.id,
+      body: { name: "Fireball", source: "homebrew", placement: { campaignIds: [ashes.id], hidden: true } },
+    });
     const created = await card("Fireball");
     expect(within(created).getByText("Only in Ashes. Hidden from players.")).toBeVisible();
     const row = within(await spellList()).getAllByRole("option").find(option => option.getAttribute("aria-selected") === "true")!;

@@ -133,16 +133,20 @@ export class EntityApi {
   }
 
   /**
-   * Create a new entity
+   * Create a new entity. With `derivedFromId` (a "Duplicate" draft of a non-PC template) the same body
+   * goes to that template's duplicate endpoint, which records where the copy came from
+   * (DuplicateEntityRequest).
    */
   static async createEntity(
     system: 'dnd5e',
     entityData: CreateEntityRequest,
     placement: CompendiumPlacement,
-    campaignId: number | null
+    campaignId: number | null,
+    derivedFromId?: number
   ): Promise<CreateEntityResponse> {
     const body: CreateEntityBody = { data: entityData, placement };
-    const response = await fetch(`/api/${system}/entities${inCampaign(campaignId)}`, {
+    const path = derivedFromId === undefined ? 'entities' : `entities/${derivedFromId}/duplicate`;
+    const response = await fetch(`/api/${system}/${path}${inCampaign(campaignId)}`, {
       method: 'POST',
       headers: authenticatedJsonHeaders(),
       credentials: 'include',
