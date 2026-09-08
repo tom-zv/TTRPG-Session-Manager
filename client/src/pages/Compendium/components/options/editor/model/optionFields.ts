@@ -164,7 +164,7 @@ export const NAME: OptionField = {
   },
 };
 export const sourceField = (): OptionField => ({
-  id: "source", label: "Source", placeholder: "homebrew", suggestions: sourceOptions(),
+  id: "source", label: "Source", placeholder: "homebrew", suggestions: sourceOptions(), listAllOnFocus: true,
   read: draft => draft.source,
   parse: text => {
     const problem = tooLong(text.trim(), PC_CATALOG_LIMITS.source);

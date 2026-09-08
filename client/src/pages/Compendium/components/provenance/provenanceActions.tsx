@@ -29,6 +29,8 @@ export type ProvenanceAdapter = {
   deleteNote?: React.ReactNode;
   /** The delete note is still loading: the delete waits for it. */
   deleteWaiting?: boolean;
+  /** Records already known to belong to this one, so the delete's first screen names them. */
+  deleteDependants?: { count: number; atLeast?: boolean };
 };
 
 /** The shared GM entries, in the order every menu shows them. Reset is offered only for an edited official record. */
@@ -93,6 +95,7 @@ export const ProvenanceDialogs: React.FC<{
           noun={adapter.noun}
           remove={adapter.remove}
           waiting={adapter.deleteWaiting}
+          knownDependants={adapter.deleteDependants}
           onClose={onClose}
           onDeleted={() => { onClose(); onDeleted?.(); }}
         >

@@ -89,6 +89,7 @@ export const SOURCE_FIELD: EntityField = {
   id: "source",
   label: "Source",
   placeholder: "source",
+  listAllOnFocus: true,
   get suggestions() {
     return sourceOptions();
   },

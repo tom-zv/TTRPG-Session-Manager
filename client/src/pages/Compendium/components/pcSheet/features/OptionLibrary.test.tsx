@@ -431,6 +431,65 @@ describe("GM authoring and visibility", () => {
     expect(catalog.calls.visibility).toHaveLength(1);
   });
 
+  describe("Showing a class with hidden features", () => {
+    const base = { source: "homebrew", origin: "homebrew" as const, metadata: {}, choices: [], references: [], sections: [{ text: "Text." }] };
+    const withFeatures = (featureHidden: boolean[], answer?: FakeCatalogOptions["answer"]) => {
+      const sealed: PcCatalogOptionDetail = { ...base, id: 500, kind: "class", name: "Runeguard", placement: { campaignId: 1, hidden: true } };
+      const features: PcCatalogOptionDetail[] = featureHidden.map((hidden, index) => ({
+        ...base, id: 501 + index, kind: "classFeature", name: `Rune ${index + 1}`, parent: { id: 500, kind: "class", name: "Runeguard", source: "homebrew", origin: "homebrew" },
+        placement: { campaignId: 1, hidden },
+      }));
+      return renderLibrary({ catalog: { gm: true, options: [...catalogOptions(), sealed, ...features], answer } });
+    };
+    const open = async (user: ReturnType<typeof userEvent.setup>) => user.click(await within(options()).findByRole("button", { name: /^Runeguard/ }));
+
+    test("asks once, and Show with its features shows the option and then each hidden feature", async () => {
+      const user = userEvent.setup();
+      const { catalog } = withFeatures([true, false, true]);
+      await open(user);
+      await user.click(screen.getByRole("button", { name: "Show Runeguard" }));
+      const dialog = screen.getByRole("dialog", { name: "Show Runeguard" });
+      expect(dialog).toHaveTextContent("Also show its 2 hidden features?");
+      expect(catalog.calls.visibility).toEqual([]);
+      await user.click(within(dialog).getByRole("button", { name: "Show with its features" }));
+      await screen.findByRole("button", { name: "Hide Runeguard" });
+      expect(catalog.calls.visibility).toEqual([{ id: 500, hidden: false }, { id: 501, hidden: false }, { id: 503, hidden: false }]);
+    });
+
+    test("Show only the option leaves its features hidden, and Cancel changes nothing", async () => {
+      const user = userEvent.setup();
+      const { catalog } = withFeatures([true]);
+      await open(user);
+      await user.click(screen.getByRole("button", { name: "Show Runeguard" }));
+      await user.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(catalog.calls.visibility).toEqual([]);
+      await user.click(screen.getByRole("button", { name: "Show Runeguard" }));
+      await user.click(screen.getByRole("button", { name: "Show only Runeguard" }));
+      await screen.findByRole("button", { name: "Hide Runeguard" });
+      expect(catalog.calls.visibility).toEqual([{ id: 500, hidden: false }]);
+    });
+
+    test("without hidden features Show does not ask", async () => {
+      const user = userEvent.setup();
+      const { catalog } = withFeatures([false]);
+      await open(user);
+      await user.click(screen.getByRole("button", { name: "Show Runeguard" }));
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(catalog.calls.visibility).toEqual([{ id: 500, hidden: false }]);
+    });
+
+    test("names the features a failed call left hidden; the option stays shown", async () => {
+      const user = userEvent.setup();
+      const { catalog } = withFeatures([true, true], ({ kind, id }) => (kind === "visibility" && id === 502 ? { kind: "failed", message: "Nope" } : undefined));
+      await open(user);
+      await user.click(screen.getByRole("button", { name: "Show Runeguard" }));
+      await user.click(screen.getByRole("button", { name: "Show with its features" }));
+      expect(await screen.findByRole("alert")).toHaveTextContent("Runeguard is shown, but these features were not: Rune 2.");
+      expect(catalog.calls.visibility.map(call => call.id)).toEqual([500, 501, 502]);
+      expect(screen.getByRole("button", { name: "Hide Runeguard" })).toBeInTheDocument();
+    });
+  });
+
   /** The editor's own Kind select; the list's filter has the same name. */
   const setKind = async (user: ReturnType<typeof userEvent.setup>, kind: string) =>
     user.selectOptions(within(screen.getByRole("group", { name: "Identity" })).getByRole("combobox", { name: "Kind" }), kind);
@@ -460,6 +519,20 @@ describe("GM authoring and visibility", () => {
     await user.type(level, "2");
     await user.click(save());
     expect(catalog.calls.creates[1]).toMatchObject({ kind: "class", references: [{ relation: "progression", optionId: 81, level: 2 }] });
+  });
+
+  test("the feature picker tells same-named features apart by their class and level", async () => {
+    const user = userEvent.setup();
+    const asi = (id: number, parent: PcCatalogOptionDetail, level: number): PcCatalogOptionDetail =>
+      ({ ...stored(id, { kind: "classFeature", name: "Ability Score Improvement" }, null), source: "XPHB", edition: "2024", level, parent: { id: parent.id, kind: parent.kind, name: parent.name, source: parent.source, origin: parent.origin } });
+    const [fighter, wizard] = catalogOptions();
+    renderLibrary({ catalog: { gm: true, options: [...catalogOptions(), asi(81, fighter, 4), asi(82, wizard, 8)] } });
+    await user.click(screen.getByRole("button", { name: "New option" }));
+    await setKind(user, "Class");
+    const levels = within(screen.getByRole("group", { name: "Features by level" }));
+    await user.type(levels.getByRole("combobox", { name: "Find feature" }), "ability");
+    expect(levels.getByRole("option", { name: "Ability Score Improvement · Fighter · Level 4 · XPHB · 2024" })).toBeInTheDocument();
+    expect(levels.getByRole("option", { name: "Ability Score Improvement · Wizard · Level 8 · XPHB · 2024" })).toBeInTheDocument();
   });
 
   test("a global option links only to options in every campaign", async () => {
@@ -601,21 +674,38 @@ describe("Provenance", () => {
     expect(screen.getByRole("dialog", { name: "Reset Fighter to official?" })).toBeVisible();
   });
 
-  test("Delete asks again with the dependants when the server reports them, then deletes with the cascade", async () => {
+  const openDelete = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
+    await user.click(optionRow(new RegExp(`^${name}`)));
+    await user.click(screen.getByRole("button", { name: `Actions for ${name}` }));
+    await user.click(screen.getByRole("menuitem", { name: "Delete…" }));
+    return within(screen.getByRole("dialog", { name: `Delete ${name}?` }));
+  };
+
+  test("Delete names the options that belong to it on the first screen, and one click deletes them all", async () => {
+    const user = userEvent.setup();
+    const remove = vi.fn(async () => undefined);
+    renderLibrary({ lifecycle: stubLifecycle({ remove }), catalog: { gm: true } });
+    const dialog = await openDelete(user, "Wizard");
+    // Evoker is its only child; a subclass may have features of its own, so the count is a floor.
+    expect(dialog.getByRole("alert")).toHaveTextContent("At least 1 other option belongs to Wizard and is deleted with it.");
+    await user.click(dialog.getByRole("button", { name: "Delete all" }));
+    expect(remove.mock.calls).toEqual([[CATALOG_IDS.wizard, true]]);
+    expect(screen.queryByRole("dialog", { name: "Delete Wizard?" })).not.toBeInTheDocument();
+  });
+
+  test("Delete of an option without children has no note, and the server's refusal still asks for the cascade", async () => {
     const user = userEvent.setup();
     const remove = vi.fn(async (_id: number, cascade: boolean) => {
       if (!cascade) throw new DependantsError(3);
     });
     renderLibrary({ lifecycle: stubLifecycle({ remove }), catalog: { gm: true } });
-    await user.click(optionRow(/^Wizard/));
-    await user.click(screen.getByRole("button", { name: "Actions for Wizard" }));
-    await user.click(screen.getByRole("menuitem", { name: "Delete…" }));
-    const dialog = within(screen.getByRole("dialog", { name: "Delete Wizard?" }));
+    const dialog = await openDelete(user, "Acolyte");
+    expect(dialog.queryByRole("alert")).not.toBeInTheDocument();
     await user.click(dialog.getByRole("button", { name: "Delete option" }));
-    expect(await dialog.findByRole("alert")).toHaveTextContent("3 other options belong to Wizard and are deleted with it.");
+    expect(await dialog.findByRole("alert")).toHaveTextContent("3 other options belong to Acolyte and are deleted with it.");
     await user.click(dialog.getByRole("button", { name: "Delete all 4" }));
-    expect(remove.mock.calls).toEqual([[CATALOG_IDS.wizard, false], [CATALOG_IDS.wizard, true]]);
-    expect(screen.queryByRole("dialog", { name: "Delete Wizard?" })).not.toBeInTheDocument();
+    expect(remove.mock.calls).toEqual([[CATALOG_IDS.acolyte, false], [CATALOG_IDS.acolyte, true]]);
+    expect(screen.queryByRole("dialog", { name: "Delete Acolyte?" })).not.toBeInTheDocument();
   });
 
   test("Duplicate opens the copy, and Available in… saves the chosen campaigns", async () => {

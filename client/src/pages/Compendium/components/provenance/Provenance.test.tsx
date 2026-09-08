@@ -107,6 +107,29 @@ describe("DeleteRecordDialog", () => {
     expect(remove.mock.calls.map(([options]) => options)).toEqual([{ cascade: false }, { cascade: true }]);
   });
 
+  test("known dependants are named on the first screen and one click deletes them with it", async () => {
+    const user = userEvent.setup();
+    const remove = vi.fn(async () => {});
+    const onDeleted = vi.fn();
+    renderWithProviders(<DeleteRecordDialog name="Fighter" noun="option" knownDependants={{ count: 3 }} remove={remove} onClose={vi.fn()} onDeleted={onDeleted} />);
+    expect(screen.getByRole("alert")).toHaveTextContent("3 other options belong to Fighter and are deleted with it.");
+    await user.click(screen.getByRole("button", { name: "Delete all 4" }));
+    await waitFor(() => expect(onDeleted).toHaveBeenCalledTimes(1));
+    expect(remove.mock.calls).toEqual([[{ cascade: true }]]);
+  });
+
+  test("dependants that may sit deeper say at least, and without any the first screen stays as before", async () => {
+    renderWithProviders(<DeleteRecordDialog name="Fighter" noun="option" knownDependants={{ count: 2, atLeast: true }} remove={vi.fn()} onClose={vi.fn()} onDeleted={vi.fn()} />);
+    expect(screen.getByRole("alert")).toHaveTextContent("At least 2 other options belong to Fighter and are deleted with it.");
+    expect(screen.getByRole("button", { name: "Delete all" })).toBeEnabled();
+  });
+
+  test("no known dependants: the first screen has no note and the refusal still asks", async () => {
+    renderWithProviders(<DeleteRecordDialog name="Fighter" noun="option" knownDependants={{ count: 0 }} remove={vi.fn()} onClose={vi.fn()} onDeleted={vi.fn()} />);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Delete option" })).toBeEnabled();
+  });
+
   test("another failure shows its message and leaves the dialog open", async () => {
     const user = userEvent.setup();
     const remove = vi.fn(async () => { throw new Error("The entity is in an encounter."); });

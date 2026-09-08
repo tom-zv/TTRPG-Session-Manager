@@ -147,27 +147,62 @@ export function OptionPreview({ detail, fixedKind, onOpenReference }: {
   );
 }
 
-function HideShowButton({ catalog, id, hidden, name }: { catalog: PcCatalogAdapter; id: number; hidden: boolean; name: string }) {
+const FEATURE_KIND_OF: Partial<Record<PcCatalogKind, PcCatalogKind>> = { class: "classFeature", subclass: "subclassFeature" };
+
+/** The most one page of the list returns, so a class's children are counted from one read. */
+const CHILD_PAGE = 100;
+
+function HideShowButton({ catalog, id, hidden, name, kind }: {
+  catalog: PcCatalogAdapter; id: number; hidden: boolean; name: string; kind: PcCatalogKind;
+}) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
+  const [asking, setAsking] = useState(false);
+  // Only a class or subclass being shown can have features to offer; the read is skipped otherwise.
+  const featureKind = FEATURE_KIND_OF[kind];
+  const children = catalog.useSearch(
+    { parentId: id, kind: featureKind, limit: CHILD_PAGE },
+    { enabled: hidden && featureKind !== undefined },
+  );
+  const hiddenFeatures = hidden && featureKind ? (children.data?.rows ?? []).filter(row => row.placement?.hidden) : [];
+
+  const run = async (alsoFeatures: boolean) => {
+    setAsking(false);
+    setPending(true);
+    setError(undefined);
+    const features = alsoFeatures ? hiddenFeatures : [];
+    const outcome = await catalog.setVisibility(id, !hidden);
+    if (outcome.kind === "invalid") setError(outcome.issues.map(issue => issue.message).join(" "));
+    else if (outcome.kind === "unavailable") setError("This option is no longer available.");
+    else if (outcome.kind === "failed") setError(outcome.message);
+    else if (features.length > 0) {
+      // One call per feature: the visibility route has no batch form.
+      const notShown: string[] = [];
+      for (const feature of features) {
+        const result = await catalog.setVisibility(feature.id, false);
+        if (result.kind !== "ok") notShown.push(feature.name);
+      }
+      if (notShown.length > 0) setError(`${name} is shown, but these features were not: ${notShown.join(", ")}.`);
+    }
+    setPending(false);
+  };
+
   return (
     <>
-      <Button
-        size="sm"
-        loading={pending}
-        onClick={async () => {
-          setPending(true);
-          setError(undefined);
-          const outcome = await catalog.setVisibility(id, !hidden);
-          setPending(false);
-          if (outcome.kind === "invalid") setError(outcome.issues.map(issue => issue.message).join(" "));
-          else if (outcome.kind === "unavailable") setError("This option is no longer available.");
-          else if (outcome.kind === "failed") setError(outcome.message);
-        }}
-      >
+      <Button size="sm" loading={pending} onClick={() => (hiddenFeatures.length > 0 ? setAsking(true) : void run(false))}>
         {hidden ? `Show ${name}` : `Hide ${name}`}
       </Button>
       {error && <p className={styles.error} role="alert">{error}</p>}
+      {asking && (
+        <Dialog isOpen onClose={() => setAsking(false)} title={`Show ${name}`}>
+          <p>Also show its {hiddenFeatures.length} hidden {hiddenFeatures.length === 1 ? "feature" : "features"}?</p>
+          <div className={styles.actions}>
+            <Button variant="primary" onClick={() => void run(true)}>Show with its features</Button>
+            <Button onClick={() => void run(false)}>Show only {name}</Button>
+            <Button onClick={() => setAsking(false)}>Cancel</Button>
+          </div>
+        </Dialog>
+      )}
     </>
   );
 }
@@ -181,7 +216,14 @@ function OptionLifecycleMenu({ catalog, detail, onOpen, onGone, onReset, dirty =
 }) {
   const [overlay, setOverlay] = useState<ProvenanceOverlay | "campaigns" | null>(null);
   const lifecycle = catalog.lifecycle;
+  // The options that name this one as their parent, so the delete says what goes with it before the first click.
+  const children = catalog.useSearch({ parentId: detail.id, limit: CHILD_PAGE }, { enabled: !!lifecycle && overlay === "delete" });
   if (!lifecycle) return null;
+  const childRows = children.data?.rows ?? [];
+  // A subclass has features of its own, which this direct count leaves out.
+  const deleteDependants = children.data
+    ? { count: children.data.total, atLeast: childRows.some(row => FEATURE_KIND_OF[row.kind] !== undefined) || children.data.total > childRows.length }
+    : undefined;
   const shared = provenanceActions({ origin: detail.origin, open: setOverlay });
   return (
     <>
@@ -212,6 +254,8 @@ function OptionLifecycleMenu({ catalog, detail, onOpen, onGone, onReset, dirty =
             reset: () => lifecycle.reset(detail.id),
             duplicate: input => lifecycle.duplicate(detail.id, input),
             remove: ({ cascade }) => lifecycle.remove(detail.id, cascade),
+            deleteWaiting: children.status === "loading" && overlay === "delete",
+            deleteDependants,
           }}
         />
       )}
@@ -291,7 +335,7 @@ function DetailPane({ catalog, id, row, fixedKind, pane, setPane, onOpen, onEdit
           <>
             {/* Any option is edited in place; an imported one then reads "Edited" and can be reset. */}
             <Button size="sm" onClick={onEdit}>Edit {detail.name}</Button>
-            <HideShowButton catalog={catalog} id={detail.id} hidden={hidden} name={detail.name} />
+            <HideShowButton catalog={catalog} id={detail.id} hidden={hidden} name={detail.name} kind={detail.kind} />
             <OptionLifecycleMenu catalog={catalog} detail={detail} onOpen={onOpen} onGone={onGone} onReset={onReset} />
           </>
         )}

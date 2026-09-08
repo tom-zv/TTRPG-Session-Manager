@@ -57,6 +57,7 @@ export const NAME_FIELD = textField("name", "Name", "name", "name");
 /** Free text with the registered sources offered; a code that is not registered becomes a homebrew source when the record is saved. */
 export const SOURCE_FIELD: SpellField = {
   ...textField("source", "Source", "source", "source"),
+  listAllOnFocus: true,
   get suggestions() {
     return sourceOptions();
   },

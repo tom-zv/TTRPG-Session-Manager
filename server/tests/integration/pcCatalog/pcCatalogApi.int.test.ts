@@ -573,6 +573,19 @@ describe("PC option lifecycle", () => {
     expect((await list(member, { campaignId: home.id, q: "Action Surge", kind: "classFeature" })).total).toBe(0);
   });
 
+  test("deleting a class counts its subclass and the features at every level below it", async () => {
+    const { gm, home, create, detail, detailRequest, remove } = await setup();
+    const runeguard = await create({ kind: "class", name: "Runeguard", description: "Carves runes." }, home.id);
+    const feature = await create({ kind: "classFeature", name: "Rune Carving", description: "Carve.", parentId: runeguard.id, level: 1 }, home.id);
+    const stonebound = await create({ kind: "subclass", name: "Stonebound", description: "Stone.", parentId: runeguard.id, level: 3 }, home.id);
+    const deeper = await create({ kind: "subclassFeature", name: "Stone Skin", description: "Hard.", parentId: stonebound.id, level: 3 }, home.id);
+    expect(await detail(gm, stonebound.id, home.id)).toMatchObject({ parent: { id: runeguard.id } });
+    const refused = await remove(gm, runeguard.id, { campaignId: home.id }).expect(409);
+    expect(refused.body.details.descendants).toBe(3);
+    await remove(gm, runeguard.id, { campaignId: home.id, cascade: 1 }).expect(204);
+    for (const id of [runeguard.id, feature.id, stonebound.id, deeper.id]) await detailRequest(gm, id, home.id).expect(404);
+  });
+
   test("a deleted or moved link target survives an edit but cannot be linked anew", async () => {
     const { gm, home, away, create, createRequest, detail, replace, remove, setCampaigns } = await setup();
     const [secret, moved] = await Promise.all(["Secret", "Moved"].map(name => create({ ...globalOption, name })));

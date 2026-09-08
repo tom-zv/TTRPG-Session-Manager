@@ -46,6 +46,8 @@ type LiveInputProps<Draft, Modes> = {
   placeholder?: string;
   inputMode?: "numeric" | "text";
   suggestions?: readonly FieldOption[];
+  /** Focus opens every suggestion, also when the field holds text. */
+  listAllOnFocus?: boolean;
   /** An "add" field: it empties after each commit instead of showing the stored value. */
   add?: boolean;
   keepWhenBlank?: boolean;
@@ -62,7 +64,7 @@ type LiveInputProps<Draft, Modes> = {
  * parse, so Resume, a remount or a presentation switch restores it, and Save can still apply it.
  */
 export function LiveInput<Draft, Modes>({
-  id, bufferKey = id, alsoTargets = [], label, read, parse, onApplied, placeholder, inputMode, suggestions, add = false, keepWhenBlank = false, className,
+  id, bufferKey = id, alsoTargets = [], label, read, parse, onApplied, placeholder, inputMode, suggestions, listAllOnFocus = false, add = false, keepWhenBlank = false, className,
 }: LiveInputProps<Draft, Modes>): React.ReactElement {
   const edit = useActiveSheetEdit<Draft, Modes>();
   const { buffer } = edit;
@@ -181,6 +183,7 @@ export function LiveInput<Draft, Modes>({
           {...fieldProps}
           inputRef={inputRef}
           inline
+          openOnFocus={listAllOnFocus}
           options={suggestions}
           onChange={setText}
           onPick={option => commit(true, option)}
@@ -326,6 +329,7 @@ export function LiveSpecField<Draft, Modes>({ spec, alsoTargets, className, keep
       placeholder={spec.placeholder}
       inputMode={spec.inputMode}
       suggestions={spec.suggestions}
+      listAllOnFocus={spec.listAllOnFocus}
       className={className}
     />
   );

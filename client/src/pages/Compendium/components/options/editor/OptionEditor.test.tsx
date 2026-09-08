@@ -74,6 +74,21 @@ const retype = async (user: UserEvent, control: HTMLElement, text: string) => {
 const url = () => screen.getByRole("status", { name: "URL" }).textContent;
 
 describe("Option editor", () => {
+  test("the Source field lists every registered source when it gets focus, also while it holds text", async () => {
+    const source = (code: string, name: string) => ({ code, name, kind: code === "homebrew" ? "homebrew" : "official", edition: null, createdAt: "2026-01-01T00:00:00Z" });
+    server.use(http.get("/api/dnd5e/sources", () => json({ sources: [source("homebrew", "homebrew"), source("XPHB", "Player's Handbook (2024)")] })));
+    const { user } = await open("/compendium?option=new");
+    const sourceBox = pick("Source");
+    expect(sourceBox).toHaveValue("homebrew");
+    await waitFor(() => {
+      sourceBox.blur();
+      sourceBox.focus();
+      expect(screen.getByRole("option", { name: "Player's Handbook (2024) (XPHB)" })).toBeVisible();
+    });
+    expect(screen.getByRole("option", { name: "homebrew" })).toBeVisible();
+    await user.keyboard("{Escape}");
+  });
+
   test("a d12 half caster with a formula resource sends the rules as entered", async () => {
     const { catalog, user } = await open("/compendium?option=new");
     await user.selectOptions(group("Identity").getByRole("combobox", { name: "Kind" }), "Class");

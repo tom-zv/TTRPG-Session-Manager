@@ -19,6 +19,8 @@ type ComboboxInputProps = {
   inline?: boolean;
   onPick?: (value: string) => void;
   onFocus?: () => void;
+  /** Opens the full list on focus even when the field holds text (default: only an empty field opens). */
+  openOnFocus?: boolean;
   onBlur?: () => void;
   placeholder?: string;
   onKeyDown?: React.KeyboardEventHandler<HTMLInputElement>;
@@ -41,6 +43,7 @@ export const ComboboxInput: React.FC<ComboboxInputProps> = ({
   inline = false,
   onPick,
   onFocus,
+  openOnFocus = false,
   onBlur,
   placeholder,
   onKeyDown,
@@ -193,8 +196,9 @@ export const ComboboxInput: React.FC<ComboboxInputProps> = ({
         }}
         onFocus={() => {
           // An empty field offers its options at once; a filled one waits for a click, a key or typing,
-          // so tabbing (or a focus moved after a removal) does not open a list on every field.
-          if (!value) setIsOpen(true);
+          // so tabbing (or a focus moved after a removal) does not open a list on every field. A field
+          // that asks (`openOnFocus`) opens on focus either way, unfiltered until the user types.
+          if (!value || openOnFocus) setIsOpen(true);
           onFocus?.();
         }}
         onClick={() => setIsOpen(true)}

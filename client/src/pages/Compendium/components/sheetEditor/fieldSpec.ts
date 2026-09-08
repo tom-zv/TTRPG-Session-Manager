@@ -26,6 +26,8 @@ export type FieldSpec<Draft, Modes = unknown> = {
   options?: readonly FieldOption[];
   /** Free text with suggestions: the value is what is typed, the label what the list shows. */
   suggestions?: readonly FieldOption[];
+  /** With `suggestions` in a live field: focus opens the whole list, also when the field holds text. */
+  listAllOnFocus?: boolean;
   inputMode?: "numeric" | "text";
 };
 

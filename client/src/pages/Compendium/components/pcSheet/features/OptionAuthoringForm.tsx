@@ -5,6 +5,7 @@ import { Button } from "src/components/Button/Button.js";
 import { ComboboxInput } from "src/components/FormControls/ComboboxInput.js";
 import { usePcCatalogAdapter } from "../catalogAdapter.js";
 import { CATALOG_KIND_LABELS } from "./buildChanges.js";
+import { formatOptionMeta } from "./optionKindConfig.js";
 import styles from "./FeaturesTab.module.css";
 
 /** Parent kinds per option kind, as step 04 accepts them. */
@@ -79,7 +80,8 @@ export function OptionPicker({ label, kinds, value, onChange, globalOnly = false
             inputRef={inputRef}
             value={q}
             onChange={text => { setQ(text); reset(); }}
-            options={rows.map(row => ({ value: String(row.id), label: `${row.name} · ${row.source}${row.edition ? ` · ${row.edition}` : ""}` }))}
+            // The meta names a feature's class and level, so rows with one name ("Ability Score Improvement") differ.
+            options={rows.map(row => ({ value: String(row.id), label: [row.name, formatOptionMeta(row, searchKind)].filter(Boolean).join(" · ") }))}
             onPick={id => {
               const row = rows.find(option => String(option.id) === id);
               if (!row) return;

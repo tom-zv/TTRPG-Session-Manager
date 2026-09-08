@@ -19,6 +19,12 @@ type DeleteRecordDialogProps = {
   children?: React.ReactNode;
   /** Still finding out what else the delete changes: it cannot be confirmed yet. */
   waiting?: boolean;
+  /**
+   * Dependants the caller already knows of (an option's children), so the first screen names them and one
+   * click deletes them too. `atLeast`: some may sit deeper than the ones counted. The server's refusal
+   * still replaces the count when it differs.
+   */
+  knownDependants?: { count: number; atLeast?: boolean };
   /** Deletes the record. Throw `DependantsError` to ask for the cascade; it is then called again with `cascade`. */
   remove: (options: { cascade: boolean }) => Promise<void>;
   onClose: () => void;
@@ -26,15 +32,18 @@ type DeleteRecordDialogProps = {
 };
 
 /** One delete confirmation for all four families. A delete is soft: the record leaves the lists, ids in sheets stay valid. */
-export const DeleteRecordDialog: React.FC<DeleteRecordDialogProps> = ({ name, noun, children, waiting = false, remove, onClose, onDeleted }) => {
+export const DeleteRecordDialog: React.FC<DeleteRecordDialogProps> = ({ name, noun, children, waiting = false, knownDependants, remove, onClose, onDeleted }) => {
   const [dependants, setDependants] = useState<number | null>(null);
   const action = useAsyncAction();
+  const known = knownDependants && knownDependants.count > 0 ? knownDependants : undefined;
+  const count = dependants ?? known?.count ?? null;
+  const asksCascade = count !== null;
+  const atLeast = dependants === null && known?.atLeast === true;
   const confirm = async () => {
-    const result = await action.run(() => remove({ cascade: dependants !== null }));
+    const result = await action.run(() => remove({ cascade: asksCascade }));
     if (result.ok) onDeleted();
     else if (result.error instanceof DependantsError) setDependants(result.error.count);
   };
-  const asksCascade = dependants !== null;
   return (
     <Dialog isOpen onClose={onClose} title={`Delete ${name}?`}>
       <div className={styles.dialog}>
@@ -42,8 +51,8 @@ export const DeleteRecordDialog: React.FC<DeleteRecordDialogProps> = ({ name, no
         {children}
         {asksCascade && (
           <p role="alert">
-            {dependants} other {noun}{dependants === 1 ? "" : "s"} belong{dependants === 1 ? "s" : ""} to {name} and
-            {dependants === 1 ? " is" : " are"} deleted with it.
+            {atLeast ? "At least " : ""}{count} other {noun}{count === 1 ? "" : "s"} belong{count === 1 ? "s" : ""} to {name} and
+            {count === 1 ? " is" : " are"} deleted with it.
           </p>
         )}
         {action.error && !(action.error instanceof DependantsError) && (
@@ -52,7 +61,7 @@ export const DeleteRecordDialog: React.FC<DeleteRecordDialogProps> = ({ name, no
         <div className={browserStyles.actionRow}>
           <button type="button" className={browserStyles.secondaryButton} onClick={onClose}>Cancel</button>
           <button type="button" className={browserStyles.dangerButton} disabled={action.pending || waiting} onClick={() => void confirm()}>
-            {action.pending ? "Deleting…" : asksCascade ? `Delete all ${(dependants ?? 0) + 1}` : `Delete ${noun}`}
+            {action.pending ? "Deleting…" : asksCascade ? (atLeast ? "Delete all" : `Delete all ${(count ?? 0) + 1}`) : `Delete ${noun}`}
           </button>
         </div>
       </div>
