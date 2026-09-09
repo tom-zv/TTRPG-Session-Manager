@@ -9,7 +9,7 @@ import { renderWithProviders, testCampaign, testUser } from "src/test/render.js"
 import type { PcCatalogOptionAuthoring, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import { runeWarden } from "../../options/editor/model/optionDraft.fixtures.js";
 import type { PcCommandOutcome } from "../adapter.js";
-import { PcCatalogAdapterContext, type PcCatalogLifecycle } from "../catalogAdapter.js";
+import { PcCatalogAdapterContext, type PcCatalogAdapter, type PcCatalogLifecycle } from "../catalogAdapter.js";
 import { dropOptionSlot } from "../../options/editor/optionDraftStore.js";
 import { DependantsError } from "../../provenance/DeleteRecordDialog.js";
 import { CATALOG_IDS, catalogOptions, createFakeCatalog, type FakeCatalogOptions } from "../testSupport/catalogFixtures.js";
@@ -31,13 +31,15 @@ type Options = {
   props?: Partial<OptionLibraryProps>;
   lifecycle?: PcCatalogLifecycle;
   catalog?: FakeCatalogOptions;
+  /** Replaces members of the fake adapter, to stage a read that is still loading or has failed. */
+  adapter?: Partial<PcCatalogAdapter>;
   saveBuild?: Parameters<typeof renderSheet>[1]["saveBuild"];
 };
 
-function renderLibrary({ props = {}, catalog: catalogOptions, saveBuild, lifecycle }: Options = {}) {
+function renderLibrary({ props = {}, catalog: catalogOptions, saveBuild, lifecycle, adapter }: Options = {}) {
   const catalog = createFakeCatalog(catalogOptions);
   const result = renderSheet(
-    <PcCatalogAdapterContext.Provider value={lifecycle ? { ...catalog.adapter, lifecycle } : catalog.adapter}>
+    <PcCatalogAdapterContext.Provider value={{ ...catalog.adapter, ...(lifecycle ? { lifecycle } : {}), ...adapter }}>
       <OptionLibrary mode="assign" layout="wide" {...props} />
     </PcCatalogAdapterContext.Provider>,
     { sheet: nerisVoss, saveBuild, providers: catalogOptions?.gm ? gmProviders() : undefined },
@@ -433,14 +435,21 @@ describe("GM authoring and visibility", () => {
 
   describe("Showing a class with hidden features", () => {
     const base = { source: "homebrew", origin: "homebrew" as const, metadata: {}, choices: [], references: [], sections: [{ text: "Text." }] };
-    const withFeatures = (featureHidden: boolean[], answer?: FakeCatalogOptions["answer"]) => {
+    const withFeatures = (featureHidden: boolean[], answer?: FakeCatalogOptions["answer"], adapter?: (base: PcCatalogAdapter) => Partial<PcCatalogAdapter>) => {
       const sealed: PcCatalogOptionDetail = { ...base, id: 500, kind: "class", name: "Runeguard", placement: { campaignId: 1, hidden: true } };
       const features: PcCatalogOptionDetail[] = featureHidden.map((hidden, index) => ({
         ...base, id: 501 + index, kind: "classFeature", name: `Rune ${index + 1}`, parent: { id: 500, kind: "class", name: "Runeguard", source: "homebrew", origin: "homebrew" },
         placement: { campaignId: 1, hidden },
       }));
-      return renderLibrary({ catalog: { gm: true, options: [...catalogOptions(), sealed, ...features], answer } });
+      const fake = createFakeCatalog({ gm: true, options: [...catalogOptions(), sealed, ...features], answer });
+      return renderLibrary({ catalog: { gm: true, options: [...catalogOptions(), sealed, ...features], answer }, adapter: adapter?.(fake.adapter) });
     };
+    // The features read of Runeguard (a class with a parent filter) answers like this; every other read is the fake's.
+    const featuresRead = (status: "loading" | "error"): Parameters<typeof withFeatures>[2] => base => ({
+      useSearch: (query, settings) => (query.parentId === 500
+        ? { data: undefined, status, ...(status === "error" ? { error: "Offline" } : {}), retry: () => {} }
+        : base.useSearch(query, settings)),
+    });
     const open = async (user: ReturnType<typeof userEvent.setup>) => user.click(await within(options()).findByRole("button", { name: /^Runeguard/ }));
 
     test("asks once, and Show with its features shows the option and then each hidden feature", async () => {
@@ -454,6 +463,36 @@ describe("GM authoring and visibility", () => {
       await user.click(within(dialog).getByRole("button", { name: "Show with its features" }));
       await screen.findByRole("button", { name: "Hide Runeguard" });
       expect(catalog.calls.visibility).toEqual([{ id: 500, hidden: false }, { id: 501, hidden: false }, { id: 503, hidden: false }]);
+    });
+
+    test("with one hidden feature the question and the button are singular", async () => {
+      const user = userEvent.setup();
+      withFeatures([true, false]);
+      await open(user);
+      await user.click(screen.getByRole("button", { name: "Show Runeguard" }));
+      const dialog = screen.getByRole("dialog", { name: "Show Runeguard" });
+      expect(dialog).toHaveTextContent("Also show its 1 hidden feature?");
+      expect(within(dialog).getByRole("button", { name: "Show with its feature" })).toBeInTheDocument();
+    });
+
+    test("while the hidden features are still being read, Show waits", async () => {
+      const user = userEvent.setup();
+      const { catalog } = withFeatures([true], undefined, featuresRead("loading"));
+      await open(user);
+      const show = screen.getByRole("button", { name: "Show Runeguard" });
+      expect(show).toBeDisabled();
+      await user.click(show);
+      expect(catalog.calls.visibility).toEqual([]);
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+
+    test("when the hidden features could not be read, Show still shows the option and says so", async () => {
+      const user = userEvent.setup();
+      const { catalog } = withFeatures([true], undefined, featuresRead("error"));
+      await open(user);
+      await user.click(screen.getByRole("button", { name: "Show Runeguard" }));
+      expect(await screen.findByRole("alert")).toHaveTextContent("Runeguard is shown, but its hidden features could not be checked.");
+      expect(catalog.calls.visibility).toEqual([{ id: 500, hidden: false }]);
     });
 
     test("Show only the option leaves its features hidden, and Cancel changes nothing", async () => {
@@ -689,7 +728,22 @@ describe("Provenance", () => {
     // Evoker is its only child; a subclass may have features of its own, so the count is a floor.
     expect(dialog.getByRole("alert")).toHaveTextContent("At least 1 other option belongs to Wizard and is deleted with it.");
     await user.click(dialog.getByRole("button", { name: "Delete all" }));
-    expect(remove.mock.calls).toEqual([[CATALOG_IDS.wizard, true]]);
+    expect(remove.mock.calls).toEqual([[CATALOG_IDS.wizard, true, 1]]);
+    expect(screen.queryByRole("dialog", { name: "Delete Wizard?" })).not.toBeInTheDocument();
+  });
+
+  test("Delete whose shown count is out of date falls into the server's count, and only that count is deleted", async () => {
+    const user = userEvent.setup();
+    const remove = vi.fn(async (_id: number, _cascade: boolean, expected?: number) => {
+      if (expected !== 4) throw new DependantsError(4);
+    });
+    renderLibrary({ lifecycle: stubLifecycle({ remove }), catalog: { gm: true } });
+    const dialog = await openDelete(user, "Wizard");
+    await user.click(dialog.getByRole("button", { name: "Delete all" }));
+    expect(await dialog.findByRole("alert")).toHaveTextContent("4 other options belong to Wizard and are deleted with it.");
+    expect(screen.getByRole("dialog", { name: "Delete Wizard?" })).toBeVisible();
+    await user.click(dialog.getByRole("button", { name: "Delete all 5" }));
+    expect(remove.mock.calls).toEqual([[CATALOG_IDS.wizard, true, 1], [CATALOG_IDS.wizard, true, 4]]);
     expect(screen.queryByRole("dialog", { name: "Delete Wizard?" })).not.toBeInTheDocument();
   });
 
@@ -704,7 +758,7 @@ describe("Provenance", () => {
     await user.click(dialog.getByRole("button", { name: "Delete option" }));
     expect(await dialog.findByRole("alert")).toHaveTextContent("3 other options belong to Acolyte and are deleted with it.");
     await user.click(dialog.getByRole("button", { name: "Delete all 4" }));
-    expect(remove.mock.calls).toEqual([[CATALOG_IDS.acolyte, false], [CATALOG_IDS.acolyte, true]]);
+    expect(remove.mock.calls).toEqual([[CATALOG_IDS.acolyte, false, undefined], [CATALOG_IDS.acolyte, true, 3]]);
     expect(screen.queryByRole("dialog", { name: "Delete Acolyte?" })).not.toBeInTheDocument();
   });
 

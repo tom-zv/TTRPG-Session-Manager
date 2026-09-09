@@ -154,8 +154,8 @@ export function useDuplicatePcCatalogOption() {
 export function useDeletePcCatalogOption() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ scope, id, cascade }: { scope: ItemMutationScope; id: number; cascade: boolean }) =>
-      PcCatalogApi.remove(scope.viewer.campaignId, id, cascade),
+    mutationFn: ({ scope, id, cascade, expected }: { scope: ItemMutationScope; id: number; cascade: boolean; expected?: number }) =>
+      PcCatalogApi.remove(scope.viewer.campaignId, id, cascade, expected),
     onSuccess: (_answer, { scope, id }) => refreshCatalog(queryClient, scope, id),
   });
 }

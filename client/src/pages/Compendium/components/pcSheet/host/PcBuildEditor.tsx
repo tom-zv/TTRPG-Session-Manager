@@ -576,6 +576,9 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange }: {
     const option = classDetails.options.get(optionId);
     return option ? option.metadata.hitDie?.faces === entry.hitDie : !classDetails.failed.has(optionId);
   };
+  // Maximum HP is stored, never worked out from the levels: say so once the levels differ from the saved ones.
+  const levelsChanged = fields.classes.length !== base.build.classes.length
+    || fields.classes.some(entry => base.build.classes.find(was => was.id === entry.id)?.level !== Number(entry.level));
   const keptRules = lost.filter(rule => fields.acquire.ticks[`keep:${rule.label}`]);
   const preview = calculatePcSheet(previewEntity, previewBuild, sheet.play, sheet.inventory.items);
   const slots = preview.pools.filter(pool => pool.kind === "slot" || pool.kind === "pact");
@@ -1091,6 +1094,9 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange }: {
               })}
               {basic("armorClass", { ...number, placeholder: "From armor" })}
             </div>
+            {levelsChanged && !isBound(context) && fields.basics.maxHp === String(base.entity.hp) && (
+              <p className={styles.muted}>Max HP stays {sheet.vitals.maxHp}. Change it under Basics.</p>
+            )}
             <div className={styles.speedsGrid} role="group" aria-label="Speeds in feet">
               {SPEEDS.map(mode => basic(mode, { ...number, placeholder: "—", "aria-label": `${BASICS[mode]} speed` }))}
             </div>

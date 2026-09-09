@@ -315,7 +315,7 @@ export interface PcCatalogDuplicateInput {
   source?: string;
 }
 
-/** The 409 details of `DELETE /:id` without `?cascade=1` while other options belong to this one. */
+/** The 409 details of `DELETE /:id` without `?cascade=1` while other options belong to this one, or with `&expected=n` when the real count differs. */
 export interface PcCatalogDeleteConflict {
   descendants: number;
 }

@@ -86,7 +86,7 @@ function FullFeature({ feature, headingRef, onRemoved, onOpenParent }: {
         <div className={styles.detailMeta}>
           <span className={styles.muted}>{featureSourceLine(feature)}</span>
           {source && <span className={styles.provenance}>{source}</span>}
-          {feature.sourceParagraphs && <span className={styles.provenance}>Rules customized for this character</span>}
+          {feature.sourceParagraphs && <span className={styles.provenance}>Text customized for this character</span>}
         </div>
       </header>
       {isLegacy(feature) ? <LegacyRules feature={feature} /> : <FeatureDetail full feature={feature} editChoices={choices} configureUses={uses} />}

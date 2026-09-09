@@ -25,8 +25,9 @@ type DeleteRecordDialogProps = {
    * still replaces the count when it differs.
    */
   knownDependants?: { count: number; atLeast?: boolean };
-  /** Deletes the record. Throw `DependantsError` to ask for the cascade; it is then called again with `cascade`. */
-  remove: (options: { cascade: boolean }) => Promise<void>;
+  /** Deletes the record. Throw `DependantsError` to ask for the cascade; it is then called again with `cascade`.
+   * A cascade carries `expected`, the number of dependants the button named, so the caller can refuse when it differs. */
+  remove: (options: { cascade: boolean; expected?: number }) => Promise<void>;
   onClose: () => void;
   onDeleted: () => void;
 };
@@ -36,11 +37,12 @@ export const DeleteRecordDialog: React.FC<DeleteRecordDialogProps> = ({ name, no
   const [dependants, setDependants] = useState<number | null>(null);
   const action = useAsyncAction();
   const known = knownDependants && knownDependants.count > 0 ? knownDependants : undefined;
-  const count = dependants ?? known?.count ?? null;
+  // A server count of 0 (the last dependant went meanwhile) means an ordinary delete, not a cascade of none.
+  const count = (dependants ?? known?.count) || null;
   const asksCascade = count !== null;
   const atLeast = dependants === null && known?.atLeast === true;
   const confirm = async () => {
-    const result = await action.run(() => remove({ cascade: asksCascade }));
+    const result = await action.run(() => remove(count !== null ? { cascade: true, expected: count } : { cascade: false }));
     if (result.ok) onDeleted();
     else if (result.error instanceof DependantsError) setDependants(result.error.count);
   };

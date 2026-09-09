@@ -342,12 +342,13 @@ async function duplicateOption(scope: PcCatalogVisibility, id: number, { name, s
   });
 }
 
-/** Soft deletion. Characters keep their snapshots. `cascade` also deletes every option below this one, in any campaign. */
-async function deleteOption(scope: PcCatalogVisibility, id: number, cascade: boolean): Promise<void> {
+/** Soft deletion. Characters keep their snapshots. `cascade` also deletes every option below this one, in any campaign.
+ * With `expected`, a cascade runs only when exactly that many options sit below this one; otherwise the 409 carries the real count. */
+async function deleteOption(scope: PcCatalogVisibility, id: number, cascade: boolean, expected?: number): Promise<void> {
   await writeInScope(scope, async connection => {
     await requireWriteOption(connection, scope, id);
     const descendants = await model.lockDescendants(connection, id);
-    if (descendants.length && !cascade) {
+    if ((descendants.length && !cascade) || (cascade && expected !== undefined && expected !== descendants.length)) {
       const details: PcCatalogDeleteConflict = { descendants: descendants.length };
       throw new HttpError(409, `${descendants.length} other PC option(s) belong to this one.`, details);
     }

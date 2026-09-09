@@ -11,7 +11,7 @@ import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
 import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testCampaign, testUser } from "src/test/render.js";
-import { NERIS_IDS, legacyPc, nerisVoss, reprojectSheet } from "../testSupport/fixtures.js";
+import { NERIS_IDS, boundNeris, legacyPc, nerisVoss, reprojectSheet } from "../testSupport/fixtures.js";
 import { deferred } from "../testSupport/renderSheet.js";
 import { PcSheetHost } from "./PcSheetHost.js";
 
@@ -461,6 +461,38 @@ test("tabbing through untouched skill and save adjustment steppers keeps the bui
   expect(saves[0]?.build.skills.acrobatics).toBeUndefined();
   expect(saves[0]?.build.saves.str).toBeUndefined();
   confirm.mockRestore();
+});
+
+test("changed class levels say that maximum HP stays as saved, unless it was edited or the sheet is in an encounter", async () => {
+  const user = userEvent.setup();
+  const hint = "Max HP stays 40. Change it under Basics.";
+  const path = `/api/dnd5e/entities/${nerisVoss.entity.templateId}/pc-sheet`;
+  server.use(http.get(path, () => json(nerisVoss)));
+  const { unmount } = openHost(nerisVoss.entity.templateId);
+  const form = within(await screen.findByRole("form", { name: "Edit build" }));
+  expect(form.queryByText(hint)).not.toBeInTheDocument();
+  const level = form.getByRole("textbox", { name: "Warlock level" });
+  await user.clear(level);
+  await user.type(level, "3");
+  expect(form.getByText(hint)).toBeVisible();
+  await user.clear(level);
+  await user.type(level, "2");
+  expect(form.queryByText(hint)).not.toBeInTheDocument();
+  await user.clear(level);
+  await user.type(level, "3");
+  const maxHp = form.getByLabelText("Maximum HP");
+  await user.clear(maxHp);
+  await user.type(maxHp, "46");
+  expect(form.queryByText(hint)).not.toBeInTheDocument();
+  unmount();
+
+  server.use(http.get(path, () => json(boundNeris)));
+  openHost(boundNeris.entity.templateId);
+  const bound = within(await screen.findByRole("form", { name: "Edit build" }));
+  const boundLevel = bound.getByRole("textbox", { name: "Warlock level" });
+  await user.clear(boundLevel);
+  await user.type(boundLevel, "3");
+  expect(bound.queryByText(hint)).not.toBeInTheDocument();
 });
 
 test("Basics and defenses save as stat-block fields, and only the edited ones are sent", async () => {

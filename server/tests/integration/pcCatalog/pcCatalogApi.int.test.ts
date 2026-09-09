@@ -586,6 +586,24 @@ describe("PC option lifecycle", () => {
     for (const id of [runeguard.id, feature.id, stonebound.id, deeper.id]) await detailRequest(gm, id, home.id).expect(404);
   });
 
+  test("a cascade with an expected count deletes only when the count is exactly the real one", async () => {
+    const { gm, away, create, detailRequest, remove, setCampaigns } = await setup();
+    const runeguard = await create({ kind: "class", name: "Runeguard", description: "Carves runes." });
+    const feature = await create({ kind: "classFeature", name: "Rune Carving", description: "Carve.", parentId: runeguard.id, level: 1 });
+    const nested = await create({ kind: "classFeature", name: "Deep Carving", description: "Deeper.", parentId: feature.id, level: 2 });
+    const elsewhere = await create({ kind: "classFeature", name: "Away Rune", description: "Other table.", parentId: runeguard.id, level: 1 });
+    await setCampaigns(gm, elsewhere.id, [away.id]).expect(200);
+    const all = [runeguard.id, feature.id, nested.id, elsewhere.id];
+    // The home campaign lists one child (what a dialog would show); the server counts all three below it.
+    const tooLow = await remove(gm, runeguard.id, { cascade: 1, expected: 1 }).expect(409);
+    expect(tooLow.body.details.descendants).toBe(3);
+    const tooHigh = await remove(gm, runeguard.id, { cascade: 1, expected: 4 }).expect(409);
+    expect(tooHigh.body.details.descendants).toBe(3);
+    for (const id of all) await detailRequest(gm, id, id === elsewhere.id ? away.id : undefined).expect(200);
+    await remove(gm, runeguard.id, { cascade: 1, expected: 3 }).expect(204);
+    for (const id of all) await detailRequest(gm, id, id === elsewhere.id ? away.id : undefined).expect(404);
+  });
+
   test("a deleted or moved link target survives an edit but cannot be linked anew", async () => {
     const { gm, home, away, create, createRequest, detail, replace, remove, setCampaigns } = await setup();
     const [secret, moved] = await Promise.all(["Secret", "Moved"].map(name => create({ ...globalOption, name })));

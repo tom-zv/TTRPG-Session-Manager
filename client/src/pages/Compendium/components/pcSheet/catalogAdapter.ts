@@ -82,8 +82,8 @@ export type PcCatalogLifecycle = {
   official: (id: number) => Promise<PcCatalogOptionAuthoring>;
   reset: (id: number) => Promise<PcCatalogWriteResult>;
   duplicate: (id: number, input: PcCatalogDuplicateInput) => Promise<PcCatalogOptionDetail>;
-  /** Rejects with `DependantsError` while live options belong to this one and `cascade` is off. */
-  remove: (id: number, cascade: boolean) => Promise<void>;
+  /** Rejects with `DependantsError` while live options belong to this one and `cascade` is off, or when `expected` differs from their number. */
+  remove: (id: number, cascade: boolean, expected?: number) => Promise<void>;
   /** The records that use the option (a React hook, like the adapter's own reads). */
   useUsage?: (id: number) => PcCatalogLoad<RecordUsage>;
   campaigns: (id: number) => Promise<CompendiumCampaigns>;

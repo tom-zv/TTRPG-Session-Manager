@@ -138,9 +138,10 @@ async function duplicateOption(req: Request, res: Response, next: NextFunction) 
 
 async function deleteOption(req: Request, res: Response, next: NextFunction) {
   try {
-    const scope = await viewer(req, ["campaignId", "cascade"]);
+    const scope = await viewer(req, ["campaignId", "cascade", "expected"]);
     const cascade = oneOf(req.query.cascade, "cascade", ["1"] as const) !== undefined;
-    await pcCatalogService.deleteOption(scope, idOf(req), cascade);
+    const expected = whole(req.query.expected, "expected", 1, limits.id);
+    await pcCatalogService.deleteOption(scope, idOf(req), cascade, expected);
     res.status(204).end();
   } catch (error) { next(error); }
 }

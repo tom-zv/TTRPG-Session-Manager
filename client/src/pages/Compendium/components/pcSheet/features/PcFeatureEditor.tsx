@@ -189,7 +189,7 @@ export function PcFeatureEditor({ feature, definitions, renderFeedback, removal,
           <>
             {sourceParagraphs && (
               <div className={styles.discard}>
-                <span className={styles.note}>This character uses custom rules text.</span>
+                <span className={styles.note}>This character uses custom text.</span>
                 <Button size="sm" variant="ghost" onClick={() => setRules(rulesDraft(sourceParagraphs))}>Restore original text</Button>
               </div>
             )}

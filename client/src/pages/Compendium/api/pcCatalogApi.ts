@@ -26,7 +26,7 @@ export class PcCatalogDependantsError extends Error {
 
 const root = "/api/dnd5e/pc-options";
 
-function url(path: string, query: PcCatalogQuery & { cascade?: 1 }): string {
+function url(path: string, query: PcCatalogQuery & { cascade?: 1; expected?: number }): string {
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(query)) {
     if (value !== undefined) params.set(key, String(value));
@@ -96,9 +96,13 @@ export const PcCatalogApi = {
   reset: (campaignId: number | null, id: number) => write<PcCatalogWriteResult>(`/${id}/reset`, campaignId, "POST", {}),
   duplicate: (campaignId: number | null, id: number, input: PcCatalogDuplicateInput) =>
     write<PcCatalogOptionDetail>(`/${id}/duplicate`, campaignId, "POST", input),
-  /** GM: soft delete. Without `cascade` the server refuses while other options belong to this one and says how many. */
-  async remove(campaignId: number | null, id: number, cascade: boolean): Promise<void> {
-    const response = await fetch(url(`/${id}`, { ...(campaignId === null ? {} : { campaignId }), ...(cascade ? { cascade: 1 } : {}) }), {
+  /**
+   * GM: soft delete. Without `cascade` the server refuses while other options belong to this one and says how many.
+   * With `expected` a cascade runs only when exactly that many belong to it; otherwise it refuses the same way.
+   */
+  async remove(campaignId: number | null, id: number, cascade: boolean, expected?: number): Promise<void> {
+    const query = { ...(campaignId === null ? {} : { campaignId }), ...(cascade ? { cascade: 1 as const } : {}), ...(cascade && expected !== undefined ? { expected } : {}) };
+    const response = await fetch(url(`/${id}`, query), {
       method: "DELETE", headers: authenticatedJsonHeaders(), credentials: "include",
     });
     if (response.ok) return;

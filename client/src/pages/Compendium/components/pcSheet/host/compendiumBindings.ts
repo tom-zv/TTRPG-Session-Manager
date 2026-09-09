@@ -124,9 +124,9 @@ export function useCompendiumPcCatalog(scope: ItemMutationScope): PcCatalogAdapt
       useUsage,
       reset: id => reset({ scope, id }),
       duplicate: (id, input) => duplicate({ scope, id, input }),
-      remove: async (id, cascade) => {
+      remove: async (id, cascade, expected) => {
         try {
-          await remove({ scope, id, cascade });
+          await remove({ scope, id, cascade, expected });
         } catch (error) {
           throw error instanceof PcCatalogDependantsError ? new DependantsError(error.count) : error;
         }

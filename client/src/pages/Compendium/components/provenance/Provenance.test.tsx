@@ -104,7 +104,7 @@ describe("DeleteRecordDialog", () => {
     expect(onDeleted).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "Delete all 2" }));
     await waitFor(() => expect(onDeleted).toHaveBeenCalledTimes(1));
-    expect(remove.mock.calls.map(([options]) => options)).toEqual([{ cascade: false }, { cascade: true }]);
+    expect(remove.mock.calls.map(([options]) => options)).toEqual([{ cascade: false }, { cascade: true, expected: 1 }]);
   });
 
   test("known dependants are named on the first screen and one click deletes them with it", async () => {
@@ -115,7 +115,36 @@ describe("DeleteRecordDialog", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("3 other options belong to Fighter and are deleted with it.");
     await user.click(screen.getByRole("button", { name: "Delete all 4" }));
     await waitFor(() => expect(onDeleted).toHaveBeenCalledTimes(1));
-    expect(remove.mock.calls).toEqual([[{ cascade: true }]]);
+    expect(remove.mock.calls).toEqual([[{ cascade: true, expected: 3 }]]);
+  });
+
+  test("a cascade refused because the count changed shows the server's count, and the second click sends that count", async () => {
+    const user = userEvent.setup();
+    const remove = vi.fn(async (options: { cascade: boolean; expected?: number }) => {
+      if (options.expected !== 5) throw new DependantsError(5);
+    });
+    const onDeleted = vi.fn();
+    renderWithProviders(<DeleteRecordDialog name="Fighter" noun="option" knownDependants={{ count: 3 }} remove={remove} onClose={vi.fn()} onDeleted={onDeleted} />);
+    await user.click(screen.getByRole("button", { name: "Delete all 4" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("5 other options belong to Fighter and are deleted with it.");
+    expect(onDeleted).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Delete all 6" }));
+    await waitFor(() => expect(onDeleted).toHaveBeenCalledTimes(1));
+    expect(remove.mock.calls).toEqual([[{ cascade: true, expected: 3 }], [{ cascade: true, expected: 5 }]]);
+  });
+
+  test("a cascade refused because nothing belongs to the record any more becomes an ordinary delete", async () => {
+    const user = userEvent.setup();
+    const remove = vi.fn(async (options: { cascade: boolean; expected?: number }) => {
+      if (options.cascade) throw new DependantsError(0);
+    });
+    const onDeleted = vi.fn();
+    renderWithProviders(<DeleteRecordDialog name="Fighter" noun="option" knownDependants={{ count: 1 }} remove={remove} onClose={vi.fn()} onDeleted={onDeleted} />);
+    await user.click(screen.getByRole("button", { name: "Delete all 2" }));
+    await user.click(await screen.findByRole("button", { name: "Delete option" }));
+    await waitFor(() => expect(onDeleted).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(remove.mock.calls).toEqual([[{ cascade: true, expected: 1 }], [{ cascade: false }]]);
   });
 
   test("dependants that may sit deeper say at least, and without any the first screen stays as before", async () => {

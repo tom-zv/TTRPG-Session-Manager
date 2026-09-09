@@ -24,7 +24,7 @@ export type ProvenanceAdapter = {
   /** Each action is given only where the family offers it; a dialog without its action renders nothing. */
   reset?: () => Promise<unknown>;
   duplicate?: (input: DuplicateInput) => Promise<unknown>;
-  remove?: (options: { cascade: boolean }) => Promise<void>;
+  remove?: (options: { cascade: boolean; expected?: number }) => Promise<void>;
   /** What else the delete changes (a family's specifics, creatures that name a spell). */
   deleteNote?: React.ReactNode;
   /** The delete note is still loading: the delete waits for it. */

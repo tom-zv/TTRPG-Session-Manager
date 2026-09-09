@@ -164,7 +164,11 @@ function HideShowButton({ catalog, id, hidden, name, kind }: {
     { parentId: id, kind: featureKind, limit: CHILD_PAGE },
     { enabled: hidden && featureKind !== undefined },
   );
-  const hiddenFeatures = hidden && featureKind ? (children.data?.rows ?? []).filter(row => row.placement?.hidden) : [];
+  const readsFeatures = hidden && featureKind !== undefined;
+  const hiddenFeatures = readsFeatures ? (children.data?.rows ?? []).filter(row => row.placement?.hidden) : [];
+  // Until the read answers, Show cannot tell whether to ask; if it failed, Show works on the option alone and says so.
+  const featuresLoading = readsFeatures && children.status === "loading";
+  const featuresUnchecked = readsFeatures && children.status === "error";
 
   const run = async (alsoFeatures: boolean) => {
     setAsking(false);
@@ -183,21 +187,21 @@ function HideShowButton({ catalog, id, hidden, name, kind }: {
         if (result.kind !== "ok") notShown.push(feature.name);
       }
       if (notShown.length > 0) setError(`${name} is shown, but these features were not: ${notShown.join(", ")}.`);
-    }
+    } else if (featuresUnchecked) setError(`${name} is shown, but its hidden features could not be checked.`);
     setPending(false);
   };
 
   return (
     <>
-      <Button size="sm" loading={pending} onClick={() => (hiddenFeatures.length > 0 ? setAsking(true) : void run(false))}>
+      <Button size="sm" loading={pending || featuresLoading} onClick={() => (hiddenFeatures.length > 0 ? setAsking(true) : void run(false))}>
         {hidden ? `Show ${name}` : `Hide ${name}`}
       </Button>
       {error && <p className={styles.error} role="alert">{error}</p>}
       {asking && (
         <Dialog isOpen onClose={() => setAsking(false)} title={`Show ${name}`}>
-          <p>Also show its {hiddenFeatures.length} hidden {hiddenFeatures.length === 1 ? "feature" : "features"}?</p>
+          <p>{hiddenFeatures.length === 1 ? "Also show its 1 hidden feature?" : `Also show its ${hiddenFeatures.length} hidden features?`}</p>
           <div className={styles.actions}>
-            <Button variant="primary" onClick={() => void run(true)}>Show with its features</Button>
+            <Button variant="primary" onClick={() => void run(true)}>{hiddenFeatures.length === 1 ? "Show with its feature" : "Show with its features"}</Button>
             <Button onClick={() => void run(false)}>Show only {name}</Button>
             <Button onClick={() => setAsking(false)}>Cancel</Button>
           </div>
@@ -253,7 +257,7 @@ function OptionLifecycleMenu({ catalog, detail, onOpen, onGone, onReset, dirty =
             loadOfficial: () => lifecycle.official(detail.id),
             reset: () => lifecycle.reset(detail.id),
             duplicate: input => lifecycle.duplicate(detail.id, input),
-            remove: ({ cascade }) => lifecycle.remove(detail.id, cascade),
+            remove: ({ cascade, expected }) => lifecycle.remove(detail.id, cascade, expected),
             deleteWaiting: children.status === "loading" && overlay === "delete",
             deleteDependants,
           }}
