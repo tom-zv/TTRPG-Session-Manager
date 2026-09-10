@@ -354,6 +354,43 @@ describe("campaign statistics", () => {
     await campaignStatsOf(agent, player, campaignId).expect(404);
     await campaignStatsOf(agent, gm, campaignId).expect(404);
   });
+  test("a combatant still hidden when combat ended stays secret from players, not from the GM", async () => {
+    const { agent, gm, player, campaignId } = await setup();
+    const ambush = await createEncounter(gm, campaignId, "Ambush");
+    const later = await createEncounter(gm, campaignId, "Later");
+    // Aria (0) fights the Lurker (1, added hidden and never revealed) and a goblin (2). In the later
+    // fight instance 1 is a visible wolf: hiding is per encounter.
+    await setPhase(ambush, "ended", 2, [encounterEntity(0), encounterEntity(1, { hidden: true }), encounterEntity(2)]);
+    await setPhase(later, "ended", 1, [encounterEntity(0), encounterEntity(1)]);
+    await combatEventsModel.insertEvents([
+      goblinHit(ambush, campaignId, 5, { source_name: "Lurker" }),
+      hit(ambush, campaignId, { target_name: "Lurker" }),
+      goblinHit(ambush, campaignId, 2, { source_instance_id: 2 }),
+      goblinHit(later, campaignId, 3, { source_name: "Wolf" }),
+    ]);
+
+    const seen = (await statsOf(agent, player, ambush).expect(200)).body as EncounterCombatStats;
+    expect(JSON.stringify(seen)).not.toContain("Lurker");
+    expect(seen.events).toHaveLength(2);
+    expect(combatant(seen, "Aria")).toMatchObject({ damageTaken: 7, damageDealt: 0 });
+    expect(combatant(seen, "Goblin")).toMatchObject({ damageDealt: 2 });
+    expect(seen.attribution).toMatchObject({ totalDamageEvents: 2, attributedDamageEvents: 1 });
+
+    const gmSeen = (await statsOf(agent, gm, ambush).expect(200)).body as EncounterCombatStats;
+    expect(gmSeen.events).toHaveLength(3);
+    expect(combatant(gmSeen, "Lurker")).toMatchObject({ damageDealt: 5, damageTaken: 7 });
+    expect(combatant(gmSeen, "Aria")).toMatchObject({ damageTaken: 7, damageDealt: 7 });
+
+    const campaign = (await campaignStatsOf(agent, player, campaignId).expect(200)).body as CampaignCombatStats;
+    expect(JSON.stringify(campaign)).not.toContain("Lurker");
+    expect(campaign.partyStats).toMatchObject([{ name: "Aria", damageTaken: 10, damageDealt: 0 }]);
+    expect(campaign.enemySummary.topThreats.map((row) => row.name)).toEqual(["Wolf", "Goblin"]);
+    expect(campaign.attribution).toMatchObject({ totalDamageEvents: 3, attributedDamageEvents: 2 });
+
+    const gmCampaign = (await campaignStatsOf(agent, gm, campaignId).expect(200)).body as CampaignCombatStats;
+    expect(gmCampaign.enemySummary.topThreats.map((row) => row.name)).toEqual(["Lurker", "Wolf", "Goblin"]);
+  });
+
   test("a character whose role changed counts on the side recorded for each contribution", async () => {
     const { agent, gm, player, campaignId } = await setup();
     const aria = await createEntity(agent, gm, `Aria ${randomUUID().slice(0, 6)}`, "pc");

@@ -227,6 +227,39 @@ export async function listCampaignStatsEncounters(
   }));
 }
 
+/** A combatant marked hidden in its encounter's stored state. */
+export interface HiddenInstanceDbRow {
+  encounter_id: number;
+  instance_id: number;
+}
+
+/**
+ * The combatants still hidden in the campaign's encounters counted by `listByCampaignId` with the
+ * same options. A combatant with no hidden flag in an old snapshot is visible, as the state's
+ * normalization reads it.
+ */
+export async function listHiddenInstances(
+  campaignId: number,
+  options: { includeRunning?: boolean } = {},
+  executor: SqlExecutor = dnd5ePool,
+): Promise<HiddenInstanceDbRow[]> {
+  const phases = options.includeRunning ? ["ended", "running"] : ["ended"];
+  const [rows] = await executor.execute<RowDataPacket[]>(
+    `SELECT es.encounter_id, jt.instance_id
+     FROM core.encounters e
+     JOIN dnd5e.encounter_snapshots es ON es.encounter_id = e.id
+     JOIN JSON_TABLE(es.snapshot, '$.entityStates[*]' COLUMNS (
+       instance_id INT PATH '$.instanceId',
+       hidden JSON PATH '$.hidden'
+     )) jt
+     WHERE e.campaign_id = ?
+       AND ${PHASE_SQL} IN (${phases.map(() => "?").join(", ")})
+       AND jt.hidden = CAST('true' AS JSON)`,
+    [campaignId, ...phases],
+  );
+  return rows.map((row) => ({ encounter_id: Number(row.encounter_id), instance_id: Number(row.instance_id) }));
+}
+
 /**
  * Runs reads on one connection that all see the same committed state, so a phase and the events
  * read beside it cannot come from either side of a concurrent reset, restart or correction.
@@ -298,6 +331,7 @@ export default {
   listByEncounterId,
   listByCampaignId,
   listCampaignStatsEncounters,
+  listHiddenInstances,
   withConsistentRead,
   findByIdInEncounter,
   updateEvent,

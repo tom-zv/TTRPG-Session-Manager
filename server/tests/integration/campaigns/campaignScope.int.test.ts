@@ -50,7 +50,6 @@ test("a GM builds two rosters and each campaign lists only its own encounters", 
 
   expect(await summaryNames(agent, gm.token, a)).toEqual([`${a}:Ambush at the ford`]);
   expect(await summaryNames(agent, gm.token, b)).toEqual([`${b}:Wreck of the Gull`]);
-  expect(await summaryNames(agent, both.token, b)).toEqual([`${b}:Wreck of the Gull`]);
 
   // A direct read names the selected campaign; an encounter of another campaign is not found.
   const direct = await asToken(agent.get(`/api/dnd5e/encounters/${inA}/details?campaignId=${a}`), gm.token).expect(200);
@@ -58,15 +57,20 @@ test("a GM builds two rosters and each campaign lists only its own encounters", 
   await asToken(agent.get(`/api/dnd5e/encounters/${inA}/details?campaignId=${b}`), gm.token).expect(404);
   await asToken(agent.get(`/api/dnd5e/encounters/${inB}/details`), gm.token).expect(400);
 
-  // A player outside a campaign cannot read it, even by encounter ID.
-  await asToken(agent.get(`/api/dnd5e/encounters/summaries?campaignId=${a}`), onlyB.token).expect(404);
-  await asToken(agent.get(`/api/dnd5e/encounters/${inA}/details?campaignId=${a}`), onlyB.token).expect(404);
   await asToken(agent.get(`/api/dnd5e/encounters/summaries`), gm.token).expect(400);
 
+  // The summaries and details carry unstarted encounters and GM notes: a player is refused even in
+  // their own campaign, and outside it.
+  await asToken(agent.get(`/api/dnd5e/encounters/summaries?campaignId=${b}`), both.token).expect(403);
+  await asToken(agent.get(`/api/dnd5e/encounters/${inB}/details?campaignId=${b}`), both.token).expect(403);
+  await asToken(agent.get(`/api/dnd5e/encounters/summaries?campaignId=${a}`), onlyB.token).expect(403);
+  await asToken(agent.get(`/api/dnd5e/encounters/${inA}/details?campaignId=${a}`), onlyB.token).expect(403);
+
   // Removing a member applies to their next request.
+  await asToken(agent.get(`/api/campaigns/${b}/current-encounter`), both.token).expect(200);
   await asToken(agent.delete(`/api/campaigns/${b}/members/${both.user.id}`), gm.token).expect(204);
   expect(await listed(both.token)).toEqual([a]);
-  await asToken(agent.get(`/api/dnd5e/encounters/summaries?campaignId=${b}`), both.token).expect(404);
+  await asToken(agent.get(`/api/campaigns/${b}/current-encounter`), both.token).expect(404);
   await asToken(agent.delete(`/api/campaigns/${b}/members/${both.user.id}`), gm.token).expect(404);
 });
 

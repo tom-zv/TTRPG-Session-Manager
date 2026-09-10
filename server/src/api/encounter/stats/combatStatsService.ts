@@ -95,11 +95,30 @@ async function requireEncounter(user: StatsUser, system: SystemType, encounterId
   return encounter;
 }
 
+const hiddenKey = (encounterId: number, instanceId: number) => `${encounterId}:${instanceId}`;
+
+/**
+ * A player's events, with the combatants still hidden in their encounter kept secret: a hit from
+ * one reads as unattributed (`unknown`), and an event that targets one is left out, so a visible
+ * combatant's damage taken stays whole. A combatant the GM removed before the end has no hidden
+ * flag left, so it keeps its name. `hidden` holds `hiddenKey` values.
+ */
+function withoutHiddenCombatants(events: CombatEventRecord[], hidden: ReadonlySet<string>): CombatEventRecord[] {
+  if (hidden.size === 0) return events;
+  return events
+    .filter((event) => !hidden.has(hiddenKey(event.encounterId, event.targetInstanceId)))
+    .map((event): CombatEventRecord => event.sourceKind === "combatant" && event.sourceInstanceId !== null &&
+      hidden.has(hiddenKey(event.encounterId, event.sourceInstanceId))
+      ? { ...event, sourceKind: "unknown", sourceInstanceId: null, sourceEntityId: null, sourceName: null, sourceRole: null }
+      : event);
+}
+
 /**
  * An encounter's statistics and log. GMs read them in any phase, voided events included so they can
- * be restored. Players read them only once combat has ended, without voided events. The access
- * check, the phase check and the event read run in the encounter's request queue, so a reset and
- * restart cannot slip running events past a player's ended check.
+ * be restored. Players read them only once combat has ended, without voided events and without
+ * naming a combatant that is still hidden (`withoutHiddenCombatants`). The access check, the phase
+ * check and the event read run in the encounter's request queue, so a reset and restart cannot slip
+ * running events past a player's ended check.
  */
 async function getEncounterStats(user: StatsUser, system: SystemType, encounterId: number): Promise<EncounterCombatStats> {
   return encounterRequestQueue.enqueue(encounterId, async () => {
@@ -108,8 +127,11 @@ async function getEncounterStats(user: StatsUser, system: SystemType, encounterI
     if (!snapshot) throw new NotFoundError(ENCOUNTER_NOT_FOUND);
     if (!user.is_gm && snapshot.phase !== "ended") throw new HttpError(403, STATS_AFTER_COMBAT);
 
-    const events = (await combatEventsModel.listByEncounterId(encounterId, { includeVoided: Boolean(user.is_gm) }))
+    const recorded = (await combatEventsModel.listByEncounterId(encounterId, { includeVoided: Boolean(user.is_gm) }))
       .map(toCombatEventRecord);
+    const events = user.is_gm ? recorded : withoutHiddenCombatants(recorded, new Set(
+      snapshot.entityStates.filter((state) => state.hidden).map((state) => hiddenKey(encounterId, state.instanceId)),
+    ));
     const combatants = aggregateCombatEvents(events, "encounter");
 
     return {
@@ -175,7 +197,8 @@ async function updateCombatEvent(
 
 /**
  * Campaign-wide statistics from encounters whose combat has ended. A GM may add running encounters;
- * a player asking for them is refused. Encounters and events are read from one consistent view.
+ * a player asking for them is refused. Encounters, events and, for a player, the combatants still
+ * hidden are read from one consistent view.
  */
 async function getCampaignStats(
   user: StatsUser,
@@ -190,12 +213,16 @@ async function getCampaignStats(
   const campaign = await campaignModel.getCampaignById(campaignId);
   if (!campaign) throw new NotFoundError("Campaign not found");
 
-  const { encounters, rows } = await combatEventsModel.withConsistentRead(async (executor) => ({
+  const { encounters, rows, hiddenRows } = await combatEventsModel.withConsistentRead(async (executor) => ({
     encounters: await combatEventsModel.listCampaignStatsEncounters(campaignId, { includeRunning }, executor),
     rows: await combatEventsModel.listByCampaignId(campaignId, { includeRunning }, executor),
+    hiddenRows: user.is_gm ? [] : await combatEventsModel.listHiddenInstances(campaignId, { includeRunning }, executor),
   }));
 
-  const events = rows.map(toCombatEventRecord);
+  const events = withoutHiddenCombatants(
+    rows.map(toCombatEventRecord),
+    new Set(hiddenRows.map((row) => hiddenKey(row.encounter_id, row.instance_id))),
+  );
   const party = aggregateCombatEvents(events, "campaign", PARTY);
   const enemies = aggregateCombatEvents(events, "campaign", ENEMIES);
   const enemyTotals = sideTotals(enemies);

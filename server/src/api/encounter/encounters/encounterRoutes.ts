@@ -6,19 +6,20 @@ import { userAuth, requireGm } from "src/middleware/userAuth.js";
 const router = express.Router({ mergeParams: true });
 
 // Base route - /api/:system/encounters
-// Every route needs a signed-in user; changes need a GM. Every encounter belongs to one campaign.
-// Reads name the campaign and need access to it (any GM, or a member); an encounter of another
-// campaign answers 404 like a missing one.
+// Every route needs a signed-in user. Every encounter belongs to one campaign; an encounter of
+// another campaign answers 404 like a missing one. Changes, the summaries and the details are GM
+// only: they include unstarted encounters and GM notes. Players read encounters through
+// /api/campaigns/:id/current-encounter and /encounter-history, and the board through its socket.
 router.use(userAuth());
 
 // POST /encounters - Insert a new encounter (body: { campaignId, data })
 router.post("/", requireGm, encounterController.insertEncounter);
 
-// GET /encounters/summaries?campaignId= - Summaries of one campaign's encounters
-router.get("/summaries", encounterController.getAllEncounterSummaries)
+// GET /encounters/summaries?campaignId= - Summaries of one campaign's encounters (GM)
+router.get("/summaries", requireGm, encounterController.getAllEncounterSummaries);
 
-// GET /encounters/:id/details?campaignId= - One encounter of that campaign
-router.get("/:id/details", encounterController.getEncounterDetails);
+// GET /encounters/:id/details?campaignId= - One encounter of that campaign (GM)
+router.get("/:id/details", requireGm, encounterController.getEncounterDetails);
 
 // GET /encounters/:encounterId/stats - EncounterCombatStats. A GM in any phase (voided events
 // included); a player of the campaign only once combat has ended (403 before).
