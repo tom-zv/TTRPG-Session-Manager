@@ -129,6 +129,22 @@ export function classTable(source: ClassTableSource, entryLevel?: number): Class
 }
 
 /**
+ * The first level with spell slots when the GM's typed prepared or known table gives an earlier level
+ * spells and that level has no slots at all (a half or third caster's first levels without "Slots from
+ * level 1"); none otherwise. A count from a formula is the rules' own and is left alone. `byToggle`
+ * says whether the round-up toggle would give those levels slots: only a half or third progression
+ * reads its own slots from it.
+ */
+export function slotlessPreparedLevel(table: ClassTable, spellcasting: PcCatalogSpellcasting | undefined): { level: number; byToggle: boolean } | undefined {
+  if (!spellcasting?.countByLevel) return undefined;
+  const hasSlots = (row: ClassTableRow) => row.slots.some(count => count > 0) || (row.pact?.slots ?? 0) > 0;
+  const firstSlots = table.rows.find(hasSlots);
+  if (!firstSlots) return undefined;
+  const stranded = table.rows.some(row => row.level < firstSlots.level && (row.spells ?? 0) > 0 && !hasSlots(row));
+  return stranded ? { level: firstSlots.level, byToggle: spellcasting.progression === "half" || spellcasting.progression === "third" } : undefined;
+}
+
+/**
  * Puts one progression link (`moved`, or none) among the others at `at` in progression order, in
  * the array places progression links held. Links of other relations keep their places.
  */

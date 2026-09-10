@@ -7,7 +7,7 @@ import { CATALOG_KIND_LABELS } from "../../pcSheet/features/buildChanges.js";
 import { OptionPicker } from "../../pcSheet/features/OptionAuthoringForm.js";
 import { fail } from "../../sheetEditor/fieldSpec.js";
 import { LiveSpecField, LiveToggle } from "../../sheetEditor/live/LiveField.js";
-import { addFeature, classTable, moveFeature, PREVIEW_MODIFIER, removeFeature, stepFeature, type ClassTableColumns, type ClassTableFeature, type ClassTableRow } from "./classTableModel.js";
+import { addFeature, classTable, moveFeature, PREVIEW_MODIFIER, removeFeature, slotlessPreparedLevel, stepFeature, type ClassTableColumns, type ClassTableFeature, type ClassTableRow } from "./classTableModel.js";
 import { InlineFeatureForm, type NewFeature } from "./InlineFeatureForm.js";
 import { parseWhole, referenceLens, withField, type OptionField } from "./model/optionFields.js";
 import { TABLE_LEVELS } from "./model/progressionTable.js";
@@ -173,9 +173,15 @@ export function ClassTable({ featureKind, entryLevel, parentName, inline, unsave
 
   const subclassNote = draft.kind !== "subclass" || parentName === undefined ? undefined
     : entryLevel === undefined ? `${parentName} has no subclass level set.` : `${parentName} chooses its subclass at level ${entryLevel}.`;
+  const slotsFrom = slotlessPreparedLevel(table, draft.spellcasting);
   return (
     <div className={styles.root} role="group" aria-label="Features by level">
       {subclassNote && <p className={styles.hint}>{subclassNote}</p>}
+      {slotsFrom !== undefined && (
+        <p className={styles.hint}>
+          No slots until level {slotsFrom.level}. {slotsFrom.byToggle ? 'Turn on "Slots from level 1", or start' : "Start"} the {columns.spells?.toLowerCase()} table at level {slotsFrom.level}.
+        </p>
+      )}
       <div className={styles.scroll}>
         <table className={styles.table}>
           <caption className={styles.hint}>

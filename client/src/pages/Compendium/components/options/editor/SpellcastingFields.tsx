@@ -109,8 +109,17 @@ export function SpellcastingFields() {
         <>
           {(["half", "third", "custom"].includes(casting.progression) || casting.roundUp !== undefined) && (
             <Line label="Multiclass">
-              <LiveToggle id="spellcasting.roundUp" label="Round the caster level up" text="round up" pressed={casting.roundUp === true}
-                onToggle={on => change(withField(casting, "roundUp", on || undefined))} />
+              {/* Only a half or third progression reads its own slots from this; a custom one has its slot table. */}
+              {casting.progression === "half" || casting.progression === "third" ? (
+                <>
+                  <LiveToggle id="spellcasting.roundUp" label="Slots from level 1 (2024 half casters)" text="slots from level 1" pressed={casting.roundUp === true}
+                    onToggle={on => change(withField(casting, "roundUp", on || undefined))} />
+                  <span className={styles.hint}>Rounds the caster level up instead of down, so slots start at level 1.</span>
+                </>
+              ) : (
+                <LiveToggle id="spellcasting.roundUp" label="Round the caster level up" text="round up" pressed={casting.roundUp === true}
+                  onToggle={on => change(withField(casting, "roundUp", on || undefined))} />
+              )}
               {(casting.progression === "custom" || casting.multiclassWeight !== undefined) && (
                 <span className={styles.pair}>each level counts as <LiveSpecField spec={WEIGHT} /> of a full caster level</span>
               )}

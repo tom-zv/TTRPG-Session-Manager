@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
-import type { PcCatalogReferenceInput } from "shared/DTO/pcCatalog/types.js";
-import { addFeature, classTable, moveFeature, removeFeature, stepFeature } from "./classTableModel.js";
+import type { PcCatalogReferenceInput, PcCatalogSpellcasting } from "shared/DTO/pcCatalog/types.js";
+import { addFeature, classTable, moveFeature, removeFeature, slotlessPreparedLevel, stepFeature } from "./classTableModel.js";
 import { runeWarden } from "./model/optionDraft.fixtures.js";
 import { inputToDraft } from "./model/optionDraft.js";
 import { referenceKeys } from "./model/optionFields.js";
@@ -43,6 +43,20 @@ describe("Class table", () => {
     expect(table.rows.slice(0, 5).map(row => row.slots)).toEqual([[], [2], [3], [3], [4, 2]]);
     expect(table.columns).toMatchObject({ cantrips: false, spells: "Prepared", slotLevels: 5 });
     expect(table.rows.map(row => row.resources[0]).slice(0, 4)).toEqual([2, 4, 6, 8]);
+  });
+
+  test("prepared spells before the first slots are reported with the level slots start at", () => {
+    const spellcasting: PcCatalogSpellcasting = { ability: "wis", progression: "half", preparation: "prepared", countByLevel: [2, 3] };
+    const hint = (casting: PcCatalogSpellcasting) => slotlessPreparedLevel(classTable({ ...warden(), spellcasting: casting }), casting);
+    expect(hint(spellcasting)).toEqual({ level: 2, byToggle: true });
+    expect(hint({ ...spellcasting, progression: "third" })).toEqual({ level: 3, byToggle: true });
+    expect(hint({ ...spellcasting, roundUp: true })).toBeUndefined();
+    expect(hint({ ...spellcasting, progression: "full" })).toBeUndefined();
+    expect(hint({ ability: "wis", progression: "half", preparation: "none" })).toBeUndefined();
+    // The prepared table starting at level 2 leaves nothing stranded.
+    expect(hint({ ...spellcasting, countByLevel: [0, 3] })).toBeUndefined();
+    // A formula count is the rules' own (an imported 2014 Paladin): nothing the GM typed is stranded.
+    expect(hint({ ability: "wis", progression: "half", preparation: "prepared", countFormula: { ability: "wis", levelFactor: 0.5 } })).toBeUndefined();
   });
 
   test("a subclass marks the parent class's subclass level and no other", () => {
