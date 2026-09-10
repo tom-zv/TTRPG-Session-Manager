@@ -33,6 +33,9 @@ const testConfig: DatabaseConfig = {
   allowPublicKeyRetrieval: true,
 };
 
+// Declared before run() below: the functions are hoisted, a const is not.
+const execFileAsync = promisify(execFile);
+
 try {
   await run(options, dbConfig);
 } catch (error) {
@@ -193,8 +196,6 @@ async function ensureDevUser(options: DbOptions): Promise<void> {
     await Promise.all([audioPool.end(), corePool.end(), dnd5ePool.end()]);
   }
 }
-
-const execFileAsync = promisify(execFile);
 
 /** Dumps each schema to server/db/backups/<schema>-backup-<timestamp>.sql. Returns the files. */
 async function backup(connection: mysql.Connection, config: DatabaseConfig, schemas: readonly Schema[]): Promise<string[]> {
