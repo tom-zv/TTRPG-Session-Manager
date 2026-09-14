@@ -433,6 +433,7 @@ export function validatePcBuild(build: PcBuild): PcFieldIssue[] {
   const poolIds = new Set(buildPools(build).pools.map(pool => pool.id));
   for (const feature of build.features) {
     if (feature.poolIds?.some(id => !poolIds.has(id))) issue("features.poolIds", "A feature refers to an unavailable pool.");
+    if (feature.classId !== undefined && !classes.has(feature.classId)) issue("features.classId", "Unknown class.");
   }
   for (const source of build.spellSources) {
     if (source.classId !== undefined && !classes.has(source.classId)) issue("spellSources.classId", "Unknown class.");

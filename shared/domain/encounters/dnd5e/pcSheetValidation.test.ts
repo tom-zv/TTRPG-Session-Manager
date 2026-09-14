@@ -46,6 +46,12 @@ describe("PC sheet write decoding", () => {
     expect(validatePcBuildSave(body)).toEqual({ ok: true, value: body });
   });
 
+  test("decodes the class a feature was acquired through", () => {
+    const features = [{ id: "asi-4", name: "Ability Score Improvement", source: { name: "Ability Score Improvement", catalogId: 20 }, category: "class", classId: "wizard", choices: [], paragraphs: [] }];
+    const body = { ...save, build: { ...build, features } };
+    expect(validatePcBuildSave(body)).toEqual({ ok: true, value: body });
+  });
+
   test("decodes confirmed acquire-plan lines beside the build", () => {
     const acquire = [{ optionId: 12, classId: "wizard", classLevel: 1, keys: ["12:classRules:class"],
       selections: [{ key: "skills", selections: [{ key: "arcana", label: "Arcana" }] }] }];

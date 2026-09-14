@@ -157,6 +157,7 @@ const feature = object<PcFeature>({
   id: featureId, name: label, source: origin, category: choices("class", "subclass", "species", "background", "feat", "item", "other"),
   level: optional(integer(1, PC_LIMITS.level)),
   acquiredAtLevel: optional(integer(1, PC_LIMITS.level)),
+  classId: optional(id),
   combatManeuver: optional(flag),
   choices: featureChoices,
   timing: optional(timing), actionLabel: optional(shortText), paragraphs, sourceParagraphs: optional(paragraphs), poolIds: optional(list(poolId)), pinned: optional(flag),

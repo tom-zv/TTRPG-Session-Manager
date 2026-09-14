@@ -125,6 +125,109 @@ describe("a class's acquire plan", () => {
   });
 });
 
+describe("a feature one option gives at several class levels, such as Ability Score Improvement", () => {
+  const improvement = option(20, "classFeature", "Ability Score Improvement");
+  const fighter = option(21, "class", "Fighter", { references: [4, 6, 8].map(level => gains(level, improvement)) });
+  const FIGHTER = "fighter" as PcClassId;
+  const atLevel = (level: number, build = withClass()): PcBuild =>
+    ({ ...build, classes: [classOf({ id: FIGHTER, origin: { name: "Fighter", catalogId: 21 }, level })] });
+  const levelUp = (build: PcBuild) => {
+    const input = { build, entity, classId: FIGHTER, characterLevel: build.classes[0].level };
+    const lines = resolveAcquirePlan(fighter, input).lines.filter(line => line.kind === "feature");
+    let next = build.features.length;
+    const applied = applyAcquireLines(fighter, input, lines, { options: new Map([[improvement.id, improvement]]), spells: new Map(), newId: prefix => `${prefix}-${next += 1}` });
+    return { added: lines.filter(line => !line.alreadyPresent).map(line => line.key), build: applied.build };
+  };
+
+  test("a single class gains it once at each of its levels, and a level-up adds only the copy of the new level", () => {
+    const first = levelUp(atLevel(4));
+    expect(first.added).toEqual(["21:feature:20"]);
+    expect(first.build.features.map(feature => [feature.source.catalogId, feature.level])).toEqual([[20, 4]]);
+    const later = levelUp(atLevel(8, first.build));
+    expect(later.added).toEqual(["21:feature:20.2", "21:feature:20.3"]);
+    expect(later.build.features.map(feature => feature.level)).toEqual([4, 6, 8]);
+    expect(validatePcBuild(later.build)).toEqual([]);
+    expect(levelUp(atLevel(12, later.build)).added).toEqual([]);
+  });
+
+  describe("held by several classes", () => {
+    const wizard = option(22, "class", "Wizard", { references: [4, 8].map(level => gains(level, improvement)) });
+    const WIZARD = "wizard" as PcClassId;
+    const multiclass = (fighterLevel: number, wizardLevel: number, features: PcFeature[] = []): PcBuild => ({
+      ...initialPcBuild(entity), features,
+      classes: [
+        classOf({ id: FIGHTER, origin: { name: "Fighter", catalogId: 21 }, level: fighterLevel }),
+        classOf({ id: WIZARD, origin: { name: "Wizard", catalogId: 22 }, level: wizardLevel }),
+      ],
+    });
+    const plan = (detail: PcCatalogOptionDetail, classId: PcClassId, build: PcBuild) => {
+      const input = { build, entity, classId, characterLevel: build.classes.reduce((sum, entry) => sum + entry.level, 0) };
+      const lines = resolveAcquirePlan(detail, input).lines.filter(line => line.kind === "feature");
+      let next = build.features.length;
+      const applied = applyAcquireLines(detail, input, lines, { options: new Map([[improvement.id, improvement]]), spells: new Map(), newId: prefix => `${prefix}-${next += 1}` });
+      return { added: lines.filter(line => !line.alreadyPresent).map(line => line.key), build: applied.build };
+    };
+    const held = (build: PcBuild) => build.features.map(feature => [feature.source.catalogId, feature.level, feature.classId]);
+    const unlinked = (id: string, level: number): PcFeature => ({
+      id: id as PcFeatureId, name: improvement.name, source: { name: improvement.name, catalogId: improvement.id }, category: "class", level, choices: [], paragraphs: [],
+    });
+
+    test("a Fighter 4 / Wizard 4 is offered each class's own copy, and neither class is offered one it holds", () => {
+      const fighterFirst = plan(fighter, FIGHTER, multiclass(4, 4));
+      expect(fighterFirst.added).toEqual(["21:feature:20"]);
+      const both = plan(wizard, WIZARD, fighterFirst.build);
+      expect(both.added).toEqual(["22:feature:20"]);
+      expect(held(both.build)).toEqual([[20, 4, FIGHTER], [20, 4, WIZARD]]);
+      expect(plan(fighter, FIGHTER, both.build).added).toEqual([]);
+      expect(plan(wizard, WIZARD, both.build).added).toEqual([]);
+      expect(validatePcBuild(both.build)).toEqual([]);
+
+      const later = plan(wizard, WIZARD, { ...both.build, classes: both.build.classes.map(entry => entry.id === WIZARD ? { ...entry, level: 8 } : entry) });
+      expect(later.added).toEqual(["22:feature:20.2"]);
+      expect(held(later.build).at(-1)).toEqual([20, 8, WIZARD]);
+    });
+
+    test("a subclass plan links its features to its class", () => {
+      const champion = option(23, "subclass", "Champion", { references: [gains(4, improvement)] });
+      const build = multiclass(4, 4);
+      const withSubclass = { ...build, classes: build.classes.map(entry => entry.id === FIGHTER ? { ...entry, subclass: { name: "Champion", catalogId: 23 } } : entry) };
+      expect(held(plan(champion, FIGHTER, withSubclass).build)).toEqual([[20, 4, FIGHTER]]);
+    });
+
+    test("an unlinked copy from a build saved before class links counts for every class, so it is never offered twice", () => {
+      const legacy = multiclass(4, 4, [unlinked("feature-old", 4)]);
+      expect(plan(fighter, FIGHTER, legacy).added).toEqual([]);
+      expect(plan(wizard, WIZARD, legacy).added).toEqual([]);
+      const fighterSix = { ...legacy, classes: legacy.classes.map(entry => entry.id === FIGHTER ? { ...entry, level: 6 } : entry) };
+      expect(plan(fighter, FIGHTER, fighterSix).added).toEqual(["21:feature:20.2"]);
+      expect(calculatePcSheet(entity, legacy, initialPcPlayState())).toEqual(calculatePcSheet(entity, {
+        ...legacy, features: legacy.features.map(feature => ({ ...feature, classId: WIZARD })),
+      }, initialPcPlayState()));
+    });
+
+    test("removing a class leaves its copies without the link, and the remaining class keeps its own", () => {
+      const both = plan(wizard, WIZARD, plan(fighter, FIGHTER, multiclass(4, 4)).build).build;
+      const after = detachRemovedClasses(both, { ...both, classes: both.classes.filter(entry => entry.id !== WIZARD) }, entity);
+      expect(held(after)).toEqual([[20, 4, FIGHTER], [20, 4, undefined]]);
+      expect(after.features[1]).not.toHaveProperty("classId");
+      expect(validatePcBuild(after)).toEqual([]);
+    });
+
+    test("refreshing a copy keeps its class link", () => {
+      const both = plan(wizard, WIZARD, plan(fighter, FIGHTER, multiclass(4, 4)).build).build;
+      const wizardCopy = both.features[1];
+      const refreshed = refreshPcOrigin(both, `feature:${wizardCopy.id}`, { ...improvement, revision: 2, sections: [{ text: "New rules." }] })!;
+      expect(refreshed.features[1]).toMatchObject({ classId: WIZARD, paragraphs: ["New rules."], source: { catalogRevision: 2 } });
+    });
+
+    test("a class link must name one of the character's classes", () => {
+      const build = multiclass(4, 4, [{ ...unlinked("feature-old", 4), classId: "rogue" as PcClassId }]);
+      expect(validatePcBuild(build)).toEqual([{ field: "features.classId", message: "Unknown class." }]);
+      expect(validatePcBuild({ ...build, features: [{ ...build.features[0], classId: WIZARD }] })).toEqual([]);
+    });
+  });
+});
+
 describe("other options", () => {
   test("a species raises scores once, only when ticked, and sets its speed and senses", () => {
     const dwarf = option(30, "species", "Hill Dwarf", {

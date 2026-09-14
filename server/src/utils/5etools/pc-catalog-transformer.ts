@@ -78,18 +78,31 @@ interface Identity {
   key: string;
   source: string;
   name: string;
+  /** The level in the record or reference. A shared class feature has none of its own. */
   level?: number;
+  /** One option for the feature of every class in the source (SHARED_CLASS_FEATURES). */
+  shared?: true;
 }
 
 interface InputRow {
   identity: Identity;
   raw: UpstreamRecord;
   parent?: Identity;
+  /** A shared class feature's printing: the class it was printed for, which is not its parent. */
+  owner?: Identity;
+  /** A merged shared class feature: the classes of all its printings. */
+  owners?: Identity[];
   base?: InputRow;
   normalized: UpstreamRecord;
 }
 
 const CLASS_KINDS = ["class", "subclass", "classFeature", "subclassFeature"] as const;
+/**
+ * Class features that every class prints per level with the same rules. Each source's printings
+ * become one option with no parent and no level, which the classes reference at each level they
+ * gain it. Other repeated features (Epic Boon, Extra Attack) keep one option per class and level.
+ */
+const SHARED_CLASS_FEATURES: ReadonlySet<string> = new Set(["ability score improvement"]);
 const KIND_BY_TAG: ReadonlyMap<string, PcCatalogKind> = new Map([
   ...PC_CATALOG_KINDS.map(kind => [kind.toLowerCase(), kind] as const),
   ["race", "species"], ["subrace", "lineage"], ["optfeature", "optionalFeature"],
@@ -132,12 +145,16 @@ function identityOf(kind: PcCatalogKind, row: UpstreamRecord, parent?: Identity)
   const subclassSource = text(row.subclassSource);
   const level = integer(row.level, 1, 20);
   let key: string | undefined;
+  let shared: true | undefined;
   switch (kind) {
     case "subclass":
       if (shortName && className && classSource) key = keyOf(kind, shortName, className, classSource, source);
       break;
     case "classFeature":
-      if (className && classSource && level) key = keyOf(kind, name, className, classSource, level, source);
+      if (SHARED_CLASS_FEATURES.has(compact(name))) {
+        key = keyOf(kind, name, source);
+        shared = true;
+      } else if (className && classSource && level) key = keyOf(kind, name, className, classSource, level, source);
       break;
     case "subclassFeature":
       if (className && classSource && subclassName && subclassSource && level) {
@@ -151,7 +168,7 @@ function identityOf(kind: PcCatalogKind, row: UpstreamRecord, parent?: Identity)
       // Feat variants use their own upstream name and source, and separately retain their parent.
       key = keyOf(kind, name, source);
   }
-  return key && key.length <= 512 ? { kind, key, source, name, level } : undefined;
+  return key && key.length <= 512 ? { kind, key, source, name, level, ...(shared ? { shared } : {}) } : undefined;
 }
 
 /** Mirrors the pinned 5etools UID field order, including the compound omitted-source defaults. */
@@ -229,7 +246,8 @@ function readRows(inputs: PcCatalogInputs, plan: PcCatalogImportPlan): InputRow[
           plan.invalid.push({ label: `${file} ${field}[${index}]`, message: "Missing or invalid option identity." });
           return;
         }
-        rows.push({ identity, raw, parent, normalized: raw });
+        if (identity.shared) rows.push({ identity, raw, owner: parent, normalized: raw });
+        else rows.push({ identity, raw, parent, normalized: raw });
       });
     }
   };
@@ -294,6 +312,48 @@ function mergeLineage(base: UpstreamRecord, lineage: UpstreamRecord): UpstreamRe
   if (lineage._versions) merged._versions = lineage._versions;
   if (!lineage.edition && compact(text(base.source) ?? "") !== compact(text(lineage.source) ?? "")) delete merged.edition;
   return merged;
+}
+
+// The class and level parts of a shared feature's printings: an "{@i 4th-level Expert feature}"
+// header, "You gain this feature again at Fighter levels 6, 8, …" and "When you reach 4th level, …".
+const PRINTING_HEADER = /^\{@i [^{}]*\bfeature\}$/i;
+const REPEAT_NOTE = /\s*You gain this feature again at [^.]*\./g;
+const LEVEL_LEAD = /^(?:When you reach|At) \d+(?:st|nd|rd|th) level(?:,? and again at (?:\d+(?:st|nd|rd|th),? (?:and )?)+level)?, /i;
+
+function classNeutralEntries(entries: unknown): unknown[] {
+  return asArray(entries).flatMap(entry => {
+    if (typeof entry !== "string") return [entry];
+    if (PRINTING_HEADER.test(entry.trim())) return [];
+    const neutral = entry.replace(REPEAT_NOTE, "").replace(LEVEL_LEAD, "").trim();
+    if (neutral === entry) return [entry];
+    return neutral ? [neutral.charAt(0).toUpperCase() + neutral.slice(1)] : [];
+  });
+}
+
+/**
+ * One option from a shared feature's printings. Its text is the most common class-neutral text among
+ * the printings of the classes the import keeps (all printings when it keeps none of them), so it
+ * does not depend on the order of the class files.
+ */
+function mergeSharedFeature(printings: InputRow[], keepsClass: (owner: Identity) => boolean): InputRow {
+  const order = (row: InputRow) => `${row.owner?.key ?? ""}|${String(row.identity.level ?? 0).padStart(2, "0")}`;
+  const sorted = [...printings].sort((a, b) => order(a).localeCompare(order(b)));
+  const kept = sorted.filter(row => !row.owner || keepsClass(row.owner));
+  const candidates = kept.length ? kept : sorted;
+  const texts = candidates.map(row => JSON.stringify(classNeutralEntries(row.normalized.entries)));
+  const counts = new Map<string, number>();
+  for (const value of texts) counts.set(value, (counts.get(value) ?? 0) + 1);
+  const best = texts.reduce((winner, value) => (counts.get(value) ?? 0) > (counts.get(winner) ?? 0) ? value : winner);
+  const chosen = candidates[texts.indexOf(best)];
+  // The class, its level and its page belong to one printing.
+  const normalized: UpstreamRecord = { ...chosen.normalized, entries: JSON.parse(best) as unknown };
+  for (const field of ["className", "classSource", "level", "page"]) delete normalized[field];
+  return {
+    identity: { ...chosen.identity, level: undefined },
+    raw: { name: chosen.identity.name, source: chosen.identity.source, printings: candidates.map(row => row.raw) },
+    owners: sorted.flatMap(row => row.owner ?? []),
+    normalized,
+  };
 }
 
 function substituteVariables(value: unknown, variables: UpstreamRecord): unknown {
@@ -1028,8 +1088,18 @@ export function buildPcCatalogImportPlan(inputs: PcCatalogInputs, filter: Source
   const index = new Map<string, InputRow>();
   const kept = new Set<string>();
   const variants = new Map<string, InputRow[]>();
+  const sharedPrintings = new Map<string, InputRow[]>();
   for (const input of expanded) {
     const { identity, base } = input;
+    // A shared feature's printings become one row, kept or excluded by its source like the first one.
+    if (identity.shared) {
+      const printings = sharedPrintings.get(identity.key);
+      if (printings) {
+        printings.push(input);
+        continue;
+      }
+      sharedPrintings.set(identity.key, [input]);
+    }
     const reason = filter.reject(reprintProjection(input));
     if (reason) plan.excluded.push({ label: identity.key, message: reason });
     else if (kept.has(identity.key)) {
@@ -1076,6 +1146,10 @@ export function buildPcCatalogImportPlan(inputs: PcCatalogInputs, filter: Source
     }
   }
 
+  for (const [key, printings] of sharedPrintings) {
+    index.set(key, mergeSharedFeature(printings, owner => !index.has(owner.key) || kept.has(owner.key)));
+  }
+
   for (const key of kept) {
     const input = index.get(key);
     if (!input || firstInvalid.has(key)) continue;
@@ -1086,7 +1160,8 @@ export function buildPcCatalogImportPlan(inputs: PcCatalogInputs, filter: Source
   plan.rows = plan.rows.filter(row => !invalid.has(row.key));
 
   // Prune structural class/subclass features whose parent was excluded, unless a kept option
-  // (such as a 2024 subclass twin that reuses 2014 feature entries) still references them.
+  // (such as a 2024 subclass twin that reuses 2014 feature entries) still references them. A shared
+  // feature goes when the classes of all its printings were excluded.
   const PRUNABLE_CHILDREN = new Set<PcCatalogKind>(["classFeature", "subclassFeature"]);
   let pruned = true;
   while (pruned) {
@@ -1101,14 +1176,11 @@ export function buildPcCatalogImportPlan(inputs: PcCatalogInputs, filter: Source
     const nextRows: PcCatalogImportRow[] = [];
     for (const row of plan.rows) {
       const parentRef = row.references.find(ref => ref.relation === "parent");
-      if (
-        PRUNABLE_CHILDREN.has(row.kind)
-        && parentRef
-        && index.has(parentRef.target.key)
-        && !active.has(parentRef.target.key)
-        && !referenced.has(row.key)
-      ) {
-        plan.excluded.push({ label: row.key, message: `excluded parent ${parentRef.target.key}` });
+      const excluded = (identity: { key: string }) => index.has(identity.key) && !active.has(identity.key);
+      const owners = parentRef ? [] : index.get(row.key)?.owners ?? [];
+      const orphaned = parentRef ? excluded(parentRef.target) : owners.length > 0 && owners.every(excluded);
+      if (PRUNABLE_CHILDREN.has(row.kind) && orphaned && !referenced.has(row.key)) {
+        plan.excluded.push({ label: row.key, message: parentRef ? `excluded parent ${parentRef.target.key}` : "excluded classes" });
         pruned = true;
         continue;
       }

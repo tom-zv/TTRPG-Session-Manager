@@ -171,6 +171,9 @@ function owningClass(option: PcCatalogOptionDetail, { build, classId }: Pick<PcA
     : build.classes.find(entry => entry.origin.catalogId === parent || entry.subclass?.catalogId === parent);
 }
 
+/** A class or subclass plan links the features it adds to its class. */
+const linksFeaturesToClass = (option: PcCatalogOptionDetail) => option.kind === "class" || option.kind === "subclass";
+
 const abilityOf = (value: string | undefined): PcAbility | undefined => ABILITY_KEYS.find(key => key === value?.trim().toLowerCase().slice(0, 3));
 const signed = (amount: number) => amount >= 0 ? `+${amount}` : String(amount);
 
@@ -261,7 +264,11 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
   };
   const choices = pcAcquireChoices(option, context);
 
-  const heldCount = (id: number) => build.features.filter(feature => feature.source.catalogId === id).length;
+  // A class or subclass plan counts its own class's copies, so another class's copy of a shared option
+  // does not stand in for this one's. A copy without a class link counts for every class.
+  const planClass = linksFeaturesToClass(option) ? entry?.id : undefined;
+  const heldCount = (id: number) => build.features.filter(feature => feature.source.catalogId === id
+    && (planClass === undefined || feature.classId === undefined || feature.classId === planClass)).length;
   const seen = new Map<number, number>();
   const addFeature = (target: { id: number; name: string; kind: PcCatalogKind }, level: number | undefined, detail?: string) => {
     const nth = (seen.get(target.id) ?? 0) + 1;
@@ -459,6 +466,7 @@ export function applyAcquireLines(
 ): { build: PcBuild; entity: PcAcquireEntity } {
   let { build, entity } = context;
   const classId = owningClass(option, context)?.id;
+  const featureClassId = linksFeaturesToClass(option) ? classId : undefined;
   const classEntry = () => build.classes.find(entry => entry.id === classId);
   const editClass = (update: (entry: PcClass) => PcClass) => {
     build = { ...build, classes: replaceWhere(build.classes, entry => entry.id === classId, update) };
@@ -535,6 +543,7 @@ export function applyAcquireLines(
           id, name: detail.name, source: pcCatalogOrigin(detail), category: PC_KIND_CATEGORY[detail.kind],
           ...(apply.level !== undefined ? { level: apply.level } : {}),
           ...(gainedNow && build.classes.length > 0 ? { acquiredAtLevel: context.characterLevel } : {}),
+          ...(featureClassId !== undefined ? { classId: featureClassId } : {}),
           choices: isOwner ? selections : [], paragraphs: pcCatalogParagraphs(detail),
         }] };
         if (isOwner) owner = `feature:${id}`;
@@ -652,7 +661,8 @@ export function refreshPcOrigin(build: PcBuild, ref: PcOriginRef, option: PcCata
 /**
  * Settles what a removed class leaves behind, so the build stays valid. Uses acquired with the class (or
  * with a subclass or class option replaced in place) go with it. Uses the player made keep their last
- * maximum as a manual number, and spell sources keep their spells without the class link. Links to
+ * maximum as a manual number, spell sources keep their spells, and both they and features lose the class
+ * link. Links to
  * the pools that went, also built-in ones such as spell slots, are dropped.
  */
 export function detachRemovedClasses(previous: PcBuild | null, next: PcBuild, entity: DnD5eEntityDetails): PcBuild {
@@ -684,6 +694,12 @@ export function detachRemovedClasses(previous: PcBuild | null, next: PcBuild, en
     spellSources: next.spellSources.map(source => {
       if (!isGone(source.classId)) return source;
       const unlinked = { ...source };
+      delete unlinked.classId;
+      return unlinked;
+    }),
+    features: next.features.map(feature => {
+      if (!isGone(feature.classId)) return feature;
+      const unlinked = { ...feature };
       delete unlinked.classId;
       return unlinked;
     }),

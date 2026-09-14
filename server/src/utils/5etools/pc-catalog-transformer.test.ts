@@ -137,6 +137,101 @@ describe("PC option import planning", () => {
     expect(curses.map(row => row.key)).toEqual(["subclassFeature:hexblade's curse|warlock|xphb|hexblade|xge|3|xge"]);
   });
 
+  test("imports Ability Score Improvement once per source, referenced by every kept class at each of its levels", () => {
+    const empty = { races: { race: [] }, backgrounds: { background: [] }, feats: { feat: [] }, optionalFeatures: { optionalfeature: [] } };
+    const asi = (className: string, classSource: string, levels: number[], text: (level: number) => string[], source = classSource) =>
+      levels.map(level => ({ name: "Ability Score Improvement", source, page: level, className, classSource, level, entries: text(level) }));
+    const ordinal = (level: number) => `${level}th`;
+    const xphb = (className: string, again: string) => (level: number) => [
+      `You gain the {@feat Ability Score Improvement|XPHB} feat or another feat of your choice for which you qualify.${level === 4 ? ` You gain this feature again at ${className} levels ${again}.` : ""}`,
+    ];
+    const classOf = (name: string, source: string, levels: number[], extra: Record<string, unknown> = {}) => ({
+      name, source, hd: { number: 1, faces: 8 }, ...extra,
+      classFeatures: [
+        ...levels.map(level => `Ability Score Improvement|${name}|${source}|${level}`),
+        `Epic Boon|${name}|${source}|19`,
+      ],
+    });
+    const files = [
+      {
+        file: "class/fighter.json",
+        data: {
+          class: [classOf("Fighter", "XPHB", [4, 6]), classOf("Fighter", "PHB", [4, 6, 8], { reprintedAs: ["Fighter|XPHB"] })],
+          classFeature: [
+            ...asi("Fighter", "XPHB", [4, 6], xphb("Fighter", "6, 8, 12, 14, and 16")),
+            ...asi("Fighter", "PHB", [4, 6, 8], level => [`When you reach ${ordinal(level)} level, the fighter improves.`]),
+            { name: "Epic Boon", source: "XPHB", className: "Fighter", classSource: "XPHB", level: 19, entries: ["A boon."] },
+          ],
+        },
+      },
+      {
+        file: "class/wizard.json",
+        data: {
+          class: [classOf("Wizard", "XPHB", [4]), classOf("Wizard", "PHB", [4, 8]), classOf("Mystic", "UA", [4], { reprintedAs: ["Mystic|XPHB"] })],
+          classFeature: [
+            ...asi("Wizard", "XPHB", [4], xphb("Wizard", "8, 12, and 16")),
+            ...asi("Wizard", "PHB", [4, 8], level => [
+              `{@i ${ordinal(level)}-level Wizard feature}`, `When you reach ${ordinal(level)} level, and again at 8th, 12th, and 16th level, you can increase one ability score.`,
+            ]),
+            ...asi("Mystic", "UA", [4], () => ["At 4th level, the mystic improves."]),
+            { name: "Epic Boon", source: "XPHB", className: "Wizard", classSource: "XPHB", level: 19, entries: ["A boon."] },
+          ],
+        },
+      },
+      {
+        file: "class/sidekick.json",
+        data: {
+          class: [classOf("Artificer", "TCE", [4]), classOf("Expert Sidekick", "TCE", [4, 8]), classOf("Warrior Sidekick", "TCE", [4])],
+          classFeature: [
+            ...asi("Artificer", "TCE", [4], () => ["When you reach 4th level, you can increase one ability score."]),
+            ...asi("Expert Sidekick", "TCE", [4, 8], level => [
+              `{@i ${ordinal(level)}-level Expert feature}`, "At 4th level and again at 8th, 10th, and 12th level, the sidekick improves.",
+            ]),
+            ...asi("Warrior Sidekick", "TCE", [4], () => ["At 4th level and again at 8th and 14th level, the sidekick improves."]),
+          ],
+        },
+      },
+    ];
+    const filter = createSourceFilter({ exclude: [] });
+    const plan = buildPcCatalogImportPlan({ ...empty, classFiles: files }, filter);
+    expect(plan.invalid).toEqual([]);
+    const shared = plan.rows.filter(row => row.name === "Ability Score Improvement");
+    expect(shared.map(row => [row.key, row.source])).toEqual([
+      ["classFeature:ability score improvement|xphb", "XPHB"], ["classFeature:ability score improvement|phb", "PHB"],
+      ["classFeature:ability score improvement|tce", "TCE"],
+    ]);
+    for (const row of shared) {
+      expect(row).toMatchObject({ kind: "classFeature", level: undefined, page: undefined });
+      expect(row.references.some(ref => ref.relation === "parent")).toBe(false);
+    }
+    const [forXphb, forPhb, forTce] = shared;
+    expect(forXphb.content.sections.map(section => section.text)).toEqual([
+      "You gain the Ability Score Improvement feat or another feat of your choice for which you qualify.",
+    ]);
+    // Only the printings of kept classes count: the reprinted 2014 Fighter's text is not used.
+    expect(forPhb.content.sections.map(section => section.text)).toEqual(["You can increase one ability score."]);
+    // Printings that still differ without their class and level parts: the most common text wins.
+    expect(forTce.content.sections.map(section => section.text)).toEqual(["The sidekick improves."]);
+    // The UA Mystic's class was left out, so its source's shared option goes with it.
+    expect(plan.excluded).toContainEqual({ label: "classFeature:ability score improvement|ua", message: "excluded classes" });
+
+    const progression = (name: string, source: string) => plan.rows
+      .find(row => row.kind === "class" && row.name === name && row.source === source)?.references
+      .filter(ref => ref.relation === "progression" && ref.target.key.startsWith("classFeature:ability score"))
+      .map(ref => [ref.target.key, ref.level]);
+    expect(progression("Fighter", "XPHB")).toEqual([4, 6].map(level => [forXphb.key, level]));
+    expect(progression("Wizard", "XPHB")).toEqual([[forXphb.key, 4]]);
+    expect(progression("Wizard", "PHB")).toEqual([4, 8].map(level => [forPhb.key, level]));
+    expect(plan.rows.filter(row => row.name === "Epic Boon").map(row => row.key)).toEqual([
+      "classFeature:epic boon|fighter|xphb|19|xphb", "classFeature:epic boon|wizard|xphb|19|xphb",
+    ]);
+
+    // The class files and their printings in another order give the same options.
+    const reversed = [...files].reverse().map(({ file, data }) => ({ file, data: { ...data, classFeature: [...data.classFeature].reverse() } }));
+    const again = buildPcCatalogImportPlan({ ...empty, classFiles: reversed }, filter).rows.filter(row => row.name === "Ability Score Improvement");
+    expect(new Map(again.map(row => [row.key, row]))).toEqual(new Map(shared.map(row => [row.key, row])));
+  });
+
   test("maps class and subclass spellcasting progressions, tables, formulas, and custom slot rows", () => {
     const empty = { races: { race: [] }, backgrounds: { background: [] }, feats: { feat: [] }, optionalFeatures: { optionalfeature: [] } };
     const plan = buildPcCatalogImportPlan({
