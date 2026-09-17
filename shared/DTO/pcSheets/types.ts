@@ -139,8 +139,9 @@ export interface PcFeature {
   /** The character level chosen for the Features timeline. */
   acquiredAtLevel?: number;
   /**
-   * The class whose (or whose subclass's) plan added it, so an option several classes reference is
-   * counted per class. Unset on a feature acquired otherwise or saved before the link existed.
+   * The class whose (or whose subclass's) plan added it, or that the player chose for it ("Follows
+   * class") when adding it by hand, so an option several classes reference is counted per class.
+   * Unset on a feature acquired otherwise or saved before the link existed.
    */
   classId?: PcClassId;
   /** Overrides automatic Combat maneuvers grouping when set. */

@@ -59,9 +59,10 @@ function PlannedAcquireForm({ detail, onDone, onCancel, catalog }: AcquireOption
   const rootDrafts: ChoiceDrafts = answers.choices[acquireItemId(item)] ?? {};
   // The feature carries its own answers, so the save checks them like any feature's.
   const { choices } = choicesFromDrafts(detail.choices, rootDrafts);
+  // "Follows class" links the feature to that class, so that class's plan counts it as held (and no other class's does).
   const feature: PcFeature = {
     id: featureId, name: detail.name, source: catalogOrigin(detail), category: PC_KIND_CATEGORY[detail.kind],
-    ...(detail.level !== undefined ? { level: detail.level } : {}), ...(timing ? { timing } : {}),
+    ...(detail.level !== undefined ? { level: detail.level } : {}), ...(timing ? { timing } : {}), ...(classId ? { classId } : {}),
     choices, paragraphs: catalogParagraphs(detail),
   };
   const uses = resourceFromDraft(resource);

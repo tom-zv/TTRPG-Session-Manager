@@ -100,9 +100,9 @@ const CLASS_KINDS = ["class", "subclass", "classFeature", "subclassFeature"] as 
 /**
  * Class features that every class prints per level with the same rules. Each source's printings
  * become one option with no parent and no level, which the classes reference at each level they
- * gain it. Other repeated features (Epic Boon, Extra Attack) keep one option per class and level.
+ * gain it. Other repeated features (Extra Attack) keep one option per class and level.
  */
-const SHARED_CLASS_FEATURES: ReadonlySet<string> = new Set(["ability score improvement"]);
+const SHARED_CLASS_FEATURES: ReadonlySet<string> = new Set(["ability score improvement", "epic boon"]);
 const KIND_BY_TAG: ReadonlyMap<string, PcCatalogKind> = new Map([
   ...PC_CATALOG_KINDS.map(kind => [kind.toLowerCase(), kind] as const),
   ["race", "species"], ["subrace", "lineage"], ["optfeature", "optionalFeature"],
@@ -315,16 +315,18 @@ function mergeLineage(base: UpstreamRecord, lineage: UpstreamRecord): UpstreamRe
 }
 
 // The class and level parts of a shared feature's printings: an "{@i 4th-level Expert feature}"
-// header, "You gain this feature again at Fighter levels 6, 8, …" and "When you reach 4th level, …".
+// header, "You gain this feature again at Fighter levels 6, 8, …", "When you reach 4th level, …" and
+// a class's pick, "{@feat Boon of Fate|XPHB} is recommended.".
 const PRINTING_HEADER = /^\{@i [^{}]*\bfeature\}$/i;
 const REPEAT_NOTE = /\s*You gain this feature again at [^.]*\./g;
+const RECOMMENDATION = /\s*\{@feat [^{}]*\} is recommended\./g;
 const LEVEL_LEAD = /^(?:When you reach|At) \d+(?:st|nd|rd|th) level(?:,? and again at (?:\d+(?:st|nd|rd|th),? (?:and )?)+level)?, /i;
 
 function classNeutralEntries(entries: unknown): unknown[] {
   return asArray(entries).flatMap(entry => {
     if (typeof entry !== "string") return [entry];
     if (PRINTING_HEADER.test(entry.trim())) return [];
-    const neutral = entry.replace(REPEAT_NOTE, "").replace(LEVEL_LEAD, "").trim();
+    const neutral = entry.replace(REPEAT_NOTE, "").replace(RECOMMENDATION, "").replace(LEVEL_LEAD, "").trim();
     if (neutral === entry) return [entry];
     return neutral ? [neutral.charAt(0).toUpperCase() + neutral.slice(1)] : [];
   });

@@ -2,7 +2,9 @@ import { useState } from "react";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import type { PcBuild, PcFeature, PcManualPoolId, PcPoolDefinition, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
+import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
+import type { PcBuild, PcClassId, PcFeature, PcManualPoolId, PcPoolDefinition, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
+import { resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { PcCatalogAdapterContext } from "../catalogAdapter.js";
 import { RUNE_IDS, runeguard, runeguardCatalog, runeguardTamsin } from "../testSupport/acquireFixtures.js";
@@ -694,6 +696,58 @@ describe("Adding a feature", () => {
     expect(await within(form).findByText(/No longer available/)).toBeInTheDocument();
     expect(within(form).getByRole("button", { name: "Add to character" })).toBeInTheDocument();
     expect(recorder.saves).toHaveLength(1);
+  });
+
+  describe("Follows class", () => {
+    // An option two classes reference, as the import shares Ability Score Improvement: no parent, no level.
+    const improvement: PcCatalogOptionDetail = {
+      id: 230, kind: "classFeature", name: "Ability Score Improvement", source: "IRONVALE", origin: "homebrew", revision: 1,
+      sections: [{ text: "Increase your ability scores." }], metadata: {}, choices: [], references: [],
+    };
+    const atLevel2 = (option: PcCatalogOptionDetail): PcCatalogOptionDetail => ({ ...option, references: [...option.references, {
+      relation: "progression", option: { id: improvement.id, kind: improvement.kind, name: improvement.name, source: improvement.source, origin: improvement.origin }, level: 2,
+    }] });
+    const runeguardClass = atLevel2(runeguard);
+    const stonebound = atLevel2({ ...runeguard, id: RUNE_IDS.stonebound, name: "Stonebound", metadata: {}, references: [] });
+    const STONEBOUND = "stonebound" as PcClassId;
+    const twoClasses = reprojectSheet(runeguardTamsin, { build: { ...runeguardTamsin.build, classes: [
+      ...runeguardTamsin.build.classes, { id: STONEBOUND, origin: { name: "Stonebound", book: "IRONVALE", catalogId: RUNE_IDS.stonebound, catalogRevision: 1 }, level: 2, hitDie: 12 },
+    ] } });
+
+    async function addImprovement(follows: string) {
+      const user = userEvent.setup();
+      const { recorder } = renderFeatures({}, twoClasses, { options: [...runeguardCatalog(), runeguardClass, stonebound, improvement] });
+      await openAddMenu(user, "Browse catalog");
+      const picker = screen.getByRole("dialog", { name: "Add a feature" });
+      await user.type(within(picker).getByRole("combobox", { name: "Search options" }), "improvement");
+      await user.click(await within(picker).findByRole("option", { name: /Ability Score Improvement/ }));
+      await user.click(await within(picker).findByRole("button", { name: "Choose Ability Score Improvement" }));
+      const form = await screen.findByRole("form", { name: "Add Ability Score Improvement" });
+      const select = within(form).getByRole("combobox", { name: "Follows class" });
+      expect(within(select).getAllByRole("option").map(option => option.textContent)).toEqual(["None", "Runeguard 3", "Stonebound 2"]);
+      await user.selectOptions(select, follows);
+      await user.click(within(form).getByRole("button", { name: "Add to character" }));
+      expect(recorder.saves).toHaveLength(1);
+      const { build } = recorder.saves[0];
+      return { build, added: build.features.find(feature => feature.source.catalogId === improvement.id)! };
+    }
+    /** Whether the class's plan counts the option as held. */
+    const held = (build: PcBuild, option: PcCatalogOptionDetail, classId: PcClassId) => resolveAcquirePlan(option, { build, classId, characterLevel: 5 }).lines
+      .find(line => line.apply?.kind === "feature" && line.apply.optionId === improvement.id)?.alreadyPresent ?? false;
+
+    test("a feature added by hand following a class is linked to it, and only that class's plan counts it", async () => {
+      const { build, added } = await addImprovement("Stonebound 2");
+      expect(added.classId).toBe(STONEBOUND);
+      expect(held(build, stonebound, STONEBOUND)).toBe(true);
+      expect(held(build, runeguardClass, RUNE_IDS.classId)).toBe(false);
+    });
+
+    test("None leaves the feature unlinked, so it counts for every class as before", async () => {
+      const { build, added } = await addImprovement("None");
+      expect("classId" in added).toBe(false);
+      expect(held(build, stonebound, STONEBOUND)).toBe(true);
+      expect(held(build, runeguardClass, RUNE_IDS.classId)).toBe(true);
+    });
   });
 
   test("a viewer who cannot edit the build is not offered the catalog picker", () => {

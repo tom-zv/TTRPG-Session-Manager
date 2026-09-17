@@ -318,48 +318,51 @@ describe("PC option assignment lookup", () => {
   }, 30_000);
 });
 
-// One-off statements for a database imported before Ability Score Improvement became one option per
-// source (taste-3). Run once after re-importing the PC options; each preview shows what its statement changes.
-const OLD_ASI = "o.import_key LIKE 'classFeature:ability score improvement|%|%|%|%'";
-const SHARED_ASI = "n.import_key = CONCAT('classFeature:ability score improvement|', SUBSTRING_INDEX(o.import_key, '|', -1))";
-const LINKS_TO_OLD_ASI = `dnd5e.pc_catalog_relations r
+// One-off statements for a database imported before a class feature became one option per source
+// (Ability Score Improvement in taste-3, Epic Boon in taste-4). They cover every shared class feature: an
+// old row is a per-class key (`classFeature:<name>|<class>|<classSource>|<level>|<source>`) whose name and
+// source have a shared row (`classFeature:<name>|<source>`), so rows already moved, and features of other
+// names, are left alone. Run once after re-importing the PC options; each preview shows what its statement changes.
+const OLD_ROW = "o.import_key LIKE 'classFeature:%|%|%|%|%'";
+const SHARED_ROW = "n.import_key = CONCAT(SUBSTRING_INDEX(o.import_key, '|', 1), '|', SUBSTRING_INDEX(o.import_key, '|', -1))";
+const LINKS_TO_OLD_ROW = `dnd5e.pc_catalog_relations r
   JOIN dnd5e.pc_catalog_options o ON o.id = r.target_id OR (r.target_id IS NULL AND r.target_key = o.import_key)
-  JOIN dnd5e.pc_catalog_options n ON ${SHARED_ASI}`;
-const SHEET_FEATURES_OF_OLD_ASI = `dnd5e.pc_sheets s
-  JOIN JSON_TABLE(s.build, '$.features[*]' COLUMNS (idx FOR ORDINALITY, name VARCHAR(255) PATH '$.name', catalog_id INT PATH '$.source.catalogId')) f
+  JOIN dnd5e.pc_catalog_options n ON ${SHARED_ROW}`;
+const SHEET_FEATURES_OF_OLD_ROW = `dnd5e.pc_sheets s
+  JOIN JSON_TABLE(s.build, '$.features[*]' COLUMNS (idx FOR ORDINALITY, catalog_id INT PATH '$.source.catalogId')) f
   JOIN dnd5e.pc_catalog_options o ON o.id = f.catalog_id
-  JOIN dnd5e.pc_catalog_options n ON ${SHARED_ASI}`;
+  JOIN dnd5e.pc_catalog_options n ON ${SHARED_ROW}`;
 /** The character's class that the old row's key names (`class:<class>|<classSource>`), when it has exactly one. */
-const CLASS_OF_OLD_ASI = `(SELECT IF(COUNT(*) = 1, MIN(b.class_id), NULL)
+const CLASS_OF_OLD_ROW = `(SELECT IF(COUNT(*) = 1, MIN(b.class_id), NULL)
     FROM JSON_TABLE(s.build, '$.classes[*]' COLUMNS (class_id VARCHAR(255) PATH '$.id', catalog_id INT PATH '$.origin.catalogId')) b
     JOIN dnd5e.pc_catalog_options c ON c.id = b.catalog_id
     WHERE c.import_key = CONCAT('class:', SUBSTRING_INDEX(SUBSTRING_INDEX(o.import_key, '|', 3), '|', -2)))`;
-const SHARED_ASI_SOURCE = `CONCAT('$.features[', f.idx - 1, '].source.catalogId'), n.id, CONCAT('$.features[', f.idx - 1, '].source.catalogRevision'), n.revision`;
-const ASI_STATEMENTS = {
-  /** (a) Links to an old row, from any option, now name the shared row of its source. */
-  previewLinks: `SELECT r.option_id, r.position, r.relation, r.target_id AS old_id, n.id AS new_id
-    FROM ${LINKS_TO_OLD_ASI} WHERE ${OLD_ASI} ORDER BY r.option_id, r.position`,
-  repointLinks: `UPDATE ${LINKS_TO_OLD_ASI}
-    SET r.target_id = n.id, r.target_key = IF(r.target_key IS NULL, NULL, n.import_key) WHERE ${OLD_ASI}`,
+const SHARED_SOURCE = `CONCAT('$.features[', f.idx - 1, '].source.catalogId'), n.id, CONCAT('$.features[', f.idx - 1, '].source.catalogRevision'), n.revision`;
+const SHARED_FEATURE_STATEMENTS = {
+  /** (a) Links to an old row, from any option, now name the shared row of its name and source. */
+  previewLinks: `SELECT r.option_id, r.position, r.relation, o.name, r.target_id AS old_id, n.id AS new_id
+    FROM ${LINKS_TO_OLD_ROW} WHERE ${OLD_ROW} ORDER BY r.option_id, r.position`,
+  repointLinks: `UPDATE ${LINKS_TO_OLD_ROW}
+    SET r.target_id = n.id, r.target_key = IF(r.target_key IS NULL, NULL, n.import_key) WHERE ${OLD_ROW}`,
   /** (b) The old rows that have a shared replacement, edited ones first, then their soft deletion. */
   previewOldRows: `SELECT o.id, o.import_key, o.name, o.locally_edited, n.id AS replaced_by
-    FROM dnd5e.pc_catalog_options o JOIN dnd5e.pc_catalog_options n ON ${SHARED_ASI}
-    WHERE ${OLD_ASI} AND o.deleted_at IS NULL ORDER BY o.locally_edited DESC, o.id`,
-  deleteOldRows: `UPDATE dnd5e.pc_catalog_options o JOIN dnd5e.pc_catalog_options n ON ${SHARED_ASI}
-    SET o.deleted_at = CURRENT_TIMESTAMP WHERE ${OLD_ASI} AND o.deleted_at IS NULL`,
+    FROM dnd5e.pc_catalog_options o JOIN dnd5e.pc_catalog_options n ON ${SHARED_ROW}
+    WHERE ${OLD_ROW} AND o.deleted_at IS NULL ORDER BY o.locally_edited DESC, o.id`,
+  deleteOldRows: `UPDATE dnd5e.pc_catalog_options o JOIN dnd5e.pc_catalog_options n ON ${SHARED_ROW}
+    SET o.deleted_at = CURRENT_TIMESTAMP WHERE ${OLD_ROW} AND o.deleted_at IS NULL`,
   /**
    * (c) Characters' features that hold an old row, and the class each will be linked to. A NULL `class_id`
    * (listed first) means the character has no class, or two, that the old row names: that feature stays
    * unlinked. The update repoints one per sheet per run: repeat it until it changes 0 rows.
    */
-  previewSheets: `SELECT s.entity_id, f.idx - 1 AS feature_index, f.name, o.id AS old_id, n.id AS new_id, ${CLASS_OF_OLD_ASI} AS class_id
-    FROM ${SHEET_FEATURES_OF_OLD_ASI} WHERE ${OLD_ASI} ORDER BY class_id IS NOT NULL, s.entity_id, f.idx`,
-  repointSheets: `UPDATE ${SHEET_FEATURES_OF_OLD_ASI}
-    SET s.build = IF(${CLASS_OF_OLD_ASI} IS NULL, JSON_SET(s.build, ${SHARED_ASI_SOURCE}),
-      JSON_SET(s.build, ${SHARED_ASI_SOURCE}, CONCAT('$.features[', f.idx - 1, '].classId'), ${CLASS_OF_OLD_ASI})),
+  previewSheets: `SELECT s.entity_id, f.idx - 1 AS feature_index, o.name, o.id AS old_id, n.id AS new_id, ${CLASS_OF_OLD_ROW} AS class_id
+    FROM ${SHEET_FEATURES_OF_OLD_ROW} WHERE ${OLD_ROW} ORDER BY class_id IS NOT NULL, s.entity_id, f.idx`,
+  repointSheets: `UPDATE ${SHEET_FEATURES_OF_OLD_ROW}
+    SET s.build = IF(${CLASS_OF_OLD_ROW} IS NULL, JSON_SET(s.build, ${SHARED_SOURCE}),
+      JSON_SET(s.build, ${SHARED_SOURCE}, CONCAT('$.features[', f.idx - 1, '].classId'), ${CLASS_OF_OLD_ROW})),
       s.build_revision = s.build_revision + 1
-    WHERE ${OLD_ASI}`,
-  countSheets: `SELECT COUNT(*) AS remaining FROM ${SHEET_FEATURES_OF_OLD_ASI} WHERE ${OLD_ASI}`,
+    WHERE ${OLD_ROW}`,
+  countSheets: `SELECT COUNT(*) AS remaining FROM ${SHEET_FEATURES_OF_OLD_ROW} WHERE ${OLD_ROW}`,
 };
 
 describe("Ability Score Improvement as one option per source", () => {
@@ -394,31 +397,47 @@ describe("Ability Score Improvement as one option per source", () => {
     return { ...fixtures, warlock };
   }
 
+  /** A row the importer wrote before its feature was shared: one per class and level, under its class. */
+  async function insertOld(name: string, classRow: OptionRow, className: string, level: number, edited = false) {
+    const [{ insertId }] = await dnd5ePool.execute<ResultSetHeader>(
+      `INSERT INTO dnd5e.pc_catalog_options (import_key, kind, name, source, edition, level, families, search_text, content, locally_edited)
+       VALUES (?, 'classFeature', ?, 'XPHB', '2024', ?, '[]', '', ?, ?)`,
+      [`classFeature:${name.toLowerCase()}|${className}|xphb|${level}|xphb`, name, level,
+        JSON.stringify({ sections: [{ text: edited ? "Edited by the GM." : "Old text." }], metadata: {}, choices: [] }), edited ? 1 : 0],
+    );
+    await dnd5ePool.execute(
+      "INSERT INTO dnd5e.pc_catalog_relations (option_id, position, relation, target_kind, target_key, target_id) VALUES (?, 0, 'parent', 'class', ?, ?)",
+      [insertId, classRow.import_key, classRow.id],
+    );
+    return insertId;
+  }
+  function link(ownerId: number, targetId: number, key: string | null, level: number) {
+    return dnd5ePool.execute(
+      `INSERT INTO dnd5e.pc_catalog_relations (option_id, position, relation, target_kind, target_key, target_id, level)
+       SELECT ?, COALESCE(MAX(position) + 1, 0), 'progression', 'classFeature', ?, ?, ? FROM dnd5e.pc_catalog_relations WHERE option_id = ?`,
+      [ownerId, key, targetId, level, ownerId],
+    );
+  }
+  /** Runs the one-off statements (a), (b) and (c), repeating (c) until it changes nothing; returns how often (c) changed rows. */
+  async function runStatements() {
+    await dnd5ePool.query(SHARED_FEATURE_STATEMENTS.repointLinks);
+    await dnd5ePool.query(SHARED_FEATURE_STATEMENTS.deleteOldRows);
+    let runs = 0;
+    for (;;) {
+      const [result] = await dnd5ePool.query<ResultSetHeader>(SHARED_FEATURE_STATEMENTS.repointSheets);
+      if (result.affectedRows === 0) return runs;
+      runs += 1;
+    }
+  }
+
   /** What the importer wrote before this change: a row per class and level, under its class. */
   async function seedOldShape() {
     await cli();
     const fighter = await option("class:fighter|xphb");
     const warlock = await option("class:warlock|xphb");
-    const insertOld = async (classRow: OptionRow, className: string, level: number, edited = false) => {
-      const [{ insertId }] = await dnd5ePool.execute<ResultSetHeader>(
-        `INSERT INTO dnd5e.pc_catalog_options (import_key, kind, name, source, edition, level, families, search_text, content, locally_edited)
-         VALUES (?, 'classFeature', 'Ability Score Improvement', 'XPHB', '2024', ?, '[]', '', ?, ?)`,
-        [asiKey(className, level), level, JSON.stringify({ sections: [{ text: edited ? "Edited by the GM." : "Old text." }], metadata: {}, choices: [] }), edited ? 1 : 0],
-      );
-      await dnd5ePool.execute(
-        "INSERT INTO dnd5e.pc_catalog_relations (option_id, position, relation, target_kind, target_key, target_id) VALUES (?, 0, 'parent', 'class', ?, ?)",
-        [insertId, classRow.import_key, classRow.id],
-      );
-      return insertId;
-    };
-    const link = (ownerId: number, targetId: number, key: string | null, level: number) => dnd5ePool.execute(
-      `INSERT INTO dnd5e.pc_catalog_relations (option_id, position, relation, target_kind, target_key, target_id, level)
-       SELECT ?, COALESCE(MAX(position) + 1, 0), 'progression', 'classFeature', ?, ?, ? FROM dnd5e.pc_catalog_relations WHERE option_id = ?`,
-      [ownerId, key, targetId, level, ownerId],
-    );
-    const fighter4 = await insertOld(fighter, "fighter", 4);
-    const fighter6 = await insertOld(fighter, "fighter", 6, true);
-    const warlock4 = await insertOld(warlock, "warlock", 4);
+    const fighter4 = await insertOld("Ability Score Improvement", fighter, "fighter", 4);
+    const fighter6 = await insertOld("Ability Score Improvement", fighter, "fighter", 6, true);
+    const warlock4 = await insertOld("Ability Score Improvement", warlock, "warlock", 4);
     await link(fighter.id, fighter4, asiKey("fighter", 4), 4);
     await link(fighter.id, fighter6, asiKey("fighter", 6), 6);
     await link(warlock.id, warlock4, asiKey("warlock", 4), 4);
@@ -455,7 +474,7 @@ describe("Ability Score Improvement as one option per source", () => {
       [feature("h-4", warlock4, 4)]);
     const twiceId = await character("Duo", ["c-a", "c-b"].map(id => ({ id: id as PcClassId, origin: { name: "Fighter", catalogId: fighter.id }, level: 4, hitDie: 10 })),
       [feature("d-4", fighter4, 4)]);
-    return { fighter, warlock, hexknight, fighter4, fighter6, warlock4, surge, entityId, hexknightId, twiceId };
+    return { fighter, warlock, hexknight, fighter4, fighter6, warlock4, surge, entityId, hexknightId, twiceId, feature };
   }
 
   /** The option's progression links to any Ability Score Improvement row, old or shared. */
@@ -487,36 +506,36 @@ describe("Ability Score Improvement as one option per source", () => {
     });
 
     // (a) The edited Warlock and the homebrew Hexknight still link old rows.
-    const [toRepoint] = await dnd5ePool.query<RowDataPacket[]>(ASI_STATEMENTS.previewLinks);
+    const [toRepoint] = await dnd5ePool.query<RowDataPacket[]>(SHARED_FEATURE_STATEMENTS.previewLinks);
     expect(toRepoint.map(row => [row.option_id, row.old_id, row.new_id])).toEqual([
       [old.warlock.id, old.warlock4, shared.id], [old.hexknight, old.warlock4, shared.id],
     ]);
-    await dnd5ePool.query(ASI_STATEMENTS.repointLinks);
+    await dnd5ePool.query(SHARED_FEATURE_STATEMENTS.repointLinks);
     expect(await progressionTargets(old.warlock.id)).toEqual([shared.id]);
     expect((await links(old.warlock.id)).at(-1)?.target_key).toBe(SHARED);
     expect(await links(old.hexknight)).toEqual([expect.objectContaining({ target_id: shared.id, target_key: null })]);
-    expect(await dnd5ePool.query<RowDataPacket[]>(ASI_STATEMENTS.previewLinks).then(([rows]) => rows)).toEqual([]);
+    expect(await dnd5ePool.query<RowDataPacket[]>(SHARED_FEATURE_STATEMENTS.previewLinks).then(([rows]) => rows)).toEqual([]);
 
     // (b) The edited old row is listed first.
-    const [toDelete] = await dnd5ePool.query<RowDataPacket[]>(ASI_STATEMENTS.previewOldRows);
+    const [toDelete] = await dnd5ePool.query<RowDataPacket[]>(SHARED_FEATURE_STATEMENTS.previewOldRows);
     expect(toDelete.map(row => [row.id, row.locally_edited])).toEqual([[old.fighter6, 1], [old.fighter4, 0], [old.warlock4, 0]]);
-    await dnd5ePool.query(ASI_STATEMENTS.deleteOldRows);
+    await dnd5ePool.query(SHARED_FEATURE_STATEMENTS.deleteOldRows);
     expect(await liveImprovementKeys()).toEqual([SHARED]);
 
     // (c) The Hexknight's and the double Fighter's features, which stay without a class, are listed first. Each old feature moves to
     // the shared option, one per sheet per run, linked to the class the old row named.
-    const [held] = await dnd5ePool.query<RowDataPacket[]>(ASI_STATEMENTS.previewSheets);
+    const [held] = await dnd5ePool.query<RowDataPacket[]>(SHARED_FEATURE_STATEMENTS.previewSheets);
     expect(held.map(row => [row.entity_id, row.feature_index, row.old_id, row.class_id])).toEqual([
       [old.hexknightId, 0, old.warlock4, null], [old.twiceId, 0, old.fighter4, null], [old.entityId, 1, old.fighter4, FIGHTER], [old.entityId, 2, old.warlock4, WARLOCK],
     ]);
     let runs = 0;
     for (;;) {
-      const [result] = await dnd5ePool.query<ResultSetHeader>(ASI_STATEMENTS.repointSheets);
+      const [result] = await dnd5ePool.query<ResultSetHeader>(SHARED_FEATURE_STATEMENTS.repointSheets);
       if (result.affectedRows === 0) break;
       runs += 1;
     }
     expect(runs).toBe(2);
-    const [[{ remaining }]] = await dnd5ePool.query<RowDataPacket[]>(ASI_STATEMENTS.countSheets);
+    const [[{ remaining }]] = await dnd5ePool.query<RowDataPacket[]>(SHARED_FEATURE_STATEMENTS.countSheets);
     expect(remaining).toBe(0);
     const sharedRevision = (await readPcCatalogOption({ optionId: shared.id, campaignId: null, includeHidden: true }))?.revision;
     const linksOf = (build: PcBuild) => build.features.map(feature => [feature.id, feature.source.catalogId, feature.source.catalogRevision, feature.classId]);
@@ -548,5 +567,71 @@ describe("Ability Score Improvement as one option per source", () => {
     await dnd5ePool.execute("UPDATE dnd5e.pc_catalog_options SET deleted_at = CURRENT_TIMESTAMP WHERE id = ?", [shared.id]);
     expect(await cli(["--force"], fixtures)).toContain("Inserted: 0; updated: 1; unchanged: 19; skipped: 0; failed: 0.");
     expect(await liveImprovementKeys()).toEqual([]);
+  }, 60_000);
+  test("on a database already moved for Ability Score Improvement, the same statements move Epic Boon and leave the moved rows alone", async () => {
+    const BOON = "classFeature:epic boon|xphb";
+    const old = await seedOldShape();
+    await cli([], withImprovements());
+    expect(await runStatements()).toBe(2);
+    const shared = await option(SHARED);
+    const sheetsBefore = await Promise.all([old.entityId, old.hexknightId, old.twiceId].map(storedBuild));
+
+    // Epic Boon rows from an import before it was shared: the Fighter's, and the Warlock's, which its edited class still links.
+    const fighter19 = await insertOld("Epic Boon", old.fighter, "fighter", 19);
+    const warlock19 = await insertOld("Epic Boon", old.warlock, "warlock", 19);
+    await link(old.fighter.id, fighter19, "classFeature:epic boon|fighter|xphb|19|xphb", 19);
+    await link(old.warlock.id, warlock19, "classFeature:epic boon|warlock|xphb|19|xphb", 19);
+    const boonFeature: PcFeature = {
+      ...old.feature("f-19", fighter19, 19), name: "Epic Boon", source: { name: "Epic Boon", book: "XPHB", catalogId: fighter19, catalogRevision: 1 },
+    };
+    const vex = sheetsBefore[0];
+    await dnd5ePool.execute("UPDATE dnd5e.pc_sheets SET build = ? WHERE entity_id = ?",
+      [JSON.stringify({ ...vex.build, features: [...vex.build.features, boonFeature] }), old.entityId]);
+
+    const fixtures = withImprovements();
+    const printing = (className: string, boon: string) => ({
+      name: "Epic Boon", source: "XPHB", page: 92, className, classSource: "XPHB", level: 19, entries: [
+        `You gain an {@filter Epic Boon feat|feats|category=EB} or another {@5etools feat|feats.html} of your choice for which you qualify. {@feat ${boon}|XPHB} is recommended.`,
+      ],
+    });
+    fixtures.fighter.class[0].classFeatures.push("Epic Boon|Fighter|XPHB|19");
+    fixtures.fighter.classFeature.push(printing("Fighter", "Boon of Combat Prowess"));
+    fixtures.warlock.class[0].classFeatures.push("Epic Boon|Warlock|XPHB|19");
+    fixtures.warlock.classFeature.push(printing("Warlock", "Boon of Fate"));
+    expect(await cli([], fixtures)).toContain("Inserted: 1; updated: 1; unchanged: 18; skipped: 1; failed: 0.");
+    const boon = await option(BOON);
+    expect(await readPcCatalogOption({ optionId: boon.id, campaignId: null, includeHidden: true })).toMatchObject({
+      parent: undefined, level: undefined, sections: [{ text: "You gain an Epic Boon feat or another feat of your choice for which you qualify." }],
+    });
+
+    // Each preview lists Epic Boon only: the rows, links and features already moved to the shared Ability Score Improvement are not old rows.
+    const [toRepoint] = await dnd5ePool.query<RowDataPacket[]>(SHARED_FEATURE_STATEMENTS.previewLinks);
+    expect(toRepoint.map(row => [row.option_id, row.name, row.old_id, row.new_id])).toEqual([[old.warlock.id, "Epic Boon", warlock19, boon.id]]);
+    const [toDelete] = await dnd5ePool.query<RowDataPacket[]>(SHARED_FEATURE_STATEMENTS.previewOldRows);
+    expect(toDelete.map(row => [row.id, row.replaced_by])).toEqual([[fighter19, boon.id], [warlock19, boon.id]]);
+    const [held] = await dnd5ePool.query<RowDataPacket[]>(SHARED_FEATURE_STATEMENTS.previewSheets);
+    expect(held.map(row => [row.entity_id, row.feature_index, row.name, row.old_id, row.class_id])).toEqual([[old.entityId, 3, "Epic Boon", fighter19, FIGHTER]]);
+    expect(await runStatements()).toBe(1);
+
+    const [boonRows] = await dnd5ePool.execute<OptionRow[]>(
+      "SELECT import_key FROM dnd5e.pc_catalog_options WHERE name = 'Epic Boon' AND deleted_at IS NULL ORDER BY id",
+    );
+    expect(boonRows.map(row => row.import_key)).toEqual([BOON]);
+    const boonTargets = async (id: number) => (await links(id)).flatMap(row => row.relation === "progression" && row.target_key?.startsWith("classFeature:epic boon") ? [row.target_id] : []);
+    expect(await boonTargets(old.fighter.id)).toEqual([boon.id]);
+    expect(await boonTargets(old.warlock.id)).toEqual([boon.id]);
+    expect(await liveImprovementKeys()).toEqual([SHARED]);
+    expect(await progressionTargets(old.fighter.id)).toEqual([shared.id, shared.id]);
+    expect(await progressionTargets(old.warlock.id)).toEqual([shared.id]);
+    expect(await links(old.hexknight)).toEqual([expect.objectContaining({ target_id: shared.id, target_key: null })]);
+    const sheetsAfter = await Promise.all([old.entityId, old.hexknightId, old.twiceId].map(storedBuild));
+    const boonRevision = (await readPcCatalogOption({ optionId: boon.id, campaignId: null, includeHidden: true }))?.revision;
+    expect(sheetsAfter[0]).toEqual({
+      build: { ...vex.build, features: [...vex.build.features, { ...boonFeature, source: { ...boonFeature.source, catalogId: boon.id, catalogRevision: boonRevision }, classId: FIGHTER }] },
+      revision: vex.revision + 1,
+    });
+    expect(sheetsAfter.slice(1)).toEqual(sheetsBefore.slice(1));
+
+    expect(await cli([], fixtures)).toContain("Inserted: 0; updated: 0; unchanged: 20; skipped: 1; failed: 0.");
   }, 60_000);
 });
