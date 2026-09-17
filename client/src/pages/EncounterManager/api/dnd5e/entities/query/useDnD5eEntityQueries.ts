@@ -1,10 +1,11 @@
-import { keepPreviousData, useQuery, useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import DnD5eEntityApi from '../dnd5eEntityApi.js';
 import type { CreateEntityRequest, DuplicateEntityBody, UpdateEntityRequest } from 'shared/domain/encounters/dnd5e/entityValidation.js';
 import type { CompendiumCampaigns, CompendiumPlacement, CompendiumVisibilityInput } from 'shared/domain/compendiumScope.js';
 import type { EntitySettings } from 'shared/domain/encounters/dnd5e/settings.js';
 import { useAuth } from 'src/app/contexts/AuthContext.js';
 import type { ItemViewer } from 'src/pages/Compendium/api/query/itemKeys.js';
+import { overlappingWrites } from 'src/api/query/overlappingWrites.js';
 import { ENTITY_KEYS } from './keys.js';
 import { refreshAfterRename, refreshUsage } from 'src/pages/Compendium/api/query/referenceRefresh.js';
 import { refreshSources } from 'src/pages/Compendium/api/query/useLibrary.js';
@@ -133,8 +134,7 @@ export function useDeleteDnD5eEntity() {
 }
 
 type ScopeWrite = { id: number; viewer: ItemViewer };
-type PendingWrites = { count: number; overlapped: boolean };
-const pendingScopeWrites = new WeakMap<QueryClient, Map<number, PendingWrites>>();
+const markScopeWrite = overlappingWrites();
 
 /** A visibility or campaign-list write. Overlapping writes to one entity stay marked until all settle. */
 function useScopeWrite<Variables extends ScopeWrite>(
@@ -143,23 +143,9 @@ function useScopeWrite<Variables extends ScopeWrite>(
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn,
-    onMutate: ({ id }) => {
-      const writes = pendingScopeWrites.get(queryClient) ?? new Map<number, PendingWrites>();
-      pendingScopeWrites.set(queryClient, writes);
-      const pending = writes.get(id) ?? { count: 0, overlapped: false };
-      pending.count += 1;
-      if (pending.count > 1) pending.overlapped = true;
-      writes.set(id, pending);
-      return {
-        pending,
-        finish: () => {
-          pending.count -= 1;
-          if (pending.count === 0) writes.delete(id);
-        },
-      };
-    },
+    onMutate: ({ id }) => markScopeWrite(queryClient, id),
     onSuccess: ({ entity }, { id, viewer }, write) => {
-      reconcileScopeWrite(queryClient, viewer, id, entity, write.pending.overlapped);
+      reconcileScopeWrite(queryClient, viewer, id, entity, write.hasOverlap());
       // Creatures that use a record are listed among the entities in the GM's campaign.
       refreshUsage(queryClient);
     },

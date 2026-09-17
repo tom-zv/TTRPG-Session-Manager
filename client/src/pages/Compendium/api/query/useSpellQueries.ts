@@ -11,6 +11,7 @@ import { reachesOtherCampaigns } from "./itemCache.js";
 import { canReadItems, type ItemViewer } from "./itemKeys.js";
 import { SPELL_KEYS } from "./keys.js";
 import { PC_CATALOG_KEYS, PC_SHEET_KEYS } from "./pcSheetKeys.js";
+import { overlappingWrites } from "src/api/query/overlappingWrites.js";
 import { refreshAfterRename, refreshUsage } from "./referenceRefresh.js";
 import { refreshSources } from "./useLibrary.js";
 import { reconcileSpellWrite, type SpellMutationScope } from "./spellCache.js";
@@ -98,8 +99,7 @@ export function useCreateSpell() {
 }
 
 type SpellWrite = { id: number; scope: SpellMutationScope };
-type PendingWrites = { count: number; overlapped: boolean };
-const pendingSpellWrites = new WeakMap<QueryClient, Map<number, PendingWrites>>();
+const markSpellWrite = overlappingWrites();
 
 const spellOf = (answer: Spell | SpellWriteResult | null | void): Spell | null =>
   answer && "spell" in answer ? answer.spell : answer ?? null;
@@ -113,21 +113,7 @@ function useExistingSpellWrite<Variables extends SpellWrite, Answer extends Spel
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn,
-    onMutate: ({ id }) => {
-      const writes = pendingSpellWrites.get(queryClient) ?? new Map<number, PendingWrites>();
-      pendingSpellWrites.set(queryClient, writes);
-      const pending = writes.get(id) ?? { count: 0, overlapped: false };
-      pending.count += 1;
-      if (pending.count > 1) pending.overlapped = true;
-      writes.set(id, pending);
-      return {
-        hasOverlap: () => pending.overlapped,
-        finish: () => {
-          pending.count -= 1;
-          if (pending.count === 0) writes.delete(id);
-        },
-      };
-    },
+    onMutate: ({ id }) => markSpellWrite(queryClient, id),
     onSuccess: async (answer, variables, write) => {
       await reconcileSpellWrite(queryClient, variables.scope, {
         id: variables.id, spell: spellOf(answer), shared: affectsOtherCampaigns(answer, variables),

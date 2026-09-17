@@ -28,6 +28,7 @@ import type { ReferenceVisitKey } from "../../hooks/ReferenceVisit.js";
 import { ItemApi } from "../itemApi.js";
 import { reachesOtherCampaigns, reconcileItemWrite, type ItemMutationScope } from "./itemCache.js";
 import { ITEM_KEYS, canReadItems, type ItemViewer } from "./itemKeys.js";
+import { overlappingWrites } from "src/api/query/overlappingWrites.js";
 import { refreshAfterRename, refreshUsage, USAGE_KEYS } from "./referenceRefresh.js";
 import { refreshSources } from "./useLibrary.js";
 
@@ -194,8 +195,7 @@ export function useCreateItem() {
 }
 
 type ItemWrite = { id: number; scope: ItemMutationScope };
-type PendingWrites = { count: number; overlapped: boolean };
-const pendingItemWrites = new WeakMap<QueryClient, Map<number, PendingWrites>>();
+const markItemWrite = overlappingWrites();
 
 const itemOf = (answer: Item | ItemWriteResult | null | void): Item | null =>
   answer && "item" in answer ? answer.item : answer ?? null;
@@ -208,23 +208,7 @@ function useExistingItemWrite<Variables extends ItemWrite, Answer extends Item |
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn,
-    onMutate: ({ id }) => {
-      const writes = pendingItemWrites.get(queryClient) ?? new Map<number, PendingWrites>();
-      pendingItemWrites.set(queryClient, writes);
-      const pending = writes.get(id) ?? { count: 0, overlapped: false };
-      pending.count += 1;
-      if (pending.count > 1) pending.overlapped = true;
-      writes.set(id, pending);
-      return {
-        hasOverlap: () => pending.overlapped,
-        finish: () => {
-          pending.count -= 1;
-          if (pending.count === 0) writes.delete(id);
-        },
-      };
-    },
-    // Overlapping requests can commit or deliver in either order. Keep all of them marked
-    // until they settle so the last response also re-reads the campaign's current projection.
+    onMutate: ({ id }) => markItemWrite(queryClient, id),
     onSuccess: async (answer, variables, write) => {
       await reconcileItemWrite(queryClient, variables.scope, {
         id: variables.id, item: itemOf(answer), shared: affectsOtherCampaigns(answer, variables),
