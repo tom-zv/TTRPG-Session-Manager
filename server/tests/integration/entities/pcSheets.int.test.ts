@@ -6,7 +6,7 @@ import type { Item, ItemInput } from 'shared/domain/dnd5e/item.js';
 import type { Spell, SpellCreateRequest } from 'shared/domain/dnd5e/spell.js';
 import type { PcBuild, PcClassId, PcFeature, PcFeatureId, PcSheet, PcSheetConflict } from 'shared/DTO/pcSheets/types.js';
 import campaignService from 'src/api/campaigns/campaignService.js';
-import { setPcSheetRuntime } from 'src/api/encounter/entities/dnd5e/pcSheetService.js';
+import { setPcSheetRuntime } from 'src/api/pcSheets/pcSheetService.js';
 import { dnd5ePool } from 'src/db.js';
 import { createCampaign, createGm, createPlayer } from '../../support/factories.js';
 import { asToken, createHttpAgent } from '../../support/http.js';

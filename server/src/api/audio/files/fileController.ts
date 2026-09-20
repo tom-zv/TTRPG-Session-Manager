@@ -1,7 +1,7 @@
 import fileService from "./fileService.js";
 import { Request, Response, NextFunction } from "express";
-import { syncAudioLibrary } from "../../../utils/file-scanner.js";
-import { audioFileToDTO } from "../../../utils/format-transformers/audio-transformer.js";
+import { syncAudioLibrary } from "./fileScanner.js";
+import { audioFileToDTO } from "../audioTransformer.js";
 import fs from "fs";
 import path from "path";
 import { downloadAudioFile } from "src/services/fileDownload/fileDownload.js";

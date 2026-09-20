@@ -1,9 +1,9 @@
 import type { ResultSetHeader, RowDataPacket } from "mysql2";
 import { describe, expect, test } from "vitest";
 import { corePool, withTransaction } from "src/db.js";
-import encounterService from "src/api/encounter/encounters/encounterService.js";
-import dnd5eEncounterSnapshotsModel from "src/api/encounter/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
-import combatEventsModel, { type InsertCombatEventRow } from "src/api/encounter/stats/combatEventsModel.js";
+import encounterService from "src/api/encounters/encounterService.js";
+import dnd5eEncounterSnapshotsModel from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
+import combatEventsModel, { type InsertCombatEventRow } from "src/api/encounters/stats/combatEventsModel.js";
 import type { EncounterPhase } from "shared/domain/encounters/coreEncounter.js";
 import { createCampaign, createGm } from "../../support/factories.js";
 

@@ -4,10 +4,10 @@ import type { PcCatalogCreateInput, PcCatalogMetadata, PcCatalogOptionDetail, Pc
 import type { Dnd5eSource } from "shared/DTO/dnd5eLibrary/types.js";
 import campaignService from "../../../src/api/campaigns/campaignService.js";
 import { dnd5ePool } from "../../../src/db.js";
-import { import5eToolsPcCatalog } from "../../../src/services/5etools/5eToolsPcCatalogImportService.js";
-import { findAssignablePcOption } from "../../../src/services/pcCatalog/pcCatalogRepository.js";
-import { buildPcCatalogImportPlan } from "../../../src/utils/5etools/pc-catalog-transformer.js";
-import { createSourceFilter } from "../../../src/utils/5etools/source-filter.js";
+import { import5eToolsPcCatalog } from "src/imports/5etools/5eToolsPcCatalogImportService.js";
+import { findAssignablePcOption } from "src/api/compendium/pcCatalog/pcCatalogOptionModel.js";
+import { buildPcCatalogImportPlan } from "src/imports/5etools/convert/pc-catalog-converter.js";
+import { createSourceFilter } from "src/imports/5etools/convert/source-filter.js";
 import { pcCatalogFixtures } from "../../fixtures/5eToolsPcCatalog.js";
 import { createCampaign, createGm, createPlayer } from "../../support/factories.js";
 import { asToken, createHttpAgent } from "../../support/http.js";

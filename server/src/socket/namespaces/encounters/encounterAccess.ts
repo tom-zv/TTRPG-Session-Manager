@@ -1,7 +1,7 @@
 import type { RowDataPacket } from "mysql2";
 import { lockEncounterSelection } from "src/api/campaigns/currentEncounterModel.js";
 import { EncounterErrorCode } from "shared/sockets/encounters/errors.js";
-import encounterModel from "src/api/encounter/encounters/encounterModel.js";
+import encounterModel from "src/api/encounters/encounterModel.js";
 import currentEncounterModel from "src/api/campaigns/currentEncounterModel.js";
 import campaignService from "src/api/campaigns/campaignService.js";
 import { NotFoundError } from "src/api/HttpErrors.js";

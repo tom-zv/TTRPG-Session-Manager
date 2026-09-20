@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import { afterEach, vi, test } from 'vitest';
 import type { Request, Response } from 'express';
 import { dnd5ePool } from '../../../src/db.js';
-import { fetchAllSpells } from '../../../src/api/encounter/spells/spellModel.js';
-import { spellDbToSummary } from '../../../src/utils/format-transformers/encounter-transformers/dnd5e/spell-transformer.js';
-import controller from '../../../src/api/encounter/entities/entityController.js';
-import service from '../../../src/api/encounter/entities/entityService.js';
+import { fetchAllSpells } from 'src/api/compendium/spells/spellModel.js';
+import { spellDbToSummary } from 'src/api/compendium/spells/spellTransformer.js';
+import controller from 'src/api/compendium/entities/entityController.js';
+import service from 'src/api/compendium/entities/entityService.js';
 import { ValidationError } from '../../../src/api/HttpErrors.js';
 
 afterEach(() => vi.restoreAllMocks());

@@ -1,11 +1,11 @@
 import type { RowDataPacket } from "mysql2";
 import { ConflictError } from "src/api/HttpErrors.js";
 import type { lockEncounterSelection } from "src/api/campaigns/currentEncounterModel.js";
-import { getSnapshot } from "src/api/encounter/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
-import { saveCarriedHp } from "src/api/encounter/entities/dnd5e/dnd5eEntityModel.js";
+import { getSnapshot } from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
+import { saveCarriedHp } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
 import {
   lockPcSheetRow, samePcJson, storePcBinding, storePcBuildRevision, storePcPlay, type PcSheetRow,
-} from "src/api/encounter/entities/dnd5e/pcSheetModel.js";
+} from "src/api/pcSheets/pcSheetModel.js";
 import type { SqlExecutor } from "src/db.js";
 import type { PcCondition, PcPlayState, PcSheetAuthority } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";

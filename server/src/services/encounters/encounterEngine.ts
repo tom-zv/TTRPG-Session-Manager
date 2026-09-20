@@ -7,7 +7,7 @@ import {
 import { EncounterRequest } from "shared/sockets/encounters/types.js";
 import { EncounterOperation } from "shared/sockets/encounters/types.js";
 import { IRequestHandler } from "./requestHandler.js";
-import encounterModel from "src/api/encounter/encounters/encounterModel.js";
+import encounterModel from "src/api/encounters/encounterModel.js";
 import currentEncounterModel from "src/api/campaigns/currentEncounterModel.js";
 import { UserDB } from "src/api/users/types.js";
 import { corePool, type SqlExecutor, withTransaction } from "src/db.js";

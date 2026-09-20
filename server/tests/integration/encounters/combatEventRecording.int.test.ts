@@ -3,9 +3,9 @@ import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import type { SocketAck } from "shared/sockets/types.js";
 import currentEncounterModel from "src/api/campaigns/currentEncounterModel.js";
-import dnd5eEncounterSnapshotsModel from "src/api/encounter/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
-import encounterService from "src/api/encounter/encounters/encounterService.js";
-import combatEventsModel from "src/api/encounter/stats/combatEventsModel.js";
+import dnd5eEncounterSnapshotsModel from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
+import encounterService from "src/api/encounters/encounterService.js";
+import combatEventsModel from "src/api/encounters/stats/combatEventsModel.js";
 import encounterEngineManager from "src/services/encounters/encounterEngineManager.js";
 import { damage, encounterRequest } from "../../fixtures/encounters.js";
 import { createCampaign, createGm } from "../../support/factories.js";

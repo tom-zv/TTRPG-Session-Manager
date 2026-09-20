@@ -10,8 +10,8 @@ import { dnd5ePool } from '../../../src/db.js';
 import {
   import5eToolsItems,
   type FiveEToolsItemImportOptions,
-} from '../../../src/services/5etools/5eToolsItemImportService.js';
-import { buildItemImportPlan } from '../../../src/utils/5etools/item-transformer.js';
+} from 'src/imports/5etools/5eToolsItemImportService.js';
+import { buildItemImportPlan } from 'src/imports/5etools/convert/item-converter.js';
 import { fixtureRecords, itemSources } from '../../fixtures/5eToolsItems.js';
 
 const REVISION = 'c3a5185c8f3fc8937725fdc4be249eb7120057c7';

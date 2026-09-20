@@ -1,6 +1,6 @@
 import type { Namespace, Socket } from "socket.io";
 import type { UserDB } from "src/api/users/types.js";
-import { canWatchPcSheet, setPcSheetRuntime } from "src/api/encounter/entities/dnd5e/pcSheetService.js";
+import { canWatchPcSheet, setPcSheetRuntime } from "src/api/pcSheets/pcSheetService.js";
 import { PcSheetSocketEvents, type PcSheetChanged, type PcSheetWatchAck, type PcSheetWatchRequest } from "shared/sockets/encounters/socketEvents.js";
 import { toAck } from "./encounterTransport.js";
 

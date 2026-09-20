@@ -5,8 +5,8 @@ import {
   buildItemImportPlan,
   type ItemImportIssue,
   type ItemImportPlan,
-} from "src/utils/5etools/item-transformer.js";
-import type { FiveEToolsItemImportResult } from "src/services/5etools/5eToolsItemImportService.js";
+} from "src/imports/5etools/convert/item-converter.js";
+import type { FiveEToolsItemImportResult } from "src/imports/5etools/5eToolsItemImportService.js";
 import {
   COMMON_USAGE,
   PREVIEW,
@@ -88,7 +88,7 @@ async function runItemImport(options: ItemOptions, context: RunContext): Promise
   }
 
   context.usesDatabase();
-  const { import5eToolsItems } = await import("src/services/5etools/5eToolsItemImportService.js");
+  const { import5eToolsItems } = await import("src/imports/5etools/5eToolsItemImportService.js");
   const result = await import5eToolsItems(plan, {
     mode: options.mode,
     continueOnError: options.continueOnError,

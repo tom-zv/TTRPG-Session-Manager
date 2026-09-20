@@ -9,7 +9,7 @@ import { authorizeDnD5eEvent } from "./dnd5eEventAuth.js";
 import { controlsEntity, hpDisplayFor } from "shared/domain/encounters/dnd5e/view.js";
 import { UserDB } from "src/api/users/types.js";
 import { usesDeathSaves } from "shared/domain/encounters/dnd5e/settings.js";
-import { EntityCombatProfile, getCombatProfiles } from "src/api/encounter/entities/dnd5e/dnd5eEntityModel.js";
+import { EntityCombatProfile, getCombatProfiles } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
 import { getEncounterPartyIds } from "src/api/campaigns/campaignModel.js";
 
 export type CombatProfileLoader = (ids: number[], transaction?: SqlExecutor) => Promise<EntityCombatProfile[]>;

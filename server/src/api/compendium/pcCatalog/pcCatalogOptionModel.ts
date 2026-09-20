@@ -1,0 +1,415 @@
+import type { PoolConnection, ResultSetHeader, RowDataPacket } from "mysql2/promise";
+import type { CompendiumPlacement } from "shared/domain/compendiumScope.js";
+import { dnd5ePool, type SqlExecutor } from "src/db.js";
+import type {
+  PcCatalogAssignmentQuery, PcCatalogChoice, PcCatalogChoiceInput, PcCatalogEdition, PcCatalogKind, PcCatalogOptionAuthoring,
+  PcCatalogOptionDetail, PcCatalogOptionIdentity, PcCatalogOrigin, PcCatalogPlacement, PcCatalogReferenceInput, PcCatalogRelationKind, PcCatalogSection, PcCatalogSectionInput,
+} from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogContent, PcCatalogImportRow, PcCatalogStoredSection } from "src/imports/5etools/convert/pc-catalog-converter.js";
+
+export interface PcCatalogVisibility {
+  /** Null represents the GM's global library context. */
+  campaignId: number | null;
+  includeHidden?: boolean;
+}
+
+/** Apply to both root and joined target aliases. The caller still checks the actor's campaign access. */
+export function pcCatalogOptionVisibility(alias: string, scope: PcCatalogVisibility): { sql: string; params: number[] } {
+  if (!/^[a-z_]\w*$/i.test(alias)) throw new Error("Invalid catalog SQL alias.");
+  const { campaignId } = scope;
+  const available = campaignId === null
+    ? { sql: `${alias}.deleted_at IS NULL AND ${alias}.availability = 'all'`, params: [] }
+    : {
+        sql: `${alias}.deleted_at IS NULL
+          AND (${alias}.availability = 'all' OR EXISTS (
+            SELECT 1 FROM dnd5e.pc_catalog_campaigns WHERE option_id = ${alias}.id AND campaign_id = ?))
+          AND EXISTS (SELECT 1 FROM core.campaigns WHERE id = ? AND archived_at IS NULL)`,
+        params: [campaignId, campaignId],
+      };
+  if (scope.includeHidden) return available;
+
+  // A hidden, deleted or out-of-scope option also blocks its descendants through resolved parent
+  // edges (subclasses, nested features, lineages and variants), as does a parent edge whose stored
+  // kind no longer matches its target. Hidden means the campaign's own flag, else the library
+  // default. Unresolved edges have no target ID, so they keep their readable text and do not block
+  // the child. The set is uncorrelated so MySQL builds it once per statement; a per-row ancestor
+  // walk cost seconds on a full catalog.
+  return {
+    sql: `${available.sql} AND ${alias}.id NOT IN (
+      WITH RECURSIVE blocked(id) AS (
+        SELECT b.id FROM dnd5e.pc_catalog_options b
+        LEFT JOIN dnd5e.pc_catalog_campaigns bc ON bc.option_id = b.id AND bc.campaign_id = ${campaignId === null ? "NULL" : "?"}
+        WHERE b.deleted_at IS NOT NULL OR COALESCE(bc.is_hidden, b.is_hidden) = 1
+          OR (b.availability = 'listed' AND bc.option_id IS NULL)
+        UNION DISTINCT
+        SELECT r.option_id
+        FROM dnd5e.pc_catalog_relations r
+        JOIN dnd5e.pc_catalog_options p ON p.id = r.target_id
+        WHERE r.relation = 'parent' AND p.kind <> r.target_kind
+        UNION DISTINCT
+        SELECT r.option_id
+        FROM blocked b
+        JOIN dnd5e.pc_catalog_relations r ON r.target_id = b.id AND r.relation = 'parent'
+      )
+      SELECT id FROM blocked
+    )`,
+    params: campaignId === null ? [] : [...available.params, campaignId],
+  };
+}
+
+/** The derived origin of an option row (PcCatalogOrigin). */
+export const pcCatalogOriginSql = (alias: string) =>
+  `IF(${alias}.import_key IS NULL, 'homebrew', IF(${alias}.locally_edited, 'edited', 'imported'))`;
+
+export interface PcCatalogPlacementRow {
+  availability: "all" | "listed";
+  library_hidden: number;
+  campaign_hidden: number | null;
+  campaign_ids: number[] | null;
+}
+
+/** Columns of PcCatalogPlacementRow. Binds the read's campaign ID (or null) once. */
+export const pcCatalogPlacementSql = (alias: string) => `${alias}.availability, ${alias}.is_hidden AS library_hidden,
+  (SELECT c.is_hidden FROM dnd5e.pc_catalog_campaigns c WHERE c.option_id = ${alias}.id AND c.campaign_id = ?) AS campaign_hidden,
+  IF(${alias}.availability = 'listed', (SELECT JSON_ARRAYAGG(c.campaign_id)
+    FROM dnd5e.pc_catalog_campaigns c WHERE c.option_id = ${alias}.id), NULL) AS campaign_ids`;
+
+export function projectPcCatalogPlacement(row: PcCatalogPlacementRow, campaignId: number | null): PcCatalogPlacement {
+  const hidden = Boolean(row.campaign_hidden ?? row.library_hidden);
+  if (row.availability === "listed") return { campaignId, hidden, campaignIds: (row.campaign_ids ?? []).sort((a, b) => a - b) };
+  return {
+    campaignId: null, hidden, libraryHidden: Boolean(row.library_hidden), overridden: row.campaign_hidden === null ? undefined : true,
+  };
+}
+
+export interface PcCatalogIdentityRow {
+  id: number;
+  kind: PcCatalogKind;
+  name: string;
+  source: string;
+  origin: PcCatalogOrigin;
+  edition: PcCatalogEdition | null;
+  level: number | null;
+  families: string[];
+}
+
+/**
+ * A link as stored. An imported link names its target by import key, and `id` stays null while that
+ * option is not in the catalog (pending). A homebrew target has no key.
+ */
+export interface PcCatalogStoredLink {
+  relation: PcCatalogRelationKind;
+  target: { kind: PcCatalogKind; id: number | null; key: string | null };
+  level?: number;
+  grantsSubclass?: boolean;
+}
+
+/** An option's editable state. `content` refers to `links` by position. */
+export interface PcCatalogStoredOption {
+  kind: PcCatalogKind;
+  name: string;
+  source: string;
+  edition?: PcCatalogEdition;
+  page?: number;
+  level?: number;
+  families: string[];
+  content: PcCatalogContent;
+  links: PcCatalogStoredLink[];
+}
+
+/**
+ * The `official` column: the option as last imported. Its links stay by import key, because a target
+ * may be imported later; resolvePcCatalogOfficial turns them into IDs.
+ */
+export type PcCatalogOfficial = Omit<PcCatalogImportRow, "key" | "upstream">;
+
+interface OptionRow extends RowDataPacket {
+  kind: PcCatalogKind;
+  name: string;
+  source: string;
+  edition: PcCatalogEdition | null;
+  page: number | null;
+  level: number | null;
+  families: string[];
+  content: PcCatalogContent;
+  relation: PcCatalogRelationKind | null;
+  target_kind: PcCatalogKind | null;
+  target_key: string | null;
+  target_id: number | null;
+  relation_level: number | null;
+  grants_subclass: number | null;
+}
+
+interface DetailRow extends OptionRow, PcCatalogIdentityRow, PcCatalogPlacementRow {
+  kind: PcCatalogKind;
+  name: string;
+  source: string;
+  edition: PcCatalogEdition | null;
+  level: number | null;
+  families: string[];
+  revision: number;
+  derived_from_id: number | null;
+  position: number | null;
+  target_unavailable: number;
+  target: PcCatalogIdentityRow | null;
+}
+
+export function projectPcCatalogIdentity(row: PcCatalogIdentityRow): PcCatalogOptionIdentity {
+  return {
+    id: row.id,
+    kind: row.kind,
+    name: row.name,
+    source: row.source,
+    origin: row.origin,
+    edition: row.edition ?? undefined,
+    level: row.level ?? undefined,
+    families: row.families.length ? row.families : undefined,
+  };
+}
+
+const OPTION_COLUMNS = `o.kind, o.name, o.source, o.edition, o.page, o.level, o.families, o.content,
+  r.relation, r.target_kind, r.target_key, r.target_id, r.level AS relation_level, r.grants_subclass`;
+
+/** One option from its rows, one per link in position order. */
+function storedOption(rows: OptionRow[]): PcCatalogStoredOption {
+  const [row] = rows;
+  return {
+    kind: row.kind, name: row.name, source: row.source, edition: row.edition ?? undefined, page: row.page ?? undefined,
+    level: row.level ?? undefined, families: row.families, content: row.content,
+    links: rows.flatMap(({ relation, target_kind, target_key, target_id, relation_level, grants_subclass }) => relation && target_kind ? [{
+      relation, target: { kind: target_kind, id: target_id, key: target_key },
+      level: relation_level ?? undefined, grantsSubclass: Boolean(grants_subclass) || undefined,
+    }] : []),
+  };
+}
+
+/** A link to an option that is not in the catalog yet; a later import resolves it. */
+export const isPendingLink = ({ target }: PcCatalogStoredLink) => target.id === null && target.key !== null;
+
+/**
+ * The GM's write input for a stored option, mapping each stored position to its target ID whether or
+ * not the target is visible. A pending link has no ID: its guards and choices carry its key, and the
+ * link itself is server-owned. A link whose target was hard-deleted has neither; its guard no longer
+ * applies on read either, so it is dropped here too.
+ */
+export function pcCatalogAuthoring({ content, links, ...option }: PcCatalogStoredOption): PcCatalogOptionAuthoring {
+  const idsAt = (positions: number[] = []) => [...new Set(positions.flatMap(position => links[position]?.target.id ?? []))];
+  const pendingAt = (positions: number[] = []) => {
+    const keys = new Set(positions.flatMap(position => links[position] && isPendingLink(links[position]) ? links[position].target.key ?? [] : []));
+    return keys.size ? [...keys] : undefined;
+  };
+  const section = ({ title, text, requires }: PcCatalogStoredSection): PcCatalogSectionInput => {
+    const requiresOptionIds = idsAt(requires);
+    return { title, text, requiresOptionIds: requiresOptionIds.length ? requiresOptionIds : undefined, requiresPendingKeys: pendingAt(requires) };
+  };
+  const { sections, prerequisites = [], metadata, choices } = content;
+  return {
+    kind: option.kind, name: option.name, source: option.source, edition: option.edition, level: option.level,
+    families: option.families.length ? option.families : undefined,
+    sections: sections.map(section),
+    prerequisites: prerequisites.length ? prerequisites.map(section) : undefined,
+    metadata,
+    choices: choices.map<PcCatalogChoiceInput>(choice => {
+      if (!("positions" in choice)) return choice;
+      const { positions, ...definition } = choice;
+      return { ...definition, optionIds: idsAt(positions), pendingKeys: pendingAt(positions) };
+    }),
+    parentId: links.find(link => link.relation === "parent")?.target.id ?? undefined,
+    references: links.flatMap<PcCatalogReferenceInput>(({ relation, target, level, grantsSubclass }) =>
+      relation !== "parent" && target.id !== null ? [{ relation, optionId: target.id, level, grantsSubclass: grantsSubclass || undefined }] : []),
+  };
+}
+
+/** The current stored option for a write. The caller holds the option row's lock. */
+export async function lockStoredPcCatalogOption(connection: PoolConnection, id: number): Promise<PcCatalogStoredOption> {
+  const [rows] = await connection.execute<OptionRow[]>(
+    `SELECT ${OPTION_COLUMNS} FROM dnd5e.pc_catalog_options o
+     LEFT JOIN dnd5e.pc_catalog_relations r ON r.option_id = o.id
+     WHERE o.id = ? ORDER BY r.position FOR UPDATE`, [id],
+  );
+  return storedOption(rows);
+}
+
+interface ImportTarget extends RowDataPacket {
+  id: number;
+  import_key: string;
+  kind: PcCatalogKind;
+}
+
+/**
+ * The official option with each link resolved to its current row, also a hidden or deleted one. A
+ * target of another kind (the GM changed it) leaves the link pending. A write passes `lock`, which
+ * share-locks the targets in ID order like lockTargets, so none changes kind before the links commit.
+ */
+export async function resolvePcCatalogOfficial(
+  executor: SqlExecutor, official: PcCatalogOfficial, { lock = false } = {},
+): Promise<PcCatalogStoredOption> {
+  const { references, ...option } = official;
+  const keys = [...new Set(references.map(({ target }) => target.key))];
+  const read = async (column: "id" | "import_key", values: Array<string | number>, locking = "") => {
+    if (values.length === 0) return [];
+    const [rows] = await executor.execute<ImportTarget[]>(
+      `SELECT id, import_key, kind FROM dnd5e.pc_catalog_options WHERE ${column} IN (${values.map(() => "?").join(", ")}) ${locking}`, values,
+    );
+    return rows;
+  };
+  // Keys never move to another row. Locking by ID avoids gap locks on keys that are not imported yet.
+  const found = await read("import_key", keys);
+  const targets = lock ? await read("id", found.map(target => target.id), "ORDER BY id FOR SHARE") : found;
+  const byKey = new Map(targets.map(target => [target.import_key, target]));
+  return {
+    ...option,
+    links: references.map(({ target, relation, level, grantsSubclass }) => {
+      const match = byKey.get(target.key);
+      return { relation, target: { ...target, id: match?.kind === target.kind ? match.id : null }, level, grantsSubclass: grantsSubclass || undefined };
+    }),
+  };
+}
+
+export const pcCatalogParentId = (option: PcCatalogStoredOption) =>
+  option.links.find(link => link.relation === "parent")?.target.id ?? undefined;
+
+// Guarded text can be projected for a visible detail but cannot be used as unconditional search text.
+const searchText = ({ sections, prerequisites = [] }: PcCatalogContent) => [...sections, ...prerequisites]
+  .filter(section => !section.requires?.length)
+  .map(({ title, text }) => [title, text].filter(Boolean).join(" ")).join("\n");
+
+const LIVE_COLUMNS = ["kind", "name", "source", "edition", "page", "level", "families", "search_text", "content"];
+const liveValues = (option: PcCatalogStoredOption) => [
+  option.kind, option.name, option.source, option.edition ?? null, option.page ?? null, option.level ?? null,
+  JSON.stringify(option.families), searchText(option.content), JSON.stringify(option.content),
+];
+
+async function insertLinks(connection: PoolConnection, id: number, links: PcCatalogStoredLink[]): Promise<void> {
+  if (links.length === 0) return;
+  await connection.execute(
+    `INSERT INTO dnd5e.pc_catalog_relations
+       (option_id, position, relation, target_kind, target_key, target_id, level, grants_subclass)
+     VALUES ${links.map(() => "(?, ?, ?, ?, ?, ?, ?, ?)").join(", ")}`,
+    links.flatMap(({ relation, target, level, grantsSubclass }, position) =>
+      [id, position, relation, target.kind, target.key, target.id, level ?? null, grantsSubclass ? 1 : 0]),
+  );
+}
+
+export async function insertPcCatalogOption(
+  connection: PoolConnection, option: PcCatalogStoredOption,
+  { placement = { campaignIds: null, hidden: false }, importKey = null, derivedFromId = null }:
+    { placement?: CompendiumPlacement; importKey?: string | null; derivedFromId?: number | null } = {},
+): Promise<number> {
+  const columns = ["import_key", ...LIVE_COLUMNS, "derived_from_id", "availability", "is_hidden"];
+  const [{ insertId }] = await connection.execute<ResultSetHeader>(
+    `INSERT INTO dnd5e.pc_catalog_options (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`,
+    [importKey, ...liveValues(option), derivedFromId, placement.campaignIds ? "listed" : "all", placement.hidden ? 1 : 0],
+  );
+  await insertLinks(connection, insertId, option.links);
+  if (placement.campaignIds) {
+    await insertPcCatalogCampaigns(connection, insertId, placement.campaignIds.map(campaignId => ({ campaignId, hidden: placement.hidden })));
+  }
+  return insertId;
+}
+
+/** Replaces the rules, text and links, and bumps the revision. `edited` marks an imported row as edited, or clears the mark. */
+export async function updatePcCatalogOption(
+  connection: PoolConnection, id: number, option: PcCatalogStoredOption, { edited }: { edited: boolean },
+): Promise<void> {
+  await connection.execute(
+    `UPDATE dnd5e.pc_catalog_options SET ${LIVE_COLUMNS.map(column => `${column} = ?`).join(", ")},
+       locally_edited = (import_key IS NOT NULL AND ?), revision = revision + 1 WHERE id = ?`,
+    [...liveValues(option), edited ? 1 : 0, id],
+  );
+  await connection.execute("DELETE FROM dnd5e.pc_catalog_relations WHERE option_id = ?", [id]);
+  await insertLinks(connection, id, option.links);
+}
+
+export async function insertPcCatalogCampaigns(
+  connection: PoolConnection, id: number, rows: Array<{ campaignId: number; hidden: boolean }>,
+): Promise<void> {
+  if (rows.length === 0) return;
+  await connection.query(
+    "INSERT INTO dnd5e.pc_catalog_campaigns (option_id, campaign_id, is_hidden) VALUES ?",
+    [rows.map(row => [id, row.campaignId, row.hidden])],
+  );
+}
+
+function visibleSections(sections: PcCatalogStoredSection[], unavailablePositions: ReadonlySet<number>): PcCatalogSection[] {
+  return sections.flatMap(({ text, title, requires }) => requires?.some(position => unavailablePositions.has(position)) ? [] : [{ title, text }]);
+}
+
+export async function readPcCatalogOption(
+  query: PcCatalogVisibility & { optionId: number },
+  executor: SqlExecutor = dnd5ePool,
+): Promise<PcCatalogOptionDetail | null> {
+  const root = pcCatalogOptionVisibility("o", query);
+  const target = pcCatalogOptionVisibility("t", query);
+  const [rows] = await executor.execute<DetailRow[]>(
+    `SELECT ${OPTION_COLUMNS}, o.id, ${pcCatalogOriginSql("o")} AS origin, o.revision, o.derived_from_id, ${pcCatalogPlacementSql("o")},
+          r.position, r.target_id IS NOT NULL AND t.id IS NULL AS target_unavailable,
+          CASE WHEN t.id IS NOT NULL THEN JSON_OBJECT(
+            'id', t.id, 'kind', t.kind, 'name', t.name, 'source', t.source, 'origin', ${pcCatalogOriginSql("t")},
+            'edition', t.edition, 'level', t.level, 'families', t.families
+          ) END AS target
+     FROM dnd5e.pc_catalog_options o
+     LEFT JOIN dnd5e.pc_catalog_relations r ON r.option_id = o.id
+     LEFT JOIN dnd5e.pc_catalog_options t ON t.id = r.target_id AND t.kind = r.target_kind AND ${target.sql}
+     WHERE o.id = ? AND ${root.sql}
+     ORDER BY r.position`,
+    [query.campaignId, ...target.params, query.optionId, ...root.params],
+  );
+  const row = rows[0];
+  if (!row) return null;
+  const targets = new Map<number, PcCatalogOptionIdentity>();
+  const unavailablePositions = new Set<number>();
+  const references = rows.flatMap(row => {
+    if (row.position === null || !row.relation) return [];
+    if (row.target_unavailable) unavailablePositions.add(row.position);
+    if (!row.target) return [];
+    const option = projectPcCatalogIdentity(row.target);
+    targets.set(row.position, option);
+    return [{
+      relation: row.relation, option, level: row.relation_level ?? undefined, grantsSubclass: Boolean(row.grants_subclass) || undefined,
+    }];
+  });
+  const { sections, prerequisites, metadata, choices } = row.content;
+  return {
+    ...projectPcCatalogIdentity(row),
+    parent: references.find(ref => ref.relation === "parent")?.option,
+    placement: query.includeHidden ? projectPcCatalogPlacement(row, query.campaignId) : undefined,
+    page: row.page ?? undefined,
+    sections: visibleSections(sections, unavailablePositions),
+    prerequisiteText: visibleSections(prerequisites ?? [], unavailablePositions).map(section => section.text).join(" or ") || undefined,
+    metadata,
+    choices: choices.flatMap<PcCatalogChoice>(choice => {
+      if (!("positions" in choice)) return [choice];
+      const { positions, ...definition } = choice;
+      const options = positions.flatMap(position => targets.get(position) ?? []);
+      return options.length >= definition.count ? [{ ...definition, options }] : [];
+    }),
+    references,
+    authoring: query.includeHidden ? pcCatalogAuthoring(storedOption(rows)) : undefined,
+    revision: row.revision,
+    derivedFromId: query.includeHidden ? row.derived_from_id ?? undefined : undefined,
+  };
+}
+
+interface OptionStateRow extends RowDataPacket {
+  id: number;
+  revision: number;
+  deleted: number;
+}
+
+/** The current revision and deletion of the options a character links, whatever their visibility. */
+export async function readPcCatalogOptionStates(ids: number[], executor: SqlExecutor = dnd5ePool): Promise<Map<number, { revision: number; deleted: boolean }>> {
+  if (ids.length === 0) return new Map();
+  const [rows] = await executor.execute<OptionStateRow[]>(
+    `SELECT id, revision, deleted_at IS NOT NULL AS deleted FROM dnd5e.pc_catalog_options WHERE id IN (${ids.map(() => "?").join(", ")})`, ids,
+  );
+  return new Map(rows.map(row => [row.id, { revision: row.revision, deleted: Boolean(row.deleted) }]));
+}
+
+export function findAssignablePcOption(
+  query: PcCatalogAssignmentQuery,
+  executor: SqlExecutor = dnd5ePool,
+): Promise<PcCatalogOptionDetail | null> {
+  if (!Number.isSafeInteger(query.campaignId) || query.campaignId < 1) return Promise.resolve(null);
+  return readPcCatalogOption({ campaignId: query.campaignId, optionId: query.optionId }, executor);
+}

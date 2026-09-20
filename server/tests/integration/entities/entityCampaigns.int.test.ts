@@ -4,7 +4,7 @@ import { defaultPlacement, type CompendiumPlacement } from 'shared/domain/compen
 import type { DnD5eEntityDetails, DnD5eEntitySummary } from 'shared/domain/encounters/dnd5e/entity.js';
 import type { CreateEntityResponse, EntityProvenanceField, EntityScopeResult } from 'shared/domain/encounters/dnd5e/entityValidation.js';
 import { corePool } from '../../../src/db.js';
-import { import5eToolsEntities } from '../../../src/services/5etools/5eToolsEntityImportService.js';
+import { import5eToolsEntities } from 'src/imports/5etools/5eToolsEntityImportService.js';
 import { createCampaign, createGm, createPlayer } from '../../support/factories.js';
 import { asToken, createHttpAgent } from '../../support/http.js';
 import { emitWithAck, startSocketServer } from '../../support/socket.js';

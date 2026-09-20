@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { buildPcCatalogImportPlan, type PcCatalogImportPlan } from "src/utils/5etools/pc-catalog-transformer.js";
+import { buildPcCatalogImportPlan, type PcCatalogImportPlan } from "src/imports/5etools/convert/pc-catalog-converter.js";
 import { COMMON_USAGE, printExclusions, printList, type CommonOptions, type ImportCommand, type RunContext } from "./cli.js";
-import { isRecord } from "src/utils/5etools/primitives.js";
+import { isRecord } from "src/imports/5etools/convert/primitives.js";
 
 const INDEX = "class/index.json";
 const OPTION_FILES = ["races.json", "backgrounds.json", "feats.json", "optionalfeatures.json"];
@@ -50,7 +50,7 @@ async function runPcCatalogImport(options: CommonOptions, context: RunContext): 
   }
 
   context.usesDatabase();
-  const { import5eToolsPcCatalog } = await import("src/services/5etools/5eToolsPcCatalogImportService.js");
+  const { import5eToolsPcCatalog } = await import("src/imports/5etools/5eToolsPcCatalogImportService.js");
   const result = await import5eToolsPcCatalog(plan, { ...options, revision });
   console.log(`Inserted: ${result.inserted}; updated: ${result.updated}; unchanged: ${result.unchanged}; skipped: ${result.skipped}; failed: ${result.failed.length}.`);
   printList(result.failed.map(({ key, message }) => `  ${key}: ${message}`), options.verbose, "write failures");

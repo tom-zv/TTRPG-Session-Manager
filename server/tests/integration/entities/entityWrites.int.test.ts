@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import type { DnD5eEntityDetails } from 'shared/domain/encounters/dnd5e/entity.js';
 import type { CreateEntityRequest } from 'shared/domain/encounters/dnd5e/entityValidation.js';
-import { import5eToolsEntities } from 'src/services/5etools/5eToolsEntityImportService.js';
+import { import5eToolsEntities } from 'src/imports/5etools/5eToolsEntityImportService.js';
 import { createGm } from '../../support/factories.js';
 import { asToken, createHttpAgent } from '../../support/http.js';
 

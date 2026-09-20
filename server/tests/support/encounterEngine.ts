@@ -1,7 +1,7 @@
 import type { CoreEncounter } from "shared/domain/encounters/coreEncounter.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { SqlExecutor } from "src/db.js";
-import type { InsertCombatEventRow } from "src/api/encounter/stats/combatEventsModel.js";
+import type { InsertCombatEventRow } from "src/api/encounters/stats/combatEventsModel.js";
 import { DnD5eEncounterEngine } from "src/services/encounters/dnd5e/dnd5eEncounterEngine.js";
 import type { CombatProfileLoader } from "src/services/encounters/dnd5e/dnd5eRequestHandler.js";
 import { combatProfile, encounterState } from "../fixtures/encounters.js";

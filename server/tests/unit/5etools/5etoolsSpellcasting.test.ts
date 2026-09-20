@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { normalizeSpellcasting } from "../../../src/utils/5etools/spellcasting-normalizer.js";
-import { render5eToolsText } from "../../../src/utils/5etools/text-renderer.js";
+import { normalizeSpellcasting } from "src/imports/5etools/convert/spellcasting-normalizer.js";
+import { render5eToolsText } from "src/imports/5etools/convert/text-renderer.js";
 
 // Fixtures are trimmed copies of blocks from 5etools bestiary-xmm.json.
 const mage = [

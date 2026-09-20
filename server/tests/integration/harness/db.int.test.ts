@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { getEncounterDetailsById, getSystemId, insertEncounter } from '../../../src/api/encounter/encounters/encounterModel.js';
+import { getEncounterDetailsById, getSystemId, insertEncounter } from 'src/api/encounters/encounterModel.js';
 import { createCampaign, createGm } from '../../support/factories.js';
 
 test('a model write can be read back with its metadata and JSON notes intact', async () => {

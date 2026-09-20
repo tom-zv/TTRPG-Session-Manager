@@ -1,7 +1,7 @@
 import { Request, Response, NextFunction } from "express";
 import authService from "./authService.js";
 import { ValidationError } from "../HttpErrors.js";
-import { userSessionToDTO, userToDto } from "src/utils/format-transformers/users-transformer.js";
+import { userSessionToDTO, userToDto } from "src/api/users/userTransformer.js";
 
 
 export const login = async (

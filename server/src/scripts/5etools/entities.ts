@@ -1,9 +1,9 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { prepareBestiary, type BestiaryIssue } from "src/utils/5etools/bestiary.js";
-import { parse5eToolsMonsters, transform5eToolsMonster } from "src/utils/5etools/monster-transformer.js";
-import type { FiveEToolsEntityImportPayload, FiveEToolsMonster } from "src/utils/5etools/types.js";
-import type { FiveEToolsImportItemResult } from "src/services/5etools/5eToolsEntityImportService.js";
+import { prepareBestiary, type BestiaryIssue } from "src/imports/5etools/convert/bestiary.js";
+import { parse5eToolsMonsters, transform5eToolsMonster } from "src/imports/5etools/convert/monster-converter.js";
+import type { FiveEToolsEntityImportPayload, FiveEToolsMonster } from "src/imports/5etools/convert/types.js";
+import type { FiveEToolsImportItemResult } from "src/imports/5etools/5eToolsEntityImportService.js";
 import {
   COMMON_USAGE,
   indexedFiles,
@@ -84,7 +84,7 @@ async function runEntityImport(options: EntityOptions, context: RunContext): Pro
   }
 
   context.usesDatabase();
-  const { import5eToolsEntities, ENTITY_SKIP_REASONS } = await import("src/services/5etools/5eToolsEntityImportService.js");
+  const { import5eToolsEntities, ENTITY_SKIP_REASONS } = await import("src/imports/5etools/5eToolsEntityImportService.js");
   const result = await import5eToolsEntities(monsters, {
     mode: options.mode,
     continueOnError: options.continueOnError,
@@ -151,8 +151,8 @@ async function readJson(filePath: string): Promise<unknown> {
 // Spell list entries and inline {@spell} tags that resolve to no imported spell.
 async function checkSpellReferences(transformed: FiveEToolsEntityImportPayload[]): Promise<void> {
   const { dnd5ePool } = await import("src/db.js");
-  const { fetchSpellRefIndex } = await import("src/api/encounter/spells/spellModel.js");
-  const { findUnresolvedSpellRefs } = await import("src/utils/5etools/spell-references.js");
+  const { fetchSpellRefIndex } = await import("src/api/compendium/spells/spellModel.js");
+  const { findUnresolvedSpellRefs } = await import("src/imports/5etools/convert/spell-references.js");
 
   const spells = await fetchSpellRefIndex(dnd5ePool);
   const unresolved = findUnresolvedSpellRefs(transformed.map(item => item.entity), spells);

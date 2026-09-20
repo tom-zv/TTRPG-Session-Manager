@@ -2,14 +2,14 @@ import assert from "node:assert/strict";
 import { test } from "vitest";
 import { parseInlineTags, parseRichTextBlocks, stripInlineTags } from "../../../../shared/domain/dnd5e/richText.js";
 import { buildSpellLookup, resolveSpell } from "../../../../shared/domain/dnd5e/spell.js";
-import { normalizeSpellcasting } from "../../../src/utils/5etools/spellcasting-normalizer.js";
-import { transform5eToolsMonster } from "../../../src/utils/5etools/monster-transformer.js";
-import { findUnresolvedSpellRefs } from "../../../src/utils/5etools/spell-references.js";
+import { normalizeSpellcasting } from "src/imports/5etools/convert/spellcasting-normalizer.js";
+import { transform5eToolsMonster } from "src/imports/5etools/convert/monster-converter.js";
+import { findUnresolvedSpellRefs } from "src/imports/5etools/convert/spell-references.js";
 import {
   buildSpellClassLookup,
   parse5eToolsSpells,
   transform5eToolsSpell,
-} from "../../../src/utils/5etools/spell-transformer.js";
+} from "src/imports/5etools/convert/spell-converter.js";
 
 // Fixtures are trimmed copies of spells from 5etools spells-xphb.json.
 const fireball = {

@@ -4,7 +4,7 @@ import {
   validateDnD5eEntityWrite,
   type CreateEntityRequest,
 } from "shared/domain/encounters/dnd5e/entityValidation.js";
-import { dnd5eEntityToWriteDb } from "src/utils/format-transformers/encounter-transformers/dnd5e/entity-transformer.js";
+import { dnd5eEntityToWriteDb } from "src/api/compendium/entities/dnd5e/dnd5eEntityTransformer.js";
 import { runCompendiumImport } from "./compendium-import.js";
 
 const usage = `Usage
@@ -79,11 +79,11 @@ await runCompendiumImport<CreateEntityRequest>({
   async validate(input, dryRun) {
     // A real insert checks the stored terms (GM-added ones included); --dry-run has no database.
     if (dryRun) return validateDnD5eEntityWrite(input, "create", BUILT_IN_ENTITY_VOCABULARY);
-    const { default: entityService } = await import("src/api/encounter/entities/entityService.js");
+    const { default: entityService } = await import("src/api/compendium/entities/entityService.js");
     return validateDnD5eEntityWrite(input, "create", await entityService.entityVocabulary());
   },
   async insert(entity) {
-    const { default: entityService } = await import("src/api/encounter/entities/entityService.js");
+    const { default: entityService } = await import("src/api/compendium/entities/entityService.js");
     // Like other imports: in every campaign and shown.
     const { insertId } = await entityService.insertEntity(
       "dnd5e", dnd5eEntityToWriteDb(entity), { campaignIds: null, hidden: false }, { isGm: true, campaignId: null }

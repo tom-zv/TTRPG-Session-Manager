@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 import type { DnD5eEntityDetails, DnD5eEntitySummary } from 'shared/domain/encounters/dnd5e/entity.js';
 import type { CreateEntityResponse, EntityOfficialResult } from 'shared/domain/encounters/dnd5e/entityValidation.js';
 import { dnd5ePool } from 'src/db.js';
-import { import5eToolsEntities } from 'src/services/5etools/5eToolsEntityImportService.js';
+import { import5eToolsEntities } from 'src/imports/5etools/5eToolsEntityImportService.js';
 import type { RowDataPacket } from 'mysql2/promise';
 import { createCampaign, createGm, createPlayer } from '../../support/factories.js';
 import { asToken, createHttpAgent } from '../../support/http.js';

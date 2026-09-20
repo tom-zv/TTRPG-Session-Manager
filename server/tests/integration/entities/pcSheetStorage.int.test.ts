@@ -10,15 +10,15 @@ import type {
 } from 'shared/domain/encounters/dnd5e/inventory.js';
 import type { Item, ItemInput } from 'shared/domain/dnd5e/item.js';
 import { dnd5ePool } from 'src/db.js';
-import encounterService from 'src/api/encounter/encounters/encounterService.js';
-import type { InventoryViewer } from 'src/api/encounter/entities/entityModel.js';
+import encounterService from 'src/api/encounters/encounterService.js';
+import type { InventoryViewer } from 'src/api/compendium/entities/entityModel.js';
 import {
   lockInventoryForWrite,
   newInventoryRowId,
   storeLockedInventory,
   type InventorySplit,
   type StoreLockedInventoryResult,
-} from 'src/api/encounter/entities/dnd5e/dnd5eInventoryModel.js';
+} from 'src/api/compendium/entities/dnd5e/dnd5eInventoryModel.js';
 import { createCampaign, createGm, createPlayer } from '../../support/factories.js';
 import { asToken, createHttpAgent } from '../../support/http.js';
 

@@ -5,10 +5,10 @@ import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/
 import type { EncounterJoinAck, EncounterOperation } from "shared/sockets/encounters/types.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import { CampaignSocketEvents } from "shared/sockets/campaigns/types.js";
-import encounterService from "src/api/encounter/encounters/encounterService.js";
+import encounterService from "src/api/encounters/encounterService.js";
 import currentEncounterModel from "src/api/campaigns/currentEncounterModel.js";
-import encounterModel from "src/api/encounter/encounters/encounterModel.js";
-import dnd5eEncounterSnapshotsModel from "src/api/encounter/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
+import encounterModel from "src/api/encounters/encounterModel.js";
+import dnd5eEncounterSnapshotsModel from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
 import encounterRequestQueue from "src/services/encounters/encounterRequestQueue.js";
 import encounterEngineManager from "src/services/encounters/encounterEngineManager.js";
 import { createCampaign, createGm, createPlayer } from "../../support/factories.js";

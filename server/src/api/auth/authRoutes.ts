@@ -1,7 +1,7 @@
 import express from "express";
 import authController from "./authController.js";
 import { AuthRequest, userAuth } from "src/middleware/userAuth.js";
-import { userSessionToDTO } from "src/utils/format-transformers/users-transformer.js";
+import { userSessionToDTO } from "src/api/users/userTransformer.js";
 import { ValidationError } from "../HttpErrors.js";
 import { trimBodyStrings } from "src/middleware/trimBodyStrings.js";
 

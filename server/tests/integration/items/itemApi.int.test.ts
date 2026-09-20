@@ -12,8 +12,8 @@ import type {
   ItemSummary,
 } from 'shared/domain/dnd5e/item.js';
 import { dnd5ePool } from '../../../src/db.js';
-import { import5eToolsItems, type FiveEToolsItemImportOptions } from '../../../src/services/5etools/5eToolsItemImportService.js';
-import { buildItemImportPlan } from '../../../src/utils/5etools/item-transformer.js';
+import { import5eToolsItems, type FiveEToolsItemImportOptions } from 'src/imports/5etools/5eToolsItemImportService.js';
+import { buildItemImportPlan } from 'src/imports/5etools/convert/item-converter.js';
 import { itemSources } from '../../fixtures/5eToolsItems.js';
 import { createCampaign, createGm, createPlayer } from '../../support/factories.js';
 import { asToken, createHttpAgent } from '../../support/http.js';

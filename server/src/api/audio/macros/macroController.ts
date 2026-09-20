@@ -1,7 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import macroService from './macroService.js';
 import fileService from '../files/fileService.js';
-import { macroToDTO } from 'src/utils/format-transformers/audio-transformer.js';
+import { macroToDTO } from 'src/api/audio/audioTransformer.js';
 
 /**
  * Get all macros

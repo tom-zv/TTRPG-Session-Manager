@@ -3,8 +3,8 @@ import { expect, test } from 'vitest';
 import type { DnD5eEntityDetails, DnD5eEntitySummary } from 'shared/domain/encounters/dnd5e/entity.js';
 import { dbConfig } from 'src/config/server-config.js';
 import { dnd5ePool } from 'src/db.js';
-import { import5eToolsEntities } from 'src/services/5etools/5eToolsEntityImportService.js';
-import type { FiveEToolsMonster } from 'src/utils/5etools/types.js';
+import { import5eToolsEntities } from 'src/imports/5etools/5eToolsEntityImportService.js';
+import type { FiveEToolsMonster } from 'src/imports/5etools/convert/types.js';
 import { createGm } from '../../support/factories.js';
 import { asToken, createHttpAgent } from '../../support/http.js';
 

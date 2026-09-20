@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { EncounterJoinAck } from 'shared/sockets/encounters/types.js';
-import encounterService from '../../../src/api/encounter/encounters/encounterService.js';
+import encounterService from 'src/api/encounters/encounterService.js';
 import { createCampaign, createGm, createPlayer } from '../../support/factories.js';
 import { emitWithAck, startSocketServer } from '../../support/socket.js';
 

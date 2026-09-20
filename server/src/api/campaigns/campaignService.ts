@@ -1,7 +1,7 @@
 import { corePool, withTransaction } from "src/db.js";
 import { finalizeEncounterSelection } from "src/services/encounters/encounterSystems.js";
 import { notifyPcSheetCampaignChanged } from "src/socket/namespaces/encounters/pcSheetUpdates.js";
-import { notifyPcSheetChanged } from "src/api/encounter/entities/dnd5e/pcSheetService.js";
+import { notifyPcSheetChanged } from "src/api/pcSheets/pcSheetService.js";
 import campaignModel from "./campaignModel.js";
 import { lockEncounterSelection } from "./currentEncounterModel.js";
 import userModel from "../users/userModel.js";

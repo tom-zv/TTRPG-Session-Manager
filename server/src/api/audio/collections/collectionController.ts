@@ -1,7 +1,7 @@
 import type { Request, Response, NextFunction } from 'express';
 import collectionService from './collectionService.js';
 import fileService from '../files/fileService.js';
-import { collectionToDTO, audioFileToDTO, macroToDTO } from '../../../utils/format-transformers/audio-transformer.js';
+import { collectionToDTO, audioFileToDTO, macroToDTO } from '../audioTransformer.js';
 import { ValidationError } from 'src/api/HttpErrors.js';
 
 // Valid collection types - macros are now handled separately

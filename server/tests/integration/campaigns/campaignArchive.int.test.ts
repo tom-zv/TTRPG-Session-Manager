@@ -5,7 +5,7 @@ import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/
 import type { EncounterJoinAck } from "shared/sockets/encounters/types.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import { CampaignSocketEvents } from "shared/sockets/campaigns/types.js";
-import encounterService from "src/api/encounter/encounters/encounterService.js";
+import encounterService from "src/api/encounters/encounterService.js";
 import { createCampaign, createGm, createPlayer } from "../../support/factories.js";
 import { asToken, createHttpAgent } from "../../support/http.js";
 import { emitWithAck, startSocketServer, waitForEvent } from "../../support/socket.js";

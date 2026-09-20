@@ -1,4 +1,4 @@
-import type { FiveEToolsItemSources } from "../../src/utils/5etools/item-transformer.js";
+import type { FiveEToolsItemSources } from "src/imports/5etools/convert/item-converter.js";
 
 // Small inputs in the shape of 5etools data/items.json, items-base.json and magicvariants.json.
 // Records follow upstream field names and generation rules; text and values are trimmed, and the

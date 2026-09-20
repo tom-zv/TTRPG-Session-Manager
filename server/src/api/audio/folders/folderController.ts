@@ -1,5 +1,5 @@
 import folderService from "./folderService.js";
-import { folderToDTO } from "../../../utils/format-transformers/audio-transformer.js";
+import { folderToDTO } from "../audioTransformer.js";
 import { Request, Response, NextFunction } from 'express';
 import { ValidationError, NotFoundError } from "src/api/HttpErrors.js";
 

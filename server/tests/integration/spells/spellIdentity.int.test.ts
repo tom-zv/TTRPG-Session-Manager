@@ -6,12 +6,12 @@ import type { DnD5eEntityDetails } from 'shared/domain/encounters/dnd5e/entity.j
 import type { Item } from 'shared/domain/dnd5e/item.js';
 import type { Spell, SpellInput, SpellLists, SpellSummary, SpellUsage, SpellWriteResult } from 'shared/domain/dnd5e/spell.js';
 import { dnd5ePool } from '../../../src/db.js';
-import { import5eToolsPcCatalog } from '../../../src/services/5etools/5eToolsPcCatalogImportService.js';
-import { import5eToolsEntities } from '../../../src/services/5etools/5eToolsEntityImportService.js';
-import { import5eToolsSpells, type FiveEToolsSpellImportOptions } from '../../../src/services/5etools/5eToolsSpellImportService.js';
-import { buildPcCatalogImportPlan } from '../../../src/utils/5etools/pc-catalog-transformer.js';
-import { createSourceFilter } from '../../../src/utils/5etools/source-filter.js';
-import { buildSpellListLookup, type FiveEToolsSpell } from '../../../src/utils/5etools/spell-transformer.js';
+import { import5eToolsPcCatalog } from 'src/imports/5etools/5eToolsPcCatalogImportService.js';
+import { import5eToolsEntities } from 'src/imports/5etools/5eToolsEntityImportService.js';
+import { import5eToolsSpells, type FiveEToolsSpellImportOptions } from 'src/imports/5etools/5eToolsSpellImportService.js';
+import { buildPcCatalogImportPlan } from 'src/imports/5etools/convert/pc-catalog-converter.js';
+import { createSourceFilter } from 'src/imports/5etools/convert/source-filter.js';
+import { buildSpellListLookup, type FiveEToolsSpell } from 'src/imports/5etools/convert/spell-converter.js';
 import { pcCatalogFixtures } from '../../fixtures/5eToolsPcCatalog.js';
 import { createCampaign, createGm, createPlayer } from '../../support/factories.js';
 import { asToken, createHttpAgent } from '../../support/http.js';

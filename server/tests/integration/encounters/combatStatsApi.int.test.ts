@@ -7,9 +7,9 @@ import type { DnD5eEntityDetails, DnD5eEntityState } from "shared/domain/encount
 import campaignService from "src/api/campaigns/campaignService.js";
 import type { RowDataPacket } from "mysql2";
 import { dnd5ePool } from "src/db.js";
-import encounterService from "src/api/encounter/encounters/encounterService.js";
-import dnd5eEncounterSnapshotsModel from "src/api/encounter/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
-import combatEventsModel, { type InsertCombatEventRow } from "src/api/encounter/stats/combatEventsModel.js";
+import encounterService from "src/api/encounters/encounterService.js";
+import dnd5eEncounterSnapshotsModel from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
+import combatEventsModel, { type InsertCombatEventRow } from "src/api/encounters/stats/combatEventsModel.js";
 import encounterRequestQueue from "src/services/encounters/encounterRequestQueue.js";
 import { encounterEntity } from "../../fixtures/encounters.js";
 import { createCampaign, createGm, createPlayer } from "../../support/factories.js";

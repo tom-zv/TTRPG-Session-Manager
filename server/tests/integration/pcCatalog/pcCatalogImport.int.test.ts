@@ -11,7 +11,7 @@ import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.j
 import { resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { initialPcBuild, validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { corePool, dnd5ePool } from "../../../src/db.js";
-import { findAssignablePcOption, readPcCatalogOption } from "../../../src/services/pcCatalog/pcCatalogRepository.js";
+import { findAssignablePcOption, readPcCatalogOption } from "src/api/compendium/pcCatalog/pcCatalogOptionModel.js";
 import { pcCatalogFixtures } from "../../fixtures/5eToolsPcCatalog.js";
 import { createCampaign, createGm, createPlayer } from "../../support/factories.js";
 

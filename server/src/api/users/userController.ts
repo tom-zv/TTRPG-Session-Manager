@@ -1,4 +1,4 @@
-import { userToDto, userToSummaryDto } from "src/utils/format-transformers/users-transformer.js";
+import { userToDto, userToSummaryDto } from "./userTransformer.js";
 import { UnauthorizedError, ValidationError } from "../HttpErrors.js";
 import userModel from "./userModel.js";
 import { validatePreferencesPatch } from "shared/domain/users/preferences.js";

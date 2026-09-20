@@ -1,6 +1,5 @@
-// server/src/socket/namespaces/audio.ts
 import { getSocketIO } from "../../index.js";
-import { audioFileToDTO } from "../../../utils/format-transformers/audio-transformer.js";
+import { audioFileToDTO } from "src/api/audio/audioTransformer.js";
 import { AudioEventTypes } from "shared/sockets/audio/events.js";
 import { AudioFileDB } from "../../../api/audio/types.js";
 import { AudioFileDTO } from "shared/DTO/audio/files.js";

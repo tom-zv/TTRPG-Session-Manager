@@ -1,7 +1,7 @@
 import type { ResultSetHeader } from "mysql2/promise";
 import type { Dnd5eSource, VocabularyTerm } from "shared/DTO/dnd5eLibrary/types.js";
 import { expect, test } from "vitest";
-import { registerSource } from "../../../src/api/dnd5eLibrary/dnd5eLibraryService.js";
+import { registerSource } from "src/api/compendium/dnd5eLibrary/dnd5eLibraryService.js";
 import { dnd5ePool } from "../../../src/db.js";
 import { createGm, createPlayer } from "../../support/factories.js";
 import { asToken, createHttpAgent } from "../../support/http.js";

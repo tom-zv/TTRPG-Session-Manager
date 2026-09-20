@@ -9,7 +9,7 @@ import {
   type FiveEToolsSpell,
   type SpellClassLookup,
   type SpellListLookup,
-} from "src/utils/5etools/spell-transformer.js";
+} from "src/imports/5etools/convert/spell-converter.js";
 import {
   COMMON_USAGE,
   indexedFiles,
@@ -76,7 +76,7 @@ async function runSpellImport(options: SpellOptions, context: RunContext): Promi
   if (options.dryRun) return dryRun(spells, options.verbose, classLookup);
 
   context.usesDatabase();
-  const { import5eToolsSpells } = await import("src/services/5etools/5eToolsSpellImportService.js");
+  const { import5eToolsSpells } = await import("src/imports/5etools/5eToolsSpellImportService.js");
   const result = await import5eToolsSpells(spells, {
     mode: options.mode,
     continueOnError: options.continueOnError,

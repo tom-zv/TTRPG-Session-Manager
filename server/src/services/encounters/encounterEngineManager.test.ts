@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
-import snapshotModel from "src/api/encounter/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
-import encounterModel from "src/api/encounter/encounters/encounterModel.js";
+import snapshotModel from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
+import encounterModel from "src/api/encounters/encounterModel.js";
 import { corePool } from "src/db.js";
 import { encounterRequest, encounterState, encounterUser } from "../../../tests/fixtures/encounters.js";
 import connections from "./encounterConnectionManager.js";

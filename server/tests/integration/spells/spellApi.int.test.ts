@@ -3,8 +3,8 @@ import { describe, expect, test } from 'vitest';
 import { defaultPlacement } from 'shared/domain/compendiumScope.js';
 import type { Spell, SpellCampaignsResult, SpellCreateRequest, SpellInput, SpellSummary } from 'shared/domain/dnd5e/spell.js';
 import { dnd5ePool } from '../../../src/db.js';
-import { import5eToolsSpells } from '../../../src/services/5etools/5eToolsSpellImportService.js';
-import type { FiveEToolsSpell } from '../../../src/utils/5etools/spell-transformer.js';
+import { import5eToolsSpells } from 'src/imports/5etools/5eToolsSpellImportService.js';
+import type { FiveEToolsSpell } from 'src/imports/5etools/convert/spell-converter.js';
 import { createCampaign, createGm, createPlayer } from '../../support/factories.js';
 import { asToken, createHttpAgent } from '../../support/http.js';
 

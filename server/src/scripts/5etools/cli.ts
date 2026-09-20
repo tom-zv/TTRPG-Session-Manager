@@ -1,6 +1,6 @@
-import type { FiveEToolsImportMode } from "src/services/5etools/5eToolsEntityImportService.js";
-import { FiveEToolsMirror } from "src/services/5etools/5eToolsMirror.js";
-import { DEFAULT_EXCLUSIONS, countReasons, createSourceFilter, defaultExclusions, type SourceFilter } from "src/utils/5etools/source-filter.js";
+import type { FiveEToolsImportMode } from "src/imports/5etools/5eToolsEntityImportService.js";
+import { FiveEToolsMirror } from "src/imports/5etools/5eToolsMirror.js";
+import { DEFAULT_EXCLUSIONS, countReasons, createSourceFilter, defaultExclusions, type SourceFilter } from "src/imports/5etools/convert/source-filter.js";
 
 // Shared command-line handling for the 5etools import scripts (import-5etools*.ts).
 
@@ -114,7 +114,7 @@ export async function withContext(options: CommonOptions, body: (context: RunCon
       if (opened?.downloads) console.log(`Downloaded ${opened.downloads} file(s) into the mirror.`);
     }
     if (database) {
-      const { close5eToolsImportPools } = await import("src/services/5etools/5eToolsEntityImportService.js");
+      const { close5eToolsImportPools } = await import("src/imports/5etools/5eToolsEntityImportService.js");
       await close5eToolsImportPools();
     }
   }

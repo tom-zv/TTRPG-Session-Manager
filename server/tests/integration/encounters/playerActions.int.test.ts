@@ -7,8 +7,8 @@ import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encount
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import type { EncounterJoinAck, EncounterOperation } from "shared/sockets/encounters/types.js";
 import type { CurrentEncounterDTO } from "shared/DTO/campaigns/types.js";
-import encounterService from "src/api/encounter/encounters/encounterService.js";
-import dnd5eEncounterSnapshotsModel from "src/api/encounter/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
+import encounterService from "src/api/encounters/encounterService.js";
+import dnd5eEncounterSnapshotsModel from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
 import { dnd5ePool, withTransaction } from "src/db.js";
 import encounterEngineManager from "src/services/encounters/encounterEngineManager.js";
 import { createCampaign, createGm, createPlayer } from "../../support/factories.js";

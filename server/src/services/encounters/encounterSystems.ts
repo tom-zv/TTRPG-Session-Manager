@@ -1,7 +1,7 @@
 import type { SqlExecutor } from "src/db.js";
 import type { EncounterPhase, SystemType } from "shared/domain/encounters/coreEncounter.js";
-import encounterModel from "src/api/encounter/encounters/encounterModel.js";
-import dnd5eEncounterSnapshotsModel from "src/api/encounter/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
+import encounterModel from "src/api/encounters/encounterModel.js";
+import dnd5eEncounterSnapshotsModel from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
 import { DnD5eEncounterEngine } from "./dnd5e/dnd5eEncounterEngine.js";
 import type { IEncounterEngine } from "./encounterEngine.js";
 

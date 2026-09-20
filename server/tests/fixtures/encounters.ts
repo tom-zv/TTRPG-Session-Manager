@@ -3,7 +3,7 @@ import type { DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js"
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { resolveEncounterSettings } from "shared/domain/encounters/dnd5e/settings.js";
 import type { EncounterRequest } from "shared/sockets/encounters/types.js";
-import type { EntityCombatProfile } from "src/api/encounter/entities/dnd5e/dnd5eEntityModel.js";
+import type { EntityCombatProfile } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
 import type { UserDB } from "src/api/users/types.js";
 
 export function encounterUser(isGm = true): UserDB {

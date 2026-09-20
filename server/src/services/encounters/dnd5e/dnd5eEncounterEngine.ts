@@ -3,17 +3,17 @@ import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encount
 import { DnD5eEventProcessor } from "shared/domain/encounters/dnd5e/events/EventProcessor.js";
 import type { EncounterOperation } from "shared/sockets/encounters/types.js";
 import { BaseEncounterEngine } from "../encounterEngine.js";
-import dnd5eEncounterSnapshotsModel from "src/api/encounter/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
+import dnd5eEncounterSnapshotsModel from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
 import { normalizeDnD5eEncounterState } from "shared/domain/encounters/dnd5e/normalizeEncounterState.js";
 import { type CombatProfileLoader, DnD5eRequestHandler, isCombatRecordingEvent } from "./dnd5eRequestHandler.js";
-import { getCombatProfiles } from "src/api/encounter/entities/dnd5e/dnd5eEntityModel.js";
-import combatEventsModel, { type InsertCombatEventRow } from "src/api/encounter/stats/combatEventsModel.js";
+import { getCombatProfiles } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
+import combatEventsModel, { type InsertCombatEventRow } from "src/api/encounters/stats/combatEventsModel.js";
 import type { UserDB } from "src/api/users/types.js";
 import type { SqlExecutor } from "src/db.js";
 
 import { PcEncounterAuthority } from "./pcEncounterAuthority.js";
 import { lockEncounterSelection } from "src/api/campaigns/currentEncounterModel.js";
-import { publishPcSheetChanges } from "src/api/encounter/entities/dnd5e/pcSheetService.js";
+import { publishPcSheetChanges } from "src/api/pcSheets/pcSheetService.js";
 
 export class DnD5eEncounterEngine extends BaseEncounterEngine<DnD5eEncounterState, DnD5eRequestHandler> {
     static async finalizeSelection(db: SqlExecutor, encounterId: number) {
