@@ -1,4 +1,4 @@
-import { authenticatedJsonHeaders } from "src/api/requestHeaders.js";
+import { readFailure, requestJson } from "src/api/request.js";
 import type {
   SystemType,
   EncounterSummaryBySystem,
@@ -22,14 +22,8 @@ export class EncounterApiError extends Error {
 }
 
 async function encounterError(response: Response, fallback: string): Promise<EncounterApiError> {
-  const body: unknown = await response.json().catch(() => ({}));
-  const message = typeof body === "object" && body !== null
-    && "message" in body && typeof body.message === "string" && body.message
-    ? body.message
-    : fallback;
-  return new EncounterApiError(message, response.status);
+  return new EncounterApiError((await readFailure(response, fallback)).message, response.status);
 }
-
 
 export class EncounterApi {
   /**
@@ -40,21 +34,11 @@ export class EncounterApi {
     campaignId: number,
     signal?: AbortSignal
   ): Promise<EncounterSummaryBySystem<T>[]> {
-    const response = await fetch(`/api/${system}/encounters/summaries?campaignId=${campaignId}`, {
-      method: "GET",
-      signal,
-      headers: authenticatedJsonHeaders(),
-      credentials: "include",
-    });
-
-    if (!response.ok) {
-      const error = await response
-        .json()
-        .catch(() => ({ message: "Failed to fetch encounter summaries" }));
-      throw new Error(error.message || "Failed to fetch encounter summaries");
-    }
-
-    const data: EncounterSummariesResponse = await response.json();
+    const data = await requestJson<EncounterSummariesResponse>(
+      `/api/${system}/encounters/summaries?campaignId=${campaignId}`,
+      "Failed to fetch encounter summaries",
+      { method: "GET", signal },
+    );
     return data.encounters as EncounterSummaryBySystem<T>[];
   }
 
@@ -67,18 +51,12 @@ export class EncounterApi {
     id: number,
     signal?: AbortSignal
   ): Promise<EncounterDetailsbySystem<T>> {
-    const response = await fetch(`/api/${system}/encounters/${id}/details?campaignId=${campaignId}`, {
-      method: "GET",
-      signal,
-      headers: authenticatedJsonHeaders(),
-      credentials: "include",
-    });
-
-    if (!response.ok) {
-      throw await encounterError(response, "Failed to fetch encounter details");
-    }
-
-    const data: EncounterDetailsResponse = await response.json();
+    const data = await requestJson<EncounterDetailsResponse>(
+      `/api/${system}/encounters/${id}/details?campaignId=${campaignId}`,
+      "Failed to fetch encounter details",
+      { method: "GET", signal },
+      encounterError,
+    );
     return data.encounterDetails as EncounterDetailsbySystem<T>;
   }
 
@@ -91,21 +69,11 @@ export class EncounterApi {
     campaignId: number,
     encounterData: CreatePayload<EncounterDetailsbySystem<T>>
   ): Promise<number> {
-    const response = await fetch(`/api/${system}/encounters`, {
-      method: "POST",
-      headers: authenticatedJsonHeaders(),
-      credentials: "include",
-      body: JSON.stringify({ campaignId, data: encounterData }),
-    });
-
-    if (!response.ok) {
-      const error = await response
-        .json()
-        .catch(() => ({ message: "Failed to create encounter" }));
-      throw new Error(error.message || "Failed to create encounter");
-    }
-
-    const data: { insertId: number } = await response.json();
+    const data = await requestJson<{ insertId: number }>(
+      `/api/${system}/encounters`,
+      "Failed to create encounter",
+      { method: "POST", body: JSON.stringify({ campaignId, data: encounterData }) },
+    );
     return data.insertId;
   }
 
@@ -117,19 +85,11 @@ export class EncounterApi {
     id: number,
     updateData: UpdatePayload<EncounterDetailsbySystem<T>>
   ): Promise<void> {
-    const response = await fetch(`/api/${system}/encounters/${id}`, {
-      method: "PUT",
-      headers: authenticatedJsonHeaders(),
-      credentials: "include",
-      body: JSON.stringify({ data: updateData }),
-    });
-
-    if (!response.ok) {
-      const error = await response
-        .json()
-        .catch(() => ({ message: "Failed to update encounter" }));
-      throw new Error(error.message || "Failed to update encounter");
-    }
+    await requestJson<unknown>(
+      `/api/${system}/encounters/${id}`,
+      "Failed to update encounter",
+      { method: "PUT", body: JSON.stringify({ data: updateData }) },
+    );
   }
 
   /**
@@ -139,20 +99,11 @@ export class EncounterApi {
     system: T,
     id: number
   ): Promise<boolean> {
-    const response = await fetch(`/api/${system}/encounters/${id}`, {
-      method: "DELETE",
-      headers: authenticatedJsonHeaders(),
-      credentials: "include",
-    });
-
-    if (!response.ok) {
-      const error = await response
-        .json()
-        .catch(() => ({ message: "Failed to delete encounter" }));
-      throw new Error(error.message || "Failed to delete encounter");
-    }
-
-    const data: { success: boolean } = await response.json();
+    const data = await requestJson<{ success: boolean }>(
+      `/api/${system}/encounters/${id}`,
+      "Failed to delete encounter",
+      { method: "DELETE" },
+    );
     return data.success;
   }
   

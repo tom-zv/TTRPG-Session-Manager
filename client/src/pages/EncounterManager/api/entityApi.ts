@@ -1,4 +1,4 @@
-import { authenticatedJsonHeaders } from "src/api/requestHeaders.js";
+import { inCampaign, readFailure, requestJson, send } from "src/api/request.js";
 import { writeFailure } from "src/api/writeFailure.js";
 import type { 
   EntityDetailsBySystem,
@@ -29,29 +29,19 @@ interface EntitySummariesResponse<T = EntitySummaryBySystem<SystemType>> {
   entities: T[];
 }
 
-/** Compendium reads and GM writes name the campaign they are in; none is a GM's library read. */
-const inCampaign = (campaignId: number | null) => campaignId === null ? '' : `?campaignId=${campaignId}`;
-
-async function scopeWrite(url: string, body: unknown, fallback: string): Promise<EntityScopeResult> {
-  const response = await fetch(url, {
-    method: 'PUT',
-    headers: authenticatedJsonHeaders(),
-    credentials: 'include',
-    body: JSON.stringify(body),
-  });
-  if (!response.ok) throw await writeFailure(response, fallback);
-  return await response.json() as EntityScopeResult;
+function scopeWrite(url: string, body: unknown, fallback: string): Promise<EntityScopeResult> {
+  return requestJson<EntityScopeResult>(url, fallback, { method: 'PUT', body: JSON.stringify(body) }, writeFailure);
 }
 
 export class EntityApi {
   /** GM: hide or show in the campaign or the library; answers the summary as the campaign sees it. */
   static async setVisibility(system: 'dnd5e', id: number, change: CompendiumVisibilityInput, campaignId: number | null): Promise<EntityScopeResult> {
-    return scopeWrite(`/api/${system}/entities/${id}/visibility${inCampaign(campaignId)}`, change, 'Failed to change who sees the entity');
+    return scopeWrite(inCampaign(`/api/${system}/entities/${id}/visibility`, campaignId), change, 'Failed to change who sees the entity');
   }
 
   /** GM: every campaign or only the listed ones; the summary is null once the campaign no longer has it. */
   static async setCampaigns(system: 'dnd5e', id: number, campaignIds: CompendiumCampaigns, campaignId: number | null): Promise<EntityScopeResult> {
-    return scopeWrite(`/api/${system}/entities/${id}/campaigns${inCampaign(campaignId)}`, { campaignIds }, 'Failed to change the campaigns');
+    return scopeWrite(inCampaign(`/api/${system}/entities/${id}/campaigns`, campaignId), { campaignIds }, 'Failed to change the campaigns');
   }
 
   /**
@@ -60,25 +50,14 @@ export class EntityApi {
   static async getEntitySummaries<T extends SystemType>(
     system: T, campaignId: number | null, signal?: AbortSignal
   ): Promise<EntitySummaryBySystem<T>[]> {
-    const response = await fetch(`/api/${system}/entities/summary${inCampaign(campaignId)}`, {
-      method: 'GET',
-      headers: authenticatedJsonHeaders(),
-      credentials: 'include',
-      signal,
-    });
-
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({ message: 'Failed to fetch entity summaries' }));
-      throw new Error(error.message || 'Failed to fetch entity summaries');
-    }
-
-    const data: EntitySummariesResponse = await response.json();
+    const data = await requestJson<EntitySummariesResponse>(
+      inCampaign(`/api/${system}/entities/summary`, campaignId),
+      'Failed to fetch entity summaries',
+      { method: 'GET', signal },
+    );
     return data.entities as EntitySummaryBySystem<T>[];
   }
 
-  /**
-   * Get a specific entity by ID
-   */
   /**
    * One entity: a GM's whole template, or a player's reference sheet of an entity visible in the
    * campaign. A player's 404 (hidden, not in the campaign, missing) answers null.
@@ -87,18 +66,10 @@ export class EntityApi {
     system: T,
     id: number, campaignId: number | null, signal?: AbortSignal
   ): Promise<EntityDetailsBySystem<T> | null> {
-    const response = await fetch(`/api/${system}/entities/${id}${inCampaign(campaignId)}`, {
-      method: 'GET',
-      headers: authenticatedJsonHeaders(),
-      credentials: 'include',
-      signal,
-    });
+    const response = await send(inCampaign(`/api/${system}/entities/${id}`, campaignId), { method: 'GET', signal });
 
     if (response.status === 404) return null;
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({ message: 'Failed to fetch entity' }));
-      throw new Error(error.message || 'Failed to fetch entity');
-    }
+    if (!response.ok) throw new Error((await readFailure(response, 'Failed to fetch entity')).message);
 
     const data: EntityDetailsResponse = await response.json();
     return data.entity as EntityDetailsBySystem<T>;
@@ -115,20 +86,11 @@ export class EntityApi {
       return [];
     }
 
-    const response = await fetch(`/api/${system}/entities/batch`, {
-      method: 'POST',
-      headers: authenticatedJsonHeaders(),
-      credentials: 'include',
-      signal,
-      body: JSON.stringify({ entityIds }),
-    });
-
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({ message: 'Failed to batch fetch entities' }));
-      throw new Error(error.message || 'Failed to batch fetch entities');
-    }
-
-    const data: EntityDetailsArrayResponse = await response.json();
+    const data = await requestJson<EntityDetailsArrayResponse>(
+      `/api/${system}/entities/batch`,
+      'Failed to batch fetch entities',
+      { method: 'POST', signal, body: JSON.stringify({ entityIds }) },
+    );
     return data.entities as EntityDetailsBySystem<T>[];
   }
 
@@ -146,16 +108,12 @@ export class EntityApi {
   ): Promise<CreateEntityResponse> {
     const body: CreateEntityBody = { data: entityData, placement };
     const path = derivedFromId === undefined ? 'entities' : `entities/${derivedFromId}/duplicate`;
-    const response = await fetch(`/api/${system}/${path}${inCampaign(campaignId)}`, {
-      method: 'POST',
-      headers: authenticatedJsonHeaders(),
-      credentials: 'include',
-      body: JSON.stringify(body),
-    });
-
-    if (!response.ok) throw await writeFailure(response, 'Failed to create entity');
-
-    return await response.json() as CreateEntityResponse;
+    return requestJson<CreateEntityResponse>(
+      inCampaign(`/api/${system}/${path}`, campaignId),
+      'Failed to create entity',
+      { method: 'POST', body: JSON.stringify(body) },
+      writeFailure,
+    );
   }
 
   /**
@@ -169,16 +127,12 @@ export class EntityApi {
     campaignId: number | null
   ): Promise<{ entity: EntityDetailsBySystem<T>; renamed?: RenameResult }> {
     const body: UpdateEntityBody = { data: updateData };
-    const response = await fetch(`/api/${system}/entities/${id}${inCampaign(campaignId)}`, {
-      method: 'PUT',
-      headers: authenticatedJsonHeaders(),
-      credentials: 'include',
-      body: JSON.stringify(body),
-    });
-
-    if (!response.ok) throw await writeFailure(response, 'Failed to update entity');
-
-    return await response.json() as { entity: EntityDetailsBySystem<T>; renamed?: RenameResult };
+    return requestJson<{ entity: EntityDetailsBySystem<T>; renamed?: RenameResult }>(
+      inCampaign(`/api/${system}/entities/${id}`, campaignId),
+      'Failed to update entity',
+      { method: 'PUT', body: JSON.stringify(body) },
+      writeFailure,
+    );
   }
 
   /**
@@ -189,18 +143,11 @@ export class EntityApi {
     id: number,
     campaignId: number | null
   ): Promise<boolean> {
-    const response = await fetch(`/api/${system}/entities/${id}${inCampaign(campaignId)}`, {
-      method: 'DELETE',
-      headers: authenticatedJsonHeaders(),
-      credentials: 'include',
-    });
-
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({ message: 'Failed to delete entity' }));
-      throw new Error(error.message || 'Failed to delete entity');
-    }
-
-    const data: {success: boolean} = await response.json();
+    const data = await requestJson<{ success: boolean }>(
+      inCampaign(`/api/${system}/entities/${id}`, campaignId),
+      'Failed to delete entity',
+      { method: 'DELETE' },
+    );
     return data.success;
   }
 }

@@ -1,77 +1,50 @@
 import { LoginDTO } from "shared/DTO/auth/types.js";
 import type { User, UserSession }  from "./types.js";
 import { UserRegistrationDTO } from "shared/DTO/users/types.js";
-
+import { readFailure, requestJson, send } from "./request.js";
 
 const AUTH_API_URL = `/api/auth`;
 
+const JSON_TYPE = { 'Content-Type': 'application/json' };
+
 export async function login(credentials: LoginDTO): Promise<UserSession>{
-  const response = await fetch(`${AUTH_API_URL}/login`, {
+  return requestJson<UserSession>(`${AUTH_API_URL}/login`, 'Login failed', {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-    },
-    credentials: 'include',
+    headers: JSON_TYPE,
     body: JSON.stringify(credentials),
   });
-
-  if (!response.ok) {
-    const error = await response.json();
-    throw new Error(error.message || 'Login failed');
-  }
-
-  return response.json();
 }
 
 export async function logout(token: string) {
-  const response = await fetch(`${AUTH_API_URL}/logout`, {
+  const response = await send(`${AUTH_API_URL}/logout`, {
     method: 'POST',
-    headers: {
-      'Authorization': `Bearer ${token}`,
-      'Content-Type': 'application/json',
-    },
-    credentials: 'include',
+    headers: { ...JSON_TYPE, 'Authorization': `Bearer ${token}` },
   });
 
-  if (!response.ok) {
-    const error = await response.json();
-    throw new Error(error.message || 'Logout failed');
-  }
+  if (!response.ok) throw new Error((await readFailure(response, 'Logout failed')).message);
 
   return true;
 }
 
 export async function registerUser(userData: UserRegistrationDTO): Promise<User>{
-  const response = await fetch(`${AUTH_API_URL}/register`, {
+  return requestJson<User>(`${AUTH_API_URL}/register`, 'Registration failed', {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-    },
+    headers: JSON_TYPE,
+    credentials: 'same-origin',
     body: JSON.stringify(userData),
   });
-
-  if (!response.ok) {
-    const error = await response.json();
-    throw new Error(error.message || 'Registration failed');
-  }
-
-  return response.json();
 }
 
 export async function getCurrentUser(token: string) {
-  const response = await fetch(`${AUTH_API_URL}/user-session`, {
-    headers: {
-      'Authorization': `Bearer ${token}`,
-    },
-    credentials: 'include',
+  const response = await send(`${AUTH_API_URL}/user-session`, {
+    headers: { 'Authorization': `Bearer ${token}` },
   });
 
   if (!response.ok) {
     if (response.status === 401) {
       return null; // Not authenticated
     }
-    const error = await response.json();
-    throw new Error(error.message || 'Failed to get current user');
+    throw new Error((await readFailure(response, 'Failed to get current user')).message);
   }
 
   return response.json();

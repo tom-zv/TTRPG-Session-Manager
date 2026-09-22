@@ -11,7 +11,7 @@ import type {
   UpdateCampaignDTO,
 } from "shared/DTO/campaigns/types.js";
 import type { CampaignCombatStats } from "shared/DTO/combatStats.js";
-import { authenticatedJsonHeaders } from "./requestHeaders.js";
+import { readFailure, requestJson } from "./request.js";
 
 /** A failed campaign request; `status` tells a missing (or archived) campaign (404) from others. */
 export class CampaignApiError extends Error {
@@ -21,18 +21,12 @@ export class CampaignApiError extends Error {
   }
 }
 
-async function request<T>(path: string, init: RequestInit, fallback: string): Promise<T> {
-  const response = await fetch(`/api/campaigns${path}`, {
-    ...init,
-    headers: authenticatedJsonHeaders(),
-    credentials: "include",
-  });
-  if (response.status === 204) return undefined as T;
-  const body = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    throw new CampaignApiError(typeof body.message === "string" && body.message ? body.message : fallback, response.status);
-  }
-  return body as T;
+async function campaignError(response: Response, fallback: string): Promise<CampaignApiError> {
+  return new CampaignApiError((await readFailure(response, fallback)).message, response.status);
+}
+
+function request<T>(path: string, init: RequestInit, fallback: string): Promise<T> {
+  return requestJson<T>(`/api/campaigns${path}`, fallback, init, campaignError);
 }
 
 /** Every campaign for a GM; the player's memberships otherwise. */
