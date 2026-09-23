@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { GiCog } from "react-icons/gi";
 import { ENCOUNTER_SETTINGS, type EncounterSettings } from "shared/domain/encounters/dnd5e/settings.js";
+import { useOutsidePress } from "src/hooks/useOutsidePress.js";
 import { patchUserPreferences } from "src/api/userPreferencesApi.js";
 import type { DnD5eEncounterActions } from "../../../services/dnd5e/DnD5eEncounterActions.js";
 import { ToggleSwitch } from "../Shared/ToggleSwitch/ToggleSwitch.js";
@@ -24,24 +25,18 @@ export function EncounterSettingsPanel({ settings, actions, canMutate }: {
     if (returnFocus) gearRef.current?.focus();
   }, []);
 
+  useOutsidePress([anchorRef], () => close(false), open);
+
   useEffect(() => {
     if (!open) return;
-    const handleMouseDown = (event: MouseEvent) => {
-      if (event.target instanceof Node && anchorRef.current?.contains(event.target)) return;
-      close(false);
-    };
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
         close(true);
       }
     };
-    document.addEventListener("mousedown", handleMouseDown);
     document.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.removeEventListener("mousedown", handleMouseDown);
-      document.removeEventListener("keydown", handleKeyDown);
-    };
+    return () => document.removeEventListener("keydown", handleKeyDown);
   }, [open, close]);
 
   const saveDefaults = async () => {

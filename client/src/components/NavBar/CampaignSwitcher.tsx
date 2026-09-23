@@ -2,6 +2,7 @@ import React, { useEffect, useId, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { BiChevronDown } from 'react-icons/bi';
 import { FiCheck, FiPlus, FiSettings } from 'react-icons/fi';
+import { useOutsidePress } from 'src/hooks/useOutsidePress.js';
 import { useJoinableCampaigns, useJoinCampaign } from 'src/api/query/useCampaignQueries.js';
 import { useCampaignSelection } from 'src/app/contexts/CampaignSelectionContext.js';
 import styles from './CampaignSwitcher.module.css';
@@ -29,13 +30,8 @@ const CampaignSwitcher = ({ isGm }: { isGm: boolean }) => {
     // Focus starts on the current campaign, or on the first entry.
     const items = menuItems();
     (items.find(item => item.getAttribute('aria-checked') === 'true') ?? items[0])?.focus();
-
-    const onPointerDown = (event: MouseEvent) => {
-      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
-    };
-    document.addEventListener('mousedown', onPointerDown);
-    return () => document.removeEventListener('mousedown', onPointerDown);
   }, [open]);
+  useOutsidePress([rootRef], () => setOpen(false), open);
 
   if (!isGm && error) return <span className={styles.note} role="status">Campaigns unavailable</span>;
   if (!campaigns && !error) return null;

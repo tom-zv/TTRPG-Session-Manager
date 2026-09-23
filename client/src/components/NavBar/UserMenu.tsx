@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { useOutsidePress } from 'src/hooks/useOutsidePress.js';
 import { useAuth } from 'src/app/contexts/AuthContext.js';
 import { BiChevronDown } from "react-icons/bi";
 import styles from './UserMenu.module.css';
@@ -7,26 +8,21 @@ const UserMenu: React.FC = () => {
   const { currentUser, logout } = useAuth();
   const [isOpen, setIsOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
 
-  // Close menu when clicking outside
+  useOutsidePress([menuRef], () => setIsOpen(false), isOpen);
+
+  // Escape closes the menu; focus goes back to the trigger when it was in the menu or on it.
   useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
-        setIsOpen(false);
-      }
-    };
-
+    if (!isOpen) return;
     const handleEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setIsOpen(false);
+      if (event.key !== 'Escape') return;
+      if (menuRef.current?.contains(document.activeElement)) triggerRef.current?.focus();
+      setIsOpen(false);
     };
-
-    document.addEventListener('mousedown', handleClickOutside);
     document.addEventListener('keydown', handleEscape);
-    return () => {
-      document.removeEventListener('mousedown', handleClickOutside);
-      document.removeEventListener('keydown', handleEscape);
-    };
-  }, []);
+    return () => document.removeEventListener('keydown', handleEscape);
+  }, [isOpen]);
 
   const handleLogout = async () => {
     try {
@@ -43,6 +39,7 @@ const UserMenu: React.FC = () => {
   return (
     <div className={styles.container} ref={menuRef}>
       <button
+        ref={triggerRef}
         type="button"
         className={styles.trigger}
         onClick={() => setIsOpen(!isOpen)}

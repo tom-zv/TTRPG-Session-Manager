@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
+import { useOutsidePress } from "src/hooks/useOutsidePress.js";
 import styles from "./RowTray.module.css";
 
 /** Room kept clear between the row's right edge and the tray, for the selection marker. */
@@ -147,16 +148,7 @@ export const RowTray: React.FC<RowTrayProps> = ({
     };
   }, [place, anchorRef]);
 
-  useEffect(() => {
-    const handlePointerDown = (event: PointerEvent) => {
-      const target = event.target;
-      if (!(target instanceof Node)) return;
-      if (trayRef.current?.contains(target) || triggerRef.current?.contains(target)) return;
-      onCloseRef.current(false);
-    };
-    document.addEventListener("pointerdown", handlePointerDown, true);
-    return () => document.removeEventListener("pointerdown", handlePointerDown, true);
-  }, [triggerRef]);
+  useOutsidePress([trayRef, triggerRef], () => onCloseRef.current(false));
 
   const isPlaced = position !== null;
   useEffect(() => {

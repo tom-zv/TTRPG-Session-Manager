@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
+import { useOutsidePress } from "src/hooks/useOutsidePress.js";
 import styles from "./Popover.module.css";
 
 const GAP = 6;
@@ -186,14 +187,12 @@ export const Popover: React.FC<PopoverProps> = ({
     };
   }, [place]);
 
+  useOutsidePress([panelRef, anchorRef], target => {
+    if (nestedOverlay(panelRef.current)?.contains(target)) return;
+    onCloseRef.current(false, target);
+  });
+
   useEffect(() => {
-    const handlePointerDown = (event: PointerEvent) => {
-      const target = event.target;
-      if (!(target instanceof Node)) return;
-      if (panelRef.current?.contains(target) || anchorRef.current?.contains(target)) return;
-      if (nestedOverlay(panelRef.current)?.contains(target)) return;
-      onCloseRef.current(false, target);
-    };
     const handleKeyDown = (event: KeyboardEvent) => {
       if (role === "menu" || event.key !== "Escape" || event.isComposing || nestedOverlay(panelRef.current)) return;
       event.preventDefault();
@@ -201,12 +200,8 @@ export const Popover: React.FC<PopoverProps> = ({
       onCloseRef.current(true);
       anchorRef.current?.focus();
     };
-    document.addEventListener("pointerdown", handlePointerDown, true);
     document.addEventListener("keydown", handleKeyDown, true);
-    return () => {
-      document.removeEventListener("pointerdown", handlePointerDown, true);
-      document.removeEventListener("keydown", handleKeyDown, true);
-    };
+    return () => document.removeEventListener("keydown", handleKeyDown, true);
   }, [anchorRef, role]);
 
   const { placement, ...offsets } = position ?? { placement: "below", top: 0, left: 0 };

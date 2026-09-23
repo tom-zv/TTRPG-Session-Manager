@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { MdMoreVert } from "react-icons/md";
 import { modalContainer } from "src/components/Popover/modalContainer.js";
+import { useOutsidePress } from "src/hooks/useOutsidePress.js";
 import { Popover } from "src/components/Popover/Popover.js";
 import styles from "./ActionMenu.module.css";
 
@@ -76,16 +77,10 @@ export const ActionMenu: React.FC<ActionMenuProps> = ({
     returnTo.current = null;
   }, [open, submenu]);
 
-  useEffect(() => {
-    if (!open || floating) return;
-    const handlePointerDown = (event: PointerEvent) => {
-      if (event.target instanceof Node && rootRef.current?.contains(event.target)) return;
-      setOpen(false);
-      setSubmenu(null);
-    };
-    document.addEventListener("pointerdown", handlePointerDown, true);
-    return () => document.removeEventListener("pointerdown", handlePointerDown, true);
-  }, [open, floating]);
+  useOutsidePress([rootRef], () => {
+    setOpen(false);
+    setSubmenu(null);
+  }, open && !floating);
 
   const close = (returnFocus: boolean) => {
     setOpen(false);
