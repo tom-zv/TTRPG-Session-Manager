@@ -1,20 +1,15 @@
 import type { Namespace, Socket } from "socket.io";
 import type { UserDB } from "src/api/users/types.js";
-import { canWatchPcSheet, setPcSheetRuntime } from "src/api/pcSheets/pcSheetService.js";
+import { canWatchPcSheet } from "src/api/pcSheets/pcSheetService.js";
+import { setPcSheetListeners } from "src/api/pcSheets/pcSheetChanges.js";
 import { PcSheetSocketEvents, type PcSheetChanged, type PcSheetWatchAck, type PcSheetWatchRequest } from "shared/sockets/encounters/socketEvents.js";
-import { toAck } from "./encounterTransport.js";
+import { toAck } from "./encounterReplies.js";
 
 interface Watch extends PcSheetWatchRequest {
   admitted: boolean;
 }
 
 type WatchFilter = (watch: Watch, user: UserDB) => boolean;
-let accessChanged: (filter: WatchFilter) => void = () => undefined;
-
-/** Refresh authorized campaign watches after access or encounter metadata changes. */
-export function notifyPcSheetCampaignChanged(campaignId: number, userId?: number): void {
-  accessChanged((watch, user) => watch.campaignId === campaignId && (userId === undefined || user.id === userId));
-}
 
 const validId = (value: unknown) => Number.isSafeInteger(value) && Number(value) > 0;
 const validWatchId = (value: unknown) => typeof value === "string" && /^[\w-]{1,80}$/.test(value);
@@ -26,7 +21,7 @@ function watchRequest(value: unknown): value is PcSheetWatchRequest {
   return validWatchId(watchId) && validId(campaignId) && validId(entityId);
 }
 
-export function initPcSheetUpdates(namespace: Namespace): void {
+export function initPcSheetWatchHandlers(namespace: Namespace): void {
   const watching = new Map<Socket, Map<string, Watch>>();
 
   const notify = (filter: WatchFilter, reason: PcSheetChanged["reason"]) => {
@@ -51,12 +46,13 @@ export function initPcSheetUpdates(namespace: Namespace): void {
     }
   };
 
-  setPcSheetRuntime({
+  setPcSheetListeners({
     changed: change => notify((watch, user) => watch.entityId === change.entityId &&
       (change.reason === "sheet" ||
         (watch.campaignId === change.campaignId && (!change.gmOnly || user.is_gm))), change.reason),
+    campaignChanged: (campaignId, userId) =>
+      notify((watch, user) => watch.campaignId === campaignId && (userId === undefined || user.id === userId), "sheet"),
   });
-  accessChanged = filter => notify(filter, "sheet");
 
   namespace.on("connection", socket => {
     const watches = new Map<string, Watch>();

@@ -15,7 +15,7 @@ import {
 import type { RenameResult } from "shared/domain/dnd5e/references.js";
 import { planSpellRename, prepareSpellRename, retryRename, StaleRename } from "src/api/compendium/references/renameReferences.js";
 import { spellInputToDb } from "./spellTransformer.js";
-import { notifyPcSheetChanged } from "src/api/pcSheets/pcSheetService.js";
+import { notifyPcSheetChanged } from "src/api/pcSheets/pcSheetChanges.js";
 import { findCampaigns } from "../items/itemModel.js";
 import {
   changeSpellLists,

@@ -2,7 +2,7 @@ import type { Request, Response, NextFunction } from "express";
 import { ValidationError } from "src/api/HttpErrors.js";
 import { validateEntitySettingsPatch } from "shared/domain/encounters/dnd5e/settings.js";
 import dnd5eEntityModel from "./dnd5e/dnd5eEntityModel.js";
-import { notifyEntityTemplateUpdated } from "src/socket/namespaces/encounters/entityTemplateUpdates.js";
+import { notifyEntityTemplateUpdated } from "src/socket/namespaces/encounters/encounterBroadcasts.js";
 
 export async function patchEntitySettings(req: Request, res: Response, next: NextFunction) {
   try {

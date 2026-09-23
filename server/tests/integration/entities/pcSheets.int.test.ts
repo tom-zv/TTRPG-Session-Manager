@@ -6,7 +6,7 @@ import type { Item, ItemInput } from 'shared/domain/dnd5e/item.js';
 import type { Spell, SpellCreateRequest } from 'shared/domain/dnd5e/spell.js';
 import type { PcBuild, PcClassId, PcFeature, PcFeatureId, PcSheet, PcSheetConflict } from 'shared/DTO/pcSheets/types.js';
 import campaignService from 'src/api/campaigns/campaignService.js';
-import { setPcSheetRuntime } from 'src/api/pcSheets/pcSheetService.js';
+import { setPcAuthorityReader } from 'src/api/pcSheets/pcSheetService.js';
 import { dnd5ePool } from 'src/db.js';
 import { createCampaign, createGm, createPlayer } from '../../support/factories.js';
 import { asToken, createHttpAgent } from '../../support/http.js';
@@ -60,13 +60,11 @@ async function currentHp(entityId: number) {
 /** Run `revoke` on its own connection once the write has locked the character, then let it finish. */
 async function revokedMidWrite<T>(revoke: () => Promise<unknown>, request: () => PromiseLike<T>): Promise<T> {
   let pending: (() => Promise<unknown>) | undefined = revoke;
-  const restore = setPcSheetRuntime({
-    authority: async () => {
-      const run = pending;
-      pending = undefined;
-      if (run) await run();
-      return { authority: { kind: 'persistent' }, liveActions: false };
-    },
+  const restore = setPcAuthorityReader(async () => {
+    const run = pending;
+    pending = undefined;
+    if (run) await run();
+    return { authority: { kind: 'persistent' }, liveActions: false };
   });
   try {
     return await request();

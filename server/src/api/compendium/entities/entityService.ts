@@ -1,4 +1,4 @@
-import { notifyPcSheetChanged } from "src/api/pcSheets/pcSheetService.js";
+import { notifyPcSheetChanged } from "src/api/pcSheets/pcSheetChanges.js";
 import type { SystemType } from "shared/domain/encounters/coreEncounter.js";
 import {
   getEntityById as getEntityByIdFromModel,

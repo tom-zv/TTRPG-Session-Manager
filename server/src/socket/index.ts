@@ -1,7 +1,7 @@
 import { Server as HttpServer } from 'http';
 import { ExtendedError, Server, Socket } from 'socket.io';
 import { getSessionByToken, getUserByToken } from 'src/api/auth/authModel.js';
-import { initEncounterHandlers } from './namespaces/encounters/encounters.js';
+import { initEncounterHandlers } from './namespaces/encounters/encounterNamespace.js';
 
 // Socket.IO server instance
 let io: Server | null = null;

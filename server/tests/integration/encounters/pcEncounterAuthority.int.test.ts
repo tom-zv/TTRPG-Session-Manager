@@ -13,8 +13,9 @@ import campaignService from "src/api/campaigns/campaignService.js";
 import currentEncounterModel from "src/api/campaigns/currentEncounterModel.js";
 import snapshotModel from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
 import encounterService from "src/api/encounters/encounterService.js";
-import { setPcSheetRuntime } from "src/api/pcSheets/pcSheetService.js";
-import { projectPcAuthority, type PcSheetChange } from "src/services/encounters/dnd5e/pcEncounterAuthority.js";
+import { setPcAuthorityReader } from "src/api/pcSheets/pcSheetService.js";
+import { setPcSheetListeners, type PcSheetChange } from "src/api/pcSheets/pcSheetChanges.js";
+import { projectPcAuthority } from "src/services/encounters/dnd5e/pcEncounterAuthority.js";
 import { readPcCurrentHp, readPcSheetRow } from "src/api/pcSheets/pcSheetModel.js";
 import combatEventsModel from "src/api/encounters/stats/combatEventsModel.js";
 import { corePool, dnd5ePool, withTransaction } from "src/db.js";
@@ -258,7 +259,7 @@ test("replacement, removal, deletion and archive finalize only the bound instanc
       readPcSheetRow(observer, f.entityId),
     ]).then(([currentHp, sheet]) => ({ change, currentHp, binding: sheet.binding })));
   });
-  const restore = setPcSheetRuntime({ changed });
+  const restore = setPcSheetListeners({ changed });
   try {
     await corePool.query(`CREATE TRIGGER fail_bound_encounter_delete BEFORE DELETE ON core.encounters
       FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Test encounter delete failure'`);
@@ -379,11 +380,11 @@ test("a start waiting behind a rest hydrates from the newly committed carry", as
   let release!: () => void;
   const locked = new Promise<void>(resolve => { reached = resolve; });
   const hold = new Promise<void>(resolve => { release = resolve; });
-  const restore = setPcSheetRuntime({ authority: async input => {
+  const restore = setPcAuthorityReader(async input => {
     reached();
     await hold;
     return projectPcAuthority(input);
-  } });
+  });
   const rest = f.command({ kind: "rest", expected: before.revisions, rest: { kind: "long", completed: true } })
     .expect(200).then(response => response.body as PcSheet);
   void rest.catch(() => {});

@@ -1,6 +1,6 @@
 import { Request, Response, NextFunction } from "express";
 import { AuthRequest } from "src/middleware/userAuth.js";
-import { notifyEncounterDeleted } from "src/socket/namespaces/encounters/encounterDeleted.js";
+import { notifyEncounterDeleted } from "src/socket/namespaces/encounters/encounterBroadcasts.js";
 import encounterService from "./encounterService.js";
 import { ValidationError } from "../HttpErrors.js";
 import { parseId } from "src/api/campaigns/campaignController.js";

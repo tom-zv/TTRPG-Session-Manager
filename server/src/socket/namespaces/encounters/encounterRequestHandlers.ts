@@ -7,7 +7,8 @@ import encounterEngineManager from "src/services/encounters/encounterEngineManag
 import { validateRequest, validateUser } from "./encounterRequestValidator.js";
 import { EncounterHandlerError } from "./encounterHandlerError.js";
 import encounterRateLimiter from "./encounterRateLimiter.js";
-import { emitCurrentEncounterChanged, emitEncounterError, emitEncounterOperation, toAck } from "./encounterTransport.js";
+import { emitCurrentEncounterChanged, emitEncounterOperation } from "./encounterBroadcasts.js";
+import { emitEncounterError, toAck } from "./encounterReplies.js";
 import { EncounterAuthorizationError } from "src/services/encounters/EncounterAuthorizationError.js";
 import { EncounterNotFoundError } from "src/services/encounters/encounterSystems.js";
 import { EncounterSocketEvents } from "shared/sockets/encounters/socketEvents.js";

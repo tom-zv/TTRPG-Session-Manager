@@ -1,6 +1,7 @@
 import { randomInt, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { projectPcAuthority, type PcSheetChange } from "src/services/encounters/dnd5e/pcEncounterAuthority.js";
+import { projectPcAuthority } from "src/services/encounters/dnd5e/pcEncounterAuthority.js";
+import { notifyPcSheetChanged } from "./pcSheetChanges.js";
 import type { PoolConnection, RowDataPacket } from "mysql2/promise";
 import { dnd5ePool } from "src/db.js";
 import { ConflictError, NotFoundError, ValidationError } from "src/api/HttpErrors.js";
@@ -57,40 +58,20 @@ export interface PcSheetViewer {
 
 type SheetUser = Pick<UserDB, "id" | "is_gm">;
 
-/**
- * Runtime bindings step 07 replaces: the authority for this scope (live vitals of a bound running
- * instance, or combat elsewhere) and the post-commit change signal. Defaults: persistent, no signal.
- */
-export interface PcSheetRuntime {
-  authority(input: {
-    connection: PoolConnection;
-    entityId: number;
-    viewer: PcSheetViewer;
-    row: PcSheetRow;
-  }): Promise<{ authority: PcSheetAuthority; liveActions: boolean }>;
-  changed(change: PcSheetChange): void;
-}
+type PcAuthorityReader = (input: {
+  connection: PoolConnection;
+  entityId: number;
+  viewer: PcSheetViewer;
+  row: PcSheetRow;
+}) => Promise<{ authority: PcSheetAuthority; liveActions: boolean }>;
 
-const defaultRuntime: PcSheetRuntime = {
-  authority: projectPcAuthority,
-  changed: () => undefined,
-};
-let runtime: PcSheetRuntime = defaultRuntime;
+let readAuthority: PcAuthorityReader = projectPcAuthority;
 
-/** Install runtime bindings (step 07, tests). Returns a function restoring the previous ones. */
-export function setPcSheetRuntime(next: Partial<PcSheetRuntime>): () => void {
-  const previous = runtime;
-  runtime = { ...runtime, ...next };
-  return () => { runtime = previous; };
-}
-
-/** Post-commit signal for writes outside this service, e.g. a legacy template save. */
-export function notifyPcSheetChanged(entityId: number): void {
-  publishPcSheetChanges([{ entityId, reason: "sheet" }]);
-}
-
-export function publishPcSheetChanges(changes: readonly PcSheetChange[]): void {
-  for (const change of changes) runtime.changed(change);
+/** Replace how a sheet's authority is read (tests). Returns a function restoring the previous reader. */
+export function setPcAuthorityReader(next: PcAuthorityReader): () => void {
+  const previous = readAuthority;
+  readAuthority = next;
+  return () => { readAuthority = previous; };
 }
 
 const COMMANDS = Object.keys({
@@ -147,7 +128,7 @@ async function inTransaction<T>(work: (connection: PoolConnection) => Promise<T>
 }
 
 async function contextFor(connection: PoolConnection, entityId: number, viewer: PcSheetViewer, row: PcSheetRow): Promise<PcSheetContext> {
-  const { authority, liveActions } = await runtime.authority({ connection, entityId, viewer, row });
+  const { authority, liveActions } = await readAuthority({ connection, entityId, viewer, row });
   const commands = authority.kind === "persistent"
     ? [...COMMANDS]
     : COMMANDS.filter(kind => !PERSISTENT_VITALS_COMMANDS.has(kind));
@@ -922,7 +903,7 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
     for (const [index, request] of (save.acquire ?? []).entries()) state = await resolver.acquire(state, request, `acquire.${index}`);
     return storeBuild(connection, entityId, viewer, locked, state.build, save.acquire?.length ? { ...patch, ...state.entity } : patch);
   });
-  if (changed) runtime.changed({ entityId, reason: "sheet" });
+  if (changed) notifyPcSheetChanged(entityId);
   return sheet;
 }
 
@@ -1076,7 +1057,7 @@ async function refreshOrigin(
     }
     return { ...await storeBuild(connection, entityId, viewer, locked, state.build, command.keys?.length ? state.entity : {}), issues: fitted?.issues };
   });
-  if (changed) runtime.changed({ entityId, reason: "sheet" });
+  if (changed) notifyPcSheetChanged(entityId);
   return issues?.length ? { ...sheet, refreshIssues: issues } : sheet;
 }
 
@@ -1145,7 +1126,7 @@ async function runPcSheetCommand(user: SheetUser, campaignId: number, entityId: 
     const anyChange = change.items !== undefined || change.play !== undefined || change.currentHp !== undefined;
     return { sheet: await project(connection, viewer, entity, row, currentHp, inventory, locked.context), changed: anyChange };
   });
-  if (changed) runtime.changed({ entityId, reason: "sheet" });
+  if (changed) notifyPcSheetChanged(entityId);
   return sheet;
 }
 

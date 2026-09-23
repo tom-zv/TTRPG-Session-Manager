@@ -3,7 +3,7 @@ import { ValidationError } from "src/api/HttpErrors.js";
 import type { AuthRequest } from "src/middleware/userAuth.js";
 import { parseId } from "src/api/campaigns/campaignController.js";
 import { validatePcBuildSave, validatePcSheetCommand } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
-import { notifyEntityTemplateUpdated } from "src/socket/namespaces/encounters/entityTemplateUpdates.js";
+import { notifyEntityTemplateUpdated } from "src/socket/namespaces/encounters/encounterBroadcasts.js";
 import { parseEntityId } from "../compendium/entities/entityController.js";
 import pcSheetService from "./pcSheetService.js";
 

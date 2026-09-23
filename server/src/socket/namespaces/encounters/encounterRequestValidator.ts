@@ -2,18 +2,18 @@ import { Socket } from "socket.io";
 import { EncounterRequest } from "shared/sockets/encounters/types.js";
 import { EncounterErrorCode } from "shared/sockets/encounters/errors.js";
 
-export type REQUESTValidationResult =
+export type RequestValidationResult =
   | { valid: true }
   | { valid: false; error: string; code: EncounterErrorCode };
 
-const invalid = (error: string): REQUESTValidationResult => ({
+const invalid = (error: string): RequestValidationResult => ({
   valid: false,
   error,
   code: EncounterErrorCode.INVALID_REQUEST,
 });
 
 /** Checks the envelope of a payload that arrives untyped from the socket. */
-export const validateRequest = (request: unknown): REQUESTValidationResult => {
+export const validateRequest = (request: unknown): RequestValidationResult => {
   if (!request || typeof request !== "object") {
     return invalid("Malformed request");
   }
@@ -35,7 +35,7 @@ export const validateRequest = (request: unknown): REQUESTValidationResult => {
   return { valid: true };
 };
 
-export const validateUser = (socket: Socket): REQUESTValidationResult => {
+export const validateUser = (socket: Socket): RequestValidationResult => {
   if (!socket.data.user?.id) {
     return {
       valid: false,

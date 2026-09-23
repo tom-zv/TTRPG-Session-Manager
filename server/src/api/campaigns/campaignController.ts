@@ -1,7 +1,7 @@
 import { Request, Response, NextFunction } from "express";
 import { CAMPAIGN_LIMITS } from "shared/DTO/campaigns/types.js";
 import { driveFolderUrlProblem } from "shared/domain/campaigns/driveLink.js";
-import { notifyCurrentEncounterChanged } from "src/socket/namespaces/encounters/encounterDeleted.js";
+import { notifyCurrentEncounterChanged } from "src/socket/namespaces/encounters/encounterBroadcasts.js";
 import { AuthRequest } from "src/middleware/userAuth.js";
 import { campaignMemberToDto, campaignPartyMemberToDto, campaignToDto } from "./campaignTransformer.js";
 import { ValidationError } from "../HttpErrors.js";

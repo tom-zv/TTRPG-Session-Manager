@@ -11,11 +11,8 @@ import type { PcCondition, PcPlayState, PcSheetAuthority } from "shared/DTO/pcSh
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
+import type { PcSheetChange } from "src/api/pcSheets/pcSheetChanges.js";
 import { hasPcConditionExpired, initialPcPlayState, PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
-
-export type PcSheetChange =
-  | { entityId: number; reason: "sheet" }
-  | { entityId: number; reason: "live-vitals"; campaignId: number; gmOnly: boolean };
 
 interface LivePc {
   campaignId: number;

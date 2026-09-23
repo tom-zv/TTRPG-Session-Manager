@@ -1,7 +1,6 @@
 import { corePool, withTransaction } from "src/db.js";
 import { finalizeEncounterSelection } from "src/services/encounters/encounterSystems.js";
-import { notifyPcSheetCampaignChanged } from "src/socket/namespaces/encounters/pcSheetUpdates.js";
-import { notifyPcSheetChanged } from "src/api/pcSheets/pcSheetService.js";
+import { notifyPcSheetCampaignChanged, notifyPcSheetChanged } from "src/api/pcSheets/pcSheetChanges.js";
 import campaignModel from "./campaignModel.js";
 import { lockEncounterSelection } from "./currentEncounterModel.js";
 import userModel from "../users/userModel.js";

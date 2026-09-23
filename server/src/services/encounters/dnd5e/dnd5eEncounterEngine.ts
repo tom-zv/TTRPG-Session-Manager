@@ -13,12 +13,12 @@ import type { SqlExecutor } from "src/db.js";
 
 import { PcEncounterAuthority } from "./pcEncounterAuthority.js";
 import { lockEncounterSelection } from "src/api/campaigns/currentEncounterModel.js";
-import { publishPcSheetChanges } from "src/api/pcSheets/pcSheetService.js";
+import { notifyPcSheetChanges } from "src/api/pcSheets/pcSheetChanges.js";
 
 export class DnD5eEncounterEngine extends BaseEncounterEngine<DnD5eEncounterState, DnD5eRequestHandler> {
     static async finalizeSelection(db: SqlExecutor, encounterId: number) {
         const changes = await PcEncounterAuthority.finalizeSelection(db, encounterId);
-        return changes.length ? () => publishPcSheetChanges(changes) : undefined;
+        return changes.length ? () => notifyPcSheetChanges(changes) : undefined;
     }
 
     protected readonly combatEventStore: Pick<typeof combatEventsModel, "insertEvents" | "deleteByEncounterId"> =
@@ -101,7 +101,7 @@ export class DnD5eEncounterEngine extends BaseEncounterEngine<DnD5eEncounterStat
         transaction: SqlExecutor, draft: DnD5eEncounterState, handler: DnD5eRequestHandler,
     ) {
         const changes = await handler.pcAuthority?.persist(transaction, draft);
-        return changes?.length ? () => publishPcSheetChanges(changes) : undefined;
+        return changes?.length ? () => notifyPcSheetChanges(changes) : undefined;
     }
 }
 

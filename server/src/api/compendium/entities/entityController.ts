@@ -21,8 +21,8 @@ import {
   type PlayerCharacterInput,
   type PlayerCharacterResponse,
 } from "shared/domain/encounters/dnd5e/playerCharacter.js";
-import { notifyEntityTemplateUpdated } from "src/socket/namespaces/encounters/entityTemplateUpdates.js";
-import { notifyPcSheetChanged } from "src/api/pcSheets/pcSheetService.js";
+import { notifyEntityTemplateUpdated } from "src/socket/namespaces/encounters/encounterBroadcasts.js";
+import { notifyPcSheetChanged } from "src/api/pcSheets/pcSheetChanges.js";
 import {
   dnd5eEntityToWriteDb,
   dnd5eEntitySummaryDbToDomain,

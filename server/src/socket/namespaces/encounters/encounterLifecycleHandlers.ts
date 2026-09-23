@@ -8,13 +8,13 @@ import encounterRequestQueue from "src/services/encounters/encounterRequestQueue
 import { EncounterNotFoundError } from "src/services/encounters/encounterSystems.js";
 import { EncounterHandlerError } from "./encounterHandlerError.js";
 import encounterRateLimiter from "./encounterRateLimiter.js";
+import { emitEncounterError } from "./encounterReplies.js";
 import {
-  emitEncounterError,
   EncounterRoomData,
   getCampaignRoom,
   joinEncounterRooms,
   leaveEncounterRooms,
-} from "./encounterTransport.js";
+} from "./encounterRooms.js";
 import campaignService from "src/api/campaigns/campaignService.js";
 import { NotFoundError } from "src/api/HttpErrors.js";
 import { CampaignSocketEvents, CampaignWatchRequest } from "shared/sockets/campaigns/types.js";
