@@ -1,6 +1,6 @@
 import type { Namespace, Socket } from "socket.io";
 import type { UserDB } from "src/api/users/types.js";
-import { canWatchPcSheet } from "src/api/pcSheets/pcSheetService.js";
+import { canWatchPcSheet } from "src/api/pcSheets/pcSheetAccess.js";
 import { setPcSheetListeners } from "src/api/pcSheets/pcSheetChanges.js";
 import { PcSheetSocketEvents, type PcSheetChanged, type PcSheetWatchAck, type PcSheetWatchRequest } from "shared/sockets/encounters/socketEvents.js";
 import { toAck } from "./encounterReplies.js";

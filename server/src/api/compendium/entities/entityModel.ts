@@ -10,7 +10,7 @@ import { ValidationError } from "src/api/HttpErrors.js";
 import type { SystemType } from "shared/domain/encounters/coreEncounter.js";
 import type { DnD5eInventory, DnD5eInventoryAppend, DnD5eInventoryItem } from "shared/domain/encounters/dnd5e/inventory.js";
 import dnd5eInventoryModel, { readRowsWithRules } from "./dnd5e/dnd5eInventoryModel.js";
-import { syncPcBuildWithTemplateWrite } from "src/api/pcSheets/pcSheetModel.js";
+import { syncPcBuildWithTemplateWrite } from "src/api/pcSheets/pcStatBlock.js";
 import { registerSource } from "src/api/compendium/dnd5eLibrary/dnd5eLibraryService.js";
 import { dnd5eEntityDbToDomain, dnd5eEntityToWriteDb } from "src/api/compendium/entities/dnd5e/dnd5eEntityTransformer.js";
 import type { RenameResult } from "shared/domain/dnd5e/references.js";

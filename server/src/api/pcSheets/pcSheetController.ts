@@ -7,7 +7,7 @@ import { notifyEntityTemplateUpdated } from "src/socket/namespaces/encounters/en
 import { parseEntityId } from "../compendium/entities/entityController.js";
 import pcSheetService from "./pcSheetService.js";
 
-// Character sheets are D&D 5e only. Every route needs ?campaignId=; see pcSheetService for access.
+// Character sheets are D&D 5e only. Every route needs ?campaignId=; see pcSheetAccess for access.
 function sheetRequest(req: Request) {
   const { id, system } = req.params as { id: string; system?: string };
   const entityId = parseEntityId(id);

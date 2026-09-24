@@ -1,0 +1,184 @@
+import type { PoolConnection } from "mysql2/promise";
+import { ConflictError, ValidationError } from "src/api/HttpErrors.js";
+import type {
+  PcBuild, PcCatalogState, PcCommandIssue, PcConflictReason, PcFeatureCatalogEntry, PcFeatureChoiceSelection, PcOrigin,
+  PcRevisions, PcSheet, PcSheetContext,
+} from "shared/DTO/pcSheets/types.js";
+import type { DnD5eIdentifiedInventory } from "shared/domain/encounters/dnd5e/inventory.js";
+import type { WriteIssue } from "shared/domain/writeValidation.js";
+import { projectPcSheet } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { pcBuildOrigins } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { readPcCatalogOptionStates } from "src/api/compendium/pcCatalog/pcCatalogOptionModel.js";
+import { fetchSpellById } from "src/api/compendium/spells/spellModel.js";
+import { dnd5eEntityDbToDomain } from "src/api/compendium/entities/dnd5e/dnd5eEntityTransformer.js";
+import type { DnD5eEntityDB } from "../compendium/entities/dnd5e/types.js";
+import { projectInventory } from "../compendium/entities/dnd5e/dnd5eInventoryModel.js";
+import { readPcCatalogLinks, readPcItemRules, type PcSheetRow } from "./pcSheetModel.js";
+import { inventoryViewer, type LockedSheet, type PcSheetViewer } from "./pcSheetAccess.js";
+
+// ─── Catalog links in responses ───────────────────────────────────────────────
+// A build's acquired catalog options (classes, subclasses, species, background, features, spell
+// sources, pools and linked choice selections) and spell picks keep their character-owned
+// snapshot. Their live link reaches a viewer only while the target is in the viewer's campaign
+// scope (players: shown; GMs: hidden ones too), the same visibility as the catalog and spell
+// reads. A hidden, out-of-campaign or deleted target loses the link, and saving the redacted value
+// back keeps the stored link (BuildResolver).
+
+export interface LinkScope {
+  options: ReadonlyMap<number, PcFeatureCatalogEntry>;
+  spells: ReadonlySet<number>;
+}
+
+const SPECIAL_FEATURE_FAMILIES = [
+  { family: "maneuver", pattern: /^(MV:.+|(?:combat )?maneuvers?)$/i },
+  { family: "invocation", pattern: /^(EI|(?:eldritch )?invocations?)$/i },
+  { family: "metamagic", pattern: /^(MM|metamagic)$/i },
+] as const;
+
+const buildSelections = (build: PcBuild): PcFeatureChoiceSelection[] =>
+  build.features.flatMap(feature => feature.choices.flatMap(choice => choice.selections));
+
+export async function linkScope(connection: PoolConnection, build: PcBuild | null, viewer: PcSheetViewer): Promise<LinkScope> {
+  const options = new Map<number, PcFeatureCatalogEntry>();
+  const spells = new Set<number>();
+  if (!build) return { options, spells };
+  const selections = buildSelections(build);
+  const optionIds = [...new Set([
+    ...pcBuildOrigins(build).flatMap(({ origin }) => origin.catalogId ?? []),
+    ...selections.flatMap(selection => selection.catalogId ?? []),
+  ])];
+  const spellIds = [...new Set(selections.flatMap(selection => selection.spellId ?? []))];
+  if (optionIds.length > 0) {
+    const rows = await readPcCatalogLinks(connection, optionIds, viewer);
+    const visibleIds = new Set(rows.map(row => row.id));
+    for (const row of rows) {
+      const family = row.kind === "optionalFeature" ? SPECIAL_FEATURE_FAMILIES.find(({ pattern }) =>
+        row.families.some(label => pattern.test(label.trim())))?.family : undefined;
+      const originFeat = row.kind === "feat" && row.families.some(label => /^(O|origin(?: feat)?)$/i.test(label.trim()));
+      const progression = row.choices.flatMap(({ key, level }) => level === undefined ? [] : [{ key, level }]);
+      const grantedFeatIds = row.grantedFeatIds?.filter(id => visibleIds.has(id));
+      options.set(row.id, {
+        kind: row.kind, origin: row.imported ? "imported" : "homebrew",
+        ...(family ? { family } : {}),
+        ...(originFeat ? { originFeat: true } : {}),
+        ...(progression.length ? { progression } : {}),
+        ...(grantedFeatIds?.length ? { grantedFeatIds } : {}),
+      });
+    }
+  }
+  for (const spellId of spellIds) {
+    if (await fetchSpellById(connection, spellId, { isGm: viewer.isGm, campaignId: viewer.campaignId })) spells.add(spellId);
+  }
+  return { options, spells };
+}
+
+function redactOrigin(origin: PcOrigin, scope: LinkScope): PcOrigin {
+  if (origin.catalogId === undefined || scope.options.has(origin.catalogId)) return origin;
+  return typedOrigin(origin);
+}
+
+/** An origin without its catalog link and what the server keeps beside it. */
+export function typedOrigin({ name, book, page }: PcOrigin): PcOrigin {
+  return { name, ...(book !== undefined ? { book } : {}), ...(page !== undefined ? { page } : {}) };
+}
+
+/**
+ * How each acquired origin compares with the catalog now. An origin acquired before revisions were
+ * recorded has nothing to compare. An option this viewer cannot see (hidden, or not in the campaign)
+ * never shows that it changed.
+ */
+async function catalogStates(connection: PoolConnection, build: PcBuild | null, scope: LinkScope): Promise<PcSheet["catalogStates"]> {
+  const origins = build ? pcBuildOrigins(build).filter(({ origin }) => origin.catalogId !== undefined) : [];
+  if (origins.length === 0) return undefined;
+  const options = await readPcCatalogOptionStates([...new Set(origins.flatMap(({ origin }) => origin.catalogId ?? []))], connection);
+  return Object.fromEntries(origins.map(({ ref, origin }): [string, PcCatalogState] => {
+    const option = options.get(origin.catalogId!);
+    if (!option || option.deleted) return [ref, "removed"];
+    const changed = scope.options.has(origin.catalogId!) && origin.catalogRevision !== undefined && origin.catalogRevision !== option.revision;
+    return [ref, changed ? "changed" : "current"];
+  }));
+}
+
+export function redactSelection(selection: PcFeatureChoiceSelection, scope: LinkScope): PcFeatureChoiceSelection {
+  const redacted = { ...selection };
+  if (redacted.catalogId !== undefined && !scope.options.has(redacted.catalogId)) delete redacted.catalogId;
+  if (redacted.spellId !== undefined && !scope.spells.has(redacted.spellId)) delete redacted.spellId;
+  return redacted;
+}
+
+function redactBuild(build: PcBuild, scope: LinkScope): PcBuild {
+  return {
+    ...build,
+    classes: build.classes.map(entry => ({
+      ...entry, origin: redactOrigin(entry.origin, scope), ...(entry.subclass ? { subclass: redactOrigin(entry.subclass, scope) } : {}),
+    })),
+    ...(build.species ? { species: redactOrigin(build.species, scope) } : {}),
+    ...(build.background ? { background: redactOrigin(build.background, scope) } : {}),
+    features: build.features.map(feature => ({
+      ...feature, source: redactOrigin(feature.source, scope),
+      choices: feature.choices.map(choice => ({ ...choice, selections: choice.selections.map(selection => redactSelection(selection, scope)) })),
+    })),
+    spellSources: build.spellSources.map(source => ({ ...source, origin: redactOrigin(source.origin, scope) })),
+    pools: build.pools.map(pool => ({ ...pool, source: redactOrigin(pool.source, scope) })),
+  };
+}
+
+/** The one scoped projection for reads, successful writes and conflicts. */
+export async function project(
+  connection: PoolConnection, viewer: PcSheetViewer,
+  entity: DnD5eEntityDB, row: PcSheetRow, currentHp: number | null, inventory: DnD5eIdentifiedInventory, context: PcSheetContext,
+): Promise<PcSheet> {
+  // The projected inventory already removed links this viewer cannot read. Only those
+  // remaining in scope can supply item metadata for a previously untracked copy.
+  const visibleItemIds = inventory.items.flatMap(row => row.item && row.itemId !== undefined ? [row.itemId] : []);
+  const rules = await readPcItemRules(connection, visibleItemIds);
+  const items = inventory.items.map(row => {
+    const itemRule = row.item && row.itemId !== undefined ? rules.get(row.itemId) : undefined;
+    const chargeCapacity = itemRule?.chargeCapacity ?? (row.itemId === undefined ? row.chargeCapacity : undefined);
+    const attunement = itemRule?.attunement
+      ? {
+        ...(itemRule.attunement.optional ? { optional: true as const } : {}),
+        ...(itemRule.attunement.prerequisite ? { prerequisite: itemRule.attunement.prerequisite } : {}),
+      }
+      : undefined;
+    if (chargeCapacity === undefined && attunement === undefined) return row;
+    return {
+      ...row,
+      ...(chargeCapacity !== undefined ? { chargeCapacity } : {}),
+      ...(attunement !== undefined ? { attunement } : {}),
+    };
+  });
+  const scope = await linkScope(connection, row.build, viewer);
+  const sheet = projectPcSheet({
+    entity: dnd5eEntityDbToDomain(entity),
+    build: row.build && redactBuild(row.build, scope),
+    play: row.play,
+    currentHp,
+    inventory: items,
+    revisions: { build: row.buildRevision, play: row.playRevision, inventory: inventory.revision },
+    context,
+    asOf: Date.now(),
+  });
+  const states = await catalogStates(connection, row.build, scope);
+  return {
+    ...sheet,
+    ...(scope.options.size ? { featureCatalog: Object.fromEntries(scope.options) } : {}),
+    ...(states ? { catalogStates: states } : {}),
+  };
+}
+
+/** A 409 carrying the latest scoped sheet, projected from the locked (unchanged) state. */
+export async function conflict(
+  connection: PoolConnection, locked: LockedSheet, viewer: PcSheetViewer,
+  reason: PcConflictReason, message: string, domain?: keyof PcRevisions,
+): Promise<ConflictError> {
+  const inventory = await projectInventory(connection, locked.inventory.items, locked.inventory.revision, inventoryViewer(viewer));
+  const sheet = await project(connection, viewer, locked.entity, locked.row, locked.currentHp, inventory, locked.context);
+  return new ConflictError(message, { reason, ...(domain ? { domain } : {}), sheet });
+}
+
+export async function rejected(connection: PoolConnection, locked: LockedSheet, viewer: PcSheetViewer, issue: PcCommandIssue): Promise<Error> {
+  return issue.kind === "invalid"
+    ? new ValidationError("Invalid command.", issue.issues.map((entry): WriteIssue => ({ path: entry.field, message: entry.message })))
+    : conflict(connection, locked, viewer, issue.reason, issue.message, issue.domain);
+}

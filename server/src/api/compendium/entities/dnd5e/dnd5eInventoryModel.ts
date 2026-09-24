@@ -22,7 +22,7 @@ import type {
   InventoryViewer,
 } from "../entityModel.js";
 import { PARTY_CHARACTER_WHERE, HAS_INVENTORY_SQL, isPartyCharacter } from "./dnd5eEntityModel.js";
-import { syncPcStatBlock } from "src/api/pcSheets/pcSheetModel.js";
+import { syncPcStatBlock } from "src/api/pcSheets/pcStatBlock.js";
 
 // ─── Inventory ────────────────────────────────────────────────────────────────
 // The JSON column dnd5e.entities.inventory and its counter inventory_revision. They are kept out of

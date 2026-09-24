@@ -13,7 +13,7 @@ import campaignService from "src/api/campaigns/campaignService.js";
 import currentEncounterModel from "src/api/campaigns/currentEncounterModel.js";
 import snapshotModel from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
 import encounterService from "src/api/encounters/encounterService.js";
-import { setPcAuthorityReader } from "src/api/pcSheets/pcSheetService.js";
+import { setPcAuthorityReader } from "src/api/pcSheets/pcSheetAccess.js";
 import { setPcSheetListeners, type PcSheetChange } from "src/api/pcSheets/pcSheetChanges.js";
 import { projectPcAuthority } from "src/services/encounters/dnd5e/pcEncounterAuthority.js";
 import { readPcCurrentHp, readPcSheetRow } from "src/api/pcSheets/pcSheetModel.js";
