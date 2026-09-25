@@ -11,6 +11,7 @@ import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testUser, testCampaign } from "src/test/render.js";
 import { RouterProbe, currentUrl } from "src/test/routerProbe.js";
+import { useCampaignSelection } from "src/app/contexts/CampaignSelectionContext.js";
 import { Compendium } from "../Compendium.js";
 
 const gm = testUser({ id: 1, username: "gm", isGm: true });
@@ -98,8 +99,9 @@ type Library = {
   writes: Array<{ method: string; id?: number; body: SpellInput }>;
 };
 
-// The spell API: a full snapshot per write, which the server marks as edited (spells.md).
-function serveSpells(spells: Spell[], options: { rejectPut?: WriteIssue[]; casters?: Record<number, string[]> } = {}): Library {
+// The spell API: a full snapshot per write, which the server marks as edited (spells.md). `holdWrite`,
+// when set, delays each create and PUT answer until it settles.
+function serveSpells(spells: Spell[], options: { rejectPut?: WriteIssue[]; casters?: Record<number, string[]>; holdWrite?: Promise<void> } = {}): Library {
   const library: Library = { stored: new Map(spells.map(spell => [spell.id, spell])), writes: [] };
   let nextId = 100;
   const fromInput = (id: number, input: SpellInput): Spell => ({ ...input, id, locallyEdited: true });
@@ -116,6 +118,7 @@ function serveSpells(spells: Spell[], options: { rejectPut?: WriteIssue[]; caste
       library.writes.push({ method: "POST", body });
       const created = fromInput(nextId++, body);
       library.stored.set(created.id, created);
+      await options.holdWrite;
       return json({ spell: created }, 201);
     }),
     // A "Duplicate as homebrew" draft's full input, saved as a copy of :id (SpellDuplicateRequest).
@@ -134,6 +137,7 @@ function serveSpells(spells: Spell[], options: { rejectPut?: WriteIssue[]; caste
       if (options.rejectPut) return json({ message: "Invalid spell data.", details: options.rejectPut }, 400);
       const saved = fromInput(id, body);
       library.stored.set(id, saved);
+      await options.holdWrite;
       return json({ spell: saved });
     }),
     // The other tabs stay mounted; they are covered in their own tests.
@@ -152,6 +156,12 @@ const renderAsGm = (route: string, strict = false) =>
     </StrictModeMount>,
     { route, user: gm, campaigns: [testCampaign()] },
   );
+
+// The shell's campaign menu, reduced to one button per campaign.
+const CampaignMenu = () => {
+  const { campaigns, select } = useCampaignSelection();
+  return <>{campaigns?.map(campaign => <button key={campaign.id} type="button" onClick={() => select(campaign.id)}>Open {campaign.name}</button>)}</>;
+};
 
 const StrictModeMount = ({ strict, children }: { strict: boolean; children: React.ReactNode }) =>
   strict ? <StrictMode>{children}</StrictMode> : <>{children}</>;
@@ -461,6 +471,69 @@ describe("GM editing on the spell sheet", () => {
     await retype(user, fields.getByRole("textbox", { name: "Name" }), "Flame Ball");
     await user.keyboard("{Enter}");
     expect(fields.getByText(/creatures name this spell/)).toHaveTextContent("2 creatures name this spell as “Fireball”.");
+  });
+});
+
+describe("A spell save that lands late", () => {
+  test("a save that lands after the GM selected another spell keeps that selection", async () => {
+    const user = userEvent.setup();
+    let release = () => {};
+    const library = serveSpells([fireball, raiseDead], { holdWrite: new Promise<void>(resolve => { release = resolve; }) });
+    const { queryClient } = renderAsGm(`/compendium?spell=${fireball.id}`);
+    const list = await spellList();
+
+    try {
+      const fields = await startEditing("Fireball");
+      await retype(user, fields.getByRole("textbox", { name: "Name" }), "Flame Ball");
+      await user.keyboard("{Enter}");
+      await user.click(saveButton());
+      await waitFor(() => expect(library.writes).toHaveLength(1));
+
+      pressRow(within(list).getByRole("option", { name: /^Raise Dead/ }));
+      expect(await card("Raise Dead")).toBeVisible();
+      expect(screen.getByRole("region", { name: "Unsaved changes" })).toHaveTextContent("Unsaved changes to Flame Ball");
+
+      await act(async () => release());
+      await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+      await waitFor(() => expect(screen.queryByRole("region", { name: "Unsaved changes" })).not.toBeInTheDocument());
+      expect(currentUrl()).toBe(`/compendium?spell=${raiseDead.id}`);
+      expect(await card("Raise Dead")).toBeVisible();
+      expect(await within(list).findByRole("option", { name: /^Flame Ball/ })).toBeVisible();
+    } finally {
+      release();
+    }
+  });
+
+  test("a create that lands after the GM opened another campaign leaves edit mode without selecting the new spell", async () => {
+    const user = userEvent.setup();
+    let release = () => {};
+    const library = serveSpells([fireball], { holdWrite: new Promise<void>(resolve => { release = resolve; }) });
+    const ashes = testCampaign({ id: 21, name: "Ashes" });
+    const brine = testCampaign({ id: 22, name: "Brine" });
+    localStorage.setItem(`ttrpg.lastCampaign.${gm.id}`, String(ashes.id));
+    renderWithProviders(<><Compendium /><RouterProbe /><CampaignMenu /></>, { route: "/compendium?section=spells", user: gm, campaigns: [ashes, brine] });
+    await spellList();
+
+    try {
+      await user.click(screen.getByRole("button", { name: "New spell" }));
+      const fields = await screen.findByRole("toolbar", { name: "Editing" }).then(() => sheet());
+      await typeInto(user, fields.getByRole("textbox", { name: "Name" }), "Glimmer");
+      await user.keyboard("{Enter}");
+      await typeInto(user, fields.getByRole("textbox", { name: "Description" }), "A mote of light.");
+      await user.click(saveButton());
+      await waitFor(() => expect(library.writes).toHaveLength(1));
+
+      await user.click(screen.getByRole("button", { name: "Open Brine" }));
+      expect(await screen.findByText("Return to Ashes to continue this draft, or discard it.")).toBeVisible();
+      expect(screen.getByRole("region", { name: "Unsaved changes" })).toHaveTextContent("Unsaved changes to Glimmer (Ashes)");
+      expect(currentUrl()).toBe("/compendium?spell=new");
+
+      await act(async () => release());
+      await waitFor(() => expect(screen.queryByRole("region", { name: "Unsaved changes" })).not.toBeInTheDocument());
+      await waitFor(() => expect(currentUrl()).toBe("/compendium?section=spells"));
+    } finally {
+      release();
+    }
   });
 });
 

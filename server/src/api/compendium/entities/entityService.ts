@@ -10,6 +10,7 @@ import {
   type InventoryViewer,
 } from "./entityModel.js";
 import entityModel from "./entityModel.js";
+import entityWriteService from "./entityWriteService.js";
 import encounterModel from "src/api/encounters/encounterModel.js";
 import type { DnD5eEntityUpdateDB, DnD5eEntityWriteDB } from "./dnd5e/types.js";
 import { ConflictError, HttpError, NotFoundError, ValidationError } from "src/api/HttpErrors.js";
@@ -232,7 +233,7 @@ async function createPartyCharacter<T extends SystemType>(
   data: DnD5eEntityWriteDB
 ): Promise<number> {
   await campaignService.assertCampaignAccess(user, campaignId);
-  return entityModel.insertPartyCharacter(system, data, { userId: user.id, campaignId });
+  return entityWriteService.insertPartyCharacter(system, data, { userId: user.id, campaignId });
 }
 
 /**
@@ -343,7 +344,7 @@ async function insertEntity<T extends SystemType>(
     const campaignIds = placement.campaignIds;
     await inCoreTransaction(connection => checkCampaigns(connection, campaignIds));
   }
-  const insertId = await entityModel.insertEntity(
+  const insertId = await entityWriteService.insertEntity(
     system, data, placement, derivedFromId === undefined ? undefined : { id: derivedFromId, viewer }
   );
   if (insertId === "outOfScope") throw notFound();
@@ -367,14 +368,14 @@ async function updateEntity<T extends SystemType>(
   data: DnD5eEntityUpdateDB,
   viewer: EntityViewer
 ): Promise<{ entity: EntityDB<T>; renamed?: RenameResult }> {
-  const result = await entityModel.updateEntity(system, id, data, viewer);
+  const result = await entityWriteService.updateEntity(system, id, data, viewer);
   if (result === "outOfScope") throw notFound();
   return { entity: await getEntityById(system, id), ...result };
 }
 
 /** The upstream version of an imported entity, as the PUT body takes it. 409 for homebrew. */
 async function getOfficialEntity<T extends SystemType>(system: T, id: number, viewer: EntityViewer): Promise<UpdateEntityRequest> {
-  const official = await entityModel.getOfficialEntity(system, id, viewer);
+  const official = await entityWriteService.getOfficialEntity(system, id, viewer);
   if (official === "outOfScope") throw notFound();
   if (official === "none") throw new ConflictError("This entity has no official version.");
   return official;
@@ -384,7 +385,7 @@ async function getOfficialEntity<T extends SystemType>(system: T, id: number, vi
 async function resetEntity<T extends SystemType>(
   system: T, id: number, viewer: EntityViewer
 ): Promise<{ entity: EntityDB<T>; renamed?: RenameResult }> {
-  const result = await entityModel.resetEntity(system, id, viewer);
+  const result = await entityWriteService.resetEntity(system, id, viewer);
   if (result === "outOfScope") throw notFound();
   if (result === "none") throw new ConflictError("This entity has no official version.");
   return { entity: await getEntityById(system, id), ...result };
@@ -397,7 +398,7 @@ async function duplicateEntity<T extends SystemType>(
   copy: { name?: string; source?: string },
   viewer: EntityViewer
 ): Promise<{ insertId: number; summary: EntitySummaryDB<T> }> {
-  const insertId = await entityModel.duplicateEntity(system, id, copy, viewer);
+  const insertId = await entityWriteService.duplicateEntity(system, id, copy, viewer);
   if (insertId === "outOfScope") throw notFound();
   if (insertId === "playerCharacter") throw new ValidationError("A player character cannot be duplicated.");
   const summary = await inCoreTransaction(connection => requireSummary(system, viewer, insertId, connection));

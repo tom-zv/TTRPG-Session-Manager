@@ -483,7 +483,8 @@ type Saves = {
 
 // A catalog the editor can write to: POST assigns the next ID, PUT updates the template's stat
 // block, and the settings PATCH merges the sent settings into the stored ones.
-function serveEditableCatalog(initial: DnD5eEntityDetails[], options: { failCreate?: string } = {}) {
+// `hold`, when set, delays each create and stat-block answer until it settles.
+function serveEditableCatalog(initial: DnD5eEntityDetails[], options: { failCreate?: string; hold?: Promise<void> } = {}) {
   const store = new Map(initial.map(entity => [entity.templateId, entity]));
   let nextId = 101;
   const saves: Saves = { created: [], updated: [], patched: [], summaries: 0 };
@@ -505,6 +506,7 @@ function serveEditableCatalog(initial: DnD5eEntityDetails[], options: { failCrea
       };
       store.set(entity.templateId, entity);
       saves.created.push(entity);
+      await options.hold;
       return json({ insertId: entity.templateId, entity, summary: toSummary(entity) }, 201);
     }),
     http.put("/api/dnd5e/entities/:id", async ({ params, request }) => {
@@ -513,6 +515,7 @@ function serveEditableCatalog(initial: DnD5eEntityDetails[], options: { failCrea
       const entity: DnD5eEntityDetails = { ...store.get(id)!, ...data, templateId: id };
       store.set(id, entity);
       saves.updated.push({ id, data });
+      await options.hold;
       return json({ entity });
     }),
     http.patch("/api/dnd5e/entities/:id/settings", async ({ params, request }) => {
@@ -644,6 +647,61 @@ describe("GM create and edit", () => {
     expect(listedNames()).toEqual(["Goblin", "Mara", "Wolf"]);
     expect(option("Wolf")).toHaveAttribute("aria-selected", "true");
     expect(screen.queryByRole("button", { name: "Show in list" })).not.toBeInTheDocument();
+  });
+});
+
+describe("A save that lands late", () => {
+  test("a save that lands after the GM selected another entity keeps that selection", async () => {
+    const user = userEvent.setup();
+    let release = () => {};
+    const saves = serveEditableCatalog([mara, goblin], { hold: new Promise<void>(resolve => { release = resolve; }) });
+    renderAs(gm, `/compendium?entity=${mara.templateId}`);
+
+    try {
+      await within(await screen.findByLabelText("Entity details")).findByRole("heading", { name: "Mara" });
+      await openEdit(user, "Mara");
+      await rename(user, "Mara", "Mara the Bold");
+      await user.click(within(editor()).getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(saves.updated).toHaveLength(1));
+
+      pressRowInSplitPane(option("Goblin"));
+      expect(await within(details()).findByRole("heading", { name: "Goblin" })).toBeVisible();
+      expect(screen.getByRole("region", { name: "Unsaved changes" })).toHaveTextContent("Unsaved changes to Mara the Bold");
+
+      await act(async () => release());
+      await waitFor(() => expect(screen.queryByRole("region", { name: "Unsaved changes" })).not.toBeInTheDocument());
+      expect(currentUrl()).toBe(`/compendium?entity=${goblin.templateId}`);
+      expect(within(details()).getByRole("heading", { name: "Goblin" })).toBeVisible();
+      expect(await screen.findByRole("option", { name: /^Mara the Bold/ })).toBeVisible();
+    } finally {
+      release();
+    }
+  });
+
+  test("a create that lands after the GM opened another campaign leaves edit mode without selecting the new entity", async () => {
+    const user = userEvent.setup();
+    let release = () => {};
+    const saves = serveEditableCatalog([mara], { hold: new Promise<void>(resolve => { release = resolve; }) });
+    localStorage.setItem(`ttrpg.lastCampaign.${gm.id}`, String(ashes.id));
+    renderAs(gm, "/compendium?section=entities", undefined, [ashes, brine]);
+
+    try {
+      await user.click(await screen.findByRole("button", { name: "New entity" }));
+      await rename(user, "New Entity", "Wolf");
+      await user.click(within(editor()).getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(saves.created).toHaveLength(1));
+
+      await user.click(screen.getByRole("button", { name: "Open Brine" }));
+      expect(await within(details()).findByText("Return to Ashes to continue this draft, or discard it.")).toBeVisible();
+      expect(screen.getByRole("region", { name: "Unsaved changes" })).toHaveTextContent("Unsaved changes to Wolf (Ashes)");
+      expect(currentUrl()).toBe("/compendium?entity=new");
+
+      await act(async () => release());
+      await waitFor(() => expect(screen.queryByRole("region", { name: "Unsaved changes" })).not.toBeInTheDocument());
+      await waitFor(() => expect(currentUrl()).toBe("/compendium?section=entities"));
+    } finally {
+      release();
+    }
   });
 });
 
