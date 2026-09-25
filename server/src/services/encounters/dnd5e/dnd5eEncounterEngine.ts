@@ -5,19 +5,19 @@ import type { EncounterOperation } from "shared/sockets/encounters/types.js";
 import { BaseEncounterEngine } from "../encounterEngine.js";
 import dnd5eEncounterSnapshotsModel from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
 import { normalizeDnD5eEncounterState } from "shared/domain/encounters/dnd5e/normalizeEncounterState.js";
-import { type CombatProfileLoader, DnD5eRequestHandler, isCombatRecordingEvent } from "./dnd5eRequestHandler.js";
+import { type CombatProfileLoader, DnD5eRequestExecutor, isCombatRecordingEvent } from "./dnd5eRequestExecutor.js";
 import { getCombatProfiles } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
 import combatEventsModel, { type InsertCombatEventRow } from "src/api/encounters/stats/combatEventsModel.js";
 import type { UserDB } from "src/api/users/types.js";
 import type { SqlExecutor } from "src/db.js";
 
 import { PcEncounterAuthority } from "./pcEncounterAuthority.js";
-import { lockEncounterSelection } from "src/api/campaigns/currentEncounterModel.js";
+import { lockCampaignAndCurrentEncounter } from "src/api/campaigns/currentEncounterModel.js";
 import { notifyPcSheetChanges } from "src/api/pcSheets/pcSheetChanges.js";
 
-export class DnD5eEncounterEngine extends BaseEncounterEngine<DnD5eEncounterState, DnD5eRequestHandler> {
-    static async finalizeSelection(db: SqlExecutor, encounterId: number) {
-        const changes = await PcEncounterAuthority.finalizeSelection(db, encounterId);
+export class DnD5eEncounterEngine extends BaseEncounterEngine<DnD5eEncounterState, DnD5eRequestExecutor> {
+    static async releaseCurrentEncounter(db: SqlExecutor, encounterId: number) {
+        const changes = await PcEncounterAuthority.releaseCurrentEncounter(db, encounterId);
         return changes.length ? () => notifyPcSheetChanges(changes) : undefined;
     }
 
@@ -31,7 +31,7 @@ export class DnD5eEncounterEngine extends BaseEncounterEngine<DnD5eEncounterStat
     ) {
         super(
             normalizeDnD5eEncounterState(initialState),
-            (state) => new DnD5eRequestHandler(state, loadProfiles)
+            (state) => new DnD5eRequestExecutor(state, loadProfiles)
         );
     }
 
@@ -39,8 +39,8 @@ export class DnD5eEncounterEngine extends BaseEncounterEngine<DnD5eEncounterStat
         await dnd5eEncounterSnapshotsModel.saveSnapshot(state.id, state, transaction);
     }
 
-    protected override prepareCommitArtifacts(
-        previous: DnD5eEncounterState, operation: EncounterOperation, user: UserDB, requestHandler: DnD5eRequestHandler,
+    protected override prepareLinkedWrites(
+        previous: DnD5eEncounterState, operation: EncounterOperation, user: UserDB, requestExecutor: DnD5eRequestExecutor,
     ): ((transaction: SqlExecutor) => Promise<void>) | undefined {
         const events = operation.appliedEvents;
         if (events.some(event => event.type === "resetEncounter")) {
@@ -53,7 +53,7 @@ export class DnD5eEncounterEngine extends BaseEncounterEngine<DnD5eEncounterStat
             campaignId: this.campaignId,
             operationVersion: operation.version,
             recordedByUserId: user.id,
-            profilesByTemplateId: requestHandler.combatProfiles,
+            profilesByTemplateId: requestExecutor.combatProfiles,
         };
         const stepped = structuredClone(previous);
         const rows: InsertCombatEventRow[] = [];
@@ -80,27 +80,27 @@ export class DnD5eEncounterEngine extends BaseEncounterEngine<DnD5eEncounterStat
         return copies;
     }
 
-    protected override async prepareReplay(transaction: SqlExecutor, handler: DnD5eRequestHandler): Promise<void> {
-        handler.transaction = transaction;
-        const campaign = await lockEncounterSelection(transaction, this.campaignId);
-        handler.preparePcAuthority = (ids, mayStart) =>
+    protected override async beforeRequest(transaction: SqlExecutor, executor: DnD5eRequestExecutor): Promise<void> {
+        executor.transaction = transaction;
+        const campaign = await lockCampaignAndCurrentEncounter(transaction, this.campaignId);
+        executor.preparePcAuthority = (ids, mayStart) =>
             PcEncounterAuthority.open(transaction, this.state.id, campaign, this.state, ids, mayStart);
     }
 
-    protected override async persistReplaySelection(
-        db: SqlExecutor, previous: DnD5eEncounterState, draft: DnD5eEncounterState, handler: DnD5eRequestHandler,
+    protected override async persistCurrentEncounterChange(
+        db: SqlExecutor, previous: DnD5eEncounterState, draft: DnD5eEncounterState, executor: DnD5eRequestExecutor,
     ) {
-        const authority = handler.pcAuthority;
-        if (!authority) return super.persistReplaySelection(db, previous, draft, handler);
+        const authority = executor.pcAuthority;
+        if (!authority) return super.persistCurrentEncounterChange(db, previous, draft, executor);
         if (authority.selection === authority.originalSelection) return null;
         if (authority.selection === draft.id) return this.persistSelection("select", draft.id, db);
         return this.persistSelection("clearIfCurrent", authority.originalSelection ?? draft.id, db);
     }
 
-    protected override async finishReplay(
-        transaction: SqlExecutor, draft: DnD5eEncounterState, handler: DnD5eRequestHandler,
+    protected override async afterRequest(
+        transaction: SqlExecutor, draft: DnD5eEncounterState, executor: DnD5eRequestExecutor,
     ) {
-        const changes = await handler.pcAuthority?.persist(transaction, draft);
+        const changes = await executor.pcAuthority?.persist(transaction, draft);
         return changes?.length ? () => notifyPcSheetChanges(changes) : undefined;
     }
 }

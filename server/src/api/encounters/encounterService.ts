@@ -1,5 +1,5 @@
 import { corePool, withTransaction } from "src/db.js";
-import { lockEncounterSelection } from "src/api/campaigns/currentEncounterModel.js";
+import { lockCampaignAndCurrentEncounter } from "src/api/campaigns/currentEncounterModel.js";
 import { notifyPcSheetCampaignChanged } from "src/api/pcSheets/pcSheetChanges.js";
 import encounterModel from "./encounterModel.js";
 import userModel from "src/api/users/userModel.js";
@@ -16,7 +16,7 @@ import type { UserDB } from "src/api/users/types.js";
 import currentEncounterModel from "src/api/campaigns/currentEncounterModel.js";
 import type { CurrentEncounterDTO } from "shared/DTO/campaigns/types.js";
 import { currentEncounterToDto } from "src/api/campaigns/campaignTransformer.js";
-import { finalizeEncounterSelection, listEndedEncounterIds } from "src/services/encounters/encounterSystems.js";
+import { releaseCurrentEncounter, listEndedEncounterIds } from "src/services/encounters/encounterSystems.js";
 
 export const ENCOUNTER_NOT_FOUND = "Encounter not found";
 
@@ -107,8 +107,8 @@ async function deleteEncounter(id: number): Promise<{ campaignId: number }> {
     const encounter = await encounterModel.getEncounterDetailsById(id);
     if (!encounter) throw new NotFoundError(`Encounter with ID ${id} not found`);
     const afterCommit = await withTransaction(corePool, async db => {
-      const { selected } = await lockEncounterSelection(db, encounter.campaign_id);
-      const afterCommit = selected === id ? await finalizeEncounterSelection(db, id) : undefined;
+      const { selected } = await lockCampaignAndCurrentEncounter(db, encounter.campaign_id);
+      const afterCommit = selected === id ? await releaseCurrentEncounter(db, id) : undefined;
       if (!(await encounterModel.deleteEncounter(id, db))) throw new NotFoundError(`Encounter with ID ${id} not found`);
       return afterCommit;
     }, "READ COMMITTED");

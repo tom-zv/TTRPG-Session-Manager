@@ -21,7 +21,7 @@ type EncounterSystem = {
   /** A campaign's encounters of this system whose combat has ended, most recently changed first. */
   listEndedEncounterIds(campaignId: number): Promise<number[]>;
   /** Finalize system state in the transaction and optionally return work to run after commit. */
-  finalizeSelection(db: SqlExecutor, encounterId: number): Promise<(() => void) | undefined>;
+  releaseCurrentEncounter(db: SqlExecutor, encounterId: number): Promise<(() => void) | undefined>;
 };
 
 const ENCOUNTER_SYSTEMS: Record<SystemType, EncounterSystem> = {
@@ -30,7 +30,7 @@ const ENCOUNTER_SYSTEMS: Record<SystemType, EncounterSystem> = {
       const state = await dnd5eEncounterSnapshotsModel.getSnapshot(encounterId);
       return state ? new DnD5eEncounterEngine(state, campaignId) : null;
     },
-    finalizeSelection: (db, encounterId) => DnD5eEncounterEngine.finalizeSelection(db, encounterId),
+    releaseCurrentEncounter: (db, encounterId) => DnD5eEncounterEngine.releaseCurrentEncounter(db, encounterId),
     readPhase: (encounterId) => dnd5eEncounterSnapshotsModel.getPhase(encounterId),
     listEndedEncounterIds: (campaignId) => dnd5eEncounterSnapshotsModel.getEndedEncounterIds(campaignId),
   },
@@ -55,7 +55,7 @@ export async function listEndedEncounterIds(campaignId: number): Promise<number[
   return perSystem.flat();
 }
 
-export async function finalizeEncounterSelection(db: SqlExecutor, encounterId: number): Promise<(() => void) | undefined> {
+export async function releaseCurrentEncounter(db: SqlExecutor, encounterId: number): Promise<(() => void) | undefined> {
   const details = await encounterModel.getEncounterDetailsById(encounterId, db);
-  return details ? ENCOUNTER_SYSTEMS[details.system].finalizeSelection(db, encounterId) : undefined;
+  return details ? ENCOUNTER_SYSTEMS[details.system].releaseCurrentEncounter(db, encounterId) : undefined;
 }

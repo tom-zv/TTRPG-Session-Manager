@@ -1,6 +1,6 @@
 import type { SqlExecutor } from "src/db.js";
 import type { PcEncounterAuthority } from "./pcEncounterAuthority.js";
-import { BaseRequestHandler } from "../requestHandler.js";
+import { BaseRequestExecutor } from "../requestExecutor.js";
 import { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import { DnD5eEncounterEvent, isEntityEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { DnD5eEventProcessor } from "shared/domain/encounters/dnd5e/events/EventProcessor.js";
@@ -34,7 +34,7 @@ function addEntityFromProfile(profile: EntityCombatProfile, hidden?: boolean): D
     };
 }
 
-export class DnD5eRequestHandler extends BaseRequestHandler<DnD5eEncounterState> {
+export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterState> {
     private profiles = new Map<number, EntityCombatProfile>();
     private partyIds: number[] = [];
     private isGm = false;

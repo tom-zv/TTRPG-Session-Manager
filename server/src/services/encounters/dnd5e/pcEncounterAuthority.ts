@@ -1,6 +1,6 @@
 import type { RowDataPacket } from "mysql2";
 import { ConflictError } from "src/api/HttpErrors.js";
-import type { lockEncounterSelection } from "src/api/campaigns/currentEncounterModel.js";
+import type { lockCampaignAndCurrentEncounter } from "src/api/campaigns/currentEncounterModel.js";
 import { getSnapshot } from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
 import { saveCarriedHp } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
 import {
@@ -191,7 +191,7 @@ export class PcEncounterAuthority {
   ) {}
 
   static async open(
-    db: SqlExecutor, boardId: number, campaign: Awaited<ReturnType<typeof lockEncounterSelection>>,
+    db: SqlExecutor, boardId: number, campaign: Awaited<ReturnType<typeof lockCampaignAndCurrentEncounter>>,
     previous: DnD5eEncounterState, additions: Iterable<number>, mayStart: boolean,
   ) {
     const replaced = mayStart && campaign.selected !== null && campaign.selected !== boardId
@@ -322,7 +322,7 @@ export class PcEncounterAuthority {
   }
 
   /** The caller still holds the active campaign and selection locks, before delete/archive. */
-  static async finalizeSelection(db: SqlExecutor, encounterId: number): Promise<PcSheetChange[]> {
+  static async releaseCurrentEncounter(db: SqlExecutor, encounterId: number): Promise<PcSheetChange[]> {
     const state = await getSnapshot(encounterId, db);
     const bound = await boundCharacterIds(db, encounterId);
     const pcs = await lockCharacters(db, [...(state?.entityStates.map(entity => entity.templateId) ?? []), ...bound]);

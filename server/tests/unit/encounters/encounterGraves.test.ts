@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, vi, test } from "vitest";
 import { RecordingEncounterEngine } from "../../support/encounterEngine.js";
-import type { CombatProfileLoader } from "../../../src/services/encounters/dnd5e/dnd5eRequestHandler.js";
+import type { CombatProfileLoader } from "../../../src/services/encounters/dnd5e/dnd5eRequestExecutor.js";
 import type { EntityCombatProfile } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
 import { registerEncounterLifecycleHandlers } from "../../../src/socket/namespaces/encounters/encounterLifecycleHandlers.js";
 import { EncounterNotFoundError } from "../../../src/services/encounters/encounterSystems.js";

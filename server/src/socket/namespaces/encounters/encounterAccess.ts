@@ -1,5 +1,5 @@
 import type { RowDataPacket } from "mysql2";
-import { lockEncounterSelection } from "src/api/campaigns/currentEncounterModel.js";
+import { lockCampaignAndCurrentEncounter } from "src/api/campaigns/currentEncounterModel.js";
 import { EncounterErrorCode } from "shared/sockets/encounters/errors.js";
 import encounterModel from "src/api/encounters/encounterModel.js";
 import currentEncounterModel from "src/api/campaigns/currentEncounterModel.js";
@@ -57,7 +57,7 @@ export async function preparePlayerCommit(user: Viewer, encounterId: number) {
   };
   assertCurrent(await currentEncounterModel.getCurrentEncounterId(encounter.campaign_id));
   return async (transaction: SqlExecutor) => {
-    const { selected } = await lockEncounterSelection(transaction, encounter.campaign_id);
+    const { selected } = await lockCampaignAndCurrentEncounter(transaction, encounter.campaign_id);
     assertCurrent(selected);
     const [members] = await transaction.execute<RowDataPacket[]>(
       "SELECT user_id FROM core.campaign_members WHERE campaign_id = ? AND user_id = ? FOR SHARE",

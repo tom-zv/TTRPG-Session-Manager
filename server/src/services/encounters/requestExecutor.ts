@@ -2,18 +2,18 @@ import { encounterEvent } from "shared/sockets/encounters/types.js";
 import { EncounterRequest } from "shared/sockets/encounters/types.js";
 import { UserDB } from "src/api/users/types.js";
 
-export interface IRequestHandler {
-  parseRequest(request: EncounterRequest, user: UserDB): Promise<encounterEvent[]>;
+export interface IRequestExecutor {
+  applyRequest(request: EncounterRequest, user: UserDB): Promise<encounterEvent[]>;
 }
 
-export abstract class BaseRequestHandler<TState extends { version: number }> 
-  implements IRequestHandler {
+export abstract class BaseRequestExecutor<TState extends { version: number }> 
+  implements IRequestExecutor {
 
   constructor(
     protected state: TState,
   ) {}
 
-  async parseRequest(request: EncounterRequest, user: UserDB): Promise<encounterEvent[]> {
+  async applyRequest(request: EncounterRequest, user: UserDB): Promise<encounterEvent[]> {
       const validatedEvents = request.requestedEvents.map((event) => this.validateEvent(event));
 
       // Authorization may depend on data loaded for the events (who controls an entity).

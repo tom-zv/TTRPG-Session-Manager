@@ -1,8 +1,8 @@
 import { corePool, withTransaction } from "src/db.js";
-import { finalizeEncounterSelection } from "src/services/encounters/encounterSystems.js";
+import { releaseCurrentEncounter } from "src/services/encounters/encounterSystems.js";
 import { notifyPcSheetCampaignChanged, notifyPcSheetChanged } from "src/api/pcSheets/pcSheetChanges.js";
 import campaignModel from "./campaignModel.js";
-import { lockEncounterSelection } from "./currentEncounterModel.js";
+import { lockCampaignAndCurrentEncounter } from "./currentEncounterModel.js";
 import userModel from "../users/userModel.js";
 import type { UserDB } from "../users/types.js";
 import { CampaignDB, CampaignMemberDB, CampaignPartyMemberDB, CampaignUpdateDB } from "./types.js";
@@ -85,8 +85,8 @@ async function updateCampaign(id: number, data: CampaignUpdateDB): Promise<Campa
  */
 async function archiveCampaign(id: number): Promise<CampaignDB> {
   const { found, afterCommit } = await withTransaction(corePool, async db => {
-    const { selected } = await lockEncounterSelection(db, id);
-    const afterCommit = selected === null ? undefined : await finalizeEncounterSelection(db, selected);
+    const { selected } = await lockCampaignAndCurrentEncounter(db, id);
+    const afterCommit = selected === null ? undefined : await releaseCurrentEncounter(db, selected);
     const found = await campaignModel.archiveCampaign(id, db);
     return { found, afterCommit };
   }, "READ COMMITTED");

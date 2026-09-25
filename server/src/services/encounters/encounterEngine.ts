@@ -6,7 +6,7 @@ import {
 } from "shared/domain/encounters/coreEncounter.js";
 import { EncounterRequest } from "shared/sockets/encounters/types.js";
 import { EncounterOperation } from "shared/sockets/encounters/types.js";
-import { IRequestHandler } from "./requestHandler.js";
+import { IRequestExecutor } from "./requestExecutor.js";
 import encounterModel from "src/api/encounters/encounterModel.js";
 import currentEncounterModel from "src/api/campaigns/currentEncounterModel.js";
 import { UserDB } from "src/api/users/types.js";
@@ -45,7 +45,7 @@ export interface IEncounterEngine<TState extends AnySystemEncounterState = AnySy
 
 export abstract class BaseEncounterEngine<
     TState extends AnySystemEncounterState & BaseEncounterState,
-    TRequestHandler extends IRequestHandler = IRequestHandler,
+    TRequestExecutor extends IRequestExecutor = IRequestExecutor,
 > implements IEncounterEngine<TState> {
     protected state: TState;
     private operationsByRequestId = new Map<string, EncounterOperation>();
@@ -53,7 +53,7 @@ export abstract class BaseEncounterEngine<
     
     constructor(
         initialState: TState,
-        private readonly createRequestHandler: (state: TState) => TRequestHandler
+        private readonly createRequestExecutor: (state: TState) => TRequestExecutor
     ) {
         this.state = structuredClone(initialState);
     }
@@ -73,11 +73,11 @@ export abstract class BaseEncounterEngine<
 
         const previous = this.state;
         const draft = structuredClone(previous);
-        const requestHandler = this.createRequestHandler(draft);
+        const requestExecutor = this.createRequestExecutor(draft);
         const result = await this.inTransaction(async transaction => {
-            await this.prepareReplay(transaction, requestHandler);
+            await this.beforeRequest(transaction, requestExecutor);
             await checkBeforeCommit?.(transaction);
-            const appliedEvents = await requestHandler.parseRequest(request, user);
+            const appliedEvents = await requestExecutor.applyRequest(request, user);
             draft.version = previous.version + 1;
             const operation: EncounterOperation = {
                 encounterId: request.encounterId,
@@ -92,9 +92,9 @@ export abstract class BaseEncounterEngine<
             if (!sameCopies(this.entityCopies(previous), this.entityCopies(draft))) {
                 await this.persistMembership(draft, transaction);
             }
-            await this.prepareCommitArtifacts(previous, operation, user, requestHandler)?.(transaction);
-            const publishChanges = await this.finishReplay(transaction, draft, requestHandler);
-            const currentEncounterChangedIn = await this.persistReplaySelection(transaction, previous, draft, requestHandler);
+            await this.prepareLinkedWrites(previous, operation, user, requestExecutor)?.(transaction);
+            const publishChanges = await this.afterRequest(transaction, draft, requestExecutor);
+            const currentEncounterChangedIn = await this.persistCurrentEncounterChange(transaction, previous, draft, requestExecutor);
             return { operation, currentEncounterChangedIn, publishChanges };
         });
         this.state = draft;
@@ -111,17 +111,17 @@ export abstract class BaseEncounterEngine<
     }
 
     /** Prepare to replay against the same transaction that will store the result. */
-    protected async prepareReplay(_db: SqlExecutor, _handler: TRequestHandler): Promise<void> {}
+    protected async beforeRequest(_db: SqlExecutor, _executor: TRequestExecutor): Promise<void> {}
 
     /** Finish system-specific writes and collect any post-commit signals. */
-    protected async finishReplay(
-        _db: SqlExecutor, _draft: TState, _handler: TRequestHandler,
+    protected async afterRequest(
+        _db: SqlExecutor, _draft: TState, _executor: TRequestExecutor,
     ): Promise<(() => void) | undefined> {
         return undefined;
     }
 
-    protected async persistReplaySelection(
-        db: SqlExecutor, previous: TState, draft: TState, _handler: TRequestHandler,
+    protected async persistCurrentEncounterChange(
+        db: SqlExecutor, previous: TState, draft: TState, _executor: TRequestExecutor,
     ): Promise<number | null> {
         const change = selectionChange(previous.phase, draft.phase);
         return change === null ? null : this.persistSelection(change, draft.id, db);
@@ -163,8 +163,8 @@ export abstract class BaseEncounterEngine<
     }
 
     /** Prepare any system-specific writes that must commit with the snapshot. */
-    protected prepareCommitArtifacts(
-        _previous: TState, _operation: EncounterOperation, _user: UserDB, _requestHandler: TRequestHandler,
+    protected prepareLinkedWrites(
+        _previous: TState, _operation: EncounterOperation, _user: UserDB, _requestExecutor: TRequestExecutor,
     ): TransactionStep | undefined {
         return undefined;
     }

@@ -16,7 +16,7 @@ export async function lockCampaign(transaction: SqlExecutor, campaignId: number)
 }
 
 /** The shared lock order for writes which can change encounter authority. */
-export async function lockEncounterSelection(db: SqlExecutor, campaignId: number) {
+export async function lockCampaignAndCurrentEncounter(db: SqlExecutor, campaignId: number) {
   const campaign = await lockCampaign(db, campaignId);
   const selected = campaign?.active ? await lockCurrentEncounterId(campaignId, db) : null;
   return { active: campaign?.active === true, selected };

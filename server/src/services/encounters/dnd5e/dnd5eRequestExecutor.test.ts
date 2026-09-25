@@ -8,7 +8,7 @@ import {
 } from "../../../../tests/fixtures/encounters.js";
 import { RecordingEncounterEngine } from "../../../../tests/support/encounterEngine.js";
 import { EncounterAuthorizationError } from "../EncounterAuthorizationError.js";
-import { DnD5eRequestHandler } from "./dnd5eRequestHandler.js";
+import { DnD5eRequestExecutor } from "./dnd5eRequestExecutor.js";
 
 const gm = encounterUser();
 const player = encounterUser(false);
@@ -95,14 +95,14 @@ test("Fractional and out-of-range HP amounts are refused with no snapshot or log
 test("Adding an entity replaces client name and HP with the template values while retaining its hidden flag and leaving the request unchanged.", async () => {
   const draft = structuredClone(encounterState([]));
   const profile = combatProfile(100, { name: "Goblin", hp: 7 });
-  const handler = new DnD5eRequestHandler(draft, async (ids) => ids.includes(profile.id) ? [profile] : []);
+  const handler = new DnD5eRequestExecutor(draft, async (ids) => ids.includes(profile.id) ? [profile] : []);
   const request = encounterRequest([{
     type: "addEntity",
     values: { templateId: 100, name: "Tarrasque", hp: 999, currentHp: 1, hidden: true },
   }]);
   const before = structuredClone(request);
 
-  expect(await handler.parseRequest(request, gm)).toEqual([{
+  expect(await handler.applyRequest(request, gm)).toEqual([{
     type: "addEntity", values: { templateId: 100, name: "Goblin", hp: 7, hidden: true },
   }]);
   expect(draft.entityStates).toMatchObject([{ templateId: 100, maxHp: 7, currentHp: 7, hidden: true }]);
@@ -120,8 +120,8 @@ test("Adding a PC uses stored current HP capped at maximum, including zero; null
   ] as const) {
     const draft = structuredClone(encounterState([]));
     const profile = combatProfile(100, { role, hp: 12, currentHp: storedHp });
-    const handler = new DnD5eRequestHandler(draft, async (ids) => ids.includes(profile.id) ? [profile] : []);
-    const applied = await handler.parseRequest(encounterRequest([addEntity(100)]), gm);
+    const handler = new DnD5eRequestExecutor(draft, async (ids) => ids.includes(profile.id) ? [profile] : []);
+    const applied = await handler.applyRequest(encounterRequest([addEntity(100)]), gm);
 
     expect(applied).toEqual([{
       type: "addEntity",
