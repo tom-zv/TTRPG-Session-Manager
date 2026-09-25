@@ -2,7 +2,7 @@ import type {
   Dnd5eSource, SourceCreateInput, SourceUpdateInput, VocabularyKind, VocabularyTerm,
   VocabularyTermInput, VocabularyTermUpdateInput,
 } from "shared/DTO/dnd5eLibrary/types.js";
-import { authenticatedJsonHeaders } from "src/api/requestHeaders.js";
+import { readFailure, requestJson } from "src/api/request.js";
 
 /** A refused library write. `count` is how many live records use the code on a 409 "in use". */
 export class LibraryHttpError extends Error {
@@ -16,24 +16,18 @@ const sourcesRoot = "/api/dnd5e/sources";
 const vocabularyRoot = "/api/dnd5e/vocabulary";
 
 async function failure(response: Response, fallback: string): Promise<LibraryHttpError> {
-  const body: unknown = await response.json().catch(() => ({}));
-  const record = typeof body === "object" && body !== null ? body as Record<string, unknown> : {};
-  const message = typeof record.message === "string" && record.message ? record.message : fallback;
-  return new LibraryHttpError(message, response.status, typeof record.count === "number" ? record.count : undefined);
+  const { message, body } = await readFailure(response, fallback);
+  return new LibraryHttpError(message, response.status, typeof body.count === "number" ? body.count : undefined);
 }
 
-async function request<T>(
+function request<T>(
   url: string, fallback: string, options: { method?: "GET" | "POST" | "PUT" | "DELETE"; body?: unknown; signal?: AbortSignal } = {},
 ): Promise<T> {
-  const response = await fetch(url, {
+  return requestJson<T>(url, fallback, {
     method: options.method ?? "GET",
-    headers: authenticatedJsonHeaders(),
-    credentials: "include",
     signal: options.signal,
     ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
-  });
-  if (!response.ok) throw await failure(response, fallback);
-  return response.status === 204 ? undefined as T : await response.json() as T;
+  }, failure);
 }
 
 const part = encodeURIComponent;

@@ -1,4 +1,5 @@
 import type { CreateNoteRequestDTO, NoteDTO, NoteSearchResponseDTO, NoteTreeDTO } from "shared/DTO/notes/types.js";
+import { requestJson as request } from "src/api/request.js";
 import { authenticatedJsonHeaders } from "src/api/requestHeaders.js";
 import { writeFailure } from "src/api/writeFailure.js";
 
@@ -11,18 +12,10 @@ export class NotesApiError extends Error {
   }
 }
 
-/** Sends the JSON headers unless `init` brings its own. */
-async function requestJson<T>(url: string, failure: string, init: RequestInit = {}): Promise<T> {
-  const response = await fetch(url, {
-    headers: authenticatedJsonHeaders(),
-    credentials: "include",
-    ...init,
-  });
-  if (!response.ok) {
-    const error = await writeFailure(response, failure);
-    throw new NotesApiError(error.message, response.status);
-  }
-  return response.json() as Promise<T>;
+/** Sends the JSON headers unless `init` brings its own; a failure keeps its status. */
+function requestJson<T>(url: string, failure: string, init?: RequestInit): Promise<T> {
+  return request<T>(url, failure, init, async (response, fallback) =>
+    new NotesApiError((await writeFailure(response, fallback)).message, response.status));
 }
 
 export const NotesApi = {

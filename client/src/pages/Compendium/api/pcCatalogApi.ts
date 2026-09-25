@@ -5,7 +5,7 @@ import type {
 } from "shared/DTO/pcCatalog/types.js";
 import type { OptionRef, OptionResolveResult, RecordUsage } from "shared/domain/dnd5e/references.js";
 import type { CompendiumCampaigns } from "shared/domain/compendiumScope.js";
-import { authenticatedJsonHeaders } from "src/api/requestHeaders.js";
+import { send } from "src/api/request.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
 import { WriteValidationError, writeFailure } from "src/api/writeFailure.js";
 
@@ -40,10 +40,8 @@ async function request<T>(path: string, query: PcCatalogQuery, options: {
   body?: unknown;
   signal?: AbortSignal;
 } = {}): Promise<T | null> {
-  const response = await fetch(url(path, query), {
+  const response = await send(url(path, query), {
     method: options.method ?? "GET",
-    headers: authenticatedJsonHeaders(),
-    credentials: "include",
     signal: options.signal,
     ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
   });
@@ -86,9 +84,7 @@ export const PcCatalogApi = {
     write<PcCatalogOptionDetail>(`/${id}/visibility`, campaignId, "PUT", input),
   /** GM: the official version in the write shape; fails (409) for a homebrew option. */
   async official(campaignId: number | null, id: number, signal?: AbortSignal): Promise<PcCatalogOptionAuthoring> {
-    const response = await fetch(url(`/${id}/official`, campaignId === null ? {} : { campaignId }), {
-      headers: authenticatedJsonHeaders(), credentials: "include", signal,
-    });
+    const response = await send(url(`/${id}/official`, campaignId === null ? {} : { campaignId }), { signal });
     if (!response.ok) throw new PcCatalogHttpError((await writeFailure(response, "Failed to load the official option")).message, response.status);
     return await response.json() as PcCatalogOptionAuthoring;
   },
@@ -102,9 +98,7 @@ export const PcCatalogApi = {
    */
   async remove(campaignId: number | null, id: number, cascade: boolean, expected?: number): Promise<void> {
     const query = { ...(campaignId === null ? {} : { campaignId }), ...(cascade ? { cascade: 1 as const } : {}), ...(cascade && expected !== undefined ? { expected } : {}) };
-    const response = await fetch(url(`/${id}`, query), {
-      method: "DELETE", headers: authenticatedJsonHeaders(), credentials: "include",
-    });
+    const response = await send(url(`/${id}`, query), { method: "DELETE" });
     if (response.ok) return;
     const body: unknown = await response.clone().json().catch(() => ({}));
     const details = typeof body === "object" && body !== null ? (body as { details?: Partial<PcCatalogDeleteConflict> }).details : undefined;

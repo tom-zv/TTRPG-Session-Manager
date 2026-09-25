@@ -1,10 +1,10 @@
 import type { PcBuildSave, PcSheet, PcSheetCommand, PcSheetConflict } from "shared/DTO/pcSheets/types.js";
-import { authenticatedJsonHeaders } from "src/api/requestHeaders.js";
+import { inCampaign, requestJson, send } from "src/api/request.js";
 import { WriteValidationError, writeFailure } from "src/api/writeFailure.js";
 import type { PcCommandOutcome } from "../components/pcSheet/adapter.js";
 
 const url = (campaignId: number, entityId: number, suffix = "") =>
-  `/api/dnd5e/entities/${entityId}/pc-sheet${suffix}?campaignId=${campaignId}`;
+  inCampaign(`/api/dnd5e/entities/${entityId}/pc-sheet${suffix}`, campaignId);
 
 export class PcSheetUnavailableError extends Error {
   constructor() {
@@ -14,9 +14,7 @@ export class PcSheetUnavailableError extends Error {
 }
 
 async function read(campaignId: number, entityId: number, signal?: AbortSignal): Promise<PcSheet> {
-  const response = await fetch(url(campaignId, entityId), {
-    headers: authenticatedJsonHeaders(), credentials: "include", signal,
-  });
+  const response = await send(url(campaignId, entityId), { signal });
   if ([401, 403, 404].includes(response.status)) throw new PcSheetUnavailableError();
   if (!response.ok) throw await writeFailure(response, "Failed to load the character sheet");
   return await response.json() as PcSheet;
@@ -27,9 +25,7 @@ async function write(
   body: PcBuildSave | PcSheetCommand,
 ): Promise<PcCommandOutcome> {
   try {
-    const response = await fetch(url(campaignId, entityId, suffix), {
-      method, headers: authenticatedJsonHeaders(), credentials: "include", body: JSON.stringify(body),
-    });
+    const response = await send(url(campaignId, entityId, suffix), { method, body: JSON.stringify(body) });
     if ([401, 403, 404].includes(response.status)) return { kind: "unavailable" };
     if (response.status === 409) {
       const conflict = await response.json().catch(() => null) as Partial<PcSheetConflict> | null;
@@ -58,10 +54,10 @@ async function write(
 
 /** The IDs of the spells on a class's or subclass's list (design §7), as the viewer sees them in the campaign. */
 async function spellListIds(campaignId: number | null, optionId: number, signal?: AbortSignal): Promise<number[]> {
-  const query = `listOptionId=${optionId}${campaignId === null ? "" : `&campaignId=${campaignId}`}`;
-  const response = await fetch(`/api/dnd5e/spells?${query}`, { headers: authenticatedJsonHeaders(), credentials: "include", signal });
-  if (!response.ok) throw await writeFailure(response, "Failed to load the class's spell list");
-  return ((await response.json()) as { spells: { id: number }[] }).spells.map(spell => spell.id);
+  const data = await requestJson<{ spells: { id: number }[] }>(
+    inCampaign(`/api/dnd5e/spells?listOptionId=${optionId}`, campaignId), "Failed to load the class's spell list", { signal }, writeFailure,
+  );
+  return data.spells.map(spell => spell.id);
 }
 
 export const PcSheetApi = {

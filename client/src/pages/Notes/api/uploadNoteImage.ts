@@ -1,4 +1,5 @@
 import type { NoteAssetUploadDTO } from "shared/DTO/notes/types.js";
+import { bearerHeaders } from "src/api/requestHeaders.js";
 import { writeFailure } from "src/api/writeFailure.js";
 import { NotesApiError } from "./notesApi.js";
 
@@ -9,13 +10,9 @@ export async function uploadNoteImage(
   image: Blob,
   contentType: NoteImageContentType,
 ): Promise<NoteAssetUploadDTO> {
-  const token = localStorage.getItem("sessionToken");
   const response = await fetch("/api/notes/asset?note=" + encodeURIComponent(notePath), {
     method: "POST",
-    headers: {
-      "Content-Type": contentType,
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    },
+    headers: { "Content-Type": contentType, ...bearerHeaders() },
     credentials: "include",
     body: image,
   });

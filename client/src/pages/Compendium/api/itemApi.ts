@@ -16,7 +16,7 @@ import type {
   ItemWriteResult,
 } from "shared/domain/dnd5e/item.js";
 import type { RecordUsage } from "shared/domain/dnd5e/references.js";
-import { authenticatedJsonHeaders } from "src/api/requestHeaders.js";
+import { inCampaign, requestJson, send } from "src/api/request.js";
 import { writeFailure } from "src/api/writeFailure.js";
 
 // The D&D 5e item catalog (/api/dnd5e/items). Every route needs a signed-in user and reads in the
@@ -25,27 +25,8 @@ import { writeFailure } from "src/api/writeFailure.js";
 
 const BASE = "/api/dnd5e/items";
 
-/** The campaign of a read or write, as every item route takes it. */
-const scoped = (path: string, campaignId: number | null, search = "") => {
-  const params = new URLSearchParams(search);
-  if (campaignId !== null) params.set("campaignId", String(campaignId));
-  const text = params.toString();
-  return `${path}${text ? `?${text}` : ""}`;
-};
-
-async function request(url: string, init: RequestInit = {}): Promise<Response> {
-  return fetch(url, { method: "GET", ...init, headers: authenticatedJsonHeaders(), credentials: "include" });
-}
-
-async function failWith(response: Response, failure: string): Promise<never> {
-  throw await writeFailure(response, failure);
-}
-
-async function itemFrom(response: Response, failure: string): Promise<Item> {
-  if (!response.ok) return failWith(response, failure);
-  const data = (await response.json()) as { item: Item };
-  return data.item;
-}
+/** A request whose failures keep the server's validation issues (`WriteValidationError`). */
+const call = <T>(url: string, failure: string, init?: RequestInit) => requestJson<T>(url, failure, init, writeFailure);
 
 /** The query string the server reads: one key per selected value, so a source keeps its commas. */
 export function itemListSearch(params: ItemListParams): string {
@@ -67,17 +48,16 @@ const withCampaign = (params: ItemListParams, campaignId: number | null): ItemLi
   (campaignId === null ? params : { ...params, campaignId });
 
 export const ItemApi = {
-  async list(params: ItemListParams, campaignId: number | null, signal?: AbortSignal): Promise<ItemListResult> {
-    const response = await request(`${BASE}${itemListSearch(withCampaign(params, campaignId))}`, { signal });
-    if (!response.ok) return failWith(response, "Failed to load items");
-    return (await response.json()) as ItemListResult;
+  list(params: ItemListParams, campaignId: number | null, signal?: AbortSignal): Promise<ItemListResult> {
+    return call(`${BASE}${itemListSearch(withCampaign(params, campaignId))}`, "Failed to load items", { signal });
   },
 
   /** The item, or null when it is not available to this viewer in the campaign (hidden, deleted, another campaign's or missing). */
   async get(id: number, campaignId: number | null, signal?: AbortSignal): Promise<Item | null> {
-    const response = await request(scoped(`${BASE}/${id}`, campaignId), { signal });
+    const response = await send(inCampaign(`${BASE}/${id}`, campaignId), { signal });
     if (response.status === 404) return null;
-    return itemFrom(response, "Failed to load the item");
+    if (!response.ok) throw await writeFailure(response, "Failed to load the item");
+    return ((await response.json()) as { item: Item }).item;
   },
 
   /** A page of a family's specifics, a group's members or a pack's contents; null when unavailable. */
@@ -87,17 +67,15 @@ export const ItemApi = {
     campaignId: number | null,
     signal?: AbortSignal,
   ): Promise<ItemMembersResult | null> {
-    const response = await request(scoped(`${BASE}/${id}/members`, campaignId, `offset=${page.offset}&limit=${page.limit}`), { signal });
+    const response = await send(inCampaign(`${BASE}/${id}/members?offset=${page.offset}&limit=${page.limit}`, campaignId), { signal });
     if (response.status === 404) return null;
-    if (!response.ok) return failWith(response, "Failed to load related items");
+    if (!response.ok) throw await writeFailure(response, "Failed to load related items");
     return (await response.json()) as ItemMembersResult;
   },
 
   /** One visible summary or null per reference, in order (at most ITEM_RESOLVE_LIMIT per call). */
-  async resolve(refs: ItemRef[], campaignId: number | null, signal?: AbortSignal): Promise<ItemResolveResult> {
-    const response = await request(scoped(`${BASE}/resolve`, campaignId), { method: "POST", body: JSON.stringify({ refs }), signal });
-    if (!response.ok) return failWith(response, "Failed to look up items");
-    return (await response.json()) as ItemResolveResult;
+  resolve(refs: ItemRef[], campaignId: number | null, signal?: AbortSignal): Promise<ItemResolveResult> {
+    return call(inCampaign(`${BASE}/resolve`, campaignId), "Failed to look up items", { method: "POST", body: JSON.stringify({ refs }), signal });
   },
 
   /**
@@ -108,58 +86,55 @@ export const ItemApi = {
   async create(input: ItemInput, placement: CompendiumPlacement, campaignId: number | null, derivedFromId?: number): Promise<Item> {
     const body: ItemCreateRequest = { ...input, placement };
     const url = derivedFromId === undefined ? BASE : `${BASE}/${derivedFromId}/duplicate`;
-    const response = await request(scoped(url, campaignId), { method: "POST", body: JSON.stringify(body) });
-    return itemFrom(response, "Failed to create the item");
+    const data = await call<{ item: Item }>(inCampaign(url, campaignId), "Failed to create the item", { method: "POST", body: JSON.stringify(body) });
+    return data.item;
   },
 
   /** The saved item, and `renamed` (counts per family) when its name or source changed and the references were repaired. */
-  async update(id: number, input: ItemInput, campaignId: number | null): Promise<ItemWriteResult> {
-    const response = await request(scoped(`${BASE}/${id}`, campaignId), { method: "PUT", body: JSON.stringify(input) });
-    if (!response.ok) return failWith(response, "Failed to save the item");
-    return (await response.json()) as ItemWriteResult;
+  update(id: number, input: ItemInput, campaignId: number | null): Promise<ItemWriteResult> {
+    return call(inCampaign(`${BASE}/${id}`, campaignId), "Failed to save the item", { method: "PUT", body: JSON.stringify(input) });
   },
 
   async setVisibility(id: number, change: ItemVisibilityInput, campaignId: number | null): Promise<Item> {
-    const response = await request(scoped(`${BASE}/${id}/visibility`, campaignId), { method: "PUT", body: JSON.stringify(change) });
-    return itemFrom(response, "Failed to change the item's visibility");
+    const data = await call<{ item: Item }>(inCampaign(`${BASE}/${id}/visibility`, campaignId), "Failed to change the item's visibility", {
+      method: "PUT", body: JSON.stringify(change),
+    });
+    return data.item;
   },
 
   /** Every campaign (null) or only the listed ones; null answer: `campaignId` no longer has the item. */
   async setCampaigns(id: number, campaignIds: CompendiumCampaigns, campaignId: number | null): Promise<Item | null> {
-    const response = await request(scoped(`${BASE}/${id}/campaigns`, campaignId), { method: "PUT", body: JSON.stringify({ campaignIds }) });
-    if (!response.ok) return failWith(response, "Failed to change the item's campaigns");
-    return ((await response.json()) as ItemCampaignsResult).item;
+    const data = await call<ItemCampaignsResult>(inCampaign(`${BASE}/${id}/campaigns`, campaignId), "Failed to change the item's campaigns", {
+      method: "PUT", body: JSON.stringify({ campaignIds }),
+    });
+    return data.item;
   },
 
   /** GM only: the upstream version as the PUT body takes it; fails for a homebrew item. */
   async getOfficial(id: number, campaignId: number | null, signal?: AbortSignal): Promise<ItemInput> {
-    const response = await request(scoped(`${BASE}/${id}/official`, campaignId), { signal });
-    if (!response.ok) return failWith(response, "Failed to load the official item");
-    return ((await response.json()) as ItemOfficialResult).official;
+    const data = await call<ItemOfficialResult>(inCampaign(`${BASE}/${id}/official`, campaignId), "Failed to load the official item", { signal });
+    return data.official;
   },
 
   /** GM only: restores the official version and clears the edited mark; `renamed` as in `update`. */
-  async reset(id: number, campaignId: number | null): Promise<ItemWriteResult> {
-    const response = await request(scoped(`${BASE}/${id}/reset`, campaignId), { method: "POST" });
-    if (!response.ok) return failWith(response, "Failed to reset the item");
-    return (await response.json()) as ItemWriteResult;
+  reset(id: number, campaignId: number | null): Promise<ItemWriteResult> {
+    return call(inCampaign(`${BASE}/${id}/reset`, campaignId), "Failed to reset the item", { method: "POST" });
   },
 
   /** GM only: the records in the campaign that use the item. */
-  async usage(id: number, campaignId: number | null, signal?: AbortSignal): Promise<RecordUsage> {
-    const response = await request(scoped(`${BASE}/${id}/usage`, campaignId), { signal });
-    if (!response.ok) return failWith(response, "Failed to load what uses the item");
-    return (await response.json()) as RecordUsage;
+  usage(id: number, campaignId: number | null, signal?: AbortSignal): Promise<RecordUsage> {
+    return call(inCampaign(`${BASE}/${id}/usage`, campaignId), "Failed to load what uses the item", { signal });
   },
 
   /** GM only: a homebrew copy of any item, hidden, listed for the campaign read. */
   async duplicate(id: number, input: ItemDuplicateInput, campaignId: number | null): Promise<Item> {
-    const response = await request(scoped(`${BASE}/${id}/duplicate`, campaignId), { method: "POST", body: JSON.stringify(input) });
-    return itemFrom(response, "Failed to duplicate the item");
+    const data = await call<{ item: Item }>(inCampaign(`${BASE}/${id}/duplicate`, campaignId), "Failed to duplicate the item", {
+      method: "POST", body: JSON.stringify(input),
+    });
+    return data.item;
   },
 
   async remove(id: number, campaignId: number | null): Promise<void> {
-    const response = await request(scoped(`${BASE}/${id}`, campaignId), { method: "DELETE" });
-    if (!response.ok) await failWith(response, "Failed to delete the item");
+    await call<void>(inCampaign(`${BASE}/${id}`, campaignId), "Failed to delete the item", { method: "DELETE" });
   },
 };

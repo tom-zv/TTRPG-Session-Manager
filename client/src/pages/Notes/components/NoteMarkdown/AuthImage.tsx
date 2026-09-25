@@ -1,4 +1,5 @@
 import { useEffect, useState, type FC } from "react";
+import { bearerHeaders } from "src/api/requestHeaders.js";
 import styles from "./NoteMarkdown.module.css";
 
 const ASSET_PREFIX = "/api/notes/asset?";
@@ -7,11 +8,6 @@ interface AuthImageProps {
   src?: string;
   alt?: string;
   width?: number | string;
-}
-
-function bearerHeaders(): Record<string, string> {
-  const token = localStorage.getItem("sessionToken");
-  return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
 function ImageForSource({ src = "", alt = "", width }: AuthImageProps) {
