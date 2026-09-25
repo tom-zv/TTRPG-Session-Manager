@@ -1,6 +1,5 @@
-import React, { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { useDeferredValue, useMemo, useRef, useState } from "react";
 import type { RenameResult } from "shared/domain/dnd5e/references.js";
-import { defaultPlacement, type CompendiumPlacement } from "shared/domain/compendiumScope.js";
 import type { DnD5eEntityDetails, DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.js";
 import {
   useDeleteDnD5eEntity,
@@ -33,8 +32,8 @@ import {
   type EntityEditorHandle,
   type EntitySaveProgress,
 } from "./editor/EntityEditor.js";
-import { UnsavedBar, isWorthKeeping, useUnloadWarning } from "../sheetEditor/DraftSlot.js";
-import { createEditorBuffer, type EditorBuffer } from "../sheetEditor/SheetEditContext.js";
+import { UnsavedBar } from "../sheetEditor/DraftSlot.js";
+import { useDraftSlot, type DraftSlot } from "../sheetEditor/useDraftSlot.js";
 import { createEntityDraftState, type EntityDraftState } from "./editor/hooks/useEntityDraft.js";
 import { createDefaultEntity, duplicateEntity, type EntityDraft } from "./editor/model/defaults.js";
 import { InventorySection } from "./InventorySection.js";
@@ -75,33 +74,16 @@ type EntityBrowserProps = {
   onEditEnd: (selected?: number | null) => void;
 };
 
-/**
- * The one draft the browser keeps: it survives moving to another entity (the unsaved bar offers it
- * back) and the reader remounting. `serial` remounts the editor for each new draft.
- */
-type DraftSlot = {
-  serial: number;
-  /** The campaign it was started in; elsewhere it stays parked until the GM returns. */
-  campaignId: number | null;
-  campaignName: string;
-  edit: EditLocation;
+/** The one draft the browser keeps; see `useDraftSlot`. */
+type EntityDraftSlot = DraftSlot<EntityDraftState, EntitySaveProgress> & {
   /** What the sheet renders under the draft: the template as loaded, or a homebrew shell. */
   entity: DnD5eEntityDetails;
-  state: EntityDraftState;
-  save: EntitySaveProgress;
-  /** The editor left open when the reader unmounted, with its input; mutated by the editor. */
-  buffer: EditorBuffer;
-  /** Where a created entity lives; this campaign only and hidden unless the GM changes it. */
-  placement: CompendiumPlacement;
   /**
    * The template a "Duplicate" draft was copied from; its save records it as the original. A player
    * character has no duplicate on the server, so its copy saves as a plain new template.
    */
   derivedFromId?: number;
 };
-
-const sameEdit = (left: EditLocation, right: EditLocation) =>
-  left.target === right.target && (left.target !== "new" || left.from === right.from);
 
 /** A sheet for a draft that has no template yet. */
 const newEntityShell = (draft: EntityDraft): DnD5eEntityDetails => ({
@@ -113,15 +95,13 @@ const newEntityShell = (draft: EntityDraft): DnD5eEntityDetails => ({
   locallyEdited: false,
 });
 
-const draftName = (slot: DraftSlot) => slot.state.draft.name.trim() || (slot.edit.target === "new" ? "a new entity" : slot.entity.name);
+const draftName = (slot: EntityDraftSlot) => slot.state.draft.name.trim() || (slot.edit.target === "new" ? "a new entity" : slot.entity.name);
 
 /** An entry of the previous campaign's list, without that campaign's visibility state. */
 const withoutGm = (summary: DnD5eEntitySummary): DnD5eEntitySummary => ({ ...summary, gm: undefined });
 
 /** Whether saving creates an entity: a new one or a duplicate of a player character. */
-const createsEntity = (slot: DraftSlot) => slot.edit.target === "new";
-const isWorthKeepingEntity = (slot: DraftSlot) => isWorthKeeping(slot)
-  || (createsEntity(slot) && JSON.stringify(slot.placement) !== JSON.stringify(defaultPlacement(slot.campaignId)));
+const createsEntity = (slot: EntityDraftSlot) => slot.edit.target === "new";
 
 /**
  * The GM's catalog of reusable entity templates in the selected campaign (see
@@ -156,85 +136,46 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
 
   // The draft slot. It is created from the URL's edit location once its template has loaded, and
   // kept while it is worth keeping; otherwise it is dropped when edit mode ends.
-  const [slot, setSlot] = useState<DraftSlot | null>(null);
-  const [serial, setSerial] = useState(0);
   const known = (id: number | null) => !switching && id !== null && (answered?.some(entity => entity.templateId === id) ?? false);
   const editTarget = editing && editing.target !== "new" && known(editing.target) ? editing.target : 0;
   const duplicateFrom = showingNew && known(editing.from) ? editing.from ?? 0 : 0;
   const { data: editEntity } = useDnD5eEntity(editTarget);
   const { data: fromEntity, error: fromError } = useDnD5eEntity(duplicateFrom);
-  const parked = slot !== null && slot.campaignId !== campaignId;
-  const slotShown = slot !== null && !parked && editing !== null && sameEdit(slot.edit, editing);
+  const slots = useDraftSlot<EntityDraftSlot>({
+    editing,
+    campaignId,
+    campaignName: campaign?.name ?? "the shared library",
+    onEditEnd,
+    create: (edit, base) => {
+      if (edit.target !== "new") {
+        return editEntity ? { ...base, entity: editEntity, state: createEntityDraftState({ target: edit.target, entity: editEntity }) } : null;
+      }
+      if (edit.from !== null && !fromEntity) return null;
+      const draft = fromEntity ? duplicateEntity(fromEntity) : createDefaultEntity();
+      return {
+        ...base,
+        ...(fromEntity && fromEntity.role !== "pc" ? { derivedFromId: fromEntity.templateId } : {}),
+        entity: newEntityShell(draft),
+        state: createEntityDraftState({ target: "new", entity: draft }),
+      };
+    },
+  });
+  const { shown: slot, kept: keptSlot, parked: parkedSlot, updateDraft, updateSave, updatePlacement } = slots;
+  const slotShown = slot !== null;
   // On narrow screens the editor is always in the open reader, also after Forward to the selected
   // row's edit URL or a resize from the desktop layout. Closing the reader ends edit mode first.
   const detailState = useBrowserDetail({
     selectedId: showingNew ? `new:${editing.from ?? ""}` : selectedId,
     keepOpen: slotShown || buildOpen,
   });
-  const slotScope = { campaignId, campaignName: campaign?.name ?? "the shared library", placement: defaultPlacement(campaignId) };
-  if (!slotShown) {
-    if (slot && !parked && !isWorthKeepingEntity(slot)) {
-      setSlot(null);
-    } else if (!slot && editing) {
-      if (editing.target === "new" && (editing.from === null || fromEntity)) {
-        const draft = fromEntity ? duplicateEntity(fromEntity) : createDefaultEntity();
-        setSerial(serial + 1);
-        setSlot({
-          serial,
-          ...slotScope,
-          edit: editing,
-          ...(fromEntity && fromEntity.role !== "pc" ? { derivedFromId: fromEntity.templateId } : {}),
-          entity: newEntityShell(draft),
-          state: createEntityDraftState({ target: "new", entity: draft }),
-          save: { pending: false, error: null },
-          buffer: createEditorBuffer(),
-        });
-      } else if (editing.target !== "new" && editEntity) {
-        setSerial(serial + 1);
-        setSlot({
-          serial,
-          ...slotScope,
-          edit: editing,
-          entity: editEntity,
-          state: createEntityDraftState({ target: editing.target, entity: editEntity }),
-          save: { pending: false, error: null },
-          buffer: createEditorBuffer(),
-        });
-      }
-    }
-  }
-  const slotRef = useRef(slot);
-  const hasSlot = slot !== null;
-  useUnloadWarning(hasSlot, () => slotRef.current !== null && isWorthKeepingEntity(slotRef.current));
-  const campaignRef = useRef(campaignId);
-  useLayoutEffect(() => { campaignRef.current = campaignId; }, [campaignId]);
-  const editingRef = useRef(editing);
-  useEffect(() => {
-    slotRef.current = slot;
-  }, [slot]);
-  useEffect(() => {
-    editingRef.current = editing;
-  }, [editing]);
   const editorRef = useRef<EntityEditorHandle>(null);
-  const updateDraft = useCallback((serial: number, state: EntityDraftState) =>
-    setSlot(current => current?.serial === serial ? { ...current, state } : current), []);
-  const updateSave = useCallback((serial: number, save: EntitySaveProgress) =>
-    setSlot(current => current?.serial === serial ? { ...current, save } : current), []);
-  const updatePlacement = useCallback((serial: number, placement: CompendiumPlacement) =>
-    setSlot(current => current?.serial === serial ? { ...current, placement } : current), []);
   const [repaired, setRepaired] = useState<Repaired | null>(null);
-  const finishSave = useCallback((serial: number, saved: DnD5eEntityDetails, renamed?: RenameResult) => {
-    const origin = slotRef.current;
-    if (!origin || origin.serial !== serial) return;
-    setSlot(current => current?.serial === serial ? null : current);
-    setRepaired(repairedBy(saved.name, renamed));
-    // The URL names the saved template, unless the GM has since switched campaigns.
-    if (editingRef.current && sameEdit(origin.edit, editingRef.current)) {
-      const inOrigin = campaignRef.current === origin.campaignId;
-      if (inOrigin && createsEntity(origin) && saved.role === "pc") setSetupId(saved.templateId);
-      onEditEnd(inOrigin ? saved.templateId : undefined);
-    }
-  }, [onEditEnd]);
+  const finishSave = (serial: number, saved: DnD5eEntityDetails, renamed?: RenameResult) =>
+    slots.finishSave(serial, saved.templateId, (origin, selects) => {
+      setRepaired(repairedBy(saved.name, renamed));
+      // A created character is marked for build setup only when the save selects it.
+      if (selects && createsEntity(origin) && saved.role === "pc") setSetupId(saved.templateId);
+    });
 
   // The campaigns dialog belongs to the selection it was opened for.
   const [overlay, setOverlay] = useState<{ kind: "campaigns" | ProvenanceOverlay; summary: DnD5eEntitySummary } | null>(null);
@@ -279,24 +220,14 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
       New entity
     </CreateButton>
   );
-  const endEdit = (selected?: number | null) => {
-    setSlot(null);
-    onEditEnd(selected);
-  };
-
-  const keptSlot = slot && !slotShown && (parked || isWorthKeepingEntity(slot)) ? slot : null;
-  const parkedSlot = keptSlot && parked ? keptSlot : null;
   const unsavedBar = keptSlot && (
     <UnsavedBar
       name={parkedSlot ? `${draftName(keptSlot)} (${parkedSlot.campaignName})` : draftName(keptSlot)}
       onResume={parkedSlot ? undefined : () => onEdit(keptSlot.edit)}
-      onDiscard={() => {
-        setSlot(null);
-        if (parkedSlot && editing && sameEdit(keptSlot.edit, editing)) onEditEnd();
-      }}
+      onDiscard={slots.discard}
     />
   );
-  const flushDetail = !slotShown && !(editing && slot) && !showingNew && !buildOpen
+  const flushDetail = !slotShown && !(editing && slots.slot) && !showingNew && !buildOpen
     && selectedSummary?.role === "pc" && scope.viewer.campaignId !== null;
   const flushSheet = flushDetail && !detailState.isNarrow;
 
@@ -344,20 +275,20 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
           />
         ) : visibilityNotice(target as number)}
         actions={storedActions.length > 0 && <ActionMenu label={`Actions for ${slot.entity.name}`} items={storedActions} />}
-        onCancel={() => endEdit()}
+        onCancel={() => slots.endEdit()}
         onSaved={(saved, renamed) => finishSave(slot.serial, saved, renamed)}
       >
         {inventory}
       </EntityEditor>
     );
-  } else if (editing && slot) {
+  } else if (editing && slots.slot) {
     // Another entity's changes, or a draft from another campaign, are kept aside; edit mode here
     // starts once they are resumed or discarded.
     detail = (
       <>
         <p className={browserStyles.status}>{parkedSlot
           ? `Return to ${parkedSlot.campaignName} to continue this draft, or discard it.`
-          : `Save or discard the unsaved changes to ${draftName(slot)} before ${editing.target === "new" ? "starting another entity" : "editing this one"}.`}
+          : `Save or discard the unsaved changes to ${draftName(slots.slot)} before ${editing.target === "new" ? "starting another entity" : "editing this one"}.`}
         </p>
         {editing.target !== "new" && <EntityDetail summary={selectedSummary} {...detailProps} />}
       </>
@@ -450,7 +381,7 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
           {detail}
         </>}
         detailLabel="Entity details"
-        dialogTitle={slotShown && slot.edit.target === "new" ? "New entity" : selectedSummary?.name ?? "Entity"}
+        dialogTitle={slot?.edit.target === "new" ? "New entity" : selectedSummary?.name ?? "Entity"}
         // Only while shown: following an inventory link to an item must not leave this dialog over Items.
         // The campaigns dialog takes over the narrow reader's dialog until it closes.
         hasSelection={isActive && (selectedSummary !== undefined || showingNew) && overlay === null}
@@ -469,7 +400,7 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
           onClose={() => setOverlay(null)}
           onRemoved={() => {
             setOverlay(null);
-            if (slot?.edit.target === overlay.summary.templateId) setSlot(null);
+            if (slots.slot?.edit.target === overlay.summary.templateId) slots.drop();
             if (editing) onEditEnd(null);
             detailState.close();
             onSelect(null);
@@ -484,7 +415,7 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
           onClose={() => setOverlay(null)}
           onReset={({ entity, renamed }) => setRepaired(repairedBy(entity.name, renamed))}
           onDeleted={() => {
-            if (slot?.edit.target === overlay.summary.templateId) setSlot(null);
+            if (slots.slot?.edit.target === overlay.summary.templateId) slots.drop();
             if (editing) onEditEnd(null);
             detailState.close();
             onSelect(null);

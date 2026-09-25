@@ -1,6 +1,5 @@
-import React, { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { useDeferredValue, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { MdContentCopy, MdEdit, MdPets, MdPlaylistAdd } from "react-icons/md";
-import { defaultPlacement, type CompendiumPlacement } from "shared/domain/compendiumScope.js";
 import type { RenameResult } from "shared/domain/dnd5e/references.js";
 import type { Spell, SpellSummary, SpellWriteResult } from "shared/domain/dnd5e/spell.js";
 import { useCampaignList, useSelectedCampaign } from "src/app/contexts/CampaignSelectionContext.js";
@@ -25,9 +24,9 @@ import { BrowserLayout, useBrowserDetail } from "../browser/BrowserLayout.js";
 import type { SpellTokenRenderer } from "../RichText/RichText.js";
 import { ActionMenu, type ActionMenuItem } from "../ActionMenu/ActionMenu.js";
 import { CampaignsDialog } from "../sheetEditor/CampaignsDialog.js";
-import { UnsavedBar, isWorthKeeping, useUnloadWarning } from "../sheetEditor/DraftSlot.js";
+import { UnsavedBar } from "../sheetEditor/DraftSlot.js";
 import { PlacementFields } from "../sheetEditor/PlacementFields.js";
-import { createEditorBuffer, type EditorBuffer } from "../sheetEditor/SheetEditContext.js";
+import { useDraftSlot, type DraftSlot } from "../sheetEditor/useDraftSlot.js";
 import { campaignVisibilityActions } from "../sheetEditor/visibilityActions.js";
 import { ProvenanceNote } from "../provenance/ProvenanceNote.js";
 import { ProvenanceDialogs, provenanceActions } from "../provenance/provenanceActions.js";
@@ -74,32 +73,15 @@ type SpellBrowserProps = {
 };
 
 /**
- * The one draft the browser keeps: it survives moving to another spell (the unsaved bar offers it
- * back), the reader remounting and the tab being hidden. `serial` remounts the editor per draft.
+ * The one draft the browser keeps (see `useDraftSlot`): it also survives the tab being hidden. The
+ * browser is not remounted per account, so the slot names its owner.
  */
-type SpellDraftSlot = {
-  serial: number;
-  /** The campaign it was started in; elsewhere it stays parked until the GM returns. */
-  campaignId: number | null;
-  campaignName: string;
-  edit: EditLocation;
-  /** The account that started it; another sign-in drops it. */
-  owner: string;
+type SpellDraftSlot = DraftSlot<SpellDraftState, SpellSaveProgress> & {
   /** The stored spell under the draft, or a homebrew shell (id 0) for a new one. */
   record: Spell;
-  state: SpellDraftState;
-  save: SpellSaveProgress;
-  buffer: EditorBuffer;
-  /** A new spell's campaigns and first visibility; this campaign only and hidden unless the GM changes it. */
-  placement: CompendiumPlacement;
 };
 
-const sameEdit = (left: EditLocation, right: EditLocation) =>
-  left.target === right.target && (left.target !== "new" || left.from === right.from);
-
 const slotName = (slot: SpellDraftSlot) => slot.state.draft.name.trim() || (slot.edit.target === "new" ? "a new spell" : slot.record.name);
-const isWorthKeepingSpell = (slot: SpellDraftSlot) => isWorthKeeping(slot) || (slot.edit.target === "new"
-  && JSON.stringify(slot.placement) !== JSON.stringify(defaultPlacement(slot.campaignId)));
 
 export const SpellBrowser: React.FC<SpellBrowserProps> = ({ isActive, selectedId, onSelect, editing: requested, onEdit, onEditEnd }) => {
   // Load the index the first time the page is shown, then keep it.
@@ -121,39 +103,26 @@ export const SpellBrowser: React.FC<SpellBrowserProps> = ({ isActive, selectedId
   const showingNew = editing?.target === "new";
   // The draft slot, created from the URL's edit location once its spell has loaded (the sheet never
   // edits a skeleton), and kept while it is worth keeping; otherwise dropped when edit mode ends.
-  const [slot, setSlot] = useState<SpellDraftSlot | null>(null);
-  const [serial, setSerial] = useState(0);
   const { data: editSpell } = useSpell(editing && editing.target !== "new" ? editing.target : null);
   const { data: fromSpell, error: fromError } = useSpell(showingNew ? editing.from : null);
-  const parked = slot !== null && slot.campaignId !== campaignId;
-  const slotShown = slot !== null && slot.owner === owner && !parked && editing !== null && sameEdit(slot.edit, editing);
-  if (slot && slot.owner !== owner) {
-    // A draft belongs to the account that started it.
-    setSlot(null);
-  } else if (!slotShown) {
-    if (slot && !parked && !isWorthKeepingSpell(slot)) {
-      setSlot(null);
-    } else if (!slot && editing && viewer) {
-      const record = editing.target === "new" ? (editing.from === null || fromSpell ? newSpellShell() : null) : editSpell ?? null;
-      if (record) {
-        setSerial(serial + 1);
-        setSlot({
-          serial,
-          campaignId,
-          campaignName: campaign?.name ?? "the shared library",
-          edit: editing,
-          owner,
-          record,
-          state: createSpellDraftState(editing.target === "new"
-            ? (fromSpell ? spellToDraft(fromSpell, { duplicate: true }) : blankSpellDraft())
-            : spellToDraft(record)),
-          save: { pending: false, error: null },
-          buffer: createEditorBuffer(),
-          placement: defaultPlacement(campaignId),
-        });
-      }
-    }
-  }
+  const slots = useDraftSlot<SpellDraftSlot>({
+    editing,
+    campaignId,
+    campaignName: campaign?.name ?? "the shared library",
+    owner,
+    onEditEnd,
+    create: (edit, base) => {
+      if (!viewer) return null;
+      const record = edit.target === "new" ? (edit.from === null || fromSpell ? newSpellShell() : null) : editSpell ?? null;
+      return record && {
+        ...base,
+        record,
+        state: createSpellDraftState(edit.target === "new"
+          ? (fromSpell ? spellToDraft(fromSpell, { duplicate: true }) : blankSpellDraft())
+          : spellToDraft(record)),
+      };
+    },
+  });
   const mounted = useRef(false);
   useLayoutEffect(() => {
     mounted.current = true;
@@ -161,37 +130,14 @@ export const SpellBrowser: React.FC<SpellBrowserProps> = ({ isActive, selectedId
   }, []);
   const campaignRef = useRef(campaignId);
   useLayoutEffect(() => { campaignRef.current = campaignId; }, [campaignId]);
-  const slotRef = useRef(slot);
-  useEffect(() => {
-    slotRef.current = slot;
-  }, [slot]);
-  const editingRef = useRef(editing);
-  useEffect(() => {
-    editingRef.current = editing;
-  }, [editing]);
-  useUnloadWarning(slot !== null, () => slotRef.current !== null && isWorthKeepingSpell(slotRef.current));
-  const updateDraft = useCallback((serial: number, state: SpellDraftState) =>
-    setSlot(current => current?.serial === serial ? { ...current, state } : current), []);
-  const updateSave = useCallback((serial: number, save: SpellSaveProgress) =>
-    setSlot(current => current?.serial === serial ? { ...current, save } : current), []);
-  const updatePlacement = useCallback((serial: number, placement: CompendiumPlacement) =>
-    setSlot(current => current?.serial === serial ? { ...current, placement } : current), []);
+  const { updateDraft, updateSave, updatePlacement } = slots;
   const [repaired, setRepaired] = useState<Repaired | null>(null);
-  const finishSave = useCallback((serial: number, saved: Spell, renamed?: RenameResult) => {
-    const origin = slotRef.current;
-    // A save that lands after the draft is gone (unmounted, or another account signed in) changes nothing here.
-    if (!mounted.current || !origin || origin.serial !== serial) return;
-    setSlot(current => current?.serial === serial ? null : current);
-    setRepaired(repairedBy(saved.name, renamed));
-    // After a create the URL names the new spell, in place of ?spell=new; not after a campaign switch.
-    if (editingRef.current && sameEdit(origin.edit, editingRef.current)) {
-      onEditEnd(campaignRef.current === origin.campaignId ? saved.id : undefined);
-    }
-  }, [onEditEnd]);
+  const finishSave = (serial: number, saved: Spell, renamed?: RenameResult) =>
+    slots.finishSave(serial, saved.id, () => setRepaired(repairedBy(saved.name, renamed)));
 
-  const shownSlot = slotShown ? slot : null;
-  const keptSlot = slot && !slotShown && slot.owner === owner && (parked || isWorthKeepingSpell(slot)) ? slot : null;
-  const parkedSlot = keptSlot && keptSlot.campaignId !== campaignId ? keptSlot : null;
+  const shownSlot = slots.shown;
+  const keptSlot = slots.kept;
+  const parkedSlot = slots.parked;
   // On narrow screens the editor is always in the open reader; closing the reader ends edit mode.
   const detailState = useBrowserDetail({
     selectedId: showingNew ? `new:${editing.from ?? ""}` : selectedId,
@@ -283,10 +229,7 @@ export const SpellBrowser: React.FC<SpellBrowserProps> = ({ isActive, selectedId
             disabled={shownSlot.save.pending}
           />
         )}
-        onCancel={() => {
-          setSlot(null);
-          onEditEnd();
-        }}
+        onCancel={() => slots.endEdit()}
         onSaved={(saved, renamed) => finishSave(shownSlot.serial, saved, renamed)}
       />
     );
@@ -353,10 +296,7 @@ export const SpellBrowser: React.FC<SpellBrowserProps> = ({ isActive, selectedId
             <UnsavedBar
               name={parkedSlot ? `${slotName(keptSlot)} (${parkedSlot.campaignName})` : slotName(keptSlot)}
               onResume={parkedSlot ? undefined : () => onEdit(keptSlot.edit)}
-              onDiscard={() => {
-                setSlot(null);
-                if (parkedSlot && editing && sameEdit(keptSlot.edit, editing)) onEditEnd();
-              }}
+              onDiscard={slots.discard}
               discardDisabled={keptSlot.save.pending}
             />
           )}
@@ -410,7 +350,7 @@ export const SpellBrowser: React.FC<SpellBrowserProps> = ({ isActive, selectedId
         onClose={() => setOverlay(null)}
         onRemoved={() => {
           setOverlay(null);
-          if (shownSlot) setSlot(null);
+          if (shownSlot) slots.drop();
           if (editing) onEditEnd(null);
           detailState.close();
           onSelect(null);

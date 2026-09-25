@@ -651,6 +651,33 @@ describe("GM create and edit", () => {
 });
 
 describe("A save that lands late", () => {
+  test("05-E4: a GM's save that lands after the account switched to a player keeps the player's selection", async () => {
+    const user = userEvent.setup();
+    let release = () => {};
+    const saves = serveEditableCatalog(TEMPLATES, { hold: new Promise<void>(resolve => { release = resolve; }) });
+    serveCompendiumApi({ [player.id]: [bram] });
+    const { queryClient } = renderAs(gm, `/compendium?entity=${mara.templateId}`, player);
+
+    try {
+      await within(await screen.findByLabelText("Entity details")).findByRole("heading", { name: "Mara" });
+      await openEdit(user, "Mara");
+      await rename(user, "Mara", "Mara the Bold");
+      await user.click(within(editor()).getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(saves.updated).toHaveLength(1));
+
+      await user.click(screen.getByRole("button", { name: "Switch to player" }));
+      expect(await within(await screen.findByLabelText("Character details")).findByRole("article", { name: "Bram character sheet" })).toBeVisible();
+      await waitFor(() => expect(currentUrl()).toBe(`/compendium?entity=${bram.templateId}`));
+
+      await act(async () => release());
+      await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+      expect(currentUrl()).toBe(`/compendium?entity=${bram.templateId}`);
+      expect(within(screen.getByLabelText("Character details")).getByRole("article", { name: "Bram character sheet" })).toBeVisible();
+    } finally {
+      release();
+    }
+  });
+
   test("a save that lands after the GM selected another entity keeps that selection", async () => {
     const user = userEvent.setup();
     let release = () => {};

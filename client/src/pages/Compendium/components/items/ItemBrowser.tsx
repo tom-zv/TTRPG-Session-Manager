@@ -1,7 +1,7 @@
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { MdContentCopy, MdEdit, MdPersonAdd } from "react-icons/md";
-import { defaultPlacement, type CompendiumPlacement } from "shared/domain/compendiumScope.js";
+import type { CompendiumPlacement } from "shared/domain/compendiumScope.js";
 import { HOMEBREW_ITEM_SOURCE, type Item, type ItemDetails, type ItemSummary, type ItemWriteResult } from "shared/domain/dnd5e/item.js";
 import type { RenameResult } from "shared/domain/dnd5e/references.js";
 import { useCampaignList, useSelectedCampaign } from "src/app/contexts/CampaignSelectionContext.js";
@@ -21,14 +21,15 @@ import {
   type ItemIndexFilters,
 } from "../../api/query/useItemQueries.js";
 import type { EditLocation } from "../../hooks/useCompendiumUrl.js";
+import { useMountedViewerScope } from "../../hooks/useMountedViewerScope.js";
 import { ActionMenu, type ActionMenuItem } from "../ActionMenu/ActionMenu.js";
 import { BrowserLayout, useBrowserDetail, type BrowserDetail } from "../browser/BrowserLayout.js";
 import { BrowserList } from "../browser/BrowserList.js";
 import { GiveItemDialog } from "./GiveItemDialog.js";
 import { ItemCard } from "./ItemCard.js";
 import { EMPTY_ITEM_FILTERS, ItemFilters, type ItemFilterState } from "./ItemFilters.js";
-import { UnsavedBar, isWorthKeeping, useUnloadWarning } from "../sheetEditor/DraftSlot.js";
-import { createEditorBuffer, type EditorBuffer } from "../sheetEditor/SheetEditContext.js";
+import { UnsavedBar } from "../sheetEditor/DraftSlot.js";
+import { useDraftSlot, type DraftSlot } from "../sheetEditor/useDraftSlot.js";
 import { PlacementFields } from "../sheetEditor/PlacementFields.js";
 import { CampaignsDialog } from "../sheetEditor/CampaignsDialog.js";
 import { campaignVisibilityActions } from "../sheetEditor/visibilityActions.js";
@@ -67,27 +68,14 @@ type ItemBrowserProps = {
 };
 
 /**
- * The one draft the browser keeps: it survives moving to another item (the unsaved bar offers it
- * back), the reader remounting and the tab being hidden. `serial` remounts the editor per draft.
+ * The one draft the browser keeps (see `useDraftSlot`): it also survives the tab being hidden.
  */
-type ItemDraftSlot = {
-  serial: number;
-  campaignId: number | null;
-  campaignName: string;
-  edit: EditLocation;
+type ItemDraftSlot = DraftSlot<ItemDraftState, ItemSaveProgress> & {
   /** The stored item under the draft, or a homebrew shell (id 0) for a new one. */
   record: Item;
-  state: ItemDraftState;
-  save: ItemSaveProgress;
   /** The stored charges, which unchanged text keeps exactly. */
   originalCharges: ItemDetails["charges"];
-  buffer: EditorBuffer;
-  /** A new item's campaigns and first visibility; this campaign only and hidden unless the GM changes it. */
-  placement: CompendiumPlacement;
 };
-
-const sameEdit = (left: EditLocation, right: EditLocation) =>
-  left.target === right.target && (left.target !== "new" || left.from === right.from);
 
 /** The page of an item that is not saved yet: a concrete homebrew item, as every new item is. */
 const newItemShell = (): Item => ({
@@ -103,8 +91,6 @@ const newItemShell = (): Item => ({
 });
 
 const slotName = (slot: ItemDraftSlot) => slot.state.draft.name.trim() || (slot.edit.target === "new" ? "a new item" : slot.record.name);
-const isWorthKeepingItem = (slot: ItemDraftSlot) => isWorthKeeping(slot) || (slot.edit.target === "new"
-  && JSON.stringify(slot.placement) !== JSON.stringify(defaultPlacement(slot.campaignId)));
 
 /** Wait this long after typing before searching the server. */
 const SEARCH_DELAY_MS = 250;
@@ -163,82 +149,37 @@ export const ItemBrowser: React.FC<ItemBrowserProps> = ({ viewer, isActive, sele
   const showingNew = editing?.target === "new";
   // The draft slot, created from the URL's edit location once its item has loaded, and kept while
   // it is worth keeping (also while the tab is hidden); otherwise dropped when edit mode ends.
-  const [slot, setSlot] = useState<ItemDraftSlot | null>(null);
-  const [serial, setSerial] = useState(0);
   const { data: editItem } = useItem(viewer, editing && editing.target !== "new" ? editing.target : null);
   const { data: fromItem, error: fromError } = useItem(viewer, showingNew ? editing.from : null);
-  const parked = slot !== null && slot.campaignId !== viewer.campaignId;
-  const slotShown = slot !== null && !parked && editing !== null && sameEdit(slot.edit, editing);
-  if (!slotShown) {
-    if (slot && !parked && !isWorthKeepingItem(slot)) {
-      setSlot(null);
-    } else if (!slot && editing) {
+  const slots = useDraftSlot<ItemDraftSlot>({
+    editing,
+    campaignId: viewer.campaignId,
+    campaignName: campaign?.name ?? "the shared library",
+    onEditEnd,
+    create: (edit, base) => {
       // Families and groups are not duplicated: a new item is always concrete homebrew.
-      const from = editing.target === "new" && fromItem?.kind === "concrete" ? fromItem : null;
-      const record = editing.target === "new" ? (editing.from === null || from ? newItemShell() : null) : editItem ?? null;
-      if (record) {
-        setSerial(serial + 1);
-        setSlot({
-          serial,
-          campaignId: viewer.campaignId,
-          campaignName: campaign?.name ?? "the shared library",
-          edit: editing,
-          record,
-          state: createItemDraftState(editing.target === "new"
-            ? (from ? itemToDraft(from, { duplicate: true }) : blankItemDraft())
-            : itemToDraft(record)),
-          save: { pending: false, error: null },
-          originalCharges: (from ?? (editing.target === "new" ? null : record))?.details.charges,
-          buffer: createEditorBuffer(),
-          placement: defaultPlacement(viewer.campaignId),
-        });
-      }
-    }
-  }
-  const viewerMounted = useRef(false);
-  const campaignRef = useRef(viewer.campaignId);
-  useLayoutEffect(() => { campaignRef.current = viewer.campaignId; }, [viewer.campaignId]);
-  const slotRef = useRef(slot);
-  useEffect(() => {
-    slotRef.current = slot;
-  }, [slot]);
-  const editingRef = useRef(editing);
-  useEffect(() => {
-    editingRef.current = editing;
-  }, [editing]);
-  useUnloadWarning(slot !== null, () => slotRef.current !== null && isWorthKeepingItem(slotRef.current));
-  const updateDraft = useCallback((serial: number, state: ItemDraftState) =>
-    setSlot(current => current?.serial === serial ? { ...current, state } : current), []);
-  const updateSave = useCallback((serial: number, save: ItemSaveProgress) =>
-    setSlot(current => current?.serial === serial ? { ...current, save } : current), []);
-  const updatePlacement = useCallback((serial: number, placement: CompendiumPlacement) =>
-    setSlot(current => current?.serial === serial ? { ...current, placement } : current), []);
+      const from = edit.target === "new" && fromItem?.kind === "concrete" ? fromItem : null;
+      const record = edit.target === "new" ? (edit.from === null || from ? newItemShell() : null) : editItem ?? null;
+      return record && {
+        ...base,
+        record,
+        state: createItemDraftState(edit.target === "new"
+          ? (from ? itemToDraft(from, { duplicate: true }) : blankItemDraft())
+          : itemToDraft(record)),
+        originalCharges: (from ?? (edit.target === "new" ? null : record))?.details.charges,
+      };
+    },
+  });
   const [repaired, setRepaired] = useState<Repaired | null>(null);
-  const finishSave = useCallback((serial: number, saved: Item, renamed?: RenameResult) => {
-    const origin = slotRef.current;
-    // A save that lands after this browser is gone (another account signed in) changes nothing here.
-    if (!viewerMounted.current || !origin || origin.serial !== serial) return;
-    setSlot(current => current?.serial === serial ? null : current);
-    setRepaired(repairedBy(saved.name, renamed));
-    // After a create the URL names the new item, in place of ?item=new.
-    if (editingRef.current && sameEdit(origin.edit, editingRef.current)) {
-      onEditEnd(campaignRef.current === origin.campaignId ? saved.id : undefined);
-    }
-  }, [onEditEnd]);
-  const endEdit = (selected?: number | null) => {
-    setSlot(null);
-    onEditEnd(selected);
-  };
+  const finishSave = (serial: number, saved: Item, renamed?: RenameResult) =>
+    slots.finishSave(serial, saved.id, () => setRepaired(repairedBy(saved.name, renamed)));
+  const mutationScope = useMountedViewerScope(viewer);
 
   // On narrow screens the editor is always in the open reader; closing the reader ends edit mode.
   const detailState = useBrowserDetail({
     selectedId: showingNew ? `new:${editing.from ?? ""}` : selectedId,
-    keepOpen: slotShown,
+    keepOpen: slots.shown !== null,
   });
-  useLayoutEffect(() => {
-    viewerMounted.current = true;
-    return () => { viewerMounted.current = false; };
-  }, []);
 
   const queryClient = useQueryClient();
   const { userId, isGm, campaignId } = viewer;
@@ -259,27 +200,19 @@ export const ItemBrowser: React.FC<ItemBrowserProps> = ({ viewer, isActive, sele
   const [hasBeenActive, setHasBeenActive] = useState(isActive);
   if (isActive && !hasBeenActive) setHasBeenActive(true);
   if (!isActive && !(isGm && hasBeenActive)) return null;
-  const mutationScope: ItemMutationScope = {
-    viewer,
-    isCurrent: () => viewerMounted.current,
-    isCampaignCurrent: () => campaignRef.current === viewer.campaignId,
-  };
   const draft: DraftProps = {
     editing,
-    slot: slotShown ? slot : null,
-    keptSlot: slot && !slotShown && (parked || isWorthKeepingItem(slot)) ? slot : null,
+    slot: slots.shown,
+    keptSlot: slots.kept,
     fromError,
     fromRefused: showingNew && fromItem !== undefined && fromItem !== null && fromItem.kind !== "concrete",
     onEdit,
-    onEditEnd: endEdit,
+    onEditEnd: slots.endEdit,
     onLeave: onEditEnd,
-    onDiscard: () => {
-      setSlot(null);
-      if (parked && editing && sameEdit(slot.edit, editing)) onEditEnd();
-    },
-    onChange: updateDraft,
-    onSaveProgress: updateSave,
-    onPlacementChange: updatePlacement,
+    onDiscard: slots.discard,
+    onChange: slots.updateDraft,
+    onSaveProgress: slots.updateSave,
+    onPlacementChange: slots.updatePlacement,
     onSaved: finishSave,
   };
   return (
