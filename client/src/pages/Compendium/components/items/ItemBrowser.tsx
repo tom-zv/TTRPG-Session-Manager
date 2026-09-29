@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { useLayoutEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { MdContentCopy, MdEdit, MdPersonAdd } from "react-icons/md";
 import type { CompendiumPlacement } from "shared/domain/compendiumScope.js";
@@ -20,6 +20,7 @@ import {
   useSetItemVisibility,
   type ItemIndexFilters,
 } from "../../api/query/useItemQueries.js";
+import { useDebouncedValue } from "../../../../hooks/useDebouncedValue.js";
 import type { EditLocation } from "../../hooks/useCompendiumUrl.js";
 import { useMountedViewerScope } from "../../hooks/useMountedViewerScope.js";
 import { ActionMenu, type ActionMenuItem } from "../ActionMenu/ActionMenu.js";
@@ -138,11 +139,7 @@ const renderItemRow = (item: ItemSummary) => (
 export const ItemBrowser: React.FC<ItemBrowserProps> = ({ viewer, isActive, selectedId, onSelect, editing: requested, onEdit, onEditEnd }) => {
   const campaign = useSelectedCampaign();
   const [filters, setFilters] = useState<ItemFilterState>(EMPTY_ITEM_FILTERS);
-  const [query, setQuery] = useState("");
-  useEffect(() => {
-    const timer = window.setTimeout(() => setQuery(filters.search.trim()), SEARCH_DELAY_MS);
-    return () => window.clearTimeout(timer);
-  }, [filters.search]);
+  const query = useDebouncedValue(filters.search, SEARCH_DELAY_MS).trim();
 
   // Only a GM edits; a player's edit URL reads as the item itself.
   const editing = viewer.isGm ? requested : null;

@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
 import { ITEM_LIST_LIMITS, type ItemSummary } from "shared/domain/dnd5e/item.js";
 import type { ItemViewer } from "../../api/query/itemKeys.js";
+import { useDebouncedValue } from "../../../../hooks/useDebouncedValue.js";
 import { useItemPicker } from "../../api/query/useItemQueries.js";
 
 /** Wait this long after typing before searching the server, like the Items browser. */
@@ -19,11 +19,7 @@ export function useItemMatches(
   options: { excludeSpecifics?: boolean; excludeId?: number; limit?: number } = {},
 ) {
   const typed = text.trim().slice(0, ITEM_LIST_LIMITS.query);
-  const [query, setQuery] = useState("");
-  useEffect(() => {
-    const timer = window.setTimeout(() => setQuery(typed), SEARCH_DELAY_MS);
-    return () => window.clearTimeout(timer);
-  }, [typed]);
+  const query = useDebouncedValue(typed, SEARCH_DELAY_MS);
   const searched = viewer ? query : "";
   const results = useItemPicker(viewer ?? { userId: 0, isGm: false, campaignId: null }, searched, {
     specifics: options.excludeSpecifics ? false : undefined,

@@ -3,6 +3,7 @@ import { FiAlertTriangle, FiFileText, FiX } from "react-icons/fi";
 import { LuTextSearch } from "react-icons/lu";
 import type { NoteSearchHitDTO } from "shared/DTO/notes/types.js";
 import { Button } from "src/components/Button/Button.js";
+import { useDebouncedValue } from "src/hooks/useDebouncedValue.js";
 import { isPartialSearch, searchableQuery, useNoteSearch, MAX_SEARCH_LENGTH, MIN_SEARCH_LENGTH } from "../api/query/useNoteQueries.js";
 import styles from "./Notes.module.css";
 
@@ -41,15 +42,11 @@ export function NoteSearch({ enabled, onOpenHit, onClose }: NoteSearchProps) {
   const id = useId();
   const inputRef = useRef<HTMLInputElement>(null);
   const [text, setText] = useState("");
-  const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
 
   useEffect(() => inputRef.current?.focus(), []);
 
-  useEffect(() => {
-    const timer = setTimeout(() => setQuery(text), SEARCH_DELAY_MS);
-    return () => clearTimeout(timer);
-  }, [text]);
+  const query = useDebouncedValue(text, SEARCH_DELAY_MS);
 
   const search = useNoteSearch(query, { enabled });
   const sent = searchableQuery(query);

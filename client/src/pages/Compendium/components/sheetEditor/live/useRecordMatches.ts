@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
 import type { PcCatalogOptionSummary } from "shared/DTO/pcCatalog/types.js";
 import { PC_CATALOG_LIMITS } from "shared/DTO/pcCatalog/validation.js";
 import { fitsReferenceTag } from "shared/domain/dnd5e/richText.js";
@@ -6,6 +6,7 @@ import type { ItemViewer } from "../../../api/query/itemKeys.js";
 import { builtInTerms, termsOfKind } from "../../../api/query/libraryVocabulary.js";
 import { useVocabulary } from "../../../api/query/useLibrary.js";
 import { usePcCatalogList } from "../../../api/query/usePcCatalog.js";
+import { useDebouncedValue } from "../../../../../hooks/useDebouncedValue.js";
 import { useCreatureList } from "../../../hooks/useCreatureResolver.js";
 
 /** Wait this long after typing before searching the server, like the Items browser. */
@@ -37,11 +38,7 @@ function rank<T extends { name: string }>(records: readonly T[], query: string, 
 /** Options in the viewer's scope by name, searched once typing pauses. An empty query searches nothing. */
 export function useOptionMatches(viewer: ItemViewer | undefined, text: string, limit: number): RecordMatches<PcCatalogOptionSummary> {
   const typed = text.trim().slice(0, PC_CATALOG_LIMITS.query);
-  const [query, setQuery] = useState("");
-  useEffect(() => {
-    const timer = window.setTimeout(() => setQuery(typed), SEARCH_DELAY_MS);
-    return () => window.clearTimeout(timer);
-  }, [typed]);
+  const query = useDebouncedValue(typed, SEARCH_DELAY_MS);
   const list = usePcCatalogList(viewer ?? null, { q: query, match: "name", limit: PC_CATALOG_LIMITS.pageSize }, query !== "");
   const matches = useMemo(
     () => rank(list.data?.rows ?? [], typed, limit, option => `${option.name}\n${option.source}\n${option.kind}`),
