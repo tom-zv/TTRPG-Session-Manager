@@ -2,7 +2,7 @@ import type { Request, Response, NextFunction } from "express";
 import type { CombatEventRecord, CombatEventSource, EncounterCombatStats, UpdateCombatEventRequest } from "shared/DTO/combatStats.js";
 import { isSupportedSystem, type SystemType } from "shared/domain/encounters/coreEncounter.js";
 import type { AuthRequest } from "src/middleware/userAuth.js";
-import { parseId } from "src/api/campaigns/campaignController.js";
+import { parseId } from "src/api/requestParams.js";
 import { ValidationError } from "src/api/HttpErrors.js";
 import combatStatsService from "./combatStatsService.js";
 

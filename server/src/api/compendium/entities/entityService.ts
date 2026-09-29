@@ -24,7 +24,7 @@ import type { CompendiumCampaignsInput, CompendiumPlacement, CompendiumVisibilit
 import type { EntityVocabulary, UpdateEntityRequest } from "shared/domain/encounters/dnd5e/entityValidation.js";
 import type { RenameResult } from "shared/domain/dnd5e/references.js";
 import { vocabularyCodes } from "src/api/compendium/dnd5eLibrary/dnd5eLibraryService.js";
-import { findCampaigns } from "../items/itemModel.js";
+import { checkCampaigns } from "../compendiumScope.js";
 import {
   isInScope,
   lockEntityScope,
@@ -65,19 +65,6 @@ async function getEntitiesByIds<T extends SystemType>(
 // The same answer for a hidden entity (to a player), one not in the read's campaign and one that
 // never existed.
 const notFound = () => new NotFoundError("Entity not found");
-
-/**
- * The Compendium viewer for a request in `campaignId`. Players must name a campaign they belong to;
- * a GM may name any campaign, or none for the library. An inaccessible campaign is a 404.
- */
-async function viewerFor(user: Pick<UserDB, "id" | "is_gm">, campaignId: number | null): Promise<EntityViewer> {
-  if (campaignId === null) {
-    if (!user.is_gm) throw new ValidationError("campaignId is required.");
-    return { isGm: true, campaignId: null };
-  }
-  await campaignService.assertCampaignAccess(user, campaignId);
-  return { isGm: user.is_gm, campaignId };
-}
 
 /** The Compendium list in the viewer's campaign. */
 async function getEntitySummaries<T extends SystemType>(system: T, viewer: EntityViewer): Promise<EntitySummaryDB<T>[]> {
@@ -183,13 +170,6 @@ async function setEntityCampaigns<T extends SystemType>(
   }, "READ COMMITTED");
   notifyPcSheetChanged(id);
   return result;
-}
-
-// Every listed campaign must exist.
-async function checkCampaigns(connection: PoolConnection, campaignIds: number[]): Promise<void> {
-  const found = new Set(await findCampaigns(connection, campaignIds));
-  const missing = campaignIds.filter(id => !found.has(id));
-  if (missing.length > 0) throw new ValidationError(`Campaign ${missing.join(", ")} does not exist.`);
 }
 
 /**
@@ -446,7 +426,6 @@ async function deleteEntity(id: number, viewer: EntityViewer): Promise<boolean> 
 }
 
 export default {
-  viewerFor,
   entityVocabulary,
   getBrowsableEntity,
   setEntityVisibility,

@@ -5,18 +5,13 @@ import { notifyCurrentEncounterChanged } from "src/socket/namespaces/encounters/
 import { AuthRequest } from "src/middleware/userAuth.js";
 import { campaignMemberToDto, campaignPartyMemberToDto, campaignToDto } from "./campaignTransformer.js";
 import { ValidationError } from "../HttpErrors.js";
+import { parseId } from "../requestParams.js";
 import campaignService from "./campaignService.js";
 import encounterService from "../encounters/encounterService.js";
 import combatStatsService from "../encounters/stats/combatStatsService.js";
 import type { CampaignCombatStats } from "shared/DTO/combatStats.js";
 import type { CampaignListResponse, CampaignMembersResponse, CampaignPartyResponse, CampaignResponse, CurrentEncounterResponse, EncounterHistoryResponse } from "shared/DTO/campaigns/types.js";
 import { CampaignUpdateDB } from "./types.js";
-
-export function parseId(value: unknown, label: string): number {
-  const id = typeof value === "number" ? value : typeof value === "string" && /^\d+$/.test(value) ? Number(value) : NaN;
-  if (!Number.isSafeInteger(id) || id <= 0) throw new ValidationError(`Invalid ${label}`);
-  return id;
-}
 
 function readName(value: unknown): string {
   if (typeof value !== "string" || value.length === 0) throw new ValidationError("Campaign name is required");

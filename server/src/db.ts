@@ -31,6 +31,9 @@ export async function withTransaction<T>(
   }
 }
 
+export const isDuplicateEntryError = (error: unknown): boolean =>
+  typeof error === "object" && error !== null && "code" in error && error.code === "ER_DUP_ENTRY";
+
 // Function to get a connection from a specific pool
 export const getConnection = async (database = 'audio') => {
   try {

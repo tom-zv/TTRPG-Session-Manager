@@ -1,7 +1,6 @@
 import { Request, Response, NextFunction } from "express";
 import spellService from "./spellService.js";
 import { ValidationError } from "src/api/HttpErrors.js";
-import type { AuthRequest } from "src/middleware/userAuth.js";
 import {
   isCompendiumId, validateCampaignsInput, validatePlacement, validateVisibilityInput, type CompendiumPlacement,
 } from "shared/domain/compendiumScope.js";
@@ -14,16 +13,8 @@ import {
   spellDbToSummary,
 } from "./spellTransformer.js";
 import type { SpellWithTags } from "./spellModel.js";
+import { viewerOf } from "../compendiumRequest.js";
 import type { SpellViewer } from "./types.js";
-
-async function viewerOf(req: Request): Promise<SpellViewer> {
-  const user = (req as AuthRequest).userSession!.userDb;
-  const raw = req.query.campaignId;
-  if (raw === undefined) return spellService.viewerFor(user, null);
-  const id = typeof raw === "string" && /^\d+$/.test(raw) ? Number(raw) : NaN;
-  if (!isCompendiumId(id)) throw new ValidationError("campaignId must be a campaign ID.");
-  return spellService.viewerFor(user, id);
-}
 
 function readSpellId(req: Request): number {
   const id = Number(req.params.id);

@@ -1,18 +1,10 @@
+import type { CompendiumViewer } from "../compendiumScope.js";
 import type { Pool, PoolConnection, RowDataPacket } from "mysql2/promise";
 import type { CompendiumGmState } from "shared/domain/compendiumScope.js";
 
 type Queryable = Pool | PoolConnection;
 
-/**
- * Who is browsing entities, and in which campaign (see shared/domain/compendiumScope.ts): GMs see
- * hidden entities, players only visible ones, both among the entities in every campaign and those
- * listed for this one. A null campaign (GMs only) reads the library: the every-campaign entities
- * with their defaults. Encounter templates, My Characters and inventories never use this scope.
- */
-export interface EntityViewer {
-  isGm: boolean;
-  campaignId: number | null;
-}
+export type EntityViewer = CompendiumViewer;
 
 // Reads filter with these fragments, which hold no input: the campaign the read is in (or NULL for
 // a GM's library read) is bound once as the derived row `cs`, so its value is the first placeholder

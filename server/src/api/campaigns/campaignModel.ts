@@ -1,4 +1,5 @@
 import { ResultSetHeader, RowDataPacket } from "mysql2";
+import type { PoolConnection } from "mysql2/promise";
 import { corePool, type SqlExecutor } from "src/db.js";
 import { CampaignDB, CampaignMemberDB, CampaignPartyMemberDB, CampaignUpdateDB } from "./types.js";
 
@@ -230,3 +231,10 @@ export default {
   addPartyMember,
   removePartyMember,
 };
+
+/** The listed campaigns that exist, share-locked so none is removed while the list is written. */
+export async function findCampaigns(db: PoolConnection, ids: number[]): Promise<number[]> {
+  if (ids.length === 0) return [];
+  const [rows] = await db.query<RowDataPacket[]>("SELECT id FROM core.campaigns WHERE id IN (?) FOR SHARE", [ids]);
+  return rows.map(row => row.id as number);
+}

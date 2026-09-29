@@ -1,3 +1,4 @@
+import type { CompendiumViewer } from "../compendiumScope.js";
 import type { ItemCategory, ItemInput, ItemKind, ItemRarity, StoredItemDetails } from "shared/domain/dnd5e/item.js";
 
 /** A relation row of an item as the importer resolved it (dnd5e.item_relations). */
@@ -19,15 +20,7 @@ export interface ItemOfficial {
   relations: ItemOfficialRelation[];
 }
 
-/**
- * Who is reading, and in which campaign: GMs see hidden items, players only visible ones, both
- * among the items in every campaign and those listed for this one. Nobody sees deleted items. A
- * null campaign (GMs only) reads the library: the every-campaign items with their defaults.
- */
-export interface ItemViewer {
-  isGm: boolean;
-  campaignId: number | null;
-}
+export type ItemViewer = CompendiumViewer;
 
 // A dnd5e.items row as the item API reads it, with its family and its viewer-visible base item.
 export interface ItemSummaryDB {

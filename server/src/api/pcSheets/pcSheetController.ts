@@ -1,10 +1,10 @@
 import type { NextFunction, Request, Response } from "express";
 import { ValidationError } from "src/api/HttpErrors.js";
 import type { AuthRequest } from "src/middleware/userAuth.js";
-import { parseId } from "src/api/campaigns/campaignController.js";
+import { parseId } from "src/api/requestParams.js";
 import { validatePcBuildSave, validatePcSheetCommand } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import { notifyEntityTemplateUpdated } from "src/socket/namespaces/encounters/encounterBroadcasts.js";
-import { parseEntityId } from "../compendium/entities/entityController.js";
+import { parseEntityId } from "../requestParams.js";
 import pcSheetService from "./pcSheetService.js";
 
 // Character sheets are D&D 5e only. Every route needs ?campaignId=; see pcSheetAccess for access.

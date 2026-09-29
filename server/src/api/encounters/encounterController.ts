@@ -3,7 +3,7 @@ import { AuthRequest } from "src/middleware/userAuth.js";
 import { notifyEncounterDeleted } from "src/socket/namespaces/encounters/encounterBroadcasts.js";
 import encounterService from "./encounterService.js";
 import { ValidationError } from "../HttpErrors.js";
-import { parseId } from "src/api/campaigns/campaignController.js";
+import { parseId } from "src/api/requestParams.js";
 import { isSupportedSystem, SystemType } from "shared/domain/encounters/coreEncounter.js";
 import {
   dnd5eEncounterDbToDomainDetails,

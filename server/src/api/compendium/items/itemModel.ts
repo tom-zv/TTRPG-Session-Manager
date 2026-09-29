@@ -475,20 +475,10 @@ export async function replaceItemCampaigns(
   await insertItemCampaigns(db, id, rows);
 }
 
-/** The listed campaigns that exist, share-locked so none is removed while the list is written. */
-export async function findCampaigns(db: PoolConnection, ids: number[]): Promise<number[]> {
-  if (ids.length === 0) return [];
-  const [rows] = await db.query<RowDataPacket[]>("SELECT id FROM core.campaigns WHERE id IN (?) FOR SHARE", [ids]);
-  return rows.map(row => row.id as number);
-}
-
 // Soft deletion keeps the row, its id and its import identity, so a re-import never resurrects it.
 export async function softDeleteItem(db: PoolConnection, id: number): Promise<void> {
   await db.execute("UPDATE dnd5e.items SET deleted_at = CURRENT_TIMESTAMP WHERE id = ?", [id]);
 }
-
-export const isDuplicateEntryError = (error: unknown): boolean =>
-  typeof error === "object" && error !== null && "code" in error && error.code === "ER_DUP_ENTRY";
 
 // ─── Membership (GM) ──────────────────────────────────────────────────────────
 

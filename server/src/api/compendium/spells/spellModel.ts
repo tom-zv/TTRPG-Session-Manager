@@ -122,9 +122,6 @@ export async function softDeleteSpell(db: Queryable, id: number): Promise<void> 
   await db.execute("UPDATE dnd5e.spells SET deleted_at = CURRENT_TIMESTAMP WHERE id = ?", [id]);
 }
 
-export const isDuplicateEntryError = (error: unknown): boolean =>
-  typeof error === "object" && error !== null && "code" in error && error.code === "ER_DUP_ENTRY";
-
 // locallyEdited: true for edits made in the app, false when an import overwrites the row.
 export async function updateSpell(
   db: Queryable,

@@ -1,8 +1,7 @@
 import type { PoolConnection } from "mysql2/promise";
+import { isDuplicateEntryError } from "src/db.js";
 import { dnd5ePool } from "src/db.js";
 import { HttpError, NotFoundError, ValidationError } from "src/api/HttpErrors.js";
-import campaignService from "src/api/campaigns/campaignService.js";
-import type { UserDB } from "src/api/users/types.js";
 import type { CompendiumPlacement } from "shared/domain/compendiumScope.js";
 import {
   ITEM_CATEGORIES,
@@ -43,7 +42,6 @@ import {
   findBaseCandidate,
   findLiveSpellIds,
   insertHomebrewItem,
-  isDuplicateEntryError,
   lockItem,
   lockMemberCandidates,
   markItemLocallyEdited,
@@ -51,7 +49,6 @@ import {
   replaceFamilyMembers,
   replaceGroupMembers,
   replaceItemAliases,
-  findCampaigns,
   lockItemCampaigns,
   replaceItemCampaigns,
   setCampaignItemHidden,
@@ -62,23 +59,11 @@ import {
   type ItemPage,
 } from "./itemModel.js";
 import type { ItemDB, ItemLockDB, ItemSummaryDB, ItemViewer } from "./types.js";
+import { checkCampaigns } from "../compendiumScope.js";
 
 // The same answer for a hidden item (to a player), a deleted one, one not in the read's campaign
 // and one that never existed.
 const notFound = () => new NotFoundError("Item not found");
-
-/**
- * The viewer for a request in `campaignId`. Players must name a campaign they belong to; a GM may
- * name any campaign, or none for the library. An inaccessible campaign is a 404.
- */
-async function viewerFor(user: Pick<UserDB, "id" | "is_gm">, campaignId: number | null): Promise<ItemViewer> {
-  if (campaignId === null) {
-    if (!user.is_gm) throw new ValidationError("campaignId is required.");
-    return { isGm: true, campaignId: null };
-  }
-  await campaignService.assertCampaignAccess(user, campaignId);
-  return { isGm: user.is_gm, campaignId };
-}
 
 /**
  * A GM write reaches only items available in its campaign: every-campaign items and those listed
@@ -94,13 +79,6 @@ async function lockInScope(
   const rows = await lockItemCampaigns(connection, id);
   if (locked.availability === "listed" && (viewer.campaignId === null || !rows.has(viewer.campaignId))) throw notFound();
   return { locked, rows };
-}
-
-// Every listed campaign must exist.
-async function checkCampaigns(connection: PoolConnection, campaignIds: number[]): Promise<void> {
-  const found = new Set(await findCampaigns(connection, campaignIds));
-  const missing = campaignIds.filter(id => !found.has(id));
-  if (missing.length > 0) throw new ValidationError(`Campaign ${missing.join(", ")} does not exist.`);
 }
 
 const ORIGINS: ItemOrigin[] = ["imported", "edited", "homebrew"];
@@ -542,7 +520,6 @@ async function deleteItem(id: number, viewer: ItemViewer): Promise<void> {
 }
 
 export default {
-  viewerFor,
   itemVocabulary,
   listItems,
   getItem,

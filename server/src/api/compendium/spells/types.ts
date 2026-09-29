@@ -1,3 +1,4 @@
+import type { CompendiumViewer } from "../compendiumScope.js";
 import type { SpellCastingUnit, SpellInput, SpellSchool, SpellTagType } from "shared/domain/dnd5e/spell.js";
 
 // dnd5e.spells row, as written by the importer and the API.
@@ -25,15 +26,7 @@ export interface SpellWriteDB {
   higher_levels: string | null;
 }
 
-/**
- * Who is reading, and in which campaign: GMs see hidden spells, players only visible ones, both
- * among the spells in every campaign and those listed for this one. A null campaign (GMs only)
- * reads the library: the every-campaign spells with their defaults.
- */
-export interface SpellViewer {
-  isGm: boolean;
-  campaignId: number | null;
-}
+export type SpellViewer = CompendiumViewer;
 
 /** Campaign state of a spell row as the read's campaign sees it. */
 export interface SpellScopeDB {

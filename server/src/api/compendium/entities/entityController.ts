@@ -1,8 +1,7 @@
 import { Request, Response, NextFunction } from "express";
 import entityService from "./entityService.js";
 import { NotFoundError, ValidationError } from "src/api/HttpErrors.js";
-import type { AuthRequest } from "src/middleware/userAuth.js";
-import { parseId } from "src/api/campaigns/campaignController.js";
+import { parseEntityId, parseId } from "src/api/requestParams.js";
 import { isSupportedSystem } from "shared/domain/encounters/coreEncounter.js";
 import {
   validateDnD5eEntityWrite,
@@ -12,8 +11,9 @@ import {
   type EntityOfficialResult,
   type EntityScopeResult,
 } from "shared/domain/encounters/dnd5e/entityValidation.js";
-import { isCompendiumId, validateCampaignsInput, validatePlacement, validateVisibilityInput } from "shared/domain/compendiumScope.js";
-import type { EntityViewer } from "./entityScope.js";
+import { validateCampaignsInput, validatePlacement, validateVisibilityInput } from "shared/domain/compendiumScope.js";
+import type { AuthRequest } from "src/middleware/userAuth.js";
+import { readDuplicateBody, viewerOf } from "../compendiumRequest.js";
 import { validateExpectedRevision, validateInventory, validateInventoryAppend } from "shared/domain/encounters/dnd5e/inventory.js";
 import {
   playerCharacterTemplate,
@@ -29,15 +29,6 @@ import {
   dnd5eEntityDbToDomain,
   dnd5eEntityDbToReference,
 } from "src/api/compendium/entities/dnd5e/dnd5eEntityTransformer.js";
-
-async function viewerOf(req: Request): Promise<EntityViewer> {
-  const user = (req as AuthRequest).userSession!.userDb;
-  const raw = req.query.campaignId;
-  if (raw === undefined) return entityService.viewerFor(user, null);
-  const id = typeof raw === "string" && /^\d+$/.test(raw) ? Number(raw) : NaN;
-  if (!isCompendiumId(id)) throw new ValidationError("campaignId must be a campaign ID.");
-  return entityService.viewerFor(user, id);
-}
 
 /**
  * GET /entities/:id. Scoped requests check campaign availability. GMs read whole templates and may
@@ -191,14 +182,6 @@ async function createMyEntity(req: Request, res: Response, next: NextFunction) {
   } catch (error) {
     next(error);
   }
-}
-
-export function parseEntityId(id: string | undefined): number {
-  const entityId = Number(id);
-  if (!Number.isSafeInteger(entityId) || entityId <= 0) {
-    throw new ValidationError("Entity ID must be a positive integer");
-  }
-  return entityId;
 }
 
 /**
@@ -405,17 +388,7 @@ async function duplicateEntity(req: Request, res: Response, next: NextFunction) 
 }
 
 function validateDuplicateBody(body: unknown): DuplicateEntityBody {
-  if (body === undefined || body === null) return {};
-  if (typeof body !== "object" || Array.isArray(body)) throw new ValidationError("The duplicate body must be an object.");
-  const { name, source } = body as Record<string, unknown>;
-  const text = (value: unknown, field: string, max: number): string | undefined => {
-    if (value === undefined) return undefined;
-    if (typeof value !== "string" || !value.trim() || [...value.trim()].length > max) {
-      throw new ValidationError(`${field} must be 1 to ${max} characters.`);
-    }
-    return value.trim();
-  };
-  return { name: text(name, "name", ENTITY_LIMITS.name), source: text(source, "source", ENTITY_LIMITS.source) };
+  return readDuplicateBody(body, ENTITY_LIMITS);
 }
 
 async function setEntityControllers(

@@ -1,9 +1,8 @@
 import { isDeepStrictEqual } from "node:util";
 import type { PoolConnection } from "mysql2/promise";
+import { isDuplicateEntryError } from "src/db.js";
 import { dnd5ePool } from "src/db.js";
 import { HttpError, NotFoundError, ValidationError } from "src/api/HttpErrors.js";
-import campaignService from "src/api/campaigns/campaignService.js";
-import type { UserDB } from "src/api/users/types.js";
 import { findTerm, listTerms } from "src/api/compendium/dnd5eLibrary/dnd5eLibraryModel.js";
 import { registerSource } from "src/api/compendium/dnd5eLibrary/dnd5eLibraryService.js";
 import { SOURCE_CODE_LIMIT, validateLibraryCode } from "shared/DTO/dnd5eLibrary/validation.js";
@@ -16,7 +15,7 @@ import type { RenameResult } from "shared/domain/dnd5e/references.js";
 import { planSpellRename, prepareSpellRename, retryRename, StaleRename } from "src/api/compendium/references/renameReferences.js";
 import { spellInputToDb } from "./spellTransformer.js";
 import { notifyPcSheetChanged } from "src/api/pcSheets/pcSheetChanges.js";
-import { findCampaigns } from "../items/itemModel.js";
+import { checkCampaigns } from "../compendiumScope.js";
 import {
   changeSpellLists,
   fetchAllSpells,
@@ -25,7 +24,6 @@ import {
   fetchSpellUsage,
   findSpellIdByNameSource,
   insertSpell,
-  isDuplicateEntryError,
   lockSpell,
   lockSpellCampaigns,
   readSpellForWrite,
@@ -44,19 +42,6 @@ import type { SpellLockDB, SpellTagDB, SpellViewer, SpellWriteDB } from "./types
 // never existed.
 const notFound = () => new NotFoundError("Spell not found");
 const noOfficial = () => new HttpError(409, "This spell has no official version.");
-
-/**
- * The viewer for a request in `campaignId`. Players must name a campaign they belong to; a GM may
- * name any campaign, or none for the library. An inaccessible campaign is a 404.
- */
-async function viewerFor(user: Pick<UserDB, "id" | "is_gm">, campaignId: number | null): Promise<SpellViewer> {
-  if (campaignId === null) {
-    if (!user.is_gm) throw new ValidationError("campaignId is required.");
-    return { isGm: true, campaignId: null };
-  }
-  await campaignService.assertCampaignAccess(user, campaignId);
-  return { isGm: user.is_gm, campaignId };
-}
 
 async function getAllSpells(viewer: SpellViewer, filter: SpellListQuery = {}): Promise<SpellSummaryWithTags[]> {
   return inTransaction(connection => fetchAllSpells(connection, viewer, filter), "readSnapshot");
@@ -129,13 +114,6 @@ async function lockInScope(
   const rows = await lockSpellCampaigns(connection, id);
   if (locked.availability === "listed" && (viewer.campaignId === null || !rows.has(viewer.campaignId))) throw notFound();
   return { locked, rows };
-}
-
-// Every listed campaign must exist.
-async function checkCampaigns(connection: PoolConnection, campaignIds: number[]): Promise<void> {
-  const found = new Set(await findCampaigns(connection, campaignIds));
-  const missing = campaignIds.filter(id => !found.has(id));
-  if (missing.length > 0) throw new ValidationError(`Campaign ${missing.join(", ")} does not exist.`);
 }
 
 /** Locks the school's term, so it is not deleted before the write commits. */
@@ -346,7 +324,6 @@ async function setLists(id: number, { optionIds }: SpellLists, viewer: SpellView
 }
 
 export default {
-  viewerFor,
   getAllSpells,
   getSpellById,
   getSchools,

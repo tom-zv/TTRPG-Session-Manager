@@ -1,7 +1,6 @@
 import type { Request, Response, NextFunction } from "express";
 import itemService from "./itemService.js";
 import { ValidationError } from "src/api/HttpErrors.js";
-import type { AuthRequest } from "src/middleware/userAuth.js";
 import {
   ITEM_ID_MAX,
   ITEM_KINDS,
@@ -25,18 +24,9 @@ import {
   itemDbToDomain,
   itemDbToSummary,
 } from "./itemTransformer.js";
-import { isCompendiumId, validateCampaignsInput, validatePlacement, validateVisibilityInput } from "shared/domain/compendiumScope.js";
+import { validateCampaignsInput, validatePlacement, validateVisibilityInput } from "shared/domain/compendiumScope.js";
 import type { ItemListFilter, ItemPage } from "./itemModel.js";
-import type { ItemViewer } from "./types.js";
-
-async function viewerOf(req: Request): Promise<ItemViewer> {
-  const user = (req as AuthRequest).userSession!.userDb;
-  const raw = req.query.campaignId;
-  if (raw === undefined) return itemService.viewerFor(user, null);
-  const id = typeof raw === "string" && /^\d+$/.test(raw) ? Number(raw) : NaN;
-  if (!isCompendiumId(id)) throw new ValidationError("campaignId must be a campaign ID.");
-  return itemService.viewerFor(user, id);
-}
+import { readDuplicateBody, viewerOf } from "../compendiumRequest.js";
 
 function readItemId(req: Request): number {
   const id = Number(req.params.id);
@@ -292,17 +282,7 @@ async function resetItem(req: Request, res: Response, next: NextFunction) {
 }
 
 function readDuplicateInput(body: unknown): ItemDuplicateInput {
-  if (body === undefined || body === null) return {};
-  if (typeof body !== "object" || Array.isArray(body)) throw new ValidationError("The duplicate body must be an object.");
-  const { name, source } = body as Record<string, unknown>;
-  const text = (value: unknown, field: string, max: number): string | undefined => {
-    if (value === undefined) return undefined;
-    if (typeof value !== "string" || !value.trim() || [...value.trim()].length > max) {
-      throw new ValidationError(`${field} must be 1 to ${max} characters.`);
-    }
-    return value.trim();
-  };
-  return { name: text(name, "name", ITEM_LIMITS.name), source: text(source, "source", ITEM_LIMITS.source) };
+  return readDuplicateBody(body, ITEM_LIMITS);
 }
 
 /** POST /items/:id/duplicate (GM): 201 with the homebrew copy. The body is an ItemDuplicateRequest. */

@@ -2,11 +2,10 @@ import { isDeepStrictEqual } from "node:util";
 import type { PoolConnection } from "mysql2/promise";
 import { HOMEBREW_SPELL_SOURCE, spellKey } from "shared/domain/dnd5e/spell.js";
 import { registerOfficialSource } from "src/api/compendium/dnd5eLibrary/dnd5eLibraryService.js";
-import { dnd5ePool, withTransaction } from "src/db.js";
+import { dnd5ePool, isDuplicateEntryError, withTransaction } from "src/db.js";
 import {
   findImportedSpellId,
   insertSpell,
-  isDuplicateEntryError,
   linkEntitySpells,
   linkImportedSpellLists,
   lockSpell,
