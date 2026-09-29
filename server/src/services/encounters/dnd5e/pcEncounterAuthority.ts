@@ -1,10 +1,9 @@
-import type { RowDataPacket } from "mysql2";
 import { ConflictError } from "src/api/HttpErrors.js";
 import type { lockCampaignAndCurrentEncounter } from "src/api/campaigns/currentEncounterModel.js";
 import { getSnapshot } from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
 import { saveCarriedHp } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
 import {
-  lockPcSheetRow, samePcJson, storePcBinding, storePcBuildRevision, storePcPlay, type PcSheetRow,
+  lockCoreEntity, lockPcSheetRow, lockTemplateRole, lockTemplateVitals, readBoundCharacterIds, readLiveBoardCandidates, samePcJson, storePcBinding, storePcBuildRevision, storePcPlay, type PcSheetRow,
 } from "src/api/pcSheets/pcSheetModel.js";
 import type { SqlExecutor } from "src/db.js";
 import type { PcCondition, PcPlayState, PcSheetAuthority } from "shared/DTO/pcSheets/types.js";
@@ -33,16 +32,7 @@ function firstCopy(state: DnD5eEncounterState, entityId: number) {
  */
 export async function readLivePc(db: SqlExecutor, entityId: number, row: PcSheetRow): Promise<LivePc | null> {
   if (!row.binding && row.authorityInitializedAt) return null;
-  const [boards] = await db.execute<RowDataPacket[]>(
-    `SELECT sel.encounter_id, sel.campaign_id, e.name
-     FROM core.campaign_current_encounters sel
-     JOIN core.campaigns c ON c.id = sel.campaign_id AND c.archived_at IS NULL
-     JOIN core.encounters e ON e.id = sel.encounter_id
-     JOIN dnd5e.encounter_snapshots s ON s.encounter_id = sel.encounter_id
-     WHERE ${row.binding ? "sel.encounter_id = ?" : "JSON_CONTAINS(s.snapshot, JSON_OBJECT('templateId', ?), '$.entityStates')"}
-     ORDER BY sel.started_at, sel.encounter_id`,
-    [row.binding?.encounterId ?? entityId],
-  );
+  const boards = await readLiveBoardCandidates(db, entityId, row.binding?.encounterId ?? null);
   for (const board of boards) {
     const snapshot = await getSnapshot(Number(board.encounter_id), db);
     if (!snapshot || snapshot.phase !== "running" || (!row.binding && snapshot.secondaryPcIds?.includes(entityId))) continue;
@@ -108,34 +98,22 @@ interface LockedPc {
   playChanged: boolean;
 }
 
-async function boundCharacterIds(db: SqlExecutor, encounterId: number): Promise<number[]> {
-  const [rows] = await db.execute<RowDataPacket[]>(
-    "SELECT entity_id FROM dnd5e.pc_sheets WHERE bound_encounter_id = ?", [encounterId],
-  );
-  return rows.map(row => Number(row.entity_id));
-}
-
 /** For template deletion and removal from a campaign. The caller has locked the core entity. */
 export async function lockTemplateAuthority(db: SqlExecutor, entityId: number): Promise<LivePc | null> {
-  const [rows] = await db.execute<RowDataPacket[]>("SELECT role FROM dnd5e.entities WHERE id = ? FOR UPDATE", [entityId]);
-  if (rows[0]?.role !== "pc") return null;
+  if (await lockTemplateRole(db, entityId) !== "pc") return null;
   return readLivePc(db, entityId, await lockPcSheetRow(db, entityId));
 }
 
 async function lockCharacters(db: SqlExecutor, ids: Iterable<number>): Promise<Map<number, LockedPc>> {
   const pcs = new Map<number, LockedPc>();
   for (const entityId of [...new Set(ids)].sort((a, b) => a - b)) {
-    const [core] = await db.execute<RowDataPacket[]>("SELECT id FROM core.entities WHERE id = ? FOR UPDATE", [entityId]);
-    if (!core.length) continue;
-    const [templates] = await db.execute<RowDataPacket[]>(
-      "SELECT role, hp, current_hp FROM dnd5e.entities WHERE id = ? FOR UPDATE", [entityId],
-    );
-    const template = templates[0];
+    if (!await lockCoreEntity(db, entityId)) continue;
+    const template = await lockTemplateVitals(db, entityId);
     if (template?.role !== "pc") continue;
     const row = await lockPcSheetRow(db, entityId);
     pcs.set(entityId, {
       entityId, original: row, row: { ...row }, live: await readLivePc(db, entityId, row),
-      maxHp: Number(template.hp), currentHp: template.current_hp as number | null,
+      maxHp: Number(template.hp), currentHp: template.current_hp,
       carriedHpChanged: false, maxHpChanged: false, playChanged: false,
     });
   }
@@ -197,9 +175,9 @@ export class PcEncounterAuthority {
     const replaced = mayStart && campaign.selected !== null && campaign.selected !== boardId
       ? await getSnapshot(campaign.selected, db) : null;
     const ids = [...previous.entityStates, ...(replaced?.entityStates ?? [])].map(entity => entity.templateId);
-    const bound = await boundCharacterIds(db, boardId);
+    const bound = await readBoundCharacterIds(db, boardId);
     if (mayStart && campaign.selected !== null && campaign.selected !== boardId) {
-      bound.push(...await boundCharacterIds(db, campaign.selected));
+      bound.push(...await readBoundCharacterIds(db, campaign.selected));
     }
     const pcs = await lockCharacters(db, [...ids, ...additions, ...bound]);
     const authority = new PcEncounterAuthority(pcs, boardId, replaced, campaign.active, campaign.selected, campaign.selected);
@@ -324,7 +302,7 @@ export class PcEncounterAuthority {
   /** The caller still holds the active campaign and selection locks, before delete/archive. */
   static async releaseCurrentEncounter(db: SqlExecutor, encounterId: number): Promise<PcSheetChange[]> {
     const state = await getSnapshot(encounterId, db);
-    const bound = await boundCharacterIds(db, encounterId);
+    const bound = await readBoundCharacterIds(db, encounterId);
     const pcs = await lockCharacters(db, [...(state?.entityStates.map(entity => entity.templateId) ?? []), ...bound]);
     const authority = new PcEncounterAuthority(pcs, encounterId, null, true, encounterId, encounterId);
     if (state) authority.release(state, true);

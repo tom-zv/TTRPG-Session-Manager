@@ -1,8 +1,8 @@
-import type { RowDataPacket } from "mysql2";
 import { lockCampaignAndCurrentEncounter } from "src/api/campaigns/currentEncounterModel.js";
 import { EncounterErrorCode } from "shared/sockets/encounters/errors.js";
 import encounterModel from "src/api/encounters/encounterModel.js";
 import currentEncounterModel from "src/api/campaigns/currentEncounterModel.js";
+import { lockCampaignMembership } from "src/api/campaigns/campaignModel.js";
 import campaignService from "src/api/campaigns/campaignService.js";
 import { NotFoundError } from "src/api/HttpErrors.js";
 import { readEncounterPhase } from "src/services/encounters/encounterSystems.js";
@@ -59,10 +59,8 @@ export async function preparePlayerCommit(user: Viewer, encounterId: number) {
   return async (transaction: SqlExecutor) => {
     const { selected } = await lockCampaignAndCurrentEncounter(transaction, encounter.campaign_id);
     assertCurrent(selected);
-    const [members] = await transaction.execute<RowDataPacket[]>(
-      "SELECT user_id FROM core.campaign_members WHERE campaign_id = ? AND user_id = ? FOR SHARE",
-      [encounter.campaign_id, user.id],
-    );
-    if (!members.length) throw new EncounterAuthorizationError("Campaign membership is required");
+    if (!await lockCampaignMembership(transaction, encounter.campaign_id, user.id)) {
+      throw new EncounterAuthorizationError("Campaign membership is required");
+    }
   };
 }

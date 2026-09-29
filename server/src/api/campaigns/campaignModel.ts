@@ -171,6 +171,15 @@ export async function getEntityRole(entityId: number): Promise<string | null> {
   return rows[0] ? String(rows[0].role) : null;
 }
 
+/** Whether the user belongs to the campaign, holding a shared lock on the membership row until commit. */
+export async function lockCampaignMembership(db: SqlExecutor, campaignId: number, userId: number): Promise<boolean> {
+  const [members] = await db.execute<RowDataPacket[]>(
+    "SELECT user_id FROM core.campaign_members WHERE campaign_id = ? AND user_id = ? FOR SHARE",
+    [campaignId, userId],
+  );
+  return members.length > 0;
+}
+
 /** Resolve the party from the encounter's stored campaign. */
 export async function getEncounterPartyIds(encounterId: number, db: SqlExecutor = corePool): Promise<number[]> {
   const [rows] = await db.execute<(RowDataPacket & { entity_id: number })[]>(

@@ -231,3 +231,53 @@ export async function readPcCatalogLinks(connection: PoolConnection, optionIds: 
   );
   return rows;
 }
+
+/**
+ * The current boards that may hold the character: the bound encounter, or for an unbound character
+ * every current board whose snapshot lists the template. In selection order.
+ */
+export async function readLiveBoardCandidates(
+  db: SqlExecutor, entityId: number, boundEncounterId: number | null,
+): Promise<RowDataPacket[]> {
+  const [boards] = await db.execute<RowDataPacket[]>(
+    `SELECT sel.encounter_id, sel.campaign_id, e.name
+     FROM core.campaign_current_encounters sel
+     JOIN core.campaigns c ON c.id = sel.campaign_id AND c.archived_at IS NULL
+     JOIN core.encounters e ON e.id = sel.encounter_id
+     JOIN dnd5e.encounter_snapshots s ON s.encounter_id = sel.encounter_id
+     WHERE ${boundEncounterId !== null ? "sel.encounter_id = ?" : "JSON_CONTAINS(s.snapshot, JSON_OBJECT('templateId', ?), '$.entityStates')"}
+     ORDER BY sel.started_at, sel.encounter_id`,
+    [boundEncounterId ?? entityId],
+  );
+  return boards;
+}
+
+/** Ids of the characters whose sheet is bound to the encounter. */
+export async function readBoundCharacterIds(db: SqlExecutor, encounterId: number): Promise<number[]> {
+  const [rows] = await db.execute<RowDataPacket[]>(
+    "SELECT entity_id FROM dnd5e.pc_sheets WHERE bound_encounter_id = ?", [encounterId],
+  );
+  return rows.map(row => Number(row.entity_id));
+}
+
+/** The template's role under FOR UPDATE, or undefined when there is no dnd5e.entities row. */
+export async function lockTemplateRole(db: SqlExecutor, entityId: number): Promise<string | undefined> {
+  const [rows] = await db.execute<RowDataPacket[]>("SELECT role FROM dnd5e.entities WHERE id = ? FOR UPDATE", [entityId]);
+  return rows[0]?.role as string | undefined;
+}
+
+/** Locks the core.entities row. False when there is no such entity. */
+export async function lockCoreEntity(db: SqlExecutor, entityId: number): Promise<boolean> {
+  const [rows] = await db.execute<RowDataPacket[]>("SELECT id FROM core.entities WHERE id = ? FOR UPDATE", [entityId]);
+  return rows.length > 0;
+}
+
+/** The template's role and hit points under FOR UPDATE, or undefined when there is no row. */
+export async function lockTemplateVitals(
+  db: SqlExecutor, entityId: number,
+): Promise<{ role: string; hp: number; current_hp: number | null } | undefined> {
+  const [templates] = await db.execute<RowDataPacket[]>(
+    "SELECT role, hp, current_hp FROM dnd5e.entities WHERE id = ? FOR UPDATE", [entityId],
+  );
+  return templates[0] as { role: string; hp: number; current_hp: number | null } | undefined;
+}
