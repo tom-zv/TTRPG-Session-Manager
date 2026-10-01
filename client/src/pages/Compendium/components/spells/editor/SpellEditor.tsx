@@ -1,52 +1,39 @@
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { forwardRef, useMemo, type ReactNode } from "react";
 import { defaultPlacement, type CompendiumPlacement } from "shared/domain/compendiumScope.js";
 import { HOMEBREW_SPELL_SOURCE, validateSpellInput, type Spell, type SpellInput } from "shared/domain/dnd5e/spell.js";
 import type { RenameResult } from "shared/domain/dnd5e/references.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
 import { WriteValidationError } from "src/api/writeFailure.js";
-import { useMediaQuery } from "src/hooks/useMediaQuery.js";
 import { spellSchoolCodes } from "../../../api/query/libraryVocabulary.js";
 import { useEditorLibrary } from "../../../api/query/useLibrary.js";
 import type { SpellMutationScope } from "../../../api/query/spellCache.js";
 import { useCreateSpell, useSpellUsage, useUpdateSpell } from "../../../api/query/useSpellQueries.js";
-import { NARROW_BROWSER_QUERY } from "../../browser/BrowserLayout.js";
 import type { SpellTokenRenderer } from "../../RichText/RichText.js";
 import { SheetEditContext, type EditorBuffer } from "../../sheetEditor/SheetEditContext.js";
-import { SheetEditorToolbar, handleSheetEditorKeyDown, useSheetHistory } from "../../sheetEditor/SheetEditorToolbar.js";
-import { firstIssueJump, type IssueJump, type PlacedIssue } from "../../sheetEditor/issues.js";
+import { SheetEditorToolbar } from "../../sheetEditor/SheetEditorToolbar.js";
 import {
   createSheetDraftReducer,
   createSheetDraftState,
-  type SheetDraftAction,
   type SheetDraftState,
 } from "../../sheetEditor/sheetDraft.js";
-import { useOpenEditor } from "../../sheetEditor/useOpenEditor.js";
-import { usePresentation, type SheetPresentation } from "../../sheetEditor/usePresentation.js";
+import { useRecordEditor, type IssueFocusTools, type RecordRejection } from "../../sheetEditor/useRecordEditor.js";
 import { SpellCard } from "../SpellCard.js";
-import type { SpellEditApi } from "./SpellEditContext.js";
 import type { SpellModes } from "./model/fields.js";
 import { placeIssues } from "./model/issueTargets.js";
 import { draftToInput, type SpellDraft } from "./model/spellDraft.js";
 import styles from "../SpellCard.module.css";
 
 export type SpellDraftState = SheetDraftState<SpellDraft, SpellModes>;
-type SpellDraftAction = SheetDraftAction<SpellDraft, SpellModes>;
 
 const NO_MODES: SpellModes = {};
 const spellDraftReducer = createSheetDraftReducer<SpellDraft, SpellModes>();
 
 export const createSpellDraftState = (draft: SpellDraft): SpellDraftState => createSheetDraftState({ draft, modes: NO_MODES });
 
-/** A server 400 with field issues, kept with the slot so the editor mounted when it arrives lists them. */
-type ServerRejection = {
-  issues: WriteIssue[];
-  state: SpellDraftState;
-};
-
 export type SpellSaveProgress = {
   pending: boolean;
   error: string | null;
-  rejected?: ServerRejection;
+  rejected?: RecordRejection<SpellDraftState, WriteIssue>;
 };
 
 export type SpellEditorHandle = {
@@ -138,8 +125,21 @@ const validateDraft = (draft: SpellDraft): CheckedDraft => {
   return result.ok ? { ok: true, value: result.value } : { ok: false, issues: result.issues };
 };
 
-const firstTarget = (issues: readonly WriteIssue[], draft: SpellDraft, shown: SheetPresentation) =>
-  firstIssueJump(placeIssues(issues, draft, shown));
+const validateState = (state: SpellDraftState) => validateDraft(state.draft);
+
+/**
+ * An issue's jump: a live control takes focus where one draws the field (always the description
+ * and higher levels, and on a live sheet every field); otherwise the target's editor opens.
+ */
+const focusIssue = (
+  targetId: string,
+  exactId: string,
+  { presentation, focusLive, requestLiveFocus, jumpToEditor }: IssueFocusTools<SpellDraft>,
+) => {
+  if (focusLive(exactId)) return;
+  if (presentation === "live") requestLiveFocus(exactId);
+  else jumpToEditor(targetId, exactId);
+};
 
 /**
  * Edit mode for a spell's Compendium sheet: the toolbar (changes, issues, Undo and Redo, Cancel,
@@ -156,78 +156,25 @@ export const SpellEditor = forwardRef<SpellEditorHandle, SpellEditorProps>(funct
   ref,
 ) {
   useEditorLibrary();
-  const latestRef = useRef(state);
-  useLayoutEffect(() => {
-    latestRef.current = state;
-  }, [state]);
-  const narrow = useMediaQuery(NARROW_BROWSER_QUERY);
-  const presentation = usePresentation();
   const viewer = mutationScope.viewer;
   const createPlacement = placement ?? defaultPlacement(viewer.campaignId);
   const create = useCreateSpell();
   const update = useUpdateSpell();
-  const [savingLocally, setSavingLocally] = useState(false);
-  const saving = savingLocally || saveProgress.pending;
   const isNew = record.id === 0;
   const {
-    activeId, open, close, closeTo, switchTo, commitRef, takeFocus, focusOpenRef, editorFocusId, claim, registerLive, requestLiveFocus, focusLive, jumpToEditor,
-    pendingLive, carriedId, bufferApi, reopen, settle, unapplied, settleLive, pruneLive,
-  } = useOpenEditor({ buffer, saving, presentation });
-  const dispatch = useCallback((action: SpellDraftAction) => {
-    const current = latestRef.current;
-    const next = spellDraftReducer(current, action);
-    if (next === current) return;
-    latestRef.current = next;
-    pruneLive(next.draft, next.modes);
-    onChange(next);
-  }, [onChange, pruneLive]);
-
-  const [clientIssues, setClientIssues] = useState(false);
-  const rejection = saveProgress.rejected?.state === state ? saveProgress.rejected : undefined;
-  const [issuesOpen, setIssuesOpen] = useState(rejection !== undefined);
-  // A rejection shows its issues and jumps to the first one after the sheet renders, in whichever
-  // presentation is active then (the editor that sent the save may have unmounted).
-  const [seenRejection, setSeenRejection] = useState(saveProgress.rejected);
-  const [jumpAfterRender, setJumpAfterRender] = useState<IssueJump | null>(
-    () => (rejection ? firstTarget(rejection.issues, rejection.state.draft, presentation) : null),
-  );
-  if (saveProgress.rejected !== seenRejection) {
-    setSeenRejection(saveProgress.rejected);
-    if (rejection) {
-      setIssuesOpen(true);
-      setJumpAfterRender(firstTarget(rejection.issues, rejection.state.draft, presentation));
-    }
-  }
-  const [confirming, setConfirming] = useState(false);
-  const keepRef = useRef<HTMLButtonElement>(null);
-  const cancelRef = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (confirming) keepRef.current?.focus();
-  }, [confirming]);
-
-  const issues = useMemo<PlacedIssue[]>(() => {
-    if (rejection) return placeIssues(rejection.issues, state.draft, presentation);
-    if (!clientIssues) return [];
-    const result = validateDraft(state.draft);
-    return result.ok ? [] : placeIssues(result.issues, state.draft, presentation);
-  }, [rejection, clientIssues, state, presentation]);
-
-  useImperativeHandle(ref, () => ({ settle }), [settle]);
-  const commit = useCallback<SpellEditApi["commit"]>((patch, modes) => {
-    if (saving) return "The spell is being saved.";
-    dispatch({ type: "commit", patch, modes });
-    return undefined;
-  }, [dispatch, saving]);
-  const api = useMemo<SpellEditApi>(
-    () => ({
-      draft: state.draft, modes: state.modes, activeId, narrow, presentation, open, close, closeTo, switchTo, commit, commitRef, takeFocus,
-      viewer, buffer: bufferApi, focusOpenRef, editorFocusId, claim, registerLive, requestLiveFocus, pendingLive, carriedId,
-    }),
-    [
-      state.draft, state.modes, activeId, narrow, presentation, open, close, closeTo, switchTo, commit, commitRef, takeFocus,
-      viewer, bufferApi, focusOpenRef, editorFocusId, claim, registerLive, requestLiveFocus, pendingLive, carriedId,
-    ],
-  );
+    latestRef, saving, setSavingLocally, settle, applyLiveText, edit: api, showClientIssues, clearClientIssues, rejectSave, toolbar, onKeyDown,
+  } = useRecordEditor<SpellDraft, SpellModes, SpellDraftState, WriteIssue>({
+    state, onChange, saveProgress, buffer, ref, viewer, isNew,
+    reduce: spellDraftReducer,
+    validate: validateState,
+    placeIssues,
+    focusIssue,
+    // A control drawn the same in both presentations (the description) takes focus.
+    rejectionFocusId: first => first.focusId ?? first.targetId,
+    savingMessage: "The spell is being saved.",
+    discardName: draft => draft.name.trim() || (isNew ? "the new spell" : record.name),
+    onCancel,
+  });
   const sheetSpell = useMemo(() => toSheetSpell(record, state.draft), [record, state.draft]);
 
   // A rename also changes the records that name the spell; say so before it is saved.
@@ -243,41 +190,6 @@ export const SpellEditor = forwardRef<SpellEditorHandle, SpellEditorProps>(funct
     </p>
   );
 
-  /**
-   * An issue's jump: a live control takes focus where one draws the field (always the description
-   * and higher levels, and on a live sheet every field); otherwise the target's editor opens.
-   */
-  const jump = useCallback((targetId: string, focusId: string | null = targetId) => {
-    const exactId = focusId ?? targetId;
-    if (focusLive(exactId)) return;
-    if (presentation === "live") requestLiveFocus(exactId);
-    else jumpToEditor(targetId, exactId);
-  }, [focusLive, jumpToEditor, presentation, requestLiveFocus]);
-  useEffect(() => {
-    if (jumpAfterRender === null) return;
-    if (presentation === "live" && carriedId === activeId && activeId !== null) {
-      reopen(null);
-      return;
-    }
-    jump(jumpAfterRender.targetId, jumpAfterRender.focusId);
-    setJumpAfterRender(null);
-  }, [activeId, carriedId, jumpAfterRender, jump, presentation, reopen]);
-
-  const applyLiveText = useCallback(() => settleLive(
-    () => ({ draft: latestRef.current.draft, modes: latestRef.current.modes }),
-    result => (result.ok ? commit(result.patch as Partial<SpellDraft>) : result.message),
-  ), [settleLive, commit]);
-  // Leaving the live presentation is a blur: valid typed text applies; invalid text keeps its field.
-  useEffect(() => {
-    if (presentation === "targets") applyLiveText();
-  }, [presentation, applyLiveText]);
-
-  const showIssues = (placed: readonly PlacedIssue[]) => {
-    setIssuesOpen(true);
-    const first = placed.find(issue => issue.targetId !== null);
-    if (first?.targetId) jump(first.targetId, first.focusId);
-  };
-
   const save = async () => {
     if (saving || !settle()) return;
     if (applyLiveText() > 0) return;
@@ -286,11 +198,10 @@ export const SpellEditor = forwardRef<SpellEditorHandle, SpellEditorProps>(funct
     if (checkingCasters && changesName(current.draft.name)) return;
     const checked = validateDraft(current.draft);
     if (!checked.ok) {
-      setClientIssues(true);
-      showIssues(placeIssues(checked.issues, current.draft, presentation));
+      showClientIssues(checked.issues, current.draft);
       return;
     }
-    setClientIssues(false);
+    clearClientIssues();
     onSaveProgress({ pending: true, error: null });
     setSavingLocally(true);
     try {
@@ -302,10 +213,7 @@ export const SpellEditor = forwardRef<SpellEditorHandle, SpellEditorProps>(funct
       }
     } catch (error) {
       if (error instanceof WriteValidationError) {
-        const rejected = latestRef.current;
-        const first = firstTarget(error.issues, rejected.draft, "targets");
-        // A control drawn the same in both presentations (the description) takes focus; a target opens its editor.
-        if (first !== null && presentation === "targets" && !focusLive(first.focusId ?? first.targetId)) switchTo(first.targetId);
+        const { state: rejected } = rejectSave(error.issues);
         onSaveProgress({ pending: false, error: error.message, rejected: { issues: error.issues, state: rejected } });
       } else {
         onSaveProgress({ pending: false, error: (error as Error).message });
@@ -314,32 +222,11 @@ export const SpellEditor = forwardRef<SpellEditorHandle, SpellEditorProps>(funct
       setSavingLocally(false);
     }
   };
-  const { step, undoRef, redoRef } = useSheetHistory({ saving, settle, apply: type => dispatch({ type }) });
-  const cancel = () => {
-    if (!settle()) return;
-    if (latestRef.current.dirty) setConfirming(true);
-    else onCancel();
-  };
-  const canSave = (state.dirty || activeId !== null || pendingLive.length > 0 || isNew)
-    && !saving && unapplied === 0 && !(renamed && checkingCasters);
-  const dismissConfirm = () => {
-    setConfirming(false);
-    window.requestAnimationFrame(() => cancelRef.current?.focus());
-  };
-  const changes = state.history.past.length;
 
   return (
     <SheetEditContext value={api}>
       {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions */}
-      <div
-        onKeyDown={event => handleSheetEditorKeyDown(event, {
-          step,
-          confirming,
-          dismissConfirm,
-          captureEscape: narrow && activeId !== null,
-          closeEditor: () => close(true),
-        })}
-      >
+      <div onKeyDown={onKeyDown}>
         <SpellCard
           summary={sheetSpell}
           spell={sheetSpell}
@@ -355,33 +242,12 @@ export const SpellEditor = forwardRef<SpellEditorHandle, SpellEditorProps>(funct
           }
           renderEditHeading={title => (
             <SheetEditorToolbar
+              {...toolbar}
               title={title}
               heading={isNew ? "New spell" : "Editing"}
-              dirty={state.dirty}
-              changes={changes}
-              issues={issues}
-              issuesOpen={issuesOpen}
-              onToggleIssues={() => setIssuesOpen(value => !value)}
-              onOpenIssue={jump}
-              alert={saveProgress.error ?? (issues.length > 0 && !rejection && clientIssues
-                ? `Not saved. Fix ${issues.length} ${issues.length === 1 ? "issue" : "issues"} first.`
-                : null)}
-              saving={saving}
-              unapplied={unapplied}
-              // The description and higher levels are live source fields in both presentations.
-              canSave={canSave}
-              canUndo={state.history.past.length > 0}
-              canRedo={state.history.future.length > 0}
-              onStep={step}
-              undoRef={undoRef}
-              redoRef={redoRef}
-              onCancel={cancel}
-              cancelRef={cancelRef}
+              // A rename waits for the check of which creatures name the spell.
+              canSave={toolbar.canSave && !(renamed && checkingCasters)}
               onSave={() => void save()}
-              confirmDiscard={confirming
-                ? { name: state.draft.name.trim() || (isNew ? "the new spell" : record.name), onDiscard: onCancel, onKeep: dismissConfirm }
-                : null}
-              keepRef={keepRef}
             >
               {actions}
             </SheetEditorToolbar>

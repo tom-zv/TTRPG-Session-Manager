@@ -10,7 +10,7 @@ import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.
 import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testUser, testCampaign } from "src/test/render.js";
-import { RouterProbe, currentUrl } from "src/test/routerProbe.js";
+import { RouterProbe, currentUrl, go } from "src/test/routerProbe.js";
 import { useCampaignSelection } from "src/app/contexts/CampaignSelectionContext.js";
 import { Compendium } from "../Compendium.js";
 
@@ -458,6 +458,52 @@ describe("GM editing on the spell sheet", () => {
     expect(resumed).toHaveValue("abc");
     expect(resumed).toHaveAccessibleDescription("Page must be a whole number of at least 1.");
     expect(saveButton()).toBeDisabled();
+    expect(library.writes).toEqual([]);
+  });
+
+  test("valid text left typed in a field that no longer has focus is part of the save", async () => {
+    const user = userEvent.setup();
+    const library = serveSpells([fireball, raiseDead]);
+    renderAsGm(`/compendium?spell=${fireball.id}`);
+    const fields = await startEditing("Fireball");
+
+    // Typed without Enter, then Back: the field never blurs, so the text is not in the draft.
+    await retype(user, fields.getByRole("textbox", { name: "Page" }), "242");
+    await go(-1);
+    await waitFor(() => expect(currentUrl()).toBe(`/compendium?spell=${fireball.id}`));
+    await user.click(within(screen.getByRole("region", { name: "Unsaved changes" })).getByRole("button", { name: "Resume" }));
+    await screen.findByRole("toolbar", { name: "Editing" });
+    const page = sheet().getByRole("textbox", { name: "Page" });
+    expect(page).toHaveValue("242");
+    expect(page).not.toHaveFocus();
+    expect(toolbar().queryByText(/change/)).not.toBeInTheDocument();
+
+    await user.click(saveButton());
+    await waitFor(() => expect(library.writes).toHaveLength(1));
+    expect(library.writes[0]).toEqual({ method: "PUT", id: fireball.id, body: fireballInput({ page: 242 }) });
+  });
+
+  test("Cancel with changes asks first; Keep editing returns focus to Cancel with the draft kept, Discard drops it", async () => {
+    const user = userEvent.setup();
+    const library = serveSpells([fireball, raiseDead]);
+    renderAsGm(`/compendium?spell=${fireball.id}`);
+    const fields = await startEditing("Fireball");
+    await user.selectOptions(fields.getByRole("combobox", { name: "School" }), "conjuration");
+
+    await user.click(toolbar().getByRole("button", { name: "Cancel" }));
+    const prompt = within(screen.getByRole("group", { name: "Discard unsaved changes?" }));
+    expect(prompt.getByText("Discard the unsaved changes to Fireball?")).toBeVisible();
+    expect(prompt.getByRole("button", { name: "Keep editing" })).toHaveFocus();
+    await user.click(prompt.getByRole("button", { name: "Keep editing" }));
+    expect(screen.queryByRole("group", { name: "Discard unsaved changes?" })).not.toBeInTheDocument();
+    await waitFor(() => expect(toolbar().getByRole("button", { name: "Cancel" })).toHaveFocus());
+    expect(toolbar().getByText("Editing · 1 change")).toBeVisible();
+    expect(currentUrl()).toBe(`/compendium?spell=${fireball.id}&edit=1`);
+
+    await user.click(toolbar().getByRole("button", { name: "Cancel" }));
+    await user.click(within(screen.getByRole("group", { name: "Discard unsaved changes?" })).getByRole("button", { name: "Discard changes" }));
+    await waitFor(() => expect(currentUrl()).toBe(`/compendium?spell=${fireball.id}`));
+    expect(screen.queryByRole("region", { name: "Unsaved changes" })).not.toBeInTheDocument();
     expect(library.writes).toEqual([]);
   });
 

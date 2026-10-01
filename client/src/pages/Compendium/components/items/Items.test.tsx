@@ -773,6 +773,52 @@ describe("GM editing on the item sheet", () => {
     expect(catalog.writes).toEqual([]);
   });
 
+  test("valid text left typed in a field that no longer has focus is part of the save", async () => {
+    const user = userEvent.setup();
+    const catalog = serveCatalog(CATALOG);
+    renderAs(gm, `/compendium?item=${longswordPhb.id}`);
+    const fields = await startEditing("Longsword");
+
+    // Typed without Enter, then Back: the field never blurs, so the text is not in the draft.
+    await retype(user, fields.getByRole("textbox", { name: "Weight (lb.)" }), "3.5");
+    await go(-1);
+    await waitFor(() => expect(currentUrl()).toBe(`/compendium?item=${longswordPhb.id}`));
+    await user.click(within(screen.getByRole("region", { name: "Unsaved changes" })).getByRole("button", { name: "Resume" }));
+    await screen.findByRole("toolbar", { name: "Editing" });
+    const weight = sheet().getByRole("textbox", { name: "Weight (lb.)" });
+    expect(weight).toHaveValue("3.5");
+    expect(weight).not.toHaveFocus();
+    expect(toolbar().queryByText(/change/)).not.toBeInTheDocument();
+
+    await user.click(saveButton());
+    await waitFor(() => expect(catalog.writes).toHaveLength(1));
+    expect(catalog.writes[0]).toEqual({ method: "PUT", id: longswordPhb.id, body: longswordSnapshot({ weightLb: 3.5 }) });
+  });
+
+  test("Cancel with changes asks first; Keep editing returns focus to Cancel with the draft kept, Discard drops it", async () => {
+    const user = userEvent.setup();
+    const catalog = serveCatalog(CATALOG);
+    renderAs(gm, `/compendium?item=${longswordPhb.id}`);
+    const fields = await startEditing("Longsword");
+    await user.selectOptions(fields.getByRole("combobox", { name: "Rarity" }), "rare");
+
+    await user.click(toolbar().getByRole("button", { name: "Cancel" }));
+    const prompt = within(screen.getByRole("group", { name: "Discard unsaved changes?" }));
+    expect(prompt.getByText("Discard the unsaved changes to Longsword?")).toBeVisible();
+    expect(prompt.getByRole("button", { name: "Keep editing" })).toHaveFocus();
+    await user.click(prompt.getByRole("button", { name: "Keep editing" }));
+    expect(screen.queryByRole("group", { name: "Discard unsaved changes?" })).not.toBeInTheDocument();
+    await waitFor(() => expect(toolbar().getByRole("button", { name: "Cancel" })).toHaveFocus());
+    expect(toolbar().getByText("Editing · 1 change")).toBeVisible();
+    expect(currentUrl()).toBe(`/compendium?item=${longswordPhb.id}&edit=1`);
+
+    await user.click(toolbar().getByRole("button", { name: "Cancel" }));
+    await user.click(within(screen.getByRole("group", { name: "Discard unsaved changes?" })).getByRole("button", { name: "Discard changes" }));
+    await waitFor(() => expect(currentUrl()).toBe(`/compendium?item=${longswordPhb.id}`));
+    expect(screen.queryByRole("region", { name: "Unsaved changes" })).not.toBeInTheDocument();
+    expect(catalog.writes).toEqual([]);
+  });
+
   test("deleting an item clears the selection and removes it from the list", async () => {
     const user = userEvent.setup();
     const catalog = serveCatalog(CATALOG);

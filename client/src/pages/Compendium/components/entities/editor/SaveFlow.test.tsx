@@ -274,6 +274,56 @@ describe("the draft slot", () => {
   });
 });
 
+describe("the editor session", () => {
+  test("valid text left typed in a live field that no longer has focus is part of the save", async () => {
+    installMatchMedia(1280);
+    const user = userEvent.setup();
+    const requests = serveCatalog([goblin, mara]);
+    render(`/compendium?entity=${goblin.templateId}`);
+    await startEditing(user, "Goblin");
+
+    // Typed without Enter, then Back: the field never blurs, so the text is not in the draft.
+    await replaceText(user, details().getByRole("textbox", { name: "Armor Class" }), "23");
+    await go(-1);
+    await waitFor(() => expect(currentUrl()).toBe(`/compendium?entity=${goblin.templateId}`));
+    await user.click(within(screen.getByRole("region", { name: "Unsaved changes" })).getByRole("button", { name: "Resume" }));
+    await waitFor(() => expect(currentUrl()).toBe(`/compendium?entity=${goblin.templateId}&edit=1`));
+    const ac = details().getByRole("textbox", { name: "Armor Class" });
+    expect(ac).toHaveValue("23");
+    expect(ac).not.toHaveFocus();
+    expect(toolbar().queryByText(/change/)).not.toBeInTheDocument();
+
+    await user.click(toolbar().getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(requests.puts).toHaveLength(1));
+    expect(requests.puts[0]?.body.data.ac).toBe(23);
+  });
+
+  test("Cancel with changes asks first; Keep editing returns focus to Cancel with the draft kept, Discard drops it", async () => {
+    const user = userEvent.setup();
+    const requests = serveCatalog([goblin, mara]);
+    render(`/compendium?entity=${goblin.templateId}`);
+    await startEditing(user, "Goblin");
+    await setAc(user, 12, 15);
+
+    await user.click(toolbar().getByRole("button", { name: "Cancel" }));
+    const prompt = within(details().getByRole("group", { name: "Discard unsaved changes?" }));
+    expect(prompt.getByText("Discard the unsaved changes to Goblin?")).toBeVisible();
+    expect(prompt.getByRole("button", { name: "Keep editing" })).toHaveFocus();
+    await user.click(prompt.getByRole("button", { name: "Keep editing" }));
+    expect(details().queryByRole("group", { name: "Discard unsaved changes?" })).not.toBeInTheDocument();
+    await waitFor(() => expect(toolbar().getByRole("button", { name: "Cancel" })).toHaveFocus());
+    expect(toolbar().getByText("Editing · 1 change")).toBeVisible();
+    expect(currentUrl()).toBe(`/compendium?entity=${goblin.templateId}&edit=1`);
+
+    await user.click(toolbar().getByRole("button", { name: "Cancel" }));
+    await user.click(within(details().getByRole("group", { name: "Discard unsaved changes?" })).getByRole("button", { name: "Discard changes" }));
+    await waitFor(() => expect(currentUrl()).toBe(`/compendium?entity=${goblin.templateId}`));
+    expect(screen.queryByRole("region", { name: "Unsaved changes" })).not.toBeInTheDocument();
+    expect(details().getByText("AC").nextElementSibling).toHaveTextContent("12");
+    expect(requests.puts).toEqual([]);
+  });
+});
+
 describe("creating", () => {
   test("?entity=new opens a default draft in edit mode, saves through POST and lands on the new ID", async () => {
     const user = userEvent.setup();
