@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { PoolConnection, RowDataPacket } from "mysql2/promise";
-import { dnd5ePool } from "src/db.js";
+import { dnd5ePool, withReadSnapshot, withTransaction } from "src/db.js";
 import { ValidationError } from "src/api/HttpErrors.js";
 import type { ItemCategory, ItemDamage, ItemEffect, ItemRarity } from "shared/domain/dnd5e/item.js";
 import {
@@ -341,27 +341,6 @@ export async function projectInventory(
   return { items: toEntries(items, links, viewer), revision };
 }
 
-async function withConnection<T>(work: (connection: PoolConnection) => Promise<T>, readOnly = false): Promise<T> {
-  const connection = await dnd5ePool.getConnection();
-  try {
-    if (readOnly) {
-      // One read view for the list and its catalog rows, so a concurrent hide cannot slip between them.
-      await connection.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
-      await connection.query("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY");
-    } else {
-      await connection.beginTransaction();
-    }
-    const result = await work(connection);
-    await connection.commit();
-    return result;
-  } catch (error) {
-    await connection.rollback();
-    throw error;
-  } finally {
-    connection.release();
-  }
-}
-
 /**
  * The inventory of an entity that has one, as the viewer may see it, read on the caller's connection
  * (for one consistent read of a sheet and its gear), or null when it is missing or ineligible. A
@@ -387,7 +366,8 @@ export async function readInventory(connection: PoolConnection, entityId: number
  * or ineligible. A player qualifies only for one of their characters in the campaign's party.
  */
 export async function getInventory(entityId: number, viewer: InventoryViewer): Promise<DnD5eIdentifiedInventory | null> {
-  return withConnection(connection => readInventory(connection, entityId, viewer), true);
+  // One read view for the list and its catalog rows, so a concurrent hide cannot slip between them.
+  return withReadSnapshot(dnd5ePool, connection => readInventory(connection, entityId, viewer));
 }
 
 /** A locked stored list (see lockInventoryForWrite): rows with their resolved IDs and the stored revision. */
@@ -561,7 +541,7 @@ export async function replaceInventory(
   expectedRevision: number | undefined,
   writer: InventoryViewer
 ): Promise<InventoryReplaceResult | null> {
-  return withConnection(async connection => {
+  return withTransaction(dnd5ePool, async connection => {
     const campaignId = campaignOf(writer);
     const stored = await lockInventoryForWrite(connection, entityId, writer);
     if (!stored) return null;
@@ -599,7 +579,7 @@ export async function replaceInventory(
 export async function appendInventoryItem(
   entityId: number, append: DnD5eInventoryAppend, writer: InventoryViewer
 ): Promise<InventoryAppendResult | null> {
-  return withConnection(async connection => {
+  return withTransaction(dnd5ePool, async connection => {
     const stored = await lockInventoryForWrite(connection, entityId, writer);
     if (!stored) return null;
 

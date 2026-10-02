@@ -1,7 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import type { PoolConnection } from "mysql2/promise";
-import { isDuplicateEntryError } from "src/db.js";
-import { dnd5ePool } from "src/db.js";
+import { dnd5ePool, isDuplicateEntryError, withReadSnapshot, withTransaction } from "src/db.js";
 import { HttpError, NotFoundError, ValidationError } from "src/api/HttpErrors.js";
 import { findTerm, listTerms } from "src/api/compendium/dnd5eLibrary/dnd5eLibraryModel.js";
 import { registerSource } from "src/api/compendium/dnd5eLibrary/dnd5eLibraryService.js";
@@ -44,7 +43,8 @@ const notFound = () => new NotFoundError("Spell not found");
 const noOfficial = () => new HttpError(409, "This spell has no official version.");
 
 async function getAllSpells(viewer: SpellViewer, filter: SpellListQuery = {}): Promise<SpellSummaryWithTags[]> {
-  return inTransaction(connection => fetchAllSpells(connection, viewer, filter), "readSnapshot");
+  // The index and its tags come from one read view.
+  return withReadSnapshot(dnd5ePool, connection => fetchAllSpells(connection, viewer, filter));
 }
 
 /** The codes a spell's school may have. */
@@ -59,46 +59,21 @@ async function requireSpell(connection: PoolConnection, id: number, viewer: Spel
 }
 
 async function getSpellById(id: number, viewer: SpellViewer): Promise<SpellWithTags> {
-  return inTransaction(connection => requireSpell(connection, id, viewer), "readSnapshot");
+  return withReadSnapshot(dnd5ePool, connection => requireSpell(connection, id, viewer));
 }
 
 // The spell must be available to the GM making the read, even when checking all affected campaigns.
 async function getSpellUsage(id: number, viewer: SpellViewer, scope: SpellUsageScope): Promise<SpellUsage> {
-  return inTransaction(async connection => {
+  return withReadSnapshot(dnd5ePool, async connection => {
     const { spell, tags } = await requireSpell(connection, id, viewer);
     const aliases = tags.filter(tag => tag.tag_type === "alias").map(tag => tag.tag);
     return fetchSpellUsage(connection, spell, [spell.name, ...aliases],
       scope === "affected" ? { spellId: id } : { campaignId: viewer.campaignId });
-  }, "readSnapshot");
+  });
 }
 
 const duplicateError = (spell: Pick<SpellWriteDB, "name" | "source">) =>
   new HttpError(409, `A spell named "${spell.name}" already exists in ${spell.source}.`);
-
-async function inTransaction<T>(
-  work: (connection: PoolConnection) => Promise<T>,
-  mode: "write" | "readCommitted" | "readSnapshot" = "write",
-): Promise<T> {
-  const connection = await dnd5ePool.getConnection();
-  try {
-    if (mode === "readSnapshot") {
-      // The index and its tags come from one read view.
-      await connection.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
-      await connection.query("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY");
-    } else {
-      if (mode === "readCommitted") await connection.query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
-      await connection.beginTransaction();
-    }
-    const result = await work(connection);
-    await connection.commit();
-    return result;
-  } catch (error) {
-    await connection.rollback();
-    throw error;
-  } finally {
-    connection.release();
-  }
-}
 
 /**
  * A GM write reaches only spells available in its campaign: every-campaign spells and those listed
@@ -156,7 +131,7 @@ async function createSpell(
   if (placement.campaignIds !== null && (viewer.campaignId === null || !placement.campaignIds.includes(viewer.campaignId))) {
     throw new ValidationError("A new spell's campaigns must include the campaign it is created in.");
   }
-  return inTransaction(async connection => {
+  return withTransaction(dnd5ePool, async connection => {
     if (derivedFromId !== undefined) await lockInScope(connection, derivedFromId, viewer);
     if (placement.campaignIds !== null) await checkCampaigns(connection, placement.campaignIds);
     return requireSpell(connection, await insertHomebrew(connection, spellInputToDb(input), placement, derivedFromId), viewer);
@@ -165,7 +140,7 @@ async function createSpell(
 
 /** A homebrew copy on the same spell lists of the read's campaign, placed like a new spell. */
 async function duplicateSpell(id: number, { name, source = "homebrew" }: SpellDuplicateInput, viewer: SpellViewer): Promise<SpellWithTags> {
-  return inTransaction(async connection => {
+  return withTransaction(dnd5ePool, async connection => {
     const { locked } = await lockInScope(connection, id, viewer);
     const copyName = async () => {
       for (let copy = 1; ; copy += 1) {
@@ -198,7 +173,7 @@ const sameSpell = (a: StoredSpell, b: StoredSpell) => isDeepStrictEqual(a.spell,
 async function writeSpell(
   id: number, viewer: SpellViewer, edited: boolean, contentOf: (locked: SpellLockDB) => StoredSpell | null,
 ): Promise<SpellWithTags & { renamed?: RenameResult }> {
-  const { saved, characterIds } = await retryRename(() => inTransaction(async connection => {
+  const { saved, characterIds } = await retryRename(() => withTransaction(dnd5ePool, async connection => {
     await requireSpell(connection, id, viewer);
     const before = await readSpellForWrite(connection, id);
     const planned = before && contentOf(before);
@@ -230,7 +205,7 @@ async function writeSpell(
       saved: { ...await requireSpell(connection, id, viewer), renamed: repaired?.counts },
       characterIds: repaired?.characterIds ?? [],
     };
-  }, "readCommitted"));
+  }, "READ COMMITTED"));
   for (const characterId of characterIds) notifyPcSheetChanged(characterId);
   return saved;
 }
@@ -239,12 +214,12 @@ async function writeSpell(
 const updateSpell = (id: number, input: SpellInput, viewer: SpellViewer) => writeSpell(id, viewer, true, () => spellInputToDb(input));
 
 async function getOfficial(id: number, viewer: SpellViewer): Promise<SpellInput> {
-  return inTransaction(async connection => {
+  return withReadSnapshot(dnd5ePool, async connection => {
     await requireSpell(connection, id, viewer);
     const official = (await readSpellForWrite(connection, id))?.official;
     if (!official) throw noOfficial();
     return official;
-  }, "readSnapshot");
+  });
 }
 
 /** Restores the official version. Spell lists, campaigns and visibility stay. */
@@ -258,7 +233,7 @@ async function setSpellVisibility(id: number, change: SpellVisibilityInput, view
   if (change.scope === "campaign" && viewer.campaignId === null) {
     throw new ValidationError("A campaign visibility change needs a campaignId.");
   }
-  return inTransaction(async connection => {
+  return withTransaction(dnd5ePool, async connection => {
     const { locked } = await lockInScope(connection, id, viewer);
     if (locked.availability === "listed") {
       if (change.scope !== "campaign" || change.hidden === null) {
@@ -276,7 +251,7 @@ async function setSpellVisibility(id: number, change: SpellVisibilityInput, view
 
 /** See CompendiumCampaignsInput. Null: the read's campaign no longer has the spell. */
 async function setSpellCampaigns(id: number, change: SpellCampaignsInput, viewer: SpellViewer): Promise<SpellWithTags | null> {
-  return inTransaction(async connection => {
+  return withTransaction(dnd5ePool, async connection => {
     const { locked, rows } = await lockInScope(connection, id, viewer);
     if (change.campaignIds === null) {
       if (locked.availability === "listed") {
@@ -293,17 +268,17 @@ async function setSpellCampaigns(id: number, change: SpellCampaignsInput, viewer
 
 /** Soft deletion. Monsters and sheets keep the stored name, which then shows as plain text. */
 async function deleteSpell(id: number, viewer: SpellViewer): Promise<void> {
-  await inTransaction(async connection => {
+  await withTransaction(dnd5ePool, async connection => {
     await lockInScope(connection, id, viewer);
     await softDeleteSpell(connection, id);
   });
 }
 
 async function getLists(id: number, viewer: SpellViewer): Promise<SpellLists> {
-  return inTransaction(async connection => {
+  return withReadSnapshot(dnd5ePool, async connection => {
     await requireSpell(connection, id, viewer);
     return { optionIds: await fetchListOptionIds(connection, viewer, { spellId: id }) };
-  }, "readSnapshot");
+  });
 }
 
 /**
@@ -311,7 +286,7 @@ async function getLists(id: number, viewer: SpellViewer): Promise<SpellLists> {
  * elsewhere stay. A list is not part of the spell's text, so this does not mark the spell as edited.
  */
 async function setLists(id: number, { optionIds }: SpellLists, viewer: SpellViewer): Promise<SpellLists> {
-  return retryRename(() => inTransaction(async connection => {
+  return retryRename(() => withTransaction(dnd5ePool, async connection => {
     await lockInScope(connection, id, viewer);
     const available = new Set(await fetchListOptionIds(connection, viewer, optionIds));
     if (optionIds.some(optionId => !available.has(optionId))) {

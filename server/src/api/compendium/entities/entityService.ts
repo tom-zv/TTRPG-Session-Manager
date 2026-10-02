@@ -78,21 +78,6 @@ async function getBrowsableEntity<T extends SystemType>(system: T, viewer: Entit
   return entity;
 }
 
-async function inCoreTransaction<R>(work: (connection: PoolConnection) => Promise<R>): Promise<R> {
-  const connection = await corePool.getConnection();
-  try {
-    await connection.beginTransaction();
-    const result = await work(connection);
-    await connection.commit();
-    return result;
-  } catch (error) {
-    await connection.rollback();
-    throw error;
-  } finally {
-    connection.release();
-  }
-}
-
 /** A GM write reaches only entities available in its campaign; returns the locked scope. */
 async function lockInScope(connection: PoolConnection, id: number, viewer: EntityViewer): Promise<EntityLockDB> {
   const locked = await lockEntityScope(connection, id);
@@ -116,7 +101,7 @@ async function setEntityVisibility<T extends SystemType>(
   if (change.scope === "campaign" && viewer.campaignId === null) {
     throw new ValidationError("A campaign visibility change needs a campaignId.");
   }
-  return inCoreTransaction(async connection => {
+  return withTransaction(corePool, async connection => {
     if (change.scope === "campaign" && viewer.campaignId !== null) {
       await connection.execute("SELECT id FROM core.campaigns WHERE id = ? FOR SHARE", [viewer.campaignId]);
     }
@@ -322,7 +307,7 @@ async function insertEntity<T extends SystemType>(
   }
   if (placement.campaignIds !== null) {
     const campaignIds = placement.campaignIds;
-    await inCoreTransaction(connection => checkCampaigns(connection, campaignIds));
+    await withTransaction(corePool, connection => checkCampaigns(connection, campaignIds));
   }
   const insertId = await entityWriteService.insertEntity(
     system, data, placement, derivedFromId === undefined ? undefined : { id: derivedFromId, viewer }
@@ -334,7 +319,7 @@ async function insertEntity<T extends SystemType>(
     throw new Error(`Failed to insert entity for system ${system}`);
   }
 
-  const summary = await inCoreTransaction(connection => requireSummary(system, viewer, insertId, connection));
+  const summary = await withTransaction(corePool, connection => requireSummary(system, viewer, insertId, connection));
   return { insertId, summary };
 }
 
@@ -381,7 +366,7 @@ async function duplicateEntity<T extends SystemType>(
   const insertId = await entityWriteService.duplicateEntity(system, id, copy, viewer);
   if (insertId === "outOfScope") throw notFound();
   if (insertId === "playerCharacter") throw new ValidationError("A player character cannot be duplicated.");
-  const summary = await inCoreTransaction(connection => requireSummary(system, viewer, insertId, connection));
+  const summary = await withTransaction(corePool, connection => requireSummary(system, viewer, insertId, connection));
   return { insertId, summary };
 }
 

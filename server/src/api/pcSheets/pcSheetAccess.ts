@@ -1,6 +1,6 @@
 import { projectPcAuthority } from "src/services/encounters/dnd5e/pcEncounterAuthority.js";
 import type { PoolConnection, RowDataPacket } from "mysql2/promise";
-import { dnd5ePool } from "src/db.js";
+import { dnd5ePool, withReadSnapshot } from "src/db.js";
 import { NotFoundError } from "src/api/HttpErrors.js";
 import campaignService from "src/api/campaigns/campaignService.js";
 import type { UserDB } from "src/api/users/types.js";
@@ -56,41 +56,6 @@ export async function viewerFor(user: SheetUser, campaignId: number): Promise<Pc
   return { isGm: user.is_gm, userId: user.id, campaignId };
 }
 
-export async function readOnly<T>(work: (connection: PoolConnection) => Promise<T>): Promise<T> {
-  const connection = await dnd5ePool.getConnection();
-  try {
-    // One read view for the character, its sheet, gear and catalog links.
-    await connection.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
-    await connection.query("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY");
-    const result = await work(connection);
-    await connection.commit();
-    return result;
-  } catch (error) {
-    await connection.rollback();
-    throw error;
-  } finally {
-    connection.release();
-  }
-}
-
-export async function inTransaction<T>(work: (connection: PoolConnection) => Promise<T>): Promise<T> {
-  const connection = await dnd5ePool.getConnection();
-  try {
-    // The character lock serializes binding changes, including changes in other campaigns.
-    // Read their current selection and snapshot without locking their campaign afterward.
-    await connection.query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
-    await connection.beginTransaction();
-    const result = await work(connection);
-    await connection.commit();
-    return result;
-  } catch (error) {
-    await connection.rollback();
-    throw error;
-  } finally {
-    connection.release();
-  }
-}
-
 export async function contextFor(connection: PoolConnection, entityId: number, viewer: PcSheetViewer, row: PcSheetRow): Promise<PcSheetContext> {
   const { authority, liveActions } = await readAuthority({ connection, entityId, viewer, row });
   const commands = authority.kind === "persistent"
@@ -110,7 +75,7 @@ export async function canRead(connection: PoolConnection, entityId: number, view
 export async function canWatchPcSheet(user: SheetUser, campaignId: number, entityId: number): Promise<boolean> {
   try {
     const viewer = await viewerFor(user, campaignId);
-    return await readOnly(connection => canRead(connection, entityId, viewer));
+    return await withReadSnapshot(dnd5ePool, connection => canRead(connection, entityId, viewer));
   } catch (error) {
     if (error instanceof NotFoundError) return false;
     throw error;

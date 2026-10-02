@@ -1,4 +1,4 @@
-import { corePool } from "src/db.js";
+import { corePool, withTransaction } from "src/db.js";
 import type { PartyCharacterScope } from "./types.js";
 import type { CompendiumPlacement } from "shared/domain/compendiumScope.js";
 import { isInScope, lockEntityScope, replaceEntityCampaigns, type EntityViewer } from "./entityScope.js";
@@ -104,22 +104,6 @@ async function writeTemplate(connection: PoolConnection, id: number, data: DnD5e
   await pc.finish();
 }
 
-async function inScopedTransaction<R>(work: (connection: PoolConnection) => Promise<R>): Promise<R> {
-  const connection = await corePool.getConnection();
-  try {
-    await connection.query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
-    await connection.beginTransaction();
-    const result = await work(connection);
-    await connection.commit();
-    return result;
-  } catch (error) {
-    await connection.rollback();
-    throw error;
-  } finally {
-    connection.release();
-  }
-}
-
 /**
  * A template write that may rename the entity. The records that refer to it are locked before the
  * entity (see prepareRename), so the rename is planned from an unlocked read. Player characters are
@@ -130,7 +114,7 @@ async function writeNames<R>(
   nameAfter: (current: RecordName, official: RecordName | null) => RecordName,
   write: (connection: PoolConnection, repair: () => Promise<RenameResult | undefined>) => Promise<R>
 ): Promise<R> {
-  return retryRename(() => inScopedTransaction(async connection => {
+  return retryRename(() => withTransaction(corePool, async connection => {
     const names = async () => {
       const row = await readTemplateNames(connection, id);
       if (!row) return null;
@@ -147,7 +131,7 @@ async function writeNames<R>(
       throw new StaleRename("The entity was renamed at the same time. Try again.");
     }
     return write(connection, async () => repair ? (await repair()).counts : undefined);
-  }));
+  }, "READ COMMITTED"));
 }
 
 /**
@@ -183,11 +167,11 @@ async function getOfficialEntity<T extends SystemType>(
   viewer: EntityViewer
 ): Promise<UpdateEntityRequest | "outOfScope" | "none"> {
   if (system !== "dnd5e") throw new ValidationError(`Unsupported system: ${String(system)}`);
-  return inScopedTransaction(async connection => {
+  return withTransaction(corePool, async connection => {
     const template = await lockTemplateInScope(connection, id, viewer);
     if (!template) return "outOfScope";
     return template.official ?? "none";
-  });
+  }, "READ COMMITTED");
 }
 
 /** Applies the stored official version through the update path and clears `locally_edited`. */

@@ -31,6 +31,26 @@ export async function withTransaction<T>(
   }
 }
 
+/**
+ * Run `task` on one connection of `pool` inside a read-only transaction whose queries all see one
+ * consistent snapshot.
+ */
+export async function withReadSnapshot<T>(pool: Pool, task: (connection: PoolConnection) => Promise<T>): Promise<T> {
+  const connection = await pool.getConnection();
+  try {
+    await connection.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
+    await connection.query("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY");
+    const result = await task(connection);
+    await connection.commit();
+    return result;
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+}
+
 export const isDuplicateEntryError = (error: unknown): boolean =>
   typeof error === "object" && error !== null && "code" in error && error.code === "ER_DUP_ENTRY";
 

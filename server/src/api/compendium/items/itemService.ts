@@ -1,6 +1,5 @@
 import type { PoolConnection } from "mysql2/promise";
-import { isDuplicateEntryError } from "src/db.js";
-import { dnd5ePool } from "src/db.js";
+import { dnd5ePool, isDuplicateEntryError, withReadSnapshot, withTransaction } from "src/db.js";
 import { HttpError, NotFoundError, ValidationError } from "src/api/HttpErrors.js";
 import type { CompendiumPlacement } from "shared/domain/compendiumScope.js";
 import {
@@ -104,11 +103,12 @@ export interface ItemListPage {
 }
 
 async function listItems(filter: ItemListFilter, viewer: ItemViewer): Promise<ItemListPage> {
-  const [{ rows, total }, facetRows] = await inTransaction(async connection => {
+  // Pin every query in the response to one InnoDB read view, including alias lookups.
+  const [{ rows, total }, facetRows] = await withReadSnapshot(dnd5ePool, async connection => {
     const page = await fetchItemPage(connection, filter, viewer);
     const facets = await fetchItemFacetRows(connection, { q: filter.q, includeSpecifics: filter.includeSpecifics }, viewer);
     return [page, facets] as const;
-  }, "readSnapshot");
+  });
   const collect = <K extends keyof (typeof facetRows)[number]>(key: K) =>
     new Set(facetRows.map(row => row[key]).filter(value => value !== null));
   return {
@@ -127,7 +127,7 @@ async function listItems(filter: ItemListFilter, viewer: ItemViewer): Promise<It
 }
 
 async function getItem(id: number, viewer: ItemViewer): Promise<ItemDB> {
-  return inTransaction(connection => requireItem(connection, id, viewer), "readSnapshot");
+  return withReadSnapshot(dnd5ePool, connection => requireItem(connection, id, viewer));
 }
 
 async function requireItem(connection: PoolConnection, id: number, viewer: ItemViewer): Promise<ItemDB> {
@@ -137,7 +137,7 @@ async function requireItem(connection: PoolConnection, id: number, viewer: ItemV
 }
 
 async function getItemUsage(id: number, viewer: ItemViewer): Promise<RecordUsage> {
-  return inTransaction(async connection => fetchItemUsage(connection, await requireItem(connection, id, viewer), viewer), "readSnapshot");
+  return withReadSnapshot(dnd5ePool, async connection => fetchItemUsage(connection, await requireItem(connection, id, viewer), viewer));
 }
 
 export interface ItemMembersPage {
@@ -149,7 +149,7 @@ export interface ItemMembersPage {
 }
 
 async function getItemMembers(id: number, viewer: ItemViewer, page: ItemPage): Promise<ItemMembersPage> {
-  return inTransaction(async connection => {
+  return withReadSnapshot(dnd5ePool, async connection => {
     const item = await requireItem(connection, id, viewer);
     if (item.kind === "family") {
       return { relation: "specific", ...(await fetchFamilySpecifics(connection, id, viewer, page)), ...page };
@@ -160,7 +160,7 @@ async function getItemMembers(id: number, viewer: ItemViewer, page: ItemPage): P
     const contents = await fetchRelationMembers(connection, id, "pack_content", viewer, page);
     // A pack whose contents are all hidden reads like an item without contents.
     return { relation: contents.total > 0 ? "pack_content" : null, ...contents, ...page };
-  }, "readSnapshot");
+  });
 }
 
 /**
@@ -170,10 +170,7 @@ async function getItemMembers(id: number, viewer: ItemViewer, page: ItemPage): P
  */
 async function resolveItems(refs: ItemRef[], viewer: ItemViewer): Promise<Array<{ ref: ItemRef; row: ItemSummaryDB | null }>> {
   const keys = [...new Set(refs.map(ref => itemAliasKey(ref.name)))];
-  const { byName, byAlias } = await inTransaction(
-    connection => fetchItemsByNameOrAlias(connection, keys, viewer),
-    "readSnapshot",
-  );
+  const { byName, byAlias } = await withReadSnapshot(dnd5ePool, connection => fetchItemsByNameOrAlias(connection, keys, viewer));
   const only = (rows: ItemSummaryDB[]) => {
     const unique = [...new Map(rows.map(row => [row.id, row])).values()];
     return unique.length === 1 ? unique[0] : null;
@@ -186,31 +183,6 @@ async function resolveItems(refs: ItemRef[], viewer: ItemViewer): Promise<Array<
     if (named.length > 0) return { ref, row: only(named) };
     return { ref, row: only(byAlias.filter(match => match.key === key && inSource(match.row)).map(match => match.row)) };
   });
-}
-
-async function inTransaction<T>(
-  work: (connection: PoolConnection) => Promise<T>,
-  mode: "write" | "readCommitted" | "readSnapshot" = "write",
-): Promise<T> {
-  const connection = await dnd5ePool.getConnection();
-  try {
-    if (mode === "readSnapshot") {
-      // Pin every query in the response to one InnoDB read view, including alias lookups.
-      await connection.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
-      await connection.query("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY");
-    } else {
-      if (mode === "readCommitted") await connection.query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
-      await connection.beginTransaction();
-    }
-    const result = await work(connection);
-    await connection.commit();
-    return result;
-  } catch (error) {
-    await connection.rollback();
-    throw error;
-  } finally {
-    connection.release();
-  }
 }
 
 // ─── GM writes ────────────────────────────────────────────────────────────────
@@ -287,7 +259,7 @@ async function createItem(
     if (placement.campaignIds !== null) throw new ValidationError("A family or group is in every campaign.");
     if (input.baseItemId !== undefined) throw new ValidationError("Only concrete items can name a base item.");
   }
-  return withConflicts(() => inTransaction(async connection => {
+  return withConflicts(() => withTransaction(dnd5ePool, async connection => {
     if (derivedFromId !== undefined) await lockInScope(connection, derivedFromId, viewer);
     if (placement.campaignIds !== null) await checkCampaigns(connection, placement.campaignIds);
     if (input.baseItemId !== undefined) await checkBaseItem(connection, input.baseItemId);
@@ -320,7 +292,7 @@ async function writeItemNames(
   nameAfter: (official: RecordName | null) => RecordName | null,
   write: (connection: PoolConnection, repair: () => Promise<RenameResult | undefined>) => Promise<RenamedItem>,
 ): Promise<RenamedItem> {
-  return withConflicts(() => retryRename(() => inTransaction(async connection => {
+  return withConflicts(() => retryRename(() => withTransaction(dnd5ePool, async connection => {
     const before = await readItemNames(connection, id);
     const next = before && nameAfter(before.official);
     const repair: (() => Promise<RenameRepair>) | null = next ? await prepareRename(connection, "item", id, before.current, next) : null;
@@ -330,7 +302,7 @@ async function writeItemNames(
       throw new StaleRename("The item was renamed at the same time. Try again.");
     }
     return write(connection, async () => (await repair?.())?.counts);
-  }, "readCommitted")));
+  }, "READ COMMITTED")));
 }
 
 /**
@@ -382,7 +354,7 @@ async function updateItem(id: number, input: ItemInput, viewer: ItemViewer): Pro
 
 /** The upstream version of an imported item, as the PUT body takes it. 409 for homebrew. */
 async function getOfficialItem(id: number, viewer: ItemViewer): Promise<ItemInput> {
-  return inTransaction(async connection => {
+  return withTransaction(dnd5ePool, async connection => {
     const { locked } = await lockInScope(connection, id, viewer);
     if (!locked.official) throw new HttpError(409, "This item has no official version.");
     return locked.official.input;
@@ -412,7 +384,7 @@ async function resetItem(id: number, viewer: ItemViewer): Promise<RenamedItem> {
  * and listed for the read's campaign (every campaign for a library read, a family or a group).
  */
 async function duplicateItem(id: number, copy: ItemDuplicateInput, viewer: ItemViewer): Promise<ItemDB> {
-  return withConflicts(() => inTransaction(async connection => {
+  return withConflicts(() => withTransaction(dnd5ePool, async connection => {
     const { locked } = await lockInScope(connection, id, viewer);
     const current = await requireItem(connection, id, viewer);
     const source = copy.source ?? "homebrew";
@@ -443,7 +415,7 @@ async function duplicateItem(id: number, copy: ItemDuplicateInput, viewer: ItemV
  * specifics; an imported group becomes edited, so a re-import leaves its members alone.
  */
 async function setItemRelations(id: number, memberIds: number[], viewer: ItemViewer): Promise<ItemDB> {
-  return inTransaction(async connection => {
+  return withTransaction(dnd5ePool, async connection => {
     const { locked } = await lockInScope(connection, id, viewer);
     if (locked.kind === "concrete") throw new ValidationError("Only a family or a group has members.");
     const candidates = await lockMemberCandidates(connection, memberIds);
@@ -473,7 +445,7 @@ async function setItemVisibility(id: number, change: ItemVisibilityInput, viewer
   if (change.scope === "campaign" && viewer.campaignId === null) {
     throw new ValidationError("A campaign visibility change needs a campaignId.");
   }
-  return inTransaction(async connection => {
+  return withTransaction(dnd5ePool, async connection => {
     const { locked } = await lockInScope(connection, id, viewer);
     if (locked.availability === "listed") {
       if (change.scope !== "campaign" || change.hidden === null) {
@@ -494,7 +466,7 @@ async function setItemVisibility(id: number, change: ItemVisibilityInput, viewer
  * Null: the read's campaign no longer has the item.
  */
 async function setItemCampaigns(id: number, change: ItemCampaignsInput, viewer: ItemViewer): Promise<ItemDB | null> {
-  return inTransaction(async connection => {
+  return withTransaction(dnd5ePool, async connection => {
     const { locked, rows } = await lockInScope(connection, id, viewer);
     if (change.campaignIds === null) {
       // Each listed campaign's flag becomes its override; other campaigns follow the library default.
@@ -513,7 +485,7 @@ async function setItemCampaigns(id: number, change: ItemCampaignsInput, viewer: 
 
 // Soft deletion. Deleting a family also takes its generated specifics out of every read.
 async function deleteItem(id: number, viewer: ItemViewer): Promise<void> {
-  await inTransaction(async connection => {
+  await withTransaction(dnd5ePool, async connection => {
     await lockInScope(connection, id, viewer);
     await softDeleteItem(connection, id);
   });

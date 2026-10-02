@@ -2,6 +2,7 @@ import { randomInt } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { notifyPcSheetChanged } from "./pcSheetChanges.js";
 import type { PoolConnection } from "mysql2/promise";
+import { dnd5ePool, withReadSnapshot, withTransaction } from "src/db.js";
 import { ValidationError } from "src/api/HttpErrors.js";
 import type {
   PcAcquireEntity, PcBuild, PcBuildSave, PcClassId, PcFeatureId, PcInventoryRow, PcSheet, PcSheetCommand,
@@ -26,7 +27,7 @@ import {
 } from "./pcSheetModel.js";
 import { clampPcCurrentHp, normalizePcBuildOverrides, pcStatBlockFields } from "./pcStatBlock.js";
 import {
-  canRead, contextFor, inTransaction, inventoryViewer, lockSheet, notFound, readOnly, viewerFor,
+  canRead, contextFor, inventoryViewer, lockSheet, notFound, viewerFor,
   type LockedSheet, type PcSheetViewer, type SheetUser,
 } from "./pcSheetAccess.js";
 import { conflict, project, rejected } from "./pcSheetView.js";
@@ -39,13 +40,16 @@ import { BuildResolver } from "./pcBuildResolver.js";
 // core row (and a GM's campaign rows), the dnd5e.entities row, then the pc_sheets row, on one
 // connection, and recheck access under those locks. Successes and 409s project through `project`,
 // which leaves out catalog and spell links outside the viewer's campaign scope.
+// Writes run READ COMMITTED. The character lock serializes binding changes, including changes in
+// other campaigns. Read their current selection and snapshot without locking their campaign afterward.
 
 // ─── Read ─────────────────────────────────────────────────────────────────────
 
 /** The scoped sheet, from one consistent read. Never writes: a legacy PC projects its defaults. */
 async function getPcSheet(user: SheetUser, campaignId: number, entityId: number): Promise<PcSheet> {
   const viewer = await viewerFor(user, campaignId);
-  return readOnly(async connection => {
+  // One read view for the character, its sheet, gear and catalog links.
+  return withReadSnapshot(dnd5ePool, async connection => {
     if (!await canRead(connection, entityId, viewer)) throw notFound();
     const entity = await dnd5eModel.readEntity(connection, entityId);
     const inventory = await readInventory(connection, entityId, inventoryViewer(viewer));
@@ -66,7 +70,7 @@ async function getPcSheet(user: SheetUser, campaignId: number, entityId: number)
  */
 async function savePcBuild(user: SheetUser, campaignId: number, entityId: number, save: PcBuildSave): Promise<PcSheet> {
   const viewer = await viewerFor(user, campaignId);
-  const { sheet, changed } = await inTransaction(async connection => {
+  const { sheet, changed } = await withTransaction(dnd5ePool, async connection => {
     const locked = await lockSheet(connection, entityId, viewer, true);
     if (save.expectedRevision !== locked.row.buildRevision) {
       throw await conflict(connection, locked, viewer, "stale", "The character has changed.", "build");
@@ -84,7 +88,7 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
     let state = { build: resolved, entity: acquireEntity({ ...currentDomain, ...patch }) };
     for (const [index, request] of (save.acquire ?? []).entries()) state = await resolver.acquire(state, request, `acquire.${index}`);
     return storeBuild(connection, entityId, viewer, locked, state.build, save.acquire?.length ? { ...patch, ...state.entity } : patch);
-  });
+  }, "READ COMMITTED");
   if (changed) notifyPcSheetChanged(entityId);
   return sheet;
 }
@@ -206,7 +210,7 @@ async function refreshOrigin(
   user: SheetUser, campaignId: number, entityId: number, command: Extract<PcSheetCommand, { kind: "refreshOrigin" }>,
 ): Promise<PcSheet> {
   const viewer = await viewerFor(user, campaignId);
-  const { sheet, changed, issues } = await inTransaction(async connection => {
+  const { sheet, changed, issues } = await withTransaction(dnd5ePool, async connection => {
     const locked = await lockSheet(connection, entityId, viewer, true);
     const { build, buildRevision } = locked.row;
     const entity = dnd5eEntityDbToDomain(locked.entity);
@@ -232,7 +236,7 @@ async function refreshOrigin(
       }, "");
     }
     return { ...await storeBuild(connection, entityId, viewer, locked, state.build, command.keys?.length ? state.entity : {}), issues: fitted?.issues };
-  });
+  }, "READ COMMITTED");
   if (changed) notifyPcSheetChanged(entityId);
   return issues?.length ? { ...sheet, refreshIssues: issues } : sheet;
 }
@@ -245,7 +249,7 @@ async function refreshOrigin(
 async function runPcSheetCommand(user: SheetUser, campaignId: number, entityId: number, command: PcSheetCommand): Promise<PcSheet> {
   if (command.kind === "refreshOrigin") return refreshOrigin(user, campaignId, entityId, command);
   const viewer = await viewerFor(user, campaignId);
-  const { sheet, changed } = await inTransaction(async connection => {
+  const { sheet, changed } = await withTransaction(dnd5ePool, async connection => {
     const locked = await lockSheet(connection, entityId, viewer, false);
     const asOf = Date.now();
     const { items, stack } = withCustomAttunement(locked.inventory.items, command);
@@ -301,7 +305,7 @@ async function runPcSheetCommand(user: SheetUser, campaignId: number, entityId: 
     inventory ??= await projectInventory(connection, locked.inventory.items, locked.inventory.revision, inventoryViewer(viewer));
     const anyChange = change.items !== undefined || change.play !== undefined || change.currentHp !== undefined;
     return { sheet: await project(connection, viewer, entity, row, currentHp, inventory, locked.context), changed: anyChange };
-  });
+  }, "READ COMMITTED");
   if (changed) notifyPcSheetChanged(entityId);
   return sheet;
 }
