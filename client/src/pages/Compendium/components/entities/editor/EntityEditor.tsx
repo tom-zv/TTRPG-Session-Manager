@@ -78,10 +78,7 @@ type AcknowledgedStatWrite = {
  * A server 400 with field issues, kept with the slot so the editor mounted when it arrives (not
  * necessarily the one that sent the save) lists them. They apply while the draft is still `state`.
  */
-type ServerRejection = RecordRejection<EntityDraftState, EntityWriteIssue> & {
-  /** The first issue's editor, opened when the rejection arrives. */
-  openId: string | null;
-};
+type ServerRejection = RecordRejection<EntityDraftState, EntityWriteIssue>;
 
 export type EntitySaveProgress = {
   pending: boolean;
@@ -227,7 +224,7 @@ export const EntityEditor = forwardRef<EntityEditorHandle, EntityEditorProps>(fu
     placeIssues,
     focusIssue,
     savingMessage: "The entity is being saved.",
-    discardName: draft => draft.name || entity.name,
+    discardFallback: state.target === "new" ? "the new entity" : entity.name,
     onCancel,
   });
   const sheetEntity = useMemo(() => toSheetEntity(entity, write), [entity, write]);
@@ -293,8 +290,8 @@ export const EntityEditor = forwardRef<EntityEditorHandle, EntityEditorProps>(fu
       onSaved(saved, renamed);
     } catch (error) {
       if (error instanceof WriteValidationError) {
-        const { state: rejected, openId } = rejectSave(error.issues);
-        onSaveProgress({ pending: false, error: error.message, acknowledged: earlier, rejected: { issues: error.issues, state: rejected, openId } });
+        const rejected = rejectSave(error.issues);
+        onSaveProgress({ pending: false, error: error.message, acknowledged: earlier, rejected: { issues: error.issues, state: rejected } });
       } else {
         onSaveProgress({ pending: false, error: (error as Error).message, acknowledged: earlier });
       }

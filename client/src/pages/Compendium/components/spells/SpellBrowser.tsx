@@ -73,8 +73,9 @@ type SpellBrowserProps = {
 };
 
 /**
- * The one draft the browser keeps (see `useDraftSlot`): it also survives the tab being hidden. The
- * browser is not remounted per account, so the slot names its owner.
+ * The one draft the browser keeps (see `useDraftSlot`): it also survives the tab being hidden. A
+ * new account remounts the browser (`CampaignSelectionProvider` is keyed by user id), but the same
+ * account can gain or lose GM rights while it stays mounted, so the slot names its owner by both.
  */
 type SpellDraftSlot = DraftSlot<SpellDraftState, SpellSaveProgress> & {
   /** The stored spell under the draft, or a homebrew shell (id 0) for a new one. */
@@ -123,6 +124,7 @@ export const SpellBrowser: React.FC<SpellBrowserProps> = ({ isActive, selectedId
       };
     },
   });
+  // The spell writes' scope (`mutationScope`) needs these; the slot's own copies stay private to `useDraftSlot`.
   const mounted = useRef(false);
   useLayoutEffect(() => {
     mounted.current = true;

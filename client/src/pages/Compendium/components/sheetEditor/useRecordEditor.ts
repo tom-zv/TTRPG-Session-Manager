@@ -42,7 +42,7 @@ export type IssueFocusTools<Draft> = Pick<OpenEditor, "focusLive" | "requestLive
   draft: Draft;
 };
 
-type RecordEditorOptions<Draft, Modes, State extends SheetDraftState<Draft, Modes>, I extends Issue> = {
+type RecordEditorOptions<Draft extends { name?: string }, Modes, State extends SheetDraftState<Draft, Modes>, I extends Issue> = {
   /** The draft, owned by the browser's draft slot so it outlives this editor. */
   state: State;
   onChange: (state: State) => void;
@@ -67,8 +67,11 @@ type RecordEditorOptions<Draft, Modes, State extends SheetDraftState<Draft, Mode
   focusIssue: (targetId: string, exactId: string, tools: IssueFocusTools<Draft>) => void;
   /** What a commit reports while a save is in flight. */
   savingMessage: string;
-  /** Who the discard prompt names, from the draft as the sheet reads it. */
-  discardName: (draft: Draft) => string;
+  /**
+   * What the discard prompt calls the record when its draft has no name: the saved name, or for a
+   * new record "the new item". It names the record by the draft's trimmed name otherwise.
+   */
+  discardFallback: string;
   /** Leave edit mode without saving (after the prompt when there are changes). */
   onCancel: () => void;
 };
@@ -96,7 +99,7 @@ export type RecordToolbarProps = {
   keepRef: RefObject<HTMLButtonElement | null>;
 };
 
-export type RecordEditor<Draft, Modes, State, I extends Issue> = {
+export type RecordEditor<Draft extends { name?: string }, Modes, State, I extends Issue> = {
   /** The draft as of the last dispatch, before React re-renders. */
   latestRef: RefObject<State>;
   /** Applies an action; returns the problem text when the record type refuses a commit. */
@@ -121,9 +124,9 @@ export type RecordEditor<Draft, Modes, State, I extends Issue> = {
   clearClientIssues: () => void;
   /**
    * A server 400 for the latest draft: in `targets` opens the first issue's editor now (the slot's
-   * buffer carries it to another mount). Returns the rejected draft and that editor's id.
+   * buffer carries it to another mount). Returns the rejected draft.
    */
-  rejectSave: (issues: readonly I[]) => { state: State; openId: string | null };
+  rejectSave: (issues: readonly I[]) => State;
   toolbar: RecordToolbarProps;
   /** The edit mode's keys, for the element that wraps the toolbar and the sheet. */
   onKeyDown: (event: KeyboardEvent<HTMLElement>) => void;
@@ -136,9 +139,9 @@ const storedDraft = <Draft>(state: { draft: Draft }): Draft => state.draft;
  * dispatch, the open editor, live text, client and server issues with their jumps, the discard
  * prompt, Undo and Redo, and the toolbar. The record type keeps its validation, save and sheet.
  */
-export const useRecordEditor = <Draft, Modes, State extends SheetDraftState<Draft, Modes>, I extends Issue>({
+export const useRecordEditor = <Draft extends { name?: string }, Modes, State extends SheetDraftState<Draft, Modes>, I extends Issue>({
   state, onChange, saveProgress, buffer, ref, viewer, isNew, reduce, draftOf = storedDraft, validate, placeIssues, focusIssue,
-  savingMessage, discardName, onCancel,
+  savingMessage, discardFallback, onCancel,
 }: RecordEditorOptions<Draft, Modes, State, I>): RecordEditor<Draft, Modes, State, I> => {
   // Save and the history buttons first settle the open editor, whose commit has to be visible to
   // them in the same click. The slot can also change without a dispatch here: an acknowledged write
@@ -267,7 +270,7 @@ export const useRecordEditor = <Draft, Modes, State extends SheetDraftState<Draf
     const current = latestRef.current;
     const first = firstTarget(rejected, draftOf(current), "targets");
     if (first !== null && presentation === "targets" && !focusLive(first.focusId ?? first.targetId)) switchTo(first.targetId);
-    return { state: current, openId: first?.targetId ?? null };
+    return current;
   };
 
   const { step, undoRef, redoRef } = useSheetHistory({ saving, settle, apply: type => dispatch({ type }) });
@@ -306,7 +309,7 @@ export const useRecordEditor = <Draft, Modes, State extends SheetDraftState<Draf
       redoRef,
       onCancel: cancel,
       cancelRef,
-      confirmDiscard: confirming ? { name: discardName(draft), onDiscard: onCancel, onKeep: dismissConfirm } : null,
+      confirmDiscard: confirming ? { name: draft.name?.trim() || discardFallback, onDiscard: onCancel, onKeep: dismissConfirm } : null,
       keepRef,
     },
     onKeyDown: event => handleSheetEditorKeyDown(event, {

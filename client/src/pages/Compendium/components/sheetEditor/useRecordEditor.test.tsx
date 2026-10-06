@@ -20,10 +20,10 @@ const placement = {
 const state: SheetDraftState<Draft, Modes> = createSheetDraftState<Draft, Modes>({ draft: { name: "Mara" }, modes: {} });
 
 /** The hook as an editor mounts it, with the sheet's reducers and a viewer that needs nothing. */
-const mount = () => {
+const mount = (current: SheetDraftState<Draft, Modes> = state, discardFallback = "Mara") => {
   const buffer = createEditorBuffer();
   return renderHook(() => useRecordEditor<Draft, Modes, SheetDraftState<Draft, Modes>, Issue>({
-    state,
+    state: current,
     onChange: () => undefined,
     saveProgress: { pending: false, error: null },
     buffer,
@@ -35,7 +35,7 @@ const mount = () => {
     placeIssues: (issues, draft) => placeIssues(issues, draft, placement) as PlacedIssue[],
     focusIssue: () => undefined,
     savingMessage: "Saving.",
-    discardName: draft => draft.name,
+    discardFallback,
     onCancel: () => undefined,
   }));
 };
@@ -68,6 +68,30 @@ describe("a server rejection in the targets presentation", () => {
     expect(result.current.edit.activeId).toBeNull();
   });
 
+  test("with no control to focus, the first issue's editor opens at once and the rejected draft comes back", () => {
+    const { result } = mount();
+    let saved: SheetDraftState<Draft, Modes> | undefined;
+    act(() => {
+      saved = result.current.rejectSave([
+        { path: "none", message: "Has no editor." },
+        { path: "a.b", message: "Bad." },
+        { path: "c.d", message: "Bad." },
+      ]);
+    });
+    // The slot has not carried the rejection back yet, so only this switch can have opened it.
+    expect(result.current.edit.activeId).toBe("editor:a.b");
+    expect(saved).toBe(state);
+  });
+
+  test("in the live presentation the rejection opens nothing here: the field is focused when it arrives", () => {
+    installMatchMedia(1280, { pointer: "fine" });
+    const { result } = mount();
+    act(() => {
+      result.current.rejectSave([{ path: "a.b", message: "Bad." }]);
+    });
+    expect(result.current.edit.activeId).toBeNull();
+  });
+
   test("an issue without a focus id focuses the control of its target id", () => {
     const { result } = mount();
     const control = registerControl(result, "editor:a.plain");
@@ -76,5 +100,29 @@ describe("a server rejection in the targets presentation", () => {
     });
     expect(control).toHaveFocus();
     expect(result.current.edit.activeId).toBeNull();
+  });
+});
+
+describe("the discard prompt", () => {
+  const changed = (name: string): SheetDraftState<Draft, Modes> => ({ ...state, draft: { name }, dirty: true });
+  const asked = (current: SheetDraftState<Draft, Modes>, fallback: string) => {
+    const { result } = mount(current, fallback);
+    act(() => {
+      result.current.toolbar.onCancel();
+    });
+    return result.current.toolbar.confirmDiscard?.name;
+  };
+
+  test("names the record by its trimmed draft name", () => {
+    expect(asked(changed("  Mara the Bold  "), "Mara")).toBe("Mara the Bold");
+  });
+
+  test("an empty or blank name falls back to the saved name, or to the new record's phrase", () => {
+    expect(asked(changed(""), "Mara")).toBe("Mara");
+    expect(asked(changed("   "), "the new spell")).toBe("the new spell");
+  });
+
+  test("asks only while there are changes", () => {
+    expect(asked(state, "Mara")).toBeUndefined();
   });
 });

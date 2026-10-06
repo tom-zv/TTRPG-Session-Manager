@@ -170,7 +170,7 @@ export const SpellEditor = forwardRef<SpellEditorHandle, SpellEditorProps>(funct
     placeIssues,
     focusIssue,
     savingMessage: "The spell is being saved.",
-    discardName: draft => draft.name.trim() || (isNew ? "the new spell" : record.name),
+    discardFallback: isNew ? "the new spell" : record.name,
     onCancel,
   });
   const sheetSpell = useMemo(() => toSheetSpell(record, state.draft), [record, state.draft]);
@@ -211,7 +211,7 @@ export const SpellEditor = forwardRef<SpellEditorHandle, SpellEditorProps>(funct
       }
     } catch (error) {
       if (error instanceof WriteValidationError) {
-        const { state: rejected } = rejectSave(error.issues);
+        const rejected = rejectSave(error.issues);
         onSaveProgress({ pending: false, error: error.message, rejected: { issues: error.issues, state: rejected } });
       } else {
         onSaveProgress({ pending: false, error: (error as Error).message });

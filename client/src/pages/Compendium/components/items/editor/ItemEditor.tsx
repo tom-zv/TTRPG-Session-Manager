@@ -152,7 +152,7 @@ export const ItemEditor = forwardRef<ItemEditorHandle, ItemEditorProps>(function
     placeIssues,
     focusIssue,
     savingMessage: "The item is being saved.",
-    discardName: draft => draft.name.trim() || (isNew ? "the new item" : record.name),
+    discardFallback: isNew ? "the new item" : record.name,
     onCancel,
   });
   const api = useMemo<ItemEditApi>(
@@ -183,7 +183,7 @@ export const ItemEditor = forwardRef<ItemEditorHandle, ItemEditorProps>(function
       }
     } catch (error) {
       if (error instanceof WriteValidationError) {
-        const { state: rejected } = rejectSave(error.issues);
+        const rejected = rejectSave(error.issues);
         onSaveProgress({ pending: false, error: error.message, rejected: { issues: error.issues, state: rejected } });
       } else {
         onSaveProgress({ pending: false, error: (error as Error).message });
