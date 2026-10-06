@@ -239,18 +239,16 @@ export const EntityEditor = forwardRef<EntityEditorHandle, EntityEditorProps>(fu
     const current = latestRef.current;
     // A pending edit that was valid is in the draft now; an unchanged template has nothing to send.
     if (!current.dirty && current.target !== "new") return;
-    const { acknowledged: earlier } = saveProgress;
-    onSaveProgress({ pending: true, error: null, acknowledged: earlier });
-    setSavingLocally(true);
     const draft = getEntityDraftWrite(current);
     const checked = validateDraft(current);
     if (!checked.ok) {
-      onSaveProgress({ pending: false, error: null, acknowledged: earlier });
-      setSavingLocally(false);
       showClientIssues(checked.issues, draft);
       return;
     }
     clearClientIssues();
+    const { acknowledged: earlier } = saveProgress;
+    onSaveProgress({ pending: true, error: null, acknowledged: earlier });
+    setSavingLocally(true);
     try {
       if (checked.create) {
         const { entity: created } = await create.mutateAsync({
@@ -295,7 +293,6 @@ export const EntityEditor = forwardRef<EntityEditorHandle, EntityEditorProps>(fu
       onSaved(saved, renamed);
     } catch (error) {
       if (error instanceof WriteValidationError) {
-        // The editor of the first issue opens at once in `targets`, without trying a live control first.
         const { state: rejected, openId } = rejectSave(error.issues);
         onSaveProgress({ pending: false, error: error.message, acknowledged: earlier, rejected: { issues: error.issues, state: rejected, openId } });
       } else {

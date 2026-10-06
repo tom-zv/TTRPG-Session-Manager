@@ -65,11 +65,6 @@ type RecordEditorOptions<Draft, Modes, State extends SheetDraftState<Draft, Mode
    * (`jumpToEditor`). `exactId` is the issue's field, `targetId` its editor.
    */
   focusIssue: (targetId: string, exactId: string, tools: IssueFocusTools<Draft>) => void;
-  /**
-   * A server rejection in `targets` opens the first issue's editor, unless the control with this id
-   * takes focus (one drawn the same in both presentations). Without it the editor always opens.
-   */
-  rejectionFocusId?: (first: IssueJump) => string;
   /** What a commit reports while a save is in flight. */
   savingMessage: string;
   /** Who the discard prompt names, from the draft as the sheet reads it. */
@@ -143,7 +138,7 @@ const storedDraft = <Draft>(state: { draft: Draft }): Draft => state.draft;
  */
 export const useRecordEditor = <Draft, Modes, State extends SheetDraftState<Draft, Modes>, I extends Issue>({
   state, onChange, saveProgress, buffer, ref, viewer, isNew, reduce, draftOf = storedDraft, validate, placeIssues, focusIssue,
-  rejectionFocusId, savingMessage, discardName, onCancel,
+  savingMessage, discardName, onCancel,
 }: RecordEditorOptions<Draft, Modes, State, I>): RecordEditor<Draft, Modes, State, I> => {
   // Save and the history buttons first settle the open editor, whose commit has to be visible to
   // them in the same click. The slot can also change without a dispatch here: an acknowledged write
@@ -267,10 +262,11 @@ export const useRecordEditor = <Draft, Modes, State extends SheetDraftState<Draf
     // This editor may have unmounted (Back, Resume, a breakpoint) while the save was in flight. The
     // slot carries the issues to whichever editor is mounted now, and the buffer the editor to open;
     // no editor is open during a save, so there is nothing to commit first. A live sheet focuses the
-    // field instead, when the rejection reaches the mounted editor.
+    // field instead, when the rejection reaches the mounted editor. A control drawn the same in both
+    // presentations (a spell chip, an entry's text) takes focus first, as it does in either one.
     const current = latestRef.current;
     const first = firstTarget(rejected, draftOf(current), "targets");
-    if (first !== null && presentation === "targets" && !(rejectionFocusId && focusLive(rejectionFocusId(first)))) switchTo(first.targetId);
+    if (first !== null && presentation === "targets" && !focusLive(first.focusId ?? first.targetId)) switchTo(first.targetId);
     return { state: current, openId: first?.targetId ?? null };
   };
 

@@ -423,6 +423,52 @@ describe("validation", () => {
   });
 });
 
+describe("the order of a save", () => {
+  test("a save the validator refuses leaves the last save's answer alone: it is never marked as pending first", async () => {
+    const user = userEvent.setup();
+    serveCatalog([legacy]);
+    server.use(http.put("/api/dnd5e/entities/:id", () => apiError(503, "Server down")));
+    render(`/compendium?entity=${legacy.templateId}`);
+    await startEditing(user, "Ogre");
+    // Fix the stored trait name, so the first Save passes the validator and fails at the server.
+    await user.click(details().getByRole("button", { name: /^Edit Name of x{70}, Traits$/ }));
+    await replaceText(user, details().getByRole("textbox", { name: /^Name of x{70}, Traits$/ }), "Short");
+    await user.click(toolbar().getByRole("button", { name: "Save" }));
+    expect(await details().findByRole("alert")).toHaveTextContent("Server down");
+
+    // Undo brings the stored (too long) name back and a new edit makes the draft a change again;
+    // this Save is refused by the validator before it reaches the save state or the server.
+    await user.click(toolbar().getByRole("button", { name: "Undo" }));
+    await setAc(user, 12, 13);
+    await user.click(toolbar().getByRole("button", { name: "Save" }));
+    expect(await details().findByRole("list", { name: "Issues" })).toBeVisible();
+    expect(details().getByRole("alert")).toHaveTextContent("Server down");
+  });
+});
+
+describe("a server rejection on a control both presentations draw", () => {
+  test("a 400 on an entry's text focuses that text and opens no editor of its own: Escape closes the narrow reader", async () => {
+    installMatchMedia(800);
+    const user = userEvent.setup();
+    const requests = serveCatalog([goblin], { rejectPut: [{ path: "actions.0.description", message: "Must not be empty." }] });
+    render(`/compendium?entity=${goblin.templateId}`);
+    const reader = () => within(screen.getByRole("dialog", { name: "Goblin" }));
+    await within(await screen.findByRole("dialog", { name: "Goblin" })).findByRole("article", { name: "Goblin" });
+    await user.click(reader().getByRole("button", { name: "Actions for Goblin" }));
+    await user.click(screen.getByRole("menuitem", { name: "Edit" }));
+    await user.click(reader().getByRole("button", { name: "Edit Armor Class, 12" }));
+    await user.keyboard("13{Enter}");
+    await user.click(reader().getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(requests.puts).toHaveLength(1));
+    expect(await reader().findByRole("alert")).toHaveTextContent("Invalid entity data.");
+    await waitFor(() => expect(reader().getByRole("textbox", { name: "Text of Scimitar, Actions" })).toHaveFocus());
+    // No editor is open, so Escape is not taken to close one: it reaches the reader.
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Goblin" })).not.toBeInTheDocument());
+  });
+});
+
 describe("the narrow reader", () => {
   test("closing the dialog leaves edit mode with the draft in the unsaved bar; New entity opens its draft in the dialog", async () => {
     installMatchMedia(800);

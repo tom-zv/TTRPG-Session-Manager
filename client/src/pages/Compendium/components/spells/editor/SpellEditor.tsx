@@ -169,8 +169,6 @@ export const SpellEditor = forwardRef<SpellEditorHandle, SpellEditorProps>(funct
     validate: validateState,
     placeIssues,
     focusIssue,
-    // A control drawn the same in both presentations (the description) takes focus.
-    rejectionFocusId: first => first.focusId ?? first.targetId,
     savingMessage: "The spell is being saved.",
     discardName: draft => draft.name.trim() || (isNew ? "the new spell" : record.name),
     onCancel,

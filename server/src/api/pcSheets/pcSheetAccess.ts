@@ -1,5 +1,5 @@
 import { projectPcAuthority } from "src/services/encounters/dnd5e/pcEncounterAuthority.js";
-import type { PoolConnection, RowDataPacket } from "mysql2/promise";
+import type { PoolConnection } from "mysql2/promise";
 import { dnd5ePool, withReadSnapshot } from "src/db.js";
 import { NotFoundError } from "src/api/HttpErrors.js";
 import campaignService from "src/api/campaigns/campaignService.js";
@@ -11,7 +11,7 @@ import { isInScope, lockEntityScope } from "../compendium/entities/entityScope.j
 import dnd5eModel from "../compendium/entities/dnd5e/dnd5eEntityModel.js";
 import type { DnD5eEntityDB } from "../compendium/entities/dnd5e/types.js";
 import { lockInventoryForWrite, type LockedInventory } from "../compendium/entities/dnd5e/dnd5eInventoryModel.js";
-import { hasSheetScope, lockPcSheetRow, readPcCurrentHp, type PcSheetRow } from "./pcSheetModel.js";
+import { hasSheetScope, lockCoreEntity, lockPcSheetRow, readPcCurrentHp, type PcSheetRow } from "./pcSheetModel.js";
 
 /** Who asks, in which campaign. */
 export interface PcSheetViewer {
@@ -103,8 +103,7 @@ export async function lockSheet(connection: PoolConnection, entityId: number, vi
     const scope = await lockEntityScope(connection, entityId);
     if (!scope || !isInScope(scope, { isGm: true, campaignId: viewer.campaignId })) throw notFound();
   } else {
-    const [core] = await connection.execute<RowDataPacket[]>("SELECT id FROM core.entities WHERE id = ? FOR UPDATE", [entityId]);
-    if (core.length === 0) throw notFound();
+    if (!await lockCoreEntity(connection, entityId)) throw notFound();
   }
   const inventory = await lockInventoryForWrite(connection, entityId, inventoryViewer(viewer));
   if (!inventory) throw notFound();

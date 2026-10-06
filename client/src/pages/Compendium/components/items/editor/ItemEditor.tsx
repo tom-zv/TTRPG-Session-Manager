@@ -151,8 +151,6 @@ export const ItemEditor = forwardRef<ItemEditorHandle, ItemEditorProps>(function
     validate,
     placeIssues,
     focusIssue,
-    // A control drawn the same in both presentations (a spell chip, the description) takes focus.
-    rejectionFocusId: first => first.targetId,
     savingMessage: "The item is being saved.",
     discardName: draft => draft.name.trim() || (isNew ? "the new item" : record.name),
     onCancel,
