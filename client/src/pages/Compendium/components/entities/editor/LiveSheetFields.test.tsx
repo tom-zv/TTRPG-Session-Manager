@@ -164,15 +164,14 @@ describe("live presentation (a mouse on a wide pane)", () => {
     const sheet = await startEditing(user, "Goblin");
     const save = sheet.getByRole("textbox", { name: "Dexterity saving throw" });
     const marker = () => sheet.getByRole("button", { name: /^Dexterity save, / });
-    const savesLine = () => sheet.getByText("Saving Throws").nextElementSibling;
-
     expect(save).toHaveValue("+2");
     expect(marker()).toHaveAccessibleName("Dexterity save, not proficient. Change to proficient");
 
     await retype(user, save, "+4");
     await user.keyboard("{Enter}");
     expect(marker()).toHaveAccessibleName("Dexterity save, proficient. Change to expertise");
-    expect(savesLine()).toHaveTextContent("Dex +4");
+    expect(save).toHaveValue("+4");
+    expect(sheet.queryByText(/Saving Throws/)).not.toBeInTheDocument();
 
     await user.click(marker());
     expect(save).toHaveValue("+6");
@@ -184,7 +183,6 @@ describe("live presentation (a mouse on a wide pane)", () => {
     await user.click(toolbar().getByRole("button", { name: "Undo" }));
     expect(save).toHaveValue("+2");
     expect(marker()).toHaveAccessibleName("Dexterity save, not proficient. Change to proficient");
-    expect(savesLine()).not.toHaveTextContent("Dex");
   });
 
   // With suggestions (a datalist) the fields are comboboxes.

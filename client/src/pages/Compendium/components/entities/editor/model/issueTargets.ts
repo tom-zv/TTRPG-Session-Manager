@@ -16,7 +16,7 @@ const FIELD_TARGETS: Record<string, string> = {
 };
 
 const OWN_TARGETS = new Set([
-  "name", "ac", "hp", "cr", "imageUrl", "speeds", "saves", "skills", "senses", "languages",
+  "name", "ac", "hp", "cr", "imageUrl", "speeds", "skills", "senses", "languages",
   "resistances", "immunities", "vulnerabilities", "conditionImmunities",
   "legendaryActionCount", "legendaryHeader",
 ]);
@@ -68,6 +68,7 @@ export const issueTargetId = (path: string): string | null => {
   }
   if (field === "spellcasting") return spellcastingTarget(path, false);
   if (field === "abilityScores") return second && second in ABILITY_FULL_NAMES ? `abilityScores.${second}` : null;
+  if (field === "saves") return !second || Object.hasOwn(ABILITY_FULL_NAMES, second) ? `saves.${second ?? "str"}` : "saves";
   return FIELD_TARGETS[field] ?? (OWN_TARGETS.has(field) ? field : null);
 };
 
