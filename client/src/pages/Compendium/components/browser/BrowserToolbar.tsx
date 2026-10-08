@@ -75,7 +75,7 @@ export const BrowserToolbar: React.FC<BrowserToolbarProps> = ({
             {activeCount > 0 && (
               <span className={styles.trayCount}>
                 {activeCount}
-                <span className={styles.visuallyHidden}> active</span>
+                <span className="visually-hidden"> active</span>
               </span>
             )}
           </button>

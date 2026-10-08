@@ -102,4 +102,3 @@ export function collectSpellFilterOptions(spells: readonly SpellSummary[]) {
 
 export const formatSpellLevelShort = (level: number): string => (level === 0 ? "Cantrip" : String(level));
 
-export const capitalize = (value: string): string => value.charAt(0).toUpperCase() + value.slice(1);

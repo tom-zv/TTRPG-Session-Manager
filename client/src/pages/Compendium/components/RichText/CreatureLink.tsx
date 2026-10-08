@@ -3,8 +3,9 @@ import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-quer
 import type { DnD5eEntityDetails, DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.js";
 import DnD5eEntityApi from "src/pages/EncounterManager/api/dnd5e/entities/dnd5eEntityApi.js";
 import {
-  ABILITY_KEYS, ABILITY_LABELS, calcMod, capitalize, formatCreatureSummary, formatHp, formatSignedNumber, formatSpeeds, titleCase,
+  ABILITY_KEYS, ABILITY_LABELS, calcMod, formatCreatureSummary, formatHp, formatSignedNumber, formatSpeeds, titleCase,
 } from "src/pages/EncounterManager/components/dnd5e/Shared/DnD5eEntityCard/DnD5eEntityCard.utils.js";
+import { capitalize } from "src/utils/text.js";
 import { entityTemplateQuery } from "src/pages/EncounterManager/services/dnd5e/entityTemplateLoader.js";
 import { ENTITY_CATALOG_KEYS } from "../../api/query/entityCatalogKeys.js";
 import type { ItemViewer } from "../../api/query/itemKeys.js";

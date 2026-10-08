@@ -76,7 +76,7 @@ export const FormField: React.FC<FormFieldProps> = ({
 
   return (
     <div className={joinClassNames(styles.field, className)}>
-      <label className={joinClassNames(styles.label, hideLabel ? styles.labelHidden : undefined)} htmlFor={labelControlId}>
+      <label className={joinClassNames(styles.label, hideLabel ? "visually-hidden" : undefined)} htmlFor={labelControlId}>
         {label}
       </label>
       {enhancedChildren}

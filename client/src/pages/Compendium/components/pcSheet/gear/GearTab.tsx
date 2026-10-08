@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { FiCheck, FiEye, FiMinus, FiPlus, FiSearch, FiX } from "react-icons/fi";
 import type { ItemCategory, ItemRarity } from "shared/domain/dnd5e/item.js";
 import { INVENTORY_LIMITS } from "shared/domain/encounters/dnd5e/inventory.js";
+import { parseChargeCap } from "./parseChargeCap.js";
 import type { PcAttack, PcCalculatedSheet, PcInventoryRow, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import { Button } from "src/components/Button/Button.js";
 import { InventoryConflictError } from "../../../api/inventoryApi.js";
@@ -73,16 +74,6 @@ function inventoryErrorMessage(error: unknown): string {
     return "Inventory changed elsewhere. Review the updated list and try again.";
   }
   return error instanceof Error ? error.message : "Could not save inventory.";
-}
-
-function parseChargeCap(text: string): number | undefined | { error: string } {
-  const trimmed = text.trim();
-  if (!trimmed) return undefined;
-  const value = Number(trimmed);
-  if (!Number.isSafeInteger(value) || value < 1 || value > INVENTORY_LIMITS.charges) {
-    return { error: `Max charges must be a whole number from 1 to ${INVENTORY_LIMITS.charges}.` };
-  }
-  return value;
 }
 
 /** A linked row's name as the catalog `ItemLink` (with its preview) when the viewer can see the item. */

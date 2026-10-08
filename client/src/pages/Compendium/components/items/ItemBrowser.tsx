@@ -47,7 +47,8 @@ import {
   type ItemSaveProgress,
 } from "./editor/ItemEditor.js";
 import { blankItemDraft, itemToDraft } from "./editor/model/itemDraft.js";
-import { KIND_LABELS, capitalize, formatItemLink, withEffectsInWords } from "./itemFormat.js";
+import { capitalize } from "src/utils/text.js";
+import { KIND_LABELS, formatItemLink, withEffectsInWords } from "./itemFormat.js";
 import browserStyles from "../browser/Browser.module.css";
 import { CreateButton } from "src/components/CreateButton/CreateButton.js";
 import { Badge } from "src/components/Badge/Badge.js";

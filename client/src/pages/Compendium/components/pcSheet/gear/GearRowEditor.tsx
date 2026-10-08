@@ -7,6 +7,7 @@ import {
 } from "shared/domain/dnd5e/item.js";
 import { INVENTORY_LIMITS, type DnD5eInventoryItem } from "shared/domain/encounters/dnd5e/inventory.js";
 import type { PcInventoryRow } from "shared/DTO/pcSheets/types.js";
+import { parseChargeCap } from "./parseChargeCap.js";
 import { Button } from "src/components/Button/Button.js";
 import { modalContainer } from "src/components/Popover/modalContainer.js";
 import { Popover } from "src/components/Popover/Popover.js";
@@ -23,16 +24,6 @@ type InvalidField = "name" | "quantity" | "chargeCap";
 
 const oneLine = (text: string): string => text.replace(/\s*\n\s*/g, " ");
 
-
-function parseChargeCap(text: string): number | undefined | { error: string } {
-  const trimmed = text.trim();
-  if (!trimmed) return undefined;
-  const value = Number(trimmed);
-  if (!Number.isSafeInteger(value) || value < 1 || value > INVENTORY_LIMITS.charges) {
-    return { error: `Max charges must be a whole number from 1 to ${INVENTORY_LIMITS.charges}.` };
-  }
-  return value;
-}
 
 /**
  * Auto-sizing inline live input modeled on Compendium entity editing (`LiveFields.module.css`):

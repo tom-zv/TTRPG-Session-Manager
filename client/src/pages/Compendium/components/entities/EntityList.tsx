@@ -5,6 +5,7 @@ import browserStyles from "../browser/Browser.module.css";
 import { Badge } from "src/components/Badge/Badge.js";
 import { SourceBadge } from "./SourceBadge.js";
 import styles from "./Entities.module.css";
+import { capitalize } from "src/utils/text.js";
 
 type EntityListProps = {
   entities: DnD5eEntitySummary[];
@@ -19,7 +20,6 @@ type EntityListProps = {
 
 const ROLE_LABELS: Record<DnD5eEntitySummary["role"], string> = { pc: "PC", npc: "NPC", creature: "Creature" };
 
-const capitalize = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
 
 const entityId = (entity: DnD5eEntitySummary) => entity.templateId;
 

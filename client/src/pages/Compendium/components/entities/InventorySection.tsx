@@ -280,7 +280,7 @@ const InventoryEditor: React.FC<InventoryEditorProps> = ({ entityId, scope, inve
         const lower = label.toLowerCase();
         return (
           <fieldset key={row.key} className={styles.inventoryRow}>
-            <legend className={styles.visuallyHidden}>{label}</legend>
+            <legend className="visually-hidden">{label}</legend>
             <input
               ref={row.key === items.length ? firstBlankName : undefined}
               aria-label={`${label} name`}

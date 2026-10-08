@@ -412,15 +412,6 @@
   margin-top: 0.5rem;
 }
 
-.visuallyHidden {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-
 /* Inventory: a manual list after the stat block, on PCs and featured NPCs. It folds like Traits
    and actions (.sheetMore). */
 .inventory {

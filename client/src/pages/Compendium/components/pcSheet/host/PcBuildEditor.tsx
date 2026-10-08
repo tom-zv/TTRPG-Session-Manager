@@ -10,6 +10,8 @@ import { calculatePcSheet, PC_LIMITS, PC_SKILL_ABILITIES, validatePcBuild } from
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import { ABILITY_KEYS, PLAYER_CHARACTER_LIMITS, PLAYER_CHARACTER_SIZES } from "shared/domain/encounters/dnd5e/playerCharacter.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
+import { capitalize } from "src/utils/text.js";
+import { formatSignedNumber } from "src/pages/EncounterManager/components/dnd5e/Shared/dnd5eUtils.js";
 import { Button } from "src/components/Button/Button.js";
 import { NumberStepper } from "src/components/FormControls/NumberStepper.js";
 import { appendTag, TagInput } from "src/components/FormControls/TagInput.js";
@@ -75,8 +77,6 @@ const SKILLS = Object.keys(PC_SKILL_ABILITIES) as PcSkill[];
 const RANKS: Record<PcRank, string> = { none: "None", half: "Half", proficient: "Proficient", expertise: "Expertise" };
 const noClassDetails = (): PcCatalogDetails => ({ options: new Map(), failed: new Set(), loading: false, refresh: () => {} });
 
-const titleCase = (name: string) => name[0].toUpperCase() + name.slice(1);
-const signed = (value: number) => value >= 0 ? `+${value}` : String(value);
 
 function parseFiniteNumber(value: string): number | undefined {
   const trimmed = value.trim();
@@ -232,7 +232,7 @@ function mergeConflict(base: BuildFields, local: BuildFields, latest: BuildField
     progressionNotes: pick("progressionNotes", "Progression notes"),
     abilityScores: mergeEntries(ABILITY_KEYS, key => ABILITIES[key], base.abilityScores, local.abilityScores, latest.abilityScores),
     training: mergeEntries(Object.keys(TRAINING) as Training[], key => TRAINING[key], base.training, local.training, latest.training),
-    skills: mergeEntries(SKILLS, titleCase, base.skills, local.skills, latest.skills),
+    skills: mergeEntries(SKILLS, capitalize, base.skills, local.skills, latest.skills),
     saves: mergeEntries(ABILITY_KEYS, key => `${ABILITIES[key]} save`, base.saves, local.saves, latest.saves),
     acquire: local.acquire,
   };
@@ -721,7 +721,7 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange }: {
 
           <div className={styles.summaryStrip} role="region" aria-label="Build summary">
             <span className={styles.summaryPill}>Level {preview.level}</span>
-            <span className={styles.summaryPill}>Prof {signed(preview.proficiency)}</span>
+            <span className={styles.summaryPill}>Prof {formatSignedNumber(preview.proficiency)}</span>
             <span className={styles.summaryPill}>Max HP {sheet.vitals.maxHp}</span>
             {slots.map(pool => (
               <span key={pool.id} className={`${styles.summaryPill} ${styles.slotPill}`}>{formatSlotPill(pool)}</span>
@@ -1046,14 +1046,14 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange }: {
                 const raw = fields.abilityScores[key];
                 const currentScore = parseFiniteNumber(raw);
                 const baselineScore = parseFiniteNumber(baseline.abilityScores[key]);
-                const modifier = currentScore !== undefined ? signed(Math.floor((currentScore - 10) / 2)) : "—";
+                const modifier = currentScore !== undefined ? formatSignedNumber(Math.floor((currentScore - 10) / 2)) : "—";
                 const delta = currentScore !== undefined && baselineScore !== undefined ? currentScore - baselineScore : 0;
                 return (
                   <div key={key} className={styles.abilityCard} role="group" aria-label={ABILITIES[key]}>
                     <div className={styles.abilityHeader}>
                       <span className={styles.abilityCode} title={ABILITIES[key]}>{key.toUpperCase()}</span>
                       {delta !== 0 && (
-                        <MicroBadge tone="warning">{signed(delta)}</MicroBadge>
+                        <MicroBadge tone="warning">{formatSignedNumber(delta)}</MicroBadge>
                       )}
                     </div>
                     <strong className={styles.abilityModifier} aria-label={`${ABILITIES[key]} modifier ${modifier}`}>
@@ -1085,7 +1085,7 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange }: {
                   value={fields.basics.size}
                   onChange={event => edit({ basics: { ...fields.basics, size: event.target.value } })}
                 >
-                  {PLAYER_CHARACTER_SIZES.map(size => <option key={size} value={size}>{titleCase(size)}</option>)}
+                  {PLAYER_CHARACTER_SIZES.map(size => <option key={size} value={size}>{capitalize(size)}</option>)}
                 </select>
               </label>
               {basic("maxHp", {
@@ -1132,7 +1132,7 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange }: {
                 {SKILLS.map(key => (
                   <ModifierRow
                     key={key}
-                    label={titleCase(key)}
+                    label={capitalize(key)}
                     abilityTag={PC_SKILL_ABILITIES[key].toUpperCase()}
                     input={fields.skills[key]}
                     disabled={pending}

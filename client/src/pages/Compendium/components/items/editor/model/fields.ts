@@ -11,7 +11,7 @@ import {
 } from "shared/domain/dnd5e/item.js";
 import type { SpellRef } from "shared/domain/dnd5e/spell.js";
 import { fail, type FieldOption, type FieldParse, type FieldSpec, type TokenListSpec } from "../../../sheetEditor/fieldSpec.js";
-import { capitalize } from "../../itemFormat.js";
+import { capitalize } from "src/utils/text.js";
 import { currentTerms, itemVocabulary, sourceOptions, termOptions } from "../../../../api/query/libraryVocabulary.js";
 import { MASTERY_PRESETS, RECHARGE_OPTIONS, draftToInput, type ItemDraft } from "./itemDraft.js";
 

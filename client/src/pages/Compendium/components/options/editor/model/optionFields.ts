@@ -8,6 +8,7 @@ import { PARENT_KINDS, PROGRESSION_KINDS } from "../../../pcSheet/features/Optio
 import { ABILITY_NAMES, ABILITY_ORDER, SKILL_ORDER, skillName } from "../../../pcSheet/play/AbilitiesAndSkills.js";
 import { fail, type FieldOption, type FieldParse, type FieldSpec, type TokenListSpec } from "../../../sheetEditor/fieldSpec.js";
 import { newRowKey, type OptionDraft, type OptionModes, type RowList } from "./optionDraft.js";
+import { capitalize } from "src/utils/text.js";
 
 export type OptionField = FieldSpec<OptionDraft, OptionModes>;
 export type OptionTokens = TokenListSpec<OptionDraft, OptionModes>;
@@ -185,7 +186,6 @@ export const distanceField = (map: "speeds" | "senses", mode: string): OptionFie
 
 // ---- Token lists ----
 
-export const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const signed = (value: number) => value < 0 ? `−${-value}` : `+${value}`;
 
 type TokenOptions = Pick<OptionTokens, "id" | "label" | "noun"> & Partial<Pick<OptionTokens, "suggestions" | "check" | "normalize">> & { max?: number };

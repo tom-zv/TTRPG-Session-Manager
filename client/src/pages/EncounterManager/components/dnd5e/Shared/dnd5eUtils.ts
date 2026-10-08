@@ -1,3 +1,4 @@
+import { capitalize } from "src/utils/text.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 
 export type AbilityKey = keyof DnD5eEntityDetails["abilityScores"];
@@ -42,11 +43,6 @@ export const formatSignedValue = (value: string | number): string => {
   if (/^[+-]/.test(trimmed)) return trimmed;
   if (/^\d+$/.test(trimmed)) return `+${trimmed}`;
   return trimmed;
-};
-
-export const capitalize = (value: string | undefined): string => {
-  if (!value) return "";
-  return value.charAt(0).toUpperCase() + value.slice(1);
 };
 
 export const titleCase = (value: string): string =>

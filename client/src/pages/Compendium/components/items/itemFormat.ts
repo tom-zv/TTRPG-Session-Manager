@@ -13,8 +13,8 @@ import {
 } from "shared/domain/dnd5e/item.js";
 
 import { currentTerms } from "../../api/query/libraryVocabulary.js";
+import { capitalize } from "src/utils/text.js";
 
-export const capitalize = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
 
 export const KIND_LABELS: Record<ItemKind, string> = { concrete: "Item", family: "Magic variant", group: "Group" };
 

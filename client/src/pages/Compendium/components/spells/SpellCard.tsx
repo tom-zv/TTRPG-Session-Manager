@@ -11,7 +11,7 @@ import { RichText, type SpellTokenRenderer } from "../RichText/RichText.js";
 import { useReferenceLinks } from "../RichText/ReferenceLinks.js";
 import { useItemLinks } from "../items/ItemLink.js";
 import { itemScopeLine } from "../items/itemFormat.js";
-import { capitalize } from "./spellFilters.js";
+import { capitalize } from "src/utils/text.js";
 import { useSpellEdit } from "./editor/SpellEditContext.js";
 import {
   SpellCastingTimeField,

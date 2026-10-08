@@ -14,6 +14,7 @@ import CreateEncounterForm from '../dnd5e/EncounterEditor/CreateEncounter/Create
 import type { CampaignDTO } from 'shared/DTO/campaigns/types.js';
 import { encounterPaths } from 'src/app/campaignSelection.js';
 import { CampaignStatsView } from '../Stats/CampaignStatsView.js';
+import { capitalize } from "src/utils/text.js";
 
 // const systemOptions = supportedSystems.map((value) => ({
 //   value,
@@ -26,7 +27,6 @@ const STATUS_TONE: Record<AnySystemEncounterSummary['status'], BadgeTone> = {
   completed: 'accent',
 };
 
-const capitalize = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
 
 function formatDate(iso: string) {
   try {

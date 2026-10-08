@@ -523,7 +523,7 @@ export const LiveEncounter: React.FC<LiveEncounterProps> = ({
         )}
 
         {/* Kept mounted so screen readers pick up each change; the grave itself is the visual cue. */}
-        <p role="status" aria-live="polite" className={styles.srOnly}>{deathAnnouncement}</p>
+        <p role="status" aria-live="polite" className="visually-hidden">{deathAnnouncement}</p>
 
         {isHistory && phase !== undefined && phase !== "ended" ? null : (
           <div ref={setBoardAreaElement} className={styles.boardArea}>

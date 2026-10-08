@@ -4,6 +4,7 @@ import { FiX } from "react-icons/fi";
 import { commitParse, editToken, fail, tokenKeys, tokenProblem, type FieldOption, type FieldParse, type FieldSpec, type TokenListSpec } from "../fieldSpec.js";
 import { useActiveSheetEdit } from "../SheetEditContext.js";
 import styles from "./LiveFields.module.css";
+import { capitalize } from "src/utils/text.js";
 
 /**
  * Live fields: in the `live` presentation the sheet's values are inputs, always mounted and sized
@@ -336,7 +337,6 @@ export function LiveSpecField<Draft, Modes>({ spec, alsoTargets, className, keep
 }
 
 const article = (noun: string) => (/^[aeiou]/i.test(noun) ? "an" : "a");
-const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 type LiveTokenListProps<Draft, Modes> = {
   spec: TokenListSpec<Draft, Modes>;

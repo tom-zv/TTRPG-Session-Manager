@@ -7,8 +7,8 @@ import { RichText } from "../RichText/RichText.js";
 import { SpellLink, renderSpellLink } from "../spells/SpellLink.js";
 import { useReferenceLinks } from "../RichText/ReferenceLinks.js";
 import { useItemLinks } from "./ItemLink.js";
+import { capitalize } from "src/utils/text.js";
 import {
-  capitalize,
   describeEffect,
   EFFECT_REQUIREMENT_TEXT,
   effectRequirement,

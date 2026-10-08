@@ -3,12 +3,12 @@ import type { EntityVocabulary } from "shared/domain/encounters/dnd5e/entityVali
 import type { ItemVocabulary } from "shared/domain/dnd5e/item.js";
 import { getActiveQueryClient } from "src/QueryProvider.js";
 import { LIBRARY_KEYS } from "./libraryKeys.js";
+import { capitalize } from "src/utils/text.js";
 
 // The editors' field specs are module constants, outside React, so they read the shared vocabulary
 // from the query cache (filled by `useVocabulary`, which every editor mounts). Until it loads, or
 // when it cannot be read, the built-in terms apply, so a field is never empty.
 
-const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** Built-in terms of `kind` in their seeded order, labelled as the seed labels them. */
 export function builtInTerms(kind: VocabularyKind): VocabularyTerm[] {

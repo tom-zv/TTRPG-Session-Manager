@@ -189,15 +189,6 @@
 
 /* Edit mode */
 
-.visuallyHidden {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-
 .hint {
   color: var(--text-tertiary);
   font-size: var(--fs-sm);
@@ -212,7 +203,7 @@
 }
 
 /* The "+ stat" line spans both columns, so the stats keep their places. */
-.statsEditing > div:last-child:has(> .visuallyHidden) {
+.statsEditing > div:last-child:has(> :global(.visually-hidden)) {
   grid-column: 1 / -1;
 }
 

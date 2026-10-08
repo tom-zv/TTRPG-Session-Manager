@@ -14,6 +14,7 @@ import { SortSelect } from "../browser/SortSelect.js";
 import { OriginFilter } from "../provenance/OriginFilter.js";
 import browserStyles from "../browser/Browser.module.css";
 import styles from "./Entities.module.css";
+import { capitalize } from "src/utils/text.js";
 
 type EntityFiltersProps = {
   filters: EntityFilterState;
@@ -27,7 +28,6 @@ type EntityFiltersProps = {
   actions?: React.ReactNode;
 };
 
-const capitalize = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
 
 export const EntityFilters: React.FC<EntityFiltersProps> = ({
   filters,

@@ -161,7 +161,7 @@ export function LiveSourceText<Draft, Modes>({
       {open && inline && <span ref={markRef} aria-hidden="true">{"\u200b"}</span>}
       <textarea
         ref={areaRef}
-        className={open ? styles.sourceText : styles.srOnly}
+        className={open ? styles.sourceText : "visually-hidden"}
         {...menu.areaProps}
         aria-label={label}
         aria-invalid={error !== null}
@@ -198,7 +198,7 @@ export function LiveSourceText<Draft, Modes>({
           }
         }}
       />
-      <span role="status" className={styles.srOnly} aria-label="Reference menu status" aria-live="polite" aria-atomic="true">
+      <span role="status" className="visually-hidden" aria-label="Reference menu status" aria-live="polite" aria-atomic="true">
         {menu.announcement}
       </span>
       {/* Overlays under the text, its full width: the menu and a message move nothing. */}

@@ -90,7 +90,7 @@ export const Compendium: React.FC = () => {
       <Group orientation="horizontal" className={styles.panels}>
         <Panel id="compendium-finder" defaultSize="36%" minSize="22%" maxSize={isNarrow ? "100%" : "55%"} className={styles.finderPanel}>
           <div className={styles.finder}>
-            <h1 className={styles.visuallyHidden}>Compendium</h1>
+            <h1 className="visually-hidden">Compendium</h1>
             <CompendiumModeSwitch modes={viewer?.isGm ? [...MODES, LIBRARY_MODE] : MODES} value={section} onChange={next => { if (next === section || mayLeaveSheet()) showSection(next); }} />
             <section
               id="compendium-spells-panel"

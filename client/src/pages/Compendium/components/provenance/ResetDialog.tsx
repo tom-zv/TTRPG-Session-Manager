@@ -37,7 +37,7 @@ const Lines: React.FC<{ lines: string[]; tone: "removed" | "added" }> = ({ lines
 const DiffTable: React.FC<{ changes: FieldChange[] }> = ({ changes }) => (
   <div className={styles.diffScroll}>
     <table className={styles.diff}>
-      <caption className={browserStyles.visuallyHidden}>Fields that change</caption>
+      <caption className="visually-hidden">Fields that change</caption>
       <thead>
         <tr><th scope="col">Field</th><th scope="col">Now</th><th scope="col">Official</th></tr>
       </thead>

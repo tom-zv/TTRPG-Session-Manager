@@ -74,7 +74,7 @@ export const CompendiumModeSwitch: React.FC<CompendiumModeSwitchProps> = ({ mode
             <Icon className={styles.icon} aria-hidden="true" />
             <span className={styles.text}>
               <span id={`${mode.panelId}-label`} className={styles.label}>{mode.label}</span>
-              <span id={`${mode.panelId}-hint`} className={styles.hint}>{mode.hint}</span>
+              <span id={`${mode.panelId}-hint`} className="visually-hidden">{mode.hint}</span>
             </span>
           </button>
         );

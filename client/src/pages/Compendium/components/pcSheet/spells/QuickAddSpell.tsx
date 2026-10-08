@@ -11,12 +11,12 @@ import { CommandNote } from "../CommandNote.js";
 import { newLocalId, useBuildSave } from "../features/buildChanges.js";
 import { detailsFromCatalogSpell } from "./SpellListEditor.js";
 import styles from "./QuickAddSpell.module.css";
+import { capitalize } from "src/utils/text.js";
 
 type AvailabilityChoice = "auto" | PcSpell["availability"];
 
 const LEVELS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] as const;
 
-const capitalize = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
 
 type ClassPreparation = NonNullable<NonNullable<PcClass["rules"]>["spellcasting"]>["preparation"];
 

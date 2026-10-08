@@ -4,7 +4,8 @@ import { ITEM_LIST_LIMITS, type ItemCategory, type ItemFacets, type ItemKind, ty
 import { OriginFilter } from "../provenance/OriginFilter.js";
 import { BrowserToolbar } from "../browser/BrowserToolbar.js";
 import { CategoryPicker } from "./CategoryPicker.js";
-import { KIND_LABELS, capitalize } from "./itemFormat.js";
+import { KIND_LABELS } from "./itemFormat.js";
+import { capitalize } from "src/utils/text.js";
 import styles from "../browser/Browser.module.css";
 
 export type ItemFilterState = {
@@ -98,7 +99,7 @@ export const ItemFilters: React.FC<ItemFiltersProps> = ({ filters, onChange, fac
           {moreCount > 0 && (
             <span className={styles.trayCount}>
               {moreCount}
-              <span className={styles.visuallyHidden}> active</span>
+              <span className="visually-hidden"> active</span>
             </span>
           )}
           <FiChevronDown className={styles.moreChevron} aria-hidden="true" />

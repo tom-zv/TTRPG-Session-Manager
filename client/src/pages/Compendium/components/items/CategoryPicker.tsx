@@ -3,7 +3,7 @@ import type { ItemCategory } from "shared/domain/dnd5e/item.js";
 import { Popover } from "src/components/Popover/Popover.js";
 import { useVocabulary } from "../../api/query/useLibrary.js";
 import { termsOfKind } from "../../api/query/libraryVocabulary.js";
-import { capitalize } from "./itemFormat.js";
+import { capitalize } from "src/utils/text.js";
 import browserStyles from "../browser/Browser.module.css";
 import styles from "./CategoryPicker.module.css";
 

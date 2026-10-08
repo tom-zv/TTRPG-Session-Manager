@@ -12,17 +12,16 @@ import type {
 import {
   ABILITY_KEYS,
   ABILITY_LABELS,
-  capitalize,
   formatSignedValue,
   titleCase,
 } from "../dnd5eUtils.js";
+import { capitalize } from "src/utils/text.js";
 import type { AbilityKey } from "../dnd5eUtils.js";
 export {
   ABILITY_FULL_NAMES,
   ABILITY_KEYS,
   ABILITY_LABELS,
   calcMod,
-  capitalize,
   formatSignedNumber,
   formatSignedValue,
   titleCase,

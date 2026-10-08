@@ -6,12 +6,12 @@ import {
   CASTING_FILTER_OPTIONS,
   EMPTY_SPELL_FILTERS,
   SPELL_LEVELS,
-  capitalize,
   hasActiveSpellFilters,
   type CastingFilter,
   type SpellFilterState,
   type SpellSort,
 } from "./spellFilters.js";
+import { capitalize } from "src/utils/text.js";
 import { BrowserToolbar } from "../browser/BrowserToolbar.js";
 import { SortSelect } from "../browser/SortSelect.js";
 import { OriginFilter } from "../provenance/OriginFilter.js";

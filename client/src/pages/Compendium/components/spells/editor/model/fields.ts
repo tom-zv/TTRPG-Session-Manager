@@ -1,7 +1,7 @@
 import { sourceOptions, spellSchoolCodes, termOptions } from "../../../../api/query/libraryVocabulary.js";
 import { SPELL_LIMITS, validateSpellInput, type SpellAttackKind, type SpellSchool } from "shared/domain/dnd5e/spell.js";
 import { fail, type FieldOption, type FieldParse, type FieldSpec, type TokenListSpec } from "../../../sheetEditor/fieldSpec.js";
-import { capitalize } from "../../spellFilters.js";
+import { capitalize } from "src/utils/text.js";
 import {
   CASTING_TIME_PRESETS,
   CLASS_PRESETS,

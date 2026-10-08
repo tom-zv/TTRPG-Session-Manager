@@ -27,7 +27,7 @@ export const SettingsStrip: React.FC = () => {
 
   return (
     <fieldset className={styles.settingsStrip}>
-      <legend className={styles.visuallyHidden}>Behaviour settings</legend>
+      <legend className="visually-hidden">Behaviour settings</legend>
       {applicable.map(setting => (
         <label key={`${setting.group}.${setting.key}`} title={setting.help}>
           <input

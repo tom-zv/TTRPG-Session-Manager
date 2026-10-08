@@ -218,7 +218,7 @@ export const EntitySheet: React.FC<{
               }
               return (
                 <div key={id}>
-                  <dt className={line ? undefined : styles.visuallyHidden}>{label}</dt>
+                  <dt className={line ? undefined : "visually-hidden"}>{label}</dt>
                   <dd className={line ? undefined : styles.infoPlaceholder}>
                     <EditTarget
                       id={id}
@@ -303,11 +303,11 @@ const AbilityTable: React.FC<AbilityTableProps> = ({ entity, caption, abilities,
   const liveAt = useLiveRegion();
   return (
   <table className={`${styles.abilityTable} ${tone === "physical" ? styles.physical : styles.mental}`}>
-    <caption className={styles.visuallyHidden}>{caption}</caption>
+    <caption className="visually-hidden">{caption}</caption>
     <thead>
       <tr>
-        <th scope="col"><span className={styles.visuallyHidden}>Ability</span></th>
-        <th scope="col"><span className={styles.visuallyHidden}>Score</span></th>
+        <th scope="col"><span className="visually-hidden">Ability</span></th>
+        <th scope="col"><span className="visually-hidden">Score</span></th>
         <th scope="col">Mod</th>
         <th scope="col">Save</th>
       </tr>

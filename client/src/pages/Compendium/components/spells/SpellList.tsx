@@ -3,7 +3,8 @@ import type { SpellSummary } from "shared/domain/dnd5e/spell.js";
 import { Badge } from "src/components/Badge/Badge.js";
 import { BrowserList, type SelectVia } from "../browser/BrowserList.js";
 import { OriginBadge } from "../provenance/OriginBadge.js";
-import { capitalize, formatSpellLevelShort } from "./spellFilters.js";
+import { formatSpellLevelShort } from "./spellFilters.js";
+import { capitalize } from "src/utils/text.js";
 import browserStyles from "../browser/Browser.module.css";
 import styles from "./SpellBrowser.module.css";
 

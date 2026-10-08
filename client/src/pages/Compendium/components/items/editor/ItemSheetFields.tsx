@@ -174,7 +174,7 @@ export const ItemBaseRow: React.FC = () => {
   );
   return (
     <div>
-      <dt className={base ? undefined : styles.visuallyHidden}>Base item</dt>
+      <dt className={base ? undefined : "visually-hidden"}>Base item</dt>
       <dd>
         <EditTarget id="base" label={base ? `Base item, ${formatItemLink(base)}` : "Base item"} placeholder={!base} editor={picker}>
           {base && formatItemLink(base)}
@@ -337,7 +337,7 @@ export const ItemStatsField: React.FC<{ lines: readonly StatLine[] }> = ({ lines
       })}
       {absent.length > 0 && (
         <div>
-          <dt className={styles.visuallyHidden}>More stats</dt>
+          <dt className="visually-hidden">More stats</dt>
           <dd>
             {live ? (
               <LiveSelect
