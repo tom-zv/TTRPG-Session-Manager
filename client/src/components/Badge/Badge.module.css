@@ -1,0 +1,54 @@
+.badge {
+  --badge-color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  max-width: 100%;
+  padding: 0.0625rem 0.5rem;
+  border: 1px solid color-mix(in srgb, var(--badge-color) 35%, transparent);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--badge-color) 14%, transparent);
+  color: var(--badge-color);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  line-height: 1.5;
+  vertical-align: middle;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.neutral {
+  --badge-color: var(--text-secondary);
+}
+
+.accent {
+  --badge-color: var(--accent-text);
+}
+
+.success {
+  --badge-color: var(--success);
+}
+
+.warning {
+  --badge-color: var(--accent-warning);
+}
+
+.danger {
+  --badge-color: var(--danger-text);
+}
+
+.info {
+  --badge-color: var(--playlist-highlight);
+}
+
+.solid {
+  border-color: transparent;
+  background: var(--badge-color);
+  color: var(--bg-primary);
+}
+
+.outline {
+  border-color: color-mix(in srgb, var(--badge-color) 45%, transparent);
+  background: transparent;
+}

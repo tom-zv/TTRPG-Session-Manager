@@ -6,9 +6,10 @@
   align-items: flex-start;
   justify-content: center;
   padding: min(10vh, 72px) 16px 16px;
-  z-index: 1000;
+  z-index: var(--z-modal);
   pointer-events: auto;
-  background: rgba(0, 0, 0, 0.7);   
+  background: var(--overlay-backdrop);
+  animation: dialog-fade-in var(--transition-fast) ease-out;
 }
 
 /* dialog window */
@@ -16,13 +17,13 @@
   position: relative;
   background: var(--bg-secondary);
   border: 1px solid var(--border-color);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   max-width: calc(100vw - 32px);
   max-height: calc(100vh - min(10vh, 72px) - 16px);
   display: flex; 
   flex-direction: column; 
-  box-shadow: 0 4px 8px var(--shadow);
-  z-index: 1001;
+  box-shadow: var(--shadow-lg);
+  z-index: calc(var(--z-modal) + 1);
   pointer-events: auto;
   overflow: hidden;
 }
@@ -33,7 +34,7 @@
   top: 10vh;
   left: 50%;
   transform: translateX(-50%);
-  z-index: 1000;
+  z-index: var(--z-modal);
   width: auto;
   min-width: 320px;
 }
@@ -49,36 +50,35 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 8px 16px;
-  background: var(--bg-tertiary);
-  border-bottom: 1px solid var(--border-color);
+  padding: 0.75rem 1rem 0.75rem 1.25rem;
+  border-bottom: 1px solid var(--border-color-dark);
 }
 .dialog-header h2 {
   margin: 0;
   color: var(--text-primary);
-  font-size: 1.3rem;
+  font-size: var(--fs-xl);
 }
 .close-button {
   all: unset;
   cursor: pointer;
-  font-size: 24px;
-  width: 30px;
-  height: 30px;
+  font-size: var(--fs-xl);
+  width: var(--control-h-sm);
+  height: var(--control-h-sm);
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: 50%;
+  border-radius: var(--radius-md);
   color: var(--text-secondary);
-  transition: background 0.2s, color 0.2s;
+  transition: background var(--transition-fast), color var(--transition-fast);
 }
 .close-button:hover {
-  background: transparent;
+  background: var(--bg-hover);
   color: var(--text-primary);
 }
 
 /* content area */
 .dialog-content {
-  padding: 12px 24px;
+  padding: 1rem 1.25rem 1.25rem;
   color: var(--text-primary);
   overflow-y: auto; 
   flex: 1 1 auto;
@@ -110,7 +110,19 @@
   display: flex;
   justify-content: flex-end;
   gap: var(--spacing-md);
-  border-top: 1px solid var(--border-color);
+  border-top: 1px solid var(--border-color-dark);
+}
+
+/* Shared button row at the bottom of a dialog's form. */
+.dialog-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--spacing-sm);
+  margin-top: var(--spacing-md);
+}
+
+@keyframes dialog-fade-in {
+  from { opacity: 0; }
 }
 
 @media (max-width: 600px) {
