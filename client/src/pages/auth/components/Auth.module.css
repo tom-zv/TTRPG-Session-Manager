@@ -1,0 +1,130 @@
+/* Pinned at a fixed offset rather than centred, so switching to the taller Register form grows the
+   card downwards instead of shifting it. */
+.page {
+  display: grid;
+  justify-items: center;
+  align-items: start;
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding: clamp(2rem, 14vh, 9rem) var(--spacing-md) var(--spacing-lg);
+  background:
+    radial-gradient(60rem 30rem at 50% -10%, rgba(var(--accent-primary-rgb), 0.16), transparent 70%),
+    var(--bg-primary);
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-lg);
+  width: 100%;
+  max-width: 24rem;
+  padding: var(--spacing-xl);
+  border: 1px solid var(--border-color-dark);
+  border-radius: var(--radius-xl);
+  background: var(--bg-secondary);
+  box-shadow: var(--shadow-lg);
+}
+
+.brand {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--spacing-xs);
+  text-align: center;
+}
+
+.brandMark {
+  margin-bottom: var(--spacing-xs);
+  width: 2.5rem;
+  height: 2.5rem;
+  color: var(--accent-text);
+}
+
+.title {
+  margin: 0;
+  font-size: var(--fs-xl);
+  font-weight: var(--fw-bold);
+}
+
+.tagline {
+  margin: 0;
+  color: var(--text-tertiary);
+  font-size: var(--fs-md);
+}
+
+/* A two-option segmented control. */
+.modeSwitch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--border-color-dark);
+  border-radius: var(--radius-md);
+  background: var(--bg-primary);
+}
+
+.modeTab {
+  min-height: var(--control-h-sm);
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  font-size: var(--fs-md);
+}
+
+.modeTab:hover {
+  color: var(--text-primary);
+}
+
+.modeTab[aria-selected='true'] {
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-sm);
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-md);
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+}
+
+.field label {
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+}
+
+.submit {
+  width: 100%;
+  margin-top: var(--spacing-xs);
+}
+
+.error,
+.notice {
+  margin: 0 0 var(--spacing-md);
+  padding: 0.625rem 0.75rem;
+  border-radius: var(--radius-md);
+  font-size: var(--fs-md);
+}
+
+.error {
+  border: 1px solid rgba(var(--danger-rgb), 0.4);
+  background: rgba(var(--danger-rgb), 0.12);
+  color: var(--danger-text);
+}
+
+.notice {
+  border: 1px solid color-mix(in srgb, var(--success) 40%, transparent);
+  background: color-mix(in srgb, var(--success) 12%, transparent);
+  color: var(--success);
+}
+
+@media (max-width: 480px) {
+  .card {
+    padding: var(--spacing-lg);
+  }
+}
