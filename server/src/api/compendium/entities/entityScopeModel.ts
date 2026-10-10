@@ -83,6 +83,11 @@ export async function setEntityHidden(db: Queryable, id: number, hidden: boolean
   await db.execute("UPDATE core.entities SET is_hidden = ? WHERE id = ?", [hidden, id]);
 }
 
+/** Makes the entity available in every campaign; its campaign rows become overrides. */
+export async function setEntityAvailableToAll(db: Queryable, id: number): Promise<void> {
+  await db.execute("UPDATE core.entities SET availability = 'all' WHERE id = ?", [id]);
+}
+
 /** An entity's flag in one campaign: an 'all' entity's override (null removes it), a listed entity's own. */
 export async function setCampaignEntityHidden(db: Queryable, id: number, campaignId: number, hidden: boolean | null): Promise<void> {
   if (hidden === null) {

@@ -1,7 +1,7 @@
 import { corePool, withTransaction } from "src/db.js";
 import type { PartyCharacterScope } from "./types.js";
 import type { CompendiumPlacement } from "shared/domain/compendiumScope.js";
-import { isInScope, lockEntityScope, replaceEntityCampaigns, type EntityViewer } from "./entityScope.js";
+import { isInScope, lockEntityScope, replaceEntityCampaigns, type EntityViewer } from "./entityScopeModel.js";
 import type { DnD5eEntityUpdateDB, DnD5eEntityWriteDB } from "./dnd5e/types.js";
 import type { PoolConnection } from "mysql2/promise";
 import dnd5eModel from "./dnd5e/dnd5eEntityModel.js";

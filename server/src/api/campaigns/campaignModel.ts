@@ -238,3 +238,16 @@ export async function findCampaigns(db: PoolConnection, ids: number[]): Promise<
   const [rows] = await db.query<RowDataPacket[]>("SELECT id FROM core.campaigns WHERE id IN (?) FOR SHARE", [ids]);
   return rows.map(row => row.id as number);
 }
+
+/** Share-locks the campaign row, if it exists, until commit. */
+export async function lockCampaign(db: SqlExecutor, campaignId: number): Promise<void> {
+  await db.execute("SELECT id FROM core.campaigns WHERE id = ? FOR SHARE", [campaignId]);
+}
+
+/** The listed campaigns that exist, share-locked in id order until commit. */
+export async function lockCampaignsInIdOrder(db: SqlExecutor, ids: number[]): Promise<number[]> {
+  const [rows] = await db.execute<RowDataPacket[]>(
+    `SELECT id FROM core.campaigns WHERE id IN (${ids.map(() => "?").join(",")}) ORDER BY id FOR SHARE`, ids,
+  );
+  return rows.map(row => Number(row.id));
+}

@@ -17,7 +17,8 @@ import { ConflictError, HttpError, NotFoundError, ValidationError } from "src/ap
 import userModel from "src/api/users/userModel.js";
 import type { UserDB } from "src/api/users/types.js";
 import campaignService from "src/api/campaigns/campaignService.js";
-import type { PoolConnection, RowDataPacket } from "mysql2/promise";
+import { lockCampaign, lockCampaignsInIdOrder } from "src/api/campaigns/campaignModel.js";
+import type { PoolConnection } from "mysql2/promise";
 import { corePool, withTransaction } from "src/db.js";
 import { lockTemplateAuthority } from "src/services/encounters/dnd5e/pcEncounterAuthority.js";
 import type { CompendiumCampaignsInput, CompendiumPlacement, CompendiumVisibilityInput } from "shared/domain/compendiumScope.js";
@@ -30,10 +31,11 @@ import {
   lockEntityScope,
   replaceEntityCampaigns,
   setCampaignEntityHidden,
+  setEntityAvailableToAll,
   setEntityHidden,
   type EntityLockDB,
   type EntityViewer,
-} from "./entityScope.js";
+} from "./entityScopeModel.js";
 
 /** The stored terms a write is checked against. */
 async function entityVocabulary(): Promise<EntityVocabulary> {
@@ -103,7 +105,7 @@ async function setEntityVisibility<T extends SystemType>(
   }
   return withTransaction(corePool, async connection => {
     if (change.scope === "campaign" && viewer.campaignId !== null) {
-      await connection.execute("SELECT id FROM core.campaigns WHERE id = ? FOR SHARE", [viewer.campaignId]);
+      await lockCampaign(connection, viewer.campaignId);
     }
     const locked = await lockInScope(connection, id, viewer);
     if (locked.availability === "listed") {
@@ -131,17 +133,14 @@ async function setEntityCampaigns<T extends SystemType>(
     // Inserts reference these campaigns. Lock them before locking the character, as archive does.
     if (change.campaignIds?.length) {
       const ids = [...new Set(change.campaignIds)].sort((a, b) => a - b);
-      const [rows] = await connection.execute<RowDataPacket[]>(
-        `SELECT id FROM core.campaigns WHERE id IN (${ids.map(() => "?").join(",")}) ORDER BY id FOR SHARE`, ids,
-      );
-      const found = new Set(rows.map(row => Number(row.id)));
+      const found = new Set(await lockCampaignsInIdOrder(connection, ids));
       const missing = ids.filter(campaignId => !found.has(campaignId));
       if (missing.length) throw new ValidationError(`Campaign ${missing.join(", ")} does not exist.`);
     }
     const locked = await lockInScope(connection, id, viewer);
     if (change.campaignIds === null) {
       if (locked.availability === "listed") {
-        await connection.execute("UPDATE core.entities SET availability = 'all' WHERE id = ?", [id]);
+        await setEntityAvailableToAll(connection, id);
       }
     } else {
       const live = await lockTemplateAuthority(connection, id);

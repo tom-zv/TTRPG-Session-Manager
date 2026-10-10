@@ -26,7 +26,7 @@ import type { UpdateEntityRequest } from "shared/domain/encounters/dnd5e/entityV
 import { NotFoundError } from "src/api/HttpErrors.js";
 import type { PartyCharacterScope } from "../types.js";
 import { createSpellLinker } from "src/api/compendium/spells/spellModel.js";
-import { ENTITY_SCOPE_COLUMNS, ENTITY_SCOPE_JOIN, entityVisibleTo, mapEntityScope, type EntityViewer } from "../entityScope.js";
+import { ENTITY_SCOPE_COLUMNS, ENTITY_SCOPE_JOIN, entityVisibleTo, mapEntityScope, type EntityViewer } from "../entityScopeModel.js";
 
 // Extract only the columns that live on the dnd5e.entities main row
 function extractDnD5eTableFields(data: DnD5eEntityUpdateDB) {

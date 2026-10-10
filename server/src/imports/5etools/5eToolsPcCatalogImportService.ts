@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import type { PoolConnection, RowDataPacket } from "mysql2/promise";
+import type { PoolConnection } from "mysql2/promise";
 import { registerOfficialSource } from "src/api/compendium/dnd5eLibrary/dnd5eLibraryService.js";
 import { linkImportedSpellLists } from "src/api/compendium/spells/spellModel.js";
 import { isAtOrBelow, lockIncomingLinks } from "src/api/compendium/pcCatalog/pcCatalogModel.js";
@@ -10,6 +10,9 @@ import {
 } from "src/api/compendium/pcCatalog/pcCatalogOptionModel.js";
 import type { PcCatalogImportPlan, PcCatalogImportRow } from "src/imports/5etools/convert/pc-catalog-converter.js";
 import type { FiveEToolsImportMode } from "./5eToolsEntityImportService.js";
+import {
+  linkPendingPcCatalogRelations, lockDeletedPcCatalogOption, lockImportedPcCatalogOption, updatePcCatalogImport, type ImportedRow,
+} from "./5eToolsPcCatalogImportModel.js";
 
 interface ImportOptions {
   revision: string;
@@ -20,13 +23,6 @@ interface ImportOptions {
 }
 
 type WriteStatus = "inserted" | "updated" | "unchanged" | "skipped";
-
-interface ImportedRow extends RowDataPacket {
-  id: number;
-  official: PcCatalogOfficial | null;
-  locally_edited: number;
-  deleted: number;
-}
 
 function isRetryable(error: unknown, retryDuplicate: boolean): boolean {
   return typeof error === "object" && error !== null && "code" in error
@@ -47,10 +43,7 @@ async function retryWrite<T>(write: () => Promise<T>, retryDuplicate = false): P
 async function hasDeletedParent(connection: PoolConnection, option: PcCatalogStoredOption): Promise<boolean> {
   const parentId = pcCatalogParentId(option);
   if (parentId === undefined) return false;
-  const [rows] = await connection.execute<RowDataPacket[]>(
-    "SELECT id FROM dnd5e.pc_catalog_options WHERE id = ? AND deleted_at IS NOT NULL FOR SHARE", [parentId],
-  );
-  return rows.length > 0;
+  return lockDeletedPcCatalogOption(connection, parentId);
 }
 
 /** As the JSON columns hold it, without undefined fields. */
@@ -80,11 +73,7 @@ async function overwriteOption(connection: PoolConnection, { id, locally_edited 
 async function writeRow({ key, upstream, ...row }: PcCatalogImportRow, { revision, mode, force }: ImportOptions): Promise<WriteStatus> {
   const official = plain(row) as PcCatalogOfficial;
   return retryWrite(() => withTransaction(dnd5ePool, async connection => {
-    const [[prior]] = await connection.execute<ImportedRow[]>(
-      `SELECT id, official, locally_edited, deleted_at IS NOT NULL AS deleted
-       FROM dnd5e.pc_catalog_options WHERE import_key = ? FOR UPDATE`,
-      [key],
-    );
+    const prior = await lockImportedPcCatalogOption(connection, key);
     if (prior && mode === "skip") return "skipped";
     if (prior && mode === "insert") throw new Error("already imported");
 
@@ -104,11 +93,7 @@ async function writeRow({ key, upstream, ...row }: PcCatalogImportRow, { revisio
         changed = await overwriteOption(connection, prior, official);
       }
     }
-    await connection.execute(
-      `UPDATE dnd5e.pc_catalog_options SET official = ?, upstream = ?, import_revision = ?${deleted ? ", deleted_at = CURRENT_TIMESTAMP" : ""}
-       WHERE id = ?`,
-      [JSON.stringify(official), JSON.stringify(upstream), revision, id],
-    );
+    await updatePcCatalogImport(connection, id, official, upstream, revision, deleted);
     if (!prior) return "inserted";
     if (kept && !force) return "skipped";
     return changed ? "updated" : "unchanged";
@@ -139,12 +124,7 @@ export async function import5eToolsPcCatalog(plan: PcCatalogImportPlan, options:
   // Restrict reconciliation to pending imported references so skip mode and partial imports
   // leave authored content and resolved links alone.
   if (result.inserted > 0 || result.updated > 0 || result.unchanged > 0 || result.skipped > 0) {
-    await retryWrite(() => dnd5ePool.execute(
-      `UPDATE dnd5e.pc_catalog_relations r
-       JOIN dnd5e.pc_catalog_options t ON t.import_key = r.target_key AND t.kind = r.target_kind
-       SET r.target_id = t.id
-       WHERE r.target_id IS NULL AND r.target_key IS NOT NULL`,
-    ));
+    await retryWrite(() => linkPendingPcCatalogRelations(dnd5ePool));
     // Spells imported before their classes existed get their class lists now.
     await retryWrite(() => withTransaction(dnd5ePool, linkImportedSpellLists, "READ COMMITTED"));
   }

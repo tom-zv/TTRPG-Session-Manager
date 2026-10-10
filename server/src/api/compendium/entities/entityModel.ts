@@ -1,6 +1,6 @@
 import { corePool } from "src/db.js";
 import type { PartyCharacterScope } from "./types.js";
-import type { EntityViewer } from "./entityScope.js";
+import type { EntityViewer } from "./entityScopeModel.js";
 import type { DnD5eEntityDB, DnD5eEntitySummaryDB } from "./dnd5e/types.js";
 import { ExecuteValues, ResultSetHeader, RowDataPacket } from "mysql2";
 import type { PoolConnection } from "mysql2/promise";

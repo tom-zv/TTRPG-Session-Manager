@@ -7,7 +7,7 @@ import type { UserDB } from "src/api/users/types.js";
 import type { PcSheetAuthority, PcSheetCommandKind, PcSheetContext } from "shared/DTO/pcSheets/types.js";
 import { PERSISTENT_VITALS_COMMANDS } from "shared/domain/encounters/dnd5e/pcResources.js";
 import type { InventoryViewer } from "../compendium/entities/entityModel.js";
-import { isInScope, lockEntityScope } from "../compendium/entities/entityScope.js";
+import { isInScope, lockEntityScope } from "../compendium/entities/entityScopeModel.js";
 import dnd5eModel from "../compendium/entities/dnd5e/dnd5eEntityModel.js";
 import type { DnD5eEntityDB } from "../compendium/entities/dnd5e/types.js";
 import { lockInventoryForWrite, type LockedInventory } from "../compendium/entities/dnd5e/dnd5eInventoryModel.js";

@@ -4,7 +4,7 @@ import type { ItemEffect } from "shared/domain/dnd5e/item.js";
 import { buildSpellLookup, spellKey, type SpellInput, type SpellListQuery, type SpellRef, type SpellUsage } from "shared/domain/dnd5e/spell.js";
 import { pcCatalogOptionVisibility } from "src/api/compendium/pcCatalog/pcCatalogOptionModel.js";
 import { formerSpellName, identifySpell, type SpellRefEntry } from "src/imports/5etools/convert/spell-references.js";
-import { ENTITY_SCOPE_JOIN, entityVisibleTo } from "../entities/entityScope.js";
+import { ENTITY_SCOPE_JOIN, entityVisibleTo } from "../entities/entityScopeModel.js";
 import type { SpellDB, SpellLockDB, SpellScopeDB, SpellSummaryDB, SpellTagDB, SpellViewer, SpellWriteDB } from "./types.js";
 
 type Queryable = Pool | PoolConnection;
