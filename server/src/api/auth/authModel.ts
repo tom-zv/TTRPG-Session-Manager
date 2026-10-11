@@ -1,5 +1,5 @@
 import { RowDataPacket, ResultSetHeader } from "mysql2";
-import { corePool } from "src/db.js";
+import { corePool, isDuplicateEntryError } from "src/db.js";
 import { SessionDB } from "./types.js";
 import { UserRow } from "../users/userModel.js";
 import { UserDB } from "../users/types.js";
@@ -48,7 +48,7 @@ export async function createSession(
     return result.affectedRows;
 
   } catch (err) {
-    if (typeof err === "object" && err !== null && "code" in err && err.code === 'ER_DUP_ENTRY') {
+    if (isDuplicateEntryError(err)) {
       throw new Error('Session token collision — please retry');
     }
     throw new Error('Database error creating session');

@@ -1,4 +1,4 @@
-import { audioPool } from "src/db.js";
+import { audioPool, isDuplicateEntryError } from "src/db.js";
 import { ResultSetHeader, RowDataPacket } from "mysql2";
 import { MacroDB, MacroFileDB } from "../types.js";
 
@@ -114,7 +114,7 @@ export async function addFileToMacro(
     return result.affectedRows;
 
   } catch (error: unknown) {
-    if (typeof error === "object" && error !== null && "code" in error && error.code === 'ER_DUP_ENTRY') {
+    if (isDuplicateEntryError(error)) {
       return null; 
     }
     throw error;

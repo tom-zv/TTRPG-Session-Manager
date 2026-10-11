@@ -1,4 +1,4 @@
-import { audioPool } from "src/db.js";
+import { audioPool, isDuplicateEntryError } from "src/db.js";
 import { ExecuteValues, RowDataPacket, ResultSetHeader } from "mysql2";
 import type {
   CollectionDB,
@@ -70,6 +70,15 @@ export async function getCollectionById(type: string, collectionId: number): Pro
     [collectionId, type]
   );
   return result as CollectionDB[];
+}
+
+/** Whether a collection of any type has the id. */
+export async function collectionExists(collectionId: number): Promise<boolean> {
+  const [rows] = await audioPool.execute<RowDataPacket[]>(
+    `SELECT id FROM collections WHERE id = ?`,
+    [collectionId]
+  );
+  return rows.length > 0;
 }
 
 export async function createCollection(type: string, name: string, description: string | null): Promise<number> {
@@ -264,7 +273,7 @@ export async function addFileToCollection(
     return (result as ResultSetHeader).affectedRows || 0;
   } catch (error: unknown) {
     await connection.rollback();
-    if (error && typeof error === 'object' && 'code' in error && error.code === 'ER_DUP_ENTRY') {
+    if (isDuplicateEntryError(error)) {
       return -1; // Special code to indicate duplicate entry
     }
     throw error;
@@ -357,6 +366,14 @@ export async function addFilesToCollection(
   } finally {
     connection.release();
   }
+}
+
+export async function isFileInCollection(collectionId: number, fileId: number): Promise<boolean> {
+  const [rows] = await audioPool.execute<RowDataPacket[]>(
+    `SELECT * FROM collection_files WHERE collection_id = ? AND file_id = ?`,
+    [collectionId, fileId]
+  );
+  return rows.length > 0;
 }
 
 // Update collection file properties
@@ -684,7 +701,7 @@ export async function addMacroToCollection(
     return (result as ResultSetHeader).affectedRows || 0;
   } catch (error: unknown) {
     await connection.rollback();
-    if (error && typeof error === 'object' && 'code' in error && error.code === 'ER_DUP_ENTRY') {
+    if (isDuplicateEntryError(error)) {
       return -1; // Special code to indicate duplicate entry
     }
     throw error;
@@ -818,12 +835,14 @@ export default {
   getAllCollections,
   getAllCollectionsAllTypes,
   getCollectionById,
+  collectionExists,
   createCollection,
   updateCollection,
   deleteCollection,
   getCollectionFiles,
   addFileToCollection,
   addFilesToCollection,
+  isFileInCollection,
   updateCollectionFile,  
   removeFileFromCollection,
   updateCollectionFilePosition,

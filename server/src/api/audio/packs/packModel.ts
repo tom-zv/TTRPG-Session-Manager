@@ -1,4 +1,4 @@
-import { audioPool } from "src/db.js";
+import { audioPool, isDuplicateEntryError } from "src/db.js";
 import { RowDataPacket, ResultSetHeader } from "mysql2";
 
 export async function getAllPacks(): Promise<RowDataPacket[]> {
@@ -39,7 +39,7 @@ export async function addCollectionToPack(
     await connection.commit();
     return (result as ResultSetHeader).affectedRows || 0;
   } catch (error: unknown) {
-    if (error && typeof error === 'object' && 'code' in error && error.code === 'ER_DUP_ENTRY') {
+    if (isDuplicateEntryError(error)) {
       return -1;
     }
     await connection.rollback();

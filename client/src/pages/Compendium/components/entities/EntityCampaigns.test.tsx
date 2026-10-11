@@ -64,7 +64,7 @@ const campaignOf = (request: globalThis.Request) => {
 };
 const signedInAsGm = () => localStorage.getItem("test-user-gm") === "true";
 
-// The entity endpoints as the server scopes them (see entityScope.ts on the server).
+// The entity endpoints as the server scopes them (see entityScopeModel.ts on the server).
 function serveEntities() {
   const store = new Map([goblin, mayor, wren, kraken].map(entity => [entity.templateId, entity]));
   const scopes = new Map<number, Scope>([

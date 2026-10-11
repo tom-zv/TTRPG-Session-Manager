@@ -4,7 +4,7 @@ import {
 } from "shared/DTO/dnd5eLibrary/types.js";
 import { SOURCE_CODE_LIMIT, TERM_CODE_LIMIT, validateLibraryCode } from "shared/DTO/dnd5eLibrary/validation.js";
 import { ConflictError, NotFoundError, ValidationError } from "src/api/HttpErrors.js";
-import { dnd5ePool, withTransaction, type SqlExecutor } from "src/db.js";
+import { dnd5ePool, isDuplicateEntryError, withTransaction, type SqlExecutor } from "src/db.js";
 import * as model from "./dnd5eLibraryModel.js";
 
 const sourceUsage = [
@@ -48,7 +48,7 @@ async function translateDuplicate<T>(write: () => Promise<T>): Promise<T> {
   try {
     return await write();
   } catch (error) {
-    if (typeof error === "object" && error !== null && "code" in error && error.code === "ER_DUP_ENTRY") {
+    if (isDuplicateEntryError(error)) {
       throw new ConflictError("That code already exists.");
     }
     throw error;

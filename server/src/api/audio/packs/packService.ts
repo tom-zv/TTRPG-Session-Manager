@@ -1,5 +1,5 @@
 import packModel from './packModel.js'
-import { audioPool } from "src/db.js";
+import collectionModel from "../collections/collectionModel.js";
 import { ValidationError, NotFoundError } from 'src/api/HttpErrors.js';
 import { RowDataPacket } from 'mysql2';
 
@@ -62,11 +62,7 @@ export const addCollectionToPack = async (
       throw new NotFoundError('Pack not found');
     }
     // Verify the collection exists (without checking specific type)
-    const collections = await audioPool.execute(
-      `SELECT id FROM collections WHERE id = ?`,
-      [collectionId]
-    );
-    if (!collections[0] || (collections[0] as RowDataPacket[]).length === 0) {
+    if (!(await collectionModel.collectionExists(collectionId))) {
       throw new NotFoundError('Collection not found');
     }
     const affectedRows = await packModel.addCollectionToPack(packId, collectionId);

@@ -25,7 +25,7 @@ const byName = (a: DnD5eEntitySummary, b: DnD5eEntitySummary) => a.name.localeCo
 /**
  * Patches the entries these templates already have in the GM's summary lists, keeping each entry's
  * campaign state. A template never enters a list this way: each list holds only what its campaign
- * has, and the live board loads templates the Compendium may not list (see entityScope on the server).
+ * has, and the live board loads templates the Compendium may not list (see entityScopeModel on the server).
  */
 function updateSummaries(queryClient: QueryClient, templates: DnD5eEntityDetails[]): void {
   const summaries = new Map(templates.map(template => [template.templateId, entityToSummary(template)]));

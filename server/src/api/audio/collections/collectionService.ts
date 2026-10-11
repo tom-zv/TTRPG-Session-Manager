@@ -1,5 +1,4 @@
 import collectionModel from './collectionModel.js';
-import { audioPool } from "src/db.js";
 import macroService from '../macros/macroService.js';
 import { ValidationError, NotFoundError } from 'src/api/HttpErrors.js';
 
@@ -277,12 +276,7 @@ export async function updateCollectionFile(
 ): Promise<void> {
   try {
     // First, verify the file exists in the collection
-    const [existingFile] = await audioPool.execute(
-      `SELECT * FROM collection_files WHERE collection_id = ? AND file_id = ?`,
-      [collectionId, fileId]
-    );
-    
-    if (!(existingFile as CollectionAudioFileDB[])[0]) {
+    if (!(await collectionModel.isFileInCollection(collectionId, fileId))) {
       throw new NotFoundError('File not found in collection');
     }
     
