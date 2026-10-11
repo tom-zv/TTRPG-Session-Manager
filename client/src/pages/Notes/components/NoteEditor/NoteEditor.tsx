@@ -29,6 +29,7 @@ import { insertBlockAction, insertInlineAction, wrapAsLink } from "shared/domain
 import type { NoteAction, ParseResult } from "shared/domain/notes/types.js";
 import type { NoteDTO, NoteTreeDTO } from "shared/DTO/notes/types.js";
 import { Button } from "src/components/Button/Button.js";
+import { ConfirmDialog } from "src/components/ConfirmDialog/ConfirmDialog.js";
 import type { PopoverAnchor } from "src/components/Popover/Popover.js";
 import { uploadNoteImage, type NoteImageContentType } from "../../api/uploadNoteImage.js";
 import { NOTE_KEYS } from "../../api/query/keys.js";
@@ -433,8 +434,16 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
     });
   };
 
+  /** The question the GM is asked about this note's unsaved changes; it is void once another note or tab takes the editor. */
+  const [asking, setAsking] = useState<{ kind: "reload" | "back"; sessionId: symbol; path: string } | null>(null);
+  const question = asking && asking.sessionId === session.id && asking.path === path ? asking.kind : null;
+
   const reload = () => {
-    if (isDirty && !confirm("Reload this note? Your unsaved changes will be lost.")) return;
+    if (isDirty) setAsking({ kind: "reload", sessionId: session.id, path });
+    else reloadNow();
+  };
+
+  const reloadNow = () => {
     const started = draftMark();
     // Reloading reads the vault the workspace shows now, so the draft belongs to it afterwards.
     const reloadVaultId = currentVaultId;
@@ -698,9 +707,11 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
   };
 
   const backToNote = () => {
-    if (isDirty && !confirm(
-      "Discard your unsaved changes to this note? They will be lost, and any recovery copy kept in this browser will be deleted.",
-    )) return;
+    if (isDirty) setAsking({ kind: "back", sessionId: session.id, path });
+    else backToNoteNow();
+  };
+
+  const backToNoteNow = () => {
     if (isDirty) recovery?.discard(session.draftId);
     clearPasteSession(session.id);
     onClose();
@@ -954,6 +965,21 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
         returnFocusRef={textarea}
         onSave={insert}
         onClose={() => setInsertion(null)}
+      />
+      <ConfirmDialog
+        isOpen={question !== null}
+        title={question === "reload" ? "Reload note?" : "Discard changes?"}
+        message={question === "reload"
+          ? "Reload this note? Your unsaved changes will be lost."
+          : "Discard your unsaved changes to this note? They will be lost, and any recovery copy kept in this browser will be deleted."}
+        confirmLabel={question === "reload" ? "Reload" : "Discard"}
+        danger
+        onCancel={() => setAsking(null)}
+        onConfirm={() => {
+          setAsking(null);
+          if (question === "reload") reloadNow();
+          else if (question === "back") backToNoteNow();
+        }}
       />
     </>
   );

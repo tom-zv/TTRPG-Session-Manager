@@ -1318,6 +1318,9 @@ describe("Draft recovery", () => {
   const recoveryEntry = async (name: string) =>
     within(await screen.findByRole("region", { name: "Recoverable drafts" })).findByRole("listitem", { name });
   const noteText = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Note text" });
+  /** Presses a button of the in-app question that is open. */
+  const answer = async (user: ReturnType<typeof userEvent.setup>, question: string, button: string) =>
+    user.click(within(await screen.findByRole("dialog", { name: question })).getByRole("button", { name: button }));
   /** What a reload or a closed browser tab does first. */
   const hidePage = () => act(() => { window.dispatchEvent(new Event("pagehide")); });
 
@@ -1401,8 +1404,8 @@ describe("Draft recovery", () => {
     // Unresolved, the draft stays recoverable.
     expect(stored()).toMatchObject([{ draft: "Round one\nRound two (mine)\n", baseHash: "hash-1" }]);
 
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     await user.click(screen.getByRole("button", { name: "Reload" }));
+    await answer(user, "Reload note?", "Reload");
     await waitFor(() => expect(noteText()).toHaveValue("Round one\nRound two, as the co-GM wrote it\n"));
     await waitFor(() => expect(stored()).toEqual([]));
     expect(vaultState.saves).toHaveLength(1);
@@ -1434,13 +1437,74 @@ describe("Draft recovery", () => {
     expect(confirm).toHaveBeenLastCalledWith(KEEPS_RECOVERY_COPY);
     const listedAgain = await recoveryEntry(finals);
     await user.click(within(listedAgain).getByRole("button", { name: "Discard" }));
-    expect(confirm).toHaveBeenLastCalledWith(
+    const question = await screen.findByRole("dialog", { name: "Discard recovered draft?" });
+    expect(question).toHaveTextContent(
       `Discard the recovered draft of ${finals}? Its text will be deleted from this browser and cannot be restored.`,
     );
+    expect(stored()).toHaveLength(2);
+    await user.click(within(question).getByRole("button", { name: "Discard" }));
     await waitFor(() => expect(within(recoveryRegion()!).queryByRole("listitem", { name: finals })).toBeNull());
     expect(stored()).toMatchObject([{ path: overview, draft: "Overview, kept for later." }]);
     expect(within(await recoveryEntry(overview)).getByRole("button", { name: "Restore" })).toBeVisible();
     expect(vaultState.saves).toEqual([]);
+  });
+
+  test("Discard asks in the app: Cancel and Escape keep the draft, and a draft that is already gone is not discarded again.", async () => {
+    const user = userEvent.setup();
+    recoveryVault({ [overview]: "Overview." });
+    seedDraft(overview, "Overview, kept for later.", { saved: "Overview." });
+    renderNotes("/notes");
+
+    const discard = within(await recoveryEntry(overview)).getByRole("button", { name: "Discard" });
+    await user.click(discard);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus());
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(discard).toHaveFocus());
+
+    await user.click(discard);
+    await screen.findByRole("dialog", { name: "Discard recovered draft?" });
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(stored()).toMatchObject([{ path: overview, draft: "Overview, kept for later." }]);
+
+    // The GM confirms in one window after another removed it: nothing is left to discard, and the question closes.
+    await user.click(discard);
+    await screen.findByRole("dialog", { name: "Discard recovered draft?" });
+    act(() => { draftRecoveryStore.remove(scopeOne, stored()[0]!.draftId); window.dispatchEvent(new StorageEvent("storage", { key: null })); });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(stored()).toEqual([]);
+  });
+
+  test("Restoring into a full workspace asks before replacing an open draft of that note; Cancel keeps every pane as it was.", async () => {
+    installLayoutApis();
+    installMatchMedia(1280);
+    const user = userEvent.setup();
+    recoveryVault({ [overview]: "Overview." });
+    for (const n of [1, 2, 3, 4]) {
+      seedDraft(overview, `Draft ${n}.`, { saved: "Overview.", draftId: `seeded-${n}`, updatedAt: Date.UTC(2026, 11, n) });
+    }
+    renderNotes("/notes");
+    const restoreFirst = async () => {
+      const region = within(await screen.findByRole("region", { name: "Recoverable drafts" }));
+      await user.click(region.getAllByRole("button", { name: "Restore" })[0]!);
+    };
+    for (const pane of [1, 2, 3]) {
+      await restoreFirst();
+      await screen.findByRole("region", { name: `Pane ${pane}` });
+    }
+
+    await restoreFirst();
+    const question = await screen.findByRole("dialog", { name: "Replace open draft?" });
+    expect(question).toHaveTextContent(`Replace the draft of ${overview} open in this pane? It stays recoverable in this browser.`);
+    await user.click(within(question).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("region", { name: "Pane 4" })).toBeNull();
+    expect(within(screen.getByRole("region", { name: "Recoverable drafts" })).getAllByRole("listitem")).toHaveLength(1);
+
+    await restoreFirst();
+    await user.click(within(await screen.findByRole("dialog", { name: "Replace open draft?" })).getByRole("button", { name: "Replace" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByRole("region", { name: "Pane 3" })).toBeVisible();
   });
 
   test("Two drafts of one note are listed apart, restore into separate panes, and are discarded and saved independently.", async () => {
@@ -1558,7 +1622,6 @@ describe("Draft recovery", () => {
     const user = userEvent.setup();
     const vaultState = recoveryVault({ [finals]: "Before." });
     const upload = heldUpload();
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     renderNotes(noteUrl(finals));
     const text = await startEditing(user);
     await user.type(text, " Mine.", { initialSelectionStart: 7, initialSelectionEnd: 7 });
@@ -1570,6 +1633,7 @@ describe("Draft recovery", () => {
     const read = held();
     vaultState.holdGet = read.promise;
     await user.click(screen.getByRole("button", { name: "Reload" }));
+    await answer(user, "Reload note?", "Reload");
     expect(await screen.findByText("Reloading…")).toBeVisible();
     upload.release();
     const insert = await screen.findByRole("button", { name: "Insert at cursor" });
@@ -1612,7 +1676,6 @@ describe("Draft recovery", () => {
       const vaultB: DraftRecoveryScope = { accountId: "1", vaultId: "vault-b" };
       // Both vaults hold Prep/Finals.md with the same bytes, so the same hash would pass If-Match.
       const vaultState = recoveryVault({ [finals]: "Saved text." });
-      const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
       const text = await openVaultADraft[kind](user);
 
       vaultState.vaultId = "vault-b";
@@ -1635,7 +1698,7 @@ describe("Draft recovery", () => {
 
       // Reload takes vault B's file; what is typed then is vault B's own draft.
       await user.click(screen.getByRole("button", { name: "Reload" }));
-      expect(confirm).toHaveBeenLastCalledWith("Reload this note? Your unsaved changes will be lost.");
+      await answer(user, "Reload note?", "Reload");
       await waitFor(() => expect(text).toHaveValue("Saved text."));
       expect(screen.queryByText(/The notes vault changed/)).toBeNull();
       await user.type(text, " For B.");
@@ -1800,15 +1863,15 @@ describe("Draft recovery", () => {
   test("Back to note says the draft and its recovery copy go, removes the copy, and reports a removal that fails.", async () => {
     const user = userEvent.setup();
     recoveryVault({ [finals]: "Before." });
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     renderNotes(noteUrl(finals));
     let text = await startEditing(user);
     await user.type(text, " explicitly discarded", { initialSelectionStart: 7, initialSelectionEnd: 7 });
     await waitFor(() => expect(stored()).toMatchObject([{ draft: "Before. explicitly discarded" }]));
     await user.click(screen.getByRole("button", { name: "Back to note" }));
-    expect(confirm).toHaveBeenLastCalledWith(
+    expect(await screen.findByRole("dialog", { name: "Discard changes?" })).toHaveTextContent(
       "Discard your unsaved changes to this note? They will be lost, and any recovery copy kept in this browser will be deleted.",
     );
+    await answer(user, "Discard changes?", "Discard");
     expect(await screen.findByText("Before.")).toBeVisible();
     expect(stored()).toEqual([]);
     hidePage();
@@ -1819,6 +1882,7 @@ describe("Draft recovery", () => {
     await waitFor(() => expect(stored()).toMatchObject([{ draft: "Before. kept by a failure" }]));
     const denied = denyRemoval();
     await user.click(screen.getByRole("button", { name: "Back to note" }));
+    await answer(user, "Discard changes?", "Discard");
     const alert = within(recoveryRegion()!).getByRole("alert");
     expect(alert).toHaveTextContent(`The recovery copy of ${finals} could not be discarded: browser storage is not available.`);
     expect(await recoveryEntry(finals)).toBeVisible();
@@ -1892,7 +1956,6 @@ describe("Draft recovery", () => {
   test("When editor Discard cannot remove the copy, the failure stays reported after the editor closes, and list Discard retries it.", async () => {
     const user = userEvent.setup();
     recoveryVault({ [finals]: "Before." });
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     renderNotes(noteUrl(finals));
     const text = await startEditing(user);
     await user.type(text, " Unwanted.", { initialSelectionStart: 7, initialSelectionEnd: 7 });
@@ -1910,7 +1973,8 @@ describe("Draft recovery", () => {
     const entry = await recoveryEntry(finals);
     denied.mockRestore();
     await user.click(within(entry).getByRole("button", { name: "Discard" }));
-    expect(stored()).toEqual([]);
+    await user.click(within(await screen.findByRole("dialog", { name: "Discard recovered draft?" })).getByRole("button", { name: "Discard" }));
+    await waitFor(() => expect(stored()).toEqual([]));
     await waitFor(() => expect(recoveryRegion()).toBeNull());
   });
 

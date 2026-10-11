@@ -5,6 +5,7 @@ import { useLocation } from "react-router-dom";
 import { useAuth } from "src/app/contexts/AuthContext.js";
 import { Badge } from "src/components/Badge/Badge.js";
 import { Button } from "src/components/Button/Button.js";
+import { ConfirmDialog } from "src/components/ConfirmDialog/ConfirmDialog.js";
 import { EmptyState } from "src/components/EmptyState/EmptyState.js";
 import { useMediaQuery } from "src/hooks/useMediaQuery.js";
 import type { NoteSearchHitDTO } from "shared/DTO/notes/types.js";
@@ -147,6 +148,8 @@ const removalMessage = ({ kind, path, reason }: NonNullable<DraftRecoverySnapsho
  */
 function RecoveryPanel({ snapshot, notePaths, onRestore, onDiscard, onRetryRemoval }: RecoveryPanelProps) {
   const [copies, setCopies] = useState<ReadonlyMap<string, "copied" | "failed">>(() => new Map());
+  /** The draft the GM is being asked about; the answer acts only while that draft is still listed. */
+  const [discarding, setDiscarding] = useState<{ draftId: string; label: string } | null>(null);
   const { records, problem, removal, malformedCount, malformedDraftIds } = snapshot;
   if (records.length === 0 && !problem && !removal && malformedCount === 0) return null;
 
@@ -160,9 +163,11 @@ function RecoveryPanel({ snapshot, notePaths, onRestore, onDiscard, onRetryRemov
     setCopies(current => new Map(current).set(record.draftId, result));
   };
 
-  const discard = (record: DraftRecoveryRecord, label: string) => {
-    if (!confirm(`Discard the recovered draft of ${label}? Its text will be deleted from this browser and cannot be restored.`)) return;
-    onDiscard(record.draftId);
+  const asked = discarding && records.some(record => record.draftId === discarding.draftId) ? discarding : null;
+  const confirmDiscard = () => {
+    if (!asked) return;
+    setDiscarding(null);
+    onDiscard(asked.draftId);
   };
 
   const removeDamaged = () => {
@@ -232,7 +237,7 @@ function RecoveryPanel({ snapshot, notePaths, onRestore, onDiscard, onRetryRemov
                 <div className={styles.recoveryActions}>
                   <Button size="sm" variant="primary" onClick={() => onRestore(record)}>Restore</Button>
                   <Button size="sm" onClick={() => void copy(record)}>Copy</Button>
-                  <Button size="sm" variant="danger-ghost" onClick={() => discard(record, label)}>Discard</Button>
+                  <Button size="sm" variant="danger-ghost" onClick={() => setDiscarding({ draftId: record.draftId, label })}>Discard</Button>
                   {copied === "copied" && <span className={styles.recoveryCopied} role="status">Copied.</span>}
                 </div>
                 {copied === "failed" && (
@@ -246,6 +251,15 @@ function RecoveryPanel({ snapshot, notePaths, onRestore, onDiscard, onRetryRemov
           })}
         </ul>
       )}
+      <ConfirmDialog
+        isOpen={asked !== null}
+        title="Discard recovered draft?"
+        message={`Discard the recovered draft of ${asked?.label ?? ""}? Its text will be deleted from this browser and cannot be restored.`}
+        confirmLabel="Discard"
+        danger
+        onConfirm={confirmDiscard}
+        onCancel={() => setDiscarding(null)}
+      />
     </section>
   );
 }
@@ -272,6 +286,8 @@ export const Notes: FC = () => {
     }
   });
   const [recentPaths, setRecentPaths] = useState<string[]>(readRecentPaths);
+  /** The open draft the GM is asked to make way for a recovered one. */
+  const [replacing, setReplacing] = useState<{ record: DraftRecoveryRecord; paneId: string; tabId: string; keepsCopy: boolean } | null>(null);
   const workspace = useNotesWorkspace(dirtyTabIds, recoveryController.describeLeave);
   const { navigateNoteHistory } = workspace;
   const { panes, activePaneId } = workspace.state;
@@ -284,6 +300,8 @@ export const Notes: FC = () => {
   }
   useLayoutEffect(() => sessionStore.commitSessions(tabSessions), [sessionStore, tabSessions]);
   const pane = getActivePane(workspace.state);
+  // A question about a tab that has since closed is void.
+  const askedReplace = replacing && panes.some(owner => owner.id === replacing.paneId && owner.tabs.some(tab => tab.id === replacing.tabId)) ? replacing : null;
   const selectedPath = workspace.activePath;
   const [trackedPath, setTrackedPath] = useState<string | null>(null);
   if (selectedPath !== trackedPath) {
@@ -407,11 +425,15 @@ export const Notes: FC = () => {
     const owner = ordered[0]!;
     const tab = findTabByPath(owner, record.path)!;
     const keepsCopy = recoveryController.describeLeave([tab.id]) === "recoverable";
-    if (!confirm(keepsCopy
-      ? `Replace the draft of ${record.path} open in this pane? It stays recoverable in this browser.`
-      : `Replace the draft of ${record.path} open in this pane? Its unsaved changes will be lost.`)) return;
-    workspace.activateTab(owner.id, tab.id);
-    request();
+    setReplacing({ record, paneId: owner.id, tabId: tab.id, keepsCopy });
+  };
+
+  /** The GM agreed to replace the open draft: acts only if that tab is still in its pane. */
+  const confirmReplace = () => {
+    setReplacing(null);
+    if (!askedReplace) return;
+    workspace.activateTab(askedReplace.paneId, askedReplace.tabId);
+    requestIntent({ kind: "restore", path: askedReplace.record.path, record: askedReplace.record });
   };
 
   /** Creating and the first save are separate, so a repeated create can only be refused, never overwrite. */
@@ -566,6 +588,17 @@ export const Notes: FC = () => {
           </div>
         </div>
       </div>
+      <ConfirmDialog
+        isOpen={askedReplace !== null}
+        title="Replace open draft?"
+        message={askedReplace
+          ? `Replace the draft of ${askedReplace.record.path} open in this pane? ${askedReplace.keepsCopy ? "It stays recoverable in this browser." : "Its unsaved changes will be lost."}`
+          : ""}
+        confirmLabel="Replace"
+        danger
+        onConfirm={confirmReplace}
+        onCancel={() => setReplacing(null)}
+      />
     </DraftRecoveryContext.Provider>
   );
 };

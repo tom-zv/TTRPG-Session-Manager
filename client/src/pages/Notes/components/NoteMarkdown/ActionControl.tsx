@@ -15,6 +15,7 @@ import {
 import type { PreparedAction } from "shared/domain/notes/obsidian.js";
 import type { NoteAction, NoteActionForm, NoteEffect, NoteEffectType } from "shared/domain/notes/types.js";
 import { Button } from "src/components/Button/Button.js";
+import { ConfirmDialog } from "src/components/ConfirmDialog/ConfirmDialog.js";
 import { useRunState } from "../../hooks/useActionRunner.js";
 import { describeEffect } from "../../services/actionRunner.js";
 import styles from "./NoteMarkdown.module.css";
@@ -136,27 +137,45 @@ const ActionButton: FC<ActionButtonProps> = ({ action, form, children }) => {
 
 type EditButtonsProps = Pick<ActionControlProps, "editsDisabled" | "onEdit" | "onDelete"> & { name: string };
 
-const EditButtons: FC<EditButtonsProps> = ({ name, editsDisabled, onEdit, onDelete }) => (
-  <span className={styles.actionEditCluster}>
-    <Button
-      variant="ghost" size="sm" iconOnly icon={<FiEdit2 aria-hidden="true" />}
-      aria-label={`Edit action ${name}`}
-      title={`Edit action ${name}`}
-      disabled={editsDisabled}
-      aria-haspopup="dialog"
-      onClick={event => onEdit?.(event.currentTarget)}
-    />
-    <Button
-      variant="danger-ghost" size="sm" iconOnly icon={<FiTrash2 aria-hidden="true" />}
-      aria-label={`Delete action ${name}`}
-      title={`Delete action ${name}`}
-      disabled={editsDisabled}
-      onClick={() => {
-        if (confirm(`Delete action ${name}? This cannot be undone.`)) onDelete?.();
-      }}
-    />
-  </span>
-);
+const EditButtons: FC<EditButtonsProps> = ({ name, editsDisabled, onEdit, onDelete }) => {
+  // The name the question was asked about: if the action is renamed or replaced meanwhile, the answer is void.
+  const [askedAbout, setAskedAbout] = useState<string | null>(null);
+  const trashRef = useRef<HTMLButtonElement>(null);
+  const asking = askedAbout !== null && askedAbout === name;
+  return (
+    <span className={styles.actionEditCluster}>
+      <Button
+        variant="ghost" size="sm" iconOnly icon={<FiEdit2 aria-hidden="true" />}
+        aria-label={`Edit action ${name}`}
+        title={`Edit action ${name}`}
+        disabled={editsDisabled}
+        aria-haspopup="dialog"
+        onClick={event => onEdit?.(event.currentTarget)}
+      />
+      <Button
+        ref={trashRef}
+        variant="danger-ghost" size="sm" iconOnly icon={<FiTrash2 aria-hidden="true" />}
+        aria-label={`Delete action ${name}`}
+        title={`Delete action ${name}`}
+        disabled={editsDisabled}
+        onClick={() => setAskedAbout(name)}
+      />
+      <ConfirmDialog
+        isOpen={asking}
+        title="Delete action?"
+        message={`Delete action ${name}? This cannot be undone.`}
+        confirmLabel="Delete"
+        danger
+        returnFocusRef={trashRef}
+        onConfirm={() => {
+          setAskedAbout(null);
+          onDelete?.();
+        }}
+        onCancel={() => setAskedAbout(null)}
+      />
+    </span>
+  );
+};
 
 export const ActionControl: FC<ActionControlProps> = ({ action, children, editable = false, ...edit }) => {
   if (action.kind === "invalid") {

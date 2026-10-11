@@ -145,8 +145,6 @@ test("After a successful save the new text is the loaded text and further Save s
 
 test("When the file changed on disk, Save is refused with a visible message and the draft is kept; Reload shows the file's text; Copy my text copies the draft.", async () => {
   const user = userEvent.setup();
-  const confirm = vi.fn(() => true);
-  vi.stubGlobal("confirm", confirm);
   const state = vault("Loaded.");
   const { text, queryClient } = await openEditor(user);
   await user.type(text, " Mine.");
@@ -179,12 +177,17 @@ test("When the file changed on disk, Save is refused with a visible message and 
   expect(fallback).toHaveAttribute("readonly");
 
   // Declining keeps the draft.
-  confirm.mockReturnValueOnce(false);
   await user.click(within(alert).getByRole("button", { name: "Reload" }));
+  const question = await screen.findByRole("dialog", { name: "Reload note?" });
+  expect(question).toHaveTextContent("Reload this note? Your unsaved changes will be lost.");
+  await waitFor(() => expect(within(question).getByRole("button", { name: "Cancel" })).toHaveFocus());
+  await user.click(within(question).getByRole("button", { name: "Cancel" }));
   expect(text).toHaveValue("Loaded. Mine.");
+  await waitFor(() => expect(within(alert).getByRole("button", { name: "Reload" })).toHaveFocus());
 
   state.file = { path, content: "Written twice in Obsidian.", hash: "hash-again" };
   await user.click(within(alert).getByRole("button", { name: "Reload" }));
+  await user.click(within(await screen.findByRole("dialog", { name: "Reload note?" })).getByRole("button", { name: "Reload" }));
   await waitFor(() => expect(text).toHaveValue("Written twice in Obsidian."));
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   expect(state.saves).toHaveLength(1);
@@ -729,6 +732,30 @@ test("A hidden editor offers manual insertion after a delayed paste rather than 
   expect(view.text).toHaveValue("Pane text.");
   await user.click(button("Insert at cursor"));
   expect(view.text).toHaveValue(insertedLink + "Pane text.");
+});
+
+test("Back to note with unsaved changes asks in the app: Cancel and Escape keep the editor and its text, and Discard closes it.", async () => {
+  const user = userEvent.setup();
+  vault("Loaded.");
+  const { text } = await openEditor(user);
+  await user.type(text, " Mine.");
+
+  await user.click(button("Back to note"));
+  const question = await screen.findByRole("dialog", { name: "Discard changes?" });
+  await waitFor(() => expect(within(question).getByRole("button", { name: "Cancel" })).toHaveFocus());
+  await user.click(within(question).getByRole("button", { name: "Cancel" }));
+  expect(text).toHaveValue("Loaded. Mine.");
+  await waitFor(() => expect(button("Back to note")).toHaveFocus());
+
+  await user.click(button("Back to note"));
+  await screen.findByRole("dialog", { name: "Discard changes?" });
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(text).toHaveValue("Loaded. Mine.");
+
+  await user.click(button("Back to note"));
+  await user.click(within(await screen.findByRole("dialog", { name: "Discard changes?" })).getByRole("button", { name: "Discard" }));
+  expect(screen.queryByRole("textbox", { name: "Note text" })).not.toBeInTheDocument();
 });
 
 test("Closing an edit while an upload is delayed leaves the draft and uploaded asset untouched", async () => {

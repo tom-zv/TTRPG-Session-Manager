@@ -137,7 +137,6 @@ test("Adding an action under a heading saves the note with the marker after that
 
 test("Editing and deleting an action save the note without it or with the new text.", async () => {
   const user = userEvent.setup();
-  vi.stubGlobal("confirm", () => true);
   // The rendered page disarms typed action links with a look-alike hyphen; a save must keep the note's own.
   const content = [
     "[typed](ttrpg-action:0) and `ttrpg-action:1`.",
@@ -170,12 +169,14 @@ test("Editing and deleting an action save the note without it or with the new te
   const deleteBroken = await screen.findByRole("button", { name: /^Delete action \(invalid: .*'three'/ });
   await waitFor(() => expect(deleteBroken).toBeEnabled());
   await user.click(deleteBroken);
+  await user.click(within(await screen.findByRole("dialog", { name: "Delete action?" })).getByRole("button", { name: "Delete" }));
   const withoutBroken = relinked.replace("%%ttrpg Broken :: playlist:three%%\n", "");
   await waitFor(() => expect(screen.queryByText(/'three'/)).not.toBeInTheDocument());
 
   const deleteCreak = screen.getByRole("button", { name: "Delete action Creak" });
   await waitFor(() => expect(deleteCreak).toBeEnabled());
   await user.click(deleteCreak);
+  await user.click(within(await screen.findByRole("dialog", { name: "Delete action?" })).getByRole("button", { name: "Delete" }));
   await waitFor(() => expect(screen.queryByRole("button", { name: "Creak" })).not.toBeInTheDocument());
 
   expect(state.saves.map(({ ifMatch, body }) => ({ ifMatch, body }))).toEqual([
@@ -301,19 +302,19 @@ test("A save refused for another reason shows the server's message and the unsav
 
 test("Delete asks for confirmation first.", async () => {
   const user = userEvent.setup();
-  const confirm = vi.fn(() => false);
-  vi.stubGlobal("confirm", confirm);
   const state = vault("%%ttrpg Bell :: sfx:41%%\n");
   renderView();
   const remove = await screen.findByRole("button", { name: "Delete action Bell" });
 
   await user.click(remove);
-  expect(confirm).toHaveBeenCalledWith(expect.stringContaining("Bell"));
+  const question = await screen.findByRole("dialog", { name: "Delete action?" });
+  expect(question).toHaveTextContent("Bell");
+  await user.click(within(question).getByRole("button", { name: "Cancel" }));
   expect(screen.getByRole("button", { name: "Bell" })).toBeVisible();
   expect(state.saves).toEqual([]);
 
-  confirm.mockReturnValue(true);
   await user.click(remove);
+  await user.click(within(await screen.findByRole("dialog", { name: "Delete action?" })).getByRole("button", { name: "Delete" }));
   await waitFor(() => expect(state.saves).toHaveLength(1));
   expect(state.saves[0].body).toBe("");
 });

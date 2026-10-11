@@ -5,6 +5,7 @@ import { useDeleteDnD5eEncounter} from '../../api/dnd5e/encounters/query/useDnD5
 import 
   {AnySystemEncounterSummary, isSupportedSystem, supportedSystems, SystemType} from 'shared/domain/encounters/coreEncounter.js';
 import Dialog from 'src/components/Dialog/Dialog.js';
+import { ConfirmDialog } from 'src/components/ConfirmDialog/ConfirmDialog.js';
 import { GiCrossedSwords } from 'react-icons/gi';
 import { CreateButton } from 'src/components/CreateButton/CreateButton.js';
 import { Badge, type BadgeTone } from 'src/components/Badge/Badge.js';
@@ -72,16 +73,24 @@ export const EncounterListView: React.FC<EncounterListViewProps> = ({ system, ca
 
   const deleteMutation = useDeleteDnD5eEncounter();
 
+  /** The encounter the GM is being asked about; the answer acts on it only while it is still listed. */
+  const [deleting, setDeleting] = useState<number | null>(null);
+  const deleteTarget = deleting !== null && encounterSummaries.some((e) => e.id === deleting) ? deleting : null;
+
   const onDelete = (id: number) => {
     switch (system) {
       case 'dnd5e':
-        if (confirm('Delete this encounter? This cannot be undone.')) {
-          deleteMutation.mutate({ id, campaignId: campaign.id });
-        }
+        setDeleting(id);
         break;
       default:
         console.warn(`Delete encounter not implemented for system: ${system}`);
     }
+  };
+
+  const confirmDelete = () => {
+    if (deleteTarget === null) return;
+    deleteMutation.mutate({ id: deleteTarget, campaignId: campaign.id });
+    setDeleting(null);
   };
 
   const hasEncounters = encounterSummaries.length > 0;
@@ -234,6 +243,16 @@ export const EncounterListView: React.FC<EncounterListViewProps> = ({ system, ca
           onCancel={() => setIsCreateEncounterDialogOpen(false)}
         />
       </Dialog>
+
+      <ConfirmDialog
+        isOpen={deleteTarget !== null}
+        title="Delete encounter?"
+        message="Delete this encounter? This cannot be undone."
+        confirmLabel="Delete"
+        danger
+        onConfirm={confirmDelete}
+        onCancel={() => setDeleting(null)}
+      />
     </div>
   );
 };

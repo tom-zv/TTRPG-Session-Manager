@@ -1,7 +1,9 @@
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
+import { useState } from "react";
 import { beforeEach, expect, test, vi } from "vitest";
+import type { PreparedAction } from "shared/domain/notes/obsidian.js";
 import { useSelectedCampaign } from "src/app/contexts/CampaignSelectionContext.js";
 import * as audio from "src/pages/SoundManager/services/AudioService/index.js";
 import type { CommandResult } from "src/pages/SoundManager/services/AudioService/index.js";
@@ -9,6 +11,7 @@ import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testCampaign, testUser, type ProviderOptions } from "src/test/render.js";
 import { currentUrl, RouterProbe } from "src/test/routerProbe.js";
+import { ActionControl } from "./ActionControl.js";
 import { NoteMarkdown } from "./NoteMarkdown.js";
 
 // Playback itself is proven with the audio commands; here they are the boundary.
@@ -193,4 +196,70 @@ test("A successful run after a failed one clears the message.", async () => {
 
   expect(audio.ensurePlaylistPlaying).toHaveBeenCalledTimes(2);
   expect(messageAfter(button)).toBe("");
+});
+
+const prepared = (label: string): PreparedAction => ({
+kind: "action",
+form: "block",
+action: { label, effects: [{ type: "sfx", id: 4 }] },
+range: { start: 0, end: 10 },
+});
+
+test("asks first and deletes once after the GM confirms", async () => {
+  const user = userEvent.setup();
+  const onDelete = vi.fn();
+  renderWithProviders(<ActionControl action={prepared("Thunder")} editable onDelete={onDelete} />, { user: testUser() });
+
+  await user.click(screen.getByRole("button", { name: "Delete action Thunder" }));
+  const question = await screen.findByRole("dialog", { name: "Delete action?" });
+  expect(question).toHaveTextContent("Delete action Thunder? This cannot be undone.");
+  expect(onDelete).not.toHaveBeenCalled();
+
+  await user.click(within(question).getByRole("button", { name: "Delete" }));
+
+  expect(onDelete).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("Cancel and Escape delete nothing, focus starts on Cancel and returns to the trash button", async () => {
+  const user = userEvent.setup();
+  const onDelete = vi.fn();
+  renderWithProviders(<ActionControl action={prepared("Thunder")} editable onDelete={onDelete} />, { user: testUser() });
+  const trash = screen.getByRole("button", { name: "Delete action Thunder" });
+
+  await user.click(trash);
+  await waitFor(() => expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus());
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(trash).toHaveFocus());
+
+  await user.click(trash);
+  await screen.findByRole("dialog");
+  await user.keyboard("{Escape}");
+
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(onDelete).not.toHaveBeenCalled();
+});
+
+test("a question about an action that has been replaced is not answered for the new one", async () => {
+  const user = userEvent.setup();
+  const onDelete = vi.fn();
+  const Harness = () => {
+    const [label, setLabel] = useState("Thunder");
+    return (
+      <>
+        <button type="button" onClick={() => setLabel("Rain")}>Swap</button>
+        <ActionControl action={prepared(label)} editable onDelete={onDelete} />
+      </>
+    );
+  };
+  renderWithProviders(<Harness />, { user: testUser() });
+
+  await user.click(screen.getByRole("button", { name: "Delete action Thunder" }));
+  await screen.findByRole("dialog", { name: "Delete action?" });
+  // The dialog is modal, so the change comes from elsewhere (an external edit); drive it without a click.
+  await vi.waitFor(() => expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus());
+  act(() => screen.getByRole("button", { name: "Swap", hidden: true }).click());
+
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(onDelete).not.toHaveBeenCalled();
 });
