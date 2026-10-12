@@ -8,7 +8,9 @@ import {
   type EntityFilterState,
   type EntitySort,
 } from "./entityFilters.js";
+import { MdStar, MdStarBorder } from "react-icons/md";
 import { BrowserToolbar } from "../browser/BrowserToolbar.js";
+import { SortSelect } from "../browser/SortSelect.js";
 import browserStyles from "../browser/Browser.module.css";
 import styles from "./Entities.module.css";
 
@@ -37,7 +39,9 @@ export const EntityFilters: React.FC<EntityFiltersProps> = ({
   actions,
 }) => {
   const update = (patch: Partial<EntityFilterState>) => onChange({ ...filters, ...patch });
-  const isSortValue = (value: string): value is EntitySort => ENTITY_SORTS.some(option => option.value === value);
+  // Featured NPCs is a narrowing of the NPCs view, offered while that view is chosen.
+  const npcView = filters.view === "npcs" || filters.view === "featured";
+  const featured = filters.view === "featured";
 
   const activeCount = [
     filters.view !== EMPTY_ENTITY_FILTERS.view,
@@ -56,37 +60,41 @@ export const EntityFilters: React.FC<EntityFiltersProps> = ({
         label: "Search entities by name",
       }}
       sort={
-        <select
-          className={browserStyles.select}
-          aria-label="Sort entities"
-          value={sort}
-          onChange={event => {
-            if (isSortValue(event.target.value)) onSortChange(event.target.value);
-          }}
-        >
-          {ENTITY_SORTS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-        </select>
+        <SortSelect label="Sort entities" value={sort} options={ENTITY_SORTS} onChange={onSortChange} />
       }
       activeCount={activeCount}
       resultLabel={resultCount === total ? `${total} entities` : `${resultCount} of ${total} entities`}
       onClear={hasActiveEntityFilters(filters) ? () => onChange(EMPTY_ENTITY_FILTERS) : undefined}
       actions={actions}
     >
-      <div className={browserStyles.chips} role="group" aria-label="Entity views">
-        {ENTITY_VIEWS.map(view => {
-          const active = filters.view === view.value;
-          return (
-            <button
-              key={view.value}
-              type="button"
-              className={`${browserStyles.chip} ${active ? browserStyles.chipActive : ""}`}
-              aria-pressed={active}
-              onClick={() => update({ view: view.value })}
-            >
-              {view.label}
-            </button>
-          );
-        })}
+      <div className={browserStyles.filterRow}>
+        <div className={browserStyles.segmented} role="group" aria-label="Entity views">
+          {ENTITY_VIEWS.map(view => {
+            const active = view.value === "npcs" ? npcView : filters.view === view.value;
+            return (
+              <button
+                key={view.value}
+                type="button"
+                className={`${browserStyles.segment} ${active ? browserStyles.segmentActive : ""}`}
+                aria-pressed={active}
+                onClick={() => update({ view: view.value })}
+              >
+                {view.label}
+              </button>
+            );
+          })}
+        </div>
+        {npcView && (
+          <button
+            type="button"
+            className={`${browserStyles.chip} ${styles.featuredToggle} ${featured ? browserStyles.chipActive : ""}`}
+            aria-pressed={featured}
+            onClick={() => update({ view: featured ? "npcs" : "featured" })}
+          >
+            {featured ? <MdStar aria-hidden="true" /> : <MdStarBorder aria-hidden="true" />}
+            Featured only
+          </button>
+        )}
       </div>
 
       <div className={browserStyles.filterRow}>

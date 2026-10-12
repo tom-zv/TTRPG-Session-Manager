@@ -27,7 +27,7 @@
 
 .fieldset legend {
   padding: 0 0.25rem;
-  font-size: 0.85rem;
+  font-size: var(--fs-md);
   font-weight: 600;
 }
 
@@ -35,13 +35,13 @@
   display: inline-flex;
   align-items: center;
   gap: 0.3rem;
-  font-size: 0.85rem;
+  font-size: var(--fs-md);
 }
 
 .hint {
   margin: 0;
   color: var(--text-tertiary);
-  font-size: 0.8rem;
+  font-size: var(--fs-sm);
 }
 
 .legendary {
@@ -76,7 +76,7 @@
 .status {
   margin: 0;
   color: var(--text-tertiary);
-  font-size: 0.85rem;
+  font-size: var(--fs-md);
 }
 
 /* A trait or action: one line as view mode draws it (margins of the card's `.section p`). The row
@@ -140,7 +140,7 @@
   border-radius: 3px;
   background: transparent;
   color: var(--text-tertiary);
-  font-size: 0.85rem;
+  font-size: var(--fs-md);
   line-height: 1;
   cursor: grab;
   user-select: none;
@@ -153,7 +153,7 @@
 }
 
 .grip:focus-visible {
-  outline: 2px solid var(--focus-ring, var(--accent-primary));
+  outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
   color: var(--accent-primary);
 }
@@ -279,7 +279,7 @@
 .lineRemove {
   width: 1rem;
   height: 1rem;
-  font-size: 0.8rem;
+  font-size: var(--fs-sm);
 }
 
 .lineRemove:hover,
@@ -287,13 +287,13 @@
 .spellRemove:hover,
 .spellRemove:focus-visible {
   background: var(--bg-tertiary);
-  color: var(--error-color, #e06c75);
+  color: var(--danger-text);
   outline: none;
 }
 
 .lineRemove:focus-visible,
 .spellRemove:focus-visible {
-  box-shadow: 0 0 0 2px var(--focus-ring, var(--accent-primary));
+  box-shadow: 0 0 0 2px var(--focus-ring);
 }
 
 /* A spell: its remove button floats over the name's top-right corner while the spell is hovered or
@@ -315,7 +315,7 @@
   width: 0.9rem;
   height: 0.9rem;
   background: var(--bg-secondary);
-  font-size: 0.65rem;
+  font-size: var(--fs-xs);
   opacity: 0;
 }
 

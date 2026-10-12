@@ -39,24 +39,22 @@
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
-  height: var(--form-control-height, 2.25rem);
+  height: var(--form-control-height);
   padding: 0 0.7rem;
   border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm, 4px);
+  border-radius: var(--radius-sm);
   background: var(--bg-secondary);
   color: var(--text-secondary);
   font: inherit;
-  font-size: 0.85rem;
+  font-size: var(--fs-md);
   cursor: pointer;
-  transition: background var(--transition-fast, 0.15s), color var(--transition-fast, 0.15s);
+  transition: background var(--transition-fast), color var(--transition-fast);
 }
 
-/* base.css gives every button an accent fill and a scale on hover. */
 .trayToggle:hover,
 .trayToggle:active {
   background: var(--bg-hover);
   color: var(--text-primary);
-  transform: none;
 }
 
 .trayToggleOpen {
@@ -65,7 +63,7 @@
 }
 
 .trayToggle:focus-visible {
-  outline: 2px solid var(--focus-ring, var(--accent-primary));
+  outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
 }
 
@@ -77,8 +75,8 @@
   padding: 0 0.3rem;
   border-radius: 999px;
   background: var(--accent-primary);
-  color: var(--text-on-accent, #fff);
-  font-size: 0.7rem;
+  color: var(--text-on-accent);
+  font-size: var(--fs-xs);
   font-weight: 700;
 }
 
@@ -106,14 +104,71 @@
 
 .searchInput,
 .select {
-  height: var(--form-control-height, 2.25rem);
+  height: var(--form-control-height);
   padding: 0 0.6rem;
   border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm, 4px);
-  background: var(--input-bg, var(--bg-secondary));
+  border-radius: var(--radius-sm);
+  background: var(--input-bg);
   color: var(--text-primary);
   font: inherit;
-  font-size: 0.875rem;
+  font-size: var(--fs-md);
+}
+
+/* Selects read quieter than the search box until they hold a filter, with a drawn chevron in place
+   of the platform arrow. Also used by buttons that open a picker, so both look alike. */
+.select {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  padding-right: 1.75rem;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5l3 3 3-3' fill='none' stroke='%238f96a0' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.5rem center;
+  background-size: 0.75rem;
+  color: var(--text-secondary);
+  transition: border-color var(--transition-fast), color var(--transition-fast);
+}
+
+.select:hover,
+.select:active {
+  border-color: var(--border-color-light);
+  background-color: var(--input-bg);
+  color: var(--text-primary);
+}
+
+.select option {
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+}
+
+/* A tray select that holds a filter (its blank "Any …" choice is not selected), or a picker that
+   holds one. Sort selects sit outside the tray and have no blank choice. */
+.tray select.select:not(:has(> option[value=""]:checked)),
+.selectSet {
+  border-color: color-mix(in srgb, var(--accent-primary) 50%, var(--border-color));
+  color: var(--text-primary);
+}
+
+/* A sort select with a sort icon in front, so its options can be short ("Name", "CR ↑"). */
+.sortField {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+
+.sortField .select {
+  padding-left: 1.85rem;
+}
+
+.sortIcon {
+  position: absolute;
+  top: 50%;
+  left: 0.6rem;
+  width: 0.95rem;
+  height: 0.95rem;
+  color: var(--text-tertiary);
+  transform: translateY(-50%);
+  pointer-events: none;
 }
 
 .searchInput {
@@ -136,7 +191,7 @@
 .list:focus-visible,
 .detailPane:focus-visible,
 .linkButton:focus-visible {
-  outline: 2px solid var(--focus-ring, var(--accent-primary));
+  outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
 }
 
@@ -154,9 +209,9 @@
   background: var(--bg-secondary);
   color: var(--text-secondary);
   font: inherit;
-  font-size: 0.8rem;
+  font-size: var(--fs-sm);
   cursor: pointer;
-  transition: background var(--transition-fast, 0.15s), color var(--transition-fast, 0.15s);
+  transition: background var(--transition-fast), color var(--transition-fast);
 }
 
 .chip:hover {
@@ -164,32 +219,145 @@
   color: var(--text-primary);
 }
 
+
 .chipActive,
 .chipActive:hover {
-  background: var(--accent-primary);
-  border-color: var(--accent-primary);
-  color: var(--text-on-accent, #fff);
+  background: color-mix(in srgb, var(--accent-primary) 24%, var(--bg-secondary));
+  border-color: color-mix(in srgb, var(--accent-primary) 70%, var(--border-color));
+  color: var(--text-primary);
+}
+
+/* One choice of a few, as a single control: entity views. */
+.segmented {
+  display: inline-flex;
+  flex: none;
+  padding: 0.15rem;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--bg-secondary) 70%, black);
+}
+
+.segment {
+  padding: 0.2rem 0.75rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  cursor: pointer;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+
+.segment:hover,
+.segment:active {
+  background: color-mix(in srgb, var(--bg-hover) 70%, transparent);
+  color: var(--text-primary);
+}
+
+.segmentActive,
+.segmentActive:hover {
+  border-color: color-mix(in srgb, var(--accent-primary) 55%, transparent);
+  background: color-mix(in srgb, var(--accent-primary) 22%, var(--bg-tertiary));
+  color: var(--text-primary);
+}
+
+.segment:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+  box-shadow: none;
 }
 
 .toggle {
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
-  font-size: 0.875rem;
+  font-size: var(--fs-md);
   color: var(--text-secondary);
   cursor: pointer;
 }
 
+.toggle:hover {
+  color: var(--text-primary);
+}
+
+/* A dark box that fills with the accent when checked, instead of the platform's white one. */
 .toggle input {
-  width: auto;
+  appearance: none;
+  flex: none;
+  width: 1rem;
+  height: 1rem;
   margin: 0;
+  padding: 0;
+  border: 1px solid var(--border-color-light);
+  border-radius: 3px;
+  background: var(--bg-primary);
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: 0.7rem;
+  cursor: pointer;
+  transition: background-color var(--transition-fast), border-color var(--transition-fast);
+}
+
+.toggle:hover input {
+  border-color: color-mix(in srgb, var(--accent-primary) 60%, var(--border-color-light));
+}
+
+.toggle input:checked {
+  border-color: var(--accent-primary);
+  background-color: var(--accent-primary);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 6.2l2.4 2.4 4.6-5' fill='none' stroke='white' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+
+.toggle:has(input:checked) {
+  color: var(--text-primary);
+}
+
+.toggle input:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* A quiet text button that shows or hides the rarely used filters. */
+.moreToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.2rem 0.4rem;
+  border: 0;
+  background: none;
+  color: var(--text-tertiary);
+  font: inherit;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+
+.moreToggle:hover,
+.moreToggle:active {
+  background: none;
+  color: var(--text-primary);
+}
+
+.moreToggle:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+  box-shadow: none;
+}
+
+.moreChevron {
+  transition: transform var(--transition-fast);
+}
+
+.moreToggle[aria-expanded="true"] .moreChevron {
+  transform: rotate(180deg);
 }
 
 .resultBar {
   display: flex;
   align-items: center;
   gap: 0.75rem;
-  font-size: 0.8rem;
+  font-size: var(--fs-sm);
   color: var(--text-tertiary);
 }
 
@@ -236,7 +404,7 @@
   min-height: 0;
   overflow-y: auto;
   border: 1px solid var(--border-color);
-  border-radius: var(--radius-md, 6px);
+  border-radius: var(--radius-md);
   background: var(--bg-secondary);
 }
 
@@ -249,7 +417,7 @@
   flex-direction: column;
   gap: 0.1rem;
   padding: 0.45rem 0.75rem;
-  border-bottom: 1px solid var(--border-color-light, rgba(255, 255, 255, 0.05));
+  border-bottom: 1px solid var(--border-color-light);
   cursor: pointer;
 }
 
@@ -259,7 +427,7 @@
 
 .rowSelected,
 .rowSelected:hover {
-  background: var(--encounter-selected-bg, rgba(138, 167, 255, 0.12));
+  background: var(--encounter-selected-bg);
   box-shadow: inset 3px 0 0 var(--accent-primary);
 }
 
@@ -275,7 +443,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 0 0.75rem;
-  font-size: 0.78rem;
+  font-size: var(--fs-sm);
   color: var(--text-tertiary);
 }
 
@@ -289,12 +457,33 @@
   margin: 0 0 0.5rem;
 }
 
+/* The detail pane before anything is picked: a quiet, centred prompt with a book glyph. */
+.selectPrompt {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 5rem 1rem;
+  color: var(--text-tertiary);
+  font-size: var(--fs-md);
+}
+
+.selectPrompt::before {
+  content: "";
+  width: 3rem;
+  height: 3rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-xl);
+  background: var(--bg-tertiary) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%237aa7ff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z'/%3E%3Cpath d='M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z'/%3E%3C/svg%3E") center / 1.375rem no-repeat;
+}
+
 .statusError {
   color: var(--danger);
 }
 
 .hint {
-  font-size: 0.85rem;
+  font-size: var(--fs-md);
   color: var(--text-tertiary);
 }
 
@@ -313,16 +502,16 @@
 .secondaryButton,
 .dangerButton {
   padding: 0.35rem 0.8rem;
-  border-radius: var(--radius-sm, 4px);
+  border-radius: var(--radius-sm);
   font: inherit;
-  font-size: 0.85rem;
+  font-size: var(--fs-md);
   cursor: pointer;
 }
 
 .primaryButton {
   border: 1px solid var(--accent-primary);
   background: var(--accent-primary);
-  color: var(--text-on-accent, #fff);
+  color: var(--text-on-accent);
 }
 
 .secondaryButton {
@@ -338,7 +527,7 @@
 .dangerButton {
   border: 1px solid var(--danger);
   background: var(--danger);
-  color: #fff;
+  color: var(--text-on-accent);
 }
 
 .dangerButton:disabled {
@@ -349,6 +538,6 @@
 .primaryButton:focus-visible,
 .secondaryButton:focus-visible,
 .dangerButton:focus-visible {
-  outline: 2px solid var(--focus-ring, var(--accent-primary));
+  outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
 }

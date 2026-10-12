@@ -25,7 +25,7 @@ export const HpEditor: React.FC = () => {
     <PopoverForm onApply={apply} error={error}>
       <SpecControl spec={HP_FIELD} value={hp} onChange={setHp} />
       <SpecControl spec={HP_FORMULA_FIELD} value={formula} placeholder="e.g. 5d10 + 5" onChange={setFormula} />
-      <button type="button" disabled={average === undefined} onClick={() => average !== undefined && setHp(String(average))}>
+      <button type="button" className="btn btn-secondary btn-sm" disabled={average === undefined} onClick={() => average !== undefined && setHp(String(average))}>
         {average === undefined ? "Use average" : `Use average (${average})`}
       </button>
     </PopoverForm>

@@ -13,6 +13,7 @@ import type { ItemMutationScope } from "../../api/query/itemCache.js";
 import { useInventory, useSaveInventory } from "../../api/query/useInventoryQueries.js";
 import { compendiumLinkSearch } from "../../hooks/useCompendiumUrl.js";
 import { ItemPicker } from "../items/ItemPicker.js";
+import { Badge } from "src/components/Badge/Badge.js";
 import browserStyles from "../browser/Browser.module.css";
 import styles from "./Entities.module.css";
 
@@ -123,7 +124,7 @@ const InventoryLabel: React.FC<{ entry: DnD5eInventoryEntry; canEdit: boolean }>
       <>
         <ItemPageLink itemId={entry.itemId}>{entry.item.name}</ItemPageLink>
         {entry.item.name !== entry.name && <span className={styles.inventoryNote}>Saved as “{entry.name}”</span>}
-        {entry.item.hidden && <span className={styles.inventoryBadge}>Hidden from players</span>}
+        {entry.item.hidden && <Badge appearance="outline" className={styles.inlineBadge}>Hidden from players</Badge>}
       </>
     );
   }

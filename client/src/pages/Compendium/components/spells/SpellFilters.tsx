@@ -11,7 +11,13 @@ import {
   type SpellSort,
 } from "./spellFilters.js";
 import { BrowserToolbar } from "../browser/BrowserToolbar.js";
+import { SortSelect } from "../browser/SortSelect.js";
 import styles from "../browser/Browser.module.css";
+
+const SPELL_SORTS: ReadonlyArray<{ value: SpellSort; label: string; description: string }> = [
+  { value: "name", label: "Name", description: "Name, A to Z" },
+  { value: "level", label: "Level", description: "Level, cantrips first" },
+];
 
 type SpellFiltersProps = {
   filters: SpellFilterState;
@@ -64,15 +70,7 @@ export const SpellFilters: React.FC<SpellFiltersProps> = ({
         label: "Search spells by name",
       }}
       sort={
-        <select
-          className={styles.select}
-          aria-label="Sort spells"
-          value={sort}
-          onChange={event => onSortChange(event.target.value as SpellSort)}
-        >
-          <option value="name">Sort by name</option>
-          <option value="level">Sort by level</option>
-        </select>
+        <SortSelect label="Sort spells" value={sort} options={SPELL_SORTS} onChange={onSortChange} />
       }
       activeCount={activeCount}
       resultLabel={resultCount === total ? `${total} spells` : `${resultCount} of ${total} spells`}

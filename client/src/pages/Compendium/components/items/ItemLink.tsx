@@ -116,7 +116,7 @@ const ItemPreview: React.FC<ItemPreviewProps> = ({ viewer, visit, summary }) => 
         <RichText text={item.details.description} renderItem={plainItemText} className={styles.description} />
       )}
       <div className={previewStyles.footer}>
-        {error && <button type="button" disabled={isFetching} onClick={() => void refetch()}>Retry item</button>}
+        {error && <button type="button" className="btn btn-secondary btn-sm" disabled={isFetching} onClick={() => void refetch()}>Retry item</button>}
         <Link
           to={{ pathname: COMPENDIUM_PATH, search: compendiumLinkSearch(params, "items", summary.id) }}
           className={previewStyles.compendiumLink}

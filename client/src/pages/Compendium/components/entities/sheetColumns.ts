@@ -1,16 +1,19 @@
 import { useLayoutEffect, useRef, type RefObject } from "react";
 
 /**
- * Traits, actions and spellcasting flow into columns that this module places, not the browser.
+ * Traits, actions and spellcasting flow into columns that this module places, not the browser, so
+ * every browser shows the same columns (Firefox has no `break-before: column` outside print).
  *
- * The sheet body is a multi-column box with `column-fill: auto` and no height, so the browser
- * never breaks it by itself: everything would sit in the first column. Columns start only where a
- * block carries `data-column-break` (`break-before: column`). This module measures the blocks,
- * picks those starts so the tallest column is as short as it can be, and marks them.
+ * The body is laid out as one column as wide as a column (its `padding-inline-end` takes the rest
+ * of the width), with each section and its entry list `display: contents`, so its boxes are the
+ * headings, entries and other children in flow order. This module measures the blocks in that
+ * flow, picks where columns start so the tallest column is as short as it can be, and moves each
+ * run of blocks into its column with `position: relative` offsets. The body's height is set to the
+ * tallest column. The DOM never changes, so nothing remounts and focus stays where it is.
  *
- * A block is a section (its heading together with its first entry, so a heading never ends a
- * column) or any later entry of a section. Anything else (the "+ Add section" menu, a status line,
- * an element marked `data-column-keep`) stays with the block before it.
+ * A block is a section's heading together with its first entry (so a heading never ends a column)
+ * or any later entry. Anything else (the "+ Add section" menu, a status line, an element marked
+ * `data-column-keep`) stays with the block before it.
  *
  * While `frozen` (editing), the starts are kept as long as the blocks and the column count are the
  * same: an entry that grows while typed, a field that opens, a card that replaces its block, only
@@ -18,23 +21,50 @@ import { useLayoutEffect, useRef, type RefObject } from "react";
  * column count, places the columns again.
  */
 
-export const COLUMN_BREAK_ATTRIBUTE = "data-column-break";
+/** Columns are at least this wide (in rem), and there are at most `MAX_COLUMNS`. */
+const COLUMN_MIN_REM = 18;
+const MAX_COLUMNS = 3;
+const PLACED_ATTRIBUTE = "data-columns-placed";
+const ITEM_ATTRIBUTE = "data-column-item";
 const KEEP_SELECTOR = "[data-column-keep]";
 
-/** The blocks a column may start at, in flow order. The first one never starts a new column. */
-export const collectColumnBlocks = (container: HTMLElement): HTMLElement[] => {
-  const blocks: HTMLElement[] = [];
+export type ColumnItem = { element: HTMLElement; startsBlock: boolean };
+
+/**
+ * The boxes of the body in flow order, and whether each starts a block. A section's last child,
+ * when it is not also its first, is its entry list (`display: contents` in the CSS, as the section).
+ */
+export const collectColumnItems = (container: HTMLElement): ColumnItem[] => {
+  const items: ColumnItem[] = [];
   for (const child of container.children) {
-    if (!(child instanceof HTMLElement) || child.tagName !== "SECTION") continue;
-    blocks.push(child);
-    // The entries under the heading; the first stays with the heading.
-    const list = child.lastElementChild;
-    if (!(list instanceof HTMLElement) || list === child.firstElementChild) continue;
-    for (const entry of [...list.children].slice(1)) {
-      if (entry instanceof HTMLElement && !entry.matches(KEEP_SELECTOR)) blocks.push(entry);
+    if (!(child instanceof HTMLElement)) continue;
+    if (child.tagName !== "SECTION") {
+      items.push({ element: child, startsBlock: false });
+      continue;
+    }
+    const list = child.lastElementChild !== child.firstElementChild ? child.lastElementChild : null;
+    for (const part of child.children) {
+      if (!(part instanceof HTMLElement)) continue;
+      if (part !== list) {
+        items.push({ element: part, startsBlock: part === child.firstElementChild });
+        continue;
+      }
+      // The entries under the heading; the first stays with the heading.
+      [...part.children].forEach((entry, index) => {
+        if (entry instanceof HTMLElement) items.push({ element: entry, startsBlock: index > 0 && !entry.matches(KEEP_SELECTOR) });
+      });
     }
   }
-  return blocks;
+  return items;
+};
+
+/** The block of each item: items before the first block start belong to the first block. */
+const blocksOf = (items: readonly ColumnItem[]): number[] => {
+  let block = -1;
+  return items.map(item => {
+    if (item.startsBlock || block < 0) block += 1;
+    return block;
+  });
 };
 
 /**
@@ -80,38 +110,50 @@ export const placeColumnBreaks = (heights: readonly number[], columns: number): 
   return starts;
 };
 
-/** How many columns the box draws: its `column-width` and `column-count` as the spec resolves them. */
-const columnCount = (container: HTMLElement): number => {
+/** How many columns fit the body's width, and how wide each is. */
+const columnLayout = (container: HTMLElement): { count: number; width: number; gap: number } => {
   const style = getComputedStyle(container);
-  const width = container.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+  // The padding this module adds is not part of the width the columns share.
+  const added = parseFloat(container.style.getPropertyValue("--sheet-column-rest")) || 0;
+  const width = container.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) + added;
+  // `column-gap` has no effect on a block box, but it carries the gap from the CSS.
   const gap = parseFloat(style.columnGap) || 0;
-  const most = parseInt(style.columnCount, 10);
-  const columnWidth = parseFloat(style.columnWidth);
-  const fit = Number.isFinite(columnWidth) && columnWidth > 0 ? Math.max(1, Math.floor((width + gap) / (columnWidth + gap))) : Infinity;
-  const count = Math.min(Number.isFinite(most) ? most : Infinity, fit);
-  return Number.isFinite(count) ? count : 1;
+  const minimum = COLUMN_MIN_REM * parseFloat(getComputedStyle(document.documentElement).fontSize);
+  const count = Math.max(1, Math.min(MAX_COLUMNS, Math.floor((width + gap) / (minimum + gap))));
+  return { count, width: (width - gap * (count - 1)) / count, gap };
 };
 
-/** Each block's height with no column starts: the box is then one column, so tops are in sequence. */
-const measureBlocks = (container: HTMLElement, blocks: readonly HTMLElement[]): number[] => {
-  for (const element of container.querySelectorAll(`[${COLUMN_BREAK_ATTRIBUTE}]`)) element.removeAttribute(COLUMN_BREAK_ATTRIBUTE);
-  const tops = blocks.map(block => block.getBoundingClientRect().top);
+/**
+ * Each block's top and height in the one-column flow, relative to the body's content top. Taken
+ * with the offsets off; a block whose items draw no box takes no height.
+ */
+const measureBlocks = (container: HTMLElement, items: readonly ColumnItem[], blocks: readonly number[]) => {
+  container.removeAttribute(PLACED_ATTRIBUTE);
   const box = container.getBoundingClientRect();
-  const bottom = box.bottom - parseFloat(getComputedStyle(container).paddingBottom);
-  return tops.map((top, index) => (index + 1 < tops.length ? tops[index + 1] : bottom) - top);
-};
-
-const markBreaks = (container: HTMLElement, blocks: readonly HTMLElement[], starts: readonly number[]) => {
-  const marked = new Set(starts.map(index => blocks[index]).filter(Boolean));
-  for (const element of container.querySelectorAll(`[${COLUMN_BREAK_ATTRIBUTE}]`)) {
-    if (!marked.has(element as HTMLElement)) element.removeAttribute(COLUMN_BREAK_ATTRIBUTE);
+  const style = getComputedStyle(container);
+  const top = box.top + parseFloat(style.borderTopWidth) + parseFloat(style.paddingTop);
+  const bottom = box.bottom - parseFloat(style.borderBottomWidth) - parseFloat(style.paddingBottom) - top;
+  const count = blocks.length ? blocks[blocks.length - 1] + 1 : 0;
+  const tops: number[] = new Array<number>(count).fill(NaN);
+  items.forEach((item, index) => {
+    if (!Number.isNaN(tops[blocks[index]]) || item.element.getClientRects().length === 0) return;
+    tops[blocks[index]] = item.element.getBoundingClientRect().top - top;
+  });
+  for (let index = count - 1; index >= 0; index -= 1) {
+    if (Number.isNaN(tops[index])) tops[index] = index + 1 < count ? tops[index + 1] : bottom;
   }
-  for (const block of marked) block.setAttribute(COLUMN_BREAK_ATTRIBUTE, "");
+  const heights = tops.map((blockTop, index) => (index + 1 < count ? tops[index + 1] : bottom) - blockTop);
+  return { tops, heights, bottom };
 };
 
-/** What decides the placement while frozen: the blocks per section and the column count. */
-const shapeOf = (container: HTMLElement, blocks: readonly HTMLElement[], columns: number): string =>
-  `${columns}|${[...container.children].map(child => (child.tagName === "SECTION" ? blocks.filter(block => child === block || child.contains(block)).length : "-")).join(",")}`;
+const clearColumns = (container: HTMLElement) => {
+  container.removeAttribute(PLACED_ATTRIBUTE);
+  container.style.removeProperty("--sheet-column-rest");
+};
+
+/** What decides the placement while frozen: the blocks per child of the body and the column count. */
+const shapeOf = (container: HTMLElement, items: readonly ColumnItem[], columns: number): string =>
+  `${columns}|${[...container.children].map(child => (child.tagName === "SECTION" ? items.filter(item => item.startsBlock && child.contains(item.element)).length : "-")).join(",")}`;
 
 /** Places the columns of the sheet body in `ref` (see the module comment). */
 export const useSheetColumns = (ref: RefObject<HTMLElement | null>, frozen: boolean): void => {
@@ -126,39 +168,60 @@ export const useSheetColumns = (ref: RefObject<HTMLElement | null>, frozen: bool
     if (!container) return undefined;
 
     const place = () => {
-      const blocks = collectColumnBlocks(container);
-      const columns = columnCount(container);
-      const shape = shapeOf(container, blocks, columns);
-      const last = placed.current;
-      if (frozenRef.current && last?.shape === shape) {
-        // Same blocks: keep the starts, also on elements that replaced their block (an open card).
-        markBreaks(container, blocks, last.starts);
+      const layout = columnLayout(container);
+      if (layout.count <= 1) {
+        clearColumns(container);
+        placed.current = null;
         return;
       }
-      const starts = columns > 1 ? placeColumnBreaks(measureBlocks(container, blocks), columns) : [];
-      markBreaks(container, blocks, starts);
+      // The flow takes one column's width before it is measured.
+      const step = layout.width + layout.gap;
+      container.style.setProperty("--sheet-column-rest", `${step * (layout.count - 1)}px`);
+      container.style.setProperty("--sheet-column-step", `${step}px`);
+
+      const items = collectColumnItems(container);
+      const blocks = blocksOf(items);
+      const { tops, heights, bottom } = measureBlocks(container, items, blocks);
+      const shape = shapeOf(container, items, layout.count);
+      const last = placed.current;
+      // Same blocks while frozen: keep the starts, also for elements that replaced their block.
+      const starts = frozenRef.current && last?.shape === shape ? last.starts : placeColumnBreaks(heights, layout.count);
       placed.current = { shape, starts };
+
+      // Each run of blocks moves up to the top of its column and across to it.
+      const runOf = heights.map((_, block) => starts.filter(start => start <= block).length);
+      const runTops = [0, ...starts.map(start => tops[start])];
+      const runEnds = [...starts.map(start => tops[start]), bottom];
+      items.forEach((item, index) => {
+        const run = runOf[blocks[index]] ?? 0;
+        item.element.setAttribute(ITEM_ATTRIBUTE, "");
+        item.element.style.setProperty("--sheet-column-x", `${run * step}px`);
+        item.element.style.setProperty("--sheet-column-y", `${-runTops[run]}px`);
+      });
+      const tallest = Math.max(0, ...runEnds.map((end, run) => end - runTops[run]));
+      container.style.setProperty("--sheet-column-height", `${Math.ceil(tallest)}px`);
+      container.setAttribute(PLACED_ATTRIBUTE, "");
     };
 
     place();
-    // Width (column count) and block heights: before paint, so a change never shows unplaced.
+    // Width (column count) and item heights: before paint, so a change never shows unplaced.
     let width = container.clientWidth;
     const resize = new ResizeObserver(entries => {
       const widthChanged = container.clientWidth !== width;
       width = container.clientWidth;
       if (widthChanged || entries.some(entry => entry.target !== container)) place();
     });
-    const observeBlocks = () => {
+    // Every item: while frozen a taller item keeps the starts but moves the items after it.
+    const observeItems = () => {
       resize.disconnect();
       resize.observe(container);
-      // While frozen, a block's height changes nothing; only the width can.
-      if (!frozenRef.current) for (const block of collectColumnBlocks(container)) resize.observe(block);
+      for (const item of collectColumnItems(container)) resize.observe(item.element);
     };
-    observeBlocks();
-    // Added, removed, moved or replaced blocks.
+    observeItems();
+    // Added, removed, moved or replaced items.
     const mutations = new MutationObserver(() => {
       place();
-      observeBlocks();
+      observeItems();
     });
     mutations.observe(container, { childList: true, subtree: true });
     return () => {

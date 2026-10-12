@@ -1,22 +1,23 @@
 import type { DnD5eEntitySize, DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.js";
 
-/** The GM's entity views. NPCs includes featured NPCs; Party means a PC marked as a party member. */
+/**
+ * The GM's entity views. PCs are every player character, in the party or not (the list marks party
+ * members). "featured" is the NPCs view narrowed to featured NPCs.
+ */
 export const ENTITY_VIEWS = [
   { value: "all", label: "All" },
-  { value: "party", label: "Party" },
   { value: "pcs", label: "PCs" },
-  { value: "featured", label: "Featured NPCs" },
   { value: "npcs", label: "NPCs" },
   { value: "creatures", label: "Creatures" },
 ] as const;
-export type EntityView = typeof ENTITY_VIEWS[number]["value"];
+export type EntityView = typeof ENTITY_VIEWS[number]["value"] | "featured";
 
 export const ENTITY_SORTS = [
-  { value: "name", label: "Sort by name" },
-  { value: "cr-asc", label: "CR, low to high" },
-  { value: "cr-desc", label: "CR, high to low" },
-  { value: "hp-asc", label: "Template HP, low to high" },
-  { value: "hp-desc", label: "Template HP, high to low" },
+  { value: "name", label: "Name", description: "Name, A to Z" },
+  { value: "cr-asc", label: "CR ↑", description: "CR, low to high" },
+  { value: "cr-desc", label: "CR ↓", description: "CR, high to low" },
+  { value: "hp-asc", label: "HP ↑", description: "Template HP, low to high" },
+  { value: "hp-desc", label: "HP ↓", description: "Template HP, high to low" },
 ] as const;
 export type EntitySort = typeof ENTITY_SORTS[number]["value"];
 
@@ -56,7 +57,6 @@ export function parseCr(cr: string | undefined): number | null {
 const matchesView = (entity: DnD5eEntitySummary, view: EntityView): boolean => {
   switch (view) {
     case "all": return true;
-    case "party": return entity.role === "pc" && entity.inParty === true;
     case "pcs": return entity.role === "pc";
     case "featured": return entity.role === "npc" && entity.featuredNpc;
     case "npcs": return entity.role === "npc";

@@ -115,7 +115,7 @@ export const MyCharactersBrowser: React.FC<MyCharactersBrowserProps> = ({ viewer
 const MyCharacterDetail: React.FC<{ scope: ItemMutationScope; selectedId: number | null }> = ({ scope, selectedId }) => {
   const { data: character, error, isLoading } = useMyCharacter(scope.viewer.userId, selectedId);
 
-  if (selectedId === null) return <p className={browserStyles.status}>Select a character to see their sheet.</p>;
+  if (selectedId === null) return <p className={`${browserStyles.status} ${browserStyles.selectPrompt}`}>Select a character to see their sheet.</p>;
   if (isLoading) return <p className={browserStyles.status}>Loading the character…</p>;
   if (error) return <p className={`${browserStyles.status} ${browserStyles.statusError}`} role="alert">{error.message}</p>;
   // null: missing, not a PC, or not (or no longer) assigned to this player. The refreshed

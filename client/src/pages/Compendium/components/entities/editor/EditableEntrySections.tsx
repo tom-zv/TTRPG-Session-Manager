@@ -547,6 +547,7 @@ const AddSectionMenu: React.FC<AddSectionMenuProps> = ({ sections, onChoose }) =
             <li key={option.key}>
               <button
                 type="button"
+                className="btn btn-secondary btn-sm"
                 onClick={() => {
                   if (option.key === "custom") {
                     setCustom("");
@@ -585,8 +586,8 @@ const AddSectionMenu: React.FC<AddSectionMenuProps> = ({ sections, onChoose }) =
             value={custom}
             onChange={event => setCustom(event.target.value)}
           />
-          <button type="submit">Add</button>
-          <button type="button" onClick={close}>Cancel</button>
+          <button type="submit" className="btn btn-primary btn-sm">Add</button>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={close}>Cancel</button>
         </form>
       )}
     </div>

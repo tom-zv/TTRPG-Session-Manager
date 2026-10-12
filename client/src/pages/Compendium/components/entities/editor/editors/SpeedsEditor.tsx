@@ -32,7 +32,7 @@ export const SpeedsEditor: React.FC = () => {
               .map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
           </select>
           <input aria-label={`Feet ${index + 1}`} data-sheet-field-id={`speeds.${row.type}`} inputMode="numeric" value={row.feet} onChange={event => update(index, { feet: event.target.value })} />
-          <button type="button" aria-label={`Remove ${row.type} speed`} onClick={() => setRows(rows.filter((_, rowIndex) => rowIndex !== index))}>×</button>
+          <button type="button" className="btn btn-ghost btn-icon btn-sm" aria-label={`Remove ${row.type} speed`} onClick={() => setRows(rows.filter((_, rowIndex) => rowIndex !== index))}>×</button>
         </div>
       ))}
       <AddChoice label="Add speed" fieldId="speeds" options={unused} onPick={type => setRows([...rows, { type, feet: "30" }])} />

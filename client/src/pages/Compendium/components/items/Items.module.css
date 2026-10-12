@@ -1,23 +1,5 @@
 /* Item list rows */
 
-.badge,
-.hiddenBadge {
-  margin-left: 0.4rem;
-  padding: 0.05rem 0.4rem;
-  border-radius: 999px;
-  border: 1px solid var(--border-color);
-  background: var(--bg-tertiary);
-  font-size: 0.7rem;
-  font-weight: 500;
-  color: var(--text-secondary);
-  vertical-align: middle;
-}
-
-.hiddenBadge {
-  border-style: dashed;
-  color: var(--text-tertiary);
-}
-
 /* Item page */
 
 .itemCard {
@@ -46,7 +28,7 @@
   margin: 0;
   padding-right: 2.5rem;
   color: var(--text-primary);
-  font-size: 1.5rem;
+  font-size: var(--fs-2xl);
   line-height: 1.2;
 }
 
@@ -58,7 +40,7 @@
 .source,
 .aliases {
   margin: 0;
-  font-size: 0.8rem;
+  font-size: var(--fs-sm);
   color: var(--text-tertiary);
 }
 
@@ -67,8 +49,8 @@
   margin: 0.35rem 0 0;
   padding: 0.2rem 0.6rem;
   border: 1px dashed var(--border-color);
-  border-radius: var(--radius-sm, 4px);
-  font-size: 0.8rem;
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-sm);
   color: var(--text-secondary);
 }
 
@@ -87,7 +69,7 @@
 
 .relations dt,
 .stats dt {
-  font-size: 0.7rem;
+  font-size: var(--fs-xs);
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--text-tertiary);
@@ -105,7 +87,7 @@
 
 .section h3 {
   margin: 0 0 0.4rem;
-  font-size: 0.8rem;
+  font-size: var(--fs-sm);
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--text-tertiary);
@@ -136,7 +118,7 @@
 }
 
 .memberMeta {
-  font-size: 0.8rem;
+  font-size: var(--fs-sm);
   color: var(--text-tertiary);
 }
 
@@ -155,7 +137,7 @@
 }
 
 .itemLink:focus-visible {
-  outline: 2px solid var(--focus-ring, var(--accent-primary));
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
@@ -191,18 +173,18 @@
   display: flex;
   flex-direction: column;
   gap: 0.25rem;
-  font-size: 0.85rem;
+  font-size: var(--fs-md);
   color: var(--text-secondary);
 }
 .giveForm input,
 .giveForm select {
   padding: 0.35rem 0.5rem;
   border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm, 4px);
+  border-radius: var(--radius-sm);
   background: var(--bg-tertiary);
   color: var(--text-primary);
   font: inherit;
-  font-size: 0.9rem;
+  font-size: var(--fs-md);
 }
 
 /* Edit mode */
@@ -218,15 +200,15 @@
 
 .hint {
   color: var(--text-tertiary);
-  font-size: 0.8rem;
+  font-size: var(--fs-sm);
 }
 
 .notice {
   margin: 0;
   padding: 0.35rem 0.6rem;
   border: 1px dashed var(--border-color);
-  border-radius: var(--radius-sm, 4px);
-  font-size: 0.85rem;
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-md);
 }
 
 /* The "+ stat" line spans both columns, so the stats keep their places. */
@@ -243,6 +225,6 @@
 
 .spellError {
   margin: 0;
-  color: var(--error-color, #e06c75);
-  font-size: 0.8rem;
+  color: var(--danger-text);
+  font-size: var(--fs-sm);
 }

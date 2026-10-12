@@ -1,48 +1,29 @@
 /* Entity-only styles; layout, list, filters and buttons are in ../browser/Browser.module.css. */
 
-.roleBadge,
-.tagBadge {
-  padding: 0.05rem 0.4rem;
-  border-radius: 999px;
-  font-size: 0.66rem;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-
-.roleBadge {
-  background: var(--bg-tertiary);
-  color: var(--text-secondary);
-}
-
-.tagBadge {
-  background: color-mix(in srgb, var(--accent-primary) 22%, transparent);
-  color: var(--text-primary);
-}
-
-.sourceBadge {
+/* A Badge sitting in running text (the sheet subtitle, an inventory label). */
+.inlineBadge {
   margin-left: 0.4rem;
-  padding: 0.05rem 0.4rem;
-  border: 1px solid var(--border-color);
-  border-radius: 999px;
-  color: var(--text-tertiary);
-  font-size: 0.66rem;
-  font-style: normal;
-  font-weight: 600;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  vertical-align: 0.1em;
 }
 
 .rowHp {
   margin-left: auto;
 }
 
+.featuredToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.featuredToggle svg {
+  color: var(--accent-warning);
+}
+
 .crRange {
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
-  font-size: 0.85rem;
+  font-size: var(--fs-md);
   color: var(--text-tertiary);
 }
 
@@ -78,7 +59,7 @@
 .sheet h2 {
   margin: 0;
   color: var(--text-primary);
-  font-size: 1.5rem;
+  font-size: var(--fs-2xl);
   line-height: 1.2;
 }
 
@@ -91,22 +72,6 @@
   font-style: normal;
   font-size: 0.85em;
   color: var(--text-tertiary);
-}
-
-/* Shown only for a PC in the party, in place of a "Party" vital. */
-.partyBadge {
-  display: inline-block;
-  margin-left: 0.5rem;
-  padding: 0.05rem 0.45rem;
-  border: 1px solid var(--accent-secondary);
-  border-radius: 999px;
-  color: var(--accent-secondary);
-  font-size: 0.68rem;
-  font-style: normal;
-  font-weight: 600;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
-  vertical-align: 0.1em;
 }
 
 .sheetActions {
@@ -123,10 +88,10 @@
   margin: 0 0 0.5rem;
   padding: 0.5rem 0.75rem;
   border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm, 4px);
+  border-radius: var(--radius-sm);
   background: var(--bg-tertiary);
   color: var(--text-secondary);
-  font-size: 0.85rem;
+  font-size: var(--fs-md);
 }
 
 /* Edit mode without a token: "+ Token image" in the token's place and size. */
@@ -141,7 +106,7 @@
   height: 4.5rem;
   padding: 0.4rem;
   border-radius: 50%;
-  font-size: 0.72rem;
+  font-size: var(--fs-xs);
   line-height: 1.2;
   text-align: center;
 }
@@ -173,7 +138,7 @@
 .vitals dt,
 .sheetInfo dt,
 .abilityTable thead th {
-  font-size: 0.68rem;
+  font-size: var(--fs-xs);
   font-weight: 600;
   letter-spacing: 0.07em;
   text-transform: uppercase;
@@ -280,7 +245,7 @@
 }
 
 .mental {
-  --ability-tint: color-mix(in srgb, var(--accent-secondary, var(--accent-primary)) 7%, var(--bg-tertiary) 30%);
+  --ability-tint: color-mix(in srgb, var(--accent-secondary) 7%, var(--bg-tertiary) 30%);
 }
 
 /* Saves, skills, senses…: labels in one aligned column, values beside them. */
@@ -298,7 +263,7 @@
 
 .sheetInfo dd {
   margin: 0;
-  font-size: 0.88rem;
+  font-size: var(--fs-md);
   color: var(--text-primary);
 }
 
@@ -324,21 +289,38 @@
    marker and a rule that fades out), entry names are a step down (medium italic in a softened text
    colour), descriptions sit below both. These override the stat-block card's styles. */
 .sheetBody {
-  columns: 18rem 3;
-  column-gap: 2rem;
-  column-rule: 1px solid var(--border-color);
-  /* The browser never breaks the body itself: columns start only where `sheetColumns.ts` marks a
-     block, so a heading never ends a column and edits do not rebalance it. */
-  column-fill: auto;
+  --sheet-column-gap: 2rem;
+  /* No effect on a block box: `sheetColumns.ts` reads the gap from it. */
+  column-gap: var(--sheet-column-gap);
+  /* One column's width of flow; `sheetColumns.ts` sets the rest of the width while it places. */
+  padding-inline-end: var(--sheet-column-rest, 0px);
 }
 
-.sheetBody [data-column-break] {
-  break-before: column;
+/* The headings and entries are the boxes `sheetColumns.ts` places, so sections and their entry
+   lists draw none. */
+.sheetBody > section,
+.sheetBody > section > :last-child:not(:first-child) {
+  display: contents;
 }
 
-/* A section that starts a column lines up with the column tops, like the first one. */
-.sheetBody > section[data-column-break] > h4 {
-  margin-top: 0;
+/* Placed: as tall as the tallest column, with a rule in the middle of each gap (the last tile's
+   rule falls past the end of the box). */
+.sheetBody[data-columns-placed] {
+  height: var(--sheet-column-height);
+  background: linear-gradient(
+      to right,
+      transparent calc(100% - var(--sheet-column-gap) / 2 - 0.5px),
+      var(--border-color) 0 calc(100% - var(--sheet-column-gap) / 2 + 0.5px),
+      transparent 0
+    )
+    0 0 / var(--sheet-column-step) 100% repeat-x;
+}
+
+/* Each item moves into its column; relative offsets leave the flow, focus and popovers alone. */
+.sheetBody[data-columns-placed] [data-column-item] {
+  position: relative;
+  top: var(--sheet-column-y);
+  left: var(--sheet-column-x);
 }
 
 .sheetBody h4 {
@@ -348,11 +330,10 @@
   margin: 1.2rem 0 0.5rem;
   padding: 0;
   border: 0;
-  font-size: 0.8rem;
+  font-size: var(--fs-sm);
   font-weight: 700;
   letter-spacing: 0.1em;
   color: var(--accent-secondary);
-  break-after: avoid;
 }
 
 /* The marker before the title, and the rule after it. */
@@ -381,11 +362,6 @@
   font-weight: 600;
 }
 
-.sheetBody p,
-.sheetBody section > div > div {
-  break-inside: avoid;
-}
-
 .sheetMore {
   border-top: 1px solid var(--border-color);
   padding-top: 0.5rem;
@@ -399,7 +375,7 @@
 }
 
 .sheetMore > summary:focus-visible {
-  outline: 2px solid var(--focus-ring, var(--accent-primary));
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
@@ -425,7 +401,7 @@
 /* Neutral until hovered, focused or open: the folded header is a quiet label, not a link. */
 .inventory > .sheetMore > summary {
   color: var(--text-secondary);
-  transition: color var(--transition-fast, 0.15s) ease;
+  transition: color var(--transition-fast) ease;
 }
 
 .inventory > .sheetMore > summary:hover,
@@ -449,16 +425,16 @@
   margin-top: 0.35rem;
   padding: 0.2rem 0.4rem 0.2rem 0.2rem;
   border: 1px dashed transparent;
-  border-radius: var(--radius-sm, 4px);
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-tertiary);
   font: inherit;
-  font-size: 0.82rem;
+  font-size: var(--fs-sm);
   cursor: pointer;
 }
 
 .inventoryAdd svg {
-  font-size: 1.05rem;
+  font-size: var(--fs-lg);
 }
 
 .inventoryAdd:hover {
@@ -467,27 +443,27 @@
 }
 
 .inventoryAdd:focus-visible {
-  outline: 2px solid var(--focus-ring, var(--accent-primary));
+  outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
   color: var(--accent-primary);
 }
 
 .inventoryStatus {
   margin: 0.25rem 0;
-  font-size: 0.88rem;
+  font-size: var(--fs-md);
   color: var(--text-secondary);
 }
 
 .inventoryTable {
   width: 100%;
   border-collapse: collapse;
-  font-size: 0.88rem;
+  font-size: var(--fs-md);
 }
 
 .inventoryTable thead th {
   padding: 0.25rem 0.5rem 0.25rem 0;
   text-align: left;
-  font-size: 0.68rem;
+  font-size: var(--fs-xs);
   font-weight: 600;
   letter-spacing: 0.07em;
   text-transform: uppercase;
@@ -537,15 +513,15 @@
   min-width: 0;
   padding: 0.3rem 0.45rem;
   border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm, 4px);
+  border-radius: var(--radius-sm);
   background: var(--bg-tertiary);
   color: var(--text-primary);
   font: inherit;
-  font-size: 0.88rem;
+  font-size: var(--fs-md);
 }
 
 .inventoryRow input:focus-visible {
-  outline: 2px solid var(--focus-ring, var(--accent-primary));
+  outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
 }
 
@@ -565,18 +541,8 @@
 /* Catalog links: the note under a label, the GM's visibility badge, the editor's link controls. */
 .inventoryNote {
   display: block;
-  font-size: 0.78rem;
+  font-size: var(--fs-sm);
   font-weight: 400;
-  color: var(--text-tertiary);
-}
-.inventoryBadge {
-  display: inline-block;
-  margin-left: 0.4rem;
-  padding: 0.05rem 0.4rem;
-  border: 1px dashed var(--border-color);
-  border-radius: 999px;
-  font-size: 0.7rem;
-  font-weight: 500;
   color: var(--text-tertiary);
 }
 .inventoryRowLink {
@@ -585,7 +551,7 @@
   flex-wrap: wrap;
   align-items: baseline;
   gap: 0.2rem 0.6rem;
-  font-size: 0.8rem;
+  font-size: var(--fs-sm);
   color: var(--text-secondary);
 }
 .inventoryLinkButton {
@@ -600,14 +566,14 @@
   text-decoration: underline;
 }
 .inventoryLinkButton:focus-visible {
-  outline: 2px solid var(--focus-ring, var(--accent-primary));
+  outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
 }
 .inventoryConflict {
   padding: 0.5rem 0.6rem;
-  border: 1px solid var(--accent-warning, var(--border-color));
-  border-radius: var(--radius-sm, 4px);
-  font-size: 0.88rem;
+  border: 1px solid var(--accent-warning);
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-md);
 }
 .inventoryConflict p {
   margin: 0 0 0.4rem;
