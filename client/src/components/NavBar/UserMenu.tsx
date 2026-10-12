@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useAuth } from 'src/app/contexts/AuthContext.js';
 import { BiChevronDown } from "react-icons/bi";
-import './UserMenu.css';
+import styles from './UserMenu.module.css';
 
 const UserMenu: React.FC = () => {
   const { currentUser, logout } = useAuth();
@@ -16,9 +16,15 @@ const UserMenu: React.FC = () => {
       }
     };
 
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setIsOpen(false);
+    };
+
     document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleEscape);
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleEscape);
     };
   }, []);
 
@@ -35,24 +41,25 @@ const UserMenu: React.FC = () => {
   }
 
   return (
-    <div className="user-menu-container" ref={menuRef}>
-      <button 
-        className="user-menu-button" 
+    <div className={styles.container} ref={menuRef}>
+      <button
+        type="button"
+        className={styles.trigger}
         onClick={() => setIsOpen(!isOpen)}
         aria-expanded={isOpen}
         aria-haspopup="true"
       >
-        {currentUser.username} <BiChevronDown />
+        <span className={styles.avatar} aria-hidden="true">{currentUser.username.slice(0, 1)}</span>
+        {currentUser.username} <BiChevronDown aria-hidden="true" />
       </button>
-      
+
       {isOpen && (
-        <div className="user-menu-dropdown">
-          <div className="user-info">
-            <p className="username">{currentUser.username}</p>
-            <p className="role">{currentUser.isGm ? 'Dungeon Master' : 'Player'}</p>
+        <div className={styles.dropdown}>
+          <div className={styles.userInfo}>
+            <p className={styles.username}>{currentUser.username}</p>
+            <p className={styles.role}>{currentUser.isGm ? 'Dungeon Master' : 'Player'}</p>
           </div>
-          <hr />
-          <button className="menu-item" onClick={handleLogout}>
+          <button type="button" className={styles.menuItem} onClick={handleLogout}>
             Logout
           </button>
         </div>

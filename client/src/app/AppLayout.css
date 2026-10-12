@@ -1,6 +1,14 @@
+/* The navbar keeps its own height (it wraps on narrow screens); the content takes the rest. */
+.app-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+}
+
 .app-content {
-  /* padding: 1rem; */
-  height: calc(100vh - 40px); /* Account for navbar height */
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
 }
 
@@ -17,7 +25,7 @@
   left: 0;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 0.3s ease;
+  transition: opacity var(--transition-duration) ease;
 }
 
 .app-page.active {
@@ -26,6 +34,16 @@
 }
 
 .page-container {
-  padding: 1rem;
+  padding: var(--spacing-md);
   height: 100%;
+}
+
+/* Reading pages (Home, Campaigns, Notes) center a bounded column; tool pages stay full width. */
+.page-container--narrow {
+  width: 100%;
+  max-width: var(--page-max-width);
+  height: auto;
+  min-height: 100%;
+  margin: 0 auto;
+  padding: var(--spacing-xl) var(--spacing-lg);
 }

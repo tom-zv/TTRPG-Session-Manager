@@ -14,9 +14,8 @@ import { Campaigns } from 'src/pages/Campaigns/components/Campaigns.js';
 import { PlayerEncounter } from 'src/pages/EncounterManager/components/PlayerEncounter.js';
 import { CampaignSelectionProvider } from './contexts/CampaignSelectionContext.js';
 import { OpenEncounterNotice } from 'src/components/OpenEncounterNotice/OpenEncounterNotice.js';
-
-const Notes: React.FC = () => <div className="page-container">Notes Coming Soon</div>;
-const Home: React.FC = () => <div className="page-container">Welcome to TTRPG Session Manager</div>;
+import { Home } from 'src/pages/Home/components/Home.js';
+import { Notes } from 'src/pages/Notes/components/Notes.js';
 
 
 export function AppRoutes() {
@@ -60,26 +59,28 @@ const AppLayout: React.FC = () => {
   return (
     // Keyed by account: another account in this tab starts from its own stored campaign.
     <CampaignSelectionProvider key={currentUser.id} userId={currentUser.id}>
-      <NavBar isGm={isGm} />
-      {!isGm && <OpenEncounterNotice />}
-      <main className="app-content">
-        {/* use CSS to show/hide pages instead of unmounting them */}
-        <div className="page-wrapper">
-          {isGm && (
-            <>
-              <div id="home-page" className="app-page"><Home /></div>
-              <div id="sound-manager-page" className="app-page"><SoundManager key={currentUser.id} /></div>
-              <div id="encounter-manager-page" className="app-page"><EncounterManager key={currentUser.id} /></div>
-              <div id="campaigns-page" className="app-page"><Campaigns /></div>
-              <div id="notes-page" className="app-page"><Notes /></div>
-            </>
-          )}
-          {!isGm && <div id="encounter-manager-page" className="app-page"><PlayerEncounter /></div>}
-          <div id="compendium-page" className="app-page">
-            <Compendium />
+      <div className="app-shell">
+        <NavBar isGm={isGm} />
+        {!isGm && <OpenEncounterNotice />}
+        <main className="app-content">
+          {/* use CSS to show/hide pages instead of unmounting them */}
+          <div className="page-wrapper">
+            {isGm && (
+              <>
+                <div id="home-page" className="app-page"><Home /></div>
+                <div id="sound-manager-page" className="app-page"><SoundManager key={currentUser.id} /></div>
+                <div id="encounter-manager-page" className="app-page"><EncounterManager key={currentUser.id} /></div>
+                <div id="campaigns-page" className="app-page"><Campaigns /></div>
+                <div id="notes-page" className="app-page"><Notes /></div>
+              </>
+            )}
+            {!isGm && <div id="encounter-manager-page" className="app-page"><PlayerEncounter /></div>}
+            <div id="compendium-page" className="app-page">
+              <Compendium />
+            </div>
           </div>
-        </div>
-      </main>
+        </main>
+      </div>
     </CampaignSelectionProvider>
   );
 };

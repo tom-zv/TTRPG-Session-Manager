@@ -111,7 +111,7 @@ const row = (name: string) => {
   expect(rows).toHaveLength(1);
   return rows[0];
 };
-const navBar = () => within(document.querySelector<HTMLElement>("nav.nav-bar")!);
+const navBar = () => within(screen.getByRole("navigation", { name: "Main" }));
 const damage = (encounterId: number, version: number, targetId: number, amount: number): EncounterOperation => ({
   encounterId, operationId: `op-${encounterId}-${version}`, version, createdAt: "2026-11-26T00:00:00.000Z",
   appliedEvents: [{ type: "damage", values: { targetId, sourceId: 0, amount } }],
@@ -318,7 +318,8 @@ describe("player board", () => {
     renderShell(`/encounter-manager/${ashes.id}`);
     await waitFor(() => expect(currentRequests).toContain(ashes.id));
 
-    await user.selectOptions(navBar().getByRole("combobox", { name: "Campaign" }), String(brine.id));
+    await user.click(navBar().getByRole("button", { name: /^Campaign\b/ }));
+    await user.click(screen.getByRole("menuitemradio", { name: new RegExp(`^${brine.name}\\b`) }));
     expect(await encounterPage().findByRole("heading", { name: "Wreck of the Gull" })).toBeInTheDocument();
 
     releaseAshes();

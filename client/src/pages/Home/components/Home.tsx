@@ -1,0 +1,180 @@
+import React from "react";
+import { Link, useLocation } from "react-router-dom";
+import { FiBookOpen, FiChevronRight, FiFlag, FiMusic, FiUsers } from "react-icons/fi";
+import { GiCrossedSwords } from "react-icons/gi";
+import { useCampaignSelection } from "src/app/contexts/CampaignSelectionContext.js";
+import { encounterPaths } from "src/app/campaignSelection.js";
+import { useCampaignMembers, useCurrentEncounter } from "src/api/query/useCampaignQueries.js";
+import { useDnD5eEncounterSummaries } from "src/pages/EncounterManager/api/dnd5e/encounters/query/useDnD5eEncounterQueries.js";
+import { Badge, type BadgeTone } from "src/components/Badge/Badge.js";
+import { EmptyState } from "src/components/EmptyState/EmptyState.js";
+import { PageHeader } from "src/components/PageHeader/PageHeader.js";
+import type { CampaignDTO } from "shared/DTO/campaigns/types.js";
+import type { CoreEncounter } from "shared/domain/encounters/coreEncounter.js";
+import styles from "./Home.module.css";
+
+const RECENT_ENCOUNTERS = 5;
+
+const STATUS_TONE: Record<CoreEncounter["status"], BadgeTone> = {
+  planned: "neutral",
+  active: "success",
+  completed: "accent",
+};
+
+const STATUS_LABEL: Record<CoreEncounter["status"], string> = {
+  planned: "Planned",
+  active: "In combat",
+  completed: "Completed",
+};
+
+const QUICK_LINKS = [
+  { to: "/sound-manager", label: "Sound Manager", hint: "Music, ambience and effects", icon: <FiMusic /> },
+  { to: encounterPaths.section, label: "Encounters", hint: "Plan and run fights", icon: <GiCrossedSwords /> },
+  { to: "/compendium", label: "Compendium", hint: "Creatures, items and spells", icon: <FiBookOpen /> },
+];
+
+/**
+ * The GM's start page: the selected campaign at a glance. Rendered only while Home is the open
+ * section, so its reads happen on each visit rather than in the background of every other page.
+ */
+export const Home: React.FC = () => {
+  const { pathname } = useLocation();
+  const { selected, campaigns, isLoading } = useCampaignSelection();
+  if (pathname !== "/") return null;
+
+  return (
+    <div className={`page-container page-container--narrow ${styles.home}`}>
+      {selected ? (
+        <CampaignOverview campaign={selected} />
+      ) : (
+        <>
+          <PageHeader title="Welcome back" subtitle="Pick a campaign to see its encounters and party here." />
+          {!isLoading && (
+            <EmptyState
+              icon={<FiFlag />}
+              title={campaigns?.length ? "No campaign selected" : "No campaigns yet"}
+              action={<Link className="btn btn-primary" to="/campaigns">{campaigns?.length ? "Choose a campaign" : "Create a campaign"}</Link>}
+            >
+              <p>Encounters and players belong to a campaign.</p>
+            </EmptyState>
+          )}
+        </>
+      )}
+      <ul aria-label="Sections" className={styles.quickLinks}>
+        {QUICK_LINKS.map(link => (
+          <li key={link.to}>
+            <Link to={link.to} className={styles.quickLink}>
+              <span className={styles.quickIcon} aria-hidden="true">{link.icon}</span>
+              <span className={styles.quickText}>
+                <span className={styles.quickLabel}>{link.label}</span>
+                <span className={styles.quickHint}>{link.hint}</span>
+              </span>
+              <FiChevronRight className={styles.quickChevron} aria-hidden="true" />
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+};
+
+const CampaignOverview: React.FC<{ campaign: CampaignDTO }> = ({ campaign }) => {
+  const current = useCurrentEncounter(campaign.id);
+  const summaries = useDnD5eEncounterSummaries(campaign.id);
+  const members = useCampaignMembers(campaign.id);
+  const recent = [...(summaries.data ?? [])]
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .slice(0, RECENT_ENCOUNTERS);
+
+  return (
+    <>
+      <PageHeader
+        eyebrow="Current campaign"
+        title={campaign.name}
+        subtitle={campaign.description || undefined}
+        actions={<Link className="btn btn-secondary" to="/campaigns">Manage campaigns</Link>}
+      />
+
+      <div className={styles.grid}>
+        <section className={`${styles.card} ${styles.spotlight}`} aria-labelledby="home-current-encounter">
+          <h2 id="home-current-encounter" className={styles.cardTitle}>Shown to players</h2>
+          {current.isPending ? (
+            <span className={`skeleton ${styles.skeletonLine}`} />
+          ) : current.error ? (
+            <p className={styles.muted} role="alert">Could not load the current encounter.</p>
+          ) : current.data ? (
+            <div className={styles.spotlightBody}>
+              <div className={styles.spotlightText}>
+                <span className={styles.spotlightName}>{current.data.name}</span>
+                <span className={styles.spotlightMeta}>
+                  <Badge tone={STATUS_TONE[current.data.status]}>{STATUS_LABEL[current.data.status]}</Badge>
+                  {current.data.location && <span>{current.data.location}</span>}
+                </span>
+              </div>
+              <Link className="btn btn-primary" to={encounterPaths.encounter(campaign.id, current.data.id)}>
+                {current.data.status === "active" ? "Resume" : "Open"}
+              </Link>
+            </div>
+          ) : (
+            <p className={styles.muted}>No encounter yet. Players see the one whose combat you start.</p>
+          )}
+        </section>
+
+        <section className={styles.card} aria-labelledby="home-recent-encounters">
+          <div className={styles.cardHead}>
+            <h2 id="home-recent-encounters" className={styles.cardTitle}>Recent encounters</h2>
+            <Link to={encounterPaths.campaign(campaign.id)} className={styles.cardLink}>All encounters</Link>
+          </div>
+          {summaries.isPending ? (
+            <div className={styles.skeletonList}>
+              {[0, 1, 2].map(i => <span key={i} className={`skeleton ${styles.skeletonLine}`} />)}
+            </div>
+          ) : summaries.error ? (
+            <p className={styles.muted} role="alert">Could not load encounters.</p>
+          ) : recent.length === 0 ? (
+            <p className={styles.muted}>No encounters in this campaign yet.</p>
+          ) : (
+            <ul className={styles.list}>
+              {recent.map(encounter => (
+                <li key={encounter.id}>
+                  <Link to={encounterPaths.encounter(campaign.id, encounter.id)} className={styles.listRow}>
+                    <span className={styles.listName}>{encounter.name}</span>
+                    <span className={styles.listMeta}>
+                      {encounter.entityCount !== undefined && (
+                        <span>{encounter.entityCount} {encounter.entityCount === 1 ? "entity" : "entities"}</span>
+                      )}
+                      <Badge tone={STATUS_TONE[encounter.status]}>{STATUS_LABEL[encounter.status]}</Badge>
+                    </span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        <section className={styles.card} aria-labelledby="home-party">
+          <div className={styles.cardHead}>
+            <h2 id="home-party" className={styles.cardTitle}>Players</h2>
+            <FiUsers className={styles.cardIcon} aria-hidden="true" />
+          </div>
+          {members.isPending ? (
+            <span className={`skeleton ${styles.skeletonLine}`} />
+          ) : members.error ? (
+            <p className={styles.muted} role="alert">Could not load players.</p>
+          ) : members.data.length === 0 ? (
+            <p className={styles.muted}>No players yet. Add them from <Link to="/campaigns">Campaigns</Link>.</p>
+          ) : (
+            <ul className={styles.party}>
+              {members.data.map(member => (
+                <li key={member.userId} className={styles.member}>
+                  <span className={styles.avatar} aria-hidden="true">{member.username.slice(0, 1)}</span>
+                  {member.username}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </div>
+    </>
+  );
+};
