@@ -26,16 +26,19 @@ const SoundManagerContent: React.FC = () => {
     <div className="sound-manager">
       <div className="sound-manager-layout">
         <div className="sound-manager-left-panel">
-          <div className="playlist-panel-wrapper">
-            <DropArea zoneId={DROP_ZONES.SOUND_MANAGER_PLAYLIST}>
-              <PlaylistPanel/>
-            </DropArea>
-          </div>
+          <DropArea
+            className="drop-target playlist-panel-wrapper"
+            zoneId={DROP_ZONES.SOUND_MANAGER_PLAYLIST}
+          >
+            <PlaylistPanel />
+          </DropArea>
           <div className="item-panel-toggle">
             <button 
               className={`item-panel-toggle-button ${isDrawerVisible ? 'active' : ''}`}
               onClick={toggleItemDrawer}
               title={isDrawerVisible ? "Hide Item Panel" : "Show Item Panel"}
+              aria-label={isDrawerVisible ? "Hide item panel" : "Show item panel"}
+              aria-pressed={isDrawerVisible}
             >
               <BsFileMusicFill />
             </button>

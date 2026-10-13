@@ -29,7 +29,7 @@
     background-color: var(--bg-secondary);
     color: var(--text-primary);
     margin-top: 16px;
-    font-size: 16px;
+    font-size: var(--fs-base);
 }
 
 .delayInput::-webkit-outer-spin-button,
@@ -48,7 +48,7 @@
 
 .parameterUnit,
 .volumeValue {
-    font-size: 1rem;
+    font-size: var(--fs-base);
     color: var(--text-secondary);
     white-space: nowrap;
     display: flex;
@@ -78,7 +78,7 @@
     padding: 0;
     margin: 0;
     line-height: 2;
-    font-size: 14px;
+    font-size: var(--fs-md);
     cursor: pointer;
     display: flex;
     align-items: center;
@@ -87,17 +87,17 @@
 }
 
 .delayButtons button:hover {
-    background-color: var(--accent-secondary);
+    background-color: var(--accent-hover);
     color: white;
 }
 
 /* === Saving row state (global extension of audio-item-row) === */
 :global(.audio-item-row.saving) {
-    background-color: rgba(53, 114, 227, 0.05);
+    background-color: rgba(var(--accent-primary-rgb), 0.1);
 }
 
 :global(.audio-item-row.saving.selected) {
-    background-color: rgba(53, 114, 227, 0.15);
+    background-color: rgba(var(--accent-primary-rgb), 0.28);
 }
 
 /* === Empty state — global class kept for dialog :has() targeting === */

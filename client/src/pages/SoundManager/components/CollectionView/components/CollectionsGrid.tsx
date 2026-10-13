@@ -4,6 +4,13 @@ import { CollectionType } from "shared/audio/types.js";
 import { DragDropProps } from 'src/types/dragDropProps.js';
 import { CollectionItemsDisplay } from '../../CollectionItemsDisplay/CollectionItemsDisplay.js';
 
+const SECTION_TITLES: Record<CollectionType, string> = {
+  playlist: "Playlists",
+  sfx: "Sound effects",
+  ambience: "Ambience",
+  macro: "Macros",
+};
+
 interface CollectionsGridProps extends DragDropProps {
   // Data props
   collectionType: CollectionType;
@@ -26,6 +33,10 @@ const CollectionsGrid: React.FC<CollectionsGridProps> = ({
  
   return (
     <div className={styles.collectionsGridView}>
+      <h2 className={styles.heading} data-type={collectionType}>
+        <span className={styles.dot} aria-hidden="true" />
+        {SECTION_TITLES[collectionType]}
+      </h2>
       <CollectionItemsDisplay
         collectionId={-1}
         collectionType={collectionType}

@@ -1,7 +1,45 @@
-/* CollectionsGrid — grid view container */
+/* CollectionsGrid — a titled section of collection cards */
+/* Grows with its cards; the section around it (.sfxSection / .ambienceSection) scrolls. */
 .collectionsGridView {
+  display: flex;
+  flex-direction: column;
   width: 100%;
-  height: 100%;
+  min-height: 100%;
   position: relative;
-  padding: 0rem 0rem 0rem 1rem;
+}
+
+/* Each level fills the height left under the heading, so the grid has room to centre a few cards
+   vertically; with many cards it grows and the section scrolls. */
+.collectionsGridView > :global(.collection-items-display) {
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
+  height: auto;
+  overflow: visible;
+}
+
+.collectionsGridView > :global(.collection-items-display) > :global(.audio-item-grid) {
+  flex: 1 0 auto;
+}
+
+.heading {
+  display: flex;
+  flex: none;
+  justify-content: center;
+  align-items: center;
+  gap: var(--spacing-sm);
+  margin: 0;
+  padding: var(--spacing-md) var(--spacing-lg) 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.dot {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: var(--audio-type-color-highlight, var(--accent-text));
 }
