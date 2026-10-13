@@ -1,46 +1,57 @@
 .encounterToolbar {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--spacing-sm);
   align-items: center;
-  margin-bottom: var(--spacing-sm);
+  margin-bottom: var(--spacing-md);
 }
 
-.encounterToolbar input[type="text"] {
-  flex: 1;
-  min-width: 240px;
-  background: var(--bg-secondary);
-  color: var(--text-primary);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-md);
-  padding: var(--spacing-sm);
+.encounterToolbar select {
+  width: auto;
+  min-width: 9rem;
+}
+
+.search {
+  flex: 1 1 16rem;
 }
 
 .encounterTableContainer {
   overflow: auto;
+  border: 1px solid var(--border-color-dark);
+  border-radius: var(--radius-lg);
   background: var(--bg-secondary);
-  border-radius: var(--radius-md);
-  box-shadow: 0 2px 8px var(--shadow);
 }
 
 .encounterTable {
   width: 100%;
   border-collapse: collapse;
-  background: var(--bg-secondary);
   color: var(--text-primary);
+  font-size: var(--fs-md);
 }
 
 .encounterTable th {
+  padding: 0.625rem var(--spacing-md);
+  border-bottom: 1px solid var(--border-color-dark);
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  letter-spacing: 0.05em;
   text-align: left;
-  padding: var(--spacing-xs) var(--spacing-sm);
-  background: var(--bg-tertiary);
-  color: var(--text-secondary);
-  font-weight: 600;
+  text-transform: uppercase;
+  white-space: nowrap;
 }
 
 .encounterTable td {
-  padding: var(--spacing-xs) var(--spacing-sm);
-  background: var(--bg-secondary);
-  color: var(--text-primary);
+  padding: 0.625rem var(--spacing-md);
+  vertical-align: middle;
+}
+
+.encounterTable tbody tr + tr {
+  border-top: 1px solid var(--border-color-dark);
+}
+
+.encounterTable tbody tr:hover {
+  background: color-mix(in srgb, var(--bg-hover) 50%, transparent);
 }
 
 .encounterTable td.textRight,
@@ -48,23 +59,27 @@
   text-align: right;
 }
 
-.encounterTable tr {
-  border-top: 1px solid var(--border-color);
+.numeric {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.secondary {
+  color: var(--text-secondary);
 }
 
 .encounterName {
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   color: var(--text-primary);
 }
 
 .encounterDescription {
-  font-size: 12px;
-  opacity: 0.7;
-  max-width: 520px;
-  white-space: nowrap;
+  max-width: 32rem;
   overflow: hidden;
-  text-overflow: ellipsis;
   color: var(--text-tertiary);
+  font-size: var(--fs-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .encounterActions {
@@ -72,32 +87,12 @@
   white-space: nowrap;
 }
 
-.encounterActions button {
-  margin-right: var(--spacing-xs);
-  background: var(--bg-tertiary);
-  color: var(--text-primary);
-  border: none;
-  border-radius: var(--radius-sm);
-  padding: var(--spacing-xs) var(--spacing-sm);
-  cursor: pointer;
-  transition: background var(--transition-duration);
-}
-
-.encounterActions button:hover {
-  background: var(--bg-hover);
-}
-
-.encounterError {
-  color: var(--danger);
+.encounterActions > * + * {
+  margin-left: var(--spacing-xs);
 }
 
 .encounterEmpty {
-  padding: var(--spacing-sm) var(--spacing-sm);
-  opacity: 0.7;
+  padding: var(--spacing-lg) var(--spacing-md);
   color: var(--text-tertiary);
-}
-
-.campaignHeading {
-  margin: 0 0 var(--spacing-sm);
-  font-size: 1.2rem;
+  text-align: center;
 }

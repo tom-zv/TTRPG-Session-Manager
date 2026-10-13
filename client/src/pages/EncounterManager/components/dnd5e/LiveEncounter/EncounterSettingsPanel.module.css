@@ -7,24 +7,22 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 2.6rem;
-  height: 100%;
-  min-height: 2.4rem;
+  width: var(--control-h);
+  height: var(--control-h);
   padding: 0;
   border-radius: var(--radius-md);
   border: 1px solid var(--border-color);
   background: transparent;
   color: var(--text-secondary);
-  font-size: 1.3rem;
-  transition: color var(--transition-duration), background var(--transition-duration),
-    border-color var(--transition-duration);
+  font-size: var(--fs-lg);
+  transition: color var(--transition-fast), background var(--transition-fast),
+    border-color var(--transition-fast);
 }
 
 .gearButton:hover {
   background: rgba(var(--encounter-selected-rgb), 0.1);
   border-color: rgba(var(--encounter-selected-rgb), 0.35);
   color: var(--text-primary);
-  transform: none;
 }
 
 .gearButtonOpen,
@@ -43,22 +41,22 @@
   position: absolute;
   top: calc(100% + 0.5rem);
   right: 0;
-  z-index: 30;
+  z-index: var(--z-dropdown);
   width: min(22rem, calc(100vw - 2rem));
   display: flex;
   flex-direction: column;
   gap: 0.9rem;
   padding: 0.9rem 1rem;
-  border-radius: 12px;
-  border: 1px solid var(--encounter-border, var(--border-color));
-  background: color-mix(in srgb, var(--bg-secondary) 94%, #0b1117 6%);
-  box-shadow: 0 16px 34px rgba(0, 0, 0, 0.38);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+  background: var(--surface-popover);
+  box-shadow: var(--shadow-popover);
   text-align: left;
 }
 
 .title {
   margin: 0;
-  font-size: 0.72rem;
+  font-size: var(--fs-xs);
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -80,7 +78,7 @@
   border: 1px solid var(--border-color);
   background: var(--bg-tertiary);
   color: var(--text-primary);
-  font-size: 0.8rem;
+  font-size: var(--fs-sm);
   font-weight: 600;
 }
 
@@ -96,7 +94,7 @@
 }
 
 .message {
-  font-size: 0.76rem;
+  font-size: var(--fs-xs);
   color: var(--text-secondary);
 }
 
@@ -115,7 +113,7 @@
 }
 
 .selectLabel {
-  font-size: 0.9rem;
+  font-size: var(--fs-md);
   font-weight: 600;
 }
 

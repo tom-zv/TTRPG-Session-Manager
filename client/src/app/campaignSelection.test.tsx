@@ -210,7 +210,7 @@ describe("campaign-scoped prep", () => {
     }));
     const { queryClient } = renderShell(`/encounter-manager/${ashes.id}`, gm);
 
-    await user.click(await (await encounterPage()).findByRole("button", { name: "+ New Encounter" }));
+    await user.click(await (await encounterPage()).findByRole("button", { name: "New Encounter" }));
     expect(screen.getByRole("dialog", { name: "New encounter in Ashes" })).toBeInTheDocument();
 
     // The dialog is modal; a link or Back changes the campaign under it.
@@ -257,7 +257,7 @@ describe("campaign-scoped prep", () => {
     }));
     renderShell(`/encounter-manager/${brine.id}`, gm);
 
-    await user.click(await (await encounterPage()).findByRole("button", { name: "+ New Encounter" }));
+    await user.click(await (await encounterPage()).findByRole("button", { name: "New Encounter" }));
     const dialog = screen.getByRole("dialog", { name: "New encounter in Brine" });
     const name = within(dialog).getByLabelText(/Name/);
     // The dialog takes focus on the next frame; typing before then loses keystrokes.

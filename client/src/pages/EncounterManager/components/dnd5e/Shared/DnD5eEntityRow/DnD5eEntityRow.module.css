@@ -1,5 +1,5 @@
 .entityRow {
-  --entity-row-surface: color-mix(in srgb, var(--bg-tertiary) 86%, #0b1117 14%);
+  --entity-row-surface: color-mix(in srgb, var(--bg-tertiary) 86%, var(--bg-deep) 14%);
   --entity-row-border: color-mix(in srgb, var(--border-color) 82%, var(--accent-primary) 18%);
 
   --initiative-tab-width: 2rem;
@@ -119,18 +119,19 @@
   padding: 0.3rem;
   transform: translateY(-50%);
   clip-path: polygon(0% 0%, 15% 50%, 0% 100%, 100% 100%, 100% 0%);
-  background: color-mix(in srgb, var(--initiative-tab-bg) 94%, #0d131d 6%);
+  background: color-mix(in srgb, var(--initiative-tab-bg) 94%, var(--bg-deep) 6%);
   display: flex;
   flex-direction: column;
   align-items: center;
 }
 
 .initiativeTabLabel {
+  /* stylelint-disable-next-line declaration-property-value-disallowed-list -- sized to the fixed initiative tab graphic */
   font-size: 0.5rem;
   letter-spacing: 0.16em;
   text-transform: uppercase;
   font-weight: 600;
-  color: color-mix(in srgb, var(--initiative-tab-ink) 75%, #fff 25%);
+  color: var(--text-primary);
   text-shadow: 0 1px 1px rgba(0, 0, 0, 0.48);
 }
 
@@ -142,7 +143,7 @@
   font-variant-numeric: tabular-nums;
   field-sizing: content;
   margin: 0 0 0 2px;
-  font-size: 0.9rem;
+  font-size: var(--fs-md);
   padding: 4px 3px 4px 3px;
   cursor: text;
 }
@@ -178,9 +179,9 @@
 
 .entityName {
   margin: 0;
-  font-size: 1rem;
+  font-size: var(--fs-base);
   line-height: 1.25;
-  font-weight: 650;
+  font-weight: 600;
   color: var(--text-primary);
 }
 
@@ -216,12 +217,12 @@
 } */
 
 .entityType {
-  font-size: 0.66rem;
+  font-size: var(--fs-xs);
   padding: 0.15rem 0.45rem;
   background: color-mix(in srgb, var(--bg-secondary) 85%, var(--accent-primary) 15%);
   border-radius: 999px;
   text-transform: uppercase;
-  font-weight: 650;
+  font-weight: 600;
   color: var(--text-secondary);
   letter-spacing: 0.05em;
 }
@@ -237,7 +238,7 @@
   background: var(--bg-secondary);
   border: 1px solid var(--border-color);
   color: var(--text-secondary);
-  font-size: 0.75rem;
+  font-size: var(--fs-xs);
   font-weight: 600;
   cursor: pointer;
   padding: 0.25rem 0.55rem;
@@ -258,7 +259,7 @@
 
 .secondaryToggleButton {
   min-width: 1.8rem;
-  font-size: 1rem;
+  font-size: var(--fs-base);
   letter-spacing: 0.04em;
   background: transparent;
   border-color: transparent;
@@ -290,13 +291,13 @@
   align-items: center;
   gap: 0.25rem;
   padding: 0.2rem 0.35rem;
-  background: rgba(var(--danger-rgb, 220, 38, 38), 0.1);
+  background: rgba(var(--danger-rgb), 0.1);
   border-radius: var(--radius-sm);
   border: 1px solid var(--danger);
 }
 
 .confirmText {
-  font-size: 0.72rem;
+  font-size: var(--fs-xs);
   font-weight: 700;
   color: var(--danger);
 }
@@ -305,7 +306,7 @@
   background: transparent;
   border: 1px solid var(--border-color);
   color: var(--text-primary);
-  font-size: 0.9rem;
+  font-size: var(--fs-md);
   cursor: pointer;
   padding: 0.18rem 0.45rem;
   border-radius: var(--radius-sm);
@@ -315,13 +316,13 @@
 }
 
 .confirmYes {
-  border-color: var(--success, #22c55e);
-  color: var(--success, #22c55e);
+  border-color: var(--success);
+  color: var(--success);
 }
 
 .confirmYes:hover {
-  background: var(--success, #22c55e);
-  color: #fff;
+  background: var(--success);
+  color: var(--text-on-accent);
 }
 
 .confirmNo {
@@ -355,7 +356,7 @@
   width: fit-content;
   min-width: 0;
   max-width: 100%;
-  background: color-mix(in srgb, var(--bg-secondary) 88%, #0b1117 12%);
+  background: color-mix(in srgb, var(--bg-secondary) 88%, var(--bg-deep) 12%);
   border: 1px solid color-mix(in srgb, var(--border-color-light) 75%, transparent);
   border-radius: var(--radius-sm);
   padding: 0.3rem 0.45rem;
@@ -371,22 +372,22 @@
 }
 
 .statLabel {
-  font-size: 0.62rem;
+  font-size: var(--fs-xs);
   color: var(--text-tertiary);
-  font-weight: 650;
+  font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.06em;
 }
 
 .statValue {
-  font-size: 0.95rem;
+  font-size: var(--fs-base);
   font-weight: 600;
   color: var(--text-primary);
   font-variant-numeric: tabular-nums;
 }
 
 .hpSeparator {
-  font-size: 0.9rem;
+  font-size: var(--fs-md);
   font-weight: 500;
   color: var(--text-tertiary);
 }
@@ -411,16 +412,16 @@
 }
 
 .hpLiveDisplay .hpMax {
-  font-size: 0.9rem;
+  font-size: var(--fs-md);
   color: var(--text-secondary);
   margin-top: 1px;
 }
 
 .entityConditions {
   padding: 0.3rem 0.5rem;
-  background: rgba(var(--danger-rgb, 220, 38, 38), 0.1);
+  background: rgba(var(--danger-rgb), 0.1);
   border-radius: var(--radius-sm);
-  font-size: 0.76rem;
+  font-size: var(--fs-xs);
   color: var(--danger);
   border-left: 3px solid var(--danger);
   white-space: nowrap;
@@ -429,7 +430,7 @@
 }
 
 .entityConditions strong {
-  font-weight: 650;
+  font-weight: 600;
   margin-right: 0.3rem;
 }
 
@@ -463,7 +464,7 @@
 }
 
 .secondaryOptionLabel {
-  font-size: 0.82rem;
+  font-size: var(--fs-sm);
   font-weight: 600;
   color: var(--text-primary);
 }
@@ -474,12 +475,12 @@
   min-height: 2rem;
   height: 2rem;
   padding: 0.15rem 0.5rem;
-  font-size: 0.82rem;
+  font-size: var(--fs-sm);
 }
 
 .inlineError {
   margin: 0.35rem 0 0;
-  font-size: 0.74rem;
+  font-size: var(--fs-xs);
   color: var(--danger);
 }
 
@@ -495,7 +496,7 @@
   border: 1px solid var(--border-color);
   border-radius: var(--radius-sm);
   cursor: pointer;
-  font-size: 0.78rem;
+  font-size: var(--fs-sm);
   font-weight: 600;
   transition: border-color var(--transition-duration), color var(--transition-duration),
     background var(--transition-duration);
@@ -503,13 +504,13 @@
 
 .actionButton:hover:not(:disabled) {
   background: var(--accent-primary);
-  color: #fff;
+  color: var(--text-on-accent);
   border-color: var(--accent-primary);
   transform: none;
 }
 
 .actionButton svg {
-  font-size: 1rem;
+  font-size: var(--fs-base);
   flex: none;
 }
 
@@ -537,14 +538,14 @@
 }
 
 .restoreButton {
-  color: color-mix(in srgb, var(--success, #22c55e) 75%, var(--text-secondary) 25%);
-  border-color: color-mix(in srgb, var(--success, #22c55e) 35%, var(--border-color) 65%);
+  color: color-mix(in srgb, var(--success) 75%, var(--text-secondary) 25%);
+  border-color: color-mix(in srgb, var(--success) 35%, var(--border-color) 65%);
 }
 
 .restoreButton:hover:not(:disabled) {
-  background: rgba(34, 197, 94, 0.14);
-  border-color: var(--success, #22c55e);
-  color: var(--success, #22c55e);
+  background: rgba(var(--success-rgb), 0.14);
+  border-color: var(--success);
+  color: var(--success);
 }
 
 .actionButton:disabled {
@@ -579,7 +580,7 @@
   }
 
   .initiativeTabValue {
-    font-size: 1.05rem;
+    font-size: var(--fs-lg);
   }
 
   .entityRowTop {
@@ -612,11 +613,12 @@
   }
 
   .initiativeTabLabel {
+    /* stylelint-disable-next-line declaration-property-value-disallowed-list -- sized to the fixed initiative tab graphic */
     font-size: 0.56rem;
   }
 
   .initiativeTabValue {
-    font-size: 1rem;
+    font-size: var(--fs-base);
   }
 
   .statItem {
@@ -624,7 +626,7 @@
   }
 
   .entityName {
-    font-size: 0.95rem;
+    font-size: var(--fs-base);
   }
 }
 
@@ -668,7 +670,7 @@
   gap: 0.25rem;
   padding: 0.12rem 0.5rem 0.12rem 0.38rem;
   border-radius: 999px;
-  font-size: 0.68rem;
+  font-size: var(--fs-xs);
   font-weight: 700;
   letter-spacing: 0.05em;
   text-transform: uppercase;
@@ -683,7 +685,7 @@
   gap: 0.25rem;
   padding: 0.12rem 0.5rem 0.12rem 0.38rem;
   border-radius: 999px;
-  font-size: 0.68rem;
+  font-size: var(--fs-xs);
   font-weight: 700;
   letter-spacing: 0.05em;
   text-transform: uppercase;
@@ -700,7 +702,7 @@
 }
 
 .vitalBadge svg {
-  font-size: 0.9rem;
+  font-size: var(--fs-md);
 }
 
 .vitalDown {
@@ -708,11 +710,11 @@
 }
 
 .vitalDying {
-  --vital-color: var(--accent-warning, #f59e0b);
+  --vital-color: var(--accent-warning);
 }
 
 .vitalStable {
-  --vital-color: var(--success, #22c55e);
+  --vital-color: var(--success);
 }
 
 .vitalDead {
@@ -759,7 +761,7 @@
 .graveTab {
   justify-content: center;
   color: color-mix(in srgb, var(--text-secondary) 80%, white 20%);
-  font-size: 1.05rem;
+  font-size: var(--fs-lg);
 }
 
 .graveRow .topControls .actionButton {
@@ -818,7 +820,7 @@
 }
 
 .restoreUnit {
-  font-size: 0.64rem;
+  font-size: var(--fs-xs);
   font-weight: 700;
   color: var(--text-tertiary);
   text-transform: uppercase;
@@ -838,8 +840,8 @@
   border: 1px solid var(--border-color);
   background: transparent;
   color: var(--text-secondary);
-  font-size: 0.72rem;
-  font-weight: 650;
+  font-size: var(--fs-xs);
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 
@@ -851,9 +853,9 @@
 
 .presetChipActive,
 .presetChipActive:hover {
-  border-color: var(--success, #22c55e);
-  color: var(--success, #22c55e);
-  background: rgba(34, 197, 94, 0.12);
+  border-color: var(--success);
+  color: var(--success);
+  background: rgba(var(--success-rgb), 0.12);
 }
 
 .presetChip:focus-visible {
@@ -862,7 +864,7 @@
 }
 
 .restoreHint {
-  font-size: 0.72rem;
+  font-size: var(--fs-xs);
   color: var(--text-tertiary);
 }
 
@@ -884,7 +886,7 @@
 /* Confirms a damage or heal amount when the HP itself is concealed. Empty while there is nothing to say. */
 .hpFeedback {
   align-self: center;
-  font-size: 0.8rem;
+  font-size: var(--fs-sm);
   color: var(--text-secondary);
 }
 

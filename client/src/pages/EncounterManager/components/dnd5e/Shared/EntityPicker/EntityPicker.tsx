@@ -2,6 +2,9 @@ import React, { useState, useMemo } from 'react';
 import { useDnD5eEntitySummaries } from 'src/pages/EncounterManager/api/dnd5e/entities/query/useDnD5eEntityQueries.js';
 import type { DnD5eEntitySummary } from 'shared/domain/encounters/dnd5e/entity.js';
 import styles from './EntityPicker.module.css';
+import { Badge, type BadgeTone } from 'src/components/Badge/Badge.js';
+
+const ROLE_TONE: Record<DnD5eEntitySummary['role'], BadgeTone> = { pc: 'accent', npc: 'warning', creature: 'danger' };
 
 interface EntityPickerProps {
   onSelect: (templateId: number, name: string, hp: number) => void;
@@ -59,7 +62,7 @@ export const EntityPicker: React.FC<EntityPickerProps> = ({
           Error loading entities: {(error as Error).message}
         </div>
         {onCancel && (
-          <button onClick={onCancel} className={styles.cancelButton}>
+          <button type="button" onClick={onCancel} className="btn btn-secondary">
             Close
           </button>
         )}
@@ -107,9 +110,7 @@ export const EntityPicker: React.FC<EntityPickerProps> = ({
             >
               <div className={styles.entityItemName}>{entity.name}</div>
               <div className={styles.entityItemDetails}>
-                <span className={`${styles.entityTypeBadge} ${styles[entity.role as 'pc' | 'npc' | 'creature']}`}>
-                  {entity.role.toUpperCase()}
-                </span>
+                <Badge tone={ROLE_TONE[entity.role]}>{entity.role.toUpperCase()}</Badge>
                 {entity.cr !== undefined && entity.cr !== "" && (
                   <span className={styles.entityCr}>CR {entity.cr}</span>
                 )}
@@ -121,7 +122,7 @@ export const EntityPicker: React.FC<EntityPickerProps> = ({
 
       {onCancel && (
         <div className={styles.entityPickerActions}>
-          <button onClick={onCancel} className={styles.cancelButton}>
+          <button type="button" onClick={onCancel} className="btn btn-secondary">
             Cancel
           </button>
         </div>

@@ -256,13 +256,14 @@ export const LiveEncounter: React.FC<LiveEncounterProps> = ({
               <EncounterSettingsPanel settings={encounter.settings} actions={actions} canMutate={canMutate} />
             )}
             {canMutate && encounter && actions && (
-              <button type="button" onClick={() => setIsEntityPickerOpen(true)}>
+              <button type="button" className="btn btn-secondary" onClick={() => setIsEntityPickerOpen(true)}>
                 + Add Entity
               </button>
             )}
             {canMutate && encounter && actions && phase === "setup" && (
               <button
                 type="button"
+                className="btn btn-secondary"
                 onClick={handleAddParty}
                 disabled={missingPartyMembers.length === 0}
                 title={
@@ -277,6 +278,7 @@ export const LiveEncounter: React.FC<LiveEncounterProps> = ({
             {canMutate && encounter && actions && phase === "setup" && (
               <button
                 type="button"
+                className="btn btn-primary"
                 onClick={() => actions.global.startCombat()}
                 disabled={encounter.initiativeOrder.length === 0}
                 title={
@@ -291,6 +293,7 @@ export const LiveEncounter: React.FC<LiveEncounterProps> = ({
             {canMutate && actions && isRunning && (
               <button
                 type="button"
+                className="btn btn-secondary"
                 onClick={() => actions.global.endCombat()}
                 title="Stop advancing turns and mark the encounter as completed"
               >
@@ -309,7 +312,7 @@ export const LiveEncounter: React.FC<LiveEncounterProps> = ({
             ) : (
               <button
                 type="button"
-                className={styles.resetButton}
+                className={`btn btn-danger-ghost ${styles.resetButton}`}
                 onClick={() => setConfirmingReset(true)}
                 disabled={
                   !canMutate || !encounter || encounter.entities.length === 0
@@ -323,7 +326,7 @@ export const LiveEncounter: React.FC<LiveEncounterProps> = ({
                 reset
               </button>
             )}
-            {onExit && <button onClick={onExit}>Exit Encounter</button>}
+            {onExit && <button type="button" className="btn btn-secondary" onClick={onExit}>Exit encounter</button>}
           </div>
         </div>
 
