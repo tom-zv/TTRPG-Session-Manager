@@ -45,7 +45,8 @@
     "lint": "eslint --config ./eslint.config.js .",
     "lint:client": "eslint --config ./client/eslint.config.js ./client/",
     "lint:server": "eslint --config ./server/eslint.config.js ./server/",
-    "lint:all": "npm run lint:client && npm run lint:server && npm run lint:shared && npm run lint:tooling",
+    "lint:css": "stylelint \"client/src/**/*.css\"",
+    "lint:all": "npm run lint:client && npm run lint:server && npm run lint:shared && npm run lint:tooling && npm run lint:css",
     "lint:fix": "npm run lint:client -- --fix && npm run lint:server -- --fix && npm run lint:shared -- --fix && npm run lint:tooling -- --fix"
   },
   "repository": {
@@ -68,6 +69,7 @@
     "eslint-plugin-react-hooks": "^7.0.1",
     "fast-check": "^4.10.2",
     "jsdom": "^29.1.1",
+    "stylelint": "^17.16.0",
     "tsc-alias": "^1.8.16",
     "typescript": "^6.0.0",
     "typescript-eslint": "^8.58.0",
