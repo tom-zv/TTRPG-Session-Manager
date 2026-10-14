@@ -308,6 +308,33 @@ export type PcPlayModule = "actions" | "limitedUses";
  */
 export type PcPlayChoices = Partial<Record<PcPlayModule, Record<string, boolean>>>;
 
+/** One character level as it was taken. */
+export interface PcLevelRecord {
+  /** Character level, 1 to 20. */
+  level: number;
+  classId: PcClassId;
+  /**
+   * Hit points gained at this level before Constitution. Missing when the save could not write hit
+   * points (the character was in a live encounter).
+   */
+  hp?: { method: "max" | "average" | "roll" | "manual"; value: number };
+}
+
+/** The six scores before any increase the build applied, and how they were chosen. */
+export interface PcOriginScores {
+  method: "array" | "pointBuy" | "manual";
+  base: Record<PcAbility, number>;
+}
+
+/** A decision answered off the paved path, kept because it cannot be recomputed. */
+export interface PcOffPathNote {
+  /** A decision key (`level:3:subclass`, `origin:species`, `hp`, ...). */
+  decision: string;
+  kind: "outsideList" | "ruleAside" | "typedValue";
+  /** What the player sees in the Off the path list, written when the note is made. */
+  label: string;
+}
+
 export interface PcBuild {
   version: 1;
   startingClassId?: PcClassId;
@@ -340,6 +367,13 @@ export interface PcBuild {
   playChoices?: PcPlayChoices;
   /** Overrides for reader rows, including stat-block entries and choices projected from a feature. */
   featurePlacements?: { key: string; hidden?: boolean; level?: number }[];
+  /**
+   * Levels as they were taken, sorted, valid only as a run ending at the total level
+   * (`reconcilePcLevels`). Levels below the first record were built before level tracking.
+   */
+  levels?: PcLevelRecord[];
+  originScores?: PcOriginScores;
+  offPath?: PcOffPathNote[];
 }
 
 export interface PcCondition {
@@ -364,6 +398,8 @@ export interface PcPlayState {
   /** Expended counts by stable ID, including counts above a reduced capacity. */
   spent: Partial<Record<PcPoolId, number>>;
   coins: PcPurse;
+  /** The highest character level the GM has granted. Not validated on storage. */
+  grantedLevel?: number;
 }
 
 export interface PcPoolView {
@@ -556,6 +592,11 @@ export interface PcAcquireLine {
   apply?: PcBuildPatch;
   /** The build already has it. Its key is accepted and adds nothing. */
   alreadyPresent?: true;
+  /**
+   * The class level (class or subclass option) or character level (otherwise) at which the line
+   * arrives. Missing means "with the option itself".
+   */
+  level?: number;
   /** Why the line starts unticked: an open choice, an increase the user may have made, or no class to scale with. */
   unticked?: "choice" | "abilityIncrease" | "class";
 }
@@ -628,6 +669,8 @@ export type PcSheetCommand =
     | { kind: "setExhaustion"; level: number }
     | { kind: "setInspiration"; inspired: boolean }
     | { kind: "setXp"; xp: number }
+    /** GM only. Sets `play.grantedLevel`; 0 to 20. */
+    | { kind: "grantLevel"; level: number }
     | { kind: "addCoin" | "spendCoin"; coin: PcCoin; amount: number }
   ))
   | (PcExpected<"inventory"> & (

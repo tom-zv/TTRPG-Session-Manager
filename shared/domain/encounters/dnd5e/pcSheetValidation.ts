@@ -1,6 +1,6 @@
 import type {
-  PcAcquireRequest, PcAttack, PcBuild, PcBuildSave, PcCastingPayment, PcClass, PcCondition, PcFeatureChoice, PcFeatureChoiceSelection, PcFeature,
-  PcModifierInput, PcOrigin, PcPoolDefinition, PcRecoveryRule, PcRest, PcSheetCommand, PcSheetCommandKind,
+  PcAbility, PcAcquireRequest, PcAttack, PcBuild, PcBuildSave, PcCastingPayment, PcClass, PcCondition, PcFeatureChoice, PcFeatureChoiceSelection, PcFeature,
+  PcLevelRecord, PcModifierInput, PcOffPathNote, PcOrigin, PcOriginScores, PcPoolDefinition, PcRecoveryRule, PcRest, PcSheetCommand, PcSheetCommandKind,
   PcSpell, PcSpellSource,
 } from "shared/DTO/pcSheets/types.js";
 import type { PcCatalogResource, PcCatalogSpellcasting, PcPactSlots } from "shared/DTO/pcCatalog/types.js";
@@ -243,6 +243,17 @@ const build = object<PcBuild>({
   rest: optional(object({ keepExhaustion: optional(flag), keepTempHp: optional(flag) })),
   featurePlacements: optional(list(object({ key: text(PC_LIMITS.text, true), hidden: optional(flag), level: optional(integer(1, PC_LIMITS.level)) }))),
   playChoices: optional(object({ actions: optional(playChoiceMap), limitedUses: optional(playChoiceMap) })),
+  levels: optional(list(object<PcLevelRecord>({
+    level: integer(1, PC_LIMITS.level), classId: id,
+    hp: optional(object<NonNullable<PcLevelRecord["hp"]>>({ method: choices("max", "average", "roll", "manual"), value: integer(-PC_LIMITS.combatBonus, PC_LIMITS.combatBonus) })),
+  }), PC_LIMITS.level)),
+  originScores: optional(object<PcOriginScores>({
+    method: choices("array", "pointBuy", "manual"),
+    base: object<PcOriginScores["base"]>(Object.fromEntries(ABILITY_KEYS.map(key => [key, integer(1, 30)])) as Record<PcAbility, Check>),
+  })),
+  offPath: optional(list(object<PcOffPathNote>({
+    decision: text(PC_LIMITS.label, true), kind: choices("outsideList", "ruleAside", "typedValue"), label: text(200, true),
+  }), 100)),
 });
 
 type EntityPatch = NonNullable<PcBuildSave["entity"]>;
@@ -349,7 +360,7 @@ const coin = choices(...Object.keys(PC_COIN_VALUES));
 const spellIds = { sourceId: id, spellId: featureId };
 const commandFields = {
   setHp: { hp: amount }, damage: { amount }, setTempHp: { hp: amount }, setConditions: { conditions: list(condition) },
-  setExhaustion: { level: integer(0, PC_LIMITS.exhaustion) }, setInspiration: { inspired: flag }, setXp: { xp: amount },
+  setExhaustion: { level: integer(0, PC_LIMITS.exhaustion) }, setInspiration: { inspired: flag }, setXp: { xp: amount }, grantLevel: { level: integer(0, PC_LIMITS.level) },
   setPrepared: { ...spellIds, prepared: flag }, cast: { ...spellIds, payment }, rest: { rest },
   spendPool: { poolId, amount: positive }, restorePool: { poolId, amount: positive }, correctPool: { poolId, amount },
   addCoin: { coin, amount: positive }, spendCoin: { coin, amount: positive },

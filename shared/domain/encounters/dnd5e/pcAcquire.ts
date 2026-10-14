@@ -253,12 +253,12 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
   const selections = context.selections ?? held?.choices ?? [];
   const lines = new Map<string, PcAcquireLine>();
   const add = (kind: PcAcquireLine["kind"], detail: string, label: string, line: {
-    apply?: PcBuildPatch; present?: boolean; unticked?: PcAcquireLine["unticked"];
+    apply?: PcBuildPatch; present?: boolean; unticked?: PcAcquireLine["unticked"]; level?: number;
   }) => {
     const key = `${option.id}:${kind}:${detail}`;
     if (lines.has(key)) return;
     lines.set(key, {
-      key, kind, label, ...(line.apply ? { apply: line.apply } : {}),
+      key, kind, label, ...(line.apply ? { apply: line.apply } : {}), ...(line.level !== undefined ? { level: line.level } : {}),
       ...(line.present ? { alreadyPresent: true } : line.unticked ? { unticked: line.unticked } : {}),
     });
   };
@@ -275,13 +275,13 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
     seen.set(target.id, nth);
     add("feature", detail ?? (nth > 1 ? `${target.id}.${nth}` : String(target.id)), target.name, {
       apply: { kind: "feature", optionId: target.id, name: target.name, optionKind: target.kind, ...(level !== undefined ? { level } : {}) },
-      present: heldCount(target.id) >= nth,
+      present: heldCount(target.id) >= nth, level,
     });
   };
   if (!isPcOriginKind(option.kind)) {
     add("feature", String(option.id), option.name, {
       apply: { kind: "feature", optionId: option.id, name: option.name, optionKind: option.kind, ...(option.level !== undefined ? { level: option.level } : {}) },
-      present: owner !== undefined,
+      present: owner !== undefined, level: option.level,
     });
   }
 
@@ -310,14 +310,14 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
       apply: { kind: "save", ability }, present: ["proficient", "expertise"].includes(build.saves[ability]?.rank ?? ""),
     });
   };
-  const addSkill = (value: string, detail = value) => {
+  const addSkill = (value: string, detail = value, level?: number) => {
     const skill = (Object.keys(PC_SKILL_ABILITIES) as PcSkill[]).find(key => same(key, value));
     if (skill) add("skill", detail, titleCase(skill), {
-      apply: { kind: "skill", skill }, present: ["proficient", "expertise"].includes(build.skills[skill]?.rank ?? ""),
+      apply: { kind: "skill", skill }, present: ["proficient", "expertise"].includes(build.skills[skill]?.rank ?? ""), level,
     });
   };
-  const addTraining = (list: keyof PcBuild["training"], value: string, detail: string) => add("training", detail, value, {
-    apply: { kind: "training", list, value }, present: build.training[list].some(known => same(known, value)),
+  const addTraining = (list: keyof PcBuild["training"], value: string, detail: string, level?: number) => add("training", detail, value, {
+    apply: { kind: "training", list, value }, present: build.training[list].some(known => same(known, value)), level,
   });
   const addProficiency = ({ kind, value, label }: PcCatalogProficiency) => {
     if (kind === "save") addSave(value);
@@ -344,8 +344,8 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
   }
 
   const applied = (owner && pcOriginAt(build, owner)?.applied) ?? [];
-  const addIncrease = (ability: PcAbility, amount: number, mark: string) => add("abilityIncrease", mark, `${ability.toUpperCase()} ${signed(amount)}`, {
-    apply: { kind: "abilityIncrease", ability, amount, mark }, present: applied.includes(mark), unticked: "abilityIncrease",
+  const addIncrease = (ability: PcAbility, amount: number, mark: string, level?: number) => add("abilityIncrease", mark, `${ability.toUpperCase()} ${signed(amount)}`, {
+    apply: { kind: "abilityIncrease", ability, amount, mark }, present: applied.includes(mark), unticked: "abilityIncrease", level,
   });
   for (const ability of ABILITY_KEYS) {
     const amount = (metadata.abilityIncreases ?? []).reduce((sum, increase) => abilityOf(increase.ability) === ability ? sum + increase.amount : sum, 0);
@@ -374,16 +374,16 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
       unticked: castingChoice && !castingAbility(option, selections) ? "choice" : undefined,
     });
   }
-  const addSpell = (spell: Extract<PcBuildPatch, { kind: "spell" }>["spell"], detail: string, unticked?: "choice") => add("spell", detail, spell.name, {
-    apply: { kind: "spell", spell }, unticked,
+  const addSpell = (spell: Extract<PcBuildPatch, { kind: "spell" }>["spell"], detail: string, unticked?: "choice", level?: number) => add("spell", detail, spell.name, {
+    apply: { kind: "spell", spell }, unticked, level,
     present: sources.some(source => source.spells.some(known => spell.spellId !== undefined && known.spellId !== undefined
       ? known.spellId === spell.spellId
       : same(known.name, spell.name) && (!spell.source || !known.source || same(known.source, spell.source)))),
   });
   // Alternative spell packages are not a structured choice: the player ticks one package's spells.
   const packages = option.choices.some(choice => choice.key === "spell-package");
-  for (const { name, source, mode, group } of suggestions) {
-    addSpell({ name, source, mode: mode === "known" || mode === "innate" ? mode : "prepared" }, [group, name, source].filter(Boolean).join("|").toLowerCase(), packages ? "choice" : undefined);
+  for (const { name, source, mode, group, level } of suggestions) {
+    addSpell({ name, source, mode: mode === "known" || mode === "innate" ? mode : "prepared" }, [group, name, source].filter(Boolean).join("|").toLowerCase(), packages ? "choice" : undefined, level);
   }
 
   for (const choice of choices) {
@@ -395,25 +395,25 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
     switch (choice.kind) {
       case "skill":
         kind = "skill";
-        picks.forEach(pick => addSkill(pick.key, at(pick.key)));
+        picks.forEach(pick => addSkill(pick.key, at(pick.key), choice.level));
         break;
       case "proficiency":
         kind = "training";
-        picks.forEach(pick => addTraining(trainingListOf(choice), pick.label, at(pick.key)));
+        picks.forEach(pick => addTraining(trainingListOf(choice), pick.label, at(pick.key), choice.level));
         break;
       case "ability":
       case "weightedAbility":
         kind = "abilityIncrease";
         picks.forEach(pick => {
           const ability = abilityOf(pick.key);
-          if (ability) addIncrease(ability, pick.weight ?? ("amount" in choice ? choice.amount : undefined) ?? 1, at(ability));
+          if (ability) addIncrease(ability, pick.weight ?? ("amount" in choice ? choice.amount : undefined) ?? 1, at(ability), choice.level);
         });
         break;
       case "spell":
         kind = "spell";
         picks.forEach(pick => {
           const mode = /-(innate|prepared)-/.exec(choice.key)?.[1] as "innate" | "prepared" | undefined;
-          if (pick.spellId !== undefined) addSpell({ name: pick.label, spellId: pick.spellId, mode: mode ?? "known" }, at(pick.spellId));
+          if (pick.spellId !== undefined) addSpell({ name: pick.label, spellId: pick.spellId, mode: mode ?? "known" }, at(pick.spellId), undefined, choice.level);
         });
         break;
       default:
@@ -426,7 +426,7 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
         });
     }
     const count = choice.kind === "weightedAbility" ? 1 : choice.count;
-    if (picks.length < count) add(kind, `choice.${choice.key}`, choice.label, { unticked: "choice" });
+    if (picks.length < count) add(kind, `choice.${choice.key}`, choice.label, { unticked: "choice", level: choice.level });
   }
 
   for (const resource of metadata.resources ?? []) {

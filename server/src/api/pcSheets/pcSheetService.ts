@@ -15,6 +15,7 @@ import {
 } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { detachRemovedClasses, parsePcOriginRef, pcOriginAt } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { applyPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResources.js";
+import { reconcilePcLevels } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { dnd5eEntityDbToDomain, dnd5eEntityToWriteDb } from "src/api/compendium/entities/dnd5e/dnd5eEntityTransformer.js";
 import { updateCoreEntity } from "../compendium/entities/entityModel.js";
 import dnd5eModel from "../compendium/entities/dnd5e/dnd5eEntityModel.js";
@@ -103,7 +104,7 @@ async function storeBuild(
   const currentDomain = dnd5eEntityDbToDomain(locked.entity);
   const maxHpChanged = patch.hp !== undefined && patch.hp !== locked.entity.hp;
   const entity: DnD5eEntityDetails = { ...currentDomain, ...patch };
-  const build = normalizePcBuildOverrides(resolved, entity, locked.row.build);
+  const build = reconcilePcLevels(normalizePcBuildOverrides(resolved, entity, locked.row.build));
   const issues = validatePcBuild(build);
   if (issues.length > 0) {
     throw new ValidationError("Invalid character build.", issues.map((issue): WriteIssue => ({ path: `build.${issue.field}`, message: issue.message })));

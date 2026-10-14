@@ -16,7 +16,7 @@ const EXPECTED_DOMAINS: Readonly<Record<PcSheetCommandKind, ExpectedDomains>> = 
   setHp: ["build", "play"], damage: ["build", "play"], setPrepared: ["build", "play"], spendPool: ["build", "play"],
   restorePool: ["build", "play"], correctPool: ["build", "play"], cast: ["build", "play"], rest: ["build", "play"],
   setTempHp: ["play"], setConditions: ["play"], setExhaustion: ["play"], setInspiration: ["play"],
-  setXp: ["play"], addCoin: ["play"], spendCoin: ["play"],
+  setXp: ["play"], grantLevel: ["play"], addCoin: ["play"], spendCoin: ["play"],
   consumeItem: ["inventory"], spendCharge: ["inventory"], setCharges: ["inventory"], endAttunement: ["inventory"],
   attune: ["build", "inventory"],
   refreshOrigin: ["build"],
@@ -471,6 +471,9 @@ function planCommand(sheet: PcSheet, command: PcSheetCommand, options: PcCommand
     case "setXp":
       if (!isPcInteger(command.xp)) return invalid("xp", "Expected bounded XP.");
       return { change: { play: { ...play, xp: command.xp } } };
+    case "grantLevel":
+      if (!isPcInteger(command.level, 0, PC_LIMITS.level)) return invalid("level", "Expected a level from 0 to 20.");
+      return { change: { play: { ...play, grantedLevel: command.level } } };
     case "spendPool":
     case "restorePool":
     case "correctPool":

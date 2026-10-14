@@ -42,8 +42,11 @@ const COMMANDS = Object.keys({
   setHp: true, damage: true, setPrepared: true, spendPool: true, restorePool: true, correctPool: true, cast: true, rest: true,
   setTempHp: true, setConditions: true, setExhaustion: true, setInspiration: true, setXp: true, addCoin: true,
   spendCoin: true, consumeItem: true, spendCharge: true, setCharges: true,
-  endAttunement: true, attune: true, refreshOrigin: true,
+  endAttunement: true, attune: true, refreshOrigin: true, grantLevel: true,
 } satisfies Record<PcSheetCommandKind, true>) as PcSheetCommandKind[];
+
+/** Commands only a GM holds. */
+const GM_COMMANDS: ReadonlySet<PcSheetCommandKind> = new Set(["grantLevel"]);
 
 export const notFound = () => new NotFoundError("Character not found");
 
@@ -58,9 +61,8 @@ export async function viewerFor(user: SheetUser, campaignId: number): Promise<Pc
 
 export async function contextFor(connection: PoolConnection, entityId: number, viewer: PcSheetViewer, row: PcSheetRow): Promise<PcSheetContext> {
   const { authority, liveActions } = await readAuthority({ connection, entityId, viewer, row });
-  const commands = authority.kind === "persistent"
-    ? [...COMMANDS]
-    : COMMANDS.filter(kind => !PERSISTENT_VITALS_COMMANDS.has(kind));
+  const commands = COMMANDS.filter(kind =>
+    (authority.kind === "persistent" || !PERSISTENT_VITALS_COMMANDS.has(kind)) && (viewer.isGm || !GM_COMMANDS.has(kind)));
   return { campaignId: viewer.campaignId, authority, capabilities: { editBuild: true, commands, liveActions } };
 }
 

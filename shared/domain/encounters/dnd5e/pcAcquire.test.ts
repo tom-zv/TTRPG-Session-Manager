@@ -51,6 +51,29 @@ const fresh = (detail: PcCatalogOptionDetail, build: PcBuild, context: Partial<P
   resolveAcquirePlan(detail, { build, entity, characterLevel: 3, ...context }).lines.filter(line => !line.alreadyPresent);
 
 describe("a class's acquire plan", () => {
+  test("each line says the level it arrives at: a level-3 feature is marked 3, a saving throw has no level", () => {
+    const lines = fresh(runeguard, withClass(), { classId: ID });
+    const levelOf = (key: string) => lines.find(line => line.key === key)?.level;
+    expect(levelOf("10:feature:11")).toBe(1);
+    expect(levelOf("10:feature:12")).toBe(3);
+    expect(lines.find(line => line.key === "10:save:con")).not.toHaveProperty("level");
+    expect(lines.find(line => line.key === "10:hitDie:class")).not.toHaveProperty("level");
+  });
+
+  test("a pick made in a level-4 choice arrives at level 4, like the choice it answers", () => {
+    const levelled = option(10, "class", "Runeguard", { choices: [
+      { key: "asi-4", label: "Ability increase", kind: "ability", count: 1, amount: 2, level: 4, values: [{ value: "str", label: "Strength" }, { value: "dex", label: "Dexterity" }] },
+      { key: "skill-4", label: "Choose a skill", kind: "skill", count: 2, level: 4, values: [{ value: "arcana", label: "Arcana" }, { value: "history", label: "History" }] },
+    ] });
+    const selections = [
+      { key: "asi-4", selections: [{ key: "str", label: "Strength" }] },
+      { key: "skill-4", selections: [{ key: "arcana", label: "Arcana" }] },
+    ];
+    const lines = fresh(levelled, withClass(classOf({ level: 4 })), { classId: ID, characterLevel: 4, selections });
+    const levels = Object.fromEntries(lines.map(line => [line.key, line.level]));
+    expect(levels).toMatchObject({ "10:abilityIncrease:choice.asi-4.str": 4, "10:skill:choice.skill-4.arcana": 4, "10:skill:choice.skill-4": 4 });
+  });
+
   test("a caster at level 3 gets its die, rules, saves, class spells, scaled uses and features; level 4 adds only what is new", () => {
     const lines = fresh(runeguard, withClass(), { classId: ID });
     expect(lines.map(line => line.key)).toEqual([

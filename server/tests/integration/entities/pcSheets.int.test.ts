@@ -238,6 +238,42 @@ describe('build and play revisions are independent', () => {
   });
 });
 
+describe('level records, scores and grants', () => {
+  test('levels, origin scores and off-path notes read back equal, and lowering a class drops the records above it', async () => {
+    const { owner, read, saveBuild } = await setup();
+    const base = wizard((await read()).build);
+    const rich: PcBuild = {
+      ...base,
+      levels: [1, 2, 3].map(level => ({ level, classId: WIZARD, hp: { method: 'average' as const, value: 4 } })),
+      originScores: { method: 'array', base: { str: 8, dex: 14, con: 13, int: 15, wis: 12, cha: 10 } },
+      offPath: [{ decision: 'origin:species', kind: 'typedValue', label: 'Species typed by hand' }],
+    };
+    const saved = (await saveBuild(owner.token, { expectedRevision: 0, build: rich }).expect(200)).body as PcSheet;
+    expect(saved.build).toMatchObject({ levels: rich.levels, originScores: rich.originScores, offPath: rich.offPath });
+    expect((await read()).build).toMatchObject({ levels: rich.levels, originScores: rich.originScores, offPath: rich.offPath });
+
+    const lowered = (await saveBuild(owner.token, { expectedRevision: saved.revisions.build, build: wizard(saved.build, 2) }).expect(200)).body as PcSheet;
+    expect(lowered.build.levels?.map(entry => entry.level)).toEqual([1, 2]);
+    expect(lowered.build.originScores).toEqual(rich.originScores);
+  });
+
+  test('a GM grants a level without touching the build revision; the controlling player is refused and has no such capability', async () => {
+    const { gm, owner, read, command } = await setup();
+    const before = await read(gm.token);
+    expect(before.context.capabilities.commands).toContain('grantLevel');
+    expect((await read()).context.capabilities.commands).not.toContain('grantLevel');
+
+    const granted = (await command(gm.token, { kind: 'grantLevel', level: 3, expected: { play: before.revisions.play } }).expect(200)).body as PcSheet;
+    expect(granted.play.grantedLevel).toBe(3);
+    expect(granted.revisions.build).toBe(before.revisions.build);
+    expect(granted.revisions.play).toBe(before.revisions.play + 1);
+
+    const refused = (await command(owner.token, { kind: 'grantLevel', level: 9, expected: { play: granted.revisions.play } }).expect(409)).body as PcSheetConflict;
+    expect(refused.reason).toBe('capability');
+    expect((await read()).play.grantedLevel).toBe(3);
+  });
+});
+
 describe('catalog references resolve on the server', () => {
   test('an unassignable option or an invalid class leaves entity and sheet rows unchanged; an accepted one keeps its approved text', async () => {
     const { owner, campaign, elsewhere, id, read, saveBuild, legacy } = await setup();

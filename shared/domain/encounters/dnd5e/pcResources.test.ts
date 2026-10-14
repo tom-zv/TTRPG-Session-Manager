@@ -415,6 +415,26 @@ describe("PC sheet commands", () => {
     expect(applyPcSheetCommand(full, command)).toMatchObject({ ok: false, issue: { reason: "eligibility" } });
   });
 
+  test("a granted level is a play write that needs the capability and a level from 0 to 20", () => {
+    const sheet = projection(["grantLevel"]);
+    const result = applyPcSheetCommand(sheet, { kind: "grantLevel", level: 3, expected: { play: 0 } });
+    expect(result).toMatchObject({ ok: true, change: { play: { grantedLevel: 3 } } });
+    const granted = commit(sheet, result);
+    expect(granted.revisions).toMatchObject({ build: 0, play: 1 });
+    expect(applyPcSheetCommand(granted, { kind: "grantLevel", level: 0, expected: { play: 1 } }))
+      .toMatchObject({ ok: true, change: { play: { grantedLevel: 0 } } });
+    expect(applyPcSheetCommand(sheet, { kind: "grantLevel", level: 21, expected: { play: 0 } })).toMatchObject({ ok: false, issue: { kind: "invalid" } });
+    expect(applyPcSheetCommand(projection([]), { kind: "grantLevel", level: 3, expected: { play: 0 } }))
+      .toMatchObject({ ok: false, issue: { reason: "capability" } });
+  });
+
+  test("a granted level survives other play commands", () => {
+    const sheet = projection(["grantLevel", "setXp"]);
+    const granted = commit(sheet, applyPcSheetCommand(sheet, { kind: "grantLevel", level: 4, expected: { play: 0 } }));
+    const next = commit(granted, applyPcSheetCommand(granted, { kind: "setXp", xp: 300, expected: { play: 1 } }));
+    expect(next.play).toMatchObject({ xp: 300, grantedLevel: 4 });
+  });
+
   test("a sheet without permission cannot change inspiration", () => {
     const sheet = projection([]);
     expect(applyPcSheetCommand(sheet, {
