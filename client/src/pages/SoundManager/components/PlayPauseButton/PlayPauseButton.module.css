@@ -1,0 +1,73 @@
+/* Icon-only play/pause toggle with no surface: colour and scale carry hover and press, and accent
+   marks "playing". Size sets the hit area; the glyph scales with it. */
+.playPause {
+  --play-pause-size: var(--control-h-lg);
+
+  display: grid;
+  place-items: center;
+  flex: none;
+  inline-size: var(--play-pause-size);
+  block-size: var(--play-pause-size);
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: calc(var(--play-pause-size) * 0.6);
+  line-height: 0;
+  cursor: pointer;
+  transition:
+    color var(--transition-fast),
+    scale var(--transition-fast) ease;
+}
+
+.md {
+  --play-pause-size: var(--control-h);
+}
+
+.playPause[data-playing] {
+  color: var(--accent-text);
+}
+
+/* An inline SVG sits on the text baseline; as a block it centres exactly in the grid cell. */
+.playPause svg {
+  display: block;
+}
+
+/* Phosphor's play triangle spans x 64–240 of its 256 box, so its box centre is 24 units right of
+   centre while its centroid is 5 units left. Shift it to sit between the two, which reads as
+   optically centred. */
+.playIcon {
+  translate: -0.05em 0;
+}
+
+/* The global button hover paints a background; keep this one bare. */
+.playPause:hover:not(:disabled) {
+  background: transparent;
+}
+
+@media (hover: hover) {
+  .playPause:hover:not(:disabled) {
+    scale: 1.1;
+  }
+}
+
+.playPause:active:not(:disabled) {
+  scale: 0.94;
+}
+
+.playPause:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.playPause:disabled {
+  color: var(--text-tertiary);
+  cursor: not-allowed;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .playPause {
+    transition: none;
+  }
+}

@@ -21,7 +21,15 @@ interface ListViewProps extends AudioItemActions, DragDropProps {
   showHeaders?: boolean;
   onItemSelect?: (e: React.MouseEvent, itemId: number) => void;
   onEditItem?: (itemId: number) => void;
+  onPlayItem?: (item: AudioItem) => void;
 }
+
+const COLUMN_CLASS: Partial<Record<string, string>> = {
+  play: styles.colControl,
+  position: styles.colControl,
+  duration: styles.colDuration,
+  actions: styles.colActions,
+};
 
 const getInsertMarkerTop = (
   tableElement: HTMLElement | null,
@@ -45,6 +53,7 @@ export const ListView: React.FC<ListViewProps> = ({
   showHeaders = true,
   onItemSelect,
   onEditItem,
+  onPlayItem,
   addItems,
   removeItems,
   updateItemPosition,
@@ -91,11 +100,13 @@ export const ListView: React.FC<ListViewProps> = ({
     calculateDropTarget: calculateListDropTarget,
   });
 
-  const columns = getColumns(collection);
+  const columns = getColumns(collection).filter(
+    (column) => column !== "actions" || showActions
+  );
 
-  const handlePlayItem = (item: AudioItem) => {
+  const handlePlayItem = onPlayItem ?? ((item: AudioItem) => {
     toggleAudioItem(item, collection);
-  };
+  });
 
   // Compose row className
   const getRowClassName = (
@@ -119,17 +130,20 @@ export const ListView: React.FC<ListViewProps> = ({
   return (
     <div
       {...dropAreaProps}
-      className={[
-        styles.audioItemListView,
-        collection.type === "macro" && styles.macroListView,
-        isEmpty && styles.emptyListView,
-      ]
+      className={[styles.audioItemListView, isEmpty && styles.emptyListView]
         .filter(Boolean)
         .join(" ")}
     >
       {!isEmpty && (
         <div className={styles.tableWrapper}>
           <table ref={tableRef} className="audio-item-table">
+            {/* The table lays out from these widths (table-layout: fixed): every column but the
+                name is fixed, and the name takes the rest and truncates. */}
+            <colgroup>
+              {columns.map((column) => (
+                <col key={column} className={COLUMN_CLASS[column]} />
+              ))}
+            </colgroup>
             <ListViewTableHeader
               columns={columns}
               showHeaders={showHeaders}
@@ -174,7 +188,9 @@ export const ListView: React.FC<ListViewProps> = ({
                         items,
                         removeItems,
                         onEditItem,
-                        handlePlayItem
+                        handlePlayItem,
+                        playState === "playing",
+                        isCurrentTrack
                       )
                     )}
                   </tr>

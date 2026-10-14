@@ -1,124 +1,108 @@
 .playlistPanel {
   display: flex;
+  flex: 1;
   flex-direction: column;
-  height: 100%;
+  min-height: 0;
 }
 
-/* Hide the collection-items-display header in playlist context */
+.header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--spacing-xs);
+  padding: var(--spacing-sm) var(--spacing-md);
+  border-bottom: 1px solid var(--border-color);
+  background: var(--bg-tertiary);
+}
+
+.header h3 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  font-size: var(--fs-base);
+  font-weight: var(--fw-semibold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .playlistPanel :global(.collection-items-display-header) {
   display: none;
 }
 
-/* Panel header */
-.playlistPanel :global(.panel-header) {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-shrink: 0;
-  padding: 0.5rem 1rem;
-  box-sizing: border-box;
-  height: var(--panel-header-height);
-  white-space: nowrap;
-}
-
-.playlistPanel :global(.panel-header) h3 {
-  margin: 0;
-  line-height: 1.2;
-}
-
-/* Scroll container */
+/* Only the rows scroll. Keep the list width stable as its contents change. */
 .playlistPanel :global(.collection-items-display) {
-  flex: 1 1 auto;
+  flex: 1 1 0;
+  min-width: 0;
   min-height: 0;
-  overflow-y: auto;
   overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  background: var(--bg-secondary);
 }
 
-.playlistPanel :global(.collection-items-display) thead {
-  display: none;
-}
-
-/* Playlist rows */
-.playlistPanel :global(.audio-item-row.playlist) {
+.playlistPanel :global(.audio-item-row) {
+  background: var(--bg-secondary);
+  box-shadow: none;
   cursor: pointer;
-  height: 60px;
-  margin-bottom: var(--spacing-xs);
-  border-radius: var(--radius-md);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
-  position: relative;
-  transition:
-    transform var(--transition-fast) ease,
-    box-shadow var(--transition-fast) ease,
-    background-color var(--transition-fast) ease;
 }
 
-.playlistPanel :global(.audio-item-row.playlist) :global(.item-actions) {
-  position: absolute;
-  right: 5px;
-  top: 25%;
+.playlistPanel :global(.audio-item-row:hover) {
+  background: var(--bg-hover);
 }
 
-.playlistPanel :global(.audio-item-row:hover) :global(.item-actions) :global(.play-button) {
-  opacity: 1;
+.playlistPanel :global(.audio-item-row:is(.selected, .current-track, .playing)) {
+  background: var(--selected-bg);
 }
 
-.playlistPanel :global([data-item-id]) td:first-child {
-  position: relative;
+.playlistPanel :global(.audio-item-row:is(.current-track, .playing)) {
+  --row-marker: var(--playlist);
 }
 
-.playlistPanel :global(.audio-item-row:not(.playlist)) td:nth-child(1) {
-  width: 40px;
-  text-align: center;
+.playlistPanel :global(.audio-item-row.playing > td:first-child)::before {
+  animation: none;
 }
 
-.playlistPanel :global(.audio-item-row:not(.playlist)) :global(.position-number) {
-  transition: opacity var(--transition-fast) ease;
-  opacity: 1;
+.playlistPanel :global(.audio-item-table tbody .audio-item-row + .audio-item-row td) {
+  border-top-color: var(--border-subtle);
 }
 
-.playlistPanel :global(.audio-item-row:not(.playlist)):hover :global(.position-number) {
-  opacity: 0;
+.playlistPanel :global(.audio-item-table) td {
+  padding: 0.3rem var(--spacing-sm);
 }
 
-/* Playlist row separator line */
-.playlistPanel :global(.audio-item-row.playlist)::after {
-  content: '';
-  position: absolute;
-  bottom: -1px;
-  left: 0%;
-  width: 100%;
-  height: 2px;
-  background: linear-gradient(90deg, transparent, var(--border-color), transparent);
+.playlistPanel :global(.audio-item-table) :global(:is(.control-cell, .actions-cell)) {
+  padding-inline: 0;
 }
 
-.playlistPanel :global(.audio-item-row.playlist):last-child::after {
-  display: none;
+.playlistPanel :global(.audio-item-table td.duration-cell) {
+  color: var(--text-tertiary);
+  font-size: var(--fs-sm);
+  text-align: end;
 }
 
-/* Playlist name indentation */
-.playlistPanel :global(.audio-item-row.playlist) :global(.item-name-cell) {
-  padding-left: 12px;
+.playlistPanel :global(.collection-status-messages) {
+  max-width: none;
+  margin: 0;
 }
 
-/* Selected playlist row */
-.playlistPanel :global(.audio-item-row.playlist.selected) {
-  background-color: rgba(var(--accent-primary-rgb), 0.15);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+.playlistPanel :global(:is(.loading-indicator, .error-message, .empty-state)) {
+  margin: 0;
+  padding: var(--spacing-lg) var(--spacing-md);
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
 }
 
-/* Hover effect for playlists */
-.playlistPanel :global(.audio-item-row.playlist):hover {
-  transform: translateY(-1px);
-  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.08);
-}
-
-.playlistPanel :global(.audio-item-row.playlist):focus-within {
-  outline: 2px solid rgba(var(--accent-primary-rgb), 0.5);
-  outline-offset: -1px;
+.playlistPanel :global(.error-message) {
+  color: var(--danger-text);
 }
 
 @media (max-width: 768px) {
-  .playlistPanel :global(.audio-item-row.playlist) {
-    height: 52px;
+  .header {
+    /* The drawer toggle is anchored at the right edge on narrow screens. */
+    padding-inline-end: calc(var(--spacing-md) + var(--control-h-lg) + var(--spacing-sm));
   }
 }
