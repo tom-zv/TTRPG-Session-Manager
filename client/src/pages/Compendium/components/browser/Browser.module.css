@@ -482,6 +482,20 @@
   color: var(--danger);
 }
 
+.hiddenNotice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0 0 0.5rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-tertiary);
+  color: var(--text-secondary);
+  font-size: var(--fs-md);
+}
+
 .hint {
   font-size: var(--fs-md);
   color: var(--text-tertiary);

@@ -49,7 +49,7 @@ export const ItemFilters: React.FC<ItemFiltersProps> = ({ filters, onChange, fac
   const activeCount = [
     filters.kind, filters.category, filters.rarity, filters.source, filters.origin, filters.attunement, filters.specifics,
   ].filter(Boolean).length;
-  const hasFilters = activeCount > 0 || filters.search !== "";
+  const hasFilters = activeCount > 0 || filters.search.trim() !== "";
   // Kind, source and origin are rarely needed, so they wait behind "More"; open while one is set.
   const moreCount = [filters.kind, filters.source, filters.origin].filter(Boolean).length;
   const [moreOpen, setMoreOpen] = useState(moreCount > 0);

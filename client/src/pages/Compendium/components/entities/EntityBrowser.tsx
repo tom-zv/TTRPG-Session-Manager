@@ -21,6 +21,7 @@ import { ActionMenu, type ActionMenuItem } from "../ActionMenu/ActionMenu.js";
 import { CampaignsDialog } from "../sheetEditor/CampaignsDialog.js";
 import { PlacementFields } from "../sheetEditor/PlacementFields.js";
 import { campaignVisibilityActions } from "../sheetEditor/visibilityActions.js";
+import { BrowserListStatus } from "../browser/BrowserListStatus.js";
 import { itemScopeLine } from "../items/itemFormat.js";
 import { BrowserLayout, useBrowserDetail } from "../browser/BrowserLayout.js";
 import { EntityFilters } from "./EntityFilters.js";
@@ -127,7 +128,7 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
   const campaignName = (id: number) => campaignList.find(item => item.id === id)?.name ?? `campaign ${id}`;
   // After a campaign switch the previous list stands in until the new one loads, so an open sheet
   // (and an inventory being edited) stays mounted. Authoring waits for the new campaign's list.
-  const { data: answered, isLoading, isPlaceholderData: switching, error } =
+  const { data: answered, isLoading, isPlaceholderData: switching, error, refetch } =
     useDnD5eEntitySummaries(campaignId, { enabled: hasBeenActive, keepPrevious: true });
   const entities = useMemo(() => switching ? answered?.map(withoutGm) : answered, [answered, switching]);
   const [filters, setFilters] = useState<EntityFilterState>(EMPTY_ENTITY_FILTERS);
@@ -305,16 +306,11 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
 
   let content: React.ReactNode;
   if (isLoading || !hasBeenActive) {
-    content = <p className={browserStyles.status}>Loading entities…</p>;
+    content = <BrowserListStatus plural="entities" loading />;
   } else if (error) {
-    content = <p className={`${browserStyles.status} ${browserStyles.statusError}`} role="alert">{error.message}</p>;
+    content = <BrowserListStatus plural="entities" failed={{ message: error.message, onRetry: () => void refetch() }} />;
   } else if ((!entities || entities.length === 0) && !editing && !keptSlot) {
-    content = (
-      <div className={browserStyles.status}>
-        <p>No entities yet.</p>
-        {newEntityButton}
-      </div>
-    );
+    content = <BrowserListStatus plural="entities" empty={{ text: "No entities yet.", action: newEntityButton }} />;
   } else {
     const catalog = entities ?? [];
     content = (
@@ -344,20 +340,16 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
         list={
           <>
             {unsavedBar}
-            {hiddenSelection && (
-              <p className={styles.hiddenSelection}>
-                {hiddenSelection.name} is hidden by the current filters.
-                <button type="button" className={browserStyles.secondaryButton} onClick={() => setFilters(EMPTY_ENTITY_FILTERS)}>
-                  Show in list
-                </button>
-              </p>
-            )}
+            <BrowserListStatus
+              plural="entities"
+              hidden={hiddenSelection && { name: hiddenSelection.name, onShow: () => setFilters(EMPTY_ENTITY_FILTERS) }}
+            />
             {switching ? (
-              <p className={browserStyles.status}>Loading entities…</p>
+              <BrowserListStatus plural="entities" loading />
             ) : catalog.length === 0 ? (
-              <p className={browserStyles.status}>No entities yet.</p>
+              <BrowserListStatus plural="entities" empty={{ text: "No entities yet." }} />
             ) : visibleEntities.length === 0 ? (
-              <p className={browserStyles.status}>No entities match.</p>
+              <BrowserListStatus plural="entities" noMatch />
             ) : (
               <EntityList
                 entities={visibleEntities}

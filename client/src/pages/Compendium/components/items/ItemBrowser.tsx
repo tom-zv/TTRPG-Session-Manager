@@ -26,6 +26,7 @@ import { useMountedViewerScope } from "../../hooks/useMountedViewerScope.js";
 import { ActionMenu, type ActionMenuItem } from "../ActionMenu/ActionMenu.js";
 import { BrowserLayout, useBrowserDetail, type BrowserDetail } from "../browser/BrowserLayout.js";
 import { BrowserList } from "../browser/BrowserList.js";
+import { BrowserListStatus } from "../browser/BrowserListStatus.js";
 import { GiveItemDialog } from "./GiveItemDialog.js";
 import { ItemCard } from "./ItemCard.js";
 import { EMPTY_ITEM_FILTERS, ItemFilters, type ItemFilterState } from "./ItemFilters.js";
@@ -295,8 +296,15 @@ const ItemCatalog: React.FC<ItemCatalogProps> = ({
 
   const items = index.data?.items ?? [];
   const total = index.data?.total ?? 0;
-  const filtered = Object.keys(indexFilters).length > 0 || filters.search !== "";
+  const filtered = Object.keys(indexFilters).length > 0 || filters.search.trim() !== "";
   const emptyCatalog = index.isSuccess && !index.isPlaceholderData && total === 0 && !filtered;
+
+  // A selection the filters hide (from a link) stays open beside the list. Without filters the list
+  // simply does not carry every record (generated specifics), so there is nothing to clear.
+  // A generated specific is listed only under the specifics filter, so showing one turns it on.
+  const hiddenSelection = filtered && index.isSuccess && !index.isPlaceholderData && selected && !items.some(item => item.id === selected.id)
+    ? { name: selected.name, onShow: () => setFilters(selected.family ? { ...EMPTY_ITEM_FILTERS, specifics: true } : EMPTY_ITEM_FILTERS) }
+    : undefined;
 
   const closeOverlay = () => setOverlay(null);
   const newItemButton = isGm && (
@@ -436,29 +444,18 @@ const ItemCatalog: React.FC<ItemCatalogProps> = ({
         list={
           <>
             {unsavedBar}
-            {index.error && (
-              <div className={browserStyles.status}>
-                <p className={browserStyles.statusError} role="alert">{index.error.message}</p>
-                <button type="button" className={browserStyles.secondaryButton} onClick={() => void index.refetch()}>
-                  Retry items
-                </button>
-              </div>
-            )}
-            {index.isLoading && <p className={browserStyles.status}>Loading items…</p>}
-            {emptyCatalog && (
-              <div className={browserStyles.status}>
-                <p>No items are in the catalog yet.</p>
-                {isGm && (
-                  <p className={browserStyles.hint}>
-                    Import them on the server with <code>npm run import:5etools:items</code>.
-                  </p>
-                )}
-                {newItemButton}
-              </div>
-            )}
-            {index.isSuccess && !emptyCatalog && items.length === 0 && (
-              <p className={browserStyles.status}>No items match.</p>
-            )}
+            <BrowserListStatus
+              plural="items"
+              hidden={hiddenSelection}
+              failed={index.error ? { message: index.error.message, onRetry: () => void index.refetch() } : undefined}
+              loading={index.isLoading}
+              empty={emptyCatalog ? {
+                text: "No items are in the catalog yet.",
+                hint: isGm && <>Import them on the server with <code>npm run import:5etools:items</code>.</>,
+                action: newItemButton,
+              } : undefined}
+              noMatch={index.isSuccess && !emptyCatalog && items.length === 0}
+            />
             {items.length > 0 && (
               <BrowserList
                 items={items}

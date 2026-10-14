@@ -662,3 +662,50 @@ describe("The { reference menu in a spell's higher levels", () => {
     expect(text).toHaveValue("The damage increases by 1d6.");
   });
 });
+
+describe("List states", () => {
+  const player = testUser({ id: 2, username: "player", isGm: false });
+  const renderAsPlayer = (route: string) =>
+    renderWithProviders(<><Compendium /><RouterProbe /></>, { route, user: player, campaigns: [testCampaign()] });
+
+  test("09-E5: a failed spell list read offers Retry, which reads again", async () => {
+    const user = userEvent.setup();
+    serveSpells([fireball]);
+    let available = false;
+    server.use(http.get("/api/dnd5e/spells", () => (available ? json({ spells: [fireball] }) : apiError(500, "Spells are unavailable"))));
+    renderAsGm("/compendium?section=spells");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Spells are unavailable");
+
+    available = true;
+    await user.click(screen.getByRole("button", { name: "Retry spells" }));
+    expect(await within(await spellList()).findByRole("option", { name: /^Fireball/ })).toBeVisible();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  test("09-E6: an open spell the filters hide is named, and Show in list clears the filters", async () => {
+    const user = userEvent.setup();
+    serveSpells([fireball, raiseDead]);
+    renderAsGm(`/compendium?spell=${fireball.id}`);
+    await spellList();
+
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search spells by name" }), { target: { value: "raise" } });
+    expect(await screen.findByText("Fireball is hidden by the current filters.")).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Show in list" }));
+    expect(screen.getByRole("searchbox", { name: "Search spells by name" })).toHaveValue("");
+    expect(await within(await spellList()).findByRole("option", { name: /^Fireball/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByRole("button", { name: "Show in list" })).not.toBeInTheDocument();
+  });
+
+  test("09-E7: the empty spell list shows the server's import command to a GM and not to a player", async () => {
+    serveSpells([]);
+    const { unmount } = renderAsGm("/compendium?section=spells");
+    expect(await screen.findByText("No spells have been imported yet.")).toBeVisible();
+    expect(screen.getByText("npm run import:5etools:spells")).toBeVisible();
+    unmount();
+
+    renderAsPlayer("/compendium?section=spells");
+    expect(await screen.findByText("No spells have been imported yet.")).toBeVisible();
+    expect(screen.queryByText(/npm run/)).not.toBeInTheDocument();
+  });
+});

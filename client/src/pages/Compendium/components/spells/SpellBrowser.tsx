@@ -21,6 +21,7 @@ import {
 import type { EditLocation } from "../../hooks/useCompendiumUrl.js";
 import { useSpellResolver } from "../../hooks/useSpellResolver.js";
 import { BrowserLayout, useBrowserDetail } from "../browser/BrowserLayout.js";
+import { BrowserListStatus } from "../browser/BrowserListStatus.js";
 import type { SpellTokenRenderer } from "../RichText/RichText.js";
 import { ActionMenu, type ActionMenuItem } from "../ActionMenu/ActionMenu.js";
 import { CampaignsDialog } from "../sheetEditor/CampaignsDialog.js";
@@ -89,7 +90,7 @@ export const SpellBrowser: React.FC<SpellBrowserProps> = ({ isActive, selectedId
   const [hasBeenActive, setHasBeenActive] = useState(isActive);
   if (isActive && !hasBeenActive) setHasBeenActive(true);
 
-  const { data: spells, isLoading, error } = useSpellIndex({ enabled: hasBeenActive });
+  const { data: spells, isLoading, error, refetch } = useSpellIndex({ enabled: hasBeenActive });
   const viewer = useItemViewer();
   const campaign = useSelectedCampaign();
   const campaignList = useCampaignList();
@@ -165,6 +166,10 @@ export const SpellBrowser: React.FC<SpellBrowserProps> = ({ isActive, selectedId
   );
   const filterOptions = useMemo(() => collectSpellFilterOptions(spells ?? []), [spells]);
   const selectedSummary = spells?.find(spell => spell.id === selectedId);
+  // A selection the filters hide (after a save, or from a link) stays open beside the list.
+  const hiddenSelection = selectedSummary && !visibleSpells.some(spell => spell.id === selectedSummary.id)
+    ? { name: selectedSummary.name, onShow: () => setFilters(EMPTY_SPELL_FILTERS) }
+    : undefined;
 
   const newSpellButton = isGm && (
     <CreateButton onClick={() => onEdit({ target: "new", from: null })}>
@@ -172,7 +177,7 @@ export const SpellBrowser: React.FC<SpellBrowserProps> = ({ isActive, selectedId
     </CreateButton>
   );
 
-  if (!viewer || isLoading || !hasBeenActive) return <p className={browserStyles.status}>Loading spells…</p>;
+  if (!viewer || isLoading || !hasBeenActive) return <BrowserListStatus plural="spells" loading />;
   if (!canReadItems(viewer)) return <p className={browserStyles.status}>Choose a campaign to browse spells.</p>;
   const mutationScope: SpellMutationScope = {
     viewer,
@@ -191,17 +196,18 @@ export const SpellBrowser: React.FC<SpellBrowserProps> = ({ isActive, selectedId
       onCampaigns: () => setOverlay({ kind: "campaigns", spell }),
     })
     : [];
-  if (error) return <p className={`${browserStyles.status} ${browserStyles.statusError}`} role="alert">{error.message}</p>;
+  if (error) return <BrowserListStatus plural="spells" failed={{ message: error.message, onRetry: () => void refetch() }} />;
   const emptyCatalog = !spells || spells.length === 0;
   if (emptyCatalog && !editing && !keptSlot) {
     return (
-      <div className={browserStyles.status}>
-        <p>No spells have been imported yet.</p>
-        <p className={browserStyles.hint}>
-          Import them on the server with <code>npm run import:5etools:spells</code>.
-        </p>
-        {newSpellButton}
-      </div>
+      <BrowserListStatus
+        plural="spells"
+        empty={{
+          text: "No spells have been imported yet.",
+          hint: isGm && <>Import them on the server with <code>npm run import:5etools:spells</code>.</>,
+          action: newSpellButton,
+        }}
+      />
     );
   }
 
@@ -302,10 +308,11 @@ export const SpellBrowser: React.FC<SpellBrowserProps> = ({ isActive, selectedId
               discardDisabled={keptSlot.save.pending}
             />
           )}
+          <BrowserListStatus plural="spells" hidden={hiddenSelection} />
           {emptyCatalog ? (
-            <p className={browserStyles.status}>No spells have been imported yet.</p>
+            <BrowserListStatus plural="spells" empty={{ text: "No spells have been imported yet." }} />
           ) : visibleSpells.length === 0 ? (
-            <p className={browserStyles.status}>No spells match.</p>
+            <BrowserListStatus plural="spells" noMatch />
           ) : (
             <SpellList
               spells={visibleSpells}

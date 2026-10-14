@@ -2305,3 +2305,63 @@ describe("The { reference menu in an item description", () => {
     expect(await screen.findByRole("option", { name: "Fireball (XPHB)" })).toBeVisible();
   });
 });
+
+describe("List states", () => {
+  test("09-E6: an open item the search hides is named, and Show in list clears the search", async () => {
+    const user = userEvent.setup();
+    serveCatalog(CATALOG);
+    renderAs(player, "/compendium?item=6");
+    expect(await card(bagOfHolding.name)).toBeVisible();
+    await itemList();
+
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search items by name" }), { target: { value: "longsword" } });
+    expect(await screen.findByText(`${bagOfHolding.name} is hidden by the current filters.`)).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Show in list" }));
+    expect(screen.getByRole("searchbox", { name: "Search items by name" })).toHaveValue("");
+    expect(await within(await itemList()).findByRole("option", { name: /^Bag of Holding/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByRole("button", { name: "Show in list" })).not.toBeInTheDocument();
+  });
+
+  test("09-R1: Show in list for a generated specific turns on the specifics filter and selects it", async () => {
+    const user = userEvent.setup();
+    serveCatalog(CATALOG);
+    renderAs(player, "/compendium?item=4");
+    expect(await card(plusOnePhb.name)).toBeVisible();
+    await itemList();
+
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search items by name" }), { target: { value: "bag" } });
+    expect(await screen.findByText(`${plusOnePhb.name} is hidden by the current filters.`)).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Show in list" }));
+    const selected = await within(await itemList()).findAllByRole("option", { name: /^\+1 Longsword/ });
+    expect(selected.some(row => row.getAttribute("aria-selected") === "true")).toBe(true);
+    expect(screen.queryByRole("button", { name: "Show in list" })).not.toBeInTheDocument();
+  });
+
+  test("09-R3: a failed list read shows no hidden-record notice beside its error", async () => {
+    serveCatalog(CATALOG);
+    renderAs(player, "/compendium?item=6");
+    expect(await card(bagOfHolding.name)).toBeVisible();
+    await itemList();
+
+    server.use(http.get("/api/dnd5e/items", () => apiError(400, "Unable to read the item index")));
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search items by name" }), { target: { value: "longsword" } });
+    expect(await screen.findByRole("button", { name: "Retry items" })).toBeVisible();
+    expect(screen.queryByText(`${bagOfHolding.name} is hidden by the current filters.`)).not.toBeInTheDocument();
+  });
+
+  test("09-E8: a search of only spaces offers no Clear filters", async () => {
+    serveCatalog(CATALOG);
+    renderAs(player, "/compendium?section=items");
+    await itemList();
+    const search = screen.getByRole("searchbox", { name: "Search items by name" });
+
+    fireEvent.change(search, { target: { value: "   " } });
+    expect(search).toHaveValue("   ");
+    expect(screen.queryByRole("button", { name: "Clear filters" })).not.toBeInTheDocument();
+
+    fireEvent.change(search, { target: { value: "  bag" } });
+    expect(screen.getByRole("button", { name: "Clear filters" })).toBeVisible();
+  });
+});

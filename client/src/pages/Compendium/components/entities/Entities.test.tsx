@@ -1457,3 +1457,20 @@ describe("linked inventory", () => {
     expect(inventory.writes[0].items).toEqual([{ name: "Warm ring", quantity: 1, itemId: 220 }]);
   });
 });
+
+describe("List states", () => {
+  test("09-E5: a failed entity list read offers Retry, which reads again", async () => {
+    const user = userEvent.setup();
+    serveEditableCatalog([mara, goblin]);
+    let available = false;
+    server.use(http.get("/api/dnd5e/entities/summary", () =>
+      available ? json({ entities: [mara, goblin].map(toSummary) }) : apiError(500, "Entities are unavailable")));
+    renderAs(gm, "/compendium?section=entities");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Entities are unavailable");
+
+    available = true;
+    await user.click(screen.getByRole("button", { name: "Retry entities" }));
+    expect(await screen.findByRole("option", { name: /^Mara/ })).toBeVisible();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+});

@@ -174,6 +174,28 @@ describe("Browsing options", () => {
   });
 });
 
+describe("Keyboard", () => {
+  test("09-R2: arrow keys, Home and End move focus between the rows of the page without opening one", async () => {
+    const user = userEvent.setup();
+    renderLibrary();
+    const rows = await within(await screen.findByRole("list", { name: "Options" })).findAllByRole("button");
+    expect(rows.length).toBeGreaterThan(2);
+    rows[0]!.focus();
+
+    await user.keyboard("{ArrowDown}");
+    expect(rows[1]).toHaveFocus();
+    await user.keyboard("{End}");
+    expect(rows.at(-1)).toHaveFocus();
+    await user.keyboard("{ArrowDown}");
+    expect(rows.at(-1)).toHaveFocus();
+    await user.keyboard("{ArrowUp}");
+    expect(rows.at(-2)).toHaveFocus();
+    await user.keyboard("{Home}");
+    expect(rows[0]).toHaveFocus();
+    expect(rows.some(row => row.getAttribute("aria-current") === "true")).toBe(false);
+  });
+});
+
 describe("Adding an option to the character", () => {
   async function openCinderWard(user: ReturnType<typeof userEvent.setup>) {
     await search(user, "cinder");

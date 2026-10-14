@@ -1,4 +1,4 @@
-import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
   PC_CATALOG_KINDS, type PcCatalogChoice, type PcCatalogKind, type PcCatalogOptionDetail, type PcCatalogOptionIdentity,
   type PcCatalogOptionSummary, type PcCatalogOrigin, type PcCatalogQuery, type PcCatalogSection, type PcCatalogWriteResult,
@@ -70,6 +70,18 @@ export function acquiredCatalogIds(sheet: PcSheet): Set<number> {
     build.background,
   ];
   return new Set(origins.flatMap(origin => (origin?.catalogId !== undefined ? [origin.catalogId] : [])));
+}
+
+/** Arrow keys, Home and End move focus between the row buttons of the page; opening stays on Enter and click. */
+function moveRowFocus(event: KeyboardEvent<HTMLUListElement>) {
+  const step = { ArrowDown: 1, ArrowUp: -1, Home: 0, End: 0 }[event.key];
+  if (step === undefined) return;
+  const rows = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("[data-option-row]")];
+  const at = rows.indexOf(document.activeElement as HTMLButtonElement);
+  if (at < 0) return;
+  event.preventDefault();
+  const next = event.key === "Home" ? 0 : event.key === "End" ? rows.length - 1 : Math.min(rows.length - 1, Math.max(0, at + step));
+  rows[next]?.focus();
 }
 
 function choiceSummary(choice: PcCatalogChoice): string {
@@ -553,7 +565,7 @@ export function OptionLibrary({
           {shown.length === 0 ? (
             <p className={styles.muted}>{rows.length === 0 ? "No options match." : "Nothing unassigned on this page."}</p>
           ) : (
-            <ul className={styles.list} aria-label="Options">
+            <ul className={styles.list} aria-label="Options" onKeyDown={moveRowFocus}>
               {shown.map(row => (
                 <li key={row.id}>
                   <button
