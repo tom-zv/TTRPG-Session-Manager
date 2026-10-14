@@ -142,6 +142,7 @@ const EditButtons: FC<EditButtonsProps> = ({ name, editsDisabled, onEdit, onDele
   const [askedAbout, setAskedAbout] = useState<string | null>(null);
   const trashRef = useRef<HTMLButtonElement>(null);
   const asking = askedAbout !== null && askedAbout === name;
+  if (askedAbout !== null && !asking) setAskedAbout(null);
   return (
     <span className={styles.actionEditCluster}>
       <Button

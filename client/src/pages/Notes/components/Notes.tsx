@@ -151,6 +151,9 @@ function RecoveryPanel({ snapshot, notePaths, onRestore, onDiscard, onRetryRemov
   /** The draft the GM is being asked about; the answer acts only while that draft is still listed. */
   const [discarding, setDiscarding] = useState<{ draftId: string; label: string } | null>(null);
   const { records, problem, removal, malformedCount, malformedDraftIds } = snapshot;
+  // Cleared before the empty panel returns, so a draft that is listed again is not asked about unprompted.
+  const asked = discarding && records.some(record => record.draftId === discarding.draftId) ? discarding : null;
+  if (discarding && !asked) setDiscarding(null);
   if (records.length === 0 && !problem && !removal && malformedCount === 0) return null;
 
   const copy = async (record: DraftRecoveryRecord) => {
@@ -163,7 +166,6 @@ function RecoveryPanel({ snapshot, notePaths, onRestore, onDiscard, onRetryRemov
     setCopies(current => new Map(current).set(record.draftId, result));
   };
 
-  const asked = discarding && records.some(record => record.draftId === discarding.draftId) ? discarding : null;
   const confirmDiscard = () => {
     if (!asked) return;
     setDiscarding(null);
@@ -300,8 +302,6 @@ export const Notes: FC = () => {
   }
   useLayoutEffect(() => sessionStore.commitSessions(tabSessions), [sessionStore, tabSessions]);
   const pane = getActivePane(workspace.state);
-  // A question about a tab that has since closed is void.
-  const askedReplace = replacing && panes.some(owner => owner.id === replacing.paneId && owner.tabs.some(tab => tab.id === replacing.tabId)) ? replacing : null;
   const selectedPath = workspace.activePath;
   const [trackedPath, setTrackedPath] = useState<string | null>(null);
   if (selectedPath !== trackedPath) {
@@ -318,6 +318,12 @@ export const Notes: FC = () => {
     [accountId, isGm, vaultId],
   );
   const recovery = useDraftRecovery(recoveryController, { scope: recoveryScope, tabSessions });
+  // A question about a tab that has closed, or a recovered draft no longer listed, is void and forgotten.
+  const askedReplace = replacing
+    && panes.some(owner => owner.id === replacing.paneId && owner.tabs.some(tab => tab.id === replacing.tabId))
+    && recovery.snapshot.records.some(record => record.draftId === replacing.record.draftId)
+    ? replacing : null;
+  if (replacing && !askedReplace) setReplacing(null);
   const fetchNote = useOpenNote();
   const createNote = useCreateNote();
   // A reveal or edit request for the active pane's note, kept until that note's view carries it out.

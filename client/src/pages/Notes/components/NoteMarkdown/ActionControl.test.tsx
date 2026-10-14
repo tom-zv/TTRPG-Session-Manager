@@ -248,6 +248,7 @@ test("a question about an action that has been replaced is not answered for the 
     return (
       <>
         <button type="button" onClick={() => setLabel("Rain")}>Swap</button>
+        <button type="button" onClick={() => setLabel("Thunder")}>Swap back</button>
         <ActionControl action={prepared(label)} editable onDelete={onDelete} />
       </>
     );
@@ -262,4 +263,9 @@ test("a question about an action that has been replaced is not answered for the 
 
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(onDelete).not.toHaveBeenCalled();
+
+  // The old subject coming back does not reopen a question nobody asked again.
+  act(() => screen.getByRole("button", { name: "Swap back" }).click());
+  expect(screen.getByRole("button", { name: "Delete action Thunder" })).toBeVisible();
+  expect(screen.queryByRole("dialog")).toBeNull();
 });

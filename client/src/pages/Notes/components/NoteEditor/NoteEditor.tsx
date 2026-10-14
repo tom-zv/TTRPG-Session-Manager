@@ -437,6 +437,7 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
   /** The question the GM is asked about this note's unsaved changes; it is void once another note or tab takes the editor. */
   const [asking, setAsking] = useState<{ kind: "reload" | "back"; sessionId: symbol; path: string } | null>(null);
   const question = asking && asking.sessionId === session.id && asking.path === path ? asking.kind : null;
+  if (asking && !question) setAsking(null);
 
   const reload = () => {
     if (isDirty) setAsking({ kind: "reload", sessionId: session.id, path });

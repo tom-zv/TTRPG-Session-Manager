@@ -76,6 +76,7 @@ export const EncounterListView: React.FC<EncounterListViewProps> = ({ system, ca
   /** The encounter the GM is being asked about; the answer acts on it only while it is still listed. */
   const [deleting, setDeleting] = useState<number | null>(null);
   const deleteTarget = deleting !== null && encounterSummaries.some((e) => e.id === deleting) ? deleting : null;
+  if (deleting !== null && deleteTarget === null) setDeleting(null);
 
   const onDelete = (id: number) => {
     switch (system) {

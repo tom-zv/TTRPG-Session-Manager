@@ -99,13 +99,9 @@ describe("GM home", () => {
     );
     const highlights = within(await screen.findByRole("region", { name: "Combat highlights" }));
     expect(await highlights.findByText("14")).toBeInTheDocument();
-    const confirmation = vi.spyOn(window, "confirm").mockReturnValue(true);
-    try {
-      fireEvent.click(screen.getByRole("button", { name: "Delete" }));
-      await waitFor(() => expect(highlights.getAllByText("0")).toHaveLength(3));
-    } finally {
-      confirmation.mockRestore();
-    }
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "Delete encounter?" })).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(highlights.getAllByText("0")).toHaveLength(3));
   });
 
   test("recent encounters are listed newest first, each opening its encounter", async () => {

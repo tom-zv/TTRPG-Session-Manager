@@ -1453,6 +1453,7 @@ describe("Draft recovery", () => {
     const user = userEvent.setup();
     recoveryVault({ [overview]: "Overview." });
     seedDraft(overview, "Overview, kept for later.", { saved: "Overview." });
+    seedDraft(finals, "Finals, never saved.", { updatedAt: Date.UTC(2026, 11, 2) });
     renderNotes("/notes");
 
     const discard = within(await recoveryEntry(overview)).getByRole("button", { name: "Discard" });
@@ -1465,14 +1466,14 @@ describe("Draft recovery", () => {
     await screen.findByRole("dialog", { name: "Discard recovered draft?" });
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(stored()).toMatchObject([{ path: overview, draft: "Overview, kept for later." }]);
+    expect(stored()).toHaveLength(2);
 
     // The GM confirms in one window after another removed it: nothing is left to discard, and the question closes.
     await user.click(discard);
     await screen.findByRole("dialog", { name: "Discard recovered draft?" });
-    act(() => { draftRecoveryStore.remove(scopeOne, stored()[0]!.draftId); window.dispatchEvent(new StorageEvent("storage", { key: null })); });
+    act(() => { draftRecoveryStore.remove(scopeOne, `seeded-${overview}`); window.dispatchEvent(new StorageEvent("storage", { key: null })); });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(stored()).toEqual([]);
+    expect(stored()).toMatchObject([{ path: finals }]);
   });
 
   test("Restoring into a full workspace asks before replacing an open draft of that note; Cancel keeps every pane as it was.", async () => {
@@ -1505,6 +1506,38 @@ describe("Draft recovery", () => {
     await user.click(within(await screen.findByRole("dialog", { name: "Replace open draft?" })).getByRole("button", { name: "Replace" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(screen.getByRole("region", { name: "Pane 3" })).toBeVisible();
+  });
+
+  test("Replace does nothing when the recovered draft was discarded elsewhere while the question was open.", async () => {
+    installLayoutApis();
+    installMatchMedia(1280);
+    const user = userEvent.setup();
+    recoveryVault({ [overview]: "Overview." });
+    for (const n of [1, 2, 3, 4]) {
+      seedDraft(overview, `Draft ${n}.`, { saved: "Overview.", draftId: `seeded-${n}`, updatedAt: Date.UTC(2026, 11, n) });
+    }
+    renderNotes("/notes");
+    const restoreFirst = async () => {
+      const region = within(await screen.findByRole("region", { name: "Recoverable drafts" }));
+      await user.click(region.getAllByRole("button", { name: "Restore" })[0]!);
+    };
+    for (const paneNumber of [1, 2, 3]) {
+      await restoreFirst();
+      await screen.findByRole("region", { name: `Pane ${paneNumber}` });
+    }
+    const editorTexts = () => screen.queryAllByRole<HTMLTextAreaElement>("textbox", { name: "Note text" }).map(field => field.value);
+    const before = editorTexts();
+
+    await restoreFirst();
+    await screen.findByRole("dialog", { name: "Replace open draft?" });
+    act(() => {
+      for (const n of [1, 2, 3, 4]) draftRecoveryStore.remove(scopeOne, `seeded-${n}`);
+      window.dispatchEvent(new StorageEvent("storage", { key: null }));
+    });
+    const question = screen.queryByRole("dialog", { name: "Replace open draft?" });
+    if (question) await user.click(within(question).getByRole("button", { name: "Replace" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(editorTexts()).toEqual(before);
   });
 
   test("Two drafts of one note are listed apart, restore into separate panes, and are discarded and saved independently.", async () => {
