@@ -1,0 +1,216 @@
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { PiCaretLeft, PiMagnifyingGlass, PiMusicNotesPlus, PiX } from "react-icons/pi";
+
+import { Button } from "src/components/Button/Button.js";
+import { EmptyState } from "src/components/EmptyState/EmptyState.js";
+import { DROP_ZONES } from "src/components/DropTargetContext/dropZones.js";
+import { useGetCollectionById } from "../../api/collections/useCollectionQueries.js";
+import { usePlaylistAudio } from "../../services/AudioService/AudioContext.js";
+import { removeTrackNumberPrefix } from "../../utils/trackName.js";
+import { CollectionItemsDisplay } from "../CollectionItemsDisplay/CollectionItemsDisplay.js";
+import { isAudioFile, type AudioCollection, type AudioItem } from "../CollectionItemsDisplay/types.js";
+import { useItemDrawer } from "../ItemDrawer/ItemDrawerContext.js";
+import { PlayPauseButton } from "../PlayPauseButton/PlayPauseButton.js";
+import { PlaylistArt, playlistArtHue } from "../PlaylistArt/PlaylistArt.js";
+import { usePlaylistPanel } from "./PlaylistPanelContext.js";
+import styles from "./PlaylistPanel.module.css";
+
+/** "1 h 52 min", "38 min", or "" when the length is unknown. */
+const formatTotalDuration = (seconds: number): string => {
+  if (!(seconds > 0)) return "";
+  const totalMinutes = Math.max(1, Math.round(seconds / 60));
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  if (hours === 0) return `${minutes} min`;
+  return minutes === 0 ? `${hours} h` : `${hours} h ${minutes} min`;
+};
+
+const prefersReducedMotion = () =>
+  window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+interface PlaylistDetailProps {
+  playlist: AudioCollection;
+  isPlaying: boolean;
+  onTogglePlay: (playlist: AudioItem) => void;
+  backRef: React.RefObject<HTMLButtonElement | null>;
+}
+
+/** One playlist's tracks under a cover header. Keyed by playlist, so the filter starts empty. */
+export const PlaylistDetail: React.FC<PlaylistDetailProps> = ({
+  playlist,
+  isPlaying,
+  onTogglePlay,
+  backRef,
+}) => {
+  const { openPlaylist, revealRequest } = usePlaylistPanel();
+  const { currentPlaylistId } = usePlaylistAudio();
+  const { isDrawerVisible, showItemDrawer } = useItemDrawer();
+  const listRef = useRef<HTMLDivElement>(null);
+
+  const { data: detail, isLoading } = useGetCollectionById("playlist", playlist.id);
+  const tracks = useMemo(() => detail?.items ?? [], [detail]);
+  const trackCount = detail ? tracks.length : playlist.itemCount ?? 0;
+  const totalDuration = formatTotalDuration(
+    tracks.reduce((sum, item) => sum + (isAudioFile(item) ? item.duration || 0 : 0), 0)
+  );
+
+  // A filter typed before the latest reveal request is dropped, so the revealed row is listed.
+  const [filter, setFilter] = useState({ text: "", revealRequest });
+  const filterText = filter.revealRequest === revealRequest ? filter.text : "";
+  const setFilterText = (text: string) => setFilter({ text, revealRequest });
+  const deferredFilter = useDeferredValue(filterText.trim().toLocaleLowerCase());
+  const itemFilter = useMemo(
+    () =>
+      deferredFilter
+        ? (item: AudioItem) =>
+            removeTrackNumberPrefix(item.name).toLocaleLowerCase().includes(deferredFilter)
+        : undefined,
+    [deferredFilter]
+  );
+  const matchCount = itemFilter ? tracks.filter(itemFilter).length : tracks.length;
+
+  // Scroll the current track into view when this playlist opens while loaded in the player, and on
+  // every reveal request from the play bar. Waits for the row to render after the tracks load.
+  const pendingReveal = useRef<"open" | "request" | null>(
+    currentPlaylistId === playlist.id ? "open" : null
+  );
+  const lastRevealRequest = useRef(revealRequest);
+  useEffect(() => {
+    if (lastRevealRequest.current !== revealRequest) {
+      lastRevealRequest.current = revealRequest;
+      pendingReveal.current = "request";
+    }
+    if (!pendingReveal.current) return;
+    const row = listRef.current?.querySelector(".audio-item-row.current-track");
+    if (!row) return;
+    row.scrollIntoView({
+      block: "center",
+      behavior: pendingReveal.current === "request" && !prefersReducedMotion() ? "smooth" : "auto",
+    });
+    pendingReveal.current = null;
+  });
+
+  useEffect(() => {
+    backRef.current?.focus();
+  }, [backRef]);
+
+  const handleFilterKeyDown = useCallback((event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "Escape" && event.currentTarget.value) {
+      event.stopPropagation();
+      setFilter((current) => ({ ...current, text: "" }));
+    }
+  }, []);
+
+  const heroStyle = { "--playlist-hue": playlistArtHue(playlist.id) } as React.CSSProperties;
+  const isEmpty = !isLoading && trackCount === 0;
+  const meta = [
+    `${trackCount} ${trackCount === 1 ? "track" : "tracks"}`,
+    totalDuration,
+  ].filter(Boolean).join(" · ");
+
+  return (
+    <div className={styles.view}>
+      <header className={styles.hero} style={heroStyle}>
+        <Button
+          ref={backRef}
+          variant="ghost"
+          size="sm"
+          className={styles.backButton}
+          icon={<PiCaretLeft aria-hidden />}
+          onClick={() => openPlaylist(null)}
+          aria-label="Back to playlists"
+        >
+          Playlists
+        </Button>
+        <div className={styles.heroBody}>
+          <PlaylistArt playlist={playlist} className={styles.heroArt} />
+          <div className={styles.heroText}>
+            <span className={styles.eyebrow}>Playlist</span>
+            <h3 className={styles.heroTitle} title={playlist.name}>{playlist.name}</h3>
+            <span className={styles.heroMeta}>{meta}</span>
+          </div>
+          <PlayPauseButton
+            size="lg"
+            appearance="tinted"
+            isPlaying={isPlaying}
+            onClick={() => onTogglePlay(playlist)}
+            disabled={isEmpty}
+            subject="playlist"
+          />
+        </div>
+      </header>
+
+      {trackCount > 0 && (
+        <div className={styles.toolbar}>
+          <label className={styles.filter}>
+            <PiMagnifyingGlass className={styles.filterIcon} aria-hidden />
+            <input
+              type="search"
+              className={styles.filterInput}
+              placeholder="Filter tracks"
+              aria-label="Filter tracks"
+              value={filterText}
+              onChange={(event) => setFilterText(event.target.value)}
+              onKeyDown={handleFilterKeyDown}
+            />
+            {filterText && (
+              <>
+                <span className={styles.filterCount} aria-live="polite">
+                  {matchCount}/{trackCount}
+                </span>
+                <button
+                  type="button"
+                  className={styles.filterClear}
+                  onClick={() => setFilterText("")}
+                  aria-label="Clear filter"
+                  title="Clear filter"
+                >
+                  <PiX aria-hidden />
+                </button>
+              </>
+            )}
+          </label>
+        </div>
+      )}
+
+      <div className={styles.list} ref={listRef} data-empty={isEmpty || undefined}>
+        <CollectionItemsDisplay
+          collectionType="playlist"
+          collectionId={playlist.id}
+          view="list"
+          showToggle={false}
+          showHeaders={false}
+          showActions
+          isDragSource
+          isReorderable
+          isDropTarget
+          dropZoneId={DROP_ZONES.SOUND_MANAGER_PLAYLIST}
+          acceptedDropTypes={["file"]}
+          itemFilter={itemFilter}
+        />
+        {isEmpty && (
+          <EmptyState
+            compact
+            headingLevel={4}
+            icon={<PiMusicNotesPlus />}
+            title="No tracks yet"
+            action={
+              !isDrawerVisible && (
+                <Button size="sm" onClick={showItemDrawer}>
+                  Open audio library
+                </Button>
+              )
+            }
+          >
+            Drag music files here from the audio library.
+          </EmptyState>
+        )}
+        {!isEmpty && itemFilter && matchCount === 0 && (
+          <p className={styles.noMatch}>
+            No tracks match “{filterText.trim()}”.
+          </p>
+        )}
+      </div>
+    </div>
+  );
+};

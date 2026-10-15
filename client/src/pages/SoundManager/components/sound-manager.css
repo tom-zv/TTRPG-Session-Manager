@@ -129,6 +129,7 @@
   overflow: visible;
   border-right: 1px solid var(--border-color-light);
   height: 100%;
+  background-color: var(--bg-secondary);
 }
 
 .playlist-panel-wrapper {

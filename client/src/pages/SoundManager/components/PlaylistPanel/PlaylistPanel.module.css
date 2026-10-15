@@ -3,91 +3,365 @@
   flex: 1;
   flex-direction: column;
   min-height: 0;
+  background: var(--bg-secondary);
 }
 
+/* The list of playlists and one playlist's tracks swap in place; each slides in a little. */
+.view {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  animation: viewIn var(--transition-standard) cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes viewIn {
+  from {
+    opacity: 0;
+    translate: 8px 0;
+  }
+}
+
+/* === List header === */
 .header {
   display: flex;
   flex: none;
   align-items: center;
-  gap: var(--spacing-xs);
-  padding: var(--spacing-sm) var(--spacing-md);
-  border-bottom: 1px solid var(--border-color);
-  background: var(--bg-tertiary);
+  gap: var(--spacing-sm);
+  padding: var(--spacing-md) var(--spacing-sm) var(--spacing-sm) var(--spacing-md);
+}
+
+.headerText {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
 }
 
 .header h3 {
-  flex: 1;
+  margin: 0;
+  color: var(--text-primary);
+  font-size: var(--fs-lg);
+  font-weight: var(--fw-bold);
+  letter-spacing: -0.01em;
+  line-height: var(--lh-tight);
+}
+
+.headerMeta {
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+/* === Playlist header: back link, then cover, title and the play action ===
+   A wash of the playlist's hue fades down into the panel. */
+.hero {
+  --playlist-hue: 220;
+  --play-pause-hue: var(--playlist-hue);
+
+  display: grid;
+  flex: none;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-sm) var(--spacing-md) var(--spacing-md);
+  background: linear-gradient(
+    to bottom,
+    oklch(0.42 0.08 var(--playlist-hue) / 0.35),
+    transparent
+  );
+}
+
+.backButton {
+  justify-self: start;
+  margin-inline-start: calc(var(--spacing-sm) * -1);
+  color: var(--text-secondary);
+}
+
+/* The ghost button's solid hover fill sits like a patch on the hue wash; a white veil lets the
+   wash show through. */
+.backButton:hover:not(:disabled) {
+  background: rgb(255 255 255 / 0.08);
+  color: var(--text-primary);
+}
+
+.heroBody {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-md);
   min-width: 0;
+}
+
+.heroArt {
+  --playlist-art-size: 4.5rem;
+
+  box-shadow:
+    inset 0 0 0 1px rgb(255 255 255 / 0.1),
+    var(--shadow-md);
+}
+
+.heroText {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+}
+
+.eyebrow {
+  color: var(--text-secondary);
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-semibold);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.heroTitle {
+  display: -webkit-box;
   margin: 0;
   overflow: hidden;
   color: var(--text-primary);
-  font-size: var(--fs-base);
-  font-weight: var(--fw-semibold);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-size: var(--fs-xl);
+  font-weight: var(--fw-bold);
+  letter-spacing: -0.015em;
+  line-height: var(--lh-tight);
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
-.playlistPanel :global(.collection-items-display-header) {
-  display: none;
+.heroMeta {
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
 }
 
-/* Only the rows scroll. Keep the list width stable as its contents change. */
-.playlistPanel :global(.collection-items-display) {
+/* === Track filter === */
+.toolbar {
+  flex: none;
+  padding: 0 var(--spacing-md) var(--spacing-sm);
+}
+
+.filter {
+  position: relative;
+  display: flex;
+  align-items: center;
+  block-size: var(--control-h-sm);
+  border-radius: var(--radius-pill);
+  background: var(--bg-primary);
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
+  color: var(--text-tertiary);
+  transition: box-shadow var(--transition-fast);
+}
+
+.filter:focus-within {
+  box-shadow: inset 0 0 0 1px var(--selected-border);
+}
+
+.filterIcon {
+  flex: none;
+  margin-inline: 0.625rem var(--spacing-xs);
+  font-size: var(--fs-md);
+}
+
+.filterInput {
+  flex: 1;
+  min-width: 0;
+  block-size: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-primary);
+  font-size: var(--fs-sm);
+  outline: none;
+}
+
+.filterInput:focus,
+.filterInput:focus-visible {
+  border: 0;
+  box-shadow: none;
+  outline: none;
+}
+
+.filterInput::-webkit-search-cancel-button {
+  appearance: none;
+}
+
+.filterCount {
+  flex: none;
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.filterClear {
+  display: grid;
+  place-items: center;
+  flex: none;
+  inline-size: var(--control-h-sm);
+  block-size: var(--control-h-sm);
+  padding: 0;
+  border-radius: var(--radius-pill);
+  color: var(--text-tertiary);
+  font-size: var(--fs-md);
+  line-height: 0;
+}
+
+.filterClear:hover {
+  background: transparent;
+  color: var(--text-primary);
+}
+
+.noMatch {
+  margin: 0;
+  padding: var(--spacing-lg) var(--spacing-md);
+  color: var(--text-tertiary);
+  font-size: var(--fs-sm);
+  text-align: center;
+}
+
+/* === Rows ===
+   Only the list scrolls. Rows are rounded pills inset from the panel edge: each cell paints the
+   row's --playlist-row-bg, and the end cells round the corners. The shared row rules paint the <tr>
+   and a left marker bar; here both stay clear. Selectors carry the tr element so they outrank the
+   shared state rules, which load later. */
+.list {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.list :global(.collection-items-display) {
   flex: 1 1 0;
   min-width: 0;
   min-height: 0;
+  /* The gutter is reserved on both edges, so rows sit the same distance in from each side
+     whatever width the browser gives the scrollbar. (html sets scrollbar-color, which makes
+     Chrome ignore the ::-webkit-scrollbar rules, so that width is not ours to set.) */
+  padding: 0 0 var(--spacing-md);
   overflow-x: hidden;
   overflow-y: auto;
-  scrollbar-gutter: stable;
-  background: var(--bg-secondary);
+  scrollbar-gutter: stable both-edges;
+  scrollbar-width: thin;
 }
 
-.playlistPanel :global(.audio-item-row) {
-  background: var(--bg-secondary);
+/* An empty playlist keeps its list mounted, so drops still register, but shows only the empty
+   state. */
+.list[data-empty] :global(.collection-items-display) {
+  display: none;
+}
+
+.list :global(.collection-items-display-header),
+.list :global(.collection-status-messages:has(.empty-state)) {
+  display: none;
+}
+
+.list :global(.audio-item-table) {
+  border-spacing: 0 2px;
+}
+
+.list :global(.audio-item-table) tr:global(.audio-item-row) {
+  --playlist-row-bg: transparent;
+  --row-marker: transparent;
+
+  background: transparent;
   box-shadow: none;
+  outline: none;
   cursor: pointer;
 }
 
-.playlistPanel :global(.audio-item-row:hover) {
-  background: var(--bg-hover);
+.list :global(.audio-item-table) tr:global(.audio-item-row) > td {
+  padding: 0.125rem var(--spacing-sm);
+  border-width: 0;
+  background: var(--playlist-row-bg);
+  transition: background-color var(--transition-fast);
 }
 
-.playlistPanel :global(.audio-item-row:is(.selected, .current-track, .playing)) {
-  background: var(--selected-bg);
+.list :global(.audio-item-table) tr:global(.audio-item-row) > td:first-child {
+  border-start-start-radius: var(--radius-md);
+  border-end-start-radius: var(--radius-md);
 }
 
-.playlistPanel :global(.audio-item-row:is(.current-track, .playing)) {
-  --row-marker: var(--playlist);
+.list :global(.audio-item-table) tr:global(.audio-item-row) > td:last-child {
+  border-start-end-radius: var(--radius-md);
+  border-end-end-radius: var(--radius-md);
 }
 
-.playlistPanel :global(.audio-item-row.playing > td:first-child)::before {
-  animation: none;
-}
-
-.playlistPanel :global(.audio-item-table tbody .audio-item-row + .audio-item-row td) {
-  border-top-color: var(--border-subtle);
-}
-
-.playlistPanel :global(.audio-item-table) td {
-  padding: 0.3rem var(--spacing-sm);
-}
-
-.playlistPanel :global(.audio-item-table) :global(:is(.control-cell, .actions-cell)) {
+.list :global(.audio-item-table) tr:global(.audio-item-row) > td:global(:is(.control-cell, .actions-cell)) {
   padding-inline: 0;
 }
 
-.playlistPanel :global(.audio-item-table td.duration-cell) {
+/* Playlist rows sit around a cover, so they get more air. */
+.list :global(.audio-item-table) tr:global(.audio-item-row.collection) > td {
+  padding-block: var(--spacing-xs);
+}
+
+.list :global(.audio-item-table) tr:global(.audio-item-row:is(.current-track, .playing)) {
+  --playlist-row-bg: color-mix(in srgb, var(--playlist) 9%, transparent);
+}
+
+.list :global(.audio-item-table) tr:global(.audio-item-row.selected) {
+  --playlist-row-bg: var(--selected-bg);
+}
+
+@media (hover: hover) {
+  .list :global(.audio-item-table) tr:global(.audio-item-row:hover) {
+    --playlist-row-bg: var(--bg-hover);
+  }
+
+  .list :global(.audio-item-table) tr:global(.audio-item-row:is(.current-track, .playing):hover) {
+    --playlist-row-bg: color-mix(in srgb, var(--playlist) 15%, var(--bg-hover));
+  }
+}
+
+/* A row's focus shows on the control that holds it, not as a box around the row. */
+.list :global(.audio-item-table) tr:global(.audio-item-row):has(:focus-visible) {
+  --playlist-row-bg: var(--bg-hover);
+}
+
+.list :global(.item-name-cell) {
+  gap: var(--spacing-sm);
+  color: var(--text-primary);
+  font-size: var(--fs-md);
+  font-weight: var(--fw-regular);
+}
+
+.list :global(.audio-item-row.current-track .item-name-text) {
+  color: var(--playlist-highlight);
+  font-weight: var(--fw-medium);
+}
+
+.list :global(.audio-item-table) td:global(.duration-cell) {
   color: var(--text-tertiary);
-  font-size: var(--fs-sm);
+  font-size: var(--fs-xs);
   text-align: end;
 }
 
-.playlistPanel :global(.collection-status-messages) {
+.list :global(.dropdown-toggle) {
+  display: grid;
+  place-items: center;
+  margin-inline: auto;
+  inline-size: var(--control-h-sm);
+  block-size: var(--control-h-sm);
+  padding: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-lg);
+  line-height: 0;
+}
+
+/* The row already lights up on hover, so the toggle only brightens its glyph. */
+.list :global(.dropdown-toggle:hover),
+.list :global(.dropdown-toggle.active) {
+  transform: none;
+  background: transparent;
+  color: var(--text-primary);
+}
+
+.list :global(.collection-status-messages) {
   max-width: none;
   margin: 0;
 }
 
-.playlistPanel :global(:is(.loading-indicator, .error-message, .empty-state)) {
+.list :global(:is(.loading-indicator, .error-message)) {
   margin: 0;
   padding: var(--spacing-lg) var(--spacing-md);
   background: transparent;
@@ -96,12 +370,13 @@
   font-size: var(--fs-sm);
 }
 
-.playlistPanel :global(.error-message) {
+.list :global(.error-message) {
   color: var(--danger-text);
 }
 
 @media (max-width: 768px) {
-  .header {
+  .header,
+  .hero {
     /* The drawer toggle is anchored at the right edge on narrow screens. */
     padding-inline-end: calc(var(--spacing-md) + var(--control-h-lg) + var(--spacing-sm));
   }
