@@ -25,7 +25,7 @@ interface ListViewProps extends AudioItemActions, DragDropProps {
 }
 
 const COLUMN_CLASS: Partial<Record<string, string>> = {
-  play: styles.colControl,
+  play: styles.colArt,
   position: styles.colControl,
   duration: styles.colDuration,
   actions: styles.colActions,

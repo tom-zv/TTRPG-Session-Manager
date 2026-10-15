@@ -7,8 +7,10 @@ import {
 import ItemActions from "../ItemActions.js";
 import { isAudioFile, isAudioMacro } from "../../../../types/AudioItem.js";
 import { getItemIcon } from "../../utils/getItemIcon.js";
-import { PiMusicNotesFill, PiPauseFill, PiPlayFill } from "react-icons/pi";
+import { PiPauseFill, PiPlayFill } from "react-icons/pi";
 import { removeTrackNumberPrefix } from "../../../../utils/trackName.js";
+import { Equalizer } from "../../../Equalizer/Equalizer.js";
+import { PlaylistArt } from "../../../PlaylistArt/PlaylistArt.js";
 import styles from "./ListView.module.css";
 
 export function getColumns(collection: AudioCollection) {
@@ -41,11 +43,13 @@ function TrackPlayButton({
   const label = `${playing ? "Pause" : "Play"} ${name}`;
   const Icon = playing ? PiPauseFill : PiPlayFill;
 
+  // At rest the cell shows the track number, or bouncing bars on the track that plays. Hover and
+  // keyboard focus swap either for the play or pause glyph.
   return (
     <button
       type="button"
       className={styles.playlistControl}
-      data-current={playing || current ? "" : undefined}
+      data-state={playing ? "playing" : current ? "current" : undefined}
       aria-current={current || undefined}
       aria-label={label}
       title={label}
@@ -54,7 +58,11 @@ function TrackPlayButton({
         onPlay(item);
       }}
     >
-      <span className={styles.trackNumber} aria-hidden>{(item.position ?? 0) + 1}</span>
+      {playing ? (
+        <Equalizer className={styles.trackEqualizer} />
+      ) : (
+        <span className={styles.trackNumber} aria-hidden>{(item.position ?? 0) + 1}</span>
+      )}
       <Icon className={styles.playlistPlayIcon} aria-hidden />
     </button>
   );
@@ -86,9 +94,9 @@ export function renderCell(
       );
     }
     case "play": {
-      // A playlist's artwork (or a placeholder) that turns into its play/pause control.
+      // A playlist's cover that turns into its play/pause control: bouncing bars while it plays,
+      // the glyph on hover and keyboard focus.
       const label = `${playing ? "Pause" : "Play"} ${item.name}`;
-      const imageUrl = isPlaylistCollection(item) ? item.imageUrl : undefined;
       const Icon = playing ? PiPauseFill : PiPlayFill;
       return (
         <td key={column} className="control-cell">
@@ -103,13 +111,10 @@ export function renderCell(
               handlePlayItem(item);
             }}
           >
-            {imageUrl ? (
-              <img src={imageUrl} alt="" />
-            ) : (
-              <PiMusicNotesFill aria-hidden />
-            )}
+            <PlaylistArt playlist={item} className={styles.playlistArtTile} />
             <span className={styles.playlistArtOverlay} aria-hidden>
-              <Icon />
+              {playing && <Equalizer className={styles.playlistArtEqualizer} />}
+              <Icon className={styles.playlistArtIcon} />
             </span>
           </button>
         </td>
