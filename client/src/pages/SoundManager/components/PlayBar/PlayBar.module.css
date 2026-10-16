@@ -1,110 +1,207 @@
+/* A card docked under the playlist panel. While a track is loaded it takes a wash of the
+   playlist's hue, matching the playlist's cover. */
 .playBar {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-xs);
-  padding: var(--spacing-sm) var(--spacing-md);
-  border-top: 1px solid var(--border-color);
-  background: var(--bg-secondary);
+  --play-bar-hue: 220;
+
+  display: grid;
+  gap: var(--spacing-sm);
+  margin: 0 var(--spacing-sm) var(--spacing-sm);
+  padding: var(--spacing-sm) var(--spacing-sm) var(--spacing-xs) var(--spacing-sm);
+  border-radius: var(--radius-lg);
+  background:
+    linear-gradient(
+      120deg,
+      oklch(0.4 0.08 var(--play-bar-hue) / 0.5),
+      oklch(0.3 0.04 var(--play-bar-hue) / 0.12) 65%
+    ),
+    var(--bg-tertiary);
+  box-shadow:
+    inset 0 0 0 1px rgb(255 255 255 / 0.06),
+    var(--shadow-md);
 }
 
-.transportRow,
-.sliderRow {
-  display: grid;
+.playBar[data-idle] {
+  background: var(--bg-tertiary);
+}
+
+/* === Cover, title and transport === */
+.nowPlaying {
+  display: flex;
   align-items: center;
   gap: var(--spacing-sm);
-  grid-template-columns: minmax(0, 1fr) auto;
+  min-width: 0;
 }
 
-/* Space kept after the controls sets them in from the right edge. */
-.transportRow {
-  padding-inline-end: var(--spacing-xl);
+.art {
+  --playlist-art-size: 2.75rem;
+
+  box-shadow:
+    inset 0 0 0 1px rgb(255 255 255 / 0.08),
+    0 2px 8px rgb(0 0 0 / 0.35);
 }
 
 .trackInfo {
   display: grid;
+  flex: 1;
   gap: 2px;
+  min-width: 0;
   line-height: var(--lh-tight);
 }
 
-.trackName,
-.collectionName {
+.trackName {
+  justify-self: start;
+  max-inline-size: 100%;
+  padding: 0;
   overflow: hidden;
+  color: var(--text-primary);
+  font-size: var(--fs-md);
+  font-weight: var(--fw-semibold);
+  text-align: start;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.trackName {
-  color: var(--text-primary);
-  font-size: var(--fs-md);
-  font-weight: var(--fw-semibold);
+/* The title of a loaded track is a link to its row in the playlist panel. */
+button.trackName {
+  display: block;
+  border-radius: var(--radius-sm);
+  text-decoration: underline transparent;
+  text-underline-offset: 3px;
+  transition: text-decoration-color var(--transition-fast);
+}
+
+button.trackName:hover {
+  background: transparent;
+  text-decoration-color: currentColor;
+}
+
+[data-idle] .trackName {
+  color: var(--text-secondary);
+}
+
+.trackMeta {
+  display: flex;
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  white-space: pre;
+}
+
+[data-idle] .trackMeta {
+  color: var(--text-tertiary);
 }
 
 .collectionName {
-  color: var(--text-tertiary);
-  font-size: var(--fs-xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.trackPosition {
+  flex: none;
+  font-variant-numeric: tabular-nums;
 }
 
 .controls {
   display: flex;
+  flex: none;
   align-items: center;
-  gap: var(--spacing-xs);
+  gap: 2px;
 }
 
 .controlButton {
   display: grid;
   place-items: center;
-  inline-size: var(--control-h);
-  block-size: var(--control-h);
+  inline-size: var(--control-h-sm);
+  block-size: var(--control-h-sm);
   padding: 0;
   border-radius: var(--radius-pill);
   color: var(--text-secondary);
-  font-size: var(--fs-lg);
+  font-size: var(--fs-base);
+  line-height: 0;
+  transition:
+    color var(--transition-fast),
+    background-color var(--transition-fast);
 }
 
 .controlButton:hover:not(:disabled) {
-  background: var(--bg-hover);
+  background: rgb(255 255 255 / 0.08);
   color: var(--text-primary);
 }
 
-.seekContainer,
-.volume {
+.controlButton:disabled {
+  color: var(--text-tertiary);
+  opacity: 0.6;
+  cursor: default;
+}
+
+/* === Seek, time and volume === */
+.timeline {
   display: flex;
   align-items: center;
   gap: var(--spacing-xs);
   min-width: 0;
 }
 
-.volume {
-  position: relative;
-  padding-inline-start: var(--spacing-sm);
-  color: var(--text-secondary);
-}
-
-.volume::before {
-  content: "";
-  position: absolute;
-  inset-block: 25%;
-  inset-inline-start: 0;
-  border-inline-start: 1px solid var(--border-color);
-}
-
-.volume svg {
+.time {
   flex: none;
-}
-
-.timeDisplay {
-  flex: none;
-  min-inline-size: 4ch;
+  min-inline-size: 4.5ch;
   color: var(--text-secondary);
-  font-size: var(--fs-xs);
+  font-size: var(--fs-2xs);
   font-variant-numeric: tabular-nums;
   text-align: center;
 }
 
-.seekBar,
-.volumeSlider {
-  --play-bar-rail: var(--border-color-light);
-  --play-bar-thumb: var(--text-secondary);
+.timeToggle {
+  padding: 0;
+  border-radius: var(--radius-sm);
+}
+
+.timeToggle:hover:not(:disabled) {
+  background: transparent;
+  color: var(--text-primary);
+}
+
+.timeToggle:disabled {
+  cursor: default;
+}
+
+.volume {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  margin-inline-start: var(--spacing-xs);
+}
+
+.muteButton {
+  display: grid;
+  place-items: center;
+  inline-size: var(--control-h-sm);
+  block-size: var(--control-h-sm);
+  padding: 0;
+  border-radius: var(--radius-pill);
+  color: var(--text-secondary);
+  font-size: var(--fs-md);
+  line-height: 0;
+}
+
+.muteButton:hover {
+  background: rgb(255 255 255 / 0.08);
+  color: var(--text-primary);
+}
+
+.muteButton[aria-pressed="true"] {
+  color: var(--danger-text);
+}
+
+/* === Range inputs ===
+   A slim rail filled up to --range-progress (set inline). The thumb appears, and the fill turns
+   accent, while the pointer is over the slider or it has keyboard focus. */
+.range {
+  --range-rail: rgb(255 255 255 / 0.16);
+  --range-fill: var(--text-primary);
+  --range-thumb-scale: 0;
+  --range-progress: 0%;
 
   min-inline-size: 0;
   block-size: var(--control-h-sm);
@@ -112,67 +209,81 @@
   padding: 0;
   appearance: none;
   border: 0;
-  border-radius: var(--radius-sm);
   background: transparent;
   cursor: pointer;
 }
 
-.seekBar {
-  --seek-progress: 0%;
-  --play-bar-thumb: var(--accent-text);
-  --play-bar-rail: linear-gradient(
-    to right,
-    var(--accent-text) var(--seek-progress),
-    var(--border-color-light) var(--seek-progress)
-  );
+.range:is(:hover, :active, :focus-visible):not(:disabled) {
+  --range-fill: var(--accent-text);
+  --range-thumb-scale: 1;
+}
 
+.range:disabled {
+  --range-fill: transparent;
+  --range-thumb-scale: 0;
+
+  cursor: default;
+}
+
+.seekBar {
   flex: 1;
 }
 
 .volumeSlider {
-  inline-size: clamp(4rem, 6vw, 5rem);
+  inline-size: 4.5rem;
 }
 
-.seekBar:disabled {
-  --play-bar-thumb: var(--border-color-light);
-  cursor: default;
-}
-
-.seekBar::-webkit-slider-runnable-track,
-.volumeSlider::-webkit-slider-runnable-track {
-  block-size: 3px;
+.range::-webkit-slider-runnable-track {
+  block-size: 4px;
   border-radius: var(--radius-pill);
-  background: var(--play-bar-rail);
+  background: linear-gradient(
+    to right,
+    var(--range-fill) var(--range-progress),
+    var(--range-rail) var(--range-progress)
+  );
 }
 
-.seekBar::-moz-range-track,
-.volumeSlider::-moz-range-track {
-  block-size: 3px;
+.range::-moz-range-track {
+  block-size: 4px;
   border-radius: var(--radius-pill);
-  background: var(--play-bar-rail);
+  background: linear-gradient(
+    to right,
+    var(--range-fill) var(--range-progress),
+    var(--range-rail) var(--range-progress)
+  );
 }
 
-.seekBar::-webkit-slider-thumb,
-.volumeSlider::-webkit-slider-thumb {
+.range::-webkit-slider-thumb {
   inline-size: 12px;
   block-size: 12px;
-  margin-top: -4.5px;
+  margin-top: -4px;
   appearance: none;
   border-radius: var(--radius-pill);
-  background: var(--play-bar-thumb);
+  background: var(--text-primary);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.4);
+  transform: scale(var(--range-thumb-scale));
+  transition: transform var(--transition-fast);
 }
 
-.seekBar::-moz-range-thumb,
-.volumeSlider::-moz-range-thumb {
+.range::-moz-range-thumb {
   inline-size: 12px;
   block-size: 12px;
   border: 0;
   border-radius: var(--radius-pill);
-  background: var(--play-bar-thumb);
+  background: var(--text-primary);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.4);
+  transform: scale(var(--range-thumb-scale));
+  transition: transform var(--transition-fast);
 }
 
-.seekBar:focus-visible,
-.volumeSlider:focus-visible {
+.range:focus-visible {
   outline: 2px solid var(--focus-ring);
-  outline-offset: 1px;
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+@media (hover: none), (pointer: coarse) {
+  .range {
+    --range-thumb-scale: 1;
+  }
 }
