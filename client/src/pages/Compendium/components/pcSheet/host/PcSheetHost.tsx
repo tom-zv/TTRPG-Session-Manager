@@ -11,6 +11,7 @@ import { INVENTORY_KEYS } from "../../../api/query/inventoryKeys.js";
 import { MY_CHARACTER_KEYS } from "../../../api/query/myCharacterKeys.js";
 import { PC_SHEET_KEYS } from "../../../api/query/pcSheetKeys.js";
 import { useSaveInventory } from "../../../api/query/useInventoryQueries.js";
+import type { LeaveGuard } from "../../../hooks/useCompendiumUrl.js";
 import { refreshMyCharacters, refreshPcSheet, usePcSheet } from "../../../api/query/usePcSheet.js";
 import browserStyles from "../../browser/Browser.module.css";
 import { PcSheetAdapterContext, type PcSheetAdapter, type PcSheetTab, type PcSheetTabChange } from "../adapter.js";
@@ -30,7 +31,7 @@ export type PcSheetNavigation = {
   tab: PcSheetTab;
   feature?: PcFeatureId;
   onTabChange: PcSheetTabChange;
-  leaveGuard?: RefObject<(() => boolean) | null>;
+  leaveGuard?: RefObject<LeaveGuard | null>;
   /** The open build editor reports whether leaving it needs `leaveGuard`, for URL changes. */
   onBuildGuardedChange?: (guarded: boolean) => void;
 };

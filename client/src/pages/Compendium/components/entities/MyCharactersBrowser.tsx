@@ -16,6 +16,7 @@ import { MY_CHARACTER_KEYS } from "../../api/query/myCharacterKeys.js";
 import { INVENTORY_KEYS } from "../../api/query/inventoryKeys.js";
 import type { ItemMutationScope } from "../../api/query/itemCache.js";
 import type { ItemViewer } from "../../api/query/itemKeys.js";
+import { leaveThrough } from "../../hooks/useCompendiumUrl.js";
 import { useMountedViewerScope } from "../../hooks/useMountedViewerScope.js";
 import { BrowserLayout, useBrowserDetail } from "../browser/BrowserLayout.js";
 import { EntityList } from "./EntityList.js";
@@ -60,7 +61,7 @@ export const MyCharactersBrowser: React.FC<MyCharactersBrowserProps> = ({ viewer
   const [creatingAnother, setCreatingAnother] = useState(false);
   const [buildId, setBuildId] = useState<number>();
   const buildOpen = buildId !== undefined && selectedId === buildId;
-  const mayLeaveBuild = () => sheetNavigation.leaveGuard?.current?.() !== false;
+  const mayLeaveBuild = leaveThrough(sheetNavigation.leaveGuard);
   const detailState = useBrowserDetail({ selectedId, keepOpen: buildOpen });
 
   // Assignments, the party and inventories change on the GM's side: each time the player comes back to
@@ -107,12 +108,11 @@ export const MyCharactersBrowser: React.FC<MyCharactersBrowserProps> = ({ viewer
     onRowSelected(id, "keyboard");
     onSelect(id);
   };
-  const startCreating = (value: boolean) => {
-    if (!mayLeaveBuild()) return;
+  const startCreating = (value: boolean) => mayLeaveBuild(() => {
     setBuildId(undefined);
     create.reset();
     setCreatingAnother(value);
-  };
+  });
   const submitNew = (input: PlayerCharacterInput) => {
     create.mutate(input, {
       // The form is the on-ramp: the new sheet opens for editing, for traits, spells and gear.
@@ -150,10 +150,13 @@ export const MyCharactersBrowser: React.FC<MyCharactersBrowserProps> = ({ viewer
             label="My characters"
             selectedId={selectedId}
             onSelect={(id, via) => {
-              if (id !== selectedId && !mayLeaveBuild()) return;
-              if (id !== selectedId) setBuildId(undefined);
-              onSelect(id);
-              detailState.onRowSelected(id, via);
+              const choose = () => {
+                if (id !== selectedId) setBuildId(undefined);
+                onSelect(id);
+                detailState.onRowSelected(id, via);
+              };
+              if (id === selectedId) choose();
+              else mayLeaveBuild(choose);
             }}
             onActivate={detailState.open}
           />
@@ -209,11 +212,10 @@ export const MyCharactersBrowser: React.FC<MyCharactersBrowserProps> = ({ viewer
       detailState={{
         ...detailState,
         // Closing leaves the build editor (after its guard).
-        close: () => {
-          if (!mayLeaveBuild()) return;
+        close: () => mayLeaveBuild(() => {
           setBuildId(undefined);
           detailState.close();
-        },
+        }),
       }}
       list={<div className={styles.column}>{column}</div>}
       detail={detail}

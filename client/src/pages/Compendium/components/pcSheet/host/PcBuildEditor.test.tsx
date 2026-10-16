@@ -13,6 +13,7 @@ import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testCampaign, testUser } from "src/test/render.js";
 import { NERIS_IDS, boundNeris, legacyPc, nerisVoss, reprojectSheet } from "../testSupport/fixtures.js";
 import { deferred } from "../testSupport/renderSheet.js";
+import type { LeaveGuard } from "../../../hooks/useCompendiumUrl.js";
 import { PcSheetHost } from "./PcSheetHost.js";
 
 vi.mock("src/services/SocketService/socket.js", async () => (await import("src/test/fakes/socket.js")).socketModule);
@@ -54,7 +55,7 @@ function openHost(id: number, {
   onBuildGuardedChange,
 }: {
   onBuildClose?: () => void;
-  leaveGuard?: React.RefObject<(() => boolean) | null>;
+  leaveGuard?: React.RefObject<LeaveGuard | null>;
   onBuildGuardedChange?: (guarded: boolean) => void;
 } = {}) {
   return renderWithProviders(
@@ -319,7 +320,7 @@ test("failed save keeps the draft with Retry, toolbar Cancel uses inline confirm
   const user = userEvent.setup();
   const onBuildClose = vi.fn();
   const onBuildGuardedChange = vi.fn();
-  const leaveGuard = createRef<(() => boolean) | null>();
+  const leaveGuard = createRef<LeaveGuard | null>();
   const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
   const path = `/api/dnd5e/entities/${nerisVoss.entity.templateId}/pc-sheet`;
   let getCount = 0;
@@ -350,13 +351,19 @@ test("failed save keeps the draft with Retry, toolbar Cancel uses inline confirm
   expect(notes).toHaveValue("Hold onto spell scroll.");
   expect(form.getByRole("button", { name: "Save" })).toBeEnabled();
 
-  // External leaveGuard still uses window.confirm when dirty.
-  expect(leaveGuard.current?.()).toBe(false);
-  expect(confirm).toHaveBeenCalledTimes(1);
+  // An outside leave asks with the same inline prompt; keeping stays.
+  const onLeave = vi.fn();
+  const onStay = vi.fn();
+  act(() => leaveGuard.current?.(onLeave, onStay));
+  const leavePrompt = within(form.getByRole("group", { name: "Discard unsaved build changes?" }));
+  expect(leavePrompt.getByRole("button", { name: "Keep editing" })).toHaveFocus();
+  await user.click(leavePrompt.getByRole("button", { name: "Keep editing" }));
+  expect(onStay).toHaveBeenCalledTimes(1);
+  expect(onLeave).not.toHaveBeenCalled();
+  expect(notes).toHaveValue("Hold onto spell scroll.");
 
-  // Toolbar Cancel uses inline confirm instead of window.confirm.
+  // Toolbar Cancel uses the inline confirm too.
   await user.click(form.getByRole("button", { name: "Cancel" }));
-  expect(confirm).toHaveBeenCalledTimes(1);
   const prompt = within(form.getByRole("group", { name: "Discard unsaved build changes?" }));
   expect(prompt.getByRole("button", { name: "Keep editing" })).toHaveFocus();
   await user.keyboard("{Escape}");
@@ -367,13 +374,59 @@ test("failed save keeps the draft with Retry, toolbar Cancel uses inline confirm
   await user.click(form.getByRole("button", { name: "Cancel" }));
   await user.click(form.getByRole("button", { name: "Discard changes" }));
   expect(onBuildClose).toHaveBeenCalledTimes(1);
+  expect(onLeave).not.toHaveBeenCalled();
+  expect(confirm).not.toHaveBeenCalled();
   confirm.mockRestore();
+});
+
+test("an outside leave: a newer one replaces the waiting one, Discard closes and leaves once, a save in flight declines at once", async () => {
+  const user = userEvent.setup();
+  const onBuildClose = vi.fn();
+  const leaveGuard = createRef<LeaveGuard | null>();
+  const path = `/api/dnd5e/entities/${nerisVoss.entity.templateId}/pc-sheet`;
+  const saved = deferred<void>();
+  server.use(
+    http.get(path, () => json(nerisVoss)),
+    http.put(`${path}/build`, async () => {
+      await saved.promise;
+      return json(nerisVoss);
+    }),
+  );
+  openHost(nerisVoss.entity.templateId, { onBuildClose, leaveGuard });
+  const form = within(await screen.findByRole("form", { name: "Edit build" }));
+  const notes = form.getByRole("textbox", { name: "Progression notes" });
+  await user.type(notes, "Soon.");
+
+  const first = { onLeave: vi.fn(), onStay: vi.fn() };
+  const second = { onLeave: vi.fn(), onStay: vi.fn() };
+  act(() => leaveGuard.current?.(first.onLeave, first.onStay));
+  act(() => leaveGuard.current?.(second.onLeave, second.onStay));
+  expect(first.onStay).toHaveBeenCalledTimes(1);
+  expect(form.getAllByRole("group", { name: "Discard unsaved build changes?" })).toHaveLength(1);
+  await user.click(form.getByRole("button", { name: "Discard changes" }));
+  expect(onBuildClose).toHaveBeenCalledTimes(1);
+  expect(second.onLeave).toHaveBeenCalledTimes(1);
+  expect(second.onStay).not.toHaveBeenCalled();
+  expect(first.onLeave).not.toHaveBeenCalled();
+  expect(notes).toHaveValue("");
+
+  // A save in flight: nothing is asked, and the leave is declined in the caller's tick.
+  await user.type(notes, "Later.");
+  await user.click(form.getByRole("button", { name: "Save" }));
+  expect(form.getByRole("button", { name: "Saving…" })).toBeDisabled();
+  const during = { onLeave: vi.fn(), onStay: vi.fn() };
+  leaveGuard.current?.(during.onLeave, during.onStay);
+  expect(during.onStay).toHaveBeenCalledTimes(1);
+  expect(during.onLeave).not.toHaveBeenCalled();
+  await act(async () => saved.resolve());
+  expect(await form.findByText("Build saved.")).toBeVisible();
+  expect(form.queryByRole("group", { name: "Discard unsaved build changes?" })).not.toBeInTheDocument();
 });
 
 test("uncommitted TagInput training text marks the build dirty and is included on Save", async () => {
   const user = userEvent.setup();
   const onBuildGuardedChange = vi.fn();
-  const leaveGuard = createRef<(() => boolean) | null>();
+  const leaveGuard = createRef<LeaveGuard | null>();
   const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
   let canonical = nerisVoss;
   const path = `/api/dnd5e/entities/${canonical.entity.templateId}/pc-sheet`;
@@ -402,8 +455,11 @@ test("uncommitted TagInput training text marks the build dirty and is included o
   expect(form.getByRole("button", { name: "Cancel" })).toBeVisible();
   expect(form.getByRole("button", { name: "Save" })).toBeEnabled();
   expect(onBuildGuardedChange).toHaveBeenLastCalledWith(true);
-  expect(leaveGuard.current?.()).toBe(false);
-  expect(confirm).toHaveBeenCalledTimes(1);
+  const onLeave = vi.fn();
+  act(() => leaveGuard.current?.(onLeave));
+  await user.click(form.getByRole("button", { name: "Keep editing" }));
+  expect(onLeave).not.toHaveBeenCalled();
+  expect(confirm).not.toHaveBeenCalled();
 
   await user.click(form.getByRole("button", { name: "Save" }));
   expect(await form.findByText("Build saved.")).toBeVisible();
@@ -418,7 +474,7 @@ test("uncommitted TagInput training text marks the build dirty and is included o
 test("tabbing through untouched skill and save adjustment steppers keeps the build clean and writes no empty entries", async () => {
   const user = userEvent.setup();
   const onBuildGuardedChange = vi.fn();
-  const leaveGuard = createRef<(() => boolean) | null>();
+  const leaveGuard = createRef<LeaveGuard | null>();
   const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
   let canonical = nerisVoss;
   const path = `/api/dnd5e/entities/${canonical.entity.templateId}/pc-sheet`;
@@ -452,7 +508,11 @@ test("tabbing through untouched skill and save adjustment steppers keeps the bui
   expect(form.getByRole("button", { name: "Close" })).toBeVisible();
   expect(form.getByRole("button", { name: "Save" })).toBeDisabled();
   expect(onBuildGuardedChange).toHaveBeenLastCalledWith(false);
-  expect(leaveGuard.current?.()).toBe(true);
+  // Clean: the leave goes on at once, in the caller's tick, without a prompt.
+  const onLeave = vi.fn();
+  leaveGuard.current?.(onLeave);
+  expect(onLeave).toHaveBeenCalledTimes(1);
+  expect(form.queryByRole("group", { name: "Discard unsaved build changes?" })).not.toBeInTheDocument();
   expect(confirm).not.toHaveBeenCalled();
 
   await user.type(form.getByRole("textbox", { name: "Progression notes" }), "Clean overrides.");

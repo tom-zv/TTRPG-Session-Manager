@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
-import { beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi, type MockInstance } from "vitest";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import { PcSheetSocketEvents } from "shared/sockets/encounters/socketEvents.js";
@@ -13,6 +13,7 @@ import { renderWithProviders, testCampaign, testUser } from "src/test/render.js"
 import { currentUrl, go, RouterProbe } from "src/test/routerProbe.js";
 import { Compendium } from "../Compendium.js";
 import { NERIS_IDS, legacyPc, nerisVoss } from "../pcSheet/testSupport/fixtures.js";
+import { deferred } from "../pcSheet/testSupport/renderSheet.js";
 
 vi.mock("src/services/SocketService/socket.js", async () => (await import("src/test/fakes/socket.js")).socketModule);
 
@@ -191,7 +192,7 @@ test("10-R3: a player's return to Options reads the catalog again and never show
 test("10-R1: Back or a link that leaves a dirty build asks first; declining keeps the draft and the URL", async () => {
   const user = userEvent.setup();
   serveCharacters();
-  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  const confirm = vi.spyOn(window, "confirm");
   renderCompendium("/compendium?section=entities", true);
   await go(url);
   expect(await sheet()).toBeVisible();
@@ -201,26 +202,27 @@ test("10-R1: Back or a link that leaves a dirty build asks first; declining keep
   // The split pane cancels the press that would focus it; focus it directly.
   act(() => notes.focus());
   await user.type(notes, "Training soon.", { skipClick: true });
+  const question = () => within(screen.getByRole("group", { name: "Discard unsaved build changes?" }));
 
   // Back to the bare section: declined, so the draft stays and the URL returns to it.
   await go(-1);
-  await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+  await user.click(question().getByRole("button", { name: "Keep editing" }));
   await waitFor(() => expect(currentUrl()).toBe(url));
   expect(screen.getByRole("textbox", { name: "Progression notes" })).toHaveValue("Training soon.");
 
   // A link to another entity: declined the same way.
   await go(`/compendium?entity=${legacyPc.entity.templateId}`);
-  await waitFor(() => expect(confirm).toHaveBeenCalledTimes(2));
+  await user.click(question().getByRole("button", { name: "Keep editing" }));
   await waitFor(() => expect(currentUrl()).toBe(url));
   expect(screen.getByRole("textbox", { name: "Progression notes" })).toHaveValue("Training soon.");
 
   // Accepted: the link is followed.
-  confirm.mockReturnValue(true);
   await go(`/compendium?entity=${legacyPc.entity.templateId}`);
+  await user.click(question().getByRole("button", { name: "Discard changes" }));
   expect(await sheet("Old Bram")).toBeVisible();
-  expect(confirm).toHaveBeenCalledTimes(3);
   expect(currentUrl()).toBe(`/compendium?entity=${legacyPc.entity.templateId}`);
   expect(screen.queryByRole("form", { name: "Edit build" })).not.toBeInTheDocument();
+  expect(confirm).not.toHaveBeenCalled();
   confirm.mockRestore();
 });
 
@@ -249,4 +251,262 @@ test("A-1: finishing a rest inside the narrow reader sends the rest command and 
   ]));
   expect(screen.queryByRole("dialog", { name: "Short rest" })).not.toBeInTheDocument();
   expect(screen.getByRole("dialog", { name: nerisVoss.entity.name })).toBeInTheDocument();
+});
+
+describe("leaving a build editor with unsaved changes", () => {
+  let confirm: MockInstance<(message?: string) => boolean>;
+  beforeEach(() => {
+    confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  });
+  afterEach(() => confirm.mockRestore());
+
+  const bramUrl = `/compendium?entity=${legacyPc.entity.templateId}`;
+  const notes = () => screen.getByRole("textbox", { name: "Progression notes" });
+  const editor = () => screen.queryByRole("form", { name: "Edit build" });
+  const row = (name: string) => screen.getByRole("option", { name: new RegExp(`^${name}`) });
+  // In the split pane jsdom presses land on the separator: press rows with their mousedown.
+  const press = (element: HTMLElement) => act(() => void fireEvent.mouseDown(element));
+  const sectionTab = (name: string) => within(screen.getByRole("tablist", { name: "Compendium sections" })).getByRole("tab", { name });
+
+  /** Opens Neris Voss's build from her sheet's actions and, unless `clean`, types an unsaved note. */
+  async function openBuild(user: ReturnType<typeof userEvent.setup>, { clean = false } = {}) {
+    await user.click(screen.getByRole("button", { name: "Actions for Neris Voss" }));
+    await user.click(screen.getByRole("menuitem", { name: "Edit build" }));
+    const box = await screen.findByRole("textbox", { name: "Progression notes" });
+    if (clean) return;
+    // The split pane cancels the press that would focus it; focus it directly.
+    act(() => box.focus());
+    await user.type(box, "Training soon.", { skipClick: true });
+  }
+
+  /** The GM on Neris Voss's sheet, reached by a link from the bare section so Back has somewhere to go. */
+  async function gmOnSheet() {
+    serveCharacters();
+    renderCompendium("/compendium?section=entities", true);
+    await go(url);
+    expect(await sheet()).toBeVisible();
+  }
+
+  const question = () => screen.queryByRole("group", { name: "Discard unsaved build changes?" });
+
+  /** Leaves by `how` and answers the build editor's own question, which takes focus on its safe choice. */
+  async function leave(how: () => unknown, answer: "discard" | "keep") {
+    await how();
+    const asked = within(await screen.findByRole("group", { name: "Discard unsaved build changes?" }));
+    expect(asked.getByText(`Discard unsaved build changes to ${nerisVoss.entity.name}?`)).toBeVisible();
+    expect(asked.getByRole("button", { name: "Keep editing" })).toHaveFocus();
+    await userEvent.click(asked.getByRole("button", { name: answer === "discard" ? "Discard changes" : "Keep editing" }));
+    expect(question()).not.toBeInTheDocument();
+    expect(confirm).not.toHaveBeenCalled();
+  }
+
+  const expectStillEditing = async () => {
+    await waitFor(() => expect(currentUrl()).toBe(url));
+    expect(notes()).toHaveValue("Training soon.");
+  };
+
+  test("Back: keep stays on the draft and its address; discard goes back", async () => {
+    const user = userEvent.setup();
+    serveCharacters();
+    // Keeping writes the editor's address over the entry Back reached, so give Back two entries.
+    renderCompendium("/compendium?section=entities", true);
+    await go(bramUrl);
+    await go(url);
+    expect(await sheet()).toBeVisible();
+    await openBuild(user);
+
+    await leave(() => go(-1), "keep");
+    await expectStillEditing();
+
+    await leave(() => go(-1), "discard");
+    await waitFor(() => expect(currentUrl()).toBe("/compendium?section=entities"));
+    expect(editor()).not.toBeInTheDocument();
+  });
+
+  test("another record in the list: keep stays on the draft; discard opens that record", async () => {
+    const user = userEvent.setup();
+    await gmOnSheet();
+    await openBuild(user);
+
+    await leave(() => press(row("Old Bram")), "keep");
+    await expectStillEditing();
+    expect(row("Neris Voss")).toHaveAttribute("aria-selected", "true");
+
+    await leave(() => press(row("Old Bram")), "discard");
+    expect(await sheet("Old Bram")).toBeVisible();
+    await waitFor(() => expect(currentUrl()).toBe(bramUrl));
+    expect(editor()).not.toBeInTheDocument();
+  });
+
+  test("another Compendium tab: keep stays on Entities; discard shows the tab", async () => {
+    const user = userEvent.setup();
+    await gmOnSheet();
+    await openBuild(user);
+
+    await leave(() => user.click(sectionTab("Items")), "keep");
+    expect(sectionTab("Entities")).toHaveAttribute("aria-selected", "true");
+    await expectStillEditing();
+
+    await leave(() => user.click(sectionTab("Items")), "discard");
+    expect(sectionTab("Items")).toHaveAttribute("aria-selected", "true");
+    // Discard closed the editor, as Cancel then Discard does: Entities shows the saved sheet again.
+    await user.click(sectionTab("Entities"));
+    expect(await sheet()).toBeVisible();
+    expect(editor()).not.toBeInTheDocument();
+  });
+
+  test("closing the narrow reader: keep leaves it open on the draft; discard closes it", async () => {
+    installMatchMedia(390, { pointer: "coarse" });
+    const user = userEvent.setup();
+    serveCharacters();
+    renderCompendium(url, true);
+    const reader = within(await screen.findByRole("dialog", { name: nerisVoss.entity.name }));
+    expect(await reader.findByRole("article", { name: `${nerisVoss.entity.name} character sheet` })).toBeVisible();
+    await openBuild(user);
+
+    await leave(() => user.click(reader.getByRole("button", { name: "Close" })), "keep");
+    expect(screen.getByRole("dialog", { name: nerisVoss.entity.name })).toBeInTheDocument();
+    expect(notes()).toHaveValue("Training soon.");
+
+    await leave(() => user.click(reader.getByRole("button", { name: "Close" })), "discard");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: nerisVoss.entity.name })).not.toBeInTheDocument());
+    expect(editor()).not.toBeInTheDocument();
+  });
+
+  test("a player's other character and New character: keep stays on the draft; discard goes", async () => {
+    const user = userEvent.setup();
+    serveCharacters();
+    renderCompendium(`${url}&view=mine`, false);
+    expect(await sheet()).toBeVisible();
+    await openBuild(user);
+    const list = within(screen.getByRole("listbox", { name: "My characters" }));
+
+    await leave(() => press(list.getByRole("option", { name: /^Old Bram/ })), "keep");
+    await waitFor(() => expect(currentUrl()).toBe(`${url}&view=mine`));
+    expect(notes()).toHaveValue("Training soon.");
+
+    await leave(() => user.click(screen.getByRole("button", { name: "New character" })), "keep");
+    expect(notes()).toHaveValue("Training soon.");
+    expect(screen.queryByRole("form", { name: "New character" })).not.toBeInTheDocument();
+
+    await leave(() => user.click(screen.getByRole("button", { name: "New character" })), "discard");
+    expect(await screen.findByRole("form", { name: "New character" })).toBeVisible();
+    expect(editor()).not.toBeInTheDocument();
+  });
+
+  test("a clean build editor is left at once, without a question", async () => {
+    const user = userEvent.setup();
+    await gmOnSheet();
+    await openBuild(user, { clean: true });
+    await go(bramUrl);
+    expect(editor()).not.toBeInTheDocument();
+    expect(await sheet("Old Bram")).toBeVisible();
+
+    await press(row("Neris Voss"));
+    expect(await sheet()).toBeVisible();
+    await openBuild(user, { clean: true });
+    await press(row("Old Bram"));
+    expect(row("Old Bram")).toHaveAttribute("aria-selected", "true");
+    expect(editor()).not.toBeInTheDocument();
+    expect(await sheet("Old Bram")).toBeVisible();
+
+    await press(row("Neris Voss"));
+    expect(await sheet()).toBeVisible();
+    await openBuild(user, { clean: true });
+    await user.click(sectionTab("Items"));
+    expect(sectionTab("Items")).toHaveAttribute("aria-selected", "true");
+    expect(question()).not.toBeInTheDocument();
+    expect(confirm).not.toHaveBeenCalled();
+  });
+
+  test("two leaves before an answer: one question, and the answer applies to the last", async () => {
+    const user = userEvent.setup();
+    await gmOnSheet();
+    await openBuild(user);
+    const mayorUrl = `/compendium?entity=${npc.templateId}`;
+
+    // A row, then a link: Keep stays on the draft and puts the editor's address back.
+    await press(row("Old Bram"));
+    await go(mayorUrl);
+    expect(screen.getAllByRole("group", { name: "Discard unsaved build changes?" })).toHaveLength(1);
+    await user.click(within(question()!).getByRole("button", { name: "Keep editing" }));
+    await expectStillEditing();
+    expect(row("Neris Voss")).toHaveAttribute("aria-selected", "true");
+
+    // Two links: Discard follows the second, once.
+    await go(bramUrl);
+    await go(mayorUrl);
+    expect(screen.getAllByRole("group", { name: "Discard unsaved build changes?" })).toHaveLength(1);
+    await user.click(within(question()!).getByRole("button", { name: "Discard changes" }));
+    expect(await screen.findByRole("article", { name: npc.name })).toBeVisible();
+    await waitFor(() => expect(currentUrl()).toBe(mayorUrl));
+    expect(row("The Mayor")).toHaveAttribute("aria-selected", "true");
+
+    // A link, then a row: Discard opens the row's record.
+    await press(row("Neris Voss"));
+    expect(await sheet()).toBeVisible();
+    await openBuild(user);
+    await go(mayorUrl);
+    await press(row("Old Bram"));
+    expect(screen.getAllByRole("group", { name: "Discard unsaved build changes?" })).toHaveLength(1);
+    await user.click(within(question()!).getByRole("button", { name: "Discard changes" }));
+    expect(await sheet("Old Bram")).toBeVisible();
+    await waitFor(() => expect(currentUrl()).toBe(bramUrl));
+  });
+
+  test("Escape or typing declines a waiting leave, and Cancel replaces it with its own question", async () => {
+    const user = userEvent.setup();
+    await gmOnSheet();
+    await openBuild(user);
+
+    await go(bramUrl);
+    expect(question()).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(question()).not.toBeInTheDocument();
+    await expectStillEditing();
+
+    await go(bramUrl);
+    expect(question()).toBeInTheDocument();
+    act(() => notes().focus());
+    await user.type(notes(), "!", { skipClick: true });
+    expect(question()).not.toBeInTheDocument();
+    await waitFor(() => expect(currentUrl()).toBe(url));
+    expect(notes()).toHaveValue("Training soon.!");
+
+    // Cancel after a link: the link is declined, and Discard only closes the editor.
+    await go(bramUrl);
+    await user.click(within(editor()!).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(currentUrl()).toBe(url));
+    await user.click(within(question()!).getByRole("button", { name: "Discard changes" }));
+    expect(await sheet()).toBeVisible();
+    expect(currentUrl()).toBe(url);
+    expect(confirm).not.toHaveBeenCalled();
+  });
+
+  test("while a save is in flight, leaving does nothing and asks nothing", async () => {
+    const user = userEvent.setup();
+    await gmOnSheet();
+    const saved = deferred<void>();
+    server.use(http.put(`/api/dnd5e/entities/${pcId}/pc-sheet/build`, async () => {
+      await saved.promise;
+      return json(nerisVoss);
+    }));
+    await openBuild(user);
+    await user.click(within(editor()!).getByRole("button", { name: "Save" }));
+    expect(within(editor()!).getByRole("button", { name: "Saving…" })).toBeDisabled();
+
+    await go(bramUrl);
+    await expectStillEditing();
+    await press(row("Old Bram"));
+    expect(row("Neris Voss")).toHaveAttribute("aria-selected", "true");
+    await user.click(sectionTab("Items"));
+    expect(sectionTab("Entities")).toHaveAttribute("aria-selected", "true");
+    await go(-1);
+    await expectStillEditing();
+    expect(question()).not.toBeInTheDocument();
+    expect(confirm).not.toHaveBeenCalled();
+
+    await act(async () => saved.resolve());
+    expect(await screen.findByText("Build saved.")).toBeVisible();
+  });
 });

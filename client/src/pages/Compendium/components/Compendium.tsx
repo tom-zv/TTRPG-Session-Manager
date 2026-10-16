@@ -14,7 +14,7 @@ import { forgetOtherEntityCatalogs } from "../api/query/useEntityCatalogQueries.
 import { ENTITY_KEYS } from "src/pages/EncounterManager/api/dnd5e/entities/query/keys.js";
 import { ITEM_KEYS, type ItemViewer } from "../api/query/itemKeys.js";
 import { ReferenceVisit, type ReferenceVisitKey } from "../hooks/ReferenceVisit.js";
-import { useCompendiumUrl, type CompendiumSection } from "../hooks/useCompendiumUrl.js";
+import { leaveThrough, useCompendiumUrl, type CompendiumSection, type LeaveGuard } from "../hooks/useCompendiumUrl.js";
 import { useItemViewer } from "../hooks/useItemViewer.js";
 import { BrowserDetailSlot, NARROW_BROWSER_QUERY } from "./browser/BrowserLayout.js";
 import { CompendiumModeSwitch, type CompendiumMode } from "./CompendiumModeSwitch.js";
@@ -50,10 +50,10 @@ export const COMPENDIUM_PATH = "/compendium";
 // (BrowserDetailSlot). On narrow screens there is only the column, and details open in a dialog.
 export const Compendium: React.FC = () => {
   const isActive = useLocation().pathname === COMPENDIUM_PATH;
-  // An open build editor with unsaved changes: leaving its entity, view or section asks first,
-  // whether by a control here or by a link or Back/Forward (see useCompendiumUrl).
-  const leaveGuard = useRef<(() => boolean) | null>(null);
-  const mayLeaveSheet = () => leaveGuard.current?.() !== false;
+  // An open build editor with unsaved changes: leaving its entity, view or section asks first, in
+  // the editor, whether by a control here or by a link or Back/Forward (see useCompendiumUrl).
+  const leaveGuard = useRef<LeaveGuard | null>(null);
+  const mayLeaveSheet = leaveThrough(leaveGuard);
   const [buildGuarded, setBuildGuarded] = useState(false);
   const {
     section: requestedSection, selection, edits, showSection, select, editRecord, endEdit,
@@ -91,7 +91,7 @@ export const Compendium: React.FC = () => {
         <Panel id="compendium-finder" defaultSize="36%" minSize="22%" maxSize={isNarrow ? "100%" : "55%"} className={styles.finderPanel}>
           <div className={styles.finder}>
             <h1 className="visually-hidden">Compendium</h1>
-            <CompendiumModeSwitch modes={viewer?.isGm ? [...MODES, LIBRARY_MODE] : MODES} value={section} onChange={next => { if (next === section || mayLeaveSheet()) showSection(next); }} />
+            <CompendiumModeSwitch modes={viewer?.isGm ? [...MODES, LIBRARY_MODE] : MODES} value={section} onChange={next => { if (next !== section) mayLeaveSheet(() => showSection(next)); }} />
             <section
               id="compendium-spells-panel"
               role="tabpanel"
@@ -148,7 +148,7 @@ export const Compendium: React.FC = () => {
                       key={ITEM_KEYS.viewerSegment(viewer)}
                       viewer={playerViewer}
                       view={playerView}
-                      onViewChange={next => { if (next === playerView || mayLeaveSheet()) changeEntityView(next); }}
+                      onViewChange={next => { if (next !== playerView) mayLeaveSheet(() => changeEntityView(next)); }}
                       sheetNavigation={sheetNavigation}
                       isActive={entitiesActive}
                       selectedId={selection.entities}

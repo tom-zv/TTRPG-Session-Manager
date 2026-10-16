@@ -16,6 +16,7 @@ import { Button } from "src/components/Button/Button.js";
 import { NumberStepper } from "src/components/FormControls/NumberStepper.js";
 import { appendTag, TagInput } from "src/components/FormControls/TagInput.js";
 import { clampNumber, formatNumberValue, parseNumber } from "src/components/FormControls/utils.js";
+import type { LeaveGuard } from "../../../hooks/useCompendiumUrl.js";
 import { useUnloadWarning } from "../../sheetEditor/DraftSlot.js";
 import { ConfirmPrompt } from "../../sheetEditor/SheetEditorToolbar.js";
 import { isBound, usePcSheetAdapter } from "../adapter.js";
@@ -429,9 +430,13 @@ function OverrideDisclosure({ title, nameHeader, activeCount, children }: {
   );
 }
 
-export type BuildLeaveGuard = Ref<() => boolean>;
+export type BuildLeaveGuard = Ref<LeaveGuard>;
 
-/** One revisioned draft. Changes from the watch appear immediately on a clean form. */
+/**
+ * One revisioned draft. Changes from the watch appear immediately on a clean form.
+ * Leaving it from outside (`leaveGuard`: a link, another record, Back, a Compendium tab) with unsaved
+ * changes asks with the same prompt as Cancel; a save in flight declines without asking.
+ */
 export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange }: {
   onClose: () => void;
   leaveGuard?: BuildLeaveGuard;
@@ -450,6 +455,8 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange }: {
   const cancelRef = useRef<HTMLButtonElement | null>(null);
   const keepRef = useRef<HTMLButtonElement | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
+  // A leave asked for from outside, waiting on the discard prompt. Unmounting drops it unanswered.
+  const leaving = useRef<{ onLeave: () => void; onStay?: () => void } | null>(null);
   const [pending, setPending] = useState(false);
   const saving = useRef(false);
   const [issues, setIssues] = useState<WriteIssue[]>([]);
@@ -467,8 +474,27 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange }: {
   const dirty = !sameJson(baseline, effectiveFields);
   const showConfirmDiscard = confirmDiscard && dirty && !pending;
   const serverChanged = dirty && sheet.revisions.build !== base.revisions.build;
-  const canLeave = () => !saving.current && (!dirty || window.confirm("Discard unsaved build changes?"));
-  useImperativeHandle(leaveGuard, () => canLeave);
+  /** Answers a waiting leave with no: the asker stays (and puts its address back). */
+  const stay = () => {
+    const waiting = leaving.current;
+    leaving.current = null;
+    waiting?.onStay?.();
+  };
+  const askToLeave: LeaveGuard = (onLeave, onStay) => {
+    if (saving.current) {
+      onStay?.();
+      return;
+    }
+    if (!dirty) {
+      onLeave();
+      return;
+    }
+    // One question at a time: a newer leave replaces the waiting one.
+    stay();
+    leaving.current = { onLeave, onStay };
+    setConfirmDiscard(true);
+  };
+  useImperativeHandle(leaveGuard, () => askToLeave);
   useUnloadWarning(dirty || pending, () => dirty || saving.current);
   const guarded = dirty || pending;
   useEffect(() => {
@@ -483,6 +509,7 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange }: {
       event.preventDefault();
       event.stopPropagation();
       setConfirmDiscard(false);
+      stay();
       cancelRef.current?.focus();
     };
     document.addEventListener("keydown", onKeyDown, true);
@@ -504,6 +531,7 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange }: {
       return sameJson(nextEffective, draftBaseline) ? null : { base: draftBase, fields: nextFields };
     });
     setConfirmDiscard(false);
+    stay();
     setIssues([]);
   };
 
@@ -518,6 +546,7 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange }: {
       return sameJson(nextEffective, draftBaseline) ? null : { base: draftBase, fields: currentFields };
     });
     setConfirmDiscard(false);
+    stay();
     setIssues([]);
   };
 
@@ -610,6 +639,7 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange }: {
     if (!decoded.ok || invalid.length) return;
 
     setConfirmDiscard(false);
+    stay();
     saving.current = true;
     setPending(true);
     try {
@@ -674,12 +704,26 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange }: {
       onClose();
       return;
     }
+    // Cancel asks to close in place: a leave waiting on the prompt is declined.
+    stay();
     setConfirmDiscard(true);
   };
 
   const dismissConfirm = () => {
     setConfirmDiscard(false);
+    stay();
     cancelRef.current?.focus();
+  };
+
+  /** Discard: the draft goes, the editor closes, and a waiting leave goes on, once. */
+  const discard = () => {
+    const waiting = leaving.current;
+    leaving.current = null;
+    setConfirmDiscard(false);
+    setDraft(null);
+    setPendingTraining(EMPTY_PENDING_TRAINING);
+    onClose();
+    waiting?.onLeave();
   };
 
   const basic = (key: Basic, props: React.ComponentProps<"input"> = {}) => (
@@ -733,12 +777,7 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange }: {
               label="Discard unsaved build changes?"
               message={`Discard unsaved build changes to ${sheet.entity.name}?`}
               confirmLabel="Discard changes"
-              onConfirm={() => {
-                setConfirmDiscard(false);
-                setDraft(null);
-                setPendingTraining(EMPTY_PENDING_TRAINING);
-                onClose();
-              }}
+              onConfirm={discard}
               keepLabel="Keep editing"
               onKeep={dismissConfirm}
               keepRef={keepRef}

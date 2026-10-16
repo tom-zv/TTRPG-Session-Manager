@@ -40,7 +40,7 @@ import { createDefaultEntity, duplicateEntity, type EntityDraft } from "./editor
 import { InventorySection } from "./InventorySection.js";
 import type { ItemMutationScope } from "../../api/query/itemCache.js";
 import type { ItemViewer } from "../../api/query/itemKeys.js";
-import type { EditLocation } from "../../hooks/useCompendiumUrl.js";
+import { leaveThrough, type EditLocation } from "../../hooks/useCompendiumUrl.js";
 import { useMountedViewerScope } from "../../hooks/useMountedViewerScope.js";
 import { hasInventory } from "shared/domain/encounters/dnd5e/inventory.js";
 import {
@@ -122,7 +122,7 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
   const [setupId, setSetupId] = useState<number>();
   const [building, setBuilding] = useState<string>();
   const buildOpen = building === `${campaignId}:${selectedId}`;
-  const mayLeaveBuild = () => sheetNavigation.leaveGuard?.current?.() !== false;
+  const mayLeaveBuild = leaveThrough(sheetNavigation.leaveGuard);
   const campaign = useSelectedCampaign();
   const campaignList = useCampaignList();
   const campaignName = (id: number) => campaignList.find(item => item.id === id)?.name ?? `campaign ${id}`;
@@ -213,11 +213,10 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
     : undefined;
 
   const newEntityButton = (
-    <CreateButton onClick={() => {
-      if (!mayLeaveBuild()) return;
+    <CreateButton onClick={() => mayLeaveBuild(() => {
       setBuilding(undefined);
       onEdit({ target: "new", from: null });
-    }}>
+    })}>
       New entity
     </CreateButton>
   );
@@ -318,12 +317,12 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
         // Closing the narrow reader leaves edit mode; a draft with changes stays in the unsaved bar.
         detailState={{
           ...detailState,
-          close: () => {
-            if (!mayLeaveBuild() || (slotShown && editorRef.current?.settle() === false)) return;
+          close: () => mayLeaveBuild(() => {
+            if (slotShown && editorRef.current?.settle() === false) return;
             setBuilding(undefined);
             if (editing) onEditEnd(showingNew ? null : undefined);
             detailState.close();
-          },
+          }),
         }}
         toolbar={
           <EntityFilters
@@ -357,11 +356,14 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
                 partyIds={partyIds}
                 selectedId={selectedId}
                 onSelect={(id, via) => {
-                  if (id !== selectedId && !mayLeaveBuild()) return;
-                  if (slotShown && editorRef.current?.settle() === false) return;
-                  if (id !== selectedId) setBuilding(undefined);
-                  onSelect(id);
-                  detailState.onRowSelected(id, via);
+                  const choose = () => {
+                    if (slotShown && editorRef.current?.settle() === false) return;
+                    if (id !== selectedId) setBuilding(undefined);
+                    onSelect(id);
+                    detailState.onRowSelected(id, via);
+                  };
+                  if (id === selectedId) choose();
+                  else mayLeaveBuild(choose);
                 }}
                 onActivate={detailState.open}
               />

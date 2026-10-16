@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { useSearchParams } from "react-router-dom";
 import type { PcFeatureId } from "shared/DTO/pcSheets/types.js";
 import { PC_SHEET_TABS, type PcSheetTab, type PcSheetTabChange } from "../components/pcSheet/adapter.js";
@@ -171,17 +171,32 @@ const leavesEntitySheet = (state: CompendiumState, location: CompendiumLocation)
 };
 
 /**
- * Asked before a URL change leaves unsaved work in the Entities reader (an open build editor).
- * `guarded` says there is such work now; `mayLeave` asks the user and answers whether to go on.
+ * Runs `onLeave` once leaving is allowed: at once when nothing is unsaved, after the user's yes
+ * otherwise. `onStay` runs on a no, or at once when leaving cannot happen now (a save in flight).
+ * A second request while one waits replaces it, and the first one's `onStay` runs.
  */
-export type CompendiumLeaveGuard = { guarded: boolean; mayLeave: () => boolean };
+export type LeaveGuard = (onLeave: () => void, onStay?: () => void) => void;
+
+/** Asks the guard the ref holds now (an open build editor), or leaves at once when there is none. */
+export const leaveThrough = (guard: RefObject<LeaveGuard | null> | undefined): LeaveGuard => (onLeave, onStay) => {
+  const ask = guard?.current;
+  if (ask) ask(onLeave, onStay);
+  else onLeave();
+};
+
+/**
+ * Asked before a URL change leaves unsaved work in the Entities reader (an open build editor).
+ * `guarded` says there is such work now; `mayLeave` asks the user, who answers later.
+ */
+export type CompendiumLeaveGuard = { guarded: boolean; mayLeave: LeaveGuard };
 
 /**
  * The Compendium's section and selections, mirrored in the URL. Only this hook reads or writes the
  * Compendium's parameters, and only while the page is shown: a hidden page or tab never touches the URL.
  * Links and Back/Forward take precedence over remembered state; a bare /compendium restores it.
- * While `guard.guarded`, a URL change that would leave the Entities reader waits for `guard.mayLeave`;
- * if it declines, the state stays and the URL is put back to it.
+ * While `guard.guarded`, a URL change that would leave the Entities reader is held until the user
+ * answers `guard.mayLeave`; on a no the state stays and the URL is put back to it. A later URL
+ * replaces a held one, and only the last one's answer applies.
  */
 export function useCompendiumUrl(isActive: boolean, guard?: CompendiumLeaveGuard) {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -204,22 +219,33 @@ export function useCompendiumUrl(isActive: boolean, guard?: CompendiumLeaveGuard
   }
 
   const mayLeave = guard?.mayLeave;
+  const guarded = guard?.guarded === true;
   const { held } = state;
+  // The held location the guard was last asked about, so each one is asked once.
+  const asked = useRef<CompendiumLocation | null>(null);
   useEffect(() => {
     if (!isActive) return;
     if (held) {
-      const leave = mayLeave?.() !== false;
-      // The user's answer to the prompt above. Declined: the state stays, and the next run writes
-      // its canonical URL over the one that was followed.
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- applies a confirm() answer, which cannot run during render
-      setState(previous => ({ ...(leave ? adopt(previous, held) : previous), held: null }));
+      // Applies only while `held` is still the location asked about. Declined: the state stays, and
+      // the next run writes its canonical URL over the one that was followed.
+      const answer = (leave: boolean) => setState(previous => previous.held !== held
+        ? previous
+        : { ...(leave ? adopt(previous, held) : previous), held: null });
+      if (!guarded || !mayLeave) {
+        // Nothing is left to protect (the editor closed without an answer): follow the URL.
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- the held URL is settled after render
+        answer(true);
+      } else if (asked.current !== held) {
+        asked.current = held;
+        mayLeave(() => answer(true), () => answer(false));
+      }
       return;
     }
     const canonical = writeLocation(searchParams, currentLocation(state));
     if (ownedParamsKey(canonical) !== ownedParamsKey(searchParams)) {
       setSearchParams(canonical, { replace: true });
     }
-  }, [isActive, searchParams, setSearchParams, state, held, mayLeave]);
+  }, [isActive, searchParams, setSearchParams, state, held, mayLeave, guarded]);
 
   /** Moves to `next` as a new history entry, so Back returns to where this was. */
   const push = (next: CompendiumState) => {
