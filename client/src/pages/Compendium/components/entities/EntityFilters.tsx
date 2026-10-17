@@ -23,7 +23,8 @@ type EntityFiltersProps = {
   onSortChange: (sort: EntitySort) => void;
   options: EntityFilterOptions;
   resultCount: number;
-  total: number;
+  /** Rows in the loaded list; none while it loads or has failed, which shows no count. */
+  total?: number;
   /** Extra controls at the end of the result bar. */
   actions?: React.ReactNode;
 };
@@ -66,7 +67,7 @@ export const EntityFilters: React.FC<EntityFiltersProps> = ({
         <SortSelect label="Sort entities" value={sort} options={ENTITY_SORTS} onChange={onSortChange} />
       }
       activeCount={activeCount}
-      resultLabel={resultCount === total ? `${total} entities` : `${resultCount} of ${total} entities`}
+      resultLabel={total === undefined ? "" : resultCount === total ? `${total} entities` : `${resultCount} of ${total} entities`}
       onClear={hasActiveEntityFilters(filters) ? () => onChange(EMPTY_ENTITY_FILTERS) : undefined}
       actions={actions}
     >

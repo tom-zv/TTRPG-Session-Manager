@@ -180,7 +180,8 @@ const pressRow = (row: HTMLElement) => act(() => void fireEvent.mouseDown(row));
 
 async function chooseSpellAction(name: string, action: string) {
   const user = userEvent.setup();
-  await user.click(within(await card(name)).getByRole("button", { name: `Options for ${name}` }));
+  // The menu comes with the full spell, which can land after the card (14-E17: the pane is drawn before the list arrives).
+  await user.click(await within(await card(name)).findByRole("button", { name: `Options for ${name}` }));
   await user.click(screen.getByRole("menuitem", { name: action }));
 }
 
@@ -695,6 +696,44 @@ describe("List states", () => {
     expect(screen.getByRole("searchbox", { name: "Search spells by name" })).toHaveValue("");
     expect(await within(await spellList()).findByRole("option", { name: /^Fireball/ })).toHaveAttribute("aria-selected", "true");
     expect(screen.queryByRole("button", { name: "Show in list" })).not.toBeInTheDocument();
+  });
+
+  // The toolbar a GM sees with rows: search, filters and New spell, once each.
+  const expectToolbar = () => {
+    expect(screen.getByRole("searchbox", { name: "Search spells by name" })).toBeVisible();
+    expect(screen.getByRole("button", { name: /^Filters/ })).toBeVisible();
+    expect(screen.getAllByRole("button", { name: "New spell" })).toHaveLength(1);
+  };
+
+  test("14-E17: the toolbar stays while the spell list loads, has failed or the catalog is empty", async () => {
+    const user = userEvent.setup();
+    let release = () => {};
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let available = false;
+    serveSpells([]);
+    server.use(http.get("/api/dnd5e/spells", async () => {
+      await gate;
+      return available ? json({ spells: [] }) : apiError(500, "Spells are unavailable");
+    }));
+    renderAsGm("/compendium?section=spells");
+
+    expect(await screen.findByRole("searchbox", { name: "Search spells by name" })).toBeVisible();
+    expect(screen.getByText("Loading spells…")).toBeVisible();
+    expectToolbar();
+    // A list that is loading or failed has no count (as Items): no "0 spells" in the live label.
+    expect(screen.queryByText(/^\d+ spells$/)).not.toBeInTheDocument();
+
+    release();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Spells are unavailable");
+    expectToolbar();
+    expect(screen.queryByText(/^\d+ spells$/)).not.toBeInTheDocument();
+
+    available = true;
+    await user.click(screen.getByRole("button", { name: "Retry spells" }));
+    expect(await screen.findByText("No spells have been imported yet.")).toBeVisible();
+    expectToolbar();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByText("0 spells")).toBeVisible();
   });
 
   test("09-E7: the empty spell list shows the server's import command to a GM and not to a player", async () => {

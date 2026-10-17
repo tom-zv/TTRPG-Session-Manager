@@ -559,7 +559,9 @@ describe("GM create and edit", () => {
     const saves = serveEditableCatalog([]);
     renderAs(gm, "/compendium?section=entities");
 
-    await user.click(await screen.findByRole("button", { name: "New entity" }));
+    // 14-E17: the toolbar's New entity is there while the list loads; the empty catalog's box takes it over.
+    await screen.findByText("No entities yet.");
+    await user.click(screen.getByRole("button", { name: "New entity" }));
     await waitFor(() => expect(currentUrl()).toBe("/compendium?entity=new"));
     await rename(user, "New Entity", "Mara");
     await user.click(within(details()).getByRole("button", { name: /^Edit Type/ }));
@@ -1459,6 +1461,43 @@ describe("linked inventory", () => {
 });
 
 describe("List states", () => {
+  // The toolbar a GM sees with rows: search, filters and New entity, once each.
+  const expectToolbar = () => {
+    expect(screen.getByRole("searchbox", { name: "Search entities by name" })).toBeVisible();
+    expect(screen.getByRole("button", { name: /^Filters/ })).toBeVisible();
+    expect(screen.getAllByRole("button", { name: "New entity" })).toHaveLength(1);
+  };
+
+  test("14-E17: the toolbar stays while the entity list loads, has failed or the catalog is empty", async () => {
+    const user = userEvent.setup();
+    let release = () => {};
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let available = false;
+    serveEditableCatalog([]);
+    server.use(http.get("/api/dnd5e/entities/summary", async () => {
+      await gate;
+      return available ? json({ entities: [] }) : apiError(500, "Entities are unavailable");
+    }));
+    renderAs(gm, "/compendium?section=entities");
+
+    expect(await screen.findByText("Loading entities…")).toBeVisible();
+    expectToolbar();
+    // A list that is loading or failed has no count (as Items): no "0 entities" in the live label.
+    expect(screen.queryByText(/^\d+ entities$/)).not.toBeInTheDocument();
+
+    release();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Entities are unavailable");
+    expectToolbar();
+    expect(screen.queryByText(/^\d+ entities$/)).not.toBeInTheDocument();
+
+    available = true;
+    await user.click(screen.getByRole("button", { name: "Retry entities" }));
+    expect(await screen.findByText("No entities yet.")).toBeVisible();
+    expectToolbar();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByText("0 entities")).toBeVisible();
+  });
+
   test("09-E5: a failed entity list read offers Retry, which reads again", async () => {
     const user = userEvent.setup();
     serveEditableCatalog([mara, goblin]);

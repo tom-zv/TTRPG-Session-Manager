@@ -303,86 +303,86 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
     detail = <EntityDetail summary={selectedSummary} {...detailProps} />;
   }
 
-  let content: React.ReactNode;
-  if (isLoading || !hasBeenActive) {
-    content = <BrowserListStatus plural="entities" loading />;
-  } else if (error) {
-    content = <BrowserListStatus plural="entities" failed={{ message: error.message, onRetry: () => void refetch() }} />;
-  } else if ((!entities || entities.length === 0) && !editing && !keptSlot) {
-    content = <BrowserListStatus plural="entities" empty={{ text: "No entities yet.", action: newEntityButton }} />;
-  } else {
-    const catalog = entities ?? [];
-    content = (
-      <BrowserLayout
-        // Closing the narrow reader leaves edit mode; a draft with changes stays in the unsaved bar.
-        detailState={{
-          ...detailState,
-          close: () => mayLeaveBuild(() => {
-            if (slotShown && editorRef.current?.settle() === false) return;
-            setBuilding(undefined);
-            if (editing) onEditEnd(showingNew ? null : undefined);
-            detailState.close();
-          }),
-        }}
-        toolbar={
-          <EntityFilters
-            filters={filters}
-            onChange={setFilters}
-            sort={sort}
-            onSortChange={setSort}
-            options={filterOptions}
-            resultCount={visibleEntities.length}
-            total={catalog.length}
-            actions={newEntityButton}
+  // Loading, a failed read and an empty catalog show in the place of the rows, under the toolbar.
+  const loading = isLoading || !hasBeenActive;
+  const failed = !loading && error ? { message: error.message, onRetry: () => void refetch() } : undefined;
+  const hasRows = !loading && !failed;
+  const catalog = entities ?? [];
+  // With no draft about, the empty catalog's own box carries New entity (as Items does), not the toolbar.
+  const emptyOffersCreate = hasRows && catalog.length === 0 && !editing && !keptSlot;
+  const showsRecord = hasRows && !emptyOffersCreate;
+  const listed = hasRows && !switching && !emptyOffersCreate;
+  const content = (
+    <BrowserLayout
+      // Closing the narrow reader leaves edit mode; a draft with changes stays in the unsaved bar.
+      detailState={{
+        ...detailState,
+        close: () => mayLeaveBuild(() => {
+          if (slotShown && editorRef.current?.settle() === false) return;
+          setBuilding(undefined);
+          if (editing) onEditEnd(showingNew ? null : undefined);
+          detailState.close();
+        }),
+      }}
+      toolbar={
+        <EntityFilters
+          filters={filters}
+          onChange={setFilters}
+          sort={sort}
+          onSortChange={setSort}
+          options={filterOptions}
+          resultCount={visibleEntities.length}
+          total={hasRows ? catalog.length : undefined}
+          actions={!emptyOffersCreate && newEntityButton}
+        />
+      }
+      list={
+        <>
+          {unsavedBar}
+          <BrowserListStatus
+            plural="entities"
+            hidden={hasRows && hiddenSelection ? { name: hiddenSelection.name, onShow: () => setFilters(EMPTY_ENTITY_FILTERS) } : undefined}
+            failed={failed}
+            loading={loading || (hasRows && switching && !emptyOffersCreate)}
+            empty={emptyOffersCreate
+              ? { text: "No entities yet.", action: newEntityButton }
+              : listed && catalog.length === 0 ? { text: "No entities yet." } : undefined}
+            noMatch={listed && catalog.length > 0 && visibleEntities.length === 0}
           />
-        }
-        list={
-          <>
-            {unsavedBar}
-            <BrowserListStatus
-              plural="entities"
-              hidden={hiddenSelection && { name: hiddenSelection.name, onShow: () => setFilters(EMPTY_ENTITY_FILTERS) }}
+          {listed && visibleEntities.length > 0 && (
+            <EntityList
+              entities={visibleEntities}
+              label="Entities"
+              partyIds={partyIds}
+              selectedId={selectedId}
+              onSelect={(id, via) => {
+                const choose = () => {
+                  if (slotShown && editorRef.current?.settle() === false) return;
+                  if (id !== selectedId) setBuilding(undefined);
+                  onSelect(id);
+                  detailState.onRowSelected(id, via);
+                };
+                if (id === selectedId) choose();
+                else mayLeaveBuild(choose);
+              }}
+              onActivate={detailState.open}
             />
-            {switching ? (
-              <BrowserListStatus plural="entities" loading />
-            ) : catalog.length === 0 ? (
-              <BrowserListStatus plural="entities" empty={{ text: "No entities yet." }} />
-            ) : visibleEntities.length === 0 ? (
-              <BrowserListStatus plural="entities" noMatch />
-            ) : (
-              <EntityList
-                entities={visibleEntities}
-                label="Entities"
-                partyIds={partyIds}
-                selectedId={selectedId}
-                onSelect={(id, via) => {
-                  const choose = () => {
-                    if (slotShown && editorRef.current?.settle() === false) return;
-                    if (id !== selectedId) setBuilding(undefined);
-                    onSelect(id);
-                    detailState.onRowSelected(id, via);
-                  };
-                  if (id === selectedId) choose();
-                  else mayLeaveBuild(choose);
-                }}
-                onActivate={detailState.open}
-              />
-            )}
-          </>
-        }
-        detail={<>
-          <RenameNotice repaired={repaired} onDismiss={() => setRepaired(null)} />
-          {detail}
-        </>}
-        detailLabel="Entity details"
-        dialogTitle={slot?.edit.target === "new" ? "New entity" : selectedSummary?.name ?? "Entity"}
-        // Only while shown: following an inventory link to an item must not leave this dialog over Items.
-        // The campaigns dialog takes over the narrow reader's dialog until it closes.
-        hasSelection={isActive && (selectedSummary !== undefined || showingNew) && overlay === null}
-        flushDetail={flushDetail}
-      />
-    );
-  }
+          )}
+        </>
+      }
+      // The record and its editor show where the list did before the toolbar stayed: not while it loads, has failed or offers the first record.
+      detail={showsRecord && <>
+        <RenameNotice repaired={repaired} onDismiss={() => setRepaired(null)} />
+        {detail}
+      </>}
+      detailLabel="Entity details"
+      dialogTitle={slot?.edit.target === "new" ? "New entity" : selectedSummary?.name ?? "Entity"}
+      // Only while shown: following an inventory link to an item must not leave this dialog over Items.
+      // The campaigns dialog takes over the narrow reader's dialog until it closes.
+      hasSelection={isActive && showsRecord && (selectedSummary !== undefined || showingNew) && overlay === null}
+      flushDetail={flushDetail}
+    />
+  );
 
   return (
     <>

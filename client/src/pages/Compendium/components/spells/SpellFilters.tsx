@@ -29,7 +29,8 @@ type SpellFiltersProps = {
   onSortChange: (sort: SpellSort) => void;
   options: { classes: string[]; damageTypes: string[]; saves: string[]; sources: string[] };
   resultCount: number;
-  total: number;
+  /** Rows in the loaded list; none while it loads or has failed, which shows no count. */
+  total?: number;
   /** Extra controls at the end of the result bar, e.g. "New spell". */
   actions?: React.ReactNode;
 };
@@ -79,7 +80,7 @@ export const SpellFilters: React.FC<SpellFiltersProps> = ({
         <SortSelect label="Sort spells" value={sort} options={SPELL_SORTS} onChange={onSortChange} />
       }
       activeCount={activeCount}
-      resultLabel={resultCount === total ? `${total} spells` : `${resultCount} of ${total} spells`}
+      resultLabel={total === undefined ? "" : resultCount === total ? `${total} spells` : `${resultCount} of ${total} spells`}
       onClear={hasActiveSpellFilters(filters) ? () => onChange(EMPTY_SPELL_FILTERS) : undefined}
       actions={actions}
     >

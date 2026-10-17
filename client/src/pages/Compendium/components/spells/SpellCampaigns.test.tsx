@@ -213,7 +213,8 @@ const toolbar = () => within(screen.getByRole("toolbar", { name: "Editing" }));
 const openCampaign = (campaign: CampaignDTO) => userEvent.click(screen.getByRole("button", { name: `Open ${campaign.name}` }));
 
 async function chooseAction(name: string, action: string) {
-  await userEvent.click(within(await card(name)).getByRole("button", { name: `Options for ${name}` }));
+  // The menu comes with the full spell, which can land after the card (14-E17: the pane is drawn before the list arrives).
+  await userEvent.click(await within(await card(name)).findByRole("button", { name: `Options for ${name}` }));
   await userEvent.click(screen.getByRole("menuitem", { name: action }));
 }
 

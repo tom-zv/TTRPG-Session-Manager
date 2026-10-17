@@ -177,7 +177,9 @@ export const SpellBrowser: React.FC<SpellBrowserProps> = ({ isActive, selectedId
     </CreateButton>
   );
 
-  if (!viewer || isLoading || !hasBeenActive) return <BrowserListStatus plural="spells" loading />;
+  // Loading, a failed read and an empty catalog show in the place of the rows, under the toolbar.
+  const loading = isLoading || !hasBeenActive;
+  if (!viewer || (loading && !canReadItems(viewer))) return <BrowserListStatus plural="spells" loading />;
   if (!canReadItems(viewer)) return <p className={browserStyles.status}>Choose a campaign to browse spells.</p>;
   const mutationScope: SpellMutationScope = {
     viewer,
@@ -196,20 +198,12 @@ export const SpellBrowser: React.FC<SpellBrowserProps> = ({ isActive, selectedId
       onCampaigns: () => setOverlay({ kind: "campaigns", spell }),
     })
     : [];
-  if (error) return <BrowserListStatus plural="spells" failed={{ message: error.message, onRetry: () => void refetch() }} />;
-  const emptyCatalog = !spells || spells.length === 0;
-  if (emptyCatalog && !editing && !keptSlot) {
-    return (
-      <BrowserListStatus
-        plural="spells"
-        empty={{
-          text: "No spells have been imported yet.",
-          hint: isGm && <>Import them on the server with <code>npm run import:5etools:spells</code>.</>,
-          action: newSpellButton,
-        }}
-      />
-    );
-  }
+  const failed = !loading && error ? { message: error.message, onRetry: () => void refetch() } : undefined;
+  const hasRows = !loading && !failed;
+  const emptyCatalog = hasRows && (!spells || spells.length === 0);
+  // With no draft about, the empty catalog's own box carries New spell (as Items does), not the toolbar.
+  const emptyOffersCreate = emptyCatalog && !editing && !keptSlot;
+  const showsRecord = hasRows && !emptyOffersCreate;
 
   let detail: React.ReactNode;
   if (shownSlot) {
@@ -286,7 +280,7 @@ export const SpellBrowser: React.FC<SpellBrowserProps> = ({ isActive, selectedId
           detailState.close();
         },
       }}
-      toolbar={emptyCatalog ? undefined : (
+      toolbar={
         <SpellFilters
           filters={filters}
           onChange={setFilters}
@@ -294,10 +288,10 @@ export const SpellBrowser: React.FC<SpellBrowserProps> = ({ isActive, selectedId
           onSortChange={setSort}
           options={filterOptions}
           resultCount={visibleSpells.length}
-          total={spells.length}
-          actions={newSpellButton}
+          total={hasRows ? spells?.length ?? 0 : undefined}
+          actions={!emptyOffersCreate && newSpellButton}
         />
-      )}
+      }
       list={
         <>
           {keptSlot && (
@@ -308,12 +302,19 @@ export const SpellBrowser: React.FC<SpellBrowserProps> = ({ isActive, selectedId
               discardDisabled={keptSlot.save.pending}
             />
           )}
-          <BrowserListStatus plural="spells" hidden={hiddenSelection} />
-          {emptyCatalog ? (
-            <BrowserListStatus plural="spells" empty={{ text: "No spells have been imported yet." }} />
-          ) : visibleSpells.length === 0 ? (
-            <BrowserListStatus plural="spells" noMatch />
-          ) : (
+          <BrowserListStatus
+            plural="spells"
+            hidden={hasRows ? hiddenSelection : undefined}
+            failed={failed}
+            loading={loading}
+            empty={emptyOffersCreate ? {
+              text: "No spells have been imported yet.",
+              hint: isGm && <>Import them on the server with <code>npm run import:5etools:spells</code>.</>,
+              action: newSpellButton,
+            } : emptyCatalog ? { text: "No spells have been imported yet." } : undefined}
+            noMatch={hasRows && !emptyCatalog && visibleSpells.length === 0}
+          />
+          {hasRows && visibleSpells.length > 0 && (
             <SpellList
               spells={visibleSpells}
               selectedId={selectedId}
@@ -327,14 +328,15 @@ export const SpellBrowser: React.FC<SpellBrowserProps> = ({ isActive, selectedId
           )}
         </>
       }
-      detail={<>
+      // The record and its editor show where the list did before the toolbar stayed: not while it loads, has failed or offers the first record.
+      detail={showsRecord && <>
         <RenameNotice repaired={repaired} onDismiss={() => setRepaired(null)} />
         {detail}
       </>}
       detailLabel="Spell details"
       dialogTitle={shownSlot && showingNew ? "New spell" : selectedSummary?.name ?? "Spell"}
       // A dialog takes over the narrow reader's dialog until it closes.
-      hasSelection={(selectedSummary !== undefined || showingNew) && overlay === null}
+      hasSelection={showsRecord && (selectedSummary !== undefined || showingNew) && overlay === null}
     />
     {(overlay?.kind === "reset" || overlay?.kind === "delete") && (
       <SpellProvenanceDialogs
