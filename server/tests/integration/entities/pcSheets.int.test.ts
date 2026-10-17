@@ -90,6 +90,8 @@ async function setup() {
     .send(pcInput('Lin')).expect(201)).body as { entity: DnD5eEntityDetails }).entity;
   const id = pc.templateId;
 
+  /** The GM makes every level available, for cases where the controlling player raises levels. */
+  const allowLevels = async () => { await asToken(http.post(`/api/dnd5e/party-levels?campaignId=${campaign.id}`), gm.token).send({ grants: [{ entityId: id, toLevel: 20 }] }).expect(200); };
   const sheetUrl = (path = '', campaignId = campaign.id, entityId = id) =>
     `/api/dnd5e/entities/${entityId}/pc-sheet${path}?campaignId=${campaignId}`;
   const get = (token: string, campaignId?: number, entityId?: number) =>
@@ -112,6 +114,7 @@ async function setup() {
   const revisions = (sheet: PcSheet) => sheet.revisions;
 
   return {
+    allowLevels,
     http, gm, owner, other, outsider, campaign, elsewhere, id, sheetUrl, get, read, saveBuild, command, legacy, editStatBlock,
     inventory, replaceInventory, revisions,
   };
@@ -159,7 +162,8 @@ describe('who can read and write a character sheet', () => {
 
 describe('the build owns the stat-block fields it shares with the entity', () => {
   test('a build save writes them through, and legacy saves of them update the build and its revision', async () => {
-    const { http, gm, owner, campaign, id, read, saveBuild, legacy, editStatBlock } = await setup();
+    const { http, gm, owner, campaign, id, read, saveBuild, legacy, editStatBlock, allowLevels } = await setup();
+    await allowLevels();
     await editStatBlock({ skills: { stealth: '+7' } }).expect(200);
     const { build: base, revisions: { build: rev } } = await read();
     expect(rev).toBe(1);
@@ -215,7 +219,7 @@ describe('the build owns the stat-block fields it shares with the entity', () =>
 describe('build and play revisions are independent', () => {
   test('a slot spent and a later build save both survive, and of two saves from one revision exactly one wins', async () => {
     const { owner, gm, read, saveBuild, command } = await setup();
-    const built = (await saveBuild(owner.token, { expectedRevision: 0, build: wizard((await read()).build) }).expect(200)).body as PcSheet;
+    const built = (await saveBuild(gm.token, { expectedRevision: 0, build: wizard((await read()).build) }).expect(200)).body as PcSheet;
 
     const spent = (await command(owner.token, { kind: 'spendPool', poolId: 'slot:1', amount: 1, expected: { build: 1, play: 0 } }).expect(200)).body as PcSheet;
     expect(spent.revisions).toMatchObject({ build: 1, play: 1 });
@@ -240,7 +244,8 @@ describe('build and play revisions are independent', () => {
 
 describe('level records, scores and grants', () => {
   test('levels, origin scores and off-path notes read back equal, and lowering a class drops the records above it', async () => {
-    const { owner, read, saveBuild } = await setup();
+    const { owner, read, saveBuild, allowLevels } = await setup();
+    await allowLevels();
     const base = wizard((await read()).build);
     const rich: PcBuild = {
       ...base,
@@ -289,7 +294,7 @@ describe('catalog references resolve on the server', () => {
       choices: [{ key: 'skill', selections: [{ key: skill, label: 'Forged label' }] }], paragraphs: ['Forged text.'],
     });
 
-    const classAsFeat = { ...wizard(base), classes: [{ id: WIZARD, origin: { name: 'Wizard', catalogId: alert }, level: 3, hitDie: 6 as const }] };
+    const classAsFeat = { ...wizard(base, 1), classes: [{ id: WIZARD, origin: { name: 'Wizard', catalogId: alert }, level: 1, hitDie: 6 as const }] };
     const refused = await saveBuild(owner.token, { expectedRevision: 0, build: classAsFeat, entity: { name: 'Renamed' } }).expect(400);
     expect(refused.body.details).toEqual([expect.objectContaining({ path: 'build.classes.0.origin.catalogId' })]);
     for (const optionId of [hidden, scopedAway, 999_999]) {
@@ -359,8 +364,8 @@ describe('custom rules text on a catalog feature', () => {
 
 describe('play commands', () => {
   test('pools spend to zero, refuse overuse and recover through short and long rests', async () => {
-    const { owner, read, saveBuild, command } = await setup();
-    await saveBuild(owner.token, { expectedRevision: 0, build: wizard((await read()).build) }).expect(200);
+    const { owner, gm, read, saveBuild, command } = await setup();
+    await saveBuild(gm.token, { expectedRevision: 0, build: wizard((await read()).build) }).expect(200);
     const run = async (body: Record<string, unknown>, status = 200) => {
       const sheet = await read();
       return (await command(owner.token, { ...body, expected: { build: sheet.revisions.build, play: sheet.revisions.play } }).expect(status)).body as PcSheet & PcSheetConflict;
@@ -484,7 +489,8 @@ describe('campaign access is checked again inside the write', () => {
 
 describe('acquired catalog and spell links follow the viewer\'s campaign scope', () => {
   test('hidden, out-of-campaign and deleted targets lose their link but keep the snapshot, and a redacted round trip keeps the stored links', async () => {
-    const { http, gm, owner, campaign, elsewhere, id, read, saveBuild, command } = await setup();
+    const { http, gm, owner, campaign, elsewhere, id, read, saveBuild, command, allowLevels } = await setup();
+    await allowLevels();
     const classOption = await catalogOption('class', 'Arcanist', { text: 'Class rules.' });
     const background = await catalogOption('background', 'Sage', { text: 'Background rules.' });
     const tough = await catalogOption('feat', 'Tough', { text: 'Hit point maximum increases.' });
@@ -587,7 +593,8 @@ describe('acquired catalog and spell links follow the viewer\'s campaign scope',
 
 describe('legacy template writes and the build revision', () => {
   test('a legacy edit of a field a build save replaces makes an older build save stale, with or without a stored build, and play stays free', async () => {
-    const { http, gm, owner, campaign, id, read, saveBuild, command, editStatBlock } = await setup();
+    const { http, gm, owner, campaign, id, read, saveBuild, command, editStatBlock, allowLevels } = await setup();
+    await allowLevels();
     // No build yet: a GM rename advances the build revision.
     const before = await read();
     await asToken(http.put(`/api/dnd5e/entities/${id}?campaignId=${campaign.id}`), gm.token).send({ data: { name: 'Lin the Bold' } }).expect(200);
@@ -639,7 +646,8 @@ describe('legacy template writes and the build revision', () => {
   });
 
   test('a legacy save that leaves out a skill or save the stat block listed clears it from the build', async () => {
-    const { http, gm, owner, campaign, id, read, saveBuild, legacy, editStatBlock } = await setup();
+    const { http, gm, owner, campaign, id, read, saveBuild, legacy, editStatBlock, allowLevels } = await setup();
+    await allowLevels();
     const base = await read();
     const build: PcBuild = { ...wizard(base.build), skills: { arcana: { rank: 'proficient' }, history: { rank: 'proficient' } }, saves: { int: { rank: 'proficient' }, wis: { rank: 'proficient' } } };
     await saveBuild(owner.token, { expectedRevision: base.revisions.build, build }).expect(200);

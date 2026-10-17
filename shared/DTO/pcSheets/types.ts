@@ -702,3 +702,19 @@ export interface PcSheetConflict {
   domain?: keyof PcRevisions;
   sheet: PcSheet;
 }
+
+/** One party character's levels, for the GM's party and grant screens. */
+export interface PcPartyLevelRow {
+  entityId: number;
+  name: string;
+  /** Usernames of the controlling players who are members of the campaign. */
+  players: string[];
+  /** The total class level. */
+  level: number;
+  /** The highest total level the character may hold now. */
+  availableLevel: number;
+  advancement: PcBuild["advancement"];
+}
+export interface PcPartyLevels { party: PcPartyLevelRow[] }
+/** Each entry raises the character's granted level to `toLevel` (1 to 20) when it is higher. */
+export interface PcPartyLevelGrant { grants: { entityId: number; toLevel: number }[] }

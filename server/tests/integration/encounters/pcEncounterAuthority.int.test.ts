@@ -143,7 +143,7 @@ test("rest refreshes staged carry in the applied events, then damage and slot sp
   const f = await fixture();
   const initial = await f.read();
   const wizard = "wizard" as PcClassId;
-  await asToken(f.http.put(f.path(f.home.id, "/build")), f.owner.token)
+  await asToken(f.http.put(f.path(f.home.id, "/build")), f.gm.token)
     .send({ expectedRevision: 0, build: { ...initial.build, startingClassId: wizard,
       classes: [{ id: wizard, origin: { name: "Wizard" }, level: 3, hitDie: 6 }] } }).expect(200);
   await f.command({ kind: "setHp", hp: 12, expected: (await f.read()).revisions }).expect(200);

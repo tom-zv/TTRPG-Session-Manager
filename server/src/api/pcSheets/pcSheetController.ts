@@ -2,7 +2,7 @@ import type { NextFunction, Request, Response } from "express";
 import { ValidationError } from "src/api/HttpErrors.js";
 import type { AuthRequest } from "src/middleware/userAuth.js";
 import { parseId } from "src/api/requestParams.js";
-import { validatePcBuildSave, validatePcSheetCommand } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
+import { validatePcBuildSave, validatePcPartyLevelGrant, validatePcSheetCommand } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import { notifyEntityTemplateUpdated } from "src/socket/namespaces/encounters/encounterBroadcasts.js";
 import { parseEntityId } from "../requestParams.js";
 import pcSheetService from "./pcSheetService.js";
@@ -60,4 +60,26 @@ async function runPcSheetCommand(req: Request, res: Response, next: NextFunction
   }
 }
 
-export default { getPcSheet, savePcBuild, runPcSheetCommand };
+/** GET /api/dnd5e/party-levels?campaignId=: the party's levels (GM). */
+async function getPartyLevels(req: Request, res: Response, next: NextFunction) {
+  try {
+    const campaignId = parseId(req.query.campaignId, "campaign ID");
+    res.status(200).json(await pcSheetService.getPartyLevels((req as AuthRequest).userSession!.userDb, campaignId));
+  } catch (error) {
+    next(error);
+  }
+}
+
+/** POST /api/dnd5e/party-levels?campaignId=: body PcPartyLevelGrant; answers the party's levels (GM). */
+async function grantPartyLevels(req: Request, res: Response, next: NextFunction) {
+  try {
+    const campaignId = parseId(req.query.campaignId, "campaign ID");
+    const grant = validatePcPartyLevelGrant(req.body);
+    if (!grant.ok) throw new ValidationError("Invalid party level grant.", grant.issues);
+    res.status(200).json(await pcSheetService.grantPartyLevels((req as AuthRequest).userSession!.userDb, campaignId, grant.value));
+  } catch (error) {
+    next(error);
+  }
+}
+
+export default { getPartyLevels, grantPartyLevels, getPcSheet, savePcBuild, runPcSheetCommand };

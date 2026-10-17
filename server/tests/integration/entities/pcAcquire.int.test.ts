@@ -27,7 +27,8 @@ async function setup() {
 
   const url = (path = '') => `/api/dnd5e/entities/${id}/pc-sheet${path}?campaignId=${campaign.id}`;
   const read = async (token = owner.token) => (await asToken(http.get(url()), token).expect(200)).body as PcSheet;
-  const save = (body: object, token = owner.token) => asToken(http.put(url('/build')), token).send(body);
+  // The GM saves: these cases level the character beyond what a player may take without a grant.
+  const save = (body: object, token = gm.token) => asToken(http.put(url('/build')), token).send(body);
   const command = (body: object, token = owner.token) => asToken(http.post(url('/commands')), token).send(body);
   const stored = async () => {
     const [rows] = await dnd5ePool.execute<RowDataPacket[]>('SELECT build, build_revision FROM dnd5e.pc_sheets WHERE entity_id = ?', [id]);

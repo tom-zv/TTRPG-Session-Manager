@@ -1,6 +1,6 @@
 import type {
   PcAbility, PcAcquireRequest, PcAttack, PcBuild, PcBuildSave, PcCastingPayment, PcClass, PcCondition, PcFeatureChoice, PcFeatureChoiceSelection, PcFeature,
-  PcLevelRecord, PcModifierInput, PcOffPathNote, PcOrigin, PcOriginScores, PcPoolDefinition, PcRecoveryRule, PcRest, PcSheetCommand, PcSheetCommandKind,
+  PcLevelRecord, PcModifierInput, PcOffPathNote, PcPartyLevelGrant, PcOrigin, PcOriginScores, PcPoolDefinition, PcRecoveryRule, PcRest, PcSheetCommand, PcSheetCommandKind,
   PcSpell, PcSpellSource,
 } from "shared/DTO/pcSheets/types.js";
 import type { PcCatalogResource, PcCatalogSpellcasting, PcPactSlots } from "shared/DTO/pcCatalog/types.js";
@@ -383,4 +383,12 @@ export function validatePcSheetCommand(value: unknown): WriteValidation<PcSheetC
   for (const domain of expectedPcCommandDomains(kind)) revisions[domain] = revision;
   const invalid = fields(value, "", { kind: choices(kind), expected: object(revisions), ...commandFields[kind] });
   return invalid ? { ok: false, issues: [invalid] } : { ok: true, value: value as unknown as PcSheetCommand };
+}
+
+/** Decode a party level grant: whole-number entity IDs and target levels 1 to 20. */
+export function validatePcPartyLevelGrant(value: unknown): WriteValidation<PcPartyLevelGrant> {
+  const invalid = fields(value, "", {
+    grants: list(object({ entityId: integer(1, Number.MAX_SAFE_INTEGER), toLevel: integer(1, PC_LIMITS.level) }), PC_LIMITS.entries, 1),
+  });
+  return invalid ? { ok: false, issues: [invalid] } : { ok: true, value: value as PcPartyLevelGrant };
 }

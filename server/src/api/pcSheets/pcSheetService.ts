@@ -5,19 +5,20 @@ import type { PoolConnection } from "mysql2/promise";
 import { dnd5ePool, withReadSnapshot, withTransaction } from "src/db.js";
 import { ValidationError } from "src/api/HttpErrors.js";
 import type {
-  PcAcquireEntity, PcBuild, PcBuildSave, PcClassId, PcFeatureId, PcInventoryRow, PcSheet, PcSheetCommand,
+  PcAcquireEntity, PcBuild, PcBuildSave, PcClassId, PcFeatureId, PcInventoryRow, PcPartyLevelGrant, PcPartyLevels, PcSheet, PcSheetCommand,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import type { DnD5eIdentifiedInventory, DnD5eIdentifiedInventoryItem, DnD5eStoredInventoryItem } from "shared/domain/encounters/dnd5e/inventory.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
 import {
-  calculatePcSheet, initialPcPlayState, projectPcSheet, reconcilePcPlayState, validatePcBuild, PC_LIMITS,
+  calculatePcSheet, initialPcBuild, initialPcPlayState, projectPcSheet, reconcilePcPlayState, validatePcBuild, PC_LIMITS,
 } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { detachRemovedClasses, parsePcOriginRef, pcOriginAt } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { applyPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResources.js";
-import { reconcilePcLevels } from "shared/domain/encounters/dnd5e/pcLevels.js";
+import { pcAvailableLevel, pcTotalLevel, reconcilePcLevels } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { dnd5eEntityDbToDomain, dnd5eEntityToWriteDb } from "src/api/compendium/entities/dnd5e/dnd5eEntityTransformer.js";
 import { updateCoreEntity } from "../compendium/entities/entityModel.js";
+import campaignModel from "src/api/campaigns/campaignModel.js";
 import dnd5eModel from "../compendium/entities/dnd5e/dnd5eEntityModel.js";
 import {
   attachItemRules, newInventoryRowId, projectInventory, readInventory, storeLockedInventory,
@@ -79,6 +80,7 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
     if (locked.row.buildRevision >= PC_LIMITS.revision) {
       throw await conflict(connection, locked, viewer, "resource", "The revision limit has been reached.", "build");
     }
+    refuseUnavailableLevel(viewer, locked, save.build);
     const patch = save.entity ?? {};
     if (patch.hp !== undefined && patch.hp !== locked.entity.hp && locked.context.authority.kind !== "persistent") {
       throw await conflict(connection, locked, viewer, "liveAuthority", "Change maximum HP on the live encounter board.", "play");
@@ -92,6 +94,18 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
   }, "READ COMMITTED");
   if (changed) notifyPcSheetChanged(entityId);
   return sheet;
+}
+
+/**
+ * A player's save may not take the total level above what the stored build and play make
+ * available (the stored advancement counts). A GM's save is never refused here.
+ */
+function refuseUnavailableLevel(viewer: PcSheetViewer, locked: LockedSheet, requested: PcBuild): void {
+  if (viewer.isGm) return;
+  const stored = locked.row.build ?? initialPcBuild(dnd5eEntityDbToDomain(locked.entity));
+  const total = pcTotalLevel(requested);
+  if (total <= pcTotalLevel(stored) || total <= pcAvailableLevel(stored, locked.row.play ?? initialPcPlayState())) return;
+  throw new ValidationError("Invalid character build.", [{ path: "build.classes", message: "No level is available for this character yet." }]);
 }
 
 const acquireEntity = ({ abilityScores, speeds, senses }: PcAcquireEntity): PcAcquireEntity =>
@@ -311,7 +325,75 @@ async function runPcSheetCommand(user: SheetUser, campaignId: number, entityId: 
   return sheet;
 }
 
+// ─── Party levels ─────────────────────────────────────────────────────────────
+
+/** The campaign's party PCs with their levels, in name order. One read view for the sheet rows. */
+async function readPartyLevels(campaignId: number): Promise<PcPartyLevels> {
+  const members = await campaignModel.getParty(campaignId);
+  return withReadSnapshot(dnd5ePool, async connection => {
+    const party: PcPartyLevels["party"] = [];
+    for (const member of members) {
+      const row = await readPcSheetRow(connection, member.entity_id);
+      const entity = row.build ? null : await dnd5eModel.readEntity(connection, member.entity_id);
+      const build = row.build ?? (entity ? initialPcBuild(dnd5eEntityDbToDomain(entity)) : null);
+      if (!build) continue;
+      party.push({
+        entityId: member.entity_id,
+        name: member.name,
+        players: partyPlayers(member.controllers),
+        level: pcTotalLevel(build),
+        availableLevel: pcAvailableLevel(build, row.play ?? initialPcPlayState()),
+        advancement: build.advancement,
+      });
+    }
+    return { party };
+  });
+}
+
+function partyPlayers(controllers: unknown): string[] {
+  const parsed: unknown = typeof controllers === "string" ? JSON.parse(controllers) : controllers;
+  if (!Array.isArray(parsed)) return [];
+  return parsed
+    .flatMap((entry: { username?: unknown; member?: unknown }) => entry.member === true && typeof entry.username === "string" ? [entry.username] : [])
+    .sort((a, b) => a.localeCompare(b));
+}
+
+async function getPartyLevels(user: SheetUser, campaignId: number): Promise<PcPartyLevels> {
+  await viewerFor(user, campaignId);
+  return readPartyLevels(campaignId);
+}
+
+/**
+ * Raise each named character's granted level to `toLevel` when that is higher: one transaction per
+ * character, a signal after each commit that changed something. Every entity is checked against the
+ * party before anything is written. Sending the same grant again changes nothing.
+ */
+async function grantPartyLevels(user: SheetUser, campaignId: number, grant: PcPartyLevelGrant): Promise<PcPartyLevels> {
+  const viewer = await viewerFor(user, campaignId);
+  const party = new Set((await campaignModel.getParty(campaignId)).map(member => member.entity_id));
+  const outside = grant.grants.findIndex(entry => !party.has(entry.entityId));
+  if (outside >= 0) {
+    throw new ValidationError("Invalid party level grant.", [{ path: `grants.${outside}.entityId`, message: "Not a character in this party." }]);
+  }
+  for (const { entityId, toLevel } of grant.grants) {
+    const changed = await withTransaction(dnd5ePool, async connection => {
+      const locked = await lockSheet(connection, entityId, viewer, false);
+      const play = locked.row.play ?? initialPcPlayState();
+      if (play.grantedLevel !== undefined && play.grantedLevel >= toLevel) return false;
+      if (locked.row.playRevision >= PC_LIMITS.revision) {
+        throw await conflict(connection, locked, viewer, "resource", "The revision limit has been reached.", "play");
+      }
+      await storePcPlay(connection, entityId, { ...play, grantedLevel: toLevel }, { play: locked.row.playRevision + 1, carry: locked.row.carryRevision });
+      return true;
+    }, "READ COMMITTED");
+    if (changed) notifyPcSheetChanged(entityId);
+  }
+  return readPartyLevels(campaignId);
+}
+
 export default {
+  getPartyLevels,
+  grantPartyLevels,
   getPcSheet,
   savePcBuild,
   runPcSheetCommand,
