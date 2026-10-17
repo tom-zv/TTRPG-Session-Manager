@@ -38,6 +38,16 @@ const tree: NoteTreeDTO = {
 
 const KEEPS_RECOVERY_COPY = "Leave this note with unsaved changes? The draft stays recoverable in this browser until you restore or discard it.";
 const noteUrl = (path: string) => "/notes?" + new URLSearchParams({ note: path }).toString();
+/** The question asked before tabs with unsaved changes close or show another note. */
+const leaveQuestion = () => screen.queryByRole("dialog", { name: /^(Leave unsaved notes?|Discard unsaved changes)\?$/ });
+/** Answers the open leave question after checking its words. */
+async function answerLeave(button: "Cancel" | "Leave" | "Discard", text: string) {
+  await waitFor(() => expect(leaveQuestion()).not.toBeNull());
+  const question = leaveQuestion()!;
+  expect(question).toHaveTextContent(text);
+  fireEvent.click(within(question).getByRole("button", { name: button }));
+  expect(leaveQuestion()).toBeNull();
+}
 const noteDto = (path: string, content: string): NoteDTO => ({ path, content, hash: "fixture-hash" });
 const treeResponse = () => http.get("/api/notes/tree", () => json(tree));
 const reader = () => within(screen.getByRole("region", { name: "Selected note" }));
@@ -364,55 +374,50 @@ test("After going to another page and back, the page shows the same note.", asyn
 
 test("Ctrl-click opens another tab, and switching tabs preserves the dirty draft until its close is accepted.", async () => {
   const user = userEvent.setup();
-  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
-  try {
-    server.use(
-      treeResponse(),
-      http.get("/api/notes/note", ({ request }) => {
-        const path = new URL(request.url).searchParams.get("path")!;
-        return json(noteDto(path, path === overview ? "Original." : "The primer."));
-      }),
-    );
-    renderNotes(noteUrl(overview));
+  server.use(
+    treeResponse(),
+    http.get("/api/notes/note", ({ request }) => {
+      const path = new URL(request.url).searchParams.get("path")!;
+      return json(noteDto(path, path === overview ? "Original." : "The primer."));
+    }),
+  );
+  renderNotes(noteUrl(overview));
 
-    const edit = await screen.findByRole("button", { name: "Edit" });
-    await waitFor(() => expect(edit).toBeEnabled());
-    await user.click(edit);
-    await user.type(screen.getByRole("textbox", { name: "Note text" }), " My draft.");
+  const edit = await screen.findByRole("button", { name: "Edit" });
+  await waitFor(() => expect(edit).toBeEnabled());
+  await user.click(edit);
+  await user.type(screen.getByRole("textbox", { name: "Note text" }), " My draft.");
 
-    const explorer = within(screen.getByRole("region", { name: "Vault notes" }));
-    await user.keyboard("{Control>}");
-    await user.click(explorer.getByRole("button", { name: "Atlas Primer" }));
-    await user.keyboard("{/Control}");
-    expect(await reader().findByText("The primer.")).toBeVisible();
-    expect(currentUrl()).toBe(noteUrl("Atlas Primer.md"));
-    expect(screen.queryByRole("textbox", { name: "Note text" })).toBeNull();
-    const overviewTab = screen.getByRole("tab", { name: "Overview" });
-    expect(overviewTab).toHaveAttribute("data-dirty", "true");
-    expect(confirm).not.toHaveBeenCalled();
+  const explorer = within(screen.getByRole("region", { name: "Vault notes" }));
+  await user.keyboard("{Control>}");
+  await user.click(explorer.getByRole("button", { name: "Atlas Primer" }));
+  await user.keyboard("{/Control}");
+  expect(await reader().findByText("The primer.")).toBeVisible();
+  expect(currentUrl()).toBe(noteUrl("Atlas Primer.md"));
+  expect(screen.queryByRole("textbox", { name: "Note text" })).toBeNull();
+  const overviewTab = screen.getByRole("tab", { name: "Overview" });
+  expect(overviewTab).toHaveAttribute("data-dirty", "true");
+  expect(leaveQuestion()).toBeNull();
 
-    expect(fireEvent(window, new Event("beforeunload", { cancelable: true }))).toBe(false);
-    await user.click(overviewTab);
-    expect(screen.getByRole("textbox", { name: "Note text" })).toHaveValue("Original. My draft.");
+  expect(fireEvent(window, new Event("beforeunload", { cancelable: true }))).toBe(false);
+  await user.click(overviewTab);
+  expect(screen.getByRole("textbox", { name: "Note text" })).toHaveValue("Original. My draft.");
 
-    const close = screen.getByRole("button", { name: "Close Overview" });
-    await user.click(close);
-    // Closing keeps a local recovery copy, unlike Discard, and the question says so.
-    expect(confirm).toHaveBeenCalledWith(KEEPS_RECOVERY_COPY);
-    expect(overviewTab).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByRole("textbox", { name: "Note text" })).toHaveValue("Original. My draft.");
-    expect(screen.queryByRole("region", { name: "Recoverable drafts" })).toBeNull();
+  const close = screen.getByRole("button", { name: "Close Overview" });
+  await user.click(close);
+  // Closing keeps a local recovery copy, unlike Discard, and the question says so.
+  await answerLeave("Cancel", KEEPS_RECOVERY_COPY);
+  expect(overviewTab).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByRole("textbox", { name: "Note text" })).toHaveValue("Original. My draft.");
+  expect(screen.queryByRole("region", { name: "Recoverable drafts" })).toBeNull();
 
-    confirm.mockReturnValue(true);
-    await user.click(close);
-    expect(screen.queryByRole("tab", { name: "Overview" })).toBeNull();
-    expect(screen.getByRole("tab", { name: "Atlas Primer" })).toHaveAttribute("aria-selected", "true");
-    expect(fireEvent(window, new Event("beforeunload", { cancelable: true }))).toBe(true);
-    const kept = within(screen.getByRole("region", { name: "Recoverable drafts" })).getByRole("listitem", { name: overview });
-    expect(within(kept).getByRole("button", { name: "Restore" })).toBeVisible();
-  } finally {
-    confirm.mockRestore();
-  }
+  await user.click(close);
+  await answerLeave("Leave", KEEPS_RECOVERY_COPY);
+  expect(screen.queryByRole("tab", { name: "Overview" })).toBeNull();
+  expect(screen.getByRole("tab", { name: "Atlas Primer" })).toHaveAttribute("aria-selected", "true");
+  expect(fireEvent(window, new Event("beforeunload", { cancelable: true }))).toBe(true);
+  const kept = within(screen.getByRole("region", { name: "Recoverable drafts" })).getByRole("listitem", { name: overview });
+  expect(within(kept).getByRole("button", { name: "Restore" })).toBeVisible();
 });
 
 test("Back and Forward follow the selected tab, and opening another note clears only its Forward history.", async () => {
@@ -466,30 +471,26 @@ test("Mouse Back and Forward use tab history only while Notes is active.", async
 });
 
 test("Cancelling Back keeps the unsaved draft and leaves the tab history available.", async () => {
-  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
-  try {
-    await renderDragWorkspace();
-    fireEvent.click(vault().getByRole("button", { name: "Atlas Primer" }));
-    const edit = pane(1).getByRole("button", { name: "Edit" });
-    await waitFor(() => expect(edit).toBeEnabled());
-    fireEvent.click(edit);
-    fireEvent.change(pane(1).getByRole("textbox", { name: "Note text" }), { target: { value: "Unsaved draft" } });
+  await renderDragWorkspace();
+  fireEvent.click(vault().getByRole("button", { name: "Atlas Primer" }));
+  const edit = pane(1).getByRole("button", { name: "Edit" });
+  await waitFor(() => expect(edit).toBeEnabled());
+  fireEvent.click(edit);
+  fireEvent.change(pane(1).getByRole("textbox", { name: "Note text" }), { target: { value: "Unsaved draft" } });
 
-    const back = pane(1).getByRole("button", { name: "Back" });
-    fireEvent.click(back);
-    expect(currentUrl()).toBe(noteUrl("Atlas Primer.md"));
-    expect(pane(1).getByRole("textbox", { name: "Note text" })).toHaveValue("Unsaved draft");
-    expect(back).toBeEnabled();
-    expect(pane(1).getByRole("button", { name: "Forward" })).toBeDisabled();
+  const back = pane(1).getByRole("button", { name: "Back" });
+  fireEvent.click(back);
+  await answerLeave("Cancel", KEEPS_RECOVERY_COPY);
+  expect(currentUrl()).toBe(noteUrl("Atlas Primer.md"));
+  expect(pane(1).getByRole("textbox", { name: "Note text" })).toHaveValue("Unsaved draft");
+  expect(back).toBeEnabled();
+  expect(pane(1).getByRole("button", { name: "Forward" })).toBeDisabled();
 
-    confirm.mockReturnValue(true);
-    fireEvent.click(back);
-    expect(currentUrl()).toBe(noteUrl(overview));
-    expect(await pane(1).findByText("Text of Overview.md")).toBeVisible();
-    expect(pane(1).getByRole("button", { name: "Forward" })).toBeEnabled();
-  } finally {
-    confirm.mockRestore();
-  }
+  fireEvent.click(back);
+  await answerLeave("Leave", KEEPS_RECOVERY_COPY);
+  expect(currentUrl()).toBe(noteUrl(overview));
+  expect(await pane(1).findByText("Text of Overview.md")).toBeVisible();
+  expect(pane(1).getByRole("button", { name: "Forward" })).toBeEnabled();
 });
 
 test("The Columns preference applies to already-open tabs and survives reopening Notes.", async () => {
@@ -769,76 +770,72 @@ test("Typing in one pane updates its draft without rendering the other notes on 
 test.each(["tab bar", "pane edge"])("Moving a dirty tab to another pane's %s keeps its draft and original save hash.", async dropTarget => {
   installLayoutApis();
   installMatchMedia(1280);
-  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
   const original = noteDto(overview, "Original text from disk.");
   const updated = { ...original, content: "Newer text on disk.", hash: "newer-hash" };
   const writes: { path: string | null; ifMatch: string | null; body: string }[] = [];
-  try {
-    server.use(
-      treeResponse(),
-      http.get("/api/notes/note", ({ request }) => {
-        const path = new URL(request.url).searchParams.get("path")!;
-        return json(path === overview ? original : noteDto(path, "Another note."));
-      }),
-      http.put("/api/notes/note", async ({ request }) => {
-        writes.push({
-          path: new URL(request.url).searchParams.get("path"),
-          ifMatch: request.headers.get("If-Match"),
-          body: await request.text(),
-        });
-        return apiError(412, "Note changed");
-      }),
-    );
-    const { queryClient } = renderNotes(noteUrl(overview));
-    const edit = await screen.findByRole("button", { name: "Edit" });
-    await waitFor(() => expect(edit).toBeEnabled());
-    fireEvent.click(edit);
-    const draft = "Original text from disk. My unsaved changes.";
-    fireEvent.change(pane(1).getByRole("textbox", { name: "Note text" }), { target: { value: draft } });
-    fireEvent.click(pane(1).getByRole("button", { name: "Split pane right" }));
-    fireEvent.click(vault().getByRole("button", { name: "Atlas Primer" }));
-    expect(await pane(2).findByText("Another note.")).toBeVisible();
-    const field = pane(1).getByRole<HTMLTextAreaElement>("textbox", { name: "Note text" });
-    act(() => field.focus());
-    expect(field).toHaveValue(draft);
-    expect(currentUrl()).toBe(noteUrl(overview));
+  server.use(
+    treeResponse(),
+    http.get("/api/notes/note", ({ request }) => {
+      const path = new URL(request.url).searchParams.get("path")!;
+      return json(path === overview ? original : noteDto(path, "Another note."));
+    }),
+    http.put("/api/notes/note", async ({ request }) => {
+      writes.push({
+        path: new URL(request.url).searchParams.get("path"),
+        ifMatch: request.headers.get("If-Match"),
+        body: await request.text(),
+      });
+      return apiError(412, "Note changed");
+    }),
+  );
+  const { queryClient } = renderNotes(noteUrl(overview));
+  const edit = await screen.findByRole("button", { name: "Edit" });
+  await waitFor(() => expect(edit).toBeEnabled());
+  fireEvent.click(edit);
+  const draft = "Original text from disk. My unsaved changes.";
+  fireEvent.change(pane(1).getByRole("textbox", { name: "Note text" }), { target: { value: draft } });
+  fireEvent.click(pane(1).getByRole("button", { name: "Split pane right" }));
+  fireEvent.click(vault().getByRole("button", { name: "Atlas Primer" }));
+  expect(await pane(2).findByText("Another note.")).toBeVisible();
+  const field = pane(1).getByRole<HTMLTextAreaElement>("textbox", { name: "Note text" });
+  act(() => field.focus());
+  expect(field).toHaveValue(draft);
+  expect(currentUrl()).toBe(noteUrl(overview));
 
-    fireEvent.click(pane(1).getByRole("button", { name: "New tab" }));
-    fireEvent.click(pane(1).getByRole("tab", { name: "Overview" }));
-    act(() => field.focus());
-    expect(field).toHaveFocus();
-    field.setSelectionRange(2, 8);
-    field.scrollTop = 42;
-    fireEvent.scroll(field);
-    act(() => { queryClient.setQueryData(NOTE_KEYS.note(overview), updated); });
+  fireEvent.click(pane(1).getByRole("button", { name: "New tab" }));
+  fireEvent.click(pane(1).getByRole("tab", { name: "Overview" }));
+  act(() => field.focus());
+  expect(field).toHaveFocus();
+  field.setSelectionRange(2, 8);
+  field.scrollTop = 42;
+  fireEvent.scroll(field);
+  act(() => { queryClient.setQueryData(NOTE_KEYS.note(overview), updated); });
 
-    const source = pane(1).getByRole("tab", { name: "Overview" });
-    const tabId = source.id;
-    const dataTransfer = startDrag(source);
-    const splits = dropTarget === "pane edge";
-    const target = splits ? paneRegion(2) : pane(2).getByRole("tablist");
-    stubDropRect(paneRegion(2), 600, 400);
-    dragAt("dragOver", target, dataTransfer, 960);
-    dragAt("drop", target, dataTransfer, 960);
+  const source = pane(1).getByRole("tab", { name: "Overview" });
+  const tabId = source.id;
+  const dataTransfer = startDrag(source);
+  const splits = dropTarget === "pane edge";
+  const target = splits ? paneRegion(2) : pane(2).getByRole("tablist");
+  stubDropRect(paneRegion(2), 600, 400);
+  dragAt("dragOver", target, dataTransfer, 960);
+  dragAt("drop", target, dataTransfer, 960);
 
-    expect(confirm).not.toHaveBeenCalled();
-    expect(pane(1).queryByRole("tab", { name: "Overview" })).toBeNull();
-    const destination = splits ? 3 : 2;
-    expect(pane(destination).getByRole("tab", { name: "Overview", selected: true })).toHaveAttribute("id", tabId);
-    const moved = pane(destination).getByRole<HTMLTextAreaElement>("textbox", { name: "Note text" });
-    expect(moved).toHaveValue(draft);
-    expect([moved.selectionStart, moved.selectionEnd, moved.scrollTop]).toEqual([2, 8, 42]);
-    expect(moved).not.toHaveFocus();
-    fireEvent.click(pane(1).getByRole("button", { name: "Close pane" }));
-    expect(screen.getAllByRole("tablist")).toHaveLength(destination - 1);
-    const remaining = pane(destination - 1).getByRole("textbox", { name: "Note text" });
-    expect(remaining).toHaveValue(draft);
-    fireEvent.keyDown(remaining, { key: "s", ctrlKey: true });
-    expect(await screen.findByText("This note changed on disk. Your changes were not saved.")).toBeVisible();
-    expect(writes).toEqual([{ path: overview, ifMatch: '"fixture-hash"', body: draft }]);
-  } finally {
-    confirm.mockRestore();
-  }
+  expect(leaveQuestion()).toBeNull();
+  expect(pane(1).queryByRole("tab", { name: "Overview" })).toBeNull();
+  const destination = splits ? 3 : 2;
+  expect(pane(destination).getByRole("tab", { name: "Overview", selected: true })).toHaveAttribute("id", tabId);
+  const moved = pane(destination).getByRole<HTMLTextAreaElement>("textbox", { name: "Note text" });
+  expect(moved).toHaveValue(draft);
+  expect([moved.selectionStart, moved.selectionEnd, moved.scrollTop]).toEqual([2, 8, 42]);
+  expect(moved).not.toHaveFocus();
+  fireEvent.click(pane(1).getByRole("button", { name: "Close pane" }));
+  expect(screen.getAllByRole("tablist")).toHaveLength(destination - 1);
+  const remaining = pane(destination - 1).getByRole("textbox", { name: "Note text" });
+  expect(remaining).toHaveValue(draft);
+  fireEvent.keyDown(remaining, { key: "s", ctrlKey: true });
+  expect(await screen.findByText("This note changed on disk. Your changes were not saved.")).toBeVisible();
+  expect(leaveQuestion()).toBeNull();
+  expect(writes).toEqual([{ path: overview, ifMatch: '"fixture-hash"', body: draft }]);
 });
 
 test("Moving a tab keeps an unsaved action marker and its closed outline.", async () => {
@@ -1017,27 +1014,45 @@ test("A refused name stays in the field to correct, the corrected note opens in 
 
 test("Declining to replace a dirty tab after creating keeps the draft and still lists the new note.", async () => {
   const user = userEvent.setup();
-  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
-  try {
-    const vaultState = creatableVault();
-    renderNotes(noteUrl(overview));
-    const edit = await screen.findByRole("button", { name: "Edit" });
-    await waitFor(() => expect(edit).toBeEnabled());
-    await user.click(edit);
-    await user.type(screen.getByRole("textbox", { name: "Note text" }), " My draft.");
+  const vaultState = creatableVault();
+  renderNotes(noteUrl(overview));
+  const edit = await screen.findByRole("button", { name: "Edit" });
+  await waitFor(() => expect(edit).toBeEnabled());
+  await user.click(edit);
+  await user.type(screen.getByRole("textbox", { name: "Note text" }), " My draft.");
 
-    await user.click(vault().getByRole("button", { name: "New note…" }));
-    await user.type(newNoteForm().getByRole("textbox", { name: "Name" }), "Later");
-    await user.click(newNoteForm().getByRole("button", { name: "Create" }));
+  await user.click(vault().getByRole("button", { name: "New note…" }));
+  await user.type(newNoteForm().getByRole("textbox", { name: "Name" }), "Later");
+  await user.click(newNoteForm().getByRole("button", { name: "Create" }));
 
-    expect(await vault().findByRole("button", { name: "Later" })).toBeVisible();
-    expect(confirm).toHaveBeenCalledWith(KEEPS_RECOVERY_COPY);
-    expect(vaultState.created).toEqual(["Later.md"]);
-    expect(currentUrl()).toBe(noteUrl(overview));
-    expect(screen.getByRole("textbox", { name: "Note text" })).toHaveValue("Original. My draft.");
-  } finally {
-    confirm.mockRestore();
-  }
+  await answerLeave("Cancel", KEEPS_RECOVERY_COPY);
+  expect(await vault().findByRole("button", { name: "Later" })).toBeVisible();
+  expect(vaultState.created).toEqual(["Later.md"]);
+  expect(currentUrl()).toBe(noteUrl(overview));
+  expect(screen.getByRole("textbox", { name: "Note text" })).toHaveValue("Original. My draft.");
+  expect(screen.getAllByRole("tab")).toHaveLength(1);
+});
+
+test("Leaving a dirty tab after creating opens the new note ready to type, and keeps the draft recoverable.", async () => {
+  const user = userEvent.setup();
+  const vaultState = creatableVault();
+  renderNotes(noteUrl(overview));
+  const edit = await screen.findByRole("button", { name: "Edit" });
+  await waitFor(() => expect(edit).toBeEnabled());
+  await user.click(edit);
+  await user.type(screen.getByRole("textbox", { name: "Note text" }), " My draft.");
+
+  await user.click(vault().getByRole("button", { name: "New note…" }));
+  await user.type(newNoteForm().getByRole("textbox", { name: "Name" }), "Later");
+  await user.click(newNoteForm().getByRole("button", { name: "Create" }));
+  await answerLeave("Leave", KEEPS_RECOVERY_COPY);
+
+  expect(vaultState.created).toEqual(["Later.md"]);
+  expect(currentUrl()).toBe(noteUrl("Later.md"));
+  const editor = await screen.findByRole("textbox", { name: "Note text" });
+  expect(editor).toHaveValue("");
+  await waitFor(() => expect(editor).toHaveFocus());
+  expect(within(await screen.findByRole("region", { name: "Recoverable drafts" })).getByRole("listitem", { name: overview })).toBeVisible();
 });
 
 const longPath = "Prep/Finals.md";
@@ -1208,7 +1223,6 @@ test("Escape leaves Find and returns focus to its button.", async () => {
 
 test("Declining to replace a dirty tab for a search hit stays in that tab with its text untouched.", async () => {
   const user = userEvent.setup();
-  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
   const { revealed, restore } = watchReveals();
   try {
     searchableVault({
@@ -1225,14 +1239,22 @@ test("Declining to replace a dirty tab for a search hit stays in that tab with i
     await findPanel().findByRole("option", { name: /Finals/ });
     await user.keyboard("{Enter}");
 
-    expect(confirm).toHaveBeenCalledWith(KEEPS_RECOVERY_COPY);
+    await answerLeave("Cancel", KEEPS_RECOVERY_COPY);
     expect(currentUrl()).toBe(noteUrl(overview));
     expect(screen.getByRole("textbox", { name: "Note text" })).toHaveValue("Original. My draft.");
     expect(pane(1).getAllByRole("tab")).toHaveLength(1);
     expect(revealed).toHaveLength(0);
+
+    // Asked again and left: the hit's passage is revealed in the note that replaced the draft.
+    await user.click(findPanel().getByRole("combobox", { name: "Find in notes" }));
+    await findPanel().findByRole("option", { name: /Finals/ });
+    await user.keyboard("{Enter}");
+    await answerLeave("Leave", KEEPS_RECOVERY_COPY);
+    expect(currentUrl()).toBe(noteUrl(longPath));
+    await waitFor(() => expect(revealed).toHaveLength(1));
+    expect(revealed[0]).toHaveTextContent("The referee whistles twice.");
   } finally {
     restore();
-    confirm.mockRestore();
   }
 });
 
@@ -1416,7 +1438,6 @@ describe("Draft recovery", () => {
     const vaultState = recoveryVault({ [overview]: "Overview." });
     seedDraft(finals, "Finals, never saved.", { updatedAt: Date.UTC(2026, 11, 2) });
     seedDraft(overview, "Overview, kept for later.", { saved: "Overview.", updatedAt: Date.UTC(2026, 11, 1) });
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     renderNotes("/notes");
 
     const gone = await recoveryEntry(finals);
@@ -1434,7 +1455,7 @@ describe("Draft recovery", () => {
 
     // Closing the tab keeps the draft, which the question says; Discard is the destructive choice.
     await user.click(screen.getByRole("button", { name: "Close Finals" }));
-    expect(confirm).toHaveBeenLastCalledWith(KEEPS_RECOVERY_COPY);
+    await answerLeave("Leave", KEEPS_RECOVERY_COPY);
     const listedAgain = await recoveryEntry(finals);
     await user.click(within(listedAgain).getByRole("button", { name: "Discard" }));
     const question = await screen.findByRole("dialog", { name: "Discard recovered draft?" });
@@ -1880,14 +1901,13 @@ describe("Draft recovery", () => {
   test("Undoing back to the saved text and closing the tab at once leaves no obsolete copy.", async () => {
     const user = userEvent.setup();
     recoveryVault({ [finals]: "Before." });
-    const confirm = vi.spyOn(window, "confirm");
     renderNotes(noteUrl(finals));
     const text = await startEditing(user);
     await user.type(text, " obsolete", { initialSelectionStart: 7, initialSelectionEnd: 7 });
     await waitFor(() => expect(stored()).toMatchObject([{ draft: "Before. obsolete" }]));
     fireEvent.change(text, { target: { value: "Before." } });
     fireEvent.click(screen.getByRole("button", { name: "Close Finals" }));
-    expect(confirm).not.toHaveBeenCalled();
+    expect(leaveQuestion()).toBeNull();
     expect(stored()).toEqual([]);
     hidePage();
     expect(stored()).toEqual([]);
@@ -2019,7 +2039,6 @@ describe("Draft recovery", () => {
       if (key.startsWith("ttrpg:notes:draft:")) throw new DOMException("Storage is full", "QuotaExceededError");
       setItem.call(this, key, value);
     });
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     renderNotes(noteUrl(finals));
     const text = await startEditing(user);
     await user.type(text, " Mine.", { initialSelectionStart: 7, initialSelectionEnd: 7 });
@@ -2028,7 +2047,9 @@ describe("Draft recovery", () => {
     expect(within(recoveryRegion()!).getByText(/could not be kept for recovery: browser storage is full/)).toBeVisible();
     expect(text).toHaveValue("Before. Mine.");
     await user.click(screen.getByRole("button", { name: "Close Finals" }));
-    expect(confirm).toHaveBeenLastCalledWith(
+    expect(screen.getByRole("dialog", { name: "Discard unsaved changes?" })).toBeVisible();
+    await answerLeave(
+      "Cancel",
       "Discard your unsaved changes to this note? A recovery copy could not be kept in this browser, so the changes will be lost.",
     );
     expect(text).toHaveValue("Before. Mine.");

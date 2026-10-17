@@ -1,6 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import { BrowserRouter, useLocation, useNavigate } from "react-router-dom";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 import { renderHookWithProviders } from "src/test/render.js";
 import { getActiveNotePath } from "../services/workspaceState.js";
 import type { LeaveProtection } from "./useDraftRecovery.js";
@@ -10,15 +10,11 @@ const noteUrl = (path: string) => "/notes?" + new URLSearchParams({ note: path }
 
 let dirty = new Set<string>();
 let describeLeave: ((tabIds: string[]) => LeaveProtection) | undefined;
-const confirmSpy = vi.spyOn(window, "confirm");
 
 beforeEach(() => {
   dirty = new Set();
   describeLeave = undefined;
-  confirmSpy.mockReset().mockReturnValue(true);
 });
-
-afterEach(() => confirmSpy.mockReset());
 
 function renderWorkspace(route = "/notes") {
   return renderHookWithProviders(
@@ -35,6 +31,14 @@ const url = (result: { current: { location: { pathname: string; search: string }
   result.current.location.pathname + result.current.location.search;
 const tabs = (result: { current: { workspace: ReturnType<typeof useNotesWorkspace> } }, pane = 0) =>
   result.current.workspace.state.panes[pane]!.tabs.map(t => t.path);
+type Rendered = ReturnType<typeof renderWorkspace>["result"];
+const question = (result: Rendered) => result.current.workspace.leaveQuestion;
+/** The GM's answer to the open leave question. */
+const answer = (result: Rendered, yes: boolean) => act(() => {
+  const asked = result.current.workspace.leaveQuestion!;
+  if (yes) asked.onConfirm();
+  else asked.onCancel();
+});
 const activeTabId = (result: { current: { workspace: ReturnType<typeof useNotesWorkspace> } }) => {
   const pane = result.current.workspace.state.panes.find(p => p.id === result.current.workspace.state.activePaneId)!;
   return pane.activeTabId!;
@@ -108,7 +112,7 @@ test("A bare Notes address leaves a blank tab active, and closing it never asks 
   expect(result.current.workspace.activePath).toBeNull();
 
   act(() => result.current.workspace.closeTab("pane-1", activeTabId(result)));
-  expect(confirmSpy).not.toHaveBeenCalled();
+  expect(question(result)).toBeNull();
   expect(tabs(result)).toEqual(["A.md"]);
   expect(url(result)).toBe(noteUrl("A.md"));
 });
@@ -133,7 +137,6 @@ test("Pane activation replaces the current entry while an explicit note open sti
   const [first, second] = result.current.workspace.state.panes;
   act(() => result.current.workspace.openNote("B.md"));
   dirty.add(activeTabId(result));
-  confirmSpy.mockReturnValue(false);
   rerender();
 
   act(() => result.current.workspace.activatePane(first!.id));
@@ -155,7 +158,7 @@ test("Pane activation replaces the current entry while an explicit note open sti
   expect(url(result)).toBe(noteUrl("A.md"));
   expect(result.current.workspace.state.activePaneId).toBe(first!.id);
   expect(tabs(result, 1)).toEqual(["B.md"]);
-  expect(confirmSpy).not.toHaveBeenCalled();
+  expect(question(result)).toBeNull();
 
   act(() => result.current.navigate(1));
   expect(url(result)).toBe(noteUrl("B.md"));
@@ -172,7 +175,7 @@ test("Back and Forward show a note that is already open in the active pane witho
   act(() => result.current.navigate(-1));
   expect(result.current.workspace.activePath).toBe("A.md");
   expect(tabs(result)).toEqual(["A.md", "B.md"]);
-  expect(confirmSpy).not.toHaveBeenCalled();
+  expect(question(result)).toBeNull();
 });
 
 test("Back to a note that is not open replaces the active tab, and asks first when that tab has a draft.", () => {
@@ -184,14 +187,13 @@ test("Back to a note that is not open replaces the active tab, and asks first wh
   dirty = new Set([activeTabId(result)]);
   rerender();
 
-  confirmSpy.mockReturnValue(false);
   act(() => result.current.navigate(noteUrl("D.md")));
-  expect(confirmSpy).toHaveBeenCalledWith("Discard your unsaved changes to this note?");
+  expect(question(result)?.message).toBe("Discard your unsaved changes to this note?");
+  answer(result, false);
   expect(tabs(result)).toEqual(["C.md"]);
   expect(url(result)).toBe(noteUrl("C.md"));
 
-  confirmSpy.mockReturnValue(true);
-  act(() => result.current.navigate(noteUrl("D.md")));
+  leave(result, () => result.current.navigate(noteUrl("D.md")), true);
   expect(tabs(result)).toEqual(["D.md"]);
   expect(url(result)).toBe(noteUrl("D.md"));
 });
@@ -201,19 +203,17 @@ test("A plain open over a draft asks first and stays put when declined; a new ta
   dirty = new Set([activeTabId(result)]);
   rerender();
 
-  confirmSpy.mockReturnValue(false);
-  act(() => result.current.workspace.openNote("B.md"));
-  expect(confirmSpy).toHaveBeenCalledTimes(1);
+  leave(result, () => result.current.workspace.openNote("B.md"), false);
   expect(tabs(result)).toEqual(["A.md"]);
   expect(url(result)).toBe(noteUrl("A.md"));
 
   act(() => result.current.workspace.openNote("B.md", "new-tab"));
-  expect(confirmSpy).toHaveBeenCalledTimes(1);
+  expect(question(result)).toBeNull();
   expect(tabs(result)).toEqual(["A.md", "B.md"]);
 
-  confirmSpy.mockReturnValue(true);
+  // A note already open in the pane is selected, not replaced, so nothing is asked.
   act(() => result.current.workspace.openNote("A.md"));
-  expect(confirmSpy).toHaveBeenCalledTimes(1);
+  expect(question(result)).toBeNull();
   expect(result.current.workspace.activePath).toBe("A.md");
 });
 
@@ -224,20 +224,19 @@ test("Closing a dirty tab asks first and keeps the tab when declined.", () => {
   dirty = new Set([a!.id]);
   rerender();
 
-  confirmSpy.mockReturnValue(false);
   act(() => result.current.workspace.closeTab("pane-1", a!.id));
-  expect(confirmSpy).toHaveBeenCalledWith("Discard your unsaved changes to this note?");
+  expect(question(result)?.message).toBe("Discard your unsaved changes to this note?");
+  answer(result, false);
   expect(tabs(result)).toEqual(["A.md", "B.md"]);
 
-  confirmSpy.mockReturnValue(true);
-  act(() => result.current.workspace.closeTab("pane-1", a!.id));
+  leave(result, () => result.current.workspace.closeTab("pane-1", a!.id), true);
   expect(tabs(result)).toEqual(["B.md"]);
 });
 
 test("Closing a clean tab does not ask, and closing the last tab empties the address.", () => {
   const { result } = renderWorkspace(noteUrl("A.md"));
   act(() => result.current.workspace.closeTab("pane-1", activeTabId(result)));
-  expect(confirmSpy).not.toHaveBeenCalled();
+  expect(question(result)).toBeNull();
   expect(getActiveNotePath(result.current.workspace.state)).toBeNull();
   expect(url(result)).toBe("/notes");
 });
@@ -250,14 +249,12 @@ test("Closing a pane with drafts asks once for all of them and keeps the pane wh
   dirty = new Set(result.current.workspace.state.panes[1]!.tabs.map(t => t.id));
   rerender();
 
-  confirmSpy.mockReturnValue(false);
   act(() => result.current.workspace.closePane(paneId));
-  expect(confirmSpy).toHaveBeenCalledTimes(1);
-  expect(confirmSpy).toHaveBeenCalledWith("Discard your unsaved changes to 2 notes?");
+  expect(question(result)?.message).toBe("Discard your unsaved changes to 2 notes?");
+  answer(result, false);
   expect(result.current.workspace.state.panes).toHaveLength(2);
 
-  confirmSpy.mockReturnValue(true);
-  act(() => result.current.workspace.closePane(paneId));
+  leave(result, () => result.current.workspace.closePane(paneId), true);
   expect(result.current.workspace.state.panes).toHaveLength(1);
   expect(url(result)).toBe(noteUrl("A.md"));
 });
@@ -272,7 +269,7 @@ test("Moving a dirty tab to another pane does not ask, and keeps its id.", () =>
   rerender();
 
   act(() => result.current.workspace.moveTabToPane(first!.id, moving, second!.id));
-  expect(confirmSpy).not.toHaveBeenCalled();
+  expect(question(result)).toBeNull();
   expect(tabs(result, 1)).toEqual(["C.md", "A.md"]);
   expect(result.current.workspace.state.panes[1]!.tabs[1]!.id).toBe(moving);
   expect(url(result)).toBe(noteUrl("A.md"));
@@ -299,7 +296,7 @@ test("Going Back to the note address last seen before leaving Notes shows that n
   expect(url(result)).toBe(noteUrl("A.md"));
   expect(result.current.workspace.activePath).toBe("A.md");
   expect(tabs(result)).toEqual(["A.md", "B.md"]);
-  expect(confirmSpy).not.toHaveBeenCalled();
+  expect(question(result)).toBeNull();
 });
 
 test("An open and a pane activation in one event both apply.", () => {
@@ -309,7 +306,7 @@ test("An open and a pane activation in one event both apply.", () => {
   expect(result.current.workspace.state.activePaneId).toBe(second!.id);
 
   act(() => {
-    result.current.workspace.openNote("C.md", "new-tab", first!.id);
+    result.current.workspace.openNote("C.md", "new-tab", { paneId: first!.id });
     result.current.workspace.activatePane(first!.id);
   });
   expect(tabs(result, 0)).toEqual(["A.md", "C.md"]);
@@ -319,46 +316,237 @@ test("An open and a pane activation in one event both apply.", () => {
 });
 
 test("Leaving drafts says whether they stay recoverable, for exactly the tabs being left.", () => {
-  const leave = vi.fn<(tabIds: string[]) => LeaveProtection>().mockReturnValue("recoverable");
-  describeLeave = leave;
+  const describe = vi.fn<(tabIds: string[]) => LeaveProtection>().mockReturnValue("recoverable");
+  describeLeave = describe;
   const { result, rerender } = renderWorkspace(noteUrl("A.md"));
   act(() => result.current.workspace.openNote("B.md", "new-tab"));
   const [a, b] = result.current.workspace.state.panes[0]!.tabs;
   dirty = new Set([a!.id, b!.id]);
   rerender();
 
-  confirmSpy.mockReturnValue(false);
   act(() => result.current.workspace.closeTab("pane-1", a!.id));
-  expect(leave).toHaveBeenLastCalledWith([a!.id]);
-  expect(confirmSpy).toHaveBeenLastCalledWith(
+  expect(describe).toHaveBeenLastCalledWith([a!.id]);
+  expect(question(result)?.message).toBe(
     "Leave this note with unsaved changes? The draft stays recoverable in this browser until you restore or discard it.",
   );
+  answer(result, false);
 
   // A failed checkpoint means leaving loses the changes, and the question says that instead.
-  leave.mockReturnValue("unprotected");
+  describe.mockReturnValue("unprotected");
   act(() => result.current.workspace.openNote("C.md"));
-  expect(leave).toHaveBeenLastCalledWith([b!.id]);
-  expect(confirmSpy).toHaveBeenLastCalledWith(
+  expect(describe).toHaveBeenLastCalledWith([b!.id]);
+  expect(question(result)?.message).toBe(
     "Discard your unsaved changes to this note? A recovery copy could not be kept in this browser, so the changes will be lost.",
   );
+  answer(result, false);
   expect(tabs(result)).toEqual(["A.md", "B.md"]);
 
   act(() => result.current.navigate(noteUrl("D.md")));
-  expect(leave).toHaveBeenLastCalledWith([b!.id]);
-  expect(confirmSpy).toHaveBeenCalledTimes(3);
+  expect(describe).toHaveBeenLastCalledWith([b!.id]);
+  expect(describe).toHaveBeenCalledTimes(3);
+  answer(result, false);
   expect(url(result)).toBe(noteUrl("B.md"));
 
-  leave.mockReturnValue("recoverable");
+  describe.mockReturnValue("recoverable");
   act(() => result.current.workspace.splitWithNote("pane-1", "right", "E.md"));
   act(() => result.current.workspace.closePane("pane-1"));
-  expect(leave).toHaveBeenLastCalledWith([a!.id, b!.id]);
-  expect(confirmSpy).toHaveBeenLastCalledWith(
+  expect(describe).toHaveBeenLastCalledWith([a!.id, b!.id]);
+  expect(question(result)?.message).toBe(
     "Leave 2 notes with unsaved changes? Their drafts stay recoverable in this browser until you restore or discard them.",
   );
+  answer(result, false);
   expect(result.current.workspace.state.panes).toHaveLength(2);
 
   // Clean tabs never ask, so recovery is not consulted for them.
-  leave.mockClear();
+  describe.mockClear();
   act(() => result.current.workspace.closeTab(result.current.workspace.state.panes[1]!.id, activeTabId(result)));
-  expect(leave).not.toHaveBeenCalled();
+  expect(describe).not.toHaveBeenCalled();
+});
+
+
+/** Runs a leave request and gives the GM's answer to the question it asks. */
+function leave(result: Rendered, request: () => void, yes: boolean) {
+  act(request);
+  expect(question(result)).not.toBeNull();
+  answer(result, yes);
+}
+
+/** One tab with A, then B in its place (so Back has A), dirty; a second pane with C. */
+function draftOnB() {
+  const view = renderWorkspace(noteUrl("A.md"));
+  act(() => view.result.current.workspace.openNote("B.md"));
+  act(() => view.result.current.workspace.splitWithNote("pane-1", "right", "C.md"));
+  act(() => view.result.current.workspace.activatePane("pane-1"));
+  dirty = new Set([activeTabId(view.result)]);
+  view.rerender();
+  return view;
+}
+
+const leaveEntries: [string, (result: Rendered) => void, (result: Rendered) => void, (result: Rendered) => void][] = [
+  [
+    "a plain open",
+    result => result.current.workspace.openNote("D.md"),
+    result => {
+      expect(tabs(result)).toEqual(["D.md"]);
+      expect(url(result)).toBe(noteUrl("D.md"));
+    },
+    result => {
+      expect(tabs(result)).toEqual(["B.md"]);
+      expect(url(result)).toBe(noteUrl("B.md"));
+    },
+  ],
+  [
+    "the tab's Back",
+    result => result.current.workspace.navigateNoteHistory("pane-1", "back"),
+    result => {
+      expect(tabs(result)).toEqual(["A.md"]);
+      expect(url(result)).toBe(noteUrl("A.md"));
+    },
+    result => {
+      expect(tabs(result)).toEqual(["B.md"]);
+      expect(url(result)).toBe(noteUrl("B.md"));
+    },
+  ],
+  [
+    "closing the tab",
+    result => result.current.workspace.closeTab("pane-1", activeTabId(result)),
+    // Its pane had no other tab, so the pane goes with it.
+    result => expect(result.current.workspace.state.panes.map(p => p.tabs.map(t => t.path))).toEqual([["C.md"]]),
+    result => expect(tabs(result)).toEqual(["B.md"]),
+  ],
+  [
+    "closing the pane",
+    result => result.current.workspace.closePane("pane-1"),
+    result => {
+      expect(result.current.workspace.state.panes).toHaveLength(1);
+      expect(url(result)).toBe(noteUrl("C.md"));
+    },
+    result => {
+      expect(result.current.workspace.state.panes).toHaveLength(2);
+      expect(url(result)).toBe(noteUrl("B.md"));
+    },
+  ],
+  [
+    "a followed address",
+    result => result.current.navigate(noteUrl("D.md")),
+    result => {
+      expect(tabs(result)).toEqual(["D.md"]);
+      expect(url(result)).toBe(noteUrl("D.md"));
+    },
+    result => {
+      expect(tabs(result)).toEqual(["B.md"]);
+      // Staying writes the note being kept back to the address.
+      expect(url(result)).toBe(noteUrl("B.md"));
+    },
+  ],
+];
+
+test.each(leaveEntries)("Leaving a draft by %s asks once; yes leaves it, no keeps it.", (_, request, left, kept) => {
+  const no = draftOnB();
+  leave(no.result, () => request(no.result), false);
+  expect(question(no.result)).toBeNull();
+  kept(no.result);
+  expect(tabs(no.result, 1)).toEqual(["C.md"]);
+  no.unmount();
+
+  const yes = draftOnB();
+  leave(yes.result, () => request(yes.result), true);
+  expect(question(yes.result)).toBeNull();
+  left(yes.result);
+});
+
+test.each<[LeaveProtection, number, string]>([
+  ["recoverable", 1, "Leave this note with unsaved changes? The draft stays recoverable in this browser until you restore or discard it."],
+  ["recoverable", 2, "Leave 2 notes with unsaved changes? Their drafts stay recoverable in this browser until you restore or discard them."],
+  ["unprotected", 1, "Discard your unsaved changes to this note? A recovery copy could not be kept in this browser, so the changes will be lost."],
+  ["unprotected", 2, "Discard your unsaved changes to 2 notes? Recovery copies could not be kept in this browser, so the changes will be lost."],
+  ["unavailable", 1, "Discard your unsaved changes to this note?"],
+  ["unavailable", 2, "Discard your unsaved changes to 2 notes?"],
+])("A %s leave of %i note(s) asks in today's words.", (protection, count, text) => {
+  describeLeave = () => protection;
+  const { result, rerender } = renderWorkspace(noteUrl("A.md"));
+  act(() => result.current.workspace.openNote("B.md", "new-tab"));
+  dirty = new Set(result.current.workspace.state.panes[0]!.tabs.slice(0, count).map(t => t.id));
+  act(() => result.current.workspace.splitWithNote("pane-1", "right", "C.md"));
+  rerender();
+  act(() => result.current.workspace.closePane("pane-1"));
+  expect(question(result)?.message).toBe(text);
+});
+
+test("What an open does next runs in the same tick without a draft, after a yes over one, and never after a no.", () => {
+  const { result, rerender } = renderWorkspace(noteUrl("A.md"));
+  const opened = vi.fn();
+  act(() => {
+    result.current.workspace.openNote("B.md", "replace-active", { onOpen: opened });
+    expect(opened).toHaveBeenCalledTimes(1);
+  });
+  dirty = new Set([activeTabId(result)]);
+  rerender();
+
+  act(() => result.current.workspace.openNote("C.md", "replace-active", { onOpen: opened }));
+  expect(opened).toHaveBeenCalledTimes(1);
+  answer(result, false);
+  expect(opened).toHaveBeenCalledTimes(1);
+
+  act(() => result.current.workspace.openNote("C.md", "replace-active", { onOpen: opened }));
+  answer(result, true);
+  expect(opened).toHaveBeenCalledTimes(2);
+  expect(result.current.workspace.activePath).toBe("C.md");
+});
+
+test("A second leave request replaces the open question; only the newer one acts on a yes.", () => {
+  const { result } = draftOnB();
+  const first = vi.fn();
+  act(() => result.current.workspace.openNote("D.md", "replace-active", { onOpen: first }));
+  act(() => result.current.workspace.closeTab("pane-1", activeTabId(result)));
+  expect(question(result)?.message).toBe("Discard your unsaved changes to this note?");
+  answer(result, true);
+  expect(first).not.toHaveBeenCalled();
+  expect(result.current.workspace.state.panes.map(p => p.tabs.map(t => t.path))).toEqual([["C.md"]]);
+});
+
+test("A followed address that a click's question replaces is written back; a newer address replaces it quietly.", () => {
+  const { result } = draftOnB();
+  act(() => result.current.navigate(noteUrl("D.md")));
+  expect(question(result)).not.toBeNull();
+  act(() => result.current.navigate(noteUrl("E.md")));
+  expect(url(result)).toBe(noteUrl("E.md"));
+  answer(result, true);
+  expect(tabs(result)).toEqual(["E.md"]);
+
+  const other = draftOnB();
+  act(() => other.result.current.navigate(noteUrl("D.md")));
+  act(() => other.result.current.workspace.closeTab("pane-1", activeTabId(other.result)));
+  // The held address gave way to the newer question, so the address names the draft's note again.
+  expect(url(other.result)).toBe(noteUrl("B.md"));
+  expect(question(other.result)).not.toBeNull();
+  answer(other.result, false);
+  expect(tabs(other.result)).toEqual(["B.md"]);
+  expect(question(other.result)).toBeNull();
+});
+
+test("A question whose draft is gone closes and does not come back when the tab has a draft again.", () => {
+  const view = draftOnB();
+  const tabId = activeTabId(view.result);
+  act(() => view.result.current.workspace.closeTab("pane-1", tabId));
+  expect(question(view.result)).not.toBeNull();
+
+  dirty = new Set();
+  view.rerender();
+  expect(question(view.result)).toBeNull();
+  dirty = new Set([tabId]);
+  view.rerender();
+  expect(question(view.result)).toBeNull();
+  expect(tabs(view.result)).toEqual(["B.md"]);
+});
+
+test("Leaving Notes drops an open question without acting on it.", () => {
+  const { result } = draftOnB();
+  act(() => result.current.workspace.closePane("pane-1"));
+  expect(question(result)).not.toBeNull();
+  act(() => result.current.navigate("/compendium"));
+  expect(question(result)).toBeNull();
+  act(() => result.current.navigate(noteUrl("B.md")));
+  expect(question(result)).toBeNull();
+  expect(result.current.workspace.state.panes).toHaveLength(2);
 });

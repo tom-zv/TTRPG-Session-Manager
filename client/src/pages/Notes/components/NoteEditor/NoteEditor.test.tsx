@@ -193,10 +193,16 @@ test("When the file changed on disk, Save is refused with a visible message and 
   expect(state.saves).toHaveLength(1);
 });
 
+/** Answers the question asked before a note with unsaved changes is left. */
+async function answerLeave(user: UserEvent, answer: "Cancel" | "Leave") {
+  const question = await screen.findByRole("dialog", { name: "Leave unsaved note?" });
+  expect(question).toHaveTextContent("Leave this note with unsaved changes?");
+  await user.click(within(question).getByRole("button", { name: answer }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+}
+
 test("Selecting another note with unsaved changes asks first, and declining keeps the current note.", async () => {
   const user = userEvent.setup();
-  const confirm = vi.fn(() => false);
-  vi.stubGlobal("confirm", confirm);
   vault("Loaded.");
   const tree: NoteTreeDTO = { configured: true, vaultId: "fixture-vault", notes: [{ path: other }, { path }], assets: [], truncated: false };
   server.use(http.get("/api/notes/tree", () => json(tree)));
@@ -215,13 +221,13 @@ test("Selecting another note with unsaved changes asks first, and declining keep
 
   await user.click(button("Other"));
 
-  expect(confirm).toHaveBeenCalledTimes(1);
+  await answerLeave(user, "Cancel");
   expect(text).toHaveValue("Loaded. Mine.");
   expect(button("Session")).toHaveAttribute("aria-current", "true");
   expect(currentUrl()).toBe(noteUrl(path));
 
-  confirm.mockReturnValue(true);
   await user.click(button("Other"));
+  await answerLeave(user, "Leave");
   expect(await screen.findByText("The other note.")).toBeVisible();
   expect(currentUrl()).toBe(noteUrl(other));
 });
@@ -236,8 +242,6 @@ test("Navigating the address to another note with unsaved changes asks first, an
     assets: [],
     truncated: false,
   } satisfies NoteTreeDTO)));
-  const confirm = vi.fn(() => false);
-  vi.stubGlobal("confirm", confirm);
 
   renderWithProviders(
     <>
@@ -254,12 +258,14 @@ test("Navigating the address to another note with unsaved changes asks first, an
 
   await go(noteUrl(other));
 
-  await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+  // The address is held on the other note until the GM answers.
+  expect(currentUrl()).toBe(noteUrl(other));
+  await answerLeave(user, "Cancel");
   expect(text).toHaveValue("Loaded. Mine.");
   await waitFor(() => expect(currentUrl()).toBe(noteUrl(path)));
 
-  confirm.mockReturnValue(true);
   await go(noteUrl(other));
+  await answerLeave(user, "Leave");
   expect(await screen.findByText("The other note.")).toBeVisible();
   expect(currentUrl()).toBe(noteUrl(other));
 });

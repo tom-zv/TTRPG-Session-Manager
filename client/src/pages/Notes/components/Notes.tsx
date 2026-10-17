@@ -390,16 +390,16 @@ export const Notes: FC = () => {
     return recentPaths.filter(path => set.has(path));
   }, [notePaths, recentPaths]);
 
-  /** True when the note is now the pane's active tab (the GM did not keep a draft instead). */
-  const selectNote = (path: string, paneId = activePaneId) => {
+  /** `onOpen` runs once the note is the pane's active tab, not when the GM keeps a draft instead. */
+  const selectNote = (path: string, paneId = activePaneId, onOpen?: () => void) => {
     const owner = panes.find(owner => owner.id === paneId);
     const activeTab = owner?.tabs.find(tab => tab.id === owner.activeTabId);
     if (activeTab?.path === path && !dirtyTabIds.has(activeTab.id)) void fetchNote(path);
-    return workspace.openNote(path, "replace-active", paneId);
+    workspace.openNote(path, "replace-active", { paneId, onOpen });
   };
 
   const openSearchHit = ({ path, line }: NoteSearchHitDTO) => {
-    if (selectNote(path)) requestIntent({ kind: "reveal", path, line });
+    selectNote(path, activePaneId, () => requestIntent({ kind: "reveal", path, line }));
   };
 
   /**
@@ -421,7 +421,8 @@ export const Notes: FC = () => {
     for (const owner of ordered) {
       if (findTabByPath(owner, record.path)) continue;
       const shown = owner.tabs.find(tab => tab.id === owner.activeTabId);
-      if (workspace.openNote(record.path, shown?.path === null ? "replace-active" : "new-tab", owner.id)) request();
+      // Never asks: it fills a blank tab or opens a new one.
+      workspace.openNote(record.path, shown?.path === null ? "replace-active" : "new-tab", { paneId: owner.id, onOpen: request });
       return;
     }
     if (panes.length < MAX_NOTE_PANES) {
@@ -445,7 +446,7 @@ export const Notes: FC = () => {
   /** Creating and the first save are separate, so a repeated create can only be refused, never overwrite. */
   const createAndOpen = async (path: string) => {
     const created = await createNote.mutateAsync(path);
-    if (workspace.openNote(created.path)) requestIntent({ kind: "edit", path: created.path });
+    workspace.openNote(created.path, "replace-active", { onOpen: () => requestIntent({ kind: "edit", path: created.path }) });
   };
 
   if (isLoading) {
@@ -523,7 +524,7 @@ export const Notes: FC = () => {
         index={index}
         viewProps={{
           ...viewProps,
-          onSelectNote: next => void selectNote(next, owner.id),
+          onSelectNote: next => selectNote(next, owner.id),
           intent: owner.id === activePaneId ? intent : null,
           onIntentDone: finishIntent,
         }}
@@ -536,7 +537,7 @@ export const Notes: FC = () => {
         onCloseTab={tabId => workspace.closeTab(owner.id, tabId)}
         onNewTab={() => workspace.openBlankTab(owner.id)}
         canSplitOnDrop={() => panes.length < MAX_NOTE_PANES && !window.matchMedia(NARROW_PANES_QUERY).matches}
-        onDropOpenNote={(path, toIndex) => workspace.openNote(path, "new-tab", owner.id, toIndex)}
+        onDropOpenNote={(path, toIndex) => workspace.openNote(path, "new-tab", { paneId: owner.id, toIndex })}
         onDropSplitNote={(path, side) => workspace.splitWithNote(owner.id, side, path)}
         onDropMoveTab={(fromPaneId, tabId, toIndex, side) =>
           workspace.moveTabToPane(fromPaneId, tabId, owner.id, toIndex, side)}
@@ -573,7 +574,7 @@ export const Notes: FC = () => {
             notes={tree.data?.notes ?? []}
             truncated={tree.data?.truncated ?? false}
             selectedPath={selectedPath}
-            onSelect={path => void selectNote(path)}
+            onSelect={path => selectNote(path)}
             onOpenNewTab={path => workspace.openNote(path, "new-tab")}
             collapsed={sidebarCollapsed}
             onRefresh={() => void refresh()}
@@ -604,6 +605,15 @@ export const Notes: FC = () => {
         danger
         onConfirm={confirmReplace}
         onCancel={() => setReplacing(null)}
+      />
+      <ConfirmDialog
+        isOpen={workspace.leaveQuestion !== null}
+        title={workspace.leaveQuestion?.title ?? ""}
+        message={workspace.leaveQuestion?.message ?? ""}
+        confirmLabel={workspace.leaveQuestion?.confirmLabel ?? ""}
+        danger={workspace.leaveQuestion?.danger}
+        onConfirm={() => workspace.leaveQuestion?.onConfirm()}
+        onCancel={() => workspace.leaveQuestion?.onCancel()}
       />
     </DraftRecoveryContext.Provider>
   );
