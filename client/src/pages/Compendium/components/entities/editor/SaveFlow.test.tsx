@@ -447,7 +447,7 @@ describe("the order of a save", () => {
 });
 
 describe("a server rejection on a control both presentations draw", () => {
-  test("a 400 on an entry's text focuses that text and opens no editor of its own: Escape closes the narrow reader", async () => {
+  test("a 400 on an entry's text leaves focus in that text with no editor open: Escape closes the narrow reader", async () => {
     installMatchMedia(800);
     const user = userEvent.setup();
     const requests = serveCatalog([goblin], { rejectPut: [{ path: "actions.0.description", message: "Must not be empty." }] });

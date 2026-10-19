@@ -6,6 +6,8 @@ export const PC_SHEET_KEYS = {
   all: ["compendium", "dnd5e", "pcSheets"] as const,
   viewer: (viewer: ItemViewer) => [...PC_SHEET_KEYS.all, ITEM_KEYS.scopeSegment(viewer)] as const,
   detail: (viewer: ItemViewer, entityId: number) => [...PC_SHEET_KEYS.viewer(viewer), entityId] as const,
+  /** The party's levels in the viewer's campaign (GM). */
+  partyLevels: (viewer: ItemViewer) => [...PC_SHEET_KEYS.viewer(viewer), "partyLevels"] as const,
   none: () => [...PC_SHEET_KEYS.all, "none"] as const,
 };
 

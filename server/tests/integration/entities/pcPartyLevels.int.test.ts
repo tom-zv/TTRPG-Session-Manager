@@ -3,7 +3,9 @@ import { describe, expect, test } from 'vitest';
 import type { DnD5eEntityDetails } from 'shared/domain/encounters/dnd5e/entity.js';
 import type { PcBuild, PcClassId, PcPartyLevels, PcSheet } from 'shared/DTO/pcSheets/types.js';
 import campaignService from 'src/api/campaigns/campaignService.js';
-import { dnd5ePool } from 'src/db.js';
+import { replaceEntityCampaigns } from 'src/api/compendium/entities/entityScopeModel.js';
+import { setPcSheetListeners } from 'src/api/pcSheets/pcSheetChanges.js';
+import { corePool, dnd5ePool } from 'src/db.js';
 import { createCampaign, createGm, createPlayer } from '../../support/factories.js';
 import { asToken, createHttpAgent } from '../../support/http.js';
 
@@ -44,6 +46,18 @@ async function setup() {
     return rows[0] ?? null;
   };
   return { http, gm, owner, other, campaign, elsewhere, makePc, read, save, levelTo, getParty, grant, stored, sheetUrl };
+}
+
+/** The entity ids of the sheet change signals raised while `run` runs. */
+async function signalsDuring(run: () => Promise<unknown>): Promise<number[]> {
+  const signals: number[] = [];
+  const restore = setPcSheetListeners({ changed: change => { signals.push(change.entityId); } });
+  try {
+    await run();
+  } finally {
+    restore();
+  }
+  return signals;
 }
 
 describe('the GM reads and grants the party\'s levels', () => {
@@ -108,6 +122,47 @@ describe('the GM reads and grants the party\'s levels', () => {
     expect((await read(inside)).play.grantedLevel).toBeUndefined();
     await grant(owner.token, [{ entityId: inside, toLevel: 5 }]).expect(403);
     await grant(gm.token, []).expect(400);
+  });
+
+  test('a grant signals each character whose grant changed, and none at or above the level sent', async () => {
+    const { gm, makePc, levelTo, grant } = await setup();
+    const a = await makePc('Ada');
+    const b = await makePc('Bo');
+    const c = await makePc('Cy');
+    await levelTo(a, 2);
+    await levelTo(b, 6);
+    await levelTo(c, 4);
+    await grant(gm.token, [{ entityId: b, toLevel: 7 }]).expect(200);
+
+    const signals = await signalsDuring(() => grant(gm.token, [
+      { entityId: a, toLevel: 3 }, { entityId: b, toLevel: 7 }, { entityId: c, toLevel: 5 },
+    ]).expect(200));
+    expect([...signals].sort((x, y) => x - y)).toEqual([a, c].sort((x, y) => x - y));
+
+    // The same grant again, and a lower one, raise nothing.
+    expect(await signalsDuring(() => grant(gm.token, [{ entityId: a, toLevel: 3 }, { entityId: b, toLevel: 6 }]).expect(200))).toEqual([]);
+  });
+
+  test('a party character limited to another campaign is not listed, and a grant naming it writes nothing and signals nothing', async () => {
+    const { gm, elsewhere, makePc, levelTo, getParty, grant, read } = await setup();
+    const a = await makePc('Ada');
+    const b = await makePc('Bo');
+    const c = await makePc('Cy');
+    await levelTo(a, 2);
+    await levelTo(c, 2);
+    await replaceEntityCampaigns(corePool, b, 'listed', [{ campaignId: elsewhere.id, hidden: false }]);
+
+    const { party } = (await getParty(gm.token).expect(200)).body as PcPartyLevels;
+    expect(party.map(row => row.entityId)).toEqual([a, c]);
+
+    let refused: { body: unknown } | undefined;
+    const signals = await signalsDuring(async () => {
+      refused = await grant(gm.token, [{ entityId: a, toLevel: 3 }, { entityId: b, toLevel: 3 }, { entityId: c, toLevel: 3 }]).expect(400);
+    });
+    expect(JSON.stringify(refused?.body)).toContain('grants.1.entityId');
+    expect(signals).toEqual([]);
+    expect((await read(a)).play.grantedLevel).toBeUndefined();
+    expect((await read(c)).play.grantedLevel).toBeUndefined();
   });
 
   test('an archived campaign is refused as other writes are', async () => {

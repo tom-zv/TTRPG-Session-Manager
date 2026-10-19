@@ -3,8 +3,9 @@ import { userEvent } from "@testing-library/user-event";
 import { http, type JsonBodyType } from "msw";
 import { beforeEach, describe, expect, test } from "vitest";
 import type { CampaignDTO, CampaignMemberDTO, CampaignPartyMemberDTO } from "shared/DTO/campaigns/types.js";
+import type { PcPartyLevelGrant, PcPartyLevelRow } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.js";
-import { json } from "src/test/msw/handlers.js";
+import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testUser } from "src/test/render.js";
 import { Campaigns } from "./Campaigns.js";
@@ -177,5 +178,145 @@ describe("archive and Drive link", () => {
     await user.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(screen.queryByRole("link", { name: "Drive folder" })).not.toBeInTheDocument());
     expect(writes.at(-1)?.body).toEqual({ name: "Ashes", description: "", driveUrl: null });
+  });
+});
+
+describe("level party up", () => {
+  const row = (entityId: number, name: string, level: number, availableLevel = level): PcPartyLevelRow => ({
+    entityId, name, players: [`${name.toLowerCase()}-player`], level, availableLevel, advancement: "milestone",
+  });
+  let levels: PcPartyLevelRow[];
+  let reads: number;
+  let grants: PcPartyLevelGrant[];
+  let answerGrant: (grant: PcPartyLevelGrant) => Promise<Response> | Response;
+
+  /** Raises each granted row's available level, as the server does. */
+  const applyGrant = (grant: PcPartyLevelGrant) => {
+    levels = levels.map(entry => {
+      const sent = grant.grants.find(item => item.entityId === entry.entityId);
+      return sent ? { ...entry, availableLevel: Math.max(entry.availableLevel, sent.toLevel) } : entry;
+    });
+    return json({ party: levels });
+  };
+
+  beforeEach(() => {
+    // Bram has walked every level granted; Cora has one granted level to walk; Dax is at the maximum.
+    levels = [row(100, "Bram", 2), row(102, "Cora", 2, 3), row(104, "Dax", 20)];
+    reads = 0;
+    grants = [];
+    answerGrant = applyGrant;
+    server.use(
+      http.get("/api/dnd5e/party-levels", () => {
+        reads += 1;
+        return json({ party: levels });
+      }),
+      http.post("/api/dnd5e/party-levels", async ({ request }) => {
+        const grant = await request.json() as PcPartyLevelGrant;
+        grants.push(grant);
+        return answerGrant(grant);
+      }),
+    );
+  });
+
+  const openDialog = async (user: ReturnType<typeof userEvent.setup>) => {
+    await screen.findByRole("region", { name: "Ashes party" });
+    await user.click(await party().findByRole("button", { name: "Level party up" }));
+    return within(screen.getByRole("dialog", { name: "Level up the Ashes party" }));
+  };
+  const rowsOf = async (dialog: ReturnType<typeof within>) =>
+    (await dialog.findAllByRole("row")).slice(1).map((item: HTMLElement) => [within(item).getByRole("rowheader"), ...within(item).getAllByRole("cell")].map(cell => cell.textContent));
+
+  test("opening reads the levels, Confirm grants the levels shown, and the dialog then shows the answer", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<Campaigns />, { user: gm, campaigns: [ashes] });
+
+    let dialog = await openDialog(user);
+    expect(await rowsOf(dialog)).toEqual([
+      ["Bram", "bram-player", "2 → 3"],
+      ["Cora", "cora-player", "2 → 4, 1 level not walked yet"],
+      ["Dax", "dax-player", "20 (maximum)"],
+    ]);
+    expect(reads).toBe(1);
+
+    await user.click(dialog.getByRole("button", { name: "Grant levels" }));
+    expect(await dialog.findByRole("status")).toHaveTextContent("Levels granted");
+    expect(grants).toEqual([{ grants: [{ entityId: 100, toLevel: 3 }, { entityId: 102, toLevel: 4 }] }]);
+    expect(await rowsOf(dialog)).toEqual([
+      ["Bram", "bram-player", "2 → 4, 1 level not walked yet"],
+      ["Cora", "cora-player", "2 → 5, 2 levels not walked yet"],
+      ["Dax", "dax-player", "20 (maximum)"],
+    ]);
+
+    // A second Confirm sends what is shown now.
+    await user.click(dialog.getByRole("button", { name: "Grant levels" }));
+    await waitFor(() => expect(grants).toHaveLength(2));
+    expect(grants[1]).toEqual({ grants: [{ entityId: 100, toLevel: 4 }, { entityId: 102, toLevel: 5 }] });
+
+    // Levels change in other browsers: opening again reads again.
+    await user.click(dialog.getByRole("button", { name: "Done" }));
+    levels = levels.map(entry => entry.entityId === 100 ? { ...entry, level: 4 } : entry);
+    dialog = await openDialog(user);
+    await waitFor(() => expect(reads).toBe(2));
+    expect((await rowsOf(dialog))[0]).toEqual(["Bram", "bram-player", "4 → 5"]);
+  });
+
+  test("a double activation of Confirm sends one request", async () => {
+    const user = userEvent.setup();
+    let release = () => {};
+    answerGrant = grant => new Promise(resolve => { release = () => resolve(applyGrant(grant)); });
+    renderWithProviders(<Campaigns />, { user: gm, campaigns: [ashes] });
+
+    const dialog = await openDialog(user);
+    await rowsOf(dialog);
+    await user.dblClick(dialog.getByRole("button", { name: "Grant levels" }));
+    await waitFor(() => expect(grants).toHaveLength(1));
+    release();
+    expect(await dialog.findByRole("status")).toHaveTextContent("Levels granted");
+    expect(grants).toHaveLength(1);
+  });
+
+  test("a failed grant keeps the dialog open with the message and its rows, and sends nothing else", async () => {
+    const user = userEvent.setup();
+    answerGrant = () => apiError(500, "The party could not be levelled.");
+    renderWithProviders(<Campaigns />, { user: gm, campaigns: [ashes] });
+
+    const dialog = await openDialog(user);
+    const before = await rowsOf(dialog);
+    await user.click(dialog.getByRole("button", { name: "Grant levels" }));
+    expect(await dialog.findByRole("alert")).toHaveTextContent("The party could not be levelled.");
+    expect(screen.getByRole("dialog", { name: "Level up the Ashes party" })).toBeInTheDocument();
+    expect(await rowsOf(dialog)).toEqual(before);
+    expect(grants).toHaveLength(1);
+    expect(reads).toBe(1);
+  });
+
+  test("a party all at level 20 cannot be granted, and an empty party says why the button is disabled", async () => {
+    const user = userEvent.setup();
+    levels = [row(100, "Bram", 20), row(102, "Cora", 19, 20)];
+    renderWithProviders(<Campaigns />, { user: gm, campaigns: [ashes] });
+
+    const dialog = await openDialog(user);
+    expect(await rowsOf(dialog)).toEqual([
+      ["Bram", "bram-player", "20 (maximum)"],
+      ["Cora", "cora-player", "19 → 20 (maximum), 1 level not walked yet"],
+    ]);
+    expect(dialog.getByRole("button", { name: "Grant levels" })).toBeDisabled();
+    await user.click(dialog.getByRole("button", { name: "Cancel" }));
+
+    partyIds = [];
+    await user.click(party().getByRole("button", { name: "Remove Bram from the Ashes party" }));
+    await user.click(party().getByRole("button", { name: "Remove Cora from the Ashes party" }));
+    const button = await party().findByRole("button", { name: "Level party up" });
+    await waitFor(() => expect(button).toBeDisabled());
+    expect(button).toHaveAccessibleDescription("Add a character to the party first.");
+    expect(grants).toEqual([]);
+  });
+
+  test("an archived campaign shows no Level party up", async () => {
+    server.use(http.get("/api/campaigns", () => json({ campaigns: [{ ...ashes, archived: true }] })));
+    renderWithProviders(<Campaigns />, { user: gm, campaigns: [ashes] });
+
+    expect(await within(await screen.findByRole("region", { name: "Ashes party" })).findByText("Bram")).toBeInTheDocument();
+    expect(party().queryByRole("button", { name: "Level party up" })).not.toBeInTheDocument();
   });
 });

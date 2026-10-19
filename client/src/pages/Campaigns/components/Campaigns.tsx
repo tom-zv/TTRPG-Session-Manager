@@ -1,6 +1,6 @@
 import React, { useEffect, useId, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { FiArchive, FiEdit2, FiExternalLink, FiFlag, FiPlus, FiRotateCcw, FiX } from "react-icons/fi";
+import { FiArchive, FiArrowUpCircle, FiEdit2, FiExternalLink, FiFlag, FiPlus, FiRotateCcw, FiX } from "react-icons/fi";
 import { CAMPAIGN_LIMITS, type CampaignDTO, type CampaignPartyMemberDTO } from "shared/DTO/campaigns/types.js";
 import { driveFolderUrlProblem } from "shared/domain/campaigns/driveLink.js";
 import { getUsers } from "src/api/usersApi.js";
@@ -24,6 +24,7 @@ import { CreateButton } from "src/components/CreateButton/CreateButton.js";
 import Dialog from "src/components/Dialog/Dialog.js";
 import { EmptyState } from "src/components/EmptyState/EmptyState.js";
 import { PageHeader } from "src/components/PageHeader/PageHeader.js";
+import { LevelPartyDialog } from "./LevelPartyDialog.js";
 import styles from "./Campaigns.module.css";
 
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : "Something went wrong");
@@ -331,6 +332,10 @@ const Party: React.FC<{ campaign: CampaignDTO; readOnly: boolean }> = ({ campaig
   const { data: summaries } = useDnD5eEntitySummaries(campaign.id, { enabled: !readOnly });
   const add = useAddCampaignPartyMember(campaign.id);
   const remove = useRemoveCampaignPartyMember(campaign.id);
+  const [levelling, setLevelling] = useState(false);
+  const levelRef = useRef<HTMLButtonElement>(null);
+  const emptyNoteId = useId();
+  const empty = party !== undefined && party.length === 0;
 
   const partyIds = new Set(party?.map((member) => member.entityId));
   const candidates = summaries?.filter((summary) => summary.role === "pc" && !partyIds.has(summary.templateId)) ?? [];
@@ -380,6 +385,24 @@ const Party: React.FC<{ campaign: CampaignDTO; readOnly: boolean }> = ({ campaig
       </ul>
       {(add.error || remove.error) && (
         <p role="alert" className={styles.error}>{errorMessage(add.error ?? remove.error)}</p>
+      )}
+      {!readOnly && (
+        <div className={styles.partyActions}>
+          <button
+            ref={levelRef}
+            type="button"
+            className={styles.ghostButton}
+            onClick={() => setLevelling(true)}
+            disabled={party === undefined || empty}
+            aria-describedby={empty ? emptyNoteId : undefined}
+          >
+            <FiArrowUpCircle aria-hidden="true" /> Level party up
+          </button>
+          {empty && <span id={emptyNoteId} className={styles.hint}>Add a character to the party first.</span>}
+        </div>
+      )}
+      {levelling && (
+        <LevelPartyDialog campaign={campaign} returnFocusRef={levelRef} onClose={() => setLevelling(false)} />
       )}
     </section>
   );

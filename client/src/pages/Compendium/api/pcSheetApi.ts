@@ -1,4 +1,4 @@
-import type { PcBuildSave, PcSheet, PcSheetCommand, PcSheetConflict } from "shared/DTO/pcSheets/types.js";
+import type { PcBuildSave, PcPartyLevelGrant, PcPartyLevels, PcSheet, PcSheetCommand, PcSheetConflict } from "shared/DTO/pcSheets/types.js";
 import { inCampaign, requestJson, send } from "src/api/request.js";
 import { WriteValidationError, writeFailure } from "src/api/writeFailure.js";
 import type { PcCommandOutcome } from "../components/pcSheet/adapter.js";
@@ -60,9 +60,21 @@ async function spellListIds(campaignId: number | null, optionId: number, signal?
   return data.spells.map(spell => spell.id);
 }
 
+const partyLevelsUrl = (campaignId: number) => inCampaign("/api/dnd5e/party-levels", campaignId);
+
+/** The campaign's party characters with their levels, in name order (GM). */
+const partyLevels = (campaignId: number, signal?: AbortSignal) =>
+  requestJson<PcPartyLevels>(partyLevelsUrl(campaignId), "Failed to load the party's levels", { signal }, writeFailure);
+
+/** Raises each character's granted level to `toLevel`; answers the party's levels after the grants (GM). */
+const grantPartyLevels = (campaignId: number, grant: PcPartyLevelGrant) =>
+  requestJson<PcPartyLevels>(partyLevelsUrl(campaignId), "Failed to grant the levels", { method: "POST", body: JSON.stringify(grant) }, writeFailure);
+
 export const PcSheetApi = {
   read,
   spellListIds,
+  partyLevels,
+  grantPartyLevels,
   saveBuild: (campaignId: number, entityId: number, build: PcBuildSave) =>
     write(campaignId, entityId, "/build", "PUT", build),
   command: (campaignId: number, entityId: number, command: PcSheetCommand) =>

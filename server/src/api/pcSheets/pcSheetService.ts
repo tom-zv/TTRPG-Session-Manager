@@ -327,12 +327,18 @@ async function runPcSheetCommand(user: SheetUser, campaignId: number, entityId: 
 
 // ─── Party levels ─────────────────────────────────────────────────────────────
 
-/** The campaign's party PCs with their levels, in name order. One read view for the sheet rows. */
+/**
+ * The campaign's party PCs with their levels, in name order. One read view for the sheet rows. A
+ * party character outside the campaign's Compendium scope is left out: a GM's sheet write (lockSheet)
+ * refuses it, so it is neither offered nor grantable.
+ */
 async function readPartyLevels(campaignId: number): Promise<PcPartyLevels> {
   const members = await campaignModel.getParty(campaignId);
   return withReadSnapshot(dnd5ePool, async connection => {
     const party: PcPartyLevels["party"] = [];
     for (const member of members) {
+      const summary = await dnd5eModel.getEntitySummaryById({ isGm: true, campaignId }, member.entity_id, connection);
+      if (summary?.role !== "pc") continue;
       const row = await readPcSheetRow(connection, member.entity_id);
       const entity = row.build ? null : await dnd5eModel.readEntity(connection, member.entity_id);
       const build = row.build ?? (entity ? initialPcBuild(dnd5eEntityDbToDomain(entity)) : null);
@@ -366,11 +372,12 @@ async function getPartyLevels(user: SheetUser, campaignId: number): Promise<PcPa
 /**
  * Raise each named character's granted level to `toLevel` when that is higher: one transaction per
  * character, a signal after each commit that changed something. Every entity is checked against the
- * party before anything is written. Sending the same grant again changes nothing.
+ * party as GET lists it (party PCs in the campaign's scope) before anything is written, so a refused
+ * character never leaves the grant half done. Sending the same grant again changes nothing.
  */
 async function grantPartyLevels(user: SheetUser, campaignId: number, grant: PcPartyLevelGrant): Promise<PcPartyLevels> {
   const viewer = await viewerFor(user, campaignId);
-  const party = new Set((await campaignModel.getParty(campaignId)).map(member => member.entity_id));
+  const party = new Set((await readPartyLevels(campaignId)).party.map(row => row.entityId));
   const outside = grant.grants.findIndex(entry => !party.has(entry.entityId));
   if (outside >= 0) {
     throw new ValidationError("Invalid party level grant.", [{ path: `grants.${outside}.entityId`, message: "Not a character in this party." }]);
