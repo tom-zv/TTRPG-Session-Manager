@@ -12,7 +12,7 @@ import {
   type SpellSort,
 } from "./spellFilters.js";
 import { capitalize } from "src/utils/text.js";
-import { BrowserToolbar } from "../browser/BrowserToolbar.js";
+import { BrowserToolbar, resultCountLabel } from "../browser/BrowserToolbar.js";
 import { SortSelect } from "../browser/SortSelect.js";
 import { OriginFilter } from "../provenance/OriginFilter.js";
 import styles from "../browser/Browser.module.css";
@@ -80,7 +80,7 @@ export const SpellFilters: React.FC<SpellFiltersProps> = ({
         <SortSelect label="Sort spells" value={sort} options={SPELL_SORTS} onChange={onSortChange} />
       }
       activeCount={activeCount}
-      resultLabel={total === undefined ? "" : resultCount === total ? `${total} spells` : `${resultCount} of ${total} spells`}
+      resultLabel={resultCountLabel({ one: "spell", other: "spells" }, total, resultCount)}
       onClear={hasActiveSpellFilters(filters) ? () => onChange(EMPTY_SPELL_FILTERS) : undefined}
       actions={actions}
     >

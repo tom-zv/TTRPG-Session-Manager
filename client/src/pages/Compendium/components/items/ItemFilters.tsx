@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { FiChevronDown } from "react-icons/fi";
 import { ITEM_LIST_LIMITS, type ItemCategory, type ItemFacets, type ItemKind, type ItemOrigin, type ItemRarity } from "shared/domain/dnd5e/item.js";
 import { OriginFilter } from "../provenance/OriginFilter.js";
-import { BrowserToolbar } from "../browser/BrowserToolbar.js";
+import { BrowserToolbar, resultCountLabel } from "../browser/BrowserToolbar.js";
 import { CategoryPicker } from "./CategoryPicker.js";
 import { KIND_LABELS } from "./itemFormat.js";
 import { capitalize } from "src/utils/text.js";
@@ -37,14 +37,15 @@ type ItemFiltersProps = {
   /** The server's choices for this viewer and search; a chosen value stays listed. */
   facets?: ItemFacets;
   searchRef: React.Ref<HTMLInputElement>;
-  resultLabel: string;
+  /** Items matching the filters; none until the list has answered, which shows no count. */
+  total?: number;
   actions?: React.ReactNode;
 };
 
 const withCurrent = <Value extends string>(values: readonly Value[] | undefined, current: Value | "") =>
   current && !(values ?? []).includes(current) ? [...(values ?? []), current] : [...(values ?? [])];
 
-export const ItemFilters: React.FC<ItemFiltersProps> = ({ filters, onChange, facets, searchRef, resultLabel, actions }) => {
+export const ItemFilters: React.FC<ItemFiltersProps> = ({ filters, onChange, facets, searchRef, total, actions }) => {
   const update = (patch: Partial<ItemFilterState>) => onChange({ ...filters, ...patch });
   const activeCount = [
     filters.kind, filters.category, filters.rarity, filters.source, filters.origin, filters.attunement, filters.specifics,
@@ -66,7 +67,7 @@ export const ItemFilters: React.FC<ItemFiltersProps> = ({ filters, onChange, fac
       }}
       searchInputRef={searchRef}
       activeCount={activeCount}
-      resultLabel={resultLabel}
+      resultLabel={resultCountLabel({ one: "item", other: "items" }, total)}
       onClear={hasFilters ? () => onChange(EMPTY_ITEM_FILTERS) : undefined}
       actions={actions}
     >

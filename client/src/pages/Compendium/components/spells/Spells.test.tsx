@@ -736,6 +736,72 @@ describe("List states", () => {
     expect(screen.getByText("0 spells")).toBeVisible();
   });
 
+  test("16-E21: a spell opened by its address shows while the list loads, after it has failed, and when a refetch fails over it", async () => {
+    const user = userEvent.setup();
+    let release = () => {};
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let available = false;
+    serveSpells([fireball]);
+    server.use(http.get("/api/dnd5e/spells", async () => {
+      await gate;
+      return available ? json({ spells: [fireball] }) : apiError(500, "Spells are unavailable");
+    }));
+    const { queryClient } = renderAsGm(`/compendium?spell=${fireball.id}`);
+
+    expect(await card("Fireball")).toBeVisible();
+    expect(screen.getByText("Loading spells…")).toBeVisible();
+    // The record's own read carries its actions.
+    expect(await within(await card("Fireball")).findByRole("button", { name: "Options for Fireball" })).toBeVisible();
+
+    release();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Spells are unavailable");
+    expect(await card("Fireball")).toBeVisible();
+
+    available = true;
+    await user.click(screen.getByRole("button", { name: "Retry spells" }));
+    expect(await within(await spellList()).findByRole("option", { name: /^Fireball/ })).toBeVisible();
+
+    available = false;
+    await act(() => queryClient.refetchQueries({ predicate: query => query.queryKey[0] === "spells" && query.queryKey.includes("index") }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Spells are unavailable");
+    expect(await card("Fireball")).toBeVisible();
+  });
+
+  test("16-E21: with the list failed, Resume opens the unsaved spell's editor", async () => {
+    const user = userEvent.setup();
+    serveSpells([fireball, raiseDead]);
+    const { queryClient } = renderAsGm(`/compendium?spell=${fireball.id}`);
+    const list = await spellList();
+    const fields = await startEditing("Fireball");
+    await retype(user, fields.getByRole("textbox", { name: "Page" }), "242");
+    await user.keyboard("{Enter}");
+    pressRow(within(list).getByRole("option", { name: /^Raise Dead/ }));
+    expect(await card("Raise Dead")).toBeVisible();
+
+    server.use(http.get("/api/dnd5e/spells", () => apiError(500, "Spells are unavailable")));
+    await act(() => queryClient.resetQueries({ predicate: query => query.queryKey[0] === "spells" && query.queryKey.includes("index") }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Spells are unavailable");
+
+    await user.click(within(screen.getByRole("region", { name: "Unsaved changes" })).getByRole("button", { name: "Resume" }));
+    await waitFor(() => expect(currentUrl()).toBe(`/compendium?spell=${fireball.id}&edit=1`));
+    expect((await screen.findByRole("toolbar", { name: "Editing" })) && sheet().getByRole("textbox", { name: "Page" })).toHaveValue("242");
+  });
+
+  test("16-E23: one spell reads \"1 spell\"; a filtered count keeps the plural of the total", async () => {
+    serveSpells([fireball, raiseDead]);
+    const { unmount } = renderAsGm("/compendium?section=spells");
+    await spellList();
+    expect(screen.getByText("2 spells")).toBeVisible();
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search spells by name" }), { target: { value: "fire" } });
+    expect(await screen.findByText("1 of 2 spells")).toBeVisible();
+    unmount();
+
+    serveSpells([fireball]);
+    renderAsGm("/compendium?section=spells");
+    await spellList();
+    expect(screen.getByText("1 spell")).toBeVisible();
+  });
+
   test("09-E7: the empty spell list shows the server's import command to a GM and not to a player", async () => {
     serveSpells([]);
     const { unmount } = renderAsGm("/compendium?section=spells");

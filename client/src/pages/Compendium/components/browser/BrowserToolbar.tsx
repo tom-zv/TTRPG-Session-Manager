@@ -30,6 +30,16 @@ type BrowserToolbarProps = {
 };
 
 /**
+ * The toolbar's count: "1 spell", "12 spells", or "3 of 12 spells" while filters hide some (the noun
+ * counts the total). No count while the list loads or has failed (`total` undefined).
+ */
+export const resultCountLabel = (noun: { one: string; other: string }, total: number | undefined, shown = total): string => {
+  if (total === undefined) return "";
+  if (shown !== total) return `${shown} of ${total} ${noun.other}`;
+  return `${total} ${total === 1 ? noun.one : noun.other}`;
+};
+
+/**
  * Every Compendium browser's toolbar, laid out the same way so switching sections does not move
  * the search box: search and sort first, then a tray of filters and the result bar. The tray
  * folds away in focus mode (see BrowserChrome) and with the Filters toggle.

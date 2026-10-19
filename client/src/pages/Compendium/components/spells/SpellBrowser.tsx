@@ -166,6 +166,9 @@ export const SpellBrowser: React.FC<SpellBrowserProps> = ({ isActive, selectedId
   );
   const filterOptions = useMemo(() => collectSpellFilterOptions(spells ?? []), [spells]);
   const selectedSummary = spells?.find(spell => spell.id === selectedId);
+  // Without a list (loading, or a failed first read) the open spell is read by its ID; it names the narrow reader.
+  const listed = spells !== undefined;
+  const { data: openSpell } = useSpell(!listed && !showingNew ? selectedId : null);
   // A selection the filters hide (after a save, or from a link) stays open beside the list.
   const hiddenSelection = selectedSummary && !visibleSpells.some(spell => spell.id === selectedSummary.id)
     ? { name: selectedSummary.name, onShow: () => setFilters(EMPTY_SPELL_FILTERS) }
@@ -203,7 +206,8 @@ export const SpellBrowser: React.FC<SpellBrowserProps> = ({ isActive, selectedId
   const emptyCatalog = hasRows && (!spells || spells.length === 0);
   // With no draft about, the empty catalog's own box carries New spell (as Items does), not the toolbar.
   const emptyOffersCreate = emptyCatalog && !editing && !keptSlot;
-  const showsRecord = hasRows && !emptyOffersCreate;
+  // The record and its editor show whatever the list read does (as Items); not while the empty catalog offers the first record.
+  const showsRecord = !emptyOffersCreate;
 
   let detail: React.ReactNode;
   if (shownSlot) {
@@ -243,7 +247,7 @@ export const SpellBrowser: React.FC<SpellBrowserProps> = ({ isActive, selectedId
           ? `Return to ${parkedSlot.campaignName} to continue this draft, or discard it.`
           : `Save or discard the unsaved changes to ${slotName(keptSlot)} before ${showingNew ? "starting another spell" : "editing this one"}.`}
         </p>
-        {!showingNew && <SpellDetail summary={selectedSummary} selectedId={selectedId} onSelect={onSelect} />}
+        {!showingNew && <SpellDetail summary={selectedSummary} listed={listed} selectedId={selectedId} onSelect={onSelect} />}
       </>
     );
   } else if (showingNew) {
@@ -254,6 +258,7 @@ export const SpellBrowser: React.FC<SpellBrowserProps> = ({ isActive, selectedId
     detail = (
       <SpellDetail
         summary={selectedSummary}
+        listed={listed}
         selectedId={selectedId}
         onSelect={onSelect}
         isActive={isActive}
@@ -328,15 +333,14 @@ export const SpellBrowser: React.FC<SpellBrowserProps> = ({ isActive, selectedId
           )}
         </>
       }
-      // The record and its editor show where the list did before the toolbar stayed: not while it loads, has failed or offers the first record.
       detail={showsRecord && <>
         <RenameNotice repaired={repaired} onDismiss={() => setRepaired(null)} />
         {detail}
       </>}
       detailLabel="Spell details"
-      dialogTitle={shownSlot && showingNew ? "New spell" : selectedSummary?.name ?? "Spell"}
+      dialogTitle={shownSlot && showingNew ? "New spell" : selectedSummary?.name ?? openSpell?.name ?? "Spell"}
       // A dialog takes over the narrow reader's dialog until it closes.
-      hasSelection={showsRecord && (selectedSummary !== undefined || showingNew) && overlay === null}
+      hasSelection={showsRecord && (selectedSummary !== undefined || (!listed && selectedId !== null) || showingNew) && overlay === null}
     />
     {(overlay?.kind === "reset" || overlay?.kind === "delete") && (
       <SpellProvenanceDialogs
@@ -457,7 +461,10 @@ type SpellDetailActions = {
 };
 
 type SpellDetailProps = {
+  /** The list's entry for the selection. */
   summary?: SpellSummary;
+  /** Whether the list has been read: without it the spell is read by its ID, with it a spell it lacks is not shown. */
+  listed: boolean;
   selectedId: number | null;
   onSelect: (id: number) => void;
   /** Whether the tab is shown: "Used by" is read again on each return to it. */
@@ -466,8 +473,8 @@ type SpellDetailProps = {
   actions?: SpellDetailActions;
 };
 
-const SpellDetail: React.FC<SpellDetailProps> = ({ summary, selectedId, onSelect, isActive = true, actions }) => {
-  const { data: spell, error } = useSpell(summary ? summary.id : null);
+const SpellDetail: React.FC<SpellDetailProps> = ({ summary, listed, selectedId, onSelect, isActive = true, actions }) => {
+  const { data: spell, error } = useSpell(summary ? summary.id : listed ? null : selectedId);
   const { resolve } = useSpellResolver();
 
   // Spells named in the text select that spell in the browser.
@@ -483,15 +490,21 @@ const SpellDetail: React.FC<SpellDetailProps> = ({ summary, selectedId, onSelect
   };
 
   if (selectedId === null) return <p className={`${browserStyles.status} ${browserStyles.selectPrompt}`}>Select a spell to read it.</p>;
-  if (!summary) return <p className={browserStyles.status}>That spell is not in the compendium.</p>;
+  if (listed && !summary) return <p className={browserStyles.status}>That spell is not in the compendium.</p>;
+  // Until the list arrives the spell's own read stands in for its entry; its visibility comes with it.
+  const entry = summary ?? (spell ? { ...spell, gm: undefined } : undefined);
+  if (!entry) {
+    if (error) return <p className={`${browserStyles.status} ${browserStyles.statusError}`} role="alert">{error.message}</p>;
+    return <p className={browserStyles.status}>{spell === null ? "That spell is not available." : "Loading spell…"}</p>;
+  }
 
   return (
     <SpellCard
-      summary={summary}
+      summary={entry}
       spell={spell ?? undefined}
       error={error?.message ?? (spell === null ? "That spell is not available." : undefined)}
       renderSpell={renderSpell}
-      headingId={`spell-heading-${summary.id}`}
+      headingId={`spell-heading-${entry.id}`}
       headerAction={actions && spell ? <ActionMenu label={`Options for ${spell.name}`} items={spellMenu(spell, actions)} /> : undefined}
       notice={spell ? (
         <>
@@ -499,7 +512,7 @@ const SpellDetail: React.FC<SpellDetailProps> = ({ summary, selectedId, onSelect
           {actions?.visibilityNotice(spell)}
         </>
       ) : undefined}
-      footer={actions ? <SpellUsagePanel spellId={summary.id} isActive={isActive} /> : undefined}
+      footer={actions ? <SpellUsagePanel spellId={entry.id} isActive={isActive} /> : undefined}
     />
   );
 };

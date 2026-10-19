@@ -101,6 +101,26 @@ const draftName = (slot: EntityDraftSlot) => slot.state.draft.name.trim() || (sl
 /** An entry of the previous campaign's list, without that campaign's visibility state. */
 const withoutGm = (summary: DnD5eEntitySummary): DnD5eEntitySummary => ({ ...summary, gm: undefined });
 
+/**
+ * A template read on its own, as the list would show it while the list is missing. Its campaigns and
+ * visibility come only with the list.
+ */
+const summaryOf = (entity: DnD5eEntityDetails): DnD5eEntitySummary => ({
+  templateId: entity.templateId,
+  name: entity.name,
+  role: entity.role,
+  hp: entity.hp,
+  cr: entity.cr,
+  creatureType: entity.creatureType,
+  size: entity.size,
+  featuredNpc: entity.role === "npc" && entity.settings?.compendium?.featured === true,
+  source: entity.source,
+  page: entity.page,
+  imported: entity.imported,
+  locallyEdited: entity.locallyEdited,
+  origin: entity.origin,
+});
+
 /** Whether saving creates an entity: a new one or a duplicate of a player character. */
 const createsEntity = (slot: EntityDraftSlot) => slot.edit.target === "new";
 
@@ -207,6 +227,9 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
   );
   const filterOptions = useMemo(() => collectEntityFilterOptions(entities ?? []), [entities]);
   const selectedSummary = entities?.find(entity => entity.templateId === selectedId);
+  // Without a list (loading, or a failed first read) the open template is read by its ID; it names the narrow reader.
+  const hasList = entities !== undefined;
+  const { data: openEntity } = useDnD5eEntity(!hasList && !showingNew ? selectedId ?? 0 : 0);
   // A selection the filters hide (after a save, or from a link) stays open beside the list.
   const hiddenSelection = !switching && selectedSummary && !visibleEntities.some(entity => entity.templateId === selectedSummary.templateId)
     ? selectedSummary
@@ -228,11 +251,11 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
     />
   );
   const flushDetail = !slotShown && !(editing && slots.slot) && !showingNew && !buildOpen
-    && selectedSummary?.role === "pc" && scope.viewer.campaignId !== null;
+    && (selectedSummary ?? openEntity)?.role === "pc" && scope.viewer.campaignId !== null;
   const flushSheet = flushDetail && !detailState.isNarrow;
 
   const detailProps = {
-    selectedId, scope, onEdit, partyIds, visibilityActions, visibilityNotice, campaignName,
+    selectedId, listed: hasList, scope, onEdit, partyIds, visibilityActions, visibilityNotice, campaignName,
     onProvenance: (kind: ProvenanceOverlay, summary: DnD5eEntitySummary) => setOverlay({ kind, summary }),
     canAuthor: !switching, isActive, sheetNavigation,
     onBuildOpen: selectedId === null ? undefined : () => {
@@ -310,7 +333,8 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
   const catalog = entities ?? [];
   // With no draft about, the empty catalog's own box carries New entity (as Items does), not the toolbar.
   const emptyOffersCreate = hasRows && catalog.length === 0 && !editing && !keptSlot;
-  const showsRecord = hasRows && !emptyOffersCreate;
+  // The record and its editor show whatever the list read does (as Items); not while the empty catalog offers the first record.
+  const showsRecord = !emptyOffersCreate;
   const listed = hasRows && !switching && !emptyOffersCreate;
   const content = (
     <BrowserLayout
@@ -370,16 +394,15 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
           )}
         </>
       }
-      // The record and its editor show where the list did before the toolbar stayed: not while it loads, has failed or offers the first record.
       detail={showsRecord && <>
         <RenameNotice repaired={repaired} onDismiss={() => setRepaired(null)} />
         {detail}
       </>}
       detailLabel="Entity details"
-      dialogTitle={slot?.edit.target === "new" ? "New entity" : selectedSummary?.name ?? "Entity"}
+      dialogTitle={slot?.edit.target === "new" ? "New entity" : selectedSummary?.name ?? openEntity?.name ?? "Entity"}
       // Only while shown: following an inventory link to an item must not leave this dialog over Items.
       // The campaigns dialog takes over the narrow reader's dialog until it closes.
-      hasSelection={isActive && showsRecord && (selectedSummary !== undefined || showingNew) && overlay === null}
+      hasSelection={isActive && showsRecord && (selectedSummary !== undefined || (!hasList && selectedId !== null) || showingNew) && overlay === null}
       flushDetail={flushDetail}
     />
   );
@@ -483,8 +506,11 @@ const EntityCampaignsDialog: React.FC<{ summary: DnD5eEntitySummary; scope: Item
 };
 
 type EntityDetailProps = {
+  /** The list's entry for the selection. */
   summary?: DnD5eEntitySummary;
   selectedId: number | null;
+  /** Whether the list has been read: without it the template is read by its ID, with it a template it lacks is not shown. */
+  listed: boolean;
   scope: ItemMutationScope;
   onEdit: (edit: EditLocation) => void;
   partyIds: ReadonlySet<number>;
@@ -503,16 +529,17 @@ type EntityDetailProps = {
 };
 
 const EntityDetail: React.FC<EntityDetailProps> = ({
-  summary, selectedId, scope, onEdit, partyIds, visibilityActions, visibilityNotice, campaignName, onProvenance, canAuthor, isActive,
+  summary: listedSummary, selectedId, listed, scope, onEdit, partyIds, visibilityActions, visibilityNotice, campaignName, onProvenance, canAuthor, isActive,
   sheetNavigation, onBuildOpen, onBuildSetup, onBuildClose, flush,
 }) => {
-  // Only a template in the index is loaded; an unknown ID shows a message instead of a failed request.
-  const { data: entity, error, isLoading } = useDnD5eEntity(summary?.templateId ?? 0);
+  // With the list, only a template in it is loaded; an unknown ID shows a message instead of a failed request.
+  const { data: entity, error, isLoading } = useDnD5eEntity(listedSummary?.templateId ?? (listed ? 0 : selectedId ?? 0));
 
   if (selectedId === null) return <p className={`${browserStyles.status} ${browserStyles.selectPrompt}`}>Select an entity to see its details.</p>;
-  if (!summary) return <p className={browserStyles.status}>That entity is not in the compendium.</p>;
+  if (listed && !listedSummary) return <p className={browserStyles.status}>That entity is not in the compendium.</p>;
   if (error) return <p className={`${browserStyles.status} ${browserStyles.statusError}`} role="alert">{error.message}</p>;
-  if (isLoading || !entity) return <p className={browserStyles.status}>Loading {summary.name}…</p>;
+  if (isLoading || !entity) return <p className={browserStyles.status}>Loading {listedSummary?.name ?? "entity"}…</p>;
+  const summary = listedSummary ?? summaryOf(entity);
   const isPc = entity.role === "pc";
   // A player character is reset, copied and removed through its sheet and party, not here.
   const shared = provenanceActions({
@@ -520,7 +547,8 @@ const EntityDetail: React.FC<EntityDetailProps> = ({
     open: kind => onProvenance(kind, summary),
     without: isPc ? ["reset", "duplicate", "delete"] : ["duplicate"],
   });
-  const headerAction = canAuthor && (
+  // Authoring waits for the list, as after a campaign switch: its edit mode starts from a listed template.
+  const headerAction = canAuthor && listedSummary !== undefined && (
     <ActionMenu
       label={`Actions for ${entity.name}`}
       items={[

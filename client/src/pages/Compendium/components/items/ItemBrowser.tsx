@@ -437,7 +437,7 @@ const ItemCatalog: React.FC<ItemCatalogProps> = ({
             onChange={setFilters}
             facets={index.data?.facets}
             searchRef={searchRef}
-            resultLabel={index.data ? `${total} items` : ""}
+            total={index.data ? total : undefined}
             actions={!emptyCatalog && newItemButton}
           />
         }

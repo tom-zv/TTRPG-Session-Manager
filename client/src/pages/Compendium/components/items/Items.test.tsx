@@ -413,7 +413,8 @@ describe("Browsing items", () => {
     await user.selectOptions(screen.getByRole("combobox", { name: "Source" }), "XPHB");
     await waitFor(() => expect(within(list).getAllByRole("option")).toHaveLength(1));
     expect(catalog.listRequests.at(-1)?.getAll("sources")).toEqual(["XPHB"]);
-    expect(screen.getByText("1 items")).toBeVisible();
+    // 16-E23: one result is singular.
+    expect(screen.getByText("1 item")).toBeVisible();
 
     await user.click(screen.getByRole("button", { name: "Clear filters" }));
     await waitFor(() => expect(within(list).getAllByRole("option")).toHaveLength(5));

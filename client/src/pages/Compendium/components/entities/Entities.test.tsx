@@ -1498,6 +1498,70 @@ describe("List states", () => {
     expect(screen.getByText("0 entities")).toBeVisible();
   });
 
+  test("16-E21: an entity opened by its address shows while the list loads, after it has failed, and when a refetch fails over it", async () => {
+    const user = userEvent.setup();
+    let release = () => {};
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let available = false;
+    serveEditableCatalog([mara, goblin]);
+    server.use(http.get("/api/dnd5e/entities/summary", async () => {
+      await gate;
+      return available ? json({ entities: [mara, goblin].map(toSummary) }) : apiError(500, "Entities are unavailable");
+    }));
+    const { queryClient } = renderAs(gm, `/compendium?entity=${goblin.templateId}`);
+
+    expect(await within(await screen.findByLabelText("Entity details")).findByRole("heading", { name: "Goblin" })).toBeVisible();
+    expect(screen.getByText("Loading entities…")).toBeVisible();
+
+    release();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Entities are unavailable");
+    expect(within(details()).getByRole("heading", { name: "Goblin" })).toBeVisible();
+
+    available = true;
+    await user.click(screen.getByRole("button", { name: "Retry entities" }));
+    expect(await screen.findByRole("option", { name: /^Mara/ })).toBeVisible();
+
+    available = false;
+    await act(() => queryClient.refetchQueries({ queryKey: ["entities", "dnd5e", "summaries"] }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Entities are unavailable");
+    expect(within(details()).getByRole("heading", { name: "Goblin" })).toBeVisible();
+  });
+
+  test("16-E21: with the list failed, Resume opens the unsaved entity's editor", async () => {
+    const user = userEvent.setup();
+    serveEditableCatalog([mara, goblin]);
+    const { queryClient } = renderAs(gm, `/compendium?entity=${mara.templateId}`);
+    await within(await screen.findByLabelText("Entity details")).findByRole("heading", { name: "Mara" });
+    await openEdit(user, "Mara");
+    await rename(user, "Mara", "Mara the Bold");
+    pressRowInSplitPane(option("Goblin"));
+    expect(await within(details()).findByRole("heading", { name: "Goblin" })).toBeVisible();
+
+    server.use(http.get("/api/dnd5e/entities/summary", () => apiError(500, "Entities are unavailable")));
+    await act(() => queryClient.resetQueries({ queryKey: ["entities", "dnd5e", "summaries"] }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Entities are unavailable");
+
+    await user.click(within(screen.getByRole("region", { name: "Unsaved changes" })).getByRole("button", { name: "Resume" }));
+    await waitFor(() => expect(currentUrl()).toBe(`/compendium?entity=${mara.templateId}&edit=1`));
+    expect(await within(details()).findByRole("toolbar", { name: "Editing" })).toBeVisible();
+    expect(within(details()).getByRole("button", { name: "Edit Name, Mara the Bold" })).toBeVisible();
+  });
+
+  test("16-E23: one entity reads \"1 entity\"; a filtered count keeps the plural of the total", async () => {
+    serveEditableCatalog([mara, goblin]);
+    const { unmount } = renderAs(gm, "/compendium?section=entities");
+    expect(await screen.findByRole("option", { name: /^Mara/ })).toBeVisible();
+    expect(screen.getByText("2 entities")).toBeVisible();
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search entities by name" }), { target: { value: "gob" } });
+    expect(await screen.findByText("1 of 2 entities")).toBeVisible();
+    unmount();
+
+    serveEditableCatalog([goblin]);
+    renderAs(gm, "/compendium?section=entities");
+    expect(await screen.findByRole("option", { name: /^Goblin/ })).toBeVisible();
+    expect(screen.getByText("1 entity")).toBeVisible();
+  });
+
   test("09-E5: a failed entity list read offers Retry, which reads again", async () => {
     const user = userEvent.setup();
     serveEditableCatalog([mara, goblin]);

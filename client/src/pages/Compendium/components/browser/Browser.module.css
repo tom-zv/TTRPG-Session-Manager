@@ -348,6 +348,8 @@
   display: flex;
   align-items: center;
   gap: 0.75rem;
+  /* An empty count (loading, failed, a player with no create button) keeps the row's line. */
+  min-height: 1lh;
   font-size: var(--fs-sm);
   color: var(--text-tertiary);
 }

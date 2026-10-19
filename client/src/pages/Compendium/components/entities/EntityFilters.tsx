@@ -9,7 +9,7 @@ import {
   type EntitySort,
 } from "./entityFilters.js";
 import { MdStar, MdStarBorder } from "react-icons/md";
-import { BrowserToolbar } from "../browser/BrowserToolbar.js";
+import { BrowserToolbar, resultCountLabel } from "../browser/BrowserToolbar.js";
 import { SortSelect } from "../browser/SortSelect.js";
 import { OriginFilter } from "../provenance/OriginFilter.js";
 import browserStyles from "../browser/Browser.module.css";
@@ -67,7 +67,7 @@ export const EntityFilters: React.FC<EntityFiltersProps> = ({
         <SortSelect label="Sort entities" value={sort} options={ENTITY_SORTS} onChange={onSortChange} />
       }
       activeCount={activeCount}
-      resultLabel={total === undefined ? "" : resultCount === total ? `${total} entities` : `${resultCount} of ${total} entities`}
+      resultLabel={resultCountLabel({ one: "entity", other: "entities" }, total, resultCount)}
       onClear={hasActiveEntityFilters(filters) ? () => onChange(EMPTY_ENTITY_FILTERS) : undefined}
       actions={actions}
     >
