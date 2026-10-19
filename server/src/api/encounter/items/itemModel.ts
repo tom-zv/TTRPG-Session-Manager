@@ -14,28 +14,59 @@ import type { ItemDB, ItemLockDB, ItemSummaryDB, ItemViewer, ItemWriteDB } from 
 type SqlValue = string | number | boolean | null | Array<string | number>;
 
 // ─── Visibility ───────────────────────────────────────────────────────────────
-// Every read below filters with these fragments. They hold no input: values are always bound.
+// Every read below filters with these fragments. They hold no input: the one value, the campaign
+// the read is in (or NULL for a GM's library read), is bound once as the derived row `cs`, which
+// every fragment refers to. Its value always comes first in a query's values.
+//
+// In a campaign, an item is available when it is in every campaign ('all') or listed for that
+// campaign (an item_campaigns row, iv). Its visibility there is that row's flag: an override for an
+// 'all' item, its own flag for a listed one; without a row, an 'all' item's library default.
+// A specific also takes its family's (families are always 'all'). A GM's library read (cs.id NULL)
+// sees the 'all' items with their defaults.
 // Nobody sees a deleted item, or a specific whose family is deleted. Players also never see a
 // hidden item, or a specific whose family is hidden.
 
-function visibleTo(viewer: ItemViewer, item = "i", family = "f"): string {
-  const available = `${item}.deleted_at IS NULL AND (${item}.family_id IS NULL OR ${family}.deleted_at IS NULL)`;
-  return viewer.isGm
-    ? available
-    : `${available} AND ${item}.is_hidden = 0 AND (${item}.family_id IS NULL OR ${family}.is_hidden = 0)`;
+const SCOPE = "CROSS JOIN (SELECT CAST(? AS SIGNED) AS id) cs";
+const scopeValue = (viewer: ItemViewer): SqlValue => viewer.campaignId;
+
+// After `i` and `cs`: the family and the campaign's rows for the item and for its family.
+const ITEM_JOINS = `LEFT JOIN dnd5e.items f ON f.id = i.family_id
+  LEFT JOIN dnd5e.item_campaigns iv ON iv.item_id = i.id AND iv.campaign_id = cs.id
+  LEFT JOIN dnd5e.item_campaigns fv ON fv.item_id = f.id AND fv.campaign_id = cs.id`;
+
+const ITEM_HIDDEN = "COALESCE(iv.is_hidden, i.is_hidden)";
+const FAMILY_HIDDEN = "COALESCE(fv.is_hidden, f.is_hidden, 0)";
+
+function visibleTo(viewer: ItemViewer): string {
+  const available = `i.deleted_at IS NULL AND (i.family_id IS NULL OR f.deleted_at IS NULL)
+    AND (i.availability = 'all' OR iv.item_id IS NOT NULL)`;
+  return viewer.isGm ? available : `${available} AND ${ITEM_HIDDEN} = 0 AND ${FAMILY_HIDDEN} = 0`;
 }
 
-// A base item never has a family (the service enforces it), so its own flags decide.
-const baseVisibleTo = (viewer: ItemViewer) =>
-  viewer.isGm ? "b.deleted_at IS NULL" : "b.deleted_at IS NULL AND b.is_hidden = 0";
+// A base item never has a family (the service enforces it), so its own campaigns and visibility
+// decide. Where the base is not available, the item reads as having none.
+function baseVisibleTo(viewer: ItemViewer): string {
+  const row = "SELECT bv.is_hidden FROM dnd5e.item_campaigns bv WHERE bv.item_id = b.id AND bv.campaign_id = cs.id";
+  const available = `b.deleted_at IS NULL AND (b.availability = 'all' OR EXISTS (${row}))`;
+  return viewer.isGm ? available : `${available} AND COALESCE((${row}), b.is_hidden) = 0`;
+}
+
+// A listed item's campaigns, for GM state; NULL for an 'all' item.
+const CAMPAIGN_IDS = `IF(i.availability = 'listed', (SELECT GROUP_CONCAT(c.campaign_id ORDER BY c.campaign_id)
+  FROM dnd5e.item_campaigns c WHERE c.item_id = i.id), NULL)`;
 
 const SUMMARY_COLUMNS = `i.id, i.kind, i.import_key, i.name, i.source, i.category, i.rarity, i.requires_attunement,
-  i.attunement_note, i.value_cp, i.weight_lb, i.is_hidden, i.family_id, f.name AS family_name,
-  f.source AS family_source, f.is_hidden AS family_hidden, i.base_item_id, b.name AS base_name, b.source AS base_source`;
+  i.attunement_note, i.value_cp, i.weight_lb, ${ITEM_HIDDEN} AS is_hidden, i.is_hidden AS library_hidden,
+  (i.availability = 'all' AND iv.is_hidden IS NOT NULL) AS overridden, ${CAMPAIGN_IDS} AS campaign_ids,
+  i.family_id, f.name AS family_name,
+  f.source AS family_source, ${FAMILY_HIDDEN} AS family_hidden, i.base_item_id, b.name AS base_name, b.source AS base_source`;
 
-const fromItems = (viewer: ItemViewer) => `FROM dnd5e.items i
-  LEFT JOIN dnd5e.items f ON f.id = i.family_id
+const fromItems = (viewer: ItemViewer) => `FROM dnd5e.items i ${SCOPE}
+  ${ITEM_JOINS}
   LEFT JOIN dnd5e.items b ON b.id = i.base_item_id AND ${baseVisibleTo(viewer)}`;
+
+// For counts, which need no base item.
+const COUNT_FROM = `FROM dnd5e.items i ${SCOPE} ${ITEM_JOINS}`;
 
 const ORDER = "ORDER BY i.name, i.source, i.id";
 
@@ -55,6 +86,11 @@ const mapSummaryRow = (row: RowDataPacket): ItemSummaryDB => ({
   value_cp: decimal(row.value_cp),
   weight_lb: decimal(row.weight_lb),
   is_hidden: Boolean(row.is_hidden),
+  library_hidden: Boolean(row.library_hidden),
+  overridden: Boolean(row.overridden),
+  campaign_ids: row.campaign_ids === null || row.campaign_ids === undefined
+    ? null
+    : String(row.campaign_ids).split(",").map(Number),
   family_id: row.family_id as number | null,
   family_name: row.family_name as string | null,
   family_source: row.family_source as string | null,
@@ -139,13 +175,13 @@ export async function fetchItemPage(
 ): Promise<{ rows: ItemSummaryDB[]; total: number }> {
   const { where, values } = listConditions(filter, viewer);
   const [[count]] = await db.query<RowDataPacket[]>(
-    `SELECT COUNT(*) AS total FROM dnd5e.items i LEFT JOIN dnd5e.items f ON f.id = i.family_id WHERE ${where}`,
-    values
+    `SELECT COUNT(*) AS total ${COUNT_FROM} WHERE ${where}`,
+    [scopeValue(viewer), ...values]
   );
   const [rows] = await db.query<RowDataPacket[]>(
     `SELECT ${SUMMARY_COLUMNS} ${fromItems(viewer)} WHERE ${where} ${ORDER} LIMIT ? OFFSET ?`,
     // MySQL takes OFFSET only with a LIMIT; the largest id also bounds the row count.
-    [...values, filter.limit ?? ITEM_ID_MAX, filter.offset]
+    [scopeValue(viewer), ...values, filter.limit ?? ITEM_ID_MAX, filter.offset]
   );
   return { rows: await withAliases(db, rows.map(mapSummaryRow)), total: Number(count.total) };
 }
@@ -163,8 +199,8 @@ export async function fetchItemFacetRows(db: PoolConnection, scope: ItemListScop
   const { where, values } = scopeConditions(scope, viewer);
   const [rows] = await db.query<RowDataPacket[]>(
     `SELECT DISTINCT i.kind, i.category, i.import_key IS NULL AS homebrew, i.rarity, i.source
-     FROM dnd5e.items i LEFT JOIN dnd5e.items f ON f.id = i.family_id WHERE ${where.join(" AND ")}`,
-    values
+     ${COUNT_FROM} WHERE ${where.join(" AND ")}`,
+    [scopeValue(viewer), ...values]
   );
   return rows.map(row => ({
     kind: row.kind as ItemKind,
@@ -181,7 +217,7 @@ export async function fetchItemById(db: PoolConnection, id: number, viewer: Item
   const [rows] = await db.query<RowDataPacket[]>(
     `SELECT ${SUMMARY_COLUMNS}, i.page, i.details, i.locally_edited, i.import_revision
      ${fromItems(viewer)} WHERE i.id = ? AND ${visibleTo(viewer)}`,
-    [id]
+    [scopeValue(viewer), id]
   );
   if (!rows[0]) return null;
   const row = rows[0];
@@ -209,12 +245,12 @@ export async function fetchFamilySpecifics(
 ): Promise<{ rows: ItemSummaryDB[]; total: number }> {
   const where = `i.family_id = ? AND ${visibleTo(viewer)}`;
   const [[count]] = await db.query<RowDataPacket[]>(
-    `SELECT COUNT(*) AS total FROM dnd5e.items i LEFT JOIN dnd5e.items f ON f.id = i.family_id WHERE ${where}`,
-    [familyId]
+    `SELECT COUNT(*) AS total ${COUNT_FROM} WHERE ${where}`,
+    [scopeValue(viewer), familyId]
   );
   const [rows] = await db.query<RowDataPacket[]>(
     `SELECT ${SUMMARY_COLUMNS} ${fromItems(viewer)} WHERE ${where} ${ORDER} LIMIT ? OFFSET ?`,
-    [familyId, page.limit, page.offset]
+    [scopeValue(viewer), familyId, page.limit, page.offset]
   );
   return { rows: await withAliases(db, rows.map(mapSummaryRow)), total: Number(count.total) };
 }
@@ -227,14 +263,17 @@ export async function fetchRelationMembers(
   viewer: ItemViewer,
   page: ItemPage
 ): Promise<{ rows: Array<ItemSummaryDB & { quantity: number | null }>; total: number }> {
-  const join = "FROM dnd5e.item_relations r JOIN dnd5e.items i ON i.id = r.member_item_id LEFT JOIN dnd5e.items f ON f.id = i.family_id";
+  const join = `FROM dnd5e.item_relations r ${SCOPE} JOIN dnd5e.items i ON i.id = r.member_item_id ${ITEM_JOINS}`;
   const where = `r.item_id = ? AND r.relation = ? AND ${visibleTo(viewer)}`;
-  const [[count]] = await db.query<RowDataPacket[]>(`SELECT COUNT(*) AS total ${join} WHERE ${where}`, [itemId, relation]);
+  const [[count]] = await db.query<RowDataPacket[]>(
+    `SELECT COUNT(*) AS total ${join} WHERE ${where}`,
+    [scopeValue(viewer), itemId, relation]
+  );
   const [rows] = await db.query<RowDataPacket[]>(
     `SELECT ${SUMMARY_COLUMNS}, r.quantity ${join}
      LEFT JOIN dnd5e.items b ON b.id = i.base_item_id AND ${baseVisibleTo(viewer)}
      WHERE ${where} ORDER BY r.position LIMIT ? OFFSET ?`,
-    [itemId, relation, page.limit, page.offset]
+    [scopeValue(viewer), itemId, relation, page.limit, page.offset]
   );
   const members = rows.map(row => ({ ...mapSummaryRow(row), quantity: row.quantity as number | null }));
   return { rows: await withAliases(db, members), total: Number(count.total) };
@@ -255,13 +294,13 @@ export async function fetchItemsByNameOrAlias(
   if (keys.length === 0) return { byName: [], byAlias: [] };
   const [nameRows] = await db.query<RowDataPacket[]>(
     `SELECT ${SUMMARY_COLUMNS} ${fromItems(viewer)} WHERE i.name IN (?) AND ${visibleTo(viewer)} ${ORDER}`,
-    [keys]
+    [scopeValue(viewer), keys]
   );
   const [aliasRows] = await db.query<RowDataPacket[]>(
     `SELECT ${SUMMARY_COLUMNS}, a.alias_key ${fromItems(viewer)}
      JOIN dnd5e.item_aliases a ON a.item_id = i.id
      WHERE a.alias_key IN (?) AND ${visibleTo(viewer)} ${ORDER}`,
-    [keys]
+    [scopeValue(viewer), keys]
   );
   const byName = await withAliases(db, nameRows.map(mapSummaryRow));
   const aliased = await withAliases(db, aliasRows.map(mapSummaryRow));
@@ -279,7 +318,7 @@ export async function fetchItemsByNameOrAlias(
  */
 export async function lockItem(db: PoolConnection, id: number): Promise<ItemLockDB | null> {
   const [rows] = await db.execute<RowDataPacket[]>(
-    `SELECT id, kind, import_key, family_id, base_item_id, locally_edited, deleted_at, details
+    `SELECT id, kind, import_key, family_id, base_item_id, availability, is_hidden, locally_edited, deleted_at, details
      FROM dnd5e.items WHERE id = ? FOR UPDATE`,
     [id]
   );
@@ -299,6 +338,8 @@ export async function lockItem(db: PoolConnection, id: number): Promise<ItemLock
     import_key: row.import_key as string | null,
     family_id: row.family_id as number | null,
     base_item_id: row.base_item_id as number | null,
+    availability: row.availability as "all" | "listed",
+    library_hidden: Boolean(row.is_hidden),
     locally_edited: Boolean(row.locally_edited),
     deleted: row.deleted_at !== null || familyDeleted,
     details: row.details as StoredItemDetails,
@@ -315,7 +356,11 @@ export async function findBaseCandidate(
     [id]
   );
   return rows[0]
-    ? { kind: rows[0].kind as ItemKind, hasFamily: rows[0].family_id !== null, deleted: rows[0].deleted_at !== null }
+    ? {
+      kind: rows[0].kind as ItemKind,
+      hasFamily: rows[0].family_id !== null,
+      deleted: rows[0].deleted_at !== null,
+    }
     : null;
 }
 
@@ -327,12 +372,20 @@ const WRITE_COLUMNS = [
 const writeValues = (item: ItemWriteDB): Array<string | number | boolean | null> =>
   WRITE_COLUMNS.map(column => (column === "details" ? JSON.stringify(item.details) : item[column]));
 
-/** A GM-made item: concrete, with no import identity and no family. */
-export async function insertHomebrewItem(db: PoolConnection, item: ItemWriteDB): Promise<number> {
+/** A GM-made item: concrete, with no import identity and no family, in every campaign or the listed ones. */
+export async function insertHomebrewItem(
+  db: PoolConnection,
+  item: ItemWriteDB,
+  placement: { campaignIds: number[] | null; hidden: boolean }
+): Promise<number> {
   const [result] = await db.execute<ResultSetHeader>(
-    `INSERT INTO dnd5e.items (kind, ${WRITE_COLUMNS.join(", ")}) VALUES ('concrete', ${WRITE_COLUMNS.map(() => "?").join(", ")})`,
-    writeValues(item)
+    `INSERT INTO dnd5e.items (kind, ${WRITE_COLUMNS.join(", ")}, availability, is_hidden)
+     VALUES ('concrete', ${WRITE_COLUMNS.map(() => "?").join(", ")}, ?, ?)`,
+    [...writeValues(item), placement.campaignIds === null ? "all" : "listed", placement.hidden]
   );
+  if (placement.campaignIds !== null) {
+    await insertItemCampaigns(db, result.insertId, placement.campaignIds.map(campaignId => ({ campaignId, hidden: placement.hidden })));
+  }
   return result.insertId;
 }
 
@@ -352,8 +405,58 @@ export async function replaceItemAliases(db: PoolConnection, itemId: number, ali
   );
 }
 
+/** An every-campaign item's library default (a listed item keeps it as the default for campaigns added later). */
 export async function setItemHidden(db: PoolConnection, id: number, hidden: boolean): Promise<void> {
   await db.execute("UPDATE dnd5e.items SET is_hidden = ? WHERE id = ?", [hidden, id]);
+}
+
+/** An item's flag in one campaign: an 'all' item's override (null removes it), a listed item's own. */
+export async function setCampaignItemHidden(db: PoolConnection, id: number, campaignId: number, hidden: boolean | null): Promise<void> {
+  if (hidden === null) {
+    await db.execute("DELETE FROM dnd5e.item_campaigns WHERE item_id = ? AND campaign_id = ?", [id, campaignId]);
+    return;
+  }
+  await db.execute(
+    `INSERT INTO dnd5e.item_campaigns (item_id, campaign_id, is_hidden) VALUES (?, ?, ?)
+     ON DUPLICATE KEY UPDATE is_hidden = VALUES(is_hidden)`,
+    [id, campaignId, hidden]
+  );
+}
+
+/** An item's campaign rows (overrides or its list), locked for a change of its campaigns. */
+export async function lockItemCampaigns(db: PoolConnection, id: number): Promise<Map<number, boolean>> {
+  const [rows] = await db.execute<RowDataPacket[]>(
+    "SELECT campaign_id, is_hidden FROM dnd5e.item_campaigns WHERE item_id = ? FOR UPDATE",
+    [id]
+  );
+  return new Map(rows.map(row => [row.campaign_id as number, Boolean(row.is_hidden)]));
+}
+
+async function insertItemCampaigns(db: PoolConnection, id: number, rows: Array<{ campaignId: number; hidden: boolean }>): Promise<void> {
+  if (rows.length === 0) return;
+  await db.query(
+    "INSERT INTO dnd5e.item_campaigns (item_id, campaign_id, is_hidden) VALUES ?",
+    [rows.map(row => [id, row.campaignId, row.hidden])]
+  );
+}
+
+/** Replaces an item's availability and campaign rows. */
+export async function replaceItemCampaigns(
+  db: PoolConnection,
+  id: number,
+  availability: "all" | "listed",
+  rows: Array<{ campaignId: number; hidden: boolean }>
+): Promise<void> {
+  await db.execute("UPDATE dnd5e.items SET availability = ? WHERE id = ?", [availability, id]);
+  await db.execute("DELETE FROM dnd5e.item_campaigns WHERE item_id = ?", [id]);
+  await insertItemCampaigns(db, id, rows);
+}
+
+/** The listed campaigns that exist, share-locked so none is removed while the list is written. */
+export async function findCampaigns(db: PoolConnection, ids: number[]): Promise<number[]> {
+  if (ids.length === 0) return [];
+  const [rows] = await db.query<RowDataPacket[]>("SELECT id FROM core.campaigns WHERE id IN (?) FOR SHARE", [ids]);
+  return rows.map(row => row.id as number);
 }
 
 // Soft deletion keeps the row, its id and its import identity, so a re-import never resurrects it.

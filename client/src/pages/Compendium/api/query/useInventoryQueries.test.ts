@@ -12,7 +12,7 @@ import { useAppendInventoryItem, useInventory, useSaveInventory } from "./useInv
 // has seen, and at an equal revision the later answer (with its fresher catalog view).
 
 const ENTITY = 11;
-const viewer = { userId: 1, isGm: true };
+const viewer = { userId: 1, isGm: true, campaignId: null };
 const scope = { viewer, isCurrent: () => true };
 const key = INVENTORY_KEYS.detail(viewer, ENTITY);
 
@@ -74,11 +74,11 @@ function serveInventory(initial: DnD5eInventory) {
 
 const renderInventoryHooks = () => renderHookWithProviders(() => ({
   inventory: useInventory(viewer, ENTITY),
-  save: useSaveInventory(scope, ENTITY),
-  give: useAppendInventoryItem(scope),
+  save: useSaveInventory(ENTITY),
+  give: useAppendInventoryItem(),
 }));
 
-const give = { entityId: ENTITY, append: { itemId: 6, quantity: 1 } };
+const give = { entityId: ENTITY, scope, append: { itemId: 6, quantity: 1 } };
 
 describe("inventory answers out of order (13-F013)", () => {
   test("a read that started during a give and answers after it does not roll the cache back", async () => {
@@ -132,7 +132,7 @@ describe("inventory answers out of order (13-F013)", () => {
 
     const conflictAnswer = deferred();
     fake.puts.push({ after: conflictAnswer.promise });
-    act(() => result.current.save.mutate({ items: [], expectedRevision: 0 }));
+    act(() => result.current.save.mutate({ replacement: { items: [], expectedRevision: 0 }, scope }));
     await waitFor(() => expect(fake.requests).toBe(2));
     act(() => result.current.give.mutate(give));
     await waitFor(() => expect(queryClient.getQueryData<DnD5eInventory>(key)?.revision).toBe(2));

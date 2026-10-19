@@ -7,7 +7,7 @@ import type { EntityWriteIssue, UpdateEntityRequest } from "shared/domain/encoun
 import { installLayoutApis, installMatchMedia, setPrimaryPointer, setViewportWidth } from "src/test/fakes/matchMedia.js";
 import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
-import { renderWithProviders, testUser } from "src/test/render.js";
+import { renderWithProviders, testUser, testCampaign } from "src/test/render.js";
 import { Compendium } from "../../Compendium.js";
 
 // The sheet's two edit presentations draw the same field specs: live fields for a mouse on a wide
@@ -41,7 +41,6 @@ const toSummary = (entity: DnD5eEntityDetails): DnD5eEntitySummary => ({
   cr: entity.cr,
   creatureType: entity.creatureType,
   size: entity.size,
-  inParty: false,
   featuredNpc: false,
   source: entity.source,
   imported: entity.imported,
@@ -92,7 +91,7 @@ function serveCatalog({ rejectPut, holdPut }: { rejectPut?: EntityWriteIssue[]; 
 const renderSheet = (id: number) => {
   localStorage.setItem("test-user-id", String(gm.id));
   localStorage.setItem("test-user-gm", "true");
-  return renderWithProviders(<Compendium />, { route: `/compendium?entity=${id}`, user: gm });
+  return renderWithProviders(<Compendium />, { route: `/compendium?entity=${id}`, user: gm, campaigns: [testCampaign()] });
 };
 
 type User = ReturnType<typeof userEvent.setup>;

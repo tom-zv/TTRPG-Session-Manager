@@ -78,6 +78,7 @@ const setsCurrentHp = (
 
 const DND5E_EVENT_AUTH_RULES = {
   addEntity: gmOnly,
+  addParty: gmOnly,
   removeEntity: gmOnly,
   startCombat: gmOnly,
   endCombat: gmOnly,

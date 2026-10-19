@@ -6,7 +6,7 @@ import type { Spell, SpellSummary } from "shared/domain/dnd5e/spell.js";
 import { installLayoutApis, installMatchMedia, setViewportWidth } from "src/test/fakes/matchMedia.js";
 import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
-import { renderWithProviders, testUser } from "src/test/render.js";
+import { renderWithProviders, testUser, testCampaign } from "src/test/render.js";
 import { RouterProbe, currentUrl, go } from "src/test/routerProbe.js";
 import { Compendium } from "./Compendium.js";
 
@@ -45,7 +45,7 @@ const renderCompendium = (route: string) =>
       <Compendium />
       <RouterProbe />
     </>,
-    { route, user: testUser({ isGm: false, username: "player" }) }
+    { route, user: testUser({ isGm: false, username: "player" }), campaigns: [testCampaign()] }
   );
 
 const sectionTab = (name: string) => screen.getByRole("tab", { name });

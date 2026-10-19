@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { Group, Panel, Separator } from "react-resizable-panels";
@@ -10,6 +10,7 @@ import { INVENTORY_KEYS } from "../api/query/inventoryKeys.js";
 import { forgetOtherViewers } from "../api/query/itemCache.js";
 import { ITEM_KEYS, type ItemViewer } from "../api/query/itemKeys.js";
 import { useCompendiumUrl, type CompendiumSection } from "../hooks/useCompendiumUrl.js";
+import { useItemViewer } from "../hooks/useItemViewer.js";
 import { BrowserDetailSlot, NARROW_BROWSER_QUERY } from "./browser/BrowserLayout.js";
 import { CompendiumModeSwitch, type CompendiumMode } from "./CompendiumModeSwitch.js";
 import { EntityBrowser } from "./entities/EntityBrowser.js";
@@ -38,11 +39,10 @@ export const COMPENDIUM_PATH = "/compendium";
 export const Compendium: React.FC = () => {
   const isActive = useLocation().pathname === COMPENDIUM_PATH;
   const { section, selection, edits, showSection, select, editRecord, endEdit } = useCompendiumUrl(isActive);
-  const { currentUser, isLoading: authLoading } = useAuth();
-  const viewer = useMemo<ItemViewer | null>(
-    () => (currentUser ? { userId: currentUser.id, isGm: currentUser.isGm } : null),
-    [currentUser]
-  );
+  const { isLoading: authLoading } = useAuth();
+  // Item reads, My Characters and the GM's Party badges follow the campaign selected in the shell.
+  const viewer = useItemViewer();
+  const campaignId = viewer?.campaignId ?? null;
   useViewerScope(viewer, () => {
     select("entities", null);
     select("items", null);
@@ -90,8 +90,9 @@ export const Compendium: React.FC = () => {
               className={styles.panel}
               hidden={section !== "entities"}
             >
-              {/* Wait for the user: GMs browse every template, players only their assigned characters.
-                  Keyed by viewer (account and role) so a switch starts fresh. */}
+              {/* Wait for the user: GMs browse every template, players only their characters in the
+                  selected campaign's party. Keyed by viewer (account and role), and My Characters
+                  also by campaign, so a switch starts fresh. */}
               <BrowserDetailSlot.Provider value={isNarrow ? null : entitiesReader}>
                 <ItemReferenceVisit.Provider value={visits.entities}>
                   {authLoading || !viewer ? (
@@ -100,6 +101,7 @@ export const Compendium: React.FC = () => {
                     <EntityBrowser
                       key={ITEM_KEYS.viewerSegment(viewer)}
                       viewer={viewer}
+                      partyCampaignId={campaignId}
                       isActive={entitiesActive}
                       // A new entity's draft is not a selection; the previous one returns when it closes.
                       selectedId={edits.entities?.target === "new" ? null : selection.entities}
@@ -108,10 +110,13 @@ export const Compendium: React.FC = () => {
                       onEdit={edit => editRecord("entities", edit)}
                       onEditEnd={selected => endEdit("entities", selected)}
                     />
+                  ) : campaignId === null ? (
+                    <p className={browserStyles.status}>Choose a campaign to see your characters.</p>
                   ) : (
                     <MyCharactersBrowser
-                      key={ITEM_KEYS.viewerSegment(viewer)}
+                      key={`${ITEM_KEYS.viewerSegment(viewer)}:${campaignId}`}
                       viewer={viewer}
+                      campaignId={campaignId}
                       isActive={entitiesActive}
                       selectedId={selection.entities}
                       onSelect={id => select("entities", id)}
@@ -127,11 +132,15 @@ export const Compendium: React.FC = () => {
               className={styles.panel}
               hidden={section !== "items"}
             >
-              {/* Players see only visible items, GMs every item: wait for the user, and start fresh per viewer. */}
+              {/* Players see only the items visible in their campaign, GMs every item there: wait for
+                  the user, and start fresh per viewer. A campaign switch keeps the browser (and a
+                  GM's draft); its reads are keyed by campaign. */}
               <BrowserDetailSlot.Provider value={isNarrow ? null : itemsReader}>
                 <ItemReferenceVisit.Provider value={visits.items}>
                   {authLoading || !viewer ? (
                     <p className={browserStyles.status}>Loading…</p>
+                  ) : !viewer.isGm && campaignId === null ? (
+                    <p className={browserStyles.status}>Choose a campaign to browse items.</p>
                   ) : (
                     <ItemBrowser
                       key={ITEM_KEYS.viewerSegment(viewer)}
@@ -186,6 +195,8 @@ function useSectionVisits(shown: CompendiumSection | null, counts: boolean): Rea
  * clear the entity and item selections (they belonged to the previous viewer) and drop other
  * accounts' cached character sheets and other viewers' inventories and item entries.
  * Signing in for the first time keeps a selection that came from the URL.
+ * A campaign switch keeps the selections and drops the other campaigns' item entries, so a return
+ * reads that campaign's visibility again.
  */
 function useViewerScope(viewer: ItemViewer | null, clearSelection: () => void) {
   const queryClient = useQueryClient();
@@ -198,18 +209,20 @@ function useViewerScope(viewer: ItemViewer | null, clearSelection: () => void) {
 
   const userId = viewer?.userId ?? null;
   const isGm = viewer?.isGm ?? false;
+  const campaignId = viewer?.campaignId ?? null;
   useEffect(() => {
     if (userId === null) return;
     queryClient.removeQueries({
       queryKey: MY_CHARACTER_KEYS.all,
       predicate: query => query.queryKey[MY_CHARACTER_KEYS.all.length] !== userId,
     });
-    // Inventories are role-specific even on one account: a GM's copy names hidden items.
+    // Return to a campaign with a fresh projection of its inventory links.
     const segment = ITEM_KEYS.viewerSegment({ userId, isGm });
     queryClient.removeQueries({
       queryKey: INVENTORY_KEYS.all,
-      predicate: query => query.queryKey[INVENTORY_KEYS.all.length] !== segment,
+      predicate: query => query.queryKey[INVENTORY_KEYS.all.length] !== segment
+        || INVENTORY_KEYS.campaignOf(query.queryKey) !== campaignId,
     });
-    forgetOtherViewers(queryClient, { userId, isGm });
-  }, [queryClient, userId, isGm]);
+    forgetOtherViewers(queryClient, { userId, isGm, campaignId });
+  }, [queryClient, userId, isGm, campaignId]);
 }

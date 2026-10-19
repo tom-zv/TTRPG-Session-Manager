@@ -3,6 +3,8 @@ import { describe, expect, test, vi } from 'vitest';
 import { ITEM_LIMITS } from 'shared/domain/dnd5e/item.js';
 import type {
   Item,
+  ItemCampaignsResult,
+  ItemCreateRequest,
   ItemInput,
   ItemListResult,
   ItemMembersResult,
@@ -13,7 +15,7 @@ import { dnd5ePool } from '../../../src/db.js';
 import { import5eToolsItems, type FiveEToolsItemImportOptions } from '../../../src/services/5etools/5eToolsItemImportService.js';
 import { buildItemImportPlan } from '../../../src/utils/5etools/item-transformer.js';
 import { itemSources } from '../../fixtures/5eToolsItems.js';
-import { createGm, createPlayer } from '../../support/factories.js';
+import { createCampaign, createGm, createPlayer } from '../../support/factories.js';
 import { asToken, createHttpAgent } from '../../support/http.js';
 
 const REVISION = 'c3a5185c8f3fc8937725fdc4be249eb7120057c7';
@@ -38,7 +40,11 @@ const asInput = (item: Item): ItemInput => ({
   details: item.details,
 });
 
-const homebrew = (patch: Partial<ItemInput> = {}): ItemInput => ({
+// In every campaign and shown, as the catalog was before campaigns; PUT ignores the placement.
+const SHARED: ItemCreateRequest['placement'] = { campaignIds: null, hidden: false };
+
+const homebrew = (patch: Partial<ItemCreateRequest> = {}): ItemCreateRequest => ({
+  placement: SHARED,
   name: 'Whispering Lantern',
   source: 'SECRET',
   category: 'wondrous item',
@@ -54,17 +60,25 @@ async function setup() {
   const http = createHttpAgent();
   const gm = await createGm();
   const player = await createPlayer();
+  // The player reads in a campaign without overrides, where the library defaults apply; the GM reads the library.
+  const campaign = await createCampaign(gm.user, { members: [player.user] });
+  const scoped = (token: string, path: string, query = '') => {
+    const params = new URLSearchParams(query.replace(/^\?/, ''));
+    if (token === player.token) params.set('campaignId', String(campaign.id));
+    const search = params.toString();
+    return `${path}${search ? `?${search}` : ''}`;
+  };
 
   const list = async (token: string, query = '') =>
-    (await asToken(http.get(`/api/dnd5e/items${query}`), token).expect(200)).body as ItemListResult;
-  const detail = (token: string, id: number) => asToken(http.get(`/api/dnd5e/items/${id}`), token);
+    (await asToken(http.get(scoped(token, '/api/dnd5e/items', query)), token).expect(200)).body as ItemListResult;
+  const detail = (token: string, id: number) => asToken(http.get(scoped(token, `/api/dnd5e/items/${id}`)), token);
   const members = async (token: string, id: number, query = '') =>
-    (await asToken(http.get(`/api/dnd5e/items/${id}/members${query}`), token).expect(200)).body as ItemMembersResult;
+    (await asToken(http.get(scoped(token, `/api/dnd5e/items/${id}/members`, query)), token).expect(200)).body as ItemMembersResult;
   const resolve = async (token: string, refs: Array<{ name: string; source?: string }>) =>
-    (await asToken(http.post('/api/dnd5e/items/resolve'), token).send({ refs }).expect(200)).body as ItemResolveResult;
+    (await asToken(http.post(scoped(token, '/api/dnd5e/items/resolve')), token).send({ refs }).expect(200)).body as ItemResolveResult;
   const hide = (id: number, hidden = true) =>
-    asToken(http.put(`/api/dnd5e/items/${id}/visibility`), gm.token).send({ hidden }).expect(200);
-  const create = async (input: ItemInput) =>
+    asToken(http.put(`/api/dnd5e/items/${id}/visibility`), gm.token).send({ scope: 'library', hidden }).expect(200);
+  const create = async (input: ItemCreateRequest) =>
     ((await asToken(http.post('/api/dnd5e/items'), gm.token).send(input).expect(201)).body as { item: Item }).item;
 
   const everything = await list(gm.token, '?specifics=true&limit=100');
@@ -74,7 +88,7 @@ async function setup() {
     if (found === undefined) throw new Error(`${key} was not imported`);
     return found;
   };
-  return { http, gm, player, list, detail, members, resolve, hide, create, id };
+  return { http, gm, player, campaign, scoped, list, detail, members, resolve, hide, create, id };
 }
 
 async function withNextCatalogConnection<T>(run: (connection: PoolConnection) => Promise<T>): Promise<T> {
@@ -138,10 +152,10 @@ describe('item index', () => {
   });
 
   test('a page or filter outside the bounds is rejected', async () => {
-    const { http, player } = await setup();
+    const { http, player, scoped } = await setup();
     const statuses: number[] = [];
     for (const query of ['limit=101', 'limit=0', 'offset=-1', 'offset=1.5', 'kinds=weapon', 'attunement=yes', `q=${'x'.repeat(129)}`]) {
-      statuses.push((await asToken(http.get(`/api/dnd5e/items?${query}`), player.token)).status);
+      statuses.push((await asToken(http.get(scoped(player.token, '/api/dnd5e/items', query)), player.token)).status);
     }
     expect(statuses).toEqual(Array(7).fill(400));
     expect((await http.get('/api/dnd5e/items')).status).toBe(401);
@@ -222,14 +236,14 @@ describe('item index', () => {
 
 describe('item visibility', () => {
   test('to a player a hidden item is the same as a missing one in detail, members, search, aliases, facets and resolve', async () => {
-    const { http, gm, player, list, detail, resolve, hide, create } = await setup();
+    const { http, gm, player, scoped, list, detail, resolve, hide, create } = await setup();
     const secret = await create(homebrew());
     await hide(secret.id);
 
     const hidden = await detail(player.token, secret.id).expect(404);
     const missing = await detail(player.token, 2_000_000).expect(404);
     expect(hidden.body).toEqual(missing.body);
-    const hiddenMembers = await asToken(http.get(`/api/dnd5e/items/${secret.id}/members`), player.token).expect(404);
+    const hiddenMembers = await asToken(http.get(scoped(player.token, `/api/dnd5e/items/${secret.id}/members`)), player.token).expect(404);
     expect(hiddenMembers.body).toEqual(missing.body);
 
     for (const query of ['?q=whispering', '?q=hush', '?sources=SECRET', '?origins=homebrew']) {
@@ -316,7 +330,7 @@ describe('item detail and members', () => {
   });
 
   test('a player pack page keeps its visible parent and contents in the same catalog state', async () => {
-    const { http, gm, player, detail, id, members, hide } = await setup();
+    const { http, gm, player, scoped, detail, id, members, hide } = await setup();
     const pack = id("Explorer's Pack|HB");
     const readMembers = () => members(player.token, pack);
     const before = await readMembers();
@@ -328,7 +342,7 @@ describe('item detail and members', () => {
         .send({ ...asInput(member), aliases: ['New member alias'] }).expect(200);
     }, readMembers);
     expect(overlapping).toEqual(before);
-    expect((await asToken(http.get(`/api/dnd5e/items/${pack}/members`), player.token)).status).toBe(404);
+    expect((await asToken(http.get(scoped(player.token, `/api/dnd5e/items/${pack}/members`)), player.token)).status).toBe(404);
   });
 
   test('player resolve uses the same visibility for name and alias candidates', async () => {
@@ -365,7 +379,7 @@ describe('item detail and members', () => {
     const gmView = await detail(gm.token, id('Stonemaker Blade|HB')).expect(200);
     expect(JSON.stringify(gmView.body)).not.toContain('upstream');
     expect((gmView.body as { item: Item }).item.gm).toEqual({
-      hidden: false, hiddenByFamily: false, locallyEdited: false, importKey: 'named:stonemaker blade|hb', importRevision: REVISION,
+      hidden: false, hiddenByFamily: false, libraryHidden: false, locallyEdited: false, importKey: 'named:stonemaker blade|hb', importRevision: REVISION,
     });
   });
 
@@ -387,7 +401,7 @@ describe('item detail and members', () => {
   });
 
   test('resolve answers each reference in order by name then alias, within its source, and leaves ambiguous ones unresolved', async () => {
-    const { http, player, resolve, id } = await setup();
+    const { http, player, scoped, resolve, id } = await setup();
     const { results } = await resolve(player.token, [
       { name: 'longsword', source: 'phb' },
       { name: 'Longsword' },
@@ -403,8 +417,9 @@ describe('item detail and members', () => {
     expect(results[1].ref).toEqual({ name: 'Longsword' });
 
     const tooMany = Array.from({ length: 101 }, () => ({ name: 'Longsword' }));
-    await asToken(http.post('/api/dnd5e/items/resolve'), player.token).send({ refs: tooMany }).expect(400);
-    await asToken(http.post('/api/dnd5e/items/resolve'), player.token).send({ refs: [{ source: 'PHB' }] }).expect(400);
+    const resolvePath = scoped(player.token, '/api/dnd5e/items/resolve');
+    await asToken(http.post(resolvePath), player.token).send({ refs: tooMany }).expect(400);
+    await asToken(http.post(resolvePath), player.token).send({ refs: [{ source: 'PHB' }] }).expect(400);
   });
 });
 
@@ -467,7 +482,7 @@ describe('GM item authoring', () => {
         try {
           const request = operation === 'create' ? http.post('/api/dnd5e/items')
             : http.put(operation === 'visibility' ? `${itemPath}/visibility` : itemPath);
-          const response = await asToken(request, gm.token).send(operation === 'visibility' ? { hidden: true } : input);
+          const response = await asToken(request, gm.token).send(operation === 'visibility' ? { scope: 'library', hidden: true } : input);
           expect(response.status).toBe(operation === 'create' ? 201 : 200);
           const returned = (response.body as { item: Item }).item;
           expect(returned).toMatchObject({
@@ -487,7 +502,7 @@ describe('GM item authoring', () => {
     const target = id('Longsword|PHB');
     await asToken(http.post('/api/dnd5e/items'), player.token).send(homebrew()).expect(403);
     await asToken(http.put(`/api/dnd5e/items/${target}`), player.token).send(homebrew()).expect(403);
-    await asToken(http.put(`/api/dnd5e/items/${target}/visibility`), player.token).send({ hidden: true }).expect(403);
+    await asToken(http.put(`/api/dnd5e/items/${target}/visibility`), player.token).send({ scope: 'library', hidden: true }).expect(403);
     await asToken(http.delete(`/api/dnd5e/items/${target}`), player.token).expect(403);
     const [[row]] = await dnd5ePool.query<RowDataPacket[]>('SELECT name, is_hidden, deleted_at FROM items WHERE id = ?', [target]);
     expect({ ...row }).toEqual({ name: 'Longsword', is_hidden: 0, deleted_at: null });
@@ -497,10 +512,10 @@ describe('GM item authoring', () => {
     const { http, gm, player, detail, create, id } = await setup();
     const made = await create(homebrew({ valueCp: 10_000_000.0005, weightLb: 0.075 }));
     expect(made).toMatchObject({ kind: 'concrete', origin: 'homebrew', valueCp: 10_000_000.0005, weightLb: 0.075, aliases: ['Hush Lamp'] });
-    expect(made.gm).toEqual({ hidden: false, hiddenByFamily: false, locallyEdited: false });
+    expect(made.gm).toEqual({ hidden: false, hiddenByFamily: false, libraryHidden: false, locallyEdited: false });
 
     const original = ((await detail(gm.token, id('+1 Longsword|DMG')).expect(200)).body as { item: Item }).item;
-    const copy = await create({ ...asInput(original), name: '+1 Longsword (house)' });
+    const copy = await create({ ...asInput(original), placement: SHARED, name: '+1 Longsword (house)' });
     expect(copy).toMatchObject({ origin: 'homebrew', source: 'DMG', base: { id: id('Longsword|PHB') }, details: original.details });
     expect(copy.family).toBeUndefined();
     expect(copy.id).not.toBe(original.id);
@@ -569,7 +584,7 @@ describe('GM item authoring', () => {
       expect((await list(token, '?q=%2B1 longsword')).items.map(label)).toEqual(['+1 Longsword|XDMG', 'Keen +1 Longsword|HB']);
     }
     await asToken(http.delete(`/api/dnd5e/items/${family}`), gm.token).expect(404);
-    await asToken(http.put(`/api/dnd5e/items/${specific}/visibility`), gm.token).send({ hidden: true }).expect(404);
+    await asToken(http.put(`/api/dnd5e/items/${specific}/visibility`), gm.token).send({ scope: 'library', hidden: true }).expect(404);
 
     await reimport({ force: true });
     await detail(gm.token, family).expect(404);
@@ -577,5 +592,242 @@ describe('GM item authoring', () => {
     expect((await members(gm.token, id('+1 Weapon|XDMG'))).total).toBe(2);
     const [[row]] = await dnd5ePool.query<RowDataPacket[]>('SELECT COUNT(*) AS kept FROM items WHERE id IN (?, ?)', [family, specific]);
     expect(row.kept).toBe(2);
+  });
+});
+
+describe('campaign scope', () => {
+  // Ann (the setup's player) belongs to Ashes, Brine and Coast; Ben to Brine only.
+  async function campaigns() {
+    const base = await setup();
+    const { http, gm, player, campaign: ashes } = base;
+    const ben = await createPlayer();
+    const brine = await createCampaign(gm.user, { name: 'Brine', members: [player.user, ben.user] });
+    const coast = await createCampaign(gm.user, { name: 'Coast', members: [player.user] });
+    const path = (campaignId: number | null, route: string, query = '') => {
+      const params = new URLSearchParams(query);
+      if (campaignId !== null) params.set('campaignId', String(campaignId));
+      const search = params.toString();
+      return `/api/dnd5e/items${route}${search ? `?${search}` : ''}`;
+    };
+    const listIn = async (token: string, campaignId: number | null, query = '') =>
+      (await asToken(http.get(path(campaignId, '', query)), token).expect(200)).body as ItemListResult;
+    const detailIn = (token: string, campaignId: number | null, id: number) => asToken(http.get(path(campaignId, `/${id}`)), token);
+    const membersIn = async (token: string, campaignId: number | null, id: number) =>
+      (await asToken(http.get(path(campaignId, `/${id}/members`)), token).expect(200)).body as ItemMembersResult;
+    const resolveIn = async (token: string, campaignId: number, refs: Array<{ name: string; source?: string }>) =>
+      ((await asToken(http.post(path(campaignId, '/resolve')), token).send({ refs }).expect(200)).body as ItemResolveResult)
+        .results.map(result => result.item?.id ?? null);
+    const setVisibility = (id: number, campaignId: number | null, body: object) =>
+      asToken(http.put(path(campaignId, `/${id}/visibility`)), gm.token).send(body);
+    const createIn = async (campaignId: number | null, input: ItemCreateRequest) =>
+      ((await asToken(http.post(path(campaignId, '')), gm.token).send(input).expect(201)).body as { item: Item }).item;
+    const names = (result: ItemListResult) => result.items.map(label);
+    return { ...base, ashes, brine, coast, ben, path, listIn, detailIn, membersIn, resolveIn, setVisibility, createIn, names };
+  }
+
+  test('players name a campaign they belong to, and a GM without one reads the shared library', async () => {
+    const { http, player, ben, ashes, gm, listIn, id } = await campaigns();
+    await asToken(http.get('/api/dnd5e/items'), player.token).expect(400);
+    await asToken(http.get(`/api/dnd5e/items/${id('Longsword|PHB')}`), player.token).expect(400);
+    await asToken(http.post('/api/dnd5e/items/resolve'), player.token).send({ refs: [{ name: 'Longsword' }] }).expect(400);
+    await asToken(http.get(`/api/dnd5e/items?campaignId=${ashes.id}`), ben.token).expect(404);
+    await asToken(http.get('/api/dnd5e/items?campaignId=999999'), gm.token).expect(404);
+    await asToken(http.get('/api/dnd5e/items?campaignId=abc'), gm.token).expect(400);
+    expect((await listIn(gm.token, null)).total).toBe(19);
+  });
+
+  test('a shared item revealed in one campaign and hidden in another changes lists, counts, facets, detail and resolve there only', async () => {
+    const { gm, player, ben, ashes, brine, hide, listIn, detailIn, resolveIn, setVisibility, names, id } = await campaigns();
+    const blade = id('Stonemaker Blade|HB');
+    const longsword = id('Longsword|PHB');
+    await hide(blade); // library default: hidden
+
+    // Ashes reveals the blade; Brine hides the PHB longsword.
+    const revealed = (await setVisibility(blade, ashes.id, { scope: 'campaign', hidden: false }).expect(200)).body as { item: Item };
+    expect(revealed.item.gm).toMatchObject({ hidden: false, libraryHidden: true, overridden: true });
+    await setVisibility(longsword, brine.id, { scope: 'campaign', hidden: true }).expect(200);
+
+    const inAshes = await listIn(player.token, ashes.id);
+    const inBrine = await listIn(player.token, brine.id);
+    expect(inAshes.total).toBe(19);
+    expect(names(inAshes)).toContain('Stonemaker Blade|HB');
+    expect(names(inAshes)).toContain('Longsword|PHB');
+    expect(inBrine.total).toBe(17);
+    expect(names(inBrine)).not.toContain('Stonemaker Blade|HB');
+    expect(names(inBrine)).not.toContain('Longsword|PHB');
+    expect(inAshes.facets.sources).toContain('HB');
+    expect((await listIn(ben.token, brine.id, 'q=longsword')).items.map(label)).not.toContain('Longsword|PHB');
+
+    await detailIn(player.token, ashes.id, blade).expect(200);
+    await detailIn(player.token, brine.id, blade).expect(404);
+    await detailIn(player.token, brine.id, longsword).expect(404);
+    await detailIn(player.token, ashes.id, longsword).expect(200);
+    expect(await resolveIn(player.token, ashes.id, [{ name: 'Stonemaker Blade' }, { name: 'Longsword', source: 'PHB' }]))
+      .toEqual([blade, longsword]);
+    expect(await resolveIn(player.token, brine.id, [{ name: 'Stonemaker Blade' }, { name: 'Longsword', source: 'PHB' }]))
+      .toEqual([null, null]);
+
+    // The GM sees both, marked as each campaign sees them; the library read keeps the defaults.
+    const gmBrine = (await detailIn(gm.token, brine.id, longsword).expect(200)).body as { item: Item };
+    expect(gmBrine.item.gm).toMatchObject({ hidden: true, libraryHidden: false, overridden: true });
+    const gmLibrary = (await detailIn(gm.token, null, longsword).expect(200)).body as { item: Item };
+    expect(gmLibrary.item.gm).toMatchObject({ hidden: false, libraryHidden: false });
+    expect(gmLibrary.item.gm?.overridden).toBeUndefined();
+    expect((await listIn(gm.token, brine.id)).total).toBe(19);
+
+    // A library change reaches every campaign without an override; clearing an override follows it again.
+    await setVisibility(longsword, null, { scope: 'library', hidden: true }).expect(200);
+    await detailIn(player.token, ashes.id, longsword).expect(404);
+    await setVisibility(blade, ashes.id, { scope: 'campaign', hidden: null }).expect(200);
+    await detailIn(player.token, ashes.id, blade).expect(404);
+    const [overrides] = await dnd5ePool.query<RowDataPacket[]>('SELECT item_id, campaign_id, is_hidden FROM item_campaigns');
+    expect(overrides.map(row => ({ ...row }))).toEqual([{ item_id: longsword, campaign_id: brine.id, is_hidden: 1 }]);
+  });
+
+  test('a family hidden in one campaign hides its specifics and members there, and a reveal of a library-hidden family shows them', async () => {
+    const { player, ashes, brine, hide, listIn, detailIn, membersIn, setVisibility, id } = await campaigns();
+    const family = id('+1 Weapon|DMG');
+    const specific = id('+1 Longsword|DMG');
+    await setVisibility(family, brine.id, { scope: 'campaign', hidden: true }).expect(200);
+
+    await detailIn(player.token, brine.id, family).expect(404);
+    await detailIn(player.token, brine.id, specific).expect(404);
+    expect((await listIn(player.token, brine.id, 'q=+1 longsword')).items.map(label)).not.toContain('+1 Longsword|DMG');
+    expect((await membersIn(player.token, ashes.id, family)).total).toBe(2);
+    await detailIn(player.token, ashes.id, specific).expect(200);
+
+    await hide(family);
+    await detailIn(player.token, ashes.id, specific).expect(404);
+    await setVisibility(family, ashes.id, { scope: 'campaign', hidden: false }).expect(200);
+    expect((await membersIn(player.token, ashes.id, family)).members.map(member => label(member.item)))
+      .toEqual(['+1 Longsword|DMG', '+1 Pitchfork|DMG']);
+    // A specific's own reveal does not escape its family's hiding.
+    await setVisibility(specific, brine.id, { scope: 'campaign', hidden: false }).expect(200);
+    await detailIn(player.token, brine.id, specific).expect(404);
+  });
+
+  test('a listed item exists in its campaigns only, each with its own visibility, and is created hidden unless the GM shows it', async () => {
+    const { http, gm, player, ashes, brine, coast, listIn, detailIn, resolveIn, setVisibility, createIn, path } = await campaigns();
+    const listed = await createIn(ashes.id, homebrew({ placement: { campaignIds: [brine.id, ashes.id], hidden: true } }));
+    expect(listed.gm).toMatchObject({ hidden: true, campaignIds: [ashes.id, brine.id] });
+    expect(listed.gm?.libraryHidden).toBeUndefined();
+    const [[row]] = await dnd5ePool.query<RowDataPacket[]>('SELECT availability FROM items WHERE id = ?', [listed.id]);
+    expect(row.availability).toBe('listed');
+    const [rows] = await dnd5ePool.query<RowDataPacket[]>('SELECT campaign_id, is_hidden FROM item_campaigns WHERE item_id = ? ORDER BY campaign_id', [listed.id]);
+    expect(rows.map(entry => ({ ...entry }))).toEqual([{ campaign_id: ashes.id, is_hidden: 1 }, { campaign_id: brine.id, is_hidden: 1 }]);
+
+    await detailIn(player.token, ashes.id, listed.id).expect(404);
+    expect((await listIn(gm.token, ashes.id, 'q=whispering')).items.map(item => item.id)).toEqual([listed.id]);
+    expect((await listIn(gm.token, brine.id, 'q=whispering')).items.map(item => item.id)).toEqual([listed.id]);
+    // Outside its campaigns it is missing, also for the GM.
+    await detailIn(gm.token, coast.id, listed.id).expect(404);
+    await detailIn(gm.token, null, listed.id).expect(404);
+    expect((await listIn(gm.token, coast.id, 'q=whispering')).total).toBe(0);
+    await setVisibility(listed.id, coast.id, { scope: 'campaign', hidden: false }).expect(404);
+    await setVisibility(listed.id, ashes.id, { scope: 'library', hidden: false }).expect(400);
+    await setVisibility(listed.id, ashes.id, { scope: 'campaign', hidden: null }).expect(400);
+    await asToken(http.put(path(coast.id, `/${listed.id}`)), gm.token).send(homebrew({ name: 'Moved' })).expect(404);
+    await asToken(http.delete(path(coast.id, `/${listed.id}`)), gm.token).expect(404);
+
+    // Shown in Ashes only: Brine keeps its own flag.
+    await setVisibility(listed.id, ashes.id, { scope: 'campaign', hidden: false }).expect(200);
+    await detailIn(player.token, ashes.id, listed.id).expect(200);
+    await detailIn(player.token, brine.id, listed.id).expect(404);
+    expect(await resolveIn(player.token, ashes.id, [{ name: 'Whispering Lantern' }])).toEqual([listed.id]);
+    expect(await resolveIn(player.token, brine.id, [{ name: 'Whispering Lantern' }])).toEqual([null]);
+
+    // An edit keeps the campaigns and the visibility.
+    const edited = ((await asToken(http.put(path(brine.id, `/${listed.id}`)), gm.token).send(homebrew({ name: 'Hushed Lantern' })).expect(200))
+      .body as { item: Item }).item;
+    expect(edited).toMatchObject({ name: 'Hushed Lantern', gm: { hidden: true, campaignIds: [ashes.id, brine.id] } });
+
+    // A new item's list includes the campaign it is created in, and names campaigns that exist.
+    const listOf = (campaignIds: number[] | null) => homebrew({ name: 'Another Lantern', placement: { campaignIds, hidden: true } });
+    await asToken(http.post(path(coast.id, '')), gm.token).send(listOf([ashes.id])).expect(400);
+    await asToken(http.post(path(null, '')), gm.token).send(listOf([ashes.id])).expect(400);
+    await asToken(http.post(path(ashes.id, '')), gm.token).send(listOf([ashes.id, 999_999])).expect(400);
+    await asToken(http.post(path(ashes.id, '')), gm.token).send(listOf([])).expect(400);
+    await asToken(http.post(path(ashes.id, '')), gm.token).send({ ...homebrew(), placement: undefined }).expect(400);
+    const everywhere = await createIn(ashes.id, homebrew({ name: 'Open Lantern', placement: { campaignIds: null, hidden: true } }));
+    expect(everywhere.gm).toMatchObject({ hidden: true, libraryHidden: true });
+    expect(everywhere.gm?.campaignIds).toBeUndefined();
+    await detailIn(gm.token, coast.id, everywhere.id).expect(200);
+    await detailIn(player.token, brine.id, everywhere.id).expect(404);
+
+    // A base item need not share the item's campaigns; where it is missing the item has no base.
+    const ashenBase = await createIn(ashes.id, homebrew({ name: 'Ashen Blade', placement: { campaignIds: [ashes.id], hidden: false } }));
+    const copy = await createIn(ashes.id, homebrew({ name: 'Plain Copy', baseItemId: ashenBase.id, placement: { campaignIds: null, hidden: false } }));
+    expect(copy.base?.id).toBe(ashenBase.id);
+    const inCoast = ((await detailIn(player.token, coast.id, copy.id).expect(200)).body as { item: Item }).item;
+    expect(inCoast.base).toBeUndefined();
+    expect(((await detailIn(player.token, ashes.id, copy.id).expect(200)).body as { item: Item }).item.base?.id).toBe(ashenBase.id);
+  });
+
+  test('the GM changes an item\'s campaigns: added campaigns keep its visibility there, and a removed one loses it', async () => {
+    const { http, gm, player, ashes, brine, coast, detailIn, setVisibility, createIn, path, id } = await campaigns();
+    const setCampaigns = (itemId: number, campaignId: number | null, campaignIds: unknown) =>
+      asToken(http.put(path(campaignId, `/${itemId}/campaigns`)), gm.token).send({ campaignIds });
+    const lantern = await createIn(ashes.id, homebrew({ placement: { campaignIds: [ashes.id], hidden: false } }));
+
+    // Coast joins with the item's default (shown); after hiding it there, Brine joins shown and Coast stays hidden.
+    const widened = ((await setCampaigns(lantern.id, ashes.id, [ashes.id, coast.id]).expect(200)).body as ItemCampaignsResult).item;
+    expect(widened?.gm?.campaignIds).toEqual([ashes.id, coast.id]);
+    await detailIn(player.token, coast.id, lantern.id).expect(200);
+    await setVisibility(lantern.id, coast.id, { scope: 'campaign', hidden: true }).expect(200);
+    await setCampaigns(lantern.id, ashes.id, [ashes.id, brine.id, coast.id]).expect(200);
+    await detailIn(player.token, brine.id, lantern.id).expect(200);
+    await detailIn(player.token, coast.id, lantern.id).expect(404);
+
+    // Taken off Ashes: Ashes no longer has it, for the GM either.
+    expect(((await setCampaigns(lantern.id, ashes.id, [brine.id, coast.id]).expect(200)).body as ItemCampaignsResult).item).toBeNull();
+    await detailIn(gm.token, ashes.id, lantern.id).expect(404);
+    await detailIn(player.token, ashes.id, lantern.id).expect(404);
+    await setCampaigns(lantern.id, ashes.id, null).expect(404);
+
+    // Every campaign again, from Brine: each listed campaign's flag becomes its override.
+    const everywhere = ((await setCampaigns(lantern.id, brine.id, null).expect(200)).body as ItemCampaignsResult).item;
+    expect(everywhere?.gm).toMatchObject({ hidden: false, libraryHidden: false, overridden: true });
+    expect(everywhere?.gm?.campaignIds).toBeUndefined();
+    await detailIn(player.token, ashes.id, lantern.id).expect(200);
+    await detailIn(player.token, coast.id, lantern.id).expect(404);
+    const inCoast = ((await detailIn(gm.token, coast.id, lantern.id).expect(200)).body as { item: Item }).item;
+    expect(inCoast.gm).toMatchObject({ hidden: true, overridden: true });
+
+    // Only concrete items that are not specifics are listed; the list must be valid.
+    await setCampaigns(id('+1 Weapon|DMG'), ashes.id, [ashes.id]).expect(400);
+    await setCampaigns(id('+1 Longsword|DMG'), ashes.id, [ashes.id]).expect(400);
+    await setCampaigns(id('+1 Weapon|DMG'), ashes.id, null).expect(200);
+    await setCampaigns(lantern.id, ashes.id, []).expect(400);
+    await setCampaigns(lantern.id, ashes.id, [ashes.id, 999_999]).expect(400);
+    await asToken(http.put(path(ashes.id, `/${lantern.id}/campaigns`)), player.token).send({ campaignIds: null }).expect(403);
+    // An imported concrete item can be listed too.
+    const longsword = id('Longsword|PHB');
+    await setCampaigns(longsword, ashes.id, [ashes.id]).expect(200);
+    await detailIn(player.token, brine.id, longsword).expect(404);
+    await detailIn(player.token, ashes.id, longsword).expect(200);
+  });
+
+  test('a re-import keeps campaign overrides, library defaults and campaign lists', async () => {
+    const { gm, player, ashes, brine, hide, detailIn, setVisibility, createIn, id } = await campaigns();
+    const blade = id('Stonemaker Blade|HB');
+    const longsword = id('Longsword|PHB');
+    await hide(blade);
+    await setVisibility(blade, ashes.id, { scope: 'campaign', hidden: false }).expect(200);
+    await setVisibility(longsword, brine.id, { scope: 'campaign', hidden: true }).expect(200);
+    const listed = await createIn(ashes.id, homebrew({ placement: { campaignIds: [ashes.id], hidden: false } }));
+
+    for (const options of [{}, { force: true }]) {
+      await reimport(options);
+      await detailIn(player.token, ashes.id, blade).expect(200);
+      await detailIn(player.token, brine.id, blade).expect(404);
+      await detailIn(player.token, brine.id, longsword).expect(404);
+      await detailIn(player.token, ashes.id, longsword).expect(200);
+      await detailIn(player.token, ashes.id, listed.id).expect(200);
+      await detailIn(player.token, brine.id, listed.id).expect(404);
+      const library = ((await detailIn(gm.token, null, blade).expect(200)).body as { item: Item }).item;
+      expect(library.gm).toMatchObject({ hidden: true, libraryHidden: true });
+    }
+    const [rows] = await dnd5ePool.query<RowDataPacket[]>("SELECT COUNT(*) AS listed FROM items WHERE availability = 'listed'");
+    expect(rows[0].listed).toBe(1);
   });
 });

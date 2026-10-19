@@ -13,6 +13,8 @@ type EntityListProps = {
   selectedId: number | null;
   onSelect: (id: number, via: SelectVia) => void;
   onActivate: () => void;
+  /** The selected campaign's party, for the Party badge (GM). */
+  partyIds?: ReadonlySet<number>;
 };
 
 const ROLE_LABELS: Record<DnD5eEntitySummary["role"], string> = { pc: "PC", npc: "NPC", creature: "Creature" };
@@ -21,13 +23,13 @@ const capitalize = (value: string) => value.charAt(0).toUpperCase() + value.slic
 
 const entityId = (entity: DnD5eEntitySummary) => entity.templateId;
 
-const renderEntityRow = (entity: DnD5eEntitySummary) => (
+const renderEntityRow = (entity: DnD5eEntitySummary, partyIds: ReadonlySet<number> | undefined) => (
   <>
     <span className={browserStyles.rowName}>
       {entity.name}
       <Badge>{ROLE_LABELS[entity.role]}</Badge>
       <SourceBadge entity={entity} />
-      {entity.role === "pc" && entity.inParty && <Badge tone="accent">Party</Badge>}
+      {entity.role === "pc" && partyIds?.has(entity.templateId) && <Badge tone="accent">Party</Badge>}
       {entity.role === "npc" && entity.featuredNpc && <Badge tone="accent">Featured</Badge>}
     </span>
     <span className={browserStyles.rowMeta}>
@@ -38,11 +40,11 @@ const renderEntityRow = (entity: DnD5eEntitySummary) => (
   </>
 );
 
-export const EntityList: React.FC<EntityListProps> = ({ entities, label, selectedId, onSelect, onActivate }) => (
+export const EntityList: React.FC<EntityListProps> = ({ entities, label, selectedId, onSelect, onActivate, partyIds }) => (
   <BrowserList
     items={entities}
     getId={entityId}
-    renderRow={renderEntityRow}
+    renderRow={entity => renderEntityRow(entity, partyIds)}
     label={label}
     idPrefix="entity-option"
     selectedId={selectedId}

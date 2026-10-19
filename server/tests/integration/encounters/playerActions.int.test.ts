@@ -51,6 +51,7 @@ const phase = (type: "startCombat" | "endCombat" | "resetEncounter"): DnD5eEncou
 const add = (entity: DnD5eEntityDetails, hidden = false): DnD5eEncounterEvent =>
   ({ type: "addEntity", values: { templateId: entity.templateId, name: entity.name, hp: entity.hp, ...(hidden ? { hidden } : {}) } });
 
+const addParty: DnD5eEncounterEvent = { type: "addParty", values: {} };
 const stored = async (encounterId: number) => (await dnd5eEncounterSnapshotsModel.getSnapshot(encounterId)) as DnD5eEncounterState;
 const hpOf = async (encounterId: number) => (await stored(encounterId)).entityStates.map((entity) => entity.currentHp);
 
@@ -192,6 +193,84 @@ test("a player write waiting on its snapshot is rolled back when another fight b
   // A fresh join flushes earlier room packets on this socket and also checks the in-memory engine.
   expect(await join(gmSocket, ambush)).toMatchObject({ success: true, encounterState: before });
   expect(operations).toEqual([]);
+});
+
+test("Add party waits behind a manual add and preserves deliberate copies", async () => {
+  const agent = createHttpAgent();
+  const gm = await createGm();
+  const campaign = await createCampaign(gm.user);
+  const encounterId = await createEncounter(gm, campaign.id, "Bridge");
+  const bram = await createEntity(agent, gm, "Bram", "pc");
+  const dax = await createEntity(agent, gm, "Dax", "pc");
+  for (const character of [bram, dax]) {
+    await asToken(agent.put(`/api/campaigns/${campaign.id}/party/${character.templateId}`), gm.token).expect(200);
+  }
+  const server = await startSocketServer();
+  const gmSocket = await server.connect("/encounter", gm.token);
+  expect(await join(gmSocket, encounterId)).toMatchObject({ success: true });
+  const operations: EncounterOperation[] = [];
+  gmSocket.on("encounter:operation", (operation: EncounterOperation) => operations.push(operation));
+
+  const pending = await withTransaction(dnd5ePool, async (blocker) => {
+    await blocker.execute("SELECT encounter_id FROM dnd5e.encounter_snapshots WHERE encounter_id = ? FOR UPDATE", [encounterId]);
+    const manual = send(gmSocket, encounterId, add(bram));
+    try {
+      await vi.waitFor(async () => {
+        const [waits] = await dnd5ePool.execute<RowDataPacket[]>(
+          `SELECT 1 FROM performance_schema.data_lock_waits w
+           JOIN performance_schema.data_locks l ON l.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID
+           WHERE l.OBJECT_SCHEMA = 'dnd5e' AND l.OBJECT_NAME = 'encounter_snapshots'`,
+        );
+        expect(waits).not.toHaveLength(0);
+      });
+      return { results: Promise.all([manual, send(gmSocket, encounterId, addParty)]) };
+    } catch (error) {
+      void manual.catch(() => {});
+      throw error;
+    }
+  });
+  expect(await pending.results).toEqual([{ success: true }, { success: true }]);
+  expect(operations.map(op => op.appliedEvents)).toEqual([[add(bram)], [add(dax)]]);
+  const ids = async () => (await stored(encounterId)).entityStates.map(entity => entity.templateId);
+  expect(await ids()).toEqual([bram.templateId, dax.templateId]);
+
+  expect(await send(gmSocket, encounterId, add(bram))).toEqual({ success: true });
+  expect(await send(gmSocket, encounterId, addParty)).toEqual({ success: true });
+  expect(await ids()).toEqual([bram.templateId, dax.templateId, bram.templateId]);
+  expect(operations.at(-1)?.appliedEvents).toEqual([]);
+});
+
+test("one Add party request adds a large current party and respects campaign and phase", async () => {
+  const agent = createHttpAgent();
+  const gm = await createGm();
+  const player = await createPlayer();
+  const ashes = await createCampaign(gm.user, { members: [player.user] });
+  const brine = await createCampaign(gm.user);
+  const encounterId = await createEncounter(gm, ashes.id, "March");
+  const characters = await Promise.all(Array.from({ length: 21 }, (_, index) =>
+    createEntity(agent, gm, `PC ${index}`, "pc")));
+  const departed = await createEntity(agent, gm, "Former PC", "pc");
+  const other = await createEntity(agent, gm, "Brine PC", "pc");
+  for (const character of [...characters, departed]) {
+    await asToken(agent.put(`/api/campaigns/${ashes.id}/party/${character.templateId}`), gm.token).expect(200);
+  }
+  await asToken(agent.put(`/api/campaigns/${brine.id}/party/${other.templateId}`), gm.token).expect(200);
+  const server = await startSocketServer();
+  const gmSocket = await server.connect("/encounter", gm.token);
+  expect(await join(gmSocket, encounterId)).toMatchObject({ success: true });
+
+  await asToken(agent.delete(`/api/campaigns/${ashes.id}/party/${departed.templateId}`), gm.token).expect(204);
+  const [arrival, ack] = await Promise.all([waitForEvent(gmSocket, "encounter:operation"), send(gmSocket, encounterId, addParty)]);
+  expect(ack).toEqual({ success: true });
+  expect(arrival[0]).toMatchObject({ appliedEvents: expect.arrayContaining(characters.map(character => add(character))) });
+  const ids = (await stored(encounterId)).entityStates.map(entity => entity.templateId);
+  expect(ids).toHaveLength(characters.length);
+  expect(ids).toEqual(expect.arrayContaining(characters.map(character => character.templateId)));
+  expect(await send(gmSocket, encounterId, phase("startCombat"))).toEqual({ success: true });
+  expect(await send(gmSocket, encounterId, addParty)).toEqual({ success: false, error: "Add party is only available during setup" });
+  const playerSocket = await server.connect("/encounter", player.token);
+  expect(await join(playerSocket, encounterId)).toMatchObject({ success: true });
+  expect(await send(playerSocket, encounterId, addParty)).toEqual({ success: false, error: "Not authorized to perform event: addParty" });
 });
 
 test("buried targets and a player with only buried or hidden combatants must wait for the GM to restore a combatant", async () => {

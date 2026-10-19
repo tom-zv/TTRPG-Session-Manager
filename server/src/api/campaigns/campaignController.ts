@@ -1,11 +1,11 @@
 import { Request, Response, NextFunction } from "express";
 import { CAMPAIGN_LIMITS } from "shared/DTO/campaigns/types.js";
 import { AuthRequest } from "src/middleware/userAuth.js";
-import { campaignMemberToDto, campaignToDto } from "src/utils/format-transformers/campaign-transformer.js";
+import { campaignMemberToDto, campaignPartyMemberToDto, campaignToDto } from "src/utils/format-transformers/campaign-transformer.js";
 import { ValidationError } from "../HttpErrors.js";
 import campaignService from "./campaignService.js";
 import encounterService from "../encounter/encounters/encounterService.js";
-import type { CurrentEncounterResponse, EncounterHistoryResponse } from "shared/DTO/campaigns/types.js";
+import type { CampaignPartyResponse, CurrentEncounterResponse, EncounterHistoryResponse } from "shared/DTO/campaigns/types.js";
 import { CampaignUpdateDB } from "./types.js";
 
 export function parseId(value: unknown, label: string): number {
@@ -109,6 +109,32 @@ async function removeMember(req: Request, res: Response, next: NextFunction) {
   } catch (error) { next(error); }
 }
 
+async function listParty(req: Request, res: Response, next: NextFunction) {
+  try {
+    const party = await campaignService.listParty(parseId(req.params.id, "campaign ID"));
+    const body: CampaignPartyResponse = { party: party.map(campaignPartyMemberToDto) };
+    res.json(body);
+  } catch (error) { next(error); }
+}
+
+async function addPartyMember(req: Request, res: Response, next: NextFunction) {
+  try {
+    const party = await campaignService.addPartyMember(
+      parseId(req.params.id, "campaign ID"),
+      parseId(req.params.entityId, "character ID"),
+    );
+    const body: CampaignPartyResponse = { party: party.map(campaignPartyMemberToDto) };
+    res.json(body);
+  } catch (error) { next(error); }
+}
+
+async function removePartyMember(req: Request, res: Response, next: NextFunction) {
+  try {
+    await campaignService.removePartyMember(parseId(req.params.id, "campaign ID"), parseId(req.params.entityId, "character ID"));
+    res.status(204).end();
+  } catch (error) { next(error); }
+}
+
 export default {
   listCampaigns,
   createCampaign,
@@ -118,4 +144,7 @@ export default {
   listMembers,
   addMember,
   removeMember,
+  listParty,
+  addPartyMember,
+  removePartyMember,
 };

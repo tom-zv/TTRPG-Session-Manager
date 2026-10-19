@@ -26,13 +26,14 @@ export class InventoryConflictError extends Error {
 }
 
 const url = (entityId: number) => `/api/dnd5e/entities/${entityId}/inventory`;
+const inCampaign = (target: string, campaignId: number | null) => campaignId === null ? target : `${target}?campaignId=${campaignId}`;
 const send = (target: string, method: string, body: unknown) =>
   fetch(target, { method, headers: authenticatedJsonHeaders(), credentials: "include", body: JSON.stringify(body) });
 
 export const InventoryApi = {
   /** The inventory, or null when this viewer has no inventory to see for the entity. */
-  async getInventory(entityId: number, signal?: AbortSignal): Promise<DnD5eInventory | null> {
-    const response = await fetch(url(entityId), {
+  async getInventory(entityId: number, signal?: AbortSignal, campaignId: number | null = null): Promise<DnD5eInventory | null> {
+    const response = await fetch(inCampaign(url(entityId), campaignId), {
       method: "GET", headers: authenticatedJsonHeaders(), credentials: "include", signal,
     });
     if (response.status === 404) return null;
@@ -44,16 +45,16 @@ export const InventoryApi = {
    * Replace the whole list (GM) while the stored revision is still `expectedRevision`. Returns the
    * inventory as the server stored it; throws InventoryConflictError when someone saved first.
    */
-  async saveInventory(entityId: number, replacement: DnD5eInventoryReplacement): Promise<DnD5eInventory> {
-    const response = await send(url(entityId), "PUT", replacement);
+  async saveInventory(entityId: number, replacement: DnD5eInventoryReplacement, campaignId: number | null): Promise<DnD5eInventory> {
+    const response = await send(inCampaign(url(entityId), campaignId), "PUT", replacement);
     if (response.status === 409) throw new InventoryConflictError((await response.json()) as DnD5eInventoryConflict);
     if (!response.ok) return failWith(response, "Failed to save the inventory");
     return (await response.json()) as DnD5eInventory;
   },
 
   /** Add one catalog item to the latest list (GM). The server appends under its own lock. */
-  async appendItem(entityId: number, append: DnD5eInventoryAppend): Promise<DnD5eInventory> {
-    const response = await send(`${url(entityId)}/items`, "POST", append);
+  async appendItem(entityId: number, append: DnD5eInventoryAppend, campaignId: number | null): Promise<DnD5eInventory> {
+    const response = await send(inCampaign(`${url(entityId)}/items`, campaignId), "POST", append);
     if (!response.ok) return failWith(response, "Failed to give the item");
     return (await response.json()) as DnD5eInventory;
   },

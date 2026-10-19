@@ -1,6 +1,9 @@
 import type { PoolConnection } from "mysql2/promise";
 import { dnd5ePool } from "src/db.js";
 import { HttpError, NotFoundError, ValidationError } from "../../HttpErrors.js";
+import campaignService from "src/api/campaigns/campaignService.js";
+import type { UserDB } from "src/api/users/types.js";
+import type { CompendiumPlacement } from "shared/domain/compendiumScope.js";
 import {
   ITEM_CATEGORIES,
   ITEM_KINDS,
@@ -12,6 +15,8 @@ import {
   type ItemMemberRelation,
   type ItemOrigin,
   type ItemRef,
+  type ItemCampaignsInput,
+  type ItemVisibilityInput,
 } from "shared/domain/dnd5e/item.js";
 import { itemDbToInput, itemInputToDb } from "src/utils/format-transformers/encounter-transformers/dnd5e/item-transformer.js";
 import {
@@ -26,18 +31,57 @@ import {
   isDuplicateEntryError,
   lockItem,
   replaceItemAliases,
+  findCampaigns,
+  lockItemCampaigns,
+  replaceItemCampaigns,
+  setCampaignItemHidden,
   setItemHidden,
   softDeleteItem,
   updateItem as updateItemRow,
   type ItemListFilter,
   type ItemPage,
 } from "./itemModel.js";
-import type { ItemDB, ItemSummaryDB, ItemViewer } from "./types.js";
+import type { ItemDB, ItemLockDB, ItemSummaryDB, ItemViewer } from "./types.js";
 
-const GM: ItemViewer = { isGm: true };
-
-// The same answer for a hidden item (to a player), a deleted one and one that never existed.
+// The same answer for a hidden item (to a player), a deleted one, one not in the read's campaign
+// and one that never existed.
 const notFound = () => new NotFoundError("Item not found");
+
+/**
+ * The viewer for a request in `campaignId`. Players must name a campaign they belong to; a GM may
+ * name any campaign, or none for the library. An inaccessible campaign is a 404.
+ */
+async function viewerFor(user: Pick<UserDB, "id" | "is_gm">, campaignId: number | null): Promise<ItemViewer> {
+  if (campaignId === null) {
+    if (!user.is_gm) throw new ValidationError("campaignId is required.");
+    return { isGm: true, campaignId: null };
+  }
+  await campaignService.assertCampaignAccess(user, campaignId);
+  return { isGm: user.is_gm, campaignId };
+}
+
+/**
+ * A GM write reaches only items available in its campaign: every-campaign items and those listed
+ * for it. Returns the item's campaign rows, locked, for a write that needs them.
+ */
+async function lockInScope(
+  connection: PoolConnection,
+  id: number,
+  viewer: ItemViewer,
+): Promise<{ locked: ItemLockDB; rows: Map<number, boolean> }> {
+  const locked = await lockItem(connection, id);
+  if (!locked || locked.deleted) throw notFound();
+  const rows = await lockItemCampaigns(connection, id);
+  if (locked.availability === "listed" && (viewer.campaignId === null || !rows.has(viewer.campaignId))) throw notFound();
+  return { locked, rows };
+}
+
+// Every listed campaign must exist.
+async function checkCampaigns(connection: PoolConnection, campaignIds: number[]): Promise<void> {
+  const found = new Set(await findCampaigns(connection, campaignIds));
+  const missing = campaignIds.filter(id => !found.has(id));
+  if (missing.length > 0) throw new ValidationError(`Campaign ${missing.join(", ")} does not exist.`);
+}
 
 const ORIGINS: ItemOrigin[] = ["imported", "homebrew"];
 const inOrder = <T>(order: readonly T[], values: Set<T>) => order.filter(value => values.has(value));
@@ -168,7 +212,8 @@ async function withConflicts<T>(work: () => Promise<T>): Promise<T> {
   }
 }
 
-// A base item is a concrete item that is not itself generated from a family.
+// A base item is a concrete item that is not itself generated from a family. Its campaigns need
+// not match the item's: where the base is not available, the item reads as having none.
 async function checkBaseItem(connection: PoolConnection, baseItemId: number, itemId?: number): Promise<void> {
   if (baseItemId === itemId) throw new ValidationError("An item cannot be its own base item.");
   const base = await findBaseCandidate(connection, baseItemId);
@@ -179,13 +224,18 @@ async function checkBaseItem(connection: PoolConnection, baseItemId: number, ite
 }
 
 // Created items are standalone concrete homebrew: no import identity, no family. A duplicate of an
-// imported item is created this way too.
-async function createItem(input: ItemInput): Promise<ItemDB> {
+// imported item is created this way too. It is in every campaign or in the listed ones, which
+// include the campaign it is created in, and the answer reads it there.
+async function createItem(input: ItemInput, placement: CompendiumPlacement, viewer: ItemViewer): Promise<ItemDB> {
+  if (placement.campaignIds !== null && (viewer.campaignId === null || !placement.campaignIds.includes(viewer.campaignId))) {
+    throw new ValidationError("A new item's campaigns must include the campaign it is created in.");
+  }
   return withConflicts(() => inTransaction(async connection => {
+    if (placement.campaignIds !== null) await checkCampaigns(connection, placement.campaignIds);
     if (input.baseItemId !== undefined) await checkBaseItem(connection, input.baseItemId);
-    const itemId = await insertHomebrewItem(connection, itemInputToDb(input));
+    const itemId = await insertHomebrewItem(connection, itemInputToDb(input), placement);
     await replaceItemAliases(connection, itemId, input.aliases);
-    return requireItem(connection, itemId, GM);
+    return requireItem(connection, itemId, viewer);
   }));
 }
 
@@ -203,11 +253,10 @@ function sameInput(a: ItemInput, b: ItemInput): boolean {
  * Replaces an item's editable fields. Its role, import identity, family link and stored source
  * record are kept. A change to an imported item marks it locally edited, so imports skip it.
  */
-async function updateItem(id: number, input: ItemInput): Promise<ItemDB> {
+async function updateItem(id: number, input: ItemInput, viewer: ItemViewer): Promise<ItemDB> {
   return withConflicts(() => inTransaction(async connection => {
-    const locked = await lockItem(connection, id);
-    if (!locked || locked.deleted) throw notFound();
-    const current = await requireItem(connection, id, GM);
+    const { locked } = await lockInScope(connection, id, viewer);
+    const current = await requireItem(connection, id, viewer);
 
     let baseItemId: number | null;
     if (locked.kind !== "concrete") {
@@ -236,29 +285,67 @@ async function updateItem(id: number, input: ItemInput): Promise<ItemDB> {
     const locallyEdited = locked.locally_edited || locked.import_key !== null;
     await updateItemRow(connection, id, itemInputToDb(next, locked.details.upstream), locallyEdited);
     await replaceItemAliases(connection, id, next.aliases);
-    return requireItem(connection, id, GM);
+    return requireItem(connection, id, viewer);
   }));
 }
 
-async function setItemVisibility(id: number, hidden: boolean): Promise<ItemDB> {
+/**
+ * See CompendiumVisibilityInput. A listed item has its flag in each of its campaigns, changed through
+ * the campaign scope; an every-campaign item has its library default and one override per campaign.
+ */
+async function setItemVisibility(id: number, change: ItemVisibilityInput, viewer: ItemViewer): Promise<ItemDB> {
+  if (change.scope === "campaign" && viewer.campaignId === null) {
+    throw new ValidationError("A campaign visibility change needs a campaignId.");
+  }
   return inTransaction(async connection => {
-    const locked = await lockItem(connection, id);
-    if (!locked || locked.deleted) throw notFound();
-    await setItemHidden(connection, id, hidden);
-    return requireItem(connection, id, GM);
+    const { locked } = await lockInScope(connection, id, viewer);
+    if (locked.availability === "listed") {
+      if (change.scope !== "campaign" || change.hidden === null) {
+        throw new ValidationError("An item listed for some campaigns has no library default.");
+      }
+      await setCampaignItemHidden(connection, id, viewer.campaignId!, change.hidden);
+    } else if (change.scope === "campaign") {
+      await setCampaignItemHidden(connection, id, viewer.campaignId!, change.hidden);
+    } else {
+      await setItemHidden(connection, id, change.hidden);
+    }
+    return requireItem(connection, id, viewer);
+  });
+}
+
+/**
+ * See CompendiumCampaignsInput. Only a concrete item that is not a generated specific may be listed.
+ * A newly listed campaign keeps the visibility the item had there; an every-campaign item keeps a
+ * listed item's rows as its campaign overrides. Null: the read's campaign no longer has the item.
+ */
+async function setItemCampaigns(id: number, change: ItemCampaignsInput, viewer: ItemViewer): Promise<ItemDB | null> {
+  return inTransaction(async connection => {
+    const { locked, rows } = await lockInScope(connection, id, viewer);
+    if (change.campaignIds === null) {
+      // Each listed campaign's flag becomes its override; other campaigns follow the library default.
+      if (locked.availability === "listed") await replaceItemCampaigns(connection, id, "all", [...rows].map(([campaignId, hidden]) => ({ campaignId, hidden })));
+    } else {
+      if (locked.kind !== "concrete" || locked.family_id !== null) {
+        throw new ValidationError("Only a concrete item that is not generated from a family can be limited to some campaigns.");
+      }
+      await checkCampaigns(connection, change.campaignIds);
+      const listed = change.campaignIds.map(campaignId => ({ campaignId, hidden: rows.get(campaignId) ?? locked.library_hidden }));
+      await replaceItemCampaigns(connection, id, "listed", listed);
+    }
+    return fetchItemById(connection, id, viewer);
   });
 }
 
 // Soft deletion. Deleting a family also takes its generated specifics out of every read.
-async function deleteItem(id: number): Promise<void> {
+async function deleteItem(id: number, viewer: ItemViewer): Promise<void> {
   await inTransaction(async connection => {
-    const locked = await lockItem(connection, id);
-    if (!locked || locked.deleted) throw notFound();
+    await lockInScope(connection, id, viewer);
     await softDeleteItem(connection, id);
   });
 }
 
 export default {
+  viewerFor,
   listItems,
   getItem,
   getItemMembers,
@@ -266,5 +353,6 @@ export default {
   createItem,
   updateItem,
   setItemVisibility,
+  setItemCampaigns,
   deleteItem,
 };

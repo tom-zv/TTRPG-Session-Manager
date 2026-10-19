@@ -19,10 +19,11 @@ import {
   type SpellEntry,
   type SpellFrequencyGroup,
 } from "shared/domain/encounters/dnd5e/entity.js";
-import type { EntitySettings } from "shared/domain/encounters/dnd5e/settings.js";
+import { readEntitySettings, type EntitySettings } from "shared/domain/encounters/dnd5e/settings.js";
 import { mergeSettings } from "shared/domain/encounters/settings.js";
 import { readJsonNumberArrayColumn, readJsonObjectColumn } from "src/utils/jsonColumn.js";
 import { NotFoundError } from "src/api/HttpErrors.js";
+import type { PartyCharacterScope } from "../types.js";
 
 // Extract only the columns that live on the dnd5e.entities main row
 function extractDnD5eTableFields(data: DnD5eEntityUpdateDB) {
@@ -506,39 +507,43 @@ const FEATURED_NPC_SQL = "(e.role = 'npc' AND COALESCE(JSON_EXTRACT(e.settings, 
 /** shared hasInventory() in SQL: player characters and featured NPCs. Used by dnd5eInventoryModel. */
 export const HAS_INVENTORY_SQL = `(e.role = 'pc' OR ${FEATURED_NPC_SQL})`;
 
-// One summary projection for every list, so the general and the assigned-PC lists agree.
+// One summary projection for every list, so the general and the party-character lists agree.
 const SUMMARY_SELECT = `
   SELECT c.id, c.name, e.role, e.cr, e.hp, e.creature_type, e.size,
-         COALESCE(JSON_EXTRACT(e.settings, '$.party.member') = TRUE, FALSE) AS in_party,
          ${FEATURED_NPC_SQL} AS featured_npc,
          ${PROVENANCE_SELECT}
   FROM core.entities c
   JOIN dnd5e.entities e ON c.id = e.id`;
 
-/** Player characters assigned to the user. Expects the core entity row aliased as `c`. */
-export const ASSIGNED_PC_WHERE = `
+/**
+ * Player characters the user runs that are in the campaign's party (My Characters). Expects the core
+ * entity row aliased as `c`; binds the user ID, then the campaign ID. Campaign access is checked by
+ * the caller.
+ */
+export const PARTY_CHARACTER_WHERE = `
   e.role = 'pc'
-  AND EXISTS (SELECT 1 FROM core.user_entities ue WHERE ue.entity_id = c.id AND ue.user_id = ?)`;
+  AND EXISTS (SELECT 1 FROM core.user_entities ue WHERE ue.entity_id = c.id AND ue.user_id = ?)
+  AND EXISTS (SELECT 1 FROM core.campaign_party cp WHERE cp.entity_id = c.id AND cp.campaign_id = ?)`;
 
 export async function getEntitySummaries(): Promise<DnD5eEntitySummaryDB[]> {
   const [rows] = await dnd5ePool.execute<RowDataPacket[]>(`${SUMMARY_SELECT} ORDER BY c.name`);
   return rows as DnD5eEntitySummaryDB[];
 }
 
-/** Summaries of the player characters assigned to a user, whether or not they are in the party. */
-export async function getAssignedPcSummaries(userId: number): Promise<DnD5eEntitySummaryDB[]> {
+/** Summaries of the user's player characters in the campaign's party. */
+export async function getPartyCharacterSummaries(scope: PartyCharacterScope): Promise<DnD5eEntitySummaryDB[]> {
   const [rows] = await dnd5ePool.execute<RowDataPacket[]>(
-    `${SUMMARY_SELECT} WHERE ${ASSIGNED_PC_WHERE} ORDER BY c.name`,
-    [userId]
+    `${SUMMARY_SELECT} WHERE ${PARTY_CHARACTER_WHERE} ORDER BY c.name`,
+    [scope.userId, scope.campaignId]
   );
   return rows as DnD5eEntitySummaryDB[];
 }
 
-/** One assigned player character, or null when it is missing, not a PC, or not assigned to the user. */
-export async function getAssignedPcById(userId: number, entityId: number): Promise<DnD5eEntityDB | null> {
+/** One of them, or null when it is missing, not a PC, not run by the user or not in the party. */
+export async function getPartyCharacterById(scope: PartyCharacterScope, entityId: number): Promise<DnD5eEntityDB | null> {
   const [rows] = await dnd5ePool.execute<RowDataPacket[]>(
-    `${ENTITY_SELECT} WHERE c.id = ? AND ${ASSIGNED_PC_WHERE}`,
-    [entityId, userId]
+    `${ENTITY_SELECT} WHERE c.id = ? AND ${PARTY_CHARACTER_WHERE}`,
+    [entityId, scope.userId, scope.campaignId]
   );
   if (rows.length === 0) return null;
 
@@ -595,8 +600,8 @@ export default {
   getEntityById,
   getEntitiesByIds,
   getEntitySummaries,
-  getAssignedPcSummaries,
-  getAssignedPcById,
+  getPartyCharacterSummaries,
+  getPartyCharacterById,
   updateEntity,
   claimTemplateEdit,
   insertEntity,
@@ -654,7 +659,8 @@ export async function patchSettings(entityId: number, patch: EntitySettings): Pr
     const settings = mergeSettings<EntitySettings>(readJsonObjectColumn(rows[0].settings), patch);
     await connection.execute("UPDATE dnd5e.entities SET settings = ? WHERE id = ?", [JSON.stringify(settings), entityId]);
     await connection.commit();
-    return settings;
+    // Stored leaves outside the schema stay in the row but are not answered.
+    return readEntitySettings(settings);
   } catch (error) {
     await connection.rollback();
     throw error;

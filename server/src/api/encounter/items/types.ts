@@ -1,8 +1,13 @@
 import type { ItemCategory, ItemKind, ItemRarity, StoredItemDetails } from "shared/domain/dnd5e/item.js";
 
-/** Who is reading: GMs see hidden items, players only visible ones. Nobody sees deleted items. */
+/**
+ * Who is reading, and in which campaign: GMs see hidden items, players only visible ones, both
+ * among the items in every campaign and those listed for this one. Nobody sees deleted items. A
+ * null campaign (GMs only) reads the library: the every-campaign items with their defaults.
+ */
 export interface ItemViewer {
   isGm: boolean;
+  campaignId: number | null;
 }
 
 // A dnd5e.items row as the item API reads it, with its family and its viewer-visible base item.
@@ -18,7 +23,10 @@ export interface ItemSummaryDB {
   attunement_note: string | null;
   value_cp: number | null;
   weight_lb: number | null;
-  is_hidden: boolean;
+  is_hidden: boolean;                 // as the read's campaign sees it
+  library_hidden: boolean;            // the stored flag: an 'all' item's library default
+  overridden: boolean;                // the read's campaign overrides an 'all' item's default
+  campaign_ids: number[] | null;      // a listed item's campaigns; null for an 'all' item
   family_id: number | null;
   family_name: string | null;
   family_source: string | null;
@@ -58,6 +66,8 @@ export interface ItemLockDB {
   import_key: string | null;
   family_id: number | null;
   base_item_id: number | null;
+  availability: "all" | "listed";
+  library_hidden: boolean;            // the stored is_hidden
   locally_edited: boolean;
   deleted: boolean;
   details: StoredItemDetails;

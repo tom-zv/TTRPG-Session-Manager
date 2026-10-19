@@ -68,6 +68,22 @@ export function resolveSettings<S extends SettingsSchema>(schema: S, value: unkn
   return resolved as ResolvedSettings<S>;
 }
 
+/** The stored leaves the schema defines with valid values, still sparse: nothing else is kept. */
+export function readKnownSettings<S extends SettingsSchema>(schema: S, value: unknown): SettingsPatch<S> {
+  const stored = isPlainObject(value) ? value : {};
+  const known: Record<string, Record<string, unknown>> = {};
+  for (const [group, groupSchema] of Object.entries(schema)) {
+    const storedGroup = stored[group];
+    if (!isPlainObject(storedGroup)) continue;
+    for (const [key, definition] of Object.entries(groupSchema)) {
+      if (key in storedGroup && isValidValue(definition, storedGroup[key])) {
+        known[group] = { ...known[group], [key]: storedGroup[key] };
+      }
+    }
+  }
+  return known as SettingsPatch<S>;
+}
+
 /** Merges per setting: provided values win, siblings and unknown stored keys are kept. */
 export function mergeSettings<T extends object>(current: T, patch: { [G in keyof T]?: Partial<T[G]> }): T {
   const merged = { ...current } as Record<string, unknown>;

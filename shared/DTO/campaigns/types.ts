@@ -44,6 +44,29 @@ export interface CampaignMembersResponse {
   members: CampaignMemberDTO[];
 }
 
+/** An account that runs a party character, and whether it is on this campaign's roster. */
+export interface CampaignPartyControllerDTO {
+  userId: number;
+  username: string;
+  /** False when the account runs the character but is not a member, so it cannot open it here. */
+  member: boolean;
+}
+
+/**
+ * One player character in the campaign's party (`GET /api/campaigns/:id/party`, GM). The party is
+ * separate from the roster; the character's controllers decide who runs it.
+ */
+export interface CampaignPartyMemberDTO {
+  entityId: number;
+  name: string;
+  /** By username. Empty when nobody runs the character yet. */
+  controllers: CampaignPartyControllerDTO[];
+}
+
+export interface CampaignPartyResponse {
+  party: CampaignPartyMemberDTO[];
+}
+
 export const CAMPAIGN_LIMITS = {
   name: 128,
   description: 2000,

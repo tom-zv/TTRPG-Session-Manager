@@ -17,27 +17,31 @@ import browserStyles from "../browser/Browser.module.css";
 type MyCharactersBrowserProps = {
   /** The signed-in player; every query is scoped to them. */
   viewer: ItemViewer;
+  /** The selected campaign. The Compendium keys this browser by it, so a switch starts fresh. */
+  campaignId: number;
   isActive: boolean;
   selectedId: number | null;
   onSelect: (id: number | null) => void;
 };
 
 /**
- * A player's read-only browser of the player characters assigned to them. Lists and sheets come only
- * from the assigned-PC endpoints; a direct link to anything else shows the unavailable state.
+ * A player's read-only browser of their characters in the selected campaign: the player characters
+ * they run that are in its party. Lists, sheets and inventories come only from the My Characters
+ * reads for this campaign; a direct link to anything else, including their character in another
+ * campaign's party, shows the unavailable state. A character hidden from public browsing stays here.
  */
-export const MyCharactersBrowser: React.FC<MyCharactersBrowserProps> = ({ viewer, isActive, selectedId, onSelect }) => {
+export const MyCharactersBrowser: React.FC<MyCharactersBrowserProps> = ({ viewer, campaignId, isActive, selectedId, onSelect }) => {
   const queryClient = useQueryClient();
   const { userId } = viewer;
   const scope = useMountedViewerScope(viewer);
   const [hasBeenActive, setHasBeenActive] = useState(isActive);
   if (isActive && !hasBeenActive) setHasBeenActive(true);
 
-  const { data: characters, isLoading, error } = useMyCharacterSummaries(userId, { enabled: hasBeenActive });
+  const { data: characters, isLoading, error } = useMyCharacterSummaries(userId, campaignId, { enabled: hasBeenActive });
   const [search, setSearch] = useState("");
   const detailState = useBrowserDetail({ selectedId });
 
-  // Assignments and inventories change on the GM's side: each time the player comes back to
+  // Assignments, the party and inventories change on the GM's side: each time the player comes back to
   // Entities, refresh the list and the open sheet, and reset their inventories. Inventory rows show
   // catalog items as the player may see them, and a GM can hide one without the inventory's revision
   // moving, so a return shows "Loading the inventory…" until a fresh answer arrives, never a link
@@ -51,6 +55,18 @@ export const MyCharactersBrowser: React.FC<MyCharactersBrowserProps> = ({ viewer
     }
     wasActive.current = isActive;
   }, [isActive, queryClient, userId, viewer]);
+
+  // The Compendium mounts this browser once per campaign. Forget the characters and inventories read
+  // for other campaigns, so returning to one reads them again instead of drawing what the GM may
+  // since have taken out of its party.
+  useLayoutEffect(() => {
+    const userKey = MY_CHARACTER_KEYS.user(userId);
+    queryClient.removeQueries({ queryKey: userKey, predicate: query => query.queryKey[userKey.length + 1] !== campaignId });
+    queryClient.removeQueries({
+      queryKey: INVENTORY_KEYS.viewer(viewer),
+      predicate: query => query.queryKey.at(-2) === "campaign" && query.queryKey.at(-1) !== campaignId,
+    });
+  }, [queryClient, userId, viewer, campaignId]);
 
   const deferredSearch = useDeferredValue(search.trim().toLowerCase());
   const visibleCharacters = useMemo(
@@ -86,7 +102,7 @@ export const MyCharactersBrowser: React.FC<MyCharactersBrowserProps> = ({ viewer
       }
       list={
         !characters || characters.length === 0 ? (
-          <p className={browserStyles.status}>No characters are assigned to you yet.</p>
+          <p className={browserStyles.status}>None of your characters are in this campaign&apos;s party yet.</p>
         ) : visibleCharacters.length === 0 ? (
           <p className={browserStyles.status}>No characters match.</p>
         ) : (
@@ -102,7 +118,7 @@ export const MyCharactersBrowser: React.FC<MyCharactersBrowserProps> = ({ viewer
           />
         )
       }
-      detail={<MyCharacterDetail scope={scope} selectedId={selectedId} />}
+      detail={<MyCharacterDetail scope={scope} campaignId={campaignId} selectedId={selectedId} />}
       detailLabel="Character details"
       dialogTitle={selectedSummary?.name ?? "Character"}
       // A direct link to a character not in the list still opens, to show that it is unavailable.
@@ -112,14 +128,14 @@ export const MyCharactersBrowser: React.FC<MyCharactersBrowserProps> = ({ viewer
   );
 };
 
-const MyCharacterDetail: React.FC<{ scope: ItemMutationScope; selectedId: number | null }> = ({ scope, selectedId }) => {
-  const { data: character, error, isLoading } = useMyCharacter(scope.viewer.userId, selectedId);
+const MyCharacterDetail: React.FC<{ scope: ItemMutationScope; campaignId: number; selectedId: number | null }> = ({ scope, campaignId, selectedId }) => {
+  const { data: character, error, isLoading } = useMyCharacter(scope.viewer.userId, campaignId, selectedId);
 
   if (selectedId === null) return <p className={`${browserStyles.status} ${browserStyles.selectPrompt}`}>Select a character to see their sheet.</p>;
   if (isLoading) return <p className={browserStyles.status}>Loading the character…</p>;
   if (error) return <p className={`${browserStyles.status} ${browserStyles.statusError}`} role="alert">{error.message}</p>;
-  // null: missing, not a PC, or not (or no longer) assigned to this player. The refreshed
-  // response replaces any sheet cached before access was revoked.
+  // null: missing, not a PC, not (or no longer) run by this player, or not in this campaign's party.
+  // The refreshed response replaces any sheet cached before access was revoked.
   if (!character) return <p className={browserStyles.status}>This character is not available to you.</p>;
   return (
     <EntitySheet entity={character}>

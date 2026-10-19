@@ -1,4 +1,5 @@
 import {
+  readKnownSettings,
   resolveSettings,
   validateSettingsPatch,
   type ResolvedSettings,
@@ -40,14 +41,6 @@ export const ENTITY_SETTINGS = {
       help: "Changes this NPC everywhere, including existing encounters.",
     },
   },
-  party: {
-    member: {
-      type: "boolean",
-      defaultValue: false,
-      label: "Party member",
-      help: "Added to an encounter with “Add party”.",
-    },
-  },
   compendium: {
     featured: {
       type: "boolean",
@@ -68,6 +61,14 @@ export const validateEncounterSettingsPatch = (value: unknown): EncounterSetting
 
 export const validateEntitySettingsPatch = (value: unknown): EntitySettings =>
   validateSettingsPatch(ENTITY_SETTINGS, value);
+
+/**
+ * Stored entity settings as the schema knows them, still sparse. Leaves the schema no longer has
+ * (such as the retired `party.member`) or invalid values are dropped, so a template read can be
+ * saved back or copied without the validator refusing them.
+ */
+export const readEntitySettings = (value: unknown): EntitySettings =>
+  readKnownSettings(ENTITY_SETTINGS, value);
 
 export const resolveEncounterSettings = (value?: unknown): EncounterSettings =>
   resolveSettings(ENCOUNTER_SETTINGS, value);

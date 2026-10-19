@@ -19,3 +19,10 @@ export type CampaignUpdateDB = {
   name?: string;
   description?: string;
 };
+
+export type CampaignPartyMemberDB = {
+  entity_id: number;
+  name: string;
+  /** JSON array of { userId, username, member }; NULL when nobody runs the character. */
+  controllers: unknown;
+};

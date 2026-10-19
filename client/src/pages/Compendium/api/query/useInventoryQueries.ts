@@ -16,12 +16,15 @@ type CachedInventory = DnD5eInventory | null;
 const newer = (cached: CachedInventory | undefined, incoming: DnD5eInventory): DnD5eInventory =>
   cached && cached.revision > incoming.revision ? cached : incoming;
 
-/** null data means this viewer has no inventory for the entity (ineligible, missing or unassigned). */
+/**
+ * null data means this viewer has no inventory for the entity (ineligible, missing or unassigned).
+ * The selected campaign also determines catalog visibility for the inventory's links.
+ */
 export function useInventory(viewer: ItemViewer, entityId: number, options: { enabled?: boolean } = {}) {
   return useQuery({
-    queryKey: INVENTORY_KEYS.detail(viewer, entityId),
+    queryKey: INVENTORY_KEYS.projection(viewer, entityId),
     queryFn: async ({ signal, client, queryKey }) => {
-      const fetched = await InventoryApi.getInventory(entityId, signal);
+      const fetched = await InventoryApi.getInventory(entityId, signal, viewer.campaignId);
       // Losing access always wins; otherwise keep whichever list is newer.
       return fetched === null ? null : newer(client.getQueryData<CachedInventory>(queryKey), fetched);
     },
@@ -32,11 +35,22 @@ export function useInventory(viewer: ItemViewer, entityId: number, options: { en
 
 // Writes act for the viewer who made them, and only while that viewer is still signed in.
 async function cancelReads(queryClient: QueryClient, { viewer, isCurrent }: ItemMutationScope, entityId: number) {
-  if (isCurrent()) await queryClient.cancelQueries({ queryKey: INVENTORY_KEYS.detail(viewer, entityId) });
+  if (isCurrent()) await queryClient.cancelQueries({ queryKey: INVENTORY_KEYS.projection(viewer, entityId), exact: true });
 }
-function storeAnswer(queryClient: QueryClient, { viewer, isCurrent }: ItemMutationScope, entityId: number, answer: DnD5eInventory) {
+async function storeAnswer(queryClient: QueryClient, scope: ItemMutationScope, entityId: number, answer: DnD5eInventory) {
+  const { viewer, isCurrent, isCampaignCurrent } = scope;
   if (!isCurrent()) return;
-  queryClient.setQueryData<CachedInventory>(INVENTORY_KEYS.detail(viewer, entityId), cached => newer(cached, answer));
+  const otherProjections = {
+    queryKey: INVENTORY_KEYS.detail(viewer, entityId),
+    predicate: ({ queryKey }: { queryKey: readonly unknown[] }) =>
+      isCampaignCurrent?.() === false || INVENTORY_KEYS.campaignOf(queryKey) !== viewer.campaignId,
+  };
+  await queryClient.cancelQueries(otherProjections);
+  if (!isCurrent()) return;
+  if (isCampaignCurrent?.() !== false) {
+    queryClient.setQueryData<CachedInventory>(INVENTORY_KEYS.projection(viewer, entityId), cached => newer(cached, answer));
+  }
+  void queryClient.invalidateQueries(otherProjections);
 }
 
 /**
@@ -44,28 +58,28 @@ function storeAnswer(queryClient: QueryClient, { viewer, isCurrent }: ItemMutati
  * fails with InventoryConflictError, and the stored inventory it carries replaces the cached copy,
  * so the list behind the editor is current while the editor keeps its draft.
  */
-export function useSaveInventory(scope: ItemMutationScope, entityId: number) {
+export function useSaveInventory(entityId: number) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (replacement: DnD5eInventoryReplacement) => {
+    mutationFn: async ({ replacement, scope }: { replacement: DnD5eInventoryReplacement; scope: ItemMutationScope }) => {
       await cancelReads(queryClient, scope, entityId);
-      return InventoryApi.saveInventory(entityId, replacement);
+      return InventoryApi.saveInventory(entityId, replacement, scope.viewer.campaignId);
     },
-    onSuccess: saved => storeAnswer(queryClient, scope, entityId, saved),
-    onError: error => {
-      if (error instanceof InventoryConflictError) storeAnswer(queryClient, scope, entityId, error.current);
+    onSuccess: (saved, { scope }) => storeAnswer(queryClient, scope, entityId, saved),
+    onError: (error, { scope }) => {
+      if (error instanceof InventoryConflictError) return storeAnswer(queryClient, scope, entityId, error.current);
     },
   });
 }
 
 /** Give a catalog item to a character (GM); the server's answer becomes that character's cached inventory. */
-export function useAppendInventoryItem(scope: ItemMutationScope) {
+export function useAppendInventoryItem() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({ entityId, append }: { entityId: number; append: DnD5eInventoryAppend }) => {
+    mutationFn: async ({ entityId, append, scope }: { entityId: number; append: DnD5eInventoryAppend; scope: ItemMutationScope }) => {
       await cancelReads(queryClient, scope, entityId);
-      return InventoryApi.appendItem(entityId, append);
+      return InventoryApi.appendItem(entityId, append, scope.viewer.campaignId);
     },
-    onSuccess: (saved, { entityId }) => storeAnswer(queryClient, scope, entityId, saved),
+    onSuccess: (saved, { entityId, scope }) => storeAnswer(queryClient, scope, entityId, saved),
   });
 }

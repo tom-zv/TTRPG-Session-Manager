@@ -10,6 +10,8 @@ export const CAMPAIGN_KEYS = {
   all: ['campaigns'] as const,
   list: (userId: number) => [...CAMPAIGN_KEYS.all, userId, 'list'] as const,
   members: (userId: number, campaignId: number) => [...CAMPAIGN_KEYS.all, userId, 'members', campaignId] as const,
+  /** The party's player characters (GM). Template, controller and roster changes invalidate it. */
+  party: (userId: number, campaignId: number) => [...CAMPAIGN_KEYS.all, userId, 'party', campaignId] as const,
   /** What the campaign's players are shown. Re-read on every change signal and after a (re)watch. */
   currentEncounter: (userId: number, campaignId: number) => [...CAMPAIGN_KEYS.all, userId, 'currentEncounter', campaignId] as const,
   /**
@@ -18,6 +20,10 @@ export const CAMPAIGN_KEYS = {
    */
   encounterHistory: (userId: number, campaignId: number) => [...CAMPAIGN_KEYS.all, userId, 'encounterHistory', campaignId] as const,
 };
+
+/** Every account's party keys, for entity template changes that can rename or retire a party character. */
+export const isCampaignPartyKey = (queryKey: readonly unknown[]): boolean =>
+  queryKey[0] === CAMPAIGN_KEYS.all[0] && queryKey[2] === 'party';
 
 /** Every account's history key of one campaign, for code that does not know the account. */
 export const isEncounterHistoryKey = (queryKey: readonly unknown[], campaignId: number): boolean =>

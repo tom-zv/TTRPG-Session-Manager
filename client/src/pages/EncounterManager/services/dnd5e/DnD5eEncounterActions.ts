@@ -40,7 +40,7 @@ export class DnD5eEncounterActions extends EncounterActions<
 
     this.hp = new DnD5eHpActions(sendEvent);
     this.stats = new DnD5eStatActions(emitEvent);
-    this.global = new DnD5eGlobalActions(emitEvent);
+    this.global = new DnD5eGlobalActions(sendEvent);
     this.combat = new DnD5eCombatActions(emitEvent);
   }
 

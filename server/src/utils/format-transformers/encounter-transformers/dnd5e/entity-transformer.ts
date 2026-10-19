@@ -1,6 +1,7 @@
 import { DnD5eEntityUpdateDB, DnD5eEntityWriteDB, DnD5eEntitySummaryDB, DnD5eEntityDB, EntitySpellcastingDB } from "src/api/encounter/entities/dnd5e/types.js";
 import { DnD5eEntityDetails, DnD5eEntitySummary, EntitySpellcasting } from "shared/domain/encounters/dnd5e/entity.js";
 import type { CreateEntityRequest, UpdateEntityRequest } from "shared/domain/encounters/dnd5e/entityValidation.js";
+import { readEntitySettings } from "shared/domain/encounters/dnd5e/settings.js";
 import { readJsonNumberArrayColumn, readJsonObjectColumn } from "src/utils/jsonColumn.js";
 
 export function dnd5eEntityToWriteDb(entity: CreateEntityRequest): DnD5eEntityWriteDB;
@@ -50,7 +51,7 @@ export function dnd5eEntityDbToDomain(db: DnD5eEntityDB): DnD5eEntityDetails {
     controllerUserIds: readJsonNumberArrayColumn(db.controller_user_ids),
 
     role: db.role,
-    settings: readJsonObjectColumn(db.settings),
+    settings: readEntitySettings(readJsonObjectColumn(db.settings)),
     creatureType: db.creature_type,
     typeTags: db.type_tags,
     cr: db.cr,
@@ -90,7 +91,6 @@ export function dnd5eEntitySummaryDbToDomain(db: DnD5eEntitySummaryDB): DnD5eEnt
     cr: db.cr ?? undefined,
     creatureType: db.creature_type ?? undefined,
     size: db.size,
-    inParty: Boolean(db.in_party),
     featuredNpc: Boolean(db.featured_npc),
     ...provenanceDbToDomain(db),
   };

@@ -248,6 +248,16 @@
   font-weight: 700;
 }
 
+.controllers,
+.controllersWarning {
+  color: var(--text-tertiary);
+  font-size: var(--fs-sm);
+}
+
+.controllersWarning {
+  color: var(--warning);
+}
+
 .removeButton {
   display: inline-flex;
   align-items: center;

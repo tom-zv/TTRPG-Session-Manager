@@ -3,6 +3,7 @@ import type { DnD5eEntityDetails, DnD5eEntitySummary } from "shared/domain/encou
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import { isFeaturedNpc, type EntitySettings } from "shared/domain/encounters/dnd5e/settings.js";
 import { MY_CHARACTER_KEYS } from "src/pages/Compendium/api/query/myCharacterKeys.js";
+import { isCampaignPartyKey } from "src/api/query/keys.js";
 import { ENTITY_KEYS } from "../../api/dnd5e/entities/query/keys.js";
 import { ENCOUNTER_KEYS } from "../../api/dnd5e/encounters/query/keys.js";
 import { loadEntityTemplates } from "./entityTemplateLoader.js";
@@ -13,7 +14,7 @@ const templateQueries = [...ENCOUNTER_KEYS.all, "entityTemplates"];
 export const entityToSummary = (entity: DnD5eEntityDetails): DnD5eEntitySummary => ({
   templateId: entity.templateId, name: entity.name, role: entity.role,
   hp: entity.hp, cr: entity.cr, creatureType: entity.creatureType, size: entity.size,
-  inParty: entity.settings?.party?.member ?? false, featuredNpc: isFeaturedNpc(entity),
+  featuredNpc: isFeaturedNpc(entity),
   source: entity.source, page: entity.page, imported: entity.imported, locallyEdited: entity.locallyEdited,
 });
 
@@ -29,11 +30,13 @@ function updateSummaries(queryClient: QueryClient, templates: DnD5eEntityDetails
 }
 
 /**
- * A player's assigned characters are read through their own keys, so a change to a template, its
- * settings or its controllers refreshes them too (an assignment can add or remove a character).
+ * A player's characters and the campaign parties are read through their own keys, so a change to a
+ * template, its settings or its controllers refreshes them too (an assignment can add or remove a
+ * character, and a rename or a role change alters a party).
  */
 function invalidateAssignedPcs(queryClient: QueryClient): void {
   void queryClient.invalidateQueries({ queryKey: MY_CHARACTER_KEYS.all });
+  void queryClient.invalidateQueries({ predicate: query => isCampaignPartyKey(query.queryKey) });
 }
 
 function cachedTemplate(queryClient: QueryClient, id: number): DnD5eEntityDetails | undefined {

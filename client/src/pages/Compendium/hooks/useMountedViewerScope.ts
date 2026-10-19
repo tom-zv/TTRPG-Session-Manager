@@ -9,9 +9,15 @@ import type { ItemViewer } from "../api/query/itemKeys.js";
  */
 export function useMountedViewerScope(viewer: ItemViewer): ItemMutationScope {
   const mounted = useRef(false);
+  const campaign = useRef(viewer.campaignId);
   useLayoutEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
-  return useMemo(() => ({ viewer, isCurrent: () => mounted.current }), [viewer]);
+  useLayoutEffect(() => { campaign.current = viewer.campaignId; }, [viewer.campaignId]);
+  return useMemo(() => ({
+    viewer,
+    isCurrent: () => mounted.current,
+    isCampaignCurrent: () => campaign.current === viewer.campaignId,
+  }), [viewer]);
 }

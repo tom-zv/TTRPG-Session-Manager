@@ -6,12 +6,15 @@ import {
   type EntityInventory,
   type EntityInventoryAppend,
   type EntityInventoryItem,
+  type InventoryViewer,
 } from "./entityModel.js";
 import entityModel from "./entityModel.js";
 import encounterModel from "../encounters/encounterModel.js";
 import type { DnD5eEntityUpdateDB, DnD5eEntityWriteDB } from "./dnd5e/types.js";
 import { ConflictError, HttpError, NotFoundError, ValidationError } from "src/api/HttpErrors.js";
 import userModel from "src/api/users/userModel.js";
+import type { UserDB } from "src/api/users/types.js";
+import campaignService from "src/api/campaigns/campaignService.js";
 
 async function getEntityById<T extends SystemType>(system: T, id: number): Promise<EntityDB<T>> {
   return getEntityByIdFromModel(system, id);
@@ -54,37 +57,60 @@ async function getEntitySummaries<T extends SystemType>(system: T): Promise<Enti
   return entities;
 }
 
-/** The player characters assigned to a user, for their Compendium. */
-async function getAssignedPcSummaries<T extends SystemType>(system: T, userId: number): Promise<EntitySummaryDB<T>[]> {
-  return entityModel.getAssignedPcSummaries(system, userId);
+/**
+ * My Characters: the player characters the user runs that are in the campaign's party. A campaign
+ * the user cannot reach is the campaign 404.
+ */
+async function getPartyCharacterSummaries<T extends SystemType>(
+  system: T,
+  user: Pick<UserDB, "id" | "is_gm">,
+  campaignId: number
+): Promise<EntitySummaryDB<T>[]> {
+  await campaignService.assertCampaignAccess(user, campaignId);
+  return entityModel.getPartyCharacterSummaries(system, { userId: user.id, campaignId });
 }
 
 /**
- * One player character assigned to the user. A missing, unassigned or non-PC entity is the same 404,
- * so a player cannot tell which IDs exist.
+ * One of the user's party characters in the campaign. A missing ID, a non-PC, a character the user
+ * does not run and one outside this campaign's party are the same 404, so a player cannot tell
+ * which IDs exist.
  */
-async function getAssignedPc<T extends SystemType>(system: T, userId: number, entityId: number): Promise<EntityDB<T>> {
-  const entity = await entityModel.getAssignedPcById(system, userId, entityId);
+async function getPartyCharacter<T extends SystemType>(
+  system: T,
+  user: Pick<UserDB, "id" | "is_gm">,
+  campaignId: number,
+  entityId: number
+): Promise<EntityDB<T>> {
+  await campaignService.assertCampaignAccess(user, campaignId);
+  const entity = await entityModel.getPartyCharacterById(system, { userId: user.id, campaignId }, entityId);
   if (!entity) throw new NotFoundError("Character not found");
   return entity;
 }
 
 /**
  * An entity's inventory, with what the viewer may know of linked catalog items. GMs read any player
- * character or featured NPC; other users only player characters assigned to them. Anything else,
- * including an existing but ineligible entity, is the same 404.
+ * character or featured NPC. Other users read only their characters in the party of `campaignId`,
+ * a campaign they can reach; without one there is nothing to read. Anything else, including an
+ * existing but ineligible entity, is the same 404.
  */
 async function getInventory<T extends SystemType>(
   system: T,
-  viewer: { id: number; isGm: boolean },
-  entityId: number
+  viewer: Pick<UserDB, "id" | "is_gm">,
+  entityId: number,
+  campaignId: number | null
 ): Promise<EntityInventory<T>> {
-  const inventory = await entityModel.getInventory(system, entityId, {
-    isGm: viewer.isGm,
-    assignedUserId: viewer.isGm ? null : viewer.id,
-  });
+  if (campaignId !== null) await campaignService.assertCampaignAccess(viewer, campaignId);
+  const inventoryViewer: InventoryViewer = viewer.is_gm
+    ? { isGm: true, campaignId }
+    : { isGm: false, party: { userId: viewer.id, campaignId: requireInventoryCampaign(campaignId) } };
+  const inventory = await entityModel.getInventory(system, entityId, inventoryViewer);
   if (!inventory) throw new NotFoundError("Inventory not found");
   return inventory;
+}
+
+function requireInventoryCampaign(campaignId: number | null): number {
+  if (campaignId === null) throw new NotFoundError("Inventory not found");
+  return campaignId;
 }
 
 /**
@@ -96,9 +122,12 @@ async function replaceInventory<T extends SystemType>(
   system: T,
   entityId: number,
   items: EntityInventoryItem<T>[],
-  expectedRevision: number | undefined
+  expectedRevision: number | undefined,
+  viewer: Pick<UserDB, "id" | "is_gm">,
+  campaignId: number | null
 ): Promise<EntityInventory<T>> {
-  const result = await entityModel.replaceInventory(system, entityId, items, expectedRevision);
+  if (campaignId !== null) await campaignService.assertCampaignAccess(viewer, campaignId);
+  const result = await entityModel.replaceInventory(system, entityId, items, expectedRevision, campaignId);
   if (!result) throw new NotFoundError("Inventory not found");
   switch (result.status) {
     case "saved":
@@ -122,9 +151,12 @@ async function replaceInventory<T extends SystemType>(
 async function appendInventoryItem<T extends SystemType>(
   system: T,
   entityId: number,
-  append: EntityInventoryAppend<T>
+  append: EntityInventoryAppend<T>,
+  viewer: Pick<UserDB, "id" | "is_gm">,
+  campaignId: number | null
 ): Promise<EntityInventory<T>> {
-  const result = await entityModel.appendInventoryItem(system, entityId, append);
+  if (campaignId !== null) await campaignService.assertCampaignAccess(viewer, campaignId);
+  const result = await entityModel.appendInventoryItem(system, entityId, append, campaignId);
   if (!result) throw new NotFoundError("Inventory not found");
   switch (result.status) {
     case "saved":
@@ -208,8 +240,8 @@ export default {
   getEntitiesByIds,
   getAllEntities,
   getEntitySummaries,
-  getAssignedPcSummaries,
-  getAssignedPc,
+  getPartyCharacterSummaries,
+  getPartyCharacter,
   getInventory,
   replaceInventory,
   appendInventoryItem,

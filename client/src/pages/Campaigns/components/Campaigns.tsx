@@ -1,18 +1,22 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { FiEdit2, FiFlag, FiPlus, FiX } from "react-icons/fi";
-import { CAMPAIGN_LIMITS, type CampaignDTO } from "shared/DTO/campaigns/types.js";
+import { CAMPAIGN_LIMITS, type CampaignDTO, type CampaignPartyMemberDTO } from "shared/DTO/campaigns/types.js";
 import { getUsers } from "src/api/usersApi.js";
 import { USER_KEYS } from "src/api/query/keys.js";
 import {
   useAddCampaignMember,
+  useAddCampaignPartyMember,
   useCampaignMembers,
+  useCampaignParty,
   useCampaigns,
   useCreateCampaign,
   useRemoveCampaignMember,
+  useRemoveCampaignPartyMember,
   useUpdateCampaign,
 } from "src/api/query/useCampaignQueries.js";
 import { useCampaignSelection } from "src/app/contexts/CampaignSelectionContext.js";
+import { useDnD5eEntitySummaries } from "src/pages/EncounterManager/api/dnd5e/entities/query/useDnD5eEntityQueries.js";
 import { CreateButton } from "src/components/CreateButton/CreateButton.js";
 import { EmptyState } from "src/components/EmptyState/EmptyState.js";
 import { PageHeader } from "src/components/PageHeader/PageHeader.js";
@@ -30,8 +34,8 @@ const useFocusOnClose = (open: boolean, focus: () => void) => {
 };
 
 /**
- * GM administration: every GM creates and edits campaigns and manages their rosters. It has no nav
- * tab; the shell's campaign switcher links here.
+ * GM administration: every GM creates and edits campaigns and manages their rosters and parties.
+ * It has no nav tab; the shell's campaign switcher links here.
  */
 export const Campaigns: React.FC = () => {
   const { data: campaigns, error, isLoading } = useCampaigns();
@@ -157,6 +161,7 @@ const CampaignCard: React.FC<{ campaign: CampaignDTO }> = ({ campaign }) => {
         </div>
       )}
       <Roster campaign={campaign} />
+      <Party campaign={campaign} />
     </li>
   );
 };
@@ -204,6 +209,74 @@ const Roster: React.FC<{ campaign: CampaignDTO }> = ({ campaign }) => {
           >
             <option value="">{candidates.length > 0 ? "Add player" : "No players to add"}</option>
             {candidates.map((user) => <option key={user.id} value={user.id}>{user.username}</option>)}
+          </select>
+        </li>
+      </ul>
+      {(add.error || remove.error) && (
+        <p role="alert" className={styles.error}>{errorMessage(add.error ?? remove.error)}</p>
+      )}
+    </section>
+  );
+};
+
+/** Who runs a party character, as the chip shows it. */
+const controllerText = (member: CampaignPartyMemberDTO): string =>
+  member.controllers.length === 0
+    ? "no player"
+    : member.controllers.map((controller) => controller.member ? controller.username : `${controller.username} (not a player here)`).join(", ");
+
+/**
+ * The campaign's party: the player characters "Add party" puts in its encounters and its players
+ * open in My Characters. Separate from the roster; each character's controllers decide who runs it,
+ * and they are assigned from the character's options in an encounter.
+ */
+const Party: React.FC<{ campaign: CampaignDTO }> = ({ campaign }) => {
+  const { data: party, error } = useCampaignParty(campaign.id, { refetchOnMount: true });
+  const { data: summaries } = useDnD5eEntitySummaries();
+  const add = useAddCampaignPartyMember(campaign.id);
+  const remove = useRemoveCampaignPartyMember(campaign.id);
+
+  const partyIds = new Set(party?.map((member) => member.entityId));
+  const candidates = summaries?.filter((summary) => summary.role === "pc" && !partyIds.has(summary.templateId)) ?? [];
+
+  return (
+    <section className={styles.roster} aria-label={`${campaign.name} party`}>
+      <p className={styles.sectionLabel} aria-hidden="true">
+        Party <span className={styles.count}>{party?.length ?? 0}</span>
+      </p>
+      {error && <p role="alert" className={styles.error}>{errorMessage(error)}</p>}
+      <ul className={styles.members}>
+        {party?.map((member) => (
+          <li key={member.entityId} className={styles.member}>
+            <span className={styles.avatar} aria-hidden="true">{member.name.charAt(0).toUpperCase()}</span>
+            <span>{member.name}</span>
+            <span
+              className={member.controllers.some((controller) => controller.member) ? styles.controllers : styles.controllersWarning}
+            >
+              {controllerText(member)}
+            </span>
+            <button
+              type="button"
+              className={styles.removeButton}
+              onClick={() => remove.mutate(member.entityId)}
+              disabled={remove.isPending}
+              aria-label={`Remove ${member.name} from the ${campaign.name} party`}
+            >
+              <FiX aria-hidden="true" />
+            </button>
+          </li>
+        ))}
+        <li className={styles.addPlayer}>
+          <FiPlus className={styles.addIcon} aria-hidden="true" />
+          {/* Picking a character adds it at once; the value stays empty so the control resets. */}
+          <select
+            aria-label={`Add character to the ${campaign.name} party`}
+            value=""
+            onChange={(e) => { if (e.target.value) add.mutate(Number(e.target.value)); }}
+            disabled={add.isPending || candidates.length === 0}
+          >
+            <option value="">{candidates.length > 0 ? "Add character" : "No player characters to add"}</option>
+            {candidates.map((summary) => <option key={summary.templateId} value={summary.templateId}>{summary.name}</option>)}
           </select>
         </li>
       </ul>

@@ -8,12 +8,27 @@ import { controlsEntity, hpDisplayFor } from "shared/domain/encounters/dnd5e/vie
 import { UserDB } from "src/api/users/types.js";
 import { usesDeathSaves } from "shared/domain/encounters/dnd5e/settings.js";
 import { EntityCombatProfile, getCombatProfiles } from "src/api/encounter/entities/dnd5e/dnd5eEntityModel.js";
+import { getEncounterPartyIds } from "src/api/campaigns/campaignModel.js";
 
 export type CombatProfileLoader = (ids: number[]) => Promise<EntityCombatProfile[]>;
 const hpEvents = new Set<DnD5eEncounterEvent["type"]>(["damage", "heal", "setHp", "setCurrentHp"]);
 
+function addEntityFromProfile(profile: EntityCombatProfile, hidden?: boolean): DnD5eEncounterEvent {
+    return {
+        type: "addEntity",
+        values: {
+            templateId: profile.id,
+            name: profile.name,
+            hp: profile.hp,
+            ...(profile.role === "pc" && profile.currentHp !== null ? { currentHp: Math.min(profile.currentHp, profile.hp) } : {}),
+            ...(hidden ? { hidden: true } : {}),
+        },
+    };
+}
+
 export class DnD5eRequestHandler extends BaseRequestHandler<DnD5eEncounterState> {
     private profiles = new Map<number, EntityCombatProfile>();
+    private partyIds: number[] = [];
     private isGm = false;
 
     constructor(state: DnD5eEncounterState, private readonly loadProfiles: CombatProfileLoader = getCombatProfiles) {
@@ -24,7 +39,8 @@ export class DnD5eRequestHandler extends BaseRequestHandler<DnD5eEncounterState>
     protected async prepareEvents(events: DnD5eEncounterEvent[], user: UserDB): Promise<void> {
         this.isGm = Boolean(user.is_gm);
         const instanceIds = new Set<number>();
-        const templateIds = new Set<number>();
+        this.partyIds = this.isGm && events.some(event => event.type === "addParty") ? await getEncounterPartyIds(this.state.id) : [];
+        const templateIds = new Set(this.partyIds);
         for (const event of events) {
             if (event.type === "addEntity") templateIds.add(event.values.templateId);
             const needsProfile = hpEvents.has(event.type) || event.type === "setDeathSaves";
@@ -65,6 +81,7 @@ export class DnD5eRequestHandler extends BaseRequestHandler<DnD5eEncounterState>
 
     protected applyValidatedEvent(requested: DnD5eEncounterEvent): DnD5eEncounterEvent[] {
         this.assertAllowedInPhase(requested);
+        if (requested.type === "addParty") return this.addParty();
         const event = this.resolveFromTemplate(requested);
         const entity = isEntityEvent(event) ? this.findEntity(event.values.targetId) : undefined;
         const previousHp = entity?.currentHp;
@@ -90,6 +107,19 @@ export class DnD5eRequestHandler extends BaseRequestHandler<DnD5eEncounterState>
         return applied;
     }
 
+    private addParty(): DnD5eEncounterEvent[] {
+        const present = new Set(this.state.entityStates.map(entity => entity.templateId));
+        const added: DnD5eEncounterEvent[] = [];
+        for (const id of this.partyIds) {
+            const profile = this.profiles.get(id);
+            if (present.has(id) || profile?.role !== "pc") continue;
+            const event = addEntityFromProfile(profile);
+            this.applyEvent(event);
+            added.push(event);
+        }
+        return added;
+    }
+
     /** Turn flow only makes sense in the matching phase; everything else is allowed throughout. */
     private assertAllowedInPhase(event: DnD5eEncounterEvent): void {
         const { phase } = this.state;
@@ -99,6 +129,7 @@ export class DnD5eRequestHandler extends BaseRequestHandler<DnD5eEncounterState>
         }
         if (event.type === "endCombat" && phase !== "running") throw new Error("Combat is not running");
         if (event.type === "nextTurn" && phase !== "running") throw new Error("Combat is not running");
+        if (event.type === "addParty" && phase !== "setup") throw new Error("Add party is only available during setup");
     }
 
     /**
@@ -109,16 +140,7 @@ export class DnD5eRequestHandler extends BaseRequestHandler<DnD5eEncounterState>
         if (event.type !== "addEntity") return event;
         const profile = this.profiles.get(event.values.templateId);
         if (!profile) throw new Error(`Entity template ${event.values.templateId} not found`);
-        return {
-            type: "addEntity",
-            values: {
-                templateId: profile.id,
-                name: profile.name,
-                hp: profile.hp,
-                ...(profile.role === "pc" && profile.currentHp !== null ? { currentHp: Math.min(profile.currentHp, profile.hp) } : {}),
-                ...(event.values.hidden ? { hidden: true } : {}),
-            },
-        };
+        return addEntityFromProfile(profile, event.values.hidden);
     }
 
     protected validateEvent(event: DnD5eEncounterEvent): DnD5eEncounterEvent {

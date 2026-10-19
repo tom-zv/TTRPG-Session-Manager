@@ -1,5 +1,8 @@
 -- Item catalog: imported 5etools items, base gear, groups, magic-variant families, the specifics
 -- generated from them, and GM homebrew. Contracts in shared/domain/dnd5e/item.ts.
+-- Campaigns: an item with availability 'all' is in every campaign; its is_hidden is the library
+-- default, which an item_campaigns row may override per campaign. A 'listed' item is in exactly the
+-- campaigns its item_campaigns rows name, each with its own visibility, and nowhere else.
 -- Inventories (dnd5e.entities.inventory) link rows here by id; a hidden or deleted item never
 -- removes a row, so catalog rows are soft-deleted (deleted_at) and never hard-deleted by the app.
 -- The CHECK clauses below record the connection charset of their string literals; pin it so a
@@ -29,12 +32,15 @@ CREATE TABLE IF NOT EXISTS dnd5e.items (
     -- A concrete item may also name its base item. RESTRICT: the app soft-deletes, never hard-deletes.
     family_id INT NULL,
     base_item_id INT NULL,
+    -- 'all': every campaign. 'listed': only the campaigns in item_campaigns (at least one). Only a
+    -- concrete item that is not a generated specific may be listed; the GM can change the list.
+    availability ENUM('all','listed') NOT NULL DEFAULT 'all',
     -- Import provenance
     import_revision VARCHAR(64) NULL,           -- upstream commit SHA (or input hash) of the last import that wrote the row
     imported_at TIMESTAMP NULL,
     -- Every import mode preserves GM visibility and deletion. Only a forced import may overwrite edits.
     locally_edited TINYINT(1) NOT NULL DEFAULT 0,  -- edited in the app; the importer skips these rows unless --force
-    is_hidden TINYINT(1) NOT NULL DEFAULT 0,       -- hidden from players; a hidden family also hides its specifics
+    is_hidden TINYINT(1) NOT NULL DEFAULT 0,       -- hidden from players ('all': the library default; 'listed': the default for a campaign added later); a hidden family also hides its specifics
     deleted_at TIMESTAMP NULL,                     -- soft deletion; a re-import never resurrects the row
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -50,6 +56,9 @@ CREATE TABLE IF NOT EXISTS dnd5e.items (
     CONSTRAINT chk_items_concrete_refs CHECK (
         (kind = 'concrete' OR base_item_id IS NULL)
         AND (family_id IS NULL OR (kind = 'concrete' AND base_item_id IS NOT NULL AND import_key IS NOT NULL))
+    ),
+    CONSTRAINT chk_items_listed CHECK (
+        availability = 'all' OR (kind = 'concrete' AND family_id IS NULL)
     )
 );
 
@@ -78,4 +87,17 @@ CREATE TABLE IF NOT EXISTS dnd5e.item_relations (
     INDEX idx_item_relations_member (member_item_id),
     CONSTRAINT fk_item_relations_item FOREIGN KEY (item_id) REFERENCES dnd5e.items (id) ON DELETE CASCADE,
     CONSTRAINT fk_item_relations_member FOREIGN KEY (member_item_id) REFERENCES dnd5e.items (id) ON DELETE SET NULL
+);
+
+-- An item in one campaign. For an 'all' item a row overrides the library default there (no row:
+-- the campaign follows it). For a 'listed' item the rows are its campaigns, each with its
+-- visibility; a campaign without a row does not have the item. Re-imports and edits leave these alone.
+CREATE TABLE IF NOT EXISTS dnd5e.item_campaigns (
+    item_id INT NOT NULL,
+    campaign_id INT NOT NULL,
+    is_hidden TINYINT(1) NOT NULL,
+    PRIMARY KEY (item_id, campaign_id),
+    INDEX idx_item_campaigns_campaign (campaign_id),
+    CONSTRAINT fk_item_campaigns_item FOREIGN KEY (item_id) REFERENCES dnd5e.items (id) ON DELETE CASCADE,
+    CONSTRAINT fk_item_campaigns_campaign FOREIGN KEY (campaign_id) REFERENCES core.campaigns (id) ON DELETE CASCADE
 );

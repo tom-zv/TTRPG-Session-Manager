@@ -13,3 +13,9 @@ export interface CoreEntitySummaryDB {
   id: number;
   name: string;
 }
+
+/** A player's view of their own characters: the ones they run that are in this campaign's party. */
+export interface PartyCharacterScope {
+  userId: number;
+  campaignId: number;
+}
