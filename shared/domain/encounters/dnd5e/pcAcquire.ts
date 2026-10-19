@@ -113,7 +113,7 @@ function lostBuiltInPools(before: PcBuild, after: PcBuild): Set<string> {
 /** `next` without links to the built-in pools it no longer has, such as a slot level lost with a lower class level. */
 export const withoutLostPoolLinks = (previous: PcBuild, next: PcBuild): PcBuild => withoutPoolLinks(next, lostBuiltInPools(previous, next));
 
-function withoutPoolLinks(build: PcBuild, lost: ReadonlySet<string>): PcBuild {
+export function withoutPoolLinks(build: PcBuild, lost: ReadonlySet<string>): PcBuild {
   if (lost.size === 0) return build;
   return {
     ...build,
@@ -218,7 +218,7 @@ const TRAINING_LISTS = { armor: "armor", weapon: "weapons", tool: "tools", langu
 const trainingListOf = (choice: PcCatalogChoice) =>
   TRAINING_LISTS[(/armor|weapon|language/i.exec(`${choice.key} ${choice.label}`)?.[0].toLowerCase() ?? "tool") as keyof typeof TRAINING_LISTS];
 
-const sensePattern = (sense: string) => new RegExp(`^\\s*${sense}\\b\\D*(\\d+)`, "i");
+export const sensePattern = (sense: string) => new RegExp(`^\\s*${sense}\\b\\D*(\\d+)`, "i");
 const titleCase = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
 
 /**

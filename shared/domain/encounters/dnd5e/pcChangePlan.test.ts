@@ -1,0 +1,627 @@
+import { describe, expect, test } from "vitest";
+import type { PcCatalogOptionDetail, PcCatalogOptionIdentity, PcCatalogReference } from "shared/DTO/pcCatalog/types.js";
+import type { PcChange, PcChangePlan } from "shared/DTO/pcSheets/changePlan.js";
+import type {
+  PcAbility, PcAttack, PcAttackId, PcBuild, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcLevelRecord, PcManualPoolId, PcPlayState, PcPoolDefinition,
+  PcPoolId, PcSpellId, PcSpellSource, PcSpellSourceId,
+} from "shared/DTO/pcSheets/types.js";
+import type { DnD5eEntityDetails } from "./entity.js";
+import { applyAcquireLines, pcCatalogOrigin, resolveAcquirePlan, type PcAcquireContext } from "./pcAcquire.js";
+import { resolveChangePlan } from "./pcChangePlan.js";
+import { pcTotalLevel } from "./pcLevels.js";
+import { initialPcBuild, initialPcPlayState, validatePcBuild } from "./pcSheet.js";
+
+// ─── Catalog ──────────────────────────────────────────────────────────────────
+
+const identity = ({ id, kind, name, source, origin, level }: PcCatalogOptionDetail): PcCatalogOptionIdentity =>
+  ({ id, kind, name, source, origin, ...(level !== undefined ? { level } : {}) });
+const option = (id: number, kind: PcCatalogOptionDetail["kind"], name: string, patch: Partial<PcCatalogOptionDetail> = {}): PcCatalogOptionDetail => ({
+  id, kind, name, source: "IRONVALE", origin: "homebrew", revision: 1, sections: [{ text: `${name}: rules.` }], metadata: {}, choices: [], references: [], ...patch,
+});
+const gains = (level: number, target: PcCatalogOptionDetail): PcCatalogReference => ({ relation: "progression", option: identity(target), level });
+const feature = (id: number, name: string, level: number, kind: PcCatalogOptionDetail["kind"] = "classFeature") => option(id, kind, name, { level });
+
+// The Runeguard of the client's acquire fixtures (testSupport/acquireFixtures.ts): a homebrew d12 half caster.
+const runeSight = feature(211, "Rune Sight", 1);
+const runeWard = feature(213, "Rune Ward", 3);
+const runicSurge = feature(214, "Runic Surge", 4);
+const runeguard = option(201, "class", "Runeguard", {
+  metadata: {
+    hitDie: { count: 1, faces: 12 }, savingThrows: ["con", "wis"], subclassEntryLevel: 3,
+    spellcasting: { ability: "wis", progression: "half", preparation: "prepared" },
+    resources: [{ key: "rune-charges", label: "Rune Charges", capacity: { kind: "formula", by: "classLevel", factor: 2 }, recovery: [{ on: "long", kind: "all" }] }],
+  },
+  references: [gains(1, runeSight), gains(3, runeWard), gains(4, runicSurge)],
+});
+
+const stoneCharge = feature(221, "Stone Charge", 3, "subclassFeature");
+const earthenGrasp = feature(222, "Earthen Grasp", 7, "subclassFeature");
+const stonebound = option(202, "subclass", "Stonebound", {
+  parent: identity(runeguard),
+  metadata: {
+    resources: [{ key: "stone-charges", label: "Stone Charges", capacity: { kind: "fixed", amount: 2 }, recovery: [{ on: "long", kind: "all" }] }],
+    spellSuggestions: [{ name: "Shield", source: "XPHB", level: 3, mode: "prepared" }],
+  },
+  references: [gains(3, stoneCharge), gains(7, earthenGrasp)],
+});
+const skyStep = feature(231, "Sky Step", 3, "subclassFeature");
+const skyward = option(203, "subclass", "Skyward", { parent: identity(runeguard), references: [gains(3, skyStep)] });
+
+const CATALOG = new Map([runeguard, runeSight, runeWard, runicSurge, stonebound, stoneCharge, earthenGrasp, skyward, skyStep].map(entry => [entry.id, entry]));
+
+// ─── Building characters ──────────────────────────────────────────────────────
+
+const ENTITY: DnD5eEntityDetails = {
+  templateId: 7, name: "Tamsin", createdAt: "", role: "pc", size: "medium", alignment: "", hp: 40, ac: 13,
+  abilityScores: { str: 10, dex: 14, con: 14, int: 10, wis: 16, cha: 10 },
+  speeds: { walk: 30 }, source: "homebrew", imported: false, locallyEdited: false,
+};
+
+interface State { build: PcBuild; entity: DnD5eEntityDetails; play: PcPlayState }
+
+let nextId = 0;
+/** Acquires every line of an option's plan that can be applied, as a confirmed level-up would. */
+function acquire(detail: PcCatalogOptionDetail, state: State, context: Partial<PcAcquireContext> = {}, catalog = CATALOG): State {
+  const input = { build: state.build, entity: state.entity, characterLevel: pcTotalLevel(state.build), ...context };
+  const { lines } = resolveAcquirePlan(detail, input);
+  const applied = applyAcquireLines(detail, input, lines.filter(line => line.apply), {
+    options: catalog,
+    spells: new Map(lines.filter(line => line.kind === "spell").map(line => [line.key, { name: line.label, level: 1 }])),
+    newId: prefix => `${prefix}-${nextId += 1}`,
+  });
+  return { ...state, build: applied.build, entity: { ...state.entity, ...applied.entity } };
+}
+
+const RG = "runeguard" as PcClassId;
+const withClasses = (classes: PcBuild["classes"], patch: Partial<PcBuild> = {}): PcBuild =>
+  ({ ...initialPcBuild(ENTITY), classes, startingClassId: classes[0]?.id, ...patch });
+
+/** Tamsin, Runeguard 3 of the Stonebound: the class's features, Rune Charges, class spells, and the subclass's feature, uses and Shield. */
+function stoneboundTamsin(): State {
+  const start: State = {
+    build: withClasses([{ id: RG, origin: pcCatalogOrigin(runeguard), level: 3, hitDie: 8 }]), entity: ENTITY, play: initialPcPlayState(),
+  };
+  const withClass = acquire(runeguard, start, { classId: RG });
+  const build = { ...withClass.build, classes: withClass.build.classes.map(entry => ({ ...entry, subclass: pcCatalogOrigin(stonebound) })) };
+  return acquire(stonebound, { ...withClass, build }, { classId: RG });
+}
+
+// ─── Reading results ──────────────────────────────────────────────────────────
+
+function deepFreeze<T>(value: T): T {
+  if (value && typeof value === "object" && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    Object.values(value).forEach(deepFreeze);
+  }
+  return value;
+}
+
+/** Every call runs on frozen inputs and must leave them as they were. */
+function plan(state: State, change: PcChange, catalog: ReadonlyMap<number, PcCatalogOptionDetail> = CATALOG): PcChangePlan {
+  const before = structuredClone({ state, catalog: [...catalog] });
+  deepFreeze(state);
+  catalog.forEach(deepFreeze);
+  const result = resolveChangePlan(state, change, catalog);
+  expect({ state, catalog: [...catalog] }).toEqual(before);
+  return result;
+}
+
+const labels = (entries: PcChangePlan["removes"], what?: string) => entries.filter(entry => !what || entry.what === what).map(entry => entry.label);
+function withoutKey<T extends object, K extends keyof T>(value: T, key: K): Omit<T, K> {
+  const copy = { ...value };
+  delete copy[key];
+  return copy;
+}
+const featureNames = (build: PcBuild) => build.features.map(entry => entry.name);
+const applyPlan = (state: State, result: PcChangePlan): State => ({ ...state, build: result.build, entity: { ...state.entity, ...result.entity } });
+
+/** The build as the player sees it, without the local IDs a new acquisition draws again. */
+function shape({ build, entity }: State) {
+  const poolLabel = (id: PcPoolId) => build.pools.find(pool => pool.id === id)?.label ?? id;
+  return {
+    classes: build.classes,
+    features: build.features.map(({ name, source, classId, level, acquiredAtLevel, poolIds, paragraphs }) =>
+      ({ name, source, classId, level, acquiredAtLevel, paragraphs, pools: poolIds?.map(poolLabel) })),
+    pools: build.pools.map(({ label, scaling, source, resourceKey }) => ({ label, scaling, source, resourceKey })),
+    spellSources: build.spellSources.map(({ origin, classId, spells }) => ({ origin, classId, spells: spells.map(spell => [spell.name, spell.availability]) })),
+    scores: entity.abilityScores,
+    hp: entity.hp,
+  };
+}
+
+// ─── A subclass ───────────────────────────────────────────────────────────────
+
+describe("replacing a subclass", () => {
+  test("its features, uses and the spell it added to the class list go; the class and its own features stay", () => {
+    const tamsin = stoneboundTamsin();
+    expect(featureNames(tamsin.build)).toEqual(["Rune Sight", "Rune Ward", "Stone Charge"]);
+    const result = plan(tamsin, { kind: "subclass", classId: RG, to: pcCatalogOrigin(skyward) });
+
+    expect(labels(result.removes)).toEqual(["Stone Charge", "Stone Charges", "Shield"]);
+    expect(result.removes.map(entry => entry.what)).toEqual(["feature", "pool", "spell"]);
+    expect(featureNames(result.build)).toEqual(["Rune Sight", "Rune Ward"]);
+    expect(result.build.pools.map(pool => pool.label)).toEqual(["Rune Charges"]);
+    expect(result.build.spellSources).toEqual([{ ...tamsin.build.spellSources[0], spells: [] }]);
+    expect(result.build.classes).toEqual([{ ...tamsin.build.classes[0], subclass: pcCatalogOrigin(skyward) }]);
+    expect(result.build.features).toEqual(tamsin.build.features.slice(0, 2));
+    expect(result.keeps).toEqual([]);
+    expect(validatePcBuild(result.build)).toEqual([]);
+  });
+
+  test("a subclass that made its class cast takes its spell list, its casting and the slots with it", () => {
+    const ironclad = option(301, "class", "Ironclad", { metadata: { hitDie: { count: 1, faces: 10 } } });
+    const runeKnight = option(302, "subclass", "Rune Knight", { metadata: {
+      spellcasting: { ability: "int", progression: "third", preparation: "known" },
+      spellSuggestions: [{ name: "Shield", source: "XPHB", mode: "known" }],
+    } });
+    const catalog = new Map([ironclad, runeKnight].map(entry => [entry.id, entry]));
+    const IC = "ironclad" as PcClassId;
+    const start: State = { build: withClasses([{ id: IC, origin: pcCatalogOrigin(ironclad), level: 3, hitDie: 8 }]), entity: ENTITY, play: initialPcPlayState() };
+    const withClass = acquire(ironclad, start, { classId: IC }, catalog);
+    const knight = acquire(runeKnight, {
+      ...withClass, build: { ...withClass.build, classes: withClass.build.classes.map(entry => ({ ...entry, subclass: pcCatalogOrigin(runeKnight) })) },
+    }, { classId: IC }, catalog);
+    const shieldId = knight.build.spellSources[0].spells[0].id;
+    const state = { ...knight, play: { ...knight.play, preparedSpellIds: [shieldId], spent: { "slot:1": 1 } } };
+    expect(state.build.spellSources).toEqual([expect.objectContaining({ classId: IC, origin: expect.objectContaining({ catalogId: 302 }) })]);
+
+    const result = plan(state, { kind: "subclass", classId: IC }, catalog);
+    expect(result.removes.map(entry => [entry.what, entry.label])).toEqual([["spellSource", "Rune Knight"], ["spell", "Shield"]]);
+    expect(result.build.spellSources).toEqual([]);
+    expect(result.build.classes[0]).not.toHaveProperty("subclass");
+    expect(result.build.classes[0].rules).toEqual({});
+    expect(result.drops).toEqual({ preparedSpellIds: [shieldId], spentPoolIds: ["slot:1"] });
+    expect(validatePcBuild(result.build)).toEqual([]);
+  });
+
+  test.each<[string, (state: State) => PcChange]>([
+    ["replaced by the same subclass", () => ({ kind: "subclass", classId: RG, to: pcCatalogOrigin(stonebound) })],
+    ["cleared, then chosen again", () => ({ kind: "subclass", classId: RG })],
+  ])("round trip: %s and acquired again gives back the same features, uses, links and scores", (_, change) => {
+    const tamsin = stoneboundTamsin();
+    const away = applyPlan(tamsin, plan(tamsin, change(tamsin)));
+    const chosen = { ...away, build: { ...away.build, classes: away.build.classes.map(entry => ({ ...entry, subclass: pcCatalogOrigin(stonebound) })) } };
+    const back = acquire(stonebound, chosen, { classId: RG });
+    expect(shape(back)).toEqual(shape(tamsin));
+    expect(validatePcBuild(back.build)).toEqual([]);
+  });
+
+  test("a feature whose text the player changed and one the player typed stay, listed under keeps", () => {
+    const tamsin = stoneboundTamsin();
+    const custom = tamsin.build.features[2];
+    const typed: PcFeature = { id: "feature-typed" as PcFeatureId, name: "Granite Fist", source: { name: "Stonebound" }, category: "subclass", classId: RG, choices: [], paragraphs: ["Punch."] };
+    const elsewhere: PcFeature = { id: "feature-own" as PcFeatureId, name: "Lucky", source: { name: "Custom" }, category: "other", choices: [], paragraphs: [] };
+    const state = { ...tamsin, build: { ...tamsin.build, features: [
+      ...tamsin.build.features.slice(0, 2), { ...custom, paragraphs: ["My stone."], sourceParagraphs: custom.paragraphs }, typed, elsewhere,
+    ] } };
+
+    const result = plan(state, { kind: "subclass", classId: RG, to: pcCatalogOrigin(skyward) });
+    expect(result.keeps).toEqual([
+      { what: "feature", id: custom.id, label: "Stone Charge", kept: "customText" },
+      { what: "feature", id: typed.id, label: "Granite Fist", kept: "custom" },
+    ]);
+    expect(featureNames(result.build)).toEqual(["Rune Sight", "Rune Ward", "Stone Charge", "Granite Fist", "Lucky"]);
+    expect(labels(result.removes, "feature")).toEqual([]);
+  });
+
+  test("a feature the subclass shares with another class goes only for the class that changes", () => {
+    const keen = feature(240, "Keen Eye", 3);
+    const sharing = { ...stonebound, references: [...stonebound.references, gains(3, keen)] };
+    const catalog = new Map([...CATALOG, [sharing.id, sharing], [keen.id, keen]]);
+    const tamsin = acquire(sharing, stoneboundTamsin(), { classId: RG }, catalog);
+    const OTHER = "other" as PcClassId;
+    const otherCopy: PcFeature = { id: "feature-other-keen" as PcFeatureId, name: "Keen Eye", source: pcCatalogOrigin(keen), category: "class", level: 3, classId: OTHER, choices: [], paragraphs: [] };
+    const state = { ...tamsin, build: { ...tamsin.build,
+      classes: [...tamsin.build.classes, { id: OTHER, origin: { name: "Scout" }, level: 3, hitDie: 8 as const }],
+      features: [...tamsin.build.features, otherCopy] } };
+
+    const result = plan(state, { kind: "subclass", classId: RG, to: pcCatalogOrigin(skyward) }, catalog);
+    expect(labels(result.removes, "feature")).toEqual(["Stone Charge", "Keen Eye"]);
+    expect(result.build.features.filter(entry => entry.name === "Keen Eye")).toEqual([otherCopy]);
+
+    // Without a copy of its own, the changing class takes none of the other class's.
+    const ownGone = { ...state, build: { ...state.build, features: state.build.features.filter(entry => entry.name !== "Keen Eye" || entry.classId !== RG) } };
+    const alone = plan(ownGone, { kind: "subclass", classId: RG, to: pcCatalogOrigin(skyward) }, catalog);
+    expect(labels(alone.removes, "feature")).toEqual(["Stone Charge"]);
+    expect(alone.build.features.filter(entry => entry.name === "Keen Eye")).toEqual([otherCopy]);
+  });
+
+  test("clearing the subclass of a class that never had one is an empty plan", () => {
+    const state: State = { build: withClasses([{ id: RG, origin: pcCatalogOrigin(runeguard), level: 2, hitDie: 12 }]), entity: ENTITY, play: initialPcPlayState() };
+    const result = plan(state, { kind: "subclass", classId: RG });
+    expect(result).toEqual({
+      build: state.build, entity: { abilityScores: ENTITY.abilityScores, speeds: ENTITY.speeds, hp: ENTITY.hp },
+      removes: [], keeps: [], touchedLevels: [], drops: { preparedSpellIds: [], spentPoolIds: [] },
+    });
+  });
+});
+
+// ─── An origin and its ability increases ──────────────────────────────────────
+
+describe("replacing a background or species", () => {
+  const toughHide = option(402, "feat", "Tough Hide", { metadata: {
+    abilityIncreases: [{ ability: "con", amount: 1 }],
+    resources: [{ key: "hide", label: "Hide", capacity: { kind: "fixed", amount: 1 }, recovery: [{ on: "long", kind: "all" }] }],
+  } });
+  const quarryHand = option(401, "background", "Quarry Hand", {
+    metadata: { proficiencies: [{ kind: "skill", value: "athletics", label: "Athletics" }, { kind: "tool", value: "masons", label: "Mason's Tools" }] },
+    choices: [{ key: "scores", label: "Ability scores", kind: "weightedAbility", distributions: [[2, 1], [1, 1, 1]],
+      values: [{ value: "str", label: "Strength" }, { value: "con", label: "Constitution" }, { value: "wis", label: "Wisdom" }] }],
+    references: [{ relation: "grant", option: identity(toughHide) }],
+  });
+  const scribe = option(403, "background", "Scribe");
+  const catalog = new Map([...CATALOG, ...[toughHide, quarryHand, scribe].map(entry => [entry.id, entry] as const)]);
+  const BASE: Record<PcAbility, number> = { str: 15, dex: 14, con: 13, int: 10, wis: 12, cha: 8 };
+  const picks: PcFeatureChoice[] = [{ key: "scores", distribution: [2, 1], selections: [{ key: "str", label: "Strength", weight: 2 }, { key: "con", label: "Constitution", weight: 1 }] }];
+
+  /** A Runeguard 3 who took Quarry Hand with STR +2 and CON +1, and its granted feat's CON +1. */
+  function quarryTamsin(originScores = true): State {
+    const start: State = {
+      build: withClasses([{ id: RG, origin: pcCatalogOrigin(runeguard), level: 3, hitDie: 12 }], {
+        background: pcCatalogOrigin(quarryHand), ...(originScores ? { originScores: { method: "array", base: BASE } } : {}),
+      }),
+      entity: { ...ENTITY, abilityScores: BASE }, play: initialPcPlayState(),
+    };
+    const taken = acquire(quarryHand, start, { selections: picks }, catalog);
+    const hide = taken.build.features.find(entry => entry.name === "Tough Hide")!;
+    return acquire(toughHide, taken, { featureId: hide.id }, catalog);
+  }
+
+  test("its increases and its feat's are subtracted once, back to the base scores, and its feat and uses go", () => {
+    const quarry = quarryTamsin();
+    expect(quarry.entity.abilityScores).toEqual({ ...BASE, str: 17, con: 15 });
+    expect(quarry.build.background?.applied).toEqual(["choice.scores.str", "choice.scores.con"]);
+
+    const result = plan(quarry, { kind: "background", to: pcCatalogOrigin(scribe) }, catalog);
+    expect(result.entity.abilityScores).toEqual(BASE);
+    expect(result.build.background).toEqual(pcCatalogOrigin(scribe));
+    expect(labels(result.removes, "abilityIncrease")).toEqual(["Quarry Hand: STR +2", "Quarry Hand: CON +1", "Tough Hide: CON +1"]);
+    expect(labels(result.removes, "feature")).toEqual(["Tough Hide"]);
+    expect(labels(result.removes, "pool")).toEqual(["Hide"]);
+    expect(result.build.features).toEqual([]);
+    expect(result.build.pools).toEqual([]);
+    expect(validatePcBuild(result.build)).toEqual([]);
+  });
+
+  test("a score already lowered by hand never goes below the base it started from", () => {
+    const stoneborn = option(460, "species", "Stoneborn", { metadata: { abilityIncreases: [{ ability: "str", amount: 2 }] } });
+    const state: State = {
+      build: withClasses([{ id: RG, origin: pcCatalogOrigin(runeguard), level: 3, hitDie: 12 }], {
+        species: { ...pcCatalogOrigin(stoneborn), applied: ["fixed.str"] }, originScores: { method: "manual", base: BASE },
+      }),
+      // STR was 17 with the increase; the player lowered it by one since.
+      entity: { ...ENTITY, abilityScores: { ...BASE, str: 16 } }, play: initialPcPlayState(),
+    };
+    const result = plan(state, { kind: "species" }, new Map([[stoneborn.id, stoneborn]]));
+    expect(result.entity.abilityScores).toEqual(BASE);
+    expect(labels(result.removes)).toEqual(["Stoneborn: STR +2"]);
+  });
+
+  test("the proficiencies it names stay, listed under keeps, because another answer can give them too", () => {
+    const quarry = quarryTamsin();
+    const state = { ...quarry, build: { ...quarry.build, skills: { athletics: { rank: "proficient" as const } }, training: { ...quarry.build.training, tools: ["Mason's Tools"] } } };
+    const result = plan(state, { kind: "background" }, catalog);
+    expect(result.keeps).toEqual([{ what: "training", label: "Athletics" }, { what: "training", label: "Mason's Tools" }]);
+    expect(result.build.skills).toEqual(state.build.skills);
+    expect(result.build.training).toEqual(state.build.training);
+    expect(result.build).not.toHaveProperty("background");
+  });
+
+  test("without base scores a +2/+1 split cannot be told apart, so it is kept rather than guessed", () => {
+    const quarry = quarryTamsin(false);
+    const result = plan(quarry, { kind: "background", to: pcCatalogOrigin(scribe) }, catalog);
+    expect(result.entity.abilityScores).toEqual({ ...BASE, str: 17, con: 14 });
+    expect(labels(result.removes, "abilityIncrease")).toEqual(["Tough Hide: CON +1"]);
+    expect(labels(result.keeps, "abilityIncrease")).toEqual(["Quarry Hand: STR increase", "Quarry Hand: CON increase"]);
+    expect(result.build.background).toEqual(pcCatalogOrigin(scribe));
+  });
+
+  test("round trip: replaced by itself and taken again gives back the same feat, uses and scores", () => {
+    const quarry = quarryTamsin();
+    const away = applyPlan(quarry, plan(quarry, { kind: "background", to: pcCatalogOrigin(quarryHand) }, catalog));
+    const taken = acquire(quarryHand, away, { selections: picks }, catalog);
+    const back = acquire(toughHide, taken, { featureId: taken.build.features.find(entry => entry.name === "Tough Hide")!.id }, catalog);
+    expect(shape(back)).toEqual(shape(quarry));
+    expect(back.build.background).toEqual(quarry.build.background);
+  });
+});
+
+describe("what an old origin gave beside the player's own", () => {
+  const magicInitiate = option(470, "feat", "Magic Initiate", { families: ["O"], choices: [
+    { key: "asi", label: "Increase", kind: "ability", count: 1, amount: 1, values: [{ value: "wis", label: "Wisdom" }] },
+  ] });
+  const skilled = option(471, "feat", "Skilled", { families: ["O"] });
+  const alert = option(472, "feat", "Alert", { families: ["O"] });
+  const sage = option(480, "background", "Sage", { references: [{ relation: "grant", option: identity(magicInitiate) }] });
+  const scribe = option(481, "background", "Scribe");
+  const woodElf = option(490, "species", "Wood Elf", { metadata: { speeds: { walk: 35 }, senses: { darkvision: 60 } } });
+  const human = option(491, "species", "Human", {
+    metadata: { speeds: { walk: 30 } },
+    choices: [{ key: "origin-feat", label: "Origin feat", kind: "feat", count: 1, filter: { families: ["O"] } }],
+  });
+  const dwarf = option(492, "species", "Dwarf", { metadata: { speeds: { walk: 30 }, senses: { darkvision: 120 } } });
+  const tidekin = option(493, "species", "Tidekin", { metadata: { speeds: { walk: 30, swim: 30 }, senses: { darkvision: 60, tremorsense: 10 } } });
+  const umbralEyes = option(494, "feat", "Umbral Eyes", { metadata: { senses: { darkvision: 60 } } });
+  const catalog = new Map([...CATALOG, ...[magicInitiate, skilled, alert, sage, scribe, woodElf, human, dwarf, tidekin, umbralEyes].map(entry => [entry.id, entry] as const)]);
+  const start = (patch: Partial<PcBuild>): State => ({
+    build: withClasses([{ id: RG, origin: pcCatalogOrigin(runeguard), level: 4, hitDie: 12 }], patch), entity: ENTITY, play: initialPcPlayState(),
+  });
+
+  test.each([["after", false], ["before", true]])("the copy the old background gave goes, not the one the player took at level 4 (listed %s it)", (_, reversed) => {
+    const sageTamsin = acquire(sage, start({ background: pcCatalogOrigin(sage) }), {}, catalog);
+    const granted = sageTamsin.build.features[0];
+    expect(granted).toMatchObject({ name: "Magic Initiate", choices: [] });
+    expect(granted).not.toHaveProperty("acquiredAtLevel");
+    // Magic Initiate (Cleric) taken again at level 4, with WIS +1 and its own spell list.
+    const own: PcFeature = {
+      id: "feature-own" as PcFeatureId, name: "Magic Initiate", source: { ...pcCatalogOrigin(magicInitiate), applied: ["choice.asi.wis"] }, category: "feat",
+      acquiredAtLevel: 4, choices: [{ key: "asi", selections: [{ key: "wis", label: "Wisdom" }] }], paragraphs: [],
+    };
+    const spells: PcSpellSource = {
+      id: "source-own" as PcSpellSourceId, origin: pcCatalogOrigin(magicInitiate), featureId: own.id,
+      spells: [{ id: "spell-guidance" as PcSpellId, name: "Guidance", level: 0, availability: "learned" }],
+    };
+    const state: State = {
+      ...sageTamsin, entity: { ...sageTamsin.entity, abilityScores: { ...sageTamsin.entity.abilityScores, wis: 17 } },
+      build: { ...sageTamsin.build, features: reversed ? [own, granted] : [granted, own], spellSources: [...sageTamsin.build.spellSources, spells] },
+    };
+
+    const result = plan(state, { kind: "background", to: pcCatalogOrigin(scribe) }, catalog);
+    expect(result.removes).toEqual([{ what: "feature", id: granted.id, label: "Magic Initiate" }]);
+    expect(result.build.features).toEqual([own]);
+    expect(result.build.spellSources).toContainEqual(spells);
+    expect(result.entity.abilityScores.wis).toBe(17);
+
+    // With the background's copy deleted, the player's copy is not taken in its place.
+    const alone = plan({ ...state, build: { ...state.build, features: [own] } }, { kind: "background", to: pcCatalogOrigin(scribe) }, catalog);
+    expect(alone.removes).toEqual([]);
+    expect(alone.build.features).toEqual([own]);
+
+    // A copy saved before levels were recorded still has its picks: the copy without picks goes.
+    const untracked = withoutKey(own, "acquiredAtLevel");
+    const older = plan({ ...state, build: { ...state.build, features: reversed ? [untracked, granted] : [granted, untracked] } }, { kind: "background", to: pcCatalogOrigin(scribe) }, catalog);
+    expect(older.build.features).toEqual([untracked]);
+  });
+
+  test("Wood Elf to Human: the elf's darkvision goes, its walking speed is listed, and Human's acquire sets the walking speed", () => {
+    const elf = acquire(woodElf, start({ species: pcCatalogOrigin(woodElf) }), {}, catalog);
+    expect(elf.entity).toMatchObject({ speeds: { walk: 35 }, senses: ["darkvision 60 ft."] });
+
+    const result = plan(elf, { kind: "species", to: pcCatalogOrigin(human) }, catalog);
+    expect(result.removes).toEqual([{ what: "sense", id: "darkvision", label: "Darkvision 60 ft." }]);
+    expect(result.keeps).toEqual([{ what: "speed", id: "walk", label: "Walk speed 35 ft." }]);
+    expect(result.entity).toMatchObject({ speeds: { walk: 35 }, senses: [] });
+
+    const humanTamsin = acquire(human, applyPlan(elf, result), {}, catalog);
+    expect(humanTamsin.entity.speeds).toEqual({ walk: 30 });
+    expect(humanTamsin.entity.senses).toEqual([]);
+  });
+
+  test("a sense another answer names, or that now has another distance, stays listed; a speed only the old species named goes", () => {
+    const tide = acquire(tidekin, start({ species: pcCatalogOrigin(tidekin) }), {}, catalog);
+    const eyes: PcFeature = { id: "feature-eyes" as PcFeatureId, name: "Umbral Eyes", source: pcCatalogOrigin(umbralEyes), category: "feat", acquiredAtLevel: 4, choices: [], paragraphs: [] };
+    // The player widened tremorsense by hand since.
+    const state: State = { ...tide, build: { ...tide.build, features: [eyes] }, entity: { ...tide.entity, senses: ["darkvision 60 ft.", "tremorsense 30 ft."] } };
+    expect(state.entity.speeds).toEqual({ walk: 30, swim: 30 });
+
+    const result = plan(state, { kind: "species" }, catalog);
+    expect(result.removes).toEqual([{ what: "speed", id: "swim", label: "Swim speed 30 ft." }]);
+    expect(result.keeps).toEqual([
+      { what: "speed", id: "walk", label: "Walk speed 30 ft." },
+      { what: "sense", id: "darkvision", label: "Darkvision 60 ft." },
+      { what: "sense", id: "tremorsense", label: "Tremorsense 30 ft." },
+    ]);
+    expect(result.entity).toMatchObject({ speeds: { walk: 30 }, senses: ["darkvision 60 ft.", "tremorsense 30 ft."] });
+
+    // An answer that stays is not in `options`: it could name the swim speed, so nothing is removed by guess.
+    const unknown = new Map([...catalog].filter(([id]) => id !== umbralEyes.id));
+    const guarded = plan(state, { kind: "species" }, unknown);
+    expect(guarded.removes).toEqual([]);
+    expect(labels(guarded.keeps)).toContain("Swim speed 30 ft.");
+    expect(guarded.entity.speeds).toEqual({ walk: 30, swim: 30 });
+  });
+
+  test("Human to Dwarf: the feat picked through Human's filtered choice stays, listed as unattributed; the background's and the player's are not listed", () => {
+    const picks: PcFeatureChoice[] = [{ key: "origin-feat", selections: [{ key: "skilled", label: "Skilled", catalogId: skilled.id }] }];
+    const withSage = acquire(sage, start({ species: pcCatalogOrigin(human), background: pcCatalogOrigin(sage) }), {}, catalog);
+    const humanTamsin = acquire(human, withSage, { selections: picks }, catalog);
+    const picked = humanTamsin.build.features.find(entry => entry.name === "Skilled")!;
+    expect(picked).toMatchObject({ category: "feat" });
+    expect(picked).not.toHaveProperty("acquiredAtLevel");
+    const taken: PcFeature = { id: "feature-alert" as PcFeatureId, name: "Alert", source: pcCatalogOrigin(alert), category: "feat", acquiredAtLevel: 4, choices: [], paragraphs: [] };
+    const state = { ...humanTamsin, build: { ...humanTamsin.build, features: [...humanTamsin.build.features, taken] } };
+
+    const result = plan(state, { kind: "species", to: pcCatalogOrigin(dwarf) }, catalog);
+    expect(featureNames(result.build)).toEqual(["Magic Initiate", "Skilled", "Alert"]);
+    expect(labels(result.removes, "feature")).toEqual([]);
+    expect(result.keeps.filter(entry => entry.what === "feature")).toEqual([{ what: "feature", id: picked.id, label: "Skilled", kept: "unattributed" }]);
+  });
+});
+
+test("an increase whose mark the option no longer names is kept, not subtracted", () => {
+  const dwarf = option(450, "species", "Hill Dwarf", { metadata: { abilityIncreases: [{ ability: "con", amount: 2 }] } });
+  const state: State = {
+    build: withClasses([{ id: RG, origin: pcCatalogOrigin(runeguard), level: 3, hitDie: 12 }], { species: { ...pcCatalogOrigin(dwarf), applied: ["fixed.con"] } }),
+    entity: { ...ENTITY, abilityScores: { ...ENTITY.abilityScores, con: 16 } }, play: initialPcPlayState(),
+  };
+  const changed = { ...dwarf, revision: 2, metadata: { abilityIncreases: [{ ability: "wis", amount: 1 }] } };
+  const result = plan(state, { kind: "species" }, new Map([[dwarf.id, changed]]));
+  expect(result.entity.abilityScores.con).toBe(16);
+  expect(result.keeps).toEqual([{ what: "abilityIncrease", id: "fixed.con", label: "Hill Dwarf: CON increase" }]);
+  expect(result.removes).toEqual([]);
+
+  const current = plan(state, { kind: "species" }, new Map([[dwarf.id, dwarf]]));
+  expect(current.entity.abilityScores.con).toBe(14);
+});
+
+// ─── Levels ───────────────────────────────────────────────────────────────────
+
+describe("removing levels", () => {
+  const martialArts = feature(511, "Martial Arts", 1);
+  const focus = feature(512, "Focus", 2);
+  const evasion = feature(513, "Evasion", 3);
+  const extraAttack = feature(515, "Extra Attack", 5);
+  const empowered = feature(516, "Empowered Strikes", 6);
+  const monk = option(501, "class", "Monk", {
+    metadata: { hitDie: { count: 1, faces: 8 } },
+    references: [gains(1, martialArts), gains(2, focus), gains(3, evasion), gains(5, extraAttack), gains(6, empowered)],
+  });
+  const catalog = new Map([monk, martialArts, focus, evasion, extraAttack, empowered].map(entry => [entry.id, entry]));
+  const MONK = "monk" as PcClassId;
+
+  /** A Monk who reached 4 before level tracking, then took 5 and 6 one at a time. */
+  function monkSix(levels: PcLevelRecord[]): State {
+    let state: State = { build: withClasses([{ id: MONK, origin: pcCatalogOrigin(monk), level: 4, hitDie: 8 }]), entity: ENTITY, play: initialPcPlayState() };
+    state = acquire(monk, state, { classId: MONK }, catalog);
+    for (const level of [5, 6]) {
+      state = { ...state, build: { ...state.build, classes: [{ ...state.build.classes[0], level }] } };
+      state = acquire(monk, state, { classId: MONK }, catalog);
+    }
+    return { ...state, build: { ...state.build, levels } };
+  }
+
+  test("levels 5–6 of a Monk 6 go with their records, their features and the hit points they recorded", () => {
+    const monk6 = monkSix([
+      { level: 4, classId: MONK, hp: { method: "average", value: 5 } },
+      { level: 5, classId: MONK, hp: { method: "roll", value: 7 } },
+      { level: 6, classId: MONK },
+    ]);
+    expect(monk6.build.features.map(entry => [entry.name, entry.acquiredAtLevel])).toEqual([
+      ["Martial Arts", undefined], ["Focus", undefined], ["Evasion", undefined], ["Extra Attack", 5], ["Empowered Strikes", 6],
+    ]);
+    const result = plan(monk6, { kind: "removeLevels", fromLevel: 5 }, catalog);
+    expect(result.build.classes).toEqual([{ ...monk6.build.classes[0], level: 4 }]);
+    expect(result.build.levels).toEqual([{ level: 4, classId: MONK, hp: { method: "average", value: 5 } }]);
+    // Level 5 recorded 7 before Constitution (+2); level 6 recorded nothing, so it takes nothing away.
+    expect(result.entity.hp).toBe(ENTITY.hp - 9);
+    expect(featureNames(result.build)).toEqual(["Martial Arts", "Focus", "Evasion"]);
+    expect(labels(result.removes)).toEqual(["Extra Attack", "Empowered Strikes", "Level 5", "Level 6"]);
+    expect(result.touchedLevels).toEqual([5, 6]);
+    expect(validatePcBuild(result.build)).toEqual([]);
+  });
+
+  test("undoing the level the subclass arrived at takes the subclass, its uses and its spell with it", () => {
+    const tamsin = stoneboundTamsin();
+    const state = { ...tamsin, build: { ...tamsin.build, levels: [{ level: 3, classId: RG, hp: { method: "average" as const, value: 7 } }] } };
+    const result = plan(state, { kind: "removeLevels", fromLevel: 3 });
+    expect(result.build.classes).toEqual([{ ...withoutKey(tamsin.build.classes[0], "subclass"), level: 2 }]);
+    expect(featureNames(result.build)).toEqual(["Rune Sight"]);
+    expect(labels(result.removes)).toEqual(["Rune Ward", "Stone Charge", "Stone Charges", "Shield", "Level 3"]);
+    expect(result.build.pools.map(pool => pool.label)).toEqual(["Rune Charges"]);
+    expect(result.entity.hp).toBe(ENTITY.hp - 9);
+    expect(result.touchedLevels).toEqual([3]);
+    expect(validatePcBuild(result.build)).toEqual([]);
+  });
+
+  test("an increase the class gave at a removed level is subtracted and its mark cleared", () => {
+    const levelled = { ...runeguard, choices: [{ key: "asi-3", label: "Increase", kind: "ability" as const, count: 1, amount: 2, level: 3,
+      values: [{ value: "str", label: "Strength" }, { value: "dex", label: "Dexterity" }] }] };
+    const state: State = {
+      build: withClasses([{ id: RG, origin: { ...pcCatalogOrigin(levelled), applied: ["choice.asi-3.str"] }, level: 3, hitDie: 12 }], { levels: [{ level: 3, classId: RG }] }),
+      entity: { ...ENTITY, abilityScores: { ...ENTITY.abilityScores, str: 12 } }, play: initialPcPlayState(),
+    };
+    const result = plan(state, { kind: "removeLevels", fromLevel: 3 }, new Map([[levelled.id, levelled]]));
+    expect(result.entity.abilityScores.str).toBe(10);
+    expect(result.build.classes[0].origin).toEqual(pcCatalogOrigin(levelled));
+    expect(labels(result.removes, "abilityIncrease")).toEqual(["Runeguard: STR +2"]);
+  });
+
+  test("a level below the first record is refused with the reason and nothing changed", () => {
+    const monk6 = monkSix([{ level: 5, classId: MONK }, { level: 6, classId: MONK }]);
+    const result = plan(monk6, { kind: "removeLevels", fromLevel: 4 }, catalog);
+    expect(result).toMatchObject({ build: monk6.build, removes: [], touchedLevels: [], entity: { hp: ENTITY.hp } });
+    expect(result.keeps).toEqual([{ what: "level", label: expect.stringContaining("before level tracking") }]);
+  });
+
+  test("a class whose last level goes leaves the build; the player's uses keep their number and nothing points at it", () => {
+    const fighter = option(601, "class", "Fighter", { metadata: {
+      hitDie: { count: 1, faces: 10 },
+      resources: [{ key: "surge", label: "Action Surge", capacity: { kind: "fixed", amount: 1 }, recovery: [{ on: "short", kind: "all" }] }],
+    } });
+    const FIGHTER = "fighter" as PcClassId;
+    const monk6 = monkSix([]);
+    const multiclass: State = { ...monk6, build: { ...monk6.build, classes: [...monk6.build.classes, { id: FIGHTER, origin: pcCatalogOrigin(fighter), level: 1, hitDie: 10 }] } };
+    const fighting = acquire(fighter, multiclass, { classId: FIGHTER }, new Map([[fighter.id, fighter]]));
+    const own: PcPoolDefinition = { id: "pool-own" as PcManualPoolId, label: "Second Wind", capacity: 0, source: { name: "House rule" }, recovery: [],
+      scaling: { kind: "formula", by: "classLevel", factor: 2, classId: FIGHTER } };
+    const typed: PcFeature = { id: "feature-typed" as PcFeatureId, name: "Shield Wall", source: { name: "Fighter" }, category: "class", classId: FIGHTER, choices: [], paragraphs: [] };
+    const state = { ...fighting, build: { ...fighting.build, pools: [...fighting.build.pools, own], features: [...fighting.build.features, typed],
+      levels: [{ level: 7, classId: FIGHTER, hp: { method: "max" as const, value: 10 } }] } };
+    expect(state.build.pools.map(pool => pool.label)).toEqual(["Action Surge", "Second Wind"]);
+
+    const result = plan(state, { kind: "removeLevels", fromLevel: 7 }, new Map([...catalog, [fighter.id, fighter]]));
+    expect(result.build.classes.map(entry => entry.id)).toEqual([MONK]);
+    expect(result.build.pools).toEqual([{ id: own.id, label: "Second Wind", capacity: 2, source: own.source, recovery: [] }]);
+    expect(result.build.features.at(-1)).toEqual(withoutKey(typed, "classId"));
+    expect(result.keeps).toEqual([{ what: "feature", id: typed.id, label: "Shield Wall", kept: "custom" }]);
+    expect(result.build).not.toHaveProperty("levels");
+    expect(result.entity.hp).toBe(ENTITY.hp - 12);
+    expect(validatePcBuild(result.build)).toEqual([]);
+  });
+});
+
+describe("a feature two classes hold, such as Ability Score Improvement", () => {
+  const improvement = option(620, "classFeature", "Ability Score Improvement", {
+    choices: [{ key: "asi", label: "Increase", kind: "ability", count: 1, amount: 2, values: [{ value: "str", label: "Strength" }, { value: "int", label: "Intelligence" }] }],
+  });
+  const fighter = option(601, "class", "Fighter", { references: [gains(4, improvement)] });
+  const wizard = option(602, "class", "Wizard", { references: [gains(4, improvement)] });
+  const catalog = new Map([improvement, fighter, wizard].map(entry => [entry.id, entry]));
+  const FIGHTER = "fighter" as PcClassId;
+  const WIZARD = "wizard" as PcClassId;
+  const copy = (id: string, classId: PcClassId, acquiredAtLevel: number | undefined, ability: PcAbility): PcFeature => ({
+    id: id as PcFeatureId, name: improvement.name, source: { ...pcCatalogOrigin(improvement), applied: [`choice.asi.${ability}`] }, category: "class", level: 4, classId,
+    ...(acquiredAtLevel ? { acquiredAtLevel } : {}), choices: [{ key: "asi", selections: [{ key: ability, label: ability }] }], paragraphs: [],
+  });
+  /** Fighter 4 (levels 1–4, STR +2 at 4) then Wizard 4 (levels 5–8, INT +2 at 8), with records for 5–8. */
+  const fighterWizard = (tracked = true): State => ({
+    build: withClasses([
+      { id: FIGHTER, origin: pcCatalogOrigin(fighter), level: 4, hitDie: 10 },
+      { id: WIZARD, origin: pcCatalogOrigin(wizard), level: 4, hitDie: 6 },
+    ], {
+      features: [copy("feature-f-asi", FIGHTER, tracked ? 4 : undefined, "str"), copy("feature-w-asi", WIZARD, tracked ? 8 : undefined, "int")],
+      levels: [5, 6, 7, 8].map(level => ({ level, classId: WIZARD, hp: { method: "average", value: 4 } })),
+    }),
+    entity: { ...ENTITY, abilityScores: { ...ENTITY.abilityScores, str: 12, int: 12 } }, play: initialPcPlayState(),
+  });
+
+  test.each([["with", true], ["without", false]])("removing the Wizard's 4th level takes only the Wizard's copy and its increase (%s the level it was taken at)", (_, tracked) => {
+    const result = plan(fighterWizard(tracked), { kind: "removeLevels", fromLevel: 8 }, catalog);
+    expect(result.build.features.map(entry => entry.id)).toEqual(["feature-f-asi"]);
+    expect(result.entity.abilityScores).toMatchObject({ str: 12, int: 10 });
+    expect(labels(result.removes)).toEqual(["Ability Score Improvement", "Ability Score Improvement: INT +2", "Level 8"]);
+  });
+
+  test("moving level 8 to the Fighter takes the Wizard's 4th level, keeps the record without its hit points, and flags the level", () => {
+    const result = plan(fighterWizard(), { kind: "class", level: 8, toClassId: FIGHTER }, catalog);
+    expect(result.build.classes.map(entry => [entry.id, entry.level])).toEqual([[FIGHTER, 5], [WIZARD, 3]]);
+    expect(result.build.levels?.at(-1)).toEqual({ level: 8, classId: FIGHTER });
+    expect(result.entity.hp).toBe(ENTITY.hp - 6);
+    expect(result.build.features.map(entry => entry.id)).toEqual(["feature-f-asi"]);
+    expect(result.touchedLevels).toEqual([8]);
+    expect(validatePcBuild(result.build)).toEqual([]);
+  });
+
+  test("a class the build does not hold is refused with the reason and nothing changed", () => {
+    const state = fighterWizard();
+    const result = plan(state, { kind: "class", level: 8, toClassId: "rogue" as PcClassId }, catalog);
+    expect(result).toMatchObject({ build: state.build, removes: [], touchedLevels: [] });
+    expect(result.keeps).toEqual([{ what: "level", label: expect.any(String) }]);
+  });
+});
+
+test("an attack drawn with a removed feature or spell stays, without the link", () => {
+  const tamsin = stoneboundTamsin();
+  const stone = tamsin.build.features.find(entry => entry.name === "Stone Charge")!;
+  const source = tamsin.build.spellSources[0];
+  const shield = source.spells.find(spell => spell.name === "Shield")!;
+  const attacks: PcAttack[] = [
+    { id: "attack-stone" as PcAttackId, name: "Stone Slam", timing: "action", roll: { kind: "attack", ability: "str", proficient: true }, damage: [], featureId: stone.id },
+    { id: "attack-shield" as PcAttackId, name: "Shield Bash", timing: "action", roll: { kind: "spell", sourceId: source.id, spellId: shield.id as PcSpellId, roll: "attack" }, damage: [] },
+  ];
+  const result = plan({ ...tamsin, build: { ...tamsin.build, attacks } }, { kind: "subclass", classId: RG, to: pcCatalogOrigin(skyward) });
+  expect(result.build.attacks.map(attack => attack.name)).toEqual(["Stone Slam", "Shield Bash"]);
+  expect(result.build.attacks[0]).not.toHaveProperty("featureId");
+  expect(labels(result.keeps, "attack")).toEqual(["Stone Slam", "Shield Bash"]);
+  expect(validatePcBuild(result.build)).toEqual([]);
+});
