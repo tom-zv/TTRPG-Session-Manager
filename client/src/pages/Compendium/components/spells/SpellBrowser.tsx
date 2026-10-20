@@ -2,7 +2,7 @@ import React, { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMe
 import { FiMoreHorizontal } from "react-icons/fi";
 import type { Spell, SpellSummary } from "shared/domain/dnd5e/spell.js";
 import { useAuth } from "src/app/contexts/AuthContext.js";
-import type { ItemViewer } from "../../api/query/itemKeys.js";
+import { useItemViewer } from "../../hooks/useItemViewer.js";
 import { useDeleteSpell, useSpell, useSpellCasters, useSpellIndex } from "../../api/query/useSpellQueries.js";
 import type { EditLocation } from "../../hooks/useCompendiumUrl.js";
 import { useSpellResolver } from "../../hooks/useSpellResolver.js";
@@ -78,10 +78,7 @@ export const SpellBrowser: React.FC<SpellBrowserProps> = ({ isActive, selectedId
   const { data: spells, isLoading, error } = useSpellIndex({ enabled: hasBeenActive });
   const { currentUser } = useAuth();
   const isGm = Boolean(currentUser?.isGm);
-  const viewer = useMemo<ItemViewer | undefined>(
-    () => (currentUser ? { userId: currentUser.id, isGm: currentUser.isGm } : undefined),
-    [currentUser],
-  );
+  const viewer = useItemViewer() ?? undefined;
   const owner = viewer ? `${viewer.userId}:${viewer.isGm}` : "";
   const [filters, setFilters] = useState<SpellFilterState>(EMPTY_SPELL_FILTERS);
   const [sort, setSort] = useState<SpellSort>("name");

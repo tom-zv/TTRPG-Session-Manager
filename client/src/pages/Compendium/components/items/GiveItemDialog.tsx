@@ -31,7 +31,7 @@ export const GiveItemDialog: React.FC<GiveItemDialogProps> = ({ item, scope, onC
   const [entityId, setEntityId] = useState("");
   const [quantity, setQuantity] = useState("1");
   const [notes, setNotes] = useState("");
-  const give = useAppendInventoryItem(scope);
+  const give = useAppendInventoryItem();
   const [given, setGiven] = useState<{ entityId: number; name: string } | null>(null);
   const [params] = useSearchParams();
 
@@ -40,7 +40,7 @@ export const GiveItemDialog: React.FC<GiveItemDialogProps> = ({ item, scope, onC
     const target = eligible.find(entity => String(entity.templateId) === entityId);
     if (!target) return;
     give.mutate(
-      { entityId: target.templateId, append: { itemId: item.id, quantity: Number(quantity), ...(notes.trim() ? { notes } : {}) } },
+      { entityId: target.templateId, scope, append: { itemId: item.id, quantity: Number(quantity), ...(notes.trim() ? { notes } : {}) } },
       { onSuccess: () => setGiven({ entityId: target.templateId, name: target.name }) },
     );
   };

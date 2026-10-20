@@ -18,7 +18,7 @@ import type { User } from "src/api/types.js";
 import { installLayoutApis, installMatchMedia, setViewportWidth } from "src/test/fakes/matchMedia.js";
 import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
-import { renderWithProviders, testUser } from "src/test/render.js";
+import { renderWithProviders, testUser, testCampaign } from "src/test/render.js";
 import { RouterProbe, currentUrl, go } from "src/test/routerProbe.js";
 import type { DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
@@ -260,7 +260,7 @@ const renderAs = (user: User, route: string, switchTo?: User) => {
       <RouterProbe />
       {switchTo && <AccountSwitcher to={switchTo} />}
     </>,
-    { route, user }
+    { route, user, campaigns: [testCampaign()] }
   );
 };
 
@@ -473,7 +473,8 @@ describe("Item controls by role", () => {
     const page = await card("Bag of Holding");
 
     await user.click(within(page).getByRole("button", { name: "Actions for Bag of Holding" }));
-    await user.click(screen.getByRole("menuitem", { name: "Hide from players" }));
+    // The test campaign is selected: the change is for it (see ItemCampaigns.test.tsx).
+    await user.click(screen.getByRole("menuitem", { name: "Hide from players in this campaign" }));
 
     expect(await within(page).findByText("Hidden from players.")).toBeVisible();
     expect(catalog.writes).toEqual([{ method: "VISIBILITY", id: 6, body: { hidden: true } }]);
@@ -481,7 +482,7 @@ describe("Item controls by role", () => {
     await waitFor(() => expect(within(row).getByText("Hidden")).toBeVisible());
 
     await user.click(within(page).getByRole("button", { name: "Actions for Bag of Holding" }));
-    await user.click(screen.getByRole("menuitem", { name: "Show to players" }));
+    await user.click(screen.getByRole("menuitem", { name: "Show to players in this campaign" }));
     await waitFor(() => expect(within(page).queryByText("Hidden from players.")).not.toBeInTheDocument());
   });
 
@@ -788,7 +789,7 @@ describe("Viewer changes", () => {
     await waitFor(() => expect(currentUrl()).toBe("/compendium?section=items"));
     const list = await itemList();
     await waitFor(() => expect(within(list).queryByRole("option", { name: /^Secret Blade/ })).not.toBeInTheDocument());
-    expect(queryClient.getQueriesData({ queryKey: ITEM_KEYS.viewer({ userId: gm.id, isGm: true }) })).toEqual([]);
+    expect(queryClient.getQueriesData({ queryKey: ITEM_KEYS.viewer({ userId: gm.id, isGm: true, campaignId: null }) })).toEqual([]);
   });
 });
 
@@ -853,7 +854,7 @@ describe("Item catalog regressions", () => {
     const holdWrite = new Promise<void>(resolve => { release = resolve; });
     const catalog = serveCatalog(CATALOG, { hidden: [secretBlade.id], holdWrite });
     const { queryClient } = renderAs(gm, `/compendium?item=${secretBlade.id}`, player);
-    const gmKeys = ITEM_KEYS.viewer({ userId: gm.id, isGm: true });
+    const gmKeys = ITEM_KEYS.viewer({ userId: gm.id, isGm: true, campaignId: null });
 
     try {
       await startWrite[method](user);
@@ -1668,19 +1669,19 @@ describe("Choosing a base item (05-R1)", () => {
 
 describe("Giving an item to a character", () => {
   const character = (templateId: number, name: string, role: DnD5eEntitySummary["role"], featuredNpc = false): DnD5eEntitySummary => ({
-    templateId, name, role, hp: 10, size: "medium", inParty: false, featuredNpc,
+    templateId, name, role, hp: 10, size: "medium", featuredNpc,
     source: "homebrew", imported: false, locallyEdited: false,
   });
   const CHARACTERS = [character(11, "Bram", "pc"), character(12, "Wolf", "creature"), character(13, "Nyx", "npc", true), character(14, "Mara", "npc")];
 
   // The append endpoint as the server answers it: the whole stored list, with the new row last.
   function serveAppend(options: { fail?: string } = {}) {
-    const appends: Array<{ id: number; body: unknown }> = [];
+    const appends: Array<{ id: number; campaignId: string | null; body: unknown }> = [];
     server.use(
       http.get("/api/dnd5e/entities/summary", () => json({ entities: CHARACTERS })),
       http.post("/api/dnd5e/entities/:id/inventory/items", async ({ params, request }) => {
         const body = await request.json();
-        appends.push({ id: Number(params.id), body });
+        appends.push({ id: Number(params.id), campaignId: new URL(request.url).searchParams.get("campaignId"), body });
         if (options.fail) return apiError(404, options.fail);
         const saved: DnD5eInventory = {
           items: [
@@ -1716,8 +1717,9 @@ describe("Giving an item to a character", () => {
     await user.click(dialog.getByRole("button", { name: "Give item" }));
 
     expect(await dialog.findByRole("status")).toHaveTextContent("Added +1 Longsword to Bram’s inventory.");
-    expect(appends).toEqual([{ id: 11, body: { itemId: plusOnePhb.id, quantity: 2, notes: "From the vault" } }]);
-    expect(queryClient.getQueryData<DnD5eInventory>(INVENTORY_KEYS.detail({ userId: gm.id, isGm: true }, 11))?.items.map(row => row.name))
+    const campaignId = testCampaign().id;
+    expect(appends).toEqual([{ id: 11, campaignId: String(campaignId), body: { itemId: plusOnePhb.id, quantity: 2, notes: "From the vault" } }]);
+    expect(queryClient.getQueryData<DnD5eInventory>(INVENTORY_KEYS.projection({ userId: gm.id, isGm: true, campaignId }, 11))?.items.map(row => row.name))
       .toEqual(["Rope", "+1 Longsword"]);
     expect(dialog.getByRole("link", { name: "Open Bram" })).toHaveAttribute("href", "/compendium?entity=11");
   });
@@ -1740,7 +1742,7 @@ describe("Giving an item to a character", () => {
 
     expect(await dialog.findByRole("alert")).toHaveTextContent("Item not found");
     expect(dialog.getByRole("combobox", { name: "Character" })).toHaveValue("13");
-    expect(appends).toEqual([{ id: 13, body: { itemId: bagOfHolding.id, quantity: 1 } }]);
+    expect(appends).toEqual([{ id: 13, campaignId: String(testCampaign().id), body: { itemId: bagOfHolding.id, quantity: 1 } }]);
   });
 });
 

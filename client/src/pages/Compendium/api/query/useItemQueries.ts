@@ -1,49 +1,62 @@
 import { useMemo } from "react";
 import {
-  keepPreviousData,
   queryOptions,
   useInfiniteQuery,
   useMutation,
   useQueries,
   useQuery,
   useQueryClient,
+  type QueryClient,
   type UseQueryResult,
 } from "@tanstack/react-query";
+import type { CompendiumCampaigns, CompendiumPlacement } from "shared/domain/compendiumScope.js";
 import {
   ITEM_LIMITS,
   ITEM_LIST_LIMITS,
   ITEM_RESOLVE_LIMIT,
+  type Item,
   type ItemInput,
   type ItemListParams,
   type ItemRef,
   type ItemResolveResult,
   type ItemSummary,
+  type ItemVisibilityInput,
 } from "shared/domain/dnd5e/item.js";
 import { ItemApi } from "../itemApi.js";
-import { forgetItem, storeItem, type ItemMutationScope } from "./itemCache.js";
-import { ITEM_KEYS, type ItemViewer } from "./itemKeys.js";
+import { reachesOtherCampaigns, reconcileItemWrite, type ItemMutationScope } from "./itemCache.js";
+import { ITEM_KEYS, canReadItems, type ItemViewer } from "./itemKeys.js";
 
 // Like the rest of the Compendium, item reads never refresh on a timer or on focus. Mutations
-// update the cache from the server's answers (see itemCache.ts).
+// update the cache from the server's answers (see itemCache.ts). Every read is in the viewer's
+// campaign, and a player without one reads nothing.
 
 const PAGE_SIZE = ITEM_LIST_LIMITS.defaultLimit;
 
-export type ItemIndexFilters = Omit<ItemListParams, "offset" | "limit">;
+export type ItemIndexFilters = Omit<ItemListParams, "offset" | "limit" | "campaignId">;
+
+/**
+ * placeholderData that keeps the previous answer while a filter change loads, but only within one
+ * viewer and campaign: after a campaign switch the old campaign's list is never shown as the new one's.
+ */
+const keepScopedPrevious = (viewer: ItemViewer) =>
+  <T,>(previous: T | undefined, previousQuery: { queryKey: readonly unknown[] } | undefined): T | undefined =>
+    previousQuery?.queryKey[ITEM_KEYS.all.length] === ITEM_KEYS.scopeSegment(viewer) ? previous : undefined;
 
 /** The browser's list: every match in one read. A filter change keeps the previous list until the new one arrives. */
 export function useItemIndex(viewer: ItemViewer, filters: ItemIndexFilters) {
   return useQuery({
-    placeholderData: keepPreviousData,
+    placeholderData: keepScopedPrevious(viewer),
     queryKey: ITEM_KEYS.index(viewer, filters),
-    queryFn: ({ signal }) => ItemApi.list(filters, signal),
+    queryFn: ({ signal }) => ItemApi.list(filters, viewer.campaignId, signal),
     staleTime: Infinity,
+    enabled: canReadItems(viewer),
   });
 }
 
 /** One item's page; null data: the item is not available to this viewer. */
 export const itemDetailQuery = (viewer: ItemViewer, id: number) => queryOptions({
   queryKey: ITEM_KEYS.detail(viewer, id),
-  queryFn: ({ signal }) => ItemApi.get(id, signal),
+  queryFn: ({ signal }) => ItemApi.get(id, viewer.campaignId, signal),
   staleTime: Infinity,
 });
 
@@ -53,13 +66,13 @@ export const itemDetailQuery = (viewer: ItemViewer, id: number) => queryOptions(
  */
 export const itemPreviewQuery = (viewer: ItemViewer, visit: number, id: number) => queryOptions({
   queryKey: ITEM_KEYS.preview(viewer, visit, id),
-  queryFn: ({ signal }) => ItemApi.get(id, signal),
+  queryFn: ({ signal }) => ItemApi.get(id, viewer.campaignId, signal),
   staleTime: Infinity,
 });
 
 /** null data: the item is not available to this viewer. */
 export function useItem(viewer: ItemViewer, id: number | null) {
-  return useQuery({ ...itemDetailQuery(viewer, id ?? 0), enabled: id !== null });
+  return useQuery({ ...itemDetailQuery(viewer, id ?? 0), enabled: id !== null && canReadItems(viewer) });
 }
 
 /** One key per reference the server answers alike: it trims both parts and ignores the name's case. */
@@ -106,10 +119,10 @@ export function useItemReferences(
   }, [refs]);
 
   const answers = useQueries({
-    queries: viewer
+    queries: viewer && canReadItems(viewer)
       ? batches.map(batch => ({
         queryKey: ITEM_KEYS.resolve(viewer, visit, batch.keys),
-        queryFn: ({ signal }: { signal: AbortSignal }) => ItemApi.resolve(batch.refs, signal),
+        queryFn: ({ signal }: { signal: AbortSignal }) => ItemApi.resolve(batch.refs, viewer.campaignId, signal),
         staleTime: Infinity,
         gcTime: 0,
       }))
@@ -134,7 +147,7 @@ export function useItemReferences(
 export function useItemMembers(viewer: ItemViewer, id: number, options: { enabled?: boolean } = {}) {
   return useInfiniteQuery({
     queryKey: ITEM_KEYS.members(viewer, id),
-    queryFn: ({ pageParam, signal }) => ItemApi.members(id, { offset: pageParam, limit: PAGE_SIZE }, signal),
+    queryFn: ({ pageParam, signal }) => ItemApi.members(id, { offset: pageParam, limit: PAGE_SIZE }, viewer.campaignId, signal),
     initialPageParam: 0,
     getNextPageParam: last => {
       if (!last) return undefined;
@@ -142,40 +155,92 @@ export function useItemMembers(viewer: ItemViewer, id: number, options: { enable
       return last.members.length > 0 && next < last.total ? next : undefined;
     },
     staleTime: Infinity,
-    enabled: options.enabled ?? true,
+    enabled: (options.enabled ?? true) && canReadItems(viewer),
   });
 }
 
-export function useCreateItem(scope: ItemMutationScope) {
+// The submission owns its request scope. A mounted observer can receive new options while a write is pending.
+
+export function useCreateItem() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (input: ItemInput) => ItemApi.create(input),
-    onSuccess: item => storeItem(queryClient, scope, item),
+    mutationFn: ({ input, placement, scope }: { input: ItemInput; placement: CompendiumPlacement; scope: ItemMutationScope }) =>
+      ItemApi.create(input, placement, scope.viewer.campaignId),
+    onSuccess: (item, { placement, scope }) => reconcileItemWrite(queryClient, scope, {
+      id: item.id, item, shared: reachesOtherCampaigns(placement.campaignIds),
+    }),
   });
 }
 
-export function useUpdateItem(scope: ItemMutationScope) {
+type ItemWrite = { id: number; scope: ItemMutationScope };
+type PendingWrites = { count: number; overlapped: boolean };
+const pendingItemWrites = new WeakMap<QueryClient, Map<number, PendingWrites>>();
+
+function useExistingItemWrite<Variables extends ItemWrite, Answer extends Item | null | void>(
+  mutationFn: (variables: Variables) => Promise<Answer>,
+  affectsOtherCampaigns: (answer: Answer, variables: Variables) => boolean,
+) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, input }: { id: number; input: ItemInput }) => ItemApi.update(id, input),
-    onSuccess: item => storeItem(queryClient, scope, item),
+    mutationFn,
+    onMutate: ({ id }) => {
+      const writes = pendingItemWrites.get(queryClient) ?? new Map<number, PendingWrites>();
+      pendingItemWrites.set(queryClient, writes);
+      const pending = writes.get(id) ?? { count: 0, overlapped: false };
+      pending.count += 1;
+      if (pending.count > 1) pending.overlapped = true;
+      writes.set(id, pending);
+      return {
+        hasOverlap: () => pending.overlapped,
+        finish: () => {
+          pending.count -= 1;
+          if (pending.count === 0) writes.delete(id);
+        },
+      };
+    },
+    // Overlapping requests can commit or deliver in either order. Keep all of them marked
+    // until they settle so the last response also re-reads the campaign's current projection.
+    onSuccess: (answer, variables, write) => reconcileItemWrite(queryClient, variables.scope, {
+      id: variables.id, item: answer ?? null, shared: affectsOtherCampaigns(answer, variables),
+    }, write.hasOverlap),
+    onSettled: (_answer, _error, _variables, write) => write?.finish(),
   });
 }
 
-export function useSetItemVisibility(scope: ItemMutationScope) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: ({ id, hidden }: { id: number; hidden: boolean }) => ItemApi.setVisibility(id, hidden),
-    onSuccess: item => storeItem(queryClient, scope, item),
-  });
+export function useUpdateItem() {
+  return useExistingItemWrite(
+    ({ id, input, scope }: ItemWrite & { input: ItemInput }) =>
+      ItemApi.update(id, input, scope.viewer.campaignId),
+    item => reachesOtherCampaigns(item.gm?.campaignIds),
+  );
 }
 
-export function useDeleteItem(scope: ItemMutationScope) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (id: number) => ItemApi.remove(id),
-    onSuccess: (_result, id) => forgetItem(queryClient, scope, id),
-  });
+export function useSetItemVisibility() {
+  return useExistingItemWrite(
+    ({ id, change, scope }: ItemWrite & { change: ItemVisibilityInput }) =>
+      ItemApi.setVisibility(id, change, scope.viewer.campaignId),
+    (_item, { change }) => change.scope === "library",
+  );
+}
+
+/**
+ * Every campaign or only the listed ones. The answer is stored in the request's campaign, or the
+ * item is forgotten there when that campaign no longer has it; other campaigns read again.
+ */
+export function useSetItemCampaigns() {
+  return useExistingItemWrite(
+    ({ id, campaignIds, scope }: ItemWrite & { campaignIds: CompendiumCampaigns }) =>
+      ItemApi.setCampaigns(id, campaignIds, scope.viewer.campaignId),
+    () => true,
+  );
+}
+
+export function useDeleteItem() {
+  return useExistingItemWrite(
+    ({ id, scope }: ItemWrite & { shared: boolean }) =>
+      ItemApi.remove(id, scope.viewer.campaignId),
+    (_answer, { shared }) => shared,
+  );
 }
 
 /** Results per page of the item picker; "Show more" loads the next page. */
@@ -186,17 +251,18 @@ export const ITEM_PICKER_LIMIT = 20;
  * reached. `specifics: false` leaves out generated specifics (a base item cannot be one).
  */
 export function useItemPicker(viewer: ItemViewer, query: string, options: { specifics?: false } = {}) {
-  const params: ItemIndexFilters = { q: query, kinds: ["concrete"], ...options };
+  const params: ItemIndexFilters = { q: query, kinds: ["concrete"], specifics: options.specifics };
   return useInfiniteQuery({
-    placeholderData: keepPreviousData,
+    placeholderData: keepScopedPrevious(viewer),
     queryKey: ITEM_KEYS.picker(viewer, params),
-    queryFn: ({ pageParam, signal }) => ItemApi.list({ ...params, offset: pageParam, limit: ITEM_PICKER_LIMIT }, signal),
+    queryFn: ({ pageParam, signal }) => ItemApi.list(
+      { ...params, offset: pageParam, limit: ITEM_PICKER_LIMIT }, viewer.campaignId, signal),
     initialPageParam: 0,
     getNextPageParam: last => {
       const next = last.offset + last.items.length;
       return last.items.length > 0 && next < last.total ? next : undefined;
     },
     staleTime: Infinity,
-    enabled: query !== "",
+    enabled: query !== "" && canReadItems(viewer),
   });
 }

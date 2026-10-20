@@ -12,7 +12,9 @@ import {
   formatItemType,
   formatItemValue,
   formatItemWeight,
+  itemScopeLine,
 } from "./itemFormat.js";
+import { useCampaignList } from "src/app/contexts/CampaignSelectionContext.js";
 import { useItemEdit } from "./editor/ItemEditContext.js";
 import {
   ItemAliasesField,
@@ -110,6 +112,10 @@ export const ItemCard: React.FC<ItemCardProps> = ({ item, viewer, onSelect, head
     <h2 id={headingId} className={styles.name}>{editing ? <ItemNameField name={item.name} /> : item.name}</h2>
   );
 
+  const campaigns = useCampaignList();
+  const campaignName = (id: number) => campaigns.find(campaign => campaign.id === id)?.name ?? `campaign ${id}`;
+  const scopeLine = item.gm ? itemScopeLine(item.gm, campaignName) : null;
+
   return (
     <article className={styles.itemCard} aria-labelledby={headingId}>
       {renderEditHeading?.(title)}
@@ -122,11 +128,7 @@ export const ItemCard: React.FC<ItemCardProps> = ({ item, viewer, onSelect, head
           {item.origin === "homebrew" && item.source.toLowerCase() !== "homebrew" && " · homebrew"}
           {item.gm?.locallyEdited && item.origin === "imported" && " · edited"}
         </SourceLine>
-        {item.gm && (item.gm.hidden || item.gm.hiddenByFamily) && (
-          <p className={styles.visibility} role="status">
-            {item.gm.hidden ? "Hidden from players." : "Hidden from players with its family."}
-          </p>
-        )}
+        {scopeLine && <p className={styles.visibility} role="status">{scopeLine}</p>}
         {editing ? <ItemAliasesField /> : item.aliases.length > 0 && <p className={styles.aliases}>Also called {item.aliases.join(", ")}</p>}
       </header>
       {notice}

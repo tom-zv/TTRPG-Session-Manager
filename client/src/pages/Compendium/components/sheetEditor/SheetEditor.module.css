@@ -380,3 +380,53 @@
     vertical-align: middle;
   }
 }
+
+/* A new record's ownership and first visibility, under the sheet's header. */
+.placement {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.3rem 0.9rem;
+  margin: 0;
+  padding: 0.35rem 0.6rem;
+  border: 1px dashed var(--border-color);
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-sm);
+  color: var(--text-secondary);
+}
+
+.placementLegend {
+  float: left;
+  padding: 0;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.placementOptions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem 0.9rem;
+}
+
+.placementOption {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+/* Every campaign, or a checked list of campaigns. */
+.campaignList {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.3rem 0.9rem;
+}
+
+.campaignChoices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 0.75rem;
+  margin: 0;
+  padding: 0 0 0 1rem;
+  list-style: none;
+}

@@ -9,7 +9,7 @@ import type { WriteIssue } from "shared/domain/writeValidation.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
-import { renderWithProviders, testUser } from "src/test/render.js";
+import { renderWithProviders, testUser, testCampaign } from "src/test/render.js";
 import { RouterProbe, currentUrl } from "src/test/routerProbe.js";
 import { Compendium } from "../Compendium.js";
 
@@ -141,7 +141,7 @@ const renderAsGm = (route: string, strict = false) =>
       <Compendium />
       <RouterProbe />
     </StrictModeMount>,
-    { route, user: gm },
+    { route, user: gm, campaigns: [testCampaign()] },
   );
 
 const StrictModeMount = ({ strict, children }: { strict: boolean; children: React.ReactNode }) =>

@@ -3,10 +3,10 @@ import { Link, useLocation } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ItemRef, ItemSummary } from "shared/domain/dnd5e/item.js";
 import { parseInlineTags } from "shared/domain/dnd5e/richText.js";
-import { useAuth } from "src/app/contexts/AuthContext.js";
 import type { ItemViewer } from "../../api/query/itemKeys.js";
 import { itemPreviewQuery, itemRefKey, useItemReferences } from "../../api/query/useItemQueries.js";
 import { compendiumLinkSearch } from "../../hooks/useCompendiumUrl.js";
+import { useItemViewer } from "../../hooks/useItemViewer.js";
 import { ReferencePreview, useClosePreview } from "../RichText/ReferencePreview.js";
 import { RichText, type ItemTokenRenderer } from "../RichText/RichText.js";
 import { formatAttunement, formatItemType } from "./itemFormat.js";
@@ -15,13 +15,6 @@ import styles from "./ItemLink.module.css";
 
 const COMPENDIUM_PATH = "/compendium";
 
-/** The signed-in viewer, as item queries scope it; null while signed out. */
-function useItemViewer(): ItemViewer | null {
-  const { currentUser } = useAuth();
-  const userId = currentUser?.id;
-  const isGm = currentUser?.isGm;
-  return useMemo(() => (userId === undefined ? null : { userId, isGm: isGm ?? false }), [userId, isGm]);
-}
 
 /**
  * Which visit of its tab a document is shown in. The Compendium counts a player's returns to each

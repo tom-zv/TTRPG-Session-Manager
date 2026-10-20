@@ -40,15 +40,16 @@ export const useUnloadWarning = (enabled: boolean, shouldWarn: () => boolean): v
 type UnsavedBarProps = {
   /** The draft's record, as the bar names it. */
   name: string;
-  onResume: () => void;
+  onResume?: () => void;
   onDiscard: () => void;
+  discardDisabled?: boolean;
 };
 
 /** A draft kept aside while another record is shown: "Unsaved changes to <name> · Resume · Discard". */
-export const UnsavedBar: React.FC<UnsavedBarProps> = ({ name, onResume, onDiscard }) => (
+export const UnsavedBar: React.FC<UnsavedBarProps> = ({ name, onResume, onDiscard, discardDisabled }) => (
   <div className={styles.unsavedBar} role="region" aria-label="Unsaved changes">
     <span>Unsaved changes to {name}</span>
-    <button type="button" className={browserStyles.secondaryButton} onClick={onResume}>Resume</button>
-    <button type="button" className={browserStyles.secondaryButton} onClick={onDiscard}>Discard</button>
+    {onResume && <button type="button" className={browserStyles.secondaryButton} onClick={onResume}>Resume</button>}
+    <button type="button" className={browserStyles.secondaryButton} onClick={onDiscard} disabled={discardDisabled}>Discard</button>
   </div>
 );

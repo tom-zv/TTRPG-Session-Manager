@@ -1,14 +1,17 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { MdContentCopy, MdDelete, MdEdit, MdPersonAdd, MdVisibility, MdVisibilityOff } from "react-icons/md";
-import { HOMEBREW_ITEM_SOURCE, type Item, type ItemDetails, type ItemSummary } from "shared/domain/dnd5e/item.js";
+import { MdContentCopy, MdDelete, MdEdit, MdGroups, MdPersonAdd, MdPublic, MdRestore, MdVisibility, MdVisibilityOff } from "react-icons/md";
+import { defaultPlacement, type CompendiumCampaigns, type CompendiumPlacement } from "shared/domain/compendiumScope.js";
+import { HOMEBREW_ITEM_SOURCE, type Item, type ItemDetails, type ItemSummary, type ItemVisibilityInput } from "shared/domain/dnd5e/item.js";
+import { useCampaignList, useSelectedCampaign } from "src/app/contexts/CampaignSelectionContext.js";
 import Dialog from "src/components/Dialog/Dialog.js";
-import type { ItemMutationScope } from "../../api/query/itemCache.js";
+import { reachesOtherCampaigns, type ItemMutationScope } from "../../api/query/itemCache.js";
 import { ITEM_KEYS, type ItemViewer } from "../../api/query/itemKeys.js";
 import {
   useDeleteItem,
   useItem,
   useItemIndex,
+  useSetItemCampaigns,
   useSetItemVisibility,
   type ItemIndexFilters,
 } from "../../api/query/useItemQueries.js";
@@ -21,6 +24,8 @@ import { ItemCard } from "./ItemCard.js";
 import { EMPTY_ITEM_FILTERS, ItemFilters, type ItemFilterState } from "./ItemFilters.js";
 import { UnsavedBar, isWorthKeeping, useUnloadWarning } from "../sheetEditor/DraftSlot.js";
 import { createEditorBuffer, type EditorBuffer } from "../sheetEditor/SheetEditContext.js";
+import { PlacementFields } from "../sheetEditor/PlacementFields.js";
+import { CampaignListFields } from "../sheetEditor/CampaignListFields.js";
 import {
   ItemEditor,
   createItemDraftState,
@@ -36,7 +41,7 @@ import { CreateButton } from "src/components/CreateButton/CreateButton.js";
 import { Badge } from "src/components/Badge/Badge.js";
 
 type ItemBrowserProps = {
-  /** The signed-in viewer; every item query is scoped to them. */
+  /** The signed-in viewer and campaign; every item query is scoped to them. */
   viewer: ItemViewer;
   /** Keep filters and reader state while the page or tab is hidden. */
   isActive: boolean;
@@ -57,6 +62,8 @@ type ItemBrowserProps = {
  */
 type ItemDraftSlot = {
   serial: number;
+  campaignId: number | null;
+  campaignName: string;
   edit: EditLocation;
   /** The stored item under the draft, or a homebrew shell (id 0) for a new one. */
   record: Item;
@@ -65,6 +72,8 @@ type ItemDraftSlot = {
   /** The stored charges, which unchanged text keeps exactly. */
   originalCharges: ItemDetails["charges"];
   buffer: EditorBuffer;
+  /** A new item's campaigns and first visibility; this campaign only and hidden unless the GM changes it. */
+  placement: CompendiumPlacement;
 };
 
 const sameEdit = (left: EditLocation, right: EditLocation) =>
@@ -84,6 +93,8 @@ const newItemShell = (): Item => ({
 });
 
 const slotName = (slot: ItemDraftSlot) => slot.state.draft.name.trim() || (slot.edit.target === "new" ? "a new item" : slot.record.name);
+const isWorthKeepingItem = (slot: ItemDraftSlot) => isWorthKeeping(slot) || (slot.edit.target === "new"
+  && JSON.stringify(slot.placement) !== JSON.stringify(defaultPlacement(slot.campaignId)));
 
 /** Wait this long after typing before searching the server. */
 const SEARCH_DELAY_MS = 250;
@@ -110,6 +121,7 @@ const renderItemRow = (item: ItemSummary) => (
       {item.name}
       {item.kind !== "concrete" && <Badge>{KIND_LABELS[item.kind]}</Badge>}
       {item.origin === "homebrew" && <Badge>Homebrew</Badge>}
+      {item.gm?.campaignIds !== undefined && <Badge appearance="outline">Some campaigns</Badge>}
       {item.gm && (item.gm.hidden || item.gm.hiddenByFamily) && <Badge appearance="outline">Hidden</Badge>}
     </span>
     <span className={browserStyles.rowMeta}>
@@ -128,6 +140,7 @@ const renderItemRow = (item: ItemSummary) => (
  * items generated from variants. GMs also create, edit, duplicate, hide and delete items.
  */
 export const ItemBrowser: React.FC<ItemBrowserProps> = ({ viewer, isActive, selectedId, onSelect, editing: requested, onEdit, onEditEnd }) => {
+  const campaign = useSelectedCampaign();
   const [filters, setFilters] = useState<ItemFilterState>(EMPTY_ITEM_FILTERS);
   const [query, setQuery] = useState("");
   useEffect(() => {
@@ -144,9 +157,10 @@ export const ItemBrowser: React.FC<ItemBrowserProps> = ({ viewer, isActive, sele
   const [serial, setSerial] = useState(0);
   const { data: editItem } = useItem(viewer, editing && editing.target !== "new" ? editing.target : null);
   const { data: fromItem, error: fromError } = useItem(viewer, showingNew ? editing.from : null);
-  const slotShown = slot !== null && editing !== null && sameEdit(slot.edit, editing);
+  const parked = slot !== null && slot.campaignId !== viewer.campaignId;
+  const slotShown = slot !== null && !parked && editing !== null && sameEdit(slot.edit, editing);
   if (!slotShown) {
-    if (slot && !isWorthKeeping(slot)) {
+    if (slot && !parked && !isWorthKeepingItem(slot)) {
       setSlot(null);
     } else if (!slot && editing) {
       // Families and groups are not duplicated: a new item is always concrete homebrew.
@@ -156,6 +170,8 @@ export const ItemBrowser: React.FC<ItemBrowserProps> = ({ viewer, isActive, sele
         setSerial(serial + 1);
         setSlot({
           serial,
+          campaignId: viewer.campaignId,
+          campaignName: campaign?.name ?? "the shared library",
           edit: editing,
           record,
           state: createItemDraftState(editing.target === "new"
@@ -164,11 +180,14 @@ export const ItemBrowser: React.FC<ItemBrowserProps> = ({ viewer, isActive, sele
           save: { pending: false, error: null },
           originalCharges: (from ?? (editing.target === "new" ? null : record))?.details.charges,
           buffer: createEditorBuffer(),
+          placement: defaultPlacement(viewer.campaignId),
         });
       }
     }
   }
   const viewerMounted = useRef(false);
+  const campaignRef = useRef(viewer.campaignId);
+  useLayoutEffect(() => { campaignRef.current = viewer.campaignId; }, [viewer.campaignId]);
   const slotRef = useRef(slot);
   useEffect(() => {
     slotRef.current = slot;
@@ -177,18 +196,22 @@ export const ItemBrowser: React.FC<ItemBrowserProps> = ({ viewer, isActive, sele
   useEffect(() => {
     editingRef.current = editing;
   }, [editing]);
-  useUnloadWarning(slot !== null, () => slotRef.current !== null && isWorthKeeping(slotRef.current));
+  useUnloadWarning(slot !== null, () => slotRef.current !== null && isWorthKeepingItem(slotRef.current));
   const updateDraft = useCallback((serial: number, state: ItemDraftState) =>
     setSlot(current => current?.serial === serial ? { ...current, state } : current), []);
   const updateSave = useCallback((serial: number, save: ItemSaveProgress) =>
     setSlot(current => current?.serial === serial ? { ...current, save } : current), []);
+  const updatePlacement = useCallback((serial: number, placement: CompendiumPlacement) =>
+    setSlot(current => current?.serial === serial ? { ...current, placement } : current), []);
   const finishSave = useCallback((serial: number, saved: Item) => {
     const origin = slotRef.current;
     // A save that lands after this browser is gone (another account signed in) changes nothing here.
     if (!viewerMounted.current || !origin || origin.serial !== serial) return;
     setSlot(current => current?.serial === serial ? null : current);
     // After a create the URL names the new item, in place of ?item=new.
-    if (editingRef.current && sameEdit(origin.edit, editingRef.current)) onEditEnd(saved.id);
+    if (editingRef.current && sameEdit(origin.edit, editingRef.current)) {
+      onEditEnd(campaignRef.current === origin.campaignId ? saved.id : undefined);
+    }
   }, [onEditEnd]);
   const endEdit = (selected?: number | null) => {
     setSlot(null);
@@ -206,33 +229,41 @@ export const ItemBrowser: React.FC<ItemBrowserProps> = ({ viewer, isActive, sele
   }, []);
 
   const queryClient = useQueryClient();
-  const { userId, isGm } = viewer;
+  const { userId, isGm, campaignId } = viewer;
   // Drop player reads when Items is left, so a deliberate return starts with current visibility.
   // Text references (links and their previews) belong to the documents that show them and are
   // read per visit; see ItemReferenceVisit.
   useLayoutEffect(() => {
     if (isActive || isGm) return;
-    const references = ITEM_KEYS.references({ userId, isGm });
+    const references = ITEM_KEYS.references({ userId, isGm, campaignId });
     queryClient.removeQueries({
-      queryKey: ITEM_KEYS.viewer({ userId, isGm }),
+      queryKey: ITEM_KEYS.viewer({ userId, isGm, campaignId }),
       predicate: query => query.queryKey[references.length - 1] !== references.at(-1),
     });
-  }, [isActive, isGm, queryClient, userId]);
+  }, [isActive, isGm, queryClient, userId, campaignId]);
 
   if (!isActive) return null;
-  const mutationScope: ItemMutationScope = { viewer, isCurrent: () => viewerMounted.current };
+  const mutationScope: ItemMutationScope = {
+    viewer,
+    isCurrent: () => viewerMounted.current,
+    isCampaignCurrent: () => campaignRef.current === viewer.campaignId,
+  };
   const draft: DraftProps = {
     editing,
     slot: slotShown ? slot : null,
-    keptSlot: slot && !slotShown && isWorthKeeping(slot) ? slot : null,
+    keptSlot: slot && !slotShown && (parked || isWorthKeepingItem(slot)) ? slot : null,
     fromError,
     fromRefused: showingNew && fromItem !== undefined && fromItem !== null && fromItem.kind !== "concrete",
     onEdit,
     onEditEnd: endEdit,
     onLeave: onEditEnd,
-    onDiscard: () => setSlot(null),
+    onDiscard: () => {
+      setSlot(null);
+      if (parked && editing && sameEdit(slot.edit, editing)) onEditEnd();
+    },
     onChange: updateDraft,
     onSaveProgress: updateSave,
+    onPlacementChange: updatePlacement,
     onSaved: finishSave,
   };
   return (
@@ -270,6 +301,7 @@ type DraftProps = {
   onDiscard: () => void;
   onChange: (serial: number, state: ItemDraftState) => void;
   onSaveProgress: (serial: number, save: ItemSaveProgress) => void;
+  onPlacementChange: (serial: number, placement: CompendiumPlacement) => void;
   onSaved: (serial: number, saved: Item) => void;
 };
 
@@ -282,7 +314,7 @@ type ItemCatalogProps = Pick<ItemBrowserProps, "selectedId" | "onSelect"> & {
   draft: DraftProps;
 };
 
-type ItemOverlay = { kind: "delete"; item: Item } | { kind: "give"; item: Item };
+type ItemOverlay = { kind: "delete"; item: Item } | { kind: "give"; item: Item } | { kind: "campaigns"; item: Item };
 
 const ItemCatalog: React.FC<ItemCatalogProps> = ({
   selectedId, onSelect, filters, setFilters, indexFilters, detailState, mutationScope, draft,
@@ -296,12 +328,13 @@ const ItemCatalog: React.FC<ItemCatalogProps> = ({
   // The stored item as it is now (a visibility change while editing), under the draft.
   const { data: liveRecord } = useItem(viewer, slot && slot.record.id > 0 ? slot.record.id : null);
   const editorRef = useRef<ItemEditorHandle>(null);
-  const visibility = useSetItemVisibility(mutationScope);
+  const visibility = useSetItemVisibility();
   const searchRef = useRef<HTMLInputElement>(null);
   const [overlay, setOverlay] = useState<ItemOverlay | null>(null);
-  const [seenSelectedId, setSeenSelectedId] = useState(selectedId);
-  if (selectedId !== seenSelectedId) {
-    setSeenSelectedId(selectedId);
+  const overlayScope = `${viewer.campaignId}:${selectedId}`;
+  const [seenOverlayScope, setSeenOverlayScope] = useState(overlayScope);
+  if (overlayScope !== seenOverlayScope) {
+    setSeenOverlayScope(overlayScope);
     setOverlay(null);
   }
 
@@ -317,12 +350,42 @@ const ItemCatalog: React.FC<ItemCatalogProps> = ({
     </CreateButton>
   );
   const visibilityNotice = (item: Item) => (visibility.error && visibility.variables?.id === item.id
+    && visibility.variables.scope.viewer.campaignId === viewer.campaignId
     ? <p className={browserStyles.statusError} role="alert">{visibility.error.message}</p>
     : undefined);
-  const visibilityAction = (item: Item): ActionMenuItem => (item.gm?.hidden
-    ? { label: "Show to players", icon: <MdVisibility />, onSelect: () => visibility.mutate({ id: item.id, hidden: false }) }
-    : { label: "Hide from players", icon: <MdVisibilityOff />, onSelect: () => visibility.mutate({ id: item.id, hidden: true }) });
+  const campaignList = useCampaignList();
+  const visibilityActions = (item: Item): ActionMenuItem[] => {
+    const gm = item.gm;
+    if (!gm) return [];
+    const change = (next: ItemVisibilityInput) => () => visibility.mutate({ id: item.id, change: next, scope: mutationScope });
+    // The library view: a shared item's default.
+    if (viewer.campaignId === null) {
+      return [gm.hidden
+        ? { label: "Show to players", icon: <MdVisibility />, onSelect: change({ scope: "library", hidden: false }) }
+        : { label: "Hide from players", icon: <MdVisibilityOff />, onSelect: change({ scope: "library", hidden: true }) }];
+    }
+    const here = gm.hidden
+      ? { label: "Show to players in this campaign", icon: <MdVisibility />, onSelect: change({ scope: "campaign", hidden: false }) }
+      : { label: "Hide from players in this campaign", icon: <MdVisibilityOff />, onSelect: change({ scope: "campaign", hidden: true }) };
+    // Which campaigns have it: only a concrete item that is not a generated specific may be listed.
+    const campaignsAction: ActionMenuItem[] = item.kind === "concrete" && !item.family
+      ? [{ label: "Available in…", icon: <MdGroups />, onSelect: () => setOverlay({ kind: "campaigns", item }) }]
+      : [];
+    // A listed item has only its flag in each of its campaigns.
+    if (gm.campaignIds !== undefined) return [here, ...campaignsAction];
+    return [
+      here,
+      ...campaignsAction,
+      ...(gm.overridden
+        ? [{ label: `Use the library default (${gm.libraryHidden ? "hidden" : "shown"})`, icon: <MdRestore />, onSelect: change({ scope: "campaign", hidden: null }) }]
+        : []),
+      gm.libraryHidden
+        ? { label: "Show by default in every campaign", icon: <MdPublic />, onSelect: change({ scope: "library", hidden: false }) }
+        : { label: "Hide by default in every campaign", icon: <MdPublic />, onSelect: change({ scope: "library", hidden: true }) },
+    ];
+  };
 
+  const parkedDraft = keptSlot && keptSlot.campaignId !== viewer.campaignId ? keptSlot : null;
   let detail: React.ReactNode;
   if (slot) {
     const record = liveRecord ?? slot.record;
@@ -334,7 +397,7 @@ const ItemCatalog: React.FC<ItemCatalogProps> = ({
           ...(record.kind === "concrete"
             ? [{ label: "Give to character…", icon: <MdPersonAdd />, onSelect: () => setOverlay({ kind: "give", item: record }) }]
             : []),
-          visibilityAction(record),
+          ...visibilityActions(record),
         ]}
       />
     );
@@ -350,8 +413,18 @@ const ItemCatalog: React.FC<ItemCatalogProps> = ({
         buffer={slot.buffer}
         originalCharges={slot.originalCharges}
         mutationScope={mutationScope}
+        placement={slot.placement}
         actions={actions}
-        notice={visibilityNotice(record)}
+        notice={record.id > 0 ? visibilityNotice(record) : (
+          <PlacementFields
+            noun="item"
+            campaigns={campaignList}
+            currentId={viewer.campaignId}
+            placement={slot.placement}
+            onChange={placement => draft.onPlacementChange(slot.serial, placement)}
+            disabled={slot.save.pending}
+          />
+        )}
         onSelect={onSelect}
         onCancel={() => draft.onEditEnd()}
         onSaved={saved => draft.onSaved(slot.serial, saved)}
@@ -361,8 +434,9 @@ const ItemCatalog: React.FC<ItemCatalogProps> = ({
     // Another item's changes are kept aside; edit mode here starts once they are resumed or discarded.
     detail = (
       <>
-        <p className={browserStyles.status}>
-          Save or discard the unsaved changes to {slotName(keptSlot)} before {showingNew ? "starting another item" : "editing this one"}.
+        <p className={browserStyles.status}>{parkedDraft
+          ? `Return to ${parkedDraft.campaignName} to continue this draft, or discard it.`
+          : `Save or discard the unsaved changes to ${slotName(keptSlot)} before ${showingNew ? "starting another item" : "editing this one"}.`}
         </p>
         {!showingNew && <ItemDetail mutationScope={mutationScope} selectedId={selectedId} onSelect={onSelect} />}
       </>
@@ -379,7 +453,7 @@ const ItemCatalog: React.FC<ItemCatalogProps> = ({
         mutationScope={mutationScope}
         selectedId={selectedId}
         onSelect={onSelect}
-        visibilityAction={visibilityAction}
+        visibilityActions={visibilityActions}
         visibilityNotice={visibilityNotice}
         actions={isGm ? {
           onEdit: item => draft.onEdit({ target: item.id, from: null }),
@@ -391,7 +465,12 @@ const ItemCatalog: React.FC<ItemCatalogProps> = ({
     );
   }
   const unsavedBar = keptSlot && (
-    <UnsavedBar name={slotName(keptSlot)} onResume={() => draft.onEdit(keptSlot.edit)} onDiscard={draft.onDiscard} />
+    <UnsavedBar
+      name={parkedDraft ? `${slotName(keptSlot)} (${parkedDraft.campaignName})` : slotName(keptSlot)}
+      onResume={parkedDraft ? undefined : () => draft.onEdit(keptSlot.edit)}
+      onDiscard={draft.onDiscard}
+      discardDisabled={keptSlot.save.pending}
+    />
   );
 
   return (
@@ -468,6 +547,17 @@ const ItemCatalog: React.FC<ItemCatalogProps> = ({
       />
       {overlay?.kind === "give" ? (
         <GiveItemDialog item={overlay.item} scope={mutationScope} onClose={closeOverlay} />
+      ) : overlay?.kind === "campaigns" ? (
+        <ItemCampaignsDialog
+          item={overlay.item}
+          mutationScope={mutationScope}
+          onClose={closeOverlay}
+          onRemoved={() => {
+            closeOverlay();
+            detailState.close();
+            onSelect(null);
+          }}
+        />
       ) : overlay?.kind === "delete" ? (
         <DeleteItemDialog
           item={overlay.item}
@@ -499,12 +589,12 @@ type ItemDetailProps = {
   onSelect: (id: number) => void;
   /** GM only. */
   actions?: ItemDetailActions;
-  visibilityAction?: (item: Item) => ActionMenuItem;
+  visibilityActions?: (item: Item) => ActionMenuItem[];
   visibilityNotice?: (item: Item) => React.ReactNode;
 };
 
 // Loaded by ID, not from the list: a link or a member may name an item the filtered list does not show.
-const ItemDetail: React.FC<ItemDetailProps> = ({ mutationScope, selectedId, onSelect, actions, visibilityAction, visibilityNotice }) => {
+const ItemDetail: React.FC<ItemDetailProps> = ({ mutationScope, selectedId, onSelect, actions, visibilityActions, visibilityNotice }) => {
   const { viewer } = mutationScope;
   const { data: item, error, isLoading } = useItem(viewer, selectedId);
 
@@ -523,7 +613,7 @@ const ItemDetail: React.FC<ItemDetailProps> = ({ mutationScope, selectedId, onSe
         { label: "Duplicate as homebrew", icon: <MdContentCopy />, onSelect: () => actions.onDuplicate(item) },
       ]
       : []),
-    ...(visibilityAction ? [visibilityAction(item)] : []),
+    ...(visibilityActions ? visibilityActions(item) : []),
     { label: "Delete…", icon: <MdDelete />, onSelect: () => actions.onDelete(item) },
   ] : [];
 
@@ -544,7 +634,7 @@ const DeleteItemDialog: React.FC<{ item: Item; mutationScope: ItemMutationScope;
   onClose,
   onDeleted,
 }) => {
-  const deleteItem = useDeleteItem(mutationScope);
+  const deleteItem = useDeleteItem();
   return (
     <Dialog isOpen onClose={onClose} title={`Delete ${item.name}?`}>
       <div className={styles.confirm}>
@@ -559,9 +649,49 @@ const DeleteItemDialog: React.FC<{ item: Item; mutationScope: ItemMutationScope;
             type="button"
             className={browserStyles.dangerButton}
             disabled={deleteItem.isPending}
-            onClick={() => deleteItem.mutate(item.id, { onSuccess: onDeleted })}
+            onClick={() => deleteItem.mutate({ id: item.id, scope: mutationScope, shared: reachesOtherCampaigns(item.gm?.campaignIds) }, { onSuccess: onDeleted })}
           >
             {deleteItem.isPending ? "Deleting…" : "Delete item"}
+          </button>
+        </div>
+      </div>
+    </Dialog>
+  );
+};
+
+/**
+ * Every campaign or only the checked ones. A campaign taken off no longer has the item, also for
+ * the GM; when that is the current campaign, the item leaves this view.
+ */
+const ItemCampaignsDialog: React.FC<{ item: Item; mutationScope: ItemMutationScope; onClose: () => void; onRemoved: () => void }> = ({
+  item,
+  mutationScope,
+  onClose,
+  onRemoved,
+}) => {
+  const campaigns = useCampaignList();
+  const current = useSelectedCampaign();
+  const [value, setValue] = useState<CompendiumCampaigns>(item.gm?.campaignIds ?? null);
+  const setCampaigns = useSetItemCampaigns();
+  const leavesHere = value !== null && current !== null && !value.includes(current.id);
+  return (
+    <Dialog isOpen onClose={onClose} title={`Campaigns for ${item.name}`}>
+      <div className={styles.confirm}>
+        <CampaignListFields campaigns={campaigns} value={value} onChange={setValue} />
+        {leavesHere && <p role="note">{item.name} will no longer be in {current.name}, for you or its players.</p>}
+        {setCampaigns.error && <p className={browserStyles.statusError} role="alert">{setCampaigns.error.message}</p>}
+        <div className={browserStyles.actionRow}>
+          <button type="button" className={browserStyles.secondaryButton} onClick={onClose}>Cancel</button>
+          <button
+            type="button"
+            className={browserStyles.primaryButton}
+            disabled={setCampaigns.isPending}
+            onClick={() => setCampaigns.mutate(
+              { id: item.id, campaignIds: value, scope: mutationScope },
+              { onSuccess: saved => (saved ? onClose() : onRemoved()) },
+            )}
+          >
+            {setCampaigns.isPending ? "Saving…" : "Save campaigns"}
           </button>
         </div>
       </div>

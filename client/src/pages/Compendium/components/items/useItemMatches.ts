@@ -25,7 +25,9 @@ export function useItemMatches(
     return () => window.clearTimeout(timer);
   }, [typed]);
   const searched = viewer ? query : "";
-  const results = useItemPicker(viewer ?? { userId: 0, isGm: false }, searched, options.excludeSpecifics ? { specifics: false } : {});
+  const results = useItemPicker(viewer ?? { userId: 0, isGm: false, campaignId: null }, searched, {
+    specifics: options.excludeSpecifics ? false : undefined,
+  });
   const pages = searched ? results.data?.pages ?? [] : [];
   const all: ItemSummary[] = pages.flatMap(page => page.items).filter(item => item.id !== options.excludeId);
   const pending = Boolean(viewer) && typed !== "" && (typed !== query || results.isPlaceholderData || results.isPending);
