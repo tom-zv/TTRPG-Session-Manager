@@ -1,10 +1,11 @@
-import React, { createContext, useCallback, useContext, useMemo } from "react";
+import React, { useCallback, useContext, useMemo } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ItemRef, ItemSummary } from "shared/domain/dnd5e/item.js";
 import { parseInlineTags } from "shared/domain/dnd5e/richText.js";
 import type { ItemViewer } from "../../api/query/itemKeys.js";
 import { itemPreviewQuery, itemRefKey, useItemReferences } from "../../api/query/useItemQueries.js";
+import { ReferenceVisit, type ReferenceVisitKey } from "../../hooks/ReferenceVisit.js";
 import { compendiumLinkSearch } from "../../hooks/useCompendiumUrl.js";
 import { useItemViewer } from "../../hooks/useItemViewer.js";
 import { ReferencePreview, useClosePreview } from "../RichText/ReferencePreview.js";
@@ -15,13 +16,6 @@ import styles from "./ItemLink.module.css";
 
 const COMPENDIUM_PATH = "/compendium";
 
-
-/**
- * Which visit of its tab a document is shown in. The Compendium counts a player's returns to each
- * tab, so item links and previews read again on a return instead of showing an answer from before
- * (an item the GM hid meanwhile). Elsewhere, and for a GM, it stays 0.
- */
-export const ItemReferenceVisit = createContext(0);
 
 const plainItemText: ItemTokenRenderer = (token, key) => (
   <React.Fragment key={key}>{token.display ?? token.name}</React.Fragment>
@@ -37,7 +31,7 @@ const plainItemText: ItemTokenRenderer = (token, key) => (
 export function useItemLinks(texts: ReadonlyArray<string | undefined>, options: { enabled?: boolean } = {}): ItemTokenRenderer {
   const enabled = options.enabled ?? true;
   const viewer = useItemViewer();
-  const visit = useContext(ItemReferenceVisit);
+  const visit = useContext(ReferenceVisit);
   const document = enabled ? texts.filter(Boolean).join("\n\n") : "";
   const refs = useMemo<ItemRef[]>(
     () => parseInlineTags(document).flatMap(token => (token.type === "item" ? [{ name: token.name, source: token.source }] : [])),
@@ -54,7 +48,7 @@ export function useItemLinks(texts: ReadonlyArray<string | undefined>, options: 
 
 type ItemLinkProps = {
   viewer: ItemViewer;
-  visit: number;
+  visit: ReferenceVisitKey;
   summary: ItemSummary;
   children: React.ReactNode;
 };
@@ -76,7 +70,7 @@ const ItemLink: React.FC<ItemLinkProps> = ({ viewer, visit, summary, children })
 
 type ItemPreviewProps = {
   viewer: ItemViewer;
-  visit: number;
+  visit: ReferenceVisitKey;
   summary: ItemSummary;
 };
 

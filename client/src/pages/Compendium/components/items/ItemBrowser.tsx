@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { MdContentCopy, MdDelete, MdEdit, MdGroups, MdPersonAdd, MdPublic, MdRestore, MdVisibility, MdVisibilityOff } from "react-icons/md";
-import { defaultPlacement, type CompendiumCampaigns, type CompendiumPlacement } from "shared/domain/compendiumScope.js";
-import { HOMEBREW_ITEM_SOURCE, type Item, type ItemDetails, type ItemSummary, type ItemVisibilityInput } from "shared/domain/dnd5e/item.js";
+import { MdContentCopy, MdDelete, MdEdit, MdPersonAdd } from "react-icons/md";
+import { defaultPlacement, type CompendiumPlacement } from "shared/domain/compendiumScope.js";
+import { HOMEBREW_ITEM_SOURCE, type Item, type ItemDetails, type ItemSummary } from "shared/domain/dnd5e/item.js";
 import { useCampaignList, useSelectedCampaign } from "src/app/contexts/CampaignSelectionContext.js";
 import Dialog from "src/components/Dialog/Dialog.js";
 import { reachesOtherCampaigns, type ItemMutationScope } from "../../api/query/itemCache.js";
@@ -25,7 +25,8 @@ import { EMPTY_ITEM_FILTERS, ItemFilters, type ItemFilterState } from "./ItemFil
 import { UnsavedBar, isWorthKeeping, useUnloadWarning } from "../sheetEditor/DraftSlot.js";
 import { createEditorBuffer, type EditorBuffer } from "../sheetEditor/SheetEditContext.js";
 import { PlacementFields } from "../sheetEditor/PlacementFields.js";
-import { CampaignListFields } from "../sheetEditor/CampaignListFields.js";
+import { CampaignsDialog } from "../sheetEditor/CampaignsDialog.js";
+import { campaignVisibilityActions } from "../sheetEditor/visibilityActions.js";
 import {
   ItemEditor,
   createItemDraftState,
@@ -232,7 +233,7 @@ export const ItemBrowser: React.FC<ItemBrowserProps> = ({ viewer, isActive, sele
   const { userId, isGm, campaignId } = viewer;
   // Drop player reads when Items is left, so a deliberate return starts with current visibility.
   // Text references (links and their previews) belong to the documents that show them and are
-  // read per visit; see ItemReferenceVisit.
+  // read per visit; see ReferenceVisit.
   useLayoutEffect(() => {
     if (isActive || isGm) return;
     const references = ITEM_KEYS.references({ userId, isGm, campaignId });
@@ -354,36 +355,15 @@ const ItemCatalog: React.FC<ItemCatalogProps> = ({
     ? <p className={browserStyles.statusError} role="alert">{visibility.error.message}</p>
     : undefined);
   const campaignList = useCampaignList();
-  const visibilityActions = (item: Item): ActionMenuItem[] => {
-    const gm = item.gm;
-    if (!gm) return [];
-    const change = (next: ItemVisibilityInput) => () => visibility.mutate({ id: item.id, change: next, scope: mutationScope });
-    // The library view: a shared item's default.
-    if (viewer.campaignId === null) {
-      return [gm.hidden
-        ? { label: "Show to players", icon: <MdVisibility />, onSelect: change({ scope: "library", hidden: false }) }
-        : { label: "Hide from players", icon: <MdVisibilityOff />, onSelect: change({ scope: "library", hidden: true }) }];
-    }
-    const here = gm.hidden
-      ? { label: "Show to players in this campaign", icon: <MdVisibility />, onSelect: change({ scope: "campaign", hidden: false }) }
-      : { label: "Hide from players in this campaign", icon: <MdVisibilityOff />, onSelect: change({ scope: "campaign", hidden: true }) };
-    // Which campaigns have it: only a concrete item that is not a generated specific may be listed.
-    const campaignsAction: ActionMenuItem[] = item.kind === "concrete" && !item.family
-      ? [{ label: "Available in…", icon: <MdGroups />, onSelect: () => setOverlay({ kind: "campaigns", item }) }]
-      : [];
-    // A listed item has only its flag in each of its campaigns.
-    if (gm.campaignIds !== undefined) return [here, ...campaignsAction];
-    return [
-      here,
-      ...campaignsAction,
-      ...(gm.overridden
-        ? [{ label: `Use the library default (${gm.libraryHidden ? "hidden" : "shown"})`, icon: <MdRestore />, onSelect: change({ scope: "campaign", hidden: null }) }]
-        : []),
-      gm.libraryHidden
-        ? { label: "Show by default in every campaign", icon: <MdPublic />, onSelect: change({ scope: "library", hidden: false }) }
-        : { label: "Hide by default in every campaign", icon: <MdPublic />, onSelect: change({ scope: "library", hidden: true }) },
-    ];
-  };
+  const visibilityActions = (item: Item): ActionMenuItem[] => item.gm
+    ? campaignVisibilityActions({
+      gm: item.gm,
+      campaignId: viewer.campaignId,
+      change: change => visibility.mutate({ id: item.id, change, scope: mutationScope }),
+      // Which campaigns have it: only a concrete item that is not a generated specific may be listed.
+      onCampaigns: item.kind === "concrete" && !item.family ? () => setOverlay({ kind: "campaigns", item }) : undefined,
+    })
+    : [];
 
   const parkedDraft = keptSlot && keptSlot.campaignId !== viewer.campaignId ? keptSlot : null;
   let detail: React.ReactNode;
@@ -659,42 +639,25 @@ const DeleteItemDialog: React.FC<{ item: Item; mutationScope: ItemMutationScope;
   );
 };
 
-/**
- * Every campaign or only the checked ones. A campaign taken off no longer has the item, also for
- * the GM; when that is the current campaign, the item leaves this view.
- */
+/** A campaign taken off no longer has the item; when that is the current campaign, the item leaves this view. */
 const ItemCampaignsDialog: React.FC<{ item: Item; mutationScope: ItemMutationScope; onClose: () => void; onRemoved: () => void }> = ({
   item,
   mutationScope,
   onClose,
   onRemoved,
 }) => {
-  const campaigns = useCampaignList();
-  const current = useSelectedCampaign();
-  const [value, setValue] = useState<CompendiumCampaigns>(item.gm?.campaignIds ?? null);
   const setCampaigns = useSetItemCampaigns();
-  const leavesHere = value !== null && current !== null && !value.includes(current.id);
   return (
-    <Dialog isOpen onClose={onClose} title={`Campaigns for ${item.name}`}>
-      <div className={styles.confirm}>
-        <CampaignListFields campaigns={campaigns} value={value} onChange={setValue} />
-        {leavesHere && <p role="note">{item.name} will no longer be in {current.name}, for you or its players.</p>}
-        {setCampaigns.error && <p className={browserStyles.statusError} role="alert">{setCampaigns.error.message}</p>}
-        <div className={browserStyles.actionRow}>
-          <button type="button" className={browserStyles.secondaryButton} onClick={onClose}>Cancel</button>
-          <button
-            type="button"
-            className={browserStyles.primaryButton}
-            disabled={setCampaigns.isPending}
-            onClick={() => setCampaigns.mutate(
-              { id: item.id, campaignIds: value, scope: mutationScope },
-              { onSuccess: saved => (saved ? onClose() : onRemoved()) },
-            )}
-          >
-            {setCampaigns.isPending ? "Saving…" : "Save campaigns"}
-          </button>
-        </div>
-      </div>
-    </Dialog>
+    <CampaignsDialog
+      name={item.name}
+      initial={item.gm?.campaignIds ?? null}
+      pending={setCampaigns.isPending}
+      error={setCampaigns.error}
+      onClose={onClose}
+      onSave={campaignIds => setCampaigns.mutate(
+        { id: item.id, campaignIds, scope: mutationScope },
+        { onSuccess: saved => (saved ? onClose() : onRemoved()) },
+      )}
+    />
   );
 };

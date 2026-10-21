@@ -39,7 +39,8 @@ The same name and source as an existing spell produces a conflict.`,
   validate: validateSpellInput,
   async insert(input) {
     const { default: spellService } = await import("src/api/encounter/spells/spellService.js");
-    const { spell } = await spellService.createSpell(input);
+    // An import is shared and shown, as imported spells are; see shared/domain/compendiumScope.ts.
+    const { spell } = await spellService.createSpell(input, { campaignIds: null, hidden: false }, { isGm: true, campaignId: null });
     return spell.id;
   },
 });

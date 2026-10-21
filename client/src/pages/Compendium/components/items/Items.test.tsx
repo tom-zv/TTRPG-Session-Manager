@@ -1911,18 +1911,20 @@ describe("Item references in text", () => {
     catalog.holds.resolve = resolve.promise;
     await user.click(screen.getByRole("tab", { name: "Spells" }));
 
-    expect(spell).toHaveTextContent("You seal a bag.");
-    expect(within(spell).queryByRole("button", { name: "bag" })).not.toBeInTheDocument();
-    expect(within(spell).queryByRole("button", { name: "Longsword" })).not.toBeInTheDocument();
+    // The player's spells are read again on return (S6b), so the card is drawn afresh.
+    const returned = await spellCard();
+    await waitFor(() => expect(returned).toHaveTextContent("You seal a bag."));
+    expect(within(returned).queryByRole("button", { name: "bag" })).not.toBeInTheDocument();
+    expect(within(returned).queryByRole("button", { name: "Longsword" })).not.toBeInTheDocument();
     await waitFor(() => expect(catalog.resolveRequests).toHaveLength(2));
 
     resolve.release();
     // The longsword is still visible: its link returns, and its preview is read again for this visit.
-    await user.click(await within(spell).findByRole("button", { name: "Longsword" }));
+    await user.click(await within(returned).findByRole("button", { name: "Longsword" }));
     expect(await screen.findByRole("dialog", { name: "Longsword" })).toBeVisible();
     await waitFor(() => expect(catalog.detailRequests).toEqual([bagOfHolding.id, longswordPhb.id, longswordPhb.id]));
-    expect(within(spell).queryByRole("button", { name: "bag" })).not.toBeInTheDocument();
-    expect(spell).toHaveTextContent("You seal a bag.");
+    expect(within(returned).queryByRole("button", { name: "bag" })).not.toBeInTheDocument();
+    expect(returned).toHaveTextContent("You seal a bag.");
   });
 });
 

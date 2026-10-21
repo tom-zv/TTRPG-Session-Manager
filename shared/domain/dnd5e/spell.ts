@@ -1,3 +1,4 @@
+import type { CompendiumCampaignsInput, CompendiumPlacement, CompendiumVisibilityInput } from "../compendiumScope.js";
 import type { WriteIssue, WriteValidation } from "../writeValidation.js";
 
 export const SPELL_SCHOOLS = [
@@ -23,6 +24,22 @@ export type SpellAttackKind = "melee" | "ranged";
 // Source of spells made in the app.
 export const HOMEBREW_SPELL_SOURCE = "homebrew";
 
+/**
+ * GM-only state; player responses never carry it. Visibility is as the read's campaign sees it
+ * (see shared/domain/compendiumScope.ts), or the library defaults for a read without a campaign.
+ */
+export interface SpellVisibility {
+  hidden: boolean;
+  campaignIds?: number[];     // a listed spell's campaigns, ascending; absent for an every-campaign spell
+}
+
+export interface SpellGmState extends SpellVisibility {
+  /** Every-campaign spells: the library default, which `hidden` differs from only through an override. */
+  libraryHidden?: boolean;
+  /** Every-campaign spells read in a campaign: that campaign overrides the library default. */
+  overridden?: true;
+}
+
 // Index row: everything the browser filters, sorts and lists by.
 export interface SpellSummary {
   id: number;
@@ -39,9 +56,10 @@ export interface SpellSummary {
   damageTypes: string[];
   saves: string[];            // ability names: 'dexterity', 'wisdom'
   aliases: string[];
+  gm?: SpellVisibility;
 }
 
-export interface Spell extends SpellSummary {
+export interface Spell extends Omit<SpellSummary, "gm"> {
   page?: number;
   castingTrigger?: string;    // reactions: 'which you take when you are hit by an attack roll...'
   range: string;              // 'Self', 'Touch', '150 feet', 'Self (15-foot cone)'
@@ -55,6 +73,23 @@ export interface Spell extends SpellSummary {
   conditions: string[];
   attack?: SpellAttackKind;
   locallyEdited: boolean;
+  gm?: SpellGmState;
+}
+
+/** POST /api/dnd5e/spells: the form's snapshot and where the new spell lives. */
+export interface SpellCreateRequest extends SpellInput {
+  placement: CompendiumPlacement;
+}
+
+/** PUT /api/dnd5e/spells/:id/visibility (GM); see CompendiumVisibilityInput. */
+export type SpellVisibilityInput = CompendiumVisibilityInput;
+
+/** PUT /api/dnd5e/spells/:id/campaigns (GM); see CompendiumCampaignsInput. */
+export type SpellCampaignsInput = CompendiumCampaignsInput;
+
+/** Its answer: the spell as the read's campaign sees it, or null once that campaign no longer has it. */
+export interface SpellCampaignsResult {
+  spell: Spell | null;
 }
 
 // A mention of a spell: a monster's spell list entry or an inline {@spell Name|SRC} tag.

@@ -1,15 +1,30 @@
 import React, { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { FiMoreHorizontal } from "react-icons/fi";
+import { defaultPlacement, type CompendiumPlacement } from "shared/domain/compendiumScope.js";
 import type { Spell, SpellSummary } from "shared/domain/dnd5e/spell.js";
-import { useAuth } from "src/app/contexts/AuthContext.js";
+import { useCampaignList, useSelectedCampaign } from "src/app/contexts/CampaignSelectionContext.js";
 import { useItemViewer } from "../../hooks/useItemViewer.js";
-import { useDeleteSpell, useSpell, useSpellCasters, useSpellIndex } from "../../api/query/useSpellQueries.js";
+import { reachesOtherCampaigns } from "../../api/query/itemCache.js";
+import { canReadItems } from "../../api/query/itemKeys.js";
+import type { SpellMutationScope } from "../../api/query/spellCache.js";
+import {
+  useDeleteSpell,
+  useSetSpellCampaigns,
+  useSetSpellVisibility,
+  useSpell,
+  useSpellCasters,
+  useSpellIndex,
+} from "../../api/query/useSpellQueries.js";
 import type { EditLocation } from "../../hooks/useCompendiumUrl.js";
 import { useSpellResolver } from "../../hooks/useSpellResolver.js";
 import { BrowserLayout, useBrowserDetail } from "../browser/BrowserLayout.js";
 import type { SpellTokenRenderer } from "../RichText/RichText.js";
+import { ActionMenu, type ActionMenuItem } from "../ActionMenu/ActionMenu.js";
+import { CampaignsDialog } from "../sheetEditor/CampaignsDialog.js";
 import { UnsavedBar, isWorthKeeping, useUnloadWarning } from "../sheetEditor/DraftSlot.js";
+import { PlacementFields } from "../sheetEditor/PlacementFields.js";
 import { createEditorBuffer, type EditorBuffer } from "../sheetEditor/SheetEditContext.js";
+import { campaignVisibilityActions } from "../sheetEditor/visibilityActions.js";
 import { SpellCard } from "./SpellCard.js";
 import { SpellFilters } from "./SpellFilters.js";
 import { SpellList } from "./SpellList.js";
@@ -55,6 +70,9 @@ type SpellBrowserProps = {
  */
 type SpellDraftSlot = {
   serial: number;
+  /** The campaign it was started in; elsewhere it stays parked until the GM returns. */
+  campaignId: number | null;
+  campaignName: string;
   edit: EditLocation;
   /** The account that started it; another sign-in drops it. */
   owner: string;
@@ -63,12 +81,16 @@ type SpellDraftSlot = {
   state: SpellDraftState;
   save: SpellSaveProgress;
   buffer: EditorBuffer;
+  /** A new spell's campaigns and first visibility; this campaign only and hidden unless the GM changes it. */
+  placement: CompendiumPlacement;
 };
 
 const sameEdit = (left: EditLocation, right: EditLocation) =>
   left.target === right.target && (left.target !== "new" || left.from === right.from);
 
 const slotName = (slot: SpellDraftSlot) => slot.state.draft.name.trim() || (slot.edit.target === "new" ? "a new spell" : slot.record.name);
+const isWorthKeepingSpell = (slot: SpellDraftSlot) => isWorthKeeping(slot) || (slot.edit.target === "new"
+  && JSON.stringify(slot.placement) !== JSON.stringify(defaultPlacement(slot.campaignId)));
 
 export const SpellBrowser: React.FC<SpellBrowserProps> = ({ isActive, selectedId, onSelect, editing: requested, onEdit, onEditEnd }) => {
   // Load the index the first time the page is shown, then keep it.
@@ -76,9 +98,11 @@ export const SpellBrowser: React.FC<SpellBrowserProps> = ({ isActive, selectedId
   if (isActive && !hasBeenActive) setHasBeenActive(true);
 
   const { data: spells, isLoading, error } = useSpellIndex({ enabled: hasBeenActive });
-  const { currentUser } = useAuth();
-  const isGm = Boolean(currentUser?.isGm);
-  const viewer = useItemViewer() ?? undefined;
+  const viewer = useItemViewer();
+  const campaign = useSelectedCampaign();
+  const campaignList = useCampaignList();
+  const isGm = viewer?.isGm ?? false;
+  const campaignId = viewer?.campaignId ?? null;
   const owner = viewer ? `${viewer.userId}:${viewer.isGm}` : "";
   const [filters, setFilters] = useState<SpellFilterState>(EMPTY_SPELL_FILTERS);
   const [sort, setSort] = useState<SpellSort>("name");
@@ -92,19 +116,22 @@ export const SpellBrowser: React.FC<SpellBrowserProps> = ({ isActive, selectedId
   const [serial, setSerial] = useState(0);
   const { data: editSpell } = useSpell(editing && editing.target !== "new" ? editing.target : null);
   const { data: fromSpell, error: fromError } = useSpell(showingNew ? editing.from : null);
-  const slotShown = slot !== null && slot.owner === owner && editing !== null && sameEdit(slot.edit, editing);
+  const parked = slot !== null && slot.campaignId !== campaignId;
+  const slotShown = slot !== null && slot.owner === owner && !parked && editing !== null && sameEdit(slot.edit, editing);
   if (slot && slot.owner !== owner) {
     // A draft belongs to the account that started it.
     setSlot(null);
   } else if (!slotShown) {
-    if (slot && !isWorthKeeping(slot)) {
+    if (slot && !parked && !isWorthKeepingSpell(slot)) {
       setSlot(null);
-    } else if (!slot && editing) {
+    } else if (!slot && editing && viewer) {
       const record = editing.target === "new" ? (editing.from === null || fromSpell ? newSpellShell() : null) : editSpell ?? null;
       if (record) {
         setSerial(serial + 1);
         setSlot({
           serial,
+          campaignId,
+          campaignName: campaign?.name ?? "the shared library",
           edit: editing,
           owner,
           record,
@@ -113,6 +140,7 @@ export const SpellBrowser: React.FC<SpellBrowserProps> = ({ isActive, selectedId
             : spellToDraft(record)),
           save: { pending: false, error: null },
           buffer: createEditorBuffer(),
+          placement: defaultPlacement(campaignId),
         });
       }
     }
@@ -122,6 +150,8 @@ export const SpellBrowser: React.FC<SpellBrowserProps> = ({ isActive, selectedId
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
+  const campaignRef = useRef(campaignId);
+  useLayoutEffect(() => { campaignRef.current = campaignId; }, [campaignId]);
   const slotRef = useRef(slot);
   useEffect(() => {
     slotRef.current = slot;
@@ -130,28 +160,44 @@ export const SpellBrowser: React.FC<SpellBrowserProps> = ({ isActive, selectedId
   useEffect(() => {
     editingRef.current = editing;
   }, [editing]);
-  useUnloadWarning(slot !== null, () => slotRef.current !== null && isWorthKeeping(slotRef.current));
+  useUnloadWarning(slot !== null, () => slotRef.current !== null && isWorthKeepingSpell(slotRef.current));
   const updateDraft = useCallback((serial: number, state: SpellDraftState) =>
     setSlot(current => current?.serial === serial ? { ...current, state } : current), []);
   const updateSave = useCallback((serial: number, save: SpellSaveProgress) =>
     setSlot(current => current?.serial === serial ? { ...current, save } : current), []);
+  const updatePlacement = useCallback((serial: number, placement: CompendiumPlacement) =>
+    setSlot(current => current?.serial === serial ? { ...current, placement } : current), []);
   const finishSave = useCallback((serial: number, saved: Spell) => {
     const origin = slotRef.current;
     // A save that lands after the draft is gone (unmounted, or another account signed in) changes nothing here.
     if (!mounted.current || !origin || origin.serial !== serial) return;
     setSlot(current => current?.serial === serial ? null : current);
-    // After a create the URL names the new spell, in place of ?spell=new.
-    if (editingRef.current && sameEdit(origin.edit, editingRef.current)) onEditEnd(saved.id);
+    // After a create the URL names the new spell, in place of ?spell=new; not after a campaign switch.
+    if (editingRef.current && sameEdit(origin.edit, editingRef.current)) {
+      onEditEnd(campaignRef.current === origin.campaignId ? saved.id : undefined);
+    }
   }, [onEditEnd]);
 
   const shownSlot = slotShown ? slot : null;
-  const keptSlot = slot && !slotShown && slot.owner === owner && isWorthKeeping(slot) ? slot : null;
+  const keptSlot = slot && !slotShown && slot.owner === owner && (parked || isWorthKeepingSpell(slot)) ? slot : null;
+  const parkedSlot = keptSlot && keptSlot.campaignId !== campaignId ? keptSlot : null;
   // On narrow screens the editor is always in the open reader; closing the reader ends edit mode.
   const detailState = useBrowserDetail({
     selectedId: showingNew ? `new:${editing.from ?? ""}` : selectedId,
     keepOpen: shownSlot !== null,
   });
   const editorRef = useRef<SpellEditorHandle>(null);
+
+  const [overlay, setOverlay] = useState<{ kind: "campaigns"; spell: Spell } | null>(null);
+  const selectionScope = `${owner}:${campaignId}:${selectedId}`;
+  const selectionRef = useRef(selectionScope);
+  useLayoutEffect(() => { selectionRef.current = selectionScope; }, [selectionScope]);
+  const [seenSelection, setSeenSelection] = useState(selectionScope);
+  if (selectionScope !== seenSelection) {
+    setSeenSelection(selectionScope);
+    setOverlay(null);
+  }
+  const visibility = useSetSpellVisibility();
 
   const deferredFilters = useDeferredValue(filters);
   const visibleSpells = useMemo(
@@ -167,7 +213,25 @@ export const SpellBrowser: React.FC<SpellBrowserProps> = ({ isActive, selectedId
     </CreateButton>
   );
 
-  if (isLoading || !hasBeenActive) return <p className={browserStyles.status}>Loading spells…</p>;
+  if (!viewer || isLoading || !hasBeenActive) return <p className={browserStyles.status}>Loading spells…</p>;
+  if (!canReadItems(viewer)) return <p className={browserStyles.status}>Choose a campaign to browse spells.</p>;
+  const mutationScope: SpellMutationScope = {
+    viewer,
+    isCurrent: () => mounted.current,
+    isCampaignCurrent: () => campaignRef.current === viewer.campaignId,
+  };
+  const visibilityNotice = (spell: Spell) => (visibility.error && visibility.variables?.id === spell.id
+    && visibility.variables.scope.viewer.campaignId === viewer.campaignId
+    ? <p className={browserStyles.statusError} role="alert">{visibility.error.message}</p>
+    : undefined);
+  const visibilityActions = (spell: Spell): ActionMenuItem[] => spell.gm
+    ? campaignVisibilityActions({
+      gm: spell.gm,
+      campaignId: viewer.campaignId,
+      change: change => visibility.mutate({ id: spell.id, change, scope: mutationScope }),
+      onCampaigns: () => setOverlay({ kind: "campaigns", spell }),
+    })
+    : [];
   if (error) return <p className={`${browserStyles.status} ${browserStyles.statusError}`} role="alert">{error.message}</p>;
   const emptyCatalog = !spells || spells.length === 0;
   if (emptyCatalog && !editing && !keptSlot) {
@@ -194,7 +258,19 @@ export const SpellBrowser: React.FC<SpellBrowserProps> = ({ isActive, selectedId
         saveProgress={shownSlot.save}
         onSaveProgress={progress => updateSave(shownSlot.serial, progress)}
         buffer={shownSlot.buffer}
-        viewer={viewer}
+        mutationScope={mutationScope}
+        placement={shownSlot.placement}
+        actions={shownSlot.record.id > 0 && <EditingActions record={shownSlot.record} visibilityActions={visibilityActions} />}
+        notice={shownSlot.record.id > 0 ? visibilityNotice(shownSlot.record) : (
+          <PlacementFields
+            noun="spell"
+            campaigns={campaignList}
+            currentId={viewer.campaignId}
+            placement={shownSlot.placement}
+            onChange={placement => updatePlacement(shownSlot.serial, placement)}
+            disabled={shownSlot.save.pending}
+          />
+        )}
         onCancel={() => {
           setSlot(null);
           onEditEnd();
@@ -206,8 +282,9 @@ export const SpellBrowser: React.FC<SpellBrowserProps> = ({ isActive, selectedId
     // Another spell's changes are kept aside; edit mode here starts once they are resumed or discarded.
     detail = (
       <>
-        <p className={browserStyles.status}>
-          Save or discard the unsaved changes to {slotName(keptSlot)} before {showingNew ? "starting another spell" : "editing this one"}.
+        <p className={browserStyles.status}>{parkedSlot
+          ? `Return to ${parkedSlot.campaignName} to continue this draft, or discard it.`
+          : `Save or discard the unsaved changes to ${slotName(keptSlot)} before ${showingNew ? "starting another spell" : "editing this one"}.`}
         </p>
         {!showingNew && <SpellDetail summary={selectedSummary} selectedId={selectedId} onSelect={onSelect} />}
       </>
@@ -223,18 +300,23 @@ export const SpellBrowser: React.FC<SpellBrowserProps> = ({ isActive, selectedId
         selectedId={selectedId}
         onSelect={onSelect}
         actions={isGm ? {
+          scope: mutationScope,
           onEdit: spell => onEdit({ target: spell.id, from: null }),
           onDuplicate: spell => onEdit({ target: "new", from: spell.id }),
           onDeleted: () => {
+            if (!mounted.current || selectionRef.current !== selectionScope) return;
             detailState.close();
             onSelect(null);
           },
+          visibilityActions,
+          visibilityNotice,
         } : undefined}
       />
     );
   }
 
   return (
+    <>
     <BrowserLayout
       // Closing the narrow reader leaves edit mode; a draft with changes stays in the unsaved bar.
       detailState={{
@@ -260,7 +342,15 @@ export const SpellBrowser: React.FC<SpellBrowserProps> = ({ isActive, selectedId
       list={
         <>
           {keptSlot && (
-            <UnsavedBar name={slotName(keptSlot)} onResume={() => onEdit(keptSlot.edit)} onDiscard={() => setSlot(null)} />
+            <UnsavedBar
+              name={parkedSlot ? `${slotName(keptSlot)} (${parkedSlot.campaignName})` : slotName(keptSlot)}
+              onResume={parkedSlot ? undefined : () => onEdit(keptSlot.edit)}
+              onDiscard={() => {
+                setSlot(null);
+                if (parkedSlot && editing && sameEdit(keptSlot.edit, editing)) onEditEnd();
+              }}
+              discardDisabled={keptSlot.save.pending}
+            />
           )}
           {emptyCatalog ? (
             <p className={browserStyles.status}>No spells have been imported yet.</p>
@@ -283,15 +373,65 @@ export const SpellBrowser: React.FC<SpellBrowserProps> = ({ isActive, selectedId
       detail={detail}
       detailLabel="Spell details"
       dialogTitle={shownSlot && showingNew ? "New spell" : selectedSummary?.name ?? "Spell"}
-      hasSelection={selectedSummary !== undefined || showingNew}
+      // The campaigns dialog takes over the narrow reader's dialog until it closes.
+      hasSelection={(selectedSummary !== undefined || showingNew) && overlay === null}
+    />
+    {overlay && (
+      <SpellCampaignsDialog
+        spell={overlay.spell}
+        mutationScope={mutationScope}
+        onClose={() => setOverlay(null)}
+        onRemoved={() => {
+          setOverlay(null);
+          if (shownSlot) setSlot(null);
+          if (editing) onEditEnd(null);
+          detailState.close();
+          onSelect(null);
+        }}
+      />
+    )}
+    </>
+  );
+};
+
+/** The stored spell's actions beside the editor's toolbar: they act at once and are not part of the draft. */
+const EditingActions: React.FC<{ record: Spell; visibilityActions: (spell: Spell) => ActionMenuItem[] }> = ({ record, visibilityActions }) => {
+  const { data: live } = useSpell(record.id);
+  const spell = live ?? record;
+  const items = visibilityActions(spell);
+  return items.length > 0 ? <ActionMenu label={`Actions for ${spell.name}`} items={items} /> : null;
+};
+
+/** A campaign taken off no longer has the spell; when that is the current campaign, the spell leaves this view. */
+const SpellCampaignsDialog: React.FC<{ spell: Spell; mutationScope: SpellMutationScope; onClose: () => void; onRemoved: () => void }> = ({
+  spell,
+  mutationScope,
+  onClose,
+  onRemoved,
+}) => {
+  const setCampaigns = useSetSpellCampaigns();
+  return (
+    <CampaignsDialog
+      name={spell.name}
+      initial={spell.gm?.campaignIds ?? null}
+      pending={setCampaigns.isPending}
+      error={setCampaigns.error}
+      onClose={onClose}
+      onSave={campaignIds => setCampaigns.mutate(
+        { id: spell.id, campaignIds, scope: mutationScope },
+        { onSuccess: saved => (saved ? onClose() : onRemoved()) },
+      )}
     />
   );
 };
 
 type SpellDetailActions = {
+  scope: SpellMutationScope;
   onEdit: (spell: Spell) => void;
   onDuplicate: (spell: Spell) => void;
   onDeleted: () => void;
+  visibilityActions: (spell: Spell) => ActionMenuItem[];
+  visibilityNotice: (spell: Spell) => React.ReactNode;
 };
 
 type SpellDetailProps = {
@@ -324,11 +464,12 @@ const SpellDetail: React.FC<SpellDetailProps> = ({ summary, selectedId, onSelect
   return (
     <SpellCard
       summary={summary}
-      spell={spell}
-      error={error?.message}
+      spell={spell ?? undefined}
+      error={error?.message ?? (spell === null ? "That spell is not available." : undefined)}
       renderSpell={renderSpell}
       headingId={`spell-heading-${summary.id}`}
       headerAction={actions && spell ? <SpellOptionsMenu key={spell.id} spell={spell} actions={actions} /> : undefined}
+      notice={actions && spell ? actions.visibilityNotice(spell) : undefined}
       footer={actions ? <SpellCasters spellId={summary.id} /> : undefined}
     />
   );
@@ -410,7 +551,8 @@ const SpellOptionsMenu: React.FC<{ spell: Spell; actions: SpellDetailActions }> 
                   // mutateAsync, not mutate's onSuccess: removing the spell from the index unmounts this
                   // component, and TanStack skips per-call callbacks of an unmounted observer.
                   onClick={() => {
-                    deleteSpell.mutateAsync(spell.id).then(actions.onDeleted, () => {
+                    deleteSpell.mutateAsync({ id: spell.id, scope: actions.scope, shared: reachesOtherCampaigns(spell.gm?.campaignIds) })
+                      .then(actions.onDeleted, () => {
                       // The error renders above from deleteSpell.error.
                     });
                   }}
@@ -431,6 +573,13 @@ const SpellOptionsMenu: React.FC<{ spell: Spell; actions: SpellDetailActions }> 
                   Duplicate as homebrew
                 </button>
               </li>
+              {actions.visibilityActions(spell).map(item => (
+                <li role="none" key={item.label}>
+                  <button type="button" role="menuitem" onClick={() => { close(false); item.onSelect?.(); }}>
+                    {item.label}
+                  </button>
+                </li>
+              ))}
               <li role="none">
                 <button type="button" role="menuitem" className={styles.dangerItem} onClick={() => setConfirming(true)}>
                   Delete…

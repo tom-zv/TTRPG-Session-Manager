@@ -1,11 +1,22 @@
-import type { Spell, SpellInput, SpellSummary } from "shared/domain/dnd5e/spell.js";
+import type { CompendiumCampaigns, CompendiumPlacement } from "shared/domain/compendiumScope.js";
+import type { Spell, SpellCampaignsResult, SpellInput, SpellSummary, SpellVisibilityInput } from "shared/domain/dnd5e/spell.js";
 import { authenticatedJsonHeaders } from "src/api/requestHeaders.js";
 import { writeFailure } from "src/api/writeFailure.js";
+
+// The D&D 5e spell catalog (/api/dnd5e/spells). Every route needs a signed-in user and reads in the
+// campaign it names (a player must name one; a GM without one reads the shared library). A hidden
+// spell reads like a missing one.
 
 export interface SpellCaster {
   id: number;
   name: string;
 }
+
+const BASE = "/api/dnd5e/spells";
+
+/** The campaign of a read or write, as every spell route takes it. */
+const scoped = (path: string, campaignId: number | null) =>
+  (campaignId === null ? path : `${path}?campaignId=${campaignId}`);
 
 async function requestJson<T>(url: string, failure: string, init: RequestInit = {}): Promise<T> {
   const response = await fetch(url, {
@@ -19,46 +30,69 @@ async function requestJson<T>(url: string, failure: string, init: RequestInit = 
   return response.json() as Promise<T>;
 }
 
-const getJson = requestJson;
-
 export const SpellApi = {
-  /** Every spell as a summary; the browser filters on the client. */
-  async getIndex(signal?: AbortSignal): Promise<SpellSummary[]> {
-    const data = await getJson<{ spells: SpellSummary[] }>("/api/dnd5e/spells", "Failed to load spells", { signal });
+  /** Every spell available to this viewer in the campaign, as a summary; the browser filters on the client. */
+  async getIndex(campaignId: number | null, signal?: AbortSignal): Promise<SpellSummary[]> {
+    const data = await requestJson<{ spells: SpellSummary[] }>(scoped(BASE, campaignId), "Failed to load spells", { signal });
     return data.spells;
   },
 
-  async getSpell(id: number, signal?: AbortSignal): Promise<Spell> {
-    const data = await getJson<{ spell: Spell }>(`/api/dnd5e/spells/${id}`, "Failed to load the spell", { signal });
-    return data.spell;
+  /** The spell, or null when it is not available to this viewer in the campaign (hidden, another campaign's or missing). */
+  async getSpell(id: number, campaignId: number | null, signal?: AbortSignal): Promise<Spell | null> {
+    const response = await fetch(scoped(`${BASE}/${id}`, campaignId), {
+      headers: authenticatedJsonHeaders(),
+      credentials: "include",
+      signal,
+    });
+    if (response.status === 404) return null;
+    if (!response.ok) throw await writeFailure(response, "Failed to load the spell");
+    return ((await response.json()) as { spell: Spell }).spell;
   },
 
   /** GM only: entities whose spell lists name the spell. */
-  async getCasters(id: number): Promise<SpellCaster[]> {
-    const data = await getJson<{ entities: SpellCaster[] }>(
-      `/api/dnd5e/spells/${id}/casters`,
+  async getCasters(id: number, campaignId: number | null): Promise<SpellCaster[]> {
+    const data = await requestJson<{ entities: SpellCaster[] }>(
+      scoped(`${BASE}/${id}/casters`, campaignId),
       "Failed to load the spell's casters"
     );
     return data.entities;
   },
 
-  async createSpell(input: SpellInput): Promise<Spell> {
-    const data = await requestJson<{ spell: Spell }>("/api/dnd5e/spells", "Failed to create the spell", {
+  /** Created in `campaignId`, in the campaigns `placement` lists (or every one); answered as that campaign sees it. */
+  async createSpell(input: SpellInput, placement: CompendiumPlacement, campaignId: number | null): Promise<Spell> {
+    const data = await requestJson<{ spell: Spell }>(scoped(BASE, campaignId), "Failed to create the spell", {
       method: "POST",
-      body: JSON.stringify(input),
+      body: JSON.stringify({ ...input, placement }),
     });
     return data.spell;
   },
 
-  async updateSpell(id: number, input: SpellInput): Promise<Spell> {
-    const data = await requestJson<{ spell: Spell }>(`/api/dnd5e/spells/${id}`, "Failed to save the spell", {
+  async updateSpell(id: number, input: SpellInput, campaignId: number | null): Promise<Spell> {
+    const data = await requestJson<{ spell: Spell }>(scoped(`${BASE}/${id}`, campaignId), "Failed to save the spell", {
       method: "PUT",
       body: JSON.stringify(input),
     });
     return data.spell;
   },
 
-  async deleteSpell(id: number): Promise<void> {
-    await requestJson<void>(`/api/dnd5e/spells/${id}`, "Failed to delete the spell", { method: "DELETE" });
+  async setVisibility(id: number, change: SpellVisibilityInput, campaignId: number | null): Promise<Spell> {
+    const data = await requestJson<{ spell: Spell }>(scoped(`${BASE}/${id}/visibility`, campaignId), "Failed to change the spell's visibility", {
+      method: "PUT",
+      body: JSON.stringify(change),
+    });
+    return data.spell;
+  },
+
+  /** Every campaign (null) or only the listed ones; null answer: `campaignId` no longer has the spell. */
+  async setCampaigns(id: number, campaignIds: CompendiumCampaigns, campaignId: number | null): Promise<Spell | null> {
+    const data = await requestJson<SpellCampaignsResult>(scoped(`${BASE}/${id}/campaigns`, campaignId), "Failed to change the spell's campaigns", {
+      method: "PUT",
+      body: JSON.stringify({ campaignIds }),
+    });
+    return data.spell;
+  },
+
+  async deleteSpell(id: number, campaignId: number | null): Promise<void> {
+    await requestJson<void>(scoped(`${BASE}/${id}`, campaignId), "Failed to delete the spell", { method: "DELETE" });
   },
 };

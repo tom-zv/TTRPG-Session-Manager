@@ -25,7 +25,25 @@ export interface SpellWriteDB {
   higher_levels: string | null;
 }
 
-export interface SpellDB extends SpellWriteDB {
+/**
+ * Who is reading, and in which campaign: GMs see hidden spells, players only visible ones, both
+ * among the spells in every campaign and those listed for this one. A null campaign (GMs only)
+ * reads the library: the every-campaign spells with their defaults.
+ */
+export interface SpellViewer {
+  isGm: boolean;
+  campaignId: number | null;
+}
+
+/** Campaign state of a spell row as the read's campaign sees it. */
+export interface SpellScopeDB {
+  is_hidden: boolean;                 // as the read's campaign sees it
+  library_hidden: boolean;            // the stored flag: an 'all' spell's library default
+  overridden: boolean;                // the read's campaign overrides an 'all' spell's default
+  campaign_ids: number[] | null;      // a listed spell's campaigns; null for an 'all' spell
+}
+
+export interface SpellDB extends SpellWriteDB, SpellScopeDB {
   id: number;
   locally_edited: boolean;
   created_at: Date;
@@ -39,4 +57,11 @@ export interface SpellTagDB {
 
 export type SpellSummaryDB = Pick<SpellDB,
   "id" | "name" | "source" | "level" | "school" | "ritual" | "concentration" |
-  "casting_time" | "casting_unit" | "comp_v" | "comp_s" | "comp_m">;
+  "casting_time" | "casting_unit" | "comp_v" | "comp_s" | "comp_m"> & SpellScopeDB;
+
+/** What the service needs to know about a row before it writes it, read under a row lock. */
+export interface SpellLockDB {
+  id: number;
+  availability: "all" | "listed";
+  library_hidden: boolean;            // the stored is_hidden
+}

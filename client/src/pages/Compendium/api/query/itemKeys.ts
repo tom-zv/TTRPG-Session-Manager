@@ -1,4 +1,5 @@
 import type { ItemListParams } from "shared/domain/dnd5e/item.js";
+import type { ReferenceVisitKey } from "../../hooks/ReferenceVisit.js";
 
 /**
  * Who is asking, and in which campaign: a GM and a player get different answers for the same
@@ -33,14 +34,14 @@ export const ITEM_KEYS = {
   /**
    * Reads for {@item} mentions in texts (spells, sheets, item descriptions): resolve batches and
    * link previews. They belong to the documents that show them, not to the Items page, and are
-   * scoped to a visit (see ItemReferenceVisit), so a player's return to a tab asks again.
+   * scoped to a visit (see ReferenceVisit), so a player's return to a tab asks again.
    */
   references: (viewer: ItemViewer) => [...ITEM_KEYS.viewer(viewer), "references"] as const,
   /** One batch of canonical reference keys. */
-  resolve: (viewer: ItemViewer, visit: number, refKeys: readonly string[]) =>
+  resolve: (viewer: ItemViewer, visit: ReferenceVisitKey, refKeys: readonly string[]) =>
     [...ITEM_KEYS.references(viewer), visit, "resolve", refKeys] as const,
   /** A link preview's item page. */
-  preview: (viewer: ItemViewer, visit: number, id: number) => [...ITEM_KEYS.references(viewer), visit, "preview", id] as const,
+  preview: (viewer: ItemViewer, visit: ReferenceVisitKey, id: number) => [...ITEM_KEYS.references(viewer), visit, "preview", id] as const,
   /** The segment that identifies the account and role (not the campaign), for keying components and inventories. */
   viewerSegment: viewerKey,
   /** The segment that identifies viewer and campaign, for removing every other scope's item entries. */

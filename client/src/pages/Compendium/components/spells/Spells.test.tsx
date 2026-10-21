@@ -381,7 +381,11 @@ describe("GM editing on the spell sheet", () => {
 
     await waitFor(() => expect(currentUrl()).toBe("/compendium?spell=100"));
     expect(library.writes).toHaveLength(1);
-    expect(library.writes[0]).toEqual({ method: "POST", body: fireballInput({ name: "Ember Ball", source: "homebrew", page: undefined }) });
+    // A duplicate defaults to the current campaign only, hidden.
+    expect(library.writes[0]).toEqual({
+      method: "POST",
+      body: { ...fireballInput({ name: "Ember Ball", source: "homebrew", page: undefined }), placement: { campaignIds: [1], hidden: true } },
+    });
     expect(library.writes[0].body).not.toHaveProperty("page");
     expect(await card("Ember Ball")).toBeVisible();
     await waitFor(() => expect(within(list).getByRole("option", { name: /^Ember Ball/ })).toBeVisible());

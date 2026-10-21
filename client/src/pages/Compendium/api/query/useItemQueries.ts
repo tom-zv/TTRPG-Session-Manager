@@ -22,6 +22,7 @@ import {
   type ItemSummary,
   type ItemVisibilityInput,
 } from "shared/domain/dnd5e/item.js";
+import type { ReferenceVisitKey } from "../../hooks/ReferenceVisit.js";
 import { ItemApi } from "../itemApi.js";
 import { reachesOtherCampaigns, reconcileItemWrite, type ItemMutationScope } from "./itemCache.js";
 import { ITEM_KEYS, canReadItems, type ItemViewer } from "./itemKeys.js";
@@ -64,7 +65,7 @@ export const itemDetailQuery = (viewer: ItemViewer, id: number) => queryOptions(
  * An item's page for a link preview in a text, read for the current visit (see ITEM_KEYS.preview),
  * apart from the Items page's own reads. null data: the item is not available to this viewer.
  */
-export const itemPreviewQuery = (viewer: ItemViewer, visit: number, id: number) => queryOptions({
+export const itemPreviewQuery = (viewer: ItemViewer, visit: ReferenceVisitKey, id: number) => queryOptions({
   queryKey: ITEM_KEYS.preview(viewer, visit, id),
   queryFn: ({ signal }) => ItemApi.get(id, viewer.campaignId, signal),
   staleTime: Infinity,
@@ -98,7 +99,7 @@ const resolvedData = (results: UseQueryResult<ItemResolveResult>[]) => results.m
  */
 export function useItemReferences(
   viewer: ItemViewer | null,
-  visit: number,
+  visit: ReferenceVisitKey,
   refs: readonly ItemRef[]
 ): ReadonlyMap<string, ItemSummary> {
   const batches = useMemo(() => {

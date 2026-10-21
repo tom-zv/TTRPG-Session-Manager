@@ -1,8 +1,7 @@
 import React from "react";
 import { Link } from "react-router-dom";
-import { useQueryClient } from "@tanstack/react-query";
 import type { SpellSummary } from "shared/domain/dnd5e/spell.js";
-import { spellDetailQuery, useSpell } from "../../api/query/useSpellQueries.js";
+import { usePrefetchSpell, useSpell } from "../../api/query/useSpellQueries.js";
 import { useSpellResolver } from "../../hooks/useSpellResolver.js";
 import { ReferencePreview, useClosePreview } from "../RichText/ReferencePreview.js";
 import type { SpellTokenRenderer } from "../RichText/RichText.js";
@@ -19,12 +18,13 @@ type SpellLinkProps = {
 };
 
 /**
- * A spell mention with a preview (see ReferencePreview). A name that matches no imported spell
- * renders as plain text.
+ * A spell mention with a preview (see ReferencePreview). A name that matches no spell in the
+ * viewer's campaign (missing, hidden from players there, or not in that campaign) renders as its
+ * authored text.
  */
 export const SpellLink: React.FC<SpellLinkProps> = ({ name, source, note, children }) => {
   const { resolve } = useSpellResolver();
-  const queryClient = useQueryClient();
+  const prefetch = usePrefetchSpell();
   const summary = resolve({ name, source });
   const label = children ?? name;
   if (!summary) return <>{label}</>;
@@ -32,7 +32,7 @@ export const SpellLink: React.FC<SpellLinkProps> = ({ name, source, note, childr
     <ReferencePreview
       label={summary.name}
       closeLabel="Close spell preview"
-      prefetch={() => void queryClient.prefetchQuery(spellDetailQuery(summary.id))}
+      prefetch={() => prefetch(summary.id)}
       preview={<SpellPreview summary={summary} note={note} />}
     >
       {label}
@@ -63,8 +63,8 @@ const SpellPreview: React.FC<SpellPreviewProps> = ({ summary, note }) => {
   return (
     <SpellCard
       summary={summary}
-      spell={spell}
-      error={error?.message}
+      spell={spell ?? undefined}
+      error={error?.message ?? (spell === null ? "That spell is not available." : undefined)}
       variant="compact"
       renderSpell={plainSpellText}
       footer={

@@ -1,9 +1,10 @@
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { defaultPlacement, type CompendiumPlacement } from "shared/domain/compendiumScope.js";
 import { HOMEBREW_SPELL_SOURCE, validateSpellInput, type Spell, type SpellInput } from "shared/domain/dnd5e/spell.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
 import { WriteValidationError } from "src/api/writeFailure.js";
 import { useMediaQuery } from "src/hooks/useMediaQuery.js";
-import type { ItemViewer } from "../../../api/query/itemKeys.js";
+import type { SpellMutationScope } from "../../../api/query/spellCache.js";
 import { useCreateSpell, useSpellCasters, useUpdateSpell } from "../../../api/query/useSpellQueries.js";
 import { NARROW_BROWSER_QUERY } from "../../browser/BrowserLayout.js";
 import type { SpellTokenRenderer } from "../../RichText/RichText.js";
@@ -84,8 +85,14 @@ type SpellEditorProps = {
   onSaveProgress: (progress: SpellSaveProgress) => void;
   /** The open editor and live text, owned by the draft slot so a remount restores them. */
   buffer: EditorBuffer;
-  /** The signed-in viewer, for the item search in the `{` reference menu. */
-  viewer?: ItemViewer;
+  /** The viewer and campaign the save is made in; also the item search of the `{` reference menu. */
+  mutationScope: SpellMutationScope;
+  /** A new spell's campaigns and first visibility (default: this campaign only, hidden). */
+  placement?: CompendiumPlacement;
+  /** Shown under the header: the new spell's campaign fields, or a visibility error. */
+  notice?: ReactNode;
+  /** The stored spell's actions (visibility, campaigns), which act at once and are not part of the draft. */
+  actions?: ReactNode;
   renderSpell?: SpellTokenRenderer;
   /** Leave edit mode without saving (after a confirm when there are changes). */
   onCancel: () => void;
@@ -136,7 +143,7 @@ const firstTarget = (issues: readonly WriteIssue[], draft: SpellDraft, shown: Sh
  * spell mutations.
  */
 export const SpellEditor = forwardRef<SpellEditorHandle, SpellEditorProps>(function SpellEditor(
-  { record, state, onChange, saveProgress, onSaveProgress, buffer, viewer, renderSpell, onCancel, onSaved },
+  { record, state, onChange, saveProgress, onSaveProgress, buffer, mutationScope, placement, notice, actions, renderSpell, onCancel, onSaved },
   ref,
 ) {
   const latestRef = useRef(state);
@@ -145,6 +152,8 @@ export const SpellEditor = forwardRef<SpellEditorHandle, SpellEditorProps>(funct
   }, [state]);
   const narrow = useMediaQuery(NARROW_BROWSER_QUERY);
   const presentation = usePresentation();
+  const viewer = mutationScope.viewer;
+  const createPlacement = placement ?? defaultPlacement(viewer.campaignId);
   const create = useCreateSpell();
   const update = useUpdateSpell();
   const [savingLocally, setSavingLocally] = useState(false);
@@ -273,8 +282,8 @@ export const SpellEditor = forwardRef<SpellEditorHandle, SpellEditorProps>(funct
     setSavingLocally(true);
     try {
       const saved = isNew
-        ? await create.mutateAsync(checked.value)
-        : await update.mutateAsync({ id: record.id, input: checked.value });
+        ? await create.mutateAsync({ input: checked.value, placement: createPlacement, scope: mutationScope })
+        : await update.mutateAsync({ id: record.id, input: checked.value, scope: mutationScope });
       onSaved(saved);
     } catch (error) {
       if (error instanceof WriteValidationError) {
@@ -320,7 +329,7 @@ export const SpellEditor = forwardRef<SpellEditorHandle, SpellEditorProps>(funct
           spell={sheetSpell}
           renderSpell={renderSpell}
           headingId={`spell-heading-${isNew ? "new" : record.id}`}
-          notice={renameWarning}
+          notice={<>{notice}{renameWarning}</>}
           renderEditHeading={title => (
             <SheetEditorToolbar
               title={title}
@@ -350,7 +359,9 @@ export const SpellEditor = forwardRef<SpellEditorHandle, SpellEditorProps>(funct
                 ? { name: state.draft.name.trim() || (isNew ? "the new spell" : record.name), onDiscard: onCancel, onKeep: dismissConfirm }
                 : null}
               keepRef={keepRef}
-            />
+            >
+              {actions}
+            </SheetEditorToolbar>
           )}
         />
       </div>

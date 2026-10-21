@@ -1,7 +1,38 @@
 import type { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from "mysql2/promise";
-import type { SpellDB, SpellSummaryDB, SpellTagDB, SpellWriteDB } from "./types.js";
+import type { SpellDB, SpellLockDB, SpellScopeDB, SpellSummaryDB, SpellTagDB, SpellViewer, SpellWriteDB } from "./types.js";
 
 type Queryable = Pool | PoolConnection;
+
+// ─── Campaign scope ───────────────────────────────────────────────────────────
+// Reads filter with these fragments, which hold no input: the campaign the read is in (or NULL
+// for a GM's library read) is bound once as the derived row `cs`, and its value always comes first
+// in a query's values. In a campaign, a spell is available when it is in every campaign ('all') or
+// listed for that campaign (a spell_campaigns row, sv). Its visibility there is that row's flag,
+// else an 'all' spell's library default. Players never see a hidden spell.
+
+const SCOPE = "CROSS JOIN (SELECT CAST(? AS SIGNED) AS id) cs";
+const SCOPE_JOIN = "LEFT JOIN dnd5e.spell_campaigns sv ON sv.spell_id = s.id AND sv.campaign_id = cs.id";
+const SPELL_HIDDEN = "COALESCE(sv.is_hidden, s.is_hidden)";
+const fromSpells = `FROM dnd5e.spells s ${SCOPE} ${SCOPE_JOIN}`;
+
+function visibleTo(viewer: SpellViewer): string {
+  const available = "(s.availability = 'all' OR sv.spell_id IS NOT NULL)";
+  return viewer.isGm ? available : `${available} AND ${SPELL_HIDDEN} = 0`;
+}
+
+const SCOPE_COLUMNS = `${SPELL_HIDDEN} AS scoped_hidden, s.is_hidden AS library_hidden,
+  (s.availability = 'all' AND sv.is_hidden IS NOT NULL) AS overridden,
+  IF(s.availability = 'listed', (SELECT GROUP_CONCAT(c.campaign_id ORDER BY c.campaign_id)
+    FROM dnd5e.spell_campaigns c WHERE c.spell_id = s.id), NULL) AS campaign_ids`;
+
+const mapScope = (row: RowDataPacket): SpellScopeDB => ({
+  is_hidden: Boolean(row.scoped_hidden),
+  library_hidden: Boolean(row.library_hidden),
+  overridden: Boolean(row.overridden),
+  campaign_ids: row.campaign_ids === null || row.campaign_ids === undefined
+    ? null
+    : String(row.campaign_ids).split(",").map(Number),
+});
 
 const WRITE_COLUMNS = [
   "name",
@@ -42,12 +73,22 @@ export async function findSpellIdByNameSource(
   return rows[0] ? { id: rows[0].id as number, locallyEdited: Boolean(rows[0].locally_edited) } : undefined;
 }
 
-// locallyEdited: true for spells made in the app, so an import never overwrites them.
-export async function insertSpell(db: Queryable, spell: SpellWriteDB, locallyEdited = false): Promise<number> {
+// locallyEdited: true for spells made in the app, so an import never overwrites them. Without a
+// placement (imports) the spell is in every campaign and shown.
+export async function insertSpell(
+  db: Queryable,
+  spell: SpellWriteDB,
+  locallyEdited = false,
+  placement: { campaignIds: number[] | null; hidden: boolean } = { campaignIds: null, hidden: false }
+): Promise<number> {
   const [result] = await db.execute<ResultSetHeader>(
-    `INSERT INTO dnd5e.spells (${WRITE_COLUMNS.join(", ")}, locally_edited) VALUES (${WRITE_COLUMNS.map(() => "?").join(", ")}, ?)`,
-    [...writeValues(spell), locallyEdited]
+    `INSERT INTO dnd5e.spells (${WRITE_COLUMNS.join(", ")}, locally_edited, availability, is_hidden)
+     VALUES (${WRITE_COLUMNS.map(() => "?").join(", ")}, ?, ?, ?)`,
+    [...writeValues(spell), locallyEdited, placement.campaignIds === null ? "all" : "listed", placement.hidden]
   );
+  if (placement.campaignIds !== null) {
+    await insertSpellCampaigns(db, result.insertId, placement.campaignIds.map(campaignId => ({ campaignId, hidden: placement.hidden })));
+  }
   return result.insertId;
 }
 
@@ -104,6 +145,7 @@ export async function fetchSpellRefIndex(
 }
 
 const mapSpellRow = (row: RowDataPacket): SpellDB => ({
+  ...mapScope(row),
   id: row.id as number,
   name: row.name as string,
   source: row.source as string,
@@ -142,10 +184,19 @@ export interface SpellSummaryWithTags {
 }
 
 // The catalog never reads full text or detail-only tags.
-export async function fetchAllSpells(db: Queryable): Promise<SpellSummaryWithTags[]> {
-  const [rows] = await db.query<RowDataPacket[]>(`SELECT id, name, source, level, school, ritual, concentration, casting_time, casting_unit,
-            comp_v, comp_s, comp_m FROM dnd5e.spells ORDER BY level, name`);
-  const [tagRows] = await db.query<RowDataPacket[]>("SELECT spell_id, tag_type, tag FROM dnd5e.spell_tags WHERE tag_type IN ('class', 'damage', 'save', 'alias') ORDER BY tag");
+export async function fetchAllSpells(db: Queryable, viewer: SpellViewer): Promise<SpellSummaryWithTags[]> {
+  const [rows] = await db.query<RowDataPacket[]>(
+    `SELECT s.id, s.name, s.source, s.level, s.school, s.ritual, s.concentration, s.casting_time, s.casting_unit,
+            s.comp_v, s.comp_s, s.comp_m, ${SCOPE_COLUMNS}
+     ${fromSpells} WHERE ${visibleTo(viewer)} ORDER BY s.level, s.name`,
+    [viewer.campaignId]
+  );
+  const [tagRows] = await db.query<RowDataPacket[]>(
+    `SELECT t.spell_id, t.tag_type, t.tag FROM dnd5e.spell_tags t
+     JOIN dnd5e.spells s ON s.id = t.spell_id ${SCOPE} ${SCOPE_JOIN}
+     WHERE t.tag_type IN ('class', 'damage', 'save', 'alias') AND ${visibleTo(viewer)} ORDER BY t.tag`,
+    [viewer.campaignId]
+  );
 
   const tagsById = new Map<number, SpellTagDB[]>();
   for (const row of tagRows) {
@@ -159,11 +210,16 @@ export async function fetchAllSpells(db: Queryable): Promise<SpellSummaryWithTag
     ritual: Boolean(row.ritual), concentration: Boolean(row.concentration),
     casting_time: row.casting_time as string, casting_unit: row.casting_unit as SpellSummaryDB["casting_unit"],
     comp_v: Boolean(row.comp_v), comp_s: Boolean(row.comp_s), comp_m: Boolean(row.comp_m),
+    ...mapScope(row),
   }, tags: tagsById.get(row.id as number) ?? [] }));
 }
 
-export async function fetchSpellById(db: Queryable, id: number): Promise<SpellWithTags | null> {
-  const [rows] = await db.execute<RowDataPacket[]>("SELECT * FROM dnd5e.spells WHERE id = ?", [id]);
+/** The spell as the viewer sees it in the read's campaign, or null when it is not available there. */
+export async function fetchSpellById(db: Queryable, id: number, viewer: SpellViewer): Promise<SpellWithTags | null> {
+  const [rows] = await db.query<RowDataPacket[]>(
+    `SELECT s.*, ${SCOPE_COLUMNS} ${fromSpells} WHERE s.id = ? AND ${visibleTo(viewer)}`,
+    [viewer.campaignId, id]
+  );
   if (rows.length === 0) return null;
 
   const [tagRows] = await db.execute<RowDataPacket[]>(
@@ -174,6 +230,67 @@ export async function fetchSpellById(db: Queryable, id: number): Promise<SpellWi
     spell: mapSpellRow(rows[0]),
     tags: tagRows.map(row => ({ tag_type: row.tag_type as SpellTagDB["tag_type"], tag: row.tag as string })),
   };
+}
+
+// ─── Campaign writes (GM) ─────────────────────────────────────────────────────
+
+/** Locks a spell row for a write. */
+export async function lockSpell(db: Queryable, id: number): Promise<SpellLockDB | null> {
+  const [rows] = await db.execute<RowDataPacket[]>(
+    "SELECT id, availability, is_hidden FROM dnd5e.spells WHERE id = ? FOR UPDATE",
+    [id]
+  );
+  const row = rows[0];
+  return row
+    ? { id: row.id as number, availability: row.availability as "all" | "listed", library_hidden: Boolean(row.is_hidden) }
+    : null;
+}
+
+/** A spell's campaign rows (overrides or its list), locked for a change of its campaigns. */
+export async function lockSpellCampaigns(db: Queryable, id: number): Promise<Map<number, boolean>> {
+  const [rows] = await db.execute<RowDataPacket[]>(
+    "SELECT campaign_id, is_hidden FROM dnd5e.spell_campaigns WHERE spell_id = ? FOR UPDATE",
+    [id]
+  );
+  return new Map(rows.map(row => [row.campaign_id as number, Boolean(row.is_hidden)]));
+}
+
+/** An every-campaign spell's library default (a listed spell keeps it as the default for campaigns added later). */
+export async function setSpellHidden(db: Queryable, id: number, hidden: boolean): Promise<void> {
+  await db.execute("UPDATE dnd5e.spells SET is_hidden = ? WHERE id = ?", [hidden, id]);
+}
+
+/** A spell's flag in one campaign: an 'all' spell's override (null removes it), a listed spell's own. */
+export async function setCampaignSpellHidden(db: Queryable, id: number, campaignId: number, hidden: boolean | null): Promise<void> {
+  if (hidden === null) {
+    await db.execute("DELETE FROM dnd5e.spell_campaigns WHERE spell_id = ? AND campaign_id = ?", [id, campaignId]);
+    return;
+  }
+  await db.execute(
+    `INSERT INTO dnd5e.spell_campaigns (spell_id, campaign_id, is_hidden) VALUES (?, ?, ?)
+     ON DUPLICATE KEY UPDATE is_hidden = VALUES(is_hidden)`,
+    [id, campaignId, hidden]
+  );
+}
+
+async function insertSpellCampaigns(db: Queryable, id: number, rows: Array<{ campaignId: number; hidden: boolean }>): Promise<void> {
+  if (rows.length === 0) return;
+  await db.query(
+    "INSERT INTO dnd5e.spell_campaigns (spell_id, campaign_id, is_hidden) VALUES ?",
+    [rows.map(row => [id, row.campaignId, row.hidden])]
+  );
+}
+
+/** Replaces a spell's availability and campaign rows. */
+export async function replaceSpellCampaigns(
+  db: Queryable,
+  id: number,
+  availability: "all" | "listed",
+  rows: Array<{ campaignId: number; hidden: boolean }>
+): Promise<void> {
+  await db.execute("UPDATE dnd5e.spells SET availability = ? WHERE id = ?", [availability, id]);
+  await db.execute("DELETE FROM dnd5e.spell_campaigns WHERE spell_id = ?", [id]);
+  await insertSpellCampaigns(db, id, rows);
 }
 
 export interface SpellCasterDB {
