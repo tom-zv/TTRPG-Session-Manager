@@ -124,7 +124,7 @@ test("single-class hides multiclass clutter, multiclass previews proficiency and
     }),
   );
   openHost(initial.entity.templateId);
-  const form = within(await screen.findByRole("form", { name: "Edit build" }));
+  const form = within(await screen.findByRole("form", { name: "Build" }));
 
   // Single-class view hides starting-class and reorder clutter.
   expect(form.queryByRole("button", { name: /Starting class/i })).not.toBeInTheDocument();
@@ -205,7 +205,7 @@ test("an explicit legacy Arcana total survives editing another field until Deriv
     }),
   );
   openHost(canonical.entity.templateId);
-  const form = within(await screen.findByRole("form", { name: "Edit build" }));
+  const form = within(await screen.findByRole("form", { name: "Build" }));
   const skillsDisclosure = form.getByRole("button", { name: /Skill overrides/ });
   expect(skillsDisclosure).toHaveTextContent("1 active");
   await user.click(skillsDisclosure);
@@ -245,7 +245,7 @@ test("anchored origin pickers hide irrelevant filters, ability cards show live m
   );
 
   openHost(canonical.entity.templateId);
-  const form = within(await screen.findByRole("form", { name: "Edit build" }));
+  const form = within(await screen.findByRole("form", { name: "Build" }));
 
   // Background picker opens anchored without Level, Option family, Kind, or Parent filters.
   const backgroundTrigger = form.getByRole("button", { name: /Choose background/i });
@@ -333,7 +333,7 @@ test("failed save keeps the draft with Retry, toolbar Cancel uses inline confirm
   );
 
   openHost(nerisVoss.entity.templateId, { onBuildClose, leaveGuard, onBuildGuardedChange });
-  const form = within(await screen.findByRole("form", { name: "Edit build" }));
+  const form = within(await screen.findByRole("form", { name: "Build" }));
   expect(onBuildGuardedChange).toHaveBeenLastCalledWith(false);
 
   const notes = form.getByRole("textbox", { name: "Progression notes" });
@@ -393,7 +393,7 @@ test("an outside leave: a newer one replaces the waiting one, Discard closes and
     }),
   );
   openHost(nerisVoss.entity.templateId, { onBuildClose, leaveGuard });
-  const form = within(await screen.findByRole("form", { name: "Edit build" }));
+  const form = within(await screen.findByRole("form", { name: "Build" }));
   const notes = form.getByRole("textbox", { name: "Progression notes" });
   await user.type(notes, "Soon.");
 
@@ -445,7 +445,7 @@ test("uncommitted TagInput training text marks the build dirty and is included o
   );
 
   openHost(canonical.entity.templateId, { leaveGuard, onBuildGuardedChange });
-  const form = within(await screen.findByRole("form", { name: "Edit build" }));
+  const form = within(await screen.findByRole("form", { name: "Build" }));
   expect(form.getByRole("button", { name: "Close" })).toBeVisible();
   expect(form.getByRole("button", { name: "Save" })).toBeDisabled();
 
@@ -493,7 +493,7 @@ test("tabbing through untouched skill and save adjustment steppers keeps the bui
   );
 
   openHost(canonical.entity.templateId, { leaveGuard, onBuildGuardedChange });
-  const form = within(await screen.findByRole("form", { name: "Edit build" }));
+  const form = within(await screen.findByRole("form", { name: "Build" }));
 
   await user.click(form.getByRole("button", { name: /Skill overrides/ }));
   const acrobatics = within(form.getByRole("group", { name: "Acrobatics" }));
@@ -529,7 +529,7 @@ test("changed class levels say that maximum HP stays as saved, unless it was edi
   const path = `/api/dnd5e/entities/${nerisVoss.entity.templateId}/pc-sheet`;
   server.use(http.get(path, () => json(nerisVoss)));
   const { unmount } = openHost(nerisVoss.entity.templateId);
-  const form = within(await screen.findByRole("form", { name: "Edit build" }));
+  const form = within(await screen.findByRole("form", { name: "Build" }));
   expect(form.queryByText(hint)).not.toBeInTheDocument();
   const level = form.getByRole("textbox", { name: "Warlock level" });
   await user.clear(level);
@@ -548,7 +548,7 @@ test("changed class levels say that maximum HP stays as saved, unless it was edi
 
   server.use(http.get(path, () => json(boundNeris)));
   openHost(boundNeris.entity.templateId);
-  const bound = within(await screen.findByRole("form", { name: "Edit build" }));
+  const bound = within(await screen.findByRole("form", { name: "Build" }));
   const boundLevel = bound.getByRole("textbox", { name: "Warlock level" });
   await user.clear(boundLevel);
   await user.type(boundLevel, "3");
@@ -567,7 +567,7 @@ test("Basics and defenses save as stat-block fields, and only the edited ones ar
     }),
   );
   openHost(nerisVoss.entity.templateId);
-  const form = within(await screen.findByRole("form", { name: "Edit build" }));
+  const form = within(await screen.findByRole("form", { name: "Build" }));
   const maxHp = form.getByLabelText("Maximum HP");
   await user.clear(maxHp);
   await user.type(maxHp, "46");
@@ -597,7 +597,7 @@ test("a catalog class whose stored Hit Die differs from its option can be correc
   } });
   server.use(http.get(`/api/dnd5e/entities/${sheet.entity.templateId}/pc-sheet`, () => json(sheet)));
   openHost(sheet.entity.templateId);
-  const form = within(await screen.findByRole("form", { name: "Edit build" }));
+  const form = within(await screen.findByRole("form", { name: "Build" }));
 
   // The option says d8; the stored d10 (an old fallback or a hand pick) stays editable.
   expect(await form.findByRole("combobox", { name: "Warlock hit die" })).toHaveValue("10");
@@ -613,7 +613,7 @@ test("a catalog class whose Hit Die matches its option shows it read-only", asyn
   } });
   server.use(http.get(`/api/dnd5e/entities/${sheet.entity.templateId}/pc-sheet`, () => json(sheet)));
   openHost(sheet.entity.templateId);
-  const form = within(await screen.findByRole("form", { name: "Edit build" }));
+  const form = within(await screen.findByRole("form", { name: "Build" }));
   expect(await form.findByLabelText("Warlock hit die")).toHaveTextContent("d8");
   expect(form.queryByRole("combobox", { name: "Warlock hit die" })).not.toBeInTheDocument();
 });
@@ -631,7 +631,7 @@ test("clearing the Armor Class override sends a cleared override, so the sheet u
     }),
   );
   openHost(overridden.entity.templateId);
-  const form = within(await screen.findByRole("form", { name: "Edit build" }));
+  const form = within(await screen.findByRole("form", { name: "Build" }));
   const armorClass = form.getByLabelText("Armor Class");
   expect(armorClass).toHaveValue(17);
   await user.clear(armorClass);

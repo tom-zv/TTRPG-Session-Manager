@@ -31,7 +31,7 @@ const CLASS_FEATURE_KINDS: readonly PcCatalogOptionDetail["kind"][] = ["classFea
  * Adds a catalog option to the character as one build save (surfaces U9, design §6): the feature
  * itself, and the acquire plan's ticked lines (uses, spells, proficiencies, features it grants) with
  * their choices. Prerequisites are guidance only. A class, subclass, species or background is added
- * as text only: what it grants comes with it in Edit build.
+ * as text only: what it grants comes with it in Build.
  */
 export function AcquireOptionForm(props: AcquireOptionFormProps) {
   const catalog = usePcCatalogAdapter();
@@ -205,7 +205,7 @@ function TextOnlyAcquireForm({ detail, onDone, onCancel }: AcquireOptionFormProp
       <h4 className={styles.formHeading}>Add {detail.name}</h4>
       {isPcOriginKind(detail.kind) && (
         <p className={styles.muted}>
-          This adds the {CATALOG_KIND_LABELS[detail.kind].toLowerCase()}'s text only. To get what it grants, choose it in Edit build.
+          This adds the {CATALOG_KIND_LABELS[detail.kind].toLowerCase()}'s text only. To get what it grants, choose it in Build.
         </p>
       )}
       <ChoiceFields definitions={detail.choices} value={drafts} onChange={setDrafts} errors={errors} />

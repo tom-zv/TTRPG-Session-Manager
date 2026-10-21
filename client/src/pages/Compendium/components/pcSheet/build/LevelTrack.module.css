@@ -1,0 +1,47 @@
+.track {
+  min-width: 0;
+}
+
+.stops {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* On a phone the track is one strip that scrolls sideways; the page itself never does. */
+.track[data-layout="compact"] .stops {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity;
+  padding-block-end: var(--spacing-xs);
+}
+
+.stop {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  min-height: var(--control-h-sm);
+  padding: 0 var(--spacing-md);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-pill);
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+  scroll-snap-align: center;
+}
+
+.stop[aria-current="step"] {
+  border-color: var(--accent-primary);
+  color: var(--text-primary);
+  font-weight: var(--fw-semibold);
+}
+
+@media (pointer: coarse) {
+  .stop {
+    min-height: var(--control-h-lg);
+  }
+}

@@ -1,0 +1,339 @@
+import { useState } from "react";
+import { screen, waitFor, within } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
+import { beforeEach, describe, expect, test } from "vitest";
+import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
+import type { PcSheet } from "shared/DTO/pcSheets/types.js";
+import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
+import { PcCatalogAdapterContext } from "../catalogAdapter.js";
+import { RUNE_IDS, runeguard, runeguardCatalog, runeguardTamsin, runeSight, runeWard, runicSurge } from "../testSupport/acquireFixtures.js";
+import { createFakeCatalog } from "../testSupport/catalogFixtures.js";
+import { boundNeris, gmContext, NERIS_IDS, reprojectSheet, withGrantedLevel } from "../testSupport/fixtures.js";
+import { renderSheet, saveLocally } from "../testSupport/renderSheet.js";
+import { BuildChip } from "./BuildChip.js";
+import { BuildView } from "./BuildView.js";
+
+beforeEach(() => {
+  installLayoutApis();
+  installMatchMedia(1280);
+});
+
+// A stop keeps its answers per character across views, so every test gets a character of its own.
+let nextId = 900;
+const own = (sheet: PcSheet): PcSheet => reprojectSheet(sheet, { entity: { ...sheet.entity, templateId: ++nextId } });
+/** Tamsin, Runeguard 3, with level 4 granted. */
+const ready = () => own(withGrantedLevel(runeguardTamsin, 4));
+
+const stonebound: PcCatalogOptionDetail = {
+  id: RUNE_IDS.stonebound, kind: "subclass", name: "Stonebound", source: "IRONVALE", origin: "homebrew", level: 3, revision: 1,
+  parent: { id: runeguard.id, kind: "class", name: runeguard.name, source: runeguard.source, origin: runeguard.origin },
+  sections: [{ text: "Wardens bound to the mountain." }], metadata: {}, choices: [], references: [],
+};
+/** The Runeguard catalog with a subclass whose row says level 3, and the class's own entry level if given. */
+const withSubclass = (subclassEntryLevel?: number): PcCatalogOptionDetail[] => [
+  { ...runeguard, metadata: { ...runeguard.metadata, ...(subclassEntryLevel !== undefined ? { subclassEntryLevel } : {}) } },
+  runeSight, runeWard, runicSurge, stonebound,
+];
+
+/** A browser's part: Build opens from its menu item or the chip, and closes from the view. */
+function BuildHost() {
+  const [open, setOpen] = useState(false);
+  if (open) return <BuildView onClose={() => setOpen(false)} layout="wide" />;
+  return <><button type="button" onClick={() => setOpen(true)}>Build</button><BuildChip onOpen={() => setOpen(true)} /></>;
+}
+
+function renderBuild(options: Partial<Parameters<typeof renderSheet>[1]> = {}, catalogOptions: PcCatalogOptionDetail[] | null = runeguardCatalog()) {
+  const catalog = createFakeCatalog({ options: catalogOptions ?? [] });
+  const ui = catalogOptions ? <PcCatalogAdapterContext.Provider value={catalog.adapter}><BuildHost /></PcCatalogAdapterContext.Provider> : <BuildHost />;
+  return { ...renderSheet(ui, { sheet: ready(), ...options }), catalog };
+}
+
+type User = ReturnType<typeof userEvent.setup>;
+
+async function openStop(user: User, level = 4) {
+  await user.click(screen.getByRole("button", { name: "Level up" }));
+  return within(await screen.findByRole("form", { name: `Level ${level}` }));
+}
+
+const record = (level: number, hp?: { method: "max" | "average" | "roll" | "manual"; value: number }) =>
+  ({ level, classId: RUNE_IDS.classId, ...(hp ? { hp } : {}) });
+
+describe("the Level stop takes a level as the dialog did", () => {
+  test("level 3 → 4 sends only the new level's keys, the level, the hit points and the level's record", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderBuild();
+    const stop = await openStop(user);
+
+    const plan = within(stop.getByRole("region", { name: "What Runeguard adds" }));
+    expect(plan.getByRole("checkbox", { name: /Runic Surge/ })).toBeChecked();
+    // Held lines read as held, fold away under "Already has" and cannot be sent again.
+    const held = plan.getByText("Already has (8)").closest("details");
+    expect(held).not.toHaveAttribute("open");
+    expect(plan.getByRole("checkbox", { name: /Rune Ward/ }).closest("details")).toBe(held);
+    expect(plan.getByRole("checkbox", { name: /Runic Surge/ }).closest("details")).toBeNull();
+    expect(plan.getByRole("checkbox", { name: /Rune Ward/ })).toBeDisabled();
+    expect(plan.getByRole("checkbox", { name: /Rune Charges/ })).toBeDisabled();
+    expect(plan.getByRole("checkbox", { name: /Hit Die d12/ })).toBeDisabled();
+    expect(stop.getByText(/Maximum HP 7 → 15/)).toBeVisible();
+
+    await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
+    // The granted level is taken: nothing more is available, so the stop goes.
+    await waitFor(() => expect(screen.queryByRole("form", { name: /^Level / })).not.toBeInTheDocument());
+
+    expect(recorder.saves).toHaveLength(1);
+    const [save] = recorder.saves;
+    expect(save.expectedRevision).toBe(5);
+    expect(save.build.classes).toMatchObject([{ id: RUNE_IDS.classId, level: 4, hitDie: 12 }]);
+    expect(save.build.levels).toEqual([record(4, { method: "average", value: 7 })]);
+    expect(save.entity).toEqual({ hp: 15 });
+    expect(save.acquire).toEqual([
+      { optionId: RUNE_IDS.runeguard, classId: RUNE_IDS.classId, keys: [`${RUNE_IDS.runeguard}:feature:${RUNE_IDS.runicSurge}`] },
+    ]);
+  });
+
+  test("a class the GM hid since the sheet loaded says it is no longer available and still levels up", async () => {
+    const user = userEvent.setup();
+    const { recorder, catalog } = renderBuild();
+    // The host reads a hidden option as "not found", never as an error.
+    catalog.update(rows => rows.map(row => (row.id === RUNE_IDS.runeguard ? { ...row, placement: { campaignId: 1, hidden: true } } : row)));
+    const stop = await openStop(user);
+
+    expect(await stop.findByText(/No longer available: Runeguard was hidden or removed/)).toBeVisible();
+    const confirm = stop.getByRole("button", { name: "Confirm Level 4" });
+    expect(confirm).toBeEnabled();
+    await user.click(confirm);
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].build.classes[0].level).toBe(4);
+    expect(recorder.saves[0].build.levels).toEqual([record(4, { method: "average", value: 7 })]);
+    expect(recorder.saves[0].acquire).toBeUndefined();
+  });
+
+  test("a level that adds nothing says so", async () => {
+    const user = userEvent.setup();
+    renderBuild({}, [{ ...runeguard, references: runeguard.references.filter(entry => entry.level !== 4) }, runeSight, runeWard, runicSurge]);
+    const stop = await openStop(user);
+    expect(within(stop.getByRole("region", { name: "This adds" })).getByText("Nothing new.")).toBeVisible();
+  });
+
+  test("unticking a new line leaves its key out", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderBuild();
+    const stop = await openStop(user);
+    await user.click(stop.getByRole("checkbox", { name: /Runic Surge/ }));
+    await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].acquire).toBeUndefined();
+    expect(recorder.saves[0].build.classes[0].level).toBe(4);
+    expect(recorder.saves[0].build.levels).toEqual([record(4, { method: "average", value: 7 })]);
+  });
+
+  test("a conflict keeps the answers, and the next Confirm sends them against the current build", async () => {
+    const user = userEvent.setup();
+    let first = true;
+    const { recorder } = renderBuild({
+      saveBuild: (change, current) => {
+        if (!first) return saveLocally(current, change);
+        first = false;
+        return { kind: "conflict", sheet: reprojectSheet(current, { revisions: { ...current.revisions, build: 6 } }), reason: "The character has changed." };
+      },
+    }, withSubclass(4));
+    const stop = await openStop(user);
+    await user.click(stop.getByRole("button", { name: "Choose…" }));
+    const picker = within(await screen.findByRole("dialog", { name: "Choose Runeguard subclass" }));
+    await user.click(await picker.findByRole("option", { name: /^Stonebound\b/ }));
+    await user.click(await picker.findByRole("button", { name: "Select Stonebound" }));
+    await user.click(stop.getByRole("radio", { name: "Roll" }));
+    await user.type(stop.getByRole("spinbutton", { name: "Hit points rolled on a d12" }), "11");
+    await user.click(stop.getByRole("checkbox", { name: /Runic Surge/ }));
+    await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
+
+    expect(await stop.findByText(/changed elsewhere/i)).toBeVisible();
+    expect(within(stop.getByRole("group", { name: "Subclass" })).getByText("Stonebound")).toBeVisible();
+    expect(stop.getByRole("spinbutton", { name: "Hit points rolled on a d12" })).toHaveValue(11);
+    expect(stop.getByRole("checkbox", { name: /Runic Surge/ })).not.toBeChecked();
+
+    await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(2));
+    expect(recorder.saves[1]).toMatchObject({ expectedRevision: 6, entity: { hp: 19 } });
+    expect(recorder.saves[1].build.classes[0].subclass).toMatchObject({ name: "Stonebound", catalogId: RUNE_IDS.stonebound });
+    expect(recorder.saves[1].build.levels).toEqual([record(4, { method: "manual", value: 11 })]);
+  });
+
+  test("a custom class with a d20 Hit Die is added at level 1 with that die, and the record names it", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderBuild();
+    const stop = await openStop(user);
+    await user.click(stop.getByRole("button", { name: "Add a class…" }));
+    const picker = within(await screen.findByRole("dialog", { name: "Add a class" }));
+    await user.type(picker.getByRole("combobox", { name: "Search options" }), "Gloomblade");
+    await user.click(picker.getByRole("button", { name: "Custom: “Gloomblade”" }));
+
+    await user.selectOptions(stop.getByRole("combobox", { name: "Hit Die" }), "20");
+    await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    const { build, entity } = recorder.saves[0];
+    expect(build.classes[1]).toMatchObject({ origin: { name: "Gloomblade" }, level: 1, hitDie: 20, rules: {} });
+    expect(build.levels).toEqual([{ level: 4, classId: build.classes[1].id, hp: { method: "average", value: 11 } }]);
+    // d20 average 11 + CON 1.
+    expect(entity).toEqual({ hp: 19 });
+  });
+
+  test("after a save whose answer was lost, levelling again needs a confirmation", async () => {
+    const user = userEvent.setup();
+    renderBuild({
+      sheet: own(withGrantedLevel(runeguardTamsin, 6)),
+      saveBuild: (change, current) => ({
+        kind: "conflict", reason: "The character has changed.",
+        sheet: reprojectSheet(current, { build: change.build, revisions: { ...current.revisions, build: current.revisions.build + 1 } }),
+      }),
+    });
+    const stop = await openStop(user);
+    await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
+    expect(await stop.findByText(/already level 4/)).toBeVisible();
+    expect(stop.getByRole("button", { name: "Confirm Level 5" })).toBeDisabled();
+    await user.click(stop.getByRole("button", { name: "Level up again" }));
+    expect(stop.getByRole("button", { name: "Confirm Level 5" })).toBeEnabled();
+
+    // A second lost answer is caught as well.
+    await user.click(stop.getByRole("button", { name: "Confirm Level 5" }));
+    expect(await stop.findByText(/already level 5/)).toBeVisible();
+    expect(stop.getByRole("button", { name: "Confirm Level 6" })).toBeDisabled();
+  });
+});
+
+describe("who may take a level, and when", () => {
+  test("without a grant there is no chip and Build has no Level stop; with one, the chip opens Build on it", async () => {
+    const user = userEvent.setup();
+    const { unmount } = renderBuild({ sheet: own(runeguardTamsin) });
+    expect(screen.queryByRole("button", { name: /Level up/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Build" }));
+    expect(await screen.findByRole("navigation", { name: "Build track" })).toHaveTextContent("Levels 1–3 (built before level tracking)");
+    expect(screen.queryByRole("form", { name: /^Level / })).not.toBeInTheDocument();
+    expect(screen.getByText("The GM grants level 4.")).toBeVisible();
+    unmount();
+
+    renderBuild();
+    expect(screen.getByRole("button", { name: "Level up" })).toBeVisible();
+    await openStop(user);
+    expect(within(screen.getByRole("navigation", { name: "Build track" })).getByText("Level 4")).toHaveAttribute("aria-current", "step");
+  });
+
+  test("a viewer who cannot edit the build sees no chip and no Confirm", async () => {
+    const user = userEvent.setup();
+    const sheet = ready();
+    renderBuild({ sheet: reprojectSheet(sheet, { context: { ...sheet.context, capabilities: { ...sheet.context.capabilities, editBuild: false } } }) });
+    expect(screen.queryByRole("button", { name: /Level up/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Build" }));
+    expect(await screen.findByText(/Level 4 is available\. Only someone who can edit this build can take it\./)).toBeVisible();
+    expect(screen.queryByRole("button", { name: /^Confirm Level/ })).not.toBeInTheDocument();
+  });
+
+  test("a GM grants the next level from Build, and the Level stop opens; a player has no such button", async () => {
+    const user = userEvent.setup();
+    const gmSheet = own(reprojectSheet(runeguardTamsin, { context: gmContext() }));
+    const { recorder, unmount } = renderBuild({ sheet: gmSheet, role: "gm" });
+    await user.click(screen.getByRole("button", { name: "Build" }));
+    await user.click(await screen.findByRole("button", { name: "Grant level 4" }));
+    expect(await screen.findByRole("form", { name: "Level 4" })).toBeVisible();
+    expect(recorder.runs).toEqual([{ kind: "grantLevel", level: 4, expected: { play: gmSheet.revisions.play } }]);
+    expect(screen.queryByRole("button", { name: /^Grant level/ })).not.toBeInTheDocument();
+    unmount();
+
+    renderBuild({ sheet: own(runeguardTamsin) });
+    await user.click(screen.getByRole("button", { name: "Build" }));
+    await screen.findByRole("navigation", { name: "Build track" });
+    expect(screen.queryByRole("button", { name: /^Grant level/ })).not.toBeInTheDocument();
+  });
+
+  test("in a live encounter the stop leaves hit points to the encounter: no entity hit points, no hit points in the record", async () => {
+    const user = userEvent.setup();
+    // Neris: Wizard 4 / Warlock 2 by XP, with level 7 granted.
+    const { recorder } = renderBuild({ sheet: own(withGrantedLevel(boundNeris, 7)) }, null);
+    const stop = await openStop(user, 7);
+    await user.click(stop.getByRole("radio", { name: /Wizard 4 → 5/ }));
+    expect(within(stop.getByRole("region", { name: "Hit points" })).getByText(/The encounter controls hit points/)).toBeVisible();
+    await user.click(stop.getByRole("button", { name: "Confirm Level 7" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].entity).toBeUndefined();
+    expect(recorder.saves[0].build.levels).toEqual([{ level: 7, classId: NERIS_IDS.wizard }]);
+  });
+});
+
+describe("the subclass decision", () => {
+  test("the class's own subclass level decides, not the lowest subclass row", async () => {
+    const user = userEvent.setup();
+    renderBuild({}, withSubclass(5));
+    const stop = await openStop(user);
+    await stop.findByRole("region", { name: "What Runeguard adds" });
+    expect(stop.queryByRole("group", { name: "Subclass" })).not.toBeInTheDocument();
+  });
+
+  test("without the class's datum the lowest subclass row decides; Skip for now leaves it out of the save", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderBuild({}, withSubclass());
+    const stop = await openStop(user);
+    const subclass = within(await stop.findByRole("group", { name: "Subclass" }));
+    await user.click(subclass.getByRole("button", { name: "Skip for now" }));
+    expect(subclass.getByText("Skipped for now")).toBeVisible();
+    await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].build.classes[0].subclass).toBeUndefined();
+  });
+});
+
+describe("Build's two save models", () => {
+  test("an unsaved Details change disables Confirm and says why; after Save it is enabled", async () => {
+    const user = userEvent.setup();
+    renderBuild();
+    const stop = await openStop(user);
+    const details = within(screen.getByRole("form", { name: "Build" }));
+    await user.type(details.getByRole("textbox", { name: "Progression notes" }), "Training soon.");
+    const confirm = stop.getByRole("button", { name: "Confirm Level 4" });
+    expect(confirm).toBeDisabled();
+    expect(confirm).toHaveAccessibleDescription("Save or discard your changes under Details first.");
+
+    await user.click(details.getByRole("button", { name: "Save" }));
+    expect(await details.findByText("Build saved.")).toBeVisible();
+    expect(stop.getByRole("button", { name: "Confirm Level 4" })).toBeEnabled();
+  });
+
+  test("a Details save on a build with level records, origin scores and off-path notes sends them unchanged", async () => {
+    const user = userEvent.setup();
+    const levels = [record(2, { method: "average", value: 7 }), record(3)];
+    const originScores = { method: "pointBuy" as const, base: { str: 8, dex: 12, con: 13, int: 15, wis: 10, cha: 10 } };
+    const offPath = [{ decision: "level:3:hp", kind: "typedValue" as const, label: "Typed hit points" }];
+    const sheet = own(reprojectSheet(runeguardTamsin, { build: { ...runeguardTamsin.build, levels, originScores, offPath } }));
+    const { recorder } = renderBuild({ sheet });
+    await user.click(screen.getByRole("button", { name: "Build" }));
+    const details = within(await screen.findByRole("form", { name: "Build" }));
+    await user.type(details.getByRole("textbox", { name: "Progression notes" }), "Training soon.");
+    await user.click(details.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].build).toMatchObject({ levels, originScores, offPath });
+  });
+});
+
+test("a stop's answers survive closing Build; after Confirm the next stop starts fresh", async () => {
+  const user = userEvent.setup();
+  renderBuild({ sheet: own(withGrantedLevel(runeguardTamsin, 5)) }, withSubclass(4));
+  let stop = await openStop(user);
+  await user.click(stop.getByRole("button", { name: "Choose…" }));
+  const picker = within(await screen.findByRole("dialog", { name: "Choose Runeguard subclass" }));
+  await user.click(await picker.findByRole("option", { name: /^Stonebound\b/ }));
+  await user.click(await picker.findByRole("button", { name: "Select Stonebound" }));
+  await user.click(stop.getByRole("radio", { name: "Roll" }));
+  await user.type(stop.getByRole("spinbutton", { name: "Hit points rolled on a d12" }), "9");
+
+  await user.click(screen.getByRole("button", { name: "Back to sheet" }));
+  expect(screen.queryByRole("form", { name: "Level 4" })).not.toBeInTheDocument();
+  stop = await openStop(user);
+  expect(within(stop.getByRole("group", { name: "Subclass" })).getByText("Stonebound")).toBeVisible();
+  expect(stop.getByRole("spinbutton", { name: "Hit points rolled on a d12" })).toHaveValue(9);
+
+  await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
+  await screen.findByRole("form", { name: "Level 5" });
+  await user.click(screen.getByRole("button", { name: "Back to sheet" }));
+  stop = await openStop(user, 5);
+  expect(stop.getByRole("radio", { name: /^Average/ })).toBeChecked();
+  expect(stop.queryByRole("spinbutton")).not.toBeInTheDocument();
+});

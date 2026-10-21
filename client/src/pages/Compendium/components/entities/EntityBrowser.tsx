@@ -554,7 +554,7 @@ const EntityDetail: React.FC<EntityDetailProps> = ({
       items={[
         // A PC sheet edits its build. Without a campaign there is no PC sheet, so a PC keeps the stat-block editor.
         ...(isPc && scope.viewer.campaignId !== null
-          ? (onBuildOpen ? [{ label: "Edit build", icon: <MdEdit />, onSelect: onBuildOpen }] : [])
+          ? (onBuildOpen ? [{ label: "Build", icon: <MdEdit />, onSelect: onBuildOpen }] : [])
           : [{ label: "Edit", icon: <MdEdit />, onSelect: () => onEdit({ target: entity.templateId, from: null }) }]),
         { label: "Duplicate", icon: <MdContentCopy />, onSelect: () => onEdit({ target: "new", from: entity.templateId }) },
         ...shared.reset,
@@ -581,6 +581,7 @@ const EntityDetail: React.FC<EntityDetailProps> = ({
         entityId={entity.templateId}
         viewerRole="gm"
         eligible={canAuthor}
+        onBuildOpen={onBuildOpen}
         onBuildClose={onBuildClose}
         onBuildSetup={onBuildSetup ? onBuildOpen : undefined}
         {...sheetNavigation}

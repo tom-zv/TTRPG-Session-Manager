@@ -22,8 +22,8 @@ import { PcSheetFrame } from "../PcSheetFrame.js";
 import { CatalogSpellPreviews } from "../play/SpellActionPreview.js";
 import { SpellsTab } from "../spells/SpellsTab.js";
 import { usePcSheetLayout } from "../usePcSheetLayout.js";
-import { LevelUpButton } from "./LevelUpDialog.js";
-import { PcBuildEditor } from "./PcBuildEditor.js";
+import { BuildChip } from "../build/BuildChip.js";
+import { BuildView } from "../build/BuildView.js";
 import { useCompendiumPcCatalog } from "./compendiumBindings.js";
 import styles from "./PcSheetHost.module.css";
 
@@ -44,6 +44,9 @@ type PcSheetHostProps = PcSheetNavigation & {
   notice?: ReactNode;
   inParty?: boolean;
   eligible?: boolean;
+  /** Opens Build; the header chip uses it. Without it the sheet shows no chip. */
+  onBuildOpen?: () => void;
+  /** Set while Build is open: the host shows Build instead of the sheet. */
   onBuildClose?: () => void;
   onBuildSetup?: () => void;
   flush?: boolean;
@@ -105,7 +108,7 @@ function useSheetWatch({ scope, entityId, viewerRole, eligible = true }: Pick<Pc
 export function PcSheetHost(props: PcSheetHostProps) {
   const {
     scope, entityId, viewerRole, tab, feature, onTabChange, headerAction, notice, inParty, leaveGuard,
-    onBuildGuardedChange, eligible = true, onBuildClose, onBuildSetup, flush = false,
+    onBuildGuardedChange, eligible = true, onBuildOpen, onBuildClose, onBuildSetup, flush = false,
   } = props;
   const query = usePcSheet(scope.viewer, entityId, { enabled: eligible });
   const saveInventory = useSaveInventory(entityId);
@@ -149,7 +152,7 @@ export function PcSheetHost(props: PcSheetHostProps) {
         <div hidden={!visible} className={isFlush ? styles.hostFlushInner : undefined}>
           <PcCatalogAdapterContext.Provider value={catalog}>
             <PcSheetAdapterContext.Provider value={adapter}>
-              {onBuildClose ? <>{watchNotice}<PcBuildEditor onClose={onBuildClose} leaveGuard={leaveGuard} onGuardedChange={onBuildGuardedChange} /></> : (
+              {onBuildClose ? <>{watchNotice}<BuildView onClose={onBuildClose} leaveGuard={leaveGuard} onGuardedChange={onBuildGuardedChange} layout={layout} /></> : (
                 <CatalogSpellPreviews>
                   <PcSheetFrame
                     layout={layout}
@@ -159,7 +162,7 @@ export function PcSheetHost(props: PcSheetHostProps) {
                       setSpellFocus(next === "spells" && focus && "spellKey" in focus ? focus : undefined);
                       onTabChange(next, focus);
                     }}
-                    headerAction={<>{inParty && <Badge tone="success">Party</Badge>}<LevelUpButton />{headerAction}</>}
+                    headerAction={<>{inParty && <Badge tone="success">Party</Badge>}<BuildChip onOpen={onBuildOpen} />{headerAction}</>}
                     notice={<>
                       {notice}
                       {onBuildSetup && <Button size="sm" disabled={!adapter.context.capabilities.editBuild} onClick={onBuildSetup}>Set up class, species and background</Button>}

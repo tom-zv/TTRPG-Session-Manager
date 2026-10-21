@@ -24,6 +24,10 @@ export const persistentContext = (patch: Partial<PcSheetContext["capabilities"]>
 /** A viewer who may read but not change anything. */
 export const readOnlyContext = (): PcSheetContext => persistentContext({ editBuild: false, commands: [] });
 
+/** A GM's context: every player command, and granting levels (`contextFor` gives `grantLevel` to a GM only). */
+export const gmContext = (patch: Partial<PcSheetContext["capabilities"]> = {}): PcSheetContext =>
+  persistentContext({ commands: [...ALL_PC_COMMANDS, "grantLevel"], ...patch });
+
 /** Rebuilds a sheet from its stored parts, e.g. after a test changes the build or play state. */
 export function reprojectSheet(sheet: PcSheet, patch: Partial<Omit<PcSheetInput, "entity">> & { entity?: DnD5eEntityDetails } = {}): PcSheet {
   return projectPcSheet({
@@ -37,6 +41,10 @@ export function reprojectSheet(sheet: PcSheet, patch: Partial<Omit<PcSheetInput,
     ...patch,
   });
 }
+
+/** The sheet with levels granted up to `level`: a level is available when it is above the total. */
+export const withGrantedLevel = (sheet: PcSheet, level: number): PcSheet =>
+  reprojectSheet(sheet, { play: { ...sheet.play, grantedLevel: level } });
 
 const classId = (value: string) => value as PcClassId;
 const featureId = (value: string) => value as PcFeatureId;

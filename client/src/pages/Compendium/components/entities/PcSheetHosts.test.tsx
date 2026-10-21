@@ -68,7 +68,7 @@ test("the GM gets a PC sheet that edits the build, and keeps a stat block for NP
   renderCompendium(url, true);
   expect(await within(within(await sheet()).getByRole("region", { name: "Actions" })).findByRole("button", { name: "Restore one Magical Cunning use (pip 1)" })).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Actions for Neris Voss" }));
-  expect(screen.getByRole("menuitem", { name: "Edit build" })).toBeVisible();
+  expect(screen.getByRole("menuitem", { name: "Build" })).toBeVisible();
   expect(screen.queryByRole("menuitem", { name: /^Edit$|stat block/ })).not.toBeInTheDocument();
   expect(screen.getByRole("menuitem", { name: "Hide from players in this campaign" })).toBeVisible();
   await go(`/compendium?entity=${npc.templateId}`);
@@ -89,7 +89,7 @@ test("Browse uses the reference reader and an explicit private link switches dir
   expect(screen.getByRole("button", { name: "My characters" })).toHaveAttribute("aria-pressed", "true");
   expect(screen.getByRole("tab", { name: "Play" })).toHaveAttribute("aria-selected", "true");
   await userEvent.click(screen.getByRole("button", { name: "Actions for Neris Voss" }));
-  expect(screen.getByRole("menuitem", { name: "Edit build" })).toBeVisible();
+  expect(screen.getByRole("menuitem", { name: "Build" })).toBeVisible();
   expect(screen.queryByRole("menuitem", { name: /hide/i })).not.toBeInTheDocument();
   expect(reads).toContain(pcId);
 });
@@ -197,7 +197,7 @@ test("10-R1: Back or a link that leaves a dirty build asks first; declining keep
   await go(url);
   expect(await sheet()).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Actions for Neris Voss" }));
-  await user.click(screen.getByRole("menuitem", { name: "Edit build" }));
+  await user.click(screen.getByRole("menuitem", { name: "Build" }));
   const notes = await screen.findByRole("textbox", { name: "Progression notes" });
   // The split pane cancels the press that would focus it; focus it directly.
   act(() => notes.focus());
@@ -221,7 +221,7 @@ test("10-R1: Back or a link that leaves a dirty build asks first; declining keep
   await user.click(question().getByRole("button", { name: "Discard changes" }));
   expect(await sheet("Old Bram")).toBeVisible();
   expect(currentUrl()).toBe(`/compendium?entity=${legacyPc.entity.templateId}`);
-  expect(screen.queryByRole("form", { name: "Edit build" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("form", { name: "Build" })).not.toBeInTheDocument();
   expect(confirm).not.toHaveBeenCalled();
   confirm.mockRestore();
 });
@@ -262,7 +262,7 @@ describe("leaving a build editor with unsaved changes", () => {
 
   const bramUrl = `/compendium?entity=${legacyPc.entity.templateId}`;
   const notes = () => screen.getByRole("textbox", { name: "Progression notes" });
-  const editor = () => screen.queryByRole("form", { name: "Edit build" });
+  const editor = () => screen.queryByRole("form", { name: "Build" });
   const row = (name: string) => screen.getByRole("option", { name: new RegExp(`^${name}`) });
   // In the split pane jsdom presses land on the separator: press rows with their mousedown.
   const press = (element: HTMLElement) => act(() => void fireEvent.mouseDown(element));
@@ -271,7 +271,7 @@ describe("leaving a build editor with unsaved changes", () => {
   /** Opens Neris Voss's build from her sheet's actions and, unless `clean`, types an unsaved note. */
   async function openBuild(user: ReturnType<typeof userEvent.setup>, { clean = false } = {}) {
     await user.click(screen.getByRole("button", { name: "Actions for Neris Voss" }));
-    await user.click(screen.getByRole("menuitem", { name: "Edit build" }));
+    await user.click(screen.getByRole("menuitem", { name: "Build" }));
     const box = await screen.findByRole("textbox", { name: "Progression notes" });
     if (clean) return;
     // The split pane cancels the press that would focus it; focus it directly.

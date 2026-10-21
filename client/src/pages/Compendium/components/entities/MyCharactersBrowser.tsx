@@ -43,7 +43,7 @@ type MyCharactersBrowserProps = {
  * party. A player usually has one, so the browser centres on it: the column shows that character
  * (with a switcher only when there are several), the reader its sheet. Without one, the column is the
  * short form that creates it, an on-ramp to the sheet. After that the player adds features, spells
- * and gear in place on the sheet and changes everything else in the build editor.
+ * and gear in place on the sheet and changes everything else in Build.
  *
  * Lists, sheets and inventories come only from the My Characters reads for this campaign; a direct
  * link to anything else, including their character in another campaign's party, shows the
@@ -309,11 +309,12 @@ const MyCharacterDetail: React.FC<{
       scope={scope}
       entityId={selectedId}
       viewerRole="owner"
+      onBuildOpen={onBuildOpen}
       onBuildClose={onBuildClose}
       flush={flush}
       {...sheetNavigation}
       headerAction={<ActionMenu label={`Actions for ${character.name}`} items={[
-        { label: "Edit build", icon: <MdEdit />, onSelect: onBuildOpen },
+        { label: "Build", icon: <MdEdit />, onSelect: onBuildOpen },
       ]} />}
     />
   );

@@ -1,18 +1,21 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import type { PcBuild, PcBuildSave, PcClass, PcClassId, PcOrigin, PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcBuildSave, PcClass, PcClassId, PcLevelRecord, PcOrigin } from "shared/DTO/pcSheets/types.js";
 import { PC_HIT_DICE } from "shared/domain/encounters/dnd5e/pcClassRules.js";
+import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { PC_LIMITS, validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import { PLAYER_CHARACTER_LIMITS } from "shared/domain/encounters/dnd5e/playerCharacter.js";
 import { Button } from "src/components/Button/Button.js";
 import { isBound, usePcSheetAdapter } from "../adapter.js";
-import { usePcCatalogAdapter } from "../catalogAdapter.js";
+import { usePcCatalogAdapter, type PcCatalogDetails } from "../catalogAdapter.js";
+import { subclassLevel as subclassArrives } from "../../options/editor/classTableModel.js";
 import { CommandNote } from "../CommandNote.js";
 import {
   changedAcquisitions, characterLevelOf, keepRules, lostRules, NO_ANSWERS, refusedLines, type AcquireAnswers,
 } from "../features/acquireDraft.js";
 import { AcquirePlanList } from "../features/AcquirePlanList.js";
+import type { ChoiceDraft } from "../features/ChoiceFields.js";
 import { catalogOrigin, newLocalId } from "../features/buildChanges.js";
 import { PcOptionPicker } from "../features/PcOptionPicker.js";
 import { useAcquirePreview } from "../features/useAcquirePreview.js";
@@ -32,6 +35,8 @@ export type LevelUpState = {
   hitPoints: { method: "average" | "roll" | "manual"; value: string };
   /** The character level the level-up started from. "Level up again" moves it to the current level. */
   startLevel: number;
+  /** The subclass decision was skipped for now: it stays open and is left out of the save. */
+  skipSubclass?: boolean;
 };
 
 export const initialLevelUp = (build: PcBuild): LevelUpState => ({
@@ -42,6 +47,9 @@ export const initialLevelUp = (build: PcBuild): LevelUpState => ({
 });
 
 const modifier = (score: number) => Math.floor((score - 10) / 2);
+const noDetails = (): PcCatalogDetails => ({ options: new Map(), failed: new Set(), loading: false, refresh: () => {} });
+const answered = (draft: ChoiceDraft | undefined) =>
+  draft !== undefined && (draft.picks.length > 0 || draft.distribution !== undefined || Boolean(draft.text?.trim()));
 const average = (faces: number) => Math.floor(faces / 2) + 1;
 
 /** The build one level up, with what the state chose. */
@@ -63,15 +71,20 @@ type LevelUpBodyProps = {
   state: LevelUpState;
   onState: (state: LevelUpState) => void;
   onDone: () => void;
+  /** Drops the answers; the stop starts again. */
   onCancel: () => void;
+  /** Why Confirm cannot be pressed now (another draft holds the build), shown beside it. */
+  blocked?: string;
+  /** Whether this stop's save is in flight, for the host's other save and its leave guard. */
+  onPendingChange?: (pending: boolean) => void;
 };
 
 /**
- * One level for the character (design §2 step 7): the class that gains it (or a new one), a subclass at
+ * One level for the character (design §2 step 7, §4.1): the class that gains it (or a new one), a subclass at
  * its entry level, what the class, its subclass and the character's other options add at the new level
- * with their choices, and the hit points. Confirming sends one build save. Not tied to a dialog.
+ * with their choices, and the hit points. Confirming sends one build save with the level's record.
  */
-export function LevelUpBody({ state, onState, onDone, onCancel }: LevelUpBodyProps) {
+export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendingChange }: LevelUpBodyProps) {
   const adapter = usePcSheetAdapter();
   const { sheet, context } = adapter;
   const catalog = usePcCatalogAdapter();
@@ -81,6 +94,11 @@ export function LevelUpBody({ state, onState, onDone, onCancel }: LevelUpBodyPro
   const [refused, setRefused] = useState<{ lines: Record<string, string>; other: string[] }>({ lines: {}, other: [] });
   const [issues, setIssues] = useState<string[]>([]);
   const set = (patch: Partial<LevelUpState>) => onState({ ...state, ...patch });
+  const blockedId = useId();
+  useEffect(() => {
+    onPendingChange?.(command.pending);
+  }, [command.pending, onPendingChange]);
+  useEffect(() => () => onPendingChange?.(false), [onPendingChange]);
 
   const previous = sheet.build;
   const level = characterLevelOf(previous);
@@ -93,13 +111,18 @@ export function LevelUpBody({ state, onState, onDone, onCancel }: LevelUpBodyPro
   const lost = items.length > 0 ? lostRules(sheet.entity, previous, preview.build) : [];
   const kept = lost.filter(rule => state.answers.ticks[`keep:${rule.label}`]);
 
-  // A subclass is offered once the class reaches the level its subclasses start at.
+  // A subclass is offered once the class reaches the level its subclasses start at: the class says so
+  // (a progression row that grants it, or its entry level); otherwise the lowest level among its subclasses.
   const parentId = chosen?.subclass === undefined ? chosen?.origin.catalogId : undefined;
-  const subclasses = catalog?.useSearch({ kind: "subclass", parentId, limit: 100 }, { enabled: parentId !== undefined });
-  const subclassLevel = subclasses?.data?.rows.reduce<number | undefined>((low, row) =>
+  const classDetail = (catalog?.useDetails ?? noDetails)(parentId === undefined ? [] : [parentId]).options.get(parentId ?? -1);
+  const declared = classDetail && subclassArrives(classDetail.references, classDetail.metadata.subclassEntryLevel);
+  const subclasses = catalog?.useSearch({ kind: "subclass", parentId, limit: 100 }, { enabled: parentId !== undefined && declared === undefined });
+  const lowestRow = subclasses?.data?.rows.reduce<number | undefined>((low, row) =>
     row.level === undefined ? low : Math.min(low ?? row.level, row.level), undefined);
+  const subclassAt = declared ?? lowestRow;
   const offersSubclass = chosen !== undefined && chosen.subclass === undefined
-    && (parentId === undefined || (subclassLevel !== undefined && chosen.level + 1 >= subclassLevel));
+    && (parentId === undefined || (subclassAt !== undefined && chosen.level + 1 >= subclassAt));
+  const openChoices = preview.nodes.flatMap(node => node.choices.map(choice => ({ node, choice })));
 
   const faces = nextEntry?.hitDie;
   const conBefore = modifier(sheet.entity.abilityScores.con);
@@ -109,17 +132,23 @@ export function LevelUpBody({ state, onState, onDone, onCancel }: LevelUpBodyPro
   const gained = validRoll ? Math.max(1, rolled + conAfter) + (conAfter - conBefore) * level : undefined;
   const bound = isBound(context);
   const movedOn = level > state.startLevel;
+  const newLevel = pcTotalLevel(previous) + 1;
 
   const submit = async () => {
-    if (!ready || preview.loading || command.locked) return;
+    if (!ready || preview.loading || command.locked || blocked) return;
     const problems = [
       ...(preview.invalid ? ["Finish or clear the half-answered choices."] : []),
       ...(nextEntry && state.newClass && state.newClass.hitDie === undefined ? [`Choose a Hit Die for ${nextEntry.origin.name}.`] : []),
       ...(!bound && gained === undefined ? [faces ? `Enter hit points from 1 to ${faces}.` : "Enter the hit points gained."] : []),
     ];
+    // The level as it was taken (design §3.1). Without hit points while an encounter controls them.
+    const record: PcLevelRecord | undefined = nextEntry && {
+      level: newLevel, classId: nextEntry.id,
+      ...(!bound && validRoll ? { hp: { method: state.hitPoints.method, value: rolled } } : {}),
+    };
     const change: PcBuildSave = {
       expectedRevision: sheet.revisions.build,
-      build: keepRules(next, kept),
+      build: { ...keepRules(next, kept), ...(record ? { levels: [...(previous.levels ?? []), record] } : {}) },
       ...(!bound && gained !== undefined ? { entity: { hp: Math.min(PLAYER_CHARACTER_LIMITS.hp[1], sheet.entity.hp + gained) } } : {}),
       ...(preview.requests.length > 0 ? { acquire: preview.requests } : {}),
     };
@@ -129,7 +158,7 @@ export function LevelUpBody({ state, onState, onDone, onCancel }: LevelUpBodyPro
     setRefused({ lines: {}, other: [] });
     if (problems.length > 0 || invalid.length > 0 || !decoded.ok) return;
     const outcome = await command.submit(() => adapter.saveBuild(decoded.value), {
-      describe: after => `${sheet.entity.name} is now level ${characterLevelOf(after.build)}.`,
+      describe: after => `${sheet.entity.name} is now level ${pcTotalLevel(after.build)}.`,
     });
     if (outcome?.kind === "ok") onDone();
     else if (outcome?.kind === "invalid" && outcome.issues.some(issue => issue.path.startsWith("acquire."))) {
@@ -139,7 +168,7 @@ export function LevelUpBody({ state, onState, onDone, onCancel }: LevelUpBodyPro
   };
 
   const pickClass = (option: PcCatalogOptionDetail) => {
-    set({ newClass: { id: newLocalId("class") as PcClassId, origin: catalogOrigin(option), hitDie: option.metadata.hitDie?.faces }, classId: undefined, subclass: undefined });
+    set({ newClass: { id: newLocalId("class") as PcClassId, origin: catalogOrigin(option), hitDie: option.metadata.hitDie?.faces }, classId: undefined, subclass: undefined, skipSubclass: undefined });
     setPicker(null);
   };
 
@@ -147,7 +176,7 @@ export function LevelUpBody({ state, onState, onDone, onCancel }: LevelUpBodyPro
     <form
       noValidate
       className={styles.body}
-      aria-label="Level up"
+      aria-label={`Level ${newLevel}`}
       onSubmit={event => {
         event.preventDefault();
         void submit();
@@ -162,7 +191,7 @@ export function LevelUpBody({ state, onState, onDone, onCancel }: LevelUpBodyPro
               name={`${id}-class`}
               checked={!state.newClass && state.classId === entry.id}
               disabled={entry.level >= PC_LIMITS.level}
-              onChange={() => set({ classId: entry.id, newClass: undefined, subclass: undefined })}
+              onChange={() => set({ classId: entry.id, newClass: undefined, subclass: undefined, skipSubclass: undefined })}
             />
             <span>{entry.origin.name} {entry.level} → {entry.level + 1}</span>
           </label>
@@ -194,11 +223,12 @@ export function LevelUpBody({ state, onState, onDone, onCancel }: LevelUpBodyPro
       </fieldset>
 
       {offersSubclass && (
-        <div className={styles.subclass}>
+        <div className={styles.subclass} role="group" aria-label="Subclass">
           <span className={styles.heading}>Subclass</span>
-          <span>{state.subclass?.name ?? "None chosen"}</span>
+          <span>{state.subclass?.name ?? (state.skipSubclass ? "Skipped for now" : "None chosen")}</span>
           {catalog && <Button size="sm" variant="secondary" onClick={() => setPicker("subclass")}>{state.subclass ? "Change…" : "Choose…"}</Button>}
           {state.subclass && <Button size="sm" variant="ghost" onClick={() => set({ subclass: undefined })}>Clear</Button>}
+          {!state.subclass && !state.skipSubclass && <Button size="sm" variant="ghost" onClick={() => set({ skipSubclass: true })}>Skip for now</Button>}
         </div>
       )}
 
@@ -221,6 +251,34 @@ export function LevelUpBody({ state, onState, onDone, onCancel }: LevelUpBodyPro
           {catalog
             ? <AcquirePlanList preview={preview} answers={state.answers} onAnswers={answers => set({ answers })} refused={refused.lines} disabled={command.locked} />
             : <p className={styles.muted}>The Compendium is not available here, so nothing is added but the level.</p>}
+        </section>
+      )}
+
+      {ready && openChoices.length > 0 && (
+        <section className={styles.section} aria-label="Choices at this level">
+          <h3 className={styles.heading}>Choices at this level</h3>
+          <ul className={styles.decisions}>
+            {openChoices.map(({ node, choice }) => {
+              const draft = node.drafts[choice.key];
+              const given = answered(draft);
+              return (
+                <li key={`${node.id}|${choice.key}`} className={styles.decision}>
+                  <span>{node.option.name}: {choice.label}</span>
+                  <span className={styles.muted}>{node.errors[choice.key] ? "Half answered" : given ? "Answered" : "Skipped for now"}</span>
+                  {given && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      aria-label={`Skip ${choice.label} for now`}
+                      onClick={() => set({ answers: { ...state.answers, choices: {
+                        ...state.answers.choices, [node.id]: { ...state.answers.choices[node.id], [choice.key]: { picks: [], dirty: true } },
+                      } } })}
+                    >Skip for now</Button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
         </section>
       )}
 
@@ -286,10 +344,17 @@ export function LevelUpBody({ state, onState, onDone, onCancel }: LevelUpBodyPro
       {issues.length > 0 && <ul className={styles.error} role="alert">{issues.map((text, index) => <li key={index}>{text}</li>)}</ul>}
       <CommandNote command={command} />
       <div className={styles.actions}>
-        <Button type="submit" variant="primary" disabled={!ready || movedOn || command.locked || preview.loading} loading={command.pending}>
-          {nextEntry ? `Level up to ${nextEntry.origin.name} ${nextEntry.level}` : "Level up"}
+        <Button
+          type="submit"
+          variant="primary"
+          disabled={!ready || movedOn || command.locked || preview.loading || blocked !== undefined}
+          loading={command.pending}
+          aria-describedby={blocked ? blockedId : undefined}
+        >
+          {`Confirm Level ${newLevel}`}
         </Button>
-        <Button onClick={onCancel}>Cancel</Button>
+        <Button onClick={onCancel}>Clear answers</Button>
+        {blocked && <p id={blockedId} className={styles.muted}>{blocked}</p>}
       </div>
 
       <PcOptionPicker
@@ -299,12 +364,12 @@ export function LevelUpBody({ state, onState, onDone, onCancel }: LevelUpBodyPro
         onClose={() => setPicker(null)}
         onPick={option => {
           if (picker === "subclass") {
-            set({ subclass: catalogOrigin(option) });
+            set({ subclass: catalogOrigin(option), skipSubclass: undefined });
             setPicker(null);
           } else pickClass(option);
         }}
         onCustom={name => {
-          if (picker === "subclass") set({ subclass: { name } });
+          if (picker === "subclass") set({ subclass: { name }, skipSubclass: undefined });
           else set({ newClass: { id: newLocalId("class") as PcClassId, origin: { name } }, classId: undefined, subclass: undefined });
           setPicker(null);
         }}
@@ -312,7 +377,3 @@ export function LevelUpBody({ state, onState, onDone, onCancel }: LevelUpBodyPro
     </form>
   );
 }
-
-/** Whether the sheet can offer a level-up: the viewer edits builds, and a class can still go up. */
-export const canLevelUp = (sheet: PcSheet) =>
-  sheet.context.capabilities.editBuild && sheet.build.classes.length > 0 && characterLevelOf(sheet.build) < PC_LIMITS.level;

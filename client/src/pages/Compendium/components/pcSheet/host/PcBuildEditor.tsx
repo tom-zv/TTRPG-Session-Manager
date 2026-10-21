@@ -437,11 +437,16 @@ export type BuildLeaveGuard = Ref<LeaveGuard>;
  * Leaving it from outside (`leaveGuard`: a link, another record, Back, a Compendium tab) with unsaved
  * changes asks with the same prompt as Cancel; a save in flight declines without asking.
  */
-export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange }: {
+export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }: {
   onClose: () => void;
   leaveGuard?: BuildLeaveGuard;
   /** Whether leaving now needs `leaveGuard` (unsaved changes or a save in flight); false once unmounted. */
   onGuardedChange?: (guarded: boolean) => void;
+  /**
+   * Rendered as the Build view's Details (design §4.1): a section heading instead of the page title (the
+   * view has it), it says whether it holds unsaved changes, and Save waits while a stop's save is in flight.
+   */
+  details?: { onDirtyChange: (dirty: boolean) => void; saveLocked: boolean };
 }) {
   const { sheet, context, saveBuild, refresh } = usePcSheetAdapter();
   const catalog = usePcCatalogAdapter();
@@ -521,6 +526,11 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange }: {
     onGuardedChange?.(guarded);
   }, [onGuardedChange, guarded]);
   useEffect(() => () => onGuardedChange?.(false), [onGuardedChange]);
+  const onDirtyChange = details?.onDirtyChange;
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [onDirtyChange, dirty]);
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
   useEffect(() => {
     if (!showConfirmDiscard) return;
     keepRef.current?.focus();
@@ -636,7 +646,7 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange }: {
   const activeSaveOverrides = ABILITY_KEYS.filter(key => isActiveModifier(fields.saves[key])).length;
 
   const save = async () => {
-    if (saving.current || !context.capabilities.editBuild || !dirty || message?.failed) return;
+    if (saving.current || !context.capabilities.editBuild || !dirty || message?.failed || details?.saveLocked) return;
     const unset = fields.classes.findIndex(entry => entry.hitDie === undefined);
     if (unset >= 0) {
       setIssues([{ path: `classes.${unset}.hitDie`, message: `Choose a Hit Die for ${fields.classes[unset].origin.name}.` }]);
@@ -763,14 +773,16 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange }: {
     <>
       <form
         className={styles.editor}
-        aria-label="Edit build"
+        aria-label="Build"
         onSubmit={event => { event.preventDefault(); void save(); }}
       >
         <div className={styles.stickyHeader}>
           <div className={styles.toolbarRow}>
             <div className={styles.headingGroup}>
               <span className={styles.statusDot} data-dirty={dirty || undefined} aria-hidden="true" />
-              <h2 className={styles.title}>Editing build · {sheet.entity.name}</h2>
+              {details
+                ? <h3 className={styles.title}>Details</h3>
+                : <h2 className={styles.title}>Editing build · {sheet.entity.name}</h2>}
               {dirty && <MicroBadge tone="warning">Unsaved</MicroBadge>}
             </div>
             <div className={styles.toolbarActions}>
@@ -779,7 +791,11 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange }: {
               </Button>
               {message?.failed
                 ? <Button size="sm" variant="secondary" disabled={pending} onClick={() => void retry()}>Retry</Button>
-                : <Button size="sm" type="submit" variant="primary" disabled={pending || !dirty || !context.capabilities.editBuild}>{pending ? "Saving…" : "Save"}</Button>}
+                : (
+                  <Button size="sm" type="submit" variant="primary" disabled={pending || !dirty || !context.capabilities.editBuild || details?.saveLocked}>
+                    {pending ? "Saving…" : "Save"}
+                  </Button>
+                )}
             </div>
           </div>
 
