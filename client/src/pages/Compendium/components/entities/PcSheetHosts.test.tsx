@@ -483,6 +483,79 @@ describe("leaving a build editor with unsaved changes", () => {
     expect(confirm).not.toHaveBeenCalled();
   });
 
+  test("E18: Back to the editor's own address closes the question it no longer needs", async () => {
+    const user = userEvent.setup();
+    await gmOnSheet();
+    await openBuild(user);
+
+    await go(bramUrl);
+    expect(question()).toBeInTheDocument();
+    await go(-1);
+    await waitFor(() => expect(question()).not.toBeInTheDocument());
+    await expectStillEditing();
+    expect(within(editor()!).getByRole("button", { name: "Cancel" })).toHaveFocus();
+
+    // Cancel's own question is not the link's: it stays after the same Back.
+    await user.click(within(editor()!).getByRole("button", { name: "Cancel" }));
+    await go(bramUrl);
+    await go(-1);
+    await expectStillEditing();
+    expect(question()).toBeInTheDocument();
+    await user.click(within(question()!).getByRole("button", { name: "Keep editing" }));
+
+    // The next leave asks again, and Discard follows it.
+    await leave(() => go(bramUrl), "discard");
+    expect(await sheet("Old Bram")).toBeVisible();
+    await waitFor(() => expect(currentUrl()).toBe(bramUrl));
+  });
+
+  test("E18: a newer held address keeps the question open with focus on Keep editing", async () => {
+    const user = userEvent.setup();
+    await gmOnSheet();
+    await openBuild(user);
+
+    await go(bramUrl);
+    expect(within(question()!).getByRole("button", { name: "Keep editing" })).toHaveFocus();
+    await go(`/compendium?entity=${npc.templateId}`);
+    expect(question()).toBeInTheDocument();
+    expect(notes()).toHaveValue("Training soon.");
+    expect(within(question()!).getByRole("button", { name: "Keep editing" })).toHaveFocus();
+
+    // The last address is the one the answer follows.
+    await user.click(within(question()!).getByRole("button", { name: "Discard changes" }));
+    await waitFor(() => expect(currentUrl()).toBe(`/compendium?entity=${npc.templateId}`));
+  });
+
+  test("E18: a link's question does not come back after Retry once its address is no longer held", async () => {
+    const user = userEvent.setup();
+    await gmOnSheet();
+    server.use(http.put(`/api/dnd5e/entities/${pcId}/pc-sheet/build`, () => json({ message: "Could not save build." }, 500)));
+    await openBuild(user);
+    await user.click(within(editor()!).getByRole("button", { name: "Save" }));
+    expect(await within(editor()!).findByRole("alert")).toHaveTextContent("Could not save build.");
+
+    await go(bramUrl);
+    expect(question()).toBeInTheDocument();
+    const refreshed = deferred<void>();
+    server.use(http.get(`/api/dnd5e/entities/${pcId}/pc-sheet`, async () => {
+      await refreshed.promise;
+      return json(nerisVoss);
+    }));
+    await user.click(within(editor()!).getByRole("button", { name: "Retry" }));
+    expect(question()).not.toBeInTheDocument();
+
+    // A leave during Retry is declined and puts the editor's address back over the link's.
+    await go(`/compendium?entity=${npc.templateId}`);
+    await expectStillEditing();
+
+    await act(async () => refreshed.resolve());
+    expect(await screen.findByText(/Sheet refreshed/)).toBeVisible();
+    expect(question()).not.toBeInTheDocument();
+    expect(currentUrl()).toBe(url);
+    expect(notes()).toHaveValue("Training soon.");
+    expect(confirm).not.toHaveBeenCalled();
+  });
+
   test("while a save is in flight, leaving does nothing and asks nothing", async () => {
     const user = userEvent.setup();
     await gmOnSheet();

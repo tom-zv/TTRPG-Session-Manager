@@ -455,6 +455,8 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange }: {
   const cancelRef = useRef<HTMLButtonElement | null>(null);
   const keepRef = useRef<HTMLButtonElement | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
+  // What opened the discard prompt: Cancel, or only a leave from outside (withdrawn, it closes).
+  const promptFor = useRef<"cancel" | "leave" | null>(null);
   // A leave asked for from outside, waiting on the discard prompt. Unmounting drops it unanswered.
   const leaving = useRef<{ onLeave: () => void; onStay?: () => void } | null>(null);
   const [pending, setPending] = useState(false);
@@ -474,6 +476,14 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange }: {
   const dirty = !sameJson(baseline, effectiveFields);
   const showConfirmDiscard = confirmDiscard && dirty && !pending;
   const serverChanged = dirty && sheet.revisions.build !== base.revisions.build;
+  const openPrompt = (by: "cancel" | "leave") => {
+    if (by === "cancel" || !promptFor.current) promptFor.current = by;
+    setConfirmDiscard(true);
+  };
+  const closePrompt = () => {
+    promptFor.current = null;
+    setConfirmDiscard(false);
+  };
   /** Answers a waiting leave with no: the asker stays (and puts its address back). */
   const stay = () => {
     const waiting = leaving.current;
@@ -491,8 +501,18 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange }: {
     }
     // One question at a time: a newer leave replaces the waiting one.
     stay();
-    leaving.current = { onLeave, onStay };
-    setConfirmDiscard(true);
+    const waiting = { onLeave, onStay };
+    leaving.current = waiting;
+    openPrompt("leave");
+    // Withdrawn while it waits: the prompt closes, unless Cancel asked it too, as Keep editing does.
+    return () => {
+      if (leaving.current !== waiting) return;
+      leaving.current = null;
+      if (promptFor.current !== "leave") return;
+      const focused = keepRef.current?.parentElement?.contains(document.activeElement) === true;
+      closePrompt();
+      if (focused) cancelRef.current?.focus();
+    };
   };
   useImperativeHandle(leaveGuard, () => askToLeave);
   useUnloadWarning(dirty || pending, () => dirty || saving.current);
@@ -508,7 +528,7 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange }: {
       if (event.isComposing || event.key !== "Escape") return;
       event.preventDefault();
       event.stopPropagation();
-      setConfirmDiscard(false);
+      closePrompt();
       stay();
       cancelRef.current?.focus();
     };
@@ -530,7 +550,7 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange }: {
       const nextEffective = { ...nextFields, training: resolveTraining(nextFields.training, pendingTraining) };
       return sameJson(nextEffective, draftBaseline) ? null : { base: draftBase, fields: nextFields };
     });
-    setConfirmDiscard(false);
+    closePrompt();
     stay();
     setIssues([]);
   };
@@ -545,7 +565,7 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange }: {
       const nextEffective = { ...currentFields, training: resolveTraining(currentFields.training, nextPending) };
       return sameJson(nextEffective, draftBaseline) ? null : { base: draftBase, fields: currentFields };
     });
-    setConfirmDiscard(false);
+    closePrompt();
     stay();
     setIssues([]);
   };
@@ -638,7 +658,7 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange }: {
     setRefused({});
     if (!decoded.ok || invalid.length) return;
 
-    setConfirmDiscard(false);
+    closePrompt();
     stay();
     saving.current = true;
     setPending(true);
@@ -706,11 +726,11 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange }: {
     }
     // Cancel asks to close in place: a leave waiting on the prompt is declined.
     stay();
-    setConfirmDiscard(true);
+    openPrompt("cancel");
   };
 
   const dismissConfirm = () => {
-    setConfirmDiscard(false);
+    closePrompt();
     stay();
     cancelRef.current?.focus();
   };
@@ -719,7 +739,7 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange }: {
   const discard = () => {
     const waiting = leaving.current;
     leaving.current = null;
-    setConfirmDiscard(false);
+    closePrompt();
     setDraft(null);
     setPendingTraining(EMPTY_PENDING_TRAINING);
     onClose();

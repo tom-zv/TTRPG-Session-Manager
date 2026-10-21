@@ -493,6 +493,41 @@ test("Cancelling Back keeps the unsaved draft and leaves the tab history availab
   expect(pane(1).getByRole("button", { name: "Forward" })).toBeEnabled();
 });
 
+test("E20: Cancel on a leave question that replaced an earlier one returns focus to the editor, as a single question does.", async () => {
+  const user = userEvent.setup();
+  server.use(
+    treeResponse(),
+    http.get("/api/notes/note", ({ request }) => {
+      const path = new URL(request.url).searchParams.get("path")!;
+      return json(noteDto(path, `Text of ${path}`));
+    }),
+  );
+  renderNotes(noteUrl(overview));
+  const edit = await screen.findByRole("button", { name: "Edit" });
+  await waitFor(() => expect(edit).toBeEnabled());
+  await user.click(edit);
+  const text = screen.getByRole("textbox", { name: "Note text" });
+  await user.type(text, " Mine.");
+  expect(text).toHaveFocus();
+
+  // A single question first, as the baseline.
+  await go(noteUrl(atlas));
+  await waitFor(() => expect(within(leaveQuestion()!).getByRole("button", { name: "Cancel" })).toHaveFocus());
+  await user.click(within(leaveQuestion()!).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(text).toHaveFocus());
+
+  // Two addresses before an answer: the second question replaces the first.
+  await go(noteUrl(atlas));
+  await waitFor(() => expect(within(leaveQuestion()!).getByRole("button", { name: "Cancel" })).toHaveFocus());
+  await go(noteUrl(session));
+  await waitFor(() => expect(within(leaveQuestion()!).getByRole("button", { name: "Cancel" })).toHaveFocus());
+  await user.click(within(leaveQuestion()!).getByRole("button", { name: "Cancel" }));
+  expect(leaveQuestion()).toBeNull();
+  await waitFor(() => expect(currentUrl()).toBe(noteUrl(overview)));
+  await waitFor(() => expect(text).toHaveFocus());
+  expect(text).toHaveValue("Text of Overview.md Mine.");
+});
+
 test("The Columns preference applies to already-open tabs and survives reopening Notes.", async () => {
   const view = await renderDragWorkspace();
   const name = "Toggle two-column reading";
@@ -2059,6 +2094,63 @@ describe("Draft recovery", () => {
     expect(await screen.findByText("Saved")).toBeVisible();
     expect(vaultState.files.get(finals)?.content).toBe("Before. Mine.");
     await waitFor(() => expect(recoveryRegion()).toBeNull());
+  });
+
+  const LOSES_CHANGES = "Discard your unsaved changes to this note? A recovery copy could not be kept in this browser, so the changes will be lost.";
+
+  test("E19: once another window discards the draft's copy, the open leave question keeps it again, so Leave keeps what it says.", async () => {
+    const user = userEvent.setup();
+    recoveryVault({ [finals]: "Before." });
+    renderNotes(noteUrl(finals));
+    const text = await startEditing(user);
+    await user.type(text, " Mine.", { initialSelectionStart: 7, initialSelectionEnd: 7 });
+    await user.click(screen.getByRole("button", { name: "Close Finals" }));
+    const question = await screen.findByRole("dialog", { name: "Leave unsaved note?" });
+    expect(question).toHaveTextContent(KEEPS_RECOVERY_COPY);
+    await waitFor(() => expect(within(question).getByRole("button", { name: "Cancel" })).toHaveFocus());
+
+    // An unrelated storage change neither closes nor changes the question.
+    act(() => { window.dispatchEvent(new StorageEvent("storage", { key: "unrelated" })); });
+    expect(screen.getByRole("dialog", { name: "Leave unsaved note?" })).toBe(question);
+
+    // The second window's Discard in its recovery panel removes the stored copy; this window, still
+    // editing the draft, stores it again, so the question stays true and stays open where it was.
+    const [{ draftId }] = stored();
+    act(() => { draftRecoveryStore.remove(scopeOne, draftId); window.dispatchEvent(new StorageEvent("storage", { key: null })); });
+    expect(stored()).toMatchObject([{ path: finals, draft: "Before. Mine." }]);
+    expect(screen.getByRole("dialog", { name: "Leave unsaved note?" })).toBe(question);
+    expect(question).toHaveTextContent(KEEPS_RECOVERY_COPY);
+    expect(within(question).getByRole("button", { name: "Cancel" })).toHaveFocus();
+
+    await answer(user, "Leave unsaved note?", "Leave");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(await recoveryEntry(finals)).toBeVisible();
+  });
+
+  test("E19: once a copy can be kept again, the open leave question says the draft stays recoverable, and Leave keeps it.", async () => {
+    const user = userEvent.setup();
+    recoveryVault({ [finals]: "Before." });
+    const setItem = Storage.prototype.setItem;
+    let full = true;
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key: string, value: string) {
+      if (full && key.startsWith("ttrpg:notes:draft:")) throw new DOMException("Storage is full", "QuotaExceededError");
+      setItem.call(this, key, value);
+    });
+    renderNotes(noteUrl(finals));
+    const text = await startEditing(user);
+    await user.type(text, " Mine.", { initialSelectionStart: 7, initialSelectionEnd: 7 });
+    await user.click(screen.getByRole("button", { name: "Close Finals" }));
+    expect(await screen.findByRole("dialog", { name: "Discard unsaved changes?" })).toHaveTextContent(LOSES_CHANGES);
+
+    // Another window frees space in the store.
+    full = false;
+    act(() => { window.dispatchEvent(new StorageEvent("storage", { key: null })); });
+    expect(await screen.findByRole("dialog", { name: "Leave unsaved note?" })).toHaveTextContent(KEEPS_RECOVERY_COPY);
+
+    await answer(user, "Leave unsaved note?", "Leave");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(await recoveryEntry(finals)).toBeVisible();
+    expect(stored()).toMatchObject([{ path: finals, draft: "Before. Mine." }]);
   });
 
   // Signs another account in while the page stays mounted, as the login form does.

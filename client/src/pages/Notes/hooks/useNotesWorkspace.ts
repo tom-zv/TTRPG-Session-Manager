@@ -186,7 +186,8 @@ export function useNotesWorkspace(
     && pending.tabIds.every(id => askedPane.tabs.some(tab => tab.id === id))
     && pending.tabIds.some(id => dirtyTabIds.has(id))
     && (!pending.replacesActive || askedPane.activeTabId === pending.tabIds[0])
-    && (pending.heldPath === undefined || pending.heldPath === heldPath)
+    // A newer held address replaces it in the effect below; until then it stays, so the dialog never closes in between.
+    && (pending.heldPath === undefined || pending.heldPath === heldPath || heldPath !== null)
     ? pending : null;
   if (pending && !asked) setPending(null);
 
@@ -199,6 +200,24 @@ export function useNotesWorkspace(
     // A newer followed address already names where the GM is going, so the older one is not written back.
     if (previous && !(previous.heldPath !== undefined && question.heldPath !== undefined)) previous.onStay?.();
   });
+
+  // Another window can remove or make room for a draft's stored copy while the question is open: read
+  // the protection again on each storage change, so the text says what Leave does. The question stays.
+  const asking = pending !== null;
+  useEffect(() => {
+    if (!asking) return;
+    const reread = () => {
+      const current = pendingRef.current;
+      if (!current) return;
+      const protection = describeLeaveRef.current?.(current.tabIds) ?? "unavailable";
+      if (protection === current.protection) return;
+      const next = { ...current, protection };
+      pendingRef.current = next;
+      setPending(next);
+    };
+    window.addEventListener("storage", reread);
+    return () => window.removeEventListener("storage", reread);
+  }, [asking]);
 
   const answer = (yes: boolean) => {
     pendingRef.current = null;
