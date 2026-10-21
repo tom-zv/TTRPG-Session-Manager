@@ -408,6 +408,60 @@ describe("player browsing", () => {
     expect(screen.queryByRole("article", { name: "Mayor Hale" })).not.toBeInTheDocument();
   });
 
+  test("19-E27: Browse keeps its toolbar while the list loads and after it fails, with the state where the rows go and Retry", async () => {
+    const user = userEvent.setup();
+    const catalog = serveEntities();
+    let release = () => {};
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let available = false;
+    server.use(http.get("/api/dnd5e/entities/summary", async ({ request }) => {
+      catalog.requests.push({ method: "SUMMARY", campaignId: campaignOf(request) });
+      await gate;
+      return available
+        ? json({ entities: [{ templateId: goblin.templateId, name: goblin.name, role: goblin.role, hp: goblin.hp, cr: goblin.cr,
+          creatureType: goblin.creatureType, size: goblin.size, featuredNpc: false, source: goblin.source,
+          imported: goblin.imported, locallyEdited: goblin.locallyEdited }] })
+        : json({ message: "Entities are unavailable" }, 500);
+    }));
+    // A link to the goblin: its sheet is read only once the list holds it.
+    renderAs(ann, `/compendium?section=entities&view=browse&entity=${goblin.templateId}`);
+    const expectToolbar = () => {
+      expect(screen.getByRole("searchbox", { name: "Search entities by name" })).toBeVisible();
+      expect(screen.getByRole("button", { name: /^Filters/ })).toBeVisible();
+      expect(screen.queryByRole("button", { name: "New entity" })).not.toBeInTheDocument();
+    };
+
+    expect(await screen.findByText("Loading entities…")).toBeVisible();
+    expectToolbar();
+    expect(screen.queryByText(/^\d+ (entity|entities)$/)).not.toBeInTheDocument();
+
+    release();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Entities are unavailable");
+    expectToolbar();
+    expect(screen.queryByText("Loading entities…")).not.toBeInTheDocument();
+    expect(screen.queryByText(/^\d+ (entity|entities)$/)).not.toBeInTheDocument();
+    expect(catalog.requests.filter(request => request.method === "GET")).toEqual([]);
+
+    available = true;
+    await user.click(screen.getByRole("button", { name: "Retry entities" }));
+    await waitFor(async () => expect(await names()).toEqual(["Goblin"]));
+    expect(catalog.requests.filter(request => request.method === "SUMMARY")).toHaveLength(2);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByText("1 entity")).toBeVisible();
+    expect(await details().findByRole("article", { name: "Goblin" })).toBeVisible();
+  });
+
+  test("19-E27: an empty Browse list keeps its toolbar and its text", async () => {
+    const catalog = serveEntities();
+    for (const scope of catalog.scopes.values()) scope.libraryHidden = true;
+    for (const scope of catalog.scopes.values()) scope.flags.clear();
+    renderAs(ann, "/compendium?section=entities&view=browse");
+
+    expect(await screen.findByText("The GM has not shown any entities in this campaign yet.")).toBeVisible();
+    expect(screen.getByRole("searchbox", { name: "Search entities by name" })).toBeVisible();
+    expect(screen.getByText("0 entities")).toBeVisible();
+  });
+
   test("switching campaigns discards the previous campaign's PC catalog lists and previews", async () => {
     const user = userEvent.setup();
     serveEntities();
