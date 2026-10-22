@@ -172,6 +172,13 @@ const Dialog: React.FC<DialogProps> = ({
   // close on outside click
   const handleOutside = useCallback(
     (e: MouseEvent) => {
+      // Only the primary button dismisses: a side button's press would otherwise cancel a question
+      // its own release then acts on. Since such a press leaves the dialog open, it must not take
+      // focus out of it either: preventing its default stops the browser moving focus to the body.
+      if (e.button !== 0) {
+        if (!dialogRef.current?.contains(e.target as Node)) e.preventDefault();
+        return;
+      }
       if (noOverlay) return;
       // The press that opened the dialog (e.g. a list row's mousedown) is still bubbling to
       // the document when React flushes the opening effect; it must not count as outside.

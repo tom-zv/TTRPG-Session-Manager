@@ -1,10 +1,11 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
 import { useState } from "react";
 import { describe, expect, test, vi } from "vitest";
 import Dialog from "./Dialog.js";
 
-const outsidePress = (timeStamp: number) => {
-  const event = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+const outsidePress = (timeStamp: number, button = 0) => {
+  const event = new MouseEvent("mousedown", { bubbles: true, cancelable: true, button });
   Object.defineProperty(event, "timeStamp", { value: timeStamp });
   act(() => void document.body.dispatchEvent(event));
 };
@@ -16,6 +17,53 @@ describe("Dialog outside press", () => {
 
     outsidePress(performance.now() + 1000);
 
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  test("a press outside with another mouse button leaves it open", () => {
+    const onClose = vi.fn();
+    render(<Dialog isOpen onClose={onClose} title="Details">Body</Dialog>);
+
+    // Middle, right, and the side buttons Back and Forward.
+    for (const button of [1, 2, 3, 4]) outsidePress(performance.now() + 1000, button);
+    expect(onClose).not.toHaveBeenCalled();
+
+    outsidePress(performance.now() + 1000);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  test("a press outside with another mouse button keeps focus in the dialog", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    render(
+      <Dialog isOpen onClose={onClose} title="Details">
+        <button type="button">Cancel</button>
+        <p>Body text</p>
+      </Dialog>
+    );
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    const overlay = screen.getByLabelText("Dialog overlay");
+    // Let the dialog's own initial focus land first.
+    await act(async () => {
+      await new Promise((resolve) => window.requestAnimationFrame(() => resolve(undefined)));
+    });
+    act(() => cancel.focus());
+
+    // user-event moves focus on a press the page does not prevent, as a browser does.
+    await user.pointer([{ keys: "[MouseMiddle]", target: overlay }]);
+    await user.pointer([{ keys: "[MouseRight]", target: overlay }]);
+    expect(cancel).toHaveFocus();
+    // The side buttons Back and Forward (user-event has no keys for them).
+    expect(fireEvent.mouseDown(overlay, { button: 3 })).toBe(false);
+    expect(fireEvent.mouseDown(overlay, { button: 4 })).toBe(false);
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Inside the dialog a press keeps its default: selection, menus and middle-click still work.
+    for (const button of [1, 2, 3, 4]) {
+      expect(fireEvent.mouseDown(screen.getByText("Body text"), { button })).toBe(true);
+    }
+    // The primary press outside is unchanged: not prevented, and it closes the dialog.
+    expect(fireEvent.mouseDown(overlay, { button: 0 })).toBe(true);
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 

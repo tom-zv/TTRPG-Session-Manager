@@ -1,6 +1,6 @@
-import { act, renderHook } from "@testing-library/react";
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { BrowserRouter, useLocation, useNavigate } from "react-router-dom";
-import { beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { renderHookWithProviders } from "src/test/render.js";
 import { getActiveNotePath } from "../services/workspaceState.js";
 import type { LeaveProtection } from "./useDraftRecovery.js";
@@ -473,6 +473,29 @@ test.each<[LeaveProtection, number, string]>([
   expect(question(result)?.message).toBe(text);
 });
 
+test("X25: when a storage change leaves the draft without a copy, the open question turns into a danger Discard that still leaves.", () => {
+  let protection: LeaveProtection = "recoverable";
+  describeLeave = () => protection;
+  const { result, rerender } = renderWorkspace(noteUrl("A.md"));
+  dirty = new Set([activeTabId(result)]);
+  rerender();
+  act(() => result.current.workspace.openNote("B.md"));
+  expect(question(result)).toMatchObject({ title: "Leave unsaved note?", confirmLabel: "Leave", danger: false });
+
+  protection = "unprotected";
+  act(() => { window.dispatchEvent(new StorageEvent("storage", { key: null })); });
+  expect(question(result)).toMatchObject({
+    title: "Discard unsaved changes?",
+    message: "Discard your unsaved changes to this note? A recovery copy could not be kept in this browser, so the changes will be lost.",
+    confirmLabel: "Discard",
+    danger: true,
+  });
+
+  answer(result, true);
+  expect(question(result)).toBeNull();
+  expect(tabs(result)).toEqual(["B.md"]);
+});
+
 test("What an open does next runs in the same tick without a draft, after a yes over one, and never after a no.", () => {
   const { result, rerender } = renderWorkspace(noteUrl("A.md"));
   const opened = vi.fn();
@@ -549,4 +572,204 @@ test("Leaving Notes drops an open question without acting on it.", () => {
   act(() => result.current.navigate(noteUrl("B.md")));
   expect(question(result)).toBeNull();
   expect(result.current.workspace.state.panes).toHaveLength(2);
+});
+
+// E24: a declined leave of a browser history step or a followed address leaves the browser history
+// as it was. These run on the real (jsdom) history, as the app's BrowserRouter does.
+function renderInBrowserHistory() {
+  window.history.replaceState(null, "", noteUrl("A.md"));
+  return renderHook(
+    () => ({ workspace: useNotesWorkspace(dirty, describeLeave), location: useLocation(), navigate: useNavigate() }),
+    { wrapper: BrowserRouter },
+  );
+}
+
+/** Index of the current entry in the browser history, as React Router stores it. */
+const historyIndex = () => (window.history.state as { idx?: number } | null)?.idx;
+
+/** Runs `move` and waits for the browser history step it makes. */
+const traverse = (move: () => void) => act(async () => {
+  const popped = new Promise<void>(resolve => window.addEventListener("popstate", () => resolve(), { once: true }));
+  move();
+  await popped;
+});
+
+describe("E24: a declined leave", () => {
+  let previousAddress = "";
+  let previousState: unknown = null;
+  beforeEach(() => {
+    previousAddress = window.location.href;
+    previousState = window.history.state;
+  });
+  afterEach(() => {
+    cleanup();
+    window.history.replaceState(previousState, "", previousAddress);
+  });
+
+  /** History [A, B, C] with C current; the tab returned by `draftOn` gets a draft. */
+  function onC() {
+    const rendered = renderInBrowserHistory();
+    const { result } = rendered;
+    act(() => result.current.workspace.openNote("B.md"));
+    act(() => result.current.workspace.openNote("C.md"));
+    expect(historyIndex()).toBe(2);
+    return { ...rendered, length: window.history.length };
+  }
+  const markDraft = (rendered: ReturnType<typeof onC>) => {
+    dirty = new Set([activeTabId(rendered.result)]);
+    rendered.rerender();
+  };
+  /** Cancel, then wait until the browser has stepped back to C. */
+  const cancelBackTo = async (result: ReturnType<typeof onC>["result"], path: string, index: number) => {
+    act(() => result.current.workspace.leaveQuestion!.onCancel());
+    await waitFor(() => expect(historyIndex()).toBe(index));
+    expect(url(result)).toBe(noteUrl(path));
+    expect(question(result)).toBeNull();
+  };
+
+  test("on a browser Back returns to the entry it came from, so the next Back asks again about the same note.", async () => {
+    const rendered = onC();
+    const { result } = rendered;
+    markDraft(rendered);
+
+    await traverse(() => window.history.back());
+    expect(url(result)).toBe(noteUrl("B.md"));
+    expect(question(result)).not.toBeNull();
+
+    await cancelBackTo(result, "C.md", 2);
+    expect(tabs(result)).toEqual(["C.md"]);
+    expect(window.history.length).toBe(rendered.length);
+
+    await traverse(() => window.history.back());
+    expect(url(result)).toBe(noteUrl("B.md"));
+    expect(question(result)).not.toBeNull();
+    answer(result, true);
+    expect(tabs(result)).toEqual(["B.md"]);
+    expect(historyIndex()).toBe(1);
+  });
+
+  test("on a browser Forward returns to the entry it came from.", async () => {
+    const rendered = onC();
+    const { result } = rendered;
+    await traverse(() => window.history.back());
+    expect(tabs(result)).toEqual(["B.md"]);
+    markDraft(rendered);
+
+    await traverse(() => window.history.forward());
+    expect(url(result)).toBe(noteUrl("C.md"));
+    expect(question(result)).not.toBeNull();
+
+    await cancelBackTo(result, "B.md", 1);
+    expect(tabs(result)).toEqual(["B.md"]);
+    await traverse(() => window.history.forward());
+    expect(question(result)).not.toBeNull();
+    expect(window.history.length).toBe(rendered.length);
+  });
+
+  test("on a followed address leaves no second entry of the note behind it.", async () => {
+    const rendered = onC();
+    const { result } = rendered;
+    markDraft(rendered);
+
+    act(() => result.current.navigate(noteUrl("D.md")));
+    expect(historyIndex()).toBe(3);
+    expect(question(result)).not.toBeNull();
+
+    await cancelBackTo(result, "C.md", 2);
+    expect(tabs(result)).toEqual(["C.md"]);
+    await traverse(() => window.history.back());
+    expect(url(result)).toBe(noteUrl("B.md"));
+    expect(question(result)).not.toBeNull();
+  });
+
+  test("after two Backs returns to the entry the first one left, and the replaced question is not written back.", async () => {
+    const rendered = onC();
+    const { result } = rendered;
+    markDraft(rendered);
+
+    await traverse(() => window.history.back());
+    await traverse(() => window.history.back());
+    expect(url(result)).toBe(noteUrl("A.md"));
+    expect(historyIndex()).toBe(0);
+
+    await cancelBackTo(result, "C.md", 2);
+    expect(tabs(result)).toEqual(["C.md"]);
+    expect(window.history.length).toBe(rendered.length);
+  });
+
+  test("that arrived by replace writes the note back over that entry, as before.", async () => {
+    const rendered = onC();
+    const { result } = rendered;
+    markDraft(rendered);
+
+    act(() => result.current.navigate(noteUrl("D.md"), { replace: true }));
+    expect(question(result)).not.toBeNull();
+    answer(result, false);
+    expect(url(result)).toBe(noteUrl("C.md"));
+    expect(historyIndex()).toBe(2);
+    expect(window.history.length).toBe(rendered.length);
+  });
+
+  test("whose entry a newer address has overwritten writes the note back over the current entry.", async () => {
+    const rendered = onC();
+    const { result } = rendered;
+    markDraft(rendered);
+
+    await traverse(() => window.history.back());
+    await traverse(() => window.history.back());
+    // A link followed while the question is open drops B's and C's entries from the history.
+    act(() => result.current.navigate(noteUrl("D.md")));
+    expect(historyIndex()).toBe(1);
+    answer(result, false);
+    expect(url(result)).toBe(noteUrl("C.md"));
+    expect(historyIndex()).toBe(1);
+    expect(question(result)).toBeNull();
+    expect(tabs(result)).toEqual(["C.md"]);
+  });
+
+  test("whose entry another address replaced writes the note back over the current entry.", async () => {
+    const rendered = onC();
+    const { result } = rendered;
+    markDraft(rendered);
+
+    act(() => result.current.navigate(noteUrl("D.md"), { replace: true }));
+    await traverse(() => window.history.back());
+    expect(url(result)).toBe(noteUrl("B.md"));
+    answer(result, false);
+    expect(url(result)).toBe(noteUrl("C.md"));
+    expect(historyIndex()).toBe(1);
+    expect(question(result)).toBeNull();
+    expect(tabs(result)).toEqual(["C.md"]);
+  });
+
+  test("of a note address reached from another page keeps the GM in Notes on the draft's note, as before.", async () => {
+    const rendered = onC();
+    const { result } = rendered;
+    markDraft(rendered);
+
+    act(() => result.current.navigate("/compendium"));
+    act(() => result.current.navigate(noteUrl("D.md")));
+    expect(question(result)).not.toBeNull();
+    answer(result, false);
+    expect(url(result)).toBe(noteUrl("C.md"));
+    expect(historyIndex()).toBe(4);
+    expect(tabs(result)).toEqual(["C.md"]);
+  });
+
+  test("replaced by another question steps back at once, and Leave then opens that request's note.", async () => {
+    const rendered = onC();
+    const { result } = rendered;
+    markDraft(rendered);
+
+    await traverse(() => window.history.back());
+    await traverse(() => result.current.workspace.openNote("E.md"));
+    expect(url(result)).toBe(noteUrl("C.md"));
+    expect(historyIndex()).toBe(2);
+    expect(question(result)).not.toBeNull();
+
+    answer(result, true);
+    expect(tabs(result)).toEqual(["E.md"]);
+    expect(url(result)).toBe(noteUrl("E.md"));
+    expect(historyIndex()).toBe(3);
+  });
 });

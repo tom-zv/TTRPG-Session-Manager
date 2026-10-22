@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useLocation, useNavigationType, useSearchParams } from "react-router-dom";
+import { useLocation, useNavigate, useNavigationType, useSearchParams } from "react-router-dom";
 import { useStableCallback } from "src/hooks/useStableCallback.js";
 import {
   activatePane,
@@ -90,6 +90,18 @@ export interface OpenNoteOptions {
   onOpen?: () => void;
 }
 
+/**
+ * Where `key`'s entry sits in the browser history, as `BrowserRouter` stores it in `history.state`
+ * (its first entry has no key there). Null when the router keeps its own history, as `MemoryRouter`
+ * does, or the state belongs to another entry.
+ */
+function browserHistoryIndex(key: string): number | null {
+  const state: unknown = window.history.state;
+  if (typeof state !== "object" || state === null) return null;
+  const { key: stateKey, idx } = state as { key?: unknown; idx?: unknown };
+  return (stateKey ?? "default") === key && typeof idx === "number" ? idx : null;
+}
+
 function withNote(params: URLSearchParams, path: string | null): URLSearchParams {
   const next = new URLSearchParams(params);
   if (path === null) next.delete("note");
@@ -114,6 +126,7 @@ export function useNotesWorkspace(
   const navigationType = useNavigationType();
   const isActive = location.pathname === "/notes";
   const [searchParams, setSearchParams] = useSearchParams();
+  const navigate = useNavigate();
   const urlPath = isActive ? searchParams.get("note") || null : null;
   const [state, setState] = useState<NotesWorkspaceState>(() => createInitialWorkspace(urlPath));
   const [previousUrlPath, setPreviousUrlPath] = useState(urlPath);
@@ -227,6 +240,31 @@ export function useNotesWorkspace(
     else asked.onStay?.();
   };
 
+  // The history entry of the Notes address last followed, which a declined leave returns to. It is
+  // gone once a newer address is pushed over it or replaces it. An address reached from another page
+  // has none, so declining it keeps the GM in Notes.
+  const stayIndex = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const index = browserHistoryIndex(location.key);
+    const stay = stayIndex.current;
+    if (heldPath === null) stayIndex.current = isActive ? index : null;
+    else if (index === null || stay === null
+      || (navigationType === "PUSH" && index <= stay)
+      || (navigationType === "REPLACE" && index === stay)) stayIndex.current = null;
+  }, [heldPath, isActive, location, navigationType]);
+
+  /**
+   * Staying puts the address back on the note being kept: a history step back to its entry when the
+   * browser still has it, so the history is as before the leave. Otherwise (a replaced entry, or a
+   * router without a readable index) that note is written over the current entry.
+   */
+  const returnToStay = useStableCallback(() => {
+    const here = browserHistoryIndex(location.key);
+    const stay = stayIndex.current;
+    if (here !== null && stay !== null && stay !== here) navigate(stay - here);
+    else setSearchParams(params => withNote(params, getActiveNotePath(latest.current)), { replace: true });
+  });
+
   const heldTabId = heldPath === null ? null : activeTab?.id ?? null;
   const heldPaneId = activePane.id;
   useEffect(() => {
@@ -236,10 +274,9 @@ export function useNotesWorkspace(
       replacesActive: true,
       heldPath,
       onLeave: () => setState(current => openNoteInPane(current, current.activePaneId, heldPath, "replace-active")),
-      // Staying writes the note being kept back to the address.
-      onStay: () => setSearchParams(params => withNote(params, getActiveNotePath(latest.current)), { replace: true }),
+      onStay: returnToStay,
     });
-  }, [ask, heldPath, heldPaneId, heldTabId, setSearchParams]);
+  }, [ask, heldPath, heldPaneId, heldTabId, returnToStay]);
 
   /** Apply `update` to the latest state and point the address at the result's active note (a new history entry unless `replace`, as when a close picks the next note). */
   const commit = (update: (current: NotesWorkspaceState) => NotesWorkspaceState, replace = false) => {

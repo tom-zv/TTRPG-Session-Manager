@@ -346,19 +346,33 @@ export const Notes: FC = () => {
     [notePaths, tree.data],
   );
 
+  const askingLeave = workspace.leaveQuestion !== null;
+  const workspaceRef = useRef<HTMLDivElement>(null);
+  // A note address followed from another page asks with focus outside Notes, where the dialog has
+  // nothing to return it to. Cancel keeps the draft, so focus goes back to that draft's editor, as it
+  // does when the question was asked from the editor. Set before the dialog reads it as it opens.
+  const leaveReturnFocus = useRef<HTMLElement | null>(null);
+  const askedTabId = pane.activeTabId;
+  useLayoutEffect(() => {
+    if (!askingLeave) return;
+    const focused = document.activeElement;
+    leaveReturnFocus.current = focused && workspaceRef.current?.contains(focused)
+      ? null
+      : document.getElementById(`notes-panel-${askedTabId}`)?.querySelector<HTMLElement>('textarea[aria-label="Note text"]') ?? null;
+  }, [askedTabId, askingLeave]);
   useEffect(() => {
     if (!enabled) return;
     const onSideButton = (event: MouseEvent) => {
       if (!event.cancelable || (event.button !== 3 && event.button !== 4)) return;
       // Chromium handles browser history on an unhandled mouse release.
       event.preventDefault();
-      // Leaving the note would discard a half-built action.
-      if (document.querySelector("[data-picker-unsaved]")) return;
+      // Leaving the note would discard a half-built action; an open leave question waits for its answer.
+      if (askingLeave || document.querySelector("[data-picker-unsaved]")) return;
       navigateNoteHistory(activePaneId, event.button === 3 ? "back" : "forward");
     };
     window.addEventListener("mouseup", onSideButton, true);
     return () => window.removeEventListener("mouseup", onSideButton, true);
-  }, [activePaneId, enabled, navigateNoteHistory]);
+  }, [activePaneId, askingLeave, enabled, navigateNoteHistory]);
 
   useEffect(() => {
     if (enabled && !wasEnabled.current) void refresh();
@@ -558,7 +572,7 @@ export const Notes: FC = () => {
 
   return (
     <DraftRecoveryContext.Provider value={recovery.editorControl}>
-      <div className={styles.workspace}>
+      <div className={styles.workspace} ref={workspaceRef}>
         {recovery.snapshot.available && (
           <RecoveryPanel
             key={recoveryScope ? `${recoveryScope.accountId}:${recoveryScope.vaultId}` : ""}
@@ -614,6 +628,7 @@ export const Notes: FC = () => {
         danger={workspace.leaveQuestion?.danger}
         onConfirm={() => workspace.leaveQuestion?.onConfirm()}
         onCancel={() => workspace.leaveQuestion?.onCancel()}
+        returnFocusRef={leaveReturnFocus}
       />
     </DraftRecoveryContext.Provider>
   );
