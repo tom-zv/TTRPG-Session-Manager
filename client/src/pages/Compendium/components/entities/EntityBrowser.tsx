@@ -1,11 +1,19 @@
-import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { defaultPlacement, type CompendiumPlacement } from "shared/domain/compendiumScope.js";
 import type { DnD5eEntityDetails, DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.js";
 import {
   useDnD5eEntity,
   useDnD5eEntitySummaries,
+  useSetEntityCampaigns,
+  useSetEntityVisibility,
 } from "src/pages/EncounterManager/api/dnd5e/entities/query/useDnD5eEntityQueries.js";
 import { MdContentCopy, MdEdit } from "react-icons/md";
-import { ActionMenu } from "../ActionMenu/ActionMenu.js";
+import { useCampaignList, useSelectedCampaign } from "src/app/contexts/CampaignSelectionContext.js";
+import { ActionMenu, type ActionMenuItem } from "../ActionMenu/ActionMenu.js";
+import { CampaignsDialog } from "../sheetEditor/CampaignsDialog.js";
+import { PlacementFields } from "../sheetEditor/PlacementFields.js";
+import { campaignVisibilityActions } from "../sheetEditor/visibilityActions.js";
+import { itemScopeLine } from "../items/itemFormat.js";
 import { BrowserLayout, useBrowserDetail } from "../browser/BrowserLayout.js";
 import { EntityFilters } from "./EntityFilters.js";
 import { EntityList } from "./EntityList.js";
@@ -62,6 +70,9 @@ type EntityBrowserProps = {
  */
 type DraftSlot = {
   serial: number;
+  /** The campaign it was started in; elsewhere it stays parked until the GM returns. */
+  campaignId: number | null;
+  campaignName: string;
   edit: EditLocation;
   /** What the sheet renders under the draft: the template as loaded, or a homebrew shell. */
   entity: DnD5eEntityDetails;
@@ -69,6 +80,8 @@ type DraftSlot = {
   save: EntitySaveProgress;
   /** The editor left open when the reader unmounted, with its input; mutated by the editor. */
   buffer: EditorBuffer;
+  /** Where a created entity lives; this campaign only and hidden unless the GM changes it. */
+  placement: CompendiumPlacement;
 };
 
 const sameEdit = (left: EditLocation, right: EditLocation) =>
@@ -86,10 +99,20 @@ const newEntityShell = (draft: EntityDraft): DnD5eEntityDetails => ({
 
 const draftName = (slot: DraftSlot) => slot.state.draft.name.trim() || (slot.edit.target === "new" ? "a new entity" : slot.entity.name);
 
+/** An entry of the previous campaign's list, without that campaign's visibility state. */
+const withoutGm = (summary: DnD5eEntitySummary): DnD5eEntitySummary => ({ ...summary, gm: undefined });
+
+/** Whether saving creates an entity: a new one, a duplicate, or a copy of an imported one. */
+const createsEntity = (slot: DraftSlot) => slot.edit.target === "new" || slot.state.mode === "copy";
+const isWorthKeepingEntity = (slot: DraftSlot) => isWorthKeeping(slot)
+  || (createsEntity(slot) && JSON.stringify(slot.placement) !== JSON.stringify(defaultPlacement(slot.campaignId)));
+
 /**
- * The GM's catalog of reusable entity templates. Summaries feed the list; the selected template
- * loads in full through the Encounter Manager's template loader and shares its cache. Create, edit
- * and duplicate open an edit mode on the sheet; see `EntityEditor`.
+ * The GM's catalog of reusable entity templates in the selected campaign (see
+ * shared/domain/compendiumScope.ts). Summaries feed the list and carry each entity's campaigns and
+ * visibility there; the selected template loads in full through the Encounter Manager's template
+ * loader and shares its cache. Create, edit and duplicate open an edit mode on the sheet; see
+ * `EntityEditor`. A draft belongs to the campaign it was started in.
  */
 export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, partyCampaignId, isActive, selectedId, onSelect, editing, onEdit, onEditEnd }) => {
   const scope = useMountedViewerScope(viewer);
@@ -98,7 +121,15 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, partyCampa
   const { data: party } = useCampaignParty(partyCampaignId, { enabled: hasBeenActive });
   const partyIds = useMemo(() => new Set(party?.map(member => member.entityId)), [party]);
 
-  const { data: entities, isLoading, error } = useDnD5eEntitySummaries({ enabled: hasBeenActive });
+  const campaignId = viewer.campaignId;
+  const campaign = useSelectedCampaign();
+  const campaignList = useCampaignList();
+  const campaignName = (id: number) => campaignList.find(item => item.id === id)?.name ?? `campaign ${id}`;
+  // After a campaign switch the previous list stands in until the new one loads, so an open sheet
+  // (and an inventory being edited) stays mounted. Authoring waits for the new campaign's list.
+  const { data: answered, isLoading, isPlaceholderData: switching, error } =
+    useDnD5eEntitySummaries(campaignId, { enabled: hasBeenActive, keepPrevious: true });
+  const entities = useMemo(() => switching ? answered?.map(withoutGm) : answered, [answered, switching]);
   const [filters, setFilters] = useState<EntityFilterState>(EMPTY_ENTITY_FILTERS);
   const [sort, setSort] = useState<EntitySort>("name");
   const showingNew = editing?.target === "new";
@@ -107,20 +138,22 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, partyCampa
   // kept while it is worth keeping; otherwise it is dropped when edit mode ends.
   const [slot, setSlot] = useState<DraftSlot | null>(null);
   const [serial, setSerial] = useState(0);
-  const known = (id: number | null) => id !== null && (entities?.some(entity => entity.templateId === id) ?? false);
+  const known = (id: number | null) => !switching && id !== null && (answered?.some(entity => entity.templateId === id) ?? false);
   const editTarget = editing && editing.target !== "new" && known(editing.target) ? editing.target : 0;
   const duplicateFrom = showingNew && known(editing.from) ? editing.from ?? 0 : 0;
   const { data: editEntity } = useDnD5eEntity(editTarget);
   const { data: fromEntity, error: fromError } = useDnD5eEntity(duplicateFrom);
-  const slotShown = slot !== null && editing !== null && sameEdit(slot.edit, editing);
+  const parked = slot !== null && slot.campaignId !== campaignId;
+  const slotShown = slot !== null && !parked && editing !== null && sameEdit(slot.edit, editing);
   // On narrow screens the editor is always in the open reader, also after Forward to the selected
   // row's edit URL or a resize from the desktop layout. Closing the reader ends edit mode first.
   const detailState = useBrowserDetail({
     selectedId: showingNew ? `new:${editing.from ?? ""}` : selectedId,
     keepOpen: slotShown,
   });
+  const slotScope = { campaignId, campaignName: campaign?.name ?? "the shared library", placement: defaultPlacement(campaignId) };
   if (!slotShown) {
-    if (slot && !isWorthKeeping(slot)) {
+    if (slot && !parked && !isWorthKeepingEntity(slot)) {
       setSlot(null);
     } else if (!slot && editing) {
       if (editing.target === "new" && (editing.from === null || fromEntity)) {
@@ -128,6 +161,7 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, partyCampa
         setSerial(serial + 1);
         setSlot({
           serial,
+          ...slotScope,
           edit: editing,
           entity: newEntityShell(draft),
           state: createEntityDraftState({ target: "new", entity: draft }),
@@ -138,6 +172,7 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, partyCampa
         setSerial(serial + 1);
         setSlot({
           serial,
+          ...slotScope,
           edit: editing,
           entity: editEntity,
           state: createEntityDraftState({ target: editing.target, entity: editEntity }),
@@ -149,7 +184,9 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, partyCampa
   }
   const slotRef = useRef(slot);
   const hasSlot = slot !== null;
-  useUnloadWarning(hasSlot, () => slotRef.current !== null && isWorthKeeping(slotRef.current));
+  useUnloadWarning(hasSlot, () => slotRef.current !== null && isWorthKeepingEntity(slotRef.current));
+  const campaignRef = useRef(campaignId);
+  useLayoutEffect(() => { campaignRef.current = campaignId; }, [campaignId]);
   const editingRef = useRef(editing);
   useEffect(() => {
     slotRef.current = slot;
@@ -162,22 +199,49 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, partyCampa
     setSlot(current => current?.serial === serial ? { ...current, state } : current), []);
   const updateSave = useCallback((serial: number, save: EntitySaveProgress) =>
     setSlot(current => current?.serial === serial ? { ...current, save } : current), []);
+  const updatePlacement = useCallback((serial: number, placement: CompendiumPlacement) =>
+    setSlot(current => current?.serial === serial ? { ...current, placement } : current), []);
   const finishSave = useCallback((serial: number, saved: DnD5eEntityDetails) => {
     const origin = slotRef.current;
     if (!origin || origin.serial !== serial) return;
     setSlot(current => current?.serial === serial ? null : current);
-    if (editingRef.current && sameEdit(origin.edit, editingRef.current)) onEditEnd(saved.templateId);
+    // The URL names the saved template, unless the GM has since switched campaigns.
+    if (editingRef.current && sameEdit(origin.edit, editingRef.current)) {
+      onEditEnd(campaignRef.current === origin.campaignId ? saved.templateId : undefined);
+    }
   }, [onEditEnd]);
+
+  // The campaigns dialog belongs to the selection it was opened for.
+  const [overlay, setOverlay] = useState<DnD5eEntitySummary | null>(null);
+  const selectionScope = `${campaignId}:${selectedId}`;
+  const [seenSelection, setSeenSelection] = useState(selectionScope);
+  if (selectionScope !== seenSelection) {
+    setSeenSelection(selectionScope);
+    setOverlay(null);
+  }
+  const visibility = useSetEntityVisibility();
+  const visibilityActions = (summary: DnD5eEntitySummary): ActionMenuItem[] => summary.gm
+    ? campaignVisibilityActions({
+      gm: summary.gm,
+      campaignId,
+      change: change => visibility.mutate({ id: summary.templateId, change, viewer: scope.viewer }),
+      onCampaigns: () => setOverlay(summary),
+    })
+    : [];
+  const visibilityNotice = (id: number) => (visibility.error && visibility.variables?.id === id
+    && visibility.variables.viewer.campaignId === campaignId
+    ? <p className={browserStyles.statusError} role="alert">{visibility.error.message}</p>
+    : undefined);
 
   const deferredFilters = useDeferredValue(filters);
   const visibleEntities = useMemo(
-    () => sortEntities(filterEntities(entities ?? [], deferredFilters), sort),
-    [entities, deferredFilters, sort]
+    () => switching ? [] : sortEntities(filterEntities(entities ?? [], deferredFilters), sort),
+    [entities, switching, deferredFilters, sort]
   );
   const filterOptions = useMemo(() => collectEntityFilterOptions(entities ?? []), [entities]);
   const selectedSummary = entities?.find(entity => entity.templateId === selectedId);
   // A selection the filters hide (after a save, or from a link) stays open beside the list.
-  const hiddenSelection = selectedSummary && !visibleEntities.some(entity => entity.templateId === selectedSummary.templateId)
+  const hiddenSelection = !switching && selectedSummary && !visibleEntities.some(entity => entity.templateId === selectedSummary.templateId)
     ? selectedSummary
     : undefined;
 
@@ -191,15 +255,27 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, partyCampa
     onEditEnd(selected);
   };
 
-  const unsavedBar = slot && !slotShown && isWorthKeeping(slot) && (
-    <UnsavedBar name={draftName(slot)} onResume={() => onEdit(slot.edit)} onDiscard={() => setSlot(null)} />
+  const keptSlot = slot && !slotShown && (parked || isWorthKeepingEntity(slot)) ? slot : null;
+  const parkedSlot = keptSlot && parked ? keptSlot : null;
+  const unsavedBar = keptSlot && (
+    <UnsavedBar
+      name={parkedSlot ? `${draftName(keptSlot)} (${parkedSlot.campaignName})` : draftName(keptSlot)}
+      onResume={parkedSlot ? undefined : () => onEdit(keptSlot.edit)}
+      onDiscard={() => {
+        setSlot(null);
+        if (parkedSlot && editing && sameEdit(keptSlot.edit, editing)) onEditEnd();
+      }}
+    />
   );
+  const detailProps = { selectedId, scope, onEdit, partyIds, visibilityActions, visibilityNotice, campaignName, canAuthor: !switching };
 
   let detail: React.ReactNode;
   if (slotShown) {
     const target = slot.edit.target;
     const inventory = target !== "new" && slot.state.mode !== "copy" && hasInventory(slot.entity)
       && <InventorySection entityId={target} scope={scope} canEdit />;
+    const stored = target === "new" ? undefined : entities?.find(entity => entity.templateId === target);
+    const storedActions = stored && !createsEntity(slot) ? visibilityActions(stored) : [];
     detail = (
       <EntityEditor
         ref={editorRef}
@@ -211,6 +287,18 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, partyCampa
         onSaveProgress={progress => updateSave(slot.serial, progress)}
         buffer={slot.buffer}
         viewer={scope.viewer}
+        placement={slot.placement}
+        notice={createsEntity(slot) ? (
+          <PlacementFields
+            noun="entity"
+            campaigns={campaignList}
+            currentId={campaignId}
+            placement={slot.placement}
+            onChange={placement => updatePlacement(slot.serial, placement)}
+            disabled={slot.save.pending}
+          />
+        ) : visibilityNotice(target as number)}
+        actions={storedActions.length > 0 && <ActionMenu label={`Actions for ${slot.entity.name}`} items={storedActions} />}
         onCancel={() => endEdit()}
         onSaved={saved => finishSave(slot.serial, saved)}
       >
@@ -218,25 +306,25 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, partyCampa
       </EntityEditor>
     );
   } else if (editing && slot) {
-    // Another entity's changes are kept aside; edit mode here starts once they are resumed or discarded.
+    // Another entity's changes, or a draft from another campaign, are kept aside; edit mode here
+    // starts once they are resumed or discarded.
     detail = (
       <>
-        <p className={browserStyles.status}>
-          Save or discard the unsaved changes to {draftName(slot)} before {editing.target === "new" ? "starting another entity" : "editing this one"}.
+        <p className={browserStyles.status}>{parkedSlot
+          ? `Return to ${parkedSlot.campaignName} to continue this draft, or discard it.`
+          : `Save or discard the unsaved changes to ${draftName(slot)} before ${editing.target === "new" ? "starting another entity" : "editing this one"}.`}
         </p>
-        {editing.target !== "new" && (
-          <EntityDetail summary={selectedSummary} selectedId={selectedId} scope={scope} onEdit={onEdit} partyIds={partyIds} />
-        )}
+        {editing.target !== "new" && <EntityDetail summary={selectedSummary} {...detailProps} />}
       </>
     );
   } else if (showingNew) {
     detail = fromError
       ? <p className={`${browserStyles.status} ${browserStyles.statusError}`} role="alert">{fromError.message}</p>
-      : editing.from !== null && entities && !known(editing.from)
+      : editing.from !== null && !switching && answered && !known(editing.from)
         ? <p className={browserStyles.status}>That entity is not in the compendium.</p>
         : <p className={browserStyles.status}>Preparing a new entity…</p>;
   } else {
-    detail = <EntityDetail summary={selectedSummary} selectedId={selectedId} scope={scope} onEdit={onEdit} partyIds={partyIds} />;
+    detail = <EntityDetail summary={selectedSummary} {...detailProps} />;
   }
 
   let content: React.ReactNode;
@@ -244,7 +332,7 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, partyCampa
     content = <p className={browserStyles.status}>Loading entities…</p>;
   } else if (error) {
     content = <p className={`${browserStyles.status} ${browserStyles.statusError}`} role="alert">{error.message}</p>;
-  } else if ((!entities || entities.length === 0) && !editing && !slot) {
+  } else if ((!entities || entities.length === 0) && !editing && !keptSlot) {
     content = (
       <div className={browserStyles.status}>
         <p>No entities yet.</p>
@@ -287,7 +375,9 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, partyCampa
                 </button>
               </p>
             )}
-            {catalog.length === 0 ? (
+            {switching ? (
+              <p className={browserStyles.status}>Loading entities…</p>
+            ) : catalog.length === 0 ? (
               <p className={browserStyles.status}>No entities yet.</p>
             ) : visibleEntities.length === 0 ? (
               <p className={browserStyles.status}>No entities match.</p>
@@ -311,12 +401,54 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, partyCampa
         detailLabel="Entity details"
         dialogTitle={slotShown && slot.edit.target === "new" ? "New entity" : selectedSummary?.name ?? "Entity"}
         // Only while shown: following an inventory link to an item must not leave this dialog over Items.
-        hasSelection={isActive && (selectedSummary !== undefined || showingNew)}
+        // The campaigns dialog takes over the narrow reader's dialog until it closes.
+        hasSelection={isActive && (selectedSummary !== undefined || showingNew) && overlay === null}
       />
     );
   }
 
-  return content;
+  return (
+    <>
+      {content}
+      {overlay && (
+        <EntityCampaignsDialog
+          summary={overlay}
+          scope={scope}
+          onClose={() => setOverlay(null)}
+          onRemoved={() => {
+            setOverlay(null);
+            if (slot?.edit.target === overlay.templateId) setSlot(null);
+            if (editing) onEditEnd(null);
+            detailState.close();
+            onSelect(null);
+          }}
+        />
+      )}
+    </>
+  );
+};
+
+/** A campaign taken off no longer has the entity; when that is the current campaign, it leaves this view. */
+const EntityCampaignsDialog: React.FC<{ summary: DnD5eEntitySummary; scope: ItemMutationScope; onClose: () => void; onRemoved: () => void }> = ({
+  summary,
+  scope,
+  onClose,
+  onRemoved,
+}) => {
+  const setCampaigns = useSetEntityCampaigns();
+  return (
+    <CampaignsDialog
+      name={summary.name}
+      initial={summary.gm?.campaignIds ?? null}
+      pending={setCampaigns.isPending}
+      error={setCampaigns.error}
+      onClose={onClose}
+      onSave={campaignIds => setCampaigns.mutate(
+        { id: summary.templateId, campaignIds, viewer: scope.viewer },
+        { onSuccess: ({ entity }) => (entity ? onClose() : onRemoved()) },
+      )}
+    />
+  );
 };
 
 type EntityDetailProps = {
@@ -325,9 +457,15 @@ type EntityDetailProps = {
   scope: ItemMutationScope;
   onEdit: (edit: EditLocation) => void;
   partyIds: ReadonlySet<number>;
+  visibilityActions: (summary: DnD5eEntitySummary) => ActionMenuItem[];
+  visibilityNotice: (id: number) => React.ReactNode;
+  campaignName: (id: number) => string;
+  canAuthor: boolean;
 };
 
-const EntityDetail: React.FC<EntityDetailProps> = ({ summary, selectedId, scope, onEdit, partyIds }) => {
+const EntityDetail: React.FC<EntityDetailProps> = ({
+  summary, selectedId, scope, onEdit, partyIds, visibilityActions, visibilityNotice, campaignName, canAuthor,
+}) => {
   // Only a template in the index is loaded; an unknown ID shows a message instead of a failed request.
   const { data: entity, error, isLoading } = useDnD5eEntity(summary?.templateId ?? 0);
 
@@ -335,19 +473,28 @@ const EntityDetail: React.FC<EntityDetailProps> = ({ summary, selectedId, scope,
   if (!summary) return <p className={browserStyles.status}>That entity is not in the compendium.</p>;
   if (error) return <p className={`${browserStyles.status} ${browserStyles.statusError}`} role="alert">{error.message}</p>;
   if (isLoading || !entity) return <p className={browserStyles.status}>Loading {summary.name}…</p>;
-  const headerAction = (
+  const headerAction = canAuthor && (
     <ActionMenu
       label={`Actions for ${entity.name}`}
       items={[
         { label: "Edit", icon: <MdEdit />, onSelect: () => onEdit({ target: entity.templateId, from: null }) },
         { label: "Duplicate", icon: <MdContentCopy />, onSelect: () => onEdit({ target: "new", from: entity.templateId }) },
+        ...visibilityActions(summary),
       ]}
     />
+  );
+  // The GM's campaigns and visibility line, worded as for items and spells.
+  const scopeLine = summary.gm ? itemScopeLine({ ...summary.gm, hiddenByFamily: false }, campaignName) : null;
+  const notice = (
+    <>
+      {scopeLine && <p className={styles.visibility} role="status">{scopeLine}</p>}
+      {visibilityNotice(summary.templateId)}
+    </>
   );
   // Shown only while the template is eligible; stored items return when it is again.
   const inventory = hasInventory(entity) && <InventorySection entityId={entity.templateId} scope={scope} canEdit />;
   return (
-    <EntitySheet entity={entity} headerAction={headerAction} inParty={partyIds.has(entity.templateId)}>
+    <EntitySheet entity={entity} headerAction={headerAction} inParty={partyIds.has(entity.templateId)} notice={notice}>
       {inventory}
     </EntitySheet>
   );

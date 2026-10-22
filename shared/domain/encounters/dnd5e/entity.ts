@@ -1,3 +1,4 @@
+import type { CompendiumGmState } from "../../compendiumScope.js";
 import { CoreEntity } from "../coreEntity.js";
 import type { EntitySettings } from "./settings.js";
 
@@ -152,6 +153,8 @@ export interface DnD5eEntitySummary {
   page?: number;
   imported: boolean;
   locallyEdited: boolean;
+  /** GM reads: campaigns and visibility in the read's campaign. */
+  gm?: CompendiumGmState;
 }
 
 export interface DnD5eEntityState {

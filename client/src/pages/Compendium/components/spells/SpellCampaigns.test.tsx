@@ -217,7 +217,51 @@ beforeEach(() => {
   installLayoutApis();
 });
 
+function serveBrineCaster(affectedReady = Promise.resolve()) {
+  serveSpells([fireball]);
+  server.use(http.get("/api/dnd5e/spells/:id/casters", async ({ request }) => {
+    const query = new URL(request.url).searchParams;
+    const affected = query.get("scope") === "affected";
+    if (affected) await affectedReady;
+    const includesBrine = affected || Number(query.get("campaignId")) === brine.id;
+    return json({ entities: includesBrine ? [{ id: 41, name: "Tide Mage" }] : [] });
+  }));
+}
+
 describe("Spells in a campaign", () => {
+  test("the current campaign's caster list and the delete confirmation reflect their respective scopes", async () => {
+    let release = () => {};
+    serveBrineCaster(new Promise<void>(resolve => { release = resolve; }));
+    renderAs(gm, `/compendium?spell=${fireball.id}`, [ashes, brine]);
+
+    try {
+      const castBy = within(await screen.findByRole("region", { name: "Cast by" }));
+      expect(await castBy.findByText("No creature lists this spell.")).toBeVisible();
+      await chooseAction("Fireball", "Delete…");
+      const confirm = within(screen.getByRole("group", { name: "Delete Fireball?" }));
+      expect(confirm.getByRole("button", { name: "Delete spell" })).toBeDisabled();
+    } finally {
+      release();
+    }
+    const confirm = within(screen.getByRole("group", { name: "Delete Fireball?" }));
+    expect(await confirm.findByText(/1 creature names it/)).toBeVisible();
+    expect(confirm.getByRole("button", { name: "Delete spell" })).toBeEnabled();
+  });
+
+  test("renaming a shared spell warns about a creature whose campaign also uses it", async () => {
+    const user = userEvent.setup();
+    installMatchMedia(1280, { pointer: "fine" });
+    serveBrineCaster();
+    renderAs(gm, `/compendium?spell=${fireball.id}`, [ashes, brine]);
+
+    await chooseAction("Fireball", "Edit");
+    const name = await screen.findByRole("textbox", { name: "Name" });
+    await user.clear(name);
+    act(() => name.focus());
+    await user.type(name, "Flame Ball{Enter}", { skipClick: true });
+    expect(await screen.findByText(/1 creature names this spell/)).toBeVisible();
+  });
+
   test("a player's reads name the campaign; a spell hidden there leaves the list and its mention keeps the authored label", async () => {
     const catalog = serveSpells([fireball, bolt], { hiddenIn: { [brine.id]: [fireball.id] } });
     renderAs(player, `/compendium?spell=${bolt.id}`, [ashes, brine]);
@@ -390,7 +434,9 @@ describe("Spells in a campaign", () => {
 
     try {
       await chooseAction("Fireball", "Delete…");
-      await user.click(screen.getByRole("button", { name: "Delete spell" }));
+      const confirm = screen.getByRole("button", { name: "Delete spell" });
+      await waitFor(() => expect(confirm).toBeEnabled());
+      await user.click(confirm);
       await waitFor(() => expect(catalog.requests.find(request => request.method === "DELETE"))
         .toMatchObject({ campaignId: ashes.id }));
 
@@ -412,7 +458,9 @@ describe("Spells in a campaign", () => {
     renderAs(gm, `/compendium?spell=${fireball.id}`, [ashes]);
 
     await chooseAction("Fireball", "Delete…");
-    await user.click(screen.getByRole("button", { name: "Delete spell" }));
+    const confirm = screen.getByRole("button", { name: "Delete spell" });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    await user.click(confirm);
     await waitFor(() => expect(currentUrl()).toBe("/compendium?section=spells"));
     expect(await listed()).toEqual([expect.stringMatching(/^Lightning Bolt/)]);
   });

@@ -1,3 +1,4 @@
+import type { CompendiumGmState } from "shared/domain/compendiumScope.js";
 
 import { CoreEntityDB, CoreEntitySummaryDB } from "../types.js";
 import type { EntitySettings } from "shared/domain/encounters/dnd5e/settings.js";
@@ -120,4 +121,6 @@ export interface DnD5eEntitySummaryDB extends CoreEntitySummaryDB {
   page?: number | null;
   imported: number | boolean;
   locally_edited: number | boolean;
+  /** Compendium reads: campaign state in the read's campaign (answered to GMs only). */
+  scope?: CompendiumGmState;
 }

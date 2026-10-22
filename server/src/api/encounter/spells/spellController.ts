@@ -3,7 +3,7 @@ import spellService from "./spellService.js";
 import { ValidationError } from "../../HttpErrors.js";
 import type { AuthRequest } from "src/middleware/userAuth.js";
 import { isCompendiumId, validateCampaignsInput, validatePlacement, validateVisibilityInput } from "shared/domain/compendiumScope.js";
-import { validateSpellInput, type SpellCampaignsResult, type SpellInput } from "shared/domain/dnd5e/spell.js";
+import { validateSpellInput, type SpellCampaignsResult, type SpellCastersResult, type SpellInput } from "shared/domain/dnd5e/spell.js";
 import {
   spellDbToDomain,
   spellDbToSummary,
@@ -51,9 +51,14 @@ async function getSpellById(req: Request, res: Response, next: NextFunction) {
 
 async function getSpellCasters(req: Request, res: Response, next: NextFunction) {
   try {
+    const scope = req.query.scope ?? "campaign";
+    if (scope !== "campaign" && scope !== "affected") {
+      throw new ValidationError("Caster scope must be campaign or affected.");
+    }
     const viewer = await viewerOf(req);
-    const entities = await spellService.getSpellCasters(readSpellId(req), viewer);
-    res.status(200).json({ entities });
+    const entities = await spellService.getSpellCasters(readSpellId(req), viewer, scope);
+    const result: SpellCastersResult = { entities };
+    res.status(200).json(result);
   } catch (err) {
     next(err);
   }

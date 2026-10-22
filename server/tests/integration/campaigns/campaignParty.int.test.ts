@@ -16,7 +16,7 @@ async function setup() {
   const gm = await createGm();
   const [alice, bob] = await Promise.all([createPlayer(), createPlayer()]);
   const create = async (name: string, role: "pc" | "npc" | "creature"): Promise<DnD5eEntityDetails> =>
-    ((await asToken(http.post("/api/dnd5e/entities"), gm.token).send({ data: { name, role, ...stats } }).expect(201)).body as { entity: DnD5eEntityDetails }).entity;
+    ((await asToken(http.post("/api/dnd5e/entities"), gm.token).send({ data: { name, role, ...stats }, placement: { campaignIds: null, hidden: false } }).expect(201)).body as { entity: DnD5eEntityDetails }).entity;
   const assign = (entityId: number, userIds: number[]) =>
     asToken(http.put(`/api/dnd5e/entities/${entityId}/controllers`), gm.token).send({ userIds }).expect(200);
 

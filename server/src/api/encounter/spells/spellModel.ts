@@ -1,4 +1,5 @@
 import type { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from "mysql2/promise";
+import { ENTITY_SCOPE_JOIN, entityVisibleTo } from "../entities/entityScope.js";
 import type { SpellDB, SpellLockDB, SpellScopeDB, SpellSummaryDB, SpellTagDB, SpellViewer, SpellWriteDB } from "./types.js";
 
 type Queryable = Pool | PoolConnection;
@@ -298,20 +299,33 @@ export interface SpellCasterDB {
   name: string;
 }
 
-// Entities whose spell lists name this spell (by name or alias). A list entry without a source matches any source.
+const AFFECTED_ENTITY_SCOPE = `(s.availability = 'all' OR c.availability = 'all' OR EXISTS (
+  SELECT 1 FROM dnd5e.spell_campaigns spell_campaign
+  JOIN core.entity_campaigns entity_campaign ON entity_campaign.campaign_id = spell_campaign.campaign_id
+  WHERE spell_campaign.spell_id = s.id AND entity_campaign.entity_id = c.id
+))`;
+
+// Entity lists match by spell name or alias. A list entry without a source matches any source.
+// The read either uses one campaign or finds entities that share any campaign with the spell.
 export async function fetchSpellCasters(
   db: Queryable,
   names: string[],
-  source: string
+  source: string,
+  scope: { campaignId: number | null } | { spellId: number }
 ): Promise<SpellCasterDB[]> {
+  const inCampaign = "campaignId" in scope;
+  const scopeJoin = inCampaign ? ENTITY_SCOPE_JOIN : "JOIN dnd5e.spells s ON s.id = ?";
+  const available = inCampaign ? entityVisibleTo({ isGm: true, campaignId: scope.campaignId }) : AFFECTED_ENTITY_SCOPE;
   const [rows] = await db.query<RowDataPacket[]>(
     `SELECT DISTINCT c.id, c.name
      FROM dnd5e.entity_spells es
      JOIN dnd5e.entity_spellcasting sc ON sc.id = es.spellcasting_id
      JOIN core.entities c ON c.id = sc.entity_id
+     ${scopeJoin}
      WHERE es.spell_name IN (?) AND (es.spell_source IS NULL OR es.spell_source = ?)
+       AND ${available}
      ORDER BY c.name`,
-    [names, source]
+    [inCampaign ? scope.campaignId : scope.spellId, names, source]
   );
   return rows.map(row => ({ id: row.id as number, name: row.name as string }));
 }

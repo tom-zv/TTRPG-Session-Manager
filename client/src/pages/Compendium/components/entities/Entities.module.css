@@ -80,6 +80,35 @@
   gap: 0.5rem;
 }
 
+/* A player's Entities tab: the My characters / Browse switch above the browser it shows. */
+.playerEntities {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  height: 100%;
+  min-height: 0;
+}
+
+.playerViews {
+  align-self: flex-start;
+}
+
+.playerEntities > :last-child {
+  flex: 1;
+  min-height: 0;
+}
+
+/* The GM's campaigns and visibility line; matches the item and spell cards'. */
+.visibility {
+  width: fit-content;
+  margin: 0 0 0.75rem;
+  padding: 0.2rem 0.6rem;
+  border: 1px dashed var(--border-color);
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-sm);
+  color: var(--text-secondary);
+}
+
 .hiddenSelection {
   display: flex;
   flex-wrap: wrap;

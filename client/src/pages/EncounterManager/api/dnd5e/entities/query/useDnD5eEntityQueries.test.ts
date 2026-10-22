@@ -51,7 +51,7 @@ describe("entity mutations and assigned-PC caches", () => {
     const { result, queryClient } = renderHookWithProviders(() => useUpdateDnD5eEntity());
     seedAssignedPcs(queryClient);
 
-    await act(() => result.current.mutateAsync({ id: bram.templateId, data: saved }));
+    await act(() => result.current.mutateAsync({ id: bram.templateId, data: saved, campaignId: CAMPAIGN_ID }));
 
     await waitFor(() => expect(isMarkedForRefresh(queryClient)).toEqual([true, true, true]));
     expect(queryClient.getQueryData(ENTITY_KEYS.template(bram.templateId))).toEqual(saved);
@@ -62,7 +62,7 @@ describe("entity mutations and assigned-PC caches", () => {
     const { result, queryClient } = renderHookWithProviders(() => useDeleteDnD5eEntity());
     seedAssignedPcs(queryClient);
 
-    await act(() => result.current.mutateAsync(bram.templateId));
+    await act(() => result.current.mutateAsync({ id: bram.templateId, campaignId: CAMPAIGN_ID }));
 
     await waitFor(() => expect(isMarkedForRefresh(queryClient)).toEqual([true, true, true]));
   });

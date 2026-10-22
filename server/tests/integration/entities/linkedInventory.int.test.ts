@@ -44,7 +44,7 @@ async function setup() {
   const other = await createPlayer();
 
   const create = async (data: NewEntity): Promise<DnD5eEntityDetails> =>
-    ((await asToken(http.post('/api/dnd5e/entities'), gm.token).send({ data }).expect(201)).body as { entity: DnD5eEntityDetails }).entity;
+    ((await asToken(http.post('/api/dnd5e/entities'), gm.token).send({ data, placement: { campaignIds: null, hidden: false } }).expect(201)).body as { entity: DnD5eEntityDetails }).entity;
   const bram = await create(entity('Bram'));
   await asToken(http.put(`/api/dnd5e/entities/${bram.templateId}/controllers`), gm.token).send({ userIds: [player.user.id] }).expect(200);
   // The player reads Bram's inventory as their character in this campaign's party.

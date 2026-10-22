@@ -31,7 +31,7 @@ async function createEncounter(gm: Account, campaignId: number, name: string): P
 
 async function createEntity(agent: Agent, gm: Account): Promise<DnD5eEntityDetails> {
   const response = await asToken(agent.post("/api/dnd5e/entities"), gm.token)
-    .send({ data: { name: `Goblin ${randomUUID().slice(0, 6)}`, role: "creature", hp: 7 } })
+    .send({ data: { name: `Goblin ${randomUUID().slice(0, 6)}`, role: "creature", hp: 7 }, placement: { campaignIds: null, hidden: false } })
     .expect(201);
   return (response.body as { entity: DnD5eEntityDetails }).entity;
 }

@@ -82,8 +82,10 @@ export function dnd5eEntityDbToDomain(db: DnD5eEntityDB): DnD5eEntityDetails {
   };
 }
 
-export function dnd5eEntitySummaryDbToDomain(db: DnD5eEntitySummaryDB): DnD5eEntitySummary {
+/** A summary; `gm` carries a Compendium read's campaign state, for GM answers only. */
+export function dnd5eEntitySummaryDbToDomain(db: DnD5eEntitySummaryDB, viewer?: { isGm: boolean }): DnD5eEntitySummary {
   return {
+    ...(viewer?.isGm && db.scope ? { gm: db.scope } : {}),
     templateId: db.id,
     name: db.name,
     hp: db.hp,
@@ -94,6 +96,17 @@ export function dnd5eEntitySummaryDbToDomain(db: DnD5eEntitySummaryDB): DnD5eEnt
     featuredNpc: Boolean(db.featured_npc),
     ...provenanceDbToDomain(db),
   };
+}
+
+/**
+ * What a player browsing the Compendium may read of an entity: its reference sheet, without the
+ * GM's template settings or who runs it. Inventories have their own read.
+ */
+export function dnd5eEntityDbToReference(db: DnD5eEntityDB): DnD5eEntityDetails {
+  const reference = dnd5eEntityDbToDomain(db);
+  delete reference.controllerUserIds;
+  delete reference.settings;
+  return reference;
 }
 
 function provenanceDbToDomain(db: DnD5eEntityDB | DnD5eEntitySummaryDB): Pick<DnD5eEntityDetails, "source" | "page" | "imported" | "locallyEdited"> {

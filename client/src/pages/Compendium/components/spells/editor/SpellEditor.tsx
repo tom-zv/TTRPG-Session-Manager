@@ -221,12 +221,14 @@ export const SpellEditor = forwardRef<SpellEditorHandle, SpellEditorProps>(funct
   const sheetSpell = useMemo(() => toSheetSpell(record, state.draft), [record, state.draft]);
 
   // Creatures name spells, so renaming one leaves their lists showing the old name as plain text.
-  const { data: casters } = useSpellCasters(isNew ? null : record.id);
-  const renamed = !isNew && state.draft.name.trim().toLowerCase() !== record.name.toLowerCase();
+  const { data: casters, isLoading: checkingCasters, error: casterError } =
+    useSpellCasters(isNew ? null : record.id, { scope: "affected" });
+  const changesName = (name: string) => !isNew && name.trim().toLowerCase() !== record.name.toLowerCase();
+  const renamed = changesName(state.draft.name);
   const casterCount = casters?.length ?? 0;
   const renameWarning = renamed && casterCount > 0 && (
     <p className={styles.warning} role="status">
-      {casterCount} creature{casterCount === 1 ? "" : "s"} name this spell as &ldquo;{record.name}&rdquo;. They link to spells
+      {casterCount} {casterCount === 1 ? "creature names" : "creatures name"} this spell as &ldquo;{record.name}&rdquo;. They link to spells
       by name, so after the rename they show it as plain text until their spell lists are updated.
     </p>
   );
@@ -271,6 +273,7 @@ export const SpellEditor = forwardRef<SpellEditorHandle, SpellEditorProps>(funct
     if (applyLiveText() > 0) return;
     const current = latestRef.current;
     if (!current.dirty && !isNew) return;
+    if (checkingCasters && changesName(current.draft.name)) return;
     const checked = validateDraft(current.draft);
     if (!checked.ok) {
       setClientIssues(true);
@@ -305,7 +308,8 @@ export const SpellEditor = forwardRef<SpellEditorHandle, SpellEditorProps>(funct
     if (latestRef.current.dirty) setConfirming(true);
     else onCancel();
   };
-  const canSave = (state.dirty || activeId !== null || pendingLive.length > 0 || isNew) && !saving && unapplied === 0;
+  const canSave = (state.dirty || activeId !== null || pendingLive.length > 0 || isNew)
+    && !saving && unapplied === 0 && !(renamed && checkingCasters);
   const dismissConfirm = () => {
     setConfirming(false);
     window.requestAnimationFrame(() => cancelRef.current?.focus());
@@ -329,7 +333,14 @@ export const SpellEditor = forwardRef<SpellEditorHandle, SpellEditorProps>(funct
           spell={sheetSpell}
           renderSpell={renderSpell}
           headingId={`spell-heading-${isNew ? "new" : record.id}`}
-          notice={<>{notice}{renameWarning}</>}
+          notice={
+            <>
+              {notice}
+              {renameWarning}
+              {renamed && checkingCasters && <p className={styles.warning} role="status">Checking affected creatures…</p>}
+              {renamed && casterError && <p className={styles.warning} role="status">Could not check which creatures name this spell.</p>}
+            </>
+          }
           renderEditHeading={title => (
             <SheetEditorToolbar
               title={title}

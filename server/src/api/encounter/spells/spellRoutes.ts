@@ -16,7 +16,7 @@ router.get("/", spellController.getAllSpells);
 // GET /spells/:id - One spell with its full text
 router.get("/:id", spellController.getSpellById);
 
-// GET /spells/:id/casters - Entities that list the spell (reveals monsters, so GM only)
+// GET /spells/:id/casters - GM only. Reads in one campaign, or across affected campaigns with scope=affected.
 router.get("/:id/casters", requireGm, spellController.getSpellCasters);
 
 // POST /spells - Create a spell (body: SpellCreateRequest)

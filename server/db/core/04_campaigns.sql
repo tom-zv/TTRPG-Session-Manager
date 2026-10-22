@@ -40,3 +40,16 @@ CREATE TABLE
     CONSTRAINT fk_campaign_party_campaign FOREIGN KEY (campaign_id) REFERENCES core.campaigns (id) ON DELETE CASCADE,
     CONSTRAINT fk_campaign_party_entity FOREIGN KEY (entity_id) REFERENCES core.entities (id) ON DELETE CASCADE
   );
+
+-- An 'all' entity's per-campaign visibility overrides, or a 'listed' entity's campaigns with their
+-- visibility (see core.entities). Imports and template edits never write these rows.
+CREATE TABLE
+  IF NOT EXISTS core.entity_campaigns (
+    entity_id INT NOT NULL,
+    campaign_id INT NOT NULL,
+    is_hidden TINYINT(1) NOT NULL,
+    PRIMARY KEY (entity_id, campaign_id),
+    KEY idx_entity_campaigns_campaign (campaign_id),
+    CONSTRAINT fk_entity_campaigns_entity FOREIGN KEY (entity_id) REFERENCES core.entities (id) ON DELETE CASCADE,
+    CONSTRAINT fk_entity_campaigns_campaign FOREIGN KEY (campaign_id) REFERENCES core.campaigns (id) ON DELETE CASCADE
+  );

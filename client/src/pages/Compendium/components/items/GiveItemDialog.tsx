@@ -24,7 +24,7 @@ type GiveItemDialogProps = {
  */
 export const GiveItemDialog: React.FC<GiveItemDialogProps> = ({ item, scope, onClose }) => {
   const formId = useId();
-  const { data: entities, isLoading, error } = useDnD5eEntitySummaries();
+  const { data: entities, isLoading, error } = useDnD5eEntitySummaries(scope.viewer.campaignId);
   const eligible = (entities ?? [])
     .filter(entity => entity.role === "pc" || entity.featuredNpc)
     .sort((a, b) => a.name.localeCompare(b.name));

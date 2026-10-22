@@ -4,7 +4,7 @@ import { HttpError, NotFoundError, ValidationError } from "../../HttpErrors.js";
 import campaignService from "src/api/campaigns/campaignService.js";
 import type { UserDB } from "src/api/users/types.js";
 import type { CompendiumPlacement } from "shared/domain/compendiumScope.js";
-import type { SpellCampaignsInput, SpellInput, SpellVisibilityInput } from "shared/domain/dnd5e/spell.js";
+import type { SpellCampaignsInput, SpellCasterScope, SpellInput, SpellVisibilityInput } from "shared/domain/dnd5e/spell.js";
 import { spellInputToDb } from "src/utils/format-transformers/encounter-transformers/dnd5e/spell-transformer.js";
 import { findCampaigns } from "../items/itemModel.js";
 import {
@@ -59,11 +59,14 @@ async function getSpellById(id: number, viewer: SpellViewer): Promise<SpellWithT
   return inTransaction(connection => requireSpell(connection, id, viewer), "readSnapshot");
 }
 
-// Entities that list the spell, by its name or an alias (GM only; the spell must be in the read's campaign).
-async function getSpellCasters(id: number, viewer: SpellViewer): Promise<SpellCasterDB[]> {
-  const { spell, tags } = await getSpellById(id, viewer);
-  const aliases = tags.filter(tag => tag.tag_type === "alias").map(tag => tag.tag);
-  return fetchSpellCasters(dnd5ePool, [spell.name, ...aliases], spell.source);
+// The spell must be available to the GM making the read, even when checking all affected campaigns.
+async function getSpellCasters(id: number, viewer: SpellViewer, scope: SpellCasterScope): Promise<SpellCasterDB[]> {
+  return inTransaction(async connection => {
+    const { spell, tags } = await requireSpell(connection, id, viewer);
+    const aliases = tags.filter(tag => tag.tag_type === "alias").map(tag => tag.tag);
+    const casterScope = scope === "affected" ? { spellId: id } : { campaignId: viewer.campaignId };
+    return fetchSpellCasters(connection, [spell.name, ...aliases], spell.source, casterScope);
+  }, "readSnapshot");
 }
 
 const duplicateError = (input: SpellInput) =>

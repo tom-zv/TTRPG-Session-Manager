@@ -15,6 +15,7 @@ import {
 import { WriteValidationError } from "src/api/writeFailure.js";
 import { useMediaQuery } from "src/hooks/useMediaQuery.js";
 import type { ItemViewer } from "../../../api/query/itemKeys.js";
+import { defaultPlacement, type CompendiumPlacement } from "shared/domain/compendiumScope.js";
 import { NARROW_BROWSER_QUERY } from "../../browser/BrowserLayout.js";
 import { SheetEditContext, type EditorBuffer } from "../../sheetEditor/SheetEditContext.js";
 import { ConfirmPrompt, SheetEditorToolbar, handleSheetEditorKeyDown, useSheetHistory } from "../../sheetEditor/SheetEditorToolbar.js";
@@ -48,8 +49,14 @@ type EntityEditorProps = {
   /** The open editor and its input, owned by the draft slot so a remount reopens them. */
   buffer: EditorBuffer;
   children?: React.ReactNode;
-  /** The signed-in GM, for the item picker in entry cards. */
-  viewer?: ItemViewer;
+  /** The signed-in GM and the campaign the save is made in; also the item picker in entry cards. */
+  viewer: ItemViewer;
+  /** Where a created entity lives (a new one, a duplicate or a copy of an imported one). */
+  placement?: CompendiumPlacement;
+  /** Under the sheet's header: a created entity's campaign fields, or a visibility error. */
+  notice?: React.ReactNode;
+  /** The stored entity's actions beside the toolbar (visibility, campaigns); they act at once. */
+  actions?: React.ReactNode;
   /** Leave edit mode without saving; the draft is discarded (after a confirm when it has changes). */
   onCancel: () => void;
   /** The template as saved: the edited one, a new copy, or a created entity. */
@@ -155,7 +162,7 @@ const validateDraft = (state: EntityDraftState): CheckedDraft => {
  * settings that changed. A new entity or a copy of an imported one is POSTed with its settings.
  */
 export const EntityEditor = forwardRef<EntityEditorHandle, EntityEditorProps>(function EntityEditor(
-  { entity, state, onChange, saveProgress, onSaveProgress, buffer, children, viewer, onCancel, onSaved },
+  { entity, state, onChange, saveProgress, onSaveProgress, buffer, children, viewer, placement, notice, actions, onCancel, onSaved },
   ref,
 ) {
   // The draft as of the last dispatch, before React re-renders. Save and the history buttons first
@@ -320,7 +327,11 @@ export const EntityEditor = forwardRef<EntityEditorHandle, EntityEditorProps>(fu
     setClientIssues(false);
     try {
       if (checked.create) {
-        const { entity: created } = await create.mutateAsync(checked.value);
+        const { entity: created } = await create.mutateAsync({
+          entity: checked.value,
+          placement: placement ?? defaultPlacement(viewer.campaignId),
+          viewer,
+        });
         onSaved(created);
         return;
       }
@@ -334,6 +345,7 @@ export const EntityEditor = forwardRef<EntityEditorHandle, EntityEditorProps>(fu
         saved = await update.mutateAsync({
           id,
           data: checked.value,
+          campaignId: viewer.campaignId,
           ...(current.mode === "overwrite" ? { overwriteImported: true as const } : {}),
         });
         acknowledged = { id, signature, entity: saved };
@@ -411,6 +423,7 @@ export const EntityEditor = forwardRef<EntityEditorHandle, EntityEditorProps>(fu
       >
         <EntitySheet
           entity={sheetEntity}
+          notice={notice}
           renderEditHeading={title => (
             <>
               <SheetEditorToolbar
@@ -456,7 +469,9 @@ export const EntityEditor = forwardRef<EntityEditorHandle, EntityEditorProps>(fu
                     keepRef={confirmRef}
                   />
                 )}
-              />
+              >
+                {actions}
+              </SheetEditorToolbar>
             </>
           )}
           saveDestination={imported && (

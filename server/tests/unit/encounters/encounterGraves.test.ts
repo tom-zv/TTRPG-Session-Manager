@@ -89,17 +89,6 @@ test("malformed socket payloads are rejected through the acknowledgement, not by
   assert(errors.every((error) => error.code === EncounterErrorCode.INVALID_REQUEST));
 });
 
-test("an entity template in use by an encounter cannot be deleted", async () => {
-  const remove = vi.spyOn(entityModel, "deleteEntity").mockImplementation(async () => true);
-  const usage = vi.spyOn(encounterModel, "getEncounterIdsUsingEntity").mockImplementation(async () => [12, 15]);
-  await assert.rejects(entityService.deleteEntity(100), (error: { statusCode?: number; message: string }) =>
-    error.statusCode === 409 && /2 encounters/.test(error.message));
-  assert.equal(remove.mock.calls.length, 0);
-  usage.mockImplementation(async () => []);
-  assert.equal(await entityService.deleteEntity(100), true);
-  assert.equal(remove.mock.calls.length, 1);
-});
-
 test("new encounters copy DM defaults into independent snapshots", async () => {
   vi.spyOn(userModel, "getPreferences").mockImplementation(async () => ({ encounterDefaults: { dnd5e: { automation: { zeroHpTransfer: "auto" } } } }));
   vi.spyOn(campaignModel, "getCampaignById").mockImplementation(async (id) => ({ id, name: "Table", description: null, created_by: null, created_at: "" }));

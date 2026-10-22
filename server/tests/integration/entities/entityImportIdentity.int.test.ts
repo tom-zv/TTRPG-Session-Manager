@@ -14,7 +14,7 @@ const goblin = { name: 'Storm Goblin', source: 'MM', page: 166, hp: { average: 7
 async function setup() {
   const http = createHttpAgent();
   const { token } = await createGm();
-  const post = (data: unknown) => asToken(http.post(entitiesUrl), token).send({ data });
+  const post = (data: unknown) => asToken(http.post(entitiesUrl), token).send({ data, placement: { campaignIds: null, hidden: false } });
   const put = (id: number, data: unknown, overwriteImported?: boolean) =>
     asToken(http.put(`${entitiesUrl}/${id}`), token).send({ data, ...(overwriteImported === undefined ? {} : { overwriteImported }) });
   const get = async (id: number) =>

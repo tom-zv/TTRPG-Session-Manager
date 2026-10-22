@@ -480,7 +480,8 @@ const SpellOptionsMenu: React.FC<{ spell: Spell; actions: SpellDetailActions }> 
   const [open, setOpen] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const deleteSpell = useDeleteSpell();
-  const { data: casters } = useSpellCasters(spell.id, { enabled: confirming });
+  const { data: casters, isLoading: checkingCasters, error: casterError } =
+    useSpellCasters(spell.id, { enabled: confirming, scope: "affected" });
   const wrapperRef = useRef<HTMLDivElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
@@ -537,8 +538,10 @@ const SpellOptionsMenu: React.FC<{ spell: Spell; actions: SpellDetailActions }> 
               <p>
                 Delete {spell.name}?
                 {casterCount > 0 &&
-                  ` ${casterCount} creature${casterCount === 1 ? "" : "s"} name it; their spell lists will show it as plain text.`}
+                  ` ${casterCount} ${casterCount === 1 ? "creature names" : "creatures name"} it. Their spell lists will show it as plain text.`}
               </p>
+              {checkingCasters && <p role="status">Checking affected creatures…</p>}
+              {casterError && <p className={browserStyles.statusError}>Could not check which creatures name this spell.</p>}
               {deleteSpell.error && <p className={browserStyles.statusError}>{deleteSpell.error.message}</p>}
               <div className={browserStyles.actionRow}>
                 <button ref={cancelRef} type="button" className={browserStyles.secondaryButton} onClick={() => setConfirming(false)}>
@@ -547,7 +550,7 @@ const SpellOptionsMenu: React.FC<{ spell: Spell; actions: SpellDetailActions }> 
                 <button
                   type="button"
                   className={browserStyles.dangerButton}
-                  disabled={deleteSpell.isPending}
+                  disabled={deleteSpell.isPending || checkingCasters}
                   // mutateAsync, not mutate's onSuccess: removing the spell from the index unmounts this
                   // component, and TanStack skips per-call callbacks of an unmounted observer.
                   onClick={() => {

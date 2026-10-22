@@ -9,6 +9,8 @@ import { MY_CHARACTER_KEYS } from "../api/query/myCharacterKeys.js";
 import { INVENTORY_KEYS } from "../api/query/inventoryKeys.js";
 import { forgetOtherViewers } from "../api/query/itemCache.js";
 import { forgetOtherSpellScopes } from "../api/query/spellCache.js";
+import { forgetOtherEntityCatalogs } from "../api/query/useEntityCatalogQueries.js";
+import { ENTITY_KEYS } from "src/pages/EncounterManager/api/dnd5e/entities/query/keys.js";
 import { ITEM_KEYS, type ItemViewer } from "../api/query/itemKeys.js";
 import { ReferenceVisit, type ReferenceVisitKey } from "../hooks/ReferenceVisit.js";
 import { useCompendiumUrl, type CompendiumSection } from "../hooks/useCompendiumUrl.js";
@@ -17,7 +19,7 @@ import { BrowserDetailSlot, NARROW_BROWSER_QUERY } from "./browser/BrowserLayout
 import { CompendiumModeSwitch, type CompendiumMode } from "./CompendiumModeSwitch.js";
 import { EntityBrowser } from "./entities/EntityBrowser.js";
 import { ItemBrowser } from "./items/ItemBrowser.js";
-import { MyCharactersBrowser } from "./entities/MyCharactersBrowser.js";
+import { PlayerEntities } from "./entities/PlayerEntities.js";
 import { SpellBrowser } from "./spells/SpellBrowser.js";
 import styles from "./Compendium.module.css";
 import browserStyles from "./browser/Browser.module.css";
@@ -41,7 +43,7 @@ export const Compendium: React.FC = () => {
   const isActive = useLocation().pathname === COMPENDIUM_PATH;
   const { section, selection, edits, showSection, select, editRecord, endEdit } = useCompendiumUrl(isActive);
   const { isLoading: authLoading } = useAuth();
-  // Item reads, My Characters and the GM's Party badges follow the campaign selected in the shell.
+  // Item, spell and entity reads, My Characters and the GM's Party badges follow the campaign selected in the shell.
   const viewer = useItemViewer();
   const campaignId = viewer?.campaignId ?? null;
   useViewerScope(viewer, () => {
@@ -91,9 +93,9 @@ export const Compendium: React.FC = () => {
               className={styles.panel}
               hidden={section !== "entities"}
             >
-              {/* Wait for the user: GMs browse every template, players only their characters in the
-                  selected campaign's party. Keyed by viewer (account and role), and My Characters
-                  also by campaign, so a switch starts fresh. */}
+              {/* Wait for the user: GMs browse the templates in the selected campaign, players their
+                  characters in its party or the entities shown there. Keyed by viewer (account and
+                  role); the player's browsers also by campaign, so a switch starts fresh. */}
               <BrowserDetailSlot.Provider value={isNarrow ? null : entitiesReader}>
                 <ReferenceVisit.Provider value={visits.entities}>
                   {authLoading || !viewer ? (
@@ -114,10 +116,9 @@ export const Compendium: React.FC = () => {
                   ) : campaignId === null ? (
                     <p className={browserStyles.status}>Choose a campaign to see your characters.</p>
                   ) : (
-                    <MyCharactersBrowser
-                      key={`${ITEM_KEYS.viewerSegment(viewer)}:${campaignId}`}
-                      viewer={viewer}
-                      campaignId={campaignId}
+                    <PlayerEntities
+                      key={ITEM_KEYS.viewerSegment(viewer)}
+                      viewer={{ ...viewer, campaignId }}
                       isActive={entitiesActive}
                       selectedId={selection.entities}
                       onSelect={id => select("entities", id)}
@@ -230,5 +231,11 @@ function useViewerScope(viewer: ItemViewer | null, clearSelection: () => void) {
     });
     forgetOtherViewers(queryClient, { userId, isGm, campaignId });
     forgetOtherSpellScopes(queryClient, { userId, isGm, campaignId });
+    forgetOtherEntityCatalogs(queryClient, { userId, isGm, campaignId });
+    // A GM's entity lists are per campaign; only another account's are dropped.
+    queryClient.removeQueries({
+      queryKey: ENTITY_KEYS.summaryLists(),
+      predicate: query => !String(query.queryKey[ENTITY_KEYS.summaryLists().length]).startsWith(`${segment}@`),
+    });
   }, [queryClient, userId, isGm, campaignId]);
 }

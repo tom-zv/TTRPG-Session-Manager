@@ -1,7 +1,7 @@
 import { useContext } from "react";
 import { queryOptions, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { CompendiumCampaigns, CompendiumPlacement } from "shared/domain/compendiumScope.js";
-import type { Spell, SpellInput, SpellVisibilityInput } from "shared/domain/dnd5e/spell.js";
+import type { Spell, SpellCasterScope, SpellInput, SpellVisibilityInput } from "shared/domain/dnd5e/spell.js";
 import { ReferenceVisit, type ReferenceVisitKey } from "../../hooks/ReferenceVisit.js";
 import { useItemViewer } from "../../hooks/useItemViewer.js";
 import { SpellApi } from "../spellApi.js";
@@ -60,11 +60,12 @@ export function usePrefetchSpell() {
   };
 }
 
-export function useSpellCasters(id: number | null, options: { enabled?: boolean } = {}) {
+export function useSpellCasters(id: number | null, options: { enabled?: boolean; scope?: SpellCasterScope } = {}) {
   const viewer = useItemViewer();
+  const scope = options.scope ?? "campaign";
   return useQuery({
-    queryKey: viewer ? SPELL_KEYS.casters(viewer, id ?? 0) : SPELL_KEYS.none(),
-    queryFn: () => SpellApi.getCasters(id ?? 0, viewer?.campaignId ?? null),
+    queryKey: viewer ? SPELL_KEYS.casters(viewer, id ?? 0, scope) : SPELL_KEYS.none(),
+    queryFn: ({ signal }) => SpellApi.getCasters(id ?? 0, viewer?.campaignId ?? null, scope, signal),
     staleTime: SPELL_STALE_TIME,
     enabled: id !== null && viewer?.isGm === true && (options.enabled ?? true),
   });

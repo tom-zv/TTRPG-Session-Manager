@@ -504,6 +504,7 @@ export const LiveEncounter: React.FC<LiveEncounterProps> = ({
             help="Players will not see the entity until you reveal it from its options."
           />
           <EntityPicker
+            campaignId={campaignId}
             onSelect={handleAddEntity}
             onCancel={() => setIsEntityPickerOpen(false)}
             title="Select an entity to add"

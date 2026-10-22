@@ -1,11 +1,16 @@
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import DnD5eEntityApi from '../dnd5eEntityApi.js';
 import type { CreateEntityRequest, UpdateEntityRequest } from 'shared/domain/encounters/dnd5e/entityValidation.js';
+import type { CompendiumCampaigns, CompendiumPlacement, CompendiumVisibilityInput } from 'shared/domain/compendiumScope.js';
 import type { EntitySettings } from 'shared/domain/encounters/dnd5e/settings.js';
+import { useAuth } from 'src/app/contexts/AuthContext.js';
+import type { ItemViewer } from 'src/pages/Compendium/api/query/itemKeys.js';
 import { ENTITY_KEYS } from './keys.js';
 import { SPELL_KEYS } from 'src/pages/Compendium/api/query/keys.js';
 import { entityTemplateQuery } from '../../../../services/dnd5e/entityTemplateLoader.js';
 import {
+  addCreatedSummary,
+  reconcileScopeWrite,
   updateTemplateCache,
   removeTemplateCache,
   updateEntitySettingsCache,
@@ -16,21 +21,35 @@ export function useDnD5eEntity(id: number) {
   return useQuery({ ...entityTemplateQuery(queryClient, id), enabled: !!id });
 }
 
-export function useDnD5eEntitySummaries(options?: { enabled?: boolean }) {
+/**
+ * The GM's entity list in a campaign (null: the library), with each entity's campaign state there.
+ * Other viewers read nothing; players browse through the Compendium's catalog reads.
+ * `keepPrevious` keeps the previous campaign's answer as placeholder data (`isPlaceholderData`)
+ * while the next one loads, for a browser that keeps its open sheet mounted across a switch.
+ */
+export function useDnD5eEntitySummaries(campaignId: number | null, options?: { enabled?: boolean; keepPrevious?: boolean }) {
+  const { currentUser } = useAuth();
+  const viewer: ItemViewer | null = currentUser?.isGm ? { userId: currentUser.id, isGm: true, campaignId } : null;
   return useQuery({
-    queryKey: ENTITY_KEYS.summaries(),
-    queryFn: ({ signal }) => DnD5eEntityApi.getEntitySummaries(signal),
+    queryKey: viewer ? ENTITY_KEYS.summaries(viewer) : ENTITY_KEYS.none(),
+    queryFn: ({ signal }) => DnD5eEntityApi.getEntitySummaries(viewer?.campaignId ?? null, signal),
     staleTime: Infinity,
-    enabled: options?.enabled ?? true,
+    enabled: viewer !== null && (options?.enabled ?? true),
+    placeholderData: options?.keepPrevious ? keepPreviousData : undefined,
   });
 }
+
+// Writes carry the viewer and campaign they were submitted in, so an answer that arrives after a
+// campaign switch lands in the list it belongs to.
 
 export function useCreateDnD5eEntity() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (entity: CreateEntityRequest) => DnD5eEntityApi.createEntity(entity),
-    onSuccess: data => {
+    mutationFn: ({ entity, placement, viewer }: { entity: CreateEntityRequest; placement: CompendiumPlacement; viewer: ItemViewer }) =>
+      DnD5eEntityApi.createEntity(entity, placement, viewer.campaignId),
+    onSuccess: (data, { viewer }) => {
       updateTemplateCache(queryClient, data.entity);
+      addCreatedSummary(queryClient, viewer, data.summary);
       void queryClient.invalidateQueries({ queryKey: SPELL_KEYS.casterLists() });
     },
   });
@@ -39,8 +58,9 @@ export function useCreateDnD5eEntity() {
 export function useUpdateDnD5eEntity() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, data, overwriteImported }: { id: number; data: UpdateEntityRequest; overwriteImported?: true }) =>
-      DnD5eEntityApi.updateEntity(id, data, overwriteImported ? { overwriteImported } : {}),
+    mutationFn: ({ id, data, campaignId, overwriteImported }: {
+      id: number; data: UpdateEntityRequest; campaignId: number | null; overwriteImported?: true;
+    }) => DnD5eEntityApi.updateEntity(id, data, campaignId, overwriteImported ? { overwriteImported } : {}),
     onSuccess: entity => {
       updateTemplateCache(queryClient, entity);
       void queryClient.invalidateQueries({ queryKey: SPELL_KEYS.casterLists() });
@@ -60,10 +80,56 @@ export function usePatchDnD5eEntitySettings() {
 export function useDeleteDnD5eEntity() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (id: number) => DnD5eEntityApi.deleteEntity(id),
-    onSuccess: (_, id) => {
+    mutationFn: ({ id, campaignId }: { id: number; campaignId: number | null }) => DnD5eEntityApi.deleteEntity(id, campaignId),
+    onSuccess: (_, { id }) => {
       removeTemplateCache(queryClient, id);
       void queryClient.invalidateQueries({ queryKey: SPELL_KEYS.casterLists() });
     },
   });
+}
+
+type ScopeWrite = { id: number; viewer: ItemViewer };
+type PendingWrites = { count: number; overlapped: boolean };
+const pendingScopeWrites = new WeakMap<QueryClient, Map<number, PendingWrites>>();
+
+/** A visibility or campaign-list write. Overlapping writes to one entity stay marked until all settle. */
+function useScopeWrite<Variables extends ScopeWrite>(
+  mutationFn: (variables: Variables) => ReturnType<typeof DnD5eEntityApi.setVisibility>,
+) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn,
+    onMutate: ({ id }) => {
+      const writes = pendingScopeWrites.get(queryClient) ?? new Map<number, PendingWrites>();
+      pendingScopeWrites.set(queryClient, writes);
+      const pending = writes.get(id) ?? { count: 0, overlapped: false };
+      pending.count += 1;
+      if (pending.count > 1) pending.overlapped = true;
+      writes.set(id, pending);
+      return {
+        pending,
+        finish: () => {
+          pending.count -= 1;
+          if (pending.count === 0) writes.delete(id);
+        },
+      };
+    },
+    onSuccess: ({ entity }, { id, viewer }, write) => {
+      reconcileScopeWrite(queryClient, viewer, id, entity, write.pending.overlapped);
+      // Casters are listed among the entities in the GM's campaign.
+      void queryClient.invalidateQueries({ queryKey: SPELL_KEYS.casterLists() });
+    },
+    onSettled: (_answer, _error, _variables, write) => write?.finish(),
+  });
+}
+
+export function useSetEntityVisibility() {
+  return useScopeWrite(({ id, change, viewer }: ScopeWrite & { change: CompendiumVisibilityInput }) =>
+    DnD5eEntityApi.setVisibility(id, change, viewer.campaignId));
+}
+
+/** Every campaign or only the listed ones; the answer's entity is null once the campaign no longer has it. */
+export function useSetEntityCampaigns() {
+  return useScopeWrite(({ id, campaignIds, viewer }: ScopeWrite & { campaignIds: CompendiumCampaigns }) =>
+    DnD5eEntityApi.setCampaigns(id, campaignIds, viewer.campaignId));
 }

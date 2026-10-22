@@ -31,6 +31,8 @@ const renderEntityRow = (entity: DnD5eEntitySummary, partyIds: ReadonlySet<numbe
       <SourceBadge entity={entity} />
       {entity.role === "pc" && partyIds?.has(entity.templateId) && <Badge tone="accent">Party</Badge>}
       {entity.role === "npc" && entity.featuredNpc && <Badge tone="accent">Featured</Badge>}
+      {entity.gm?.campaignIds !== undefined && <Badge appearance="outline">Some campaigns</Badge>}
+      {entity.gm?.hidden && <Badge appearance="outline">Hidden</Badge>}
     </span>
     <span className={browserStyles.rowMeta}>
       {entity.cr && <span>CR {entity.cr}</span>}

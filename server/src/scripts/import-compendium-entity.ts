@@ -78,6 +78,10 @@ await runCompendiumImport<CreateEntityRequest>({
   validate: validateDnD5eEntityWrite,
   async insert(entity) {
     const { default: entityService } = await import("src/api/encounter/entities/entityService.js");
-    return entityService.insertEntity("dnd5e", dnd5eEntityToWriteDb(entity));
+    // Like other imports: in every campaign and shown.
+    const { insertId } = await entityService.insertEntity(
+      "dnd5e", dnd5eEntityToWriteDb(entity), { campaignIds: null, hidden: false }, { isGm: true, campaignId: null }
+    );
+    return insertId;
   },
 });

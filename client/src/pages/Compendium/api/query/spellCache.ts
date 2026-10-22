@@ -68,8 +68,11 @@ export async function reconcileSpellWrite(
   if (!isCurrent()) return;
   await queryClient.cancelQueries({ queryKey: SPELL_KEYS.viewer(viewer) });
   if (!isCurrent()) return;
-  // A rename or new alias changes which creatures match.
-  void queryClient.invalidateQueries({ queryKey: SPELL_KEYS.casters(viewer, id) });
+  // Name, aliases and availability affect caster lists in other campaigns too.
+  void queryClient.invalidateQueries({
+    queryKey: SPELL_KEYS.casterLists(),
+    predicate: query => query.queryKey.at(-2) === id,
+  });
   if (isCampaignCurrent?.() === false) return refreshOtherScopes(queryClient, scope, shared);
 
   const detail = SPELL_KEYS.detail(viewer, id);

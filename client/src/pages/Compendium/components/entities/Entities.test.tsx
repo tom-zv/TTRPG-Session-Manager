@@ -470,7 +470,7 @@ function serveEditableCatalog(initial: DnD5eEntityDetails[], options: { failCrea
       };
       store.set(entity.templateId, entity);
       saves.created.push(entity);
-      return json({ insertId: entity.templateId, entity }, 201);
+      return json({ insertId: entity.templateId, entity, summary: toSummary(entity) }, 201);
     }),
     http.put("/api/dnd5e/entities/:id", async ({ params, request }) => {
       const id = Number(params.id);

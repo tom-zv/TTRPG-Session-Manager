@@ -1,16 +1,11 @@
 import type { CompendiumCampaigns, CompendiumPlacement } from "shared/domain/compendiumScope.js";
-import type { Spell, SpellCampaignsResult, SpellInput, SpellSummary, SpellVisibilityInput } from "shared/domain/dnd5e/spell.js";
+import type { Spell, SpellCampaignsResult, SpellCastersResult, SpellCasterScope, SpellInput, SpellSummary, SpellVisibilityInput } from "shared/domain/dnd5e/spell.js";
 import { authenticatedJsonHeaders } from "src/api/requestHeaders.js";
 import { writeFailure } from "src/api/writeFailure.js";
 
 // The D&D 5e spell catalog (/api/dnd5e/spells). Every route needs a signed-in user and reads in the
 // campaign it names (a player must name one; a GM without one reads the shared library). A hidden
 // spell reads like a missing one.
-
-export interface SpellCaster {
-  id: number;
-  name: string;
-}
 
 const BASE = "/api/dnd5e/spells";
 
@@ -49,12 +44,11 @@ export const SpellApi = {
     return ((await response.json()) as { spell: Spell }).spell;
   },
 
-  /** GM only: entities whose spell lists name the spell. */
-  async getCasters(id: number, campaignId: number | null): Promise<SpellCaster[]> {
-    const data = await requestJson<{ entities: SpellCaster[] }>(
-      scoped(`${BASE}/${id}/casters`, campaignId),
-      "Failed to load the spell's casters"
-    );
+  /** GM only: casters in the selected campaign or all affected campaigns. */
+  async getCasters(id: number, campaignId: number | null, scope: SpellCasterScope, signal?: AbortSignal): Promise<SpellCastersResult["entities"]> {
+    const url = scoped(`${BASE}/${id}/casters`, campaignId);
+    const path = scope === "affected" ? `${url}${campaignId === null ? "?" : "&"}scope=affected` : url;
+    const data = await requestJson<SpellCastersResult>(path, "Failed to load the spell's casters", { signal });
     return data.entities;
   },
 

@@ -92,6 +92,14 @@ export interface SpellCampaignsResult {
   spell: Spell | null;
 }
 
+/** GM caster reads list the selected campaign by default. Affected casters can resolve the spell
+ * in at least one campaign and are used for warnings before renaming or deleting the spell. */
+export type SpellCasterScope = "campaign" | "affected";
+
+export interface SpellCastersResult {
+  entities: Array<{ id: number; name: string }>;
+}
+
 // A mention of a spell: a monster's spell list entry or an inline {@spell Name|SRC} tag.
 export interface SpellRef {
   name: string;

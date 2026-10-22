@@ -10,10 +10,13 @@ const router = express.Router({ mergeParams: true });
 // Every route needs a signed-in user; changes need a GM.
 router.use(userAuth());
 
-// POST /entities/batch - Batch fetch entities by IDs
+// POST /entities/batch - Batch fetch entity templates by IDs: the encounter template path. Encounters
+//   send their whole state to everyone at the table, so this ignores Compendium visibility.
 router.post("/batch", entityController.getEntitiesByIds);
 
-// GET /entities/summary - Get entity summaries for list display
+// GET /entities/summary?campaignId= - The Compendium list in that campaign (see
+//   shared/domain/compendiumScope.ts): GMs every entity available there with its campaign state
+//   (without a campaign, the library), players the visible ones; a player must name a campaign they are in.
 router.get("/summary", entityController.getEntitySummaries);
 
 // GET /entities/mine - The signed-in user's assigned player characters (Compendium "My characters").
@@ -22,18 +25,24 @@ router.get("/summary", entityController.getEntitySummaries);
 router.get("/mine", entityController.getMyEntitySummaries);
 router.get("/mine/:id", entityController.getMyEntityById);
 
-// GET /entities - Get all entities
-router.get("/", entityController.getAllEntities);
+// GET /entities - Every template in full (GM)
+router.get("/", requireGm, entityController.getAllEntities);
 
-// GET /entities/:id - Get entity by ID
+// GET /entities/:id - GMs: the whole template, scoped to ?campaignId= when supplied. Players: the
+//   reference sheet of an entity visible in ?campaignId= (no settings or controllers).
 router.get("/:id", entityController.getEntityById);
 
-// POST /entities - Insert a new entity
+// POST /entities?campaignId= - Insert a new entity. Body: CreateEntityBody ({ data, placement }).
 router.post("/", requireGm, trimBodyStrings, entityController.insertEntity);
 
-// PUT /entities/:id - Update an entity
+// PUT /entities/:id?campaignId= - Update an entity available in that campaign (else 404)
 router.put("/:id", requireGm, trimBodyStrings, entityController.updateEntity);
 router.patch("/:id/settings", requireGm, patchEntitySettings);
+
+// PUT /entities/:id/visibility?campaignId= - Hide or show to players (body: CompendiumVisibilityInput)
+router.put("/:id/visibility", requireGm, entityController.setEntityVisibility);
+// PUT /entities/:id/campaigns?campaignId= - Every campaign or only the listed ones (body: CompendiumCampaignsInput)
+router.put("/:id/campaigns", requireGm, entityController.setEntityCampaigns);
 
 // GET /entities/:id/inventory - { items, revision }; GMs for PCs and featured NPCs, players for their
 //   assigned PCs. Linked rows carry what the viewer may know of their catalog item.
@@ -50,7 +59,7 @@ router.post("/:id/inventory/items", requireGm, entityController.appendEntityInve
 // Body: { userIds: number[] }
 router.put("/:id/controllers", requireGm, entityController.setEntityControllers);
 
-// DELETE /entities/:id - Delete an entity
+// DELETE /entities/:id?campaignId= - Delete an entity available in that campaign (else 404)
 router.delete("/:id", requireGm, entityController.deleteEntity);
 
 export default router;
