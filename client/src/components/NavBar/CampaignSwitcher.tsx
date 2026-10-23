@@ -1,13 +1,14 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { BiChevronDown } from 'react-icons/bi';
-import { FiCheck, FiSettings } from 'react-icons/fi';
+import { FiCheck, FiPlus, FiSettings } from 'react-icons/fi';
+import { useJoinableCampaigns, useJoinCampaign } from 'src/api/query/useCampaignQueries.js';
 import { useCampaignSelection } from 'src/app/contexts/CampaignSelectionContext.js';
 import styles from './CampaignSwitcher.module.css';
 
 /**
  * The shell's campaign menu, and for a GM the way into campaign administration. Choosing records
- * the campaign for this account in this browser.
+ * the campaign for this account in this browser. A player also joins other campaigns here.
  */
 const CampaignSwitcher = ({ isGm }: { isGm: boolean }) => {
   const { campaigns, error, selected, select } = useCampaignSelection();
@@ -18,6 +19,8 @@ const CampaignSwitcher = ({ isGm }: { isGm: boolean }) => {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
+  const joinable = useJoinableCampaigns(open && !isGm);
+  const join = useJoinCampaign();
 
   const menuItems = () => Array.from(menuRef.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? []);
 
@@ -34,10 +37,8 @@ const CampaignSwitcher = ({ isGm }: { isGm: boolean }) => {
     return () => document.removeEventListener('mousedown', onPointerDown);
   }, [open]);
 
-  // A player without a campaign has nothing to choose and nothing to manage.
   if (!isGm && error) return <span className={styles.note} role="status">Campaigns unavailable</span>;
   if (!campaigns && !error) return null;
-  if (!isGm && campaigns?.length === 0) return <span className={styles.note}>No campaign</span>;
 
   const close = () => {
     setOpen(false);
@@ -47,6 +48,15 @@ const CampaignSwitcher = ({ isGm }: { isGm: boolean }) => {
   const choose = (campaignId: number) => {
     if (campaignId !== selected?.id) select(campaignId);
     close();
+  };
+
+  const joinAndChoose = async (campaignId: number) => {
+    try {
+      await join.mutateAsync(campaignId);
+    } catch {
+      return; // The menu stays open with the error.
+    }
+    choose(campaignId);
   };
 
   const onMenuKeyDown = (event: React.KeyboardEvent) => {
@@ -121,6 +131,33 @@ const CampaignSwitcher = ({ isGm }: { isGm: boolean }) => {
                 );
               })}
             </div>
+          )}
+          {!isGm && (
+            <>
+              {campaigns && campaigns.length > 0 && <div role="separator" className={styles.separator} />}
+              <div role="group" aria-label="Join a campaign">
+                <p className={styles.menuHeading} aria-hidden="true">Join a campaign</p>
+                {joinable.error && <p className={styles.menuNote}>Campaigns to join could not be loaded.</p>}
+                {join.error && <p className={styles.menuNote} role="alert">{join.error.message}</p>}
+                {!joinable.data && !joinable.error && <p className={styles.menuHint}>Loading…</p>}
+                {joinable.data?.length === 0 && <p className={styles.menuHint}>No other campaigns.</p>}
+                {joinable.data?.map(campaign => (
+                  <button
+                    key={campaign.id}
+                    type="button"
+                    role="menuitem"
+                    tabIndex={-1}
+                    className={styles.item}
+                    disabled={join.isPending}
+                    aria-label={`Join ${campaign.name}`}
+                    onClick={() => { void joinAndChoose(campaign.id); }}
+                  >
+                    <FiPlus className={styles.itemIcon} aria-hidden="true" />
+                    <span className={styles.itemName} title={campaign.name}>{campaign.name}</span>
+                  </button>
+                ))}
+              </div>
+            </>
           )}
           {isGm && (
             <>

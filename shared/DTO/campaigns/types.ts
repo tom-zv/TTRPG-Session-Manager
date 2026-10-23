@@ -2,7 +2,8 @@ import type { SystemType } from "shared/domain/encounters/coreEncounter.js";
 
 /**
  * Campaigns: one table of players each. The GM role is installation-wide, so every GM sees and
- * administers every campaign. A player sees only the campaigns they are a member of.
+ * administers every campaign. A player sees only the campaigns they are a member of, and joins
+ * others themselves (`GET /api/campaigns/joinable`, `PUT /api/campaigns/:id/membership`).
  */
 
 /** A campaign as `GET /api/campaigns` lists it. `memberCount` is sent to GMs only. */
@@ -13,10 +14,12 @@ export interface CampaignDTO {
   memberCount?: number;
 }
 
+/** `GET /api/campaigns` and, for a player, `GET /api/campaigns/joinable`. */
 export interface CampaignListResponse {
   campaigns: CampaignDTO[];
 }
 
+/** Create, edit and, for a player, `PUT /api/campaigns/:id/membership` (join). */
 export interface CampaignResponse {
   campaign: CampaignDTO;
 }

@@ -28,6 +28,16 @@ export async function listCampaigns(signal?: AbortSignal): Promise<CampaignDTO[]
   return (await request<{ campaigns: CampaignDTO[] }>("", { signal }, "Failed to load campaigns")).campaigns;
 }
 
+/** A player's campaigns to join: those they are not a member of yet. */
+export async function listJoinableCampaigns(signal?: AbortSignal): Promise<CampaignDTO[]> {
+  return (await request<{ campaigns: CampaignDTO[] }>("/joinable", { signal }, "Failed to load campaigns to join")).campaigns;
+}
+
+/** The signed-in player joins the campaign. */
+export async function joinCampaign(id: number): Promise<CampaignDTO> {
+  return (await request<{ campaign: CampaignDTO }>(`/${id}/membership`, { method: "PUT" }, "Failed to join the campaign")).campaign;
+}
+
 export async function createCampaign(input: CreateCampaignDTO): Promise<CampaignDTO> {
   return (await request<{ campaign: CampaignDTO }>("", { method: "POST", body: JSON.stringify(input) }, "Failed to create campaign")).campaign;
 }

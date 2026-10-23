@@ -106,6 +106,12 @@
   font-size: var(--fs-md);
 }
 
+.menuHint {
+  padding: 0.4rem 0.5rem;
+  color: var(--text-tertiary);
+  font-size: var(--fs-md);
+}
+
 .item {
   display: flex;
   align-items: center;
@@ -128,6 +134,10 @@
   background: var(--bg-hover);
   outline: none;
   box-shadow: none;
+}
+
+.item:disabled {
+  opacity: 0.6;
 }
 
 .item[aria-checked="true"] {

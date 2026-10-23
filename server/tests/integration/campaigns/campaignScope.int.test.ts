@@ -103,3 +103,34 @@ test("only GMs administer campaigns; players see their memberships", async () =>
   const none = await asToken(agent.get("/api/campaigns"), lonely.token).expect(200);
   expect(none.body.campaigns).toEqual([]);
 });
+
+test("a player joins a campaign themselves and reaches it on the next request", async () => {
+  const agent = createHttpAgent();
+  const gm = await createGm();
+  const player = await createPlayer();
+  const a = await createCampaign(agent, gm.token, "Embers");
+  const b = await createCampaign(agent, gm.token, "Frost");
+  const joinableIds = async () => (await asToken(agent.get("/api/campaigns/joinable"), player.token).expect(200))
+    .body.campaigns.map((campaign: { id: number }) => campaign.id);
+
+  expect(await joinableIds()).toEqual(expect.arrayContaining([a, b]));
+  await asToken(agent.get(`/api/campaigns/${a}/current-encounter`), player.token).expect(404);
+
+  // Joining answers with the campaign as a player lists it, without the roster size.
+  const joined = await asToken(agent.put(`/api/campaigns/${a}/membership`), player.token).expect(200);
+  expect(joined.body.campaign).toEqual({ id: a, name: "Embers", description: "" });
+  await asToken(agent.put(`/api/campaigns/${a}/membership`), player.token).expect(200);
+
+  expect((await asToken(agent.get("/api/campaigns"), player.token).expect(200)).body.campaigns).toEqual([joined.body.campaign]);
+  expect(await joinableIds()).not.toContain(a);
+  expect(await joinableIds()).toContain(b);
+  await asToken(agent.get(`/api/campaigns/${a}/current-encounter`), player.token).expect(200);
+  const roster = await asToken(agent.get(`/api/campaigns/${a}/members`), gm.token).expect(200);
+  expect(roster.body.members.map((member: { userId: number }) => member.userId)).toEqual([player.user.id]);
+
+  // A GM already reaches every campaign; a missing campaign cannot be joined.
+  await asToken(agent.put(`/api/campaigns/${b}/membership`), gm.token).expect(400);
+  await asToken(agent.get("/api/campaigns/joinable"), gm.token).expect(400);
+  await asToken(agent.put("/api/campaigns/999999/membership"), player.token).expect(404);
+  await agent.put(`/api/campaigns/${b}/membership`).expect(401);
+});
