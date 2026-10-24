@@ -117,6 +117,8 @@ export function PcSheetHost(props: PcSheetHostProps) {
   const outer = useRef<HTMLDivElement>(null);
   const layout = usePcSheetLayout(outer);
   const [spellFocus, setSpellFocus] = useState<{ spellKey: string }>();
+  // The Build view's Details offers its own Retry, which also clears its failure: then the read error has no second one.
+  const [detailsRetry, setDetailsRetry] = useState(false);
 
   // Keep the reader mounted while a new GM campaign loads so its inventory editor keeps its input.
   // The old scope's sheet is hidden until the new scope has an authorized answer.
@@ -145,14 +147,14 @@ export function PcSheetHost(props: PcSheetHostProps) {
       {query.data === null ? <PcSheetUnavailable /> : query.isError ? (
         <div className={browserStyles.status} role="alert">
           <p>{query.error.message}</p>
-          <Button onClick={() => { void query.refetch(); watch.retry(); }}>Retry</Button>
+          {!detailsRetry && <Button onClick={() => { void query.refetch(); watch.retry(); }}>Retry</Button>}
         </div>
       ) : !visible ? <p className={browserStyles.status}>Loading character sheet…</p> : null}
       {adapter && (
         <div hidden={!visible} className={isFlush ? styles.hostFlushInner : undefined}>
           <PcCatalogAdapterContext.Provider value={catalog}>
             <PcSheetAdapterContext.Provider value={adapter}>
-              {onBuildClose ? <>{watchNotice}<BuildView onClose={onBuildClose} leaveGuard={leaveGuard} onGuardedChange={onBuildGuardedChange} layout={layout} /></> : (
+              {onBuildClose ? <>{watchNotice}<BuildView onClose={onBuildClose} leaveGuard={leaveGuard} onGuardedChange={onBuildGuardedChange} onRetryChange={setDetailsRetry} layout={layout} /></> : (
                 <CatalogSpellPreviews>
                   <PcSheetFrame
                     layout={layout}

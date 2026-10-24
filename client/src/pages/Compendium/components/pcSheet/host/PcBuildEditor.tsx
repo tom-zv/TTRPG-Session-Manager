@@ -444,9 +444,10 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
   onGuardedChange?: (guarded: boolean) => void;
   /**
    * Rendered as the Build view's Details (design §4.1): a section heading instead of the page title (the
-   * view has it), it says whether it holds unsaved changes, and Save waits while a stop's save is in flight.
+   * view has it), it says whether it holds unsaved changes and whether it offers Retry (false once
+   * unmounted), and Save waits while a stop's save is in flight.
    */
-  details?: { onDirtyChange: (dirty: boolean) => void; saveLocked: boolean };
+  details?: { onDirtyChange: (dirty: boolean) => void; onRetryChange?: (offered: boolean) => void; saveLocked: boolean };
 }) {
   const { sheet, context, saveBuild, refresh } = usePcSheetAdapter();
   const catalog = usePcCatalogAdapter();
@@ -459,6 +460,9 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
   const pickerAnchorRef = useRef<HTMLElement | null>(null);
   const cancelRef = useRef<HTMLButtonElement | null>(null);
   const keepRef = useRef<HTMLButtonElement | null>(null);
+  const retryRef = useRef<HTMLButtonElement | null>(null);
+  // Retry, when it had focus as it ran. It is disabled while it runs, so the browser moves focus off it.
+  const retryFocus = useRef<HTMLButtonElement | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   // What opened the discard prompt: Cancel, or only a leave from outside (withdrawn, it closes).
   const promptFor = useRef<"cancel" | "leave" | null>(null);
@@ -531,6 +535,12 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
     onDirtyChange?.(dirty);
   }, [onDirtyChange, dirty]);
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
+  const retryOffered = message?.failed === true;
+  const onRetryChange = details?.onRetryChange;
+  useEffect(() => {
+    onRetryChange?.(retryOffered);
+  }, [onRetryChange, retryOffered]);
+  useEffect(() => () => onRetryChange?.(false), [onRetryChange]);
   useEffect(() => {
     if (!showConfirmDiscard) return;
     keepRef.current?.focus();
@@ -542,8 +552,21 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
       stay();
       cancelRef.current?.focus();
     };
+    // A mouse back or forward button: the browser may go there as the button goes down, so the page
+    // gets the press after this prompt opened, and its default action moves focus to what was pressed.
+    let refocus: number | undefined;
+    const onPress = (event: MouseEvent) => {
+      if (event.button !== 3 && event.button !== 4) return;
+      window.clearTimeout(refocus);
+      refocus = window.setTimeout(() => keepRef.current?.focus());
+    };
     document.addEventListener("keydown", onKeyDown, true);
-    return () => document.removeEventListener("keydown", onKeyDown, true);
+    document.addEventListener("mousedown", onPress, true);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown, true);
+      document.removeEventListener("mousedown", onPress, true);
+      window.clearTimeout(refocus);
+    };
   }, [showConfirmDiscard]);
 
   const openPicker = (anchor: HTMLElement | null, next: Picker) => {
@@ -715,6 +738,7 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
 
   const retry = async () => {
     if (saving.current) return;
+    retryFocus.current = retryRef.current !== null && document.activeElement === retryRef.current ? retryRef.current : null;
     saving.current = true;
     setPending(true);
     try {
@@ -727,6 +751,17 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
       setPending(false);
     }
   };
+
+  // After Retry, focus returns to the editor unless it was moved elsewhere meanwhile: Retry again when
+  // it is still offered, or else Cancel.
+  useEffect(() => {
+    const pressed = retryFocus.current;
+    if (pending || !pressed) return;
+    retryFocus.current = null;
+    const focused = document.activeElement;
+    if (focused && focused !== document.body && focused !== pressed) return;
+    (retryRef.current ?? cancelRef.current)?.focus();
+  }, [pending]);
 
   const handleCancelClick = () => {
     if (saving.current) return;
@@ -790,7 +825,7 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
                 {dirty ? "Cancel" : "Close"}
               </Button>
               {message?.failed
-                ? <Button size="sm" variant="secondary" disabled={pending} onClick={() => void retry()}>Retry</Button>
+                ? <Button ref={retryRef} size="sm" variant="secondary" disabled={pending} onClick={() => void retry()}>Retry</Button>
                 : (
                   <Button size="sm" type="submit" variant="primary" disabled={pending || !dirty || !context.capabilities.editBuild || details?.saveLocked}>
                     {pending ? "Saving…" : "Save"}

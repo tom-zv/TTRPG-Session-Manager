@@ -1,6 +1,6 @@
-import { act } from "@testing-library/react";
-import { useLocation, useNavigate } from "react-router-dom";
-import { expect, test, vi } from "vitest";
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { BrowserRouter, useLocation, useNavigate } from "react-router-dom";
+import { describe, expect, test, vi } from "vitest";
 import { renderHookWithProviders } from "src/test/render.js";
 import { useCompendiumUrl, type LeaveGuard } from "./useCompendiumUrl.js";
 
@@ -63,4 +63,149 @@ test("a held link is followed when the editor closes without answering", async (
   expect(result.current.url.selection.entities).toBe(2);
   expect(result.current.address).toBe("/compendium?entity=2");
   expect(mayLeave).toHaveBeenCalledTimes(1);
+});
+
+describe("E24: a declined leave puts the browser history back as it was", () => {
+  const address = (n: number) => `/compendium?entity=${n}`;
+  const here = () => `${window.location.pathname}${window.location.search}`;
+  const position = () => (window.history.state as { idx?: number } | null)?.idx;
+  type Hook = { url: ReturnType<typeof useCompendiumUrl>; navigate: ReturnType<typeof useNavigate> };
+
+  /**
+   * The hook under the app's BrowserRouter, on history `[A, B, C]` (entities 1, 2, 3) with C current.
+   * `guarded` starts false so the entries can be laid out; the test then opens the "editor".
+   */
+  async function renderOnHistory(mayLeave: LeaveGuard) {
+    window.history.replaceState(null, "", address(1));
+    const rendered = renderHook(({ guarded }: { guarded: boolean }): Hook => {
+      const url = useCompendiumUrl(true, { guarded, mayLeave: (onLeave, onStay) => mayLeave(onLeave, onStay) });
+      return { url, navigate: useNavigate() };
+    }, { wrapper: ({ children }) => <BrowserRouter>{children}</BrowserRouter>, initialProps: { guarded: false } });
+    await act(async () => rendered.result.current.navigate(address(2)));
+    await act(async () => rendered.result.current.navigate(address(3)));
+    return rendered;
+  }
+
+  /** Back or Forward in the browser, until the hook has seen the entry it lands on. */
+  async function traverse(delta: number, expected: string, settled: () => void) {
+    window.history.go(delta);
+    await waitFor(() => expect(here()).toBe(expected));
+    await waitFor(settled);
+  }
+
+  /** Declines the guard's latest question; the hook then has the editor's record and address. */
+  async function stay(mayLeave: ReturnType<typeof vi.fn<LeaveGuard>>, result: { current: Hook }, record: number) {
+    const [, onStay] = mayLeave.mock.calls.at(-1)!;
+    act(() => onStay?.());
+    await waitFor(() => expect(here()).toBe(address(record)));
+    await waitFor(() => expect(result.current.url.selection.entities).toBe(record));
+  }
+
+  test("Back, declined: the browser steps forward to the editor's entry, so the next Back asks again", async () => {
+    const mayLeave = vi.fn<LeaveGuard>();
+    const { result, rerender } = await renderOnHistory(mayLeave);
+    const length = window.history.length;
+    rerender({ guarded: true });
+
+    await traverse(-1, address(2), () => expect(mayLeave).toHaveBeenCalledTimes(1));
+    await stay(mayLeave, result, 3);
+    expect(position()).toBe(2);
+    expect(window.history.length).toBe(length);
+    // The step back is not a leave: nothing more is asked.
+    expect(mayLeave).toHaveBeenCalledTimes(1);
+
+    await traverse(-1, address(2), () => expect(mayLeave).toHaveBeenCalledTimes(2));
+    await stay(mayLeave, result, 3);
+    expect(position()).toBe(2);
+  });
+
+  test("Forward onto another record, declined: the browser steps back to the editor's entry", async () => {
+    const mayLeave = vi.fn<LeaveGuard>();
+    const { result, rerender } = await renderOnHistory(mayLeave);
+    await traverse(-1, address(2), () => expect(result.current.url.selection.entities).toBe(2));
+    rerender({ guarded: true });
+
+    await traverse(1, address(3), () => expect(mayLeave).toHaveBeenCalledTimes(1));
+    await stay(mayLeave, result, 2);
+    expect(position()).toBe(1);
+    expect(mayLeave).toHaveBeenCalledTimes(1);
+
+    // C is still ahead: Forward asks again.
+    await traverse(1, address(3), () => expect(mayLeave).toHaveBeenCalledTimes(2));
+  });
+
+  test("a followed link, declined: the browser steps back off it, and Back then reaches the entry before the editor", async () => {
+    const mayLeave = vi.fn<LeaveGuard>();
+    const { result, rerender } = await renderOnHistory(mayLeave);
+    rerender({ guarded: true });
+
+    await act(async () => result.current.navigate(address(4)));
+    expect(mayLeave).toHaveBeenCalledTimes(1);
+    await stay(mayLeave, result, 3);
+    expect(position()).toBe(2);
+
+    await traverse(-1, address(2), () => expect(mayLeave).toHaveBeenCalledTimes(2));
+  });
+
+  test("a leave that replaced the editor's entry, declined: the editor's address is written back in place", async () => {
+    const mayLeave = vi.fn<LeaveGuard>();
+    const { result, rerender } = await renderOnHistory(mayLeave);
+    rerender({ guarded: true });
+
+    await act(async () => result.current.navigate(address(4), { replace: true }));
+    expect(mayLeave).toHaveBeenCalledTimes(1);
+    await stay(mayLeave, result, 3);
+    expect(position()).toBe(2);
+
+    await traverse(-1, address(2), () => expect(mayLeave).toHaveBeenCalledTimes(2));
+  });
+
+  test("Back two entries, then a link that cuts off the editor's entry, declined: the editor's address is written back in place", async () => {
+    const mayLeave = vi.fn<LeaveGuard>();
+    const { result, rerender } = await renderOnHistory(mayLeave);
+    rerender({ guarded: true });
+
+    await traverse(-2, address(1), () => expect(mayLeave).toHaveBeenCalledTimes(1));
+    // Pushed from A, so B and C are gone from the history.
+    await act(async () => result.current.navigate(address(4)));
+    expect(mayLeave).toHaveBeenCalledTimes(2);
+    const length = window.history.length;
+    await stay(mayLeave, result, 3);
+    expect(position()).toBe(1);
+    expect(window.history.length).toBe(length);
+    expect(mayLeave).toHaveBeenCalledTimes(2);
+
+    await traverse(-1, address(1), () => expect(mayLeave).toHaveBeenCalledTimes(3));
+  });
+
+  test("a link that replaced the editor's entry, then Back, declined: the editor's address is written back in place", async () => {
+    const mayLeave = vi.fn<LeaveGuard>();
+    const { result, rerender } = await renderOnHistory(mayLeave);
+    rerender({ guarded: true });
+
+    await act(async () => result.current.navigate(address(4), { replace: true }));
+    expect(mayLeave).toHaveBeenCalledTimes(1);
+    // C's entry now holds D: stepping forward to it would land on another record.
+    await traverse(-1, address(2), () => expect(mayLeave).toHaveBeenCalledTimes(2));
+    await stay(mayLeave, result, 3);
+    expect(position()).toBe(1);
+    expect(mayLeave).toHaveBeenCalledTimes(2);
+  });
+
+  test("Forward, then a link pushed after it, declined: the editor's entry is still behind, so the browser steps back to it", async () => {
+    const mayLeave = vi.fn<LeaveGuard>();
+    const { result, rerender } = await renderOnHistory(mayLeave);
+    await traverse(-2, address(1), () => expect(result.current.url.selection.entities).toBe(1));
+    rerender({ guarded: true });
+
+    await traverse(1, address(2), () => expect(mayLeave).toHaveBeenCalledTimes(1));
+    await act(async () => result.current.navigate(address(4)));
+    expect(mayLeave).toHaveBeenCalledTimes(2);
+    await stay(mayLeave, result, 1);
+    expect(position()).toBe(0);
+    expect(mayLeave).toHaveBeenCalledTimes(2);
+
+    // The link's entry is ahead now: Forward reaches B, then the link.
+    await traverse(1, address(2), () => expect(mayLeave).toHaveBeenCalledTimes(3));
+  });
 });

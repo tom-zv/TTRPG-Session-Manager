@@ -1,5 +1,5 @@
 import { createRef } from "react";
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import { beforeEach, expect, test, vi } from "vitest";
@@ -377,6 +377,121 @@ test("failed save keeps the draft with Retry, toolbar Cancel uses inline confirm
   expect(onLeave).not.toHaveBeenCalled();
   expect(confirm).not.toHaveBeenCalled();
   confirm.mockRestore();
+});
+
+test("E25: a mouse back button pressed outside the editor leaves the prompt it opened with focus on Keep editing", async () => {
+  const user = userEvent.setup();
+  const leaveGuard = createRef<LeaveGuard | null>();
+  server.use(http.get(`/api/dnd5e/entities/${nerisVoss.entity.templateId}/pc-sheet`, () => json(nerisVoss)));
+  openHost(nerisVoss.entity.templateId, { leaveGuard });
+  const form = within(await screen.findByRole("form", { name: "Build" }));
+  await user.type(form.getByRole("textbox", { name: "Progression notes" }), "Soon.");
+
+  // The browser goes Back as the button goes down, and the page gets the press only after the
+  // prompt opened: its default action then moves focus to what was pressed, here the page itself.
+  act(() => void leaveGuard.current?.(() => {}, () => {}));
+  const keep = form.getByRole("button", { name: "Keep editing" });
+  expect(keep).toHaveFocus();
+  fireEvent.mouseDown(document.body, { button: 3 });
+  act(() => keep.blur());
+  await waitFor(() => expect(keep).toHaveFocus());
+
+  // The forward button too.
+  fireEvent.mouseDown(document.body, { button: 4 });
+  act(() => keep.blur());
+  await waitFor(() => expect(keep).toHaveFocus());
+});
+
+test("E25: after Retry focus is on a control of the editor: Retry again when the refresh fails, else Cancel", async () => {
+  const user = userEvent.setup();
+  const path = `/api/dnd5e/entities/${nerisVoss.entity.templateId}/pc-sheet`;
+  let read: Promise<void> | null = null;
+  let refreshFails = true;
+  server.use(
+    http.get(path, async () => {
+      await read;
+      return refreshFails && read ? apiError(500, "Could not refresh the sheet.") : json(nerisVoss);
+    }),
+    http.put(`${path}/build`, () => apiError(500, "Could not save build.")),
+  );
+  openHost(nerisVoss.entity.templateId);
+  const form = within(await screen.findByRole("form", { name: "Build" }));
+  await user.type(form.getByRole("textbox", { name: "Progression notes" }), "Soon.");
+  await user.click(form.getByRole("button", { name: "Save" }));
+  expect(await form.findByRole("alert")).toHaveTextContent("Could not save build.");
+
+  /** Presses Retry and finishes its refresh. Retry is disabled while it runs, and the browser moves focus off it. */
+  async function retry() {
+    const refreshed = deferred<void>();
+    read = refreshed.promise;
+    const button = form.getByRole("button", { name: "Retry" });
+    await user.click(button);
+    expect(button).toBeDisabled();
+    act(() => button.blur());
+    await act(async () => refreshed.resolve());
+  }
+
+  await retry();
+  expect(await form.findByRole("alert")).toHaveTextContent("Could not refresh the sheet.");
+  await waitFor(() => expect(form.getByRole("button", { name: "Retry" })).toHaveFocus());
+
+  refreshFails = false;
+  await retry();
+  expect(await form.findByText(/Sheet refreshed/)).toBeVisible();
+  await waitFor(() => expect(form.getByRole("button", { name: "Cancel" })).toHaveFocus());
+});
+
+test("E25: after a failed refresh the Build view offers one Retry, the editor's, and it brings the sheet back", async () => {
+  const user = userEvent.setup();
+  const path = `/api/dnd5e/entities/${nerisVoss.entity.templateId}/pc-sheet`;
+  let readFails = false;
+  server.use(
+    http.get(path, () => readFails ? apiError(500, "Injected failure") : json(nerisVoss)),
+    http.put(`${path}/build`, () => apiError(500, "Injected failure")),
+  );
+  openHost(nerisVoss.entity.templateId);
+  const form = within(await screen.findByRole("form", { name: "Build" }));
+  await user.type(form.getByRole("textbox", { name: "Progression notes" }), "Soon.");
+  await user.click(form.getByRole("button", { name: "Save" }));
+  expect(await form.findByRole("alert")).toHaveTextContent("Injected failure");
+
+  readFails = true;
+  await user.click(form.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(form.getByRole("button", { name: "Retry" })).toBeEnabled());
+  // The sheet's read error still shows above the view, but its Retry would leave the editor's failure behind.
+  const outside = screen.getAllByRole("alert").filter(alert => !form.queryAllByRole("alert").includes(alert));
+  expect(outside.map(alert => alert.textContent)).toEqual(["Injected failure"]);
+  const [only, ...others] = screen.getAllByRole("button", { name: "Retry" });
+  expect(others).toEqual([]);
+  expect(only).toBe(form.getByRole("button", { name: "Retry" }));
+
+  readFails = false;
+  await user.click(only);
+  expect(await form.findByText(/Sheet refreshed/)).toBeVisible();
+  expect(screen.queryAllByRole("alert").filter(alert => !form.queryAllByRole("alert").includes(alert))).toEqual([]);
+  await waitFor(() => expect(form.getByRole("button", { name: "Cancel" })).toHaveFocus());
+  expect(form.getByRole("button", { name: "Save" })).toBeEnabled();
+});
+
+test("the sheet's read error keeps its own Retry once the Build view with a failed Retry closes", async () => {
+  const user = userEvent.setup();
+  const path = `/api/dnd5e/entities/${nerisVoss.entity.templateId}/pc-sheet`;
+  let readFails = false;
+  server.use(
+    http.get(path, () => readFails ? apiError(500, "Injected failure") : json(nerisVoss)),
+    http.put(`${path}/build`, () => apiError(500, "Injected failure")),
+  );
+  const { rerender } = openHost(nerisVoss.entity.templateId);
+  const form = within(await screen.findByRole("form", { name: "Build" }));
+  await user.type(form.getByRole("textbox", { name: "Progression notes" }), "Soon.");
+  await user.click(form.getByRole("button", { name: "Save" }));
+  readFails = true;
+  await user.click(await form.findByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(form.getByRole("button", { name: "Retry" })).toBeEnabled());
+
+  rerender(<PcSheetHost scope={scope} entityId={nerisVoss.entity.templateId} viewerRole="gm" tab="play" onTabChange={() => {}} />);
+  expect(screen.queryByRole("form", { name: "Build" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
 });
 
 test("an outside leave: a newer one replaces the waiting one, Discard closes and leaves once, a save in flight declines at once", async () => {

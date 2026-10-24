@@ -12,7 +12,7 @@ import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testCampaign, testUser } from "src/test/render.js";
 import { currentUrl, go, RouterProbe } from "src/test/routerProbe.js";
 import { Compendium } from "../Compendium.js";
-import { NERIS_IDS, legacyPc, nerisVoss } from "../pcSheet/testSupport/fixtures.js";
+import { NERIS_IDS, legacyPc, nerisVoss, withGrantedLevel } from "../pcSheet/testSupport/fixtures.js";
 import { deferred } from "../pcSheet/testSupport/renderSheet.js";
 
 vi.mock("src/services/SocketService/socket.js", async () => (await import("src/test/fakes/socket.js")).socketModule);
@@ -308,7 +308,6 @@ describe("leaving a build editor with unsaved changes", () => {
   test("Back: keep stays on the draft and its address; discard goes back", async () => {
     const user = userEvent.setup();
     serveCharacters();
-    // Keeping writes the editor's address over the entry Back reached, so give Back two entries.
     renderCompendium("/compendium?section=entities", true);
     await go(bramUrl);
     await go(url);
@@ -318,9 +317,73 @@ describe("leaving a build editor with unsaved changes", () => {
     await leave(() => go(-1), "keep");
     await expectStillEditing();
 
+    // E24: keeping stepped forward to the editor's entry, so Back reaches the same entry again.
     await leave(() => go(-1), "discard");
-    await waitFor(() => expect(currentUrl()).toBe("/compendium?section=entities"));
+    await waitFor(() => expect(currentUrl()).toBe(bramUrl));
+    expect(await sheet("Old Bram")).toBeVisible();
     expect(editor()).not.toBeInTheDocument();
+  });
+
+  test("E24: keeping after Forward or a link steps back to the editor's entry, so the history is as it was", async () => {
+    const user = userEvent.setup();
+    serveCharacters();
+    renderCompendium("/compendium?section=entities", true);
+    await go(url);
+    await go(bramUrl);
+    await go(-1);
+    expect(await sheet()).toBeVisible();
+    await openBuild(user);
+    const mayorUrl = `/compendium?entity=${npc.templateId}`;
+
+    // Forward: Old Bram's entry is still ahead after keeping, and asks again.
+    await leave(() => go(1), "keep");
+    await expectStillEditing();
+    await go(1);
+    expect(currentUrl()).toBe(bramUrl);
+    await user.click(within(question()!).getByRole("button", { name: "Keep editing" }));
+    await expectStillEditing();
+
+    // A link: keeping leaves no second entry of the editor's address, so Back reaches the bare section.
+    await leave(() => go(mayorUrl), "keep");
+    await expectStillEditing();
+    await go(-1);
+    expect(currentUrl()).toBe("/compendium?section=entities");
+    await user.click(within(question()!).getByRole("button", { name: "Discard changes" }));
+    expect(editor()).not.toBeInTheDocument();
+    await waitFor(() => expect(currentUrl()).toBe("/compendium?section=entities"));
+  });
+
+  test("E24: a link while a Level stop's save is in flight is declined at once and leaves no entry behind", async () => {
+    const user = userEvent.setup();
+    const ready = withGrantedLevel(nerisVoss, 7);
+    serveCharacters(id => id === pcId ? ready : legacyPc);
+    const saved = deferred<void>();
+    server.use(http.put(`/api/dnd5e/entities/${pcId}/pc-sheet/build`, async () => {
+      await saved.promise;
+      return json(ready);
+    }));
+    renderCompendium("/compendium?section=entities", true);
+    await go(url);
+    expect(await sheet()).toBeVisible();
+    // The header chip opens Build on the Level stop.
+    await user.click(await screen.findByRole("button", { name: /^Level up/ }));
+    const stop = within(await screen.findByRole("form", { name: "Level 7" }));
+    await user.click(stop.getByRole("radio", { name: "Wizard 4 → 5" }));
+    await waitFor(() => expect(stop.getByRole("button", { name: "Confirm Level 7" })).toBeEnabled());
+    await user.click(stop.getByRole("button", { name: "Confirm Level 7" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Back to sheet" })).toBeDisabled());
+
+    await go(bramUrl);
+    await waitFor(() => expect(currentUrl()).toBe(url));
+    expect(question()).not.toBeInTheDocument();
+    expect(editor()).toBeInTheDocument();
+
+    // The link's entry was stepped back off, so once the save is done Back reaches the bare section.
+    await act(async () => saved.resolve());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Back to sheet" })).toBeEnabled());
+    await go(-1);
+    await waitFor(() => expect(currentUrl()).toBe("/compendium?section=entities"));
+    expect(confirm).not.toHaveBeenCalled();
   });
 
   test("another record in the list: keep stays on the draft; discard opens that record", async () => {

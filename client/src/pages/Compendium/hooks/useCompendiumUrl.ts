@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useLocation, useNavigate, useNavigationType, useSearchParams, type NavigationType } from "react-router-dom";
 import type { PcFeatureId } from "shared/DTO/pcSheets/types.js";
 import { PC_SHEET_TABS, type PcSheetTab, type PcSheetTabChange } from "../components/pcSheet/adapter.js";
 
@@ -170,6 +170,45 @@ const leavesEntitySheet = (state: CompendiumState, location: CompendiumLocation)
     || next.playerView !== state.playerView;
 };
 
+/** A history entry by its location key, and its index in the history when that is known. */
+type HistoryEntry = { key: string; index: number | null };
+
+/**
+ * The index BrowserRouter keeps for the current entry in `history.state.idx`, if that state is the
+ * entry's (its `key`, or none for the first entry, which the router calls "default").
+ */
+const routerIndex = (key: string): number | null => {
+  const state: unknown = window.history.state;
+  if (typeof state !== "object" || state === null) return null;
+  const { key: stateKey, idx } = state as { key?: unknown; idx?: unknown };
+  return (typeof stateKey === "string" && stateKey !== "" ? stateKey : "default") === key && typeof idx === "number" ? idx : null;
+};
+
+/**
+ * The index of each history entry this hook has shown: the router's own where it keeps one, or else
+ * counted from how each was reached (a push is one after the entry before it, a replace takes its
+ * place). An entry reached by Back or Forward that was never seen has no index.
+ */
+function useHistoryEntries(key: string) {
+  const navigationType = useNavigationType();
+  const seen = useRef<{ indices: Map<string, number>; current: HistoryEntry | null }>({ indices: new Map(), current: null });
+  useEffect(() => {
+    const { indices, current } = seen.current;
+    if (current?.key === key) return;
+    seen.current.current = { key, index: routerIndex(key) ?? countedIndex(indices, current, key, navigationType) };
+    const { index } = seen.current.current;
+    if (index !== null) indices.set(key, index);
+  }, [key, navigationType]);
+  return seen;
+}
+
+const countedIndex = (indices: Map<string, number>, previous: HistoryEntry | null, key: string, type: NavigationType) => {
+  if (!previous) return 0;
+  if (type === "PUSH") return previous.index === null ? null : previous.index + 1;
+  if (type === "REPLACE") return previous.index;
+  return indices.get(key) ?? null;
+};
+
 /**
  * Runs `onLeave` once leaving is allowed: at once when nothing is unsaved, after the user's yes
  * otherwise. `onStay` runs on a no, or at once when leaving cannot happen now (a save in flight).
@@ -197,12 +236,20 @@ export type CompendiumLeaveGuard = { guarded: boolean; mayLeave: LeaveGuard };
  * Compendium's parameters, and only while the page is shown: a hidden page or tab never touches the URL.
  * Links and Back/Forward take precedence over remembered state; a bare /compendium restores it.
  * While `guard.guarded`, a URL change that would leave the Entities reader is held until the user
- * answers `guard.mayLeave`; on a no the state stays and the URL is put back to it. A later URL
- * replaces a held one, and only the last one's answer applies. A held URL that stops being held
- * without its answer (Back to the editor's own address, a later URL) is withdrawn from the guard.
+ * answers `guard.mayLeave`; on a no the state stays and the URL is put back to it: by a step through
+ * history to the entry that was left (after Back, Forward or a followed link), so the history is as
+ * it was, or by writing it in place (after a replace, when that entry was pushed over or replaced
+ * while the leave waited, or when the entry's position is not known).
+ * A later URL replaces a held one, and only the last one's answer applies. A held URL that stops
+ * being held without its answer (Back to the editor's own address, a later URL) is withdrawn from
+ * the guard.
  */
 export function useCompendiumUrl(isActive: boolean, guard?: CompendiumLeaveGuard) {
   const [searchParams, setSearchParams] = useSearchParams();
+  const navigate = useNavigate();
+  const { key: locationKey } = useLocation();
+  const navigationType = useNavigationType();
+  const entries = useHistoryEntries(locationKey);
   const urlKey = isActive ? ownedParamsKey(searchParams) : null;
   const [state, setState] = useState<CompendiumState>(() => {
     const location = isActive ? readLocation(searchParams) : null;
@@ -226,6 +273,21 @@ export function useCompendiumUrl(isActive: boolean, guard?: CompendiumLeaveGuard
   const { held } = state;
   // The held location the guard was last asked about, so each one is asked once, and how to withdraw it.
   const asked = useRef<{ location: CompendiumLocation; withdraw?: () => void } | null>(null);
+  // The entry the state is on, which a declined leave returns to. It is gone (null) once a newer entry
+  // is pushed over it or replaces it while a leave waits; a decline then writes the address in place.
+  // While the browser steps back to it, `leftKey` is the entry being left: it is not written over,
+  // and the next entry shown ends the step.
+  const stay = useRef<HistoryEntry | null>(null);
+  const leftKey = useRef<string | null>(null);
+  useEffect(() => {
+    if (leftKey.current === locationKey) return;
+    leftKey.current = null;
+    const at = entries.current.current;
+    if (!held) stay.current = at;
+    else if (stay.current?.index != null && at && at.key !== stay.current.key && at.index !== null
+      && ((navigationType === "PUSH" && at.index <= stay.current.index)
+        || (navigationType === "REPLACE" && at.index === stay.current.index))) stay.current = null;
+  }, [locationKey, held, entries, navigationType]);
   useEffect(() => {
     if (!isActive) return;
     // No longer held, answered or not: a question still waiting on it asks about nothing. It is
@@ -234,10 +296,20 @@ export function useCompendiumUrl(isActive: boolean, guard?: CompendiumLeaveGuard
     if (stale) asked.current = null;
     if (held) {
       // Applies only while `held` is still the location asked about. Declined: the state stays, and
-      // the next run writes its canonical URL over the one that was followed.
+      // the browser steps back to the entry that was left, or else the next run writes the state's
+      // canonical URL over the one that was followed.
       const answer = (leave: boolean) => setState(previous => previous.held !== held
         ? previous
         : { ...(leave ? adopt(previous, held) : previous), held: null });
+      const decline = () => {
+        const from = stay.current;
+        const at = entries.current.current;
+        const delta = asked.current?.location === held && from?.index != null && at?.index != null ? from.index - at.index : 0;
+        answer(false);
+        if (delta === 0 || !at) return;
+        leftKey.current = at.key;
+        navigate(delta);
+      };
       if (!guarded || !mayLeave) {
         // Nothing is left to protect (the editor closed without an answer): follow the URL.
         // eslint-disable-next-line react-hooks/set-state-in-effect -- the held URL is settled after render
@@ -245,17 +317,18 @@ export function useCompendiumUrl(isActive: boolean, guard?: CompendiumLeaveGuard
       } else if (!asked.current) {
         const entry: { location: CompendiumLocation; withdraw?: () => void } = { location: held };
         asked.current = entry;
-        entry.withdraw = mayLeave(() => answer(true), () => answer(false)) ?? undefined;
+        entry.withdraw = mayLeave(() => answer(true), decline) ?? undefined;
       }
       stale?.withdraw?.();
       return;
     }
     stale?.withdraw?.();
+    if (leftKey.current !== null) return;
     const canonical = writeLocation(searchParams, currentLocation(state));
     if (ownedParamsKey(canonical) !== ownedParamsKey(searchParams)) {
       setSearchParams(canonical, { replace: true });
     }
-  }, [isActive, searchParams, setSearchParams, state, held, mayLeave, guarded]);
+  }, [isActive, searchParams, setSearchParams, state, held, mayLeave, guarded, navigate, entries]);
 
   /** Moves to `next` as a new history entry, so Back returns to where this was. */
   const push = (next: CompendiumState) => {

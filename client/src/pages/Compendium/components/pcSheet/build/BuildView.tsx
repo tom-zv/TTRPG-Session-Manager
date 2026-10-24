@@ -18,6 +18,8 @@ type BuildViewProps = {
   /** The host's leave guard: answered by Details, or declined while a stop's save is in flight. */
   leaveGuard?: BuildLeaveGuard;
   onGuardedChange?: (guarded: boolean) => void;
+  /** Whether Details offers its own Retry after a failed save or refresh; false once unmounted. */
+  onRetryChange?: (offered: boolean) => void;
   layout: PcSheetLayout;
 };
 
@@ -29,7 +31,7 @@ export function BuildView(props: BuildViewProps) {
   return <PcCommandScope><BuildViewBody {...props} /></PcCommandScope>;
 }
 
-function BuildViewBody({ onClose, leaveGuard, onGuardedChange, layout }: BuildViewProps) {
+function BuildViewBody({ onClose, leaveGuard, onGuardedChange, onRetryChange, layout }: BuildViewProps) {
   const { sheet, context } = usePcSheetAdapter();
   const status = useBuildStatus();
   const grant = useCommand();
@@ -123,7 +125,7 @@ function BuildViewBody({ onClose, leaveGuard, onGuardedChange, layout }: BuildVi
         onClose={onClose}
         leaveGuard={detailsGuard}
         onGuardedChange={setDetailsGuarded}
-        details={{ onDirtyChange: setDetailsDirty, saveLocked: stopPending }}
+        details={{ onDirtyChange: setDetailsDirty, onRetryChange, saveLocked: stopPending }}
       />
     </div>
   );
