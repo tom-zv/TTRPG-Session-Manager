@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
 import { ConfirmDialog } from "./ConfirmDialog.js";
@@ -61,5 +61,19 @@ describe("ConfirmDialog", () => {
   test("the cancel label can be reworded", () => {
     renderDialog({ cancelLabel: "Keep editing" });
     expect(screen.getByRole("button", { name: "Keep editing" })).toBeVisible();
+  });
+
+  test("a Back side button outside cancels, as a primary press does", () => {
+    const { onCancel } = renderDialog();
+    fireEvent.mouseDown(screen.getByLabelText("Dialog overlay"), { button: 3 });
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  test("an asker that keeps it open on history buttons is not cancelled by Back or Forward", () => {
+    const { onCancel } = renderDialog({ keepOpenOnHistoryButtons: true });
+    const overlay = screen.getByLabelText("Dialog overlay");
+    fireEvent.mouseDown(overlay, { button: 3 });
+    fireEvent.mouseDown(overlay, { button: 4 });
+    expect(onCancel).not.toHaveBeenCalled();
   });
 });

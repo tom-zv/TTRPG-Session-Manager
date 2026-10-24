@@ -25,6 +25,8 @@ export interface DialogProps {
   style?: React.CSSProperties;
   noOverlay?: boolean;
   hideHeader?: boolean;
+  /** Back and Forward side buttons pressed outside do nothing, for a question that holds history itself. */
+  keepOpenOnHistoryButtons?: boolean;
 }
 
 const DRAG_EVENTS = ["dragenter", "dragover", "drop", "dragstart"] as const;
@@ -163,6 +165,7 @@ const Dialog: React.FC<DialogProps> = ({
   style,
   noOverlay = false,
   hideHeader = false,
+  keepOpenOnHistoryButtons = false,
 }) => {
   const dialogRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
@@ -172,10 +175,13 @@ const Dialog: React.FC<DialogProps> = ({
   // close on outside click
   const handleOutside = useCallback(
     (e: MouseEvent) => {
-      // Only the primary button dismisses: a side button's press would otherwise cancel a question
-      // its own release then acts on. Since such a press leaves the dialog open, it must not take
-      // focus out of it either: preventing its default stops the browser moving focus to the body.
-      if (e.button !== 0) {
+      // The primary button dismisses, and so do Back and Forward (3, 4): the browser leaves the page
+      // on their release, so the dialog must not stay open over the page it lands on. A question
+      // that holds history itself opts out, or the press would cancel what its release then asks.
+      // Middle and right presses leave the dialog open, and so must not take focus out of it either:
+      // preventing their default stops the browser moving focus to the body.
+      const historyButton = e.button === 3 || e.button === 4;
+      if (e.button !== 0 && (!historyButton || keepOpenOnHistoryButtons)) {
         if (!dialogRef.current?.contains(e.target as Node)) e.preventDefault();
         return;
       }
@@ -187,7 +193,7 @@ const Dialog: React.FC<DialogProps> = ({
       if (dialogRef.current?.contains(tgt)) return;
       onClose();
     },
-    [onClose, noOverlay]
+    [onClose, noOverlay, keepOpenOnHistoryButtons]
   );
 
   const handleKeyDown = useCallback(

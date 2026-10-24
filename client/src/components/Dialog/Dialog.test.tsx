@@ -20,19 +20,18 @@ describe("Dialog outside press", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  test("a press outside with another mouse button leaves it open", () => {
+  test("a press outside with the middle or right button leaves it open", () => {
     const onClose = vi.fn();
     render(<Dialog isOpen onClose={onClose} title="Details">Body</Dialog>);
 
-    // Middle, right, and the side buttons Back and Forward.
-    for (const button of [1, 2, 3, 4]) outsidePress(performance.now() + 1000, button);
+    for (const button of [1, 2]) outsidePress(performance.now() + 1000, button);
     expect(onClose).not.toHaveBeenCalled();
 
     outsidePress(performance.now() + 1000);
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  test("a press outside with another mouse button keeps focus in the dialog", async () => {
+  test("a press outside with the middle or right button keeps focus in the dialog", async () => {
     const user = userEvent.setup();
     const onClose = vi.fn();
     render(
@@ -53,9 +52,6 @@ describe("Dialog outside press", () => {
     await user.pointer([{ keys: "[MouseMiddle]", target: overlay }]);
     await user.pointer([{ keys: "[MouseRight]", target: overlay }]);
     expect(cancel).toHaveFocus();
-    // The side buttons Back and Forward (user-event has no keys for them).
-    expect(fireEvent.mouseDown(overlay, { button: 3 })).toBe(false);
-    expect(fireEvent.mouseDown(overlay, { button: 4 })).toBe(false);
     expect(onClose).not.toHaveBeenCalled();
 
     // Inside the dialog a press keeps its default: selection, menus and middle-click still work.
@@ -63,6 +59,57 @@ describe("Dialog outside press", () => {
       expect(fireEvent.mouseDown(screen.getByText("Body text"), { button })).toBe(true);
     }
     // The primary press outside is unchanged: not prevented, and it closes the dialog.
+    expect(fireEvent.mouseDown(overlay, { button: 0 })).toBe(true);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  test("a press outside with the Back or Forward side button closes it, since the browser is leaving", () => {
+    for (const button of [3, 4]) {
+      const onClose = vi.fn();
+      const { unmount } = render(<Dialog isOpen onClose={onClose} title="Details">Body</Dialog>);
+
+      outsidePress(performance.now() + 1000, button);
+
+      expect(onClose).toHaveBeenCalledTimes(1);
+      unmount();
+    }
+  });
+
+  test("a side button press outside follows the primary press's guards", () => {
+    const onClose = vi.fn();
+    const openingPress = performance.now() - 1;
+    const { rerender } = render(<Dialog isOpen onClose={onClose} title="Details">Body</Dialog>);
+
+    // The press that opened the dialog does not count as outside.
+    outsidePress(openingPress, 3);
+    expect(onClose).not.toHaveBeenCalled();
+
+    // A standalone dialog has no outside to dismiss on.
+    rerender(<Dialog isOpen noOverlay onClose={onClose} title="Details">Body</Dialog>);
+    outsidePress(performance.now() + 1000, 4);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  test("a dialog that keeps open on history buttons ignores Back and Forward outside and keeps focus", async () => {
+    const onClose = vi.fn();
+    render(
+      <Dialog isOpen keepOpenOnHistoryButtons onClose={onClose} title="Details">
+        <button type="button">Cancel</button>
+      </Dialog>
+    );
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    const overlay = screen.getByLabelText("Dialog overlay");
+    await act(async () => {
+      await new Promise((resolve) => window.requestAnimationFrame(() => resolve(undefined)));
+    });
+    act(() => cancel.focus());
+
+    // Prevented, so the browser does not move focus out of the dialog (user-event has no keys for them).
+    expect(fireEvent.mouseDown(overlay, { button: 3 })).toBe(false);
+    expect(fireEvent.mouseDown(overlay, { button: 4 })).toBe(false);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(cancel).toHaveFocus();
+
     expect(fireEvent.mouseDown(overlay, { button: 0 })).toBe(true);
     expect(onClose).toHaveBeenCalledTimes(1);
   });

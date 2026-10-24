@@ -629,6 +629,7 @@ export const Notes: FC = () => {
         onConfirm={() => workspace.leaveQuestion?.onConfirm()}
         onCancel={() => workspace.leaveQuestion?.onCancel()}
         returnFocusRef={leaveReturnFocus}
+        keepOpenOnHistoryButtons
       />
     </DraftRecoveryContext.Provider>
   );

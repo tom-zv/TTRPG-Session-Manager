@@ -13,6 +13,8 @@ export interface ConfirmDialogProps {
   onCancel: () => void;
   /** Where focus goes once the question closes; defaults to what had focus when it opened. */
   returnFocusRef?: RefObject<HTMLElement | null>;
+  /** Back and Forward side buttons pressed outside do not cancel; for a question that answers a leave. */
+  keepOpenOnHistoryButtons?: boolean;
 }
 
 /**
@@ -29,6 +31,7 @@ export const ConfirmDialog = ({
   onConfirm,
   onCancel,
   returnFocusRef,
+  keepOpenOnHistoryButtons,
 }: ConfirmDialogProps) => {
   const cancelRef = useRef<HTMLButtonElement>(null);
   return (
@@ -38,6 +41,7 @@ export const ConfirmDialog = ({
       title={title}
       initialFocusRef={cancelRef}
       returnFocusRef={returnFocusRef}
+      keepOpenOnHistoryButtons={keepOpenOnHistoryButtons}
     >
       <p>{message}</p>
       <div className="dialog-buttons">
