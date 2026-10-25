@@ -9,10 +9,10 @@ import { useBuildStatus } from "./useBuildStatus.js";
  * it names. Hidden without a Build mode (`onOpen`), without `editBuild`, or with nothing to say.
  */
 export function BuildChip({ onOpen }: { onOpen?: () => void }) {
-  const { sheet, context } = usePcSheetAdapter();
+  const { context } = usePcSheetAdapter();
   const status = useBuildStatus();
-  // A character without a class takes its first level through creation, not the chip.
-  const levelUp = status.available && sheet.build.classes.length > 0;
+  // A character without a class has Level 1 available: the chip opens Build on it as on any level.
+  const levelUp = status.available;
   if (!onOpen || !context.capabilities.editBuild) return null;
   const parts = [
     ...(levelUp ? ["Level up"] : []),

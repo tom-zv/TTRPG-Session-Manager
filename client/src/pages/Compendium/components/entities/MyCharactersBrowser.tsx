@@ -21,6 +21,7 @@ import { useMountedViewerScope } from "../../hooks/useMountedViewerScope.js";
 import { BrowserLayout, useBrowserDetail } from "../browser/BrowserLayout.js";
 import { EntityList } from "./EntityList.js";
 import { ActionMenu } from "../ActionMenu/ActionMenu.js";
+import { openOnClassPicker } from "../pcSheet/build/LevelStop.js";
 import { PcSheetHost, PcSheetUnavailable, type PcSheetNavigation } from "../pcSheet/host/PcSheetHost.js";
 import { PlayerCharacterForm } from "./PlayerCharacterForm.js";
 import { sortEntities } from "./entityFilters.js";
@@ -42,7 +43,7 @@ type MyCharactersBrowserProps = {
  * A player's characters in the selected campaign: the player characters they run that are in its
  * party. A player usually has one, so the browser centres on it: the column shows that character
  * (with a switcher only when there are several), the reader its sheet. Without one, the column is the
- * short form that creates it, an on-ramp to the sheet. After that the player adds features, spells
+ * name-only form that creates it, an on-ramp to Build at its Level 1 stop. After that the player adds features, spells
  * and gear in place on the sheet and changes everything else in Build.
  *
  * Lists, sheets and inventories come only from the My Characters reads for this campaign; a direct
@@ -115,8 +116,9 @@ export const MyCharactersBrowser: React.FC<MyCharactersBrowserProps> = ({ viewer
   });
   const submitNew = (input: PlayerCharacterInput) => {
     create.mutate(input, {
-      // The form is the on-ramp: the new sheet opens for editing, for traits, spells and gear.
+      // The form is the on-ramp: the new sheet opens on Build, at its Level 1 stop, on the class picker.
       onSuccess: entity => {
+        openOnClassPicker(entity.templateId);
         setCreatingAnother(false);
         choose(entity.templateId);
         setBuildId(entity.templateId);
@@ -130,11 +132,11 @@ export const MyCharactersBrowser: React.FC<MyCharactersBrowserProps> = ({ viewer
   const column = creating ? (
     <PlayerCharacterForm
       key="new"
-      initial={DEFAULT_PLAYER_CHARACTER}
+      defaults={DEFAULT_PLAYER_CHARACTER}
       title={sorted.length === 0 ? "Create your character" : "New character"}
       intro={sorted.length === 0
-        ? "You don't have a character in this campaign yet. Start with the basics; the full sheet, from traits and spells to your inventory, opens for editing right after."
-        : "Start with the basics; the rest of the sheet opens for editing once it is created."}
+        ? "You don't have a character in this campaign yet. Give it a name; Build opens right after, on Level 1, to choose a class, origin and scores."
+        : "Give it a name; Build opens right after, on Level 1."}
       submitLabel="Create character"
       pending={create.isPending}
       error={create.error}
@@ -193,7 +195,7 @@ export const MyCharactersBrowser: React.FC<MyCharactersBrowserProps> = ({ viewer
   if (creating && selectedId === null) {
     detail = (
       <EmptyState compact title="Your character sheet appears here">
-        Fill in the form to create your character, then edit the rest of the sheet here.
+        Name your character to create it, then build it here, starting at Level 1.
       </EmptyState>
     );
   } else {

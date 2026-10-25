@@ -5,7 +5,7 @@ import { PC_HIT_DICE } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { PC_LIMITS, validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
-import { PLAYER_CHARACTER_LIMITS } from "shared/domain/encounters/dnd5e/playerCharacter.js";
+import { DEFAULT_PLAYER_CHARACTER, PLAYER_CHARACTER_LIMITS } from "shared/domain/encounters/dnd5e/playerCharacter.js";
 import { Button } from "src/components/Button/Button.js";
 import { isBound, usePcSheetAdapter } from "../adapter.js";
 import { usePcCatalogAdapter, type PcCatalogDetails } from "../catalogAdapter.js";
@@ -31,19 +31,27 @@ export type LevelUpState = {
   /** A subclass chosen at this level. */
   subclass?: PcOrigin;
   answers: AcquireAnswers;
-  /** Hit points gained before Constitution: typed, rolled or the average. */
-  hitPoints: { method: "average" | "roll" | "manual"; value: string };
-  /** The character level the level-up started from. "Level up again" moves it to the current level. */
+  /** Hit points gained before Constitution: typed, rolled or the average. A first level (no class yet)
+   *  sets the maximum instead: the class maximum, or the stored maximum kept as it is (design §9). */
+  hitPoints: { method: "average" | "roll" | "manual" | "max" | "keep"; value: string };
+  /** The total level the level-up started from (0 without a class). "Level up again" moves it to the current one. */
   startLevel: number;
   /** The subclass decision was skipped for now: it stays open and is left out of the save. */
   skipSubclass?: boolean;
 };
 
-export const initialLevelUp = (build: PcBuild): LevelUpState => ({
+/**
+ * A fresh level-up. A build without a class takes its first level: the class maximum is preselected when
+ * the stored maximum (`hp`) is still the creation default, keeping that maximum otherwise (design §9).
+ */
+export const initialLevelUp = (build: PcBuild, hp?: number): LevelUpState => ({
   classId: build.classes.length === 1 ? build.classes[0].id : undefined,
   answers: NO_ANSWERS,
-  hitPoints: { method: "average", value: "" },
-  startLevel: characterLevelOf(build),
+  hitPoints: {
+    method: build.classes.length > 0 ? "average" : hp === undefined || hp === DEFAULT_PLAYER_CHARACTER.hp ? "max" : "keep",
+    value: "",
+  },
+  startLevel: pcTotalLevel(build),
 });
 
 const modifier = (score: number) => Math.floor((score - 10) / 2);
@@ -57,7 +65,9 @@ export function levelledBuild(build: PcBuild, state: LevelUpState): PcBuild {
   if (state.newClass) {
     const { id, origin, hitDie } = state.newClass;
     const added: PcClass = { id, origin, level: 1, hitDie: hitDie ?? 8, ...(origin.catalogId === undefined ? { rules: {} } : {}) };
-    return { ...build, classes: [...build.classes, added], startingClassId: build.startingClassId ?? build.classes[0]?.id ?? id };
+    // The first class is the starting class (a stale id on a build without classes is replaced).
+    const startingClassId = build.classes.length === 0 ? id : build.startingClassId ?? build.classes[0].id;
+    return { ...build, classes: [...build.classes, added], startingClassId };
   }
   return {
     ...build,
@@ -77,6 +87,8 @@ type LevelUpBodyProps = {
   blocked?: string;
   /** Whether this stop's save is in flight, for the host's other save and its leave guard. */
   onPendingChange?: (pending: boolean) => void;
+  /** Opens on the class picker (a character just created takes its first decision, design §9, J1). */
+  startWithClassPicker?: boolean;
 };
 
 /**
@@ -84,13 +96,14 @@ type LevelUpBodyProps = {
  * its entry level, what the class, its subclass and the character's other options add at the new level
  * with their choices, and the hit points. Confirming sends one build save with the level's record.
  */
-export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendingChange }: LevelUpBodyProps) {
+export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendingChange, startWithClassPicker }: LevelUpBodyProps) {
   const adapter = usePcSheetAdapter();
   const { sheet, context } = adapter;
   const catalog = usePcCatalogAdapter();
   const command = useCommand();
   const id = useId();
-  const [picker, setPicker] = useState<"class" | "subclass" | null>(null);
+  const [picker, setPicker] = useState<"class" | "subclass" | null>(() =>
+    startWithClassPicker && catalog && !state.newClass ? "class" : null);
   const [refused, setRefused] = useState<{ lines: Record<string, string>; other: string[] }>({ lines: {}, other: [] });
   const [issues, setIssues] = useState<string[]>([]);
   const set = (patch: Partial<LevelUpState>) => onState({ ...state, ...patch });
@@ -102,6 +115,9 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
 
   const previous = sheet.build;
   const level = characterLevelOf(previous);
+  const total = pcTotalLevel(previous);
+  // characterLevelOf says 1 for a build without classes too: only the total says this is the first level.
+  const firstLevel = total === 0;
   const chosen = state.newClass ? undefined : previous.classes.find(entry => entry.id === state.classId);
   const ready = state.newClass !== undefined || chosen !== undefined;
   const next = ready ? levelledBuild(previous, state) : previous;
@@ -127,29 +143,39 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
   const faces = nextEntry?.hitDie;
   const conBefore = modifier(sheet.entity.abilityScores.con);
   const conAfter = modifier(preview.entity.abilityScores.con);
-  const rolled = state.hitPoints.method === "average" ? (faces ? average(faces) : undefined) : Number(state.hitPoints.value);
-  const validRoll = rolled !== undefined && Number.isInteger(rolled) && rolled >= 1 && (!faces || rolled <= faces);
-  const gained = validRoll ? Math.max(1, rolled + conAfter) + (conAfter - conBefore) * level : undefined;
+  // A first level sets the maximum: the class maximum (the Hit Die's faces), or the stored one kept.
+  const keepMaximum = firstLevel && state.hitPoints.method === "keep";
+  const hpMethod: NonNullable<PcLevelRecord["hp"]>["method"] | undefined = firstLevel ? (keepMaximum ? undefined : "max")
+    : state.hitPoints.method === "max" || state.hitPoints.method === "keep" ? undefined : state.hitPoints.method;
+  const rolled = hpMethod === "max" ? faces
+    : hpMethod === "average" ? (faces ? average(faces) : undefined) : Number(state.hitPoints.value);
+  const validRoll = hpMethod !== undefined && rolled !== undefined && Number.isInteger(rolled) && rolled >= 1 && (!faces || rolled <= faces);
+  const gained = !firstLevel && validRoll ? Math.max(1, rolled + conAfter) + (conAfter - conBefore) * level : undefined;
+  const newMaximum = firstLevel
+    ? (validRoll ? Math.min(PLAYER_CHARACTER_LIMITS.hp[1], Math.max(1, rolled + conAfter)) : undefined)
+    : gained !== undefined ? Math.min(PLAYER_CHARACTER_LIMITS.hp[1], sheet.entity.hp + gained) : undefined;
   const bound = isBound(context);
-  const movedOn = level > state.startLevel;
-  const newLevel = pcTotalLevel(previous) + 1;
+  const movedOn = total > state.startLevel;
+  const newLevel = total + 1;
+  const conText = `${conAfter >= 0 ? "+" : "−"} ${Math.abs(conAfter)} CON`;
 
   const submit = async () => {
     if (!ready || preview.loading || command.locked || blocked) return;
     const problems = [
       ...(preview.invalid ? ["Finish or clear the half-answered choices."] : []),
       ...(nextEntry && state.newClass && state.newClass.hitDie === undefined ? [`Choose a Hit Die for ${nextEntry.origin.name}.`] : []),
-      ...(!bound && gained === undefined ? [faces ? `Enter hit points from 1 to ${faces}.` : "Enter the hit points gained."] : []),
+      // A first level without a Hit Die is already asked for one above.
+      ...(!bound && !firstLevel && gained === undefined ? [faces ? `Enter hit points from 1 to ${faces}.` : "Enter the hit points gained."] : []),
     ];
     // The level as it was taken (design §3.1). Without hit points while an encounter controls them.
     const record: PcLevelRecord | undefined = nextEntry && {
       level: newLevel, classId: nextEntry.id,
-      ...(!bound && validRoll ? { hp: { method: state.hitPoints.method, value: rolled } } : {}),
+      ...(!bound && validRoll && hpMethod ? { hp: { method: hpMethod, value: rolled } } : {}),
     };
     const change: PcBuildSave = {
       expectedRevision: sheet.revisions.build,
       build: { ...keepRules(next, kept), ...(record ? { levels: [...(previous.levels ?? []), record] } : {}) },
-      ...(!bound && gained !== undefined ? { entity: { hp: Math.min(PLAYER_CHARACTER_LIMITS.hp[1], sheet.entity.hp + gained) } } : {}),
+      ...(!bound && newMaximum !== undefined ? { entity: { hp: newMaximum } } : {}),
       ...(preview.requests.length > 0 ? { acquire: preview.requests } : {}),
     };
     const decoded = validatePcBuildSave(change);
@@ -183,7 +209,7 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
       }}
     >
       <fieldset className={styles.classes}>
-        <legend className={styles.heading}>Class gaining the level</legend>
+        <legend className={styles.heading}>{firstLevel ? "Class" : "Class gaining the level"}</legend>
         {previous.classes.map(entry => (
           <label key={entry.id} className={styles.choice}>
             <input
@@ -200,7 +226,7 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
           <div className={styles.newClass}>
             <label className={styles.choice}>
               <input type="radio" name={`${id}-class`} checked readOnly />
-              <span>{state.newClass.origin.name} 1 (new class)</span>
+              <span>{state.newClass.origin.name} 1{firstLevel ? "" : " (new class)"}</span>
             </label>
             {state.newClass.origin.catalogId === undefined || !state.newClass.hitDie ? (
               <label className={styles.inline}>
@@ -218,7 +244,9 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
             <Button size="sm" variant="ghost" onClick={() => set({ newClass: undefined })}>Remove</Button>
           </div>
         ) : catalog && (
-          <Button size="sm" variant="secondary" onClick={() => setPicker("class")}>Add a class…</Button>
+          <Button size="sm" variant={firstLevel ? "primary" : "secondary"} className={styles.pick} onClick={() => setPicker("class")}>
+            {firstLevel ? "Choose a class…" : "Add a class…"}
+          </Button>
         )}
       </fieldset>
 
@@ -287,6 +315,26 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
           <h3 className={styles.heading}>Hit points</h3>
           {bound ? (
             <p className={styles.muted}>The encounter controls hit points. Change maximum HP on the encounter board.</p>
+          ) : firstLevel ? (
+            <>
+              <div className={styles.hpRow}>
+                <label className={styles.choice}>
+                  <input type="radio" name={`${id}-hp`} checked={!keepMaximum}
+                    onChange={() => set({ hitPoints: { method: "max", value: "" } })} />
+                  <span>Class maximum{faces ? ` (${Math.max(1, faces + conAfter)})` : ""}</span>
+                </label>
+                <label className={styles.choice}>
+                  <input type="radio" name={`${id}-hp`} checked={keepMaximum}
+                    onChange={() => set({ hitPoints: { method: "keep", value: "" } })} />
+                  <span>Keep the current maximum ({sheet.entity.hp})</span>
+                </label>
+              </div>
+              <p className={styles.muted} aria-live="polite">
+                {keepMaximum ? `Maximum HP stays ${sheet.entity.hp}.`
+                  : newMaximum === undefined ? "Maximum HP is set once the class has a Hit Die."
+                    : `Maximum HP ${sheet.entity.hp} → ${newMaximum} (d${faces} maximum ${rolled} ${conText}).`}
+              </p>
+            </>
           ) : (
             <>
               <div className={styles.hpRow}>
@@ -322,8 +370,8 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
               </div>
               <p className={styles.muted} aria-live="polite">
                 {gained === undefined ? "Maximum HP stays until the roll is entered."
-                  : `Maximum HP ${sheet.entity.hp} → ${Math.min(PLAYER_CHARACTER_LIMITS.hp[1], sheet.entity.hp + gained)}`
-                    + ` (${rolled} ${conAfter >= 0 ? "+" : "−"} ${Math.abs(conAfter)} CON`
+                  : `Maximum HP ${sheet.entity.hp} → ${newMaximum}`
+                    + ` (${rolled} ${conText}`
                     + `${conAfter !== conBefore ? `, ${conAfter > conBefore ? "+" : "−"}${Math.abs(conAfter - conBefore) * level} for earlier levels` : ""}).`}
               </p>
             </>
@@ -334,7 +382,7 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
       {movedOn && (
         <div className={styles.warning} role="alert">
           <p>{sheet.entity.name} is already level {level}: the sheet changed since this opened, perhaps from this level-up.</p>
-          <Button size="sm" onClick={() => set({ startLevel: level })}>Level up again</Button>
+          <Button size="sm" onClick={() => set({ startLevel: total })}>Level up again</Button>
         </div>
       )}
       {refused.other.length > 0 && <ul className={styles.error} role="alert">{refused.other.map((text, index) => <li key={index}>{text}</li>)}</ul>}
@@ -359,7 +407,7 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
 
       <PcOptionPicker
         isOpen={picker !== null}
-        title={picker === "subclass" ? `Choose ${chosen?.origin.name ?? ""} subclass` : "Add a class"}
+        title={picker === "subclass" ? `Choose ${chosen?.origin.name ?? ""} subclass` : firstLevel ? "Choose a class" : "Add a class"}
         filter={picker === "subclass" ? { kind: "subclass", parentId: chosen?.origin.catalogId } : { kind: "class" }}
         onClose={() => setPicker(null)}
         onPick={option => {

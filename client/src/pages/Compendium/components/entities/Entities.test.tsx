@@ -4,6 +4,7 @@ import { http } from "msw";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { PcSheetSocketEvents } from "shared/sockets/encounters/socketEvents.js";
 import { projectPcSheet } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { DEFAULT_PLAYER_CHARACTER } from "shared/domain/encounters/dnd5e/playerCharacter.js";
 import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
 import { persistentContext } from "../pcSheet/testSupport/fixtures.js";
 import type { SpellSummary } from "shared/domain/dnd5e/spell.js";
@@ -761,35 +762,45 @@ describe("player characters", () => {
     expect(await within(details("Character details")).findByRole("article", { name: "Bram character sheet" })).toBeVisible();
   });
 
-  test("a player without a character creates one from the short form, which opens the full sheet for editing", async () => {
+  test("a player without a character creates one by name, which opens Build on its Level 1 stop", async () => {
     const user = userEvent.setup();
     const assigned: Record<number, DnD5eEntityDetails[]> = { [player.id]: [] };
     serveCompendiumApi(assigned);
     const created: unknown[] = [];
+    server.use(http.get("/api/dnd5e/pc-options", () => json({ rows: [], total: 0, offset: 0, limit: 25 })));
     server.use(http.post("/api/dnd5e/entities/mine", async ({ request }) => {
       const input = await request.json();
       created.push(input);
-      const entity = template(21, "Thalia", { role: "pc", ac: 15, hp: 24 });
+      const entity = template(21, "Thalia", { role: "pc", ac: 10, hp: 10 });
       assigned[player.id] = [entity];
       return json({ entity }, 201);
     }));
     renderAs(player, "/compendium?section=entities");
 
+    // The name is all the form asks; an empty one is refused at the field and nothing is sent.
     const form = within(await screen.findByRole("form", { name: "Create your character" }));
+    expect(form.queryByRole("spinbutton")).not.toBeInTheDocument();
     await user.click(form.getByRole("button", { name: "Create character" }));
     expect(form.getByRole("textbox", { name: "Name" })).toHaveFocus();
+    expect(form.getByRole("textbox", { name: "Name" })).toHaveAccessibleDescription("Must not be empty.");
     expect(created).toEqual([]);
 
     // In the split pane jsdom presses land on the separator (see pressRowInSplitPane): set values directly.
     fireEvent.change(form.getByRole("textbox", { name: "Name" }), { target: { value: "Thalia" } });
-    fireEvent.change(form.getByRole("spinbutton", { name: "Armor Class" }), { target: { value: "15" } });
     await user.click(form.getByRole("button", { name: "Create character" }));
 
-    const sheet = within(await screen.findByLabelText("Character details"));
-    const build = await sheet.findByRole("form", { name: "Build" });
-    expect(within(build).getByRole("button", { name: "Add class" })).toBeVisible();
+    // The server needs every field: the defaults go with the name.
+    expect(created).toEqual([{ ...DEFAULT_PLAYER_CHARACTER, name: "Thalia" }]);
+    // Build opens on Level 1 with its first decision, the class, in the picker; closing it leaves the stop.
+    expect(await screen.findByRole("dialog", { name: "Choose a class" })).toBeVisible();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Choose a class" })).not.toBeInTheDocument());
+    const sheet = within(screen.getByLabelText("Character details"));
     expect(sheet.getByRole("heading", { name: "Build · Thalia" })).toBeVisible();
-    expect(created).toEqual([expect.objectContaining({ name: "Thalia", ac: 15, size: "medium" })]);
+    const stop = within(sheet.getByRole("form", { name: "Level 1" }));
+    expect(stop.getByRole("button", { name: "Choose a class…" })).toBeVisible();
+    // Until a class is chosen there is nothing to confirm.
+    expect(stop.getByRole("button", { name: "Confirm Level 1" })).toBeDisabled();
     await waitFor(() => expect(currentUrl()).toBe("/compendium?entity=21"));
   });
 

@@ -42,7 +42,8 @@ function BuildViewBody({ onClose, leaveGuard, onGuardedChange, onRetryChange, la
   const stopSaving = useRef(false);
 
   const hasClass = sheet.build.classes.length > 0;
-  const nextLevel = hasClass ? status.nextLevel : undefined;
+  // A character without a class takes Level 1 here (creation), so the stop is not gated on a class.
+  const nextLevel = status.nextLevel;
   const canEdit = context.capabilities.editBuild;
 
   // The stop's answers survive leaving on their own (LevelStop), so only Details asks; a stop's save

@@ -112,7 +112,8 @@
 @media (pointer: coarse) {
   .choice,
   .decision,
-  .number {
+  .number,
+  .pick {
     min-height: var(--control-h-lg);
   }
 }

@@ -1,0 +1,129 @@
+import { useState } from "react";
+import { screen, waitFor, within } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
+import { beforeEach, describe, expect, test } from "vitest";
+import type { PcSheet } from "shared/DTO/pcSheets/types.js";
+import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
+import { PcCatalogAdapterContext } from "../catalogAdapter.js";
+import { RUNE_IDS, runeguardCatalog } from "../testSupport/acquireFixtures.js";
+import { createFakeCatalog } from "../testSupport/catalogFixtures.js";
+import { legacyPc, reprojectSheet } from "../testSupport/fixtures.js";
+import { renderSheet } from "../testSupport/renderSheet.js";
+import { BuildChip } from "./BuildChip.js";
+import { BuildView } from "./BuildView.js";
+
+beforeEach(() => {
+  installLayoutApis();
+  installMatchMedia(1280);
+});
+
+// A stop keeps its answers per character across views, so every test gets a character of its own.
+let nextId = 1900;
+/** Old Bram without a class: milestone advancement, no level granted, Constitution 15 (+2). */
+const classless = (hp: number): PcSheet => {
+  const sheet = reprojectSheet(legacyPc, { entity: { ...legacyPc.entity, templateId: ++nextId, hp } });
+  expect(sheet.build).toMatchObject({ classes: [], advancement: "milestone" });
+  expect(sheet.play.grantedLevel).toBeUndefined();
+  return sheet;
+};
+
+/** A browser's part: Build opens from its menu item or the chip, and closes from the view. */
+function BuildHost() {
+  const [open, setOpen] = useState(false);
+  if (open) return <BuildView onClose={() => setOpen(false)} layout="wide" />;
+  return <><button type="button" onClick={() => setOpen(true)}>Build</button><BuildChip onOpen={() => setOpen(true)} /></>;
+}
+
+function renderLevelOne(sheet: PcSheet) {
+  const catalog = createFakeCatalog({ options: runeguardCatalog() });
+  return renderSheet(<PcCatalogAdapterContext.Provider value={catalog.adapter}><BuildHost /></PcCatalogAdapterContext.Provider>, { sheet });
+}
+
+type User = ReturnType<typeof userEvent.setup>;
+
+/** The chip opens Build on Level 1, whose first decision is the class; picks Runeguard there. */
+async function pickRuneguard(user: User) {
+  await user.click(screen.getByRole("button", { name: "Level up" }));
+  const stop = within(await screen.findByRole("form", { name: "Level 1" }));
+  expect(stop.getByRole("group", { name: "Class" })).toBeVisible();
+  await user.click(stop.getByRole("button", { name: "Choose a class…" }));
+  const picker = within(await screen.findByRole("dialog", { name: "Choose a class" }));
+  await user.click(await picker.findByRole("option", { name: /^Runeguard\b/ }));
+  await user.click(await picker.findByRole("button", { name: "Select Runeguard" }));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Choose a class" })).not.toBeInTheDocument());
+  return within(screen.getByRole("form", { name: "Level 1" }));
+}
+
+describe("a character without a class takes Level 1 in Build", () => {
+  test("Runeguard picked on an empty build: one save with the class at level 1, its record at the class maximum, and the maximum set", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderLevelOne(classless(10));
+    const stop = await pickRuneguard(user);
+
+    expect(stop.getByText("Runeguard 1")).toBeVisible();
+    expect(within(stop.getByRole("region", { name: "What Runeguard adds" })).getByRole("checkbox", { name: /Rune Sight/ })).toBeChecked();
+    // The stored maximum is the creation default, so the class maximum is preselected: d12 + 2, not 10 + 14.
+    expect(stop.getByRole("radio", { name: "Class maximum (14)" })).toBeChecked();
+    expect(stop.getByRole("radio", { name: "Keep the current maximum (10)" })).not.toBeChecked();
+    expect(stop.getByText(/Maximum HP 10 → 14/)).toBeVisible();
+
+    await user.click(stop.getByRole("button", { name: "Confirm Level 1" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    const [save] = recorder.saves;
+    const [taken] = save.build.classes;
+    expect(save.build.classes).toEqual([
+      expect.objectContaining({ level: 1, hitDie: 12, origin: expect.objectContaining({ name: "Runeguard", catalogId: RUNE_IDS.runeguard }) }),
+    ]);
+    expect(save.build.startingClassId).toBe(taken.id);
+    expect(save.build.levels).toEqual([{ level: 1, classId: taken.id, hp: { method: "max", value: 12 } }]);
+    expect(save.entity).toEqual({ hp: 14 });
+    expect(save.acquire).toEqual([{
+      optionId: RUNE_IDS.runeguard, classId: taken.id,
+      keys: expect.arrayContaining([`${RUNE_IDS.runeguard}:feature:${RUNE_IDS.runeSight}`]),
+    }]);
+    expect(save.acquire?.[0].keys).not.toContain(`${RUNE_IDS.runeguard}:feature:${RUNE_IDS.runeWard}`);
+    // The level is taken and nothing more is granted: the stop goes.
+    await waitFor(() => expect(screen.queryByRole("form", { name: /^Level / })).not.toBeInTheDocument());
+  });
+
+  test("an older character with 31 hit points keeps its maximum by default: no hit points in the save and none in the record", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderLevelOne(classless(31));
+    const stop = await pickRuneguard(user);
+
+    expect(stop.getByRole("radio", { name: "Keep the current maximum (31)" })).toBeChecked();
+    expect(stop.getByText("Maximum HP stays 31.")).toBeVisible();
+    await user.click(stop.getByRole("button", { name: "Confirm Level 1" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    const [save] = recorder.saves;
+    expect(save.entity).toBeUndefined();
+    expect(save.build.levels).toEqual([{ level: 1, classId: save.build.classes[0].id }]);
+  });
+
+  test("the class maximum can still be chosen over a kept maximum", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderLevelOne(classless(31));
+    const stop = await pickRuneguard(user);
+
+    await user.click(stop.getByRole("radio", { name: "Class maximum (14)" }));
+    await user.click(stop.getByRole("button", { name: "Confirm Level 1" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].entity).toEqual({ hp: 14 });
+    expect(recorder.saves[0].build.levels).toEqual([{ level: 1, classId: recorder.saves[0].build.classes[0].id, hp: { method: "max", value: 12 } }]);
+  });
+
+  test("leaving Build without a class saves nothing, and the stop is there again next time", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderLevelOne(classless(10));
+    await user.click(screen.getByRole("button", { name: "Build" }));
+    const stop = within(await screen.findByRole("form", { name: "Level 1" }));
+    // Opened from the sheet (not right after creation), the stop waits with its class decision closed.
+    expect(screen.queryByRole("dialog", { name: "Choose a class" })).not.toBeInTheDocument();
+    expect(stop.getByRole("button", { name: "Confirm Level 1" })).toBeDisabled();
+
+    await user.click(screen.getByRole("button", { name: "Back to sheet" }));
+    await user.click(screen.getByRole("button", { name: "Level up" }));
+    expect(within(await screen.findByRole("form", { name: "Level 1" })).getByRole("button", { name: "Choose a class…" })).toBeVisible();
+    expect(recorder.saves).toEqual([]);
+  });
+});
