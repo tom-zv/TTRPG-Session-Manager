@@ -402,6 +402,39 @@ test("E25: a mouse back button pressed outside the editor leaves the prompt it o
   await waitFor(() => expect(keep).toHaveFocus());
 });
 
+test("E25: a mouse back button that goes Back on release opens the prompt with focus on Keep editing", async () => {
+  const user = userEvent.setup();
+  const leaveGuard = createRef<LeaveGuard | null>();
+  server.use(http.get(`/api/dnd5e/entities/${nerisVoss.entity.templateId}/pc-sheet`, () => json(nerisVoss)));
+  openHost(nerisVoss.entity.templateId, { leaveGuard });
+  const form = within(await screen.findByRole("form", { name: "Build" }));
+  await user.type(form.getByRole("textbox", { name: "Progression notes" }), "Soon.");
+
+  // The press comes first, with no prompt open: its default moves focus to what was pressed.
+  const increase = form.getByRole("button", { name: "Increase Intelligence score" });
+  fireEvent.mouseDown(increase, { button: 3 });
+  act(() => increase.focus());
+  // The browser goes Back as the button comes up, and the prompt opens.
+  act(() => void leaveGuard.current?.(() => {}, () => {}));
+  expect(form.getByRole("button", { name: "Keep editing" })).toHaveFocus();
+});
+
+test("E25: a mouse back button pressed over a stepper while the prompt is open puts focus back on Keep editing", async () => {
+  const user = userEvent.setup();
+  const leaveGuard = createRef<LeaveGuard | null>();
+  server.use(http.get(`/api/dnd5e/entities/${nerisVoss.entity.templateId}/pc-sheet`, () => json(nerisVoss)));
+  openHost(nerisVoss.entity.templateId, { leaveGuard });
+  const form = within(await screen.findByRole("form", { name: "Build" }));
+  await user.type(form.getByRole("textbox", { name: "Progression notes" }), "Soon.");
+
+  act(() => void leaveGuard.current?.(() => {}, () => {}));
+  const keep = form.getByRole("button", { name: "Keep editing" });
+  const increase = form.getByRole("button", { name: "Increase Intelligence score" });
+  fireEvent.mouseDown(increase, { button: 3 });
+  act(() => increase.focus());
+  await waitFor(() => expect(keep).toHaveFocus());
+});
+
 test("E25: after Retry focus is on a control of the editor: Retry again when the refresh fails, else Cancel", async () => {
   const user = userEvent.setup();
   const path = `/api/dnd5e/entities/${nerisVoss.entity.templateId}/pc-sheet`;

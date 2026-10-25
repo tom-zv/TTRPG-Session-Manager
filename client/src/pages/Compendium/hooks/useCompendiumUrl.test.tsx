@@ -1,5 +1,5 @@
-import { act, renderHook, waitFor } from "@testing-library/react";
-import { BrowserRouter, useLocation, useNavigate } from "react-router-dom";
+import { act, render, renderHook, waitFor } from "@testing-library/react";
+import { BrowserRouter, useLocation, useNavigate, type NavigateFunction } from "react-router-dom";
 import { describe, expect, test, vi } from "vitest";
 import { renderHookWithProviders } from "src/test/render.js";
 import { useCompendiumUrl, type LeaveGuard } from "./useCompendiumUrl.js";
@@ -207,5 +207,43 @@ describe("E24: a declined leave puts the browser history back as it was", () => 
 
     // The link's entry is ahead now: Forward reaches B, then the link.
     await traverse(1, address(2), () => expect(mayLeave).toHaveBeenCalledTimes(3));
+  });
+  test("mounted after earlier in-app links, the hook takes each entry's place from the router: Back, declined, steps forward", async () => {
+    const mayLeave = vi.fn<LeaveGuard>();
+    window.history.replaceState(null, "", address(1));
+    let navigate: NavigateFunction | undefined;
+    const result: { current: Hook | undefined } = { current: undefined };
+    const Links = () => {
+      navigate = useNavigate();
+      return null;
+    };
+    const Compendium = ({ guarded }: { guarded: boolean }) => {
+      const url = useCompendiumUrl(true, { guarded, mayLeave: (onLeave, onStay) => mayLeave(onLeave, onStay) });
+      result.current = { url, navigate: useNavigate() };
+      return null;
+    };
+    const app = (compendium?: { guarded: boolean }) => (
+      <BrowserRouter>
+        <Links />
+        {compendium && <Compendium guarded={compendium.guarded} />}
+      </BrowserRouter>
+    );
+    const { rerender } = render(app());
+    // A and B are pushed before the Compendium mounts, so the first entry it sees, C, is not the first.
+    await act(async () => navigate?.(address(2)));
+    await act(async () => navigate?.(address(3)));
+    expect(position()).toBe(2);
+    rerender(app({ guarded: false }));
+    await waitFor(() => expect(result.current?.url.selection.entities).toBe(3));
+    rerender(app({ guarded: true }));
+    const length = window.history.length;
+
+    await traverse(-1, address(2), () => expect(mayLeave).toHaveBeenCalledTimes(1));
+    await stay(mayLeave, result as { current: Hook }, 3);
+    expect(position()).toBe(2);
+    expect(window.history.length).toBe(length);
+    expect(mayLeave).toHaveBeenCalledTimes(1);
+
+    await traverse(-1, address(2), () => expect(mayLeave).toHaveBeenCalledTimes(2));
   });
 });

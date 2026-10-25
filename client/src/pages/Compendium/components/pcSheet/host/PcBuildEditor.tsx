@@ -552,8 +552,10 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
       stay();
       cancelRef.current?.focus();
     };
-    // A mouse back or forward button: the browser may go there as the button goes down, so the page
-    // gets the press after this prompt opened, and its default action moves focus to what was pressed.
+    // A mouse back or forward button, in either order (both tested). Back on release (headless Chrome
+    // on Linux): the press moves focus first, then the prompt opens and focuses Keep editing above.
+    // Back on press: the prompt is open when the press arrives and its default moves focus to what was
+    // pressed (the page, a heading, a stepper), so focus goes back to Keep editing after it.
     let refocus: number | undefined;
     const onPress = (event: MouseEvent) => {
       if (event.button !== 3 && event.button !== 4) return;

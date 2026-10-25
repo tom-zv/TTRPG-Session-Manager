@@ -265,6 +265,25 @@ export function useNotesWorkspace(
     else setSearchParams(params => withNote(params, getActiveNotePath(latest.current)), { replace: true });
   });
 
+  // After Cancel the address stays held until the step back renders. React Router renders a location
+  // in a transition, so a Back or Forward that lands on the held entry again before then commits the
+  // same location as before and nothing above changes. So count every pop that lands anywhere but the
+  // stay entry, and the effect below asks again. The step's own pop lands on the stay entry and is not
+  // counted.
+  const [missedReturns, setMissedReturns] = useState(0);
+  const awaitingReturn = heldPath !== null && pending === null;
+  useEffect(() => {
+    if (!awaitingReturn) return;
+    const countMissedReturn = () => {
+      const stay = stayIndex.current;
+      const state: unknown = window.history.state;
+      const index = typeof state === "object" && state !== null ? (state as { idx?: unknown }).idx : undefined;
+      if (stay !== null && typeof index === "number" && index !== stay) setMissedReturns(count => count + 1);
+    };
+    window.addEventListener("popstate", countMissedReturn);
+    return () => window.removeEventListener("popstate", countMissedReturn);
+  }, [awaitingReturn]);
+
   const heldTabId = heldPath === null ? null : activeTab?.id ?? null;
   const heldPaneId = activePane.id;
   useEffect(() => {
@@ -276,7 +295,7 @@ export function useNotesWorkspace(
       onLeave: () => setState(current => openNoteInPane(current, current.activePaneId, heldPath, "replace-active")),
       onStay: returnToStay,
     });
-  }, [ask, heldPath, heldPaneId, heldTabId, returnToStay]);
+  }, [ask, heldPath, heldPaneId, heldTabId, returnToStay, missedReturns]);
 
   /** Apply `update` to the latest state and point the address at the result's active note (a new history entry unless `replace`, as when a close picks the next note). */
   const commit = (update: (current: NotesWorkspaceState) => NotesWorkspaceState, replace = false) => {

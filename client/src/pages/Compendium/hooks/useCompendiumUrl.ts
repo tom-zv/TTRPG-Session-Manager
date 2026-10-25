@@ -188,6 +188,9 @@ const routerIndex = (key: string): number | null => {
  * The index of each history entry this hook has shown: the router's own where it keeps one, or else
  * counted from how each was reached (a push is one after the entry before it, a replace takes its
  * place). An entry reached by Back or Forward that was never seen has no index.
+ * Counting is a fallback only MemoryRouter (tests) reaches: the app's BrowserRouter keeps
+ * `history.state.idx` on every entry, so a Compendium mounted after earlier links still gets the true
+ * index (tested), where counting would call its first entry 0.
  */
 function useHistoryEntries(key: string) {
   const navigationType = useNavigationType();

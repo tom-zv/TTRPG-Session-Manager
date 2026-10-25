@@ -576,10 +576,17 @@ test("Leaving Notes drops an open question without acting on it.", () => {
 
 // E24: a declined leave of a browser history step or a followed address leaves the browser history
 // as it was. These run on the real (jsdom) history, as the app's BrowserRouter does.
+/** Each render's address while a leave question was showing, from `renderInBrowserHistory`. */
+let renderedQuestions: string[] = [];
 function renderInBrowserHistory() {
   window.history.replaceState(null, "", noteUrl("A.md"));
+  renderedQuestions = [];
   return renderHook(
-    () => ({ workspace: useNotesWorkspace(dirty, describeLeave), location: useLocation(), navigate: useNavigate() }),
+    () => {
+      const rendered = { workspace: useNotesWorkspace(dirty, describeLeave), location: useLocation(), navigate: useNavigate() };
+      if (rendered.workspace.leaveQuestion) renderedQuestions.push(rendered.location.search);
+      return rendered;
+    },
     { wrapper: BrowserRouter },
   );
 }
@@ -680,6 +687,51 @@ describe("E24: a declined leave", () => {
     await traverse(() => window.history.back());
     expect(url(result)).toBe(noteUrl("B.md"));
     expect(question(result)).not.toBeNull();
+  });
+
+  test("on a browser Back shows no question while its own step back lands.", async () => {
+    const rendered = onC();
+    const { result } = rendered;
+    markDraft(rendered);
+
+    await traverse(() => window.history.back());
+    expect(question(result)).not.toBeNull();
+    renderedQuestions = [];
+    await cancelBackTo(result, "C.md", 2);
+    expect(renderedQuestions).toEqual([]);
+  });
+
+  test("followed by a second Back before the step back has rendered asks again about the same note.", async () => {
+    const rendered = onC();
+    const { result } = rendered;
+    markDraft(rendered);
+
+    await traverse(() => window.history.back());
+    expect(question(result)).not.toBeNull();
+    answer(result, false);
+    // The step back to C lands, and a second Back lands too, before React renders either location.
+    await act(async () => {
+      await new Promise<void>(resolve => {
+        const onPop = () => {
+          if (historyIndex() === 2) return window.history.back();
+          window.removeEventListener("popstate", onPop);
+          resolve();
+        };
+        window.addEventListener("popstate", onPop);
+      });
+    });
+    expect(historyIndex()).toBe(1);
+    expect(url(result)).toBe(noteUrl("B.md"));
+    expect(tabs(result)).toEqual(["C.md"]);
+    expect(question(result)).not.toBeNull();
+
+    await cancelBackTo(result, "C.md", 2);
+    expect(tabs(result)).toEqual(["C.md"]);
+    expect(window.history.length).toBe(rendered.length);
+    await traverse(() => window.history.back());
+    answer(result, true);
+    expect(tabs(result)).toEqual(["B.md"]);
+    expect(historyIndex()).toBe(1);
   });
 
   test("after two Backs returns to the entry the first one left, and the replaced question is not written back.", async () => {
