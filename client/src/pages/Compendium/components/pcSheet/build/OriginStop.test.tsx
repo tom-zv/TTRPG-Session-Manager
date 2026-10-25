@@ -1,0 +1,275 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
+import { act, useSyncExternalStore } from "react";
+import { beforeEach, describe, expect, test } from "vitest";
+import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
+import type { PcSheet } from "shared/DTO/pcSheets/types.js";
+import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
+import { PcCatalogAdapterContext, type PcCatalogAdapter } from "../catalogAdapter.js";
+import { runeguardCatalog, runeguardTamsin } from "../testSupport/acquireFixtures.js";
+import { CATALOG_IDS, catalogOptions, createFakeCatalog } from "../testSupport/catalogFixtures.js";
+import { boundNeris, reprojectSheet } from "../testSupport/fixtures.js";
+import { renderSheet, saveLocally } from "../testSupport/renderSheet.js";
+import { OriginStop } from "./OriginStop.js";
+
+beforeEach(() => {
+  installLayoutApis();
+  installMatchMedia(1280);
+});
+
+const GNOMELING = 81;
+const gnomeling: PcCatalogOptionDetail = {
+  id: GNOMELING, kind: "species", name: "Gnomeling", source: "IRONVALE", origin: "homebrew", sections: [{ text: "Small folk of the hills." }],
+  metadata: { sizes: ["Small", "Medium"], speeds: { walk: 30 }, senses: { darkvision: 60 } }, choices: [], references: [],
+};
+
+// The stop keeps its answers per character, so every test gets a character of its own.
+let nextId = 700;
+const own = (sheet: PcSheet): PcSheet => reprojectSheet(sheet, { entity: { ...sheet.entity, templateId: ++nextId } });
+/** Tamsin, Runeguard 3 (CON 13, 7 HP), with no background, species or origin scores yet. */
+const fresh = () => own(reprojectSheet(runeguardTamsin, {
+  build: { ...runeguardTamsin.build, species: undefined, background: undefined, lineage: undefined, originScores: undefined },
+}));
+
+function renderOrigin(options: Partial<Parameters<typeof renderSheet>[1]> = {}, wrap = (adapter: PcCatalogAdapter) => adapter) {
+  const catalog = createFakeCatalog({ options: [...runeguardCatalog(), ...catalogOptions(), gnomeling] });
+  const result = renderSheet(
+    <PcCatalogAdapterContext.Provider value={wrap(catalog.adapter)}><OriginStop /></PcCatalogAdapterContext.Provider>,
+    { sheet: fresh(), ...options },
+  );
+  return { ...result, catalog, stop: within(screen.getByRole("form", { name: "Origin" })) };
+}
+
+type User = ReturnType<typeof userEvent.setup>;
+type Stop = ReturnType<typeof renderOrigin>["stop"];
+const decision = (stop: Stop, name: string) => within(stop.getByRole("region", { name }));
+
+async function choose(user: User, stop: Stop, name: "Background" | "Species", option: string) {
+  await user.click(decision(stop, name).getByRole("button", { name: "Choose…" }));
+  const picker = within(await screen.findByRole("dialog", { name: `Choose ${name.toLowerCase()}` }));
+  await user.click(await picker.findByRole("option", { name: new RegExp(`^${option}\\b`) }));
+  await user.click(await picker.findByRole("button", { name: `Select ${option}` }));
+}
+
+/** Acolyte with +2 Intelligence and +1 Wisdom, both increases ticked. */
+async function chooseAcolyte(user: User, stop: Stop) {
+  await choose(user, stop, "Background", "Acolyte");
+  const plan = within(await stop.findByRole("region", { name: "What Acolyte adds" }));
+  await user.click(plan.getByRole("radio", { name: "+2 / +1" }));
+  await user.selectOptions(plan.getByRole("combobox", { name: "Increase 1 (+2)" }), "int");
+  await user.selectOptions(plan.getByRole("combobox", { name: "Increase 2 (+1)" }), "wis");
+  await user.click(await plan.findByRole("checkbox", { name: /INT \+2/ }));
+  await user.click(plan.getByRole("checkbox", { name: /WIS \+1/ }));
+}
+
+async function placeArray(user: User, stop: Stop, scores: Record<string, number>) {
+  const scoresDecision = decision(stop, "Ability scores");
+  await user.click(scoresDecision.getByRole("button", { name: "Standard array" }));
+  // The switch keeps the typed scores the array has (Tamsin's 12, 13 and 10): free them first.
+  for (const name of Object.keys(ARRAY)) await user.selectOptions(scoresDecision.getByRole("combobox", { name: `${name} base` }), "");
+  for (const [name, value] of Object.entries(scores)) {
+    await user.selectOptions(scoresDecision.getByRole("combobox", { name: `${name} base` }), String(value));
+  }
+}
+
+const ARRAY = { Strength: 8, Dexterity: 13, Constitution: 14, Intelligence: 15, Wisdom: 12, Charisma: 10 };
+const ARRAY_BASE = { str: 8, dex: 13, con: 14, int: 15, wis: 12, cha: 10 };
+
+describe("Confirm Origin is one build save", () => {
+  test("background with +2/+1, species with its size, and the standard array: origin scores, the scores before the increases, and the ticked lines' keys", async () => {
+    const user = userEvent.setup();
+    const { stop, recorder } = renderOrigin();
+    await chooseAcolyte(user, stop);
+    await choose(user, stop, "Species", "Gnomeling");
+    await user.click(decision(stop, "Species").getByRole("radio", { name: "Small" }));
+    await placeArray(user, stop, ARRAY);
+
+    // The increases have their own column; the final scores follow.
+    const scores = decision(stop, "Ability scores");
+    expect(within(scores.getByRole("group", { name: "Intelligence" })).getByLabelText("Intelligence final 17")).toBeVisible();
+    expect(within(scores.getByRole("group", { name: "Wisdom" })).getByLabelText("Wisdom final 13")).toBeVisible();
+    // Constitution 13 → 14 raises its modifier: three levels gain a hit point each.
+    expect(scores.getByText(/Maximum HP 7 → 10/)).toBeVisible();
+
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    const [save] = recorder.saves;
+    expect(save.build.background).toMatchObject({ name: "Acolyte", catalogId: CATALOG_IDS.acolyte });
+    expect(save.build.species).toMatchObject({ name: "Gnomeling", catalogId: GNOMELING });
+    expect(save.build.originScores).toEqual({ method: "array", base: ARRAY_BASE });
+    // The server applies the ticked increases on top, so the totals become 17 Intelligence and 13 Wisdom.
+    expect(save.entity).toEqual({ abilityScores: ARRAY_BASE, size: "small", hp: 10 });
+    const acolyte = save.acquire?.find(request => request.optionId === CATALOG_IDS.acolyte);
+    expect(acolyte?.keys).toEqual(expect.arrayContaining([
+      `${CATALOG_IDS.acolyte}:abilityIncrease:choice.abilities.int`,
+      `${CATALOG_IDS.acolyte}:abilityIncrease:choice.abilities.wis`,
+    ]));
+    expect(save.acquire?.some(request => request.optionId === GNOMELING)).toBe(true);
+    // The stop starts over from the saved build: background and species are answered, with no Change.
+    await waitFor(() => expect(decision(stop, "Background").getByText("Answered")).toBeVisible());
+    expect(decision(stop, "Background").queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  test("a new background's increases start ticked once the scores are set here; an unticked one stays out", async () => {
+    const user = userEvent.setup();
+    const { stop, recorder } = renderOrigin();
+    await choose(user, stop, "Background", "Acolyte");
+    const plan = within(await stop.findByRole("region", { name: "What Acolyte adds" }));
+    await user.click(plan.getByRole("radio", { name: "+2 / +1" }));
+    await user.selectOptions(plan.getByRole("combobox", { name: "Increase 1 (+2)" }), "int");
+    await user.selectOptions(plan.getByRole("combobox", { name: "Increase 2 (+1)" }), "wis");
+    await placeArray(user, stop, ARRAY);
+    expect(await plan.findByRole("checkbox", { name: /INT \+2/ })).toBeChecked();
+    expect(plan.getByRole("checkbox", { name: /WIS \+1/ })).toBeChecked();
+    expect(decision(stop, "Ability scores").getByLabelText("Intelligence final 17")).toBeVisible();
+
+    await user.click(plan.getByRole("checkbox", { name: /INT \+2/ }));
+    expect(plan.getByRole("checkbox", { name: /INT \+2/ })).not.toBeChecked();
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    const keys = recorder.saves[0].acquire?.find(request => request.optionId === CATALOG_IDS.acolyte)?.keys ?? [];
+    expect(keys).toContain(`${CATALOG_IDS.acolyte}:abilityIncrease:choice.abilities.wis`);
+    expect(keys).not.toContain(`${CATALOG_IDS.acolyte}:abilityIncrease:choice.abilities.int`);
+  });
+
+  test("Species skipped: Confirm saves the rest, and Species is still open", async () => {
+    const user = userEvent.setup();
+    const { stop, recorder } = renderOrigin();
+    await choose(user, stop, "Background", "Acolyte");
+    await user.click(decision(stop, "Species").getByRole("button", { name: "Skip species for now" }));
+    expect(decision(stop, "Species").getByText("Skipped for now")).toBeVisible();
+    await placeArray(user, stop, ARRAY);
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].build.background).toMatchObject({ name: "Acolyte" });
+    expect(recorder.saves[0].build.species).toBeUndefined();
+    expect(recorder.saves[0].build.originScores).toEqual({ method: "array", base: ARRAY_BASE });
+    await waitFor(() => expect(decision(stop, "Species").getByText("Open")).toBeVisible());
+    expect(decision(stop, "Species").getByRole("button", { name: "Choose…" })).toBeVisible();
+  });
+
+  test("an unplaced array score keeps Confirm from saving and says why", async () => {
+    const user = userEvent.setup();
+    const { stop, recorder } = renderOrigin();
+    const { Charisma: _left, ...five } = ARRAY;
+    await placeArray(user, stop, five);
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    expect(await stop.findByText("Place all six standard array scores.")).toBeVisible();
+    expect(recorder.saves).toHaveLength(0);
+  });
+});
+
+describe("hit points follow Constitution", () => {
+  test("raising Constitution's modifier on a level-3 character raises its maximum by 3", async () => {
+    const user = userEvent.setup();
+    const { stop, recorder } = renderOrigin();
+    // Scores typed before the stop read as rolled or given, with the current scores as the base.
+    const scores = decision(stop, "Ability scores");
+    expect(scores.getByRole("button", { name: "Rolled or given" })).toHaveAttribute("aria-pressed", "true");
+    const con = scores.getByRole("spinbutton", { name: "Constitution base" });
+    expect(con).toHaveValue(13);
+    await user.clear(con);
+    await user.type(con, "14");
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].entity).toEqual({ abilityScores: { ...runeguardTamsin.entity.abilityScores, con: 14 }, hp: 10 });
+    expect(recorder.saves[0].build.originScores).toEqual({ method: "manual", base: { ...runeguardTamsin.entity.abilityScores, con: 14 } });
+  });
+
+  test("in a live encounter the scores are saved and the maximum stays, as the stop says", async () => {
+    const user = userEvent.setup();
+    const sheet = own(boundNeris);
+    const { stop, recorder } = renderOrigin({ sheet });
+    const scores = decision(stop, "Ability scores");
+    const con = scores.getByRole("spinbutton", { name: "Constitution base" });
+    const raised = sheet.entity.abilityScores.con + 2;
+    await user.clear(con);
+    await user.type(con, String(raised));
+    expect(scores.getByText(`The encounter controls hit points: maximum HP stays ${sheet.entity.hp}.`)).toBeVisible();
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].entity?.hp).toBeUndefined();
+    expect(recorder.saves[0].entity?.abilityScores?.con).toBe(raised);
+  });
+});
+
+test("a refused acquire line is marked, every other answer stays, and the next Confirm sends again", async () => {
+  const user = userEvent.setup();
+  let first = true;
+  const { stop, recorder } = renderOrigin({
+    saveBuild: (change, current) => {
+      if (!first) return saveLocally(current, change);
+      first = false;
+      const index = change.acquire?.findIndex(request => request.optionId === CATALOG_IDS.acolyte) ?? -1;
+      return { kind: "invalid", issues: [{ path: `acquire.${index}.keys.0`, message: "This option is no longer available." }] };
+    },
+  });
+  await chooseAcolyte(user, stop);
+  await placeArray(user, stop, ARRAY);
+  await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+
+  expect(await stop.findByText(/The Compendium changed since this opened/)).toBeVisible();
+  expect(within(stop.getByRole("region", { name: "What Acolyte adds" })).getByText("This option is no longer available.")).toBeVisible();
+  expect(decision(stop, "Background").getByRole("button", { name: "Change…" })).toBeVisible();
+  expect(within(stop.getByRole("region", { name: "What Acolyte adds" })).getByRole("checkbox", { name: /INT \+2/ })).toBeChecked();
+  expect(decision(stop, "Ability scores").getByRole("combobox", { name: "Intelligence base" })).toHaveValue("15");
+
+  await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+  await waitFor(() => expect(recorder.saves).toHaveLength(2));
+  expect(recorder.saves[1].build.originScores).toEqual({ method: "array", base: ARRAY_BASE });
+});
+
+test("a character's background and species are answered without a Change button; only an open decision has a chooser", async () => {
+  const sheet = own(reprojectSheet(runeguardTamsin, {
+    build: { ...runeguardTamsin.build, background: { name: "Acolyte", catalogId: CATALOG_IDS.acolyte }, species: undefined },
+  }));
+  const { stop } = renderOrigin({ sheet });
+  expect(decision(stop, "Background").getByText("Acolyte")).toBeVisible();
+  expect(decision(stop, "Background").queryByRole("button")).not.toBeInTheDocument();
+  expect(decision(stop, "Species").getByRole("button", { name: "Choose…" })).toBeVisible();
+});
+
+test("with increases applied but no origin scores, the scores wait for the background's details before they can change", async () => {
+  const user = userEvent.setup();
+  const scores = runeguardTamsin.entity.abilityScores;
+  const sheet = own(reprojectSheet(runeguardTamsin, {
+    entity: { ...runeguardTamsin.entity, abilityScores: { ...scores, int: scores.int + 2, wis: scores.wis + 1 } },
+    build: {
+      ...runeguardTamsin.build, originScores: undefined,
+      background: { name: "Acolyte", catalogId: CATALOG_IDS.acolyte, applied: ["choice.abilities.int", "choice.abilities.wis"] },
+    },
+  }));
+  // The Acolyte's details are held back until released.
+  let held = true;
+  const listeners = new Set<() => void>();
+  const subscribe = (listener: () => void) => {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  };
+  const wrap = (adapter: PcCatalogAdapter): PcCatalogAdapter => ({
+    ...adapter,
+    useDetails: ids => {
+      const holding = useSyncExternalStore(subscribe, () => held);
+      const details = adapter.useDetails(ids);
+      if (!holding || !ids.includes(CATALOG_IDS.acolyte)) return details;
+      return { ...details, options: new Map([...details.options].filter(([id]) => id !== CATALOG_IDS.acolyte)), loading: true };
+    },
+  });
+  const { stop } = renderOrigin({ sheet }, wrap);
+  const scoresDecision = decision(stop, "Ability scores");
+  expect(scoresDecision.getByRole("spinbutton", { name: "Intelligence base" })).toBeDisabled();
+  expect(scoresDecision.getByText(/Reading the increases this character already has/)).toBeVisible();
+
+  act(() => {
+    held = false;
+    listeners.forEach(listener => listener());
+  });
+  const int = scoresDecision.getByRole("spinbutton", { name: "Intelligence base" });
+  await waitFor(() => expect(int).toBeEnabled());
+  // The base is the score before the Acolyte's +2.
+  expect(int).toHaveValue(scores.int);
+  expect(scoresDecision.queryByText(/Reading the increases/)).not.toBeInTheDocument();
+  await user.clear(int);
+  await user.type(int, String(scores.int + 1));
+  expect(scoresDecision.getByLabelText(`Intelligence final ${scores.int + 3}`)).toBeVisible();
+});

@@ -20,9 +20,15 @@
   padding-block-end: var(--spacing-xs);
 }
 
+.item {
+  display: flex;
+  flex: none;
+  scroll-snap-align: center;
+}
+
+/* A label, or a button for Origin and the next level. */
 .stop {
   display: inline-flex;
-  flex: none;
   align-items: center;
   min-height: var(--control-h-sm);
   padding: 0 var(--spacing-md);
@@ -31,7 +37,11 @@
   color: var(--text-secondary);
   font-size: var(--fs-sm);
   white-space: nowrap;
-  scroll-snap-align: center;
+}
+
+button.stop:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
 }
 
 .stop[aria-current="step"] {

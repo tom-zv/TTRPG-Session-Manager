@@ -1,10 +1,11 @@
-import { useState } from "react";
-import { screen, waitFor, within } from "@testing-library/react";
+import { createRef, useState, type RefObject } from "react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { beforeEach, describe, expect, test } from "vitest";
+import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
+import type { LeaveGuard } from "../../../hooks/useCompendiumUrl.js";
 import { PcCatalogAdapterContext } from "../catalogAdapter.js";
 import { RUNE_IDS, runeguard, runeguardCatalog, runeguardTamsin, runeSight, runeWard, runicSurge } from "../testSupport/acquireFixtures.js";
 import { createFakeCatalog } from "../testSupport/catalogFixtures.js";
@@ -36,15 +37,19 @@ const withSubclass = (subclassEntryLevel?: number): PcCatalogOptionDetail[] => [
 ];
 
 /** A browser's part: Build opens from its menu item or the chip, and closes from the view. */
-function BuildHost() {
+function BuildHost({ leaveGuard }: { leaveGuard?: RefObject<LeaveGuard | null> }) {
   const [open, setOpen] = useState(false);
-  if (open) return <BuildView onClose={() => setOpen(false)} layout="wide" />;
+  if (open) return <BuildView onClose={() => setOpen(false)} leaveGuard={leaveGuard} layout="wide" />;
   return <><button type="button" onClick={() => setOpen(true)}>Build</button><BuildChip onOpen={() => setOpen(true)} /></>;
 }
 
-function renderBuild(options: Partial<Parameters<typeof renderSheet>[1]> = {}, catalogOptions: PcCatalogOptionDetail[] | null = runeguardCatalog()) {
+function renderBuild(
+  options: Partial<Parameters<typeof renderSheet>[1]> = {}, catalogOptions: PcCatalogOptionDetail[] | null = runeguardCatalog(),
+  leaveGuard?: RefObject<LeaveGuard | null>,
+) {
   const catalog = createFakeCatalog({ options: catalogOptions ?? [] });
-  const ui = catalogOptions ? <PcCatalogAdapterContext.Provider value={catalog.adapter}><BuildHost /></PcCatalogAdapterContext.Provider> : <BuildHost />;
+  const host = <BuildHost leaveGuard={leaveGuard} />;
+  const ui = catalogOptions ? <PcCatalogAdapterContext.Provider value={catalog.adapter}>{host}</PcCatalogAdapterContext.Provider> : host;
   return { ...renderSheet(ui, { sheet: ready(), ...options }), catalog };
 }
 
@@ -287,6 +292,7 @@ describe("Build's two save models", () => {
     renderBuild();
     const stop = await openStop(user);
     const details = within(screen.getByRole("form", { name: "Build" }));
+    await user.click(details.getByRole("button", { name: "Advancement" }));
     await user.type(details.getByRole("textbox", { name: "Progression notes" }), "Training soon.");
     const confirm = stop.getByRole("button", { name: "Confirm Level 4" });
     expect(confirm).toBeDisabled();
@@ -306,6 +312,7 @@ describe("Build's two save models", () => {
     const { recorder } = renderBuild({ sheet });
     await user.click(screen.getByRole("button", { name: "Build" }));
     const details = within(await screen.findByRole("form", { name: "Build" }));
+    await user.click(details.getByRole("button", { name: "Advancement" }));
     await user.type(details.getByRole("textbox", { name: "Progression notes" }), "Training soon.");
     await user.click(details.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
@@ -336,4 +343,102 @@ test("a stop's answers survive closing Build; after Confirm the next stop starts
   stop = await openStop(user, 5);
   expect(stop.getByRole("radio", { name: /^Average/ })).toBeChecked();
   expect(stop.queryByRole("spinbutton")).not.toBeInTheDocument();
+});
+
+describe("Origin on the track", () => {
+  test("Origin is the first stop; it opens from the track, and the next level opens again from its own stop", async () => {
+    const user = userEvent.setup();
+    renderBuild();
+    await openStop(user);
+    const track = within(screen.getByRole("navigation", { name: "Build track" }));
+    expect(track.getAllByRole("listitem")[0]).toHaveTextContent("Origin");
+    await user.click(track.getByRole("button", { name: "Origin" }));
+    expect(await screen.findByRole("form", { name: "Origin" })).toBeVisible();
+    expect(screen.queryByRole("form", { name: "Level 4" })).not.toBeInTheDocument();
+    expect(track.getByRole("button", { name: "Origin" })).toHaveAttribute("aria-current", "step");
+    await user.click(track.getByRole("button", { name: "Level 4" }));
+    expect(await screen.findByRole("form", { name: "Level 4" })).toBeVisible();
+  });
+
+  test("without a level to take, Build opens on Origin", async () => {
+    const user = userEvent.setup();
+    renderBuild({ sheet: own(runeguardTamsin) });
+    await user.click(screen.getByRole("button", { name: "Build" }));
+    expect(await screen.findByRole("form", { name: "Origin" })).toBeVisible();
+  });
+});
+
+describe("Details below the stops", () => {
+  test("starts collapsed to its headings; a heading opens and closes its section", async () => {
+    const user = userEvent.setup();
+    renderBuild();
+    await openStop(user);
+    const details = within(screen.getByRole("form", { name: "Build" }));
+    const basics = details.getByRole("button", { name: "Basics" });
+    expect(basics).toHaveAttribute("aria-expanded", "false");
+    expect(details.queryByLabelText("Maximum HP")).not.toBeInTheDocument();
+    // Details' own header stays visible while collapsed.
+    expect(details.getByRole("button", { name: "Close" })).toBeVisible();
+    await user.click(basics);
+    expect(basics).toHaveAttribute("aria-expanded", "true");
+    expect(details.getByLabelText("Maximum HP")).toBeVisible();
+    await user.click(basics);
+    expect(details.queryByLabelText("Maximum HP")).not.toBeInTheDocument();
+  });
+
+  test("a section holding an unsaved change stays open", async () => {
+    const user = userEvent.setup();
+    renderBuild();
+    await openStop(user);
+    const details = within(screen.getByRole("form", { name: "Build" }));
+    const advancement = details.getByRole("button", { name: "Advancement" });
+    await user.click(advancement);
+    await user.type(details.getByRole("textbox", { name: "Progression notes" }), "Soon.");
+    await user.click(advancement);
+    expect(advancement).toHaveAttribute("aria-expanded", "true");
+    expect(details.getByRole("textbox", { name: "Progression notes" })).toHaveValue("Soon.");
+  });
+
+  test("Back to sheet with unsaved Details asks beside it, and Keep editing returns focus there", async () => {
+    const user = userEvent.setup();
+    renderBuild();
+    await openStop(user);
+    const details = within(screen.getByRole("form", { name: "Build" }));
+    await user.click(details.getByRole("button", { name: "Advancement" }));
+    await user.type(details.getByRole("textbox", { name: "Progression notes" }), "Soon.");
+
+    const back = screen.getByRole("button", { name: "Back to sheet" });
+    await user.click(back);
+    const prompt = screen.getByRole("group", { name: "Discard unsaved build changes?" });
+    expect(back.parentElement).toContainElement(prompt);
+    expect(details.queryByRole("group", { name: "Discard unsaved build changes?" })).not.toBeInTheDocument();
+    expect(within(prompt).getByRole("button", { name: "Keep editing" })).toHaveFocus();
+    await user.click(within(prompt).getByRole("button", { name: "Keep editing" }));
+    expect(back).toHaveFocus();
+    expect(details.getByRole("textbox", { name: "Progression notes" })).toHaveValue("Soon.");
+
+    // Details' own Cancel still asks in Details' header.
+    await user.click(details.getByRole("button", { name: "Cancel" }));
+    expect(details.getByRole("group", { name: "Discard unsaved build changes?" })).toBeVisible();
+    await user.keyboard("{Escape}");
+    expect(details.getByRole("button", { name: "Cancel" })).toHaveFocus();
+  });
+
+  test("a link followed with unsaved Details asks in the same place, and Discard goes on", async () => {
+    const user = userEvent.setup();
+    const leaveGuard = createRef<LeaveGuard | null>();
+    renderBuild({}, runeguardCatalog(), leaveGuard);
+    await openStop(user);
+    const details = within(screen.getByRole("form", { name: "Build" }));
+    await user.click(details.getByRole("button", { name: "Advancement" }));
+    await user.type(details.getByRole("textbox", { name: "Progression notes" }), "Soon.");
+
+    const onLeave = vi.fn();
+    act(() => void leaveGuard.current?.(onLeave, () => {}));
+    const prompt = screen.getByRole("group", { name: "Discard unsaved build changes?" });
+    expect(screen.getByRole("button", { name: "Back to sheet" }).parentElement).toContainElement(prompt);
+    await user.click(within(prompt).getByRole("button", { name: "Discard changes" }));
+    expect(onLeave).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("form", { name: "Build" })).not.toBeInTheDocument();
+  });
 });

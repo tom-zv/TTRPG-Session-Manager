@@ -198,6 +198,8 @@ test("10-R1: Back or a link that leaves a dirty build asks first; declining keep
   expect(await sheet()).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Actions for Neris Voss" }));
   await user.click(screen.getByRole("menuitem", { name: "Build" }));
+  // Details opens collapsed to its sections (design §7).
+  await user.click(await screen.findByRole("button", { name: "Advancement" }));
   const notes = await screen.findByRole("textbox", { name: "Progression notes" });
   // The split pane cancels the press that would focus it; focus it directly.
   act(() => notes.focus());
@@ -272,6 +274,8 @@ describe("leaving a build editor with unsaved changes", () => {
   async function openBuild(user: ReturnType<typeof userEvent.setup>, { clean = false } = {}) {
     await user.click(screen.getByRole("button", { name: "Actions for Neris Voss" }));
     await user.click(screen.getByRole("menuitem", { name: "Build" }));
+    // Details opens collapsed to its sections (design §7).
+    await user.click(await screen.findByRole("button", { name: "Advancement" }));
     const box = await screen.findByRole("textbox", { name: "Progression notes" });
     if (clean) return;
     // The split pane cancels the press that would focus it; focus it directly.
@@ -556,7 +560,8 @@ describe("leaving a build editor with unsaved changes", () => {
     await go(-1);
     await waitFor(() => expect(question()).not.toBeInTheDocument());
     await expectStillEditing();
-    expect(within(editor()!).getByRole("button", { name: "Cancel" })).toHaveFocus();
+    // A leave's question is drawn beside Back to sheet, and focus returns there (X21).
+    expect(screen.getByRole("button", { name: "Back to sheet" })).toHaveFocus();
 
     // Cancel's own question is not the link's: it stays after the same Back.
     await user.click(within(editor()!).getByRole("button", { name: "Cancel" }));

@@ -1,4 +1,5 @@
-import { useEffect, useId, useImperativeHandle, useRef, useState, type Ref } from "react";
+import { useEffect, useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
+import { createPortal } from "react-dom";
 import { FiArrowDown, FiArrowUp, FiChevronDown, FiChevronRight, FiPlus, FiX } from "react-icons/fi";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type {
@@ -8,7 +9,7 @@ import { detachRemovedClasses, withoutLostPoolLinks } from "shared/domain/encoun
 import { PC_HIT_DICE } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { calculatePcSheet, PC_LIMITS, PC_SKILL_ABILITIES, validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
-import { ABILITY_KEYS, PLAYER_CHARACTER_LIMITS, PLAYER_CHARACTER_SIZES } from "shared/domain/encounters/dnd5e/playerCharacter.js";
+import { ABILITY_KEYS, PLAYER_CHARACTER_SIZES } from "shared/domain/encounters/dnd5e/playerCharacter.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
 import { capitalize } from "src/utils/text.js";
 import { formatSignedNumber } from "src/pages/EncounterManager/components/dnd5e/Shared/dnd5eUtils.js";
@@ -78,13 +79,6 @@ const SKILLS = Object.keys(PC_SKILL_ABILITIES) as PcSkill[];
 const RANKS: Record<PcRank, string> = { none: "None", half: "Half", proficient: "Proficient", expertise: "Expertise" };
 const noClassDetails = (): PcCatalogDetails => ({ options: new Map(), failed: new Set(), loading: false, refresh: () => {} });
 
-
-function parseFiniteNumber(value: string): number | undefined {
-  const trimmed = value.trim();
-  if (!trimmed) return undefined;
-  const parsed = Number(trimmed);
-  return Number.isFinite(parsed) ? parsed : undefined;
-}
 
 function isActiveModifier(input?: PcModifierInput): boolean {
   if (!input) return false;
@@ -170,21 +164,18 @@ function basicsPatch(base: PcSheet, basics: Record<Basic, string>): { entity: No
   return { entity, armor };
 }
 
-type BuildFields = Pick<
-  PcBuild,
-  "startingClassId" | "species" | "lineage" | "background" | "advancement" | "progressionNotes" | "skills" | "saves"
-> & {
+/** What Details edits. Species, background, lineage and ability scores are the Origin stop's. */
+type BuildFields = Pick<PcBuild, "startingClassId" | "advancement" | "progressionNotes" | "skills" | "saves"> & {
   basics: Record<Basic, string>;
   /** A class's Hit Die stays unset until chosen when its option names none. */
   classes: (Omit<PcClass, "level" | "hitDie"> & { level: string; hitDie?: PcClass["hitDie"] })[];
-  abilityScores: Record<PcAbility, string>;
   training: Record<Training, string[]>;
   /** Ticks and answers for what the new classes and origins add, so a conflict keeps them. */
   acquire: AcquireAnswers;
 };
 
 function readBuildFields(sheet: PcSheet): BuildFields {
-  const { build, calculated, entity } = sheet;
+  const { build, calculated } = sheet;
   const modifierFields = <K extends string>(
     keys: readonly K[], inputs: Partial<Record<K, PcModifierInput>>, totals: Record<K, { override?: number | string }>,
   ) => Object.fromEntries(keys.flatMap(key => {
@@ -197,12 +188,8 @@ function readBuildFields(sheet: PcSheet): BuildFields {
     basics: readBasics(sheet),
     classes: build.classes.map(entry => ({ ...entry, level: String(entry.level) })),
     startingClassId: build.startingClassId,
-    species: build.species,
-    lineage: build.lineage,
-    background: build.background,
     advancement: build.advancement,
     progressionNotes: build.progressionNotes,
-    abilityScores: Object.fromEntries(ABILITY_KEYS.map(key => [key, String(entity.abilityScores[key])])) as BuildFields["abilityScores"],
     training: Object.fromEntries((Object.keys(TRAINING) as Training[]).map(key => [key, [...build.training[key]]])) as BuildFields["training"],
     skills: modifierFields(SKILLS, build.skills, calculated.skills),
     saves: modifierFields(ABILITY_KEYS, build.saves, calculated.saves),
@@ -226,12 +213,8 @@ function mergeConflict(base: BuildFields, local: BuildFields, latest: BuildField
     basics: mergeEntries(BASIC_KEYS, key => BASICS[key], base.basics, local.basics, latest.basics),
     classes: pick("classes", "Classes and levels"),
     startingClassId: pick("startingClassId", "Starting class"),
-    species: pick("species", "Species"),
-    lineage: pick("lineage", "Lineage"),
-    background: pick("background", "Background"),
     advancement: pick("advancement", "Advancement"),
     progressionNotes: pick("progressionNotes", "Progression notes"),
-    abilityScores: mergeEntries(ABILITY_KEYS, key => ABILITIES[key], base.abilityScores, local.abilityScores, latest.abilityScores),
     training: mergeEntries(Object.keys(TRAINING) as Training[], key => TRAINING[key], base.training, local.training, latest.training),
     skills: mergeEntries(SKILLS, capitalize, base.skills, local.skills, latest.skills),
     saves: mergeEntries(ABILITY_KEYS, key => `${ABILITIES[key]} save`, base.saves, local.saves, latest.saves),
@@ -240,10 +223,11 @@ function mergeConflict(base: BuildFields, local: BuildFields, latest: BuildField
   return { fields, overlap };
 }
 
+/** The build as stored with Details' fields over it, so what Details does not edit is sent unchanged. */
 function buildChange(base: PcSheet, fields: BuildFields): PcBuildSave {
-  const { basics, classes, abilityScores, training } = fields;
-  const { startingClassId, species, lineage, background, advancement, progressionNotes, skills, saves } = fields;
-  const build = { startingClassId, species, lineage, background, advancement, progressionNotes, skills, saves };
+  const { basics, classes, training } = fields;
+  const { startingClassId, advancement, progressionNotes, skills, saves } = fields;
+  const build = { startingClassId, advancement, progressionNotes, skills, saves };
   const { entity, armor } = basicsPatch(base, basics);
   return {
     expectedRevision: base.revisions.build,
@@ -257,12 +241,7 @@ function buildChange(base: PcSheet, fields: BuildFields): PcBuildSave {
         [key, training[key].map(value => value.trim()).filter(Boolean)],
       )) as PcBuild["training"],
     },
-    entity: {
-      ...entity,
-      abilityScores: Object.fromEntries(ABILITY_KEYS.map(key =>
-        [key, abilityScores[key].trim() ? Number(abilityScores[key]) : NaN],
-      )) as PcSheet["entity"]["abilityScores"],
-    },
+    ...(Object.keys(entity).length > 0 ? { entity } : {}),
   };
 }
 
@@ -430,6 +409,44 @@ function OverrideDisclosure({ title, nameHeader, activeCount, children }: {
   );
 }
 
+type SectionKey = "classes" | "advancement" | "adds" | "basics" | "senses" | "training" | "overrides";
+
+/**
+ * A section of the Build view's Details (design §7): collapsed to its heading until opened. A section
+ * holding an unsaved change or a field error is open and stays open.
+ */
+function DetailsSection({ title, aside, open, held, onToggle, children }: {
+  title: string;
+  aside?: ReactNode;
+  open: boolean;
+  held: boolean;
+  onToggle: () => void;
+  children: ReactNode;
+}) {
+  const panelId = useId();
+  return (
+    <SheetSection
+      title={(
+        <button
+          type="button"
+          className={styles.sectionToggle}
+          aria-expanded={open}
+          aria-controls={panelId}
+          aria-disabled={held || undefined}
+          title={held ? "Save or discard the changes here first." : undefined}
+          onClick={held ? undefined : onToggle}
+        >
+          <FiChevronRight className={styles.disclosureIcon} aria-hidden="true" />
+          {title}
+        </button>
+      )}
+      aside={open ? aside : undefined}
+    >
+      <div id={panelId} className={styles.sectionBody} hidden={!open}>{open && children}</div>
+    </SheetSection>
+  );
+}
+
 export type BuildLeaveGuard = Ref<LeaveGuard>;
 
 /**
@@ -447,11 +464,19 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
    * view has it), it says whether it holds unsaved changes and whether it offers Retry (false once
    * unmounted), and Save waits while a stop's save is in flight.
    */
-  details?: { onDirtyChange: (dirty: boolean) => void; onRetryChange?: (offered: boolean) => void; saveLocked: boolean };
+  details?: {
+    onDirtyChange: (dirty: boolean) => void;
+    onRetryChange?: (offered: boolean) => void;
+    saveLocked: boolean;
+    /**
+     * Where the discard question asked by a leave (the view's Back to sheet, a link, Back) is drawn,
+     * and where focus returns after Keep editing. Cancel's question stays in Details' header.
+     */
+    leavePrompt?: { slot: HTMLElement | null; focus: RefObject<HTMLElement | null> };
+  };
 }) {
   const { sheet, context, saveBuild, refresh } = usePcSheetAdapter();
   const catalog = usePcCatalogAdapter();
-  const lineageId = useId();
   const notesId = useId();
   const advancementId = useId();
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -463,7 +488,9 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
   const retryRef = useRef<HTMLButtonElement | null>(null);
   // Retry, when it had focus as it ran. It is disabled while it runs, so the browser moves focus off it.
   const retryFocus = useRef<HTMLButtonElement | null>(null);
-  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  // Whose question the open discard prompt is: it is drawn where that asker is.
+  const [prompt, setPrompt] = useState<"cancel" | "leave" | null>(null);
+  const [opened, setOpened] = useState<ReadonlySet<SectionKey>>(() => new Set());
   // What opened the discard prompt: Cancel, or only a leave from outside (withdrawn, it closes).
   const promptFor = useRef<"cancel" | "leave" | null>(null);
   // A leave asked for from outside, waiting on the discard prompt. Unmounting drops it unanswered.
@@ -483,16 +510,19 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
     training: resolveTraining(fields.training, pendingTraining),
   };
   const dirty = !sameJson(baseline, effectiveFields);
-  const showConfirmDiscard = confirmDiscard && dirty && !pending;
+  const showConfirmDiscard = prompt !== null && dirty && !pending;
   const serverChanged = dirty && sheet.revisions.build !== base.revisions.build;
   const openPrompt = (by: "cancel" | "leave") => {
     if (by === "cancel" || !promptFor.current) promptFor.current = by;
-    setConfirmDiscard(true);
+    setPrompt(promptFor.current);
   };
   const closePrompt = () => {
     promptFor.current = null;
-    setConfirmDiscard(false);
+    setPrompt(null);
   };
+  const leaveFocus = details?.leavePrompt?.focus;
+  /** Focus after the prompt closes: beside the asker, Back to sheet for a leave and Cancel otherwise. */
+  const refocus = (by: "cancel" | "leave" | null) => ((by === "leave" ? leaveFocus?.current : null) ?? cancelRef.current)?.focus();
   /** Answers a waiting leave with no: the asker stays (and puts its address back). */
   const stay = () => {
     const waiting = leaving.current;
@@ -520,7 +550,7 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
       if (promptFor.current !== "leave") return;
       const focused = keepRef.current?.parentElement?.contains(document.activeElement) === true;
       closePrompt();
-      if (focused) cancelRef.current?.focus();
+      if (focused) refocus("leave");
     };
   };
   useImperativeHandle(leaveGuard, () => askToLeave);
@@ -548,28 +578,30 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
       if (event.isComposing || event.key !== "Escape") return;
       event.preventDefault();
       event.stopPropagation();
+      const by = promptFor.current;
       closePrompt();
       stay();
-      cancelRef.current?.focus();
+      ((by === "leave" ? leaveFocus?.current : null) ?? cancelRef.current)?.focus();
     };
     // A mouse back or forward button, in either order (both tested). Back on release (headless Chrome
     // on Linux): the press moves focus first, then the prompt opens and focuses Keep editing above.
     // Back on press: the prompt is open when the press arrives and its default moves focus to what was
     // pressed (the page, a heading, a stepper), so focus goes back to Keep editing after it.
-    let refocus: number | undefined;
+    let keepAgain: number | undefined;
     const onPress = (event: MouseEvent) => {
       if (event.button !== 3 && event.button !== 4) return;
-      window.clearTimeout(refocus);
-      refocus = window.setTimeout(() => keepRef.current?.focus());
+      window.clearTimeout(keepAgain);
+      keepAgain = window.setTimeout(() => keepRef.current?.focus());
     };
     document.addEventListener("keydown", onKeyDown, true);
     document.addEventListener("mousedown", onPress, true);
     return () => {
       document.removeEventListener("keydown", onKeyDown, true);
       document.removeEventListener("mousedown", onPress, true);
-      window.clearTimeout(refocus);
+      window.clearTimeout(keepAgain);
     };
-  }, [showConfirmDiscard]);
+    // The prompt moves when Cancel takes over a leave's question: focus Keep editing where it is now.
+  }, [showConfirmDiscard, prompt, leaveFocus]);
 
   const openPicker = (anchor: HTMLElement | null, next: Picker) => {
     pickerAnchorRef.current = anchor;
@@ -624,13 +656,7 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
   };
 
   const change = buildChange(base, effectiveFields);
-  const previewEntity = {
-    ...base.entity,
-    abilityScores: Object.fromEntries(ABILITY_KEYS.map(key => {
-      const score = change.entity?.abilityScores?.[key];
-      return [key, typeof score === "number" && Number.isFinite(score) ? score : base.entity.abilityScores[key]];
-    })) as PcSheet["entity"]["abilityScores"],
-  };
+  const previewEntity = base.entity;
   const previewBuild: PcBuild = {
     ...change.build,
     classes: change.build.classes.map(entry => ({
@@ -777,9 +803,10 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
   };
 
   const dismissConfirm = () => {
+    const by = promptFor.current;
     closePrompt();
     stay();
-    cancelRef.current?.focus();
+    refocus(by);
   };
 
   /** Discard: the draft goes, the editor closes, and a waiting leave goes on, once. */
@@ -805,6 +832,49 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
     </label>
   );
   const number = { type: "number", min: 0, step: 1 } as const;
+
+  const discardPrompt = (
+    <ConfirmPrompt
+      label="Discard unsaved build changes?"
+      message={`Discard unsaved build changes to ${sheet.entity.name}?`}
+      confirmLabel="Discard changes"
+      onConfirm={discard}
+      keepLabel="Keep editing"
+      onKeep={dismissConfirm}
+      keepRef={keepRef}
+    />
+  );
+  const promptSlot = details?.leavePrompt?.slot;
+  const promptElsewhere = prompt === "leave" && promptSlot != null;
+
+  // Details opens collapsed; a section with an unsaved change or a field error stays open.
+  const differs = <K extends keyof BuildFields>(...keys: K[]) => keys.some(key => !sameJson(baseline[key], effectiveFields[key]));
+  const basicsDiffer = (...keys: Basic[]) => keys.some(key => baseline.basics[key].trim() !== effectiveFields.basics[key].trim());
+  const erred = (...names: string[]) => issues.some(({ path }) => names.some(name => new RegExp(`(^|\\.)${name}(\\.|$)`).test(path)));
+  const held: Record<SectionKey, boolean> = {
+    classes: differs("classes", "startingClassId") || erred("classes", "startingClassId"),
+    advancement: differs("advancement", "progressionNotes") || erred("advancement", "progressionNotes"),
+    adds: true,
+    basics: basicsDiffer("name", "imageUrl", "size", "maxHp", "armorClass", ...SPEEDS) || erred("name", "imageUrl", "size", "hp", "speeds", "armor"),
+    senses: basicsDiffer("senses", ...DEFENSES, "conditionImmunities") || erred("senses", ...DEFENSES, "conditionImmunities"),
+    training: differs("training") || erred("training"),
+    overrides: differs("skills", "saves") || erred("skills", "saves"),
+  };
+  const section = (key: SectionKey, title: string, children: ReactNode, aside?: ReactNode) => details ? (
+    <DetailsSection
+      title={title}
+      aside={aside}
+      open={held[key] || opened.has(key)}
+      held={held[key]}
+      onToggle={() => setOpened(current => {
+        const next = new Set(current);
+        if (!next.delete(key)) next.add(key);
+        return next;
+      })}
+    >
+      {children}
+    </DetailsSection>
+  ) : <SheetSection title={title} aside={aside}>{children}</SheetSection>;
 
   return (
     <>
@@ -845,17 +915,7 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
             ))}
           </div>
 
-          {showConfirmDiscard && (
-            <ConfirmPrompt
-              label="Discard unsaved build changes?"
-              message={`Discard unsaved build changes to ${sheet.entity.name}?`}
-              confirmLabel="Discard changes"
-              onConfirm={discard}
-              keepLabel="Keep editing"
-              onKeep={dismissConfirm}
-              keepRef={keepRef}
-            />
-          )}
+          {showConfirmDiscard && !promptElsewhere && discardPrompt}
 
           {(serverChanged || message || overlap.length > 0 || issues.length > 0) && (
             <div className={styles.banners}>
@@ -884,10 +944,7 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
         </div>
 
         <fieldset className={styles.formFields} disabled={pending}>
-          <SheetSection
-            title="Classes"
-            aside={isMulticlass ? <MicroBadge tone="info">{fields.classes.length} classes</MicroBadge> : undefined}
-          >
+          {section("classes", "Classes", (<>
             {fields.classes.length === 0 ? (
               <p className={styles.muted}>No classes added yet.</p>
             ) : (
@@ -1027,80 +1084,23 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
             >
               Add class
             </Button>
-          </SheetSection>
+          </>), isMulticlass ? <MicroBadge tone="info">{fields.classes.length} classes</MicroBadge> : undefined)}
 
-          <SheetSection title="Origins and advancement">
-            <div className={styles.originsGrid}>
-              <div className={styles.originCard}>
-                <OriginPill
-                  label="Species"
-                  origin={fields.species}
-                  onClear={() => edit({ species: undefined, lineage: undefined })}
-                  onPick={anchor => openPicker(anchor, {
-                    label: "Choose species",
-                    filter: { kind: "species" },
-                    onPick: option => edit({ species: catalogOrigin(option), lineage: undefined }),
-                    onCustom: name => edit({ species: { name }, lineage: undefined }),
-                  })}
-                />
-                <div className={styles.originField}>
-                  <label htmlFor={lineageId} className={styles.fieldLabel}>Lineage</label>
-                  <div className={styles.lineageControl}>
-                    <input
-                      id={lineageId}
-                      className={styles.textInput}
-                      value={fields.lineage ?? ""}
-                      maxLength={PC_LIMITS.label}
-                      placeholder="Optional lineage"
-                      onChange={event => edit({ lineage: event.target.value || undefined })}
-                    />
-                    {fields.species?.catalogId !== undefined && (
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        className={styles.lineageButton}
-                        onClick={event => openPicker(event.currentTarget, {
-                          label: "Choose lineage",
-                          filter: { kind: "lineage", parentId: fields.species?.catalogId },
-                          onPick: option => edit({ lineage: option.name }),
-                          onCustom: name => edit({ lineage: name }),
-                        })}
-                      >
-                        Choose lineage
-                      </Button>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              <div className={styles.originCard}>
-                <OriginPill
-                  label="Background"
-                  origin={fields.background}
-                  onClear={() => edit({ background: undefined })}
-                  onPick={anchor => openPicker(anchor, {
-                    label: "Choose background",
-                    filter: { kind: "background" },
-                    onPick: option => edit({ background: catalogOrigin(option) }),
-                    onCustom: name => edit({ background: { name } }),
-                  })}
-                />
-                <div className={styles.originField}>
-                  <span id={advancementId} className={styles.fieldLabel}>Advancement method</span>
-                  <div role="group" aria-labelledby={advancementId} className={styles.segmented}>
-                    {(["milestone", "xp"] as const).map(method => (
-                      <button
-                        key={method}
-                        type="button"
-                        className={styles.segment}
-                        aria-pressed={fields.advancement === method}
-                        onClick={() => edit({ advancement: method })}
-                      >
-                        {method === "milestone" ? "Milestones" : "XP"}
-                      </button>
-                    ))}
-                  </div>
-                </div>
+          {section("advancement", "Advancement", (<>
+            <div className={styles.originField}>
+              <span id={advancementId} className={styles.fieldLabel}>Advancement method</span>
+              <div role="group" aria-labelledby={advancementId} className={styles.segmented}>
+                {(["milestone", "xp"] as const).map(method => (
+                  <button
+                    key={method}
+                    type="button"
+                    className={styles.segment}
+                    aria-pressed={fields.advancement === method}
+                    onClick={() => edit({ advancement: method })}
+                  >
+                    {method === "milestone" ? "Milestones" : "XP"}
+                  </button>
+                ))}
               </div>
             </div>
 
@@ -1116,10 +1116,9 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
                 onChange={event => edit({ progressionNotes: event.target.value || undefined })}
               />
             </div>
-          </SheetSection>
+          </>))}
 
-          {(acquireItems.length > 0 || lost.length > 0) && (
-            <SheetSection title="This adds" aside={<span className={styles.muted}>Saved with the build</span>}>
+          {(acquireItems.length > 0 || lost.length > 0) && section("adds", "This adds", (<>
               <div className={styles.acquirePanel}>
                 {lost.length > 0 && (
                   <div className={styles.lostRules} role="group" aria-label="Rules the Compendium's class does not have">
@@ -1146,47 +1145,9 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
                   disabled={pending}
                 />
               </div>
-            </SheetSection>
-          )}
+            </>), <span className={styles.muted}>Saved with the build</span>)}
 
-          <SheetSection
-            title="Ability scores"
-            aside={<span className={styles.muted}>Final scores including adjustments</span>}
-          >
-            <div className={styles.abilityGrid}>
-              {ABILITY_KEYS.map(key => {
-                const raw = fields.abilityScores[key];
-                const currentScore = parseFiniteNumber(raw);
-                const baselineScore = parseFiniteNumber(baseline.abilityScores[key]);
-                const modifier = currentScore !== undefined ? formatSignedNumber(Math.floor((currentScore - 10) / 2)) : "—";
-                const delta = currentScore !== undefined && baselineScore !== undefined ? currentScore - baselineScore : 0;
-                return (
-                  <div key={key} className={styles.abilityCard} role="group" aria-label={ABILITIES[key]}>
-                    <div className={styles.abilityHeader}>
-                      <span className={styles.abilityCode} title={ABILITIES[key]}>{key.toUpperCase()}</span>
-                      {delta !== 0 && (
-                        <MicroBadge tone="warning">{formatSignedNumber(delta)}</MicroBadge>
-                      )}
-                    </div>
-                    <strong className={styles.abilityModifier} aria-label={`${ABILITIES[key]} modifier ${modifier}`}>
-                      {modifier}
-                    </strong>
-                    <NumberStepper
-                      className={styles.abilityStepper}
-                      min={PLAYER_CHARACTER_LIMITS.abilityScore[0]}
-                      max={PLAYER_CHARACTER_LIMITS.abilityScore[1]}
-                      value={raw}
-                      disabled={pending}
-                      aria-label={`${ABILITIES[key]} score`}
-                      onChange={value => edit({ abilityScores: { ...fields.abilityScores, [key]: value } })}
-                    />
-                  </div>
-                );
-              })}
-            </div>
-          </SheetSection>
-
-          <SheetSection title="Basics">
+          {section("basics", "Basics", (<>
             <div className={styles.basicsGrid}>
               {basic("name")}
               {basic("imageUrl", { placeholder: "https://…" })}
@@ -1212,17 +1173,17 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
             <div className={styles.speedsGrid} role="group" aria-label="Speeds in feet">
               {SPEEDS.map(mode => basic(mode, { ...number, placeholder: "—", "aria-label": `${BASICS[mode]} speed` }))}
             </div>
-          </SheetSection>
+          </>))}
 
-          <SheetSection title="Senses and defenses" aside={<span className={styles.muted}>Separate entries with commas</span>}>
+          {section("senses", "Senses and defenses", (<>
             <div className={styles.basicsGrid}>
               {basic("senses", { placeholder: "darkvision 60 ft." })}
               {DEFENSES.map(key => basic(key, { placeholder: "fire, cold (while raging)" }))}
               {basic("conditionImmunities", { placeholder: "poisoned" })}
             </div>
-          </SheetSection>
+          </>), <span className={styles.muted}>Separate entries with commas</span>)}
 
-          <SheetSection title="Training and languages">
+          {section("training", "Training and languages", (<>
             <div className={styles.trainingGrid}>
               {(Object.keys(TRAINING) as Training[]).map(key => (
                 <div key={key} className={styles.trainingCard}>
@@ -1236,9 +1197,9 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
                 </div>
               ))}
             </div>
-          </SheetSection>
+          </>))}
 
-          <SheetSection title="Overrides">
+          {section("overrides", "Overrides", (<>
             <div className={styles.overridesStack}>
               <OverrideDisclosure title="Skill overrides" nameHeader="Skill" activeCount={activeSkillOverrides}>
                 {SKILLS.map(key => (
@@ -1265,9 +1226,10 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
                 ))}
               </OverrideDisclosure>
             </div>
-          </SheetSection>
+          </>))}
         </fieldset>
       </form>
+      {showConfirmDiscard && promptElsewhere && createPortal(discardPrompt, promptSlot)}
 
       <PcOptionPicker
         isOpen={picker !== null}

@@ -1,8 +1,10 @@
 import type { PcBuild, PcClassId, PcPlayState } from "shared/DTO/pcSheets/types.js";
 import { pcAvailableLevel, pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 
-/** One stop on the Build track (design §4). Origin and finished stops with their answers are later steps. */
+/** One stop on the Build track (design §4). Finished stops with their answers are a later step. */
 export type BuildStop =
+  /** Background, species, languages and ability scores; first on the track. */
+  | { kind: "origin"; label: string }
   /** Levels below the first record: built before level tracking (D2). */
   | { kind: "untracked"; from: 1; to: number; label: string }
   /** A level taken with a record. */
@@ -11,6 +13,9 @@ export type BuildStop =
   | { kind: "next"; level: number; label: string };
 
 export type BuildStatus = {
+  /** The Origin stop, which the track shows before `stops`. */
+  origin: Extract<BuildStop, { kind: "origin" }>;
+  /** The level stops, in order. */
   stops: BuildStop[];
   /** The character's total level now. */
   total: number;
@@ -40,5 +45,7 @@ export function buildStatus(build: PcBuild, play: PcPlayState): BuildStatus {
   const available = pcAvailableLevel(build, play) > total;
   const nextLevel = available ? total + 1 : undefined;
   if (nextLevel !== undefined) stops.push({ kind: "next", level: nextLevel, label: `Level ${nextLevel}` });
-  return { stops, total, available, ...(nextLevel !== undefined ? { nextLevel } : {}), open: 0, offPath: 0 };
+  const chosen = [build.background?.name, build.species?.name].filter(Boolean).join(" · ");
+  const origin = { kind: "origin" as const, label: chosen ? `Origin · ${chosen}` : "Origin" };
+  return { origin, stops, total, available, ...(nextLevel !== undefined ? { nextLevel } : {}), open: 0, offPath: 0 };
 }

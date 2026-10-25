@@ -1,0 +1,197 @@
+/* The Origin stop: decisions one under another, each a full-width row with its answer and buttons. */
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-md);
+  min-width: 0;
+  max-width: 44rem;
+}
+
+.decision {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  min-width: 0;
+  padding-block-end: var(--spacing-sm);
+  border-bottom: 1px solid var(--border-color);
+}
+
+.decisionHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-xs) var(--spacing-sm);
+  min-height: var(--control-h-sm);
+}
+
+.decisionLabel {
+  margin: 0;
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+}
+
+.status {
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+}
+
+.status[data-status="Open"] {
+  color: var(--accent-text);
+}
+
+.answer {
+  flex: 1 1 8rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.decisionActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-xs);
+  margin-inline-start: auto;
+}
+
+.inlineGroup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-xs) var(--spacing-md);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.subLabel {
+  padding: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
+.choice {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  min-height: var(--control-h-sm);
+}
+
+.text {
+  min-width: 0;
+  max-width: 100%;
+  min-height: var(--control-h-sm);
+}
+
+.muted {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
+.error {
+  margin: 0;
+  color: var(--danger-text);
+  font-size: var(--fs-sm);
+}
+
+/* Confirm stays reachable at the foot of a long stop. */
+.actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-sm);
+  padding-block: var(--spacing-sm);
+  border-top: 1px solid var(--border-color);
+  background: color-mix(in srgb, var(--bg-secondary) 92%, var(--bg-primary));
+}
+
+/* Ability scores: the method, then one row per ability with base, increases, final and modifier. */
+.scores {
+  display: grid;
+  gap: var(--spacing-sm);
+  min-width: 0;
+}
+
+.segmented {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  justify-self: start;
+  max-width: 100%;
+  padding: 2px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--bg-primary);
+}
+
+.segment {
+  min-height: var(--control-h-sm);
+  padding: 0 var(--spacing-md);
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+  cursor: pointer;
+}
+
+.segment:hover:enabled {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.segment[aria-pressed="true"] {
+  background: var(--selected-bg);
+  color: var(--accent-text);
+}
+
+.scoreTable {
+  display: grid;
+  gap: var(--spacing-xs);
+  min-width: 0;
+}
+
+.scoreHead,
+.scoreRow {
+  display: grid;
+  grid-template-columns: 3rem minmax(4.5rem, 7rem) 4.5rem 3rem 3rem;
+  align-items: center;
+  gap: var(--spacing-sm);
+}
+
+.scoreHead {
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+}
+
+.scoreName {
+  font-weight: var(--fw-semibold);
+}
+
+.scoreInput {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--control-h-sm);
+}
+
+.scoreIncrease,
+.scoreModifier {
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.scoreFinal {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (pointer: coarse) {
+  .body button,
+  .scoreInput,
+  .text,
+  .choice,
+  .decisionHead {
+    min-height: var(--control-h-lg);
+  }
+}

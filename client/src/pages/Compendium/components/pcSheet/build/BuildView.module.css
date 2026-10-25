@@ -22,10 +22,16 @@
   overflow-wrap: anywhere;
 }
 
+/* The discard question asked by Back to sheet (or a leave) opens under these buttons, beside it (X21). */
 .actions {
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   gap: var(--spacing-sm);
+}
+
+.promptSlot {
+  display: contents;
 }
 
 .note {

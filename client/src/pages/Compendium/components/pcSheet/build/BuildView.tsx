@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useImperativeHandle, useRef, useState } from "react";
 import { PC_XP_THRESHOLDS } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { Button } from "src/components/Button/Button.js";
@@ -10,7 +10,8 @@ import { PcCommandScope, useCommand } from "../useCommand.js";
 import type { PcSheetLayout } from "../usePcSheetLayout.js";
 import styles from "./BuildView.module.css";
 import { LevelStop } from "./LevelStop.js";
-import { LevelTrack } from "./LevelTrack.js";
+import { LevelTrack, type OpenStop } from "./LevelTrack.js";
+import { OriginStop } from "./OriginStop.js";
 import { useBuildStatus } from "./useBuildStatus.js";
 
 type BuildViewProps = {
@@ -24,8 +25,9 @@ type BuildViewProps = {
 };
 
 /**
- * The Build mode (design §4, D1): the track, the open stop and Details (the build editor). One command
- * gate for the stop and the GM's grant, as on the sheet.
+ * The Build mode (design §4, D1): the track, the open stop (Origin or the next level) and Details (the
+ * build editor), collapsed to its sections. One command gate for the stops and the GM's grant, as on
+ * the sheet.
  */
 export function BuildView(props: BuildViewProps) {
   return <PcCommandScope><BuildViewBody {...props} /></PcCommandScope>;
@@ -35,16 +37,24 @@ function BuildViewBody({ onClose, leaveGuard, onGuardedChange, onRetryChange, la
   const { sheet, context } = usePcSheetAdapter();
   const status = useBuildStatus();
   const grant = useCommand();
+  const originHeadingId = useId();
   const detailsGuard = useRef<LeaveGuard>(null);
   const [detailsDirty, setDetailsDirty] = useState(false);
   const [detailsGuarded, setDetailsGuarded] = useState(false);
   const [stopPending, setStopPending] = useState(false);
   const stopSaving = useRef(false);
+  // The discard question of a leave is drawn beside Back to sheet, and Keep editing returns there.
+  const backRef = useRef<HTMLButtonElement>(null);
+  const [promptSlot, setPromptSlot] = useState<HTMLDivElement | null>(null);
+  // The stop the viewer opened from the track; otherwise the next level when one is available.
+  const [chosen, setChosen] = useState<OpenStop | null>(null);
 
   const hasClass = sheet.build.classes.length > 0;
   // A character without a class takes Level 1 here (creation), so the stop is not gated on a class.
   const nextLevel = status.nextLevel;
   const canEdit = context.capabilities.editBuild;
+  const open: OpenStop = chosen === "origin" || nextLevel === undefined ? "origin" : "level";
+  const blocked = detailsDirty ? "Save or discard your changes under Details first." : undefined;
 
   // The stop's answers survive leaving on their own (LevelStop), so only Details asks; a stop's save
   // in flight declines without asking, as a Details save does. Details' withdraw function passes on.
@@ -97,36 +107,48 @@ function BuildViewBody({ onClose, leaveGuard, onGuardedChange, onRetryChange, la
               variant="secondary"
               disabled={grant.locked}
               loading={grant.pending}
-              onClick={() => void grant.submit(
-                { kind: "grantLevel", level: grantLevel, expected: { play: sheet.revisions.play } },
-                { describe: () => `Level ${grantLevel} granted to ${sheet.entity.name}.` },
-              )}
+              onClick={() => {
+                setChosen(null);
+                void grant.submit(
+                  { kind: "grantLevel", level: grantLevel, expected: { play: sheet.revisions.play } },
+                  { describe: () => `Level ${grantLevel} granted to ${sheet.entity.name}.` },
+                );
+              }}
             >
               Grant level {grantLevel}
             </Button>
           )}
-          <Button size="sm" variant="ghost" disabled={stopPending} onClick={close}>Back to sheet</Button>
+          <Button ref={backRef} size="sm" variant="ghost" disabled={stopPending} onClick={close}>Back to sheet</Button>
+          <div ref={setPromptSlot} className={styles.promptSlot} />
         </div>
       </header>
       <CommandNote command={grant} />
 
-      <LevelTrack stops={status.stops} layout={layout} />
+      <LevelTrack
+        stops={[status.origin, ...status.stops]}
+        layout={layout}
+        open={open}
+        onOpen={stop => { if (!stopPending) setChosen(stop); }}
+      />
       {nothingNote && <p className={styles.note}>{nothingNote}</p>}
 
-      {nextLevel !== undefined && (canEdit ? (
-        <LevelStop
-          key={sheet.entity.templateId}
-          level={nextLevel}
-          blocked={detailsDirty ? "Save or discard your changes under Details first." : undefined}
-          onPendingChange={onStopPending}
-        />
+      {open === "level" && nextLevel !== undefined && (canEdit ? (
+        <LevelStop key={sheet.entity.templateId} level={nextLevel} blocked={blocked} onPendingChange={onStopPending} />
       ) : <p className={styles.note}>Level {nextLevel} is available. Only someone who can edit this build can take it.</p>)}
+      {open === "origin" && (canEdit ? (
+        <section className={styles.stop} aria-labelledby={originHeadingId}>
+          <h3 id={originHeadingId} className={styles.stopHeading}>Origin</h3>
+          <OriginStop key={sheet.entity.templateId} blocked={blocked} onPendingChange={onStopPending} />
+        </section>
+      ) : <p className={styles.note}>Only someone who can edit this build can change its origin.</p>)}
 
       <PcBuildEditor
         onClose={onClose}
         leaveGuard={detailsGuard}
         onGuardedChange={setDetailsGuarded}
-        details={{ onDirtyChange: setDetailsDirty, onRetryChange, saveLocked: stopPending }}
+        details={{
+          onDirtyChange: setDetailsDirty, onRetryChange, saveLocked: stopPending, leavePrompt: { slot: promptSlot, focus: backRef },
+        }}
       />
     </div>
   );

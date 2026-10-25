@@ -286,24 +286,6 @@
   width: auto;
 }
 
-/* Origins & Advancement */
-.originsGrid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
-  gap: var(--spacing-md);
-}
-
-.originCard {
-  display: grid;
-  align-content: start;
-  gap: var(--spacing-md);
-  min-width: 0;
-  padding: var(--spacing-sm) var(--spacing-md);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--bg-tertiary) 45%, var(--bg-secondary));
-}
-
 .originField {
   display: grid;
   gap: var(--spacing-xs);
@@ -357,14 +339,6 @@
   color: var(--text-secondary);
 }
 
-.lineageControl {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--spacing-xs);
-  min-width: 0;
-}
-
 .textInput {
   flex: 1 1 8rem;
   min-width: 0;
@@ -376,10 +350,6 @@
   color: var(--text-primary);
   font-size: var(--fs-sm);
   box-sizing: border-box;
-}
-
-.lineageButton {
-  flex: none;
 }
 
 .segmented {
@@ -433,51 +403,6 @@
   font-size: var(--fs-sm);
   resize: vertical;
   box-sizing: border-box;
-}
-
-/* Ability score cards */
-.abilityGrid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr));
-  gap: var(--spacing-sm);
-}
-
-.abilityCard {
-  display: grid;
-  justify-items: center;
-  gap: var(--spacing-xs);
-  min-width: 0;
-  padding: var(--spacing-sm);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  background: var(--bg-primary);
-}
-
-.abilityHeader {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--spacing-xs);
-  width: 100%;
-}
-
-.abilityCode {
-  color: var(--text-secondary);
-  font-size: var(--fs-xs);
-  font-weight: var(--fw-semibold);
-  letter-spacing: 0.06em;
-}
-
-.abilityModifier {
-  color: var(--accent-text);
-  font-size: var(--fs-xl);
-  font-weight: var(--fw-bold);
-  font-variant-numeric: tabular-nums;
-  line-height: var(--lh-tight);
-}
-
-.abilityStepper {
-  width: 100%;
 }
 
 /* Training & Languages */
@@ -681,7 +606,6 @@
   .toolbarActions button,
   .classControls button,
   .originControl button,
-  .lineageButton,
   .addClassButton,
   .overrideTotalCell button {
     min-height: var(--control-h-lg);
@@ -736,4 +660,39 @@
 .hitDieValue {
   min-width: 3ch;
   font-variant-numeric: tabular-nums;
+}
+
+/* Details: each section collapses to its heading (design §7). */
+.sectionToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  min-height: var(--control-h-sm);
+  color: inherit;
+  font: inherit;
+  text-align: start;
+}
+
+.sectionToggle[aria-disabled="true"] {
+  cursor: default;
+}
+
+.sectionToggle[aria-expanded="true"] .disclosureIcon {
+  transform: rotate(90deg);
+}
+
+.sectionBody {
+  display: grid;
+  gap: var(--spacing-sm);
+  min-width: 0;
+}
+
+.sectionBody[hidden] {
+  display: none;
+}
+
+@media (pointer: coarse) {
+  .sectionToggle {
+    min-height: var(--control-h-lg);
+  }
 }

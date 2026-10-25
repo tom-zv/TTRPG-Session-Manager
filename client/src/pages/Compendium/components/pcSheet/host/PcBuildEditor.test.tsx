@@ -73,6 +73,19 @@ function openHost(id: number, {
   );
 }
 
+/**
+ * The Build view's Details opens collapsed to its section headings (design §7). These cases edit its
+ * fields, so they open every section first.
+ */
+async function openDetails() {
+  const form = within(await screen.findByRole("form", { name: "Build" }));
+  for (const name of ["Classes", "Advancement", "Basics", "Senses and defenses", "Training and languages", "Overrides"]) {
+    const toggle = form.getByRole("button", { name });
+    if (toggle.getAttribute("aria-expanded") === "false") fireEvent.click(toggle);
+  }
+  return form;
+}
+
 beforeEach(() => {
   installLayoutApis();
   installMatchMedia(1280);
@@ -124,7 +137,7 @@ test("single-class hides multiclass clutter, multiclass previews proficiency and
     }),
   );
   openHost(initial.entity.templateId);
-  const form = within(await screen.findByRole("form", { name: "Build" }));
+  const form = await openDetails();
 
   // Single-class view hides starting-class and reorder clutter.
   expect(form.queryByRole("button", { name: /Starting class/i })).not.toBeInTheDocument();
@@ -157,7 +170,6 @@ test("single-class hides multiclass clutter, multiclass previews proficiency and
   fresh = current;
   act(() => fakeSocket("/encounter").serverEmit(PcSheetSocketEvents.CHANGED, { reason: "sheet" }));
   expect(await form.findByText(/server has a newer build/)).toBeVisible();
-  expect(form.getByText("Sage")).toBeVisible();
   expect(level).toHaveValue("2");
   await user.click(form.getByRole("button", { name: "Save" }));
   try {
@@ -181,7 +193,6 @@ test("single-class hides multiclass clutter, multiclass previews proficiency and
   }
   expect(await form.findByText(/Changed on both sides: Classes and levels/)).toBeVisible();
   expect(form.getByRole("textbox", { name: "Warlock level" })).toHaveValue("2");
-  expect(form.getByText("Sailor")).toBeVisible();
   expect(saves).toHaveLength(1);
 
   await user.click(form.getByRole("button", { name: "Save" }));
@@ -205,7 +216,7 @@ test("an explicit legacy Arcana total survives editing another field until Deriv
     }),
   );
   openHost(canonical.entity.templateId);
-  const form = within(await screen.findByRole("form", { name: "Build" }));
+  const form = await openDetails();
   const skillsDisclosure = form.getByRole("button", { name: /Skill overrides/ });
   expect(skillsDisclosure).toHaveTextContent("1 active");
   await user.click(skillsDisclosure);
@@ -225,9 +236,10 @@ test("an explicit legacy Arcana total survives editing another field until Deriv
   await waitFor(() => expect(saves[1]?.build.skills.arcana).toMatchObject({ totalOverride: null, adjustment: 1 }));
 });
 
-test("anchored origin pickers hide irrelevant filters, ability cards show live modifiers, and TagInput saves training arrays", async () => {
+test("Details has no origins or ability scores: its save sends advancement and training and leaves species, background and origin scores as stored", async () => {
   const user = userEvent.setup();
-  let canonical = nerisVoss;
+  const originScores = { method: "pointBuy" as const, base: { str: 8, dex: 14, con: 13, int: 15, wis: 12, cha: 10 } };
+  let canonical = reprojectSheet(nerisVoss, { build: { ...nerisVoss.build, originScores } });
   const path = `/api/dnd5e/entities/${canonical.entity.templateId}/pc-sheet`;
   const saves: PcBuildSave[] = [];
   server.use(
@@ -245,50 +257,17 @@ test("anchored origin pickers hide irrelevant filters, ability cards show live m
   );
 
   openHost(canonical.entity.templateId);
-  const form = within(await screen.findByRole("form", { name: "Build" }));
-
-  // Background picker opens anchored without Level, Option family, Kind, or Parent filters.
-  const backgroundTrigger = form.getByRole("button", { name: /Choose background/i });
-  await user.click(backgroundTrigger);
-  const bgPicker = within(screen.getByRole("dialog", { name: "Choose background" }));
-  expect(bgPicker.getByRole("combobox", { name: "Search options" })).toBeInTheDocument();
-  expect(bgPicker.getByRole("group", { name: "Edition" })).toBeInTheDocument();
-  expect(bgPicker.getByRole("textbox", { name: "Source" })).toBeInTheDocument();
-  expect(bgPicker.queryByRole("combobox", { name: /^(Level|Kind|Find parent)$/ })).not.toBeInTheDocument();
-  expect(bgPicker.queryByRole("textbox", { name: "Option family" })).not.toBeInTheDocument();
-  await waitFor(() => expect(bgPicker.getByRole("combobox", { name: "Search options" })).toHaveFocus());
-  await bgPicker.findByRole("option", { name: /^Acolyte\b/ });
-  await user.keyboard("{ArrowDown}{Enter}");
-  expect(await form.findByRole("button", { name: "Choose background: Acolyte" })).toBeVisible();
-  await waitFor(() => expect(backgroundTrigger).toHaveFocus());
-
-  // Species picker sets catalogId and reveals the paired Choose lineage picker.
-  await user.click(form.getByRole("button", { name: /Choose species/i }));
-  const speciesPicker = within(screen.getByRole("dialog", { name: "Choose species" }));
-  expect(speciesPicker.queryByRole("combobox", { name: /^(Level|Kind|Find parent)$/ })).not.toBeInTheDocument();
-  expect(speciesPicker.queryByRole("textbox", { name: "Option family" })).not.toBeInTheDocument();
-  await user.click(await speciesPicker.findByRole("option", { name: /^Elf\b/ }));
-  await user.click(await speciesPicker.findByRole("button", { name: "Select Elf" }));
-  await user.click(form.getByRole("button", { name: "Choose lineage" }));
-  const lineagePicker = within(screen.getByRole("dialog", { name: "Choose lineage" }));
-  await user.click(await lineagePicker.findByRole("option", { name: /^High Elf\b/ }));
-  await user.click(await lineagePicker.findByRole("button", { name: "Select High Elf" }));
-  expect(form.getByRole("textbox", { name: "Lineage" })).toHaveValue("High Elf");
+  const form = await openDetails();
+  // Origins and scores are the Origin stop's.
+  expect(form.queryByRole("button", { name: /Choose (species|background)/i })).not.toBeInTheDocument();
+  expect(form.queryByRole("textbox", { name: "Lineage" })).not.toBeInTheDocument();
+  expect(form.queryByRole("group", { name: "Intelligence" })).not.toBeInTheDocument();
 
   // Advancement segmented toggle switches from XP to Milestones.
   const advancement = within(form.getByRole("group", { name: "Advancement method" }));
   expect(advancement.getByRole("button", { name: "XP" })).toHaveAttribute("aria-pressed", "true");
   await user.click(advancement.getByRole("button", { name: "Milestones" }));
   expect(advancement.getByRole("button", { name: "Milestones" })).toHaveAttribute("aria-pressed", "true");
-
-  // Ability cards show live modifier and delta when changed via NumberStepper.
-  const intel = within(form.getByRole("group", { name: "Intelligence" }));
-  expect(intel.getByLabelText("Intelligence modifier +4")).toBeVisible();
-  await user.click(intel.getByRole("button", { name: "Increase Intelligence score" }));
-  await user.click(intel.getByRole("button", { name: "Increase Intelligence score" }));
-  expect(intel.getByRole("textbox", { name: "Intelligence score" })).toHaveValue("20");
-  expect(intel.getByLabelText("Intelligence modifier +5")).toBeVisible();
-  expect(intel.getByText("+2")).toBeVisible();
 
   // TagInput updates training arrays cleanly.
   const armorInput = form.getByRole("textbox", { name: "Armor" });
@@ -299,9 +278,9 @@ test("anchored origin pickers hide irrelevant filters, ability cards show live m
   expect(await form.findByText("Build saved.")).toBeVisible();
   expect(saves[0]).toMatchObject({
     build: {
-      background: { name: "Acolyte", catalogId: acolyte.id },
-      species: { name: "Elf", catalogId: elf.id },
-      lineage: "High Elf",
+      species: nerisVoss.build.species,
+      background: nerisVoss.build.background,
+      originScores,
       advancement: "milestone",
       training: {
         armor: ["Light armor"],
@@ -310,10 +289,9 @@ test("anchored origin pickers hide irrelevant filters, ability cards show live m
         languages: ["Common", "Elvish"],
       },
     },
-    entity: {
-      abilityScores: { int: 20 },
-    },
   });
+  expect(saves[0].build.lineage).toBe(nerisVoss.build.lineage);
+  expect(saves[0].entity).toBeUndefined();
 });
 
 test("failed save keeps the draft with Retry, toolbar Cancel uses inline confirm, and leaveGuard and onGuardedChange still protect dirty state", async () => {
@@ -333,7 +311,7 @@ test("failed save keeps the draft with Retry, toolbar Cancel uses inline confirm
   );
 
   openHost(nerisVoss.entity.templateId, { onBuildClose, leaveGuard, onBuildGuardedChange });
-  const form = within(await screen.findByRole("form", { name: "Build" }));
+  const form = await openDetails();
   expect(onBuildGuardedChange).toHaveBeenLastCalledWith(false);
 
   const notes = form.getByRole("textbox", { name: "Progression notes" });
@@ -351,13 +329,15 @@ test("failed save keeps the draft with Retry, toolbar Cancel uses inline confirm
   expect(notes).toHaveValue("Hold onto spell scroll.");
   expect(form.getByRole("button", { name: "Save" })).toBeEnabled();
 
-  // An outside leave asks with the same inline prompt; keeping stays.
+  // An outside leave asks with the same prompt, beside Back to sheet; keeping stays and returns there.
   const onLeave = vi.fn();
   const onStay = vi.fn();
   act(() => leaveGuard.current?.(onLeave, onStay));
-  const leavePrompt = within(form.getByRole("group", { name: "Discard unsaved build changes?" }));
+  expect(form.queryByRole("group", { name: "Discard unsaved build changes?" })).not.toBeInTheDocument();
+  const leavePrompt = within(screen.getByRole("group", { name: "Discard unsaved build changes?" }));
   expect(leavePrompt.getByRole("button", { name: "Keep editing" })).toHaveFocus();
   await user.click(leavePrompt.getByRole("button", { name: "Keep editing" }));
+  expect(screen.getByRole("button", { name: "Back to sheet" })).toHaveFocus();
   expect(onStay).toHaveBeenCalledTimes(1);
   expect(onLeave).not.toHaveBeenCalled();
   expect(notes).toHaveValue("Hold onto spell scroll.");
@@ -384,13 +364,13 @@ test("E25: a mouse back button pressed outside the editor leaves the prompt it o
   const leaveGuard = createRef<LeaveGuard | null>();
   server.use(http.get(`/api/dnd5e/entities/${nerisVoss.entity.templateId}/pc-sheet`, () => json(nerisVoss)));
   openHost(nerisVoss.entity.templateId, { leaveGuard });
-  const form = within(await screen.findByRole("form", { name: "Build" }));
+  const form = await openDetails();
   await user.type(form.getByRole("textbox", { name: "Progression notes" }), "Soon.");
 
   // The browser goes Back as the button goes down, and the page gets the press only after the
   // prompt opened: its default action then moves focus to what was pressed, here the page itself.
   act(() => void leaveGuard.current?.(() => {}, () => {}));
-  const keep = form.getByRole("button", { name: "Keep editing" });
+  const keep = screen.getByRole("button", { name: "Keep editing" });
   expect(keep).toHaveFocus();
   fireEvent.mouseDown(document.body, { button: 3 });
   act(() => keep.blur());
@@ -407,16 +387,16 @@ test("E25: a mouse back button that goes Back on release opens the prompt with f
   const leaveGuard = createRef<LeaveGuard | null>();
   server.use(http.get(`/api/dnd5e/entities/${nerisVoss.entity.templateId}/pc-sheet`, () => json(nerisVoss)));
   openHost(nerisVoss.entity.templateId, { leaveGuard });
-  const form = within(await screen.findByRole("form", { name: "Build" }));
+  const form = await openDetails();
   await user.type(form.getByRole("textbox", { name: "Progression notes" }), "Soon.");
 
   // The press comes first, with no prompt open: its default moves focus to what was pressed.
-  const increase = form.getByRole("button", { name: "Increase Intelligence score" });
+  const increase = form.getByRole("button", { name: "Increase Warlock level" });
   fireEvent.mouseDown(increase, { button: 3 });
   act(() => increase.focus());
   // The browser goes Back as the button comes up, and the prompt opens.
   act(() => void leaveGuard.current?.(() => {}, () => {}));
-  expect(form.getByRole("button", { name: "Keep editing" })).toHaveFocus();
+  expect(screen.getByRole("button", { name: "Keep editing" })).toHaveFocus();
 });
 
 test("E25: a mouse back button pressed over a stepper while the prompt is open puts focus back on Keep editing", async () => {
@@ -424,12 +404,12 @@ test("E25: a mouse back button pressed over a stepper while the prompt is open p
   const leaveGuard = createRef<LeaveGuard | null>();
   server.use(http.get(`/api/dnd5e/entities/${nerisVoss.entity.templateId}/pc-sheet`, () => json(nerisVoss)));
   openHost(nerisVoss.entity.templateId, { leaveGuard });
-  const form = within(await screen.findByRole("form", { name: "Build" }));
+  const form = await openDetails();
   await user.type(form.getByRole("textbox", { name: "Progression notes" }), "Soon.");
 
   act(() => void leaveGuard.current?.(() => {}, () => {}));
-  const keep = form.getByRole("button", { name: "Keep editing" });
-  const increase = form.getByRole("button", { name: "Increase Intelligence score" });
+  const keep = screen.getByRole("button", { name: "Keep editing" });
+  const increase = form.getByRole("button", { name: "Increase Warlock level" });
   fireEvent.mouseDown(increase, { button: 3 });
   act(() => increase.focus());
   await waitFor(() => expect(keep).toHaveFocus());
@@ -448,7 +428,7 @@ test("E25: after Retry focus is on a control of the editor: Retry again when the
     http.put(`${path}/build`, () => apiError(500, "Could not save build.")),
   );
   openHost(nerisVoss.entity.templateId);
-  const form = within(await screen.findByRole("form", { name: "Build" }));
+  const form = await openDetails();
   await user.type(form.getByRole("textbox", { name: "Progression notes" }), "Soon.");
   await user.click(form.getByRole("button", { name: "Save" }));
   expect(await form.findByRole("alert")).toHaveTextContent("Could not save build.");
@@ -483,7 +463,7 @@ test("E25: after a failed refresh the Build view offers one Retry, the editor's,
     http.put(`${path}/build`, () => apiError(500, "Injected failure")),
   );
   openHost(nerisVoss.entity.templateId);
-  const form = within(await screen.findByRole("form", { name: "Build" }));
+  const form = await openDetails();
   await user.type(form.getByRole("textbox", { name: "Progression notes" }), "Soon.");
   await user.click(form.getByRole("button", { name: "Save" }));
   expect(await form.findByRole("alert")).toHaveTextContent("Injected failure");
@@ -515,7 +495,7 @@ test("the sheet's read error keeps its own Retry once the Build view with a fail
     http.put(`${path}/build`, () => apiError(500, "Injected failure")),
   );
   const { rerender } = openHost(nerisVoss.entity.templateId);
-  const form = within(await screen.findByRole("form", { name: "Build" }));
+  const form = await openDetails();
   await user.type(form.getByRole("textbox", { name: "Progression notes" }), "Soon.");
   await user.click(form.getByRole("button", { name: "Save" }));
   readFails = true;
@@ -541,7 +521,7 @@ test("an outside leave: a newer one replaces the waiting one, Discard closes and
     }),
   );
   openHost(nerisVoss.entity.templateId, { onBuildClose, leaveGuard });
-  const form = within(await screen.findByRole("form", { name: "Build" }));
+  const form = await openDetails();
   const notes = form.getByRole("textbox", { name: "Progression notes" });
   await user.type(notes, "Soon.");
 
@@ -550,8 +530,8 @@ test("an outside leave: a newer one replaces the waiting one, Discard closes and
   act(() => leaveGuard.current?.(first.onLeave, first.onStay));
   act(() => leaveGuard.current?.(second.onLeave, second.onStay));
   expect(first.onStay).toHaveBeenCalledTimes(1);
-  expect(form.getAllByRole("group", { name: "Discard unsaved build changes?" })).toHaveLength(1);
-  await user.click(form.getByRole("button", { name: "Discard changes" }));
+  expect(screen.getAllByRole("group", { name: "Discard unsaved build changes?" })).toHaveLength(1);
+  await user.click(screen.getByRole("button", { name: "Discard changes" }));
   expect(onBuildClose).toHaveBeenCalledTimes(1);
   expect(second.onLeave).toHaveBeenCalledTimes(1);
   expect(second.onStay).not.toHaveBeenCalled();
@@ -568,7 +548,7 @@ test("an outside leave: a newer one replaces the waiting one, Discard closes and
   expect(during.onLeave).not.toHaveBeenCalled();
   await act(async () => saved.resolve());
   expect(await form.findByText("Build saved.")).toBeVisible();
-  expect(form.queryByRole("group", { name: "Discard unsaved build changes?" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("group", { name: "Discard unsaved build changes?" })).not.toBeInTheDocument();
 });
 
 test("uncommitted TagInput training text marks the build dirty and is included on Save", async () => {
@@ -593,7 +573,7 @@ test("uncommitted TagInput training text marks the build dirty and is included o
   );
 
   openHost(canonical.entity.templateId, { leaveGuard, onBuildGuardedChange });
-  const form = within(await screen.findByRole("form", { name: "Build" }));
+  const form = await openDetails();
   expect(form.getByRole("button", { name: "Close" })).toBeVisible();
   expect(form.getByRole("button", { name: "Save" })).toBeDisabled();
 
@@ -605,7 +585,7 @@ test("uncommitted TagInput training text marks the build dirty and is included o
   expect(onBuildGuardedChange).toHaveBeenLastCalledWith(true);
   const onLeave = vi.fn();
   act(() => leaveGuard.current?.(onLeave));
-  await user.click(form.getByRole("button", { name: "Keep editing" }));
+  await user.click(screen.getByRole("button", { name: "Keep editing" }));
   expect(onLeave).not.toHaveBeenCalled();
   expect(confirm).not.toHaveBeenCalled();
 
@@ -641,7 +621,7 @@ test("tabbing through untouched skill and save adjustment steppers keeps the bui
   );
 
   openHost(canonical.entity.templateId, { leaveGuard, onBuildGuardedChange });
-  const form = within(await screen.findByRole("form", { name: "Build" }));
+  const form = await openDetails();
 
   await user.click(form.getByRole("button", { name: /Skill overrides/ }));
   const acrobatics = within(form.getByRole("group", { name: "Acrobatics" }));
@@ -660,7 +640,7 @@ test("tabbing through untouched skill and save adjustment steppers keeps the bui
   const onLeave = vi.fn();
   leaveGuard.current?.(onLeave);
   expect(onLeave).toHaveBeenCalledTimes(1);
-  expect(form.queryByRole("group", { name: "Discard unsaved build changes?" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("group", { name: "Discard unsaved build changes?" })).not.toBeInTheDocument();
   expect(confirm).not.toHaveBeenCalled();
 
   await user.type(form.getByRole("textbox", { name: "Progression notes" }), "Clean overrides.");
@@ -677,7 +657,7 @@ test("changed class levels say that maximum HP stays as saved, unless it was edi
   const path = `/api/dnd5e/entities/${nerisVoss.entity.templateId}/pc-sheet`;
   server.use(http.get(path, () => json(nerisVoss)));
   const { unmount } = openHost(nerisVoss.entity.templateId);
-  const form = within(await screen.findByRole("form", { name: "Build" }));
+  const form = await openDetails();
   expect(form.queryByText(hint)).not.toBeInTheDocument();
   const level = form.getByRole("textbox", { name: "Warlock level" });
   await user.clear(level);
@@ -696,7 +676,7 @@ test("changed class levels say that maximum HP stays as saved, unless it was edi
 
   server.use(http.get(path, () => json(boundNeris)));
   openHost(boundNeris.entity.templateId);
-  const bound = within(await screen.findByRole("form", { name: "Build" }));
+  const bound = await openDetails();
   const boundLevel = bound.getByRole("textbox", { name: "Warlock level" });
   await user.clear(boundLevel);
   await user.type(boundLevel, "3");
@@ -715,7 +695,7 @@ test("Basics and defenses save as stat-block fields, and only the edited ones ar
     }),
   );
   openHost(nerisVoss.entity.templateId);
-  const form = within(await screen.findByRole("form", { name: "Build" }));
+  const form = await openDetails();
   const maxHp = form.getByLabelText("Maximum HP");
   await user.clear(maxHp);
   await user.type(maxHp, "46");
@@ -729,7 +709,6 @@ test("Basics and defenses save as stat-block fields, and only the edited ones ar
 
   await waitFor(() => expect(saves).toHaveLength(1));
   expect(saves[0].entity).toEqual({
-    abilityScores: nerisVoss.entity.abilityScores,
     hp: 46,
     speeds: { ...nerisVoss.entity.speeds, fly: 30 },
     resistances: [{ damageType: "fire" }, { damageType: "cold", conditionNote: "while raging, unarmored" }],
@@ -745,7 +724,7 @@ test("a catalog class whose stored Hit Die differs from its option can be correc
   } });
   server.use(http.get(`/api/dnd5e/entities/${sheet.entity.templateId}/pc-sheet`, () => json(sheet)));
   openHost(sheet.entity.templateId);
-  const form = within(await screen.findByRole("form", { name: "Build" }));
+  const form = await openDetails();
 
   // The option says d8; the stored d10 (an old fallback or a hand pick) stays editable.
   expect(await form.findByRole("combobox", { name: "Warlock hit die" })).toHaveValue("10");
@@ -761,7 +740,7 @@ test("a catalog class whose Hit Die matches its option shows it read-only", asyn
   } });
   server.use(http.get(`/api/dnd5e/entities/${sheet.entity.templateId}/pc-sheet`, () => json(sheet)));
   openHost(sheet.entity.templateId);
-  const form = within(await screen.findByRole("form", { name: "Build" }));
+  const form = await openDetails();
   expect(await form.findByLabelText("Warlock hit die")).toHaveTextContent("d8");
   expect(form.queryByRole("combobox", { name: "Warlock hit die" })).not.toBeInTheDocument();
 });
@@ -779,7 +758,7 @@ test("clearing the Armor Class override sends a cleared override, so the sheet u
     }),
   );
   openHost(overridden.entity.templateId);
-  const form = within(await screen.findByRole("form", { name: "Build" }));
+  const form = await openDetails();
   const armorClass = form.getByLabelText("Armor Class");
   expect(armorClass).toHaveValue(17);
   await user.clear(armorClass);

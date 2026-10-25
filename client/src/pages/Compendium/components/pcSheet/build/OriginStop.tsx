@@ -1,0 +1,397 @@
+import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
+import type { PcBuild, PcBuildSave, PcOrigin, PcSheet } from "shared/DTO/pcSheets/types.js";
+import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
+import { validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
+import { ABILITY_KEYS, PLAYER_CHARACTER_LIMITS, PLAYER_CHARACTER_SIZES } from "shared/domain/encounters/dnd5e/playerCharacter.js";
+import { Button } from "src/components/Button/Button.js";
+import { TagInput } from "src/components/FormControls/TagInput.js";
+import { capitalize } from "src/utils/text.js";
+import { isBound, usePcSheetAdapter } from "../adapter.js";
+import { usePcCatalogAdapter, type PcCatalogDetails } from "../catalogAdapter.js";
+import { CommandNote } from "../CommandNote.js";
+import { changedAcquisitions, NO_ANSWERS, refusedLines, type AcquireAnswers, type AcquirePreview } from "../features/acquireDraft.js";
+import { AcquirePlanList } from "../features/AcquirePlanList.js";
+import { catalogOrigin, sameJson } from "../features/buildChanges.js";
+import { PcOptionPicker } from "../features/PcOptionPicker.js";
+import { useAcquirePreview } from "../features/useAcquirePreview.js";
+import { useCommand } from "../useCommand.js";
+import { ScoresDecision } from "./ScoresDecision.js";
+import { finalScores, heldIncreases, placedScores, readScores, scoreModifier, scoresIssue, type Scores, type ScoresDraft } from "./scores.js";
+import styles from "./OriginStop.module.css";
+
+type Size = PcSheet["entity"]["size"];
+type Decision = "background" | "species" | "languages" | "scores";
+
+/** The Origin stop's answers while it is open. Only an unanswered decision takes one here. */
+type OriginState = {
+  background?: PcOrigin;
+  species?: PcOrigin;
+  lineage?: string;
+  /** The species' size when it offers more than one. */
+  size?: Size;
+  /** The whole list as it will be saved; unset leaves the stored languages. */
+  languages?: string[];
+  /** Unset leaves the stored scores. */
+  scores?: ScoresDraft;
+  answers: AcquireAnswers;
+  skipped: Partial<Record<Decision, true>>;
+};
+const initialOrigin = (): OriginState => ({ answers: NO_ANSWERS, skipped: {} });
+
+/**
+ * The Origin stop's answers by entity id, like a Level stop's (design §4.1): closing Build or following
+ * a link keeps them without a leave question. Confirm and Clear answers drop them.
+ */
+const originAnswers = new Map<number, OriginState>();
+
+const noDetails = (): PcCatalogDetails => ({ options: new Map(), failed: new Set(), loading: false, refresh: () => {} });
+const isSize = (value: string): value is Size => (PLAYER_CHARACTER_SIZES as readonly string[]).includes(value);
+const mapScores = (value: (ability: keyof Scores) => number): Scores =>
+  Object.fromEntries(ABILITY_KEYS.map(ability => [ability, value(ability)])) as Scores;
+
+/** What one option adds, out of a preview of several. */
+function previewOf(preview: AcquirePreview, optionId: number | undefined): AcquirePreview | undefined {
+  if (optionId === undefined) return undefined;
+  const id = String(optionId);
+  return {
+    ...preview,
+    nodes: preview.nodes.filter(node => node.id === id || node.id.startsWith(`${id}>`)),
+    unavailable: preview.unavailable.filter(entry => entry === optionId),
+  };
+}
+
+function DecisionRow({ label, status, answer, children, actions }: {
+  label: string;
+  status: "Answered" | "Open" | "Skipped for now";
+  answer?: ReactNode;
+  actions?: ReactNode;
+  children?: ReactNode;
+}) {
+  const headingId = useId();
+  return (
+    <section className={styles.decision} aria-labelledby={headingId}>
+      <div className={styles.decisionHead}>
+        <h4 id={headingId} className={styles.decisionLabel}>{label}</h4>
+        <span className={styles.status} data-status={status}>{status}</span>
+        {answer !== undefined && <span className={styles.answer}>{answer}</span>}
+        {actions && <div className={styles.decisionActions}>{actions}</div>}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+type OriginStopProps = {
+  /** Why Confirm waits (Details holds unsaved changes). */
+  blocked?: string;
+  onPendingChange?: (pending: boolean) => void;
+};
+
+/**
+ * The Origin stop (design §4.1, J1 steps 5–7): Background, Species with its size and lineage,
+ * Languages and Ability scores, each with Skip for now. What a new background or species adds is
+ * previewed and ticked as at a Level stop. Confirm is one build save.
+ */
+export function OriginStop({ blocked, onPendingChange }: OriginStopProps) {
+  const adapter = usePcSheetAdapter();
+  const { sheet, context } = adapter;
+  const catalog = usePcCatalogAdapter();
+  const command = useCommand();
+  const entityId = sheet.entity.templateId;
+  const blockedId = useId();
+  const [state, setState] = useState<OriginState>(() => originAnswers.get(entityId) ?? initialOrigin());
+  const [picker, setPicker] = useState<"background" | "species" | "lineage" | null>(null);
+  const [refused, setRefused] = useState<{ lines: Record<string, string>; other: string[] }>({ lines: {}, other: [] });
+  const [issues, setIssues] = useState<string[]>([]);
+  /** The increase lines of a new background or species, by line id: ticked unless the player unticked them. */
+  const [originIncreases, setOriginIncreases] = useState<string[]>([]);
+  useEffect(() => {
+    onPendingChange?.(command.pending);
+  }, [command.pending, onPendingChange]);
+  useEffect(() => () => onPendingChange?.(false), [onPendingChange]);
+
+  const update = (patch: Partial<OriginState>) => {
+    const next = { ...state, ...patch };
+    originAnswers.set(entityId, next);
+    setState(next);
+  };
+  const answer = (decision: Decision, patch: Partial<OriginState>) =>
+    update({ ...patch, skipped: { ...state.skipped, [decision]: undefined } });
+  const skip = (decision: Decision, patch: Partial<OriginState> = {}) =>
+    update({ ...patch, skipped: { ...state.skipped, [decision]: true } });
+  const drop = () => {
+    originAnswers.delete(entityId);
+    setState(initialOrigin());
+    setRefused({ lines: {}, other: [] });
+    setIssues([]);
+  };
+
+  const previous = sheet.build;
+  // A background or species the character has is answered: changing it is a rebuild, with its preview.
+  const newBackground = previous.background ? undefined : state.background;
+  const newSpecies = previous.species ? undefined : state.species;
+  const species = previous.species ?? newSpecies;
+  const newLineage = previous.lineage || !species ? undefined : state.lineage;
+
+  const heldIds = heldIncreases(previous, new Map()).needed;
+  const details = (catalog?.useDetails ?? noDetails)([...heldIds, ...(newSpecies?.catalogId !== undefined ? [newSpecies.catalogId] : [])]);
+  const current = sheet.entity.abilityScores;
+  const stored = previous.originScores;
+  // Without stored origin scores, the base is worked out from the applied increases: it waits for their details.
+  const heldUnread = stored ? [] : heldIds.filter(id => !details.options.has(id));
+  const heldFailed = heldUnread.some(id => details.failed.has(id));
+  const heldWaiting = heldUnread.length > 0;
+  const held = stored ? mapScores(ability => current[ability] - stored.base[ability]) : heldIncreases(previous, details.options).increases;
+  const storedDraft = readScores(previous, current, held);
+  const draft = state.scores ?? storedDraft;
+  const scoresTouched = state.scores !== undefined && !sameJson(state.scores, storedDraft);
+  const placed = placedScores(draft);
+  // The scores before this stop's increases: the new base with what the build applied already.
+  const before = scoresTouched && placed ? finalScores(placed, held) : current;
+
+  const sizes = [...new Set((newSpecies?.catalogId === undefined ? undefined : details.options.get(newSpecies.catalogId))
+    ?.metadata.sizes?.map(size => size.toLowerCase()).filter(isSize) ?? [])];
+  const size = sizes.length === 1 ? sizes[0] : state.size !== undefined && sizes.includes(state.size) ? state.size : undefined;
+
+  const languages = state.languages ?? previous.training.languages;
+  const languagesChanged = state.languages !== undefined && !sameJson(state.languages, previous.training.languages);
+
+  const next: PcBuild = {
+    ...previous,
+    ...(newBackground ? { background: newBackground } : {}),
+    ...(newSpecies ? { species: newSpecies } : {}),
+    ...(newLineage ? { lineage: newLineage } : {}),
+    ...(languagesChanged ? { training: { ...previous.training, languages } } : {}),
+    ...(scoresTouched && placed ? { originScores: { method: draft.method, base: placed } } : {}),
+  };
+  const items = changedAcquisitions(previous, next);
+  // A base chosen here (or stored) holds no origin increases, so a new background's or species' are meant (design §8).
+  const baseExcludesIncreases = stored !== undefined || (scoresTouched && placed !== undefined);
+  const answers = useMemo<AcquireAnswers>(() => baseExcludesIncreases && originIncreases.length > 0
+    ? { ...state.answers, ticks: { ...Object.fromEntries(originIncreases.map(id => [id, true])), ...state.answers.ticks } }
+    : state.answers, [baseExcludesIncreases, originIncreases, state.answers]);
+  const { preview, refresh } = useAcquirePreview(catalog, { build: next, entity: { ...sheet.entity, abilityScores: before }, previous }, items, answers);
+  const newOrigins = [newBackground?.catalogId, newSpecies?.catalogId].filter(id => id !== undefined);
+  const foundIncreases = preview.nodes
+    .filter(node => node.depth === 0 && newOrigins.includes(node.option.id))
+    .flatMap(node => node.lines.filter(view => view.state === "add" && view.line.kind === "abilityIncrease" && view.line.unticked === "abilityIncrease"))
+    .map(view => view.id);
+  if (foundIncreases.join("\n") !== originIncreases.join("\n")) setOriginIncreases(foundIncreases);
+  const after = preview.entity.abilityScores;
+  const increases = mapScores(ability => held[ability] + after[ability] - before[ability]);
+
+  // Maximum HP follows a changed Constitution modifier at every level, as a level-up does.
+  const level = pcTotalLevel(previous);
+  const conChange = scoreModifier(after.con) - scoreModifier(current.con);
+  const bound = isBound(context);
+  const hp = Math.min(PLAYER_CHARACTER_LIMITS.hp[1], Math.max(PLAYER_CHARACTER_LIMITS.hp[0], sheet.entity.hp + conChange * level));
+  // A score typed before the held increases are read would be taken with them in its base.
+  const scoresWaiting = heldWaiting && (!heldFailed || scoresTouched);
+  const changed = Boolean(newBackground || newSpecies || newLineage) || languagesChanged || scoresTouched || preview.requests.length > 0;
+
+  const submit = async () => {
+    if (!changed || preview.loading || command.locked || blocked || scoresWaiting) return;
+    const scoresProblem = scoresTouched ? scoresIssue(draft) : undefined;
+    const problems = [
+      ...(preview.invalid ? ["Finish or clear the half-answered choices."] : []),
+      ...(scoresProblem ? [scoresProblem] : []),
+    ];
+    const entity: NonNullable<PcBuildSave["entity"]> = {
+      ...(scoresTouched && placed ? { abilityScores: before } : {}),
+      ...(newSpecies && size ? { size } : {}),
+      ...(!bound && level > 0 && hp !== sheet.entity.hp ? { hp } : {}),
+    };
+    const change: PcBuildSave = {
+      expectedRevision: sheet.revisions.build,
+      build: next,
+      ...(Object.keys(entity).length > 0 ? { entity } : {}),
+      ...(preview.requests.length > 0 ? { acquire: preview.requests } : {}),
+    };
+    const decoded = validatePcBuildSave(change);
+    const invalid = decoded.ok ? validatePcBuild(change.build).map(issue => issue.message) : decoded.issues.map(issue => issue.message);
+    setIssues([...problems, ...invalid]);
+    setRefused({ lines: {}, other: [] });
+    if (problems.length > 0 || invalid.length > 0 || !decoded.ok) return;
+    const outcome = await command.submit(() => adapter.saveBuild(decoded.value), {
+      describe: () => `Origin confirmed for ${sheet.entity.name}.`,
+    });
+    if (outcome?.kind === "ok") drop();
+    else if (outcome?.kind === "invalid" && outcome.issues.some(issue => issue.path.startsWith("acquire."))) {
+      setRefused(refusedLines(preview, outcome.issues));
+      refresh();
+    }
+  };
+
+  const plan = (optionId: number | undefined) => {
+    const part = previewOf(preview, optionId);
+    if (!part || (part.nodes.length === 0 && part.unavailable.length === 0 && !part.loading)) return null;
+    return <AcquirePlanList preview={part} answers={state.answers} onAnswers={answers => update({ answers })} refused={refused.lines} disabled={command.locked} />;
+  };
+  const choose = (kind: "background" | "species" | "lineage", label: string) =>
+    catalog && <Button size="sm" variant="secondary" onClick={() => setPicker(kind)}>{label}</Button>;
+  const skipButton = (decision: Decision, label: string, patch?: Partial<OriginState>) => (
+    <Button size="sm" variant="ghost" aria-label={`Skip ${label} for now`} onClick={() => skip(decision, patch)}>Skip for now</Button>
+  );
+  const status = (answered: boolean, decision: Decision) => answered ? "Answered" : state.skipped[decision] ? "Skipped for now" : "Open";
+
+  const backgroundShown = previous.background ?? newBackground;
+  const lineageShown = previous.lineage || newLineage;
+  const scoresAnswered = previous.originScores !== undefined || scoresTouched;
+
+  return (
+    <form
+      noValidate
+      className={styles.body}
+      aria-label="Origin"
+      onSubmit={event => {
+        event.preventDefault();
+        void submit();
+      }}
+    >
+      <DecisionRow
+        label="Background"
+        status={status(backgroundShown !== undefined, "background")}
+        answer={backgroundShown?.name}
+        actions={previous.background ? undefined : newBackground ? (
+          <>
+            {choose("background", "Change…")}
+            <Button size="sm" variant="ghost" onClick={() => update({ background: undefined })}>Clear</Button>
+          </>
+        ) : (
+          <>
+            {choose("background", "Choose…")}
+            {!state.skipped.background && skipButton("background", "background")}
+          </>
+        )}
+      >
+        {plan(newBackground?.catalogId)}
+      </DecisionRow>
+
+      <DecisionRow
+        label="Species"
+        status={status(species !== undefined, "species")}
+        answer={species?.name}
+        actions={previous.species ? undefined : newSpecies ? (
+          <>
+            {choose("species", "Change…")}
+            <Button size="sm" variant="ghost" onClick={() => update({ species: undefined, lineage: undefined, size: undefined })}>Clear</Button>
+          </>
+        ) : (
+          <>
+            {choose("species", "Choose…")}
+            {!state.skipped.species && skipButton("species", "species")}
+          </>
+        )}
+      >
+        {newSpecies && sizes.length > 1 && (
+          <fieldset className={styles.inlineGroup}>
+            <legend className={styles.subLabel}>Size</legend>
+            {sizes.map(option => (
+              <label key={option} className={styles.choice}>
+                <input type="radio" name={`${blockedId}-size`} checked={size === option} onChange={() => update({ size: option })} />
+                <span>{capitalize(option)}</span>
+              </label>
+            ))}
+          </fieldset>
+        )}
+        {species && (
+          <div className={styles.inlineGroup} role="group" aria-label="Lineage">
+            <span className={styles.subLabel}>Lineage</span>
+            {previous.lineage ? <span>{previous.lineage}</span> : species.catalogId !== undefined ? (
+              <>
+                <span>{lineageShown || "None chosen"}</span>
+                {choose("lineage", newLineage ? "Change lineage…" : "Choose lineage…")}
+                {newLineage && <Button size="sm" variant="ghost" onClick={() => update({ lineage: undefined })}>Clear lineage</Button>}
+              </>
+            ) : (
+              <input
+                className={styles.text}
+                aria-label="Lineage"
+                placeholder="Optional lineage"
+                value={state.lineage ?? ""}
+                onChange={event => update({ lineage: event.target.value || undefined })}
+              />
+            )}
+          </div>
+        )}
+        {plan(newSpecies?.catalogId)}
+      </DecisionRow>
+
+      <DecisionRow
+        label="Languages"
+        status={status(languages.length > 0, "languages")}
+        actions={languages.length === 0 && !state.skipped.languages ? skipButton("languages", "languages") : undefined}
+      >
+        <TagInput label="Languages" items={languages} placeholder="Add language…" onChange={list => answer("languages", { languages: list })} />
+      </DecisionRow>
+
+      <DecisionRow
+        label="Ability scores"
+        status={status(scoresAnswered, "scores")}
+        actions={!scoresAnswered && !state.skipped.scores ? skipButton("scores", "ability scores", { scores: undefined }) : undefined}
+      >
+        <ScoresDecision
+          draft={draft}
+          onDraft={scores => answer("scores", { scores })}
+          increases={increases}
+          increasesLabel="Increases"
+          disabled={command.locked || heldWaiting}
+        />
+        {heldWaiting && (
+          <p className={styles.muted} role="status">
+            {heldFailed
+              ? "The increases this character already has cannot be read, so its scores cannot be changed here."
+              : "Reading the increases this character already has…"}
+          </p>
+        )}
+        {conChange !== 0 && level > 0 && (
+          <p className={styles.muted} aria-live="polite">
+            {bound
+              ? `The encounter controls hit points: maximum HP stays ${sheet.entity.hp}.`
+              : `Maximum HP ${sheet.entity.hp} → ${hp} (Constitution modifier ${conChange > 0 ? "+" : "−"}${Math.abs(conChange)} at ${level} ${level === 1 ? "level" : "levels"}).`}
+          </p>
+        )}
+      </DecisionRow>
+
+      {refused.other.length > 0 && <ul className={styles.error} role="alert">{refused.other.map((text, index) => <li key={index}>{text}</li>)}</ul>}
+      {Object.keys(refused.lines).length > 0 && (
+        <p className={styles.error} role="alert">The Compendium changed since this opened. Check the marked lines and try again.</p>
+      )}
+      {issues.length > 0 && <ul className={styles.error} role="alert">{issues.map((text, index) => <li key={index}>{text}</li>)}</ul>}
+      <CommandNote command={command} />
+      <div className={styles.actions}>
+        <Button
+          type="submit"
+          variant="primary"
+          disabled={!changed || command.locked || preview.loading || scoresWaiting || blocked !== undefined}
+          loading={command.pending}
+          aria-describedby={blocked ? blockedId : undefined}
+        >
+          Confirm Origin
+        </Button>
+        <Button onClick={drop}>Clear answers</Button>
+        {blocked && <p id={blockedId} className={styles.muted}>{blocked}</p>}
+      </div>
+
+      <PcOptionPicker
+        isOpen={picker !== null}
+        title={picker === "background" ? "Choose background" : picker === "species" ? "Choose species" : "Choose lineage"}
+        filter={picker === "lineage" ? { kind: "lineage", parentId: species?.catalogId } : { kind: picker ?? "background" }}
+        onClose={() => setPicker(null)}
+        onPick={option => {
+          if (picker === "background") answer("background", { background: catalogOrigin(option) });
+          else if (picker === "species") answer("species", { species: catalogOrigin(option), lineage: undefined, size: undefined });
+          else update({ lineage: option.name });
+          setPicker(null);
+        }}
+        onCustom={name => {
+          if (picker === "background") answer("background", { background: { name } });
+          else if (picker === "species") answer("species", { species: { name }, lineage: undefined, size: undefined });
+          else update({ lineage: name });
+          setPicker(null);
+        }}
+      />
+    </form>
+  );
+}
