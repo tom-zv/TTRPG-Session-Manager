@@ -662,37 +662,115 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Details: each section collapses to its heading (design §7). */
-.sectionToggle {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--spacing-xs);
-  min-height: var(--control-h-sm);
-  color: inherit;
-  font: inherit;
-  text-align: start;
+/* Details in the Build view (design §7): one section in the main area, scrolling inside itself, over
+   a foot bar with Save and Cancel. */
+.details {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  font-size: var(--fs-sm);
 }
 
-.sectionToggle[aria-disabled="true"] {
-  cursor: default;
+.details[hidden] {
+  display: none;
 }
 
-.sectionToggle[aria-expanded="true"] .disclosureIcon {
-  transform: rotate(90deg);
+.details > .formFields {
+  flex: 1;
+  min-height: 0;
+  padding-bottom: var(--spacing-md);
+  overflow-y: auto;
 }
 
-.sectionBody {
+.detailsHead {
+  display: grid;
+  flex: none;
+  gap: var(--spacing-sm);
+  padding-bottom: var(--spacing-sm);
+}
+
+.detailsHeading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--spacing-xs) var(--spacing-sm);
+  margin: 0;
+  font-size: var(--fs-md);
+  font-weight: var(--fw-semibold);
+}
+
+.detailsNote {
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-regular);
+}
+
+.detailsSection {
   display: grid;
   gap: var(--spacing-sm);
   min-width: 0;
 }
 
-.sectionBody[hidden] {
-  display: none;
+.detailsAside {
+  justify-self: start;
+}
+
+.detailsFoot {
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-sm) 0;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-secondary);
+}
+
+/* Cancel's question opens above the foot bar, at its right end. */
+.footPrompt {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + var(--spacing-xs));
+  width: min(22rem, 100%);
+}
+
+.footPrompt > div {
+  position: static;
+  max-width: none;
+}
+
+.footHint {
+  flex: 1 1 12rem;
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+}
+
+.footActions {
+  display: flex;
+  gap: var(--spacing-sm);
+  margin-inline-start: auto;
+}
+
+/* On a phone the page scrolls and the foot bar sticks to the bottom. */
+@container (max-width: 599px) {
+  .details > .formFields {
+    overflow: visible;
+  }
+
+  .detailsFoot {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+  }
 }
 
 @media (pointer: coarse) {
-  .sectionToggle {
+  .detailsFoot button {
     min-height: var(--control-h-lg);
   }
 }

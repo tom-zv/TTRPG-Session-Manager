@@ -1,57 +1,4 @@
-/* The Origin stop: decisions one under another, each a full-width row with its answer and buttons. */
-.body {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-md);
-  min-width: 0;
-  max-width: 44rem;
-}
-
-.decision {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-xs);
-  min-width: 0;
-  padding-block-end: var(--spacing-sm);
-  border-bottom: 1px solid var(--border-color);
-}
-
-.decisionHead {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--spacing-xs) var(--spacing-sm);
-  min-height: var(--control-h-sm);
-}
-
-.decisionLabel {
-  margin: 0;
-  font-size: var(--fs-sm);
-  font-weight: var(--fw-semibold);
-}
-
-.status {
-  color: var(--text-secondary);
-  font-size: var(--fs-xs);
-}
-
-.status[data-status="Open"] {
-  color: var(--accent-text);
-}
-
-.answer {
-  flex: 1 1 8rem;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.decisionActions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--spacing-xs);
-  margin-inline-start: auto;
-}
-
+/* The Origin stop's workspaces (its rows and foot bar are the Build shell's). */
 .inlineGroup {
   display: flex;
   flex-wrap: wrap;
@@ -94,20 +41,6 @@
   font-size: var(--fs-sm);
 }
 
-/* Confirm stays reachable at the foot of a long stop. */
-.actions {
-  position: sticky;
-  bottom: 0;
-  z-index: 1;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--spacing-sm);
-  padding-block: var(--spacing-sm);
-  border-top: 1px solid var(--border-color);
-  background: color-mix(in srgb, var(--bg-secondary) 92%, var(--bg-primary));
-}
-
 /* Ability scores: the method, then one row per ability with base, increases, final and modifier. */
 .scores {
   display: grid;
@@ -148,17 +81,29 @@
 }
 
 .scoreTable {
+  container-type: inline-size;
   display: grid;
   gap: var(--spacing-xs);
   min-width: 0;
+  max-width: 22.5rem;
 }
 
 .scoreHead,
 .scoreRow {
   display: grid;
-  grid-template-columns: 3rem minmax(4.5rem, 7rem) 4.5rem 3rem 3rem;
+  /* In proportion to 3rem 7rem 4.5rem 3rem 3rem, which they reach at the table's full width; in a
+     phone's column every track shrinks, so the table fits it (X28). The heading and each row are
+     separate grids: tracks that ignore their content keep the columns aligned. */
+  grid-template-columns: minmax(0, 3fr) minmax(3.5rem, 7fr) minmax(0, 4.5fr) minmax(0, 3fr) minmax(0, 3fr);
   align-items: center;
   gap: var(--spacing-sm);
+}
+
+@container (width < 22rem) {
+  .scoreHead,
+  .scoreRow {
+    column-gap: var(--spacing-xs);
+  }
 }
 
 .scoreHead {
@@ -187,11 +132,11 @@
 }
 
 @media (pointer: coarse) {
-  .body button,
+  .scores button,
+  .inlineGroup button,
   .scoreInput,
   .text,
-  .choice,
-  .decisionHead {
+  .choice {
     min-height: var(--control-h-lg);
   }
 }

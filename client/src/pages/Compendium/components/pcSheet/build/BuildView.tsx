@@ -1,16 +1,19 @@
-import { useCallback, useEffect, useId, useImperativeHandle, useRef, useState } from "react";
+import { useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { PC_XP_THRESHOLDS } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { Badge } from "src/components/Badge/Badge.js";
 import { Button } from "src/components/Button/Button.js";
 import type { LeaveGuard } from "../../../hooks/useCompendiumUrl.js";
 import { canRun, usePcSheetAdapter } from "../adapter.js";
 import { CommandNote } from "../CommandNote.js";
-import { PcBuildEditor, type BuildLeaveGuard } from "../host/PcBuildEditor.js";
+import { DETAILS_SECTIONS, PcBuildEditor, type BuildLeaveGuard, type DetailsSectionKey } from "../host/PcBuildEditor.js";
+import { SheetHeaderBar } from "../PcSheetFrame.js";
 import { PcCommandScope, useCommand } from "../useCommand.js";
 import type { PcSheetLayout } from "../usePcSheetLayout.js";
+import { BuildLayoutContext, DetailsNav, ModeBar, StopEffectsContext, type StopEffect } from "./BuildShell.js";
 import styles from "./BuildView.module.css";
 import { LevelStop } from "./LevelStop.js";
-import { LevelTrack, type OpenStop } from "./LevelTrack.js";
+import { LevelTrack, type LockedStop, type OpenStop } from "./LevelTrack.js";
 import { OriginStop } from "./OriginStop.js";
 import { useBuildStatus } from "./useBuildStatus.js";
 
@@ -25,9 +28,9 @@ type BuildViewProps = {
 };
 
 /**
- * The Build mode (design §4, D1): the track, the open stop (Origin or the next level) and Details (the
- * build editor), collapsed to its sections. One command gate for the stops and the GM's grant, as on
- * the sheet.
+ * The Build mode (design §4, §7, D1): a mode of the sheet. The sheet's header stays; one bar replaces
+ * the tabs; the rail holds the track and Details' sections; the main area shows the open stop (Origin
+ * or the next level) or one Details section. One command gate for the stops and the GM's grant.
  */
 export function BuildView(props: BuildViewProps) {
   return <PcCommandScope><BuildViewBody {...props} /></PcCommandScope>;
@@ -37,7 +40,6 @@ function BuildViewBody({ onClose, leaveGuard, onGuardedChange, onRetryChange, la
   const { sheet, context } = usePcSheetAdapter();
   const status = useBuildStatus();
   const grant = useCommand();
-  const originHeadingId = useId();
   const detailsGuard = useRef<LeaveGuard>(null);
   const [detailsDirty, setDetailsDirty] = useState(false);
   const [detailsGuarded, setDetailsGuarded] = useState(false);
@@ -48,6 +50,10 @@ function BuildViewBody({ onClose, leaveGuard, onGuardedChange, onRetryChange, la
   const [promptSlot, setPromptSlot] = useState<HTMLDivElement | null>(null);
   // The stop the viewer opened from the track; otherwise the next level when one is available.
   const [chosen, setChosen] = useState<OpenStop | null>(null);
+  // A Details section shown in the main area in place of the stop.
+  const [section, setSection] = useState<DetailsSectionKey | null>(null);
+  const [marked, setMarked] = useState<Partial<Record<DetailsSectionKey, boolean>>>({});
+  const [stopEffects, setStopEffects] = useState<StopEffect[]>();
 
   const hasClass = sheet.build.classes.length > 0;
   // A character without a class takes Level 1 here (creation), so the stop is not gated on a class.
@@ -90,66 +96,106 @@ function BuildViewBody({ onClose, leaveGuard, onGuardedChange, onRetryChange, la
 
   const canGrant = hasClass && nextLevel === undefined && canRun(context, "grantLevel") && status.total < PC_LIMITS.level;
   const grantLevel = status.total + 1;
-  const nothingNote = hasClass && nextLevel === undefined && status.total < PC_LIMITS.level && !canGrant
-    ? sheet.build.advancement === "xp"
-      ? `Level ${grantLevel} comes at ${PC_XP_THRESHOLDS[grantLevel - 1].toLocaleString()} XP.`
-      : `The GM grants level ${grantLevel}.`
-    : undefined;
+  // The next level when nobody can take it yet: the GM's grant, or the XP it comes at.
+  const locked: LockedStop | undefined = hasClass && nextLevel === undefined && status.total < PC_LIMITS.level ? {
+    level: grantLevel,
+    note: canGrant ? "Not granted yet"
+      : sheet.build.advancement === "xp" ? `At ${PC_XP_THRESHOLDS[grantLevel - 1].toLocaleString()} XP` : "The GM grants it",
+  } : undefined;
+
+  const current: StopEffect[] = [
+    { label: "Level", now: String(status.total) },
+    { label: "Max HP", now: String(sheet.vitals.maxHp) },
+  ];
+  const showStop = section === null;
+  const effects = showStop && stopEffects ? stopEffects : current;
+  const chips = [
+    ...(status.open > 0 ? [<Badge key="open" tone="accent">{status.open} open</Badge>] : []),
+    ...(status.offPath > 0 ? [<Badge key="off" tone="warning">{status.offPath} off path</Badge>] : []),
+  ];
+
+  const stop = open === "level" && nextLevel !== undefined ? (canEdit
+    ? <LevelStop key={sheet.entity.templateId} level={nextLevel} blocked={blocked} onPendingChange={onStopPending} />
+    : <p className={styles.note}>Level {nextLevel} is available. Only someone who can edit this build can take it.</p>
+  ) : canEdit
+    ? <OriginStop key={sheet.entity.templateId} blocked={blocked} onPendingChange={onStopPending} />
+    : <p className={styles.note}>Only someone who can edit this build can change its origin.</p>;
 
   return (
-    <div className={styles.view} data-layout={layout}>
-      <header className={styles.header}>
-        <h2 className={styles.title}>Build · {sheet.entity.name}</h2>
-        <div className={styles.actions}>
-          {canGrant && (
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={grant.locked}
-              loading={grant.pending}
-              onClick={() => {
-                setChosen(null);
-                void grant.submit(
-                  { kind: "grantLevel", level: grantLevel, expected: { play: sheet.revisions.play } },
-                  { describe: () => `Level ${grantLevel} granted to ${sheet.entity.name}.` },
-                );
-              }}
-            >
-              Grant level {grantLevel}
-            </Button>
-          )}
-          <Button ref={backRef} size="sm" variant="ghost" disabled={stopPending} onClick={close}>Back to sheet</Button>
-          <div ref={setPromptSlot} className={styles.promptSlot} />
-        </div>
-      </header>
-      <CommandNote command={grant} />
+    <BuildLayoutContext.Provider value={layout}>
+      <StopEffectsContext.Provider value={setStopEffects}>
+        <article className={styles.view} data-layout={layout} aria-label={`${sheet.entity.name} build`}>
+          <SheetHeaderBar
+            nameAside={chips.length > 0 ? chips : undefined}
+            actions={<>
+              {canGrant && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={grant.locked}
+                  loading={grant.pending}
+                  onClick={() => {
+                    setChosen(null);
+                    setSection(null);
+                    void grant.submit(
+                      { kind: "grantLevel", level: grantLevel, expected: { play: sheet.revisions.play } },
+                      { describe: () => `Level ${grantLevel} granted to ${sheet.entity.name}.` },
+                    );
+                  }}
+                >
+                  Grant level {grantLevel}
+                </Button>
+              )}
+              <span className={styles.back}>
+                <Button ref={backRef} size="sm" variant="ghost" disabled={stopPending} onClick={close}>Back to sheet</Button>
+                {/* The discard question asked by Back to sheet (or a leave) opens under it (X21). */}
+                <div ref={setPromptSlot} className={styles.promptSlot} />
+              </span>
+            </>}
+          />
+          <div className={styles.notice}><CommandNote command={grant} /></div>
+          <ModeBar effects={effects} label={showStop && stopEffects ? "After this stop" : "Now"} />
 
-      <LevelTrack
-        stops={[status.origin, ...status.stops]}
-        layout={layout}
-        open={open}
-        onOpen={stop => { if (!stopPending) setChosen(stop); }}
-      />
-      {nothingNote && <p className={styles.note}>{nothingNote}</p>}
-
-      {open === "level" && nextLevel !== undefined && (canEdit ? (
-        <LevelStop key={sheet.entity.templateId} level={nextLevel} blocked={blocked} onPendingChange={onStopPending} />
-      ) : <p className={styles.note}>Level {nextLevel} is available. Only someone who can edit this build can take it.</p>)}
-      {open === "origin" && (canEdit ? (
-        <section className={styles.stop} aria-labelledby={originHeadingId}>
-          <h3 id={originHeadingId} className={styles.stopHeading}>Origin</h3>
-          <OriginStop key={sheet.entity.templateId} blocked={blocked} onPendingChange={onStopPending} />
-        </section>
-      ) : <p className={styles.note}>Only someone who can edit this build can change its origin.</p>)}
-
-      <PcBuildEditor
-        onClose={onClose}
-        leaveGuard={detailsGuard}
-        onGuardedChange={setDetailsGuarded}
-        details={{
-          onDirtyChange: setDetailsDirty, onRetryChange, saveLocked: stopPending, leavePrompt: { slot: promptSlot, focus: backRef },
-        }}
-      />
-    </div>
+          <div className={styles.panel}>
+            <div className={styles.rail}>
+              <div className={styles.railTrack}>
+                <h3 className={styles.railHeading}>Stops</h3>
+                <LevelTrack
+                  stops={[status.origin, ...status.stops]}
+                  layout={layout}
+                  open={showStop ? open : undefined}
+                  originDone={sheet.build.background !== undefined && sheet.build.species !== undefined}
+                  locked={locked}
+                  onOpen={next => {
+                    if (stopPending) return;
+                    setChosen(next);
+                    setSection(null);
+                  }}
+                />
+              </div>
+              <DetailsNav entries={DETAILS_SECTIONS} current={section} marked={marked} onOpen={setSection} />
+              {/* The Off the path list (step 09) goes here. */}
+            </div>
+            <div className={styles.main}>
+              {/* Both stay mounted: a stop's save in flight and Details' one draft outlive switching. */}
+              <div className={styles.stopArea} hidden={!showStop}>{stop}</div>
+              <PcBuildEditor
+                onClose={onClose}
+                leaveGuard={detailsGuard}
+                onGuardedChange={setDetailsGuarded}
+                details={{
+                  onDirtyChange: setDetailsDirty,
+                  onRetryChange,
+                  saveLocked: stopPending,
+                  leavePrompt: { slot: promptSlot, focus: backRef },
+                  section,
+                  onMarksChange: setMarked,
+                }}
+              />
+            </div>
+          </div>
+        </article>
+      </StopEffectsContext.Provider>
+    </BuildLayoutContext.Provider>
   );
 }

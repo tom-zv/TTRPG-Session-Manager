@@ -1,57 +1,146 @@
+/* The track (mock v2): a vertical line with a marker per stop. */
 .track {
   min-width: 0;
 }
 
 .stops {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--spacing-xs);
+  position: relative;
+  display: grid;
+  gap: 2px;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-/* On a phone the track is one strip that scrolls sideways; the page itself never does. */
-.track[data-layout="compact"] .stops {
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-  scroll-snap-type: x proximity;
-  padding-block-end: var(--spacing-xs);
+/* The line runs through the markers' centres. */
+.stops::before {
+  content: "";
+  position: absolute;
+  top: 1.1rem;
+  bottom: 1.1rem;
+  left: calc(var(--spacing-sm) + 0.625rem - 0.5px);
+  width: 1px;
+  background: var(--border-color);
 }
 
 .item {
   display: flex;
-  flex: none;
+  min-width: 0;
   scroll-snap-align: center;
 }
 
-/* A label, or a button for Origin and the next level. */
 .stop {
-  display: inline-flex;
+  position: relative;
+  display: flex;
   align-items: center;
-  min-height: var(--control-h-sm);
-  padding: 0 var(--spacing-md);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-pill);
-  color: var(--text-secondary);
+  justify-content: flex-start;
+  gap: var(--spacing-sm);
+  width: 100%;
+  min-width: 0;
+  min-height: var(--control-h-lg);
+  padding: 4px var(--spacing-sm);
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: none;
+  color: inherit;
+  font: inherit;
   font-size: var(--fs-sm);
-  white-space: nowrap;
+  line-height: var(--lh-tight);
+  text-align: left;
+}
+
+button.stop {
+  cursor: pointer;
 }
 
 button.stop:hover {
   background: var(--bg-hover);
-  color: var(--text-primary);
 }
 
 .stop[aria-current="step"] {
-  border-color: var(--accent-primary);
-  color: var(--text-primary);
+  border-color: var(--selected-border);
+  background: var(--selected-bg);
+}
+
+.marker {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 1.25rem;
+  height: 1.25rem;
+  border: 1px solid var(--border-color-light);
+  border-radius: 50%;
+  background: var(--bg-secondary);
+  color: var(--text-tertiary);
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-bold);
+}
+
+.stop[data-state="done"] .marker {
+  border-color: color-mix(in srgb, var(--success) 55%, transparent);
+  color: var(--success);
+}
+
+.stop[data-state="open"] .marker {
+  border-color: var(--accent-text);
+  background: var(--accent-text);
+}
+
+.stop[data-state="locked"] .marker {
+  border-style: dashed;
+}
+
+.text {
+  display: grid;
+  min-width: 0;
+}
+
+.name {
   font-weight: var(--fw-semibold);
 }
 
-@media (pointer: coarse) {
-  .stop {
-    min-height: var(--control-h-lg);
-  }
+.stop[data-state="locked"] .name {
+  color: var(--text-secondary);
+  font-weight: var(--fw-medium);
+}
+
+.sub {
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* On a phone the track is one strip that scrolls sideways; the page itself never does. */
+.track[data-layout="compact"] .stops {
+  display: flex;
+  gap: var(--spacing-xs);
+  padding: var(--spacing-sm) var(--spacing-md);
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity;
+  scrollbar-width: none;
+}
+
+.track[data-layout="compact"] .stops::before {
+  display: none;
+}
+
+.track[data-layout="compact"] .item {
+  flex: none;
+}
+
+.track[data-layout="compact"] .stop {
+  width: auto;
+  border-color: var(--border-subtle);
+  white-space: nowrap;
+}
+
+.track[data-layout="compact"] .stop[aria-current="step"] {
+  border-color: var(--selected-border);
+}
+
+.track[data-layout="compact"] .sub {
+  display: none;
 }

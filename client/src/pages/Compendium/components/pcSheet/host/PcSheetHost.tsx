@@ -142,8 +142,10 @@ export function PcSheetHost(props: PcSheetHostProps) {
   );
 
   const isFlush = flush && !onBuildClose;
+  // Build fills the reader's height beside a phone's layout, so its columns scroll and the page does not.
+  const fills = isFlush || (onBuildClose !== undefined && layout !== "compact");
   return (
-    <div ref={outer} className={isFlush ? styles.hostFlush : undefined}>
+    <div ref={outer} className={fills ? styles.hostFlush : undefined}>
       {query.data === null ? <PcSheetUnavailable /> : query.isError ? (
         <div className={browserStyles.status} role="alert">
           <p>{query.error.message}</p>
@@ -151,7 +153,7 @@ export function PcSheetHost(props: PcSheetHostProps) {
         </div>
       ) : !visible ? <p className={browserStyles.status}>Loading character sheet…</p> : null}
       {adapter && (
-        <div hidden={!visible} className={isFlush ? styles.hostFlushInner : undefined}>
+        <div hidden={!visible} className={fills ? styles.hostFlushInner : undefined}>
           <PcCatalogAdapterContext.Provider value={catalog}>
             <PcSheetAdapterContext.Provider value={adapter}>
               {onBuildClose ? <>{watchNotice}<BuildView onClose={onBuildClose} leaveGuard={leaveGuard} onGuardedChange={onBuildGuardedChange} onRetryChange={setDetailsRetry} layout={layout} /></> : (

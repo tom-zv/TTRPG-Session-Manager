@@ -410,42 +410,16 @@ function OverrideDisclosure({ title, nameHeader, activeCount, children }: {
 }
 
 type SectionKey = "classes" | "advancement" | "adds" | "basics" | "senses" | "training" | "overrides";
-
-/**
- * A section of the Build view's Details (design §7): collapsed to its heading until opened. A section
- * holding an unsaved change or a field error is open and stays open.
- */
-function DetailsSection({ title, aside, open, held, onToggle, children }: {
-  title: string;
-  aside?: ReactNode;
-  open: boolean;
-  held: boolean;
-  onToggle: () => void;
-  children: ReactNode;
-}) {
-  const panelId = useId();
-  return (
-    <SheetSection
-      title={(
-        <button
-          type="button"
-          className={styles.sectionToggle}
-          aria-expanded={open}
-          aria-controls={panelId}
-          aria-disabled={held || undefined}
-          title={held ? "Save or discard the changes here first." : undefined}
-          onClick={held ? undefined : onToggle}
-        >
-          <FiChevronRight className={styles.disclosureIcon} aria-hidden="true" />
-          {title}
-        </button>
-      )}
-      aside={open ? aside : undefined}
-    >
-      <div id={panelId} className={styles.sectionBody} hidden={!open}>{open && children}</div>
-    </SheetSection>
-  );
-}
+/** A section of Details as the Build view lists it under the track ("This adds" shows with Classes). */
+export type DetailsSectionKey = Exclude<SectionKey, "adds">;
+export const DETAILS_SECTIONS: readonly { key: DetailsSectionKey; title: string }[] = [
+  { key: "classes", title: "Classes" },
+  { key: "advancement", title: "Advancement" },
+  { key: "basics", title: "Basics" },
+  { key: "senses", title: "Senses and defenses" },
+  { key: "training", title: "Training and languages" },
+  { key: "overrides", title: "Overrides" },
+];
 
 export type BuildLeaveGuard = Ref<LeaveGuard>;
 
@@ -460,9 +434,10 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
   /** Whether leaving now needs `leaveGuard` (unsaved changes or a save in flight); false once unmounted. */
   onGuardedChange?: (guarded: boolean) => void;
   /**
-   * Rendered as the Build view's Details (design §4.1): a section heading instead of the page title (the
-   * view has it), it says whether it holds unsaved changes and whether it offers Retry (false once
-   * unmounted), and Save waits while a stop's save is in flight.
+   * Rendered as the Build view's Details (design §4.1, §7): one section at a time in the view's main
+   * area, with Save and Cancel in a foot bar; hidden (still one draft) while no section is shown. It
+   * says whether it holds unsaved changes, which sections hold one or a field error, and whether it
+   * offers Retry (false once unmounted); Save waits while a stop's save is in flight.
    */
   details?: {
     onDirtyChange: (dirty: boolean) => void;
@@ -473,6 +448,10 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
      * and where focus returns after Keep editing. Cancel's question stays in Details' header.
      */
     leavePrompt?: { slot: HTMLElement | null; focus: RefObject<HTMLElement | null> };
+    /** The section shown; none hides the form. */
+    section: DetailsSectionKey | null;
+    /** The sections holding an unsaved change or a field error. */
+    onMarksChange?: (marks: Partial<Record<DetailsSectionKey, boolean>>) => void;
   };
 }) {
   const { sheet, context, saveBuild, refresh } = usePcSheetAdapter();
@@ -490,7 +469,6 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
   const retryFocus = useRef<HTMLButtonElement | null>(null);
   // Whose question the open discard prompt is: it is drawn where that asker is.
   const [prompt, setPrompt] = useState<"cancel" | "leave" | null>(null);
-  const [opened, setOpened] = useState<ReadonlySet<SectionKey>>(() => new Set());
   // What opened the discard prompt: Cancel, or only a leave from outside (withdrawn, it closes).
   const promptFor = useRef<"cancel" | "leave" | null>(null);
   // A leave asked for from outside, waiting on the discard prompt. Unmounting drops it unanswered.
@@ -847,101 +825,115 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
   const promptSlot = details?.leavePrompt?.slot;
   const promptElsewhere = prompt === "leave" && promptSlot != null;
 
-  // Details opens collapsed; a section with an unsaved change or a field error stays open.
+  // Details marks a section with an unsaved change or a field error under the track.
   const differs = <K extends keyof BuildFields>(...keys: K[]) => keys.some(key => !sameJson(baseline[key], effectiveFields[key]));
   const basicsDiffer = (...keys: Basic[]) => keys.some(key => baseline.basics[key].trim() !== effectiveFields.basics[key].trim());
   const erred = (...names: string[]) => issues.some(({ path }) => names.some(name => new RegExp(`(^|\\.)${name}(\\.|$)`).test(path)));
-  const held: Record<SectionKey, boolean> = {
-    classes: differs("classes", "startingClassId") || erred("classes", "startingClassId"),
+  const marks: Record<DetailsSectionKey, boolean> = {
+    classes: differs("classes", "startingClassId", "acquire") || erred("classes", "startingClassId", "acquire"),
     advancement: differs("advancement", "progressionNotes") || erred("advancement", "progressionNotes"),
-    adds: true,
     basics: basicsDiffer("name", "imageUrl", "size", "maxHp", "armorClass", ...SPEEDS) || erred("name", "imageUrl", "size", "hp", "speeds", "armor"),
     senses: basicsDiffer("senses", ...DEFENSES, "conditionImmunities") || erred("senses", ...DEFENSES, "conditionImmunities"),
     training: differs("training") || erred("training"),
     overrides: differs("skills", "saves") || erred("skills", "saves"),
   };
-  const section = (key: SectionKey, title: string, children: ReactNode, aside?: ReactNode) => details ? (
-    <DetailsSection
-      title={title}
-      aside={aside}
-      open={held[key] || opened.has(key)}
-      held={held[key]}
-      onToggle={() => setOpened(current => {
-        const next = new Set(current);
-        if (!next.delete(key)) next.add(key);
-        return next;
-      })}
-    >
-      {children}
-    </DetailsSection>
-  ) : <SheetSection title={title} aside={aside}>{children}</SheetSection>;
+  const marksKey = JSON.stringify(marks);
+  const onMarksChange = details?.onMarksChange;
+  useEffect(() => {
+    onMarksChange?.(JSON.parse(marksKey) as Record<DetailsSectionKey, boolean>);
+  }, [onMarksChange, marksKey]);
+  const shown = details?.section ?? null;
+  const shownTitle = DETAILS_SECTIONS.find(entry => entry.key === shown)?.title;
+  // In Details only the chosen section is drawn ("This adds" with Classes); its title is the heading.
+  const section = (key: SectionKey, title: string, children: ReactNode, aside?: ReactNode) => {
+    if (!details) return <SheetSection title={title} aside={aside}>{children}</SheetSection>;
+    if (key === "adds") return shown === "classes" ? <SheetSection title={title} aside={aside}>{children}</SheetSection> : null;
+    if (key !== shown) return null;
+    return <div className={styles.detailsSection}>{aside && <div className={styles.detailsAside}>{aside}</div>}{children}</div>;
+  };
+
+  const toolbarActions = (
+    <>
+      <Button ref={cancelRef} size="sm" variant="ghost" disabled={pending} onClick={handleCancelClick}>
+        {dirty ? "Cancel" : "Close"}
+      </Button>
+      {message?.failed
+        ? <Button ref={retryRef} size="sm" variant="secondary" disabled={pending} onClick={() => void retry()}>Retry</Button>
+        : (
+          <Button size="sm" type="submit" variant="primary" disabled={pending || !dirty || !context.capabilities.editBuild || details?.saveLocked}>
+            {pending ? "Saving…" : "Save"}
+          </Button>
+        )}
+    </>
+  );
+  const summaryStrip = (
+    <div className={styles.summaryStrip} role="region" aria-label="Build summary">
+      <span className={styles.summaryPill}>Level {preview.level}</span>
+      <span className={styles.summaryPill}>Prof {formatSignedNumber(preview.proficiency)}</span>
+      <span className={styles.summaryPill}>Max HP {sheet.vitals.maxHp}</span>
+      {slots.map(pool => (
+        <span key={pool.id} className={`${styles.summaryPill} ${styles.slotPill}`}>{formatSlotPill(pool)}</span>
+      ))}
+    </div>
+  );
+  const banners = (serverChanged || message || overlap.length > 0 || issues.length > 0) && (
+    <div className={styles.banners}>
+      {serverChanged && (
+        <p className={styles.bannerWarning} role="status">
+          The server has a newer build. Your unsaved changes are still here.
+        </p>
+      )}
+      {message && (
+        <p className={message.alert ? styles.bannerDanger : styles.bannerStatus} role={message.alert ? "alert" : "status"}>
+          {message.text}
+        </p>
+      )}
+      {overlap.length > 0 && (
+        <p className={styles.bannerWarning}>Changed on both sides: {overlap.join(", ")}.</p>
+      )}
+      {issues.length > 0 && (
+        <ul className={styles.errors} role="alert">
+          {issues.map(({ path, message: issue }) => (
+            <li key={`${path}:${issue}`}>{path ? `${path}: ` : ""}{issue}</li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+  const unsavedIn = DETAILS_SECTIONS.filter(entry => marks[entry.key]).map(entry => entry.title);
 
   return (
     <>
       <form
-        className={styles.editor}
+        className={details ? styles.details : styles.editor}
         aria-label="Build"
+        hidden={details ? shown === null : undefined}
         onSubmit={event => { event.preventDefault(); void save(); }}
       >
-        <div className={styles.stickyHeader}>
-          <div className={styles.toolbarRow}>
-            <div className={styles.headingGroup}>
-              <span className={styles.statusDot} data-dirty={dirty || undefined} aria-hidden="true" />
-              {details
-                ? <h3 className={styles.title}>Details</h3>
-                : <h2 className={styles.title}>Editing build · {sheet.entity.name}</h2>}
-              {dirty && <MicroBadge tone="warning">Unsaved</MicroBadge>}
-            </div>
-            <div className={styles.toolbarActions}>
-              <Button ref={cancelRef} size="sm" variant="ghost" disabled={pending} onClick={handleCancelClick}>
-                {dirty ? "Cancel" : "Close"}
-              </Button>
-              {message?.failed
-                ? <Button ref={retryRef} size="sm" variant="secondary" disabled={pending} onClick={() => void retry()}>Retry</Button>
-                : (
-                  <Button size="sm" type="submit" variant="primary" disabled={pending || !dirty || !context.capabilities.editBuild || details?.saveLocked}>
-                    {pending ? "Saving…" : "Save"}
-                  </Button>
-                )}
-            </div>
+        {details ? (
+          <div className={styles.detailsHead}>
+            <h3 className={styles.detailsHeading}>
+              {shownTitle}
+              <span className={styles.detailsNote}>Details</span>
+            </h3>
+            {banners}
+            {shown === "classes" && summaryStrip}
           </div>
-
-          <div className={styles.summaryStrip} role="region" aria-label="Build summary">
-            <span className={styles.summaryPill}>Level {preview.level}</span>
-            <span className={styles.summaryPill}>Prof {formatSignedNumber(preview.proficiency)}</span>
-            <span className={styles.summaryPill}>Max HP {sheet.vitals.maxHp}</span>
-            {slots.map(pool => (
-              <span key={pool.id} className={`${styles.summaryPill} ${styles.slotPill}`}>{formatSlotPill(pool)}</span>
-            ))}
-          </div>
-
-          {showConfirmDiscard && !promptElsewhere && discardPrompt}
-
-          {(serverChanged || message || overlap.length > 0 || issues.length > 0) && (
-            <div className={styles.banners}>
-              {serverChanged && (
-                <p className={styles.bannerWarning} role="status">
-                  The server has a newer build. Your unsaved changes are still here.
-                </p>
-              )}
-              {message && (
-                <p className={message.alert ? styles.bannerDanger : styles.bannerStatus} role={message.alert ? "alert" : "status"}>
-                  {message.text}
-                </p>
-              )}
-              {overlap.length > 0 && (
-                <p className={styles.bannerWarning}>Changed on both sides: {overlap.join(", ")}.</p>
-              )}
-              {issues.length > 0 && (
-                <ul className={styles.errors} role="alert">
-                  {issues.map(({ path, message: issue }) => (
-                    <li key={`${path}:${issue}`}>{path ? `${path}: ` : ""}{issue}</li>
-                  ))}
-                </ul>
-              )}
+        ) : (
+          <div className={styles.stickyHeader}>
+            <div className={styles.toolbarRow}>
+              <div className={styles.headingGroup}>
+                <span className={styles.statusDot} data-dirty={dirty || undefined} aria-hidden="true" />
+                <h2 className={styles.title}>Editing build · {sheet.entity.name}</h2>
+                {dirty && <MicroBadge tone="warning">Unsaved</MicroBadge>}
+              </div>
+              <div className={styles.toolbarActions}>{toolbarActions}</div>
             </div>
-          )}
-        </div>
+            {summaryStrip}
+            {showConfirmDiscard && !promptElsewhere && discardPrompt}
+            {banners}
+          </div>
+        )}
 
         <fieldset className={styles.formFields} disabled={pending}>
           {section("classes", "Classes", (<>
@@ -1084,6 +1076,10 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
             >
               Add class
             </Button>
+            {/* Shown where the levels change; one Details section shows at a time. */}
+            {levelsChanged && !isBound(context) && fields.basics.maxHp === String(base.entity.hp) && (
+              <p className={styles.muted}>Max HP stays {sheet.vitals.maxHp}. Change it under Basics.</p>
+            )}
           </>), isMulticlass ? <MicroBadge tone="info">{fields.classes.length} classes</MicroBadge> : undefined)}
 
           {section("advancement", "Advancement", (<>
@@ -1167,9 +1163,6 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
               })}
               {basic("armorClass", { ...number, placeholder: "From armor" })}
             </div>
-            {levelsChanged && !isBound(context) && fields.basics.maxHp === String(base.entity.hp) && (
-              <p className={styles.muted}>Max HP stays {sheet.vitals.maxHp}. Change it under Basics.</p>
-            )}
             <div className={styles.speedsGrid} role="group" aria-label="Speeds in feet">
               {SPEEDS.map(mode => basic(mode, { ...number, placeholder: "—", "aria-label": `${BASICS[mode]} speed` }))}
             </div>
@@ -1228,6 +1221,15 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
             </div>
           </>))}
         </fieldset>
+        {details && (
+          <div className={styles.detailsFoot}>
+            {showConfirmDiscard && !promptElsewhere && <div className={styles.footPrompt}>{discardPrompt}</div>}
+            <p className={styles.footHint}>
+              {unsavedIn.length > 0 ? `Unsaved changes in ${unsavedIn.join(", ")}.` : dirty ? "Unsaved changes in Details." : "Details is saved with its own Save."}
+            </p>
+            <span className={styles.footActions}>{toolbarActions}</span>
+          </div>
+        )}
       </form>
       {showConfirmDiscard && promptElsewhere && createPortal(discardPrompt, promptSlot)}
 

@@ -60,6 +60,16 @@ async function openStop(user: User, level = 4) {
   return within(await screen.findByRole("form", { name: `Level ${level}` }));
 }
 
+type Stop = Awaited<ReturnType<typeof openStop>>;
+/** Brings a decision of the stop into focus: its chooser or editor is drawn in the workspace. */
+const focusOn = (user: User, stop: Stop, name: string) => user.click(stop.getByRole("button", { name }));
+const subclassRow = (stop: Stop) => within(stop.getByRole("listitem", { name: /^Subclass/ }));
+/** A Details section, chosen under the track: it shows in place of the stop. */
+async function showDetails(user: User, name: string) {
+  await user.click(within(screen.getByRole("navigation", { name: "Details" })).getByRole("button", { name }));
+  return within(screen.getByRole("form", { name: "Build" }));
+}
+
 const record = (level: number, hp?: { method: "max" | "average" | "roll" | "manual"; value: number }) =>
   ({ level, classId: RUNE_IDS.classId, ...(hp ? { hp } : {}) });
 
@@ -79,6 +89,7 @@ describe("the Level stop takes a level as the dialog did", () => {
     expect(plan.getByRole("checkbox", { name: /Rune Ward/ })).toBeDisabled();
     expect(plan.getByRole("checkbox", { name: /Rune Charges/ })).toBeDisabled();
     expect(plan.getByRole("checkbox", { name: /Hit Die d12/ })).toBeDisabled();
+    await focusOn(user, stop, "Hit points");
     expect(stop.getByText(/Maximum HP 7 → 15/)).toBeVisible();
 
     await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
@@ -144,18 +155,21 @@ describe("the Level stop takes a level as the dialog did", () => {
     }, withSubclass(4));
     const stop = await openStop(user);
     await user.click(stop.getByRole("button", { name: "Choose…" }));
-    const picker = within(await screen.findByRole("dialog", { name: "Choose Runeguard subclass" }));
+    const picker = within(await stop.findByRole("region", { name: "Choose Runeguard subclass" }));
     await user.click(await picker.findByRole("option", { name: /^Stonebound\b/ }));
     await user.click(await picker.findByRole("button", { name: "Select Stonebound" }));
+    await focusOn(user, stop, "Hit points");
     await user.click(stop.getByRole("radio", { name: "Roll" }));
     await user.type(stop.getByRole("spinbutton", { name: "Hit points rolled on a d12" }), "11");
+    await focusOn(user, stop, "This adds");
     await user.click(stop.getByRole("checkbox", { name: /Runic Surge/ }));
     await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
 
     expect(await stop.findByText(/changed elsewhere/i)).toBeVisible();
-    expect(within(stop.getByRole("group", { name: "Subclass" })).getByText("Stonebound")).toBeVisible();
-    expect(stop.getByRole("spinbutton", { name: "Hit points rolled on a d12" })).toHaveValue(11);
+    expect(subclassRow(stop).getByText("Stonebound")).toBeVisible();
     expect(stop.getByRole("checkbox", { name: /Runic Surge/ })).not.toBeChecked();
+    await focusOn(user, stop, "Hit points");
+    expect(stop.getByRole("spinbutton", { name: "Hit points rolled on a d12" })).toHaveValue(11);
 
     await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(2));
@@ -169,7 +183,7 @@ describe("the Level stop takes a level as the dialog did", () => {
     const { recorder } = renderBuild();
     const stop = await openStop(user);
     await user.click(stop.getByRole("button", { name: "Add a class…" }));
-    const picker = within(await screen.findByRole("dialog", { name: "Add a class" }));
+    const picker = within(await stop.findByRole("region", { name: "Add a class" }));
     await user.type(picker.getByRole("combobox", { name: "Search options" }), "Gloomblade");
     await user.click(picker.getByRole("button", { name: "Custom: “Gloomblade”" }));
 
@@ -212,15 +226,21 @@ describe("who may take a level, and when", () => {
     const { unmount } = renderBuild({ sheet: own(runeguardTamsin) });
     expect(screen.queryByRole("button", { name: /Level up/ })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Build" }));
-    expect(await screen.findByRole("navigation", { name: "Build track" })).toHaveTextContent("Levels 1–3 (built before level tracking)");
+    const track = await screen.findByRole("navigation", { name: "Build track" });
+    expect(track).toHaveTextContent("Levels 1–3");
+    expect(track).toHaveTextContent("Built before level tracking");
     expect(screen.queryByRole("form", { name: /^Level / })).not.toBeInTheDocument();
-    expect(screen.getByText("The GM grants level 4.")).toBeVisible();
+    // The next level waits at the end of the track, with what it waits for, and cannot be opened.
+    const last = within(track).getAllByRole("listitem").at(-1)!;
+    expect(last).toHaveTextContent("Level 4");
+    expect(last).toHaveTextContent("The GM grants it");
+    expect(within(last).queryByRole("button")).not.toBeInTheDocument();
     unmount();
 
     renderBuild();
     expect(screen.getByRole("button", { name: "Level up" })).toBeVisible();
     await openStop(user);
-    expect(within(screen.getByRole("navigation", { name: "Build track" })).getByText("Level 4")).toHaveAttribute("aria-current", "step");
+    expect(within(screen.getByRole("navigation", { name: "Build track" })).getByRole("button", { name: "Level 4" })).toHaveAttribute("aria-current", "step");
   });
 
   test("a viewer who cannot edit the build sees no chip and no Confirm", async () => {
@@ -256,6 +276,7 @@ describe("who may take a level, and when", () => {
     const { recorder } = renderBuild({ sheet: own(withGrantedLevel(boundNeris, 7)) }, null);
     const stop = await openStop(user, 7);
     await user.click(stop.getByRole("radio", { name: /Wizard 4 → 5/ }));
+    await focusOn(user, stop, "Hit points");
     expect(within(stop.getByRole("region", { name: "Hit points" })).getByText(/The encounter controls hit points/)).toBeVisible();
     await user.click(stop.getByRole("button", { name: "Confirm Level 7" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
@@ -270,14 +291,14 @@ describe("the subclass decision", () => {
     renderBuild({}, withSubclass(5));
     const stop = await openStop(user);
     await stop.findByRole("region", { name: "What Runeguard adds" });
-    expect(stop.queryByRole("group", { name: "Subclass" })).not.toBeInTheDocument();
+    expect(stop.queryByRole("listitem", { name: /^Subclass/ })).not.toBeInTheDocument();
   });
 
   test("without the class's datum the lowest subclass row decides; Skip for now leaves it out of the save", async () => {
     const user = userEvent.setup();
     const { recorder } = renderBuild({}, withSubclass());
     const stop = await openStop(user);
-    const subclass = within(await stop.findByRole("group", { name: "Subclass" }));
+    const subclass = within(await stop.findByRole("listitem", { name: /^Subclass/ }));
     await user.click(subclass.getByRole("button", { name: "Skip for now" }));
     expect(subclass.getByText("Skipped for now")).toBeVisible();
     await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
@@ -291,15 +312,18 @@ describe("Build's two save models", () => {
     const user = userEvent.setup();
     renderBuild();
     const stop = await openStop(user);
-    const details = within(screen.getByRole("form", { name: "Build" }));
-    await user.click(details.getByRole("button", { name: "Advancement" }));
+    const details = await showDetails(user, "Advancement");
     await user.type(details.getByRole("textbox", { name: "Progression notes" }), "Training soon.");
+    const track = within(screen.getByRole("navigation", { name: "Build track" }));
+    await user.click(track.getByRole("button", { name: "Level 4" }));
     const confirm = stop.getByRole("button", { name: "Confirm Level 4" });
     expect(confirm).toBeDisabled();
     expect(confirm).toHaveAccessibleDescription("Save or discard your changes under Details first.");
 
+    await showDetails(user, "Advancement");
     await user.click(details.getByRole("button", { name: "Save" }));
     expect(await details.findByText("Build saved.")).toBeVisible();
+    await user.click(track.getByRole("button", { name: "Level 4" }));
     expect(stop.getByRole("button", { name: "Confirm Level 4" })).toBeEnabled();
   });
 
@@ -311,8 +335,8 @@ describe("Build's two save models", () => {
     const sheet = own(reprojectSheet(runeguardTamsin, { build: { ...runeguardTamsin.build, levels, originScores, offPath } }));
     const { recorder } = renderBuild({ sheet });
     await user.click(screen.getByRole("button", { name: "Build" }));
-    const details = within(await screen.findByRole("form", { name: "Build" }));
-    await user.click(details.getByRole("button", { name: "Advancement" }));
+    await screen.findByRole("navigation", { name: "Details" });
+    const details = await showDetails(user, "Advancement");
     await user.type(details.getByRole("textbox", { name: "Progression notes" }), "Training soon.");
     await user.click(details.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
@@ -325,22 +349,25 @@ test("a stop's answers survive closing Build; after Confirm the next stop starts
   renderBuild({ sheet: own(withGrantedLevel(runeguardTamsin, 5)) }, withSubclass(4));
   let stop = await openStop(user);
   await user.click(stop.getByRole("button", { name: "Choose…" }));
-  const picker = within(await screen.findByRole("dialog", { name: "Choose Runeguard subclass" }));
+  const picker = within(await stop.findByRole("region", { name: "Choose Runeguard subclass" }));
   await user.click(await picker.findByRole("option", { name: /^Stonebound\b/ }));
   await user.click(await picker.findByRole("button", { name: "Select Stonebound" }));
+  await focusOn(user, stop, "Hit points");
   await user.click(stop.getByRole("radio", { name: "Roll" }));
   await user.type(stop.getByRole("spinbutton", { name: "Hit points rolled on a d12" }), "9");
 
   await user.click(screen.getByRole("button", { name: "Back to sheet" }));
   expect(screen.queryByRole("form", { name: "Level 4" })).not.toBeInTheDocument();
   stop = await openStop(user);
-  expect(within(stop.getByRole("group", { name: "Subclass" })).getByText("Stonebound")).toBeVisible();
+  expect(subclassRow(stop).getByText("Stonebound")).toBeVisible();
+  await focusOn(user, stop, "Hit points");
   expect(stop.getByRole("spinbutton", { name: "Hit points rolled on a d12" })).toHaveValue(9);
 
   await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
   await screen.findByRole("form", { name: "Level 5" });
   await user.click(screen.getByRole("button", { name: "Back to sheet" }));
   stop = await openStop(user, 5);
+  await focusOn(user, stop, "Hit points");
   expect(stop.getByRole("radio", { name: /^Average/ })).toBeChecked();
   expect(stop.queryByRole("spinbutton")).not.toBeInTheDocument();
 });
@@ -368,43 +395,55 @@ describe("Origin on the track", () => {
   });
 });
 
-describe("Details below the stops", () => {
-  test("starts collapsed to its headings; a heading opens and closes its section", async () => {
+describe("Details under the track", () => {
+  test("its sections are entries; choosing one shows it in place of the stop, and a stop on the track brings the stop back", async () => {
     const user = userEvent.setup();
     renderBuild();
-    await openStop(user);
-    const details = within(screen.getByRole("form", { name: "Build" }));
-    const basics = details.getByRole("button", { name: "Basics" });
-    expect(basics).toHaveAttribute("aria-expanded", "false");
-    expect(details.queryByLabelText("Maximum HP")).not.toBeInTheDocument();
-    // Details' own header stays visible while collapsed.
-    expect(details.getByRole("button", { name: "Close" })).toBeVisible();
-    await user.click(basics);
-    expect(basics).toHaveAttribute("aria-expanded", "true");
+    const stop = await openStop(user);
+    expect(screen.queryByRole("form", { name: "Build" })).not.toBeInTheDocument();
+    const nav = within(screen.getByRole("navigation", { name: "Details" }));
+    expect(nav.getAllByRole("button").map(button => button.textContent)).toEqual(
+      ["Classes", "Advancement", "Basics", "Senses and defenses", "Training and languages", "Overrides"],
+    );
+    // Details has no Origins or Ability scores: the Origin stop owns them.
+    expect(nav.queryByRole("button", { name: /Origin|Ability/ })).not.toBeInTheDocument();
+
+    const details = await showDetails(user, "Basics");
+    expect(nav.getByRole("button", { name: "Basics" })).toHaveAttribute("aria-current", "true");
     expect(details.getByLabelText("Maximum HP")).toBeVisible();
-    await user.click(basics);
-    expect(details.queryByLabelText("Maximum HP")).not.toBeInTheDocument();
+    expect(details.queryByRole("textbox", { name: "Progression notes" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("form", { name: "Level 4" })).not.toBeInTheDocument();
+    // The bar shows the character as it is while no stop is open.
+    expect(screen.getByLabelText("Now")).toHaveTextContent("Level3");
+
+    await user.click(within(screen.getByRole("navigation", { name: "Build track" })).getByRole("button", { name: "Level 4" }));
+    expect(stop.getByRole("button", { name: "Confirm Level 4" })).toBeVisible();
+    expect(screen.queryByRole("form", { name: "Build" })).not.toBeInTheDocument();
   });
 
-  test("a section holding an unsaved change stays open", async () => {
+  test("editing a field marks its entry; Save sends one request with the whole draft and clears the mark", async () => {
     const user = userEvent.setup();
-    renderBuild();
+    const { recorder } = renderBuild();
     await openStop(user);
-    const details = within(screen.getByRole("form", { name: "Build" }));
-    const advancement = details.getByRole("button", { name: "Advancement" });
-    await user.click(advancement);
+    const details = await showDetails(user, "Advancement");
+    const nav = within(screen.getByRole("navigation", { name: "Details" }));
     await user.type(details.getByRole("textbox", { name: "Progression notes" }), "Soon.");
-    await user.click(advancement);
-    expect(advancement).toHaveAttribute("aria-expanded", "true");
-    expect(details.getByRole("textbox", { name: "Progression notes" })).toHaveValue("Soon.");
+    expect(nav.getByRole("button", { name: "Advancement" })).toHaveAccessibleDescription("Unsaved changes or a problem to fix");
+    expect(nav.getByRole("button", { name: "Basics" })).not.toHaveAccessibleDescription();
+    // Another section is one draft with it: the change waits there and is saved with it.
+    await showDetails(user, "Basics");
+    expect(details.getByText("Unsaved changes in Advancement.")).toBeVisible();
+    await user.click(details.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].build.progressionNotes).toBe("Soon.");
+    await waitFor(() => expect(nav.getByRole("button", { name: "Advancement" })).not.toHaveAccessibleDescription());
   });
 
   test("Back to sheet with unsaved Details asks beside it, and Keep editing returns focus there", async () => {
     const user = userEvent.setup();
     renderBuild();
     await openStop(user);
-    const details = within(screen.getByRole("form", { name: "Build" }));
-    await user.click(details.getByRole("button", { name: "Advancement" }));
+    const details = await showDetails(user, "Advancement");
     await user.type(details.getByRole("textbox", { name: "Progression notes" }), "Soon.");
 
     const back = screen.getByRole("button", { name: "Back to sheet" });
@@ -417,7 +456,7 @@ describe("Details below the stops", () => {
     expect(back).toHaveFocus();
     expect(details.getByRole("textbox", { name: "Progression notes" })).toHaveValue("Soon.");
 
-    // Details' own Cancel still asks in Details' header.
+    // Details' own Cancel asks above its foot bar.
     await user.click(details.getByRole("button", { name: "Cancel" }));
     expect(details.getByRole("group", { name: "Discard unsaved build changes?" })).toBeVisible();
     await user.keyboard("{Escape}");
@@ -429,8 +468,7 @@ describe("Details below the stops", () => {
     const leaveGuard = createRef<LeaveGuard | null>();
     renderBuild({}, runeguardCatalog(), leaveGuard);
     await openStop(user);
-    const details = within(screen.getByRole("form", { name: "Build" }));
-    await user.click(details.getByRole("button", { name: "Advancement" }));
+    const details = await showDetails(user, "Advancement");
     await user.type(details.getByRole("textbox", { name: "Progression notes" }), "Soon.");
 
     const onLeave = vi.fn();
@@ -440,5 +478,48 @@ describe("Details below the stops", () => {
     await user.click(within(prompt).getByRole("button", { name: "Discard changes" }));
     expect(onLeave).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("form", { name: "Build" })).not.toBeInTheDocument();
+  });
+});
+
+describe("Build is a mode of the sheet", () => {
+  test("the sheet's header stays with Back to sheet; the bar says what the open Level stop changes", async () => {
+    const user = userEvent.setup();
+    renderBuild();
+    await openStop(user);
+    expect(screen.getByRole("heading", { level: 2, name: "Tamsin Reed" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Back to sheet" })).toBeVisible();
+    const bar = screen.getByLabelText("After this stop");
+    expect(within(bar).getByText("Level").nextElementSibling).toHaveTextContent("3 → 4");
+    expect(within(bar).getByText("Max HP").nextElementSibling).toHaveTextContent("7 → 15");
+  });
+
+  test("Choose… on the subclass row draws the picker in the workspace with focus in its search; picking returns focus to the row", async () => {
+    const user = userEvent.setup();
+    renderBuild({}, withSubclass(4));
+    const stop = await openStop(user);
+    // The subclass is the stop's first open decision, so it is in focus.
+    const row = stop.getByRole("button", { name: /^Subclass/ });
+    expect(row).toHaveAttribute("aria-current", "true");
+    await user.click(subclassRow(stop).getByRole("button", { name: "Choose…" }));
+    const workspace = stop.getByRole("region", { name: /^Subclass/ });
+    const picker = within(within(workspace).getByRole("region", { name: "Choose Runeguard subclass" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(picker.getByRole("combobox", { name: "Search options" })).toHaveFocus();
+    await user.click(await picker.findByRole("option", { name: /^Stonebound\b/ }));
+    await user.click(await picker.findByRole("button", { name: "Select Stonebound" }));
+    await waitFor(() => expect(row).toHaveFocus());
+    expect(subclassRow(stop).getByText("Stonebound")).toBeVisible();
+  });
+
+  test("Enter in a field of the picker in the workspace does not confirm the stop", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderBuild({}, withSubclass(4));
+    const stop = await openStop(user);
+    await user.click(subclassRow(stop).getByRole("button", { name: "Choose…" }));
+    const picker = within(stop.getByRole("region", { name: "Choose Runeguard subclass" }));
+    await user.type(picker.getByRole("textbox", { name: "Source" }), "PHB{Enter}");
+    expect(picker.getByRole("textbox", { name: "Source" })).toHaveValue("PHB");
+    expect(stop.getByRole("button", { name: "Confirm Level 4" })).toBeEnabled();
+    expect(recorder.saves).toHaveLength(0);
   });
 });

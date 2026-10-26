@@ -65,6 +65,15 @@
   min-width: 0;
 }
 
+/* The name with chips after it (the Build view's header). */
+.nameRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px var(--spacing-sm);
+  min-width: 0;
+}
+
 .portrait {
   display: inline-flex;
   flex: none;

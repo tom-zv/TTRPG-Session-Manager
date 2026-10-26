@@ -380,7 +380,8 @@ describe("leaving a build editor with unsaved changes", () => {
     await go(bramUrl);
     await waitFor(() => expect(currentUrl()).toBe(url));
     expect(question()).not.toBeInTheDocument();
-    expect(editor()).toBeInTheDocument();
+    // Build stays open on the stop (Details shows only once one of its sections is chosen).
+    expect(screen.getByRole("form", { name: "Level 7" })).toBeInTheDocument();
 
     // The link's entry was stepped back off, so once the save is done Back reaches the bare section.
     await act(async () => saved.resolve());

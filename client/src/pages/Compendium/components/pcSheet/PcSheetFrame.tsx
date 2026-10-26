@@ -201,6 +201,31 @@ function IdentityLine({ sheet }: { sheet: PcSheet }) {
   );
 }
 
+/**
+ * The full sheet's header bar: portrait, name and identity line, then the host's actions on the right.
+ * The Build view draws it too, so the character stays in sight there (`nameAside` holds its chips).
+ */
+export function SheetHeaderBar({ nameAside, actions, children }: { nameAside?: ReactNode; actions?: ReactNode; children?: ReactNode }) {
+  const { sheet } = usePcSheetAdapter();
+  const { entity } = sheet;
+  const name = <h2 className={styles.name}>{entity.name}</h2>;
+  return (
+    <header className={styles.header}>
+      <div className={styles.headerBar}>
+        <div className={styles.hero}>
+          <Portrait name={entity.name} imageUrl={entity.imageUrl} size="brief" />
+          <div className={styles.heroText}>
+            {nameAside ? <div className={styles.nameRow}>{name}{nameAside}</div> : name}
+            <IdentityLine sheet={sheet} />
+          </div>
+        </div>
+        <div className={styles.headerActions}>{actions}</div>
+      </div>
+      {children}
+    </header>
+  );
+}
+
 function FullHeader({ headerAction, liveEncounterName }: Pick<PcSheetFrameProps, "headerAction" | "liveEncounterName">) {
   const { sheet, context } = usePcSheetAdapter();
   const [rest, setRest] = useState<"short" | "long" | null>(null);
@@ -213,34 +238,25 @@ function FullHeader({ headerAction, liveEncounterName }: Pick<PcSheetFrameProps,
   const restReason = bound
     ? `Rests are unavailable while the encounter controls hit points (${binding}).`
     : !canRest ? "You cannot record rests for this character." : undefined;
-  const { entity } = sheet;
 
   return (
-    <header className={styles.header}>
-      <div className={styles.headerBar}>
-        <div className={styles.hero}>
-          <Portrait name={entity.name} imageUrl={entity.imageUrl} size="brief" />
-          <div className={styles.heroText}>
-            <h2 className={styles.name}>{entity.name}</h2>
-            <IdentityLine sheet={sheet} />
-          </div>
+    <SheetHeaderBar
+      actions={<>
+        {binding && <Badge tone="warning">{binding}</Badge>}
+        <div className={styles.rests}>
+          <Button ref={shortRef} size="sm" variant="ghost" icon={<LuCoffee aria-hidden="true" />} disabled={!canRest} aria-describedby={restReason ? reasonId : undefined} onClick={() => setRest("short")}>
+            Short rest
+          </Button>
+          <Button ref={longRef} size="sm" variant="ghost" icon={<GiCampfire aria-hidden="true" />} disabled={!canRest} aria-describedby={restReason ? reasonId : undefined} onClick={() => setRest("long")}>
+            Long rest
+          </Button>
         </div>
-        <div className={styles.headerActions}>
-          {binding && <Badge tone="warning">{binding}</Badge>}
-          <div className={styles.rests}>
-            <Button ref={shortRef} size="sm" variant="ghost" icon={<LuCoffee aria-hidden="true" />} disabled={!canRest} aria-describedby={restReason ? reasonId : undefined} onClick={() => setRest("short")}>
-              Short rest
-            </Button>
-            <Button ref={longRef} size="sm" variant="ghost" icon={<GiCampfire aria-hidden="true" />} disabled={!canRest} aria-describedby={restReason ? reasonId : undefined} onClick={() => setRest("long")}>
-              Long rest
-            </Button>
-          </div>
-          {headerAction}
-        </div>
-      </div>
+        {headerAction}
+      </>}
+    >
       {restReason && <p id={reasonId} className={styles.reason}>{restReason}</p>}
       <RestDialog kind={rest} onClose={() => setRest(null)} returnFocusRef={rest === "long" ? longRef : shortRef} />
-    </header>
+    </SheetHeaderBar>
   );
 }
 
@@ -322,11 +338,15 @@ export function PcSheetFrame({
   const frameState = useFrameState();
   const [disclosures, setDisclosures] = useState<PlayDisclosures>({ skills: false, features: false });
 
+  const announceTimer = useRef<number | undefined>(undefined);
   const announce = useCallback((message: string) => {
     // Clearing first makes a repeated message announce again.
     setAnnouncement("");
-    window.setTimeout(() => setAnnouncement(message), 50);
+    window.clearTimeout(announceTimer.current);
+    announceTimer.current = window.setTimeout(() => setAnnouncement(message), 50);
   }, []);
+  // A frame that unmounts within the delay must not set state afterwards.
+  useEffect(() => () => window.clearTimeout(announceTimer.current), []);
   const status = useMemo<PcSheetStatus>(() => ({ announce, unavailable: () => setUnavailable(true) }), [announce]);
 
   if (isUnavailable) {

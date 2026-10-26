@@ -41,18 +41,25 @@ function renderLevelOne(sheet: PcSheet) {
 
 type User = ReturnType<typeof userEvent.setup>;
 
-/** The chip opens Build on Level 1, whose first decision is the class; picks Runeguard there. */
+/**
+ * The chip, which asks for a class on a character without one, opens Build on Level 1, whose first
+ * decision is the class; picks Runeguard there, in the class's workspace.
+ */
 async function pickRuneguard(user: User) {
-  await user.click(screen.getByRole("button", { name: "Level up" }));
+  expect(screen.queryByRole("button", { name: "Level up" })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Choose a class" }));
   const stop = within(await screen.findByRole("form", { name: "Level 1" }));
   expect(stop.getByRole("group", { name: "Class" })).toBeVisible();
   await user.click(stop.getByRole("button", { name: "Choose a class…" }));
-  const picker = within(await screen.findByRole("dialog", { name: "Choose a class" }));
+  const picker = within(await stop.findByRole("region", { name: "Choose a class" }));
   await user.click(await picker.findByRole("option", { name: /^Runeguard\b/ }));
   await user.click(await picker.findByRole("button", { name: "Select Runeguard" }));
-  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Choose a class" })).not.toBeInTheDocument());
-  return within(screen.getByRole("form", { name: "Level 1" }));
+  await waitFor(() => expect(stop.queryByRole("region", { name: "Choose a class" })).not.toBeInTheDocument());
+  return stop;
 }
+type Stop = Awaited<ReturnType<typeof pickRuneguard>>;
+/** Brings a decision of the stop into focus: its editor is drawn in the workspace. */
+const focusOn = (user: User, stop: Stop, name: string) => user.click(stop.getByRole("button", { name }));
 
 describe("a character without a class takes Level 1 in Build", () => {
   test("Runeguard picked on an empty build: one save with the class at level 1, its record at the class maximum, and the maximum set", async () => {
@@ -60,8 +67,10 @@ describe("a character without a class takes Level 1 in Build", () => {
     const { recorder } = renderLevelOne(classless(10));
     const stop = await pickRuneguard(user);
 
-    expect(stop.getByText("Runeguard 1")).toBeVisible();
+    expect(stop.getByRole("radio", { name: "Runeguard 1" })).toBeChecked();
+    await focusOn(user, stop, "This adds");
     expect(within(stop.getByRole("region", { name: "What Runeguard adds" })).getByRole("checkbox", { name: /Rune Sight/ })).toBeChecked();
+    await focusOn(user, stop, "Hit points");
     // The stored maximum is the creation default, so the class maximum is preselected: d12 + 2, not 10 + 14.
     expect(stop.getByRole("radio", { name: "Class maximum (14)" })).toBeChecked();
     expect(stop.getByRole("radio", { name: "Keep the current maximum (10)" })).not.toBeChecked();
@@ -90,6 +99,7 @@ describe("a character without a class takes Level 1 in Build", () => {
     const user = userEvent.setup();
     const { recorder } = renderLevelOne(classless(31));
     const stop = await pickRuneguard(user);
+    await focusOn(user, stop, "Hit points");
 
     expect(stop.getByRole("radio", { name: "Keep the current maximum (31)" })).toBeChecked();
     expect(stop.getByText("Maximum HP stays 31.")).toBeVisible();
@@ -104,6 +114,7 @@ describe("a character without a class takes Level 1 in Build", () => {
     const user = userEvent.setup();
     const { recorder } = renderLevelOne(classless(31));
     const stop = await pickRuneguard(user);
+    await focusOn(user, stop, "Hit points");
 
     await user.click(stop.getByRole("radio", { name: "Class maximum (14)" }));
     await user.click(stop.getByRole("button", { name: "Confirm Level 1" }));
@@ -119,10 +130,11 @@ describe("a character without a class takes Level 1 in Build", () => {
     const stop = within(await screen.findByRole("form", { name: "Level 1" }));
     // Opened from the sheet (not right after creation), the stop waits with its class decision closed.
     expect(screen.queryByRole("dialog", { name: "Choose a class" })).not.toBeInTheDocument();
+    expect(stop.queryByRole("region", { name: "Choose a class" })).not.toBeInTheDocument();
     expect(stop.getByRole("button", { name: "Confirm Level 1" })).toBeDisabled();
 
     await user.click(screen.getByRole("button", { name: "Back to sheet" }));
-    await user.click(screen.getByRole("button", { name: "Level up" }));
+    await user.click(screen.getByRole("button", { name: "Choose a class" }));
     expect(within(await screen.findByRole("form", { name: "Level 1" })).getByRole("button", { name: "Choose a class…" })).toBeVisible();
     expect(recorder.saves).toEqual([]);
   });

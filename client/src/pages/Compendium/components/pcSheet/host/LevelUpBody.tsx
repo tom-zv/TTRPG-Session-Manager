@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useContext, useEffect, useId, useState, type ReactNode } from "react";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild, PcBuildSave, PcClass, PcClassId, PcLevelRecord, PcOrigin } from "shared/DTO/pcSheets/types.js";
 import { PC_HIT_DICE } from "shared/domain/encounters/dnd5e/pcClassRules.js";
@@ -20,6 +20,7 @@ import { catalogOrigin, newLocalId } from "../features/buildChanges.js";
 import { PcOptionPicker } from "../features/PcOptionPicker.js";
 import { useAcquirePreview } from "../features/useAcquirePreview.js";
 import { useCommand } from "../useCommand.js";
+import { BuildLayoutContext, StopShell, useDecisionFocus, useStopEffects, type StopDecision } from "../build/BuildShell.js";
 import styles from "./LevelUp.module.css";
 
 /** Every decision of one level-up, in one object, so a host can keep it across a conflict or a step change. */
@@ -104,6 +105,9 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
   const id = useId();
   const [picker, setPicker] = useState<"class" | "subclass" | null>(() =>
     startWithClassPicker && catalog && !state.newClass ? "class" : null);
+  // At the wide layout a chooser is drawn in the workspace of its decision; otherwise it is the modal.
+  const inPlace = useContext(BuildLayoutContext) === "wide";
+  const focus = useDecisionFocus(picker === "class" ? "class" : undefined);
   const [refused, setRefused] = useState<{ lines: Record<string, string>; other: string[] }>({ lines: {}, other: [] });
   const [issues, setIssues] = useState<string[]>([]);
   const set = (patch: Partial<LevelUpState>) => onState({ ...state, ...patch });
@@ -158,6 +162,11 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
   const movedOn = total > state.startLevel;
   const newLevel = total + 1;
   const conText = `${conAfter >= 0 ? "+" : "−"} ${Math.abs(conAfter)} CON`;
+  const maximumChanges = !bound && newMaximum !== undefined && !keepMaximum && newMaximum !== sheet.entity.hp;
+  useStopEffects([
+    { label: "Level", ...(firstLevel ? {} : { was: String(total) }), now: String(newLevel) },
+    maximumChanges ? { label: "Max HP", was: String(sheet.entity.hp), now: String(newMaximum) } : { label: "Max HP", now: String(sheet.entity.hp) },
+  ]);
 
   const submit = async () => {
     if (!ready || preview.loading || command.locked || blocked) return;
@@ -195,233 +204,295 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
 
   const pickClass = (option: PcCatalogOptionDetail) => {
     set({ newClass: { id: newLocalId("class") as PcClassId, origin: catalogOrigin(option), hitDie: option.metadata.hitDie?.faces }, classId: undefined, subclass: undefined, skipSubclass: undefined });
+    closePicker();
+  };
+  /** Opens a chooser from its decision, which comes into focus. */
+  const openPicker = (kind: "class" | "subclass") => {
+    focus.set(kind);
+    setPicker(kind);
+  };
+  /** Closes the chooser; drawn in place, it returns focus to its decision's row. */
+  const closePicker = () => {
+    if (picker && inPlace) focus.returnTo(picker);
     setPicker(null);
   };
 
-  return (
-    <form
-      noValidate
-      className={styles.body}
-      aria-label={`Level ${newLevel}`}
-      onSubmit={event => {
-        event.preventDefault();
-        void submit();
+  const chooser = (
+    <PcOptionPicker
+      isOpen={picker !== null}
+      presentation={inPlace ? "inline" : "modal"}
+      title={picker === "subclass" ? `Choose ${chosen?.origin.name ?? ""} subclass` : firstLevel ? "Choose a class" : "Add a class"}
+      filter={picker === "subclass" ? { kind: "subclass", parentId: chosen?.origin.catalogId } : { kind: "class" }}
+      onClose={closePicker}
+      onPick={option => {
+        if (picker === "subclass") {
+          set({ subclass: catalogOrigin(option), skipSubclass: undefined });
+          closePicker();
+        } else pickClass(option);
       }}
-    >
-      <fieldset className={styles.classes}>
-        <legend className={styles.heading}>{firstLevel ? "Class" : "Class gaining the level"}</legend>
-        {previous.classes.map(entry => (
-          <label key={entry.id} className={styles.choice}>
-            <input
-              type="radio"
-              name={`${id}-class`}
-              checked={!state.newClass && state.classId === entry.id}
-              disabled={entry.level >= PC_LIMITS.level}
-              onChange={() => set({ classId: entry.id, newClass: undefined, subclass: undefined, skipSubclass: undefined })}
-            />
-            <span>{entry.origin.name} {entry.level} → {entry.level + 1}</span>
-          </label>
-        ))}
-        {state.newClass ? (
-          <div className={styles.newClass}>
-            <label className={styles.choice}>
-              <input type="radio" name={`${id}-class`} checked readOnly />
-              <span>{state.newClass.origin.name} 1{firstLevel ? "" : " (new class)"}</span>
-            </label>
-            {state.newClass.origin.catalogId === undefined || !state.newClass.hitDie ? (
-              <label className={styles.inline}>
-                <span>Hit Die</span>
-                <select
-                  value={state.newClass.hitDie ?? ""}
-                  aria-invalid={state.newClass.hitDie === undefined || undefined}
-                  onChange={event => set({ newClass: { ...state.newClass!, hitDie: Number(event.target.value) as PcClass["hitDie"] } })}
-                >
-                  {state.newClass.hitDie === undefined && <option value="" disabled>Choose…</option>}
-                  {PC_HIT_DICE.map(value => <option key={value} value={value}>d{value}</option>)}
-                </select>
-              </label>
-            ) : <span className={styles.muted}>Hit Die d{state.newClass.hitDie}</span>}
-            <Button size="sm" variant="ghost" onClick={() => set({ newClass: undefined })}>Remove</Button>
-          </div>
-        ) : catalog && (
-          <Button size="sm" variant={firstLevel ? "primary" : "secondary"} className={styles.pick} onClick={() => setPicker("class")}>
-            {firstLevel ? "Choose a class…" : "Add a class…"}
-          </Button>
-        )}
-      </fieldset>
+      onCustom={name => {
+        if (picker === "subclass") set({ subclass: { name }, skipSubclass: undefined });
+        else set({ newClass: { id: newLocalId("class") as PcClassId, origin: { name } }, classId: undefined, subclass: undefined });
+        closePicker();
+      }}
+    />
+  );
+  const inWorkspace = (kind: "class" | "subclass") => inPlace && picker === kind ? chooser : null;
 
-      {offersSubclass && (
-        <div className={styles.subclass} role="group" aria-label="Subclass">
-          <span className={styles.heading}>Subclass</span>
-          <span>{state.subclass?.name ?? (state.skipSubclass ? "Skipped for now" : "None chosen")}</span>
-          {catalog && <Button size="sm" variant="secondary" onClick={() => setPicker("subclass")}>{state.subclass ? "Change…" : "Choose…"}</Button>}
-          {state.subclass && <Button size="sm" variant="ghost" onClick={() => set({ subclass: undefined })}>Clear</Button>}
-          {!state.subclass && !state.skipSubclass && <Button size="sm" variant="ghost" onClick={() => set({ skipSubclass: true })}>Skip for now</Button>}
-        </div>
-      )}
-
-      {ready && (
-        <section className={styles.section} aria-label="This adds">
-          <h3 className={styles.heading}>This adds</h3>
-          {lost.map(rule => (
-            <label key={rule.label} className={styles.lost}>
+  const classAnswer = state.newClass ? `${state.newClass.origin.name} 1${firstLevel ? "" : " (new class)"}`
+    : chosen ? `${chosen.origin.name} ${chosen.level} → ${chosen.level + 1}` : "Not chosen yet";
+  const decisions: StopDecision[] = [{
+    key: "class",
+    label: firstLevel ? "Class" : "Class for this level",
+    state: ready ? "done" : "open",
+    answer: classAnswer,
+    actions: !state.newClass && catalog ? (
+      <Button size="sm" variant={firstLevel ? "primary" : "secondary"} onClick={() => openPicker("class")}>
+        {firstLevel ? "Choose a class…" : "Add a class…"}
+      </Button>
+    ) : undefined,
+    workspace: (
+      <>
+        <fieldset className={styles.classes}>
+          <legend className={styles.heading}>{firstLevel ? "Class" : "Class gaining the level"}</legend>
+          {previous.classes.map(entry => (
+            <label key={entry.id} className={styles.choice}>
               <input
-                type="checkbox"
-                checked={state.answers.ticks[`keep:${rule.label}`] ?? false}
-                onChange={event => set({ answers: { ...state.answers, ticks: { ...state.answers.ticks, [`keep:${rule.label}`]: event.target.checked } } })}
+                type="radio"
+                name={`${id}-class`}
+                checked={!state.newClass && state.classId === entry.id}
+                disabled={entry.level >= PC_LIMITS.level}
+                onChange={() => set({ classId: entry.id, newClass: undefined, subclass: undefined, skipSubclass: undefined })}
               />
-              <span>
-                {rule.label} came from the class's name and the Compendium's rules do not include it, so it goes.
-                Tick to keep it as your own {rule.poolId ? "counter" : "setting"}.
-              </span>
+              <span>{entry.origin.name} {entry.level} → {entry.level + 1}</span>
             </label>
           ))}
-          {catalog
-            ? <AcquirePlanList preview={preview} answers={state.answers} onAnswers={answers => set({ answers })} refused={refused.lines} disabled={command.locked} />
-            : <p className={styles.muted}>The Compendium is not available here, so nothing is added but the level.</p>}
-        </section>
-      )}
+          {state.newClass ? (
+            <div className={styles.newClass}>
+              <label className={styles.choice}>
+                <input type="radio" name={`${id}-class`} checked readOnly />
+                <span>{state.newClass.origin.name} 1{firstLevel ? "" : " (new class)"}</span>
+              </label>
+              {state.newClass.origin.catalogId === undefined || !state.newClass.hitDie ? (
+                <label className={styles.inline}>
+                  <span>Hit Die</span>
+                  <select
+                    value={state.newClass.hitDie ?? ""}
+                    aria-invalid={state.newClass.hitDie === undefined || undefined}
+                    onChange={event => set({ newClass: { ...state.newClass!, hitDie: Number(event.target.value) as PcClass["hitDie"] } })}
+                  >
+                    {state.newClass.hitDie === undefined && <option value="" disabled>Choose…</option>}
+                    {PC_HIT_DICE.map(value => <option key={value} value={value}>d{value}</option>)}
+                  </select>
+                </label>
+              ) : <span className={styles.muted}>Hit Die d{state.newClass.hitDie}</span>}
+              <Button size="sm" variant="ghost" onClick={() => set({ newClass: undefined })}>Remove</Button>
+            </div>
+          ) : previous.classes.length === 0 && !picker && (
+            <p className={styles.muted}>Choose the class this character starts in.</p>
+          )}
+        </fieldset>
+        {inWorkspace("class")}
+      </>
+    ),
+  }];
 
-      {ready && openChoices.length > 0 && (
-        <section className={styles.section} aria-label="Choices at this level">
-          <h3 className={styles.heading}>Choices at this level</h3>
-          <ul className={styles.decisions}>
-            {openChoices.map(({ node, choice }) => {
-              const draft = node.drafts[choice.key];
-              const given = answered(draft);
-              return (
-                <li key={`${node.id}|${choice.key}`} className={styles.decision}>
-                  <span>{node.option.name}: {choice.label}</span>
-                  <span className={styles.muted}>{node.errors[choice.key] ? "Half answered" : given ? "Answered" : "Skipped for now"}</span>
-                  {given && (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      aria-label={`Skip ${choice.label} for now`}
-                      onClick={() => set({ answers: { ...state.answers, choices: {
-                        ...state.answers.choices, [node.id]: { ...state.answers.choices[node.id], [choice.key]: { picks: [], dirty: true } },
-                      } } })}
-                    >Skip for now</Button>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-      )}
+  if (offersSubclass) decisions.push({
+    key: "subclass",
+    label: chosen ? `Subclass · arrives at ${chosen.origin.name} ${chosen.level + 1}` : "Subclass",
+    state: state.subclass ? "done" : state.skipSubclass ? "skipped" : "open",
+    answer: state.subclass?.name ?? (state.skipSubclass ? "Skipped for now" : "None chosen"),
+    actions: (
+      <>
+        {catalog && <Button size="sm" variant="secondary" onClick={() => openPicker("subclass")}>{state.subclass ? "Change…" : "Choose…"}</Button>}
+        {state.subclass && <Button size="sm" variant="ghost" onClick={() => set({ subclass: undefined })}>Clear</Button>}
+        {!state.subclass && !state.skipSubclass && <Button size="sm" variant="ghost" onClick={() => set({ skipSubclass: true })}>Skip for now</Button>}
+      </>
+    ),
+    workspace: inWorkspace("subclass") ?? (
+      <p className={styles.muted}>
+        {state.subclass ? `${state.subclass.name} is chosen; what it adds is under This adds.`
+          : state.skipSubclass ? "The subclass stays open: choose it at a later level."
+            : catalog ? "Choose a subclass, or skip it for now." : "The Compendium is not available here, so the subclass cannot be chosen."}
+      </p>
+    ),
+  });
 
-      {ready && (
-        <section className={styles.section} aria-label="Hit points">
-          <h3 className={styles.heading}>Hit points</h3>
-          {bound ? (
-            <p className={styles.muted}>The encounter controls hit points. Change maximum HP on the encounter board.</p>
-          ) : firstLevel ? (
-            <>
-              <div className={styles.hpRow}>
-                <label className={styles.choice}>
-                  <input type="radio" name={`${id}-hp`} checked={!keepMaximum}
-                    onChange={() => set({ hitPoints: { method: "max", value: "" } })} />
-                  <span>Class maximum{faces ? ` (${Math.max(1, faces + conAfter)})` : ""}</span>
-                </label>
-                <label className={styles.choice}>
-                  <input type="radio" name={`${id}-hp`} checked={keepMaximum}
-                    onChange={() => set({ hitPoints: { method: "keep", value: "" } })} />
-                  <span>Keep the current maximum ({sheet.entity.hp})</span>
-                </label>
-              </div>
-              <p className={styles.muted} aria-live="polite">
-                {keepMaximum ? `Maximum HP stays ${sheet.entity.hp}.`
-                  : newMaximum === undefined ? "Maximum HP is set once the class has a Hit Die."
-                    : `Maximum HP ${sheet.entity.hp} → ${newMaximum} (d${faces} maximum ${rolled} ${conText}).`}
-              </p>
-            </>
-          ) : (
-            <>
-              <div className={styles.hpRow}>
-                <label className={styles.choice}>
-                  <input type="radio" name={`${id}-hp`} checked={state.hitPoints.method === "average"}
-                    onChange={() => set({ hitPoints: { method: "average", value: "" } })} />
-                  <span>Average{faces ? ` (${average(faces)})` : ""}</span>
-                </label>
-                <label className={styles.choice}>
-                  <input type="radio" name={`${id}-hp`} checked={state.hitPoints.method !== "average"}
-                    onChange={() => set({ hitPoints: { method: "manual", value: state.hitPoints.value } })} />
-                  <span>Roll</span>
-                </label>
-                {state.hitPoints.method !== "average" && (
-                  <>
-                    <input
-                      className={styles.number}
-                      type="number"
-                      inputMode="numeric"
-                      min={1}
-                      max={faces}
-                      aria-label={faces ? `Hit points rolled on a d${faces}` : "Hit points rolled"}
-                      value={state.hitPoints.value}
-                      onChange={event => set({ hitPoints: { method: "manual", value: event.target.value } })}
-                    />
-                    {faces && (
-                      <Button size="sm" onClick={() => set({ hitPoints: {
-                        method: "roll", value: String(adapter.rollDie?.(faces) ?? 1 + Math.floor(Math.random() * faces)),
-                      } })}>Roll d{faces}</Button>
+  const unanswered = openChoices.filter(({ node, choice }) => !answered(node.drafts[choice.key]) || node.errors[choice.key]).length;
+  const addedNames = [...new Set(preview.nodes.map(node => node.option.name))];
+  if (ready) decisions.push({
+    key: "adds",
+    label: "This adds",
+    state: unanswered > 0 ? "open" : "done",
+    answer: preview.loading ? "Reading the Compendium…" : addedNames.length > 0 ? addedNames.join(", ") : "Nothing but the level",
+    note: openChoices.length > 0 ? `${openChoices.length - unanswered} of ${openChoices.length} choices answered` : undefined,
+    workspace: (
+      <>
+        {lost.map(rule => (
+          <label key={rule.label} className={styles.lost}>
+            <input
+              type="checkbox"
+              checked={state.answers.ticks[`keep:${rule.label}`] ?? false}
+              onChange={event => set({ answers: { ...state.answers, ticks: { ...state.answers.ticks, [`keep:${rule.label}`]: event.target.checked } } })}
+            />
+            <span>
+              {rule.label} came from the class's name and the Compendium's rules do not include it, so it goes.
+              Tick to keep it as your own {rule.poolId ? "counter" : "setting"}.
+            </span>
+          </label>
+        ))}
+        {catalog
+          ? <AcquirePlanList preview={preview} answers={state.answers} onAnswers={answers => set({ answers })} refused={refused.lines} disabled={command.locked} />
+          : <p className={styles.muted}>The Compendium is not available here, so nothing is added but the level.</p>}
+        {openChoices.length > 0 && (
+          <section className={styles.section} aria-label="Choices at this level">
+            <h4 className={styles.heading}>Choices at this level</h4>
+            <ul className={styles.decisions}>
+              {openChoices.map(({ node, choice }) => {
+                const draft = node.drafts[choice.key];
+                const given = answered(draft);
+                return (
+                  <li key={`${node.id}|${choice.key}`} className={styles.decision}>
+                    <span>{node.option.name}: {choice.label}</span>
+                    <span className={styles.muted}>{node.errors[choice.key] ? "Half answered" : given ? "Answered" : "Skipped for now"}</span>
+                    {given && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        aria-label={`Skip ${choice.label} for now`}
+                        onClick={() => set({ answers: { ...state.answers, choices: {
+                          ...state.answers.choices, [node.id]: { ...state.answers.choices[node.id], [choice.key]: { picks: [], dirty: true } },
+                        } } })}
+                      >Skip for now</Button>
                     )}
-                  </>
-                )}
-              </div>
-              <p className={styles.muted} aria-live="polite">
-                {gained === undefined ? "Maximum HP stays until the roll is entered."
-                  : `Maximum HP ${sheet.entity.hp} → ${newMaximum}`
-                    + ` (${rolled} ${conText}`
-                    + `${conAfter !== conBefore ? `, ${conAfter > conBefore ? "+" : "−"}${Math.abs(conAfter - conBefore) * level} for earlier levels` : ""}).`}
-              </p>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        )}
+      </>
+    ),
+  });
+
+  let hpAnswer: ReactNode;
+  if (bound) hpAnswer = "The encounter controls hit points";
+  else if (keepMaximum) hpAnswer = `Max HP stays ${sheet.entity.hp}`;
+  else if (newMaximum === undefined) hpAnswer = firstLevel ? "Once the class has a Hit Die" : "Enter the roll";
+  else hpAnswer = `${firstLevel ? "" : `+${newMaximum - sheet.entity.hp} · `}Max HP ${sheet.entity.hp} → ${newMaximum}`;
+  if (ready) decisions.push({
+    key: "hp",
+    label: "Hit points",
+    state: bound || keepMaximum || newMaximum !== undefined ? "done" : "open",
+    answer: hpAnswer,
+    workspace: bound ? (
+      <p className={styles.muted}>The encounter controls hit points. Change maximum HP on the encounter board.</p>
+    ) : firstLevel ? (
+      <>
+        <div className={styles.hpRow}>
+          <label className={styles.choice}>
+            <input type="radio" name={`${id}-hp`} checked={!keepMaximum}
+              onChange={() => set({ hitPoints: { method: "max", value: "" } })} />
+            <span>Class maximum{faces ? ` (${Math.max(1, faces + conAfter)})` : ""}</span>
+          </label>
+          <label className={styles.choice}>
+            <input type="radio" name={`${id}-hp`} checked={keepMaximum}
+              onChange={() => set({ hitPoints: { method: "keep", value: "" } })} />
+            <span>Keep the current maximum ({sheet.entity.hp})</span>
+          </label>
+        </div>
+        <p className={styles.muted} aria-live="polite">
+          {keepMaximum ? `Maximum HP stays ${sheet.entity.hp}.`
+            : newMaximum === undefined ? "Maximum HP is set once the class has a Hit Die."
+              : `Maximum HP ${sheet.entity.hp} → ${newMaximum} (d${faces} maximum ${rolled} ${conText}).`}
+        </p>
+      </>
+    ) : (
+      <>
+        <div className={styles.hpRow}>
+          <label className={styles.choice}>
+            <input type="radio" name={`${id}-hp`} checked={state.hitPoints.method === "average"}
+              onChange={() => set({ hitPoints: { method: "average", value: "" } })} />
+            <span>Average{faces ? ` (${average(faces)})` : ""}</span>
+          </label>
+          <label className={styles.choice}>
+            <input type="radio" name={`${id}-hp`} checked={state.hitPoints.method !== "average"}
+              onChange={() => set({ hitPoints: { method: "manual", value: state.hitPoints.value } })} />
+            <span>Roll</span>
+          </label>
+          {state.hitPoints.method !== "average" && (
+            <>
+              <input
+                className={styles.number}
+                type="number"
+                inputMode="numeric"
+                min={1}
+                max={faces}
+                aria-label={faces ? `Hit points rolled on a d${faces}` : "Hit points rolled"}
+                value={state.hitPoints.value}
+                onChange={event => set({ hitPoints: { method: "manual", value: event.target.value } })}
+              />
+              {faces && (
+                <Button size="sm" onClick={() => set({ hitPoints: {
+                  method: "roll", value: String(adapter.rollDie?.(faces) ?? 1 + Math.floor(Math.random() * faces)),
+                } })}>Roll d{faces}</Button>
+              )}
             </>
           )}
-        </section>
-      )}
-
-      {movedOn && (
-        <div className={styles.warning} role="alert">
-          <p>{sheet.entity.name} is already level {level}: the sheet changed since this opened, perhaps from this level-up.</p>
-          <Button size="sm" onClick={() => set({ startLevel: total })}>Level up again</Button>
         </div>
-      )}
-      {refused.other.length > 0 && <ul className={styles.error} role="alert">{refused.other.map((text, index) => <li key={index}>{text}</li>)}</ul>}
-      {Object.keys(refused.lines).length > 0 && (
-        <p className={styles.error} role="alert">The Compendium changed since this opened. Check the marked lines and try again.</p>
-      )}
-      {issues.length > 0 && <ul className={styles.error} role="alert">{issues.map((text, index) => <li key={index}>{text}</li>)}</ul>}
-      <CommandNote command={command} />
-      <div className={styles.actions}>
-        <Button
-          type="submit"
-          variant="primary"
-          disabled={!ready || movedOn || command.locked || preview.loading || blocked !== undefined}
-          loading={command.pending}
-          aria-describedby={blocked ? blockedId : undefined}
-        >
-          {`Confirm Level ${newLevel}`}
-        </Button>
-        <Button onClick={onCancel}>Clear answers</Button>
-        {blocked && <p id={blockedId} className={styles.muted}>{blocked}</p>}
-      </div>
+        <p className={styles.muted} aria-live="polite">
+          {gained === undefined ? "Maximum HP stays until the roll is entered."
+            : `Maximum HP ${sheet.entity.hp} → ${newMaximum}`
+              + ` (${rolled} ${conText}`
+              + `${conAfter !== conBefore ? `, ${conAfter > conBefore ? "+" : "−"}${Math.abs(conAfter - conBefore) * level} for earlier levels` : ""}).`}
+        </p>
+      </>
+    ),
+  });
 
-      <PcOptionPicker
-        isOpen={picker !== null}
-        title={picker === "subclass" ? `Choose ${chosen?.origin.name ?? ""} subclass` : firstLevel ? "Choose a class" : "Add a class"}
-        filter={picker === "subclass" ? { kind: "subclass", parentId: chosen?.origin.catalogId } : { kind: "class" }}
-        onClose={() => setPicker(null)}
-        onPick={option => {
-          if (picker === "subclass") {
-            set({ subclass: catalogOrigin(option), skipSubclass: undefined });
-            setPicker(null);
-          } else pickClass(option);
-        }}
-        onCustom={name => {
-          if (picker === "subclass") set({ subclass: { name }, skipSubclass: undefined });
-          else set({ newClass: { id: newLocalId("class") as PcClassId, origin: { name } }, classId: undefined, subclass: undefined });
-          setPicker(null);
-        }}
-      />
-    </form>
+  return (
+    <StopShell
+      label={`Level ${newLevel}`}
+      heading={`Level ${newLevel}`}
+      headingNote={chosen ? `${chosen.origin.name} ${chosen.level} → ${chosen.level + 1}` : state.newClass ? `${state.newClass.origin.name} 1` : undefined}
+      decisions={decisions}
+      focus={focus}
+      fallback="adds"
+      onSubmit={() => void submit()}
+      after={(
+        <>
+          {movedOn && (
+            <div className={styles.warning} role="alert">
+              <p>{sheet.entity.name} is already level {level}: the sheet changed since this opened, perhaps from this level-up.</p>
+              <Button size="sm" onClick={() => set({ startLevel: total })}>Level up again</Button>
+            </div>
+          )}
+          {refused.other.length > 0 && <ul className={styles.error} role="alert">{refused.other.map((text, index) => <li key={index}>{text}</li>)}</ul>}
+          {Object.keys(refused.lines).length > 0 && (
+            <p className={styles.error} role="alert">The Compendium changed since this opened. Check the marked lines and try again.</p>
+          )}
+          {issues.length > 0 && <ul className={styles.error} role="alert">{issues.map((text, index) => <li key={index}>{text}</li>)}</ul>}
+          <CommandNote command={command} />
+        </>
+      )}
+      hint={blocked ?? "Saved as one change. A conflict keeps your answers."}
+      hintId={blockedId}
+      actions={(
+        <>
+          <Button variant="ghost" onClick={onCancel}>Clear answers</Button>
+          <Button
+            type="submit"
+            variant="primary"
+            disabled={!ready || movedOn || command.locked || preview.loading || blocked !== undefined}
+            loading={command.pending}
+            aria-describedby={blocked ? blockedId : undefined}
+          >
+            {`Confirm Level ${newLevel}`}
+          </Button>
+        </>
+      )}
+    >
+      {!inPlace && chooser}
+    </StopShell>
   );
 }

@@ -1,6 +1,7 @@
 import { FiTrendingUp } from "react-icons/fi";
 import { Button } from "src/components/Button/Button.js";
 import { usePcSheetAdapter } from "../adapter.js";
+import styles from "./BuildShell.module.css";
 import { useBuildStatus } from "./useBuildStatus.js";
 
 /**
@@ -9,20 +10,21 @@ import { useBuildStatus } from "./useBuildStatus.js";
  * it names. Hidden without a Build mode (`onOpen`), without `editBuild`, or with nothing to say.
  */
 export function BuildChip({ onOpen }: { onOpen?: () => void }) {
-  const { context } = usePcSheetAdapter();
+  const { sheet, context } = usePcSheetAdapter();
   const status = useBuildStatus();
-  // A character without a class has Level 1 available: the chip opens Build on it as on any level.
+  // A character without a class has Level 1 available: the chip asks for the class and opens Build on it.
   const levelUp = status.available;
+  const levelLabel = sheet.build.classes.length === 0 ? "Choose a class" : "Level up";
   if (!onOpen || !context.capabilities.editBuild) return null;
   const parts = [
-    ...(levelUp ? ["Level up"] : []),
+    ...(levelUp ? [levelLabel] : []),
     ...(status.open > 0 ? [`${status.open} open`] : []),
     ...(status.offPath > 0 ? [`${status.offPath} off the path`] : []),
   ];
   if (parts.length === 0) return null;
-  const label = levelUp ? "Level up" : status.open > 0 ? `${status.open} open` : `${status.offPath} off path`;
+  const label = levelUp ? levelLabel : status.open > 0 ? `${status.open} open` : `${status.offPath} off path`;
   return (
-    <Button size="sm" variant="secondary" icon={<FiTrendingUp aria-hidden="true" />} aria-label={parts.join(", ")} onClick={onOpen}>
+    <Button size="sm" variant="secondary" className={styles.chip} icon={<FiTrendingUp aria-hidden="true" />} aria-label={parts.join(", ")} onClick={onOpen}>
       {label}
     </Button>
   );

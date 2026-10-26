@@ -16,7 +16,8 @@ type PcOptionPickerProps = {
   isOpen: boolean;
   title: string;
   filter: PcOptionFilter;
-  presentation?: "anchored" | "modal";
+  /** `inline` draws the picker in place (the Build view's workspace), with focus in its search field. */
+  presentation?: "anchored" | "modal" | "inline";
   anchorRef?: RefObject<HTMLElement | null>;
   returnFocusRef?: RefObject<HTMLElement | null>;
   /** Receives the loaded option. The caller closes the picker after applying the selection. */
@@ -45,8 +46,62 @@ function anchorStyle(anchor: DOMRect): CSSProperties {
   };
 }
 
-export function PcOptionPicker({
-  isOpen, title, filter, anchorRef, presentation = anchorRef ? "anchored" : "modal",
+export function PcOptionPicker(props: PcOptionPickerProps) {
+  const { isOpen, anchorRef, presentation = anchorRef ? "anchored" : "modal" } = props;
+  if (presentation === "inline") return isOpen ? <InlinePicker {...props} /> : null;
+  return <FloatingPicker {...props} presentation={presentation} />;
+}
+
+/** The picker in place: a titled region that takes focus in its search field; Escape or Close leaves it. */
+function InlinePicker({ title, filter, onPick, onClose, pickLabel = "Select", onCustom }: PcOptionPickerProps) {
+  const catalog = usePcCatalogAdapter();
+  const searchRef = useRef<HTMLInputElement>(null);
+  const regionRef = useRef<HTMLElement>(null);
+  const titleId = useId();
+  useEffect(() => {
+    searchRef.current?.focus();
+  }, []);
+  useEffect(() => {
+    const region = regionRef.current;
+    if (!region) return;
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.isComposing) return;
+      // In place the picker sits inside the stop's form: Enter in one of its fields must not submit it.
+      if (event.key === "Enter" && event.target instanceof HTMLInputElement) {
+        event.preventDefault();
+        return;
+      }
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+    };
+    region.addEventListener("keydown", onKeyDown);
+    return () => region.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
+  return (
+    <section ref={regionRef} className={styles.inline} aria-labelledby={titleId}>
+      <div className={styles.inlineHead}>
+        <h4 id={titleId} className={styles.inlineTitle}>{title}</h4>
+        <Button size="sm" variant="ghost" aria-label={`Close ${title.toLowerCase()}`} onClick={onClose}>Close</Button>
+      </div>
+      {catalog ? (
+        <PickerContent
+          key={`${filter.kind ?? ""}-${filter.parentId ?? ""}`}
+          catalog={catalog}
+          filter={filter}
+          searchRef={searchRef}
+          onPick={onPick}
+          pickLabel={pickLabel}
+          onCustom={onCustom}
+        />
+      ) : <p role="status">Option lookup is not available here.</p>}
+    </section>
+  );
+}
+
+function FloatingPicker({
+  isOpen, title, filter, anchorRef, presentation,
   returnFocusRef, onPick, onClose, pickLabel = "Select", onCustom,
 }: PcOptionPickerProps) {
   const catalog = usePcCatalogAdapter();
@@ -227,11 +282,11 @@ function PickerContent({ catalog, filter, searchRef, onPick, pickLabel, onCustom
         )}
         <div className={styles.edition}>
           <span id={`${id}-edition`}>Edition</span>
-          <div role="group" aria-labelledby={`${id}-edition`} className={fields.segmented}>
+          <div role="group" aria-labelledby={`${id}-edition`} className={styles.segmented}>
             {EDITIONS.map(label => {
               const option = label === "All" ? undefined : label;
               return (
-                <button key={label} type="button" className={fields.segment} aria-pressed={query.edition === option}
+                <button key={label} type="button" className={styles.segment} aria-pressed={query.edition === option}
                   disabled={filter.edition !== undefined} onClick={() => resetPage(setEdition)(option)}>{label}</button>
               );
             })}

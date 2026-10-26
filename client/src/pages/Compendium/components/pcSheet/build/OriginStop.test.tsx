@@ -42,10 +42,16 @@ function renderOrigin(options: Partial<Parameters<typeof renderSheet>[1]> = {}, 
 
 type User = ReturnType<typeof userEvent.setup>;
 type Stop = ReturnType<typeof renderOrigin>["stop"];
+/** A decision's row: its answer and its buttons (Choose…, Skip for now). */
+const row = (stop: Stop, name: string) => within(stop.getByRole("listitem", { name }));
+/** The workspace of the decision in focus: its chooser or editor. */
 const decision = (stop: Stop, name: string) => within(stop.getByRole("region", { name }));
+const focusOn = (user: User, stop: Stop, name: string) => user.click(stop.getByRole("button", { name }));
+/** The row's own buttons, beside the one that brings it into focus. */
+const ROW_ACTIONS = /Choose|Change|Clear|Skip/;
 
 async function choose(user: User, stop: Stop, name: "Background" | "Species", option: string) {
-  await user.click(decision(stop, name).getByRole("button", { name: "Choose…" }));
+  await user.click(row(stop, name).getByRole("button", { name: "Choose…" }));
   const picker = within(await screen.findByRole("dialog", { name: `Choose ${name.toLowerCase()}` }));
   await user.click(await picker.findByRole("option", { name: new RegExp(`^${option}\\b`) }));
   await user.click(await picker.findByRole("button", { name: `Select ${option}` }));
@@ -63,6 +69,7 @@ async function chooseAcolyte(user: User, stop: Stop) {
 }
 
 async function placeArray(user: User, stop: Stop, scores: Record<string, number>) {
+  await focusOn(user, stop, "Ability scores");
   const scoresDecision = decision(stop, "Ability scores");
   await user.click(scoresDecision.getByRole("button", { name: "Standard array" }));
   // The switch keeps the typed scores the array has (Tamsin's 12, 13 and 10): free them first.
@@ -106,8 +113,8 @@ describe("Confirm Origin is one build save", () => {
     ]));
     expect(save.acquire?.some(request => request.optionId === GNOMELING)).toBe(true);
     // The stop starts over from the saved build: background and species are answered, with no Change.
-    await waitFor(() => expect(decision(stop, "Background").getByText("Answered")).toBeVisible());
-    expect(decision(stop, "Background").queryByRole("button")).not.toBeInTheDocument();
+    await waitFor(() => expect(row(stop, "Background").queryByRole("button", { name: ROW_ACTIONS })).not.toBeInTheDocument());
+    expect(row(stop, "Background").getByText("Acolyte")).toBeVisible();
   });
 
   test("a new background's increases start ticked once the scores are set here; an unticked one stays out", async () => {
@@ -119,12 +126,14 @@ describe("Confirm Origin is one build save", () => {
     await user.selectOptions(plan.getByRole("combobox", { name: "Increase 1 (+2)" }), "int");
     await user.selectOptions(plan.getByRole("combobox", { name: "Increase 2 (+1)" }), "wis");
     await placeArray(user, stop, ARRAY);
-    expect(await plan.findByRole("checkbox", { name: /INT \+2/ })).toBeChecked();
-    expect(plan.getByRole("checkbox", { name: /WIS \+1/ })).toBeChecked();
     expect(decision(stop, "Ability scores").getByLabelText("Intelligence final 17")).toBeVisible();
+    await focusOn(user, stop, "Background");
+    const ticked = within(await stop.findByRole("region", { name: "What Acolyte adds" }));
+    expect(await ticked.findByRole("checkbox", { name: /INT \+2/ })).toBeChecked();
+    expect(ticked.getByRole("checkbox", { name: /WIS \+1/ })).toBeChecked();
 
-    await user.click(plan.getByRole("checkbox", { name: /INT \+2/ }));
-    expect(plan.getByRole("checkbox", { name: /INT \+2/ })).not.toBeChecked();
+    await user.click(ticked.getByRole("checkbox", { name: /INT \+2/ }));
+    expect(ticked.getByRole("checkbox", { name: /INT \+2/ })).not.toBeChecked();
     await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
     const keys = recorder.saves[0].acquire?.find(request => request.optionId === CATALOG_IDS.acolyte)?.keys ?? [];
@@ -136,16 +145,16 @@ describe("Confirm Origin is one build save", () => {
     const user = userEvent.setup();
     const { stop, recorder } = renderOrigin();
     await choose(user, stop, "Background", "Acolyte");
-    await user.click(decision(stop, "Species").getByRole("button", { name: "Skip species for now" }));
-    expect(decision(stop, "Species").getByText("Skipped for now")).toBeVisible();
+    await user.click(row(stop, "Species").getByRole("button", { name: "Skip species for now" }));
+    expect(row(stop, "Species").getByText("Skipped for now")).toBeVisible();
     await placeArray(user, stop, ARRAY);
     await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
     expect(recorder.saves[0].build.background).toMatchObject({ name: "Acolyte" });
     expect(recorder.saves[0].build.species).toBeUndefined();
     expect(recorder.saves[0].build.originScores).toEqual({ method: "array", base: ARRAY_BASE });
-    await waitFor(() => expect(decision(stop, "Species").getByText("Open")).toBeVisible());
-    expect(decision(stop, "Species").getByRole("button", { name: "Choose…" })).toBeVisible();
+    await waitFor(() => expect(row(stop, "Species").getByText("Not chosen yet")).toBeVisible());
+    expect(row(stop, "Species").getByRole("button", { name: "Choose…" })).toBeVisible();
   });
 
   test("an unplaced array score keeps Confirm from saving and says why", async () => {
@@ -164,6 +173,7 @@ describe("hit points follow Constitution", () => {
     const user = userEvent.setup();
     const { stop, recorder } = renderOrigin();
     // Scores typed before the stop read as rolled or given, with the current scores as the base.
+    await focusOn(user, stop, "Ability scores");
     const scores = decision(stop, "Ability scores");
     expect(scores.getByRole("button", { name: "Rolled or given" })).toHaveAttribute("aria-pressed", "true");
     const con = scores.getByRole("spinbutton", { name: "Constitution base" });
@@ -180,6 +190,7 @@ describe("hit points follow Constitution", () => {
     const user = userEvent.setup();
     const sheet = own(boundNeris);
     const { stop, recorder } = renderOrigin({ sheet });
+    await focusOn(user, stop, "Ability scores");
     const scores = decision(stop, "Ability scores");
     const con = scores.getByRole("spinbutton", { name: "Constitution base" });
     const raised = sheet.entity.abilityScores.con + 2;
@@ -209,10 +220,11 @@ test("a refused acquire line is marked, every other answer stays, and the next C
   await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
 
   expect(await stop.findByText(/The Compendium changed since this opened/)).toBeVisible();
-  expect(within(stop.getByRole("region", { name: "What Acolyte adds" })).getByText("This option is no longer available.")).toBeVisible();
-  expect(decision(stop, "Background").getByRole("button", { name: "Change…" })).toBeVisible();
-  expect(within(stop.getByRole("region", { name: "What Acolyte adds" })).getByRole("checkbox", { name: /INT \+2/ })).toBeChecked();
   expect(decision(stop, "Ability scores").getByRole("combobox", { name: "Intelligence base" })).toHaveValue("15");
+  await focusOn(user, stop, "Background");
+  expect(within(stop.getByRole("region", { name: "What Acolyte adds" })).getByText("This option is no longer available.")).toBeVisible();
+  expect(row(stop, "Background").getByRole("button", { name: "Change…" })).toBeVisible();
+  expect(within(stop.getByRole("region", { name: "What Acolyte adds" })).getByRole("checkbox", { name: /INT \+2/ })).toBeChecked();
 
   await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
   await waitFor(() => expect(recorder.saves).toHaveLength(2));
@@ -224,9 +236,9 @@ test("a character's background and species are answered without a Change button;
     build: { ...runeguardTamsin.build, background: { name: "Acolyte", catalogId: CATALOG_IDS.acolyte }, species: undefined },
   }));
   const { stop } = renderOrigin({ sheet });
-  expect(decision(stop, "Background").getByText("Acolyte")).toBeVisible();
-  expect(decision(stop, "Background").queryByRole("button")).not.toBeInTheDocument();
-  expect(decision(stop, "Species").getByRole("button", { name: "Choose…" })).toBeVisible();
+  expect(row(stop, "Background").getByText("Acolyte")).toBeVisible();
+  expect(row(stop, "Background").queryByRole("button", { name: ROW_ACTIONS })).not.toBeInTheDocument();
+  expect(row(stop, "Species").getByRole("button", { name: "Choose…" })).toBeVisible();
 });
 
 test("with increases applied but no origin scores, the scores wait for the background's details before they can change", async () => {
@@ -256,6 +268,7 @@ test("with increases applied but no origin scores, the scores wait for the backg
     },
   });
   const { stop } = renderOrigin({ sheet }, wrap);
+  await focusOn(user, stop, "Ability scores");
   const scoresDecision = decision(stop, "Ability scores");
   expect(scoresDecision.getByRole("spinbutton", { name: "Intelligence base" })).toBeDisabled();
   expect(scoresDecision.getByText(/Reading the increases this character already has/)).toBeVisible();
@@ -272,4 +285,21 @@ test("with increases applied but no origin scores, the scores wait for the backg
   await user.clear(int);
   await user.type(int, String(scores.int + 1));
   expect(scoresDecision.getByLabelText(`Intelligence final ${scores.int + 3}`)).toBeVisible();
+});
+
+test("answering the decision in focus from its workspace keeps that workspace; the next open one waits for the player", async () => {
+  const user = userEvent.setup();
+  const sheet = own(reprojectSheet(runeguardTamsin, {
+    build: {
+      ...runeguardTamsin.build, background: { name: "Acolyte", catalogId: CATALOG_IDS.acolyte }, species: { name: "Elf" }, originScores: undefined,
+      training: { ...runeguardTamsin.build.training, languages: [] },
+    },
+  }));
+  const { stop } = renderOrigin({ sheet });
+  // Languages is the first open decision, so its editor is in the workspace.
+  const languages = decision(stop, "Languages");
+  await user.type(languages.getByPlaceholderText("Add language…"), "Dwarvish{Enter}");
+  expect(row(stop, "Languages").getByText("Dwarvish")).toBeVisible();
+  expect(decision(stop, "Languages").getByRole("button", { name: "Remove Dwarvish" })).toBeVisible();
+  expect(stop.queryByRole("region", { name: "Ability scores" })).not.toBeInTheDocument();
 });

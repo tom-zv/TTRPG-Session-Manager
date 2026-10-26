@@ -1,37 +1,51 @@
+/* The Build view, a mode of the sheet (design §7, mock v2): the sheet's header, the mode bar, and a
+   panel of rail · decisions · workspace that scrolls inside itself, so the page does not. */
 .view {
-  display: grid;
-  gap: var(--spacing-md);
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
   min-width: 0;
-  padding: var(--spacing-sm) var(--spacing-md) 0;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+  background: var(--bg-secondary);
+  /* Clip, not hidden: a hidden overflow would hold a phone's sticky Confirm inside the view. */
+  overflow: clip;
 }
 
-.header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--spacing-sm);
+.view:not([data-layout="compact"]) {
+  height: 100%;
+  min-height: 0;
 }
 
-.title {
-  margin: 0;
-  color: var(--text-primary);
-  font-size: var(--fs-lg);
-  font-weight: var(--fw-semibold);
-  line-height: var(--lh-tight);
-  overflow-wrap: anywhere;
-}
-
-/* The discard question asked by Back to sheet (or a leave) opens under these buttons, beside it (X21). */
-.actions {
+/* Back to sheet, with the discard question anchored under it. */
+.back {
   position: relative;
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--spacing-sm);
+  display: inline-flex;
+}
+
+/* Touch (X24): Back to sheet reaches the large control height, as the mock draws it on a phone. */
+@media (pointer: coarse) {
+  .back > button {
+    min-height: var(--control-h-lg);
+  }
 }
 
 .promptSlot {
-  display: contents;
+  position: absolute;
+  top: 100%;
+  right: 0;
+  z-index: var(--z-dropdown);
+  width: min(19rem, calc(100vw - 2 * var(--spacing-md)));
+  height: 0;
+}
+
+.notice {
+  flex: none;
+  padding: 0 var(--spacing-md) var(--spacing-xs);
+}
+
+.notice:empty {
+  display: none;
 }
 
 .note {
@@ -40,29 +54,79 @@
   font-size: var(--fs-sm);
 }
 
-/* The open stop: one column; long stops keep Confirm reachable with its sticky bar. */
-.stop {
+/* Three columns as in the mock: rail (13.5rem), then the main area, which a stop splits in two. */
+.panel {
   display: grid;
-  gap: var(--spacing-sm);
-  min-width: 0;
-  padding: var(--spacing-md);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-lg);
+  flex: 1;
+  grid-template-columns: 13.5rem minmax(0, 1fr);
+  gap: 0 var(--spacing-lg);
+  min-height: 0;
+  padding: var(--spacing-sm) var(--spacing-md) 0;
 }
 
-.stopHeading {
-  margin: 0;
+.rail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-md);
+  min-width: 0;
+  min-height: 0;
+  padding: 0 var(--spacing-md) var(--spacing-md) 0;
+  border-right: 1px solid var(--border-subtle);
+  overflow-y: auto;
+}
+
+.railHeading {
+  margin: 0 0 var(--spacing-sm);
   font-size: var(--fs-md);
   font-weight: var(--fw-semibold);
 }
 
-/* A phone's stop runs edge to edge, so each decision is a full-width row. */
-.view[data-layout="compact"] {
-  padding-inline: var(--spacing-sm);
+.main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
 }
 
-.view[data-layout="compact"] .stop {
-  padding: var(--spacing-sm);
+.stopArea {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.stopArea[hidden] {
+  display: none;
+}
+
+/* A phone: one column that the page scrolls; the track is a strip, Details a row of entries. */
+.view[data-layout="compact"] {
   border-inline: 0;
   border-radius: 0;
+}
+
+.view[data-layout="compact"] .panel {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+}
+
+.view[data-layout="compact"] .rail {
+  gap: 0;
+  padding: 0;
+  border-right: 0;
+  overflow: visible;
+}
+
+.view[data-layout="compact"] .railHeading {
+  display: none;
+}
+
+.view[data-layout="compact"] .railTrack {
+  border-bottom: 1px solid var(--border-color-dark);
+}
+
+.view[data-layout="compact"] .main {
+  padding: var(--spacing-sm) var(--spacing-md) 0;
 }

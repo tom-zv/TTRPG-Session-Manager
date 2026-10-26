@@ -1,0 +1,391 @@
+/* The Build view's shared parts (design §7, mock v2): the mode bar, a stop's decisions beside the
+   workspace of the one in focus, its foot bar, and the Details entries under the track. */
+
+/* Where the sheet has its tabs (PcSheetFrame .tablist): the mode, then what the open stop changes. */
+.modebar {
+  display: flex;
+  flex: none;
+  align-items: stretch;
+  gap: var(--spacing-md);
+  padding: 0 var(--spacing-sm);
+  border-top: 1px solid var(--border-color);
+  border-bottom: 1px solid var(--border-color);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.mode {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--spacing-xs);
+  min-height: 2.1rem;
+  padding: 0 var(--spacing-sm);
+  border-bottom: 2px solid var(--accent-text);
+  color: var(--accent-text);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+  white-space: nowrap;
+}
+
+.effects {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-md);
+  margin: 0 0 0 auto;
+  padding: 0 var(--spacing-sm);
+  white-space: nowrap;
+}
+
+.effect {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--spacing-xs);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.effect dt {
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+}
+
+.effect dd {
+  margin: 0;
+  font-weight: var(--fw-semibold);
+}
+
+.effect[data-changed] dd {
+  color: var(--accent-text);
+}
+
+.was,
+.arrow {
+  color: var(--text-tertiary);
+  font-weight: var(--fw-regular);
+}
+
+/* Play's module headings (PlayTab .sectionHeading, .subheading). */
+.sectionHeading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--spacing-xs) var(--spacing-sm);
+  margin: 0 0 var(--spacing-sm);
+  font-size: var(--fs-md);
+  font-weight: var(--fw-semibold);
+}
+
+.headingNote {
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-regular);
+}
+
+.subheading {
+  margin: 0 0 var(--spacing-xs);
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+/* A stop: decisions and workspace side by side, each scrolling inside itself, over one foot bar. */
+.stop {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 0 var(--spacing-lg);
+  min-width: 0;
+  min-height: 0;
+  font-size: var(--fs-sm);
+}
+
+.stop:not([data-layout="wide"]) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.decisionsColumn,
+.workspaceColumn {
+  min-width: 0;
+  min-height: 0;
+  padding-bottom: var(--spacing-md);
+  overflow-y: auto;
+}
+
+.decisionsColumn {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+}
+
+.decisionsColumn > .sectionHeading {
+  margin: 0;
+}
+
+/* Decisions: rows on the Play tab's row surface (PlayTab .actionRow). */
+.decisions {
+  display: grid;
+  gap: var(--spacing-xs);
+  align-content: start;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.decision {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  min-height: var(--control-h-lg);
+  padding: 3px var(--spacing-sm);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--bg-tertiary) 45%, var(--bg-secondary));
+  transition: border-color var(--transition-fast), background var(--transition-fast);
+}
+
+.decision:hover {
+  border-color: var(--border-color);
+}
+
+.decision[data-focus] {
+  border-color: var(--selected-border);
+  background: var(--selected-bg);
+  box-shadow: inset 2px 0 0 var(--accent-text);
+}
+
+.decision[data-state="auto"] {
+  border-style: dashed;
+  background: none;
+}
+
+.decisionState {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 1.25rem;
+  color: var(--text-tertiary);
+}
+
+.decision[data-state="done"] .decisionState {
+  color: var(--success);
+}
+
+.decision[data-state="open"] .decisionState {
+  color: var(--accent-text);
+}
+
+.decisionMain {
+  display: grid;
+  flex: 1;
+  justify-content: stretch;
+  justify-items: start;
+  min-width: 0;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.decisionLabel,
+.decisionNote {
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+}
+
+.decisionAnswer {
+  font-weight: var(--fw-medium);
+  overflow-wrap: anywhere;
+}
+
+.decisionActions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--spacing-xs);
+}
+
+/* The workspace of the decision in focus: a recessed tile, like the header's vitals. */
+.workspace {
+  display: grid;
+  gap: var(--spacing-sm);
+  align-content: start;
+  min-width: 0;
+  padding: var(--spacing-sm) var(--spacing-md) var(--spacing-md);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--bg-primary);
+}
+
+.inlineWorkspace {
+  min-width: 0;
+}
+
+/* One bar across the decisions and their workspace: hint, Clear answers, the primary button. */
+.foot {
+  display: flex;
+  flex-wrap: wrap;
+  grid-column: 1 / -1;
+  align-items: center;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-sm) 0;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-secondary);
+}
+
+.hint {
+  flex: 1 1 12rem;
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+}
+
+.footActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-sm);
+  margin-inline-start: auto;
+}
+
+/* A phone: the page scrolls, decisions are full-width rows, and Confirm is a sticky bar. */
+.stop[data-layout="compact"] {
+  display: flex;
+  flex-direction: column;
+}
+
+.stop[data-layout="compact"] .decisionsColumn {
+  overflow: visible;
+}
+
+.stop[data-layout="compact"] .decision {
+  flex-wrap: wrap;
+}
+
+.stop[data-layout="compact"] .decisionActions {
+  margin-inline-start: auto;
+}
+
+.stop[data-layout="compact"] .workspace {
+  padding: var(--spacing-sm);
+}
+
+/* A row or field that takes focus scrolls clear of the sticky bar below (its hint line and a large
+   button, about 5.5rem; a wrapped hint is covered too). */
+.stop[data-layout="compact"] :is(.decision, button, select, input, textarea) {
+  scroll-margin-bottom: 6.5rem;
+}
+
+.stop[data-layout="compact"] .foot {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  border-top-color: var(--border-color);
+}
+
+.stop[data-layout="compact"] .hint {
+  flex-basis: 100%;
+}
+
+.stop[data-layout="compact"] .footActions {
+  flex: 1;
+}
+
+.stop[data-layout="compact"] .footActions > :last-child {
+  flex: 1;
+}
+
+/* Details: the rest of the build, as quiet entries under the track. */
+.detailsBox {
+  min-width: 0;
+}
+
+.detailsNav {
+  display: grid;
+  gap: 1px;
+}
+
+.detailsEntry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-xs);
+  min-height: var(--control-h-sm);
+  padding: 0 var(--spacing-sm);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--fs-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.detailsEntry:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.detailsEntry[aria-current="true"] {
+  background: var(--selected-bg);
+  color: var(--accent-text);
+  font-weight: var(--fw-semibold);
+}
+
+.unsaved {
+  flex: none;
+  width: 0.4rem;
+  height: 0.4rem;
+  border-radius: 50%;
+  background: var(--warning);
+}
+
+/* On a phone the entries are one row that scrolls sideways, under the track's strip. */
+.detailsBox[data-layout="compact"] {
+  padding: var(--spacing-xs) var(--spacing-md);
+  border-bottom: 1px solid var(--border-color-dark);
+}
+
+.detailsBox[data-layout="compact"] .subheading {
+  display: none;
+}
+
+.detailsBox[data-layout="compact"] .detailsNav {
+  display: flex;
+  gap: var(--spacing-xs);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.detailsBox[data-layout="compact"] .detailsEntry {
+  flex: none;
+  white-space: nowrap;
+}
+
+/* The header's chip (BuildChip): sized like the sheet's other header buttons, larger for touch. */
+.chip {
+  flex: none;
+}
+
+/* Touch (X17, X24): every button, row and field in Build is at least the large control height. */
+@media (pointer: coarse) {
+  .stop :is(button, select, input:not([type="checkbox"], [type="radio"])),
+  .decision,
+  .detailsEntry,
+  .chip {
+    min-height: var(--control-h-lg);
+  }
+
+  .decision {
+    min-height: 3.25rem;
+  }
+}

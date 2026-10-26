@@ -1,9 +1,8 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useState } from "react";
 import type { PcBuild } from "shared/DTO/pcSheets/types.js";
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { usePcSheetAdapter } from "../adapter.js";
 import { initialLevelUp, LevelUpBody, type LevelUpState } from "../host/LevelUpBody.js";
-import styles from "./BuildView.module.css";
 
 /**
  * A Level stop's answers while it is open, by entity id (design §4.1). They outlive the view, so closing
@@ -31,6 +30,7 @@ export function openOnClassPicker(entityId: number) {
 }
 
 type LevelStopProps = {
+  /** The level the stop takes; its form is named after it. */
   level: number;
   /** Why Confirm waits (Details holds unsaved changes). */
   blocked?: string;
@@ -41,10 +41,9 @@ type LevelStopProps = {
  * The open Level stop: the level-up decisions, confirmed with one build save that records the level. On a
  * build without a class it is Level 1 (creation, design §9): the class first, and the maximum set, not added.
  */
-export function LevelStop({ level, blocked, onPendingChange }: LevelStopProps) {
+export function LevelStop({ blocked, onPendingChange }: LevelStopProps) {
   const { sheet, latest } = usePcSheetAdapter();
   const entityId = sheet.entity.templateId;
-  const headingId = useId();
   // The level the answers started from stays with them, so a save whose answer was lost is caught.
   const [state, setState] = useState(() => keptAnswers(entityId, sheet.build) ?? initialLevelUp(sheet.build, sheet.entity.hp));
   const [startWithClassPicker] = useState(() => justCreated.has(entityId) && sheet.build.classes.length === 0);
@@ -62,9 +61,6 @@ export function LevelStop({ level, blocked, onPendingChange }: LevelStopProps) {
     setState(initialLevelUp(current.build, current.entity.hp));
   };
   return (
-    <section className={styles.stop} aria-labelledby={headingId}>
-      <h3 id={headingId} className={styles.stopHeading}>Level {level}</h3>
-      <LevelUpBody state={state} onState={update} onDone={drop} onCancel={drop} blocked={blocked} onPendingChange={onPendingChange} startWithClassPicker={startWithClassPicker} />
-    </section>
+    <LevelUpBody state={state} onState={update} onDone={drop} onCancel={drop} blocked={blocked} onPendingChange={onPendingChange} startWithClassPicker={startWithClassPicker} />
   );
 }

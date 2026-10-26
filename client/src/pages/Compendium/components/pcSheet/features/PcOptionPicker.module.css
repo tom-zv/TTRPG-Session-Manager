@@ -25,6 +25,37 @@
   color: var(--text-secondary);
 }
 
+.segmented {
+  display: flex;
+  flex-wrap: wrap;
+  align-self: flex-start;
+  gap: 2px;
+  max-width: 100%;
+  padding: 2px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--bg-secondary);
+}
+
+.segment {
+  min-height: var(--control-h-sm);
+  padding: 0 var(--spacing-md);
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+}
+
+.segment:hover:enabled {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.segment[aria-pressed="true"] {
+  background: var(--selected-bg);
+  color: var(--accent-text);
+}
+
 .results {
   display: flex;
   flex-wrap: wrap;
@@ -63,9 +94,42 @@
   background: color-mix(in srgb, var(--bg-tertiary) 45%, var(--bg-secondary));
 }
 
+/* In place, in the Build view's workspace: the results take the room the tile has. */
+.inline {
+  display: grid;
+  gap: var(--spacing-sm);
+  min-width: 0;
+}
+
+.inlineHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+}
+
+.inlineTitle {
+  margin: 0;
+  font-size: var(--fs-md);
+  font-weight: var(--fw-semibold);
+}
+
+.inline .matches,
+.inline .preview {
+  max-height: none;
+  overflow: visible;
+}
+
+/* Touch (X24): Custom…, Select, the edition buttons, the fields, the result rows and the close button. */
 @media (pointer: coarse) {
   .dialog :global(.close-button) {
     min-width: var(--control-h-lg);
+    min-height: var(--control-h-lg);
+  }
+
+  .picker :is(button, select, input:not([type="checkbox"], [type="radio"])),
+  .inlineHead button,
+  .result {
     min-height: var(--control-h-lg);
   }
 }

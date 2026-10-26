@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
+import { useContext, useEffect, useId, useMemo, useState } from "react";
 import type { PcBuild, PcBuildSave, PcOrigin, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
@@ -16,6 +16,7 @@ import { catalogOrigin, sameJson } from "../features/buildChanges.js";
 import { PcOptionPicker } from "../features/PcOptionPicker.js";
 import { useAcquirePreview } from "../features/useAcquirePreview.js";
 import { useCommand } from "../useCommand.js";
+import { BuildLayoutContext, StopShell, useDecisionFocus, useStopEffects, type DecisionState, type StopDecision } from "./BuildShell.js";
 import { ScoresDecision } from "./ScoresDecision.js";
 import { finalScores, heldIncreases, placedScores, readScores, scoreModifier, scoresIssue, type Scores, type ScoresDraft } from "./scores.js";
 import styles from "./OriginStop.module.css";
@@ -61,27 +62,6 @@ function previewOf(preview: AcquirePreview, optionId: number | undefined): Acqui
   };
 }
 
-function DecisionRow({ label, status, answer, children, actions }: {
-  label: string;
-  status: "Answered" | "Open" | "Skipped for now";
-  answer?: ReactNode;
-  actions?: ReactNode;
-  children?: ReactNode;
-}) {
-  const headingId = useId();
-  return (
-    <section className={styles.decision} aria-labelledby={headingId}>
-      <div className={styles.decisionHead}>
-        <h4 id={headingId} className={styles.decisionLabel}>{label}</h4>
-        <span className={styles.status} data-status={status}>{status}</span>
-        {answer !== undefined && <span className={styles.answer}>{answer}</span>}
-        {actions && <div className={styles.decisionActions}>{actions}</div>}
-      </div>
-      {children}
-    </section>
-  );
-}
-
 type OriginStopProps = {
   /** Why Confirm waits (Details holds unsaved changes). */
   blocked?: string;
@@ -102,6 +82,9 @@ export function OriginStop({ blocked, onPendingChange }: OriginStopProps) {
   const blockedId = useId();
   const [state, setState] = useState<OriginState>(() => originAnswers.get(entityId) ?? initialOrigin());
   const [picker, setPicker] = useState<"background" | "species" | "lineage" | null>(null);
+  // At the wide layout a chooser is drawn in the workspace of its decision; otherwise it is the modal.
+  const inPlace = useContext(BuildLayoutContext) === "wide";
+  const focus = useDecisionFocus();
   const [refused, setRefused] = useState<{ lines: Record<string, string>; other: string[] }>({ lines: {}, other: [] });
   const [issues, setIssues] = useState<string[]>([]);
   /** The increase lines of a new background or species, by line id: ticked unless the player unticked them. */
@@ -189,6 +172,10 @@ export function OriginStop({ blocked, onPendingChange }: OriginStopProps) {
   // A score typed before the held increases are read would be taken with them in its base.
   const scoresWaiting = heldWaiting && (!heldFailed || scoresTouched);
   const changed = Boolean(newBackground || newSpecies || newLineage) || languagesChanged || scoresTouched || preview.requests.length > 0;
+  useStopEffects([
+    { label: "Level", now: String(level) },
+    !bound && level > 0 && hp !== sheet.entity.hp ? { label: "Max HP", was: String(sheet.entity.hp), now: String(hp) } : { label: "Max HP", now: String(sheet.entity.hp) },
+  ]);
 
   const submit = async () => {
     if (!changed || preview.loading || command.locked || blocked || scoresWaiting) return;
@@ -228,62 +215,100 @@ export function OriginStop({ blocked, onPendingChange }: OriginStopProps) {
     if (!part || (part.nodes.length === 0 && part.unavailable.length === 0 && !part.loading)) return null;
     return <AcquirePlanList preview={part} answers={state.answers} onAnswers={answers => update({ answers })} refused={refused.lines} disabled={command.locked} />;
   };
-  const choose = (kind: "background" | "species" | "lineage", label: string) =>
-    catalog && <Button size="sm" variant="secondary" onClick={() => setPicker(kind)}>{label}</Button>;
+  type PickerKind = "background" | "species" | "lineage";
+  /** The decision a chooser answers: lineage is part of Species. */
+  const decisionOf = (kind: PickerKind): Decision => kind === "lineage" ? "species" : kind;
+  const openPicker = (kind: PickerKind) => {
+    focus.set(decisionOf(kind));
+    setPicker(kind);
+  };
+  /** Closes the chooser; drawn in place, it returns focus to its decision's row. */
+  const closePicker = () => {
+    if (picker && inPlace) focus.returnTo(decisionOf(picker));
+    setPicker(null);
+  };
+  const choose = (kind: PickerKind, label: string) =>
+    catalog && <Button size="sm" variant="secondary" onClick={() => openPicker(kind)}>{label}</Button>;
   const skipButton = (decision: Decision, label: string, patch?: Partial<OriginState>) => (
     <Button size="sm" variant="ghost" aria-label={`Skip ${label} for now`} onClick={() => skip(decision, patch)}>Skip for now</Button>
   );
-  const status = (answered: boolean, decision: Decision) => answered ? "Answered" : state.skipped[decision] ? "Skipped for now" : "Open";
+  const stateOf = (answered: boolean, decision: Decision): DecisionState => answered ? "done" : state.skipped[decision] ? "skipped" : "open";
+  const unanswered = (decision: Decision) => state.skipped[decision] ? "Skipped for now" : "Not chosen yet";
 
   const backgroundShown = previous.background ?? newBackground;
   const lineageShown = previous.lineage || newLineage;
   const scoresAnswered = previous.originScores !== undefined || scoresTouched;
 
-  return (
-    <form
-      noValidate
-      className={styles.body}
-      aria-label="Origin"
-      onSubmit={event => {
-        event.preventDefault();
-        void submit();
+  const chooser = (
+    <PcOptionPicker
+      isOpen={picker !== null}
+      presentation={inPlace ? "inline" : "modal"}
+      title={picker === "background" ? "Choose background" : picker === "species" ? "Choose species" : "Choose lineage"}
+      filter={picker === "lineage" ? { kind: "lineage", parentId: species?.catalogId } : { kind: picker ?? "background" }}
+      onClose={closePicker}
+      onPick={option => {
+        if (picker === "background") answer("background", { background: catalogOrigin(option) });
+        else if (picker === "species") answer("species", { species: catalogOrigin(option), lineage: undefined, size: undefined });
+        else update({ lineage: option.name });
+        closePicker();
       }}
-    >
-      <DecisionRow
-        label="Background"
-        status={status(backgroundShown !== undefined, "background")}
-        answer={backgroundShown?.name}
-        actions={previous.background ? undefined : newBackground ? (
-          <>
-            {choose("background", "Change…")}
-            <Button size="sm" variant="ghost" onClick={() => update({ background: undefined })}>Clear</Button>
-          </>
-        ) : (
-          <>
-            {choose("background", "Choose…")}
-            {!state.skipped.background && skipButton("background", "background")}
-          </>
-        )}
-      >
-        {plan(newBackground?.catalogId)}
-      </DecisionRow>
+      onCustom={name => {
+        if (picker === "background") answer("background", { background: { name } });
+        else if (picker === "species") answer("species", { species: { name }, lineage: undefined, size: undefined });
+        else update({ lineage: name });
+        closePicker();
+      }}
+    />
+  );
+  const inWorkspace = (decision: Decision) => inPlace && picker !== null && decisionOf(picker) === decision ? chooser : null;
 
-      <DecisionRow
-        label="Species"
-        status={status(species !== undefined, "species")}
-        answer={species?.name}
-        actions={previous.species ? undefined : newSpecies ? (
-          <>
-            {choose("species", "Change…")}
-            <Button size="sm" variant="ghost" onClick={() => update({ species: undefined, lineage: undefined, size: undefined })}>Clear</Button>
-          </>
-        ) : (
-          <>
-            {choose("species", "Choose…")}
-            {!state.skipped.species && skipButton("species", "species")}
-          </>
-        )}
-      >
+  const decisions: StopDecision[] = [{
+    key: "background",
+    label: "Background",
+    state: stateOf(backgroundShown !== undefined, "background"),
+    answer: backgroundShown?.name ?? unanswered("background"),
+    actions: previous.background ? undefined : newBackground ? (
+      <>
+        {choose("background", "Change…")}
+        <Button size="sm" variant="ghost" onClick={() => update({ background: undefined })}>Clear</Button>
+      </>
+    ) : (
+      <>
+        {choose("background", "Choose…")}
+        {!state.skipped.background && skipButton("background", "background")}
+      </>
+    ),
+    workspace: (
+      <>
+        {inWorkspace("background")}
+        {plan(newBackground?.catalogId) ?? (picker !== "background" && (
+          <p className={styles.muted}>
+            {previous.background ? `${previous.background.name} is this character's background.`
+              : newBackground ? `${newBackground.name} adds nothing to choose.` : "Choose a background, or skip it for now."}
+          </p>
+        ))}
+      </>
+    ),
+  }, {
+    key: "species",
+    label: "Species",
+    state: stateOf(species !== undefined, "species"),
+    answer: species ? [species.name, lineageShown].filter(Boolean).join(" · ") : unanswered("species"),
+    actions: previous.species ? undefined : newSpecies ? (
+      <>
+        {choose("species", "Change…")}
+        <Button size="sm" variant="ghost" onClick={() => update({ species: undefined, lineage: undefined, size: undefined })}>Clear</Button>
+      </>
+    ) : (
+      <>
+        {choose("species", "Choose…")}
+        {!state.skipped.species && skipButton("species", "species")}
+      </>
+    ),
+    workspace: (
+      <>
+        {inWorkspace("species")}
+        {!species && picker === null && <p className={styles.muted}>Choose a species, or skip it for now.</p>}
         {newSpecies && sizes.length > 1 && (
           <fieldset className={styles.inlineGroup}>
             <legend className={styles.subLabel}>Size</legend>
@@ -316,21 +341,23 @@ export function OriginStop({ blocked, onPendingChange }: OriginStopProps) {
           </div>
         )}
         {plan(newSpecies?.catalogId)}
-      </DecisionRow>
-
-      <DecisionRow
-        label="Languages"
-        status={status(languages.length > 0, "languages")}
-        actions={languages.length === 0 && !state.skipped.languages ? skipButton("languages", "languages") : undefined}
-      >
-        <TagInput label="Languages" items={languages} placeholder="Add language…" onChange={list => answer("languages", { languages: list })} />
-      </DecisionRow>
-
-      <DecisionRow
-        label="Ability scores"
-        status={status(scoresAnswered, "scores")}
-        actions={!scoresAnswered && !state.skipped.scores ? skipButton("scores", "ability scores", { scores: undefined }) : undefined}
-      >
+      </>
+    ),
+  }, {
+    key: "languages",
+    label: "Languages",
+    state: stateOf(languages.length > 0, "languages"),
+    answer: languages.length > 0 ? languages.join(", ") : unanswered("languages"),
+    actions: languages.length === 0 && !state.skipped.languages ? skipButton("languages", "languages") : undefined,
+    workspace: <TagInput label="Languages" items={languages} placeholder="Add language…" onChange={list => answer("languages", { languages: list })} />,
+  }, {
+    key: "scores",
+    label: "Ability scores",
+    state: stateOf(scoresAnswered, "scores"),
+    answer: scoresAnswered ? ABILITY_KEYS.map(ability => `${ability.toUpperCase()} ${after[ability]}`).join(" · ") : unanswered("scores"),
+    actions: !scoresAnswered && !state.skipped.scores ? skipButton("scores", "ability scores", { scores: undefined }) : undefined,
+    workspace: (
+      <>
         <ScoresDecision
           draft={draft}
           onDraft={scores => answer("scores", { scores })}
@@ -352,46 +379,46 @@ export function OriginStop({ blocked, onPendingChange }: OriginStopProps) {
               : `Maximum HP ${sheet.entity.hp} → ${hp} (Constitution modifier ${conChange > 0 ? "+" : "−"}${Math.abs(conChange)} at ${level} ${level === 1 ? "level" : "levels"}).`}
           </p>
         )}
-      </DecisionRow>
+      </>
+    ),
+  }];
 
-      {refused.other.length > 0 && <ul className={styles.error} role="alert">{refused.other.map((text, index) => <li key={index}>{text}</li>)}</ul>}
-      {Object.keys(refused.lines).length > 0 && (
-        <p className={styles.error} role="alert">The Compendium changed since this opened. Check the marked lines and try again.</p>
+  return (
+    <StopShell
+      label="Origin"
+      heading="Origin"
+      headingNote="Background, species and ability scores"
+      decisions={decisions}
+      focus={focus}
+      onSubmit={() => void submit()}
+      after={(
+        <>
+          {refused.other.length > 0 && <ul className={styles.error} role="alert">{refused.other.map((text, index) => <li key={index}>{text}</li>)}</ul>}
+          {Object.keys(refused.lines).length > 0 && (
+            <p className={styles.error} role="alert">The Compendium changed since this opened. Check the marked lines and try again.</p>
+          )}
+          {issues.length > 0 && <ul className={styles.error} role="alert">{issues.map((text, index) => <li key={index}>{text}</li>)}</ul>}
+          <CommandNote command={command} />
+        </>
       )}
-      {issues.length > 0 && <ul className={styles.error} role="alert">{issues.map((text, index) => <li key={index}>{text}</li>)}</ul>}
-      <CommandNote command={command} />
-      <div className={styles.actions}>
-        <Button
-          type="submit"
-          variant="primary"
-          disabled={!changed || command.locked || preview.loading || scoresWaiting || blocked !== undefined}
-          loading={command.pending}
-          aria-describedby={blocked ? blockedId : undefined}
-        >
-          Confirm Origin
-        </Button>
-        <Button onClick={drop}>Clear answers</Button>
-        {blocked && <p id={blockedId} className={styles.muted}>{blocked}</p>}
-      </div>
-
-      <PcOptionPicker
-        isOpen={picker !== null}
-        title={picker === "background" ? "Choose background" : picker === "species" ? "Choose species" : "Choose lineage"}
-        filter={picker === "lineage" ? { kind: "lineage", parentId: species?.catalogId } : { kind: picker ?? "background" }}
-        onClose={() => setPicker(null)}
-        onPick={option => {
-          if (picker === "background") answer("background", { background: catalogOrigin(option) });
-          else if (picker === "species") answer("species", { species: catalogOrigin(option), lineage: undefined, size: undefined });
-          else update({ lineage: option.name });
-          setPicker(null);
-        }}
-        onCustom={name => {
-          if (picker === "background") answer("background", { background: { name } });
-          else if (picker === "species") answer("species", { species: { name }, lineage: undefined, size: undefined });
-          else update({ lineage: name });
-          setPicker(null);
-        }}
-      />
-    </form>
+      hint={blocked ?? "Saved as one change. Open decisions stay on your list."}
+      hintId={blockedId}
+      actions={(
+        <>
+          <Button variant="ghost" onClick={drop}>Clear answers</Button>
+          <Button
+            type="submit"
+            variant="primary"
+            disabled={!changed || command.locked || preview.loading || scoresWaiting || blocked !== undefined}
+            loading={command.pending}
+            aria-describedby={blocked ? blockedId : undefined}
+          >
+            Confirm Origin
+          </Button>
+        </>
+      )}
+    >
+      {!inPlace && chooser}
+    </StopShell>
   );
 }

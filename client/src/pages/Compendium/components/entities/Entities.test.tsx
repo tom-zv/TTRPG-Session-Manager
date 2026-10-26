@@ -796,7 +796,8 @@ describe("player characters", () => {
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Choose a class" })).not.toBeInTheDocument());
     const sheet = within(screen.getByLabelText("Character details"));
-    expect(sheet.getByRole("heading", { name: "Build · Thalia" })).toBeVisible();
+    // Build keeps the sheet's header: the character's name is its heading.
+    expect(sheet.getByRole("heading", { level: 2, name: "Thalia" })).toBeVisible();
     const stop = within(sheet.getByRole("form", { name: "Level 1" }));
     expect(stop.getByRole("button", { name: "Choose a class…" })).toBeVisible();
     // Until a class is chosen there is nothing to confirm.
