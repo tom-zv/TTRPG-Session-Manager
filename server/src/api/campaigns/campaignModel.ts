@@ -1,22 +1,24 @@
 import { ResultSetHeader, RowDataPacket } from "mysql2";
-import { corePool } from "src/db.js";
+import { corePool, withTransaction } from "src/db.js";
 import { CampaignDB, CampaignMemberDB, CampaignPartyMemberDB, CampaignUpdateDB } from "./types.js";
 
 type CampaignRow = CampaignDB & RowDataPacket;
 type MemberRow = CampaignMemberDB & RowDataPacket;
 type PartyRow = CampaignPartyMemberDB & RowDataPacket;
 
-export async function insertCampaign(name: string, description: string | null, createdBy: number): Promise<number> {
+const CAMPAIGN_COLUMNS = "c.id, c.name, c.description, c.drive_url, c.archived_at, c.created_by, c.created_at";
+
+export async function insertCampaign(name: string, description: string | null, driveUrl: string | null, createdBy: number): Promise<number> {
   const [result] = await corePool.execute<ResultSetHeader>(
-    "INSERT INTO core.campaigns (name, description, created_by) VALUES (?, ?, ?)",
-    [name, description, createdBy],
+    "INSERT INTO core.campaigns (name, description, drive_url, created_by) VALUES (?, ?, ?, ?)",
+    [name, description, driveUrl, createdBy],
   );
   return result.insertId;
 }
 
 export async function getCampaignById(id: number): Promise<CampaignDB | null> {
   const [rows] = await corePool.execute<CampaignRow[]>(
-    `SELECT c.id, c.name, c.description, c.created_by, c.created_at,
+    `SELECT ${CAMPAIGN_COLUMNS},
        (SELECT COUNT(*) FROM core.campaign_members m WHERE m.campaign_id = c.id) AS member_count
      FROM core.campaigns c WHERE c.id = ?`,
     [id],
@@ -24,44 +26,48 @@ export async function getCampaignById(id: number): Promise<CampaignDB | null> {
   return rows[0] ?? null;
 }
 
-/** Every campaign with its roster size, by name. */
+/** Every campaign with its roster size, archived ones included, by name. */
 export async function getAllCampaigns(): Promise<CampaignDB[]> {
   const [rows] = await corePool.execute<CampaignRow[]>(
-    `SELECT c.id, c.name, c.description, c.created_by, c.created_at,
+    `SELECT ${CAMPAIGN_COLUMNS},
        (SELECT COUNT(*) FROM core.campaign_members m WHERE m.campaign_id = c.id) AS member_count
      FROM core.campaigns c ORDER BY c.name, c.id`,
   );
   return rows;
 }
 
-/** The campaigns a user is a member of, by name. */
+/** The active campaigns a user is a member of, by name. */
 export async function getCampaignsForMember(userId: number): Promise<CampaignDB[]> {
   const [rows] = await corePool.execute<CampaignRow[]>(
-    `SELECT c.id, c.name, c.description, c.created_by, c.created_at
+    `SELECT ${CAMPAIGN_COLUMNS}
      FROM core.campaigns c
      JOIN core.campaign_members m ON m.campaign_id = c.id
-     WHERE m.user_id = ?
+     WHERE m.user_id = ? AND c.archived_at IS NULL
      ORDER BY c.name, c.id`,
     [userId],
   );
   return rows;
 }
 
-/** The campaigns a player is not a member of yet, by name: what they can join. */
+/** The active campaigns a player is not a member of yet, by name: what they can join. */
 export async function getCampaignsNotJoinedBy(userId: number): Promise<CampaignDB[]> {
   const [rows] = await corePool.execute<CampaignRow[]>(
-    `SELECT c.id, c.name, c.description, c.created_by, c.created_at
+    `SELECT ${CAMPAIGN_COLUMNS}
      FROM core.campaigns c
-     WHERE NOT EXISTS (SELECT 1 FROM core.campaign_members m WHERE m.campaign_id = c.id AND m.user_id = ?)
+     WHERE c.archived_at IS NULL
+       AND NOT EXISTS (SELECT 1 FROM core.campaign_members m WHERE m.campaign_id = c.id AND m.user_id = ?)
      ORDER BY c.name, c.id`,
     [userId],
   );
   return rows;
 }
 
-export async function isMember(campaignId: number, userId: number): Promise<boolean> {
+/** A member of a campaign that is not archived. */
+export async function isActiveMember(campaignId: number, userId: number): Promise<boolean> {
   const [rows] = await corePool.execute<RowDataPacket[]>(
-    "SELECT 1 FROM core.campaign_members WHERE campaign_id = ? AND user_id = ?",
+    `SELECT 1 FROM core.campaign_members m
+     JOIN core.campaigns c ON c.id = m.campaign_id
+     WHERE m.campaign_id = ? AND m.user_id = ? AND c.archived_at IS NULL`,
     [campaignId, userId],
   );
   return rows.length > 0;
@@ -70,13 +76,41 @@ export async function isMember(campaignId: number, userId: number): Promise<bool
 /** False when the campaign does not exist. */
 export async function updateCampaign(id: number, data: CampaignUpdateDB): Promise<boolean> {
   const fields: string[] = [];
-  const values: (string | number)[] = [];
+  const values: (string | number | null)[] = [];
   if (data.name !== undefined) { fields.push("name = ?"); values.push(data.name); }
   if (data.description !== undefined) { fields.push("description = ?"); values.push(data.description); }
+  if (data.drive_url !== undefined) { fields.push("drive_url = ?"); values.push(data.drive_url); }
   if (fields.length === 0) return (await getCampaignById(id)) !== null;
   const [result] = await corePool.execute<ResultSetHeader>(
     `UPDATE core.campaigns SET ${fields.join(", ")} WHERE id = ?`,
     [...values, id],
+  );
+  return result.affectedRows > 0;
+}
+
+/**
+ * Archive the campaign and clear its current encounter in one transaction. Nothing else changes.
+ * The row lock orders it against a Start (`setCurrentEncounter` reads the row FOR SHARE), so a Start
+ * either commits first and is cleared here, or waits and selects nothing. Archiving again keeps the
+ * first date. False when the campaign does not exist.
+ */
+export async function archiveCampaign(id: number): Promise<boolean> {
+  return withTransaction(corePool, async (connection) => {
+    const [result] = await connection.execute<ResultSetHeader>(
+      "UPDATE core.campaigns SET archived_at = COALESCE(archived_at, CURRENT_TIMESTAMP) WHERE id = ?",
+      [id],
+    );
+    if (result.affectedRows === 0) return false;
+    await connection.execute<ResultSetHeader>("DELETE FROM core.campaign_current_encounters WHERE campaign_id = ?", [id]);
+    return true;
+  });
+}
+
+/** False when the campaign does not exist. Its current encounter stays empty until the next Start. */
+export async function restoreCampaign(id: number): Promise<boolean> {
+  const [result] = await corePool.execute<ResultSetHeader>(
+    "UPDATE core.campaigns SET archived_at = NULL WHERE id = ?",
+    [id],
   );
   return result.affectedRows > 0;
 }
@@ -182,8 +216,10 @@ export default {
   getAllCampaigns,
   getCampaignsForMember,
   getCampaignsNotJoinedBy,
-  isMember,
+  isActiveMember,
   updateCampaign,
+  archiveCampaign,
+  restoreCampaign,
   getMembers,
   addMember,
   removeMember,

@@ -1,9 +1,16 @@
 import type { SystemType } from "shared/domain/encounters/coreEncounter.js";
+import { DRIVE_URL_MAX_LENGTH } from "shared/domain/campaigns/driveLink.js";
 
 /**
  * Campaigns: one table of players each. The GM role is installation-wide, so every GM sees and
  * administers every campaign. A player sees only the campaigns they are a member of, and joins
  * others themselves (`GET /api/campaigns/joinable`, `PUT /api/campaigns/:id/membership`).
+ *
+ * A GM archives a campaign (`POST /api/campaigns/:id/archive`) and restores it
+ * (`POST /api/campaigns/:id/restore`). Archiving keeps the roster, party, encounters, Compendium
+ * choices and Drive link, and clears the current encounter. While archived, players neither list
+ * nor join it and every campaign-scoped read, join and action answers like a missing campaign; GMs
+ * still list it and can only restore it.
  */
 
 /** A campaign as `GET /api/campaigns` lists it. `memberCount` is sent to GMs only. */
@@ -11,6 +18,10 @@ export interface CampaignDTO {
   id: number;
   name: string;
   description: string;
+  /** The shared Google Drive folder link, or null when none is set. */
+  driveUrl: string | null;
+  /** Only a GM's list contains archived campaigns. */
+  archived: boolean;
   memberCount?: number;
 }
 
@@ -28,12 +39,15 @@ export interface CampaignResponse {
 export interface CreateCampaignDTO {
   name: string;
   description?: string;
+  /** A Drive folder link (`driveFolderUrlProblem`); empty or null for none. */
+  driveUrl?: string | null;
 }
 
-/** `PATCH /api/campaigns/:id` body (GM); at least one field. */
+/** `PATCH /api/campaigns/:id` body (GM); at least one field. An empty or null `driveUrl` clears it. */
 export interface UpdateCampaignDTO {
   name?: string;
   description?: string;
+  driveUrl?: string | null;
 }
 
 /** One roster row: a registered player admitted to the campaign. */
@@ -73,6 +87,7 @@ export interface CampaignPartyResponse {
 export const CAMPAIGN_LIMITS = {
   name: 128,
   description: 2000,
+  driveUrl: DRIVE_URL_MAX_LENGTH,
 } as const;
 
 /**

@@ -2,7 +2,9 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { CreateCampaignDTO, UpdateCampaignDTO } from "shared/DTO/campaigns/types.js";
 import { useAuth } from "src/app/contexts/AuthContext.js";
 import {
+  CampaignApiError,
   addCampaignMember,
+  archiveCampaign,
   addCampaignPartyMember,
   createCampaign,
   getCurrentEncounter,
@@ -14,6 +16,7 @@ import {
   listJoinableCampaigns,
   removeCampaignMember,
   removeCampaignPartyMember,
+  restoreCampaign,
   updateCampaign,
 } from "../campaignsApi.js";
 import { CAMPAIGN_KEYS } from "./keys.js";
@@ -84,9 +87,21 @@ export function useCampaignParty(campaignId: number | null, options: { enabled?:
  */
 export function useCurrentEncounter(campaignId: number | null) {
   const userId = useAuth().currentUser?.id;
+  const queryClient = useQueryClient();
   return useQuery({
     queryKey: CAMPAIGN_KEYS.currentEncounter(userId ?? 0, campaignId ?? 0),
-    queryFn: ({ signal }) => getCurrentEncounter(campaignId!, signal),
+    queryFn: async ({ signal }) => {
+      try {
+        return await getCurrentEncounter(campaignId!, signal);
+      } catch (error) {
+        // The campaign was archived or this player left its roster: read the campaign list again,
+        // so the selection falls back as on the next load.
+        if (error instanceof CampaignApiError && error.status === 404 && userId !== undefined) {
+          void queryClient.invalidateQueries({ queryKey: CAMPAIGN_KEYS.list(userId), exact: true });
+        }
+        throw error;
+      }
+    },
     enabled: userId !== undefined && campaignId !== null,
     refetchOnMount: "always",
   });
@@ -120,6 +135,16 @@ export function useCreateCampaign() {
 export function useUpdateCampaign(campaignId: number) {
   const invalidate = useInvalidateCampaigns();
   return useMutation({ mutationFn: (input: UpdateCampaignDTO) => updateCampaign(campaignId, input), onSuccess: invalidate });
+}
+
+export function useArchiveCampaign(campaignId: number) {
+  const invalidate = useInvalidateCampaigns();
+  return useMutation({ mutationFn: () => archiveCampaign(campaignId), onSuccess: invalidate });
+}
+
+export function useRestoreCampaign(campaignId: number) {
+  const invalidate = useInvalidateCampaigns();
+  return useMutation({ mutationFn: () => restoreCampaign(campaignId), onSuccess: invalidate });
 }
 
 export function useAddCampaignMember(campaignId: number) {

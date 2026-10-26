@@ -4,8 +4,9 @@ import { userAuth, requireGm } from "src/middleware/userAuth.js";
 import { trimBodyStrings } from "src/middleware/trimBodyStrings.js";
 
 // Base route - /api/campaigns
-// Every GM administers every campaign. A player lists only the campaigns they are a member of, and
-// can join any other campaign themselves.
+// Every GM administers every campaign. A player lists only the active campaigns they are a member
+// of, and can join any other active campaign themselves. An archived campaign answers like a missing
+// one to every campaign-scoped read, join and action; GM changes to it other than restore are 409.
 const router = express.Router();
 router.use(userAuth());
 
@@ -24,6 +25,14 @@ router.post("/", requireGm, trimBodyStrings, campaignController.createCampaign);
 
 // PATCH /campaigns/:id - Edit (body: UpdateCampaignDTO); { campaign }
 router.patch("/:id", requireGm, trimBodyStrings, campaignController.updateCampaign);
+
+// POST /campaigns/:id/archive - Archive (players lose it, the current encounter is cleared, the rest
+// is kept); { campaign }. Idempotent.
+router.post("/:id/archive", requireGm, campaignController.archiveCampaign);
+
+// POST /campaigns/:id/restore - Restore with roster, party and content and no current encounter;
+// { campaign }. Idempotent.
+router.post("/:id/restore", requireGm, campaignController.restoreCampaign);
 
 // GET /campaigns/:id/current-encounter - What the campaign's players are shown; { encounter | null }.
 // Any user who can reach the campaign (a GM, or a member).

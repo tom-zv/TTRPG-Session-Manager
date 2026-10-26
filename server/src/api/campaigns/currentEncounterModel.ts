@@ -27,15 +27,20 @@ async function readCurrentEncounterId(campaignId: number, executor: SqlExecutor,
 
 /**
  * Make an encounter its own campaign's current one, replacing the previous one. The campaign comes
- * from the encounter row, never from the caller. Returns that campaign.
+ * from the encounter row, never from the caller. Returns that campaign, or null when it is archived:
+ * an archived campaign has no current encounter, and a Start there (a GM board opened before the
+ * archive) selects nothing. The campaign row is read FOR SHARE, which orders this against an archive.
  */
-export async function setCurrentEncounter(executor: SqlExecutor, encounterId: number): Promise<number> {
+export async function setCurrentEncounter(executor: SqlExecutor, encounterId: number): Promise<number | null> {
   const [rows] = await executor.execute<RowDataPacket[]>(
-    "SELECT campaign_id FROM core.encounters WHERE id = ?",
+    `SELECT e.campaign_id, c.archived_at
+     FROM core.encounters e JOIN core.campaigns c ON c.id = e.campaign_id
+     WHERE e.id = ? FOR SHARE OF c`,
     [encounterId],
   );
   if (!rows[0]) throw new Error(`Encounter ${encounterId} not found`);
   const campaignId = rows[0].campaign_id as number;
+  if (rows[0].archived_at !== null) return null;
   await executor.execute<ResultSetHeader>(
     `INSERT INTO core.campaign_current_encounters (campaign_id, encounter_id) VALUES (?, ?)
      ON DUPLICATE KEY UPDATE encounter_id = VALUES(encounter_id), started_at = CURRENT_TIMESTAMP`,

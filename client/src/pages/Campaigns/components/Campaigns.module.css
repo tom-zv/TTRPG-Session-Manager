@@ -325,3 +325,64 @@
   color: var(--danger-text);
   font-size: var(--fs-md);
 }
+
+.cardActions {
+  display: flex;
+  flex: none;
+  gap: 0.25rem;
+}
+
+.cardHead > .ghostButton {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.archivedPill {
+  flex: none;
+  padding: 0 0.45rem;
+  border: 1px solid var(--border-color);
+  border-radius: 999px;
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.archivedCard {
+  background: var(--bg-primary);
+}
+
+.archivedSection {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-top: var(--spacing-lg);
+}
+
+.sectionHeading {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-lg);
+}
+
+.driveLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  margin-top: 0.3rem;
+  font-size: var(--fs-md);
+}
+
+.hint {
+  color: var(--text-tertiary);
+  font-size: var(--fs-sm);
+}
+
+.dialogBody {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  max-width: 28rem;
+}

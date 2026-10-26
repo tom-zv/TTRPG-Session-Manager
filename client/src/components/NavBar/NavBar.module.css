@@ -102,8 +102,32 @@ a.brand:focus-visible {
   margin-left: auto;
 }
 
+.driveLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.35rem 0.6rem;
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  font-size: var(--fs-md);
+  font-weight: var(--fw-medium);
+  white-space: nowrap;
+}
+
+.driveLink:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+  text-decoration: none;
+}
+
 @media (max-width: 900px) {
   .brandName {
+    display: none;
+  }
+}
+
+@media (max-width: 480px) {
+  .driveText {
     display: none;
   }
 }

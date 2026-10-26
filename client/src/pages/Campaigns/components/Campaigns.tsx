@@ -1,23 +1,27 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { FiEdit2, FiFlag, FiPlus, FiX } from "react-icons/fi";
+import { FiArchive, FiEdit2, FiExternalLink, FiFlag, FiPlus, FiRotateCcw, FiX } from "react-icons/fi";
 import { CAMPAIGN_LIMITS, type CampaignDTO, type CampaignPartyMemberDTO } from "shared/DTO/campaigns/types.js";
+import { driveFolderUrlProblem } from "shared/domain/campaigns/driveLink.js";
 import { getUsers } from "src/api/usersApi.js";
 import { USER_KEYS } from "src/api/query/keys.js";
 import {
   useAddCampaignMember,
   useAddCampaignPartyMember,
+  useArchiveCampaign,
   useCampaignMembers,
   useCampaignParty,
   useCampaigns,
   useCreateCampaign,
   useRemoveCampaignMember,
   useRemoveCampaignPartyMember,
+  useRestoreCampaign,
   useUpdateCampaign,
 } from "src/api/query/useCampaignQueries.js";
 import { useCampaignSelection } from "src/app/contexts/CampaignSelectionContext.js";
 import { useDnD5eEntitySummaries } from "src/pages/EncounterManager/api/dnd5e/entities/query/useDnD5eEntityQueries.js";
 import { CreateButton } from "src/components/CreateButton/CreateButton.js";
+import Dialog from "src/components/Dialog/Dialog.js";
 import { EmptyState } from "src/components/EmptyState/EmptyState.js";
 import { PageHeader } from "src/components/PageHeader/PageHeader.js";
 import styles from "./Campaigns.module.css";
@@ -35,10 +39,13 @@ const useFocusOnClose = (open: boolean, focus: () => void) => {
 
 /**
  * GM administration: every GM creates and edits campaigns and manages their rosters and parties.
- * It has no nav tab; the shell's campaign switcher links here.
+ * It has no nav tab; the shell's campaign switcher links here. Archived campaigns are listed apart,
+ * read-only, with Restore.
  */
 export const Campaigns: React.FC = () => {
   const { data: campaigns, error, isLoading } = useCampaigns();
+  const active = campaigns?.filter((campaign) => !campaign.archived) ?? [];
+  const archived = campaigns?.filter((campaign) => campaign.archived) ?? [];
   const [creating, setCreating] = useState(false);
   const headerActionsRef = useRef<HTMLDivElement>(null);
   useFocusOnClose(creating, () => headerActionsRef.current?.querySelector("button")?.focus());
@@ -68,9 +75,22 @@ export const Campaigns: React.FC = () => {
           </div>
         )
         : campaigns && campaigns.length > 0 ? (
-          <ul className={styles.list}>
-            {campaigns.map((campaign) => <CampaignCard key={campaign.id} campaign={campaign} />)}
-          </ul>
+          <>
+            {active.length > 0 ? (
+              <ul className={styles.list}>
+                {active.map((campaign) => <CampaignCard key={campaign.id} campaign={campaign} />)}
+              </ul>
+            ) : <p className={styles.muted}>No active campaigns. Restore one below or create a new one.</p>}
+            {archived.length > 0 && (
+              <section className={styles.archivedSection} aria-labelledby="archived-campaigns-heading">
+                <h2 id="archived-campaigns-heading" className={styles.sectionHeading}>Archived</h2>
+                <p className={styles.muted}>Players cannot see or join these. Restoring keeps their players, party, encounters and Compendium choices.</p>
+                <ul className={styles.list}>
+                  {archived.map((campaign) => <CampaignCard key={campaign.id} campaign={campaign} />)}
+                </ul>
+              </section>
+            )}
+          </>
         ) : !creating && (
           <EmptyState
             icon={<FiFlag />}
@@ -88,11 +108,14 @@ export const Campaigns: React.FC = () => {
 const CampaignForm: React.FC<{ campaign?: CampaignDTO; onDone: () => void }> = ({ campaign, onDone }) => {
   const [name, setName] = useState(campaign?.name ?? "");
   const [description, setDescription] = useState(campaign?.description ?? "");
+  const [driveUrl, setDriveUrl] = useState(campaign?.driveUrl ?? "");
+  const [driveProblem, setDriveProblem] = useState<string | null>(null);
   const nameRef = useRef<HTMLInputElement>(null);
   const create = useCreateCampaign();
   const update = useUpdateCampaign(campaign?.id ?? 0);
   const mutation = campaign ? update : create;
   const label = campaign ? `Edit ${campaign.name}` : "New campaign";
+  const driveId = useId();
 
   useEffect(() => { nameRef.current?.focus(); }, []);
 
@@ -100,7 +123,11 @@ const CampaignForm: React.FC<{ campaign?: CampaignDTO; onDone: () => void }> = (
 
   const onSubmit = (event: React.FormEvent) => {
     event.preventDefault();
-    mutation.mutate({ name, description }, { onSuccess: onDone });
+    const link = driveUrl.trim();
+    const problem = link === "" ? null : driveFolderUrlProblem(link);
+    setDriveProblem(problem);
+    if (problem) return;
+    mutation.mutate({ name, description, driveUrl: link === "" ? null : link }, { onSuccess: onDone });
   };
 
   return (
@@ -124,6 +151,23 @@ const CampaignForm: React.FC<{ campaign?: CampaignDTO; onDone: () => void }> = (
           placeholder="Optional: the setting, the table, the schedule"
         />
       </label>
+      <div className={styles.field}>
+        <label className={styles.fieldLabel} htmlFor={driveId}>Drive folder link</label>
+        <input
+          id={driveId}
+          type="url"
+          value={driveUrl}
+          onChange={(e) => { setDriveUrl(e.target.value); setDriveProblem(null); }}
+          maxLength={CAMPAIGN_LIMITS.driveUrl}
+          onKeyDown={cancelOnEscape}
+          placeholder="Optional: https://drive.google.com/drive/folders/…"
+          aria-invalid={driveProblem !== null}
+          aria-describedby={`${driveId}-note`}
+        />
+        {driveProblem
+          ? <span id={`${driveId}-note`} role="alert" className={styles.error}>{driveProblem}</span>
+          : <span id={`${driveId}-note`} className={styles.hint}>Players of this campaign see it as a link. Drive decides who can open the folder.</span>}
+      </div>
       <div className={styles.formActions}>
         {mutation.error && <p role="alert" className={styles.error}>{errorMessage(mutation.error)}</p>}
         <button type="button" className={styles.ghostButton} onClick={onDone}>Cancel</button>
@@ -137,36 +181,85 @@ const CampaignForm: React.FC<{ campaign?: CampaignDTO; onDone: () => void }> = (
 
 const CampaignCard: React.FC<{ campaign: CampaignDTO }> = ({ campaign }) => {
   const [editing, setEditing] = useState(false);
+  const [confirmingArchive, setConfirmingArchive] = useState(false);
   const editRef = useRef<HTMLButtonElement>(null);
+  const archiveRef = useRef<HTMLButtonElement>(null);
   useFocusOnClose(editing, () => editRef.current?.focus());
   const { selected } = useCampaignSelection();
+  const restore = useRestoreCampaign(campaign.id);
   const headingId = `campaign-${campaign.id}`;
+  const readOnly = campaign.archived;
 
   return (
-    <li className={styles.card} aria-labelledby={headingId}>
+    <li className={`${styles.card} ${readOnly ? styles.archivedCard : ""}`} aria-labelledby={headingId}>
       {editing ? <CampaignForm campaign={campaign} onDone={() => setEditing(false)} /> : (
         <div className={styles.cardHead}>
           <div className={styles.titleBlock}>
             <div className={styles.titleRow}>
               <h3 id={headingId}>{campaign.name}</h3>
               {selected?.id === campaign.id && <span className={styles.currentPill}>Current</span>}
+              {readOnly && <span className={styles.archivedPill}>Archived</span>}
             </div>
             {campaign.description
               ? <p className={styles.description}>{campaign.description}</p>
               : <p className={styles.muted}>No description</p>}
+            {campaign.driveUrl && (
+              <a className={styles.driveLink} href={campaign.driveUrl} target="_blank" rel="noopener noreferrer">
+                <FiExternalLink aria-hidden="true" /> Drive folder
+              </a>
+            )}
           </div>
-          <button ref={editRef} type="button" className={styles.iconButton} onClick={() => setEditing(true)} aria-label={`Edit ${campaign.name}`}>
-            <FiEdit2 aria-hidden="true" />
-          </button>
+          {readOnly ? (
+            <button type="button" className={styles.ghostButton} onClick={() => restore.mutate()} disabled={restore.isPending}>
+              <FiRotateCcw aria-hidden="true" /> {restore.isPending ? "Restoring…" : "Restore"}
+            </button>
+          ) : (
+            <div className={styles.cardActions}>
+              <button ref={editRef} type="button" className={styles.iconButton} onClick={() => setEditing(true)} aria-label={`Edit ${campaign.name}`}>
+                <FiEdit2 aria-hidden="true" />
+              </button>
+              <button ref={archiveRef} type="button" className={styles.iconButton} onClick={() => setConfirmingArchive(true)} aria-label={`Archive ${campaign.name}`}>
+                <FiArchive aria-hidden="true" />
+              </button>
+            </div>
+          )}
         </div>
       )}
-      <Roster campaign={campaign} />
-      <Party campaign={campaign} />
+      {restore.error && <p role="alert" className={styles.error}>{errorMessage(restore.error)}</p>}
+      <Roster campaign={campaign} readOnly={readOnly} />
+      <Party campaign={campaign} readOnly={readOnly} />
+      {confirmingArchive && (
+        <ArchiveDialog campaign={campaign} returnFocusRef={archiveRef} onClose={() => setConfirmingArchive(false)} />
+      )}
     </li>
   );
 };
 
-const Roster: React.FC<{ campaign: CampaignDTO }> = ({ campaign }) => {
+/** Archiving asks first: the campaign's players lose it until it is restored. */
+const ArchiveDialog: React.FC<{
+  campaign: CampaignDTO;
+  returnFocusRef: React.RefObject<HTMLButtonElement | null>;
+  onClose: () => void;
+}> = ({ campaign, returnFocusRef, onClose }) => {
+  const archive = useArchiveCampaign(campaign.id);
+  return (
+    <Dialog isOpen onClose={onClose} title={`Archive ${campaign.name}?`} returnFocusRef={returnFocusRef as React.RefObject<HTMLElement>}>
+      <div className={styles.dialogBody}>
+        <p>Its players can no longer open or join it, and its current encounter is cleared.</p>
+        <p className={styles.muted}>Players, party, encounters, Compendium choices and the Drive link are kept. Restore it from Archived on this page.</p>
+        {archive.error && <p role="alert" className={styles.error}>{errorMessage(archive.error)}</p>}
+        <div className={styles.formActions}>
+          <button type="button" className={styles.ghostButton} onClick={onClose}>Cancel</button>
+          <button type="button" className={styles.primaryButton} disabled={archive.isPending} onClick={() => archive.mutate(undefined, { onSuccess: onClose })}>
+            {archive.isPending ? "Archiving…" : "Archive campaign"}
+          </button>
+        </div>
+      </div>
+    </Dialog>
+  );
+};
+
+const Roster: React.FC<{ campaign: CampaignDTO; readOnly: boolean }> = ({ campaign, readOnly }) => {
   const { data: members, error } = useCampaignMembers(campaign.id);
   const { data: users } = useQuery({ queryKey: USER_KEYS.list(), queryFn: getUsers });
   const add = useAddCampaignMember(campaign.id);
@@ -187,18 +280,20 @@ const Roster: React.FC<{ campaign: CampaignDTO }> = ({ campaign }) => {
           <li key={member.userId} className={styles.member}>
             <span className={styles.avatar} aria-hidden="true">{member.username.charAt(0).toUpperCase()}</span>
             <span>{member.username}</span>
-            <button
-              type="button"
-              className={styles.removeButton}
-              onClick={() => remove.mutate(member.userId)}
-              disabled={remove.isPending}
-              aria-label={`Remove ${member.username} from ${campaign.name}`}
-            >
-              <FiX aria-hidden="true" />
-            </button>
+            {!readOnly && (
+              <button
+                type="button"
+                className={styles.removeButton}
+                onClick={() => remove.mutate(member.userId)}
+                disabled={remove.isPending}
+                aria-label={`Remove ${member.username} from ${campaign.name}`}
+              >
+                <FiX aria-hidden="true" />
+              </button>
+            )}
           </li>
         ))}
-        <li className={styles.addPlayer}>
+        {!readOnly && <li className={styles.addPlayer}>
           <FiPlus className={styles.addIcon} aria-hidden="true" />
           {/* Picking a player adds them at once; the value stays empty so the control resets. */}
           <select
@@ -210,7 +305,7 @@ const Roster: React.FC<{ campaign: CampaignDTO }> = ({ campaign }) => {
             <option value="">{candidates.length > 0 ? "Add player" : "No players to add"}</option>
             {candidates.map((user) => <option key={user.id} value={user.id}>{user.username}</option>)}
           </select>
-        </li>
+        </li>}
       </ul>
       {(add.error || remove.error) && (
         <p role="alert" className={styles.error}>{errorMessage(add.error ?? remove.error)}</p>
@@ -230,9 +325,10 @@ const controllerText = (member: CampaignPartyMemberDTO): string =>
  * open in My Characters. Separate from the roster; each character's controllers decide who runs it,
  * and they are assigned from the character's options in an encounter.
  */
-const Party: React.FC<{ campaign: CampaignDTO }> = ({ campaign }) => {
+const Party: React.FC<{ campaign: CampaignDTO; readOnly: boolean }> = ({ campaign, readOnly }) => {
   const { data: party, error } = useCampaignParty(campaign.id, { refetchOnMount: true });
-  const { data: summaries } = useDnD5eEntitySummaries(campaign.id);
+  // An archived campaign's Compendium is closed; its party is only listed.
+  const { data: summaries } = useDnD5eEntitySummaries(campaign.id, { enabled: !readOnly });
   const add = useAddCampaignPartyMember(campaign.id);
   const remove = useRemoveCampaignPartyMember(campaign.id);
 
@@ -255,18 +351,20 @@ const Party: React.FC<{ campaign: CampaignDTO }> = ({ campaign }) => {
             >
               {controllerText(member)}
             </span>
-            <button
-              type="button"
-              className={styles.removeButton}
-              onClick={() => remove.mutate(member.entityId)}
-              disabled={remove.isPending}
-              aria-label={`Remove ${member.name} from the ${campaign.name} party`}
-            >
-              <FiX aria-hidden="true" />
-            </button>
+            {!readOnly && (
+              <button
+                type="button"
+                className={styles.removeButton}
+                onClick={() => remove.mutate(member.entityId)}
+                disabled={remove.isPending}
+                aria-label={`Remove ${member.name} from the ${campaign.name} party`}
+              >
+                <FiX aria-hidden="true" />
+              </button>
+            )}
           </li>
         ))}
-        <li className={styles.addPlayer}>
+        {!readOnly && <li className={styles.addPlayer}>
           <FiPlus className={styles.addIcon} aria-hidden="true" />
           {/* Picking a character adds it at once; the value stays empty so the control resets. */}
           <select
@@ -278,7 +376,7 @@ const Party: React.FC<{ campaign: CampaignDTO }> = ({ campaign }) => {
             <option value="">{candidates.length > 0 ? "Add character" : "No player characters to add"}</option>
             {candidates.map((summary) => <option key={summary.templateId} value={summary.templateId}>{summary.name}</option>)}
           </select>
-        </li>
+        </li>}
       </ul>
       {(add.error || remove.error) && (
         <p role="alert" className={styles.error}>{errorMessage(add.error ?? remove.error)}</p>

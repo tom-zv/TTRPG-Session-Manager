@@ -11,6 +11,14 @@ import type {
 } from "shared/DTO/campaigns/types.js";
 import { authenticatedJsonHeaders } from "./requestHeaders.js";
 
+/** A failed campaign request; `status` tells a missing (or archived) campaign (404) from others. */
+export class CampaignApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+    this.name = "CampaignApiError";
+  }
+}
+
 async function request<T>(path: string, init: RequestInit, fallback: string): Promise<T> {
   const response = await fetch(`/api/campaigns${path}`, {
     ...init,
@@ -19,7 +27,9 @@ async function request<T>(path: string, init: RequestInit, fallback: string): Pr
   });
   if (response.status === 204) return undefined as T;
   const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(typeof body.message === "string" && body.message ? body.message : fallback);
+  if (!response.ok) {
+    throw new CampaignApiError(typeof body.message === "string" && body.message ? body.message : fallback, response.status);
+  }
   return body as T;
 }
 
@@ -44,6 +54,16 @@ export async function createCampaign(input: CreateCampaignDTO): Promise<Campaign
 
 export async function updateCampaign(id: number, input: UpdateCampaignDTO): Promise<CampaignDTO> {
   return (await request<{ campaign: CampaignDTO }>(`/${id}`, { method: "PATCH", body: JSON.stringify(input) }, "Failed to update campaign")).campaign;
+}
+
+/** Archive (GM): players lose the campaign and its current encounter is cleared; the rest is kept. */
+export async function archiveCampaign(id: number): Promise<CampaignDTO> {
+  return (await request<{ campaign: CampaignDTO }>(`/${id}/archive`, { method: "POST" }, "Failed to archive the campaign")).campaign;
+}
+
+/** Restore (GM) with its roster, party and content, and no current encounter. */
+export async function restoreCampaign(id: number): Promise<CampaignDTO> {
+  return (await request<{ campaign: CampaignDTO }>(`/${id}/restore`, { method: "POST" }, "Failed to restore the campaign")).campaign;
 }
 
 export async function listCampaignMembers(id: number, signal?: AbortSignal): Promise<CampaignMemberDTO[]> {

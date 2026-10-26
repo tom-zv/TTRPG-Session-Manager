@@ -1,12 +1,15 @@
 -- A campaign is one table of players: a long campaign, a one-shot or a separate group. Every
 -- encounter belongs to exactly one campaign. The GM role is installation-wide (core.users.is_gm):
 -- any GM administers every campaign and is never a member row. A player reaches a campaign only
--- through a row in campaign_members.
+-- through a row in campaign_members. Archiving keeps every row that refers to the campaign (roster,
+-- party, encounters, catalog choices, Drive link) and only clears its current encounter.
 CREATE TABLE
   IF NOT EXISTS core.campaigns (
     id INT AUTO_INCREMENT PRIMARY KEY,
     name VARCHAR(128) NOT NULL,
     description TEXT,
+    drive_url VARCHAR(2048) NULL COMMENT 'Optional shared Google Drive folder link; Drive decides who can open it',
+    archived_at TIMESTAMP NULL DEFAULT NULL COMMENT 'Set while archived: hidden from players and refused by campaign reads and joins; restoring clears it',
     created_by INT NULL COMMENT 'The GM who created it; informational, grants nothing',
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT fk_campaigns_created_by FOREIGN KEY (created_by) REFERENCES core.users (id) ON DELETE SET NULL

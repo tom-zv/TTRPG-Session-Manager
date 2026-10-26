@@ -76,8 +76,8 @@ const TEMPLATES = [bram, aria, mara, goblin];
 const gm = testUser({ id: 1, username: "gm", isGm: true });
 const player = testUser({ id: 2, username: "player", isGm: false });
 const otherPlayer = testUser({ id: 3, username: "other", isGm: false });
-const ashes: CampaignDTO = { id: 21, name: "Ashes", description: "" };
-const brine: CampaignDTO = { id: 22, name: "Brine", description: "" };
+const ashes: CampaignDTO = { id: 21, name: "Ashes", description: "", driveUrl: null, archived: false };
+const brine: CampaignDTO = { id: 22, name: "Brine", description: "", driveUrl: null, archived: false };
 const gmViewer = { userId: gm.id, isGm: true, campaignId: ashes.id };
 /** Ashes' party as the GM reads it. */
 const ASHES_PARTY = [aria];

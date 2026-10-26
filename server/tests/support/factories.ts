@@ -21,7 +21,7 @@ export const createPlayer = () => createUser(false);
 
 /** A campaign created through the real service, with these players admitted. */
 export async function createCampaign(gm: { id: number }, options: { name?: string; members?: { id: number }[] } = {}) {
-  const campaign = await campaignService.createCampaign(options.name ?? `campaign-${randomUUID().slice(0, 8)}`, null, gm.id);
+  const campaign = await campaignService.createCampaign(options.name ?? `campaign-${randomUUID().slice(0, 8)}`, null, null, gm.id);
   for (const member of options.members ?? []) await campaignService.addMember(campaign.id, member.id);
   return campaign;
 }

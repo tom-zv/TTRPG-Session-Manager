@@ -16,6 +16,8 @@ export function campaignToDto(campaign: CampaignDB): CampaignDTO {
     id: campaign.id,
     name: campaign.name,
     description: campaign.description ?? "",
+    driveUrl: campaign.drive_url ?? null,
+    archived: campaign.archived_at !== null && campaign.archived_at !== undefined,
     ...(campaign.member_count === undefined ? {} : { memberCount: Number(campaign.member_count) }),
   };
 }

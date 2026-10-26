@@ -35,6 +35,8 @@ export const testCampaign = (overrides: Partial<CampaignDTO> = {}): CampaignDTO 
   id: 1,
   name: "Test campaign",
   description: "",
+  driveUrl: null,
+  archived: false,
   ...overrides,
 });
 

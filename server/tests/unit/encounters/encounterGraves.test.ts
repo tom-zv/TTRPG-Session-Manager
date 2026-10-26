@@ -91,7 +91,7 @@ test("malformed socket payloads are rejected through the acknowledgement, not by
 
 test("new encounters copy DM defaults into independent snapshots", async () => {
   vi.spyOn(userModel, "getPreferences").mockImplementation(async () => ({ encounterDefaults: { dnd5e: { automation: { zeroHpTransfer: "auto" } } } }));
-  vi.spyOn(campaignModel, "getCampaignById").mockImplementation(async (id) => ({ id, name: "Table", description: null, created_by: null, created_at: "" }));
+  vi.spyOn(campaignModel, "getCampaignById").mockImplementation(async (id) => ({ id, name: "Table", description: null, drive_url: null, archived_at: null, created_by: null, created_at: "" }));
   vi.spyOn(encounterModel, "insertEncounter").mockImplementation(async () => 12);
   let created: DnD5eEncounterState | undefined;
   vi.spyOn(snapshotModel, "createEncounterSnapshot").mockImplementation(async (_id: number, snapshot: DnD5eEncounterState) => { created = structuredClone(snapshot); });
@@ -229,7 +229,7 @@ test("joining loads the engine on demand and returns the current state; a missin
   // server/tests/integration/encounters/currentEncounter.int.test.ts; here the player is admitted.
   vi.spyOn(encounterModel, "getEncounterDetailsById").mockImplementation(async (id: number) =>
     id === 12 ? { id, system: "dnd5e", campaign_id: 1, name: "", description: "", status: "active", location: "", difficulty: "", gm_notes: [], created_at: "" } : null);
-  vi.spyOn(campaignModel, "isMember").mockResolvedValue(true);
+  vi.spyOn(campaignModel, "isActiveMember").mockResolvedValue(true);
   vi.spyOn(currentEncounterModel, "getCurrentEncounterId").mockResolvedValue(12);
   const rooms: string[] = [];
   const emitted: EncounterError[] = [];

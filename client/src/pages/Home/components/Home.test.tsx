@@ -10,8 +10,8 @@ import { renderWithProviders, testUser } from "src/test/render.js";
 import { Home } from "./Home.js";
 
 const gm = testUser({ id: 1, username: "table-gm", isGm: true });
-const ashes: CampaignDTO = { id: 11, name: "Ashes", description: "Embers of an old war" };
-const brine: CampaignDTO = { id: 12, name: "Brine", description: "" };
+const ashes: CampaignDTO = { id: 11, name: "Ashes", description: "Embers of an old war", driveUrl: null, archived: false };
+const brine: CampaignDTO = { id: 12, name: "Brine", description: "", driveUrl: null, archived: false };
 
 const summary = (id: number, name: string, createdAt: string, status: DnD5eEncounterSummary["status"]): DnD5eEncounterSummary => ({
   id, campaignId: ashes.id, name, system: "dnd5e", description: "", status, location: "", difficulty: "medium",
