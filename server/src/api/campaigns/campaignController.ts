@@ -7,7 +7,7 @@ import { campaignMemberToDto, campaignPartyMemberToDto, campaignToDto } from "sr
 import { ValidationError } from "../HttpErrors.js";
 import campaignService from "./campaignService.js";
 import encounterService from "../encounter/encounters/encounterService.js";
-import type { CampaignListResponse, CampaignPartyResponse, CampaignResponse, CurrentEncounterResponse, EncounterHistoryResponse } from "shared/DTO/campaigns/types.js";
+import type { CampaignListResponse, CampaignMembersResponse, CampaignPartyResponse, CampaignResponse, CurrentEncounterResponse, EncounterHistoryResponse } from "shared/DTO/campaigns/types.js";
 import { CampaignUpdateDB } from "./types.js";
 
 export function parseId(value: unknown, label: string): number {
@@ -138,7 +138,8 @@ async function getEncounterHistory(req: Request, res: Response, next: NextFuncti
 async function listMembers(req: Request, res: Response, next: NextFunction) {
   try {
     const members = await campaignService.listMembers(parseId(req.params.id, "campaign ID"));
-    res.json({ members: members.map(campaignMemberToDto) });
+    const body: CampaignMembersResponse = { members: members.map(campaignMemberToDto) };
+    res.json(body);
   } catch (error) { next(error); }
 }
 
@@ -148,7 +149,8 @@ async function addMember(req: Request, res: Response, next: NextFunction) {
       parseId(req.params.id, "campaign ID"),
       parseId(req.params.userId, "user ID"),
     );
-    res.json({ members: members.map(campaignMemberToDto) });
+    const body: CampaignMembersResponse = { members: members.map(campaignMemberToDto) };
+    res.json(body);
   } catch (error) { next(error); }
 }
 

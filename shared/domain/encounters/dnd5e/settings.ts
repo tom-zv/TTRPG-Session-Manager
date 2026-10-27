@@ -63,9 +63,8 @@ export const validateEntitySettingsPatch = (value: unknown): EntitySettings =>
   validateSettingsPatch(ENTITY_SETTINGS, value);
 
 /**
- * Stored entity settings as the schema knows them, still sparse. Leaves the schema no longer has
- * (such as the retired `party.member`) or invalid values are dropped, so a template read can be
- * saved back or copied without the validator refusing them.
+ * Stored entity settings as the schema knows them, still sparse. Unknown leaves and invalid values
+ * are dropped, so a template read can be saved back or copied without the validator refusing it.
  */
 export const readEntitySettings = (value: unknown): EntitySettings =>
   readKnownSettings(ENTITY_SETTINGS, value);

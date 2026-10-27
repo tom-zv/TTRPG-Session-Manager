@@ -158,10 +158,7 @@ async function updateSpell(id: number, input: SpellInput, viewer: SpellViewer): 
   }
 }
 
-/**
- * See CompendiumVisibilityInput. A listed spell has its flag in each of its campaigns, changed
- * through the campaign scope; an every-campaign spell has its library default and one override per campaign.
- */
+/** See CompendiumVisibilityInput. */
 async function setSpellVisibility(id: number, change: SpellVisibilityInput, viewer: SpellViewer): Promise<SpellWithTags> {
   if (change.scope === "campaign" && viewer.campaignId === null) {
     throw new ValidationError("A campaign visibility change needs a campaignId.");
@@ -182,11 +179,7 @@ async function setSpellVisibility(id: number, change: SpellVisibilityInput, view
   });
 }
 
-/**
- * See CompendiumCampaignsInput. A newly listed campaign keeps the visibility the spell had there; an
- * every-campaign spell keeps a listed spell's rows as its campaign overrides. Null: the read's
- * campaign no longer has the spell.
- */
+/** See CompendiumCampaignsInput. Null: the read's campaign no longer has the spell. */
 async function setSpellCampaigns(id: number, change: SpellCampaignsInput, viewer: SpellViewer): Promise<SpellWithTags | null> {
   return inTransaction(async connection => {
     const { locked, rows } = await lockInScope(connection, id, viewer);

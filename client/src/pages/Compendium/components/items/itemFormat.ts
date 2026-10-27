@@ -34,7 +34,7 @@ export function formatItemType(item: Pick<ItemSummary, "kind" | "category" | "ra
 }
 
 /** "A", "A and B", "A, B and C". */
-export const formatList = (names: readonly string[]): string =>
+const formatList = (names: readonly string[]): string =>
   names.length <= 1 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 
 /**

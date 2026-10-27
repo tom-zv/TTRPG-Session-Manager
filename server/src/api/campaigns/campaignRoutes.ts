@@ -17,7 +17,6 @@ router.get("/", campaignController.listCampaigns);
 router.get("/joinable", campaignController.listJoinableCampaigns);
 
 // PUT /campaigns/:id/membership - The signed-in player joins the campaign; { campaign }. Idempotent.
-// Players choose their own campaigns for now; a GM approval step may come later.
 router.put("/:id/membership", campaignController.joinCampaign);
 
 // POST /campaigns - Create (body: CreateCampaignDTO); 201 { campaign }

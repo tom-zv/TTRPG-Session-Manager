@@ -41,9 +41,8 @@ export const testCampaign = (overrides: Partial<CampaignDTO> = {}): CampaignDTO 
 });
 
 /**
- * The shell's campaign selection, for the signed-in user once there is one. Unlike `router.tsx` it is
- * mounted at once and not keyed by account, so a page under test renders during sign-in and stays
- * mounted across an account switch, and its own account-scope guards are what the test sees.
+ * Unlike `router.tsx`, mounts at once and is not keyed by account, so a page under test stays
+ * mounted through sign-in and account switches and its own account-scope guards are exercised.
  */
 const CampaignSelection = ({ children }: { children: ReactNode }) => {
   const { currentUser } = useAuth();

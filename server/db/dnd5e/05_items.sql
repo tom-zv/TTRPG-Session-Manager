@@ -1,8 +1,5 @@
 -- Item catalog: imported 5etools items, base gear, groups, magic-variant families, the specifics
 -- generated from them, and GM homebrew. Contracts in shared/domain/dnd5e/item.ts.
--- Campaigns: an item with availability 'all' is in every campaign; its is_hidden is the library
--- default, which an item_campaigns row may override per campaign. A 'listed' item is in exactly the
--- campaigns its item_campaigns rows name, each with its own visibility, and nowhere else.
 -- Inventories (dnd5e.entities.inventory) link rows here by id; a hidden or deleted item never
 -- removes a row, so catalog rows are soft-deleted (deleted_at) and never hard-deleted by the app.
 -- The CHECK clauses below record the connection charset of their string literals; pin it so a

@@ -2,15 +2,9 @@ import type { SystemType } from "shared/domain/encounters/coreEncounter.js";
 import { DRIVE_URL_MAX_LENGTH } from "shared/domain/campaigns/driveLink.js";
 
 /**
- * Campaigns: one table of players each. The GM role is installation-wide, so every GM sees and
- * administers every campaign. A player sees only the campaigns they are a member of, and joins
- * others themselves (`GET /api/campaigns/joinable`, `PUT /api/campaigns/:id/membership`).
- *
- * A GM archives a campaign (`POST /api/campaigns/:id/archive`) and restores it
- * (`POST /api/campaigns/:id/restore`). Archiving keeps the roster, party, encounters, Compendium
- * choices and Drive link, and clears the current encounter. While archived, players neither list
- * nor join it and every campaign-scoped read, join and action answers like a missing campaign; GMs
- * still list it and can only restore it.
+ * Campaigns: one table of players each. Every GM administers every campaign; a player sees the
+ * campaigns they are a member of and can join others. Archiving keeps a campaign's data but clears
+ * its current encounter. An archived campaign is closed to players, and GMs can only restore it.
  */
 
 /** A campaign as `GET /api/campaigns` lists it. `memberCount` is sent to GMs only. */

@@ -1,6 +1,7 @@
 import type {
   CampaignDTO,
   CampaignMemberDTO,
+  CampaignMembersResponse,
   CampaignPartyMemberDTO,
   CampaignPartyResponse,
   CreateCampaignDTO,
@@ -67,11 +68,11 @@ export async function restoreCampaign(id: number): Promise<CampaignDTO> {
 }
 
 export async function listCampaignMembers(id: number, signal?: AbortSignal): Promise<CampaignMemberDTO[]> {
-  return (await request<{ members: CampaignMemberDTO[] }>(`/${id}/members`, { signal }, "Failed to load players")).members;
+  return (await request<CampaignMembersResponse>(`/${id}/members`, { signal }, "Failed to load players")).members;
 }
 
 export async function addCampaignMember(id: number, userId: number): Promise<CampaignMemberDTO[]> {
-  return (await request<{ members: CampaignMemberDTO[] }>(`/${id}/members/${userId}`, { method: "PUT" }, "Failed to add player")).members;
+  return (await request<CampaignMembersResponse>(`/${id}/members/${userId}`, { method: "PUT" }, "Failed to add player")).members;
 }
 
 export async function removeCampaignMember(id: number, userId: number): Promise<void> {

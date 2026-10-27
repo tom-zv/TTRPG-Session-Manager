@@ -36,8 +36,7 @@ export const CampaignSelectionProvider: React.FC<{ userId: number; children: Rea
   // campaign the account cannot open.
   const campaigns = useMemo(() => allCampaigns?.filter((campaign) => !campaign.archived), [allCampaigns]);
   const [storedId, setStoredId] = useState(() => readLastCampaign(userId));
-  // The router keys this provider by account; should the account change anyway, the stored choice
-  // is that account's.
+  // Reload the stored choice if the account changes without a remount.
   const [storedFor, setStoredFor] = useState(userId);
   if (storedFor !== userId) {
     setStoredFor(userId);
@@ -50,8 +49,8 @@ export const CampaignSelectionProvider: React.FC<{ userId: number; children: Rea
     ? resolveCampaignSelection(campaigns.map((campaign) => campaign.id), urlId, storedId)
     : null;
 
-  // A campaign opened by a valid link becomes the account's last choice (React's "adjust state on
-  // change" pattern), and every choice is remembered for this account in this browser.
+  // A campaign opened by a valid link becomes the account's last choice. Every choice is
+  // remembered for this account in this browser.
   const urlChoice = resolution?.source === "url" ? resolution.selectedId : null;
   if (urlChoice !== null && urlChoice !== storedId) setStoredId(urlChoice);
   useEffect(() => {
@@ -88,7 +87,7 @@ export function useCampaignSelection(): CampaignSelection {
 /**
  * For reads scoped to the selected campaign: its ID (null when none is selected), and whether the
  * selection has resolved, so a read does not start without a campaign and then again with one.
- * Outside a provider (a component rendered on its own, as some tests do) there is no campaign.
+ * Outside a provider there is no campaign.
  */
 export function useCampaignScope(): { ready: boolean; campaignId: number | null } {
   const context = useContext(CampaignSelectionContext);

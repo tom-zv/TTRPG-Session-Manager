@@ -4,9 +4,9 @@ import type { UserDB } from "../users/types.js";
 import { CampaignDB, CampaignMemberDB, CampaignPartyMemberDB, CampaignUpdateDB } from "./types.js";
 import { ConflictError, NotFoundError, ValidationError } from "../HttpErrors.js";
 
-export const CAMPAIGN_NOT_FOUND = "Campaign not found";
+const CAMPAIGN_NOT_FOUND = "Campaign not found";
 const GM_NOT_MEMBER = "GMs have access to every campaign; only players are added";
-export const CAMPAIGN_ARCHIVED = "This campaign is archived. Restore it first.";
+const CAMPAIGN_ARCHIVED = "This campaign is archived. Restore it first.";
 
 /** The campaign, archived or not. GM administration reads it this way. */
 async function requireCampaign(id: number): Promise<CampaignDB> {

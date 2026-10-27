@@ -289,10 +289,7 @@ async function updateItem(id: number, input: ItemInput, viewer: ItemViewer): Pro
   }));
 }
 
-/**
- * See CompendiumVisibilityInput. A listed item has its flag in each of its campaigns, changed through
- * the campaign scope; an every-campaign item has its library default and one override per campaign.
- */
+/** See CompendiumVisibilityInput. */
 async function setItemVisibility(id: number, change: ItemVisibilityInput, viewer: ItemViewer): Promise<ItemDB> {
   if (change.scope === "campaign" && viewer.campaignId === null) {
     throw new ValidationError("A campaign visibility change needs a campaignId.");
@@ -315,8 +312,7 @@ async function setItemVisibility(id: number, change: ItemVisibilityInput, viewer
 
 /**
  * See CompendiumCampaignsInput. Only a concrete item that is not a generated specific may be listed.
- * A newly listed campaign keeps the visibility the item had there; an every-campaign item keeps a
- * listed item's rows as its campaign overrides. Null: the read's campaign no longer has the item.
+ * Null: the read's campaign no longer has the item.
  */
 async function setItemCampaigns(id: number, change: ItemCampaignsInput, viewer: ItemViewer): Promise<ItemDB | null> {
   return inTransaction(async connection => {

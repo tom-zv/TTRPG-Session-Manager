@@ -1,9 +1,6 @@
 -- Spells, imported from 5etools (source 'XPHB', ...) or made in the app (source 'homebrew').
 -- Monsters reference spells by name + source (dnd5e.entity_spells.spell_name / spell_source and
 -- inline {@spell Name|SRC} tags in text), not by id, so either side can be imported first.
--- Campaigns: a spell with availability 'all' is in every campaign; its is_hidden is the library
--- default, which a spell_campaigns row may override per campaign. A 'listed' spell is in exactly the
--- campaigns its spell_campaigns rows name, each with its own visibility, and nowhere else.
 CREATE TABLE IF NOT EXISTS dnd5e.spells (
     id INT AUTO_INCREMENT PRIMARY KEY,
     name VARCHAR(64) NOT NULL,
