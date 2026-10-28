@@ -93,7 +93,7 @@ export function createApp() {
     app.use(express.static(path.join(serverConfig.rootDir, '../client/dist')));
 
     // Handle any requests that don't match the API routes
-    app.get('*', (_req, res) => {
+    app.get('/{*path}', (_req, res) => {
       res.sendFile(path.join(serverConfig.rootDir, '../client/dist/index.html'));
     });
   }
