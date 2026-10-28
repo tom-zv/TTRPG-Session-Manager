@@ -1,0 +1,24 @@
+/* The kind chips: build choices on one row, the features they grant on the next. */
+.kinds {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.parentSearch {
+  flex: 1 1 12rem;
+  min-width: 10rem;
+  max-width: 22rem;
+}
+
+.parentChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: var(--form-control-height);
+  max-width: 100%;
+}
+
+.parentLabel {
+  color: var(--text-secondary);
+}

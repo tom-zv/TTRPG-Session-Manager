@@ -1,184 +1,150 @@
-/* Sources & lists: two panes of forms and rows, on the shared tokens. */
+/* The Library dialog: sources and custom lists, on the Compendium browsers' list styling
+   (Browser.module.css). The dialog has a fixed height so only a view's list scrolls. */
 
-.manager {
+.dialog {
+  width: min(46rem, 100%);
+  height: min(42rem, calc(100vh - min(10vh, 72px) - 16px));
+}
+
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
   height: 100%;
   min-height: 0;
-  overflow-y: auto;
-  box-sizing: border-box;
-  padding: 0.25rem 1rem 1.5rem 0;
+}
+
+.body > [role="group"] {
+  align-self: flex-start;
+}
+
+.about {
+  margin: 0;
+  color: var(--text-tertiary);
+  font-size: var(--fs-sm);
 }
 
 .pane {
   display: flex;
+  flex: 1;
   flex-direction: column;
-  gap: 0.75rem;
+  gap: 0.6rem;
+  min-height: 0;
 }
 
-.heading {
+/* The shared .list box, holding rows that open an inline editor. */
+.list {
   margin: 0;
-  font-size: var(--fs-lg);
-  font-weight: var(--fw-semibold);
-  color: var(--text-primary);
+  padding: 0;
+  list-style: none;
 }
 
-.addForm,
-.editor {
+/* The divider sits on the item, so an open source's editor stays inside it. */
+.item {
+  border-bottom: 1px solid var(--border-color-light);
+}
+
+.item > button {
+  border-bottom: 0;
+}
+
+.code {
+  color: var(--text-secondary);
+}
+
+.form {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
   gap: 0.5rem;
 }
 
+/* The add forms: a quiet card above the list. */
+.formCard {
+  padding: 0.6rem 0.75rem;
+  border: 1px dashed var(--border-color);
+  border-radius: var(--radius-md);
+}
+
+/* An open source's editor, under its row. */
 .editor {
   padding: 0.5rem 0.75rem 0.75rem;
-  border-top: 1px solid var(--border-subtle);
-  background: var(--bg-secondary);
+  background: var(--bg-tertiary);
 }
 
 .field {
   display: flex;
+  flex: 1 1 7rem;
   flex-direction: column;
-  flex: 1 1 8rem;
   gap: 0.2rem;
   min-width: 0;
   font-size: var(--fs-xs);
   color: var(--text-secondary);
 }
 
+.wide {
+  flex: 2 1 12rem;
+}
+
 .field input,
 .field select,
-.toolbar input,
-.toolbar select,
-.termRow input {
+.termLabel {
   min-width: 0;
-  padding: 0.35rem 0.5rem;
+  height: var(--control-h-sm);
+  padding: 0 0.5rem;
   border: 1px solid var(--border-color);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
   background: var(--input-bg);
   color: var(--text-primary);
+  font: inherit;
   font-size: var(--fs-sm);
 }
 
-.toolbar {
-  display: flex;
-  gap: 0.5rem;
-}
-
-.toolbar input {
-  flex: 1;
-}
-
-.list {
-  display: flex;
-  flex-direction: column;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-lg);
-  overflow: hidden;
-}
-
-.row + .row {
-  border-top: 1px solid var(--border-subtle);
-}
-
-.rowButton {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  width: 100%;
-  padding: 0.5rem 0.75rem;
-  border: 0;
-  background: transparent;
-  color: var(--text-primary);
-  text-align: left;
-  font-size: var(--fs-sm);
-  cursor: pointer;
-}
-
-.rowButton:hover {
+.termItem:hover {
   background: var(--bg-hover);
-}
-
-.rowName {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.rowCode {
-  color: var(--text-secondary);
-  font-size: var(--fs-xs);
-}
-
-.count {
-  color: var(--text-tertiary);
-  font-size: var(--fs-xs);
-  white-space: nowrap;
 }
 
 .termRow {
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  padding: 0.4rem 0.75rem;
+  padding: 0.35rem 0.75rem;
 }
 
-.termRow .rowCode {
+.termRow .code {
   flex: none;
   min-width: 6rem;
-}
-
-.termRow input {
-  flex: 1;
-}
-
-.kinds {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.35rem;
-}
-
-.kind {
-  padding: 0.25rem 0.65rem;
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-xl);
-  background: transparent;
-  color: var(--text-secondary);
   font-size: var(--fs-sm);
-  cursor: pointer;
 }
 
-.kind:hover {
-  background: var(--bg-hover);
+/* The label reads as text until hovered or focused. */
+.termLabel {
+  flex: 1;
+  border-color: transparent;
+  background: transparent;
 }
 
-.kindActive,
-.kindActive:hover {
-  border-color: var(--accent-text);
-  background: color-mix(in srgb, var(--accent-primary) 20%, transparent);
-  color: var(--text-primary);
+.termItem:hover .termLabel,
+.termLabel:focus {
+  border-color: var(--border-color);
+  background: var(--input-bg);
 }
 
 .actions {
   display: flex;
+  flex-basis: 100%;
   align-items: center;
   gap: 0.5rem;
-  flex-basis: 100%;
 }
 
 .note,
-.status {
-  color: var(--text-secondary);
+.count {
+  color: var(--text-tertiary);
   font-size: var(--fs-sm);
 }
 
-.status {
+.count {
   margin: 0;
-  padding: 1rem 0;
 }
 
 .error {

@@ -337,15 +337,16 @@ describe("Compendium focus mode", () => {
   });
 });
 
-describe("the Library section", () => {
-  test("is a GM's tab: a player has none, and a link to it shows Spells", async () => {
+describe("the Library", () => {
+  test("is a GM's dialog: a player has no Library button, and an old Library link shows Spells", async () => {
     renderCompendium("/compendium?section=library");
     expect(await spellList()).toBeVisible();
+    expect(screen.queryByRole("button", { name: /^Library/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: /^Library/ })).not.toBeInTheDocument();
     expect(sectionTab("Spells")).toHaveAttribute("aria-selected", "true");
   });
 
-  test("a GM opens Sources & lists from its tab, in the URL", async () => {
+  test("a GM opens Sources and Custom lists from the button beside the tabs, without leaving the section", async () => {
     const user = userEvent.setup();
     server.use(
       http.get("/api/dnd5e/entities/summary", () => json({ entities: [] })),
@@ -359,9 +360,13 @@ describe("the Library section", () => {
       </>,
       { route: "/compendium", user: testUser({ isGm: true }), campaigns: [testCampaign()] },
     );
-    await user.click(await screen.findByRole("tab", { name: /^Library/ }));
-    expect(await screen.findByRole("heading", { name: "Sources" })).toBeVisible();
-    expect(await screen.findByRole("heading", { name: "Custom lists" })).toBeVisible();
-    await waitFor(() => expect(currentUrl()).toBe("/compendium?section=library"));
+    const libraryButton = await screen.findByRole("button", { name: /^Library/ });
+    const before = currentUrl();
+    await user.click(libraryButton);
+    const dialog = await screen.findByRole("dialog", { name: "Library" });
+    expect(await within(dialog).findByText("No sources match.")).toBeVisible();
+    await user.click(within(dialog).getByRole("button", { name: "Custom lists" }));
+    expect(await within(dialog).findByRole("list", { name: "Damage types" })).toBeVisible();
+    expect(currentUrl()).toBe(before);
   });
 });

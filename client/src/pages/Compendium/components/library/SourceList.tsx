@@ -1,26 +1,37 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import type { Dnd5eSource, SourceEdition } from "shared/DTO/dnd5eLibrary/types.js";
 import { Badge } from "src/components/Badge/Badge.js";
 import { Button } from "src/components/Button/Button.js";
 import { useCreateSource, useDeleteSource, useSources, useUpdateSource } from "../../api/query/useLibrary.js";
 import { libraryErrorText } from "./errors.js";
+import browserStyles from "../browser/Browser.module.css";
 import styles from "./Library.module.css";
 
 type OriginFilter = "all" | "homebrew" | "official";
 
+const ORIGIN_FILTERS: ReadonlyArray<{ value: OriginFilter; label: string }> = [
+  { value: "all", label: "All" },
+  { value: "homebrew", label: "Homebrew" },
+  { value: "official", label: "Official" },
+];
+
 const editionOf = (value: string): SourceEdition | null => (value === "2014" || value === "2024" ? value : null);
+
+const EditionSelect: React.FC<{ value: string; onChange: (value: string) => void }> = ({ value, onChange }) => (
+  <select name="source-edition" value={value} onChange={event => onChange(event.target.value)}>
+    <option value="">Any</option>
+    <option value="2014">2014</option>
+    <option value="2024">2024</option>
+  </select>
+);
 
 /** The registered sources: add and rename homebrew ones, see how many live records each holds. */
 export const SourceList: React.FC = () => {
   const sources = useSources();
-  const create = useCreateSource();
   const [filter, setFilter] = useState<OriginFilter>("all");
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
-  const [code, setCode] = useState("");
-  const [name, setName] = useState("");
-  const [edition, setEdition] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
 
   const needle = search.trim().toLowerCase();
   const shown = (sources.data ?? [])
@@ -30,89 +41,115 @@ export const SourceList: React.FC = () => {
     .sort((left, right) => Number(right.kind === "homebrew") - Number(left.kind === "homebrew")
       || left.name.localeCompare(right.name) || left.code.localeCompare(right.code));
 
+  return (
+    <section className={styles.pane} aria-label="Sources">
+      <div className={browserStyles.filterRow}>
+        <input
+          type="search"
+          name="source-search"
+          className={browserStyles.searchInput}
+          aria-label="Search sources"
+          placeholder="Search sources"
+          value={search}
+          onChange={event => setSearch(event.target.value)}
+        />
+        <div className={browserStyles.segmented} role="group" aria-label="Show sources">
+          {ORIGIN_FILTERS.map(entry => (
+            <button
+              key={entry.value}
+              type="button"
+              className={`${browserStyles.segment} ${entry.value === filter ? browserStyles.segmentActive : ""}`}
+              aria-pressed={entry.value === filter}
+              onClick={() => setFilter(entry.value)}
+            >
+              {entry.label}
+            </button>
+          ))}
+        </div>
+        {!adding && <Button size="sm" onClick={() => setAdding(true)}>New source</Button>}
+      </div>
+      {adding && <NewSourceForm onDone={code => { setAdding(false); if (code) setSelected(code); }} />}
+
+      {sources.isPending ? <p className={browserStyles.status}>Loading sources…</p>
+        : sources.isError ? <p className={`${browserStyles.status} ${browserStyles.statusError}`} role="alert">Could not load the sources.</p>
+          : shown.length === 0 ? <p className={browserStyles.status}>No sources match.</p>
+            : (
+              <ul className={`${browserStyles.list} ${styles.list}`} aria-label="Sources">
+                {shown.map(source => {
+                  const open = selected === source.code;
+                  return (
+                    <li key={source.code} className={styles.item}>
+                      <button
+                        type="button"
+                        className={`${browserStyles.row} ${browserStyles.rowButton} ${open ? browserStyles.rowSelected : ""}`}
+                        aria-expanded={open}
+                        onClick={() => setSelected(open ? null : source.code)}
+                      >
+                        <span className={browserStyles.rowName}>
+                          {source.name}
+                          {source.kind === "homebrew" && <Badge tone="accent" appearance="outline">Homebrew</Badge>}
+                        </span>
+                        <span className={browserStyles.rowMeta}>
+                          <span className={styles.code}>{source.code}</span>
+                          {source.edition && <span>{source.edition}</span>}
+                          {source.kind === "official" && <span>Official</span>}
+                          <span title="Live records on this source">
+                            {source.recordCount ?? 0} record{source.recordCount === 1 ? "" : "s"}
+                          </span>
+                        </span>
+                      </button>
+                      {open && <SourceEditor source={source} onDeleted={() => setSelected(null)} />}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+    </section>
+  );
+};
+
+/** A new homebrew source; closes on add (naming the new code) or Cancel. */
+const NewSourceForm: React.FC<{ onDone: (code: string | null) => void }> = ({ onDone }) => {
+  const create = useCreateSource();
+  const [code, setCode] = useState("");
+  const [name, setName] = useState("");
+  const [edition, setEdition] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const codeRef = useRef<HTMLInputElement>(null);
+  // Opened by "New source": start typing the code.
+  useEffect(() => codeRef.current?.focus(), []);
+
   const add = async (event: React.FormEvent) => {
     event.preventDefault();
     setError(null);
     try {
       const source = await create.mutateAsync({ code: code.trim(), name: name.trim() || code.trim(), edition: editionOf(edition) });
-      setCode("");
-      setName("");
-      setEdition("");
-      setSelected(source.code);
+      onDone(source.code);
     } catch (failure) {
       setError(libraryErrorText(failure, "Could not add the source"));
     }
   };
 
   return (
-    <section className={styles.pane} aria-labelledby="library-sources-heading">
-      <h2 id="library-sources-heading" className={styles.heading}>Sources</h2>
-      <form className={styles.addForm} onSubmit={add} aria-label="Add a source">
-        <label className={styles.field}>
-          <span>Code</span>
-          <input name="source-code" value={code} onChange={event => setCode(event.target.value)} maxLength={32} required placeholder="e.g. MYBOOK" />
-        </label>
-        <label className={styles.field}>
-          <span>Name</span>
-          <input name="source-name" value={name} onChange={event => setName(event.target.value)} maxLength={128} placeholder="Defaults to the code" />
-        </label>
-        <label className={styles.field}>
-          <span>Edition</span>
-          <select name="source-edition" value={edition} onChange={event => setEdition(event.target.value)}>
-            <option value="">Any</option>
-            <option value="2014">2014</option>
-            <option value="2024">2024</option>
-          </select>
-        </label>
+    <form className={`${styles.form} ${styles.formCard}`} onSubmit={add} aria-label="Add a source">
+      <label className={styles.field}>
+        <span>Code</span>
+        <input name="source-code" value={code} onChange={event => setCode(event.target.value)} maxLength={32} required placeholder="e.g. MYBOOK" ref={codeRef} />
+      </label>
+      <label className={`${styles.field} ${styles.wide}`}>
+        <span>Name</span>
+        <input name="source-name" value={name} onChange={event => setName(event.target.value)} maxLength={128} placeholder="Defaults to the code" />
+      </label>
+      <label className={styles.field}>
+        <span>Edition</span>
+        <EditionSelect value={edition} onChange={setEdition} />
+      </label>
+      <div className={styles.actions}>
         <Button type="submit" variant="primary" size="sm" loading={create.isPending} disabled={!code.trim()}>Add source</Button>
-      </form>
-      {error && <p className={styles.error} role="alert">{error}</p>}
-
-      <div className={styles.toolbar}>
-        <input
-          type="search"
-          name="source-search"
-          aria-label="Search sources"
-          placeholder="Search sources"
-          value={search}
-          onChange={event => setSearch(event.target.value)}
-        />
-        <select name="source-kind" aria-label="Show sources" value={filter} onChange={event => setFilter(event.target.value as OriginFilter)}>
-          <option value="all">All sources</option>
-          <option value="homebrew">Homebrew</option>
-          <option value="official">Official</option>
-        </select>
+        <Button size="sm" variant="ghost" onClick={() => onDone(null)}>Cancel</Button>
       </div>
-
-      {sources.isPending ? <p className={styles.status}>Loading sources…</p>
-        : sources.isError ? <p className={styles.error} role="alert">Could not load the sources.</p>
-          : shown.length === 0 ? <p className={styles.status}>No sources match.</p>
-            : (
-              <ul className={styles.list} aria-label="Sources">
-                {shown.map(source => (
-                  <li key={source.code} className={styles.row}>
-                    <button
-                      type="button"
-                      className={styles.rowButton}
-                      aria-expanded={selected === source.code}
-                      onClick={() => setSelected(current => current === source.code ? null : source.code)}
-                    >
-                      <span className={styles.rowName}>{source.name}</span>
-                      <span className={styles.rowCode}>{source.code}</span>
-                      {source.edition && <Badge appearance="outline">{source.edition}</Badge>}
-                      <Badge tone={source.kind === "homebrew" ? "accent" : "neutral"} appearance="outline">
-                        {source.kind === "homebrew" ? "Homebrew" : "Official"}
-                      </Badge>
-                      <span className={styles.count} title="Live records on this source">
-                        {source.recordCount ?? 0} record{source.recordCount === 1 ? "" : "s"}
-                      </span>
-                    </button>
-                    {selected === source.code && <SourceEditor source={source} onDeleted={() => setSelected(null)} />}
-                  </li>
-                ))}
-              </ul>
-            )}
-    </section>
+      {error && <p className={styles.error} role="alert">{error}</p>}
+    </form>
   );
 };
 
@@ -149,8 +186,8 @@ const SourceEditor: React.FC<{ source: Dnd5eSource; onDeleted: () => void }> = (
   };
 
   return (
-    <form className={styles.editor} onSubmit={save} aria-label={`Edit ${source.name}`}>
-      <label className={styles.field}>
+    <form className={`${styles.form} ${styles.editor}`} onSubmit={save} aria-label={`Edit ${source.name}`}>
+      <label className={`${styles.field} ${styles.wide}`}>
         <span>Name</span>
         <input name="source-name" value={name} onChange={event => setName(event.target.value)} maxLength={128} required />
       </label>
@@ -160,11 +197,7 @@ const SourceEditor: React.FC<{ source: Dnd5eSource; onDeleted: () => void }> = (
       </label>
       <label className={styles.field}>
         <span>Edition</span>
-        <select name="source-edition" value={edition} onChange={event => setEdition(event.target.value)}>
-          <option value="">Any</option>
-          <option value="2014">2014</option>
-          <option value="2024">2024</option>
-        </select>
+        <EditionSelect value={edition} onChange={setEdition} />
       </label>
       <div className={styles.actions}>
         <Button type="submit" size="sm" variant="primary" loading={update.isPending} disabled={!changed || !name.trim() || !code.trim()}>Save</Button>

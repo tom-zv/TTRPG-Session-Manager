@@ -3,8 +3,7 @@ import { useLocation, useNavigate, useNavigationType, useSearchParams, type Navi
 import type { PcFeatureId } from "shared/DTO/pcSheets/types.js";
 import { PC_SHEET_TABS, type PcSheetTab, type PcSheetTabChange } from "../components/pcSheet/adapter.js";
 
-/** `library`: the GM's Sources & lists manager; it has no records to select or edit. */
-export type CompendiumSection = "spells" | "entities" | "items" | "options" | "library";
+export type CompendiumSection = "spells" | "entities" | "items" | "options";
 export type PlayerEntitiesView = "mine" | "browse";
 
 /**
@@ -33,18 +32,16 @@ const SECTION_PARAM = "section";
 const EDIT_PARAM = "edit";
 const FROM_PARAM = "from";
 const NEW_RECORD = "new";
-const ID_PARAMS: Record<CompendiumSection, string> = { spells: "spell", entities: "entity", items: "item", options: "option", library: "library" };
+const ID_PARAMS: Record<CompendiumSection, string> = { spells: "spell", entities: "entity", items: "item", options: "option" };
 const OWNED_PARAMS = [SECTION_PARAM, ...Object.values(ID_PARAMS), EDIT_PARAM, FROM_PARAM, "tab", "feature", "view"];
-const SECTIONS: readonly string[] = ["spells", "entities", "items", "options", "library"];
-/** Sections whose records are never opened in the editor or addressed by id. */
-const RECORDLESS: readonly CompendiumSection[] = ["library"];
+const SECTIONS: readonly string[] = ["spells", "entities", "items", "options"];
 
 const INITIAL_STATE: CompendiumState = {
   section: "spells",
   sheet: {},
   playerView: "mine",
-  selection: { spells: null, entities: null, items: null, options: null, library: null },
-  edits: { entities: null, items: null, spells: null, options: null, library: null },
+  selection: { spells: null, entities: null, items: null, options: null },
+  edits: { entities: null, items: null, spells: null, options: null },
   held: null,
 };
 
@@ -56,12 +53,12 @@ const parseId = (value: string | null): number | null => {
 
 // A section's record from the URL: "new" (a draft), an ID, optionally in edit mode, or null.
 function readRecord(params: URLSearchParams, section: CompendiumSection): CompendiumLocation | null {
-  if (!RECORDLESS.includes(section) && params.get(ID_PARAMS[section]) === NEW_RECORD) {
+  if (params.get(ID_PARAMS[section]) === NEW_RECORD) {
     return { section, id: null, edit: { target: "new", from: parseId(params.get(FROM_PARAM)) } };
   }
   const id = parseId(params.get(ID_PARAMS[section]));
   if (id === null) return null;
-  const editing = !RECORDLESS.includes(section) && params.get(EDIT_PARAM) === "1";
+  const editing = params.get(EDIT_PARAM) === "1";
   return { section, id, ...(editing ? { edit: { target: id, from: null } } : {}) };
 }
 

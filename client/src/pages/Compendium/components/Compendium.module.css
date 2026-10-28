@@ -69,3 +69,38 @@
     padding: 0;
   }
 }
+
+/* The section tabs, and for a GM the Library button beside them. */
+.modeRow {
+  display: flex;
+  flex: none;
+  align-items: stretch;
+  gap: 0.4rem;
+}
+
+.modeRow > [role="tablist"] {
+  flex: 1;
+  min-width: 0;
+}
+
+.libraryButton {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 2.6rem;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--bg-secondary) 70%, black);
+  color: var(--text-secondary);
+  line-height: 0;
+}
+
+.libraryButton svg {
+  display: block;
+  width: 1.15rem;
+  height: 1.15rem;
+}
+
+.libraryButton:hover {
+  color: var(--text-primary);
+}

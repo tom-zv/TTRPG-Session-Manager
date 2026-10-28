@@ -1,7 +1,7 @@
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
-  PC_CATALOG_KINDS, type PcCatalogChoice, type PcCatalogKind, type PcCatalogOptionDetail, type PcCatalogOptionIdentity,
-  type PcCatalogOptionSummary, type PcCatalogOrigin, type PcCatalogQuery, type PcCatalogSection, type PcCatalogWriteResult,
+  type PcCatalogChoice, type PcCatalogKind, type PcCatalogOptionDetail,
+  type PcCatalogOptionSummary, type PcCatalogQuery, type PcCatalogSection, type PcCatalogWriteResult,
 } from "shared/DTO/pcCatalog/types.js";
 import type { PcFeatureId, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { useAsyncAction } from "../../provenance/useAsyncAction.js";
@@ -12,11 +12,11 @@ import { MdGroups } from "react-icons/md";
 import Dialog from "src/components/Dialog/Dialog.js";
 import { ActionMenu } from "../../ActionMenu/ActionMenu.js";
 import { useOptionEditUrl } from "../../../hooks/useCompendiumUrl.js";
+import { BrowserListStatus } from "../../browser/BrowserListStatus.js";
 import { BrowserToolbar } from "../../browser/BrowserToolbar.js";
 import { OptionEditorPane, OptionUnsavedBar } from "../../options/editor/OptionEditing.js";
 import { dropOptionSlot } from "../../options/editor/optionDraftStore.js";
 import { OriginBadge } from "../../provenance/OriginBadge.js";
-import { OriginFilter } from "../../provenance/OriginFilter.js";
 import { ProvenanceNote } from "../../provenance/ProvenanceNote.js";
 import { RenameNotice, repairedBy, type Repaired } from "../../provenance/RenameNotice.js";
 import { UsagePanel } from "../../provenance/UsagePanel.js";
@@ -27,14 +27,13 @@ import { PcSheetAdapterContext } from "../adapter.js";
 import { usePcCatalogAdapter, type PcCatalogAdapter, type PcCatalogLifecycle } from "../catalogAdapter.js";
 import type { PcSheetLayout } from "../usePcSheetLayout.js";
 import { AcquireOptionForm } from "./AcquireOptionForm.js";
-import { CATALOG_KIND_LABELS } from "./buildChanges.js";
-import { OptionPicker } from "./OptionAuthoringForm.js";
-import { formatOptionMeta, sanitizeQueryForKind, visibleFiltersForKind } from "./optionKindConfig.js";
+import { EMPTY_OPTION_FILTERS, OptionFilters, activeOptionFilterCount, type OptionFilterState } from "./OptionFilters.js";
+import { formatOptionMeta, sanitizeQueryForKind } from "./optionKindConfig.js";
+import browserStyles from "../../browser/Browser.module.css";
 import styles from "./FeaturesTab.module.css";
 
 const PAGE_SIZE = 25;
-/** Options Browse can narrow to the children of (class and species parents, catalog.md). */
-export const PARENT_FILTER_KINDS: readonly PcCatalogKind[] = ["class", "subclass", "species"];
+export { PARENT_FILTER_KINDS } from "./OptionFilters.js";
 
 /** Filters a picker fixes, e.g. `{ kind: "subclass", parentId }` for step 10's build editor. */
 export type PcOptionFilter = Partial<Pick<PcCatalogQuery, "kind" | "parentId" | "family" | "source" | "level" | "edition">>;
@@ -57,7 +56,8 @@ export type OptionLibraryProps = {
   /** The Compendium owns the URL selection and layout of its standalone library. */
   selectedId?: number | null;
   onSelect?: (id: number | null) => void;
-  renderLayout?: (parts: { list: ReactNode; detail: ReactNode; showingDetail: boolean; close: () => void }) => ReactNode;
+  /** `toolbar` (search and filters) sits above `list`, which scrolls on its own. */
+  renderLayout?: (parts: { toolbar: ReactNode; list: ReactNode; detail: ReactNode; showingDetail: boolean; close: () => void }) => ReactNode;
 };
 
 /** Catalog IDs the character already has as a feature, class, subclass, species or background. */
@@ -376,14 +376,7 @@ export function OptionLibrary({
 }: OptionLibraryProps) {
   const catalog = usePcCatalogAdapter();
   const sheetAdapter = useContext(PcSheetAdapterContext);
-  const baseId = useId();
-  const [q, setQ] = useState("");
-  const [kind, setKind] = useState<PcCatalogKind | "">("");
-  const [source, setSource] = useState("");
-  const [origin, setOrigin] = useState<PcCatalogOrigin | "">("");
-  const [level, setLevel] = useState("");
-  const [family, setFamily] = useState("");
-  const [parent, setParent] = useState<PcCatalogOptionIdentity>();
+  const [filters, setFilters] = useState<OptionFilterState>(EMPTY_OPTION_FILTERS);
   const [offset, setOffset] = useState(0);
   const [unassignedOnly, setUnassignedOnly] = useState(false);
   const [localSelected, setLocalSelected] = useState<number | null>(null);
@@ -421,16 +414,15 @@ export function OptionLibrary({
     setPane({ kind: "preview" });
   }
 
-  const activeKind = filter.kind ?? (kind || undefined);
-  const visibleFilters = visibleFiltersForKind(activeKind);
+  const activeKind = filter.kind ?? (filters.kind || undefined);
   const query = sanitizeQueryForKind({
-    q: q.trim() || undefined,
+    q: filters.q.trim() || undefined,
     kind: activeKind,
-    source: filter.source ?? (source.trim() || undefined),
-    origin: origin || undefined,
-    level: filter.level ?? (level ? Number(level) : undefined),
-    family: filter.family ?? (family.trim() || undefined),
-    parentId: filter.parentId ?? parent?.id,
+    source: filter.source ?? (filters.source.trim() || undefined),
+    origin: filters.origin || undefined,
+    level: filter.level ?? (filters.level ? Number(filters.level) : undefined),
+    family: filter.family ?? (filters.family.trim() || undefined),
+    parentId: filter.parentId ?? filters.parent?.id,
     edition: filter.edition,
     limit: PAGE_SIZE,
     offset,
@@ -466,17 +458,11 @@ export function OptionLibrary({
   const shown = unassignedOnly ? rows.filter(row => !acquired.has(row.id)) : rows;
   const acquiredOnPage = rows.filter(row => acquired.has(row.id)).length;
   const total = page.data?.total ?? 0;
-  const resetPage = <T,>(setter: (value: T) => void) => (value: T) => {
-    setter(value);
+  const changeFilters = (next: OptionFilterState) => {
+    setFilters(next);
     setOffset(0);
   };
-  const changeKind = (next: PcCatalogKind | "") => {
-    const filters = visibleFiltersForKind(next);
-    if (!filters.includes("parentId")) setParent(undefined);
-    if (!filters.includes("level")) setLevel("");
-    if (!filters.includes("family")) setFamily("");
-    resetPage(setKind)(next);
-  };
+  const filtered = filters.q.trim() !== "" || activeOptionFilterCount(filters, false) > 0;
   const compact = layout === "compact";
   const showingDetail = selected !== null || editing !== null;
   const open = () => {
@@ -488,114 +474,79 @@ export function OptionLibrary({
     setOpener(null);
   };
 
-  const list = (
-    <div className={styles.listPane}>
+  const toolbar = (
+    <>
       {authoring && <OptionUnsavedBar catalog={catalog} target={editing} onResume={target => { open(); startEdit(target); }} />}
       <BrowserToolbar
         label="Find options"
-        search={{ value: q, onChange: resetPage(setQ), placeholder: "Search options", label: "Search options by name or text", maxLength: 128 }}
-        resultLabel={page.status === "ready" ? `${total} option${total === 1 ? "" : "s"}` : "Searching…"}
-        onClear={q || kind || source || origin || level || family || parent ? () => {
-          setQ(""); setKind(""); setSource(""); setOrigin(""); setLevel(""); setFamily(""); setParent(undefined); setOffset(0);
-        } : undefined}
+        search={{ value: filters.q, onChange: q => changeFilters({ ...filters, q }), placeholder: "Search options", label: "Search options by name or text", maxLength: 128 }}
+        activeCount={activeOptionFilterCount(filters, unassignedOnly)}
+        resultLabel={page.status === "ready" ? `${total} option${total === 1 ? "" : "s"}` : page.status === "loading" ? "Searching…" : ""}
+        onClear={filtered ? () => changeFilters(EMPTY_OPTION_FILTERS) : undefined}
         actions={authoring ? (
           <Button size="sm" data-new-option="" onClick={() => { open(); startEdit("new"); setOpener("new"); }}>New option</Button>
         ) : undefined}
       >
-        <div className={styles.libraryFilters}>
-          {!filter.kind && (
-            <div className={styles.field}>
-              <label htmlFor={`${baseId}-kind`}>Kind</label>
-              <select id={`${baseId}-kind`} value={kind} onChange={event => changeKind(event.target.value as PcCatalogKind | "")}>
-                <option value="">Any kind</option>
-                {PC_CATALOG_KINDS.map(entry => <option key={entry} value={entry}>{CATALOG_KIND_LABELS[entry]}</option>)}
-              </select>
-            </div>
-          )}
-          {!filter.source && (
-            <div className={styles.field}>
-              <label htmlFor={`${baseId}-source`}>Source</label>
-              <input id={`${baseId}-source`} value={source} onChange={event => resetPage(setSource)(event.target.value)} />
-            </div>
-          )}
-          <div className={styles.field}>
-            <label htmlFor={`${baseId}-origin`}>Origin</label>
-            <OriginFilter id={`${baseId}-origin`} origin={origin} onOriginChange={resetPage(setOrigin)} />
-          </div>
-          {visibleFilters.includes("level") && filter.level === undefined && (
-            <div className={styles.field}>
-              <label htmlFor={`${baseId}-level`}>Level</label>
-              <select id={`${baseId}-level`} value={level} onChange={event => resetPage(setLevel)(event.target.value)}>
-                <option value="">Any level</option>
-                {Array.from({ length: 20 }, (_, index) => <option key={index + 1} value={index + 1}>{index + 1}</option>)}
-              </select>
-            </div>
-          )}
-          {visibleFilters.includes("family") && filter.family === undefined && (
-            <div className={styles.field}>
-              <label htmlFor={`${baseId}-family`}>Option family</label>
-              <input id={`${baseId}-family`} value={family} onChange={event => resetPage(setFamily)(event.target.value)} />
-            </div>
-          )}
-          {visibleFilters.includes("parentId") && filter.parentId === undefined && (
-            <div className={styles.parentFilter}>
-              <OptionPicker key={activeKind} label="Parent" kinds={PARENT_FILTER_KINDS} value={parent} onChange={resetPage(setParent)} />
-            </div>
-          )}
-          {sheet && (
-            <label className={styles.checkRow}>
-              <input type="checkbox" checked={unassignedOnly} onChange={event => setUnassignedOnly(event.target.checked)} />
-              Unassigned only
-            </label>
-          )}
-        </div>
+        <OptionFilters
+          catalog={catalog}
+          filters={filters}
+          fixed={filter}
+          onChange={changeFilters}
+          unassignedOnly={sheet ? { value: unassignedOnly, onChange: setUnassignedOnly } : undefined}
+        />
       </BrowserToolbar>
-      {page.status === "error" && (
-        <div role="alert">
-          <p>{page.error ?? "Could not load options."}</p>
-          <Button size="sm" onClick={page.retry}>Retry</Button>
-        </div>
+    </>
+  );
+
+  const list = (
+    <>
+      <BrowserListStatus
+        plural="options"
+        loading={page.status === "loading"}
+        failed={page.status === "error" ? { message: page.error ?? "Could not load options.", onRetry: page.retry } : undefined}
+        noMatch={page.status === "ready" && rows.length === 0}
+      />
+      {page.status === "ready" && unassignedOnly && acquiredOnPage > 0 && (
+        <p className={styles.muted}>{acquiredOnPage} already acquired on this page.</p>
       )}
-      {page.status === "loading" && <p className={styles.muted} role="status">Loading options…</p>}
-      {page.status === "ready" && (
-        <>
-          {unassignedOnly && acquiredOnPage > 0 && (
-            <p className={styles.muted}>{acquiredOnPage} already acquired on this page.</p>
-          )}
-          {shown.length === 0 ? (
-            <p className={styles.muted}>{rows.length === 0 ? "No options match." : "Nothing unassigned on this page."}</p>
-          ) : (
-            <ul className={styles.list} aria-label="Options" onKeyDown={moveRowFocus}>
-              {shown.map(row => (
-                <li key={row.id}>
-                  <button
-                    type="button"
-                    className={`${styles.row} ${styles.libraryRow}`}
-                    data-option-row={row.id}
-                    aria-current={selected === row.id && editing !== "new" ? "true" : undefined}
-                    onClick={() => { open(); show(row.id); setOpener(row.id); setPane({ kind: "preview" }); }}
-                  >
-                    <span className={styles.rowName}>{row.name}</span>{" "}
-                    <span className={styles.muted}>{formatOptionMeta(row, activeKind)}</span>
+      {page.status === "ready" && rows.length > 0 && shown.length === 0 && (
+        <p className={browserStyles.status}>Nothing unassigned on this page.</p>
+      )}
+      {page.status === "ready" && shown.length > 0 && (
+        <ul className={`${browserStyles.list} ${styles.optionList}`} aria-label="Options" onKeyDown={moveRowFocus}>
+          {shown.map(row => {
+            const current = selected === row.id && editing !== "new";
+            return (
+              <li key={row.id}>
+                <button
+                  type="button"
+                  className={`${browserStyles.row} ${browserStyles.rowButton} ${current ? browserStyles.rowSelected : ""}`}
+                  data-option-row={row.id}
+                  aria-current={current ? "true" : undefined}
+                  onClick={() => { open(); show(row.id); setOpener(row.id); setPane({ kind: "preview" }); }}
+                >
+                  <span className={browserStyles.rowName}>
+                    <span className={styles.optionName}>{row.name}</span>
                     <OriginBadge origin={row.origin} />
                     {acquired.has(row.id) && <Badge tone="info" appearance="outline">Already acquired</Badge>}
                     {catalog.canAuthor && row.placement?.campaignIds !== undefined && <Badge appearance="outline">Some campaigns</Badge>}
                     {catalog.canAuthor && row.placement?.hidden && <Badge tone="warning" appearance="outline">Hidden</Badge>}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-          {total > PAGE_SIZE && (
-            <nav className={styles.pager} aria-label="Option pages">
-              <Button size="sm" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}>Previous page</Button>
-              <span className={styles.muted}>{offset + 1}–{Math.min(offset + PAGE_SIZE, total)} of {total}</span>
-              <Button size="sm" disabled={offset + PAGE_SIZE >= total} onClick={() => setOffset(offset + PAGE_SIZE)}>Next page</Button>
-            </nav>
-          )}
-        </>
+                  </span>
+                  <span className={browserStyles.rowMeta}>{formatOptionMeta(row, activeKind)}</span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
       )}
-    </div>
+      {page.status === "ready" && total > PAGE_SIZE && (
+        <nav className={`${styles.pager} ${styles.optionPager}`} aria-label="Option pages">
+          <Button size="sm" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}>Previous page</Button>
+          <span className={styles.muted}>{offset + 1}–{Math.min(offset + PAGE_SIZE, total)} of {total}</span>
+          <Button size="sm" disabled={offset + PAGE_SIZE >= total} onClick={() => setOffset(offset + PAGE_SIZE)}>Next page</Button>
+        </nav>
+      )}
+    </>
   );
 
   const gone = () => { show(null); setOpener(null); };
@@ -637,11 +588,12 @@ export function OptionLibrary({
       canAcquire={canAcquire}
       onAcquired={featureId => onAcquired?.(featureId)}
     />
-  ) : <p className={styles.muted}>Choose an option to preview it.</p>;
+  ) : <p className={browserStyles.selectPrompt}>Choose an option to preview it.</p>;
   const detail = <><RenameNotice repaired={repaired} onDismiss={() => setRepaired(null)} />{shownDetail}</>;
 
   // eslint-disable-next-line react-hooks/refs -- `close` is an event handler, not called during render
-  if (renderLayout) return renderLayout({ list, detail, showingDetail, close: back });
+  if (renderLayout) return renderLayout({ toolbar, list, detail, showingDetail, close: back });
+  const finder = <div className={`${browserStyles.listPane} ${styles.optionFinder}`}>{toolbar}{list}</div>;
 
   if (compact) {
     return (
@@ -651,13 +603,13 @@ export function OptionLibrary({
             <Button size="sm" variant="ghost" onClick={back}>Back to options</Button>
             <div data-option-detail="" tabIndex={-1} role="region" aria-label="Option detail">{detail}</div>
           </>
-        ) : list}
+        ) : finder}
       </div>
     );
   }
   return (
     <div ref={libraryRef} className={`${styles.library} ${styles.split}`}>
-      {list}
+      {finder}
       <div className={styles.detailPane}>{detail}</div>
     </div>
   );

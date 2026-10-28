@@ -6,7 +6,7 @@ import type { Dnd5eSource, VocabularyTerm } from "shared/DTO/dnd5eLibrary/types.
 import { apiError, builtInTermRows, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testUser } from "src/test/render.js";
-import { LibraryManager } from "./LibraryManager.js";
+import { LibraryDialog } from "./LibraryDialog.js";
 
 const gm = testUser({ id: 1, isGm: true });
 
@@ -41,13 +41,19 @@ function serveLibrary(options: { sources?: Dnd5eSource[]; usage?: Record<string,
   return { sources, terms };
 }
 
-const renderManager = () => renderWithProviders(<LibraryManager />, { user: gm });
+const renderManager = () => renderWithProviders(<LibraryDialog onClose={() => undefined} />, { user: gm });
+
+/** Sources show first; the custom lists are the dialog's other view. */
+async function openLists(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(within(screen.getByRole("group", { name: "Library view" })).getByRole("button", { name: "Custom lists" }));
+}
 
 describe("Sources & lists manager", () => {
   test("a damage type added to a list is shown with its label, and a built-in one cannot be deleted", async () => {
     const user = userEvent.setup();
     serveLibrary();
     renderManager();
+    await openLists(user);
     const list = await screen.findByRole("list", { name: "Damage types" });
     expect(within(list).getAllByText("Built-in")).toHaveLength(13);
     expect(within(list).queryByRole("button", { name: /^Delete/ })).not.toBeInTheDocument();
@@ -67,6 +73,7 @@ describe("Sources & lists manager", () => {
     const { terms } = serveLibrary({ usage: { dazed: 3 } });
     terms.push({ kind: "condition", code: "dazed", label: "Dazed", builtIn: false, position: 1000 });
     renderManager();
+    await openLists(user);
     await user.click(await screen.findByRole("button", { name: "Conditions" }));
     await user.click(await screen.findByRole("button", { name: "Delete Dazed" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("used by 3 records");
@@ -79,9 +86,40 @@ describe("Sources & lists manager", () => {
     terms.push({ kind: "condition", code: "dazed", label: "Dazed", builtIn: false, position: 1000 });
     server.use(http.delete("/api/dnd5e/vocabulary/:kind/:code", () => apiError(403, "GM only.")));
     renderManager();
+    await openLists(user);
     await user.click(await screen.findByRole("button", { name: "Conditions" }));
     await user.click(await screen.findByRole("button", { name: "Delete Dazed" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("GM only.");
+  });
+
+  test("the label Save appears only once a term's label changes", async () => {
+    const user = userEvent.setup();
+    serveLibrary();
+    renderManager();
+    await openLists(user);
+    const list = await screen.findByRole("list", { name: "Damage types" });
+    expect(within(list).queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
+    await user.type(within(list).getByLabelText("Label for acid"), " burns");
+    expect(within(list).getByRole("button", { name: "Save" })).toBeEnabled();
+  });
+
+  test("New source opens a form that adds the source and opens its editor", async () => {
+    const user = userEvent.setup();
+    const { sources } = serveLibrary();
+    server.use(http.post("/api/dnd5e/sources", async ({ request }) => {
+      const body = (await request.json()) as { code: string; name: string };
+      const created = source({ code: body.code, name: body.name });
+      sources.push(created);
+      return json({ source: created }, 201);
+    }));
+    renderManager();
+    await user.click(await screen.findByRole("button", { name: "New source" }));
+    const form = screen.getByRole("form", { name: "Add a source" });
+    expect(within(form).getByLabelText("Code")).toHaveFocus();
+    await user.keyboard("MYBOOK");
+    await user.click(within(form).getByRole("button", { name: "Add source" }));
+    expect(await screen.findByRole("form", { name: "Edit MYBOOK" })).toBeVisible();
+    expect(screen.queryByRole("form", { name: "Add a source" })).not.toBeInTheDocument();
   });
 
   test("sources list their record counts, and an official source can be renamed but not deleted", async () => {

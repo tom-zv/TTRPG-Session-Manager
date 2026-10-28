@@ -57,7 +57,7 @@ describe("Browsing options", () => {
     const user = userEvent.setup();
     const { recorder, catalog } = renderLibrary();
     await search(user, "magic initiate");
-    await user.click(optionRow(/^Magic Initiate Feat/));
+    await user.click(optionRow(/^Magic Initiate\s*Official\s*Feat/));
     expect(screen.getByRole("article", { name: "Magic Initiate" })).toHaveTextContent("You learn two cantrips");
     await user.click(screen.getByRole("button", { name: "Magic Initiate (Cleric)" }));
     expect(screen.getByRole("article", { name: "Magic Initiate (Cleric)" })).toBeInTheDocument();
@@ -105,8 +105,8 @@ describe("Browsing options", () => {
     renderLibrary();
     await user.type(screen.getByRole("combobox", { name: "Find parent" }), "wiz");
     await user.click(screen.getByRole("option", { name: /^Wizard ·/ }));
-    expect(within(options()).getAllByRole("button").map(button => within(button).getByText(/./, { selector: "span:first-child" }).textContent)).toEqual(["Evoker"]);
-    await user.click(screen.getByRole("button", { name: "Clear parent" }));
+    expect(within(options()).getAllByRole("button")).toEqual([optionRow(/^Evoker/)]);
+    await user.click(screen.getByRole("button", { name: "Clear parent: Wizard" }));
     expect(optionRow(/Champion/)).toBeInTheDocument();
   });
 
@@ -114,21 +114,22 @@ describe("Browsing options", () => {
     const user = userEvent.setup();
     const { catalog } = renderLibrary({ props: { mode: "library" } });
     await user.selectOptions(screen.getByRole("combobox", { name: "Level" }), "3");
-    await user.type(screen.getByRole("textbox", { name: "Option family" }), "EI");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Option family" }), "EI");
     await user.type(screen.getByRole("combobox", { name: "Find parent" }), "wiz");
     await user.keyboard("{ArrowDown}{Enter}");
     expect(catalog.calls.searches.at(-1)).toMatchObject({ level: 3, family: "EI", parentId: CATALOG_IDS.wizard });
 
-    const kind = screen.getByRole("combobox", { name: "Kind" });
-    await user.selectOptions(kind, "background");
+    const kind = screen.getByRole("group", { name: "Kind" });
+    await user.click(within(kind).getByRole("button", { name: "Backgrounds" }));
     expect(screen.queryByRole("combobox", { name: "Level" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("textbox", { name: "Option family" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "Option family" })).not.toBeInTheDocument();
     expect(screen.queryByRole("combobox", { name: "Find parent" })).not.toBeInTheDocument();
-    expect(optionRow(/^Acolyte/)).toHaveAccessibleName(/^Acolyte XPHB · 2024\s*Official$/);
+    expect(optionRow(/^Acolyte/)).toHaveAccessibleName(/^Acolyte\s*Official\s*XPHB · 2024$/);
 
-    await user.selectOptions(kind, "");
+    // A second press on the chosen kind clears it.
+    await user.click(within(kind).getByRole("button", { name: "Backgrounds", pressed: true }));
     expect(screen.getByRole("combobox", { name: "Level" })).toHaveValue("");
-    expect(screen.getByRole("textbox", { name: "Option family" })).toHaveValue("");
+    expect(screen.getByRole("combobox", { name: "Option family" })).toHaveValue("");
     expect(screen.getByRole("combobox", { name: "Find parent" })).toHaveValue("");
   });
 
@@ -152,11 +153,11 @@ describe("Browsing options", () => {
   test("at compact width Back returns focus to the row that opened the detail, after following a reference", async () => {
     const user = userEvent.setup();
     renderLibrary({ props: { layout: "compact" } });
-    await user.click(optionRow(/^Magic Initiate Feat/));
+    await user.click(optionRow(/^Magic Initiate\s*Official\s*Feat/));
     await user.click(screen.getByRole("button", { name: "Magic Initiate (Cleric)" }));
     expect(screen.getByRole("article", { name: "Magic Initiate (Cleric)" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Back to options" }));
-    expect(optionRow(/^Magic Initiate Feat/)).toHaveFocus();
+    expect(optionRow(/^Magic Initiate\s*Official\s*Feat/)).toHaveFocus();
   });
 
   test("a picker selects one filtered result and saves nothing to the sheet", async () => {
@@ -694,6 +695,7 @@ describe("Provenance", () => {
     expect(within(optionRow(/^Fighter/)).getByText("Official")).toBeVisible();
     expect(within(optionRow(/Cinder Ward/)).getByText("Homebrew")).toBeVisible();
 
+    await user.click(screen.getByRole("button", { name: "More filters" }));
     await user.selectOptions(screen.getByRole("combobox", { name: "Origin" }), "homebrew");
     expect(catalog.calls.searches.some(query => query.origin === "homebrew")).toBe(true);
     expect(within(options()).queryByRole("button", { name: /^Fighter/ })).not.toBeInTheDocument();
@@ -703,6 +705,7 @@ describe("Provenance", () => {
   test("a player sees the badge and filter but no lifecycle actions", async () => {
     const user = userEvent.setup();
     renderLibrary({ lifecycle: stubLifecycle() });
+    await user.click(screen.getByRole("button", { name: "More filters" }));
     expect(screen.getByRole("combobox", { name: "Origin" })).toBeVisible();
     await user.click(optionRow(/^Fighter/));
     expect(screen.getByTestId("provenance-note")).toHaveTextContent("Official");

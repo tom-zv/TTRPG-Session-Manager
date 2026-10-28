@@ -18,7 +18,7 @@ import { leaveThrough, useCompendiumUrl, type CompendiumSection, type LeaveGuard
 import { useItemViewer } from "../hooks/useItemViewer.js";
 import { BrowserDetailSlot, NARROW_BROWSER_QUERY } from "./browser/BrowserLayout.js";
 import { CompendiumModeSwitch, type CompendiumMode } from "./CompendiumModeSwitch.js";
-import { LibraryManager } from "./library/LibraryManager.js";
+import { LibraryDialog } from "./library/LibraryDialog.js";
 import { EntityBrowser } from "./entities/EntityBrowser.js";
 import { ItemBrowser } from "./items/ItemBrowser.js";
 import { PlayerEntities } from "./entities/PlayerEntities.js";
@@ -33,11 +33,6 @@ const MODES: readonly CompendiumMode[] = [
   { value: "items", label: "Items", hint: "Equipment, magic items and homebrew", icon: GiSwapBag, panelId: "compendium-items-panel" },
   { value: "options", label: "Options", hint: "Classes, origins and features", icon: GiScrollUnfurled, panelId: "compendium-options-panel" },
 ];
-
-/** The GM's "Sources & lists" tab, after the record tabs. */
-const LIBRARY_MODE: CompendiumMode = {
-  value: "library", label: "Library", hint: "Sources and custom lists", icon: GiBookshelf, panelId: "compendium-library-panel",
-};
 
 export const COMPENDIUM_PATH = "/compendium";
 
@@ -56,7 +51,7 @@ export const Compendium: React.FC = () => {
   const mayLeaveSheet = leaveThrough(leaveGuard);
   const [buildGuarded, setBuildGuarded] = useState(false);
   const {
-    section: requestedSection, selection, edits, showSection, select, editRecord, endEdit,
+    section, selection, edits, showSection, select, editRecord, endEdit,
     playerView, changeEntityView, sheetTab, sheetFeature, changeSheetTab,
   } = useCompendiumUrl(isActive, { guarded: buildGuarded, mayLeave: mayLeaveSheet });
   const sheetNavigation = {
@@ -66,8 +61,8 @@ export const Compendium: React.FC = () => {
   // Item, spell and entity reads, My Characters and the GM's Party badges follow the campaign selected in the shell.
   const viewer = useItemViewer();
   const campaignId = viewer?.campaignId ?? null;
-  // Sources & lists belong to the GM: anyone else who follows a link to it sees Spells.
-  const section: CompendiumSection = requestedSection === "library" && viewer?.isGm !== true ? "spells" : requestedSection;
+  // The GM's library upkeep (sources, custom lists): rare, so a dialog rather than a tab.
+  const [libraryOpen, setLibraryOpen] = useState(false);
   const playerViewer = useMemo(() => viewer && viewer.campaignId !== null
     ? { ...viewer, campaignId: viewer.campaignId } : null, [viewer]);
   useViewerScope(viewer, () => {
@@ -82,7 +77,6 @@ export const Compendium: React.FC = () => {
   const [entitiesReader, setEntitiesReader] = useState<HTMLDivElement | null>(null);
   const [itemsReader, setItemsReader] = useState<HTMLDivElement | null>(null);
   const [optionsReader, setOptionsReader] = useState<HTMLDivElement | null>(null);
-  const [libraryReader, setLibraryReader] = useState<HTMLDivElement | null>(null);
 
   return (
     <div className={styles.compendium}>
@@ -91,7 +85,21 @@ export const Compendium: React.FC = () => {
         <Panel id="compendium-finder" defaultSize="36%" minSize="22%" maxSize={isNarrow ? "100%" : "55%"} className={styles.finderPanel}>
           <div className={styles.finder}>
             <h1 className="visually-hidden">Compendium</h1>
-            <CompendiumModeSwitch modes={viewer?.isGm ? [...MODES, LIBRARY_MODE] : MODES} value={section} onChange={next => { if (next !== section) mayLeaveSheet(() => showSection(next)); }} />
+            <div className={styles.modeRow}>
+              <CompendiumModeSwitch modes={MODES} value={section} onChange={next => { if (next !== section) mayLeaveSheet(() => showSection(next)); }} />
+              {viewer?.isGm && (
+                <button
+                  type="button"
+                  className={`icon-button ${styles.libraryButton}`}
+                  aria-label="Library: sources and custom lists"
+                  title="Library: sources and custom lists"
+                  onClick={() => setLibraryOpen(true)}
+                >
+                  <GiBookshelf aria-hidden="true" />
+                </button>
+              )}
+            </div>
+            {libraryOpen && viewer?.isGm && <LibraryDialog onClose={() => setLibraryOpen(false)} />}
             <section
               id="compendium-spells-panel"
               role="tabpanel"
@@ -216,19 +224,6 @@ export const Compendium: React.FC = () => {
                 </BrowserDetailSlot.Provider>
               )}
             </section>
-            <section
-              id="compendium-library-panel"
-              role="tabpanel"
-              aria-labelledby="compendium-library-panel-label"
-              className={styles.panel}
-              hidden={section !== "library"}
-            >
-              {isActive && section === "library" && viewer?.isGm && (
-                <BrowserDetailSlot.Provider value={isNarrow ? null : libraryReader}>
-                  <LibraryManager />
-                </BrowserDetailSlot.Provider>
-              )}
-            </section>
           </div>
         </Panel>
         {!isNarrow && (
@@ -239,7 +234,6 @@ export const Compendium: React.FC = () => {
               <div ref={setEntitiesReader} className={styles.reader} hidden={section !== "entities"} />
               <div ref={setItemsReader} className={styles.reader} hidden={section !== "items"} />
               <div ref={setOptionsReader} className={styles.reader} hidden={section !== "options"} />
-              <div ref={setLibraryReader} className={styles.reader} hidden={section !== "library"} />
             </Panel>
           </>
         )}
@@ -248,7 +242,7 @@ export const Compendium: React.FC = () => {
   );
 };
 
-const initialVisits = { spells: 0, entities: 0, items: 0, options: 0, library: 0 } as const;
+const initialVisits = { spells: 0, entities: 0, items: 0, options: 0 } as const;
 
 /** Give each player tab visit a fresh key in the render that shows it. Tabs share the spell index. */
 function useSectionVisits(shown: CompendiumSection | null, counts: boolean): Readonly<Record<CompendiumSection, ReferenceVisitKey>> {
@@ -265,7 +259,7 @@ function useSectionVisits(shown: CompendiumSection | null, counts: boolean): Rea
   if (!counts) return initialVisits;
   // The query client can outlive this Compendium when the player signs out and back in.
   const key = (tab: CompendiumSection): ReferenceVisitKey => visits[tab] ? `${instance}:${visits[tab]}` : 0;
-  return { spells: key("spells"), entities: key("entities"), items: key("items"), options: key("options"), library: 0 };
+  return { spells: key("spells"), entities: key("entities"), items: key("items"), options: key("options") };
 }
 
 /**

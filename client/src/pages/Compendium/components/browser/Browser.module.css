@@ -30,6 +30,14 @@
   overflow: hidden;
 }
 
+/* Open, the tray lets a filter's dropdown (a parent search) reach over the list. It clips only
+   while folded, and while unfolding: overflow switches once the 220ms row animation is done. */
+.browser:not([data-condensed]) .trayInner {
+  overflow: visible;
+  transition: overflow 0s 220ms;
+  transition-behavior: allow-discrete;
+}
+
 .browser[data-condensed] .tray {
   grid-template-rows: 0fr;
   opacity: 0;
@@ -425,6 +433,24 @@
 
 .row:hover {
   background: var(--bg-hover);
+}
+
+/* A .row that is a <button> (a list of buttons rather than a listbox): undo the button look so
+   it reads like the other rows. */
+.rowButton {
+  align-items: stretch;
+  justify-content: flex-start;
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid var(--border-color-light);
+  border-radius: 0;
+  font: inherit;
+  text-align: left;
+}
+
+.rowButton:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
 }
 
 .rowSelected,

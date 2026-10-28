@@ -810,3 +810,23 @@
 .pickerField p {
   margin: 0;
 }
+
+/* Options Browse: the shared Compendium list (Browser.module.css .list / .row) as buttons. */
+.optionFinder {
+  gap: var(--spacing-sm);
+}
+
+.optionList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.optionName {
+  overflow-wrap: anywhere;
+}
+
+.optionPager {
+  justify-content: space-between;
+  padding-top: var(--spacing-sm);
+}

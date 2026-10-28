@@ -5,6 +5,7 @@ import { Button } from "src/components/Button/Button.js";
 import { builtInTerms, termsOfKind } from "../../api/query/libraryVocabulary.js";
 import { useCreateTerm, useDeleteTerm, useUpdateTerm, useVocabulary } from "../../api/query/useLibrary.js";
 import { libraryErrorText } from "./errors.js";
+import browserStyles from "../browser/Browser.module.css";
 import styles from "./Library.module.css";
 
 /** The open vocabulary kinds, in the order the manager lists them. */
@@ -32,6 +33,7 @@ export const VocabularyList: React.FC = () => {
 
   const loaded = vocabulary.data !== undefined;
   const terms = loaded ? termsOfKind(vocabulary.data, kind) : builtInTerms(kind);
+  const custom = terms.filter(term => !term.builtIn).length;
 
   const add = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -46,14 +48,13 @@ export const VocabularyList: React.FC = () => {
   };
 
   return (
-    <section className={styles.pane} aria-labelledby="library-lists-heading">
-      <h2 id="library-lists-heading" className={styles.heading}>Custom lists</h2>
-      <div className={styles.kinds} role="group" aria-label="List">
+    <section className={styles.pane} aria-label="Custom lists">
+      <div className={browserStyles.chips} role="group" aria-label="List">
         {KINDS.map(entry => (
           <button
             key={entry}
             type="button"
-            className={`${styles.kind} ${entry === kind ? styles.kindActive : ""}`}
+            className={`${browserStyles.chip} ${entry === kind ? browserStyles.chipActive : ""}`}
             aria-pressed={entry === kind}
             onClick={() => { setKind(entry); setError(null); }}
           >
@@ -62,21 +63,24 @@ export const VocabularyList: React.FC = () => {
         ))}
       </div>
 
-      <form className={styles.addForm} onSubmit={add} aria-label={`Add to ${VOCABULARY_KIND_LABELS[kind]}`}>
+      <form className={`${styles.form} ${styles.formCard}`} onSubmit={add} aria-label={`Add to ${VOCABULARY_KIND_LABELS[kind]}`}>
         <label className={styles.field}>
           <span>Code</span>
           <input name="term-code" value={code} onChange={event => setCode(event.target.value)} maxLength={64} required placeholder="Stored value" />
         </label>
-        <label className={styles.field}>
+        <label className={`${styles.field} ${styles.wide}`}>
           <span>Label</span>
           <input name="term-label" value={label} onChange={event => setLabel(event.target.value)} maxLength={128} placeholder="Defaults to the code" />
         </label>
         <Button type="submit" variant="primary" size="sm" loading={create.isPending} disabled={!code.trim() || !loaded}>Add term</Button>
+        {error && <p className={styles.error} role="alert">{error}</p>}
       </form>
-      {error && <p className={styles.error} role="alert">{error}</p>}
 
-      {vocabulary.isError ? <p className={styles.error} role="alert">Could not load the lists.</p> : (
-        <ul className={styles.list} aria-label={VOCABULARY_KIND_LABELS[kind]}>
+      <p className={styles.count} aria-live="polite">
+        {terms.length} term{terms.length === 1 ? "" : "s"}{custom > 0 ? `, ${custom} custom` : ""}
+      </p>
+      {vocabulary.isError ? <p className={`${browserStyles.status} ${browserStyles.statusError}`} role="alert">Could not load the lists.</p> : (
+        <ul className={`${browserStyles.list} ${styles.list}`} aria-label={VOCABULARY_KIND_LABELS[kind]}>
           {terms.map(term => <TermRow key={`${term.kind}:${term.code}`} term={term} />)}
         </ul>
       )}
@@ -84,11 +88,13 @@ export const VocabularyList: React.FC = () => {
   );
 };
 
+/** One term: its code, an editable label (Save appears once it changes), Delete for a custom term. */
 const TermRow: React.FC<{ term: VocabularyTerm }> = ({ term }) => {
   const update = useUpdateTerm();
   const remove = useDeleteTerm();
   const [label, setLabel] = useState(term.label);
   const [error, setError] = useState<string | null>(null);
+  const changed = label.trim() !== term.label;
 
   const save = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -109,18 +115,21 @@ const TermRow: React.FC<{ term: VocabularyTerm }> = ({ term }) => {
   };
 
   return (
-    <li className={styles.row}>
+    <li className={`${styles.item} ${styles.termItem}`}>
       <form className={styles.termRow} onSubmit={save}>
-        <code className={styles.rowCode}>{term.code}</code>
+        <code className={styles.code}>{term.code}</code>
         <input
           name="term-label"
+          className={styles.termLabel}
           aria-label={`Label for ${term.code}`}
           value={label}
           onChange={event => setLabel(event.target.value)}
           maxLength={128}
         />
         {term.builtIn && <Badge appearance="outline">Built-in</Badge>}
-        <Button type="submit" size="sm" loading={update.isPending} disabled={!label.trim() || label.trim() === term.label}>Save</Button>
+        {changed && (
+          <Button type="submit" size="sm" variant="primary" loading={update.isPending} disabled={!label.trim()}>Save</Button>
+        )}
         {!term.builtIn && (
           <Button size="sm" variant="danger-ghost" loading={remove.isPending} aria-label={`Delete ${term.label}`} onClick={destroy}>Delete</Button>
         )}

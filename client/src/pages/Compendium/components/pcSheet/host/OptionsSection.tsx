@@ -9,8 +9,9 @@ import { PcCatalogAdapterContext } from "../catalogAdapter.js";
 import { OptionLibrary } from "../features/OptionLibrary.js";
 import { useCompendiumPcCatalog } from "./compendiumBindings.js";
 
-function OptionsLayout({ selectedId, list, detail, showingDetail, close }: {
+function OptionsLayout({ selectedId, toolbar, list, detail, showingDetail, close }: {
   selectedId: number | null;
+  toolbar: ReactNode;
   list: ReactNode;
   detail: ReactNode;
   showingDetail: boolean;
@@ -20,6 +21,7 @@ function OptionsLayout({ selectedId, list, detail, showingDetail, close }: {
   return (
     <BrowserLayout
       detailState={{ ...state, close: () => { close(); state.close(); } }}
+      toolbar={toolbar}
       list={list}
       detail={detail}
       detailLabel="Option details"
