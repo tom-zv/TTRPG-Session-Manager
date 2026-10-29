@@ -38,36 +38,38 @@ export function ClassRulesFields({ className, rules = {}, onChange, disabled }: 
     onChange(kept);
   };
   return (
-    <fieldset className={styles.classRules} disabled={disabled}>
-      <legend className={styles.fieldLabel}>{className} rules</legend>
-      <label className={styles.inlineField}>
-        <span className={styles.inlineLabel}>Spellcasting</span>
-        <select id={`${id}-progression`} className={styles.compactSelect} value={progression}
-          onChange={event => update({ progression: event.target.value as Progression })}>
-          {PROGRESSIONS.map(entry => <option key={entry.value} value={entry.value}>{entry.label}</option>)}
-        </select>
-      </label>
-      {casting && progression !== "none" && (
-        <>
-          <label className={styles.inlineField}>
-            <span className={styles.inlineLabel}>Ability</span>
-            <select className={styles.compactSelect} value={casting.ability ?? ""}
-              onChange={event => update({ ability: (event.target.value || undefined) as PcAbility | undefined })}>
-              <option value="">Choose…</option>
-              {ABILITY_KEYS.map(key => <option key={key} value={key}>{key.toUpperCase()}</option>)}
-            </select>
-          </label>
-          <label className={styles.inlineField}>
-            <span className={styles.inlineLabel}>Spells</span>
-            <select className={styles.compactSelect} value={casting.preparation}
-              onChange={event => update({ preparation: event.target.value as PcCatalogSpellcasting["preparation"] })}>
-              <option value="prepared">Prepares</option>
-              <option value="known">Knows</option>
-              <option value="none">No list</option>
-            </select>
-          </label>
-        </>
-      )}
+    <fieldset className={styles.subgroup} disabled={disabled}>
+      <legend className={styles.subheading}>{className} rules</legend>
+      <div className={styles.form}>
+        <label className={styles.field}>
+          <span className={styles.fieldLabel}>Spellcasting</span>
+          <select id={`${id}-progression`} className={styles.control} value={progression}
+            onChange={event => update({ progression: event.target.value as Progression })}>
+            {PROGRESSIONS.map(entry => <option key={entry.value} value={entry.value}>{entry.label}</option>)}
+          </select>
+        </label>
+        {casting && progression !== "none" && (
+          <>
+            <label className={styles.field}>
+              <span className={styles.fieldLabel}>Ability</span>
+              <select className={styles.control} value={casting.ability ?? ""}
+                onChange={event => update({ ability: (event.target.value || undefined) as PcAbility | undefined })}>
+                <option value="">Choose…</option>
+                {ABILITY_KEYS.map(key => <option key={key} value={key}>{key.toUpperCase()}</option>)}
+              </select>
+            </label>
+            <label className={styles.field}>
+              <span className={styles.fieldLabel}>Spells</span>
+              <select className={styles.control} value={casting.preparation}
+                onChange={event => update({ preparation: event.target.value as PcCatalogSpellcasting["preparation"] })}>
+                <option value="prepared">Prepares</option>
+                <option value="known">Knows</option>
+                <option value="none">No list</option>
+              </select>
+            </label>
+          </>
+        )}
+      </div>
     </fieldset>
   );
 }

@@ -78,6 +78,13 @@ function show(section: string) {
   fireEvent.click(within(screen.getByRole("navigation", { name: "Details" })).getByRole("button", { name: section }));
 }
 
+/** An Overrides disclosure's summary (a native `<details>`), which opens and closes it. */
+function overrides(form: ReturnType<typeof within>, title: string): HTMLElement {
+  const summary = form.getByText(title).closest("summary");
+  if (!summary) throw new Error(`No disclosure titled ${title}`);
+  return summary;
+}
+
 /**
  * The Build view's Details: its sections are entries under the track and one shows at a time in
  * place of the stop, all in one form with one draft. These cases open the section they edit first.
@@ -219,7 +226,7 @@ test("an explicit legacy Arcana total survives editing another field until Deriv
   );
   openHost(canonical.entity.templateId);
   const form = await openDetails("Overrides");
-  const skillsDisclosure = form.getByRole("button", { name: /Skill overrides/ });
+  const skillsDisclosure = overrides(form, "Skill overrides");
   expect(skillsDisclosure).toHaveTextContent("1 active");
   await user.click(skillsDisclosure);
   expect(within(form.getByRole("group", { name: "Arcana" })).getByRole("textbox", { name: "Total override" })).toHaveValue("7");
@@ -231,8 +238,8 @@ test("an explicit legacy Arcana total survives editing another field until Deriv
   expect(saves[0]?.build.skills.arcana?.totalOverride).toBe(7);
 
   show("Overrides");
-  const skills = form.getByRole("button", { name: /Skill overrides/ });
-  if (skills.getAttribute("aria-expanded") === "false") await user.click(skills);
+  const skills = overrides(form, "Skill overrides");
+  if (!skills.closest("details")?.open) await user.click(skills);
   const arcana = within(form.getByRole("group", { name: "Arcana" }));
   await user.click(arcana.getByRole("button", { name: "Derive" }));
   expect(arcana.getByText("Derived total")).toBeVisible();
@@ -269,11 +276,11 @@ test("Details has no origins or ability scores: its save sends advancement and t
   expect(form.queryByRole("textbox", { name: "Lineage" })).not.toBeInTheDocument();
   expect(form.queryByRole("group", { name: "Intelligence" })).not.toBeInTheDocument();
 
-  // Advancement segmented toggle switches from XP to Milestones.
+  // The Advancement radio group switches from XP to Milestones.
   const advancement = within(form.getByRole("group", { name: "Advancement method" }));
-  expect(advancement.getByRole("button", { name: "XP" })).toHaveAttribute("aria-pressed", "true");
-  await user.click(advancement.getByRole("button", { name: "Milestones" }));
-  expect(advancement.getByRole("button", { name: "Milestones" })).toHaveAttribute("aria-pressed", "true");
+  expect(advancement.getByRole("radio", { name: "XP" })).toBeChecked();
+  await user.click(advancement.getByRole("radio", { name: "Milestones" }));
+  expect(advancement.getByRole("radio", { name: "Milestones" })).toBeChecked();
 
   // TagInput updates training arrays cleanly.
   show("Training and languages");
@@ -358,9 +365,13 @@ test("failed save keeps the draft with Retry, toolbar Cancel uses inline confirm
   expect(notes).toHaveValue("Hold onto spell scroll.");
   expect(onBuildClose).not.toHaveBeenCalled();
 
+  // Discard drops the draft and returns to the stop; Build stays open (X29).
+  const entry = within(screen.getByRole("navigation", { name: "Details" })).getByRole("button", { current: true });
   await user.click(form.getByRole("button", { name: "Cancel" }));
   await user.click(form.getByRole("button", { name: "Discard changes" }));
-  expect(onBuildClose).toHaveBeenCalledTimes(1);
+  expect(form.queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
+  expect(entry).toHaveFocus();
+  expect(onBuildClose).not.toHaveBeenCalled();
   expect(onLeave).not.toHaveBeenCalled();
   expect(confirm).not.toHaveBeenCalled();
   confirm.mockRestore();
@@ -632,12 +643,12 @@ test("tabbing through untouched skill and save adjustment steppers keeps the bui
   openHost(canonical.entity.templateId, { leaveGuard, onBuildGuardedChange });
   const form = await openDetails("Overrides");
 
-  await user.click(form.getByRole("button", { name: /Skill overrides/ }));
+  await user.click(overrides(form, "Skill overrides"));
   const acrobatics = within(form.getByRole("group", { name: "Acrobatics" }));
   await user.click(acrobatics.getByRole("textbox", { name: "Manual adjustment" }));
   await user.tab();
 
-  await user.click(form.getByRole("button", { name: /Saving throw overrides/ }));
+  await user.click(overrides(form, "Saving throw overrides"));
   const strSave = within(form.getByRole("group", { name: "Strength save" }));
   await user.click(strSave.getByRole("textbox", { name: "Manual adjustment" }));
   await user.tab();

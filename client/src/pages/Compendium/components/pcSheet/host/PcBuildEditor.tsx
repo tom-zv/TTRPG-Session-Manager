@@ -1,4 +1,4 @@
-import { useEffect, useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
+import { useContext, useEffect, useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { FiArrowDown, FiArrowUp, FiChevronDown, FiChevronRight, FiPlus, FiX } from "react-icons/fi";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
@@ -21,6 +21,7 @@ import type { LeaveGuard } from "../../../hooks/useCompendiumUrl.js";
 import { useUnloadWarning } from "../../sheetEditor/DraftSlot.js";
 import { ConfirmPrompt } from "../../sheetEditor/SheetEditorToolbar.js";
 import { isBound, usePcSheetAdapter } from "../adapter.js";
+import { BuildLayoutContext } from "../build/BuildShell.js";
 import { usePcCatalogAdapter, type PcCatalogDetails } from "../catalogAdapter.js";
 import { changedAcquisitions, keepRules, lostRules, NO_ANSWERS, refusedLines, type AcquireAnswers } from "../features/acquireDraft.js";
 import { AcquirePlanList } from "../features/AcquirePlanList.js";
@@ -85,11 +86,12 @@ function isActiveModifier(input?: PcModifierInput): boolean {
   return input.rank !== undefined || (input.adjustment ?? 0) !== 0 || input.totalOverride != null;
 }
 
-function formatSlotPill(pool: PcPoolView): string {
+/** A spell slot pool as the summary reads it: its level ("Pact L2") and its count ("2 slots"). */
+function slotSummary(pool: PcPoolView): { label: string; count: string } {
   const count = `${pool.capacity} ${pool.capacity === 1 ? "slot" : "slots"}`;
-  if (pool.kind === "pact") return `Pact L${pool.slotLevel ?? 1} · ${count}`;
-  if (pool.slotLevel !== undefined) return `L${pool.slotLevel} · ${count}`;
-  return `${pool.label} · ${count}`;
+  if (pool.kind === "pact") return { label: `Pact L${pool.slotLevel ?? 1}`, count };
+  if (pool.slotLevel !== undefined) return { label: `L${pool.slotLevel}`, count };
+  return { label: pool.label, count };
 }
 
 /** Stat-block values the build editor owns, as typed. Lists are comma-separated; blank means none. */
@@ -260,7 +262,7 @@ function OriginPill({ label, pickLabel, clearLabel, origin, placeholder = "None 
   const actionLabel = pickLabel ?? `Choose ${label.toLowerCase()}`;
   const resolvedClearLabel = clearLabel ?? `Clear ${label.toLowerCase()}`;
   return (
-    <div className={styles.originField}>
+    <div className={styles.field}>
       <span className={styles.fieldLabel}>{label}</span>
       <div className={styles.originControl}>
         <button
@@ -379,33 +381,25 @@ function OverrideDisclosure({ title, nameHeader, activeCount, children }: {
   activeCount: number;
   children: React.ReactNode;
 }) {
-  const [open, setOpen] = useState(false);
-  const panelId = useId();
+  // A native disclosure (Modern Web Guidance, accordion): the summary is the button, its marker sits
+  // before the label, and the closed rows stay findable with find-in-page.
   return (
-    <div className={styles.overrideSection}>
-      <button
-        type="button"
-        className={styles.disclosure}
-        aria-expanded={open}
-        aria-controls={panelId}
-        onClick={() => setOpen(value => !value)}
-      >
+    <details className={styles.overrideSection}>
+      <summary className={styles.disclosure}>
         <FiChevronRight className={styles.disclosureIcon} aria-hidden="true" />
         <span className={styles.disclosureTitle}>{title}</span>
-        <MicroBadge tone={activeCount > 0 ? "accent" : "neutral"}>{activeCount} active</MicroBadge>
-      </button>
-      {open && (
-        <div id={panelId} className={styles.overrideList}>
-          <div className={styles.overrideHeader} aria-hidden="true">
-            <span>{nameHeader}</span>
-            <span>Proficiency</span>
-            <span>Adjustment</span>
-            <span>Total</span>
-          </div>
-          {children}
+        <span className={styles.disclosureNote} data-active={activeCount > 0 || undefined}>{activeCount} active</span>
+      </summary>
+      <div className={styles.overrideList}>
+        <div className={styles.overrideHeader} aria-hidden="true">
+          <span>{nameHeader}</span>
+          <span>Proficiency</span>
+          <span>Adjustment</span>
+          <span>Total</span>
         </div>
-      )}
-    </div>
+        {children}
+      </div>
+    </details>
   );
 }
 
@@ -458,6 +452,8 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
   const catalog = usePcCatalogAdapter();
   const notesId = useId();
   const advancementId = useId();
+  const fieldsId = useId();
+  const layout = useContext(BuildLayoutContext);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [pendingTraining, setPendingTraining] = useState<Record<Training, string>>(EMPTY_PENDING_TRAINING);
   const [picker, setPicker] = useState<Picker | null>(null);
@@ -798,11 +794,16 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
     waiting?.onLeave();
   };
 
-  const basic = (key: Basic, props: React.ComponentProps<"input"> = {}) => (
-    <label key={key} className={styles.basicField}>
+  /** A field of the grid: its label above its control; `span` widens it to half the grid's columns. */
+  const basic = (key: Basic, props: React.ComponentProps<"input"> = {}, span?: boolean) => (
+    <label
+      key={key}
+      className={span ? `${styles.field} ${styles.span2}` : styles.field}
+      data-dirty={baseline.basics[key].trim() !== effectiveFields.basics[key].trim() || undefined}
+    >
       <span className={styles.fieldLabel}>{BASICS[key]}</span>
       <input
-        className={styles.textInput}
+        className={styles.control}
         value={fields.basics[key]}
         onChange={event => edit({ basics: { ...fields.basics, [key]: event.target.value } })}
         {...props}
@@ -844,12 +845,32 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
   }, [onMarksChange, marksKey]);
   const shown = details?.section ?? null;
   const shownTitle = DETAILS_SECTIONS.find(entry => entry.key === shown)?.title;
-  // In Details only the chosen section is drawn ("This adds" with Classes); its title is the heading.
-  const section = (key: SectionKey, title: string, children: ReactNode, aside?: ReactNode) => {
-    if (!details) return <SheetSection title={title} aside={aside}>{children}</SheetSection>;
-    if (key === "adds") return shown === "classes" ? <SheetSection title={title} aside={aside}>{children}</SheetSection> : null;
+  const noteId = (key: SectionKey) => `${fieldsId}-${key}-note`;
+  // In Details only the chosen section is drawn ("This adds" with Classes); its title is the heading,
+  // and its note is a hint line under it.
+  const section = (key: SectionKey, title: string, children: ReactNode, note?: string) => {
+    if (!details) {
+      return <SheetSection title={title} aside={note && <span id={noteId(key)} className={styles.muted}>{note}</span>}>{children}</SheetSection>;
+    }
+    if (key === "adds") {
+      if (shown !== "classes") return null;
+      return (
+        <section className={styles.subsection} aria-labelledby={`${fieldsId}-adds`}>
+          <div className={styles.subheadingRow}>
+            <h4 id={`${fieldsId}-adds`} className={styles.subheading}>{title}</h4>
+            {note && <span id={noteId(key)} className={styles.subheadingNote}>{note}</span>}
+          </div>
+          {children}
+        </section>
+      );
+    }
     if (key !== shown) return null;
-    return <div className={styles.detailsSection}>{aside && <div className={styles.detailsAside}>{aside}</div>}{children}</div>;
+    return (
+      <div className={styles.detailsSection}>
+        {note && <p id={noteId(key)} className={styles.sectionHint}>{note}</p>}
+        {children}
+      </div>
+    );
   };
 
   const toolbarActions = (
@@ -866,15 +887,26 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
         )}
     </>
   );
+  // Read like the Build bar's effects: a quiet label, then the value.
+  const summaryItems: { key: string; label: string; value: string }[] = [
+    { key: "level", label: "Level", value: String(preview.level) },
+    { key: "prof", label: "Prof", value: formatSignedNumber(preview.proficiency) },
+    { key: "hp", label: "Max HP", value: String(sheet.vitals.maxHp) },
+    ...slots.map(pool => {
+      const { label, count } = slotSummary(pool);
+      return { key: pool.id, label, value: count };
+    }),
+  ];
   const summaryStrip = (
-    <div className={styles.summaryStrip} role="region" aria-label="Build summary">
-      <span className={styles.summaryPill}>Level {preview.level}</span>
-      <span className={styles.summaryPill}>Prof {formatSignedNumber(preview.proficiency)}</span>
-      <span className={styles.summaryPill}>Max HP {sheet.vitals.maxHp}</span>
-      {slots.map(pool => (
-        <span key={pool.id} className={`${styles.summaryPill} ${styles.slotPill}`}>{formatSlotPill(pool)}</span>
-      ))}
-    </div>
+    <section className={styles.summary} aria-label="Build summary">
+      <dl className={styles.summaryList}>
+        {summaryItems.map(item => (
+          <div key={item.key} className={styles.summaryItem}>
+            <dt>{item.label}</dt>{" "}<dd>{item.value}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
   );
   const banners = (serverChanged || message || overlap.length > 0 || issues.length > 0) && (
     <div className={styles.banners}>
@@ -906,6 +938,7 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
     <>
       <form
         className={details ? styles.details : styles.editor}
+        data-layout={details ? layout : undefined}
         aria-label="Build"
         hidden={details ? shown === null : undefined}
         onSubmit={event => { event.preventDefault(); void save(); }}
@@ -943,105 +976,64 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
               <ol className={styles.classes}>
                 {fields.classes.map((entry, index) => {
                   const isStarting = fields.startingClassId === entry.id;
+                  const levelId = `${fieldsId}-${entry.id}-level`;
+                  const hitDieId = `${fieldsId}-${entry.id}-hit-die`;
+                  const showRules = entry.origin.catalogId === undefined
+                    && (entry.rules !== undefined || !base.build.classes.some(was => was.id === entry.id));
                   return (
                     <li key={entry.id} className={styles.classRow}>
-                      <div className={styles.classMain}>
-                        <div className={styles.classTitleGroup}>
-                          <strong className={styles.className}>{entry.origin.name}</strong>
-                          {isMulticlass && (
-                            <button
-                              type="button"
-                              className={styles.startingToggle}
-                              aria-pressed={isStarting}
-                              aria-label={`Starting class, ${entry.origin.name}`}
-                              title={isStarting ? `${entry.origin.name} is the starting class` : `Set ${entry.origin.name} as starting class`}
-                              onClick={() => edit({ startingClassId: entry.id })}
-                            >
-                              Starting
-                            </button>
-                          )}
-                        </div>
-                        <div className={styles.classMetrics}>
-                          <div className={styles.inlineField}>
-                            <span className={styles.inlineLabel}>Lvl</span>
-                            <NumberStepper
-                              className={styles.levelStepper}
-                              min={1}
-                              max={PC_LIMITS.level}
-                              value={entry.level}
-                              disabled={pending}
-                              aria-label={`${entry.origin.name} level`}
-                              onChange={value => editClass(entry.id, { level: value })}
-                            />
-                          </div>
-                          <div className={styles.inlineField}>
-                            <span className={styles.inlineLabel}>HD</span>
-                            {fixedHitDie(entry) ? (
-                              <span className={styles.hitDieValue} aria-label={`${entry.origin.name} hit die`}>d{entry.hitDie}</span>
-                            ) : (
-                              <select
-                                className={styles.hitDieSelect}
-                                aria-label={`${entry.origin.name} hit die`}
-                                aria-invalid={entry.hitDie === undefined || undefined}
-                                value={entry.hitDie ?? ""}
-                                onChange={event => editClass(entry.id, { hitDie: Number(event.target.value) as PcClass["hitDie"] })}
-                              >
-                                {entry.hitDie === undefined && <option value="" disabled>Choose…</option>}
-                                {PC_HIT_DICE.map(faces => <option key={faces} value={faces}>d{faces}</option>)}
-                              </select>
-                            )}
-                          </div>
-                        </div>
-                        <div className={styles.classControls}>
-                          {isMulticlass && (
-                            <>
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                iconOnly
-                                icon={<FiArrowUp aria-hidden="true" />}
-                                aria-label={`Move ${entry.origin.name} up`}
-                                title={`Move ${entry.origin.name} up`}
-                                disabled={index === 0}
-                                onClick={() => moveClass(index, -1)}
-                              />
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                iconOnly
-                                icon={<FiArrowDown aria-hidden="true" />}
-                                aria-label={`Move ${entry.origin.name} down`}
-                                title={`Move ${entry.origin.name} down`}
-                                disabled={index === fields.classes.length - 1}
-                                onClick={() => moveClass(index, 1)}
-                              />
-                            </>
-                          )}
-                          <Button
-                            size="sm"
-                            variant="danger-ghost"
-                            iconOnly
-                            icon={<FiX aria-hidden="true" />}
-                            aria-label={`Remove ${entry.origin.name}`}
-                            title={`Remove ${entry.origin.name}`}
-                            onClick={() => edit({
-                              classes: fields.classes.filter(value => value.id !== entry.id),
-                              startingClassId: fields.startingClassId === entry.id
-                                ? fields.classes.find(value => value.id !== entry.id)?.id
-                                : fields.startingClassId,
-                            })}
-                          />
-                        </div>
+                      <div className={styles.classTitle}>
+                        <strong className={styles.className}>{entry.origin.name}</strong>
+                        {isMulticlass && (
+                          <button
+                            type="button"
+                            className={styles.startingToggle}
+                            aria-pressed={isStarting}
+                            aria-label={`Starting class, ${entry.origin.name}`}
+                            title={isStarting ? `${entry.origin.name} is the starting class` : `Set ${entry.origin.name} as starting class`}
+                            onClick={() => edit({ startingClassId: entry.id })}
+                          >
+                            Starting
+                          </button>
+                        )}
                       </div>
-                      {entry.origin.catalogId === undefined && (entry.rules !== undefined || !base.build.classes.some(was => was.id === entry.id)) && (
-                        <ClassRulesFields
-                          className={entry.origin.name}
-                          rules={entry.rules}
+                      <div className={`${styles.field} ${styles.classLevel}`}>
+                        <label htmlFor={levelId} className={styles.fieldLabel}>Level</label>
+                        <NumberStepper
+                          id={levelId}
+                          className={styles.stepper}
+                          min={1}
+                          max={PC_LIMITS.level}
+                          value={entry.level}
                           disabled={pending}
-                          onChange={rules => editClass(entry.id, { rules })}
+                          aria-label={`${entry.origin.name} level`}
+                          onChange={value => editClass(entry.id, { level: value })}
                         />
-                      )}
-                      <div className={styles.subclassRow}>
+                      </div>
+                      <div className={`${styles.field} ${styles.classHitDie}`}>
+                        {fixedHitDie(entry) ? (
+                          <>
+                            <span className={styles.fieldLabel}>Hit die</span>
+                            <span className={styles.fixedValue} aria-label={`${entry.origin.name} hit die`}>d{entry.hitDie}</span>
+                          </>
+                        ) : (
+                          <>
+                            <label htmlFor={hitDieId} className={styles.fieldLabel}>Hit die</label>
+                            <select
+                              id={hitDieId}
+                              className={styles.control}
+                              aria-label={`${entry.origin.name} hit die`}
+                              aria-invalid={entry.hitDie === undefined || undefined}
+                              value={entry.hitDie ?? ""}
+                              onChange={event => editClass(entry.id, { hitDie: Number(event.target.value) as PcClass["hitDie"] })}
+                            >
+                              {entry.hitDie === undefined && <option value="" disabled>Choose…</option>}
+                              {PC_HIT_DICE.map(faces => <option key={faces} value={faces}>d{faces}</option>)}
+                            </select>
+                          </>
+                        )}
+                      </div>
+                      <div className={styles.classSubclass}>
                         <OriginPill
                           label="Subclass"
                           pickLabel={`Choose ${entry.origin.name} subclass`}
@@ -1057,6 +1049,56 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
                           onClear={() => editClass(entry.id, { subclass: undefined })}
                         />
                       </div>
+                      <div className={styles.classControls}>
+                        {isMulticlass && (
+                          <>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              iconOnly
+                              icon={<FiArrowUp aria-hidden="true" />}
+                              aria-label={`Move ${entry.origin.name} up`}
+                              title={`Move ${entry.origin.name} up`}
+                              disabled={index === 0}
+                              onClick={() => moveClass(index, -1)}
+                            />
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              iconOnly
+                              icon={<FiArrowDown aria-hidden="true" />}
+                              aria-label={`Move ${entry.origin.name} down`}
+                              title={`Move ${entry.origin.name} down`}
+                              disabled={index === fields.classes.length - 1}
+                              onClick={() => moveClass(index, 1)}
+                            />
+                          </>
+                        )}
+                        <Button
+                          size="sm"
+                          variant="danger-ghost"
+                          iconOnly
+                          icon={<FiX aria-hidden="true" />}
+                          aria-label={`Remove ${entry.origin.name}`}
+                          title={`Remove ${entry.origin.name}`}
+                          onClick={() => edit({
+                            classes: fields.classes.filter(value => value.id !== entry.id),
+                            startingClassId: fields.startingClassId === entry.id
+                              ? fields.classes.find(value => value.id !== entry.id)?.id
+                              : fields.startingClassId,
+                          })}
+                        />
+                      </div>
+                      {showRules && (
+                        <div className={styles.classRulesArea}>
+                          <ClassRulesFields
+                            className={entry.origin.name}
+                            rules={entry.rules}
+                            disabled={pending}
+                            onChange={rules => editClass(entry.id, { rules })}
+                          />
+                        </div>
+                      )}
                     </li>
                   );
                 })}
@@ -1080,77 +1122,79 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
             {levelsChanged && !isBound(context) && fields.basics.maxHp === String(base.entity.hp) && (
               <p className={styles.muted}>Max HP stays {sheet.vitals.maxHp}. Change it under Basics.</p>
             )}
-          </>), isMulticlass ? <MicroBadge tone="info">{fields.classes.length} classes</MicroBadge> : undefined)}
+          </>), isMulticlass ? `${fields.classes.length} classes` : undefined)}
 
-          {section("advancement", "Advancement", (<>
-            <div className={styles.originField}>
-              <span id={advancementId} className={styles.fieldLabel}>Advancement method</span>
-              <div role="group" aria-labelledby={advancementId} className={styles.segmented}>
-                {(["milestone", "xp"] as const).map(method => (
-                  <button
-                    key={method}
-                    type="button"
-                    className={styles.segment}
-                    aria-pressed={fields.advancement === method}
-                    onClick={() => edit({ advancement: method })}
-                  >
-                    {method === "milestone" ? "Milestones" : "XP"}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className={styles.notesField}>
-              <label htmlFor={notesId} className={styles.fieldLabel}>Progression notes</label>
-              <textarea
-                id={notesId}
-                className={styles.notesTextarea}
-                rows={2}
-                placeholder="Level-up plans, ASI notes, retraining reminders…"
-                value={fields.progressionNotes ?? ""}
-                maxLength={PC_LIMITS.text}
-                onChange={event => edit({ progressionNotes: event.target.value || undefined })}
-              />
-            </div>
-          </>))}
-
-          {(acquireItems.length > 0 || lost.length > 0) && section("adds", "This adds", (<>
-              <div className={styles.acquirePanel}>
-                {lost.length > 0 && (
-                  <div className={styles.lostRules} role="group" aria-label="Rules the Compendium's class does not have">
-                    {lost.map(rule => (
-                      <label key={rule.label} className={styles.checkRow}>
-                        <input
-                          type="checkbox"
-                          checked={fields.acquire.ticks[`keep:${rule.label}`] ?? false}
-                          onChange={event => edit({ acquire: { ...fields.acquire, ticks: { ...fields.acquire.ticks, [`keep:${rule.label}`]: event.target.checked } } })}
-                        />
-                        <span>
-                          {rule.label} came from the class's name and the Compendium's rules do not include it, so it goes.
-                          Tick to keep it as your own {rule.poolId ? "counter" : "setting"}.
-                        </span>
-                      </label>
-                    ))}
-                  </div>
-                )}
-                <AcquirePlanList
-                  preview={acquirePreview}
-                  answers={fields.acquire}
-                  onAnswers={acquire => edit({ acquire })}
-                  refused={refused}
-                  disabled={pending}
+          {section("advancement", "Advancement", (
+            <div className={styles.form}>
+              <fieldset className={`${styles.choiceGroup} ${styles.spanAll}`}>
+                <legend className={styles.fieldLabel}>Advancement method</legend>
+                <div className={styles.choices}>
+                  {(["milestone", "xp"] as const).map(method => (
+                    <label key={method} className={styles.choice}>
+                      <input
+                        type="radio"
+                        name={`${advancementId}-method`}
+                        value={method}
+                        checked={fields.advancement === method}
+                        onChange={() => edit({ advancement: method })}
+                      />
+                      {method === "milestone" ? "Milestones" : "XP"}
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+              <div className={`${styles.field} ${styles.spanAll}`}>
+                <label htmlFor={notesId} className={styles.fieldLabel}>Progression notes</label>
+                <textarea
+                  id={notesId}
+                  className={`${styles.control} ${styles.notes}`}
+                  rows={3}
+                  placeholder="Level-up plans, ASI notes, retraining reminders…"
+                  value={fields.progressionNotes ?? ""}
+                  maxLength={PC_LIMITS.text}
+                  onChange={event => edit({ progressionNotes: event.target.value || undefined })}
                 />
               </div>
-            </>), <span className={styles.muted}>Saved with the build</span>)}
+            </div>
+          ))}
+
+          {(acquireItems.length > 0 || lost.length > 0) && section("adds", "This adds", (
+            <div className={styles.acquirePanel}>
+              {lost.length > 0 && (
+                <div className={styles.lostRules} role="group" aria-label="Rules the Compendium's class does not have">
+                  {lost.map(rule => (
+                    <label key={rule.label} className={styles.checkRow}>
+                      <input
+                        type="checkbox"
+                        checked={fields.acquire.ticks[`keep:${rule.label}`] ?? false}
+                        onChange={event => edit({ acquire: { ...fields.acquire, ticks: { ...fields.acquire.ticks, [`keep:${rule.label}`]: event.target.checked } } })}
+                      />
+                      <span>
+                        {rule.label} came from the class's name and the Compendium's rules do not include it, so it goes.
+                        Tick to keep it as your own {rule.poolId ? "counter" : "setting"}.
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              )}
+              <AcquirePlanList
+                preview={acquirePreview}
+                answers={fields.acquire}
+                onAnswers={acquire => edit({ acquire })}
+                refused={refused}
+                disabled={pending}
+              />
+            </div>
+          ), "Saved with the build")}
 
           {section("basics", "Basics", (<>
-            <div className={styles.basicsGrid}>
-              {basic("name")}
-              {basic("imageUrl", { placeholder: "https://…" })}
-              <label className={styles.basicField}>
+            <div className={styles.form}>
+              {basic("name", {}, true)}
+              {basic("imageUrl", { placeholder: "https://…" }, true)}
+              <label className={styles.field} data-dirty={baseline.basics.size !== effectiveFields.basics.size || undefined}>
                 <span className={styles.fieldLabel}>{BASICS.size}</span>
                 <select
-                  className={styles.textInput}
+                  className={styles.control}
                   value={fields.basics.size}
                   onChange={event => edit({ basics: { ...fields.basics, size: event.target.value } })}
                 >
@@ -1163,36 +1207,44 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
               })}
               {basic("armorClass", { ...number, placeholder: "From armor" })}
             </div>
-            <div className={styles.speedsGrid} role="group" aria-label="Speeds in feet">
-              {SPEEDS.map(mode => basic(mode, { ...number, placeholder: "—", "aria-label": `${BASICS[mode]} speed` }))}
-            </div>
+            <fieldset className={styles.subgroup}>
+              <legend className={styles.subheading}>Speeds in feet</legend>
+              <div className={styles.form}>
+                {SPEEDS.map(mode => basic(mode, { ...number, placeholder: "—", "aria-label": `${BASICS[mode]} speed` }))}
+              </div>
+            </fieldset>
           </>))}
 
-          {section("senses", "Senses and defenses", (<>
-            <div className={styles.basicsGrid}>
-              {basic("senses", { placeholder: "darkvision 60 ft." })}
-              {DEFENSES.map(key => basic(key, { placeholder: "fire, cold (while raging)" }))}
-              {basic("conditionImmunities", { placeholder: "poisoned" })}
+          {section("senses", "Senses and defenses", (
+            <div className={styles.form}>
+              {basic("senses", { placeholder: "darkvision 60 ft.", "aria-describedby": noteId("senses") }, true)}
+              {DEFENSES.map(key => basic(key, { placeholder: "fire, cold (while raging)", "aria-describedby": noteId("senses") }, true))}
+              {basic("conditionImmunities", { placeholder: "poisoned", "aria-describedby": noteId("senses") }, true)}
             </div>
-          </>), <span className={styles.muted}>Separate entries with commas</span>)}
+          ), "Separate entries with commas.")}
 
           {section("training", "Training and languages", (<>
-            <div className={styles.trainingGrid}>
-              {(Object.keys(TRAINING) as Training[]).map(key => (
-                <div key={key} className={styles.trainingCard}>
-                  <TagInput
-                    label={TRAINING[key]}
-                    items={fields.training[key]}
-                    placeholder={TRAINING_PLACEHOLDERS[key]}
-                    pendingText={{ value: pendingTraining[key], onChange: value => editPendingTraining(key, value) }}
-                    onChange={items => edit({ training: { ...fields.training, [key]: items } })}
-                  />
+            {([["Proficiencies", ["armor", "weapons", "tools"]], ["Languages", ["languages"]]] as const).map(([heading, keys]) => (
+              <div key={heading} className={styles.subsection}>
+                <h4 className={styles.subheading}>{heading}</h4>
+                <div className={styles.form}>
+                  {keys.map(key => (
+                    <TagInput
+                      key={key}
+                      className={`${styles.tags} ${styles.span2}`}
+                      label={TRAINING[key]}
+                      items={fields.training[key]}
+                      placeholder={TRAINING_PLACEHOLDERS[key]}
+                      pendingText={{ value: pendingTraining[key], onChange: value => editPendingTraining(key, value) }}
+                      onChange={items => edit({ training: { ...fields.training, [key]: items } })}
+                    />
+                  ))}
                 </div>
-              ))}
-            </div>
+              </div>
+            ))}
           </>))}
 
-          {section("overrides", "Overrides", (<>
+          {section("overrides", "Overrides", (
             <div className={styles.overridesStack}>
               <OverrideDisclosure title="Skill overrides" nameHeader="Skill" activeCount={activeSkillOverrides}>
                 {SKILLS.map(key => (
@@ -1219,7 +1271,7 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
                 ))}
               </OverrideDisclosure>
             </div>
-          </>))}
+          ))}
         </fieldset>
         {details && (
           <div className={styles.detailsFoot}>

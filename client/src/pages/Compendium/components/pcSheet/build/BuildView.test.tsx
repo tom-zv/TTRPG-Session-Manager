@@ -439,6 +439,18 @@ describe("Details under the track", () => {
     await waitFor(() => expect(nav.getByRole("button", { name: "Advancement" })).not.toHaveAccessibleDescription());
   });
 
+  test("Details' Close with nothing unsaved returns to the open stop, with focus on the section's entry (X29)", async () => {
+    const user = userEvent.setup();
+    renderBuild();
+    const stop = await openStop(user);
+    const details = await showDetails(user, "Basics");
+    expect(stop.queryByRole("button", { name: "Confirm" })).not.toBeInTheDocument();
+    await user.click(details.getByRole("button", { name: "Close" }));
+    expect(screen.getByRole("form", { name: "Level 4" })).toBeVisible();
+    expect(screen.getByRole("article", { name: /build$/ })).toBeInTheDocument();
+    expect(within(screen.getByRole("navigation", { name: "Details" })).getByRole("button", { name: "Basics" })).toHaveFocus();
+  });
+
   test("Back to sheet with unsaved Details asks beside it, and Keep editing returns focus there", async () => {
     const user = userEvent.setup();
     renderBuild();

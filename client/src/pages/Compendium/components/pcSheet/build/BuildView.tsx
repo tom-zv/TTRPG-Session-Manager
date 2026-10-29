@@ -53,6 +53,47 @@ function BuildViewBody({ onClose, leaveGuard, onGuardedChange, onRetryChange, la
   // A Details section shown in the main area in place of the stop.
   const [section, setSection] = useState<DetailsSectionKey | null>(null);
   const [marked, setMarked] = useState<Partial<Record<DetailsSectionKey, boolean>>>({});
+  const railRef = useRef<HTMLDivElement>(null);
+  // The leave (Back to sheet, or one from outside) waiting on Details' question; a newer one replaces it.
+  const leaving = useRef<object | null>(null);
+  // Discard for a waiting leave closed Build already, so Back to sheet's own leave does not close it twice.
+  const closedByDiscard = useRef(false);
+  /**
+   * Details closes. Its own Close, or Discard after its own Cancel, returns to the stop (X29), with
+   * focus on the section's entry in the rail; Discard for a waiting leave closes Build as the leave asked.
+   */
+  const closeDetails = () => {
+    if (leaving.current) {
+      leaving.current = null;
+      closedByDiscard.current = true;
+      onClose();
+      return;
+    }
+    const entry = railRef.current?.querySelector<HTMLElement>("nav [aria-current]");
+    setSection(null);
+    entry?.focus();
+  };
+  /** Asks Details about a leave, marking it as waiting until it goes on, stays or is withdrawn. */
+  const askDetails = (ask: LeaveGuard, onLeave: () => void, onStay?: () => void) => {
+    const token = {};
+    leaving.current = token;
+    closedByDiscard.current = false;
+    // Only the leave still waiting is cleared: declining an older one must not clear a newer one.
+    const settle = () => {
+      if (leaving.current === token) leaving.current = null;
+    };
+    const withdraw = ask(() => {
+      settle();
+      onLeave();
+    }, () => {
+      settle();
+      onStay?.();
+    });
+    return withdraw && (() => {
+      settle();
+      withdraw();
+    });
+  };
   const [stopEffects, setStopEffects] = useState<StopEffect[]>();
 
   const hasClass = sheet.build.classes.length > 0;
@@ -74,7 +115,7 @@ function BuildViewBody({ onClose, leaveGuard, onGuardedChange, onRetryChange, la
       onLeave();
       return;
     }
-    return ask(onLeave, onStay);
+    return askDetails(ask, onLeave, onStay);
   });
   const guarded = detailsGuarded || stopPending;
   useEffect(() => {
@@ -90,8 +131,13 @@ function BuildViewBody({ onClose, leaveGuard, onGuardedChange, onRetryChange, la
   const close = () => {
     if (stopSaving.current) return;
     const ask = detailsGuard.current;
-    if (ask) ask(onClose);
-    else onClose();
+    // After Discard, closeDetails has already closed Build; a clean Details lets the leave go on at once.
+    if (ask) {
+      askDetails(ask, () => {
+        if (!closedByDiscard.current) onClose();
+        closedByDiscard.current = false;
+      });
+    } else onClose();
   };
 
   const canGrant = hasClass && nextLevel === undefined && canRun(context, "grantLevel") && status.total < PC_LIMITS.level;
@@ -157,7 +203,7 @@ function BuildViewBody({ onClose, leaveGuard, onGuardedChange, onRetryChange, la
           <ModeBar effects={effects} label={showStop && stopEffects ? "After this stop" : "Now"} />
 
           <div className={styles.panel}>
-            <div className={styles.rail}>
+            <div ref={railRef} className={styles.rail}>
               <div className={styles.railTrack}>
                 <h3 className={styles.railHeading}>Stops</h3>
                 <LevelTrack
@@ -180,7 +226,7 @@ function BuildViewBody({ onClose, leaveGuard, onGuardedChange, onRetryChange, la
               {/* Both stay mounted: a stop's save in flight and Details' one draft outlive switching. */}
               <div className={styles.stopArea} hidden={!showStop}>{stop}</div>
               <PcBuildEditor
-                onClose={onClose}
+                onClose={closeDetails}
                 leaveGuard={detailsGuard}
                 onGuardedChange={setDetailsGuarded}
                 details={{

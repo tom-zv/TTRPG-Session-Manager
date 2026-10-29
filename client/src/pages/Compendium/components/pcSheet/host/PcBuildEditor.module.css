@@ -1,3 +1,17 @@
+/* The build form. In the Build view it is Details (design §7, mock v2 "Details"): one section in the
+   main area over a foot bar, drawn with Build's measures: labels above controls, one control height,
+   Play's row surface, sub-headings in Play's style. Without `details` it is the stand-alone editor. */
+
+.editor,
+.details {
+  /* The Play tab's row surface (PlayTab .actionRow), as Build's decisions use it. */
+  --build-editor-row-bg: color-mix(in srgb, var(--bg-tertiary) 45%, var(--bg-secondary));
+
+  /* Field grids follow this container, not the viewport. */
+  container: build-form / inline-size;
+}
+
+/* The stand-alone editor (rendered without `details`). */
 .editor {
   display: grid;
   gap: var(--spacing-lg);
@@ -11,7 +25,6 @@
   margin: 0;
 }
 
-/* Sticky top edit toolbar & derived summary strip */
 .stickyHeader {
   position: sticky;
   top: 0;
@@ -70,32 +83,88 @@
   margin-inline-start: auto;
 }
 
-.summaryStrip {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--spacing-xs);
+.editor .formFields {
+  gap: var(--spacing-xl);
 }
 
-.summaryPill {
+/* Details in the Build view: the section scrolls inside itself over the foot bar. */
+.details {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  font-size: var(--fs-sm);
+}
+
+.details[hidden] {
+  display: none;
+}
+
+.details > .formFields {
+  flex: 1;
+  min-height: 0;
+  padding-bottom: var(--spacing-md);
+  overflow-y: auto;
+}
+
+/* Head: the section's title with "Details" as its note (Build's stop heading), then the banners. */
+.detailsHead {
+  display: grid;
+  flex: none;
+  gap: var(--spacing-sm);
+  padding-bottom: var(--spacing-sm);
+}
+
+.detailsHeading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--spacing-xs) var(--spacing-sm);
+  margin: 0;
+  font-size: var(--fs-md);
+  font-weight: var(--fw-semibold);
+}
+
+.detailsNote {
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-regular);
+}
+
+/* What the classes make of the build, read like the Build bar's effects: label, then value. */
+.summary {
+  min-width: 0;
+}
+
+.summaryList {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--spacing-xs) var(--spacing-md);
+  margin: 0;
+}
+
+.summaryItem {
   display: inline-flex;
-  align-items: center;
-  padding: 0.16rem 0.5rem;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-pill);
-  background: var(--bg-primary);
-  color: var(--text-primary);
-  font-size: var(--fs-xs);
-  font-weight: var(--fw-medium);
+  align-items: baseline;
+  gap: var(--spacing-xs);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
-.slotPill {
-  border-color: rgba(var(--accent-text-rgb), 0.28);
-  color: var(--accent-text);
+.summaryItem dt {
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
 }
 
+.summaryItem dd {
+  margin: 0;
+  font-weight: var(--fw-semibold);
+}
+
+/* Banners: the stop's notices (status, warning, danger) and the field errors. */
 .banners {
   display: grid;
   gap: var(--spacing-xs);
@@ -105,193 +174,241 @@
 
 .bannerStatus,
 .bannerWarning,
-.bannerDanger {
+.bannerDanger,
+.errors {
+  margin: 0;
   padding: var(--spacing-xs) var(--spacing-sm);
+  border: 1px solid;
   border-radius: var(--radius-sm);
   font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
 }
 
 .bannerStatus {
-  border: 1px solid rgba(var(--success-rgb), 0.35);
+  border-color: rgba(var(--success-rgb), 0.35);
   background: rgba(var(--success-rgb), 0.12);
   color: var(--text-primary);
 }
 
 .bannerWarning {
-  border: 1px solid rgba(var(--warning-rgb), 0.35);
+  border-color: rgba(var(--warning-rgb), 0.35);
   background: rgba(var(--warning-rgb), 0.14);
   color: var(--text-primary);
 }
 
-.bannerDanger {
-  border: 1px solid rgba(var(--danger-rgb), 0.4);
+.bannerDanger,
+.errors {
+  border-color: rgba(var(--danger-rgb), 0.4);
   background: rgba(var(--danger-rgb), 0.12);
   color: var(--danger-text);
 }
 
 .errors {
-  margin: 0;
-  padding: var(--spacing-xs) var(--spacing-sm) var(--spacing-xs) 1.4rem;
-  border: 1px solid rgba(var(--danger-rgb), 0.4);
-  border-radius: var(--radius-sm);
-  background: rgba(var(--danger-rgb), 0.12);
-  color: var(--danger-text);
-  font-size: var(--fs-sm);
+  padding-inline-start: 1.4rem;
 }
 
-/* Form body */
+/* Body: sections, sub-sections and the field grid. */
 .formFields {
   display: grid;
-  gap: var(--spacing-xl);
+  gap: var(--spacing-md);
+  align-content: start;
   min-inline-size: 0;
   margin: 0;
   padding: 0;
   border: 0;
 }
 
-.muted {
-  color: var(--text-secondary);
-  font-size: var(--fs-xs);
-}
-
-.fieldLabel {
-  color: var(--text-secondary);
-  font-size: var(--fs-xs);
-  font-weight: var(--fw-semibold);
-}
-
-/* Classes */
-.classes {
+.detailsSection,
+.subsection {
   display: grid;
-  gap: var(--spacing-sm);
+  align-content: start;
+  min-width: 0;
+}
+
+.detailsSection {
+  gap: var(--spacing-md);
+}
+
+/* A section or sub-section is no wider than four comfortable fields. */
+.details .detailsSection,
+.details .subsection {
+  max-inline-size: 64rem;
+}
+
+.subsection {
+  gap: var(--spacing-xs);
+}
+
+.sectionHint,
+.muted {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+}
+
+/* Play's sub-heading (PlayTab .subheading, the mock's sub()). */
+.subheading {
   margin: 0;
   padding: 0;
-  list-style: none;
-}
-
-.classRow {
-  display: grid;
-  gap: var(--spacing-sm);
-  min-width: 0;
-  padding: var(--spacing-sm) var(--spacing-md);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--bg-tertiary) 45%, var(--bg-secondary));
-}
-
-.classMain {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--spacing-sm) var(--spacing-md);
-  min-width: 0;
-}
-
-.classTitleGroup {
-  display: flex;
-  flex: 1 1 8rem;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--spacing-xs);
-  min-width: 0;
-}
-
-.className {
-  color: var(--text-primary);
-  font-size: var(--fs-md);
-  font-weight: var(--fw-semibold);
-  overflow-wrap: anywhere;
-}
-
-.startingToggle {
-  display: inline-flex;
-  align-items: center;
-  min-height: 1.5rem;
-  padding: 0.1rem 0.45rem;
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-pill);
-  background: var(--bg-primary);
   color: var(--text-secondary);
-  font-size: var(--fs-2xs);
+  font-size: var(--fs-xs);
   font-weight: var(--fw-semibold);
   letter-spacing: 0.04em;
   text-transform: uppercase;
+}
+
+.subheadingRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--spacing-xs) var(--spacing-sm);
+}
+
+.subheadingNote {
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+}
+
+/* A group of fields under a sub-heading (speeds, a custom class's rules). */
+.subgroup {
+  display: grid;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.subgroup > legend {
+  margin-block-end: var(--spacing-xs);
+}
+
+/* The field grid: one column, two from 36rem, four from 52rem (the mock's form). A phone's Details
+   (the sheet under 600px, less its padding) stays under 36rem, so it is one column. */
+.form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--spacing-sm) var(--spacing-md);
+  align-content: start;
+  min-inline-size: 0;
+}
+
+.spanAll {
+  grid-column: 1 / -1;
+}
+
+@container build-form (width >= 36rem) {
+  .form {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .span2 {
+    grid-column: 1 / -1;
+  }
+}
+
+@container build-form (width >= 52rem) {
+  .form {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .span2 {
+    grid-column: span 2;
+  }
+}
+
+/* A field: its label above its control (the label nearer its control than the next field). */
+.field {
+  display: grid;
+  gap: 2px;
+  align-content: start;
+  min-width: 0;
+}
+
+.fieldLabel {
+  padding: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-regular);
+}
+
+/* Inputs and selects keep the app's input look; Details sets one height for all of them. */
+.control,
+.compactSelect,
+.overrideInput {
+  inline-size: 100%;
+  min-inline-size: 0;
+  min-block-size: var(--control-h);
+  padding-block: 0;
+}
+
+.notes {
+  min-block-size: 5rem;
+  padding-block: var(--spacing-xs);
+  resize: vertical;
+}
+
+/* An unsaved change, as the mock marks it (the section's entry carries the dot too). */
+.field[data-dirty] .control {
+  border-color: rgba(var(--warning-rgb), 0.6);
+}
+
+.fixedValue {
+  display: flex;
+  align-items: center;
+  min-block-size: var(--control-h);
+  font-weight: var(--fw-medium);
+  font-variant-numeric: tabular-nums;
+}
+
+/* A choice among two to five: radios as options on the row surface (Build's picker rows). */
+.choiceGroup {
+  display: grid;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.choiceGroup > legend {
+  margin-block-end: 2px;
+}
+
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-xs);
+}
+
+.choice {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  min-block-size: var(--control-h);
+  padding: 0 var(--spacing-md) 0 var(--spacing-sm);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--build-editor-row-bg);
+  font-weight: var(--fw-medium);
   cursor: pointer;
-  transition: background var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
+  transition: border-color var(--transition-fast), background var(--transition-fast);
 }
 
-.startingToggle:hover:enabled {
-  background: var(--bg-hover);
-  color: var(--text-primary);
+.choice:hover {
+  border-color: var(--border-color);
 }
 
-.startingToggle[aria-pressed="true"] {
+.choice:has(input:checked) {
   border-color: var(--selected-border);
   background: var(--selected-bg);
   color: var(--accent-text);
 }
 
-.classMetrics {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--spacing-sm);
+.choice input {
+  margin: 0;
 }
 
-.inlineField {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--spacing-xs);
-}
-
-.inlineLabel {
-  color: var(--text-secondary);
-  font-size: var(--fs-xs);
-  font-weight: var(--fw-medium);
-}
-
-.levelStepper {
-  width: 4.75rem;
-}
-
-.hitDieSelect {
-  width: auto;
-  min-width: 4rem;
-  height: var(--form-control-height);
-  padding: 0 0.5rem;
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  background: var(--bg-primary);
-  color: var(--text-primary);
-  font: inherit;
-  font-size: var(--fs-sm);
-  font-variant-numeric: tabular-nums;
-}
-
-.classControls {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  margin-inline-start: auto;
-}
-
-.subclassRow {
-  padding-top: var(--spacing-xs);
-  border-top: 1px solid var(--border-subtle);
-}
-
-.addClassButton {
-  justify-self: start;
-  align-self: start;
-  width: auto;
-}
-
-.originField {
-  display: grid;
-  gap: var(--spacing-xs);
-  min-width: 0;
-}
-
+/* A picker field (subclass): the trigger looks like the other controls. */
 .originControl {
   display: flex;
   align-items: center;
@@ -307,12 +424,12 @@
   gap: var(--spacing-sm);
   min-width: 0;
   min-height: var(--control-h);
-  padding: var(--spacing-xs) var(--spacing-sm);
+  padding: 0 var(--spacing-sm) 0 0.75rem;
   border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  background: var(--bg-primary);
+  border-radius: var(--radius-md);
+  background: var(--input-bg);
   color: var(--text-primary);
-  font-size: var(--fs-sm);
+  font-size: var(--fs-md);
   text-align: start;
   cursor: pointer;
   transition: background var(--transition-fast), border-color var(--transition-fast);
@@ -339,156 +456,249 @@
   color: var(--text-secondary);
 }
 
-.textInput {
-  flex: 1 1 8rem;
+/* The shared TagInput as a field: the field label's style and the control height. */
+/* Doubled classes outrank the component's own rules, whichever stylesheet loads last. */
+.form .tags {
+  gap: var(--spacing-xs);
+}
+
+.tags > :first-child {
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-regular);
+  letter-spacing: normal;
+}
+
+.form .tags > div:has(> input) > :is(input, button) {
+  min-block-size: var(--control-h);
+}
+
+/* Classes: one row per class on the row surface, its fields aligned in one line when wide. */
+.classes {
+  display: grid;
+  gap: var(--spacing-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.classRow {
+  display: grid;
+  grid-template-areas:
+    "title controls"
+    "level level"
+    "die die"
+    "sub sub";
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: var(--spacing-sm) var(--spacing-md);
   min-width: 0;
-  height: var(--control-h);
+  padding: var(--spacing-sm);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--build-editor-row-bg);
+  transition: border-color var(--transition-fast);
+}
+
+.classRow:hover {
+  border-color: var(--border-color);
+}
+
+@container build-form (width >= 36rem) {
+  .classRow {
+    grid-template-areas:
+      "title title controls"
+      "level die sub";
+    grid-template-columns: 7rem 7rem minmax(0, 1fr);
+  }
+}
+
+@container build-form (width >= 52rem) {
+  .classRow {
+    grid-template-areas: "title level die sub controls";
+    grid-template-columns: minmax(8rem, 1fr) 7rem 7rem minmax(12rem, 1.5fr) auto;
+  }
+}
+
+.classTitle {
+  display: flex;
+  flex-wrap: wrap;
+  grid-area: title;
+  align-items: center;
+  gap: var(--spacing-xs) var(--spacing-sm);
+  min-width: 0;
+  min-height: var(--control-h);
+}
+
+.className {
+  color: var(--text-primary);
+  font-size: var(--fs-md);
+  font-weight: var(--fw-semibold);
+  overflow-wrap: anywhere;
+}
+
+.classLevel {
+  grid-area: level;
+}
+
+.classHitDie {
+  grid-area: die;
+}
+
+.classSubclass {
+  grid-area: sub;
+  min-width: 0;
+}
+
+.classControls {
+  display: inline-flex;
+  grid-area: controls;
+  justify-self: end;
+  align-items: center;
+  gap: 2px;
+  min-height: var(--control-h);
+}
+
+.classRulesArea {
+  grid-column: 1 / -1;
+  min-width: 0;
+  padding-top: var(--spacing-sm);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.startingToggle {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-h-sm);
   padding: 0 var(--spacing-sm);
   border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  background: var(--bg-primary);
-  color: var(--text-primary);
-  font-size: var(--fs-sm);
-  box-sizing: border-box;
-}
-
-.segmented {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 2px;
-  padding: 2px;
-  border: 1px solid var(--border-color);
   border-radius: var(--radius-md);
-  background: var(--bg-primary);
-  justify-self: start;
-  max-width: 100%;
-}
-
-.segment {
-  min-height: var(--control-h-sm);
-  padding: 0 var(--spacing-md);
-  border-radius: var(--radius-sm);
+  background: none;
   color: var(--text-secondary);
-  font-size: var(--fs-sm);
+  font-size: var(--fs-xs);
   font-weight: var(--fw-medium);
   cursor: pointer;
+  transition: background var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
 }
 
-.segment:hover:enabled {
+.startingToggle:hover:enabled {
   background: var(--bg-hover);
   color: var(--text-primary);
 }
 
-.segment[aria-pressed="true"] {
+.startingToggle[aria-pressed="true"] {
+  border-color: var(--selected-border);
   background: var(--selected-bg);
   color: var(--accent-text);
 }
 
-.notesField {
+.classRow .stepper {
+  inline-size: 100%;
+}
+
+.addClassButton {
+  justify-self: start;
+}
+
+/* "This adds": the lost rules as lines of the stop's plan list, edged in warning. */
+.acquirePanel {
   display: grid;
+  gap: var(--spacing-sm);
+  min-width: 0;
+}
+
+.lostRules {
+  display: grid;
+  padding-inline-start: var(--spacing-sm);
+  border-inline-start: 2px solid var(--warning);
+}
+
+.checkRow {
+  display: flex;
+  align-items: flex-start;
   gap: var(--spacing-xs);
-  min-width: 0;
+  min-height: var(--control-h-sm);
+  padding-block: var(--spacing-xs);
+  overflow-wrap: anywhere;
 }
 
-.notesTextarea {
-  width: 100%;
-  min-width: 0;
-  min-height: 3.5rem;
-  padding: var(--spacing-xs) var(--spacing-sm);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  background: var(--bg-primary);
-  color: var(--text-primary);
-  font: inherit;
-  font-size: var(--fs-sm);
-  resize: vertical;
-  box-sizing: border-box;
+.checkRow input {
+  flex: none;
+  margin: 0.15em 0 0;
 }
 
-/* Training & Languages */
-.basicsGrid,
-.speedsGrid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
-  gap: var(--spacing-sm) var(--spacing-md);
-}
-
-.speedsGrid {
-  grid-template-columns: repeat(auto-fit, minmax(5rem, 1fr));
-}
-
-.basicField {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-}
-
-.trainingGrid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
-  gap: var(--spacing-md);
-}
-
-.trainingCard {
-  min-width: 0;
-  padding: var(--spacing-sm) var(--spacing-md);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--bg-tertiary) 45%, var(--bg-secondary));
-}
-
-/* Compact tabular Skill & Save overrides */
+/* Overrides: native disclosures, their rows on the row surface. */
 .overridesStack {
   display: grid;
   gap: var(--spacing-sm);
 }
 
 .overrideSection {
-  display: grid;
   min-width: 0;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--bg-tertiary) 45%, var(--bg-secondary));
-  overflow: hidden;
 }
 
 .disclosure {
   display: flex;
   align-items: center;
-  justify-content: flex-start;
   gap: var(--spacing-sm);
-  width: 100%;
   min-height: var(--control-h);
-  padding: var(--spacing-xs) var(--spacing-md);
+  padding: 0 var(--spacing-sm);
+  border-radius: var(--radius-md);
   color: var(--text-primary);
-  font-size: var(--fs-sm);
   font-weight: var(--fw-semibold);
-  text-align: start;
+  list-style: none;
   cursor: pointer;
 }
 
-.disclosure:hover:enabled {
+.disclosure::-webkit-details-marker {
+  display: none;
+}
+
+.disclosure:hover {
   background: var(--bg-hover);
 }
 
-.disclosureTitle {
-  margin-inline-end: auto;
-}
-
+/* The marker sits before the label: pointing to the inline end when closed, down when open. */
 .disclosureIcon {
   flex: none;
   color: var(--text-secondary);
-  transition: transform var(--transition-fast);
 }
 
-.disclosure[aria-expanded="true"] .disclosureIcon {
-  transform: rotate(90deg);
+.disclosure:dir(rtl) .disclosureIcon {
+  rotate: 180deg;
+}
+
+.overrideSection[open] > .disclosure .disclosureIcon {
+  rotate: 90deg;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .disclosureIcon {
+    transition: rotate var(--transition-fast);
+  }
+}
+
+.disclosureTitle {
+  min-width: 0;
+}
+
+.disclosureNote {
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-regular);
+}
+
+.disclosureNote[data-active] {
+  color: var(--accent-text);
 }
 
 .overrideList {
-  container-type: inline-size;
+  container: overrides / inline-size;
   display: grid;
-  border-top: 1px solid var(--border-subtle);
+  gap: var(--spacing-xs);
+  padding: var(--spacing-xs) var(--spacing-sm) var(--spacing-sm);
 }
 
 .overrideHeader,
@@ -497,26 +707,20 @@
   grid-template-columns: minmax(8rem, 1.3fr) minmax(6.5rem, 0.9fr) minmax(5.25rem, 0.7fr) minmax(9.5rem, 1.25fr);
   align-items: center;
   gap: var(--spacing-xs) var(--spacing-sm);
-  padding: var(--spacing-xs) var(--spacing-md);
+  padding: 0 var(--spacing-sm);
 }
 
 .overrideHeader {
-  border-bottom: 1px solid var(--border-subtle);
-  background: var(--bg-primary);
-  color: var(--text-tertiary);
-  font-size: var(--fs-2xs);
-  font-weight: var(--fw-semibold);
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
 }
 
 .overrideRow {
-  border-bottom: 1px solid var(--border-subtle);
-  font-size: var(--fs-sm);
-}
-
-.overrideRow:last-child {
-  border-bottom: 0;
+  min-height: var(--control-h-lg);
+  padding-block: 3px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--build-editor-row-bg);
 }
 
 .overrideName {
@@ -530,21 +734,7 @@
 }
 
 .overrideTag {
-  color: var(--text-tertiary);
-  font-size: var(--fs-2xs);
-  font-weight: var(--fw-semibold);
-  letter-spacing: 0.04em;
-}
-
-.compactSelect {
-  width: 100%;
-  min-width: 0;
-  height: var(--form-control-height);
-  padding: 0 0.45rem;
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  background: var(--bg-primary);
-  color: var(--text-primary);
+  color: var(--text-secondary);
   font-size: var(--fs-xs);
 }
 
@@ -564,17 +754,8 @@
 
 .overrideInput {
   flex: 1 1 3.5rem;
-  width: 100%;
-  min-width: 3rem;
-  height: var(--form-control-height);
-  padding: 0 var(--spacing-xs);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  background: var(--bg-primary);
-  color: var(--text-primary);
-  font-size: var(--fs-xs);
+  min-inline-size: 3rem;
   font-variant-numeric: tabular-nums;
-  box-sizing: border-box;
 }
 
 .derivedTag {
@@ -582,14 +763,14 @@
   font-size: var(--fs-xs);
 }
 
-@container (max-width: 34rem) {
+@container overrides (width < 34rem) {
   .overrideHeader {
     display: none;
   }
 
   .overrideRow {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    padding: var(--spacing-sm) var(--spacing-md);
+    padding-block: var(--spacing-xs);
   }
 
   .overrideName,
@@ -598,126 +779,7 @@
   }
 }
 
-@media (pointer: coarse) {
-  .startingToggle,
-  .originTrigger,
-  .segment,
-  .disclosure,
-  .toolbarActions button,
-  .classControls button,
-  .originControl button,
-  .addClassButton,
-  .overrideTotalCell button {
-    min-height: var(--control-h-lg);
-  }
-
-  .classControls button,
-  .originControl button:not(.originTrigger) {
-    min-width: var(--control-h-lg);
-  }
-
-  .hitDieSelect,
-  .textInput,
-  .compactSelect,
-  .overrideInput {
-    height: auto;
-    min-height: var(--control-h-lg);
-  }
-}
-.classRules {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--spacing-xs) var(--spacing-md);
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-.classRules > legend {
-  float: left;
-  margin-inline-end: var(--spacing-sm);
-  padding: 0;
-}
-.acquirePanel {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-sm);
-}
-.lostRules {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-xs);
-  padding: var(--spacing-sm) var(--spacing-md);
-  border-radius: var(--radius-md);
-  background: rgba(var(--warning-rgb), 0.12);
-}
-.checkRow {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--spacing-xs);
-  font-size: var(--fs-sm);
-}
-.hitDieValue {
-  min-width: 3ch;
-  font-variant-numeric: tabular-nums;
-}
-
-/* Details in the Build view (design §7): one section in the main area, scrolling inside itself, over
-   a foot bar with Save and Cancel. */
-.details {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-  font-size: var(--fs-sm);
-}
-
-.details[hidden] {
-  display: none;
-}
-
-.details > .formFields {
-  flex: 1;
-  min-height: 0;
-  padding-bottom: var(--spacing-md);
-  overflow-y: auto;
-}
-
-.detailsHead {
-  display: grid;
-  flex: none;
-  gap: var(--spacing-sm);
-  padding-bottom: var(--spacing-sm);
-}
-
-.detailsHeading {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--spacing-xs) var(--spacing-sm);
-  margin: 0;
-  font-size: var(--fs-md);
-  font-weight: var(--fw-semibold);
-}
-
-.detailsNote {
-  color: var(--text-secondary);
-  font-size: var(--fs-sm);
-  font-weight: var(--fw-regular);
-}
-
-.detailsSection {
-  display: grid;
-  gap: var(--spacing-sm);
-  min-width: 0;
-}
-
-.detailsAside {
-  justify-self: start;
-}
-
+/* Foot: Build's foot bar (BuildShell .foot): hint, then Cancel or Close and Save or Retry. */
 .detailsFoot {
   position: relative;
   display: flex;
@@ -730,7 +792,7 @@
   background: var(--bg-secondary);
 }
 
-/* Cancel's question opens above the foot bar, at its right end. */
+/* Cancel's question opens above the foot bar, at its end. */
 .footPrompt {
   position: absolute;
   right: 0;
@@ -752,25 +814,84 @@
 
 .footActions {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--spacing-sm);
   margin-inline-start: auto;
 }
 
-/* On a phone the page scrolls and the foot bar sticks to the bottom. */
-@container (max-width: 599px) {
-  .details > .formFields {
-    overflow: visible;
-  }
-
-  .detailsFoot {
-    position: sticky;
-    bottom: 0;
-    z-index: 2;
-  }
+/* A phone (the sheet's compact layout): the page scrolls, and the foot bar sticks to the bottom with
+   Save across it, as Build's Confirm does. */
+.details[data-layout="compact"] > .formFields {
+  overflow: visible;
 }
 
+.details[data-layout="compact"] .detailsFoot {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  border-top-color: var(--border-color);
+}
+
+.details[data-layout="compact"] .footHint {
+  flex-basis: 100%;
+}
+
+.details[data-layout="compact"] .footActions {
+  flex: 1;
+}
+
+.details[data-layout="compact"] .footActions > :last-child {
+  flex: 1;
+}
+
+/* A field that takes focus scrolls clear of the sticky bar (its hint line and a large button). */
+.details[data-layout="compact"] :is(button, select, input, textarea, summary) {
+  scroll-margin-bottom: 6.5rem;
+}
+
+/* Touch: every control in Details reaches the large control height (WCAG 2.5.5, 44px). */
 @media (pointer: coarse) {
-  .detailsFoot button {
-    min-height: var(--control-h-lg);
+  .control:not(.notes),
+  .compactSelect,
+  .overrideInput,
+  .originTrigger,
+  .startingToggle,
+  .choice,
+  .checkRow,
+  .disclosure,
+  .fixedValue,
+  .classTitle,
+  .classControls,
+  .classControls button,
+  .originControl button,
+  .addClassButton,
+  .overrideTotalCell button,
+  .toolbarActions button,
+  .detailsFoot button,
+  .form .tags > div:has(> input) > :is(input, button) {
+    min-block-size: var(--control-h-lg);
+  }
+
+  .classControls button,
+  .originControl button:not(.originTrigger) {
+    min-inline-size: var(--control-h-lg);
+  }
+
+  /* NumberStepper: the field grows, and its step buttons get a wider column. */
+  .classRow .stepper,
+  .overrideRow .overrideStepper {
+    grid-template-columns: minmax(0, 1fr) var(--control-h-lg);
+    min-block-size: var(--control-h-lg);
+  }
+
+  /* A tag's remove button keeps its size in the chip and gets a larger hit area around it. */
+  .tags > div:first-of-type > span > button {
+    position: relative;
+  }
+
+  .tags > div:first-of-type > span > button::after {
+    content: "";
+    position: absolute;
+    inset: -0.5rem;
   }
 }

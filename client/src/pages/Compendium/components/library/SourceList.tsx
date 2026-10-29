@@ -66,7 +66,8 @@ export const SourceList: React.FC = () => {
             </button>
           ))}
         </div>
-        {!adding && <Button size="sm" onClick={() => setAdding(true)}>New source</Button>}
+        {/* Stays mounted while the form is open, so focus moves from it to the form, never to the dialog. */}
+        <Button size="sm" aria-expanded={adding} onClick={() => setAdding(open => !open)}>New source</Button>
       </div>
       {adding && <NewSourceForm onDone={code => { setAdding(false); if (code) setSelected(code); }} />}
 

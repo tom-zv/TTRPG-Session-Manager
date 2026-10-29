@@ -541,12 +541,13 @@ describe("leaving a build editor with unsaved changes", () => {
     await waitFor(() => expect(currentUrl()).toBe(url));
     expect(notes()).toHaveValue("Training soon.!");
 
-    // Cancel after a link: the link is declined, and Discard only closes the editor.
+    // Cancel after a link: the link is declined, and Discard only closes Details: Build stays, on its stop (X29).
     await go(bramUrl);
     await user.click(within(editor()!).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(currentUrl()).toBe(url));
     await user.click(within(question()!).getByRole("button", { name: "Discard changes" }));
-    expect(await sheet()).toBeVisible();
+    expect(screen.getByRole("article", { name: "Neris Voss build" })).toBeVisible();
+    expect(within(screen.getByRole("navigation", { name: "Details" })).queryByRole("button", { current: true })).not.toBeInTheDocument();
     expect(currentUrl()).toBe(url);
     expect(confirm).not.toHaveBeenCalled();
   });
