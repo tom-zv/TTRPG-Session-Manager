@@ -12,6 +12,13 @@ import {
 import { isCompendiumId, validateCampaignsInput, validatePlacement, validateVisibilityInput } from "shared/domain/compendiumScope.js";
 import type { EntityViewer } from "./entityScope.js";
 import { validateExpectedRevision, validateInventory, validateInventoryAppend } from "shared/domain/encounters/dnd5e/inventory.js";
+import {
+  playerCharacterTemplate,
+  validateOwnCharacterUpdate,
+  validatePlayerCharacter,
+  type PlayerCharacterInput,
+  type PlayerCharacterResponse,
+} from "shared/domain/encounters/dnd5e/playerCharacter.js";
 import { notifyEntityTemplateUpdated } from "src/socket/namespaces/encounters/entityTemplateUpdates.js";
 import {
   dnd5eEntityToWriteDb,
@@ -170,6 +177,55 @@ async function getMyEntityById(req: Request, res: Response, next: NextFunction) 
     const campaignId = parseId(req.query.campaignId, "campaign ID");
     const entity = await entityService.getPartyCharacter(system, user, campaignId, entityId);
     res.status(200).json({ entity: dnd5eEntityDbToDomain(entity) });
+  } catch (error) {
+    next(error);
+  }
+}
+
+function validatedPlayerCharacter(body: unknown): PlayerCharacterInput {
+  const result = validatePlayerCharacter(body);
+  if (!result.ok) throw new ValidationError("Invalid character data.", result.issues);
+  return result.value;
+}
+
+/** POST /entities/mine?campaignId=: a new character of the signed-in user in the campaign's party. */
+async function createMyEntity(req: Request, res: Response, next: NextFunction) {
+  const { system } = req.params as { system?: string };
+
+  try {
+    if (!isSupportedSystem(system)) {
+      throw new ValidationError("Unsupported system.");
+    }
+    const input = validatedPlayerCharacter(req.body);
+    const user = (req as AuthRequest).userSession!.userDb;
+    const campaignId = parseId(req.query.campaignId, "campaign ID");
+    const template = dnd5eEntityToWriteDb(playerCharacterTemplate(input));
+    const entityId = await entityService.createPartyCharacter(system, user, campaignId, template);
+    const entity = await entityService.getPartyCharacter(system, user, campaignId, entityId);
+    const answer: PlayerCharacterResponse = { entity: dnd5eEntityDbToDomain(entity) };
+    res.status(201).json(answer);
+  } catch (error) {
+    next(error);
+  }
+}
+
+/** PUT /entities/mine/:id?campaignId=: the player's edit of one of their characters there. Body: UpdateEntityBody's data. */
+async function updateMyEntity(req: Request, res: Response, next: NextFunction) {
+  const { id, system } = req.params as { id: string; system?: string };
+
+  try {
+    const entityId = parseEntityId(id);
+    if (!isSupportedSystem(system)) {
+      throw new ValidationError("Unsupported system.");
+    }
+    const result = validateOwnCharacterUpdate(req.body?.data);
+    if (!result.ok) throw new ValidationError("Invalid entity data.", result.issues);
+    const user = (req as AuthRequest).userSession!.userDb;
+    const campaignId = parseId(req.query.campaignId, "campaign ID");
+    const entity = await entityService.updatePartyCharacter(system, user, campaignId, entityId, dnd5eEntityToWriteDb(result.value));
+    notifyEntityTemplateUpdated(entityId);
+    const answer: PlayerCharacterResponse = { entity: dnd5eEntityDbToDomain(entity) };
+    res.status(200).json(answer);
   } catch (error) {
     next(error);
   }
@@ -421,6 +477,8 @@ export default {
   getEntitySummaries,
   getMyEntitySummaries,
   getMyEntityById,
+  createMyEntity,
+  updateMyEntity,
   getEntityInventory,
   replaceEntityInventory,
   appendEntityInventoryItem,

@@ -7,7 +7,8 @@ import { trimBodyStrings } from "src/middleware/trimBodyStrings.js";
 const router = express.Router({ mergeParams: true });
 
 // Base route - /api/:system/entities
-// Every route needs a signed-in user; changes need a GM.
+// Every route needs a signed-in user; changes need a GM, except a player's own characters (/mine and
+// their inventories).
 router.use(userAuth());
 
 // POST /entities/batch - Batch fetch entity templates by IDs: the encounter template path. Encounters
@@ -24,6 +25,13 @@ router.get("/summary", entityController.getEntitySummaries);
 // Both sit before /:id so "mine" is not read as an ID.
 router.get("/mine", entityController.getMyEntitySummaries);
 router.get("/mine/:id", entityController.getMyEntityById);
+
+// POST /entities/mine?campaignId= - A new player character run by the signed-in user, in the
+//   campaign's party, listed only there and hidden from browsing. Body: PlayerCharacterInput.
+// PUT /entities/mine/:id?campaignId= - The player's fields (PlayerCharacterInput) on one of their
+//   characters there; anything else is the same 404 as the read.
+router.post("/mine", trimBodyStrings, entityController.createMyEntity);
+router.put("/mine/:id", trimBodyStrings, entityController.updateMyEntity);
 
 // GET /entities - Every template in full (GM)
 router.get("/", requireGm, entityController.getAllEntities);
@@ -46,14 +54,16 @@ router.put("/:id/campaigns", requireGm, entityController.setEntityCampaigns);
 
 // GET /entities/:id/inventory - { items, revision }; GMs for PCs and featured NPCs, players for their
 //   assigned PCs. Linked rows carry what the viewer may know of their catalog item.
-// PUT /entities/:id/inventory - Replace the whole list (GM).
+// PUT /entities/:id/inventory - Replace the whole list (GMs; players for their assigned PCs, linking
+//   only items they can see and keeping the links their read leaves out).
 //   Body: { items: [{ name, quantity, notes?, itemId? }], expectedRevision? }; stale revision 409.
-// POST /entities/:id/inventory/items - Append one catalog item to the latest list (GM).
+// POST /entities/:id/inventory/items - Append one catalog item to the latest list (GMs; players for
+//   their assigned PCs, visible items only).
 //   Body: { itemId, quantity, notes? }; 201 with { items, revision }.
 // Unavailable reads and ineligible writes are 404. Names and notes are trimmed by the shared validators.
 router.get("/:id/inventory", entityController.getEntityInventory);
-router.put("/:id/inventory", requireGm, entityController.replaceEntityInventory);
-router.post("/:id/inventory/items", requireGm, entityController.appendEntityInventoryItem);
+router.put("/:id/inventory", entityController.replaceEntityInventory);
+router.post("/:id/inventory/items", entityController.appendEntityInventoryItem);
 
 // PUT /entities/:id/controllers - Assign the users who may run this entity
 // Body: { userIds: number[] }

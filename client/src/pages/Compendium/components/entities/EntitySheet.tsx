@@ -98,7 +98,9 @@ export const EntitySheet: React.FC<{
   inParty?: boolean;
   /** Under the header: the GM's campaign and visibility line, a new entity's campaign fields, or an error. */
   notice?: React.ReactNode;
-}> = ({ entity, headerAction, renderEditHeading, saveDestination, children, inParty: partyMember = false, notice }) => {
+  /** While editing, whether the behaviour settings strip shows (not for a player's own character). */
+  settingsEditable?: boolean;
+}> = ({ entity, headerAction, renderEditHeading, saveDestination, children, inParty: partyMember = false, notice, settingsEditable = true }) => {
   const headingId = useId();
   const edit = useEntityEdit();
   const editing = edit !== null;
@@ -194,7 +196,7 @@ export const EntitySheet: React.FC<{
       </header>
       {notice}
 
-      {editing && <SettingsStrip />}
+      {editing && settingsEditable && <SettingsStrip />}
 
       {/* Abilities beside the info lines when the pane is wide, so the text sections start high. */}
       <div className={styles.sheetSummary}>

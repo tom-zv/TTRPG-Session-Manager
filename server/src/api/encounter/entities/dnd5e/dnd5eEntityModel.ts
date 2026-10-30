@@ -596,6 +596,19 @@ export async function getPartyCharacterById(scope: PartyCharacterScope, entityId
   return entity;
 }
 
+/** Whether the entity is one of the user's player characters in the campaign's party (My Characters). */
+export async function isPartyCharacter(
+  db: PoolConnection | typeof dnd5ePool,
+  scope: PartyCharacterScope,
+  entityId: number
+): Promise<boolean> {
+  const [rows] = await db.execute<RowDataPacket[]>(
+    `SELECT c.id FROM core.entities c JOIN dnd5e.entities e ON c.id = e.id WHERE c.id = ? AND ${PARTY_CHARACTER_WHERE}`,
+    [entityId, scope.userId, scope.campaignId]
+  );
+  return rows.length > 0;
+}
+
 // ─── Private utilities ────────────────────────────────────────────────────────
 
 function prepareEntityFields(
@@ -648,6 +661,7 @@ export default {
   getEntitySummaryById,
   getPartyCharacterSummaries,
   getPartyCharacterById,
+  isPartyCharacter,
   updateEntity,
   claimTemplateEdit,
   insertEntity,

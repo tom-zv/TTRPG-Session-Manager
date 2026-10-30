@@ -1,6 +1,17 @@
-import React, { useDeferredValue, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import { useQueryClient } from "@tanstack/react-query";
-import { useMyCharacter, useMyCharacterSummaries } from "../../api/query/useMyCharacterQueries.js";
+import { FiPlus } from "react-icons/fi";
+import { ABILITY_KEYS, DEFAULT_PLAYER_CHARACTER, type PlayerCharacterInput } from "shared/domain/encounters/dnd5e/playerCharacter.js";
+import { Button } from "src/components/Button/Button.js";
+import { EmptyState } from "src/components/EmptyState/EmptyState.js";
+import { calcMod, formatSignedNumber } from "src/pages/EncounterManager/components/dnd5e/Shared/dnd5eUtils.js";
+import {
+  useCreateMyCharacter,
+  useMyCharacter,
+  useMyCharacterSummaries,
+  useUpdateMyCharacter,
+} from "../../api/query/useMyCharacterQueries.js";
 import { MY_CHARACTER_KEYS } from "../../api/query/myCharacterKeys.js";
 import { INVENTORY_KEYS } from "../../api/query/inventoryKeys.js";
 import type { ItemMutationScope } from "../../api/query/itemCache.js";
@@ -8,11 +19,16 @@ import type { ItemViewer } from "../../api/query/itemKeys.js";
 import { useMountedViewerScope } from "../../hooks/useMountedViewerScope.js";
 import { InventorySection } from "./InventorySection.js";
 import { BrowserLayout, useBrowserDetail } from "../browser/BrowserLayout.js";
-import { BrowserToolbar } from "../browser/BrowserToolbar.js";
 import { EntityList } from "./EntityList.js";
 import { EntitySheet } from "./EntitySheet.js";
+import { PlayerCharacterForm } from "./PlayerCharacterForm.js";
+import { EntityEditor, type EntitySaveProgress } from "./editor/EntityEditor.js";
+import { createEntityDraftState, type EntityDraftState } from "./editor/hooks/useEntityDraft.js";
+import { createEditorBuffer, type EditorBuffer } from "../sheetEditor/SheetEditContext.js";
+import { isWorthKeeping, useUnloadWarning } from "../sheetEditor/DraftSlot.js";
 import { sortEntities } from "./entityFilters.js";
 import browserStyles from "../browser/Browser.module.css";
+import styles from "./MyCharacters.module.css";
 
 type MyCharactersBrowserProps = {
   /** The signed-in player; every query is scoped to them. */
@@ -24,11 +40,35 @@ type MyCharactersBrowserProps = {
   onSelect: (id: number | null) => void;
 };
 
+/** A sheet edit in progress: the character as loaded and the editor's draft, save state and open input. */
+type EditSlot = {
+  serial: number;
+  entity: DnD5eEntityDetails;
+  state: EntityDraftState;
+  save: EntitySaveProgress;
+  buffer: EditorBuffer;
+};
+
+let nextSerial = 1;
+const editSlotFor = (entity: DnD5eEntityDetails): EditSlot => ({
+  serial: nextSerial++,
+  entity,
+  // A player edits their character in place, imported or not; the server marks an import locally edited.
+  state: { ...createEntityDraftState({ target: entity.templateId, entity }), mode: "update" },
+  save: { pending: false, error: null },
+  buffer: createEditorBuffer(),
+});
+
 /**
- * A player's read-only browser of their characters in the selected campaign: the player characters
- * they run that are in its party. Lists, sheets and inventories come only from the My Characters
- * reads for this campaign; a direct link to anything else, including their character in another
- * campaign's party, shows the unavailable state. A character hidden from public browsing stays here.
+ * A player's characters in the selected campaign: the player characters they run that are in its
+ * party. A player usually has one, so the browser centres on it: the column shows that character
+ * (with a switcher only when there are several), the reader its sheet. Without one, the column is the
+ * short form that creates it, an on-ramp to the sheet. After that the player edits the whole sheet
+ * and its inventory in place, as a GM does, except the character's behaviour settings and role.
+ *
+ * Lists, sheets and inventories come only from the My Characters reads for this campaign; a direct
+ * link to anything else, including their character in another campaign's party, shows the
+ * unavailable state. A character hidden from public browsing stays here.
  */
 export const MyCharactersBrowser: React.FC<MyCharactersBrowserProps> = ({ viewer, campaignId, isActive, selectedId, onSelect }) => {
   const queryClient = useQueryClient();
@@ -38,8 +78,16 @@ export const MyCharactersBrowser: React.FC<MyCharactersBrowserProps> = ({ viewer
   if (isActive && !hasBeenActive) setHasBeenActive(true);
 
   const { data: characters, isLoading, error } = useMyCharacterSummaries(userId, campaignId, { enabled: hasBeenActive });
-  const [search, setSearch] = useState("");
-  const detailState = useBrowserDetail({ selectedId });
+  const create = useCreateMyCharacter(userId, campaignId);
+  const update = useUpdateMyCharacter(userId, campaignId);
+  const [creatingAnother, setCreatingAnother] = useState(false);
+  const [slot, setSlot] = useState<EditSlot | null>(null);
+  const slotRef = useRef(slot);
+  useEffect(() => {
+    slotRef.current = slot;
+  }, [slot]);
+  useUnloadWarning(slot !== null, () => slotRef.current !== null && isWorthKeeping(slotRef.current));
+  const detailState = useBrowserDetail({ selectedId, keepOpen: slot !== null });
 
   // Assignments, the party and inventories change on the GM's side: each time the player comes back to
   // Entities, refresh the list and the open sheet, and reset their inventories. Inventory rows show
@@ -68,46 +116,65 @@ export const MyCharactersBrowser: React.FC<MyCharactersBrowserProps> = ({ viewer
     });
   }, [queryClient, userId, viewer, campaignId]);
 
-  const deferredSearch = useDeferredValue(search.trim().toLowerCase());
-  const visibleCharacters = useMemo(
-    () => sortEntities(
-      (characters ?? []).filter(character => character.name.toLowerCase().includes(deferredSearch)),
-      "name"
-    ),
-    [characters, deferredSearch]
-  );
-  const selectedSummary = characters?.find(character => character.templateId === selectedId);
-  const total = characters?.length ?? 0;
+  const sorted = useMemo(() => sortEntities(characters ?? [], "name"), [characters]);
+  const main = sorted[0] ?? null;
+  const creating = creatingAnother || (characters !== undefined && sorted.length === 0);
+  // An edit belongs to the selected character; choosing another (Back, a link) ends it.
+  const editing = slot !== null && slot.entity.templateId === selectedId ? slot : null;
+
+  // Show the main character when nothing is selected. Marked as chosen in the list, so on narrow
+  // screens it does not open the sheet dialog by itself.
+  const { onRowSelected } = detailState;
+  useEffect(() => {
+    if (!isActive || selectedId !== null || creating || main === null) return;
+    onRowSelected(main.templateId, "keyboard");
+    onSelect(main.templateId);
+  }, [isActive, selectedId, creating, main, onRowSelected, onSelect]);
+
+  const choose = (id: number) => {
+    onRowSelected(id, "keyboard");
+    onSelect(id);
+  };
+  const startCreating = (value: boolean) => {
+    create.reset();
+    setCreatingAnother(value);
+  };
+  const submitNew = (input: PlayerCharacterInput) => {
+    create.mutate(input, {
+      // The form is the on-ramp: the new sheet opens for editing, for traits, spells and gear.
+      onSuccess: entity => {
+        setCreatingAnother(false);
+        choose(entity.templateId);
+        setSlot(editSlotFor(entity));
+      },
+    });
+  };
+  const updateSlot = (serial: number, patch: Partial<EditSlot>) =>
+    setSlot(current => current?.serial === serial ? { ...current, ...patch } : current);
 
   if (isLoading || !hasBeenActive) return <p className={browserStyles.status}>Loading your characters…</p>;
   if (error) return <p className={`${browserStyles.status} ${browserStyles.statusError}`} role="alert">{error.message}</p>;
 
-  return (
-    <BrowserLayout
-      detailState={detailState}
-      toolbar={
-        <BrowserToolbar
-          label="Filter my characters"
-          search={{
-            value: search,
-            onChange: setSearch,
-            placeholder: "Search my characters",
-            label: "Search my characters by name",
-          }}
-          resultLabel={visibleCharacters.length === total
-            ? `${total} characters`
-            : `${visibleCharacters.length} of ${total} characters`}
-          onClear={search.trim() !== "" ? () => setSearch("") : undefined}
-        />
-      }
-      list={
-        !characters || characters.length === 0 ? (
-          <p className={browserStyles.status}>None of your characters are in this campaign&apos;s party yet.</p>
-        ) : visibleCharacters.length === 0 ? (
-          <p className={browserStyles.status}>No characters match.</p>
-        ) : (
+  const column = creating ? (
+    <PlayerCharacterForm
+      key="new"
+      initial={DEFAULT_PLAYER_CHARACTER}
+      title={sorted.length === 0 ? "Create your character" : "New character"}
+      intro={sorted.length === 0
+        ? "You don't have a character in this campaign yet. Start with the basics; the full sheet, from traits and spells to your inventory, opens for editing right after."
+        : "Start with the basics; the rest of the sheet opens for editing once it is created."}
+      submitLabel="Create character"
+      pending={create.isPending}
+      error={create.error}
+      onSubmit={submitNew}
+      onCancel={sorted.length === 0 ? undefined : () => startCreating(false)}
+    />
+  ) : (
+    <>
+      {sorted.length > 1 && !editing && (
+        <div className={styles.switcher}>
           <EntityList
-            entities={visibleCharacters}
+            entities={sorted}
             label="My characters"
             selectedId={selectedId}
             onSelect={(id, via) => {
@@ -116,15 +183,130 @@ export const MyCharactersBrowser: React.FC<MyCharactersBrowserProps> = ({ viewer
             }}
             onActivate={detailState.open}
           />
-        )
-      }
-      detail={<MyCharacterDetail scope={scope} campaignId={campaignId} selectedId={selectedId} />}
+        </div>
+      )}
+      {selectedId !== null && !sorted.some(character => character.templateId === selectedId) && main !== null ? (
+        <div className={styles.notYours}>
+          <p className={browserStyles.status}>This character is not one of yours in this campaign.</p>
+          <Button onClick={() => choose(main.templateId)}>Show {main.name}</Button>
+        </div>
+      ) : selectedId !== null && (
+        <CharacterCard
+          userId={userId}
+          campaignId={campaignId}
+          id={selectedId}
+          editing={editing !== null}
+          onEdit={entity => setSlot(editSlotFor(entity))}
+          onOpenSheet={detailState.isNarrow ? detailState.open : undefined}
+        />
+      )}
+      {!editing && (
+        <div className={styles.newCharacter}>
+          <Button variant="ghost" size="sm" icon={<FiPlus aria-hidden="true" />} onClick={() => startCreating(true)}>
+            New character
+          </Button>
+        </div>
+      )}
+    </>
+  );
+
+  let detail: React.ReactNode;
+  if (editing) {
+    const serial = editing.serial;
+    detail = (
+      <EntityEditor
+        key={serial}
+        entity={editing.entity}
+        state={editing.state}
+        onChange={state => updateSlot(serial, { state })}
+        saveProgress={editing.save}
+        onSaveProgress={save => updateSlot(serial, { save })}
+        buffer={editing.buffer}
+        viewer={scope.viewer}
+        ownSave={(id, data) => update.mutateAsync({ id, data })}
+        onCancel={() => setSlot(null)}
+        onSaved={() => setSlot(current => current?.serial === serial ? null : current)}
+      >
+        <InventorySection entityId={editing.entity.templateId} scope={scope} canEdit />
+      </EntityEditor>
+    );
+  } else if (creating && selectedId === null) {
+    detail = (
+      <EmptyState compact title="Your character sheet appears here">
+        Fill in the form to create your character, then edit the rest of the sheet here.
+      </EmptyState>
+    );
+  } else {
+    detail = <MyCharacterDetail scope={scope} campaignId={campaignId} selectedId={selectedId} />;
+  }
+
+  const selectedName = sorted.find(character => character.templateId === selectedId)?.name;
+  return (
+    <BrowserLayout
+      detailState={detailState}
+      list={<div className={styles.column}>{column}</div>}
+      detail={detail}
       detailLabel="Character details"
-      dialogTitle={selectedSummary?.name ?? "Character"}
+      dialogTitle={selectedName ?? "Character"}
       // A direct link to a character not in the list still opens, to show that it is unavailable.
       // Only while shown: following an inventory link to an item must not leave this dialog over Items.
-      hasSelection={isActive && selectedId !== null}
+      hasSelection={isActive && selectedId !== null && (editing !== null || !creating)}
     />
+  );
+};
+
+type CharacterProps = { userId: number; campaignId: number; id: number };
+
+/** The focused character at a glance, with the player's actions on it. */
+const CharacterCard: React.FC<CharacterProps & {
+  /** Its sheet is open for editing in the reader. */
+  editing: boolean;
+  onEdit: (character: DnD5eEntityDetails) => void;
+  onOpenSheet?: () => void;
+}> = ({ userId, campaignId, id, editing, onEdit, onOpenSheet }) => {
+  const { data: character, isLoading } = useMyCharacter(userId, campaignId, id);
+  if (isLoading) return <p className={browserStyles.status}>Loading the character…</p>;
+  if (!character) return null;
+
+  const walk = character.speeds.walk;
+  return (
+    <section className={styles.card} aria-labelledby={`my-character-${id}`}>
+      <div className={styles.cardHeader}>
+        {character.imageUrl ? (
+          <img className={styles.token} src={character.imageUrl} alt="" loading="lazy" />
+        ) : (
+          <span className={`${styles.token} ${styles.tokenInitial}`} aria-hidden="true">{character.name.charAt(0)}</span>
+        )}
+        <div className={styles.cardTitle}>
+          <h2 id={`my-character-${id}`}>{character.name}</h2>
+          <p>{character.size.charAt(0).toUpperCase() + character.size.slice(1)} player character</p>
+        </div>
+      </div>
+      <dl className={styles.stats}>
+        <div><dt>AC</dt><dd>{character.ac}</dd></div>
+        <div><dt>Max HP</dt><dd>{character.hp}</dd></div>
+        <div><dt>Speed</dt><dd>{walk === undefined ? "—" : `${walk} ft`}</dd></div>
+      </dl>
+      <dl className={styles.abilities}>
+        {ABILITY_KEYS.map(key => (
+          <div key={key}>
+            <dt>{key.toUpperCase()}</dt>
+            <dd>
+              {character.abilityScores[key]}
+              <span className={styles.abilityMod}> ({formatSignedNumber(calcMod(character.abilityScores[key]))})</span>
+            </dd>
+          </div>
+        ))}
+      </dl>
+      {editing ? (
+        <p className={styles.editingNote}>Editing the sheet{onOpenSheet ? "" : " beside this column"}. Save or cancel there.</p>
+      ) : (
+        <div className={styles.cardActions}>
+          {onOpenSheet && <Button onClick={onOpenSheet}>View sheet</Button>}
+          <Button variant="primary" onClick={() => onEdit(character)}>Edit sheet</Button>
+        </div>
+      )}
+    </section>
   );
 };
 
@@ -139,7 +321,7 @@ const MyCharacterDetail: React.FC<{ scope: ItemMutationScope; campaignId: number
   if (!character) return <p className={browserStyles.status}>This character is not available to you.</p>;
   return (
     <EntitySheet entity={character}>
-      <InventorySection entityId={character.templateId} scope={scope} canEdit={false} />
+      <InventorySection entityId={character.templateId} scope={scope} canEdit />
     </EntitySheet>
   );
 };
