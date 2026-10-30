@@ -29,8 +29,9 @@ type BuildViewProps = {
 
 /**
  * The Build mode (design §4, §7, D1): a mode of the sheet. The sheet's header stays; one bar replaces
- * the tabs; the rail holds the track and Details' sections; the main area shows the open stop (Origin
- * or the next level) or one Details section. One command gate for the stops and the GM's grant.
+ * the tabs; the rail holds the track (the path) and, at its foot, Details (editing by hand); the main
+ * area shows the open stop (Origin or the next level) or one Details section. Like the sheet, it fills
+ * the reader edge to edge. One command gate for the stops and the GM's grant.
  */
 export function BuildView(props: BuildViewProps) {
   return <PcCommandScope><BuildViewBody {...props} /></PcCommandScope>;
@@ -219,8 +220,8 @@ function BuildViewBody({ onClose, leaveGuard, onGuardedChange, onRetryChange, la
                   }}
                 />
               </div>
+              {/* The Off the path list (step 09) goes here, above Details. */}
               <DetailsNav entries={DETAILS_SECTIONS} current={section} marked={marked} onOpen={setSection} />
-              {/* The Off the path list (step 09) goes here. */}
             </div>
             <div className={styles.main}>
               {/* Both stay mounted: a stop's save in flight and Details' one draft outlive switching. */}

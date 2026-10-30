@@ -18,7 +18,8 @@
   position: absolute;
   top: 1.1rem;
   bottom: 1.1rem;
-  left: calc(var(--spacing-sm) + 0.625rem - 0.5px);
+  /* Inside the stop: its 1px border, its padding, then half the marker; the line is 1px wide. */
+  left: calc(1px + var(--spacing-sm) + 0.625rem - 0.5px);
   width: 1px;
   background: var(--border-color);
 }

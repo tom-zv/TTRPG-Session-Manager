@@ -1,5 +1,5 @@
 /* The Build view, a mode of the sheet (design §7, mock v2): the sheet's header, the mode bar, and a
-   panel of rail · decisions · workspace that scrolls inside itself, so the page does not. */
+   panel of rail · decisions · the decision's panel that scrolls inside itself, so the page does not. */
 .view {
   container-type: inline-size;
   display: flex;
@@ -15,6 +15,21 @@
 .view:not([data-layout="compact"]) {
   height: 100%;
   min-height: 0;
+}
+
+/* In the reader pane Build is flush, as the sheet is (X31): the pane (BrowserLayout's detail pane,
+   data-flush) has no padding and the view no frame; the header, mode bar and panel pad themselves. */
+[data-flush="true"] .view {
+  border: 0;
+  border-radius: 0;
+}
+
+/* A flush pane narrower than a tablet holds a phone-layout Build, which does not fill a height and
+   relies on its scroller: the pane scrolls it then, so the sticky Confirm stays at the pane's foot.
+   The path is pane > PcSheetHost's two wrappers > the view; a descendant :has() here breaks jsdom's
+   style matching (the Library dialog test loses its focus), the child path does not. */
+[data-flush="true"]:has(> * > * > .view[data-layout="compact"]) {
+  overflow-y: auto;
 }
 
 /* Back to sheet, with the discard question anchored under it. */
@@ -64,19 +79,26 @@
   padding: var(--spacing-sm) var(--spacing-md) 0;
 }
 
+/* The track takes the rail's height, so Details sits at its foot; a long track scrolls the rail. */
 .rail {
   display: flex;
   flex-direction: column;
   gap: var(--spacing-md);
   min-width: 0;
   min-height: 0;
-  padding: 0 var(--spacing-md) var(--spacing-md) 0;
+  padding: 0 var(--spacing-md) var(--spacing-sm) 0;
   border-right: 1px solid var(--border-subtle);
   overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.railTrack {
+  flex: 1 0 auto;
 }
 
 .railHeading {
   margin: 0 0 var(--spacing-sm);
+  padding-inline-start: var(--spacing-xs);
   font-size: var(--fs-md);
   font-weight: var(--fw-semibold);
 }

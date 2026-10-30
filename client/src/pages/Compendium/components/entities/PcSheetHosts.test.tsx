@@ -199,7 +199,7 @@ test("10-R1: Back or a link that leaves a dirty build asks first; declining keep
   await user.click(screen.getByRole("button", { name: "Actions for Neris Voss" }));
   await user.click(screen.getByRole("menuitem", { name: "Build" }));
   // Details opens collapsed to its sections (design §7).
-  await user.click(await screen.findByRole("button", { name: "Advancement" }));
+  await user.click(await screen.findByRole("button", { name: "Basics" }));
   const notes = await screen.findByRole("textbox", { name: "Progression notes" });
   // The split pane cancels the press that would focus it; focus it directly.
   act(() => notes.focus());
@@ -275,7 +275,7 @@ describe("leaving a build editor with unsaved changes", () => {
     await user.click(screen.getByRole("button", { name: "Actions for Neris Voss" }));
     await user.click(screen.getByRole("menuitem", { name: "Build" }));
     // Details opens collapsed to its sections (design §7).
-    await user.click(await screen.findByRole("button", { name: "Advancement" }));
+    await user.click(await screen.findByRole("button", { name: "Basics" }));
     const box = await screen.findByRole("textbox", { name: "Progression notes" });
     if (clean) return;
     // The split pane cancels the press that would focus it; focus it directly.

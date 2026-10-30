@@ -1,5 +1,5 @@
 /* The Build view's shared parts (design §7, mock v2): the mode bar, a stop's decisions beside the
-   workspace of the one in focus, its foot bar, and the Details entries under the track. */
+   panel of the one in focus (`.workspace` in code), its foot bar, and Details at the rail's foot. */
 
 /* Where the sheet has its tabs (PcSheetFrame .tablist): the mode, then what the open stop changes. */
 .modebar {
@@ -136,7 +136,11 @@
   list-style: none;
 }
 
+/* Each state has a tone (Play's accents), drawn as a mark with an icon, never as colour alone. */
 .decision {
+  --decision-tone: var(--text-tertiary);
+
+  position: relative;
   display: flex;
   align-items: center;
   gap: var(--spacing-sm);
@@ -158,6 +162,18 @@
   box-shadow: inset 2px 0 0 var(--accent-text);
 }
 
+.decision[data-state="open"] {
+  --decision-tone: var(--accent-text);
+}
+
+.decision[data-state="done"] {
+  --decision-tone: var(--success);
+}
+
+.decision[data-state="skipped"] {
+  --decision-tone: var(--warning);
+}
+
 .decision[data-state="auto"] {
   border-style: dashed;
   background: none;
@@ -167,16 +183,34 @@
   display: grid;
   flex: none;
   place-items: center;
-  width: 1.25rem;
-  color: var(--text-tertiary);
+  width: 1.5rem;
+  height: 1.5rem;
+  border: 1px solid color-mix(in srgb, var(--decision-tone) 40%, transparent);
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--decision-tone) 12%, transparent);
+  color: var(--decision-tone);
+  font-size: var(--fs-xs);
+  line-height: 0;
 }
 
-.decision[data-state="done"] .decisionState {
-  color: var(--success);
+.decisionState > svg {
+  display: block;
 }
 
-.decision[data-state="open"] .decisionState {
+/* An open decision still waits for an answer: its label takes the tone too. */
+.decision[data-state="open"] .decisionLabel {
   color: var(--accent-text);
+}
+
+/* Beside the panel (wide), the focused row points at it. */
+.decisionPointer {
+  flex: none;
+  margin-inline-end: calc(-1 * var(--spacing-xs));
+  color: var(--accent-text);
+}
+
+.decisionPointer:dir(rtl) {
+  rotate: 180deg;
 }
 
 .decisionMain {
@@ -228,6 +262,14 @@
 
 .inlineWorkspace {
   min-width: 0;
+}
+
+/* The panel's quiet heading beside the rows: the decision it belongs to. */
+.panelHeading {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
 }
 
 /* One bar across the decisions and their workspace: hint, Clear answers, the primary button. */
@@ -303,14 +345,78 @@
   flex: 1;
 }
 
-/* Details: the rest of the build, as quiet entries under the track. */
+/* Details: editing by hand beside the path, a quiet disclosure at the rail's foot. Its summary is
+   the toggle, the marker before the label (as Overrides in Details draws it). */
 .detailsBox {
   min-width: 0;
+  padding-top: var(--spacing-sm);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.detailsSummary {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  min-height: var(--control-h-sm);
+  padding: 0 var(--spacing-sm) 0 var(--spacing-xs);
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  list-style: none;
+}
+
+.detailsSummary::-webkit-details-marker {
+  display: none;
+}
+
+/* Held open while a section is shown: focusable, but not drawn as a control. */
+.detailsSummary:where(:not([aria-disabled="true"])) {
+  cursor: pointer;
+}
+
+.detailsSummary:where(:not([aria-disabled="true"])):hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.detailsIcon {
+  flex: none;
+}
+
+.detailsIcon:dir(rtl) {
+  rotate: 180deg;
+}
+
+.detailsBox[open] > .detailsSummary .detailsIcon {
+  rotate: 90deg;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .detailsIcon {
+    transition: rotate var(--transition-fast);
+  }
+}
+
+.detailsTitle {
+  font-weight: var(--fw-semibold);
+}
+
+.detailsHint {
+  overflow: hidden;
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.detailsSummary > .unsaved {
+  margin-inline-start: auto;
 }
 
 .detailsNav {
   display: grid;
   gap: 1px;
+  padding: var(--spacing-xs) 0 0 calc(var(--spacing-xs) + 1em);
 }
 
 .detailsEntry {
@@ -349,25 +455,28 @@
   background: var(--warning);
 }
 
-/* On a phone the entries are one row that scrolls sideways, under the track's strip. */
+/* On a phone Details is one row under the track's strip; open, its entries wrap below it. */
 .detailsBox[data-layout="compact"] {
-  padding: var(--spacing-xs) var(--spacing-md);
+  padding: 0 var(--spacing-md);
+  border-top: 0;
   border-bottom: 1px solid var(--border-color-dark);
 }
 
-.detailsBox[data-layout="compact"] .subheading {
-  display: none;
+.detailsBox[data-layout="compact"] .detailsSummary {
+  min-height: var(--control-h);
+  padding-inline: 0;
 }
 
 .detailsBox[data-layout="compact"] .detailsNav {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--spacing-xs);
-  overflow-x: auto;
-  scrollbar-width: none;
+  padding: 0 0 var(--spacing-sm);
 }
 
 .detailsBox[data-layout="compact"] .detailsEntry {
   flex: none;
+  border: 1px solid var(--border-subtle);
   white-space: nowrap;
 }
 
@@ -380,6 +489,8 @@
 @media (pointer: coarse) {
   .stop :is(button, select, input:not([type="checkbox"], [type="radio"])),
   .decision,
+  .detailsSummary,
+  .detailsBox[data-layout="compact"] .detailsSummary,
   .detailsEntry,
   .chip {
     min-height: var(--control-h-lg);

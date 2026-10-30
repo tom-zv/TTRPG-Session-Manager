@@ -250,7 +250,8 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
       onDiscard={slots.discard}
     />
   );
-  const flushDetail = !slotShown && !(editing && slots.slot) && !showingNew && !buildOpen
+  // A PC's sheet and its Build view both fill the reader edge to edge; each draws its own padding.
+  const flushDetail = !slotShown && !(editing && slots.slot) && !showingNew
     && (selectedSummary ?? openEntity)?.role === "pc" && scope.viewer.campaignId !== null;
   const flushSheet = flushDetail && !detailState.isNarrow;
 

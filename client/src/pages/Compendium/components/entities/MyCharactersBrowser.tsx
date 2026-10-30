@@ -188,7 +188,8 @@ export const MyCharactersBrowser: React.FC<MyCharactersBrowserProps> = ({ viewer
   );
 
   const eligibleSelected = selectedId !== null && sorted.some(character => character.templateId === selectedId);
-  const flushDetail = !buildOpen && eligibleSelected;
+  // The sheet and its Build view both fill the reader edge to edge; each draws its own padding.
+  const flushDetail = eligibleSelected;
   const flushSheet = flushDetail && !detailState.isNarrow;
 
   let detail: React.ReactNode;

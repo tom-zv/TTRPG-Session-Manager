@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
-import { FiCheck, FiSliders } from "react-icons/fi";
+import { FiCheck, FiChevronRight, FiEdit2, FiSkipForward, FiSliders, FiZap } from "react-icons/fi";
 import type { PcSheetLayout } from "../usePcSheetLayout.js";
 import styles from "./BuildShell.module.css";
 
@@ -44,7 +44,7 @@ export function ModeBar({ effects, label }: { effects: StopEffect[]; label: stri
 
 export type DecisionState = "done" | "open" | "skipped" | "auto";
 
-/** One decision of a stop: a row with its answer and buttons; its chooser or editor is the workspace. */
+/** One decision of a stop: a row with its answer and buttons; its chooser or editor is the decision's panel. */
 export type StopDecision = {
   key: string;
   label: string;
@@ -53,7 +53,7 @@ export type StopDecision = {
   note?: ReactNode;
   /** The row's buttons (Choose…, Skip for now). */
   actions?: ReactNode;
-  /** Drawn in the workspace while this decision is in focus. */
+  /** Drawn in the decision's panel while this decision is in focus (`workspace` is the code name). */
   workspace: ReactNode;
 };
 
@@ -89,8 +89,12 @@ export function focusedDecision(decisions: StopDecision[], focus: DecisionFocus,
     ?? decisions[0];
 }
 
-const MARKERS: Record<DecisionState, ReactNode> = {
-  done: <FiCheck />, open: "○", skipped: "–", auto: "·",
+/** A row's state as a mark in its tone and a word for assistive technology (the answer says it in full). */
+const STATES: Record<DecisionState, { icon: ReactNode; word: string }> = {
+  open: { icon: <FiEdit2 />, word: "To choose" },
+  done: { icon: <FiCheck />, word: "Done" },
+  skipped: { icon: <FiSkipForward />, word: "Skipped" },
+  auto: { icon: <FiZap />, word: "Automatic" },
 };
 
 type StopShellProps = {
@@ -114,8 +118,9 @@ type StopShellProps = {
 };
 
 /**
- * A stop's form (design §7): its decisions as rows, the workspace of the one in focus beside them at
- * the wide layout (under its row otherwise), and one foot bar with Confirm.
+ * A stop's form (design §7): its decisions as rows, the panel of the one in focus beside them at the
+ * wide layout (under its row otherwise), and one foot bar with Confirm. Beside the rows the panel has
+ * a quiet heading naming its decision, and the focused row points at it.
  */
 export function StopShell({ label, heading, headingNote, decisions, focus, fallback, after, hint, hintId, actions, onSubmit, children }: StopShellProps) {
   const layout = useContext(BuildLayoutContext);
@@ -129,12 +134,22 @@ export function StopShell({ label, heading, headingNote, decisions, focus, fallb
     returned();
   });
 
-  // Working in the workspace keeps its decision in focus, even once another one is open.
+  // Working in the decision's panel keeps its decision in focus, even once another one is open.
   const hold = () => {
     if (focus.key === undefined && focused) focus.set(focused.key);
   };
+  const panelHeadingId = `${workspaceId}-heading`;
   const workspace = focused && (
-    <section id={workspaceId} className={styles.workspace} aria-label={focused.label} onFocusCapture={hold}>{focused.workspace}</section>
+    <section
+      id={workspaceId}
+      className={styles.workspace}
+      aria-label={beside ? undefined : focused.label}
+      aria-labelledby={beside ? panelHeadingId : undefined}
+      onFocusCapture={hold}
+    >
+      {beside && <h4 id={panelHeadingId} className={styles.panelHeading}>{focused.label}</h4>}
+      {focused.workspace}
+    </section>
   );
   return (
     <form
@@ -157,24 +172,27 @@ export function StopShell({ label, heading, headingNote, decisions, focus, fallb
             const isFocused = decision === focused;
             const labelId = `${rowId(focus, decision.key)}-label`;
             const answerId = `${rowId(focus, decision.key)}-answer`;
+            const stateId = `${rowId(focus, decision.key)}-state`;
             return [
               <li key={decision.key} className={styles.decision} data-state={decision.state} data-focus={isFocused || undefined} aria-labelledby={labelId}>
-                <span className={styles.decisionState} aria-hidden="true">{MARKERS[decision.state]}</span>
+                <span className={styles.decisionState} aria-hidden="true">{STATES[decision.state].icon}</span>
                 <button
                   id={rowId(focus, decision.key)}
                   type="button"
                   className={styles.decisionMain}
                   aria-labelledby={labelId}
-                  aria-describedby={decision.answer !== undefined ? answerId : undefined}
+                  aria-describedby={decision.answer !== undefined ? `${stateId} ${answerId}` : stateId}
                   aria-current={isFocused || undefined}
                   aria-controls={isFocused && beside ? workspaceId : undefined}
                   onClick={() => focus.set(decision.key)}
                 >
                   <span id={labelId} className={styles.decisionLabel}>{decision.label}</span>
+                  <span id={stateId} className="visually-hidden">{STATES[decision.state].word}</span>
                   {decision.answer !== undefined && <span id={answerId} className={styles.decisionAnswer}>{decision.answer}</span>}
                   {decision.note !== undefined && <span className={styles.decisionNote}>{decision.note}</span>}
                 </button>
                 {decision.actions && <span className={styles.decisionActions}>{decision.actions}</span>}
+                {isFocused && beside && <FiChevronRight className={styles.decisionPointer} aria-hidden="true" />}
               </li>,
               !beside && isFocused && <li key={`${decision.key}:workspace`} className={styles.inlineWorkspace}>{workspace}</li>,
             ];
@@ -196,8 +214,10 @@ export function StopShell({ label, heading, headingNote, decisions, focus, fallb
 export type DetailsEntry<K extends string> = { key: K; title: string };
 
 /**
- * Details under the track (design §7): its sections as entries. Choosing one shows it in the main
- * area; an entry whose section holds an unsaved change or a field error is marked.
+ * Details at the foot of the rail (design §7): editing by hand beside the path, as a native disclosure
+ * (Modern Web Guidance, accordion) that starts collapsed. It opens by itself when one of its sections
+ * is shown or an entry gets marked (an unsaved change or a field error), and cannot close while a
+ * section is shown, so Close can return focus to its entry. Collapsed, the summary keeps the mark.
  */
 export function DetailsNav<K extends string>({ entries, current, marked, onOpen }: {
   entries: readonly DetailsEntry<K>[];
@@ -207,9 +227,35 @@ export function DetailsNav<K extends string>({ entries, current, marked, onOpen 
 }) {
   const headingId = useId();
   const layout = useContext(BuildLayoutContext);
+  const anyMarked = entries.some(entry => marked[entry.key]);
+  const held = current !== null;
+  const [open, setOpen] = useState(false);
+  // Opens on the change to shown or marked; after that it stays as the viewer leaves it.
+  const [wanted, setWanted] = useState(false);
+  const wants = held || anyMarked;
+  if (wants !== wanted) {
+    setWanted(wants);
+    if (wants) setOpen(true);
+  }
   return (
-    <div className={styles.detailsBox} data-layout={layout}>
-      <h3 id={headingId} className={styles.subheading}>Details</h3>
+    <details
+      className={styles.detailsBox}
+      data-layout={layout}
+      open={open}
+      onToggle={event => setOpen(event.currentTarget.open)}
+    >
+      <summary
+        className={styles.detailsSummary}
+        aria-disabled={held || undefined}
+        onClick={event => {
+          if (held) event.preventDefault();
+        }}
+      >
+        <FiChevronRight className={styles.detailsIcon} aria-hidden="true" />
+        <span id={headingId} className={styles.detailsTitle}>Details</span>
+        <span className={styles.detailsHint}>Edit by hand</span>
+        {anyMarked && <span className={styles.unsaved}><span className="visually-hidden">Unsaved changes or a problem to fix</span></span>}
+      </summary>
       <nav className={styles.detailsNav} aria-labelledby={headingId}>
         {entries.map(entry => (
           <button
@@ -226,6 +272,6 @@ export function DetailsNav<K extends string>({ entries, current, marked, onOpen 
         ))}
         <span id={`${headingId}-unsaved`} hidden>Unsaved changes or a problem to fix</span>
       </nav>
-    </div>
+    </details>
   );
 }

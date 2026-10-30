@@ -11,9 +11,13 @@ import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
 import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testCampaign, testUser } from "src/test/render.js";
+import type { PcSheet } from "shared/DTO/pcSheets/types.js";
+import { PcCatalogAdapterContext } from "../catalogAdapter.js";
+import { createFakeCatalog } from "../testSupport/catalogFixtures.js";
 import { NERIS_IDS, boundNeris, legacyPc, nerisVoss, reprojectSheet } from "../testSupport/fixtures.js";
-import { deferred } from "../testSupport/renderSheet.js";
+import { deferred, renderSheet } from "../testSupport/renderSheet.js";
 import type { LeaveGuard } from "../../../hooks/useCompendiumUrl.js";
+import { PcBuildEditor } from "./PcBuildEditor.js";
 import { PcSheetHost } from "./PcSheetHost.js";
 
 vi.mock("src/services/SocketService/socket.js", async () => (await import("src/test/fakes/socket.js")).socketModule);
@@ -86,10 +90,25 @@ function overrides(form: ReturnType<typeof within>, title: string): HTMLElement 
 }
 
 /**
+ * The stand-alone build editor (no `details`), the only place its Classes section shows until plan
+ * step 10 moves it onto the stops.
+ */
+function openEditor(sheet: PcSheet) {
+  const catalog = createFakeCatalog({ gm: true, campaignId: campaign.id, options: catalogEntries });
+  const result = renderSheet(
+    <PcCatalogAdapterContext.Provider value={catalog.adapter}>
+      <PcBuildEditor onClose={() => {}} />
+    </PcCatalogAdapterContext.Provider>,
+    { sheet, providers: { user: gm, campaigns: [campaign] } },
+  );
+  return { ...result, form: within(screen.getByRole("form", { name: "Build" })) };
+}
+
+/**
  * The Build view's Details: its sections are entries under the track and one shows at a time in
  * place of the stop, all in one form with one draft. These cases open the section they edit first.
  */
-async function openDetails(section = "Classes") {
+async function openDetails(section = "Basics") {
   await screen.findByRole("navigation", { name: "Details" });
   show(section);
   return within(screen.getByRole("form", { name: "Build" }));
@@ -118,7 +137,7 @@ beforeEach(() => {
   );
 });
 
-test("single-class hides multiclass clutter, multiclass previews proficiency and Pact Magic, then keeps local classes and adopts a remote background on conflict", async () => {
+test("single-class hides multiclass clutter, and multiclass previews proficiency and Pact Magic (stand-alone editor)", async () => {
   const user = userEvent.setup();
   const initial = reprojectSheet(nerisVoss, { build: {
     ...nerisVoss.build,
@@ -126,8 +145,49 @@ test("single-class hides multiclass clutter, multiclass previews proficiency and
     spellSources: nerisVoss.build.spellSources.filter(source => source.classId !== NERIS_IDS.warlock),
     attacks: nerisVoss.build.attacks.filter(attack => attack.roll.kind !== "spell" || attack.roll.sourceId !== NERIS_IDS.warlockSource),
   } });
+  const { form, recorder } = openEditor(initial);
+
+  // Single-class view hides starting-class and reorder clutter.
+  expect(form.queryByRole("button", { name: /Starting class/i })).not.toBeInTheDocument();
+  expect(form.queryByRole("button", { name: /^Move Wizard/ })).not.toBeInTheDocument();
+
+  await user.click(form.getByRole("button", { name: "Add class" }));
+  const picker = within(screen.getByRole("dialog", { name: "Add class" }));
+  await user.click(await picker.findByRole("option", { name: /^Warlock\b/ }));
+  await user.click(await picker.findByRole("button", { name: "Select Warlock" }));
+
+  // Multiclass view exposes starting-class toggle and reorder icon controls.
+  expect(form.getByRole("button", { name: "Starting class, Wizard" })).toHaveAttribute("aria-pressed", "true");
+  expect(form.getByRole("button", { name: "Starting class, Warlock" })).toHaveAttribute("aria-pressed", "false");
+  expect(form.getByRole("button", { name: "Move Warlock up" })).toBeEnabled();
+  expect(form.getByRole("button", { name: "Move Wizard down" })).toBeEnabled();
+
+  const level = form.getByRole("textbox", { name: "Warlock level" });
+  await user.clear(level);
+  await user.type(level, "2");
+  const summary = form.getByRole("region", { name: "Build summary" });
+  expect(summary).toHaveTextContent("Level 6");
+  expect(summary).toHaveTextContent("Prof +3");
+  expect(summary).toHaveTextContent(/Pact.*2 slots/);
+  expect(summary).toHaveTextContent("Max HP 40");
+
+  await user.click(form.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(recorder.saves).toHaveLength(1));
+  expect(recorder.saves[0]).toMatchObject({
+    build: {
+      classes: [
+        { origin: { name: "Wizard" }, level: 4 },
+        { origin: { name: "Warlock", catalogId: warlock.id }, level: 2 },
+      ],
+    },
+  });
+});
+
+test("Details keeps a stale draft on a watch notice, keeps local edits on conflict and adopts the remote ones; it sends the classes as stored", async () => {
+  const user = userEvent.setup();
+  const initial = nerisVoss;
   const current = reprojectSheet(initial, {
-    build: { ...initial.build, classes: [{ ...initial.build.classes[0], level: 5 }], background: { name: "Sailor" } },
+    build: { ...initial.build, progressionNotes: "Remote plan.", background: { name: "Sailor" } },
     revisions: { ...initial.revisions, build: initial.revisions.build + 1 },
   });
   const path = `/api/dnd5e/entities/${initial.entity.templateId}/pc-sheet`;
@@ -146,71 +206,41 @@ test("single-class hides multiclass clutter, multiclass previews proficiency and
     }),
   );
   openHost(initial.entity.templateId);
-  const form = await openDetails();
-
-  // Single-class view hides starting-class and reorder clutter.
-  expect(form.queryByRole("button", { name: /Starting class/i })).not.toBeInTheDocument();
-  expect(form.queryByRole("button", { name: /^Move Wizard/ })).not.toBeInTheDocument();
-
-  await user.click(form.getByRole("button", { name: "Add class" }));
-  const picker = within(screen.getByRole("dialog", { name: "Add class" }));
-  expect(picker.queryByRole("combobox", { name: /^(Level|Kind|Find parent)$/ })).not.toBeInTheDocument();
-  expect(picker.queryByRole("textbox", { name: "Option family" })).not.toBeInTheDocument();
-  await user.click(await picker.findByRole("option", { name: /^Warlock\b/ }));
-  await user.click(await picker.findByRole("button", { name: "Select Warlock" }));
-
-  // Multiclass view exposes starting-class toggle and reorder icon controls.
-  expect(form.getByRole("button", { name: "Starting class, Wizard" })).toHaveAttribute("aria-pressed", "true");
-  expect(form.getByRole("button", { name: "Starting class, Warlock" })).toHaveAttribute("aria-pressed", "false");
-  expect(form.getByRole("button", { name: "Move Warlock up" })).toBeEnabled();
-  expect(form.getByRole("button", { name: "Move Wizard down" })).toBeEnabled();
-
-  const level = form.getByRole("textbox", { name: "Warlock level" });
-  await user.clear(level);
-  await user.type(level, "2");
-  const summary = form.getByRole("region", { name: "Build summary" });
-  expect(summary).toHaveTextContent("Level 6");
-  expect(summary).toHaveTextContent("Prof +3");
-  expect(summary).toHaveTextContent(/Pact.*2 slots/);
-  expect(summary).toHaveTextContent("Max HP 40");
-  expect(form.queryByRole("spinbutton", { name: "Current XP" })).not.toBeInTheDocument();
+  const form = await openDetails("Basics");
+  const notes = form.getByRole("textbox", { name: "Progression notes" });
+  await user.type(notes, "Local plan.");
 
   // A watch notification may flag a stale draft, but it must not compose a new draft from the server.
   fresh = current;
   act(() => fakeSocket("/encounter").serverEmit(PcSheetSocketEvents.CHANGED, { reason: "sheet" }));
   expect(await form.findByText(/server has a newer build/)).toBeVisible();
-  expect(level).toHaveValue("2");
+  expect(notes).toHaveValue("Local plan.");
   await user.click(form.getByRole("button", { name: "Save" }));
   try {
     await waitFor(() => expect(saves).toHaveLength(1));
-    expect(form.getByRole("textbox", { name: "Warlock level" })).toBeDisabled();
+    expect(form.getByRole("textbox", { name: "Progression notes" })).toBeDisabled();
     expect(saves[0]).toMatchObject({
       expectedRevision: initial.revisions.build,
-      build: {
-        classes: [
-          { origin: { name: "Wizard" }, level: 4 },
-          { origin: { name: "Warlock", catalogId: warlock.id }, level: 2 },
-        ],
-        story: initial.build.story,
-        armor: initial.build.armor,
-      },
+      build: { progressionNotes: "Local plan.", story: initial.build.story, armor: initial.build.armor },
     });
+    expect(saves[0].build.classes).toEqual(initial.build.classes);
+    expect(saves[0].build.startingClassId).toBe(initial.build.startingClassId);
     expect(saves[0].build.features).toEqual(initial.build.features);
     expect(saves[0].build.spellSources).toEqual(initial.build.spellSources);
   } finally {
     reply.resolve();
   }
-  expect(await form.findByText(/Changed on both sides: Classes and levels/)).toBeVisible();
-  expect(form.getByRole("textbox", { name: "Warlock level" })).toHaveValue("2");
+  expect(await form.findByText(/Changed on both sides: Progression notes/)).toBeVisible();
+  expect(form.getByRole("textbox", { name: "Progression notes" })).toHaveValue("Local plan.");
   expect(saves).toHaveLength(1);
 
   await user.click(form.getByRole("button", { name: "Save" }));
   expect(await form.findByText("Build saved.")).toBeVisible();
-  expect(saves[1]).toMatchObject({ expectedRevision: current.revisions.build, build: { background: { name: "Sailor" } } });
+  expect(saves[1]).toMatchObject({ expectedRevision: current.revisions.build, build: { background: { name: "Sailor" }, progressionNotes: "Local plan." } });
   expect(form.getByRole("button", { name: "Save" })).toBeDisabled();
 });
 
-test("an explicit legacy Arcana total survives editing another field until Derive is chosen", async () => {
+test("an explicit legacy Arcana total survives editing another field until Use calculated is chosen", async () => {
   const user = userEvent.setup();
   let canonical = reprojectSheet(legacyPc, { entity: { ...legacyPc.entity, skills: { arcana: "+7" } } });
   const path = `/api/dnd5e/entities/${canonical.entity.templateId}/pc-sheet`;
@@ -231,7 +261,7 @@ test("an explicit legacy Arcana total survives editing another field until Deriv
   await user.click(skillsDisclosure);
   expect(within(form.getByRole("group", { name: "Arcana" })).getByRole("textbox", { name: "Total override" })).toHaveValue("7");
 
-  show("Advancement");
+  show("Basics");
   await user.type(form.getByRole("textbox", { name: "Progression notes" }), "Training soon.");
   await user.click(form.getByRole("button", { name: "Save" }));
   await form.findByText("Build saved.");
@@ -241,8 +271,8 @@ test("an explicit legacy Arcana total survives editing another field until Deriv
   const skills = overrides(form, "Skill overrides");
   if (!skills.closest("details")?.open) await user.click(skills);
   const arcana = within(form.getByRole("group", { name: "Arcana" }));
-  await user.click(arcana.getByRole("button", { name: "Derive" }));
-  expect(arcana.getByText("Derived total")).toBeVisible();
+  await user.click(arcana.getByRole("button", { name: "Use calculated" }));
+  expect(arcana.getByRole("button", { name: "Override total" })).toBeVisible();
   await user.click(arcana.getByRole("button", { name: "Increase Manual adjustment" }));
   expect(arcana.getByRole("textbox", { name: "Manual adjustment" })).toHaveValue("+1");
   await user.click(form.getByRole("button", { name: "Save" }));
@@ -270,7 +300,7 @@ test("Details has no origins or ability scores: its save sends advancement and t
   );
 
   openHost(canonical.entity.templateId);
-  const form = await openDetails("Advancement");
+  const form = await openDetails("Basics");
   // Origins and scores are the Origin stop's.
   expect(form.queryByRole("button", { name: /Choose (species|background)/i })).not.toBeInTheDocument();
   expect(form.queryByRole("textbox", { name: "Lineage" })).not.toBeInTheDocument();
@@ -283,7 +313,7 @@ test("Details has no origins or ability scores: its save sends advancement and t
   expect(advancement.getByRole("radio", { name: "Milestones" })).toBeChecked();
 
   // TagInput updates training arrays cleanly.
-  show("Training and languages");
+  show("Proficiencies and languages");
   const armorInput = form.getByRole("textbox", { name: "Armor" });
   await user.type(armorInput, "Light armor{Enter}");
   await user.click(form.getByRole("button", { name: "Remove Draconic" }));
@@ -308,6 +338,68 @@ test("Details has no origins or ability scores: its save sends advancement and t
   expect(saves[0].entity).toBeUndefined();
 });
 
+test("skill and save ranks live in Proficiencies and languages, typed totals in Overrides, and each marks only its own entry", async () => {
+  const user = userEvent.setup();
+  const path = `/api/dnd5e/entities/${nerisVoss.entity.templateId}/pc-sheet`;
+  const saves: PcBuildSave[] = [];
+  server.use(
+    http.get(path, () => json(nerisVoss)),
+    http.put(`${path}/build`, async ({ request }) => {
+      saves.push(await request.json() as PcBuildSave);
+      return json(nerisVoss);
+    }),
+  );
+  openHost(nerisVoss.entity.templateId);
+  const nav = within(await screen.findByRole("navigation", { name: "Details" }));
+  const form = await openDetails("Proficiencies and languages");
+  // Ranks only: no typed totals or adjustments here.
+  expect(form.queryByRole("textbox", { name: "Manual adjustment" })).not.toBeInTheDocument();
+  const arcana = within(form.getByRole("group", { name: "Arcana" }));
+  // Neris has expertise in Arcana and no Charisma save proficiency.
+  await user.selectOptions(arcana.getByRole("combobox", { name: "Proficiency" }), "proficient");
+  await user.selectOptions(within(form.getByRole("group", { name: "Charisma save" })).getByRole("combobox", { name: "Proficiency" }), "proficient");
+  expect(nav.getByRole("button", { name: "Proficiencies and languages" })).toHaveAccessibleDescription("Unsaved changes or a problem to fix");
+  expect(nav.getByRole("button", { name: "Overrides" })).not.toHaveAccessibleDescription();
+
+  show("Overrides");
+  // No ranks under Overrides: an override is a typed value that replaces a calculated one.
+  expect(form.queryByRole("combobox", { name: "Proficiency" })).not.toBeInTheDocument();
+  await user.click(overrides(form, "Skill overrides"));
+  const arcanaOverride = within(form.getByRole("group", { name: "Arcana" }));
+  await user.click(arcanaOverride.getByRole("button", { name: "Override total" }));
+  const total = arcanaOverride.getByRole("textbox", { name: "Total override" });
+  await user.clear(total);
+  await user.type(total, "12");
+  expect(nav.getByRole("button", { name: "Overrides" })).toHaveAccessibleDescription("Unsaved changes or a problem to fix");
+
+  await user.click(form.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(saves).toHaveLength(1));
+  expect(saves[0].build.skills.arcana).toMatchObject({ rank: "proficient", totalOverride: "12" });
+  expect(saves[0].build.saves.cha).toMatchObject({ rank: "proficient" });
+});
+
+test("an override typed and then taken back on a skill with nothing saved leaves Details clean, and Overrides hides the rank's word", async () => {
+  const user = userEvent.setup();
+  const path = `/api/dnd5e/entities/${nerisVoss.entity.templateId}/pc-sheet`;
+  server.use(http.get(path, () => json(nerisVoss)));
+  openHost(nerisVoss.entity.templateId);
+  const nav = within(await screen.findByRole("navigation", { name: "Details" }));
+  const form = await openDetails("Overrides");
+  await user.click(overrides(form, "Skill overrides"));
+
+  // Neris has nothing saved for Athletics.
+  const athletics = within(form.getByRole("group", { name: "Athletics" }));
+  await user.click(athletics.getByRole("button", { name: "Override total" }));
+  expect(nav.getByRole("button", { name: "Overrides" })).toHaveAccessibleDescription("Unsaved changes or a problem to fix");
+  await user.click(athletics.getByRole("button", { name: "Use calculated" }));
+  expect(nav.getByRole("button", { name: "Overrides" })).not.toHaveAccessibleDescription();
+  expect(form.getByRole("button", { name: "Save" })).toBeDisabled();
+
+  // Arcana's expertise shows as a mark; its word is read in Proficiencies, not here.
+  const arcana = within(form.getByRole("group", { name: "Arcana" }));
+  expect(arcana.getByText("Expertise").closest("[aria-hidden='true']")).not.toBeNull();
+});
+
 test("failed save keeps the draft with Retry, toolbar Cancel uses inline confirm, and leaveGuard and onGuardedChange still protect dirty state", async () => {
   const user = userEvent.setup();
   const onBuildClose = vi.fn();
@@ -325,7 +417,7 @@ test("failed save keeps the draft with Retry, toolbar Cancel uses inline confirm
   );
 
   openHost(nerisVoss.entity.templateId, { onBuildClose, leaveGuard, onBuildGuardedChange });
-  const form = await openDetails("Advancement");
+  const form = await openDetails("Basics");
   expect(onBuildGuardedChange).toHaveBeenLastCalledWith(false);
 
   const notes = form.getByRole("textbox", { name: "Progression notes" });
@@ -382,7 +474,7 @@ test("E25: a mouse back button pressed outside the editor leaves the prompt it o
   const leaveGuard = createRef<LeaveGuard | null>();
   server.use(http.get(`/api/dnd5e/entities/${nerisVoss.entity.templateId}/pc-sheet`, () => json(nerisVoss)));
   openHost(nerisVoss.entity.templateId, { leaveGuard });
-  const form = await openDetails("Advancement");
+  const form = await openDetails("Basics");
   await user.type(form.getByRole("textbox", { name: "Progression notes" }), "Soon.");
 
   // The browser goes Back as the button goes down, and the page gets the press only after the
@@ -405,12 +497,13 @@ test("E25: a mouse back button that goes Back on release opens the prompt with f
   const leaveGuard = createRef<LeaveGuard | null>();
   server.use(http.get(`/api/dnd5e/entities/${nerisVoss.entity.templateId}/pc-sheet`, () => json(nerisVoss)));
   openHost(nerisVoss.entity.templateId, { leaveGuard });
-  const form = await openDetails("Advancement");
+  const form = await openDetails("Basics");
   await user.type(form.getByRole("textbox", { name: "Progression notes" }), "Soon.");
 
   // The press comes first, with no prompt open: its default moves focus to what was pressed.
-  show("Classes");
-  const increase = form.getByRole("button", { name: "Increase Warlock level" });
+  show("Overrides");
+  await user.click(overrides(form, "Skill overrides"));
+  const increase = within(form.getByRole("group", { name: "Acrobatics" })).getByRole("button", { name: "Increase Manual adjustment" });
   fireEvent.mouseDown(increase, { button: 3 });
   act(() => increase.focus());
   // The browser goes Back as the button comes up, and the prompt opens.
@@ -423,13 +516,14 @@ test("E25: a mouse back button pressed over a stepper while the prompt is open p
   const leaveGuard = createRef<LeaveGuard | null>();
   server.use(http.get(`/api/dnd5e/entities/${nerisVoss.entity.templateId}/pc-sheet`, () => json(nerisVoss)));
   openHost(nerisVoss.entity.templateId, { leaveGuard });
-  const form = await openDetails("Advancement");
+  const form = await openDetails("Basics");
   await user.type(form.getByRole("textbox", { name: "Progression notes" }), "Soon.");
 
-  show("Classes");
+  show("Overrides");
+  await user.click(overrides(form, "Skill overrides"));
   act(() => void leaveGuard.current?.(() => {}, () => {}));
   const keep = screen.getByRole("button", { name: "Keep editing" });
-  const increase = form.getByRole("button", { name: "Increase Warlock level" });
+  const increase = within(form.getByRole("group", { name: "Acrobatics" })).getByRole("button", { name: "Increase Manual adjustment" });
   fireEvent.mouseDown(increase, { button: 3 });
   act(() => increase.focus());
   await waitFor(() => expect(keep).toHaveFocus());
@@ -448,7 +542,7 @@ test("E25: after Retry focus is on a control of the editor: Retry again when the
     http.put(`${path}/build`, () => apiError(500, "Could not save build.")),
   );
   openHost(nerisVoss.entity.templateId);
-  const form = await openDetails("Advancement");
+  const form = await openDetails("Basics");
   await user.type(form.getByRole("textbox", { name: "Progression notes" }), "Soon.");
   await user.click(form.getByRole("button", { name: "Save" }));
   expect(await form.findByRole("alert")).toHaveTextContent("Could not save build.");
@@ -483,7 +577,7 @@ test("E25: after a failed refresh the Build view offers one Retry, the editor's,
     http.put(`${path}/build`, () => apiError(500, "Injected failure")),
   );
   openHost(nerisVoss.entity.templateId);
-  const form = await openDetails("Advancement");
+  const form = await openDetails("Basics");
   await user.type(form.getByRole("textbox", { name: "Progression notes" }), "Soon.");
   await user.click(form.getByRole("button", { name: "Save" }));
   expect(await form.findByRole("alert")).toHaveTextContent("Injected failure");
@@ -515,7 +609,7 @@ test("the sheet's read error keeps its own Retry once the Build view with a fail
     http.put(`${path}/build`, () => apiError(500, "Injected failure")),
   );
   const { rerender } = openHost(nerisVoss.entity.templateId);
-  const form = await openDetails("Advancement");
+  const form = await openDetails("Basics");
   await user.type(form.getByRole("textbox", { name: "Progression notes" }), "Soon.");
   await user.click(form.getByRole("button", { name: "Save" }));
   readFails = true;
@@ -541,7 +635,7 @@ test("an outside leave: a newer one replaces the waiting one, Discard closes and
     }),
   );
   openHost(nerisVoss.entity.templateId, { onBuildClose, leaveGuard });
-  const form = await openDetails("Advancement");
+  const form = await openDetails("Basics");
   const notes = form.getByRole("textbox", { name: "Progression notes" });
   await user.type(notes, "Soon.");
 
@@ -593,7 +687,7 @@ test("uncommitted TagInput training text marks the build dirty and is included o
   );
 
   openHost(canonical.entity.templateId, { leaveGuard, onBuildGuardedChange });
-  const form = await openDetails("Training and languages");
+  const form = await openDetails("Proficiencies and languages");
   expect(form.getByRole("button", { name: "Close" })).toBeVisible();
   expect(form.getByRole("button", { name: "Save" })).toBeDisabled();
 
@@ -663,7 +757,7 @@ test("tabbing through untouched skill and save adjustment steppers keeps the bui
   expect(screen.queryByRole("group", { name: "Discard unsaved build changes?" })).not.toBeInTheDocument();
   expect(confirm).not.toHaveBeenCalled();
 
-  show("Advancement");
+  show("Basics");
   await user.type(form.getByRole("textbox", { name: "Progression notes" }), "Clean overrides.");
   await user.click(form.getByRole("button", { name: "Save" }));
   expect(await form.findByText("Build saved.")).toBeVisible();
@@ -672,13 +766,10 @@ test("tabbing through untouched skill and save adjustment steppers keeps the bui
   confirm.mockRestore();
 });
 
-test("changed class levels say that maximum HP stays as saved, unless it was edited or the sheet is in an encounter", async () => {
+test("changed class levels say that maximum HP stays as saved, unless it was edited or the sheet is in an encounter (stand-alone editor)", async () => {
   const user = userEvent.setup();
   const hint = "Max HP stays 40. Change it under Basics.";
-  const path = `/api/dnd5e/entities/${nerisVoss.entity.templateId}/pc-sheet`;
-  server.use(http.get(path, () => json(nerisVoss)));
-  const { unmount } = openHost(nerisVoss.entity.templateId);
-  const form = await openDetails();
+  const { unmount, form } = openEditor(nerisVoss);
   expect(form.queryByText(hint)).not.toBeInTheDocument();
   const level = form.getByRole("textbox", { name: "Warlock level" });
   await user.clear(level);
@@ -689,18 +780,14 @@ test("changed class levels say that maximum HP stays as saved, unless it was edi
   expect(form.queryByText(hint)).not.toBeInTheDocument();
   await user.clear(level);
   await user.type(level, "3");
-  show("Basics");
   const maxHp = form.getByLabelText("Maximum HP");
   await user.clear(maxHp);
   await user.type(maxHp, "46");
-  show("Classes");
   expect(form.getByRole("textbox", { name: "Warlock level" })).toHaveValue("3");
   expect(form.queryByText(hint)).not.toBeInTheDocument();
   unmount();
 
-  server.use(http.get(path, () => json(boundNeris)));
-  openHost(boundNeris.entity.templateId);
-  const bound = await openDetails();
+  const bound = openEditor(boundNeris).form;
   const boundLevel = bound.getByRole("textbox", { name: "Warlock level" });
   await user.clear(boundLevel);
   await user.type(boundLevel, "3");
@@ -741,15 +828,13 @@ test("Basics and defenses save as stat-block fields, and only the edited ones ar
   expect(saves[0].build.armor).toEqual({ ...nerisVoss.build.armor, manual: 17 });
 });
 
-test("a catalog class whose stored Hit Die differs from its option can be corrected, and a class known by name gets no rules fields", async () => {
+test("a catalog class whose stored Hit Die differs from its option can be corrected, and a class known by name gets no rules fields (stand-alone editor)", async () => {
   const sheet = reprojectSheet(nerisVoss, { build: {
     ...nerisVoss.build,
     classes: nerisVoss.build.classes.map(entry => entry.id === NERIS_IDS.warlock
       ? { ...entry, origin: { name: "Warlock", book: "XPHB", catalogId: warlock.id }, hitDie: 10 } : entry),
   } });
-  server.use(http.get(`/api/dnd5e/entities/${sheet.entity.templateId}/pc-sheet`, () => json(sheet)));
-  openHost(sheet.entity.templateId);
-  const form = await openDetails();
+  const { form } = openEditor(sheet);
 
   // The option says d8; the stored d10 (an old fallback or a hand pick) stays editable.
   expect(await form.findByRole("combobox", { name: "Warlock hit die" })).toHaveValue("10");
@@ -757,15 +842,13 @@ test("a catalog class whose stored Hit Die differs from its option can be correc
   expect(form.queryByRole("group", { name: "Wizard rules" })).not.toBeInTheDocument();
 });
 
-test("a catalog class whose Hit Die matches its option shows it read-only", async () => {
+test("a catalog class whose Hit Die matches its option shows it read-only (stand-alone editor)", async () => {
   const sheet = reprojectSheet(nerisVoss, { build: {
     ...nerisVoss.build,
     classes: nerisVoss.build.classes.map(entry => entry.id === NERIS_IDS.warlock
       ? { ...entry, origin: { name: "Warlock", book: "XPHB", catalogId: warlock.id }, hitDie: 8 } : entry),
   } });
-  server.use(http.get(`/api/dnd5e/entities/${sheet.entity.templateId}/pc-sheet`, () => json(sheet)));
-  openHost(sheet.entity.templateId);
-  const form = await openDetails();
+  const { form } = openEditor(sheet);
   expect(await form.findByLabelText("Warlock hit die")).toHaveTextContent("d8");
   expect(form.queryByRole("combobox", { name: "Warlock hit die" })).not.toBeInTheDocument();
 });

@@ -6,6 +6,12 @@
 .details {
   /* The Play tab's row surface (PlayTab .actionRow), as Build's decisions use it. */
   --build-editor-row-bg: color-mix(in srgb, var(--bg-tertiary) 45%, var(--bg-secondary));
+  /* Three meanings, as Play draws skills and saves (PlayTab .skillRow): proficient in the accent text,
+     expertise in Inspiration's gold, and a typed value (an override or adjustment) in violet, a hue no
+     other state in Build uses. Each is drawn with its word or mark beside it, never alone. */
+  --build-editor-proficient: var(--accent-text);
+  --build-editor-expertise: #e0a526;
+  --build-editor-custom: #b794f6;
 
   /* Field grids follow this container, not the viewport. */
   container: build-form / inline-size;
@@ -257,20 +263,7 @@
   text-transform: uppercase;
 }
 
-.subheadingRow {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--spacing-xs) var(--spacing-sm);
-}
-
-.subheadingNote {
-  color: var(--text-secondary);
-  font-size: var(--fs-xs);
-}
-
-/* A group of fields under a sub-heading (speeds, a custom class's rules). */
+/* A group of fields under a sub-heading (speeds, advancement, a custom class's rules). */
 .subgroup {
   display: grid;
   min-inline-size: 0;
@@ -279,7 +272,8 @@
   border: 0;
 }
 
-.subgroup > legend {
+.subgroup > legend,
+.subgroup > h4 {
   margin-block-end: var(--spacing-xs);
 }
 
@@ -293,17 +287,19 @@
   min-inline-size: 0;
 }
 
-.spanAll {
-  grid-column: 1 / -1;
-}
-
 @container build-form (width >= 36rem) {
   .form {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .span2 {
+  .span2,
+  .span3 {
     grid-column: 1 / -1;
+  }
+
+  /* Five speeds: three and two, never one left alone. */
+  .form.speeds {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 
@@ -314,6 +310,15 @@
 
   .span2 {
     grid-column: span 2;
+  }
+
+  /* Progression notes beside the advancement method, in the three columns it leaves. */
+  .span3 {
+    grid-column: span 3;
+  }
+
+  .form.speeds {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
   }
 }
 
@@ -334,7 +339,7 @@
 
 /* Inputs and selects keep the app's input look; Details sets one height for all of them. */
 .control,
-.compactSelect,
+.rankSelect,
 .overrideInput {
   inline-size: 100%;
   min-inline-size: 0;
@@ -351,6 +356,23 @@
 /* An unsaved change, as the mock marks it (the section's entry carries the dot too). */
 .field[data-dirty] .control {
   border-color: rgba(var(--warning-rgb), 0.6);
+}
+
+/* A typed Armor Class: the override's edge on its control, and its word and the calculated value under it. */
+.field[data-custom] .control {
+  border-inline-start: 3px solid var(--build-editor-custom);
+}
+
+.fieldNote {
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+}
+
+/* The word for a typed value, in its colour (with "Overridden", "Adjusted" or "Override"). */
+.customWord {
+  color: var(--build-editor-custom);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
 }
 
 .fixedValue {
@@ -471,6 +493,131 @@
 
 .form .tags > div:has(> input) > :is(input, button) {
   min-block-size: var(--control-h);
+}
+
+/* Its entries are rows, not pills: a compact grid on Play's row surface, each with the proficient mark
+   and edge (a language is known, not a proficiency: its rows are plain). */
+.form .tags > div:first-of-type {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 10rem), 1fr));
+  gap: var(--spacing-xs);
+  min-block-size: 0;
+}
+
+.form .tags > div:first-of-type:empty::before {
+  content: "None yet" / "";
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+}
+
+.form .tags > div:first-of-type > span {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  min-inline-size: 0;
+  min-block-size: var(--control-h-sm);
+  padding: 0 2px 0 var(--spacing-sm);
+  border: 1px solid var(--border-subtle);
+  border-inline-start: 3px solid var(--build-editor-proficient);
+  border-radius: var(--radius-sm);
+  background: var(--build-editor-row-bg);
+  color: var(--text-primary);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+
+.form .tags > div:first-of-type > span::before {
+  content: "●" / "";
+  color: var(--build-editor-proficient);
+  font-size: var(--fs-xs);
+}
+
+.form .languageTags > div:first-of-type > span {
+  border-inline-start-color: var(--border-color);
+}
+
+.form .languageTags > div:first-of-type > span::before {
+  content: none;
+}
+
+.form .tags > div:first-of-type > span > button {
+  flex: none;
+  margin-inline-start: auto;
+  border-color: transparent;
+}
+
+/* Proficiencies: a rank per save and skill, as Play's skill rows: mark, name, ability, then the rank. */
+.rankLegend {
+  margin: 0;
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+}
+
+.rankGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr));
+  gap: var(--spacing-xs) var(--spacing-sm);
+}
+
+.rankRow {
+  display: grid;
+  grid-template-columns: 1.1em minmax(0, 1fr) minmax(7.5rem, auto);
+  align-items: center;
+  gap: var(--spacing-xs);
+  min-inline-size: 0;
+  min-block-size: var(--control-h);
+  padding-inline: var(--spacing-xs) 2px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--build-editor-row-bg);
+}
+
+/* The rank's colour: on its mark, the row's edge and the chosen word. */
+:is(.rankRow, .overrideRow, .legendMark)[data-rank="half"],
+:is(.rankRow, .overrideRow, .legendMark)[data-rank="proficient"] {
+  --build-editor-rank: var(--build-editor-proficient);
+}
+
+:is(.rankRow, .overrideRow, .legendMark)[data-rank="expertise"] {
+  --build-editor-rank: var(--build-editor-expertise);
+}
+
+.rankRow:is([data-rank="proficient"], [data-rank="expertise"]) {
+  border-inline-start: 3px solid var(--build-editor-rank);
+}
+
+.rankRow:is([data-rank="proficient"], [data-rank="expertise"]) .rankSelect {
+  color: var(--build-editor-rank);
+  font-weight: var(--fw-semibold);
+}
+
+.rankMark,
+.legendMark {
+  color: var(--build-editor-rank, var(--text-tertiary));
+  text-align: center;
+}
+
+.rowName {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--spacing-xs);
+  min-inline-size: 0;
+  color: var(--text-primary);
+  font-weight: var(--fw-medium);
+  overflow-wrap: anywhere;
+}
+
+.rowTag {
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-regular);
+}
+
+.rankSelect {
+  inline-size: auto;
+  min-block-size: var(--control-h-sm);
+  font-size: var(--fs-sm);
 }
 
 /* Classes: one row per class on the row surface, its fields aligned in one line when wide. */
@@ -704,7 +851,7 @@
 .overrideHeader,
 .overrideRow {
   display: grid;
-  grid-template-columns: minmax(8rem, 1.3fr) minmax(6.5rem, 0.9fr) minmax(5.25rem, 0.7fr) minmax(9.5rem, 1.25fr);
+  grid-template-columns: minmax(8rem, 1.3fr) minmax(4.5rem, 0.6fr) minmax(5.25rem, 0.7fr) minmax(11rem, 1.4fr);
   align-items: center;
   gap: var(--spacing-xs) var(--spacing-sm);
   padding: 0 var(--spacing-sm);
@@ -723,19 +870,40 @@
   background: var(--build-editor-row-bg);
 }
 
+/* A typed value on this row: the override's edge, with its word in the name. */
+.overrideRow[data-custom] {
+  border-inline-start: 3px solid var(--build-editor-custom);
+}
+
 .overrideName {
-  display: flex;
+  display: grid;
+  grid-template-columns: 1.1em minmax(0, 1fr);
   align-items: baseline;
   gap: var(--spacing-xs);
   min-width: 0;
-  color: var(--text-primary);
-  font-weight: var(--fw-medium);
-  overflow-wrap: anywhere;
 }
 
-.overrideTag {
+/* The calculated total; its label shows only where the header row does not. */
+.calculatedCell {
   color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.cellLabel {
+  display: none;
   font-size: var(--fs-xs);
+}
+
+.calculatedValue {
+  color: var(--text-primary);
+  font-weight: var(--fw-semibold);
+}
+
+/* Replaced by a typed total: still shown, struck through, so the two can be compared. */
+.calculatedCell[data-replaced] .calculatedValue {
+  color: var(--text-secondary);
+  font-weight: var(--fw-regular);
+  text-decoration: line-through;
 }
 
 .overrideStepper {
@@ -755,12 +923,8 @@
 .overrideInput {
   flex: 1 1 3.5rem;
   min-inline-size: 3rem;
+  border-color: var(--build-editor-custom);
   font-variant-numeric: tabular-nums;
-}
-
-.derivedTag {
-  color: var(--text-secondary);
-  font-size: var(--fs-xs);
 }
 
 @container overrides (width < 34rem) {
@@ -776,6 +940,10 @@
   .overrideName,
   .overrideTotalCell {
     grid-column: 1 / -1;
+  }
+
+  .cellLabel {
+    display: inline;
   }
 }
 
@@ -852,7 +1020,8 @@
 /* Touch: every control in Details reaches the large control height (WCAG 2.5.5, 44px). */
 @media (pointer: coarse) {
   .control:not(.notes),
-  .compactSelect,
+  .rankSelect,
+  .rankRow,
   .overrideInput,
   .originTrigger,
   .startingToggle,
@@ -868,7 +1037,8 @@
   .overrideTotalCell button,
   .toolbarActions button,
   .detailsFoot button,
-  .form .tags > div:has(> input) > :is(input, button) {
+  .form .tags > div:has(> input) > :is(input, button),
+  .form .tags > div:first-of-type > span {
     min-block-size: var(--control-h-lg);
   }
 

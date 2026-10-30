@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { FiArrowDown, FiArrowUp, FiChevronDown, FiChevronRight, FiPlus, FiX } from "react-icons/fi";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type {
-  PcAbility, PcBuild, PcBuildSave, PcClass, PcClassId, PcModifierInput, PcOrigin, PcPoolView, PcRank, PcSheet, PcSkill,
+  PcAbility, PcBuild, PcBuildSave, PcCalculatedModifier, PcClass, PcClassId, PcModifierInput, PcOrigin, PcPoolView, PcRank, PcSheet, PcSkill,
 } from "shared/DTO/pcSheets/types.js";
 import { detachRemovedClasses, withoutLostPoolLinks } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { PC_HIT_DICE } from "shared/domain/encounters/dnd5e/pcClassRules.js";
@@ -77,13 +77,41 @@ const ABILITIES: Record<PcAbility, string> = {
 };
 
 const SKILLS = Object.keys(PC_SKILL_ABILITIES) as PcSkill[];
-const RANKS: Record<PcRank, string> = { none: "None", half: "Half", proficient: "Proficient", expertise: "Expertise" };
+/** A skill named as Play names it ("Sleight of Hand"). */
+const skillLabel = (skill: PcSkill) => skill.replace(/\b(?!of\b)\w/g, letter => letter.toUpperCase());
 const noClassDetails = (): PcCatalogDetails => ({ options: new Map(), failed: new Set(), loading: false, refresh: () => {} });
 
+/** Play's rank marks (play/AbilitiesAndSkills): the mark beside a name, its word for a screen reader. */
+const RANK_MARKS: Record<PcRank, { mark: string; label: string } | null> = {
+  none: null,
+  half: { mark: "½", label: "Half proficiency" },
+  proficient: { mark: "●", label: "Proficient" },
+  expertise: { mark: "◆", label: "Expertise" },
+};
 
-function isActiveModifier(input?: PcModifierInput): boolean {
+function RankMark({ rank, decorative }: { rank: PcRank; decorative?: boolean }) {
+  const mark = RANK_MARKS[rank];
+  if (!mark) return <span className={styles.rankMark} aria-hidden="true" />;
+  return (
+    <span className={styles.rankMark} aria-hidden={decorative || undefined}>
+      <span aria-hidden="true">{mark.mark}</span>
+      <span className="visually-hidden">{mark.label}</span>
+    </span>
+  );
+}
+
+/** A typed value that adjusts or replaces a calculated total (Overrides), as opposed to a rank (Proficiencies). */
+function isManualModifier(input?: PcModifierInput): boolean {
   if (!input) return false;
-  return input.rank !== undefined || (input.adjustment ?? 0) !== 0 || input.totalOverride != null;
+  return (input.adjustment ?? 0) !== 0 || input.totalOverride != null;
+}
+
+/** One part of every skill's or save's input, so Proficiencies and Overrides each mark only their own changes. */
+function modifierParts(inputs: Partial<Record<string, PcModifierInput>>, part: "rank" | "manual") {
+  return Object.fromEntries(Object.entries<PcModifierInput | undefined>(inputs).flatMap(([key, input]): [string, unknown][] => {
+    if (part === "rank") return input?.rank === undefined ? [] : [[key, input.rank]];
+    return isManualModifier(input) ? [[key, [input?.adjustment ?? 0, input?.totalOverride ?? null]]] : [];
+  }));
 }
 
 /** A spell slot pool as the summary reads it: its level ("Pact L2") and its count ("2 slots"). */
@@ -290,14 +318,67 @@ function OriginPill({ label, pickLabel, clearLabel, origin, placeholder = "None 
   );
 }
 
-function ModifierRow({ label, abilityTag, input, disabled, onChange }: {
+/**
+ * A skill or save in Proficiencies: Play's mark and colour for its rank, and the rank itself. Not
+ * proficient is the unset rank (Half with Jack of All Trades), so a stored "none" reads the same.
+ */
+function ProficiencyRow({ label, abilityTag, input, rank, defaultRank, overridden, onChange }: {
   label: string;
   abilityTag?: string;
   input?: PcModifierInput;
+  /** The rank the sheet uses now. */
+  rank: PcRank;
+  /** The rank with nothing chosen. */
+  defaultRank: PcRank;
+  /** A typed total replaces this row's total in Overrides. */
+  overridden: boolean;
+  onChange: (input: PcModifierInput | undefined) => void;
+}) {
+  const chosen = input?.rank === "none" ? "" : input?.rank ?? "";
+  return (
+    <div className={styles.rankRow} role="group" aria-label={label} data-rank={rank}>
+      <RankMark rank={rank} />
+      <span className={styles.rowName}>
+        <span>{label}</span>
+        {abilityTag && <span className={styles.rowTag}>{abilityTag}</span>}
+        {overridden && <span className={styles.customWord}>Overridden</span>}
+      </span>
+      <select
+        className={styles.rankSelect}
+        aria-label="Proficiency"
+        value={chosen}
+        onChange={event => {
+          const next = normalizeModifierInput({ ...input, rank: (event.target.value || undefined) as PcRank | undefined });
+          if (!sameJson(next, input)) onChange(next);
+        }}
+      >
+        <option value="">{defaultRank === "half" ? "Half (Jack of All Trades)" : "Not proficient"}</option>
+        {defaultRank !== "half" && <option value="half">Half</option>}
+        <option value="proficient">Proficient</option>
+        <option value="expertise">Expertise</option>
+      </select>
+    </div>
+  );
+}
+
+/**
+ * A skill or save in Overrides: the calculated total, an adjustment added to it, and a typed total
+ * that replaces it (the override), with a way back to the calculated one.
+ */
+function ModifierRow({ label, abilityTag, input, stored, rank, calculated, disabled, onChange }: {
+  label: string;
+  abilityTag?: string;
+  input?: PcModifierInput;
+  /** The saved input, so "Use calculated" on an override that was never saved leaves the form clean. */
+  stored?: PcModifierInput;
+  rank: PcRank;
+  /** The total the sheet works out, adjustment included. */
+  calculated: number;
   disabled?: boolean;
   onChange: (input: PcModifierInput | undefined) => void;
 }) {
   const hasOverride = input?.totalOverride != null;
+  const adjusted = (input?.adjustment ?? 0) !== 0;
   const canonicalAdjustment = formatNumberValue(input?.adjustment ?? 0, "signed");
   const [adjustmentDraft, setAdjustmentDraft] = useState<{ forValue: string; text: string } | null>(null);
   const displayedAdjustment = adjustmentDraft?.forValue === canonicalAdjustment ? adjustmentDraft.text : canonicalAdjustment;
@@ -328,20 +409,20 @@ function ModifierRow({ label, abilityTag, input, disabled, onChange }: {
   };
 
   return (
-    <div className={styles.overrideRow} role="group" aria-label={label}>
+    <div className={styles.overrideRow} role="group" aria-label={label} data-rank={rank} data-custom={hasOverride || adjusted || undefined}>
       <div className={styles.overrideName}>
-        <span>{label}</span>
-        {abilityTag && <span className={styles.overrideTag}>{abilityTag}</span>}
+        {/* The rank's word belongs to Proficiencies; here the mark is only a visual cue. */}
+        <RankMark rank={rank} decorative />
+        <span className={styles.rowName}>
+          <span>{label}</span>
+          {abilityTag && <span className={styles.rowTag}>{abilityTag}</span>}
+          {(hasOverride || adjusted) && <span className={styles.customWord}>{hasOverride ? "Overridden" : "Adjusted"}</span>}
+        </span>
       </div>
-      <select
-        className={styles.compactSelect}
-        aria-label="Proficiency"
-        value={input?.rank ?? ""}
-        onChange={event => commit({ ...input, rank: (event.target.value || undefined) as PcRank | undefined })}
-      >
-        <option value="">Default</option>
-        {Object.entries(RANKS).map(([rank, name]) => <option key={rank} value={rank}>{name}</option>)}
-      </select>
+      <span className={styles.calculatedCell} data-replaced={hasOverride || undefined}>
+        <span className={styles.cellLabel}>Calculated</span>{" "}
+        <span className={styles.calculatedValue}>{formatSignedNumber(calculated)}</span>
+      </span>
       <NumberStepper
         className={styles.overrideStepper}
         format="signed"
@@ -362,13 +443,11 @@ function ModifierRow({ label, abilityTag, input, disabled, onChange }: {
               value={String(input.totalOverride ?? "")}
               onChange={event => commit({ ...input, totalOverride: event.target.value })}
             />
-            <Button size="sm" variant="ghost" onClick={() => commit({ ...input, totalOverride: null })}>Derive</Button>
+            <Button size="sm" variant="ghost" onClick={() => commit({ ...input, totalOverride: stored?.totalOverride === undefined ? undefined : null })}>Use calculated</Button>
           </>
         ) : (
-          <>
-            <span className={styles.derivedTag}>Derived total</span>
-            <Button size="sm" variant="ghost" onClick={() => commit({ ...input, totalOverride: 0 })}>Override total</Button>
-          </>
+          // The typed total starts at the calculated one, so overriding changes nothing until it is edited.
+          <Button size="sm" variant="ghost" onClick={() => commit({ ...input, totalOverride: calculated })}>Override total</Button>
         )}
       </div>
     </div>
@@ -393,7 +472,7 @@ function OverrideDisclosure({ title, nameHeader, activeCount, children }: {
       <div className={styles.overrideList}>
         <div className={styles.overrideHeader} aria-hidden="true">
           <span>{nameHeader}</span>
-          <span>Proficiency</span>
+          <span>Calculated</span>
           <span>Adjustment</span>
           <span>Total</span>
         </div>
@@ -403,15 +482,17 @@ function OverrideDisclosure({ title, nameHeader, activeCount, children }: {
   );
 }
 
-type SectionKey = "classes" | "advancement" | "adds" | "basics" | "senses" | "training" | "overrides";
-/** A section of Details as the Build view lists it under the track ("This adds" shows with Classes). */
-export type DetailsSectionKey = Exclude<SectionKey, "adds">;
+/** A section of Details as the Build view lists it in its rail. Advancement is part of Basics. */
+export type DetailsSectionKey = "basics" | "senses" | "proficiencies" | "overrides";
+/**
+ * Classes (with "This adds") shows only in the stand-alone editor, which tests render: in Build the
+ * stops take a class, and plan step 10 moves what is left of the section onto them.
+ */
+type SectionKey = DetailsSectionKey | "classes" | "adds";
 export const DETAILS_SECTIONS: readonly { key: DetailsSectionKey; title: string }[] = [
-  { key: "classes", title: "Classes" },
-  { key: "advancement", title: "Advancement" },
   { key: "basics", title: "Basics" },
   { key: "senses", title: "Senses and defenses" },
-  { key: "training", title: "Training and languages" },
+  { key: "proficiencies", title: "Proficiencies and languages" },
   { key: "overrides", title: "Overrides" },
 ];
 
@@ -667,14 +748,22 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
   const preview = calculatePcSheet(previewEntity, previewBuild, sheet.play, sheet.inventory.items);
   const slots = preview.pools.filter(pool => pool.kind === "slot" || pool.kind === "pact");
   const isMulticlass = fields.classes.length > 1;
-  const activeSkillOverrides = SKILLS.filter(key => isActiveModifier(fields.skills[key])).length;
-  const activeSaveOverrides = ABILITY_KEYS.filter(key => isActiveModifier(fields.saves[key])).length;
+  const activeSkillOverrides = SKILLS.filter(key => isManualModifier(fields.skills[key])).length;
+  const activeSaveOverrides = ABILITY_KEYS.filter(key => isManualModifier(fields.saves[key])).length;
+  const shown = details?.section ?? null;
+  // The sheet with no rank chosen and no typed Armor Class: each row's default rank, and the Armor
+  // Class a typed one replaces. Worked out only where a section shows them.
+  const unset = !details || shown === "basics" || shown === "proficiencies"
+    ? calculatePcSheet(previewEntity, {
+      ...previewBuild, skills: {}, saves: {}, armor: { ...previewBuild.armor, manual: null },
+    }, sheet.play, sheet.inventory.items)
+    : null;
 
   const save = async () => {
     if (saving.current || !context.capabilities.editBuild || !dirty || message?.failed || details?.saveLocked) return;
-    const unset = fields.classes.findIndex(entry => entry.hitDie === undefined);
-    if (unset >= 0) {
-      setIssues([{ path: `classes.${unset}.hitDie`, message: `Choose a Hit Die for ${fields.classes[unset].origin.name}.` }]);
+    const noHitDie = fields.classes.findIndex(entry => entry.hitDie === undefined);
+    if (noHitDie >= 0) {
+      setIssues([{ path: `classes.${noHitDie}.hitDie`, message: `Choose a Hit Die for ${fields.classes[noHitDie].origin.name}.` }]);
       return;
     }
     if (acquirePreview.loading || acquirePreview.invalid) {
@@ -811,6 +900,61 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
     </label>
   );
   const number = { type: "number", min: 0, step: 1 } as const;
+  /** Saves or skills in Proficiencies: a row per entry with its rank, under a sub-heading. */
+  const rankGroup = <K extends string>(
+    id: string,
+    heading: string,
+    rows: { key: K; label: string; tag?: string }[],
+    inputs: Partial<Record<K, PcModifierInput>>,
+    now: Record<K, PcCalculatedModifier>,
+    plain: Record<K, PcCalculatedModifier> | undefined,
+    write: (inputs: Partial<Record<K, PcModifierInput>>) => void,
+  ) => (
+    <section className={styles.subsection} aria-labelledby={`${fieldsId}-${id}`}>
+      <h4 id={`${fieldsId}-${id}`} className={styles.subheading}>{heading}</h4>
+      <div className={styles.rankGrid}>
+        {rows.map(({ key, label, tag }) => (
+          <ProficiencyRow
+            key={key}
+            label={label}
+            abilityTag={tag}
+            input={inputs[key]}
+            rank={now[key].rank}
+            defaultRank={plain?.[key].rank ?? "none"}
+            overridden={inputs[key]?.totalOverride != null}
+            onChange={input => write(updateModifierMap(inputs, key, input))}
+          />
+        ))}
+      </div>
+    </section>
+  );
+  // A typed Armor Class replaces the one worked out from armor: an override, shown beside that value.
+  const armorClassId = `${fieldsId}-armor-class`;
+  const armorClassTyped = effectiveFields.basics.armorClass.trim() !== "";
+  const armorClassField = (
+    <div
+      className={styles.field}
+      data-dirty={baseline.basics.armorClass.trim() !== effectiveFields.basics.armorClass.trim() || undefined}
+      data-custom={armorClassTyped || undefined}
+    >
+      <label htmlFor={armorClassId} className={styles.fieldLabel}>{BASICS.armorClass}</label>
+      <input
+        id={armorClassId}
+        className={styles.control}
+        {...number}
+        placeholder={unset ? `From armor (${unset.ac.total})` : "From armor"}
+        aria-describedby={armorClassTyped ? `${armorClassId}-note` : undefined}
+        value={fields.basics.armorClass}
+        onChange={event => edit({ basics: { ...fields.basics, armorClass: event.target.value } })}
+      />
+      {armorClassTyped && (
+        <span id={`${armorClassId}-note`} className={styles.fieldNote}>
+          <span className={styles.customWord}>Override</span>
+          {unset && <> · calculated {unset.ac.total}</>}
+        </span>
+      )}
+    </div>
+  );
 
   const discardPrompt = (
     <ConfirmPrompt
@@ -830,39 +974,30 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
   const differs = <K extends keyof BuildFields>(...keys: K[]) => keys.some(key => !sameJson(baseline[key], effectiveFields[key]));
   const basicsDiffer = (...keys: Basic[]) => keys.some(key => baseline.basics[key].trim() !== effectiveFields.basics[key].trim());
   const erred = (...names: string[]) => issues.some(({ path }) => names.some(name => new RegExp(`(^|\\.)${name}(\\.|$)`).test(path)));
+  // A skill's or save's rank is Proficiencies'; its adjustment and typed total are Overrides'.
+  const partsDiffer = (part: "rank" | "manual") => (["skills", "saves"] as const).some(key =>
+    !sameJson(modifierParts(baseline[key], part), modifierParts(effectiveFields[key], part)));
+  const rankErred = issues.some(({ path }) => /(^|\.)(skills|saves)\.[^.]+\.rank(\.|$)/.test(path));
+  const manualErred = issues.some(({ path }) => /(^|\.)(skills|saves)(\.|$)/.test(path) && !/\.rank(\.|$)/.test(path));
   const marks: Record<DetailsSectionKey, boolean> = {
-    classes: differs("classes", "startingClassId", "acquire") || erred("classes", "startingClassId", "acquire"),
-    advancement: differs("advancement", "progressionNotes") || erred("advancement", "progressionNotes"),
-    basics: basicsDiffer("name", "imageUrl", "size", "maxHp", "armorClass", ...SPEEDS) || erred("name", "imageUrl", "size", "hp", "speeds", "armor"),
+    basics: basicsDiffer("name", "imageUrl", "size", "maxHp", "armorClass", ...SPEEDS) || differs("advancement", "progressionNotes")
+      || erred("name", "imageUrl", "size", "hp", "speeds", "armor", "advancement", "progressionNotes"),
     senses: basicsDiffer("senses", ...DEFENSES, "conditionImmunities") || erred("senses", ...DEFENSES, "conditionImmunities"),
-    training: differs("training") || erred("training"),
-    overrides: differs("skills", "saves") || erred("skills", "saves"),
+    proficiencies: differs("training") || partsDiffer("rank") || erred("training") || rankErred,
+    overrides: partsDiffer("manual") || manualErred,
   };
   const marksKey = JSON.stringify(marks);
   const onMarksChange = details?.onMarksChange;
   useEffect(() => {
     onMarksChange?.(JSON.parse(marksKey) as Record<DetailsSectionKey, boolean>);
   }, [onMarksChange, marksKey]);
-  const shown = details?.section ?? null;
   const shownTitle = DETAILS_SECTIONS.find(entry => entry.key === shown)?.title;
   const noteId = (key: SectionKey) => `${fieldsId}-${key}-note`;
-  // In Details only the chosen section is drawn ("This adds" with Classes); its title is the heading,
-  // and its note is a hint line under it.
+  // In Details only the chosen section is drawn (Classes and "This adds" never are); its title is the
+  // heading, and its note is a hint line under it.
   const section = (key: SectionKey, title: string, children: ReactNode, note?: string) => {
     if (!details) {
       return <SheetSection title={title} aside={note && <span id={noteId(key)} className={styles.muted}>{note}</span>}>{children}</SheetSection>;
-    }
-    if (key === "adds") {
-      if (shown !== "classes") return null;
-      return (
-        <section className={styles.subsection} aria-labelledby={`${fieldsId}-adds`}>
-          <div className={styles.subheadingRow}>
-            <h4 id={`${fieldsId}-adds`} className={styles.subheading}>{title}</h4>
-            {note && <span id={noteId(key)} className={styles.subheadingNote}>{note}</span>}
-          </div>
-          {children}
-        </section>
-      );
     }
     if (key !== shown) return null;
     return (
@@ -950,7 +1085,6 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
               <span className={styles.detailsNote}>Details</span>
             </h3>
             {banners}
-            {shown === "classes" && summaryStrip}
           </div>
         ) : (
           <div className={styles.stickyHeader}>
@@ -1124,40 +1258,6 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
             )}
           </>), isMulticlass ? `${fields.classes.length} classes` : undefined)}
 
-          {section("advancement", "Advancement", (
-            <div className={styles.form}>
-              <fieldset className={`${styles.choiceGroup} ${styles.spanAll}`}>
-                <legend className={styles.fieldLabel}>Advancement method</legend>
-                <div className={styles.choices}>
-                  {(["milestone", "xp"] as const).map(method => (
-                    <label key={method} className={styles.choice}>
-                      <input
-                        type="radio"
-                        name={`${advancementId}-method`}
-                        value={method}
-                        checked={fields.advancement === method}
-                        onChange={() => edit({ advancement: method })}
-                      />
-                      {method === "milestone" ? "Milestones" : "XP"}
-                    </label>
-                  ))}
-                </div>
-              </fieldset>
-              <div className={`${styles.field} ${styles.spanAll}`}>
-                <label htmlFor={notesId} className={styles.fieldLabel}>Progression notes</label>
-                <textarea
-                  id={notesId}
-                  className={`${styles.control} ${styles.notes}`}
-                  rows={3}
-                  placeholder="Level-up plans, ASI notes, retraining reminders…"
-                  value={fields.progressionNotes ?? ""}
-                  maxLength={PC_LIMITS.text}
-                  onChange={event => edit({ progressionNotes: event.target.value || undefined })}
-                />
-              </div>
-            </div>
-          ))}
-
           {(acquireItems.length > 0 || lost.length > 0) && section("adds", "This adds", (
             <div className={styles.acquirePanel}>
               {lost.length > 0 && (
@@ -1205,14 +1305,48 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
                 ...number, min: 1, disabled: isBound(context),
                 title: isBound(context) ? "Change maximum HP on the encounter board." : undefined,
               })}
-              {basic("armorClass", { ...number, placeholder: "From armor" })}
+              {armorClassField}
             </div>
             <fieldset className={styles.subgroup}>
               <legend className={styles.subheading}>Speeds in feet</legend>
-              <div className={styles.form}>
+              <div className={`${styles.form} ${styles.speeds}`}>
                 {SPEEDS.map(mode => basic(mode, { ...number, placeholder: "—", "aria-label": `${BASICS[mode]} speed` }))}
               </div>
             </fieldset>
+            <section className={styles.subgroup} aria-labelledby={`${fieldsId}-advancement`}>
+              <h4 id={`${fieldsId}-advancement`} className={styles.subheading}>Advancement</h4>
+              <div className={styles.form}>
+                <fieldset className={styles.choiceGroup} aria-label="Advancement method">
+                  <legend className={styles.fieldLabel}>Method</legend>
+                  <div className={styles.choices}>
+                    {(["milestone", "xp"] as const).map(method => (
+                      <label key={method} className={styles.choice}>
+                        <input
+                          type="radio"
+                          name={`${advancementId}-method`}
+                          value={method}
+                          checked={fields.advancement === method}
+                          onChange={() => edit({ advancement: method })}
+                        />
+                        {method === "milestone" ? "Milestones" : "XP"}
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
+                <div className={`${styles.field} ${styles.span3}`} data-dirty={(baseline.progressionNotes ?? "") !== (effectiveFields.progressionNotes ?? "") || undefined}>
+                  <label htmlFor={notesId} className={styles.fieldLabel}>Progression notes</label>
+                  <textarea
+                    id={notesId}
+                    className={`${styles.control} ${styles.notes}`}
+                    rows={3}
+                    placeholder="Level-up plans, ASI notes, retraining reminders…"
+                    value={fields.progressionNotes ?? ""}
+                    maxLength={PC_LIMITS.text}
+                    onChange={event => edit({ progressionNotes: event.target.value || undefined })}
+                  />
+                </div>
+              </div>
+            </section>
           </>))}
 
           {section("senses", "Senses and defenses", (
@@ -1223,15 +1357,24 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
             </div>
           ), "Separate entries with commas.")}
 
-          {section("training", "Training and languages", (<>
-            {([["Proficiencies", ["armor", "weapons", "tools"]], ["Languages", ["languages"]]] as const).map(([heading, keys]) => (
-              <div key={heading} className={styles.subsection}>
-                <h4 className={styles.subheading}>{heading}</h4>
+          {section("proficiencies", "Proficiencies and languages", (<>
+            <p className={styles.rankLegend} aria-hidden="true">
+              <span className={styles.legendMark} data-rank="proficient">●</span> Proficient
+              {" · "}<span className={styles.legendMark} data-rank="expertise">◆</span> Expertise
+              {" · "}<span className={styles.legendMark} data-rank="half">½</span> Half
+            </p>
+            {rankGroup("saves", "Saving throws", ABILITY_KEYS.map(key => ({ key, label: `${ABILITIES[key]} save` })),
+              fields.saves, preview.saves, unset?.saves, saves => edit({ saves }))}
+            {rankGroup("skills", "Skills", SKILLS.map(key => ({ key, label: skillLabel(key), tag: PC_SKILL_ABILITIES[key].toUpperCase() })),
+              fields.skills, preview.skills, unset?.skills, skills => edit({ skills }))}
+            {([["Armor, weapons and tools", ["armor", "weapons", "tools"]], ["Languages", ["languages"]]] as const).map(([heading, keys]) => (
+              <section key={heading} className={styles.subsection} aria-labelledby={`${fieldsId}-${keys[0]}`}>
+                <h4 id={`${fieldsId}-${keys[0]}`} className={styles.subheading}>{heading}</h4>
                 <div className={styles.form}>
                   {keys.map(key => (
                     <TagInput
                       key={key}
-                      className={`${styles.tags} ${styles.span2}`}
+                      className={`${styles.tags} ${styles.span2}${key === "languages" ? ` ${styles.languageTags}` : ""}`}
                       label={TRAINING[key]}
                       items={fields.training[key]}
                       placeholder={TRAINING_PLACEHOLDERS[key]}
@@ -1240,9 +1383,9 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
                     />
                   ))}
                 </div>
-              </div>
+              </section>
             ))}
-          </>))}
+          </>), "Ranks and lists the character has. Choose a rank, or type an entry and press Enter.")}
 
           {section("overrides", "Overrides", (
             <div className={styles.overridesStack}>
@@ -1250,9 +1393,12 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
                 {SKILLS.map(key => (
                   <ModifierRow
                     key={key}
-                    label={capitalize(key)}
+                    label={skillLabel(key)}
                     abilityTag={PC_SKILL_ABILITIES[key].toUpperCase()}
                     input={fields.skills[key]}
+                    stored={baseline.skills[key]}
+                    rank={preview.skills[key].rank}
+                    calculated={preview.skills[key].derived}
                     disabled={pending}
                     onChange={input => edit({ skills: updateModifierMap(fields.skills, key, input) })}
                   />
@@ -1265,13 +1411,16 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
                     key={key}
                     label={`${ABILITIES[key]} save`}
                     input={fields.saves[key]}
+                    stored={baseline.saves[key]}
+                    rank={preview.saves[key].rank}
+                    calculated={preview.saves[key].derived}
                     disabled={pending}
                     onChange={input => edit({ saves: updateModifierMap(fields.saves, key, input) })}
                   />
                 ))}
               </OverrideDisclosure>
             </div>
-          ))}
+          ), "For homebrew, a ruling, or anything the builder does not model. An adjustment adds to the calculated total; an override replaces it.")}
         </fieldset>
         {details && (
           <div className={styles.detailsFoot}>
