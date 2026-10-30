@@ -98,7 +98,7 @@ describe("Choosing a PC catalog option", () => {
     },
   );
 
-  test("the anchored picker focuses search, previews a highlighted background, and selects with Enter", async () => {
+  test("the anchored picker focuses search, previews a highlighted background, opens it with Enter and selects with Enter again", async () => {
     const user = userEvent.setup();
     const { onPick } = renderPicker({ kind: "background" });
     const trigger = screen.getByRole("button", { name: "Open picker" });
@@ -115,10 +115,39 @@ describe("Choosing a PC catalog option", () => {
     expect(palette().queryByRole("button", { name: /^(Copy|Edit|Hide)/ })).not.toBeInTheDocument();
     expect(onPick).not.toHaveBeenCalled();
 
+    // Enter on the row opens its detail (in place of the list when the picker is narrow); Enter again picks.
+    await user.keyboard("{Enter}");
+    expect(palette().getByRole("button", { name: "Back to results" })).toBeInTheDocument();
+    expect(onPick).not.toHaveBeenCalled();
     await user.keyboard("{Enter}");
     expect(onPick).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: CATALOG_IDS.acolyte, choices: expect.any(Array) }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     await waitFor(() => expect(trigger).toHaveFocus());
+  });
+
+  test("See also opens a linked option in the same detail; Escape goes back to it, then to the list, then closes", async () => {
+    const user = userEvent.setup();
+    const { onPick } = renderPicker({ kind: "background" });
+    await user.click(screen.getByRole("button", { name: "Open picker" }));
+    await waitFor(() => expect(search()).toHaveFocus());
+    await user.keyboard("{ArrowDown}{Enter}");
+    const references = within(palette().getByRole("region", { name: "References" }));
+    await user.click(references.getByRole("button", { name: "Magic Initiate (Cleric)" }));
+
+    expect(await palette().findByRole("article", { name: "Magic Initiate (Cleric)" })).toHaveTextContent("two cantrips");
+    // A linked option is read, not picked: the way back has focus.
+    expect(palette().queryByRole("button", { name: /^Select/ })).not.toBeInTheDocument();
+    expect(palette().getByRole("button", { name: "Back to Acolyte" })).toHaveFocus();
+
+    await user.keyboard("{Escape}");
+    expect(await palette().findByRole("article", { name: "Acolyte" })).toBeVisible();
+    expect(palette().getByRole("button", { name: "Select Acolyte" })).toBeEnabled();
+    await user.keyboard("{Escape}");
+    expect(palette().queryByRole("button", { name: "Back to results" })).not.toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Pick an option" })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Pick an option" })).not.toBeInTheDocument();
+    expect(onPick).not.toHaveBeenCalled();
   });
 
   test("Escape closes the nested picker without choosing or dismissing the build dialog", async () => {
@@ -172,7 +201,8 @@ describe("Choosing a PC catalog option", () => {
     expect(palette().getByRole("option", { name: /^Acolyte\b/ })).toHaveAttribute("aria-selected", "true");
     expect(palette().getByRole("region", { name: "Option preview" })).toHaveTextContent("Loading option…");
 
-    await user.keyboard("{Enter}");
+    // The first Enter opens the detail, the second asks to pick it.
+    await user.keyboard("{Enter}{Enter}");
     expect(onPick).not.toHaveBeenCalled();
 
     act(() => deferredCatalog.releaseDetail(CATALOG_IDS.acolyte));
@@ -195,7 +225,7 @@ describe("Choosing a PC catalog option", () => {
     expect(palette().getByRole("option", { name: /^Fighter\b/ })).toHaveAttribute("aria-selected", "true");
     expect(palette().getByRole("region", { name: "Option preview" })).toHaveTextContent("Loading option…");
 
-    await user.keyboard("{Enter}");
+    await user.keyboard("{Enter}{Enter}");
     expect(onPick).not.toHaveBeenCalled();
 
     await user.keyboard("{ArrowDown}");

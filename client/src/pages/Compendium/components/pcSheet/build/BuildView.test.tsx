@@ -92,15 +92,14 @@ describe("the Level stop takes a level as the dialog did", () => {
     const stop = await openStop(user);
 
     const plan = within(stop.getByRole("region", { name: "What Runeguard adds" }));
-    expect(plan.getByRole("checkbox", { name: /Runic Surge/ })).toBeChecked();
-    // Held lines read as held, fold away under "Already has" and cannot be sent again.
-    const held = plan.getByText("Already has (8)").closest("details");
-    expect(held).not.toHaveAttribute("open");
-    expect(plan.getByRole("checkbox", { name: /Rune Ward/ }).closest("details")).toBe(held);
-    expect(plan.getByRole("checkbox", { name: /Runic Surge/ }).closest("details")).toBeNull();
-    expect(plan.getByRole("checkbox", { name: /Rune Ward/ })).toBeDisabled();
-    expect(plan.getByRole("checkbox", { name: /Rune Charges/ })).toBeDisabled();
-    expect(plan.getByRole("checkbox", { name: /Hit Die d12/ })).toBeDisabled();
+    // Only what level 4 adds: Runic Surge, taken without a tick box. What Tamsin holds is not drawn.
+    expect(plan.getByText("Runic Surge")).toBeVisible();
+    expect(plan.queryByRole("checkbox")).not.toBeInTheDocument();
+    for (const held of [/Rune Ward/, /Rune Charges/, /Hit Die d12/, /Already has/, /earlier level/]) {
+      expect(plan.queryByText(held)).not.toBeInTheDocument();
+    }
+    // The row names what the level adds, not every option the character holds.
+    expect(stop.getByRole("button", { name: "This adds" })).toHaveAccessibleDescription("Done Runic Surge");
     await focusOn(user, stop, "Hit points");
     expect(stop.getByText(/Maximum HP 7 → 15/)).toBeVisible();
 
@@ -147,6 +146,7 @@ describe("the Level stop takes a level as the dialog did", () => {
     const user = userEvent.setup();
     const { recorder } = renderBuild();
     const stop = await openStop(user);
+    await user.click(stop.getByRole("button", { name: "Leave something out…" }));
     await user.click(stop.getByRole("checkbox", { name: /Runic Surge/ }));
     await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
@@ -174,6 +174,7 @@ describe("the Level stop takes a level as the dialog did", () => {
     await user.click(stop.getByRole("radio", { name: "Roll" }));
     await user.type(stop.getByRole("spinbutton", { name: "Hit points rolled on a d12" }), "11");
     await focusOn(user, stop, "This adds");
+    await user.click(stop.getByRole("button", { name: "Leave something out…" }));
     await user.click(stop.getByRole("checkbox", { name: /Runic Surge/ }));
     await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
 
@@ -194,8 +195,9 @@ describe("the Level stop takes a level as the dialog did", () => {
     const user = userEvent.setup();
     const { recorder } = renderBuild();
     const stop = await openStop(user);
-    await user.click(stop.getByRole("button", { name: "Add a class…" }));
-    const picker = within(await stop.findByRole("region", { name: "Add a class" }));
+    expect(stop.queryByRole("button", { name: /Add a class/ })).not.toBeInTheDocument();
+    await user.click(stop.getByRole("button", { name: "Change class…" }));
+    const picker = within(await stop.findByRole("region", { name: "Take this level in another class" }));
     await user.type(picker.getByRole("combobox", { name: "Search options" }), "Gloomblade");
     await user.click(picker.getByRole("button", { name: "Custom: “Gloomblade”" }));
 
@@ -207,6 +209,26 @@ describe("the Level stop takes a level as the dialog did", () => {
     expect(build.levels).toEqual([{ level: 4, classId: build.classes[1].id, hp: { method: "average", value: 11 } }]);
     // d20 average 11 + CON 1.
     expect(entity).toEqual({ hp: 19 });
+  });
+
+  test("another class taken for the level replaces Runeguard 3 → 4 and can be undone", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderBuild();
+    const stop = await openStop(user);
+    const classRow = stop.getByRole("button", { name: "Class for level 4" });
+    expect(classRow).toHaveAccessibleDescription("Done Runeguard 3 → 4");
+    await user.click(stop.getByRole("button", { name: "Change class…" }));
+    const picker = within(await stop.findByRole("region", { name: "Take this level in another class" }));
+    await user.type(picker.getByRole("combobox", { name: "Search options" }), "Gloomblade");
+    await user.click(picker.getByRole("button", { name: "Custom: “Gloomblade”" }));
+    expect(classRow).toHaveAccessibleDescription("Done Gloomblade 1 (new class)");
+
+    await user.click(stop.getByRole("button", { name: "Undo new class" }));
+    expect(classRow).toHaveAccessibleDescription("Done Runeguard 3 → 4");
+    expect(stop.getByRole("radio", { name: "Runeguard 3 → 4" })).toBeChecked();
+    await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].build.classes).toMatchObject([{ id: RUNE_IDS.classId, level: 4 }]);
   });
 
   test("after a save whose answer was lost, levelling again needs a confirmation", async () => {
@@ -316,6 +338,35 @@ describe("the subclass decision", () => {
     await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
     expect(recorder.saves[0].build.classes[0].subclass).toBeUndefined();
+  });
+
+  test("undoing another class gives back the subclass answers as they were: a choice, then a skip", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderBuild({}, withSubclass());
+    const stop = await openStop(user);
+    const takeGloomblade = async () => {
+      await focusOn(user, stop, "Class for level 4");
+      await user.click(stop.getByRole("button", { name: "Change class…" }));
+      const picker = within(await stop.findByRole("region", { name: "Take this level in another class" }));
+      await user.type(picker.getByRole("combobox", { name: "Search options" }), "Gloomblade");
+      await user.click(picker.getByRole("button", { name: "Custom: “Gloomblade”" }));
+      await user.click(stop.getByRole("button", { name: "Undo new class" }));
+    };
+
+    await stop.findByRole("listitem", { name: /^Subclass/ });
+    await user.click(subclassRow(stop).getByRole("button", { name: "Skip for now" }));
+    await takeGloomblade();
+    expect(subclassRow(stop).getByText("Skipped for now")).toBeVisible();
+
+    await user.click(subclassRow(stop).getByRole("button", { name: "Choose…" }));
+    const picker = within(await stop.findByRole("region", { name: "Choose Runeguard subclass" }));
+    await user.click(await picker.findByRole("option", { name: /^Stonebound\b/ }));
+    await user.click(await picker.findByRole("button", { name: "Select Stonebound" }));
+    await takeGloomblade();
+    expect(subclassRow(stop).getByText("Stonebound")).toBeVisible();
+    await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].build.classes[0].subclass).toMatchObject({ name: "Stonebound" });
   });
 });
 

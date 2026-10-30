@@ -31,6 +31,7 @@ import { EMPTY_OPTION_FILTERS, OptionFilters, activeOptionFilterCount, type Opti
 import { formatOptionMeta, sanitizeQueryForKind } from "./optionKindConfig.js";
 import browserStyles from "../../browser/Browser.module.css";
 import styles from "./FeaturesTab.module.css";
+import previewStyles from "./OptionPreview.module.css";
 
 const PAGE_SIZE = 25;
 export { PARENT_FILTER_KINDS } from "./OptionFilters.js";
@@ -110,24 +111,60 @@ function choiceSummary(choice: PcCatalogChoice): string {
 const sectionSource = ({ title, text }: PcCatalogSection) =>
   title ? `**${title}.**${/^\s*(?:- |\||\*\*)/.test(text) ? "\n\n" : " "}${text}` : text;
 
-/** An option's detail: text, prerequisites as guidance, choices and references. Never changes anything. */
+/** The facts a player compares options by, read from the option's rules: a class's Hit Die, saves and so on. */
+function keyFacts({ metadata }: PcCatalogOptionDetail): { label: string; value: string }[] {
+  const upper = (values: readonly string[]) => values.map(value => value.toUpperCase()).join(", ");
+  const facts: { label: string; value: string }[] = [];
+  if (metadata.hitDie) facts.push({ label: "Hit Die", value: `${metadata.hitDie.count === 1 ? "" : metadata.hitDie.count}d${metadata.hitDie.faces}` });
+  if (metadata.primaryAbilities?.length) facts.push({ label: "Primary ability", value: upper(metadata.primaryAbilities) });
+  if (metadata.savingThrows?.length) facts.push({ label: "Saving throws", value: upper(metadata.savingThrows) });
+  const casting = metadata.spellcasting?.progression === "none" ? undefined : metadata.spellcasting?.ability ?? metadata.spellcastingAbility;
+  if (casting) facts.push({ label: "Spellcasting", value: casting.toUpperCase() });
+  if (metadata.subclassEntryLevel !== undefined) facts.push({ label: "Subclass", value: `Level ${metadata.subclassEntryLevel}` });
+  if (metadata.sizes?.length) facts.push({ label: "Size", value: metadata.sizes.join(" or ") });
+  const speeds = Object.entries(metadata.speeds ?? {});
+  if (speeds.length > 0) facts.push({ label: "Speed", value: speeds.map(([mode, feet]) => `${mode === "walk" ? "" : `${mode} `}${feet} ft.`).join(", ") });
+  return facts;
+}
+
+/**
+ * An option's detail: its key facts first, then the text, prerequisites as guidance, choices and the
+ * options it links to. Never changes anything. "See also" is one entry per linked option; with
+ * `onOpenReference` each opens that option in the same place.
+ */
 export function OptionPreview({ detail, fixedKind, onOpenReference }: {
   detail: PcCatalogOptionDetail;
   fixedKind?: PcCatalogKind | "";
-  onOpenReference?: (id: number) => void;
+  onOpenReference?: (reference: PcCatalogOptionDetail["references"][number]["option"]) => void;
 }) {
   const headingId = useId();
+  const facts = keyFacts(detail);
+  const references = [...detail.references].sort((a, b) => (a.level ?? 0) - (b.level ?? 0));
   return (
-    <article className={styles.detail} aria-labelledby={headingId}>
+    <article className={`${styles.detail} ${previewStyles.preview}`} aria-labelledby={headingId}>
       <header className={styles.detailHeader}>
         <h4 id={headingId} className={styles.detailName}>{detail.name}</h4>
         <span className={styles.muted}>{formatOptionMeta(detail, fixedKind)}{detail.page !== undefined ? `, page ${detail.page}` : ""}</span>
       </header>
+      {facts.length > 0 && (
+        <dl className={previewStyles.facts} aria-label="Key facts">
+          {facts.map(fact => (
+            <div key={fact.label} className={previewStyles.fact}>
+              <dt>{fact.label}</dt>
+              <dd>{fact.value}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
       <ProvenanceNote origin={detail.origin} source={detail.source} />
       {detail.prerequisiteText && <p className={styles.guidance}>Prerequisite (guidance, not enforced): <LinkedText text={detail.prerequisiteText} /></p>}
-      {detail.sections.map((section, index) => (
-        <LinkedText key={index} block text={sectionSource(section)} />
-      ))}
+      {detail.sections.length > 0 && (
+        <div className={previewStyles.body}>
+          {detail.sections.map((section, index) => (
+            <LinkedText key={index} block text={sectionSource(section)} />
+          ))}
+        </div>
+      )}
       {detail.choices.length > 0 && (
         <section aria-label="Choices">
           <h5 className={styles.subheading}>Choices</h5>
@@ -138,18 +175,18 @@ export function OptionPreview({ detail, fixedKind, onOpenReference }: {
           </ul>
         </section>
       )}
-      {detail.references.length > 0 && (
+      {references.length > 0 && (
         <section aria-label="References">
           <h5 className={styles.subheading}>See also</h5>
-          <ul className={styles.inlineList}>
-            {detail.references.map(reference => (
-              <li key={`${reference.relation}-${reference.option.id}`}>
+          <ul className={previewStyles.references}>
+            {references.map(reference => (
+              <li key={`${reference.relation}-${reference.option.id}`} className={previewStyles.reference}>
                 {onOpenReference ? (
-                  <button type="button" className={styles.linkButton} onClick={() => onOpenReference(reference.option.id)}>
+                  <button type="button" className={previewStyles.referenceButton} onClick={() => onOpenReference(reference.option)}>
                     {reference.option.name}
                   </button>
-                ) : reference.option.name}
-                {reference.level !== undefined && <span className={styles.muted}> (level {reference.level})</span>}
+                ) : <span className={previewStyles.referenceName}>{reference.option.name}</span>}
+                {reference.level !== undefined && <span className={previewStyles.referenceLevel}>Level {reference.level}</span>}
               </li>
             ))}
           </ul>
@@ -340,7 +377,7 @@ function DetailPane({ catalog, id, row, fixedKind, pane, setPane, onOpen, onEdit
   const hidden = row?.placement?.hidden ?? detail.placement?.hidden ?? false;
   return (
     <div className={styles.detailWrap}>
-      <OptionPreview detail={detail} fixedKind={fixedKind} onOpenReference={onOpen} />
+      <OptionPreview detail={detail} fixedKind={fixedKind} onOpenReference={reference => onOpen(reference.id)} />
       <div className={styles.actions}>
         {onPick ? (
           <Button variant="primary" onClick={() => onPick(detail)}>{pickLabel} {detail.name}</Button>

@@ -69,7 +69,7 @@ describe("a character without a class takes Level 1 in Build", () => {
 
     expect(stop.getByRole("radio", { name: "Runeguard 1" })).toBeChecked();
     await focusOn(user, stop, "This adds");
-    expect(within(stop.getByRole("region", { name: "What Runeguard adds" })).getByRole("checkbox", { name: /Rune Sight/ })).toBeChecked();
+    expect(within(stop.getByRole("region", { name: "What Runeguard adds" })).getByText("Rune Sight")).toBeVisible();
     await focusOn(user, stop, "Hit points");
     // The stored maximum is the creation default, so the class maximum is preselected: d12 + 2, not 10 + 14.
     expect(stop.getByRole("radio", { name: "Class maximum (14)" })).toBeChecked();

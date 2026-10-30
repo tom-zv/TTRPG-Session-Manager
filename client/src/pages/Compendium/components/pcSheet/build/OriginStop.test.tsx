@@ -129,7 +129,11 @@ describe("Confirm Origin is one build save", () => {
     expect(decision(stop, "Ability scores").getByLabelText("Intelligence final 17")).toBeVisible();
     await focusOn(user, stop, "Background");
     const ticked = within(await stop.findByRole("region", { name: "What Acolyte adds" }));
-    expect(await ticked.findByRole("checkbox", { name: /INT \+2/ })).toBeChecked();
+    // Both are taken, so they read as a plain list until something is left out.
+    expect(await ticked.findByText(/INT \+2/)).toBeVisible();
+    expect(ticked.queryByRole("checkbox")).not.toBeInTheDocument();
+    await user.click(ticked.getByRole("button", { name: "Leave something out…" }));
+    expect(ticked.getByRole("checkbox", { name: /INT \+2/ })).toBeChecked();
     expect(ticked.getByRole("checkbox", { name: /WIS \+1/ })).toBeChecked();
 
     await user.click(ticked.getByRole("checkbox", { name: /INT \+2/ }));

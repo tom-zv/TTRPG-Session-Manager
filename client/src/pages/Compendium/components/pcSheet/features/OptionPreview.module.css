@@ -1,0 +1,91 @@
+/* An option's detail (OptionPreview), in the Features library and in the option pickers. */
+.preview {
+  gap: var(--spacing-sm);
+}
+
+/* The key facts: a compact grid of label over value, like the sheet header's vitals. */
+.facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 8rem), 1fr));
+  gap: var(--spacing-xs) var(--spacing-md);
+  margin: 0;
+}
+
+.fact {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.fact dt {
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+}
+
+.fact dd {
+  margin: 0;
+  font-weight: var(--fw-semibold);
+  overflow-wrap: anywhere;
+}
+
+/* The description: a readable measure and line height. */
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+  max-width: 70ch;
+  line-height: var(--lh-base);
+}
+
+/* See also: one linked option per line, its level beside it. */
+.references {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.reference {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+  min-height: var(--control-h-sm);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.reference:last-child {
+  border-bottom: 0;
+}
+
+.referenceButton,
+.referenceName {
+  min-width: 0;
+  padding-block: var(--spacing-xs);
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.referenceButton {
+  color: var(--accent-text);
+  cursor: pointer;
+}
+
+.referenceButton:hover {
+  text-decoration: underline;
+}
+
+.referenceLevel {
+  flex: none;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (pointer: coarse) {
+  .reference {
+    min-height: var(--control-h-lg);
+    align-items: center;
+  }
+}

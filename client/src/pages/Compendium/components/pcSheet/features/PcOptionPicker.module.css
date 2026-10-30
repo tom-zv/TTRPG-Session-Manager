@@ -12,37 +12,56 @@
   backdrop-filter: none;
 }
 
+/* The picker measures itself: list and detail sit side by side only when it is wide enough. */
 .picker {
   display: grid;
   gap: var(--spacing-sm);
+  min-width: 0;
   font-size: var(--fs-sm);
+  container: pc-picker / inline-size;
 }
 
-.edition {
+/* Search, edition and source in one quiet line; each control is named by a hidden label. */
+.toolbar {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
-  color: var(--text-secondary);
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-xs) var(--spacing-sm);
+}
+
+.search {
+  display: flex;
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
+.search input {
+  flex: 1;
+  min-width: 0;
+}
+
+.source {
+  flex: 0 1 8rem;
+  min-width: 5rem;
 }
 
 .segmented {
   display: flex;
   flex-wrap: wrap;
-  align-self: flex-start;
   gap: 2px;
   max-width: 100%;
   padding: 2px;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   background: var(--bg-secondary);
 }
 
 .segment {
-  min-height: var(--control-h-sm);
-  padding: 0 var(--spacing-md);
+  min-height: calc(var(--control-h-sm) - 4px);
+  padding: 0 var(--spacing-sm);
   border-radius: var(--radius-sm);
   color: var(--text-secondary);
-  font-size: var(--fs-sm);
+  font-size: var(--fs-xs);
   font-weight: var(--fw-medium);
 }
 
@@ -56,45 +75,137 @@
   color: var(--accent-text);
 }
 
+/*
+ * Narrow: the list, or the open detail in its place (with Back). Wide: both, side by side, the
+ * highlighted row's detail always in view.
+ */
 .results {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-items: start;
   gap: var(--spacing-md);
 }
 
+.results[data-open] .matches,
+.results:not([data-open]) .preview {
+  display: none;
+}
+
+@container pc-picker (width >= 40rem) {
+  .results {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  }
+
+  .results[data-open] .matches,
+  .results:not([data-open]) .preview {
+    display: flex;
+  }
+
+  .backToList {
+    display: none;
+  }
+}
+
 .matches,
 .preview {
-  flex: 1 1 13rem;
+  display: flex;
+  flex-direction: column;
   min-width: 0;
-  max-height: min(20rem, 48dvh);
+  max-height: min(28rem, 60dvh);
   overflow: auto;
 }
 
 .matches {
+  gap: var(--spacing-xs);
   padding: 2px;
 }
 
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A result: its name, and one line with its source, edition and what sets it apart. */
 .result {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: var(--spacing-xs) var(--spacing-sm);
+  border-inline-start: 2px solid transparent;
+  border-radius: var(--radius-sm);
   cursor: pointer;
 }
 
+.result:hover {
+  background: var(--bg-hover);
+}
+
 .result[aria-selected="true"] {
-  border-color: var(--selected-border);
+  border-inline-start-color: var(--selected-border);
   background: var(--selected-bg);
 }
 
+.resultName {
+  font-weight: var(--fw-semibold);
+  overflow-wrap: anywhere;
+}
+
+.resultMeta,
+.status {
+  margin: 0;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.status {
+  white-space: normal;
+}
+
+.custom {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-xs) var(--spacing-sm);
+  padding: var(--spacing-xs) var(--spacing-sm) 0;
+}
+
+/* The detail: a recessed tile whose head (Back, Select) stays in view while its text scrolls. */
 .preview {
-  display: grid;
-  justify-items: start;
-  gap: var(--spacing-md);
-  padding: var(--spacing-sm);
+  gap: var(--spacing-sm);
+  padding: 0 var(--spacing-sm) var(--spacing-sm);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--bg-tertiary) 45%, var(--bg-secondary));
 }
 
-/* In place, in the Build view's workspace: the results take the room the tile has. */
+.previewHead {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-xs) var(--spacing-sm);
+  padding-block: var(--spacing-sm) var(--spacing-xs);
+  background: inherit;
+}
+
+.previewHead:empty {
+  display: none;
+}
+
+.select {
+  margin-inline-start: auto;
+}
+
+/* In place, in the Build view's workspace. */
 .inline {
   display: grid;
   gap: var(--spacing-sm);
@@ -114,13 +225,7 @@
   font-weight: var(--fw-semibold);
 }
 
-.inline .matches,
-.inline .preview {
-  max-height: none;
-  overflow: visible;
-}
-
-/* Touch (X24): Custom…, Select, the edition buttons, the fields, the result rows and the close button. */
+/* Touch (X24): the search line, Custom, Select, Back, the result rows and the close button. */
 @media (pointer: coarse) {
   .dialog :global(.close-button) {
     min-width: var(--control-h-lg);
@@ -132,10 +237,8 @@
   .result {
     min-height: var(--control-h-lg);
   }
-}
-.custom {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--spacing-xs) var(--spacing-sm);
+
+  .result {
+    justify-content: center;
+  }
 }

@@ -52,23 +52,47 @@
   color: var(--text-secondary);
   font-size: var(--fs-sm);
 }
+/* What the hit points come to: read, not a hint, so in the text colour. */
+.result {
+  margin: 0;
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+}
+/* Another class for this level: secondary to the character's own classes above it. */
+.multiclass {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-xs) var(--spacing-sm);
+  padding-top: var(--spacing-xs);
+  border-top: 1px solid var(--border-subtle);
+}
+/* Alerts under the rows: a tinted line with a coloured edge, the same size as the rows' text. */
 .warning {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--spacing-sm);
-  padding: var(--spacing-sm) var(--spacing-md);
-  border-radius: var(--radius-md);
-  background: rgba(var(--warning-rgb), 0.12);
+  gap: var(--spacing-xs) var(--spacing-sm);
+  padding: var(--spacing-xs) var(--spacing-sm);
+  border-inline-start: 3px solid var(--warning);
+  border-radius: var(--radius-sm);
+  background: rgba(var(--warning-rgb), 0.08);
+  font-size: var(--fs-sm);
 }
 .warning p {
   margin: 0;
 }
 .error {
   margin: 0;
+  padding: var(--spacing-xs) var(--spacing-sm);
+  border-inline-start: 3px solid var(--danger);
+  border-radius: var(--radius-sm);
+  background: rgba(var(--danger-rgb), 0.08);
   color: var(--danger-text);
   font-size: var(--fs-sm);
+  list-style-position: inside;
 }
+
 .decisions {
   display: flex;
   flex-direction: column;
@@ -85,8 +109,36 @@
   gap: var(--spacing-xs) var(--spacing-md);
   min-height: var(--control-h-sm);
 }
+.decision + .decision {
+  border-top: 1px solid var(--border-subtle);
+}
 .decision > :first-child {
   flex: 1 1 12rem;
+}
+.choiceName {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--spacing-sm);
+  min-width: 0;
+}
+.choiceSource {
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+}
+/* A choice's state, as a word in its colour. */
+.state {
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-medium);
+}
+.state[data-tone="done"] {
+  color: var(--success);
+}
+.state[data-tone="waiting"] {
+  color: var(--warning);
+}
+.state[data-tone="error"] {
+  color: var(--danger-text);
 }
 @media (pointer: coarse) {
   .choice,

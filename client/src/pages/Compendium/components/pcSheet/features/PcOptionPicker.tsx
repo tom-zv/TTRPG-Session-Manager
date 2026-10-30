@@ -1,7 +1,9 @@
 import {
   useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type RefObject,
 } from "react";
-import { PC_CATALOG_KINDS, type PcCatalogEdition, type PcCatalogKind, type PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
+import {
+  PC_CATALOG_KINDS, type PcCatalogEdition, type PcCatalogKind, type PcCatalogOptionDetail, type PcCatalogOptionIdentity,
+} from "shared/DTO/pcCatalog/types.js";
 import { Button } from "src/components/Button/Button.js";
 import Dialog from "src/components/Dialog/Dialog.js";
 import { usePcCatalogAdapter, type PcCatalogAdapter } from "../catalogAdapter.js";
@@ -150,6 +152,12 @@ function FloatingPicker({
   );
 }
 
+/**
+ * Search, results and the chosen result's detail. The detail sits beside the list when the picker is
+ * wide enough (a container query) and replaces it otherwise, with Back. Keyboard, from the search
+ * field: arrows move in the list, Enter on a row opens its detail and Enter again picks it, Escape goes
+ * back (from a linked option, then from the detail) and only then leaves the picker.
+ */
 function PickerContent({ catalog, filter, searchRef, onPick, pickLabel, onCustom }: {
   catalog: PcCatalogAdapter;
   filter: PcOptionFilter;
@@ -169,7 +177,15 @@ function PickerContent({ catalog, filter, searchRef, onPick, pickLabel, onCustom
   const [parent, setParent] = useState<PcCatalogOptionDetail["parent"]>();
   const [offset, setOffset] = useState(0);
   const [activeId, setActiveId] = useState<number | null>(null);
+  /** The detail is open: beside the list it is marked so; in place of the list it replaces it. */
+  const [open, setOpen] = useState(false);
+  /** Options opened from "See also", the last one shown; Back returns along them. */
+  const [trail, setTrail] = useState<PcCatalogOptionIdentity[]>([]);
   const pendingPick = useRef<number | null>(null);
+  const pickerRef = useRef<HTMLDivElement>(null);
+  const detailRef = useRef<HTMLDivElement>(null);
+  const backRef = useRef<HTMLButtonElement>(null);
+  const focusBack = useRef(false);
   const activeKind = filter.kind ?? (kind || undefined);
   const visibleFilters = visibleFiltersForKind(activeKind);
   const query = sanitizeQueryForKind({
@@ -190,13 +206,27 @@ function PickerContent({ catalog, filter, searchRef, onPick, pickLabel, onCustom
   const rows = page.status === "ready" ? page.data?.rows ?? [] : [];
   const activeIndex = rows.findIndex(row => row.id === activeId);
   const active = rows[activeIndex];
-  const detail = catalog.useDetail(active?.id ?? null);
-  const selected = detail.status === "ready" && detail.data?.id === active?.id ? detail.data : undefined;
+  const linked = trail.at(-1);
+  const shownId = linked?.id ?? active?.id ?? null;
+  const detail = catalog.useDetail(shownId);
+  const shown = detail.status === "ready" && detail.data?.id === shownId ? detail.data : undefined;
+  // Only the row's own option can be picked; a linked one is read, then left with Back.
+  const selected = linked === undefined ? shown : undefined;
   const rowId = active ? `${listId}-${active.id}` : undefined;
 
   useEffect(() => {
     if (rowId) document.getElementById(rowId)?.scrollIntoView({ block: "nearest" });
   }, [rowId]);
+
+  useEffect(() => {
+    if (open) detailRef.current?.scrollIntoView({ block: "nearest" });
+  }, [open, shownId]);
+
+  useEffect(() => {
+    if (!focusBack.current) return;
+    focusBack.current = false;
+    backRef.current?.focus();
+  });
 
   useEffect(() => {
     if (selected && pendingPick.current === selected.id) {
@@ -207,12 +237,35 @@ function PickerContent({ catalog, filter, searchRef, onPick, pickLabel, onCustom
     }
   }, [detail.status, selected, onPick]);
 
+  /** Back one step: from a linked option to the one before it, else from the detail to the list. */
+  const back = () => {
+    if (trail.length > 0) setTrail(trail.slice(0, -1));
+    else setOpen(false);
+    searchRef.current?.focus({ preventScroll: true });
+  };
+  // Escape steps back before it reaches the picker's host (the stop's workspace or the dialog), which
+  // closes the picker: a listener here runs before theirs.
+  useEffect(() => {
+    const picker = pickerRef.current;
+    if (!picker || (!open && trail.length === 0)) return;
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape" || event.isComposing) return;
+      event.preventDefault();
+      event.stopPropagation();
+      back();
+    };
+    picker.addEventListener("keydown", onKeyDown);
+    return () => picker.removeEventListener("keydown", onKeyDown);
+  });
+
   const highlight = (optionId: number | null) => {
     pendingPick.current = null;
     setActiveId(optionId);
+    setTrail([]);
   };
   const moveToPage = (nextOffset: number) => {
     highlight(null);
+    setOpen(false);
     setOffset(nextOffset);
   };
   const resetPage = <T,>(setter: (value: T) => void) => (value: T) => {
@@ -226,6 +279,10 @@ function PickerContent({ catalog, filter, searchRef, onPick, pickLabel, onCustom
     if (!filters.includes("family")) setFamily("");
     resetPage(setKind)(next);
   };
+  const openReference = (reference: PcCatalogOptionIdentity) => {
+    focusBack.current = true;
+    setTrail([...trail, reference]);
+  };
   const handleSearchKey = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
@@ -237,99 +294,101 @@ function PickerContent({ catalog, filter, searchRef, onPick, pickLabel, onCustom
       highlight(rows[index].id);
     } else if (event.key === "Enter") {
       event.preventDefault();
-      if (selected) onPick(selected);
-      else if (active && detail.status === "loading") pendingPick.current = active.id;
+      if (!active) return;
+      if (!open || linked) {
+        setTrail([]);
+        setOpen(true);
+      } else if (selected) onPick(selected);
+      else if (detail.status === "loading") pendingPick.current = active.id;
     }
   };
+  const moreFilters = filter.kind === undefined
+    || visibleFilters.includes("level") && filter.level === undefined
+    || visibleFilters.includes("family") && filter.family === undefined
+    || visibleFilters.includes("parentId") && filter.parentId === undefined;
+  const backLabel = linked ? `Back to ${trail.at(-2)?.name ?? active?.name ?? "the option"}` : "Back to results";
 
   return (
-    <div className={styles.picker}>
-      <div className={fields.field}>
-        <label htmlFor={`${id}-search`}>Search options</label>
-        <input
-          id={`${id}-search`}
-          ref={searchRef}
-          type="search"
-          role="combobox"
-          aria-autocomplete="list"
-          aria-expanded={rows.length > 0}
-          aria-controls={rows.length > 0 ? listId : undefined}
-          aria-activedescendant={rowId}
-          autoComplete="off"
-          value={q}
-          maxLength={128}
-          onChange={event => resetPage(setQ)(event.target.value)}
-          onKeyDown={handleSearchKey}
-        />
+    <div ref={pickerRef} className={styles.picker}>
+      <div className={styles.toolbar}>
+        <div className={styles.search}>
+          <label htmlFor={`${id}-search`} className="visually-hidden">Search options</label>
+          <input
+            id={`${id}-search`}
+            ref={searchRef}
+            type="search"
+            role="combobox"
+            placeholder="Search…"
+            aria-autocomplete="list"
+            aria-expanded={rows.length > 0}
+            aria-controls={rows.length > 0 ? listId : undefined}
+            aria-activedescendant={rowId}
+            autoComplete="off"
+            value={q}
+            maxLength={128}
+            onChange={event => resetPage(setQ)(event.target.value)}
+            onKeyDown={handleSearchKey}
+          />
+        </div>
+        <span id={`${id}-edition`} className="visually-hidden">Edition</span>
+        <div role="group" aria-labelledby={`${id}-edition`} className={styles.segmented}>
+          {EDITIONS.map(label => {
+            const option = label === "All" ? undefined : label;
+            return (
+              <button key={label} type="button" className={styles.segment} aria-pressed={query.edition === option}
+                disabled={filter.edition !== undefined} onClick={() => resetPage(setEdition)(option)}>{label}</button>
+            );
+          })}
+        </div>
+        <label htmlFor={`${id}-source`} className="visually-hidden">Source</label>
+        <input id={`${id}-source`} className={styles.source} placeholder="Source" value={filter.source ?? source}
+          readOnly={filter.source !== undefined} onChange={event => resetPage(setSource)(event.target.value)} />
       </div>
-      {onCustom && (
-        <div className={styles.custom}>
-          <Button size="sm" disabled={!q.trim()} onClick={() => onCustom(q.trim())}>
-            {q.trim() ? `Custom: “${q.trim()}”` : "Custom…"}
-          </Button>
-          {!q.trim() && <span className={fields.muted}>Type a name to use one that is not listed.</span>}
+      {moreFilters && (
+        <div className={fields.libraryFilters}>
+          {filter.kind === undefined && (
+            <div className={fields.field}>
+              <label htmlFor={`${id}-kind`}>Kind</label>
+              <select id={`${id}-kind`} value={kind} onChange={event => changeKind(event.target.value as PcCatalogKind | "")}>
+                <option value="">Any kind</option>
+                {PC_CATALOG_KINDS.map(entry => <option key={entry} value={entry}>{CATALOG_KIND_LABELS[entry]}</option>)}
+              </select>
+            </div>
+          )}
+          {visibleFilters.includes("level") && filter.level === undefined && (
+            <div className={fields.field}>
+              <label htmlFor={`${id}-level`}>Level</label>
+              <select id={`${id}-level`} value={level} onChange={event => resetPage(setLevel)(event.target.value)}>
+                <option value="">Any level</option>
+                {Array.from({ length: 20 }, (_, index) => <option key={index + 1} value={index + 1}>{index + 1}</option>)}
+              </select>
+            </div>
+          )}
+          {visibleFilters.includes("family") && filter.family === undefined && (
+            <div className={fields.field}>
+              <label htmlFor={`${id}-family`}>Option family</label>
+              <input id={`${id}-family`} value={family} onChange={event => resetPage(setFamily)(event.target.value)} />
+            </div>
+          )}
+          {visibleFilters.includes("parentId") && filter.parentId === undefined && (
+            <div className={fields.parentFilter}>
+              <OptionPicker key={activeKind} label="Parent" kinds={PARENT_FILTER_KINDS} value={parent} onChange={resetPage(setParent)} />
+            </div>
+          )}
         </div>
       )}
-      <div className={fields.libraryFilters}>
-        {filter.kind === undefined && (
-          <div className={fields.field}>
-            <label htmlFor={`${id}-kind`}>Kind</label>
-            <select id={`${id}-kind`} value={kind} onChange={event => changeKind(event.target.value as PcCatalogKind | "")}>
-              <option value="">Any kind</option>
-              {PC_CATALOG_KINDS.map(entry => <option key={entry} value={entry}>{CATALOG_KIND_LABELS[entry]}</option>)}
-            </select>
-          </div>
-        )}
-        <div className={styles.edition}>
-          <span id={`${id}-edition`}>Edition</span>
-          <div role="group" aria-labelledby={`${id}-edition`} className={styles.segmented}>
-            {EDITIONS.map(label => {
-              const option = label === "All" ? undefined : label;
-              return (
-                <button key={label} type="button" className={styles.segment} aria-pressed={query.edition === option}
-                  disabled={filter.edition !== undefined} onClick={() => resetPage(setEdition)(option)}>{label}</button>
-              );
-            })}
-          </div>
-        </div>
-        <div className={fields.field}>
-          <label htmlFor={`${id}-source`}>Source</label>
-          <input id={`${id}-source`} value={filter.source ?? source}
-            readOnly={filter.source !== undefined} onChange={event => resetPage(setSource)(event.target.value)} />
-        </div>
-        {visibleFilters.includes("level") && filter.level === undefined && (
-          <div className={fields.field}>
-            <label htmlFor={`${id}-level`}>Level</label>
-            <select id={`${id}-level`} value={level} onChange={event => resetPage(setLevel)(event.target.value)}>
-              <option value="">Any level</option>
-              {Array.from({ length: 20 }, (_, index) => <option key={index + 1} value={index + 1}>{index + 1}</option>)}
-            </select>
-          </div>
-        )}
-        {visibleFilters.includes("family") && filter.family === undefined && (
-          <div className={fields.field}>
-            <label htmlFor={`${id}-family`}>Option family</label>
-            <input id={`${id}-family`} value={family} onChange={event => resetPage(setFamily)(event.target.value)} />
-          </div>
-        )}
-        {visibleFilters.includes("parentId") && filter.parentId === undefined && (
-          <div className={fields.parentFilter}>
-            <OptionPicker key={activeKind} label="Parent" kinds={PARENT_FILTER_KINDS} value={parent} onChange={resetPage(setParent)} />
-          </div>
-        )}
-      </div>
-      <div className={styles.results}>
+      <div className={styles.results} data-open={(open && active !== undefined) || undefined}>
         <div className={styles.matches}>
-          {page.status === "loading" && <p role="status">Loading options…</p>}
+          {page.status === "loading" && <p className={styles.status} role="status">Loading options…</p>}
           {page.status === "error" && (
             <div role="alert">
               <p>{page.error ?? "Could not load options."}</p>
               <Button size="sm" onClick={page.retry}>Retry</Button>
             </div>
           )}
-          {page.status === "ready" && rows.length === 0 && <p role="status">No options match.</p>}
+          {page.status === "ready" && rows.length === 0 && <p className={styles.status} role="status">No options match.</p>}
           {rows.length > 0 && (
-            <ul id={listId} role="listbox" aria-label="Options" className={fields.list}>
+            <ul id={listId} role="listbox" aria-label="Options" className={styles.list}>
               {rows.map(row => (
                 // Keyboard selection is handled by the search combobox.
                 // eslint-disable-next-line jsx-a11y/click-events-have-key-events
@@ -338,12 +397,16 @@ function PickerContent({ catalog, filter, searchRef, onPick, pickLabel, onCustom
                   id={`${listId}-${row.id}`}
                   role="option"
                   aria-selected={row.id === activeId}
-                  className={`${fields.row} ${styles.result}`}
+                  className={styles.result}
                   onMouseDown={event => event.preventDefault()}
-                  onClick={() => { highlight(row.id); searchRef.current?.focus({ preventScroll: true }); }}
+                  onClick={() => {
+                    highlight(row.id);
+                    setOpen(true);
+                    searchRef.current?.focus({ preventScroll: true });
+                  }}
                 >
-                  <span className={fields.rowName}>{row.name}</span>{" "}
-                  <span className={fields.muted}>{formatOptionMeta(row, activeKind)}</span>
+                  <span className={styles.resultName}>{row.name}</span>{" "}
+                  <span className={styles.resultMeta}>{formatOptionMeta(row, activeKind)}</span>
                 </li>
               ))}
             </ul>
@@ -354,14 +417,31 @@ function PickerContent({ catalog, filter, searchRef, onPick, pickLabel, onCustom
               <Button size="sm" disabled={offset + PAGE_SIZE >= page.data.total} onClick={() => moveToPage(offset + PAGE_SIZE)}>Next</Button>
             </nav>
           )}
+          {onCustom && (
+            <div className={styles.custom}>
+              <span className={styles.status}>Not listed?</span>
+              {q.trim()
+                ? <Button size="sm" variant="ghost" onClick={() => onCustom(q.trim())}>{`Custom: “${q.trim()}”`}</Button>
+                : <span className={styles.status}>Type its name to use your own.</span>}
+            </div>
+          )}
         </div>
         {active && (
-          <div className={styles.preview} role="region" aria-label="Option preview">
-            {selected ? (
-              <>
-                <OptionPreview detail={selected} fixedKind={activeKind} />
-                <Button variant="primary" size="sm" onClick={() => onPick(selected)}>{pickLabel} {selected.name}</Button>
-              </>
+          <div ref={detailRef} className={styles.preview} role="region" aria-label="Option preview">
+            <div className={styles.previewHead}>
+              {(open || linked) && (
+                <Button ref={backRef} size="sm" variant="ghost" className={linked ? undefined : styles.backToList} onClick={back}>
+                  {backLabel}
+                </Button>
+              )}
+              {selected && (
+                <Button variant="primary" size="sm" className={styles.select} onClick={() => onPick(selected)}>
+                  {pickLabel} {selected.name}
+                </Button>
+              )}
+            </div>
+            {shown ? (
+              <OptionPreview detail={shown} fixedKind={linked ? undefined : activeKind} onOpenReference={openReference} />
             ) : detail.status === "loading" ? <p role="status">Loading option…</p> : (
               <div role="alert">
                 <p>{detail.error ?? "This option is not available."}</p>

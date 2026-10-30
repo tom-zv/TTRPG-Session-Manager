@@ -4,19 +4,33 @@
   gap: var(--spacing-sm);
   min-width: 0;
 }
+
+/* One option: a row surface like the Play tab's rows, its granted features indented under it. */
 .node {
   display: flex;
   flex-direction: column;
   gap: var(--spacing-xs);
   min-width: 0;
-  padding: var(--spacing-sm) var(--spacing-md);
+  padding: var(--spacing-xs) var(--spacing-sm) var(--spacing-sm);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
-  background: var(--bg-secondary);
+  background: color-mix(in srgb, var(--bg-tertiary) 45%, var(--bg-secondary));
 }
+
 .node[data-depth="1"],
 .node[data-depth="2"] {
   margin-inline-start: var(--spacing-md);
 }
+
+.nodeHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 var(--spacing-sm);
+  min-height: var(--control-h-sm);
+}
+
 .nodeHeading {
   display: flex;
   flex-wrap: wrap;
@@ -26,29 +40,46 @@
   font-size: var(--fs-sm);
   font-weight: var(--fw-semibold);
 }
+
+.leaveOut {
+  color: var(--text-secondary);
+  font-weight: var(--fw-regular);
+}
+
 .kind,
 .muted,
-.reason,
 .detail {
   color: var(--text-secondary);
   font-size: var(--fs-xs);
   font-weight: var(--fw-regular);
 }
-.reason {
-  color: var(--text-tertiary);
+
+.muted {
+  margin: 0;
 }
+
+.groups {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  min-width: 0;
+}
+
 .group {
   min-width: 0;
   margin: 0;
   padding: 0;
   border: 0;
 }
+
 .groupHeading {
+  margin: 0;
   padding: 0;
   color: var(--text-secondary);
   font-size: var(--fs-xs);
-  font-weight: var(--fw-semibold);
+  font-weight: var(--fw-medium);
 }
+
 .lines {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr));
@@ -57,35 +88,69 @@
   padding: 0;
   list-style: none;
 }
+
 .line {
   min-width: 0;
 }
+
 .lineLabel {
   display: flex;
   align-items: flex-start;
   gap: var(--spacing-xs);
   min-height: var(--control-h-sm);
-  padding-block: var(--spacing-xs);
+  padding-block: 2px;
 }
+
+/* A plain line: no tick box, so its text lines up with the group heading. */
+.lines:not([data-ticking]) .lineLabel {
+  min-height: 0;
+}
+
 .lineLabel input {
   flex: none;
   margin-top: 0.15em;
 }
+
 .lineText {
   display: flex;
   flex-direction: column;
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.line[data-state="held"] .lineText > span:first-child {
+
+.line[data-state="held"] .lineName {
   color: var(--text-secondary);
 }
+
+/* The state of a line, as a word in its colour. */
+.reason {
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+}
+
+.reason[data-tone="waiting"] {
+  color: var(--warning);
+}
+
 .earlier > summary {
+  display: flex;
+  align-items: center;
   min-height: var(--control-h-sm);
   color: var(--text-secondary);
   font-size: var(--fs-xs);
+  list-style: none;
   cursor: pointer;
 }
+
+.earlier > summary::before {
+  content: "▸" / "";
+  margin-inline-end: var(--spacing-xs);
+}
+
+.earlier[open] > summary::before {
+  content: "▾" / "";
+}
+
 .error {
   margin: 0;
   color: var(--danger-text);
@@ -93,11 +158,13 @@
 }
 
 @media (pointer: coarse) {
-  .lineLabel,
-  .earlier > summary {
+  .lines[data-ticking] .lineLabel,
+  .earlier > summary,
+  .leaveOut {
     min-height: var(--control-h-lg);
     align-items: center;
   }
+
   .lineLabel input {
     margin-top: 0;
   }

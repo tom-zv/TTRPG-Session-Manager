@@ -12,7 +12,7 @@ import { usePcCatalogAdapter, type PcCatalogDetails } from "../catalogAdapter.js
 import { subclassLevel as subclassArrives } from "../../options/editor/classTableModel.js";
 import { CommandNote } from "../CommandNote.js";
 import {
-  changedAcquisitions, characterLevelOf, keepRules, lostRules, NO_ANSWERS, refusedLines, type AcquireAnswers,
+  changedAcquisitions, characterLevelOf, keepRules, lostRules, NO_ANSWERS, refusedLines, type AcquireAnswers, type AcquirePreview,
 } from "../features/acquireDraft.js";
 import { AcquirePlanList } from "../features/AcquirePlanList.js";
 import type { ChoiceDraft } from "../features/ChoiceFields.js";
@@ -39,6 +39,9 @@ export type LevelUpState = {
   startLevel: number;
   /** The subclass decision was skipped for now: it stays open and is left out of the save. */
   skipSubclass?: boolean;
+  /** The subclass answer of the class that had the level, kept while another class takes it, so undoing
+   *  the new class gives that answer back. */
+  heldSubclass?: { subclass?: PcOrigin; skipSubclass?: boolean };
 };
 
 /**
@@ -60,6 +63,24 @@ const noDetails = (): PcCatalogDetails => ({ options: new Map(), failed: new Set
 const answered = (draft: ChoiceDraft | undefined) =>
   draft !== undefined && (draft.picks.length > 0 || draft.distribution !== undefined || Boolean(draft.text?.trim()));
 const average = (faces: number) => Math.floor(faces / 2) + 1;
+/** Lines named in "This adds"; the others are counted. */
+const NAMED_LINES = new Set<string>(["feature", "pool", "spellSource", "classRules"]);
+
+/**
+ * What this level adds, in a few words: the features and other named lines new at this level, a count
+ * of the rest, and the choices it asks. Held options re-read on a level-up add nothing and go unnamed.
+ */
+function levelAddsSummary(preview: AcquirePreview, choices: number): string | undefined {
+  const added = preview.nodes.flatMap(node => node.lines.filter(line => line.state === "add" && line.ticked && !line.earlier));
+  const named = [...new Set(added.filter(line => NAMED_LINES.has(line.line.kind)).map(line => line.line.label))];
+  const others = added.filter(line => !NAMED_LINES.has(line.line.kind)).length;
+  const parts = [
+    ...named,
+    ...(others > 0 ? [named.length > 0 ? `${others} more` : `${others} ${others === 1 ? "line" : "lines"}`] : []),
+    ...(choices > 0 ? [`${choices} ${choices === 1 ? "choice" : "choices"}`] : []),
+  ];
+  return parts.length > 0 ? parts.join(", ") : undefined;
+}
 
 /** The build one level up, with what the state chose. */
 export function levelledBuild(build: PcBuild, state: LevelUpState): PcBuild {
@@ -202,8 +223,17 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
     }
   };
 
+  /** Another class takes the level. The class that had it stays in the state with its subclass answer,
+   *  so undoing the new class gives both back as they were. */
+  const takeNewClass = (newClass: NonNullable<LevelUpState["newClass"]>) => set({
+    newClass,
+    subclass: undefined,
+    skipSubclass: undefined,
+    heldSubclass: state.newClass ? state.heldSubclass : { subclass: state.subclass, skipSubclass: state.skipSubclass },
+  });
+  const undoNewClass = () => set({ newClass: undefined, heldSubclass: undefined, ...state.heldSubclass ?? { subclass: undefined, skipSubclass: undefined } });
   const pickClass = (option: PcCatalogOptionDetail) => {
-    set({ newClass: { id: newLocalId("class") as PcClassId, origin: catalogOrigin(option), hitDie: option.metadata.hitDie?.faces }, classId: undefined, subclass: undefined, skipSubclass: undefined });
+    takeNewClass({ id: newLocalId("class") as PcClassId, origin: catalogOrigin(option), hitDie: option.metadata.hitDie?.faces });
     closePicker();
   };
   /** Opens a chooser from its decision, which comes into focus. */
@@ -221,7 +251,7 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
     <PcOptionPicker
       isOpen={picker !== null}
       presentation={inPlace ? "inline" : "modal"}
-      title={picker === "subclass" ? `Choose ${chosen?.origin.name ?? ""} subclass` : firstLevel ? "Choose a class" : "Add a class"}
+      title={picker === "subclass" ? `Choose ${chosen?.origin.name ?? ""} subclass` : firstLevel ? "Choose a class" : "Take this level in another class"}
       filter={picker === "subclass" ? { kind: "subclass", parentId: chosen?.origin.catalogId } : { kind: "class" }}
       onClose={closePicker}
       onPick={option => {
@@ -232,7 +262,7 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
       }}
       onCustom={name => {
         if (picker === "subclass") set({ subclass: { name }, skipSubclass: undefined });
-        else set({ newClass: { id: newLocalId("class") as PcClassId, origin: { name } }, classId: undefined, subclass: undefined });
+        else takeNewClass({ id: newLocalId("class") as PcClassId, origin: { name } });
         closePicker();
       }}
     />
@@ -241,20 +271,29 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
 
   const classAnswer = state.newClass ? `${state.newClass.origin.name} 1${firstLevel ? "" : " (new class)"}`
     : chosen ? `${chosen.origin.name} ${chosen.level} → ${chosen.level + 1}` : "Not chosen yet";
+  // A level goes to one class: the usual case is the class the character has. Another class is the
+  // exception, so it is one quiet button in the panel; with one class it is the only change there is.
+  const changeClass = () => {
+    if (previous.classes.length === 1 && catalog) openPicker("class");
+    else focus.set("class");
+  };
+  let classAction: ReactNode;
+  if (firstLevel && !state.newClass && catalog) {
+    classAction = <Button size="sm" variant="primary" onClick={() => openPicker("class")}>Choose a class…</Button>;
+  } else if (!firstLevel && (catalog || previous.classes.length > 1)) {
+    // With one class and no Compendium to take another from, the panel has nothing to change.
+    classAction = <Button size="sm" variant="secondary" onClick={changeClass}>Change class…</Button>;
+  }
   const decisions: StopDecision[] = [{
     key: "class",
-    label: firstLevel ? "Class" : "Class for this level",
+    label: firstLevel ? "Class" : `Class for level ${newLevel}`,
     state: ready ? "done" : "open",
     answer: classAnswer,
-    actions: !state.newClass && catalog ? (
-      <Button size="sm" variant={firstLevel ? "primary" : "secondary"} onClick={() => openPicker("class")}>
-        {firstLevel ? "Choose a class…" : "Add a class…"}
-      </Button>
-    ) : undefined,
+    actions: classAction,
     workspace: (
       <>
         <fieldset className={styles.classes}>
-          <legend className={styles.heading}>{firstLevel ? "Class" : "Class gaining the level"}</legend>
+          <legend className={styles.heading}>{firstLevel ? "Class" : `Class for level ${newLevel}`}</legend>
           {previous.classes.map(entry => (
             <label key={entry.id} className={styles.choice}>
               <input
@@ -262,7 +301,7 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
                 name={`${id}-class`}
                 checked={!state.newClass && state.classId === entry.id}
                 disabled={entry.level >= PC_LIMITS.level}
-                onChange={() => set({ classId: entry.id, newClass: undefined, subclass: undefined, skipSubclass: undefined })}
+                onChange={() => set({ classId: entry.id, newClass: undefined, subclass: undefined, skipSubclass: undefined, heldSubclass: undefined })}
               />
               <span>{entry.origin.name} {entry.level} → {entry.level + 1}</span>
             </label>
@@ -286,12 +325,22 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
                   </select>
                 </label>
               ) : <span className={styles.muted}>Hit Die d{state.newClass.hitDie}</span>}
-              <Button size="sm" variant="ghost" onClick={() => set({ newClass: undefined })}>Remove</Button>
+              <Button size="sm" variant="ghost" onClick={undoNewClass}>
+                {firstLevel ? "Remove" : "Undo new class"}
+              </Button>
             </div>
           ) : previous.classes.length === 0 && !picker && (
             <p className={styles.muted}>Choose the class this character starts in.</p>
           )}
         </fieldset>
+        {!firstLevel && catalog && picker !== "class" && (
+          <div className={styles.multiclass}>
+            <Button size="sm" variant="ghost" onClick={() => openPicker("class")}>
+              {state.newClass ? "Choose a different class…" : "Take this level in another class…"}
+            </Button>
+            {!state.newClass && <span className={styles.muted}>Multiclassing: the level starts a new class at 1.</span>}
+          </div>
+        )}
         {inWorkspace("class")}
       </>
     ),
@@ -319,12 +368,12 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
   });
 
   const unanswered = openChoices.filter(({ node, choice }) => !answered(node.drafts[choice.key]) || node.errors[choice.key]).length;
-  const addedNames = [...new Set(preview.nodes.map(node => node.option.name))];
+  const adds = levelAddsSummary(preview, openChoices.length);
   if (ready) decisions.push({
     key: "adds",
     label: "This adds",
     state: unanswered > 0 ? "open" : "done",
-    answer: preview.loading ? "Reading the Compendium…" : addedNames.length > 0 ? addedNames.join(", ") : "Nothing but the level",
+    answer: preview.loading ? "Reading the Compendium…" : adds ?? "Nothing but the level",
     note: openChoices.length > 0 ? `${openChoices.length - unanswered} of ${openChoices.length} choices answered` : undefined,
     workspace: (
       <>
@@ -342,7 +391,7 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
           </label>
         ))}
         {catalog
-          ? <AcquirePlanList preview={preview} answers={state.answers} onAnswers={answers => set({ answers })} refused={refused.lines} disabled={command.locked} />
+          ? <AcquirePlanList stage="level" preview={preview} answers={state.answers} onAnswers={answers => set({ answers })} refused={refused.lines} disabled={command.locked} />
           : <p className={styles.muted}>The Compendium is not available here, so nothing is added but the level.</p>}
         {openChoices.length > 0 && (
           <section className={styles.section} aria-label="Choices at this level">
@@ -351,10 +400,14 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
               {openChoices.map(({ node, choice }) => {
                 const draft = node.drafts[choice.key];
                 const given = answered(draft);
+                const [tone, word] = node.errors[choice.key] ? ["error", "Half answered"] : given ? ["done", "Answered"] : ["waiting", "Skipped for now"];
                 return (
                   <li key={`${node.id}|${choice.key}`} className={styles.decision}>
-                    <span>{node.option.name}: {choice.label}</span>
-                    <span className={styles.muted}>{node.errors[choice.key] ? "Half answered" : given ? "Answered" : "Skipped for now"}</span>
+                    <span className={styles.choiceName}>
+                      {choice.label}
+                      <span className={styles.choiceSource}>{node.option.name}</span>
+                    </span>
+                    <span className={styles.state} data-tone={tone}>{word}</span>
                     {given && (
                       <Button
                         size="sm"
@@ -401,7 +454,7 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
             <span>Keep the current maximum ({sheet.entity.hp})</span>
           </label>
         </div>
-        <p className={styles.muted} aria-live="polite">
+        <p className={styles.result} aria-live="polite">
           {keepMaximum ? `Maximum HP stays ${sheet.entity.hp}.`
             : newMaximum === undefined ? "Maximum HP is set once the class has a Hit Die."
               : `Maximum HP ${sheet.entity.hp} → ${newMaximum} (d${faces} maximum ${rolled} ${conText}).`}
@@ -440,7 +493,7 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
             </>
           )}
         </div>
-        <p className={styles.muted} aria-live="polite">
+        <p className={styles.result} aria-live="polite">
           {gained === undefined ? "Maximum HP stays until the roll is entered."
             : `Maximum HP ${sheet.entity.hp} → ${newMaximum}`
               + ` (${rolled} ${conText}`
