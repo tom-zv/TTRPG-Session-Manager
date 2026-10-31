@@ -1,8 +1,10 @@
 import { describe, expect, test } from "vitest";
+import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild, PcClassId, PcPlayState } from "shared/DTO/pcSheets/types.js";
 import { initialPcPlayState } from "shared/domain/encounters/dnd5e/pcSheet.js";
-import { runeguardTamsin } from "../testSupport/acquireFixtures.js";
-import { buildStatus } from "./buildStatus.js";
+import type { AcquireCatalog } from "../features/acquireDraft.js";
+import { RUNE_IDS, runeguard as runeguardOption, runeguardTamsin, runeSight, runeWard, runicSurge } from "../testSupport/acquireFixtures.js";
+import { buildStatus, openDecisions } from "./buildStatus.js";
 
 // Tamsin is a milestone Runeguard 3 with no level records.
 const build = runeguardTamsin.build;
@@ -79,5 +81,192 @@ describe("the stops of the track", () => {
     const status = buildStatus({ ...build, classes: [], startingClassId: undefined as PcClassId | undefined }, play());
     expect(status).toMatchObject({ total: 0, available: true, nextLevel: 1 });
     expect(status.stops).toEqual([{ kind: "next", level: 1, label: "Level 1" }]);
+  });
+});
+
+// ─── Open decisions (design §4.1) ─────────────────────────────────────────────
+
+/** Runeguard asks two skills from three at level 1, and its subclass arrives at 3. */
+const SKILLS: PcCatalogChoice = {
+  key: "skills", label: "Choose skill proficiencies", kind: "skill", count: 2,
+  values: [{ value: "athletics", label: "Athletics" }, { value: "insight", label: "Insight" }, { value: "religion", label: "Religion" }],
+};
+const runeguardWithChoices: PcCatalogOptionDetail = {
+  ...runeguardOption, metadata: { ...runeguardOption.metadata, subclassEntryLevel: 3 }, choices: [SKILLS],
+};
+const catalogOf = (options: PcCatalogOptionDetail[]): AcquireCatalog =>
+  ({ options: new Map(options.map(option => [option.id, option])), failed: new Set() });
+const catalog = catalogOf([runeguardWithChoices, runeSight, runeWard, runicSurge]);
+const runeguardClass = build.classes[0].id;
+const records = (levels: number[]) => levels.map(level => ({ level, classId: runeguardClass, hp: { method: "average" as const, value: 7 } }));
+const open = (subject: PcBuild) => openDecisions(subject, runeguardTamsin.entity, catalog);
+const where = (found: ReturnType<typeof open>) => found.decisions.map(decision => [decision.stop, decision.key]);
+
+describe("open decisions and the stop each belongs to", () => {
+  test("with records, a skipped level-1 skill choice is open on Level 1 and a skipped subclass on Level 3", () => {
+    const found = open({ ...build, levels: records([1, 2, 3]) });
+    expect(found.loading).toBe(false);
+    expect(where(found)).toEqual([
+      ["level:3", "level:3:subclass"],
+      ["level:1", `level:1:line:${RUNE_IDS.runeguard}:skill:choice.skills`],
+    ]);
+    expect(buildStatus({ ...build, levels: records([1, 2, 3]) }, play(), found).open).toBe(2);
+  });
+
+  test("without records both are on the levels built before tracking", () => {
+    expect(where(open(build)).map(([stop]) => stop)).toEqual(["untracked", "untracked"]);
+  });
+
+  test("records from level 3 leave the level-1 choice untracked and put the subclass on Level 3", () => {
+    expect(where(open({ ...build, levels: records([3]) }))).toEqual([
+      ["level:3", "level:3:subclass"],
+      ["untracked", `untracked:line:${RUNE_IDS.runeguard}:skill:choice.skills`],
+    ]);
+  });
+
+  test("a multiclass character without records gets every open line on the untracked stop", () => {
+    const second = { ...build.classes[0], id: "runeguard-2" as PcClassId, level: 1 };
+    const multiclass = { ...build, classes: [{ ...build.classes[0], level: 2 }, second] };
+    expect(open(multiclass).decisions.every(decision => decision.stop === "untracked")).toBe(true);
+  });
+
+  test("an answered class choice is not open: the build holds the skills it gave (X35)", () => {
+    const answered = { ...build, skills: { ...build.skills, athletics: { rank: "proficient" as const }, religion: { rank: "proficient" as const } } };
+    expect(where(open(answered)).map(([, key]) => key)).toEqual(["untracked:subclass:" + runeguardClass]);
+  });
+
+  test("a record saved without hit points keeps Hit points open on its level", () => {
+    const levels = [...records([1, 2]), { level: 3, classId: runeguardClass }];
+    expect(where(open({ ...build, levels }))).toContainEqual(["level:3", "level:3:hp"]);
+  });
+
+  test("while an option is not read the status is loading and counts nothing", () => {
+    const found = openDecisions(build, runeguardTamsin.entity, { options: new Map(), failed: new Set() });
+    expect(found.loading).toBe(true);
+    expect(buildStatus(build, play(), found).open).toBe(0);
+  });
+
+  test("an option the Compendium no longer shows is unavailable, not open", () => {
+    const found = openDecisions(build, runeguardTamsin.entity, { options: new Map(), failed: new Set([RUNE_IDS.runeguard, RUNE_IDS.runeSight, RUNE_IDS.runeWard]) });
+    expect(found).toMatchObject({ loading: false, decisions: [] });
+  });
+
+  test("a feature the class adds at a recorded level and the build lacks is open on that level", () => {
+    const withoutWard = { ...build, features: build.features.filter(feature => feature.source.catalogId !== RUNE_IDS.runeWard), levels: records([1, 2, 3]) };
+    expect(where(open(withoutWard))).toContainEqual(["level:3", `level:3:line:${RUNE_IDS.runeguard}:feature:${RUNE_IDS.runeWard}`]);
+  });
+
+  test("a recorded level with nothing in the class plan and no feature taken there is a hole", () => {
+    // Runeguard adds nothing at class level 2.
+    expect(open({ ...build, levels: records([1, 2, 3]) }).holes).toEqual(["level:2"]);
+  });
+});
+
+// ─── 08-R1: what another held option gives outright is not a pick ───────────────
+
+const ORIGIN_IDS = { wayfarer: 701, alert: 702, human: 703, lucky: 704 } as const;
+const originOption = (detail: Pick<PcCatalogOptionDetail, "id" | "kind" | "name"> & Partial<PcCatalogOptionDetail>): PcCatalogOptionDetail => ({
+  source: "IRONVALE", origin: "homebrew", revision: 1, sections: [], metadata: {}, choices: [], references: [], ...detail,
+});
+const alert = originOption({ id: ORIGIN_IDS.alert, kind: "feat", name: "Alert" });
+const lucky = originOption({ id: ORIGIN_IDS.lucky, kind: "feat", name: "Lucky" });
+/** A background that gives Stealth and Athletics and the Alert feat outright. */
+const wayfarer = originOption({
+  id: ORIGIN_IDS.wayfarer, kind: "background", name: "Wayfarer",
+  metadata: { proficiencies: [{ kind: "skill", value: "stealth", label: "Stealth" }, { kind: "skill", value: "athletics", label: "Athletics" }] },
+  references: [{ relation: "grant", option: { id: alert.id, kind: "feat", name: "Alert", source: "IRONVALE", origin: "homebrew" } }],
+});
+/** A species that asks for any one skill and one origin feat. */
+const human = originOption({
+  id: ORIGIN_IDS.human, kind: "species", name: "Human",
+  choices: [
+    { kind: "skill", key: "skillful", label: "Skillful", count: 1, values: [] },
+    { kind: "feat", key: "versatile", label: "Versatile", count: 1, filter: { families: ["O"] } },
+  ],
+});
+// The class asks no skills here, so the only skills held are the background's.
+const origins = catalogOf([runeguardOption, runeSight, runeWard, runicSurge, wayfarer, alert, human, lucky]);
+const featHeld = (option: PcCatalogOptionDetail, id: string) => ({
+  id: id as PcBuild["features"][number]["id"], name: option.name, category: "feat" as const, choices: [], paragraphs: [],
+  source: { name: option.name, book: "IRONVALE", catalogId: option.id, catalogRevision: 1 },
+});
+/** A Human Wayfarer Runeguard holding the background's two skills and Alert, and nothing else. */
+const humanWayfarer = (patch: Partial<PcBuild> = {}): PcBuild => ({
+  ...build,
+  species: { name: "Human", catalogId: ORIGIN_IDS.human },
+  background: { name: "Wayfarer", catalogId: ORIGIN_IDS.wayfarer },
+  skills: { stealth: { rank: "proficient" }, athletics: { rank: "proficient" } },
+  features: [...build.features, featHeld(alert, "feature-alert")],
+  ...patch,
+});
+const originKeys = (subject: PcBuild) => openDecisions(subject, runeguardTamsin.entity, origins).decisions
+  .filter(decision => decision.stop === "origin").map(decision => decision.key);
+
+describe("an origin choice is not answered by what another held option gives (08-R1)", () => {
+  test("a Human's any-skill and feat choices stay open beside a background that gives skills and a feat", () => {
+    expect(originKeys(humanWayfarer())).toEqual([
+      `origin:line:${ORIGIN_IDS.human}:skill:choice.skillful`,
+      `origin:line:${ORIGIN_IDS.human}:feature:choice.versatile`,
+    ]);
+  });
+
+  test("they read answered once a skill and a feat beyond the background's are held", () => {
+    const answered = humanWayfarer();
+    expect(originKeys({
+      ...answered,
+      skills: { ...answered.skills, perception: { rank: "proficient" } },
+      features: [...answered.features, featHeld(lucky, "feature-lucky")],
+    })).toEqual([]);
+  });
+
+  test("a class skill choice whose list overlaps the background's skills is open until the class's own picks are held", () => {
+    const overlap = { ...runeguardWithChoices, choices: [{ ...SKILLS, values: [...SKILLS.values, { value: "stealth", label: "Stealth" }] }] };
+    const catalogWith = catalogOf([overlap, runeSight, runeWard, runicSurge, wayfarer, alert, human, lucky]);
+    const classKeys = (subject: PcBuild) => openDecisions(subject, runeguardTamsin.entity, catalogWith).decisions.map(decision => decision.key);
+    // Stealth and Athletics come from the background, so the class's two picks are not held yet.
+    expect(classKeys(humanWayfarer())).toContain(`untracked:line:${RUNE_IDS.runeguard}:skill:choice.skills`);
+    const answered = humanWayfarer();
+    expect(classKeys({ ...answered, skills: { ...answered.skills, insight: { rank: "proficient" }, religion: { rank: "proficient" } } }))
+      .not.toContain(`untracked:line:${RUNE_IDS.runeguard}:skill:choice.skills`);
+  });
+});
+
+describe("skill, proficiency and feat choices are judged together over what no option gives outright (08-R1)", () => {
+  const fighterCatalog = catalogOf([runeguardWithChoices, runeSight, runeWard, runicSurge, wayfarer, alert, human, lucky]);
+  const keys = (subject: PcBuild) => openDecisions(subject, runeguardTamsin.entity, fighterCatalog).decisions.map(decision => decision.key);
+  const classChoice = `untracked:line:${RUNE_IDS.runeguard}:skill:choice.skills`;
+  const skillful = `origin:line:${ORIGIN_IDS.human}:skill:choice.skillful`;
+  const versatile = `origin:line:${ORIGIN_IDS.human}:feature:choice.versatile`;
+  const withSkills = (...skills: string[]) => {
+    const base = humanWayfarer();
+    return { ...base, skills: { ...base.skills, ...Object.fromEntries(skills.map(skill => [skill, { rank: "proficient" as const }])) } };
+  };
+
+  test("a Human with the class's two skill picks held and Skillful skipped reads Skillful open and the class choice answered", () => {
+    const found = keys(withSkills("insight", "religion"));
+    expect(found).not.toContain(classChoice);
+    expect(found).toContain(skillful);
+    expect(keys(withSkills("insight", "religion", "perception"))).not.toContain(skillful);
+  });
+
+  test("a species pick from the class's list does not answer the class's skipped pick", () => {
+    // The class asks one skill of three; the species asks one of two, and the build holds only Insight.
+    const keen = { ...human, choices: [{ kind: "skill" as const, key: "keen", label: "Keen senses", count: 1, values: [{ value: "insight", label: "Insight" }, { value: "perception", label: "Perception" }] }] };
+    const oneSkill = { ...runeguardWithChoices, choices: [{ ...SKILLS, count: 1 }] };
+    const found = openDecisions(withSkills("insight"), runeguardTamsin.entity, catalogOf([oneSkill, runeSight, runeWard, runicSurge, wayfarer, alert, keen, lucky]))
+      .decisions.map(decision => decision.key);
+    expect(found).toContain(classChoice);
+    expect(found).not.toContain(`origin:line:${ORIGIN_IDS.human}:skill:choice.keen`);
+  });
+
+  test("a feat picked through another feature's choice does not answer the origin-feat choice", () => {
+    const base = humanWayfarer();
+    const style = {
+      id: "feature-style" as PcBuild["features"][number]["id"], name: "Fighting Style", category: "class" as const, paragraphs: [],
+      source: { name: "Fighting Style", book: "IRONVALE" },
+      choices: [{ key: "style", selections: [{ key: "lucky", label: "Lucky", catalogId: lucky.id }] }],
+    };
+    expect(keys({ ...base, features: [...base.features, style, featHeld(lucky, "feature-lucky")] })).toContain(versatile);
+    expect(keys({ ...base, features: [...base.features, featHeld(lucky, "feature-lucky")] })).not.toContain(versatile);
   });
 });

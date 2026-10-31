@@ -1,0 +1,74 @@
+/* A finished stop's workspaces (its rows and foot bar are the Build shell's). */
+.muted {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
+.text {
+  margin: 0;
+  font-size: var(--fs-sm);
+}
+
+.error {
+  margin: 0;
+  color: var(--danger-text);
+  font-size: var(--fs-sm);
+}
+
+.notice {
+  margin: 0;
+  padding: var(--spacing-xs) var(--spacing-sm);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-secondary);
+  font-size: var(--fs-sm);
+}
+
+.check {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-xs);
+  min-height: var(--control-h-sm);
+}
+
+.hpRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-xs) var(--spacing-md);
+}
+
+.number {
+  width: 5rem;
+  min-height: var(--control-h-sm);
+}
+
+/* What was acquired at the level: one row each, its source and answers beside its name. */
+.features {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.feature {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--spacing-sm);
+  min-height: 1.75rem;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.feature:last-child {
+  border-bottom: 0;
+}
+
+@media (pointer: coarse) {
+  .check,
+  .number {
+    min-height: var(--control-h-lg);
+  }
+}

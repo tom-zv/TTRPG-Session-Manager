@@ -127,6 +127,9 @@ export function PcSheetHost(props: PcSheetHostProps) {
   const visible = eligible && Boolean(query.data);
   const sheet = query.data === undefined ? lastSheet : query.data;
   const canWrite = watch.ready && !query.isError;
+  // The watch is joining (again, after a move between the pane and the dialog): editing waits rather
+  // than reading as refused, so Build keeps its open stop (X20).
+  const editPending = !canWrite && !watch.error && !query.isError && Boolean(sheet?.context.capabilities.editBuild);
   const context = sheet && (canWrite ? sheet.context : {
     ...sheet.context, capabilities: { editBuild: false, commands: [], liveActions: false },
   });
@@ -156,7 +159,15 @@ export function PcSheetHost(props: PcSheetHostProps) {
         <div hidden={!visible} className={fills ? styles.hostFlushInner : undefined}>
           <PcCatalogAdapterContext.Provider value={catalog}>
             <PcSheetAdapterContext.Provider value={adapter}>
-              {onBuildClose ? <>{watchNotice}<BuildView onClose={onBuildClose} leaveGuard={leaveGuard} onGuardedChange={onBuildGuardedChange} onRetryChange={setDetailsRetry} layout={layout} /></> : (
+              {onBuildClose ? <>{watchNotice}<BuildView
+                onClose={onBuildClose}
+                leaveGuard={leaveGuard}
+                onGuardedChange={onBuildGuardedChange}
+                onRetryChange={setDetailsRetry}
+                layout={layout}
+                editPending={editPending}
+                onOpenTab={next => onTabChange(next)}
+              /></> : (
                 <CatalogSpellPreviews>
                   <PcSheetFrame
                     layout={layout}

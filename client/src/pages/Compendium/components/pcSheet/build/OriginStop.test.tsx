@@ -307,3 +307,26 @@ test("answering the decision in focus from its workspace keeps that workspace; t
   expect(decision(stop, "Languages").getByRole("button", { name: "Remove Dwarvish" })).toBeVisible();
   expect(stop.queryByRole("region", { name: "Ability scores" })).not.toBeInTheDocument();
 });
+
+test("X27: a species that gives languages fills Languages before Confirm, and Confirm sends no typed list for them", async () => {
+  const user = userEvent.setup();
+  const speaking: PcCatalogOptionDetail = {
+    ...gnomeling, metadata: { ...gnomeling.metadata, sizes: ["Small"], proficiencies: [{ kind: "language", value: "common", label: "Common" }, { kind: "language", value: "gnomish", label: "Gnomish" }] },
+  };
+  const catalog = createFakeCatalog({ options: [...runeguardCatalog(), ...catalogOptions(), speaking] });
+  const sheet = own(reprojectSheet(fresh(), { build: { ...fresh().build, training: { ...fresh().build.training, languages: [] } } }));
+  const { recorder } = renderSheet(
+    <PcCatalogAdapterContext.Provider value={catalog.adapter}><OriginStop /></PcCatalogAdapterContext.Provider>, { sheet },
+  );
+  const stop = within(screen.getByRole("form", { name: "Origin" }));
+  expect(row(stop, "Languages").getByText("Not chosen yet")).toBeVisible();
+  await choose(user, stop, "Species", "Gnomeling");
+  await waitFor(() => expect(row(stop, "Languages").getByText("Common, Gnomish")).toBeVisible());
+  expect(stop.getByRole("button", { name: "Languages" })).toHaveAccessibleDescription("Done Common, Gnomish");
+
+  await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+  await waitFor(() => expect(recorder.saves).toHaveLength(1));
+  // The languages come from the species' own lines, which the server applies.
+  expect(recorder.saves[0].build.training.languages).toEqual([]);
+  expect(recorder.saves[0].acquire?.[0].keys).toEqual(expect.arrayContaining([`${GNOMELING}:training:language.common`, `${GNOMELING}:training:language.gnomish`]));
+});

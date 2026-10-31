@@ -9,6 +9,9 @@ export type StopEffect = { label: string; was?: string; now: string };
 /** The Build view's layout, for the stops it hosts. Outside the view (a stop on its own) it is `medium`. */
 export const BuildLayoutContext = createContext<PcSheetLayout>("medium");
 
+/** What the view shows under every stop's decisions: the loose ends (D8). */
+export const StopFootnoteContext = createContext<ReactNode>(null);
+
 /** Where the open stop says what it changes; the view shows the current values without one. */
 export const StopEffectsContext = createContext<((effects: StopEffect[] | undefined) => void) | null>(null);
 
@@ -124,6 +127,7 @@ type StopShellProps = {
  */
 export function StopShell({ label, heading, headingNote, decisions, focus, fallback, after, hint, hintId, actions, onSubmit, children }: StopShellProps) {
   const layout = useContext(BuildLayoutContext);
+  const footnote = useContext(StopFootnoteContext);
   const focused = focusedDecision(decisions, focus, fallback);
   const workspaceId = `${focus.prefix}-workspace`;
   const beside = layout === "wide";
@@ -199,6 +203,7 @@ export function StopShell({ label, heading, headingNote, decisions, focus, fallb
           })}
         </ol>
         {after}
+        {footnote}
       </div>
       {beside && <div className={styles.workspaceColumn}>{workspace}</div>}
       <div className={styles.foot}>

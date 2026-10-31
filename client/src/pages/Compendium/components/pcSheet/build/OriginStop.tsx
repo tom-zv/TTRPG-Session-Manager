@@ -17,6 +17,7 @@ import { PcOptionPicker } from "../features/PcOptionPicker.js";
 import { useAcquirePreview } from "../features/useAcquirePreview.js";
 import { useCommand } from "../useCommand.js";
 import { BuildLayoutContext, StopShell, useDecisionFocus, useStopEffects, type DecisionState, type StopDecision } from "./BuildShell.js";
+import type { OpenDecision } from "./buildStatus.js";
 import { ScoresDecision } from "./ScoresDecision.js";
 import { finalScores, heldIncreases, placedScores, readScores, scoreModifier, scoresIssue, type Scores, type ScoresDraft } from "./scores.js";
 import styles from "./OriginStop.module.css";
@@ -65,6 +66,8 @@ function previewOf(preview: AcquirePreview, optionId: number | undefined): Acqui
 type OriginStopProps = {
   /** Why Confirm waits (Details holds unsaved changes). */
   blocked?: string;
+  /** The decisions still open on Origin: choices of the background or species it holds. */
+  open?: readonly OpenDecision[];
   onPendingChange?: (pending: boolean) => void;
 };
 
@@ -73,7 +76,7 @@ type OriginStopProps = {
  * Languages and Ability scores, each with Skip for now. What a new background or species adds is
  * previewed and ticked as at a Level stop. Confirm is one build save.
  */
-export function OriginStop({ blocked, onPendingChange }: OriginStopProps) {
+export function OriginStop({ blocked, open = [], onPendingChange }: OriginStopProps) {
   const adapter = usePcSheetAdapter();
   const { sheet, context } = adapter;
   const catalog = usePcCatalogAdapter();
@@ -148,7 +151,16 @@ export function OriginStop({ blocked, onPendingChange }: OriginStopProps) {
     ...(languagesChanged ? { training: { ...previous.training, languages } } : {}),
     ...(scoresTouched && placed ? { originScores: { method: draft.method, base: placed } } : {}),
   };
-  const items = changedAcquisitions(previous, next);
+  // A held background or species with something open is read again, so it can be answered here: its
+  // choices in its plan, and each line it gives outright but the build lacks as a line to add (08-R2).
+  const heldOpen = (["background", "species"] as const).flatMap(kind => {
+    const origin = previous[kind];
+    if (origin?.catalogId === undefined) return [];
+    const optionId = origin.catalogId;
+    const lines = open.filter((decision): decision is Extract<OpenDecision, { kind: "line" }> => decision.kind === "line" && decision.item.optionId === optionId);
+    return lines.length > 0 ? [{ kind, origin, optionId, lines }] : [];
+  });
+  const items = [...changedAcquisitions(previous, next), ...heldOpen.map(({ optionId }) => ({ optionId }))];
   // A base chosen here (or stored) holds no origin increases, so a new background's or species' are meant (design §8).
   const baseExcludesIncreases = stored !== undefined || (scoresTouched && placed !== undefined);
   const answers = useMemo<AcquireAnswers>(() => baseExcludesIncreases && originIncreases.length > 0
@@ -162,6 +174,8 @@ export function OriginStop({ blocked, onPendingChange }: OriginStopProps) {
     .map(view => view.id);
   if (foundIncreases.join("\n") !== originIncreases.join("\n")) setOriginIncreases(foundIncreases);
   const after = preview.entity.abilityScores;
+  // The languages the stop's answers give: a new species' or background's join the list before Confirm (X27).
+  const shownLanguages = state.languages ?? preview.build.training.languages;
   const increases = mapScores(ability => held[ability] + after[ability] - before[ability]);
 
   // Maximum HP follows a changed Constitution modifier at every level, as a level-up does.
@@ -210,10 +224,10 @@ export function OriginStop({ blocked, onPendingChange }: OriginStopProps) {
     }
   };
 
-  const plan = (optionId: number | undefined) => {
+  const plan = (optionId: number | undefined, stage?: "level") => {
     const part = previewOf(preview, optionId);
     if (!part || (part.nodes.length === 0 && part.unavailable.length === 0 && !part.loading)) return null;
-    return <AcquirePlanList preview={part} answers={state.answers} onAnswers={answers => update({ answers })} refused={refused.lines} disabled={command.locked} />;
+    return <AcquirePlanList preview={part} stage={stage} answers={state.answers} onAnswers={answers => update({ answers })} refused={refused.lines} disabled={command.locked} />;
   };
   type PickerKind = "background" | "species" | "lineage";
   /** The decision a chooser answers: lineage is part of Species. */
@@ -346,10 +360,10 @@ export function OriginStop({ blocked, onPendingChange }: OriginStopProps) {
   }, {
     key: "languages",
     label: "Languages",
-    state: stateOf(languages.length > 0, "languages"),
-    answer: languages.length > 0 ? languages.join(", ") : unanswered("languages"),
-    actions: languages.length === 0 && !state.skipped.languages ? skipButton("languages", "languages") : undefined,
-    workspace: <TagInput label="Languages" items={languages} placeholder="Add language…" onChange={list => answer("languages", { languages: list })} />,
+    state: stateOf(shownLanguages.length > 0, "languages"),
+    answer: shownLanguages.length > 0 ? shownLanguages.join(", ") : unanswered("languages"),
+    actions: shownLanguages.length === 0 && !state.skipped.languages ? skipButton("languages", "languages") : undefined,
+    workspace: <TagInput label="Languages" items={shownLanguages} placeholder="Add language…" onChange={list => answer("languages", { languages: list })} />,
   }, {
     key: "scores",
     label: "Ability scores",
@@ -381,7 +395,37 @@ export function OriginStop({ blocked, onPendingChange }: OriginStopProps) {
         )}
       </>
     ),
-  }];
+  }, ...heldOpen.map(({ kind, origin, optionId, lines }): StopDecision => {
+    const node = preview.nodes.find(candidate => candidate.id === String(optionId));
+    // A line given outright is not drawn by the plan at this stage (it was offered before), so it is a tick here.
+    const adds = lines.filter(decision => !decision.choice).map(decision => ({ decision, view: node?.lines.find(view => view.line.key === decision.line.key) }));
+    const given = Object.values(state.answers.choices[String(optionId)] ?? {}).some(draft => draft.picks.length > 0 || draft.distribution !== undefined)
+      || adds.some(({ view }) => view?.state === "add" && view.ticked);
+    return {
+      key: `open:${kind}`,
+      label: `Still open from ${origin.name}`,
+      state: given ? "done" : "open",
+      answer: `${lines.length} open`,
+      note: kind === "species" ? "Species" : "Background",
+      workspace: !node ? <p className={styles.muted} role="status">{preview.loading ? "Reading the Compendium…" : `${origin.name} is not available in this campaign.`}</p> : (
+        <>
+          {lines.some(decision => decision.choice) && plan(optionId, "level")}
+          {adds.map(({ decision, view }) => view?.state === "add" ? (
+            <label key={decision.key} className={styles.choice}>
+              <input
+                type="checkbox"
+                checked={view.ticked}
+                disabled={command.locked}
+                onChange={event => update({ answers: { ...state.answers, ticks: { ...state.answers.ticks, [view.id]: event.target.checked } } })}
+              />
+              <span>Add {decision.label} from {origin.name}</span>
+              {refused.lines[view.id] && <span className={styles.error} role="alert">{refused.lines[view.id]}</span>}
+            </label>
+          ) : <p key={decision.key} className={styles.muted}>{decision.label}: {view?.reason ?? "Waits for a choice."}</p>)}
+        </>
+      ),
+    };
+  })];
 
   return (
     <StopShell

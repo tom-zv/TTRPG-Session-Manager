@@ -312,6 +312,11 @@
   flex-wrap: wrap;
 }
 
+/* A row's buttons wrap below its label once both do not fit beside each other (X32). */
+.stop[data-layout="compact"] .decisionMain {
+  flex: 1 1 12rem;
+}
+
 .stop[data-layout="compact"] .decisionActions {
   margin-inline-start: auto;
 }
@@ -505,5 +510,46 @@
 
   .decision {
     min-height: 3.25rem;
+  }
+}
+
+/* Loose ends (D8): what is left to do in another tab, under a stop's decisions. */
+.looseEnds {
+  display: grid;
+  gap: var(--spacing-xs);
+  margin-top: var(--spacing-md);
+}
+
+.looseEnd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-xs) var(--spacing-sm);
+  min-height: var(--control-h);
+  padding: 3px var(--spacing-sm);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
+.looseEnd strong {
+  color: var(--text-primary);
+  font-weight: var(--fw-medium);
+}
+
+.looseEndText {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
+.looseEndGear {
+  display: block;
+  font-size: var(--fs-xs);
+}
+
+@media (pointer: coarse) {
+  .looseEnd {
+    min-height: var(--control-h-lg);
   }
 }

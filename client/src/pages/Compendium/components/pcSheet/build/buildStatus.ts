@@ -1,7 +1,12 @@
-import type { PcBuild, PcClassId, PcPlayState } from "shared/DTO/pcSheets/types.js";
+import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
+import type { PcAcquireLine, PcBuild, PcClassId, PcLevelRecord, PcPlayState, PcSkill } from "shared/DTO/pcSheets/types.js";
+import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
+import { isPcOriginKind, pcAcquireOwner, pcOriginAt } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcAvailableLevel, pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
+import { subclassLevel } from "../../options/editor/classTableModel.js";
+import { NO_ANSWERS, previewAcquire, type AcquireCatalog, type AcquireItem, type AcquireNode } from "../features/acquireDraft.js";
 
-/** One stop on the Build track (design §4). Finished stops with their answers are a later step. */
+/** One stop on the Build track (design §4). */
 export type BuildStop =
   /** Background, species, languages and ability scores; first on the track. */
   | { kind: "origin"; label: string }
@@ -11,6 +16,41 @@ export type BuildStop =
   | { kind: "recorded"; level: number; classId: PcClassId; label: string }
   /** The next level, when one is available. */
   | { kind: "next"; level: number; label: string };
+
+/** A stop that holds decisions: Origin, the levels built before tracking, or one recorded level. */
+export type StopKey = "origin" | "untracked" | `level:${number}`;
+
+/** The key of a stop that holds decisions; the next level holds none yet. */
+export function stopKey(stop: BuildStop): StopKey | undefined {
+  if (stop.kind === "recorded") return `level:${stop.level}`;
+  return stop.kind === "next" ? undefined : stop.kind;
+}
+
+/**
+ * A decision left open on a stop (design §4.1, "Open decisions are derived"), named by its decision key
+ * (§3.8). A `line` is a line of a held option's plan the build does not have: a choice not answered
+ * (`choice`), or something it adds.
+ */
+export type OpenDecision =
+  | { kind: "line"; key: string; stop: StopKey; label: string; source: string; item: AcquireItem; line: PcAcquireLine; choice?: PcCatalogChoice }
+  /** A feature's choice the catalog leaves to the player's own words: ticking it is its answer. */
+  | { kind: "manual"; key: string; stop: StopKey; label: string; source: string; item: AcquireItem; choice: Extract<PcCatalogChoice, { kind: "manual" }> }
+  | { kind: "subclass"; key: string; stop: StopKey; label: string; classId: PcClassId; level: number }
+  | { kind: "hp"; key: string; stop: StopKey; label: string; record: PcLevelRecord };
+
+/** What the catalog says about a build's stops: its open decisions and the recorded levels with nothing to show. */
+export type OpenFound = {
+  decisions: OpenDecision[];
+  /** Recorded levels whose class plan has nothing at that class level and no feature was taken there (J4 case 2). */
+  holes: StopKey[];
+  /** The class level each held class's subclass arrives at, when the class says so. */
+  subclassAt: Partial<Record<PcClassId, number>>;
+  /** The class level of each recorded level, by stop key. */
+  classLevels: Partial<Record<StopKey, number>>;
+  loading: boolean;
+  /** Every option read so far and those the previews asked for. */
+  needed: number[];
+};
 
 export type BuildStatus = {
   /** The Origin stop, which the track shows before `stops`. */
@@ -22,18 +62,32 @@ export type BuildStatus = {
   /** A level above the total may be taken now (a grant, XP, or level 1). */
   available: boolean;
   nextLevel?: number;
-  /** Open decisions; filled by a later step. */
+  /** Open decisions, counted once the catalog is read. */
   open: number;
   /** Off-path marks; filled by a later step. */
   offPath: number;
+  /** The open decisions themselves, each on its stop. Empty until the catalog is read. */
+  decisions: OpenDecision[];
+  holes: StopKey[];
+  subclassAt: Partial<Record<PcClassId, number>>;
+  classLevels: Partial<Record<StopKey, number>>;
 };
 
 const levelsLabel = (to: number) => `${to === 1 ? "Level 1" : `Levels 1–${to}`} (built before level tracking)`;
 
-/** The stops of a build and what is available, from the stored build and play state alone. */
-export function buildStatus(build: PcBuild, play: PcPlayState): BuildStatus {
+/** The records that describe levels the character holds. */
+const heldRecords = (build: PcBuild) => {
   const total = pcTotalLevel(build);
-  const records = (build.levels ?? []).filter(record => record.level >= 1 && record.level <= total);
+  return (build.levels ?? []).filter(record => record.level >= 1 && record.level <= total);
+};
+
+/**
+ * The stops of a build and what is available, from the stored build and play state. `found` adds the
+ * open decisions the catalog shows; without it (or while it loads) nothing is counted.
+ */
+export function buildStatus(build: PcBuild, play: PcPlayState, found?: OpenFound): BuildStatus {
+  const total = pcTotalLevel(build);
+  const records = heldRecords(build);
   const firstRecorded = records[0]?.level ?? total + 1;
   const names = new Map(build.classes.map(entry => [entry.id, entry.origin.name]));
   const stops: BuildStop[] = [];
@@ -47,5 +101,314 @@ export function buildStatus(build: PcBuild, play: PcPlayState): BuildStatus {
   if (nextLevel !== undefined) stops.push({ kind: "next", level: nextLevel, label: `Level ${nextLevel}` });
   const chosen = [build.background?.name, build.species?.name].filter(Boolean).join(" · ");
   const origin = { kind: "origin" as const, label: chosen ? `Origin · ${chosen}` : "Origin" };
-  return { origin, stops, total, available, ...(nextLevel !== undefined ? { nextLevel } : {}), open: 0, offPath: 0 };
+  const counted = found && !found.loading ? found : undefined;
+  return {
+    origin, stops, total, available, ...(nextLevel !== undefined ? { nextLevel } : {}),
+    open: counted?.decisions.length ?? 0, offPath: 0,
+    decisions: counted?.decisions ?? [], holes: counted?.holes ?? [], subclassAt: counted?.subclassAt ?? {}, classLevels: counted?.classLevels ?? {},
+  };
 }
+
+/** Every option the build holds from the catalog, with what the preview needs to place it (design §4.1). */
+export function heldItems(build: PcBuild): AcquireItem[] {
+  const items: AcquireItem[] = [];
+  for (const entry of build.classes) {
+    if (entry.origin.catalogId !== undefined) items.push({ optionId: entry.origin.catalogId, classId: entry.id });
+    if (entry.subclass?.catalogId !== undefined) items.push({ optionId: entry.subclass.catalogId, classId: entry.id });
+  }
+  for (const key of ["species", "background"] as const) {
+    const optionId = build[key]?.catalogId;
+    if (optionId !== undefined) items.push({ optionId });
+  }
+  for (const feature of build.features) {
+    const optionId = feature.source.catalogId;
+    if (optionId !== undefined) items.push({ optionId, featureId: feature.id, ...(feature.classId ? { classId: feature.classId } : {}) });
+  }
+  return items;
+}
+
+/** What held options give as fixed lines (not picks of a choice): skills, proficiencies and feats. */
+type FixedClaims = { skills: ReadonlySet<string>; training: ReadonlySet<string>; feats: ReadonlySet<number> };
+
+/**
+ * The skills, proficiencies and feats that the given plan lines give outright: lines with something to
+ * apply whose key is not a choice's pick (`<option>:<kind>:choice.<key>.<value>`).
+ */
+function fixedClaims(lines: Iterable<PcAcquireLine>): FixedClaims {
+  const skills = new Set<string>();
+  const training = new Set<string>();
+  const feats = new Set<number>();
+  for (const { key, apply } of lines) {
+    if (!apply || key.includes(":choice.")) continue;
+    if (apply.kind === "skill") skills.add(apply.skill);
+    else if (apply.kind === "training") training.add(apply.value.trim().toLowerCase());
+    else if (apply.kind === "feature" && apply.optionKind === "feat") feats.add(apply.optionId);
+  }
+  return { skills, training, feats };
+}
+
+const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+const isProficient = (rank: string | undefined) => rank === "proficient" || rank === "expertise";
+const CLASS_KINDS = new Set(["class", "subclass", "classFeature", "subclassFeature"]);
+
+/**
+ * Whether a held class, species or background has its choice answered (X35), for the kinds judged one
+ * at a time. They store no answers, only what the answers gave, so a choice counts as answered when the
+ * build holds as many of its picks as it asks for: the increases it marked as applied, the features it
+ * can grant, the spells of the option's source. Skill, proficiency and feat choices are judged together
+ * by `originChoicesAnswered`; on their own here they count every matching value the build holds.
+ */
+export function originChoiceAnswered(option: PcCatalogOptionDetail, choice: PcCatalogChoice, build: PcBuild): boolean {
+  const entry = option.kind === "class" ? build.classes.find(candidate => candidate.origin.catalogId === option.id)
+    : option.kind === "subclass" ? build.classes.find(candidate => candidate.subclass?.catalogId === option.id) : undefined;
+  const owner = pcAcquireOwner(option, { build, classId: entry?.id });
+  switch (choice.kind) {
+    case "ability":
+    case "weightedAbility": {
+      const applied = (owner && pcOriginAt(build, owner)?.applied) ?? [];
+      return applied.some(mark => mark.startsWith(`choice.${choice.key}.`));
+    }
+    case "skill": {
+      const skills = Object.entries(build.skills).filter(([, value]) => isProficient(value?.rank)).map(([skill]) => skill as PcSkill);
+      const allowed = choice.values.length === 0 ? skills : skills.filter(skill => choice.values.some(value => same(value.value, skill) || same(value.label, skill)));
+      return allowed.length >= choice.count;
+    }
+    case "proficiency": {
+      const known = Object.values(build.training).flat();
+      if (choice.values.length === 0) return known.length >= choice.count;
+      return choice.values.filter(value => known.some(entry => same(entry, value.label) || same(entry, value.value))).length >= choice.count;
+    }
+    case "lineage":
+    case "variant":
+    case "catalog": {
+      const ids = new Set(choice.options.map(target => target.id));
+      return build.features.filter(feature => feature.source.catalogId !== undefined && ids.has(feature.source.catalogId)).length >= choice.count;
+    }
+    case "feat":
+    case "optionalFeature": {
+      const fixed = new Set(option.references.map(reference => reference.option.id));
+      const picks = build.features.filter(feature => feature.source.catalogId !== undefined && !fixed.has(feature.source.catalogId)
+        && (choice.kind === "feat" ? feature.category === "feat"
+          : feature.category === "class" && (entry === undefined || feature.classId === undefined || feature.classId === entry.id)));
+      return picks.length >= choice.count;
+    }
+    case "spell": {
+      const sources = build.spellSources.filter(source => entry ? source.classId === entry.id : source.origin.catalogId === option.id);
+      const spells = sources.flatMap(source => source.spells)
+        .filter(spell => !choice.filter.levels?.length || choice.filter.levels.includes(spell.level));
+      return spells.length >= choice.count;
+    }
+    case "manual":
+      return true;
+  }
+}
+
+/** A held class, subclass, species or background as the preview resolves it, with no answers. */
+export type HeldOrigin = { option: PcCatalogOptionDetail; lines: readonly PcAcquireLine[]; choices: readonly PcCatalogChoice[] };
+type Shared = PcCatalogChoice & { kind: "skill" | "proficiency" | "feat" };
+const isShared = (choice: PcCatalogChoice): choice is Shared => choice.kind === "skill" || choice.kind === "proficiency" || choice.kind === "feat";
+
+/**
+ * Which choices of the held classes, subclasses, species and backgrounds are answered (X35, 08-R1). The
+ * build keeps a class's skill picks as plain skills, so a skill, proficiency or feat is not tied to the
+ * choice it answered. Those choices are judged together: the pool is what the build holds that no held
+ * option gives as a fixed line (and no held feature's own answers picked), and each choice takes values
+ * from its own list only, each held value going to one choice at most. Narrower value lists take theirs first,
+ * and a choice is answered only when all its picks come from the pool. So a Human Fighter's two class
+ * skills answer the class's choice, not the species' "any skill" as well; and a feat taken through
+ * another feature's choice answers no origin-feat choice. Other kinds are judged one at a time.
+ */
+export function originChoicesAnswered(held: readonly HeldOrigin[], build: PcBuild): (option: PcCatalogOptionDetail, choice: PcCatalogChoice) => boolean {
+  const claimed = fixedClaims(held.flatMap(origin => origin.lines));
+  const references = new Set(held.flatMap(origin => origin.option.references.map(reference => reference.option.id)));
+  const featurePicks = build.features.flatMap(feature => feature.choices.flatMap(choice => choice.selections));
+  const pickedFeats = new Set(featurePicks.flatMap(selection => selection.catalogId === undefined ? [] : [selection.catalogId]));
+  const pickedBy = (value: string) => featurePicks.some(selection => same(selection.key, value) || same(selection.label, value));
+
+  const pool = {
+    skill: Object.entries(build.skills)
+      .filter(([skill, value]) => isProficient(value?.rank) && !claimed.skills.has(skill) && !pickedBy(skill)).map(([skill]) => skill),
+    proficiency: [...new Set(Object.values(build.training).flat().map(entry => entry.trim().toLowerCase()))]
+      .filter(entry => !claimed.training.has(entry) && !pickedBy(entry)),
+    feat: build.features.flatMap(feature => feature.category === "feat" && feature.source.catalogId !== undefined
+      && !claimed.feats.has(feature.source.catalogId) && !references.has(feature.source.catalogId) && !pickedFeats.has(feature.source.catalogId)
+      ? [String(feature.source.catalogId)] : []),
+  };
+  const fits = (choice: Shared, value: string) => choice.kind === "feat" || choice.values.length === 0
+    || choice.values.some(entry => same(entry.value, value) || same(entry.label, value));
+
+  const listSize = (choice: Shared) => choice.kind === "feat" || choice.values.length === 0 ? Infinity : choice.values.length;
+  const keyOf = (option: PcCatalogOptionDetail, choice: PcCatalogChoice) => `${option.id}:${choice.key}`;
+  const answered = new Set<string>();
+  for (const kind of ["skill", "proficiency", "feat"] as const) {
+    const values = pool[kind];
+    const asked = held.flatMap(origin => origin.choices.filter(isShared).filter(choice => choice.kind === kind)
+      .map(choice => ({ key: keyOf(origin.option, choice), choice, allowed: values.filter(value => fits(choice, value)) })))
+      .sort((a, b) => listSize(a.choice) - listSize(b.choice) || a.allowed.length - b.allowed.length);
+    // Each value's slot holder; slots are `<choice>#<n>`. Augmenting paths move earlier picks without dropping them.
+    let owner = new Map<string, string>();
+    const allowedOf = new Map(asked.map(entry => [entry.key, entry.allowed]));
+    const place = (slot: string, seen: Set<string>): boolean => {
+      for (const value of allowedOf.get(slot.slice(0, slot.lastIndexOf("#"))) ?? []) {
+        if (seen.has(value)) continue;
+        seen.add(value);
+        const holder = owner.get(value);
+        if (holder === undefined || place(holder, seen)) {
+          owner.set(value, slot);
+          return true;
+        }
+      }
+      return false;
+    };
+    for (const { key, choice } of asked) {
+      if (answered.has(key)) continue;
+      const before = new Map(owner);
+      let filled = true;
+      for (let n = 0; n < choice.count && filled; n++) filled = place(`${key}#${n}`, new Set());
+      if (filled) answered.add(key);
+      else owner = before;
+    }
+  }
+  return (option, choice) => isShared(choice) ? answered.has(keyOf(option, choice)) : originChoiceAnswered(option, choice, build);
+}
+
+/** A preview node of a held origin option, as `originChoicesAnswered` takes it. */
+export const heldOrigin = (node: AcquireNode): HeldOrigin =>
+  ({ option: node.option, lines: node.lines.map(view => view.line), choices: [...node.choices, ...node.earlierChoices] });
+
+/** A choice's open line is `<option>:<kind>:choice.<key>`; a pick's line has one more part. */
+const choiceKeyOf = (line: PcAcquireLine) => line.apply ? undefined : /:choice\.(.+)$/.exec(line.key)?.[1];
+
+/** Lines that are not decisions: the class's own Hit Die and rules are set by the class itself. */
+const NOT_DECISIONS = new Set<PcAcquireLine["kind"]>(["hitDie", "classRules"]);
+
+/** A feature or counter the player typed by hand under the same name holds the line already (X2). */
+const typedTwin = (build: PcBuild, { apply }: PcAcquireLine) =>
+  (apply?.kind === "feature" && build.features.some(feature => feature.source.catalogId === undefined && same(feature.name, apply.name)))
+  || (apply?.kind === "pool" && build.pools.some(pool => pool.resourceKey === undefined && same(pool.label, apply.resource.label)));
+
+/**
+ * The open decisions of a build (design §4.1): the preview run over every option it holds, each line
+ * that is not `alreadyPresent` (and has no `ruleAside` note) placed on its stop. A class or subclass
+ * line goes to the record whose class level matches the line's level, a species or background line to
+ * Origin, any other to the record at the line's character level; without such a record it goes to the
+ * levels built before tracking. A missing subclass sits where the class says it arrives, and a record
+ * saved without hit points keeps "Hit points" open.
+ */
+export function openDecisions(build: PcBuild, entity: DnD5eEntityDetails, catalog: AcquireCatalog): OpenFound {
+  const records = heldRecords(build);
+  const total = pcTotalLevel(build);
+  const decisions: OpenDecision[] = [];
+  const needed = new Set<number>();
+  let loading = false;
+
+  // Each record's class level: a class's last record is its current level, and each earlier one is one less.
+  const classLevels: Partial<Record<StopKey, number>> = {};
+  for (const entry of build.classes) {
+    const own = records.filter(record => record.classId === entry.id);
+    own.forEach((record, index) => {
+      classLevels[`level:${record.level}`] = entry.level - (own.length - 1 - index);
+    });
+  }
+  const atClassLevel = (classId: PcClassId | undefined, level: number): StopKey => {
+    const record = records.find(candidate => candidate.classId === classId && classLevels[`level:${candidate.level}`] === level);
+    return record ? `level:${record.level}` : "untracked";
+  };
+  const atCharacterLevel = (level: number | undefined): StopKey =>
+    level !== undefined && records.some(record => record.level === level) ? `level:${level}` : "untracked";
+  const keyOn = (stop: StopKey, rest: string) => stop === "untracked" ? `untracked:${rest}` : `${stop}:${rest}`;
+  const ruleAside = new Set((build.offPath ?? []).filter(note => note.kind === "ruleAside").map(note => note.decision));
+
+  /** Lines at each recorded level's class level, from the class and its subclass, for the holes. */
+  const linesAt = new Set<StopKey>();
+  const subclassAt: Partial<Record<PcClassId, number>> = {};
+  for (const entry of build.classes) {
+    const parentId = entry.origin.catalogId;
+    if (parentId === undefined) continue;
+    needed.add(parentId);
+    const detail = catalog.options.get(parentId);
+    if (!detail) {
+      if (!catalog.failed.has(parentId)) loading = true;
+      continue;
+    }
+    const arrives = subclassLevel(detail.references, detail.metadata.subclassEntryLevel);
+    if (arrives === undefined) continue;
+    subclassAt[entry.id] = arrives;
+    if (!entry.subclass && entry.level >= arrives) {
+      const stop = atClassLevel(entry.id, arrives);
+      decisions.push({
+        kind: "subclass", key: keyOn(stop, stop === "untracked" ? `subclass:${entry.id}` : "subclass"), stop,
+        label: `${entry.origin.name} subclass`, classId: entry.id, level: arrives,
+      });
+    }
+  }
+
+  const previews = heldItems(build).map(item => {
+    const preview = previewAcquire({ build, entity }, [item], NO_ANSWERS, catalog);
+    preview.needed.forEach(id => needed.add(id));
+    if (preview.loading) loading = true;
+    return { item, node: preview.nodes.find(candidate => candidate.depth === 0) };
+  });
+  const isAnswered = originChoicesAnswered(previews.flatMap(({ node }) => node && isPcOriginKind(node.option.kind) ? [heldOrigin(node)] : []), build);
+
+  for (const { item, node } of previews) {
+    if (!node) continue;
+    const { option } = node;
+    const feature = item.featureId ? build.features.find(entry => entry.id === item.featureId) : undefined;
+    const byClass = CLASS_KINDS.has(option.kind) && item.classId !== undefined;
+    // "With the option itself": a class at its first level, a subclass where it arrives, a feature where it was taken.
+    const ownLevel = option.kind === "class" ? 1
+      : option.kind === "subclass" ? (item.classId && subclassAt[item.classId]) ?? option.level ?? 1
+        : feature?.acquiredAtLevel ?? (byClass ? option.level : undefined);
+    const stopOf = (line: PcAcquireLine): StopKey => {
+      if (option.kind === "species" || option.kind === "background") return "origin";
+      if (feature && line.level === undefined) return atCharacterLevel(feature.acquiredAtLevel);
+      const level = line.level ?? ownLevel;
+      return byClass ? (level === undefined ? "untracked" : atClassLevel(item.classId, level)) : atCharacterLevel(level);
+    };
+    if (option.kind === "class" || option.kind === "subclass") {
+      for (const view of node.lines) {
+        const stop = stopOf(view.line);
+        if (stop !== "untracked" && stop !== "origin") linesAt.add(stop);
+      }
+    }
+    for (const view of node.lines) {
+      const { line } = view;
+      if (line.alreadyPresent || view.state === "held" || view.state === "fixed" || view.unavailable) continue;
+      if (NOT_DECISIONS.has(line.kind) || typedTwin(build, line)) continue;
+      // A package of spells is one choice: its spells are not decisions of their own.
+      if (line.unticked === "choice" && line.apply?.kind === "spell") continue;
+      const choiceKey = choiceKeyOf(line);
+      const choice = choiceKey === undefined ? undefined : option.choices.find(entry => entry.key === choiceKey);
+      if (choice && isPcOriginKind(option.kind) && isAnswered(option, choice)) continue;
+      const stop = stopOf(line);
+      const key = keyOn(stop, `line:${line.key}`);
+      if (ruleAside.has(key)) continue;
+      decisions.push({ kind: "line", key, stop, label: line.label, source: option.name, item, line, ...(choice ? { choice } : {}) });
+    }
+    // A feature's manual choice makes no plan line; it is open until the feature holds an answer to it.
+    if (feature) {
+      for (const choice of node.choices) {
+        if (choice.kind !== "manual" || feature.choices.some(entry => entry.key === choice.key)) continue;
+        const stop = atCharacterLevel(feature.acquiredAtLevel);
+        decisions.push({ kind: "manual", key: keyOn(stop, `choice:${feature.id}:${choice.key}`), stop, label: choice.label, source: option.name, item, choice });
+      }
+    }
+  }
+
+  for (const record of records) {
+    if (record.hp) continue;
+    const stop: StopKey = `level:${record.level}`;
+    decisions.push({ kind: "hp", key: `${stop}:hp`, stop, label: "Hit points", record });
+  }
+
+  const holes = loading ? [] : records.flatMap((record): StopKey[] => {
+    const stop: StopKey = `level:${record.level}`;
+    const taken = build.features.some(feature => feature.acquiredAtLevel === record.level);
+    return !taken && !linesAt.has(stop) && record.level <= total ? [stop] : [];
+  });
+  return { decisions, holes, subclassAt, classLevels, loading, needed: [...needed] };
+}
+
+/** The open decisions of one stop, in the order they were found. */
+export const decisionsOn = (status: Pick<BuildStatus, "decisions">, stop: StopKey) => status.decisions.filter(decision => decision.stop === stop);

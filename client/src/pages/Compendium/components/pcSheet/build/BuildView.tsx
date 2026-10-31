@@ -4,16 +4,19 @@ import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { Badge } from "src/components/Badge/Badge.js";
 import { Button } from "src/components/Button/Button.js";
 import type { LeaveGuard } from "../../../hooks/useCompendiumUrl.js";
-import { canRun, usePcSheetAdapter } from "../adapter.js";
+import { canRun, usePcSheetAdapter, type PcSheetTab } from "../adapter.js";
 import { CommandNote } from "../CommandNote.js";
 import { DETAILS_SECTIONS, PcBuildEditor, type BuildLeaveGuard, type DetailsSectionKey } from "../host/PcBuildEditor.js";
 import { SheetHeaderBar } from "../PcSheetFrame.js";
 import { PcCommandScope, useCommand } from "../useCommand.js";
 import type { PcSheetLayout } from "../usePcSheetLayout.js";
-import { BuildLayoutContext, DetailsNav, ModeBar, StopEffectsContext, type StopEffect } from "./BuildShell.js";
+import { BuildLayoutContext, DetailsNav, ModeBar, StopEffectsContext, StopFootnoteContext, type StopEffect } from "./BuildShell.js";
+import { stopKey, type StopKey } from "./buildStatus.js";
 import styles from "./BuildView.module.css";
+import { FinishedStop } from "./FinishedStop.js";
 import { LevelStop } from "./LevelStop.js";
 import { LevelTrack, type LockedStop, type OpenStop } from "./LevelTrack.js";
+import { LooseEnds } from "./LooseEnds.js";
 import { OriginStop } from "./OriginStop.js";
 import { useBuildStatus } from "./useBuildStatus.js";
 
@@ -25,6 +28,13 @@ type BuildViewProps = {
   /** Whether Details offers its own Retry after a failed save or refresh; false once unmounted. */
   onRetryChange?: (offered: boolean) => void;
   layout: PcSheetLayout;
+  /** Leaves Build for a tab of the sheet (a loose end's link); the view closes first. */
+  onOpenTab?: (tab: Extract<PcSheetTab, "spells" | "gear">) => void;
+  /**
+   * Whether the viewer may edit is not known yet (the sheet's watch is joining again, as after the
+   * sheet moved between the pane and the dialog). The open stop stays, with Confirm waiting (X20).
+   */
+  editPending?: boolean;
 };
 
 /**
@@ -37,7 +47,7 @@ export function BuildView(props: BuildViewProps) {
   return <PcCommandScope><BuildViewBody {...props} /></PcCommandScope>;
 }
 
-function BuildViewBody({ onClose, leaveGuard, onGuardedChange, onRetryChange, layout }: BuildViewProps) {
+function BuildViewBody({ onClose, leaveGuard, onGuardedChange, onRetryChange, layout, onOpenTab, editPending = false }: BuildViewProps) {
   const { sheet, context } = usePcSheetAdapter();
   const status = useBuildStatus();
   const grant = useCommand();
@@ -49,8 +59,10 @@ function BuildViewBody({ onClose, leaveGuard, onGuardedChange, onRetryChange, la
   // The discard question of a leave is drawn beside Back to sheet, and Keep editing returns there.
   const backRef = useRef<HTMLButtonElement>(null);
   const [promptSlot, setPromptSlot] = useState<HTMLDivElement | null>(null);
-  // The stop the viewer opened from the track; otherwise the next level when one is available.
+  // The stop the viewer opened from the track; otherwise the next level when one is available, else
+  // the first stop with something open, found once the status is read.
   const [chosen, setChosen] = useState<OpenStop | null>(null);
+  const [landing, setLanding] = useState<OpenStop | null>(null);
   // A Details section shown in the main area in place of the stop.
   const [section, setSection] = useState<DetailsSectionKey | null>(null);
   const [marked, setMarked] = useState<Partial<Record<DetailsSectionKey, boolean>>>({});
@@ -100,9 +112,21 @@ function BuildViewBody({ onClose, leaveGuard, onGuardedChange, onRetryChange, la
   const hasClass = sheet.build.classes.length > 0;
   // A character without a class takes Level 1 here (creation), so the stop is not gated on a class.
   const nextLevel = status.nextLevel;
-  const canEdit = context.capabilities.editBuild;
-  const open: OpenStop = chosen === "origin" || nextLevel === undefined ? "origin" : "level";
-  const blocked = detailsDirty ? "Save or discard your changes under Details first." : undefined;
+  // While the capability is only unknown, the stop stays mounted with Confirm waiting (X20).
+  const canEdit = context.capabilities.editBuild || editPending;
+  const trackStops = [status.origin, ...status.stops];
+  const stopKeys = new Set(trackStops.flatMap(stop => stopKey(stop) ?? []));
+  if (landing === null && !status.loading) {
+    const first = trackStops.flatMap(stop => stopKey(stop) ?? []).find(key => status.decisions.some(decision => decision.stop === key));
+    setLanding(first ?? "origin");
+  }
+  const valid = (stop: OpenStop | null): stop is OpenStop =>
+    stop !== null && (stop === "level" ? nextLevel !== undefined : stopKeys.has(stop));
+  const open: OpenStop = valid(chosen) ? chosen : nextLevel !== undefined ? "level" : valid(landing) ? landing : "origin";
+  const blocked = detailsDirty ? "Save or discard your changes under Details first."
+    : !context.capabilities.editBuild ? "Reconnecting to the sheet…" : undefined;
+  const openCounts: Partial<Record<StopKey, number>> = {};
+  for (const decision of status.decisions) openCounts[decision.stop] = (openCounts[decision.stop] ?? 0) + 1;
 
   // The stop's answers survive leaving on their own (LevelStop), so only Details asks; a stop's save
   // in flight declines without asking, as a Details save does. Details' withdraw function passes on.
@@ -128,8 +152,9 @@ function BuildViewBody({ onClose, leaveGuard, onGuardedChange, onRetryChange, la
     setStopPending(pending);
   }, []);
 
-  // Close with unsaved Details asks Details' own question; Discard closes the view.
-  const close = () => {
+  // Close with unsaved Details asks Details' own question; Discard closes the view. `then` follows the
+  // close, as a loose end's tab does.
+  const close = (then?: () => void) => {
     if (stopSaving.current) return;
     const ask = detailsGuard.current;
     // After Discard, closeDetails has already closed Build; a clean Details lets the leave go on at once.
@@ -137,8 +162,12 @@ function BuildViewBody({ onClose, leaveGuard, onGuardedChange, onRetryChange, la
       askDetails(ask, () => {
         if (!closedByDiscard.current) onClose();
         closedByDiscard.current = false;
+        then?.();
       });
-    } else onClose();
+    } else {
+      onClose();
+      then?.();
+    }
   };
 
   const canGrant = hasClass && nextLevel === undefined && canRun(context, "grantLevel") && status.total < PC_LIMITS.level;
@@ -161,15 +190,25 @@ function BuildViewBody({ onClose, leaveGuard, onGuardedChange, onRetryChange, la
     ...(status.offPath > 0 ? [<Badge key="off" tone="warning">{status.offPath} off path</Badge>] : []),
   ];
 
-  const stop = open === "level" && nextLevel !== undefined ? (canEdit
-    ? <LevelStop key={sheet.entity.templateId} level={nextLevel} blocked={blocked} onPendingChange={onStopPending} />
-    : <p className={styles.note}>Level {nextLevel} is available. Only someone who can edit this build can take it.</p>
-  ) : canEdit
-    ? <OriginStop key={sheet.entity.templateId} blocked={blocked} onPendingChange={onStopPending} />
-    : <p className={styles.note}>Only someone who can edit this build can change its origin.</p>;
+  const finished = open !== "level" && open !== "origin"
+    ? status.stops.find((candidate): candidate is Extract<typeof candidate, { kind: "recorded" | "untracked" }> => stopKey(candidate) === open)
+    : undefined;
+  let stop;
+  if (open === "level" && nextLevel !== undefined) {
+    stop = canEdit
+      ? <LevelStop key={sheet.entity.templateId} level={nextLevel} blocked={blocked} onPendingChange={onStopPending} />
+      : <p className={styles.note}>Level {nextLevel} is available. Only someone who can edit this build can take it.</p>;
+  } else if (finished) {
+    stop = <FinishedStop key={`${sheet.entity.templateId}:${open}`} stop={finished} status={status} blocked={canEdit ? blocked : "Only someone who can edit this build can answer here."} onPendingChange={onStopPending} />;
+  } else {
+    stop = canEdit
+      ? <OriginStop key={sheet.entity.templateId} blocked={blocked} open={status.decisions.filter(decision => decision.stop === "origin")} onPendingChange={onStopPending} />
+      : <p className={styles.note}>Only someone who can edit this build can change its origin.</p>;
+  }
 
   return (
     <BuildLayoutContext.Provider value={layout}>
+      <StopFootnoteContext.Provider value={<LooseEnds onOpenTab={onOpenTab && (tab => close(() => onOpenTab(tab)))} />}>
       <StopEffectsContext.Provider value={setStopEffects}>
         <article className={styles.view} data-layout={layout} aria-label={`${sheet.entity.name} build`}>
           <SheetHeaderBar
@@ -194,7 +233,7 @@ function BuildViewBody({ onClose, leaveGuard, onGuardedChange, onRetryChange, la
                 </Button>
               )}
               <span className={styles.back}>
-                <Button ref={backRef} size="sm" variant="ghost" disabled={stopPending} onClick={close}>Back to sheet</Button>
+                <Button ref={backRef} size="sm" variant="ghost" disabled={stopPending} onClick={() => close()}>Back to sheet</Button>
                 {/* The discard question asked by Back to sheet (or a leave) opens under it (X21). */}
                 <div ref={setPromptSlot} className={styles.promptSlot} />
               </span>
@@ -208,7 +247,8 @@ function BuildViewBody({ onClose, leaveGuard, onGuardedChange, onRetryChange, la
               <div className={styles.railTrack}>
                 <h3 className={styles.railHeading}>Stops</h3>
                 <LevelTrack
-                  stops={[status.origin, ...status.stops]}
+                  stops={trackStops}
+                  openCounts={openCounts}
                   layout={layout}
                   open={showStop ? open : undefined}
                   originDone={sheet.build.background !== undefined && sheet.build.species !== undefined}
@@ -250,6 +290,7 @@ function BuildViewBody({ onClose, leaveGuard, onGuardedChange, onRetryChange, la
           </div>
         </article>
       </StopEffectsContext.Provider>
+      </StopFootnoteContext.Provider>
     </BuildLayoutContext.Provider>
   );
 }

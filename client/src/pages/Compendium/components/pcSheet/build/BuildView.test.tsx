@@ -10,7 +10,7 @@ import { PcCatalogAdapterContext } from "../catalogAdapter.js";
 import { RUNE_IDS, runeguard, runeguardCatalog, runeguardTamsin, runeSight, runeWard, runicSurge } from "../testSupport/acquireFixtures.js";
 import { createFakeCatalog } from "../testSupport/catalogFixtures.js";
 import { boundNeris, gmContext, NERIS_IDS, reprojectSheet, withGrantedLevel } from "../testSupport/fixtures.js";
-import { renderSheet, saveLocally } from "../testSupport/renderSheet.js";
+import { deferred, renderSheet, saveLocally } from "../testSupport/renderSheet.js";
 import { BuildChip } from "./BuildChip.js";
 import { BuildView } from "./BuildView.js";
 
@@ -56,7 +56,8 @@ function renderBuild(
 type User = ReturnType<typeof userEvent.setup>;
 
 async function openStop(user: User, level = 4) {
-  await user.click(screen.getByRole("button", { name: "Level up" }));
+  // The chip's name adds what is still open ("Level up, 2 open").
+  await user.click(screen.getByRole("button", { name: /^Level up\b/ }));
   return within(await screen.findByRole("form", { name: `Level ${level}` }));
 }
 
@@ -645,5 +646,83 @@ describe("Build is a mode of the sheet", () => {
     expect(picker.getByRole("textbox", { name: "Source" })).toHaveValue("PHB");
     expect(stop.getByRole("button", { name: "Confirm Level 4" })).toBeEnabled();
     expect(recorder.saves).toHaveLength(0);
+  });
+});
+
+describe("cleanup from earlier steps", () => {
+  test("X16: a choice of the new level answered and then skipped for now leaves the save without its selections", async () => {
+    const user = userEvent.setup();
+    const lore = { key: "rune-lore", label: "Rune lore", kind: "skill" as const, count: 1, level: 4, values: [{ value: "arcana", label: "Arcana" }, { value: "history", label: "History" }] };
+    const { recorder } = renderBuild({}, [{ ...runeguard, choices: [lore] }, runeSight, runeWard, runicSurge]);
+    const stop = await openStop(user);
+    await focusOn(user, stop, "This adds");
+    const choices = within(stop.getByRole("region", { name: "Choices at this level" }));
+    expect(choices.getByText("Skipped for now")).toBeVisible();
+    await user.click(stop.getByRole("radio", { name: "Arcana" }));
+    expect(choices.getByText("Answered")).toBeVisible();
+    await user.click(choices.getByRole("button", { name: "Skip Rune lore for now" }));
+    expect(choices.getByText("Skipped for now")).toBeVisible();
+    await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
+
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    const [request] = recorder.saves[0].acquire ?? [];
+    expect(request).not.toHaveProperty("selections");
+    expect(request.keys.some(key => key.includes("choice.rune-lore"))).toBe(false);
+  });
+
+  test("X35: at a later Level stop the class's level-1 choice is offered only while the build does not hold its answer", async () => {
+    const user = userEvent.setup();
+    const skills = {
+      key: "skills", label: "Choose skill proficiencies", kind: "skill" as const, count: 2,
+      values: [{ value: "athletics", label: "Athletics" }, { value: "insight", label: "Insight" }, { value: "religion", label: "Religion" }],
+    };
+    const catalog = [{ ...runeguard, choices: [skills] }, runeSight, runeWard, runicSurge];
+    // Built through the stops: levels 1–3 recorded, and the level-1 skills taken.
+    const levels = [record(1, { method: "max", value: 12 }), record(2, { method: "average", value: 7 }), record(3, { method: "average", value: 7 })];
+    const answered = ready();
+    const built = reprojectSheet(answered, { build: {
+      ...answered.build, levels, skills: { ...answered.build.skills, athletics: { rank: "proficient" }, religion: { rank: "proficient" } },
+    } });
+    const { unmount } = renderBuild({ sheet: built }, catalog);
+    let stop = await openStop(user);
+    await focusOn(user, stop, "This adds");
+    expect(stop.queryByText(/Open choices from earlier levels/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/\d+ open/)).not.toBeInTheDocument();
+    unmount();
+
+    // Skipped at level 1: it is still open, so the Level stop offers it again.
+    renderBuild({ sheet: own(reprojectSheet(built, { build: { ...built.build, skills: answered.build.skills } })) }, catalog);
+    stop = await openStop(user);
+    await focusOn(user, stop, "This adds");
+    expect(stop.getByText("Open choices from earlier levels (1)")).toBeVisible();
+  });
+
+  test("X20: while the sheet's watch joins again the open stop stays, with Confirm waiting", async () => {
+    const sheet = ready();
+    const waiting = reprojectSheet(sheet, { context: { ...sheet.context, capabilities: { ...sheet.context.capabilities, editBuild: false } } });
+    const catalog = createFakeCatalog({ options: runeguardCatalog() });
+    renderSheet(
+      <PcCatalogAdapterContext.Provider value={catalog.adapter}><BuildView onClose={() => {}} layout="wide" editPending /></PcCatalogAdapterContext.Provider>,
+      { sheet: waiting },
+    );
+    const stop = within(await screen.findByRole("form", { name: "Level 4" }));
+    const confirm = stop.getByRole("button", { name: "Confirm Level 4" });
+    expect(confirm).toBeDisabled();
+    expect(confirm).toHaveAccessibleDescription("Reconnecting to the sheet…");
+    expect(screen.queryByText(/Only someone who can edit/)).not.toBeInTheDocument();
+  });
+
+  test("X30: while a stop's save is in flight, Details' Save is disabled", async () => {
+    const user = userEvent.setup();
+    const held = deferred<ReturnType<typeof saveLocally>>();
+    renderBuild({ saveBuild: () => held.promise });
+    const stop = await openStop(user);
+    await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Back to sheet" })).toBeDisabled());
+
+    const details = await showDetails(user, "Basics");
+    await user.type(details.getByRole("textbox", { name: "Progression notes" }), "Soon.");
+    expect(details.getByRole("button", { name: "Save" })).toBeDisabled();
+    await act(async () => held.resolve({ kind: "conflict", sheet: ready(), reason: "Held for the test." }));
   });
 });

@@ -1,17 +1,16 @@
 import { useEffect, useId, useRef, type ReactNode } from "react";
 import { FiCheck } from "react-icons/fi";
 import type { PcSheetLayout } from "../usePcSheetLayout.js";
-import type { BuildStop } from "./buildStatus.js";
+import { stopKey, type BuildStop, type StopKey } from "./buildStatus.js";
 import styles from "./LevelTrack.module.css";
 
-/** A stop that can be open: Origin, or the next level. */
-export type OpenStop = "origin" | "level";
+/** A stop that can be open: the next level (`level`), Origin, or a finished one. */
+export type OpenStop = "level" | StopKey;
 
 /** The next level when nobody can take it yet: a dashed last stop with what it waits for. */
 export type LockedStop = { level: number; note: string };
 
-const openable = (stop: BuildStop): OpenStop | undefined =>
-  stop.kind === "origin" ? "origin" : stop.kind === "next" ? "level" : undefined;
+const openable = (stop: BuildStop): OpenStop => stop.kind === "next" ? "level" : stopKey(stop) ?? "origin";
 
 /** The stop's name and the line under it. */
 function names(stop: BuildStop): { name: string; sub?: string } {
@@ -37,10 +36,11 @@ function marker(stop: BuildStop, isOpen: boolean, originDone: boolean): { state:
 
 /**
  * The Build track (design §7): a vertical line with one marker per stop, or on a phone one strip that
- * scrolls sideways with the open stop centred. Origin and the next level open their stop; finished
- * stops are labels until they can be opened, and a level nobody can take yet is a dashed last stop.
+ * scrolls sideways with the open stop centred. Every stop opens: Origin and the next level to be
+ * answered, a finished stop to be read back with what is still open on it (its count beside it). A
+ * level nobody can take yet is a dashed last stop.
  */
-export function LevelTrack({ stops, layout, open, originDone = false, locked, onOpen }: {
+export function LevelTrack({ stops, layout, open, originDone = false, locked, openCounts = {}, onOpen }: {
   stops: BuildStop[];
   layout: PcSheetLayout;
   /** The stop shown in the main area; none while a Details section is. */
@@ -48,6 +48,8 @@ export function LevelTrack({ stops, layout, open, originDone = false, locked, on
   /** Origin has its background and species. */
   originDone?: boolean;
   locked?: LockedStop;
+  /** Open decisions by stop. */
+  openCounts?: Partial<Record<StopKey, number>>;
   onOpen?: (stop: OpenStop) => void;
 }) {
   const baseId = useId();
@@ -62,10 +64,14 @@ export function LevelTrack({ stops, layout, open, originDone = false, locked, on
       <ol className={styles.stops}>
         {stops.map((stop, index) => {
           const kind = openable(stop);
-          const isOpen = kind !== undefined && kind === open;
+          const isOpen = kind === open;
           const { name, sub } = names(stop);
           const { state, glyph } = marker(stop, isOpen, originDone);
           const subId = `${baseId}-${index}`;
+          const countId = `${baseId}-${index}-open`;
+          const key = stopKey(stop);
+          const count = key ? openCounts[key] ?? 0 : 0;
+          const described = [sub ? subId : undefined, count > 0 ? countId : undefined].filter(Boolean).join(" ");
           const body = (
             <>
               <span className={styles.marker} aria-hidden="true">{glyph}</span>
@@ -73,6 +79,7 @@ export function LevelTrack({ stops, layout, open, originDone = false, locked, on
                 <span className={styles.name}>{name}</span>
                 {sub && <span id={subId} className={styles.sub}>{sub}</span>}
               </span>
+              {count > 0 && <span id={countId} className={styles.count}>{count} open</span>}
             </>
           );
           return (
@@ -81,13 +88,13 @@ export function LevelTrack({ stops, layout, open, originDone = false, locked, on
               ref={isOpen ? current : undefined}
               className={styles.item}
             >
-              {kind && onOpen ? (
+              {onOpen ? (
                 <button
                   type="button"
                   className={styles.stop}
                   data-state={state}
                   aria-label={name}
-                  aria-describedby={sub ? subId : undefined}
+                  aria-describedby={described || undefined}
                   aria-current={isOpen ? "step" : undefined}
                   onClick={() => onOpen(kind)}
                 >

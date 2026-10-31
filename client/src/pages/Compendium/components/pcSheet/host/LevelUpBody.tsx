@@ -20,6 +20,7 @@ import { catalogOrigin, newLocalId } from "../features/buildChanges.js";
 import { PcOptionPicker } from "../features/PcOptionPicker.js";
 import { useAcquirePreview } from "../features/useAcquirePreview.js";
 import { useCommand } from "../useCommand.js";
+import { heldItems, heldOrigin, originChoicesAnswered } from "../build/buildStatus.js";
 import { BuildLayoutContext, StopShell, useDecisionFocus, useStopEffects, type StopDecision } from "../build/BuildShell.js";
 import styles from "./LevelUp.module.css";
 
@@ -149,6 +150,10 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
   const nextEntry = next.classes.find(entry => entry.id === (state.newClass?.id ?? state.classId));
   const items = ready ? changedAcquisitions(previous, next) : [];
   const { preview, refresh } = useAcquirePreview(catalog, { build: next, entity: sheet.entity, previous }, items, state.answers);
+  // Earlier choices of a held class are judged over every class, species and background held (08-R1).
+  const held = useAcquirePreview(catalog, { build: next, entity: sheet.entity }, ready ? heldItems(next).filter(item => item.featureId === undefined) : [], NO_ANSWERS).preview;
+  const originAnswered = held.loading ? undefined
+    : originChoicesAnswered(held.nodes.filter(node => node.depth === 0).map(heldOrigin), next);
   const lost = items.length > 0 ? lostRules(sheet.entity, previous, preview.build) : [];
   const kept = lost.filter(rule => state.answers.ticks[`keep:${rule.label}`]);
 
@@ -404,7 +409,7 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
           </label>
         ))}
         {catalog
-          ? <AcquirePlanList stage="level" preview={preview} answers={state.answers} onAnswers={answers => set({ answers })} refused={refused.lines} disabled={command.locked} />
+          ? <AcquirePlanList stage="level" preview={preview} originAnswered={originAnswered} answers={state.answers} onAnswers={answers => set({ answers })} refused={refused.lines} disabled={command.locked} />
           : <p className={styles.muted}>The Compendium is not available here, so nothing is added but the level.</p>}
         {openChoices.length > 0 && (
           <section className={styles.section} aria-label="Choices at this level">

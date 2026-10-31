@@ -145,3 +145,16 @@ button.stop:hover {
 .track[data-layout="compact"] .sub {
   display: none;
 }
+
+/* What is still open on a stop, at its end. */
+.count {
+  flex: none;
+  margin-inline-start: auto;
+  padding: 0 var(--spacing-xs);
+  border-radius: var(--radius-pill);
+  background: rgba(var(--accent-text-rgb), 0.16);
+  color: var(--accent-text);
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-semibold);
+  white-space: nowrap;
+}
