@@ -259,7 +259,7 @@ test("an explicit legacy Arcana total survives editing another field until Use c
   const skillsDisclosure = overrides(form, "Skill overrides");
   expect(skillsDisclosure).toHaveTextContent("1 active");
   await user.click(skillsDisclosure);
-  expect(within(form.getByRole("group", { name: "Arcana" })).getByRole("textbox", { name: "Total override" })).toHaveValue("7");
+  expect(within(form.getByRole("group", { name: "Arcana" })).getByRole("textbox", { name: "Arcana total override" })).toHaveValue("7");
 
   show("Basics");
   await user.type(form.getByRole("textbox", { name: "Progression notes" }), "Training soon.");
@@ -271,10 +271,10 @@ test("an explicit legacy Arcana total survives editing another field until Use c
   const skills = overrides(form, "Skill overrides");
   if (!skills.closest("details")?.open) await user.click(skills);
   const arcana = within(form.getByRole("group", { name: "Arcana" }));
-  await user.click(arcana.getByRole("button", { name: "Use calculated" }));
-  expect(arcana.getByRole("button", { name: "Override total" })).toBeVisible();
-  await user.click(arcana.getByRole("button", { name: "Increase Manual adjustment" }));
-  expect(arcana.getByRole("textbox", { name: "Manual adjustment" })).toHaveValue("+1");
+  await user.click(arcana.getByRole("button", { name: "Use calculated Arcana total" }));
+  expect(arcana.getByRole("button", { name: "Override Arcana total" })).toBeVisible();
+  await user.click(arcana.getByRole("button", { name: "Increase Arcana adjustment" }));
+  expect(arcana.getByRole("textbox", { name: "Arcana adjustment" })).toHaveValue("+1");
   await user.click(form.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(saves[1]?.build.skills.arcana).toMatchObject({ totalOverride: null, adjustment: 1 }));
 });
@@ -353,21 +353,21 @@ test("skill and save ranks live in Proficiencies and languages, typed totals in 
   const nav = within(await screen.findByRole("navigation", { name: "Details" }));
   const form = await openDetails("Proficiencies and languages");
   // Ranks only: no typed totals or adjustments here.
-  expect(form.queryByRole("textbox", { name: "Manual adjustment" })).not.toBeInTheDocument();
+  expect(form.queryByRole("textbox", { name: /adjustment$/ })).not.toBeInTheDocument();
   const arcana = within(form.getByRole("group", { name: "Arcana" }));
   // Neris has expertise in Arcana and no Charisma save proficiency.
-  await user.selectOptions(arcana.getByRole("combobox", { name: "Proficiency" }), "proficient");
-  await user.selectOptions(within(form.getByRole("group", { name: "Charisma save" })).getByRole("combobox", { name: "Proficiency" }), "proficient");
+  await user.selectOptions(arcana.getByRole("combobox", { name: "Arcana proficiency" }), "proficient");
+  await user.selectOptions(within(form.getByRole("group", { name: "Charisma save" })).getByRole("combobox", { name: "Charisma save proficiency" }), "proficient");
   expect(nav.getByRole("button", { name: "Proficiencies and languages" })).toHaveAccessibleDescription("Unsaved changes or a problem to fix");
   expect(nav.getByRole("button", { name: "Overrides" })).not.toHaveAccessibleDescription();
 
   show("Overrides");
   // No ranks under Overrides: an override is a typed value that replaces a calculated one.
-  expect(form.queryByRole("combobox", { name: "Proficiency" })).not.toBeInTheDocument();
+  expect(form.queryByRole("combobox", { name: /proficiency$/ })).not.toBeInTheDocument();
   await user.click(overrides(form, "Skill overrides"));
   const arcanaOverride = within(form.getByRole("group", { name: "Arcana" }));
-  await user.click(arcanaOverride.getByRole("button", { name: "Override total" }));
-  const total = arcanaOverride.getByRole("textbox", { name: "Total override" });
+  await user.click(arcanaOverride.getByRole("button", { name: "Override Arcana total" }));
+  const total = arcanaOverride.getByRole("textbox", { name: "Arcana total override" });
   await user.clear(total);
   await user.type(total, "12");
   expect(nav.getByRole("button", { name: "Overrides" })).toHaveAccessibleDescription("Unsaved changes or a problem to fix");
@@ -378,7 +378,7 @@ test("skill and save ranks live in Proficiencies and languages, typed totals in 
   expect(saves[0].build.saves.cha).toMatchObject({ rank: "proficient" });
 });
 
-test("an override typed and then taken back on a skill with nothing saved leaves Details clean, and Overrides hides the rank's word", async () => {
+test("an override typed and then taken back on a skill with nothing saved leaves Details clean with focus on Override total, and Overrides hides the rank's word", async () => {
   const user = userEvent.setup();
   const path = `/api/dnd5e/entities/${nerisVoss.entity.templateId}/pc-sheet`;
   server.use(http.get(path, () => json(nerisVoss)));
@@ -389,9 +389,11 @@ test("an override typed and then taken back on a skill with nothing saved leaves
 
   // Neris has nothing saved for Athletics.
   const athletics = within(form.getByRole("group", { name: "Athletics" }));
-  await user.click(athletics.getByRole("button", { name: "Override total" }));
+  await user.click(athletics.getByRole("button", { name: "Override Athletics total" }));
   expect(nav.getByRole("button", { name: "Overrides" })).toHaveAccessibleDescription("Unsaved changes or a problem to fix");
-  await user.click(athletics.getByRole("button", { name: "Use calculated" }));
+  await user.click(athletics.getByRole("button", { name: "Use calculated Athletics total" }));
+  // The button that replaces it takes the focus.
+  expect(athletics.getByRole("button", { name: "Override Athletics total" })).toHaveFocus();
   expect(nav.getByRole("button", { name: "Overrides" })).not.toHaveAccessibleDescription();
   expect(form.getByRole("button", { name: "Save" })).toBeDisabled();
 
@@ -503,7 +505,7 @@ test("E25: a mouse back button that goes Back on release opens the prompt with f
   // The press comes first, with no prompt open: its default moves focus to what was pressed.
   show("Overrides");
   await user.click(overrides(form, "Skill overrides"));
-  const increase = within(form.getByRole("group", { name: "Acrobatics" })).getByRole("button", { name: "Increase Manual adjustment" });
+  const increase = within(form.getByRole("group", { name: "Acrobatics" })).getByRole("button", { name: "Increase Acrobatics adjustment" });
   fireEvent.mouseDown(increase, { button: 3 });
   act(() => increase.focus());
   // The browser goes Back as the button comes up, and the prompt opens.
@@ -523,7 +525,7 @@ test("E25: a mouse back button pressed over a stepper while the prompt is open p
   await user.click(overrides(form, "Skill overrides"));
   act(() => void leaveGuard.current?.(() => {}, () => {}));
   const keep = screen.getByRole("button", { name: "Keep editing" });
-  const increase = within(form.getByRole("group", { name: "Acrobatics" })).getByRole("button", { name: "Increase Manual adjustment" });
+  const increase = within(form.getByRole("group", { name: "Acrobatics" })).getByRole("button", { name: "Increase Acrobatics adjustment" });
   fireEvent.mouseDown(increase, { button: 3 });
   act(() => increase.focus());
   await waitFor(() => expect(keep).toHaveFocus());
@@ -739,12 +741,12 @@ test("tabbing through untouched skill and save adjustment steppers keeps the bui
 
   await user.click(overrides(form, "Skill overrides"));
   const acrobatics = within(form.getByRole("group", { name: "Acrobatics" }));
-  await user.click(acrobatics.getByRole("textbox", { name: "Manual adjustment" }));
+  await user.click(acrobatics.getByRole("textbox", { name: "Acrobatics adjustment" }));
   await user.tab();
 
   await user.click(overrides(form, "Saving throw overrides"));
   const strSave = within(form.getByRole("group", { name: "Strength save" }));
-  await user.click(strSave.getByRole("textbox", { name: "Manual adjustment" }));
+  await user.click(strSave.getByRole("textbox", { name: "Strength save adjustment" }));
   await user.tab();
 
   expect(form.getByRole("button", { name: "Close" })).toBeVisible();

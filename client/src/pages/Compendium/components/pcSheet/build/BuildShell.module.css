@@ -348,6 +348,9 @@
 /* Details: editing by hand beside the path, a quiet disclosure at the rail's foot. Its summary is
    the toggle, the marker before the label (as Overrides in Details draws it). */
 .detailsBox {
+  /* The track's marker width (LevelTrack.module.css `.marker`). */
+  --track-marker: 1.25rem;
+
   min-width: 0;
   padding-top: var(--spacing-sm);
   border-top: 1px solid var(--border-subtle);
@@ -356,9 +359,11 @@
 .detailsSummary {
   display: flex;
   align-items: center;
-  gap: var(--spacing-xs);
+  gap: var(--spacing-sm);
   min-height: var(--control-h-sm);
-  padding: 0 var(--spacing-sm) 0 var(--spacing-xs);
+  /* In line with the track (LevelTrack.module.css): a stop's 1px border and padding, the chevron
+     centred in the marker's width, then the label after the stop's gap. */
+  padding: 0 var(--spacing-sm) 0 calc(1px + var(--spacing-sm));
   border-radius: var(--radius-sm);
   color: var(--text-secondary);
   font-size: var(--fs-sm);
@@ -369,7 +374,7 @@
   display: none;
 }
 
-/* Held open while a section is shown: focusable, but not drawn as a control. */
+/* Held open only while a stop's save is in flight and a section is shown: not drawn as a control. */
 .detailsSummary:where(:not([aria-disabled="true"])) {
   cursor: pointer;
 }
@@ -381,6 +386,7 @@
 
 .detailsIcon {
   flex: none;
+  margin-inline: calc((var(--track-marker) - 1em) / 2);
 }
 
 .detailsIcon:dir(rtl) {
@@ -416,7 +422,8 @@
 .detailsNav {
   display: grid;
   gap: 1px;
-  padding: var(--spacing-xs) 0 0 calc(var(--spacing-xs) + 1em);
+  /* Entries' text (after their own padding) starts at the summary's title, the track's label column. */
+  padding: var(--spacing-xs) 0 0 calc(1px + var(--spacing-sm) + var(--track-marker));
 }
 
 .detailsEntry {

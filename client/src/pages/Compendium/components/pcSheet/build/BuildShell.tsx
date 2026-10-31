@@ -216,14 +216,18 @@ export type DetailsEntry<K extends string> = { key: K; title: string };
 /**
  * Details at the foot of the rail (design §7): editing by hand beside the path, as a native disclosure
  * (Modern Web Guidance, accordion) that starts collapsed. It opens by itself when one of its sections
- * is shown or an entry gets marked (an unsaved change or a field error), and cannot close while a
- * section is shown, so Close can return focus to its entry. Collapsed, the summary keeps the mark.
+ * is shown or an entry gets marked (an unsaved change or a field error). Collapsing it while a section
+ * is shown also hides the section (`onCollapse`, as a stop chosen on the track does): the draft and its
+ * marks stay, and focus stays on the summary. Without `onCollapse` (a stop's save in flight) it stays
+ * open while a section is shown. Collapsed, the summary keeps the mark.
  */
-export function DetailsNav<K extends string>({ entries, current, marked, onOpen }: {
+export function DetailsNav<K extends string>({ entries, current, marked, onOpen, onCollapse }: {
   entries: readonly DetailsEntry<K>[];
   current: K | null;
   marked: Partial<Record<K, boolean>>;
   onOpen: (key: K) => void;
+  /** Hides the shown section; unset while that is refused. */
+  onCollapse?: () => void;
 }) {
   const headingId = useId();
   const layout = useContext(BuildLayoutContext);
@@ -246,9 +250,13 @@ export function DetailsNav<K extends string>({ entries, current, marked, onOpen 
     >
       <summary
         className={styles.detailsSummary}
-        aria-disabled={held || undefined}
+        aria-disabled={(held && !onCollapse) || undefined}
         onClick={event => {
-          if (held) event.preventDefault();
+          if (!held) return;
+          event.preventDefault();
+          if (!onCollapse) return;
+          setOpen(false);
+          onCollapse();
         }}
       >
         <FiChevronRight className={styles.detailsIcon} aria-hidden="true" />

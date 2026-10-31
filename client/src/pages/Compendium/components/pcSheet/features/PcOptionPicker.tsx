@@ -28,6 +28,8 @@ type PcOptionPickerProps = {
   pickLabel?: string;
   /** Offers the typed name as a custom entry, for a player without a fitting option. */
   onCustom?: (name: string) => void;
+  /** Catalog ids left out of the results (a class the character already has). */
+  excludeIds?: ReadonlySet<number>;
 };
 
 const PAGE_SIZE = 25;
@@ -55,7 +57,7 @@ export function PcOptionPicker(props: PcOptionPickerProps) {
 }
 
 /** The picker in place: a titled region that takes focus in its search field; Escape or Close leaves it. */
-function InlinePicker({ title, filter, onPick, onClose, pickLabel = "Select", onCustom }: PcOptionPickerProps) {
+function InlinePicker({ title, filter, onPick, onClose, pickLabel = "Select", onCustom, excludeIds }: PcOptionPickerProps) {
   const catalog = usePcCatalogAdapter();
   const searchRef = useRef<HTMLInputElement>(null);
   const regionRef = useRef<HTMLElement>(null);
@@ -96,6 +98,7 @@ function InlinePicker({ title, filter, onPick, onClose, pickLabel = "Select", on
           onPick={onPick}
           pickLabel={pickLabel}
           onCustom={onCustom}
+          excludeIds={excludeIds}
         />
       ) : <p role="status">Option lookup is not available here.</p>}
     </section>
@@ -104,7 +107,7 @@ function InlinePicker({ title, filter, onPick, onClose, pickLabel = "Select", on
 
 function FloatingPicker({
   isOpen, title, filter, anchorRef, presentation,
-  returnFocusRef, onPick, onClose, pickLabel = "Select", onCustom,
+  returnFocusRef, onPick, onClose, pickLabel = "Select", onCustom, excludeIds,
 }: PcOptionPickerProps) {
   const catalog = usePcCatalogAdapter();
   const searchRef = useRef<HTMLInputElement>(null);
@@ -146,6 +149,7 @@ function FloatingPicker({
           onPick={onPick}
           pickLabel={pickLabel}
           onCustom={onCustom}
+          excludeIds={excludeIds}
         />
       ) : <p role="status">Option lookup is not available here.</p>)}
     </Dialog>
@@ -158,13 +162,14 @@ function FloatingPicker({
  * field: arrows move in the list, Enter on a row opens its detail and Enter again picks it, Escape goes
  * back (from a linked option, then from the detail) and only then leaves the picker.
  */
-function PickerContent({ catalog, filter, searchRef, onPick, pickLabel, onCustom }: {
+function PickerContent({ catalog, filter, searchRef, onPick, pickLabel, onCustom, excludeIds }: {
   catalog: PcCatalogAdapter;
   filter: PcOptionFilter;
   searchRef: RefObject<HTMLInputElement | null>;
   onPick: PcOptionPickerProps["onPick"];
   pickLabel: string;
   onCustom?: PcOptionPickerProps["onCustom"];
+  excludeIds?: PcOptionPickerProps["excludeIds"];
 }) {
   const id = useId();
   const listId = `${id}-results`;
@@ -203,7 +208,7 @@ function PickerContent({ catalog, filter, searchRef, onPick, pickLabel, onCustom
     query.parentId = filter.parentId;
   }
   const page = catalog.useSearch(query);
-  const rows = page.status === "ready" ? page.data?.rows ?? [] : [];
+  const rows = (page.status === "ready" ? page.data?.rows ?? [] : []).filter(row => !excludeIds?.has(row.id));
   const activeIndex = rows.findIndex(row => row.id === activeId);
   const active = rows[activeIndex];
   const linked = trail.at(-1);

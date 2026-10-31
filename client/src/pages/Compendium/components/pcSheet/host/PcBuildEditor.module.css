@@ -1054,14 +1054,37 @@
     min-block-size: var(--control-h-lg);
   }
 
-  /* A tag's remove button keeps its size in the chip and gets a larger hit area around it. */
-  .tags > div:first-of-type > span > button {
-    position: relative;
+  /* Overrides' steppers are short rows: + and − side by side, each a full target. */
+  .overrideRow .overrideStepper {
+    grid-template-columns: minmax(2.5rem, 1fr) calc(2 * var(--control-h-lg));
+    min-inline-size: calc(2.5rem + 2 * var(--control-h-lg));
   }
 
-  .tags > div:first-of-type > span > button::after {
-    content: "";
-    position: absolute;
-    inset: -0.5rem;
+  .overrideStepper > span {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: none;
+  }
+
+  .overrideStepper > span > button:first-child {
+    border-bottom: 1px solid var(--border-color);
+    border-start-end-radius: 0;
+  }
+
+  .overrideStepper > span > button:last-child {
+    border-start-end-radius: 6px;
+  }
+
+  /* Wide Overrides make room for them in the adjustment column (the narrow rows have it). */
+  @container overrides (width >= 34rem) {
+    .overrideHeader,
+    .overrideRow {
+      grid-template-columns: minmax(7rem, 1.3fr) minmax(4.5rem, 0.6fr) minmax(8rem, 0.9fr) minmax(11rem, 1.4fr);
+    }
+  }
+
+  /* A tag's remove button is a full target; the row already has the height. */
+  .tags > div:first-of-type > span > button {
+    min-inline-size: var(--control-h-lg);
+    min-block-size: var(--control-h-lg);
   }
 }

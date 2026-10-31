@@ -345,7 +345,7 @@ function ProficiencyRow({ label, abilityTag, input, rank, defaultRank, overridde
       </span>
       <select
         className={styles.rankSelect}
-        aria-label="Proficiency"
+        aria-label={`${label} proficiency`}
         value={chosen}
         onChange={event => {
           const next = normalizeModifierInput({ ...input, rank: (event.target.value || undefined) as PcRank | undefined });
@@ -382,6 +382,15 @@ function ModifierRow({ label, abilityTag, input, stored, rank, calculated, disab
   const canonicalAdjustment = formatNumberValue(input?.adjustment ?? 0, "signed");
   const [adjustmentDraft, setAdjustmentDraft] = useState<{ forValue: string; text: string } | null>(null);
   const displayedAdjustment = adjustmentDraft?.forValue === canonicalAdjustment ? adjustmentDraft.text : canonicalAdjustment;
+
+  // "Use calculated" is replaced by "Override total", which takes the focus it had.
+  const overrideButton = useRef<HTMLButtonElement>(null);
+  const refocusOverride = useRef(false);
+  useEffect(() => {
+    if (!refocusOverride.current || hasOverride) return;
+    refocusOverride.current = false;
+    overrideButton.current?.focus();
+  });
 
   const commit = (next: PcModifierInput) => {
     const normalized = normalizeModifierInput(next);
@@ -430,7 +439,7 @@ function ModifierRow({ label, abilityTag, input, stored, rank, calculated, disab
         max={PC_LIMITS.combatBonus}
         value={displayedAdjustment}
         disabled={disabled}
-        aria-label="Manual adjustment"
+        aria-label={`${label} adjustment`}
         onChange={handleAdjustmentChange}
       />
       <div className={styles.overrideTotalCell}>
@@ -438,16 +447,28 @@ function ModifierRow({ label, abilityTag, input, stored, rank, calculated, disab
           <>
             <input
               className={styles.overrideInput}
-              aria-label="Total override"
+              aria-label={`${label} total override`}
               maxLength={PC_LIMITS.label}
               value={String(input.totalOverride ?? "")}
               onChange={event => commit({ ...input, totalOverride: event.target.value })}
             />
-            <Button size="sm" variant="ghost" onClick={() => commit({ ...input, totalOverride: stored?.totalOverride === undefined ? undefined : null })}>Use calculated</Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-label={`Use calculated ${label} total`}
+              onClick={() => {
+                refocusOverride.current = true;
+                commit({ ...input, totalOverride: stored?.totalOverride === undefined ? undefined : null });
+              }}
+            >
+              Use calculated
+            </Button>
           </>
         ) : (
           // The typed total starts at the calculated one, so overriding changes nothing until it is edited.
-          <Button size="sm" variant="ghost" onClick={() => commit({ ...input, totalOverride: calculated })}>Override total</Button>
+          <Button ref={overrideButton} size="sm" variant="ghost" aria-label={`Override ${label} total`} onClick={() => commit({ ...input, totalOverride: calculated })}>
+            Override total
+          </Button>
         )}
       </div>
     </div>

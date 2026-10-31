@@ -231,6 +231,29 @@ describe("the Level stop takes a level as the dialog did", () => {
     expect(recorder.saves[0].build.classes).toMatchObject([{ id: RUNE_IDS.classId, level: 4 }]);
   });
 
+  test("the other-class chooser leaves out a class the character has; its radio takes the level back", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderBuild();
+    const stop = await openStop(user);
+    const classRow = stop.getByRole("button", { name: "Class for level 4" });
+    await user.click(stop.getByRole("button", { name: "Change class…" }));
+    const picker = within(await stop.findByRole("region", { name: "Take this level in another class" }));
+    // The catalog's only class is the one the character has.
+    expect(await picker.findByText("No options match.")).toBeVisible();
+    expect(picker.queryByRole("option", { name: /^Runeguard\b/ })).not.toBeInTheDocument();
+    await user.type(picker.getByRole("combobox", { name: "Search options" }), "Gloomblade");
+    await user.click(picker.getByRole("button", { name: "Custom: “Gloomblade”" }));
+    expect(classRow).toHaveAccessibleDescription("Done Gloomblade 1 (new class)");
+
+    await focusOn(user, stop, "Class for level 4");
+    await user.click(stop.getByRole("radio", { name: "Runeguard 3 → 4" }));
+    expect(classRow).toHaveAccessibleDescription("Done Runeguard 3 → 4");
+    await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].build.classes).toMatchObject([{ id: RUNE_IDS.classId, level: 4 }]);
+    expect(recorder.saves[0].build.classes).toHaveLength(1);
+  });
+
   test("after a save whose answer was lost, levelling again needs a confirmation", async () => {
     const user = userEvent.setup();
     renderBuild({
@@ -459,22 +482,30 @@ describe("Origin on the track", () => {
 });
 
 describe("Details at the rail's foot", () => {
-  test("it starts collapsed; it opens by itself for a section, stays open while one is shown, and collapsed keeps the unsaved mark", async () => {
+  test("it starts collapsed; it opens by itself for a section; collapsing it while one is shown brings back the stop and keeps the draft", async () => {
     const user = userEvent.setup();
     renderBuild();
-    await openStop(user);
+    const stop = await openStop(user);
     const box = detailsSummary().parentElement;
     expect(box).not.toHaveAttribute("open");
     const details = await showDetails(user, "Basics");
     expect(box).toHaveAttribute("open");
-    // Held open while its section is shown, so Close can return focus to the entry.
-    await user.click(detailsSummary());
-    expect(box).toHaveAttribute("open");
+    expect(detailsSummary()).not.toHaveAttribute("aria-disabled");
     await user.type(details.getByRole("textbox", { name: "Progression notes" }), "Soon.");
-    await user.click(within(screen.getByRole("navigation", { name: "Build track" })).getByRole("button", { name: "Level 4" }));
+    // Collapsing while the section is shown hides it, as a stop on the track does; nothing is asked.
     await user.click(detailsSummary());
     expect(box).not.toHaveAttribute("open");
+    expect(stop.getByRole("button", { name: "Confirm Level 4" })).toBeDisabled();
+    expect(screen.queryByRole("form", { name: "Build" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(detailsSummary()).toHaveFocus();
     expect(detailsSummary()).toHaveTextContent("Unsaved changes or a problem to fix");
+    // Opening it again shows the list with no section; the entry still holds the typed text.
+    await user.click(detailsSummary());
+    expect(box).toHaveAttribute("open");
+    expect(screen.queryByRole("form", { name: "Build" })).not.toBeInTheDocument();
+    const again = await showDetails(user, "Basics");
+    expect(again.getByRole("textbox", { name: "Progression notes" })).toHaveValue("Soon.");
   });
 
   test("its sections are entries; choosing one shows it in place of the stop, and a stop on the track brings the stop back", async () => {

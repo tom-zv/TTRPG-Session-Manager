@@ -231,9 +231,19 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
     skipSubclass: undefined,
     heldSubclass: state.newClass ? state.heldSubclass : { subclass: state.subclass, skipSubclass: state.skipSubclass },
   });
+  const takeHeldClass = (classId: PcClassId) =>
+    set({ classId, newClass: undefined, subclass: undefined, skipSubclass: undefined, heldSubclass: undefined });
   const undoNewClass = () => set({ newClass: undefined, heldSubclass: undefined, ...state.heldSubclass ?? { subclass: undefined, skipSubclass: undefined } });
+  /**
+   * A class the character has takes the level as its own radio does (undoing a new class gives the
+   * held answers back); another one starts at 1. The chooser leaves held classes out; this covers a pick that
+   * slips past it.
+   */
   const pickClass = (option: PcCatalogOptionDetail) => {
-    takeNewClass({ id: newLocalId("class") as PcClassId, origin: catalogOrigin(option), hitDie: option.metadata.hitDie?.faces });
+    const held = previous.classes.find(entry => entry.origin.catalogId === option.id);
+    if (!held) takeNewClass({ id: newLocalId("class") as PcClassId, origin: catalogOrigin(option), hitDie: option.metadata.hitDie?.faces });
+    else if (state.newClass && held.id === state.classId) undoNewClass();
+    else if ((state.newClass || held.id !== state.classId) && held.level < PC_LIMITS.level) takeHeldClass(held.id);
     closePicker();
   };
   /** Opens a chooser from its decision, which comes into focus. */
@@ -247,12 +257,15 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
     setPicker(null);
   };
 
+  // Classes the character has are taken from their radios, so the chooser offers only other classes.
+  const heldCatalogIds = new Set(previous.classes.flatMap(entry => entry.origin.catalogId ?? []));
   const chooser = (
     <PcOptionPicker
       isOpen={picker !== null}
       presentation={inPlace ? "inline" : "modal"}
       title={picker === "subclass" ? `Choose ${chosen?.origin.name ?? ""} subclass` : firstLevel ? "Choose a class" : "Take this level in another class"}
       filter={picker === "subclass" ? { kind: "subclass", parentId: chosen?.origin.catalogId } : { kind: "class" }}
+      excludeIds={picker === "class" ? heldCatalogIds : undefined}
       onClose={closePicker}
       onPick={option => {
         if (picker === "subclass") {
@@ -301,7 +314,7 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
                 name={`${id}-class`}
                 checked={!state.newClass && state.classId === entry.id}
                 disabled={entry.level >= PC_LIMITS.level}
-                onChange={() => set({ classId: entry.id, newClass: undefined, subclass: undefined, skipSubclass: undefined, heldSubclass: undefined })}
+                onChange={() => takeHeldClass(entry.id)}
               />
               <span>{entry.origin.name} {entry.level} → {entry.level + 1}</span>
             </label>

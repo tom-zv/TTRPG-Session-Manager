@@ -31,7 +31,8 @@
 
 .search {
   display: flex;
-  flex: 1 1 12rem;
+  /* With Edition and Source the bases fit the inline panel (about 25rem) on one line. */
+  flex: 2 1 10rem;
   min-width: 0;
 }
 
@@ -41,8 +42,8 @@
 }
 
 .source {
-  flex: 0 1 8rem;
-  min-width: 5rem;
+  flex: 1 1 5rem;
+  min-width: 4.5rem;
 }
 
 .segmented {
@@ -240,5 +241,9 @@
 
   .result {
     justify-content: center;
+  }
+
+  .segment {
+    min-width: var(--control-h-lg);
   }
 }

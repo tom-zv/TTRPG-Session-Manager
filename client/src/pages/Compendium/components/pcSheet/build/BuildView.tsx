@@ -220,8 +220,15 @@ function BuildViewBody({ onClose, leaveGuard, onGuardedChange, onRetryChange, la
                   }}
                 />
               </div>
-              {/* The Off the path list (step 09) goes here, above Details. */}
-              <DetailsNav entries={DETAILS_SECTIONS} current={section} marked={marked} onOpen={setSection} />
+              {/* The Off the path list (step 09) goes here, above Details. Collapsing Details while a
+                  section is shown brings back the open stop, as the track does. */}
+              <DetailsNav
+                entries={DETAILS_SECTIONS}
+                current={section}
+                marked={marked}
+                onOpen={setSection}
+                onCollapse={stopPending ? undefined : () => setSection(null)}
+              />
             </div>
             <div className={styles.main}>
               {/* Both stay mounted: a stop's save in flight and Details' one draft outlive switching. */}
