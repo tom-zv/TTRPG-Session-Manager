@@ -144,7 +144,7 @@ export function OptionPreview({ detail, fixedKind, onOpenReference }: {
     <article className={`${styles.detail} ${previewStyles.preview}`} aria-labelledby={headingId}>
       <header className={styles.detailHeader}>
         <h4 id={headingId} className={styles.detailName}>{detail.name}</h4>
-        <span className={styles.muted}>{formatOptionMeta(detail, fixedKind)}{detail.page !== undefined ? `, page ${detail.page}` : ""}</span>
+        <span className={styles.muted}>{formatOptionMeta({ ...detail, metadata: undefined }, fixedKind)}{detail.page !== undefined ? `, page ${detail.page}` : ""}</span>
       </header>
       {facts.length > 0 && (
         <dl className={previewStyles.facts} aria-label="Key facts">
@@ -156,7 +156,6 @@ export function OptionPreview({ detail, fixedKind, onOpenReference }: {
           ))}
         </dl>
       )}
-      <ProvenanceNote origin={detail.origin} source={detail.source} />
       {detail.prerequisiteText && <p className={styles.guidance}>Prerequisite (guidance, not enforced): <LinkedText text={detail.prerequisiteText} /></p>}
       {detail.sections.length > 0 && (
         <div className={previewStyles.body}>
@@ -165,6 +164,7 @@ export function OptionPreview({ detail, fixedKind, onOpenReference }: {
           ))}
         </div>
       )}
+      <ProvenanceNote origin={detail.origin} source={detail.source} />
       {detail.choices.length > 0 && (
         <section aria-label="Choices">
           <h5 className={styles.subheading}>Choices</h5>

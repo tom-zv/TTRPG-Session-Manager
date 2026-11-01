@@ -311,7 +311,7 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
     workspace: (
       <>
         <fieldset className={styles.classes}>
-          <legend className={styles.heading}>{firstLevel ? "Class" : `Class for level ${newLevel}`}</legend>
+          <legend className="visually-hidden">{firstLevel ? "Class" : `Class for level ${newLevel}`}</legend>
           {previous.classes.map(entry => (
             <label key={entry.id} className={styles.choice}>
               <input

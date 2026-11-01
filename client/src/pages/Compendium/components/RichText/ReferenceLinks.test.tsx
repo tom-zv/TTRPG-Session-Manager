@@ -90,6 +90,16 @@ describe("Mentions in text", () => {
     expect(within(screen.getAllByRole("listitem")[0]).getByRole("button", { name: "keeper" })).toBeVisible();
   });
 
+  test("a class's preview gives its hit die once, as a fact, and its provenance after the description", () => {
+    const { container } = render(<OptionPreview detail={{
+      ...option(5, "Runeguard"), metadata: { hitDie: { count: 1, faces: 10 } }, references: [],
+      sections: [{ text: "Carves wards into steel." }], choices: [],
+    }} />, player);
+    expect(container.textContent?.match(/d10/g)).toHaveLength(1);
+    const text = container.textContent ?? "";
+    expect(text.indexOf("Carves wards")).toBeLessThan(text.indexOf("Made in the app"));
+  });
+
   test("a player sees only the authored text for an option and a creature they cannot see", async () => {
     serve({ options: [option(6, "Wizard")], creatures: [owlbear] });
     const { container } = render(

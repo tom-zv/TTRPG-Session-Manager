@@ -952,11 +952,13 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
   // A typed Armor Class replaces the one worked out from armor: an override, shown beside that value.
   const armorClassId = `${fieldsId}-armor-class`;
   const armorClassTyped = effectiveFields.basics.armorClass.trim() !== "";
+  // Typing the value the armor already gives replaces nothing, so it is not shown as an override.
+  const armorClassOverrides = armorClassTyped && (!unset || Number(effectiveFields.basics.armorClass) !== unset.ac.total);
   const armorClassField = (
     <div
       className={styles.field}
       data-dirty={baseline.basics.armorClass.trim() !== effectiveFields.basics.armorClass.trim() || undefined}
-      data-custom={armorClassTyped || undefined}
+      data-custom={armorClassOverrides || undefined}
     >
       <label htmlFor={armorClassId} className={styles.fieldLabel}>{BASICS.armorClass}</label>
       <input
@@ -964,11 +966,11 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
         className={styles.control}
         {...number}
         placeholder={unset ? `From armor (${unset.ac.total})` : "From armor"}
-        aria-describedby={armorClassTyped ? `${armorClassId}-note` : undefined}
+        aria-describedby={armorClassOverrides ? `${armorClassId}-note` : undefined}
         value={fields.basics.armorClass}
         onChange={event => edit({ basics: { ...fields.basics, armorClass: event.target.value } })}
       />
-      {armorClassTyped && (
+      {armorClassOverrides && (
         <span id={`${armorClassId}-note`} className={styles.fieldNote}>
           <span className={styles.customWord}>Override</span>
           {unset && <> · calculated {unset.ac.total}</>}

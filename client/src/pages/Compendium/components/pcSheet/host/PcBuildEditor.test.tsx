@@ -1,5 +1,5 @@
 import { createRef } from "react";
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import { beforeEach, expect, test, vi } from "vitest";
@@ -877,4 +877,22 @@ test("clearing the Armor Class override sends a cleared override, so the sheet u
 
   await waitFor(() => expect(saves).toHaveLength(1));
   expect(saves[0].build.armor).toEqual({ ...nerisVoss.build.armor, manual: null });
+});
+
+test("the Armor Class shows an override note only when the typed value differs from the calculated one", async () => {
+  const calculated = nerisVoss.calculated.ac.total;
+  const withManual = (manual: number) => reprojectSheet(nerisVoss, { build: { ...nerisVoss.build, armor: { ...nerisVoss.build.armor, manual } } });
+  const typed = withManual(calculated);
+  server.use(http.get(`/api/dnd5e/entities/${typed.entity.templateId}/pc-sheet`, () => json(typed)));
+  openHost(typed.entity.templateId);
+  const form = await openDetails("Basics");
+  expect(form.getByLabelText("Armor Class")).toHaveValue(calculated);
+  expect(form.queryByText("Override")).not.toBeInTheDocument();
+  cleanup();
+
+  const different = withManual(calculated + 1);
+  server.use(http.get(`/api/dnd5e/entities/${different.entity.templateId}/pc-sheet`, () => json(different)));
+  openHost(different.entity.templateId);
+  const changed = await openDetails("Basics");
+  expect(changed.getByText("Override")).toBeVisible();
 });
