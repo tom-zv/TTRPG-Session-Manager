@@ -468,7 +468,7 @@ describe("Items in a campaign", () => {
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Campaigns for Bag of Holding" })).not.toBeInTheDocument());
     await waitFor(() => expect(within(screen.getByRole("listbox", { name: "Items" })).queryByRole("option", { name: /^Bag of Holding/ }))
       .not.toBeInTheDocument());
-    expect(currentUrl()).toBe("/compendium?section=items");
+    await waitFor(() => expect(currentUrl()).toBe("/compendium?section=items"));
     await user.click(screen.getByRole("button", { name: "Open Brine" }));
     expect(await screen.findByRole("option", { name: /^Bag of Holding/ })).toBeVisible();
   });

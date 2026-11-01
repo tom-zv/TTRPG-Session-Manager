@@ -123,7 +123,7 @@ describe("campaign selection", () => {
     await user.click((await encounterPage()).getByRole("button", { name: "Ashes" }));
 
     expect(await (await encounterPage()).findByText("Ambush at the ford")).toBeInTheDocument();
-    expect(currentUrl()).toBe(`/encounter-manager/${ashes.id}`);
+    await waitFor(() => expect(currentUrl()).toBe(`/encounter-manager/${ashes.id}`));
     expect(stored(gm)).toBe(String(ashes.id));
   });
 
@@ -183,7 +183,7 @@ describe("campaign selection", () => {
     renderShell("/encounter-manager", gm);
 
     expect(await (await encounterPage()).findByText("Wreck of the Gull")).toBeInTheDocument();
-    expect(currentUrl()).toBe(`/encounter-manager/${brine.id}`);
+    await waitFor(() => expect(currentUrl()).toBe(`/encounter-manager/${brine.id}`));
     await user.click(switcher());
     expect(screen.getAllByRole("menuitemradio").map((item) => item.textContent)).toEqual([expect.stringMatching(/^Brine/)]);
     expect(summaryRequests).toEqual([brine.id]);
@@ -385,7 +385,7 @@ describe("campaign-scoped prep", () => {
     await waitFor(() => expect(screen.queryByText(/Live encounter/)).not.toBeInTheDocument());
     await user.click(nav.getByRole("link", { name: "Encounter Manager" }));
     expect(await (await encounterPage()).findByText("Wreck of the Gull")).toBeInTheDocument();
-    expect(currentUrl()).toBe(`/encounter-manager/${brine.id}`);
+    await waitFor(() => expect(currentUrl()).toBe(`/encounter-manager/${brine.id}`));
   });
 
   test("returning to the encounter list shows what another session changed meanwhile", async () => {
@@ -421,7 +421,7 @@ describe("campaign-scoped prep", () => {
     // Login returns to the app root; the Encounter tab resolves this account's own last choice.
     await user.click(within(await screen.findByRole("navigation", { name: "Main" })).getByRole("link", { name: "Encounter Manager" }));
     expect(await (await encounterPage()).findByText("Wreck of the Gull")).toBeInTheDocument();
-    expect(currentUrl()).toBe(`/encounter-manager/${brine.id}`);
+    await waitFor(() => expect(currentUrl()).toBe(`/encounter-manager/${brine.id}`));
     expect((await encounterPage()).queryByText("Ambush at the ford")).not.toBeInTheDocument();
     expect(stored(gm)).toBe(String(ashes.id));
   });

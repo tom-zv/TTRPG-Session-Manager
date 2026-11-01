@@ -1055,7 +1055,7 @@ test("New note from a blank tab creates the file in the chosen folder, lists it 
   expect(vaultState.created).toEqual(["Campaign/Finals.md"]);
   expect(editor).toHaveValue("");
   expect(editor).toHaveFocus();
-  expect(currentUrl()).toBe(noteUrl("Campaign/Finals.md"));
+  await waitFor(() => expect(currentUrl()).toBe(noteUrl("Campaign/Finals.md")));
   expect(await vault().findByRole("button", { name: "Finals" })).toHaveAttribute("aria-current", "true");
   expect(screen.queryByRole("form", { name: "New note" })).toBeNull();
 
@@ -2280,7 +2280,8 @@ describe("Draft recovery", () => {
     expect(within(recoveryRegion()!).queryByRole("listitem", { name: overview })).toBeNull();
     const text = await startEditing(user);
     await user.type(text, " Typed by account one.");
-    await waitFor(() => expect(stored()).toHaveLength(2));
+    // An account change drops a pending checkpoint, so wait for the one that holds all the text.
+    await waitFor(() => expect(stored().map(record => record.draft)).toContain("Overview. Typed by account one."));
 
     await user.click(screen.getByRole("button", { name: "Switch account" }));
     expect(await recoveryEntry(overview)).toBeVisible();
