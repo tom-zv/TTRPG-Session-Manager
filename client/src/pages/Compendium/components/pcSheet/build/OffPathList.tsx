@@ -1,0 +1,242 @@
+import { useId, useState } from "react";
+import type { PcAcquireRequest, PcBuild, PcBuildSave, PcClassId } from "shared/DTO/pcSheets/types.js";
+import { validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
+import { PLAYER_CHARACTER_LIMITS } from "shared/domain/encounters/dnd5e/playerCharacter.js";
+import { Button } from "src/components/Button/Button.js";
+import { ConfirmDialog } from "src/components/ConfirmDialog/ConfirmDialog.js";
+import Dialog from "src/components/Dialog/Dialog.js";
+import { usePcSheetAdapter, type PcSheetAdapter } from "../adapter.js";
+import { usePcCatalogAdapter } from "../catalogAdapter.js";
+import { CommandNote } from "../CommandNote.js";
+import { acquireItemId, changedAcquisitions, NO_ANSWERS, refusedLines, type AcquireAnswers } from "../features/acquireDraft.js";
+import { AcquirePlanList } from "../features/AcquirePlanList.js";
+import { catalogOrigin } from "../features/buildChanges.js";
+import { PcOptionPicker } from "../features/PcOptionPicker.js";
+import { useAcquirePreview } from "../features/useAcquirePreview.js";
+import { useCommand } from "../useCommand.js";
+import { heldItems, type BuildStatus, type StopKey } from "./buildStatus.js";
+import { placingAt } from "./FinishedStop.js";
+import { withoutNote, type CustomPart, type OffPathMark } from "./marks.js";
+import styles from "./OffPath.module.css";
+
+const KIND_WORDS: Record<OffPathMark["kind"], string> = {
+  custom: "Typed", outsideList: "Outside the list", ruleAside: "Set aside", typedValue: "Typed value", counter: "Counter of your own", moved: "The path moved",
+};
+
+type OffPathListProps = {
+  status: Pick<BuildStatus, "marks">;
+  /** Shows the stop that holds a mark's decision. */
+  onShow: (stop: StopKey) => void;
+  /** Shows the stop with the decision's paved chooser again (nothing changes until a paved answer is saved). */
+  onReopen: (decision: string, stop: StopKey) => void;
+  /** Why saving waits (another draft holds the build). */
+  blocked?: string;
+};
+
+/**
+ * Everything the build decided away from the paved path, in one place with its kind (design §5, D14):
+ * typed origins, set-aside rules, answers from outside a list, typed hit points, counters made manual,
+ * and entries the Compendium changed. Each has "Back to path". Open decisions are never listed here.
+ */
+export function OffPathList({ status, onShow, onReopen, blocked }: OffPathListProps) {
+  const headingId = useId();
+  const [asking, setAsking] = useState<OffPathMark>();
+  if (status.marks.length === 0) return null;
+  return (
+    <section aria-labelledby={headingId}>
+      <h3 id={headingId} className="visually-hidden">Off the path</h3>
+      <ul className={styles.list}>
+        {status.marks.map(mark => (
+          <li key={`${mark.kind}:${mark.decision}`} className={styles.mark}>
+            <span className={styles.label}>{mark.label}</span>
+            <span className={styles.kind}>{KIND_WORDS[mark.kind]}</span>
+            <span className={styles.actions}>
+              <Button size="sm" variant="ghost" aria-label={`Show ${mark.label}`} onClick={() => onShow(mark.stop)}>Show</Button>
+              <BackButton mark={mark} blocked={blocked} onAsk={() => setAsking(mark)} onReopen={onReopen} onShow={onShow} />
+            </span>
+            {mark.back.kind === "rewalk" && <p className={styles.muted}>Re-walk levels to derive it.</p>}
+            {blocked && mark.back.kind !== "rewalk" && <p className={styles.muted}>{blocked}</p>}
+          </li>
+        ))}
+      </ul>
+      {asking && <BackToPath key={asking.decision} mark={asking} onClose={() => setAsking(undefined)} />}
+    </section>
+  );
+}
+
+function BackButton({ mark, blocked, onAsk, onReopen, onShow }: {
+  mark: OffPathMark; blocked?: string; onAsk: () => void; onReopen: OffPathListProps["onReopen"]; onShow: OffPathListProps["onShow"];
+}) {
+  const { back } = mark;
+  const label = `${back.kind === "link" ? "Link to a Compendium entry" : back.kind === "derive" ? "Derive" : back.kind === "follow" ? "Follow the class again" : "Back to path"} for ${mark.label}`;
+  if (back.kind === "rewalk") return null;
+  if (back.kind === "review") {
+    return <Button size="sm" variant="secondary" aria-label={label} onClick={() => onShow(mark.stop)}>Review update</Button>;
+  }
+  if (back.kind === "reopen") {
+    return <Button size="sm" variant="secondary" aria-label={label} disabled={blocked !== undefined} onClick={() => onReopen(mark.decision, mark.stop)}>Back to path</Button>;
+  }
+  const words = back.kind === "link" ? "Link to a Compendium entry…" : back.kind === "derive" ? "Derive" : back.kind === "follow" ? "Follow the class again" : "Back to path";
+  return <Button size="sm" variant="secondary" aria-label={label} disabled={blocked !== undefined} onClick={onAsk}>{words}</Button>;
+}
+
+/** The question behind a way back that saves: what it will do, then Confirm (or Cancel, which sends nothing). */
+function BackToPath({ mark, onClose }: { mark: OffPathMark; onClose: () => void }) {
+  const { back } = mark;
+  if (back.kind === "link") return <LinkToCompendium part={back.part} classId={back.classId} onClose={onClose} />;
+  if (back.kind === "derive") return <DeriveHitPoints mark={mark} total={back.total} onClose={onClose} />;
+  if (back.kind === "clear" || back.kind === "follow") return <AcquireAgain mark={mark} follow={back.kind === "follow"} onClose={onClose} />;
+  return null;
+}
+
+/** Saves one build change from a mark and closes on success; the command's note says what failed. */
+function useMarkSave(onClose: () => void) {
+  const adapter = usePcSheetAdapter();
+  const command = useCommand();
+  const [issues, setIssues] = useState<string[]>([]);
+  const save = async (change: PcBuildSave, through: PcSheetAdapter = adapter) => {
+    const decoded = validatePcBuildSave(change);
+    const invalid = decoded.ok ? validatePcBuild(change.build).map(issue => issue.message) : decoded.issues.map(issue => issue.message);
+    setIssues(invalid);
+    if (invalid.length > 0 || !decoded.ok) return undefined;
+    const outcome = await command.submit(() => through.saveBuild(decoded.value), { describe: () => "Back on the path." });
+    if (outcome?.kind === "ok") onClose();
+    return outcome;
+  };
+  return { adapter, command, issues, save };
+}
+
+function DeriveHitPoints({ mark, total, onClose }: { mark: OffPathMark; total: number; onClose: () => void }) {
+  const { adapter, command, issues, save } = useMarkSave(onClose);
+  const { sheet } = adapter;
+  const maximum = Math.min(PLAYER_CHARACTER_LIMITS.hp[1], Math.max(PLAYER_CHARACTER_LIMITS.hp[0], total));
+  return (
+    <ConfirmDialog
+      isOpen
+      title="Derive maximum hit points"
+      message={(
+        <div className={styles.dialogBody}>
+          <p>Maximum HP {sheet.entity.hp} → {maximum}, the sum of the hit points recorded for each level.</p>
+          {issues.length > 0 && <ul className={styles.error} role="alert">{issues.map(text => <li key={text}>{text}</li>)}</ul>}
+          <CommandNote command={command} />
+        </div>
+      )}
+      confirmLabel="Confirm"
+      onConfirm={() => void save({ expectedRevision: sheet.revisions.build, build: withoutNote(sheet.build, mark.decision), entity: { hp: maximum } })}
+      onCancel={onClose}
+    />
+  );
+}
+
+/** The request for one plan line a mark's decision names, found by reading the options the build holds. */
+function useLineRequest(decision: string) {
+  const { sheet } = usePcSheetAdapter();
+  const catalog = usePcCatalogAdapter();
+  const items = heldItems(sheet.build);
+  const { preview } = useAcquirePreview(catalog, { build: sheet.build, entity: sheet.entity }, items, NO_ANSWERS);
+  const lineKey = decision.slice(decision.indexOf(":line:") + ":line:".length);
+  const node = preview.nodes.find(candidate => candidate.depth === 0 && candidate.lines.some(view => view.line.key === lineKey && view.state === "add"));
+  const item = node && items.find(entry => acquireItemId(entry) === node.id);
+  const request: PcAcquireRequest | undefined = node && item ? {
+    optionId: node.option.id, ...(item.classId ? { classId: item.classId } : {}), ...(item.featureId ? { featureId: item.featureId } : {}), keys: [lineKey],
+  } : undefined;
+  return { request, loading: preview.loading, label: node?.lines.find(view => view.line.key === lineKey)?.line.label };
+}
+
+/** Back to path for a set-aside line, or a class counter made manual: acquire the line, drop the note (or the manual counter). */
+function AcquireAgain({ mark, follow, onClose }: { mark: OffPathMark; follow: boolean; onClose: () => void }) {
+  const { adapter, command, issues, save } = useMarkSave(onClose);
+  const { sheet } = adapter;
+  const found = useLineRequest(mark.decision);
+  const level = /^level:(\d+):/.exec(mark.decision);
+  const label = found.label ?? mark.label;
+  const without = (build: PcBuild): PcBuild => {
+    const rest = withoutNote(build, mark.decision);
+    // The manual counter of the same name goes in the same save, so the class's own takes its place.
+    return follow ? { ...rest, pools: rest.pools.filter(pool => !(pool.resourceKey === undefined && !pool.scaling && pool.label.trim().toLowerCase() === label.trim().toLowerCase())) } : rest;
+  };
+  const gone = found.request === undefined && !found.loading;
+  return (
+    <ConfirmDialog
+      isOpen
+      title={follow ? "Follow the class again" : "Back to the path"}
+      message={(
+        <div className={styles.dialogBody}>
+          <p>{gone ? `${label} can no longer be added from the Compendium.` : `${label} is added${level ? ` at level ${level[1]}` : ""}, and it is no longer set aside.`}</p>
+          {issues.length > 0 && <ul className={styles.error} role="alert">{issues.map(text => <li key={text}>{text}</li>)}</ul>}
+          <CommandNote command={command} />
+        </div>
+      )}
+      confirmLabel="Confirm"
+      onConfirm={() => {
+        if (!found.request || found.loading) return;
+        const placed = level ? placingAt(adapter, Number(level[1])) : adapter;
+        void save({ expectedRevision: sheet.revisions.build, build: without(sheet.build), acquire: [found.request] }, placed);
+      }}
+      onCancel={onClose}
+    />
+  );
+}
+
+/**
+ * Back to path for a typed class, subclass, species or background (J4 case 3): pick the Compendium entry,
+ * then see what the plan would add against what the character holds. A line named like a feature the
+ * player typed starts unticked (the preview's own rule), so nothing is held twice.
+ */
+function LinkToCompendium({ part, classId, onClose }: { part: CustomPart; classId?: PcClassId; onClose: () => void }) {
+  const { adapter, command, issues, save } = useMarkSave(onClose);
+  const { sheet } = adapter;
+  const catalog = usePcCatalogAdapter();
+  const [picked, setPicked] = useState<ReturnType<typeof catalogOrigin>>();
+  const [answers, setAnswers] = useState<AcquireAnswers>(NO_ANSWERS);
+  const [refused, setRefused] = useState<Record<string, string>>({});
+  const previous = sheet.build;
+  const owner = previous.classes.find(entry => entry.id === classId);
+  const next: PcBuild = !picked ? previous : part === "class"
+    ? { ...previous, classes: previous.classes.map(entry => entry.id === classId ? { ...entry, origin: picked } : entry) }
+    : part === "subclass"
+      ? { ...previous, classes: previous.classes.map(entry => entry.id === classId ? { ...entry, subclass: picked } : entry) }
+      : { ...previous, [part]: picked };
+  const items = picked ? changedAcquisitions(previous, next) : [];
+  const { preview, refresh } = useAcquirePreview(catalog, { build: next, entity: sheet.entity, previous }, items, answers);
+  const title = `Link ${part === "subclass" ? "subclass" : part} to the Compendium`;
+  if (!picked) {
+    return (
+      <PcOptionPicker
+        isOpen
+        presentation="modal"
+        title={title}
+        filter={part === "subclass" ? { kind: "subclass", parentId: owner?.origin.catalogId } : { kind: part }}
+        onClose={onClose}
+        onPick={option => setPicked(catalogOrigin(option))}
+      />
+    );
+  }
+  return (
+    <Dialog isOpen title={title} onClose={onClose}>
+      <div className={styles.dialogBody}>
+        <p>{picked.name} replaces the typed entry. Lines named like something you already have start unticked.</p>
+        <AcquirePlanList preview={preview} answers={answers} onAnswers={setAnswers} refused={refused} disabled={command.locked} />
+        {issues.length > 0 && <ul className={styles.error} role="alert">{issues.map(text => <li key={text}>{text}</li>)}</ul>}
+        <CommandNote command={command} />
+        <div className={styles.dialogActions}>
+          <Button variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button
+            variant="primary"
+            disabled={preview.loading || preview.invalid || command.locked}
+            loading={command.pending}
+            onClick={() => void save({
+              expectedRevision: sheet.revisions.build, build: next, ...(preview.requests.length > 0 ? { acquire: preview.requests } : {}),
+            }).then(outcome => {
+              if (outcome?.kind === "invalid") {
+                setRefused(refusedLines(preview, outcome.issues).lines);
+                refresh();
+              }
+            })}
+          >Link and confirm</Button>
+        </div>
+      </div>
+    </Dialog>
+  );
+}

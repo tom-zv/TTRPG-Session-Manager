@@ -147,3 +147,10 @@
     min-height: var(--control-h-lg);
   }
 }
+
+/* The hatches of one choice (design §5): quiet buttons that sit with its state. */
+.hatches {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-xs);
+}

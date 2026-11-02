@@ -4,6 +4,7 @@ import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.j
 import { isPcOriginKind, pcAcquireOwner, pcOriginAt } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcAvailableLevel, pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { subclassLevel } from "../../options/editor/classTableModel.js";
+import { offPathMarks, type DetachedCounter, type MarkSource, type OffPathMark } from "./marks.js";
 import { NO_ANSWERS, previewAcquire, type AcquireCatalog, type AcquireItem, type AcquireNode } from "../features/acquireDraft.js";
 
 /** One stop on the Build track (design §4). */
@@ -45,6 +46,10 @@ export type OpenFound = {
   holes: StopKey[];
   /** The class level each held class's subclass arrives at, when the class says so. */
   subclassAt: Partial<Record<PcClassId, number>>;
+  /** Counters a class plan gives that the build holds as hand-made ones (a mark, design §5). */
+  detached: DetachedCounter[];
+  /** Decisions answered off the path (a note), kept so a mark's way back can show its chooser again. Never counted as open. */
+  setAside: OpenDecision[];
   /** The class level of each recorded level, by stop key. */
   classLevels: Partial<Record<StopKey, number>>;
   loading: boolean;
@@ -64,12 +69,16 @@ export type BuildStatus = {
   nextLevel?: number;
   /** Open decisions, counted once the catalog is read. */
   open: number;
-  /** Off-path marks; filled by a later step. */
+  /** The number of off-path marks. */
   offPath: number;
+  /** The marks themselves (design §5), each on its stop. */
+  marks: OffPathMark[];
   /** The open decisions themselves, each on its stop. Empty until the catalog is read. */
   decisions: OpenDecision[];
   holes: StopKey[];
   subclassAt: Partial<Record<PcClassId, number>>;
+  detached: DetachedCounter[];
+  setAside: OpenDecision[];
   classLevels: Partial<Record<StopKey, number>>;
 };
 
@@ -81,11 +90,23 @@ const heldRecords = (build: PcBuild) => {
   return (build.levels ?? []).filter(record => record.level >= 1 && record.level <= total);
 };
 
+/** Each record's class level: a class's last record is its current level, and each earlier one is one less. */
+function recordClassLevels(build: PcBuild, records: readonly PcLevelRecord[]): Partial<Record<StopKey, number>> {
+  const levels: Partial<Record<StopKey, number>> = {};
+  for (const entry of build.classes) {
+    const own = records.filter(record => record.classId === entry.id);
+    own.forEach((record, index) => {
+      levels[`level:${record.level}`] = entry.level - (own.length - 1 - index);
+    });
+  }
+  return levels;
+}
+
 /**
  * The stops of a build and what is available, from the stored build and play state. `found` adds the
  * open decisions the catalog shows; without it (or while it loads) nothing is counted.
  */
-export function buildStatus(build: PcBuild, play: PcPlayState, found?: OpenFound): BuildStatus {
+export function buildStatus(build: PcBuild, play: PcPlayState, found?: OpenFound, source?: Omit<MarkSource, "build">): BuildStatus {
   const total = pcTotalLevel(build);
   const records = heldRecords(build);
   const firstRecorded = records[0]?.level ?? total + 1;
@@ -102,10 +123,14 @@ export function buildStatus(build: PcBuild, play: PcPlayState, found?: OpenFound
   const chosen = [build.background?.name, build.species?.name].filter(Boolean).join(" · ");
   const origin = { kind: "origin" as const, label: chosen ? `Origin · ${chosen}` : "Origin" };
   const counted = found && !found.loading ? found : undefined;
+  // Class levels are known from the records alone, so the typed marks show before the catalog is read.
+  const classLevels = counted?.classLevels ?? recordClassLevels(build, records);
+  const marks = offPathMarks({ build, ...source }, { classLevels, detached: counted?.detached });
   return {
     origin, stops, total, available, ...(nextLevel !== undefined ? { nextLevel } : {}),
-    open: counted?.decisions.length ?? 0, offPath: 0,
-    decisions: counted?.decisions ?? [], holes: counted?.holes ?? [], subclassAt: counted?.subclassAt ?? {}, classLevels: counted?.classLevels ?? {},
+    open: counted?.decisions.length ?? 0, offPath: marks.length, marks,
+    decisions: counted?.decisions ?? [], holes: counted?.holes ?? [], subclassAt: counted?.subclassAt ?? {}, classLevels,
+    detached: counted?.detached ?? [], setAside: counted?.setAside ?? [],
   };
 }
 
@@ -303,13 +328,9 @@ export function openDecisions(build: PcBuild, entity: DnD5eEntityDetails, catalo
   let loading = false;
 
   // Each record's class level: a class's last record is its current level, and each earlier one is one less.
-  const classLevels: Partial<Record<StopKey, number>> = {};
-  for (const entry of build.classes) {
-    const own = records.filter(record => record.classId === entry.id);
-    own.forEach((record, index) => {
-      classLevels[`level:${record.level}`] = entry.level - (own.length - 1 - index);
-    });
-  }
+  const classLevels = recordClassLevels(build, records);
+  const detached: DetachedCounter[] = [];
+  const setAside: OpenDecision[] = [];
   const atClassLevel = (classId: PcClassId | undefined, level: number): StopKey => {
     const record = records.find(candidate => candidate.classId === classId && classLevels[`level:${candidate.level}`] === level);
     return record ? `level:${record.level}` : "untracked";
@@ -317,7 +338,8 @@ export function openDecisions(build: PcBuild, entity: DnD5eEntityDetails, catalo
   const atCharacterLevel = (level: number | undefined): StopKey =>
     level !== undefined && records.some(record => record.level === level) ? `level:${level}` : "untracked";
   const keyOn = (stop: StopKey, rest: string) => stop === "untracked" ? `untracked:${rest}` : `${stop}:${rest}`;
-  const ruleAside = new Set((build.offPath ?? []).filter(note => note.kind === "ruleAside").map(note => note.decision));
+  // A decision answered off the path (set aside, or picked outside its list) is a mark, never open (§8, 4).
+  const ruleAside = new Set((build.offPath ?? []).filter(note => note.kind === "ruleAside" || note.kind === "outsideList").map(note => note.decision));
 
   /** Lines at each recorded level's class level, from the class and its subclass, for the holes. */
   const linesAt = new Set<StopKey>();
@@ -375,7 +397,17 @@ export function openDecisions(build: PcBuild, entity: DnD5eEntityDetails, catalo
     for (const view of node.lines) {
       const { line } = view;
       if (line.alreadyPresent || view.state === "held" || view.state === "fixed" || view.unavailable) continue;
-      if (NOT_DECISIONS.has(line.kind) || typedTwin(build, line)) continue;
+      if (NOT_DECISIONS.has(line.kind)) continue;
+      if (typedTwin(build, line)) {
+        // A class's pool the player made by hand is a mark: the build follows its own counter, not the class (design §5).
+        const applied = line.apply;
+        if (byClass && applied?.kind === "pool" && (option.kind === "class" || option.kind === "subclass")
+          && build.pools.some(pool => pool.resourceKey === undefined && !pool.scaling && same(pool.label, applied.resource.label))) {
+          const stop = stopOf(line);
+          detached.push({ key: keyOn(stop, `line:${line.key}`), stop, label: line.label });
+        }
+        continue;
+      }
       // A package of spells is one choice: its spells are not decisions of their own.
       if (line.unticked === "choice" && line.apply?.kind === "spell") continue;
       const choiceKey = choiceKeyOf(line);
@@ -383,8 +415,9 @@ export function openDecisions(build: PcBuild, entity: DnD5eEntityDetails, catalo
       if (choice && isPcOriginKind(option.kind) && isAnswered(option, choice)) continue;
       const stop = stopOf(line);
       const key = keyOn(stop, `line:${line.key}`);
-      if (ruleAside.has(key)) continue;
-      decisions.push({ kind: "line", key, stop, label: line.label, source: option.name, item, line, ...(choice ? { choice } : {}) });
+      const found: OpenDecision = { kind: "line", key, stop, label: line.label, source: option.name, item, line, ...(choice ? { choice } : {}) };
+      if (ruleAside.has(key)) setAside.push(found);
+      else decisions.push(found);
     }
     // A feature's manual choice makes no plan line; it is open until the feature holds an answer to it.
     if (feature) {
@@ -407,7 +440,7 @@ export function openDecisions(build: PcBuild, entity: DnD5eEntityDetails, catalo
     const taken = build.features.some(feature => feature.acquiredAtLevel === record.level);
     return !taken && !linesAt.has(stop) && record.level <= total ? [stop] : [];
   });
-  return { decisions, holes, subclassAt, classLevels, loading, needed: [...needed] };
+  return { decisions, holes, subclassAt, detached, setAside, classLevels, loading, needed: [...needed] };
 }
 
 /** The open decisions of one stop, in the order they were found. */

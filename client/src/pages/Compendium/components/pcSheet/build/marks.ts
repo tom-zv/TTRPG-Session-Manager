@@ -1,0 +1,183 @@
+import type { PcBuild, PcCatalogState, PcClassId, PcOffPathNote, PcOrigin, PcOriginRef } from "shared/DTO/pcSheets/types.js";
+import { pcTotalLevel, recordedHitPoints } from "shared/domain/encounters/dnd5e/pcLevels.js";
+import type { StopKey } from "./buildStatus.js";
+
+/**
+ * Off-path marks (design §5, D14): what a stop decided away from the paved path. Some are stored notes
+ * (`build.offPath`), some are derived from the build; open decisions are never marks (§8, 4).
+ */
+
+/** The part of a build a custom entry stands for. */
+export type CustomPart = "class" | "subclass" | "species" | "background";
+
+/** What "Back to path" does for a mark (design §5). */
+export type MarkBack =
+  /** Pick a Compendium entry for the typed one (the picker of that kind). */
+  | { kind: "link"; part: CustomPart; classId?: PcClassId }
+  /** Open the paved chooser of the decision again, without changing anything until a paved answer is given. */
+  | { kind: "reopen" }
+  /** Remove the note; the decision is open again. */
+  | { kind: "clear" }
+  /** Replace the typed maximum with the sum of the records. `total` is that sum. */
+  | { kind: "derive"; total: number }
+  /** Hit points cannot be derived: some level has no record with hit points. */
+  | { kind: "rewalk" }
+  /** Acquire the class's counter again; the manual one goes in the same save. */
+  | { kind: "follow"; line: string }
+  /** Review the changed entry (the catalog drift flow). */
+  | { kind: "review"; ref: PcOriginRef };
+
+export type OffPathMark = {
+  /** The decision key (design §3.8), or the origin it concerns for a derived mark. */
+  decision: string;
+  kind: "custom" | "outsideList" | "ruleAside" | "typedValue" | "counter" | "moved";
+  /** What the Off the path list says. */
+  label: string;
+  /** The stop that holds the decision. */
+  stop: StopKey;
+  back: MarkBack;
+};
+
+/** A pool line of a class or subclass plan the build holds a hand-made counter for. */
+export type DetachedCounter = { key: string; stop: StopKey; label: string };
+
+export type MarkSource = {
+  build: PcBuild;
+  catalogStates?: Partial<Record<PcOriginRef, PcCatalogState>>;
+  /** The Constitution modifier, for deriving hit points. */
+  conModifier?: number;
+};
+
+export type MarkContext = {
+  /** The class level of each recorded level, by stop key (`BuildStatus.classLevels`). */
+  classLevels: Partial<Record<StopKey, number>>;
+  /** Counters the plan would give but the build holds by hand (`openDecisions`). */
+  detached?: readonly DetachedCounter[];
+};
+
+/** A custom origin is typed: no link, and not a link the viewer cannot see (a redacted one keeps its book). */
+export const isCustomOrigin = (origin: PcOrigin | undefined): origin is PcOrigin =>
+  origin !== undefined && origin.catalogId === undefined && origin.book === undefined;
+
+/** The stop a decision key sits on, or `undefined` when its level is not held (the note is stale). */
+function stopOfDecision(decision: string, held: ReadonlySet<number>, build: PcBuild): StopKey | undefined {
+  const level = /^level:(\d+):/.exec(decision);
+  if (level) return held.has(Number(level[1])) ? `level:${Number(level[1])}` : undefined;
+  if (decision.startsWith("untracked:")) return "untracked";
+  if (decision === "hp") {
+    const records = (build.levels ?? []).filter(record => held.has(record.level));
+    const last = records.at(-1);
+    return last ? `level:${last.level}` : "origin";
+  }
+  return "origin";
+}
+
+const kindWord: Record<CustomPart, string> = { class: "class", subclass: "subclass", species: "species", background: "background" };
+const stateWord = (state: PcCatalogState) => state === "removed" ? "was removed from the Compendium" : "changed in the Compendium";
+
+/**
+ * The marks of a build, in the order the Off the path list shows them: typed origins, stored notes,
+ * counters made manual, changed entries. A note whose decision no longer exists is left out (the next
+ * save from Build drops it).
+ */
+export function offPathMarks(source: MarkSource, context: MarkContext): OffPathMark[] {
+  const { build } = source;
+  const total = pcTotalLevel(build);
+  const records = (build.levels ?? []).filter(record => record.level >= 1 && record.level <= total);
+  const held = new Set(records.map(record => record.level));
+  const marks: OffPathMark[] = [];
+
+  /** The stop where a class reaches the given class level. */
+  const atClassLevel = (classId: PcClassId, level: number): StopKey => {
+    const record = records.find(candidate => candidate.classId === classId && context.classLevels[`level:${candidate.level}`] === level);
+    return record ? `level:${record.level}` : "untracked";
+  };
+  const keyOn = (stop: StopKey, rest: string) => stop === "untracked" ? `untracked:${rest}` : `${stop}:${rest}`;
+
+  for (const entry of build.classes) {
+    if (isCustomOrigin(entry.origin)) {
+      const stop = atClassLevel(entry.id, 1);
+      marks.push({
+        decision: keyOn(stop, stop === "untracked" ? `class:${entry.id}` : "class"), kind: "custom", stop,
+        label: `Class: ${entry.origin.name} (typed)`, back: { kind: "link", part: "class", classId: entry.id },
+      });
+    }
+    if (isCustomOrigin(entry.subclass)) {
+      // A typed subclass sits where the class says it arrives; the first level it could be taken is not known here.
+      const stop = atClassLevel(entry.id, entry.level);
+      marks.push({
+        decision: keyOn(stop, stop === "untracked" ? `subclass:${entry.id}` : "subclass"), kind: "custom", stop,
+        label: `Subclass: ${entry.subclass.name} (typed)`, back: { kind: "link", part: "subclass", classId: entry.id },
+      });
+    }
+  }
+  for (const part of ["species", "background"] as const) {
+    const origin = build[part];
+    if (!isCustomOrigin(origin)) continue;
+    marks.push({
+      decision: `origin:${part}`, kind: "custom", stop: "origin",
+      label: `${kindWord[part][0].toUpperCase()}${kindWord[part].slice(1)}: ${origin.name} (typed)`, back: { kind: "link", part },
+    });
+  }
+
+  for (const note of build.offPath ?? []) {
+    const stop = stopOfDecision(note.decision, held, build);
+    if (stop === undefined) continue;
+    marks.push({ decision: note.decision, kind: note.kind, label: note.label, stop, back: backOf(note, source) });
+  }
+
+  for (const counter of context.detached ?? []) {
+    marks.push({
+      decision: counter.key, kind: "counter", stop: counter.stop, label: `${counter.label}: a counter of your own`,
+      back: { kind: "follow", line: counter.key },
+    });
+  }
+
+  for (const [ref, state] of Object.entries(source.catalogStates ?? {}) as [PcOriginRef, PcCatalogState][]) {
+    if (state === "current" || !/^(class|subclass):|^(species|background)$/.test(ref)) continue;
+    const classId = ref.includes(":") ? ref.slice(ref.indexOf(":") + 1) as PcClassId : undefined;
+    const name = ref === "species" || ref === "background" ? build[ref]?.name
+      : ref.startsWith("class:") ? build.classes.find(entry => entry.id === classId)?.origin.name
+        : build.classes.find(entry => entry.id === classId)?.subclass?.name;
+    if (name === undefined) continue;
+    const stop = classId === undefined ? "origin" : atClassLevel(classId, ref.startsWith("class:") ? 1 : build.classes.find(entry => entry.id === classId)?.level ?? 1);
+    marks.push({ decision: ref, kind: "moved", stop, label: `${name}: the path moved (${stateWord(state)})`, back: { kind: "review", ref } });
+  }
+  return marks;
+}
+
+function backOf(note: PcOffPathNote, source: MarkSource): MarkBack {
+  if (note.kind === "typedValue") {
+    const sum = source.conModifier === undefined ? undefined : recordedHitPoints(source.build, source.conModifier);
+    return sum === undefined ? { kind: "rewalk" } : { kind: "derive", total: sum };
+  }
+  return note.kind === "ruleAside" ? { kind: "clear" } : { kind: "reopen" };
+}
+
+/** The build with one decision's note removed (the way back for a set-aside or an outside-the-list answer). */
+export function withoutNote(build: PcBuild, decision: string): PcBuild {
+  return withNotes(build, (build.offPath ?? []).filter(note => note.decision !== decision));
+}
+
+/** The build with exactly these notes: none leaves the key out, as a build that never had one. */
+export function withNotes(build: PcBuild, notes: readonly PcOffPathNote[]): PcBuild {
+  const others: PcBuild = { ...build };
+  delete others.offPath;
+  return notes.length > 0 ? { ...others, offPath: [...notes] } : others;
+}
+
+/** The build with a note stored for its decision, replacing the one it had. */
+export function withNote(build: PcBuild, note: PcOffPathNote): PcBuild {
+  const rest = (build.offPath ?? []).filter(entry => entry.decision !== note.decision);
+  return { ...build, offPath: [...rest, { ...note, label: note.label.slice(0, 200) }] };
+}
+
+/**
+ * The notes that still describe a decision of this build. A note for a level that was removed is
+ * dropped, so the next save from Build does not keep it.
+ */
+export function liveNotes(build: PcBuild): PcOffPathNote[] {
+  const total = pcTotalLevel(build);
+  const held = new Set((build.levels ?? []).filter(record => record.level >= 1 && record.level <= total).map(record => record.level));
+  return (build.offPath ?? []).filter(note => stopOfDecision(note.decision, held, build) !== undefined);
+}

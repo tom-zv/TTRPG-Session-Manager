@@ -1,0 +1,64 @@
+/* The Off the path list in the rail (design §5, the mock's "Off the path" scene): each mark with its way back. */
+.list {
+  display: grid;
+  gap: var(--spacing-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mark {
+  display: grid;
+  gap: 2px;
+  padding: var(--spacing-xs) var(--spacing-sm);
+  border: 1px solid color-mix(in srgb, var(--accent-warning) 40%, var(--border-subtle));
+  border-left-width: 3px;
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--accent-warning) 7%, var(--bg-secondary));
+  font-size: var(--fs-sm);
+}
+
+.label {
+  overflow-wrap: anywhere;
+}
+
+.kind {
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-xs);
+}
+
+.muted {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+}
+
+.error {
+  margin: 0;
+  color: var(--danger-text);
+  font-size: var(--fs-xs);
+}
+
+.dialogBody {
+  display: grid;
+  gap: var(--spacing-sm);
+  min-width: 0;
+}
+
+.dialogActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--spacing-sm);
+}
+
+@media (pointer: coarse) {
+  .actions button {
+    min-height: var(--control-h-lg);
+  }
+}

@@ -20,6 +20,7 @@ import { PcOptionPicker } from "../features/PcOptionPicker.js";
 import { useAcquirePreview } from "../features/useAcquirePreview.js";
 import { useCommand } from "../useCommand.js";
 import { BuildLayoutContext, StopShell, useDecisionFocus, type StopDecision } from "./BuildShell.js";
+import { withNotes } from "./marks.js";
 import { decisionsOn, stopKey, type BuildStatus, type BuildStop, type OpenDecision } from "./buildStatus.js";
 import styles from "./FinishedStop.module.css";
 
@@ -31,6 +32,12 @@ type FinishedStopProps = {
   /** Why Save waits (Details holds unsaved changes). */
   blocked?: string;
   onPendingChange?: (pending: boolean) => void;
+  /**
+   * Decisions answered off the path whose paved chooser a mark's "Back to path" opened again (design §5).
+   * Their note stays until a paved answer is saved; clearing the answers closes them and changes nothing.
+   */
+  reopened?: ReadonlySet<string>;
+  onSettled?: () => void;
 };
 
 const modifier = (score: number) => Math.floor((score - 10) / 2);
@@ -48,7 +55,7 @@ function previewOf(preview: AcquirePreview, item: AcquireItem): AcquirePreview {
 }
 
 /** Features added through `adapter` are placed at `level`, as if taken there (J4 case 2). */
-function placingAt(adapter: PcSheetAdapter, level: number): PcSheetAdapter {
+export function placingAt(adapter: PcSheetAdapter, level: number): PcSheetAdapter {
   const place = (build: PcBuild): PcBuild => {
     const held = new Set((adapter.latest?.() ?? adapter.sheet).build.features.map(feature => feature.id));
     return { ...build, features: build.features.map((feature): PcFeature => held.has(feature.id) ? feature : { ...feature, acquiredAtLevel: level }) };
@@ -63,7 +70,7 @@ function placingAt(adapter: PcSheetAdapter, level: number): PcSheetAdapter {
  * in its row. The levels built before tracking show only their open decisions. Answers are one build
  * save with only their own acquire keys; the level and its record stay as they were.
  */
-export function FinishedStop({ stop, status, blocked, onPendingChange }: FinishedStopProps) {
+export function FinishedStop({ stop, status, blocked, onPendingChange, reopened, onSettled }: FinishedStopProps) {
   const adapter = usePcSheetAdapter();
   const { sheet, context } = adapter;
   const catalog = usePcCatalogAdapter();
@@ -72,7 +79,8 @@ export function FinishedStop({ stop, status, blocked, onPendingChange }: Finishe
   const hintId = useId();
   const inPlace = useContext(BuildLayoutContext) === "wide";
   const key = stopKey(stop) ?? "untracked";
-  const decisions = decisionsOn(status, key);
+  const reopenedHere = status.setAside.filter(decision => decision.stop === key && reopened?.has(decision.key));
+  const decisions = [...decisionsOn(status, key), ...reopenedHere];
   const record = stop.kind === "recorded" ? sheet.build.levels?.find(entry => entry.level === stop.level) : undefined;
   const entry = record && sheet.build.classes.find(candidate => candidate.id === record.classId);
   const classLevel = status.classLevels[key];
@@ -113,8 +121,12 @@ export function FinishedStop({ stop, status, blocked, onPendingChange }: Finishe
   const hpAnswered = hpOpen !== undefined && !bound && validRoll && (hp.method === "average" || hp.value.trim() !== "");
   const gained = hpAnswered && roll !== undefined ? Math.max(1, roll + con) : undefined;
 
-  const changed = preview.requests.length > 0 || subclass !== undefined || hpAnswered;
+  // A reopened decision answered here is a paved answer: its note goes in the same save.
+  const answeredReopened = new Set<string>();
+  // Read after the rows are built: answering a reopened decision is a change too.
+  const changed = () => preview.requests.length > 0 || subclass !== undefined || hpAnswered || answeredReopened.size > 0;
   const reset = () => {
+    onSettled?.();
     setAnswers(NO_ANSWERS);
     setSubclass(undefined);
     setHp({ value: "" });
@@ -123,14 +135,15 @@ export function FinishedStop({ stop, status, blocked, onPendingChange }: Finishe
   };
 
   const submit = async () => {
-    if (!changed || preview.loading || command.locked || blocked) return;
+    if (!changed() || preview.loading || command.locked || blocked) return;
     const problems = preview.invalid ? ["Finish or clear the half-answered choices."] : [];
     const levels = hpAnswered && record && roll !== undefined
       ? previous.levels?.map(entry => entry.level === record.level ? { ...entry, hp: { method: hp.method === "average" ? "average" as const : "manual" as const, value: roll } } : entry)
       : undefined;
+    const settled = (next.offPath ?? []).filter(note => !answeredReopened.has(note.decision));
     const change: PcBuildSave = {
       expectedRevision: sheet.revisions.build,
-      build: { ...next, ...(levels ? { levels } : {}) },
+      build: { ...withNotes(next, settled), ...(levels ? { levels } : {}) },
       ...(gained !== undefined ? { entity: { hp: Math.min(PLAYER_CHARACTER_LIMITS.hp[1], sheet.entity.hp + gained) } } : {}),
       ...(preview.requests.length > 0 ? { acquire: preview.requests } : {}),
     };
@@ -198,6 +211,7 @@ export function FinishedStop({ stop, status, blocked, onPendingChange }: Finishe
     } else {
       workspace = <p className={styles.muted}>{view?.reason ?? "Waits for a choice."}</p>;
     }
+    if (answered && reopened?.has(decision.key)) answeredReopened.add(decision.key);
     return {
       key: decision.key,
       label: decision.label,
@@ -397,7 +411,7 @@ export function FinishedStop({ stop, status, blocked, onPendingChange }: Finishe
           <Button
             type="submit"
             variant="primary"
-            disabled={!changed || command.locked || preview.loading || blocked !== undefined}
+            disabled={!changed() || command.locked || preview.loading || blocked !== undefined}
             loading={command.pending}
             aria-describedby={blocked ? hintId : undefined}
           >

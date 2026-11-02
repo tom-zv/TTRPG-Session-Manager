@@ -158,3 +158,13 @@ button.stop:hover {
   font-weight: var(--fw-semibold);
   white-space: nowrap;
 }
+
+/* An off-path count is amber and sits after the open one (design §5). */
+.offCount {
+  background: color-mix(in srgb, var(--accent-warning) 18%, transparent);
+  color: var(--accent-warning);
+}
+
+.count + .offCount {
+  margin-inline-start: 4px;
+}

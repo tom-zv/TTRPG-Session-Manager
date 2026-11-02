@@ -40,7 +40,7 @@ function marker(stop: BuildStop, isOpen: boolean, originDone: boolean): { state:
  * answered, a finished stop to be read back with what is still open on it (its count beside it). A
  * level nobody can take yet is a dashed last stop.
  */
-export function LevelTrack({ stops, layout, open, originDone = false, locked, openCounts = {}, onOpen }: {
+export function LevelTrack({ stops, layout, open, originDone = false, locked, openCounts = {}, offCounts = {}, onOpen }: {
   stops: BuildStop[];
   layout: PcSheetLayout;
   /** The stop shown in the main area; none while a Details section is. */
@@ -50,6 +50,8 @@ export function LevelTrack({ stops, layout, open, originDone = false, locked, op
   locked?: LockedStop;
   /** Open decisions by stop. */
   openCounts?: Partial<Record<StopKey, number>>;
+  /** Decisions answered off the path on each stop (design §5), counted beside its open ones. */
+  offCounts?: Partial<Record<StopKey, number>>;
   onOpen?: (stop: OpenStop) => void;
 }) {
   const baseId = useId();
@@ -71,7 +73,9 @@ export function LevelTrack({ stops, layout, open, originDone = false, locked, op
           const countId = `${baseId}-${index}-open`;
           const key = stopKey(stop);
           const count = key ? openCounts[key] ?? 0 : 0;
-          const described = [sub ? subId : undefined, count > 0 ? countId : undefined].filter(Boolean).join(" ");
+          const off = key ? offCounts[key] ?? 0 : 0;
+          const offId = `${baseId}-${index}-off`;
+          const described = [sub ? subId : undefined, count > 0 ? countId : undefined, off > 0 ? offId : undefined].filter(Boolean).join(" ");
           const body = (
             <>
               <span className={styles.marker} aria-hidden="true">{glyph}</span>
@@ -80,6 +84,7 @@ export function LevelTrack({ stops, layout, open, originDone = false, locked, op
                 {sub && <span id={subId} className={styles.sub}>{sub}</span>}
               </span>
               {count > 0 && <span id={countId} className={styles.count}>{count} open</span>}
+              {off > 0 && <span id={offId} className={`${styles.count} ${styles.offCount}`}>{off} off path</span>}
             </>
           );
           return (

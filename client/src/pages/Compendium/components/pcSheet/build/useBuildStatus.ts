@@ -18,7 +18,8 @@ const noDetails = (): PcCatalogDetails => ({ options: new Map(), failed: new Set
 export function useBuildStatus(): BuildStatus & { loading: boolean } {
   const { sheet } = usePcSheetAdapter();
   const catalog = usePcCatalogAdapter();
-  const { build, entity, play } = sheet;
+  const { build, entity, play, catalogStates } = sheet;
+  const conModifier = Math.floor((entity.abilityScores.con - 10) / 2);
   const held = useMemo(() => heldItems(build).map(item => item.optionId), [build]);
   const [found, setFound] = useState<readonly number[]>([]);
   const ids = useMemo(() => [...new Set([...held, ...found])].sort((a, b) => a - b), [held, found]);
@@ -35,5 +36,5 @@ export function useBuildStatus(): BuildStatus & { loading: boolean } {
   const counted = useRef(false);
   if (open !== undefined && !unread && !details.loading) counted.current = true;
   const loading = open !== undefined && (unread || (details.loading && !counted.current));
-  return useMemo(() => ({ ...buildStatus(build, play, loading ? undefined : open), loading }), [build, play, open, loading]);
+  return useMemo(() => ({ ...buildStatus(build, play, loading ? undefined : open, { catalogStates, conModifier }), loading }), [build, play, open, loading, catalogStates, conModifier]);
 }

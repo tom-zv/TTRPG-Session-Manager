@@ -1,5 +1,5 @@
 import {
-  useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type RefObject,
+  useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject,
 } from "react";
 import {
   PC_CATALOG_KINDS, type PcCatalogEdition, type PcCatalogKind, type PcCatalogOptionDetail, type PcCatalogOptionIdentity,
@@ -28,6 +28,11 @@ type PcOptionPickerProps = {
   pickLabel?: string;
   /** Offers the typed name as a custom entry, for a player without a fitting option. */
   onCustom?: (name: string) => void;
+  /**
+   * More hatches for the "Off the path" foot of the list view (design §5), drawn after "Custom…". The foot
+   * stays in view while the list scrolls; it is not drawn in the detail.
+   */
+  footer?: ReactNode;
   /** Catalog ids left out of the results (a class the character already has). */
   excludeIds?: ReadonlySet<number>;
 };
@@ -57,7 +62,7 @@ export function PcOptionPicker(props: PcOptionPickerProps) {
 }
 
 /** The picker in place: a titled region that takes focus in its search field; Escape or Close leaves it. */
-function InlinePicker({ title, filter, onPick, onClose, pickLabel = "Select", onCustom, excludeIds }: PcOptionPickerProps) {
+function InlinePicker({ title, filter, onPick, onClose, pickLabel = "Select", onCustom, footer, excludeIds }: PcOptionPickerProps) {
   const catalog = usePcCatalogAdapter();
   const searchRef = useRef<HTMLInputElement>(null);
   const regionRef = useRef<HTMLElement>(null);
@@ -98,6 +103,7 @@ function InlinePicker({ title, filter, onPick, onClose, pickLabel = "Select", on
           onPick={onPick}
           pickLabel={pickLabel}
           onCustom={onCustom}
+          footer={footer}
           excludeIds={excludeIds}
         />
       ) : <p role="status">Option lookup is not available here.</p>}
@@ -107,7 +113,7 @@ function InlinePicker({ title, filter, onPick, onClose, pickLabel = "Select", on
 
 function FloatingPicker({
   isOpen, title, filter, anchorRef, presentation,
-  returnFocusRef, onPick, onClose, pickLabel = "Select", onCustom, excludeIds,
+  returnFocusRef, onPick, onClose, pickLabel = "Select", onCustom, footer, excludeIds,
 }: PcOptionPickerProps) {
   const catalog = usePcCatalogAdapter();
   const searchRef = useRef<HTMLInputElement>(null);
@@ -149,6 +155,7 @@ function FloatingPicker({
           onPick={onPick}
           pickLabel={pickLabel}
           onCustom={onCustom}
+          footer={footer}
           excludeIds={excludeIds}
         />
       ) : <p role="status">Option lookup is not available here.</p>)}
@@ -162,13 +169,14 @@ function FloatingPicker({
  * field: arrows move in the list, Enter on a row opens its detail and Enter again picks it, Escape goes
  * back (from a linked option, then from the detail) and only then leaves the picker.
  */
-function PickerContent({ catalog, filter, searchRef, onPick, pickLabel, onCustom, excludeIds }: {
+function PickerContent({ catalog, filter, searchRef, onPick, pickLabel, onCustom, footer, excludeIds }: {
   catalog: PcCatalogAdapter;
   filter: PcOptionFilter;
   searchRef: RefObject<HTMLInputElement | null>;
   onPick: PcOptionPickerProps["onPick"];
   pickLabel: string;
   onCustom?: PcOptionPickerProps["onCustom"];
+  footer?: PcOptionPickerProps["footer"];
   excludeIds?: PcOptionPickerProps["excludeIds"];
 }) {
   const id = useId();
@@ -422,13 +430,23 @@ function PickerContent({ catalog, filter, searchRef, onPick, pickLabel, onCustom
               <Button size="sm" disabled={offset + PAGE_SIZE >= page.data.total} onClick={() => moveToPage(offset + PAGE_SIZE)}>Next</Button>
             </nav>
           )}
-          {onCustom && (
-            <div className={styles.custom}>
-              <span className={styles.status}>Not listed?</span>
-              {q.trim()
-                ? <Button size="sm" variant="ghost" onClick={() => onCustom(q.trim())}>{`Custom: “${q.trim()}”`}</Button>
-                : <span className={styles.status}>Type its name to use your own.</span>}
-            </div>
+          {(onCustom || footer) && (
+            <section className={styles.offPath} aria-label="Off the path">
+              <h5 className={styles.offPathHeading}>Off the path</h5>
+              {onCustom && (
+                <div className={styles.custom}>
+                  {q.trim()
+                    ? <Button size="sm" variant="ghost" onClick={() => onCustom(q.trim())}>{`Custom: “${q.trim()}”`}</Button>
+                    : (
+                      <>
+                        <Button size="sm" variant="ghost" onClick={() => searchRef.current?.focus()}>Custom…</Button>
+                        <span className={styles.status}>Type its name to use your own.</span>
+                      </>
+                    )}
+                </div>
+              )}
+              {footer}
+            </section>
           )}
         </div>
         {active && (

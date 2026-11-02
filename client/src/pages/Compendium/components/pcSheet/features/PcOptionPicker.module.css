@@ -174,7 +174,26 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--spacing-xs) var(--spacing-sm);
-  padding: var(--spacing-xs) var(--spacing-sm) 0;
+}
+
+/* "Off the path" (design §5): the last item of the list, kept in view while the list scrolls. */
+.offPath {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: grid;
+  gap: var(--spacing-xs);
+  margin-top: auto;
+  padding: var(--spacing-xs) var(--spacing-sm) var(--spacing-sm);
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-secondary);
+}
+
+.offPathHeading {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  font-weight: 600;
 }
 
 /* The detail: a recessed tile whose head (Back, Select) stays in view while its text scrolls. */

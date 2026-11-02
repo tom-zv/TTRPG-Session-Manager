@@ -139,3 +139,29 @@ describe("a character without a class takes Level 1 in Build", () => {
     expect(recorder.saves).toEqual([]);
   });
 });
+
+describe("a typed class at Level 1", () => {
+  test("shows no maximum until a hit die is chosen, and the message that asked for one goes once it is", async () => {
+    const user = userEvent.setup();
+    renderLevelOne(classless(10));
+    await user.click(screen.getByRole("button", { name: "Choose a class" }));
+    const stop = within(await screen.findByRole("form", { name: "Level 1" }));
+    await user.click(stop.getByRole("button", { name: "Choose a class…" }));
+    const picker = within(await stop.findByRole("region", { name: "Choose a class" }));
+    await user.type(picker.getByRole("combobox", { name: "Search options" }), "Homebrew Knight");
+    await user.click(within(picker.getByRole("region", { name: "Off the path" })).getByRole("button", { name: "Custom: “Homebrew Knight”" }));
+
+    await focusOn(user, stop, "Hit points");
+    expect(stop.getByRole("radio", { name: "Class maximum" })).toBeChecked();
+    expect(stop.getByText("Choose a hit die first.")).toBeVisible();
+    expect(stop.queryByText(/Maximum HP 10 → /)).not.toBeInTheDocument();
+
+    await user.click(stop.getByRole("button", { name: "Confirm Level 1" }));
+    expect(await stop.findByText("Choose a Hit Die for Homebrew Knight.")).toBeVisible();
+    await focusOn(user, stop, "Class");
+    await user.selectOptions(await stop.findByRole("combobox", { name: "Hit Die" }), "10");
+    expect(stop.queryByText("Choose a Hit Die for Homebrew Knight.")).not.toBeInTheDocument();
+    await focusOn(user, stop, "Hit points");
+    expect(stop.getByRole("radio", { name: "Class maximum (12)" })).toBeChecked();
+  });
+});

@@ -17,6 +17,7 @@ import { FinishedStop } from "./FinishedStop.js";
 import { LevelStop } from "./LevelStop.js";
 import { LevelTrack, type LockedStop, type OpenStop } from "./LevelTrack.js";
 import { LooseEnds } from "./LooseEnds.js";
+import { OffPathList } from "./OffPathList.js";
 import { OriginStop } from "./OriginStop.js";
 import { useBuildStatus } from "./useBuildStatus.js";
 
@@ -108,6 +109,9 @@ function BuildViewBody({ onClose, leaveGuard, onGuardedChange, onRetryChange, la
     });
   };
   const [stopEffects, setStopEffects] = useState<StopEffect[]>();
+  // Decisions answered off the path whose paved chooser a mark's "Back to path" showed again; nothing
+  // changes until a paved answer is saved, and clearing the stop's answers closes them.
+  const [reopened, setReopened] = useState<ReadonlySet<string>>(new Set());
 
   const hasClass = sheet.build.classes.length > 0;
   // A character without a class takes Level 1 here (creation), so the stop is not gated on a class.
@@ -127,6 +131,13 @@ function BuildViewBody({ onClose, leaveGuard, onGuardedChange, onRetryChange, la
     : !context.capabilities.editBuild ? "Reconnecting to the sheet…" : undefined;
   const openCounts: Partial<Record<StopKey, number>> = {};
   for (const decision of status.decisions) openCounts[decision.stop] = (openCounts[decision.stop] ?? 0) + 1;
+  const offCounts: Partial<Record<StopKey, number>> = {};
+  for (const mark of status.marks) offCounts[mark.stop] = (offCounts[mark.stop] ?? 0) + 1;
+  const showStopOf = (target: StopKey) => {
+    if (stopPending) return;
+    setChosen(target);
+    setSection(null);
+  };
 
   // The stop's answers survive leaving on their own (LevelStop), so only Details asks; a stop's save
   // in flight declines without asking, as a Details save does. Details' withdraw function passes on.
@@ -199,7 +210,8 @@ function BuildViewBody({ onClose, leaveGuard, onGuardedChange, onRetryChange, la
       ? <LevelStop key={sheet.entity.templateId} level={nextLevel} blocked={blocked} onPendingChange={onStopPending} />
       : <p className={styles.note}>Level {nextLevel} is available. Only someone who can edit this build can take it.</p>;
   } else if (finished) {
-    stop = <FinishedStop key={`${sheet.entity.templateId}:${open}`} stop={finished} status={status} blocked={canEdit ? blocked : "Only someone who can edit this build can answer here."} onPendingChange={onStopPending} />;
+    stop = <FinishedStop key={`${sheet.entity.templateId}:${open}`} stop={finished} status={status} blocked={canEdit ? blocked : "Only someone who can edit this build can answer here."} onPendingChange={onStopPending}
+      reopened={reopened} onSettled={() => setReopened(new Set())} />;
   } else {
     stop = canEdit
       ? <OriginStop key={sheet.entity.templateId} blocked={blocked} open={status.decisions.filter(decision => decision.stop === "origin")} onPendingChange={onStopPending} />
@@ -249,6 +261,7 @@ function BuildViewBody({ onClose, leaveGuard, onGuardedChange, onRetryChange, la
                 <LevelTrack
                   stops={trackStops}
                   openCounts={openCounts}
+                  offCounts={offCounts}
                   layout={layout}
                   open={showStop ? open : undefined}
                   originDone={sheet.build.background !== undefined && sheet.build.species !== undefined}
@@ -260,8 +273,18 @@ function BuildViewBody({ onClose, leaveGuard, onGuardedChange, onRetryChange, la
                   }}
                 />
               </div>
-              {/* The Off the path list (step 09) goes here, above Details. Collapsing Details while a
-                  section is shown brings back the open stop, as the track does. */}
+              {canEdit && (
+                <OffPathList
+                  status={status}
+                  blocked={blocked}
+                  onShow={showStopOf}
+                  onReopen={(decision, target) => {
+                    setReopened(current => new Set([...current, decision]));
+                    showStopOf(target);
+                  }}
+                />
+              )}
+              {/* Collapsing Details while a section is shown brings back the open stop, as the track does. */}
               <DetailsNav
                 entries={DETAILS_SECTIONS}
                 current={section}

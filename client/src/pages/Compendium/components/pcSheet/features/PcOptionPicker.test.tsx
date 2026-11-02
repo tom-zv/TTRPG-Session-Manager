@@ -1,4 +1,4 @@
-import { useRef, useState, useSyncExternalStore } from "react";
+import { useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
@@ -49,10 +49,12 @@ function createDeferredDetailCatalog() {
   };
 }
 
-function renderPicker(filter: PcOptionFilter, { nested = false, modal = false, adapter }: {
+function renderPicker(filter: PcOptionFilter, { nested = false, modal = false, adapter, onCustom, footer }: {
   nested?: boolean;
   modal?: boolean;
   adapter?: PcCatalogAdapter;
+  onCustom?: (name: string) => void;
+  footer?: ReactNode;
 } = {}) {
   const catalog = createFakeCatalog({ gm: true });
   const activeAdapter = adapter ?? catalog.adapter;
@@ -70,6 +72,8 @@ function renderPicker(filter: PcOptionFilter, { nested = false, modal = false, a
           anchorRef={modal ? undefined : anchor}
           onClose={() => setOpen(false)}
           onPick={option => { onPick(option); setOpen(false); }}
+          onCustom={onCustom && (name => { onCustom(name); setOpen(false); })}
+          footer={footer}
         />
       </>
     );
@@ -236,5 +240,24 @@ describe("Choosing a PC catalog option", () => {
     await user.keyboard("{ArrowUp}");
     expect(palette().getByRole("article", { name: "Fighter" })).toBeVisible();
     expect(onPick).not.toHaveBeenCalled();
+  });
+
+  test("a caller that passes only onCustom gets Custom: \"name\" in the Off the path foot, as before", async () => {
+    const user = userEvent.setup();
+    const onCustom = vi.fn();
+    renderPicker({ kind: "class" }, { onCustom });
+    await user.click(screen.getByRole("button", { name: "Open picker" }));
+    const foot = palette().getByRole("region", { name: "Off the path" });
+    expect(within(foot).getByRole("button", { name: "Custom…" })).toBeInTheDocument();
+    await user.type(search(), "Homebrew Knight");
+    await user.click(within(foot).getByRole("button", { name: "Custom: “Homebrew Knight”" }));
+    expect(onCustom).toHaveBeenCalledWith("Homebrew Knight");
+  });
+
+  test("the footer slot sits in the Off the path foot of the list", async () => {
+    const user = userEvent.setup();
+    renderPicker({ kind: "class" }, { footer: <button type="button">Show all</button> });
+    await user.click(screen.getByRole("button", { name: "Open picker" }));
+    expect(within(palette().getByRole("region", { name: "Off the path" })).getByRole("button", { name: "Show all" })).toBeInTheDocument();
   });
 });
