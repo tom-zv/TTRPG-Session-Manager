@@ -330,3 +330,69 @@ test("X27: a species that gives languages fills Languages before Confirm, and Co
   expect(recorder.saves[0].build.training.languages).toEqual([]);
   expect(recorder.saves[0].acquire?.[0].keys).toEqual(expect.arrayContaining([`${GNOMELING}:training:language.common`, `${GNOMELING}:training:language.gnomish`]));
 });
+
+describe("a species' own choices (09-R3, 09-R6)", () => {
+  const species = (id: number, name: string, choices: PcCatalogOptionDetail["choices"]): PcCatalogOptionDetail => ({
+    ...gnomeling, id, name, metadata: { ...gnomeling.metadata, sizes: ["Small"] }, choices,
+  });
+  const skillfolk = species(82, "Skillfolk", [{ kind: "skill", key: "craft", label: "Species skill", count: 1, values: [{ value: "arcana", label: "Arcana" }, { value: "history", label: "History" }] }]);
+  const toolfolk = species(83, "Toolfolk", [{ kind: "manual", key: "tool", label: "Artisan's tool", text: "Any artisan's tool" }]);
+  const gearfolk = species(84, "Gearfolk", [{ kind: "manual", key: "tool", label: "Gear", text: "Any gear" }]);
+  const render = () => {
+    const catalog = createFakeCatalog({ options: [...runeguardCatalog(), ...catalogOptions(), skillfolk, toolfolk, gearfolk] });
+    const result = renderSheet(<PcCatalogAdapterContext.Provider value={catalog.adapter}><OriginStop /></PcCatalogAdapterContext.Provider>, { sheet: fresh() });
+    return { ...result, stop: within(screen.getByRole("form", { name: "Origin" })) };
+  };
+
+  test("a choice of a new species can be set aside: Confirm stores a ruleAside note on origin:line, and Back to path undoes it before saving", async () => {
+    const user = userEvent.setup();
+    const { stop, recorder } = render();
+    await choose(user, stop, "Species", "Skillfolk");
+    await user.click(await stop.findByRole("button", { name: "Set Species skill aside" }));
+    expect(stop.getByText("Set aside")).toBeVisible();
+    await user.click(stop.getByRole("button", { name: "Back to the path for Species skill" }));
+    expect(stop.getByRole("button", { name: "Set Species skill aside" })).toBeVisible();
+    await user.click(stop.getByRole("button", { name: "Set Species skill aside" }));
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].build.offPath).toEqual([{ decision: "origin:line:82:skill:choice.craft", kind: "ruleAside", label: "Species skill set aside" }]);
+  });
+
+  test("a typed choice of a new species is asked, kept as a mark on the species, and sent to the server as nothing", async () => {
+    const user = userEvent.setup();
+    const { stop, recorder } = render();
+    await choose(user, stop, "Species", "Toolfolk");
+    await user.type(await stop.findByRole("textbox", { name: "Any artisan's tool" }), "Smith's tools");
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].build.species?.applied).toEqual(["choice.tool.Smith's tools"]);
+    expect(recorder.saves[0].acquire?.some(request => request.selections !== undefined && JSON.stringify(request.selections).includes("Smith"))).not.toBe(true);
+  });
+
+  test("09-R8: a typed choice of a new species can be set aside too; its typed text is not kept", async () => {
+    const user = userEvent.setup();
+    const { stop, recorder } = render();
+    await choose(user, stop, "Species", "Toolfolk");
+    await user.type(await stop.findByRole("textbox", { name: "Any artisan's tool" }), "Smith's tools");
+    await user.click(await stop.findByRole("button", { name: "Set Artisan's tool aside" }));
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].build.offPath).toEqual([{ decision: "origin:choice:83:tool", kind: "ruleAside", label: "Artisan's tool set aside" }]);
+    expect(recorder.saves[0].build.species?.applied ?? []).toEqual([]);
+  });
+
+  test("changing the species before Confirm drops the typed answer of the first", async () => {
+    const user = userEvent.setup();
+    const { stop, recorder } = render();
+    await choose(user, stop, "Species", "Toolfolk");
+    await user.type(await stop.findByRole("textbox", { name: "Any artisan's tool" }), "Smith's tools");
+    await user.click(row(stop, "Species").getByRole("button", { name: "Change…" }));
+    const picker = within(await screen.findByRole("dialog", { name: "Choose species" }));
+    await user.click(await picker.findByRole("option", { name: /^Gearfolk\b/ }));
+    await user.click(await picker.findByRole("button", { name: "Select Gearfolk" }));
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].build.species?.name).toBe("Gearfolk");
+    expect(recorder.saves[0].build.species?.applied ?? []).toEqual([]);
+  });
+});

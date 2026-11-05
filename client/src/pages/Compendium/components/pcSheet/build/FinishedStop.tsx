@@ -1,28 +1,28 @@
 import { useContext, useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { FiPlus } from "react-icons/fi";
-import type { PcBuild, PcBuildSave, PcFeature, PcLevelRecord, PcOffPathNote, PcOrigin } from "shared/DTO/pcSheets/types.js";
-import { isPcOriginKind } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import type { PcBuild, PcBuildSave, PcFeature, PcFeatureId, PcLevelRecord, PcOffPathNote, PcOrigin } from "shared/DTO/pcSheets/types.js";
+import { isPcOriginKind, PC_KIND_CATEGORY } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import { PLAYER_CHARACTER_LIMITS } from "shared/domain/encounters/dnd5e/playerCharacter.js";
 import { Button } from "src/components/Button/Button.js";
 import { isBound, PcSheetAdapterContext, usePcSheetAdapter, type PcSheetAdapter } from "../adapter.js";
-import { usePcCatalogAdapter } from "../catalogAdapter.js";
+import { usePcCatalogAdapter, type PcCatalogDetails } from "../catalogAdapter.js";
 import { CommandNote } from "../CommandNote.js";
 import {
   acquireItemId, changedAcquisitions, NO_ANSWERS, refusedLines, withTypedAnswers, type AcquireAnswers, type AcquireItem, type AcquireNode, type AcquirePreview,
 } from "../features/acquireDraft.js";
 import { AcquirePlanList } from "../features/AcquirePlanList.js";
 import { AddMenu } from "../features/AddMenu.js";
-import { catalogOrigin, sameJson } from "../features/buildChanges.js";
+import { addFeature, catalogOrigin, catalogParagraphs, sameJson } from "../features/buildChanges.js";
 import { driftedOrigins } from "../features/CatalogDriftNotice.js";
 import { ChoiceFields, type ChoiceDraft } from "../features/ChoiceFields.js";
 import { PcOptionPicker } from "../features/PcOptionPicker.js";
 import { useAcquirePreview } from "../features/useAcquirePreview.js";
 import { useCommand } from "../useCommand.js";
 import { BuildLayoutContext, StopShell, useDecisionFocus, type StopDecision } from "./BuildShell.js";
-import { withNotes } from "./marks.js";
-import { decisionsOn, stopKey, type BuildStatus, type BuildStop, type OpenDecision } from "./buildStatus.js";
+import { withNotes, withPavedAnswers } from "./marks.js";
+import { asiFeatId, decisionsOn, stopKey, type BuildStatus, type BuildStop, type OpenDecision } from "./buildStatus.js";
 import styles from "./FinishedStop.module.css";
 
 type Finished = Extract<BuildStop, { kind: "recorded" | "untracked" }>;
@@ -57,6 +57,8 @@ function typedAnswersOf(origin: PcOrigin): { key: string; text: string }[] {
     return mark.startsWith("choice.") && key && text && !/^(str|dex|con|int|wis|cha)(\.|$)/.test(text) ? [{ key, text }] : [];
   });
 }
+
+const noDetails = (): PcCatalogDetails => ({ options: new Map(), failed: new Set(), loading: false, refresh: () => {} });
 
 /** What one item adds, out of a preview of several: its node and those of what it grants. */
 function previewOf(preview: AcquirePreview, item: AcquireItem): AcquirePreview {
@@ -105,6 +107,8 @@ export function FinishedStop({ stop, status, blocked, onPendingChange, reopened,
   const [picker, setPicker] = useState<string | null>(null);
   // Open decisions set aside here, by key, with what the Off the path list will say (design §5).
   const [aside, setAside] = useState<Record<string, string>>({});
+  // The Ability Score Improvement lines (by decision key) answered with a feat taken at their level (work item 6).
+  const [featsTaken, setFeatsTaken] = useState<Record<string, boolean>>({});
   const [refused, setRefused] = useState<{ lines: Record<string, string>; other: string[] }>({ lines: {}, other: [] });
   const [issues, setIssues] = useState<string[]>([]);
   useEffect(() => {
@@ -116,19 +120,32 @@ export function FinishedStop({ stop, status, blocked, onPendingChange, reopened,
   const chosenSubclasses = subclassesOpen.flatMap(decision => subclasses[decision.key] ? [{ decision, subclass: subclasses[decision.key] }] : []);
   const hpOpen = decisions.find(decision => decision.kind === "hp");
   const previous = sheet.build;
-  const next: PcBuild = chosenSubclasses.length > 0
+  const asiTaken = decisions.flatMap(decision => decision.kind === "line" && decision.asiFeat && featsTaken[decision.key] ? [{ decision, asiFeat: decision.asiFeat }] : []);
+  const asiDetails = (catalog?.useDetails ?? noDetails)(asiTaken.map(({ asiFeat }) => asiFeat.id)).options;
+  // The feat is its own feature at that level, as the Level stop takes it, and the class-feature line stays unticked.
+  const asiFeatures = asiTaken.flatMap(({ decision, asiFeat }) => {
+    const detail = asiDetails.get(asiFeat.id);
+    const at = Number(decision.stop.slice("level:".length));
+    return detail ? [{ decision, feature: {
+      id: asiFeatId(at) as PcFeatureId, name: detail.name, source: catalogOrigin(detail), category: PC_KIND_CATEGORY[detail.kind],
+      ...(detail.level !== undefined ? { level: detail.level } : {}), acquiredAtLevel: at, choices: [], paragraphs: catalogParagraphs(detail),
+    } satisfies PcFeature }] : [];
+  });
+  const sized: PcBuild = chosenSubclasses.length > 0
     ? { ...previous, classes: previous.classes.map(candidate => {
       const chosen = chosenSubclasses.find(({ decision }) => decision.classId === candidate.id);
       return chosen ? { ...candidate, subclass: chosen.subclass } : candidate;
     }) }
     : previous;
+  const next = asiFeatures.reduce((build, { feature }) => addFeature(build, feature), sized);
   // The held options with something open here, read against the build as it is: what they gave earlier
   // stays unticked, so the save carries only what is answered here. A subclass chosen here is new.
   const items = useMemo(() => {
     const held = decisions.flatMap(decision => decision.kind === "line" || decision.kind === "manual" ? [decision.item] : []);
     return [...new Map(held.map(item => [acquireItemId(item), item])).values()];
   }, [decisions]);
-  const allItems: AcquireItem[] = [...items, ...changedAcquisitions(previous, next)];
+  const featItems = asiFeatures.flatMap(({ feature }) => feature.source.catalogId === undefined ? [] : [{ optionId: feature.source.catalogId, featureId: feature.id }]);
+  const allItems: AcquireItem[] = [...items, ...changedAcquisitions(previous, sized), ...featItems];
   const { preview, refresh } = useAcquirePreview(catalog, { build: next, entity: sheet.entity, previous }, allItems, answers);
   const nodeOf = (item: AcquireItem): AcquireNode | undefined => preview.nodes.find(node => node.id === acquireItemId(item));
 
@@ -147,6 +164,7 @@ export function FinishedStop({ stop, status, blocked, onPendingChange, reopened,
   const reset = () => {
     onSettled?.();
     setAside({});
+    setFeatsTaken({});
     setAnswers(NO_ANSWERS);
     setSubclasses({});
     setPicker(null);
@@ -162,10 +180,11 @@ export function FinishedStop({ stop, status, blocked, onPendingChange, reopened,
       ? previous.levels?.map(entry => entry.level === record.level ? { ...entry, hp: { method: hp.method === "average" ? "average" as const : "manual" as const, value: roll } } : entry)
       : undefined;
     const setAsideNow = Object.entries(aside).map(([decision, label]): PcOffPathNote => ({ decision, kind: "ruleAside", label: `${label} set aside` }));
-    const settled = [...(next.offPath ?? []).filter(note => !answeredReopened.has(note.decision) && !(decision => aside[decision] !== undefined)(note.decision)), ...setAsideNow];
+    const settled = [...(next.offPath ?? []).filter(note => aside[note.decision] === undefined), ...setAsideNow];
+    // A reopened decision answered here loses its note, and its outside feature, in the same save (design §5).
     const change: PcBuildSave = {
       expectedRevision: sheet.revisions.build,
-      build: { ...withNotes(withTypedAnswers(next, preview), settled), ...(levels ? { levels } : {}) },
+      build: { ...withPavedAnswers(withNotes(withTypedAnswers(next, preview), settled), answeredReopened), ...(levels ? { levels } : {}) },
       ...(gained !== undefined ? { entity: { hp: Math.min(PLAYER_CHARACTER_LIMITS.hp[1], sheet.entity.hp + gained) } } : {}),
       ...(preview.requests.length > 0 ? { acquire: preview.requests } : {}),
     };
@@ -196,6 +215,22 @@ export function FinishedStop({ stop, status, blocked, onPendingChange, reopened,
     let workspace: ReactNode;
     if (!node) {
       workspace = <p className={styles.muted} role="status">{preview.loading ? "Reading the Compendium…" : `${decision.source} is not available in this campaign.`}</p>;
+    } else if (decision.kind === "line" && decision.asiFeat) {
+      const taken = asiFeatures.find(entry => entry.decision.key === decision.key)?.feature;
+      const item = taken?.source.catalogId === undefined ? undefined : { optionId: taken.source.catalogId, featureId: taken.id };
+      const featNode = item && nodeOf(item);
+      answered = featNode !== undefined && Object.keys(featNode.errors).length === 0;
+      workspace = taken && item ? (
+        <>
+          <AcquirePlanList preview={previewOf(preview, item)} answers={answers} onAnswers={setAnswers} refused={refused.lines} disabled={command.locked} />
+          <Button size="sm" variant="ghost" disabled={command.locked} onClick={() => setFeatsTaken(({ [decision.key]: _gone, ...rest }) => rest)}>Not now</Button>
+        </>
+      ) : (
+        <>
+          <p className={styles.text}>This level gives an Ability Score Improvement: take {decision.asiFeat.name} here.</p>
+          <Button size="sm" variant="secondary" disabled={command.locked} onClick={() => setFeatsTaken(current => ({ ...current, [decision.key]: true }))}>Choose a feat</Button>
+        </>
+      );
     } else if (decision.kind === "manual" && choice?.kind === "manual" && !isPcOriginKind(node.option.kind)) {
       const draft = node.drafts[choice.key];
       answered = given(draft);

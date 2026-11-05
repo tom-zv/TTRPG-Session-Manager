@@ -3,7 +3,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import type { PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import type { LeaveGuard } from "../../../hooks/useCompendiumUrl.js";
 import { PcCatalogAdapterContext } from "../catalogAdapter.js";
@@ -695,6 +695,45 @@ describe("cleanup from earlier steps", () => {
     stop = await openStop(user);
     await focusOn(user, stop, "This adds");
     expect(stop.getByText("Open choices from earlier levels (1)")).toBeVisible();
+  });
+
+  test("09-R4: a level-1 choice set aside is not offered again as an open choice from an earlier level", async () => {
+    const user = userEvent.setup();
+    const skills = {
+      key: "skills", label: "Choose skill proficiencies", kind: "skill" as const, count: 2,
+      values: [{ value: "athletics", label: "Athletics" }, { value: "insight", label: "Insight" }, { value: "religion", label: "Religion" }],
+    };
+    const catalog = [{ ...runeguard, choices: [skills] }, runeSight, runeWard, runicSurge];
+    const levels = [record(1, { method: "max", value: 12 }), record(2, { method: "average", value: 7 }), record(3, { method: "average", value: 7 })];
+    const base = ready();
+    const built = reprojectSheet(base, { build: {
+      ...base.build, levels,
+      offPath: [{ decision: `level:1:line:${runeguard.id}:skill:choice.skills`, kind: "ruleAside" as const, label: "Choose skill proficiencies set aside" }],
+    } });
+    renderBuild({ sheet: built }, catalog);
+    const stop = await openStop(user);
+    await focusOn(user, stop, "This adds");
+    expect(stop.queryByText(/Open choices from earlier levels/)).not.toBeInTheDocument();
+  });
+
+  test("09-R7: a typed choice set aside is not offered again as an open choice from an earlier level", async () => {
+    const user = userEvent.setup();
+    const tool = { kind: "manual" as const, key: "tool", label: "Artisan's tool", text: "Any artisan's tool" };
+    const catalog = [{ ...runeguard, choices: [tool] }, runeSight, runeWard, runicSurge];
+    const levels = [record(1, { method: "max", value: 12 }), record(2, { method: "average", value: 7 }), record(3, { method: "average", value: 7 })];
+    const base = ready();
+    const withNote = (offPath: PcBuild["offPath"]) => own(reprojectSheet(base, { build: { ...base.build, levels, ...(offPath ? { offPath } : {}) } }));
+    // Control: the typed choice is open at the next Level stop.
+    const control = renderBuild({ sheet: withNote(undefined) }, catalog);
+    let stop = await openStop(user);
+    await focusOn(user, stop, "This adds");
+    expect(stop.getByText("Open choices from earlier levels (1)")).toBeVisible();
+    control.unmount();
+
+    renderBuild({ sheet: withNote([{ decision: `level:1:choice:${runeguard.id}:tool`, kind: "ruleAside", label: "Artisan's tool set aside" }]) }, catalog);
+    stop = await openStop(user);
+    await focusOn(user, stop, "This adds");
+    expect(stop.queryByText(/Open choices from earlier levels/)).not.toBeInTheDocument();
   });
 
   test("X20: while the sheet's watch joins again the open stop stays, with Confirm waiting", async () => {

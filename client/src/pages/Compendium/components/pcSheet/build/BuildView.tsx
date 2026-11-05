@@ -214,7 +214,8 @@ function BuildViewBody({ onClose, leaveGuard, onGuardedChange, onRetryChange, la
       reopened={reopened} onSettled={() => setReopened(new Set())} />;
   } else {
     stop = canEdit
-      ? <OriginStop key={sheet.entity.templateId} blocked={blocked} open={status.decisions.filter(decision => decision.stop === "origin")} onPendingChange={onStopPending} />
+      ? <OriginStop key={sheet.entity.templateId} blocked={blocked} open={[...status.decisions, ...status.setAside.filter(decision => reopened.has(decision.key))].filter(decision => decision.stop === "origin")}
+        reopened={reopened} onSettled={() => setReopened(new Set())} onPendingChange={onStopPending} />
       : <p className={styles.note}>Only someone who can edit this build can change its origin.</p>;
   }
 

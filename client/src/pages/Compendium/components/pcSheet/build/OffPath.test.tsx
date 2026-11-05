@@ -132,6 +132,8 @@ describe("a rule set aside at a stop", () => {
     await user.click(within(list).getByRole("button", { name: /^Derive\b/ }));
     await user.click(within(await screen.findByRole("dialog", { name: "Derive maximum hit points" })).getByRole("button", { name: "Confirm" }));
     await waitFor(() => expect(screen.queryByRole("region", { name: "Off the path" })).not.toBeInTheDocument());
+    // 09-U9: the last mark is gone with its list, so focus goes to the open stop's heading, not the page.
+    await waitFor(() => expect(document.activeElement).toBe(document.querySelector("[data-stop-heading]")));
     errors.mockRestore();
   });
 
@@ -173,6 +175,12 @@ const lucky: PcCatalogOptionDetail = {
   id: LUCKY, kind: "feat", name: "Lucky", source: "XPHB", origin: "imported", edition: "2024", families: ["O"], revision: 1,
   sections: [{ text: "Lucky: you have luck points." }], metadata: {}, choices: [], references: [],
 };
+const KNACK = 302;
+/** A rune talent: in the list of a choice filtered to family T. */
+const knack: PcCatalogOptionDetail = { ...lucky, id: KNACK, name: "Rune Knack", source: "IRONVALE", origin: "homebrew", families: ["T"], sections: [{ text: "Rune Knack." }] };
+const GRAPPLER = 303;
+/** A general feat: outside an origin (O) or talent (T) list. */
+const grappler: PcCatalogOptionDetail = { ...lucky, id: GRAPPLER, name: "Grappler", families: ["G"], sections: [{ text: "Grappler." }] };
 
 describe("a choice answered from outside its list", () => {
   test("Pick outside this list acquires the feat as its own feature, leaves the choice unanswered and stores an outsideList note", async () => {
@@ -406,6 +414,202 @@ describe("a feat at an Ability Score Improvement level", () => {
   });
 });
 
+describe("a feat skipped at an Ability Score Improvement level is still a feat decision later (09-R2)", () => {
+  const skipped = () => {
+    const { build } = runeguardTamsin;
+    return reprojectSheet(runeguardTamsin, {
+      entity: { ...runeguardTamsin.entity, templateId: ++nextId },
+      build: {
+        ...build,
+        classes: [{ ...build.classes[0], level: 4 }],
+        levels: [1, 2, 3, 4].map(level => ({ level, classId: RUNE_IDS.classId, hp: { method: "average" as const, value: 6 } })),
+      },
+    });
+  };
+
+  test("Back to path on a set-aside ASI note removes the note only and leaves Choose a feat open; the class feature is never acquired directly", async () => {
+    const user = userEvent.setup();
+    const base = skipped();
+    const sheet = reprojectSheet(base, { build: { ...base.build, offPath: [
+      { decision: `level:4:line:${RUNE_IDS.runeguard}:feature:${ASI.feature}`, kind: "ruleAside" as const, label: "Ability Score Improvement set aside" },
+    ] } });
+    const { recorder } = renderBuild(sheet, asiCatalog);
+    await user.click(await screen.findByRole("button", { name: /off the path/ }));
+    const list = await screen.findByRole("region", { name: "Off the path" });
+    await user.click(within(list).getByRole("button", { name: /^Back to path for/ }));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Confirm" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].build.offPath).toBeUndefined();
+    expect(recorder.saves[0].acquire).toBeUndefined();
+    await user.click(await screen.findByRole("button", { name: /^Level 4/ }));
+    const stop = within(await screen.findByRole("form", { name: /^Finished Level 4/ }));
+    expect(await stop.findByRole("button", { name: "Choose a feat" })).toBeVisible();
+  });
+
+  test("the finished stop answers the line with Choose a feat: the feat is its own feature at that level and the scores are asked", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderBuild(skipped(), asiCatalog);
+    await user.click(await screen.findByRole("button", { name: /open/ }));
+    const stop = within(await screen.findByRole("form", { name: /^Finished Level 4/ }));
+    await user.click(stop.getByRole("button", { name: "Choose a feat" }));
+    await user.click(await stop.findByRole("radio", { name: "Strength" }));
+    await user.click(stop.getByRole("button", { name: "Save answers" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    const [save] = recorder.saves;
+    expect(save.build.features.filter(feature => feature.category === "feat").map(feature => [feature.id, feature.name, feature.acquiredAtLevel]))
+      .toEqual([["feature-feat-at-level-4", "Ability Score Improvement", 4]]);
+    expect(save.acquire?.flatMap(request => request.keys) ?? []).not.toContain(`${RUNE_IDS.runeguard}:feature:${ASI.feature}`);
+    expect(save.acquire?.flatMap(request => request.keys).some(key => key.includes("choice.scores"))).toBe(true);
+  });
+});
+
+describe("a held species' open choice at the Origin stop (09-R3)", () => {
+  const skillfolk: PcCatalogOptionDetail = {
+    id: 82, kind: "species", name: "Skillfolk", source: "IRONVALE", origin: "homebrew", revision: 1, sections: [], references: [],
+    metadata: { sizes: ["Small"] },
+    choices: [{ kind: "skill", key: "craft", label: "Species skill", count: 1, values: [{ value: "arcana", label: "Arcana" }, { value: "history", label: "History" }] }],
+  };
+
+  test("it can be set aside there: the note is written in Origin's one save and the choice is no longer open", async () => {
+    const user = userEvent.setup();
+    const sheet = reprojectSheet(runeguardTamsin, {
+      entity: { ...runeguardTamsin.entity, templateId: ++nextId },
+      build: { ...runeguardTamsin.build, species: { name: "Skillfolk", catalogId: 82, catalogRevision: 1 } },
+    });
+    const { recorder } = renderBuild(sheet, [...runeguardCatalog(), skillfolk]);
+    await user.click(await screen.findByRole("button", { name: /open/ }));
+    await user.click(await screen.findByRole("button", { name: /^Origin/ }));
+    const stop = within(await screen.findByRole("form", { name: "Origin" }));
+    await user.click(stop.getByRole("button", { name: "Still open from Skillfolk" }));
+    await user.click(await stop.findByRole("button", { name: "Set Species skill aside" }));
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].build.offPath).toEqual([{ decision: "origin:line:82:skill:choice.craft", kind: "ruleAside", label: "Species skill set aside" }]);
+  });
+
+  test("its row asks only what is open: a choice set aside beside it is not asked again", async () => {
+    const user = userEvent.setup();
+    const twofold: PcCatalogOptionDetail = {
+      ...skillfolk, id: 84, name: "Twofold",
+      choices: [...skillfolk.choices, { kind: "feat", key: "gift", label: "Species feat", count: 1, filter: { families: ["O"] } }],
+    };
+    const sheet = reprojectSheet(runeguardTamsin, {
+      entity: { ...runeguardTamsin.entity, templateId: ++nextId },
+      build: { ...runeguardTamsin.build, species: { name: "Twofold", catalogId: 84, catalogRevision: 1 } },
+    });
+    const { recorder } = renderBuild(sheet, [...runeguardCatalog(), twofold, lucky]);
+    await user.click(await screen.findByRole("button", { name: /open/ }));
+    await user.click(await screen.findByRole("button", { name: /^Origin/ }));
+    let stop = within(await screen.findByRole("form", { name: "Origin" }));
+    await user.click(stop.getByRole("button", { name: "Still open from Twofold" }));
+    await user.click(await stop.findByRole("button", { name: "Set Species feat aside" }));
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+
+    stop = within(await screen.findByRole("form", { name: "Origin" }));
+    await user.click(await stop.findByRole("button", { name: "Still open from Twofold" }));
+    await user.click(await stop.findByText("Open choices from earlier levels (1)"));
+    expect(stop.getByRole("radio", { name: "Arcana" })).toBeInTheDocument();
+    expect(stop.queryByRole("radio", { name: "Lucky" })).not.toBeInTheDocument();
+  });
+});
+
+describe("the way back from a species' feat choice answered outside its list (09-U1, 09-U10, 09-R9, Origin)", () => {
+  const versa: PcCatalogOptionDetail = {
+    id: 83, kind: "species", name: "Versa", source: "IRONVALE", origin: "homebrew", revision: 1, sections: [], references: [],
+    metadata: { sizes: ["Small"] }, choices: [{ kind: "feat", key: "versatile", label: "Choose a feat", count: 1, filter: { families: ["O"] } }],
+  };
+  const versaOptions = [...runeguardCatalog(), versa, lucky, grappler];
+  const decision = "origin:line:83:feature:choice.versatile";
+  const holdsVersa = () => reprojectSheet(runeguardTamsin, {
+    entity: { ...runeguardTamsin.entity, templateId: ++nextId },
+    build: { ...runeguardTamsin.build, species: { name: "Versa", catalogId: 83, catalogRevision: 1 } },
+  });
+
+  /** Picks Grappler outside Versa's list at Origin and confirms: the first save. */
+  async function pickOutside(user: User) {
+    await user.click(await screen.findByRole("button", { name: /open/ }));
+    await user.click(await screen.findByRole("button", { name: /^Origin/ }));
+    const stop = within(await screen.findByRole("form", { name: "Origin" }));
+    await user.click(stop.getByRole("button", { name: "Still open from Versa" }));
+    await user.click(await stop.findByRole("button", { name: "Pick outside this list for Choose a feat" }));
+    const picker = within(await screen.findByRole("dialog", { name: /^Pick outside this list/ }));
+    await user.click(await picker.findByRole("option", { name: /^Grappler\b/ }));
+    await user.click(await picker.findByRole("button", { name: "Select Grappler" }));
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+  }
+  /** "Back to path" from the Off the path list, then the reopened row of the Origin stop. */
+  async function backToPath(user: User) {
+    const list = await screen.findByRole("region", { name: "Off the path" });
+    await user.click(within(list).getByRole("button", { name: /^Back to path for Choose a feat/ }));
+    const stop = within(await screen.findByRole("form", { name: "Origin" }));
+    await user.click(await stop.findByRole("button", { name: "Still open from Versa" }));
+    // The paved chooser sits where an open choice of a held species does.
+    await user.click(await stop.findByText("Open choices from earlier levels (1)"));
+    return stop;
+  }
+
+  test("after the real pick and save, Back to path shows the paved feat picker; one save holds the paved feat and drops the note and the outside feat", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderBuild(holdsVersa(), versaOptions);
+    await pickOutside(user);
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].build.offPath).toEqual([{ decision, kind: "outsideList", label: expect.stringContaining("Grappler") }]);
+    expect(recorder.saves[0].build.features.some(feature => feature.source.catalogId === GRAPPLER)).toBe(true);
+
+    const stop = await backToPath(user);
+    expect(recorder.saves).toHaveLength(1);
+    // 09-U10: the paved chooser of that choice, the one an open choice gets.
+    await user.click(await stop.findByRole("radio", { name: "Lucky" }));
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(2));
+
+    const paved = recorder.saves[1];
+    expect(paved.acquire).toEqual([expect.objectContaining({
+      optionId: 83, selections: [expect.objectContaining({ key: "versatile", selections: [expect.objectContaining({ catalogId: LUCKY })] })],
+    })]);
+    expect(paved.build.offPath).toBeUndefined();
+    // 09-R9: the paved answer replaces the off-road one.
+    expect(paved.build.features.some(feature => feature.source.catalogId === GRAPPLER)).toBe(false);
+  });
+
+  test("cancelling the reopened chooser sends nothing and keeps the mark", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderBuild(holdsVersa(), versaOptions);
+    await pickOutside(user);
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    const stop = await backToPath(user);
+    expect(await stop.findByRole("radio", { name: "Lucky" })).toBeVisible();
+    await user.click(stop.getByRole("button", { name: "Clear answers" }));
+    expect(recorder.saves).toHaveLength(1);
+    const list = await screen.findByRole("region", { name: "Off the path" });
+    expect(within(list).getByText(/Grappler \(outside the list\)/)).toBeVisible();
+  });
+
+  test("a note written before the outside feat was named after it: the paved save drops the note and keeps the feat it cannot identify", async () => {
+    const user = userEvent.setup();
+    const sheet = holdsVersa();
+    const legacy = reprojectSheet(sheet, {
+      build: {
+        ...sheet.build,
+        features: [...sheet.build.features, {
+          id: "feature-1234" as typeof sheet.build.features[number]["id"], name: "Grappler", category: "feat" as const, choices: [], paragraphs: [],
+          source: { name: "Grappler", book: "XPHB", catalogId: GRAPPLER, catalogRevision: 1 },
+        }],
+        offPath: [{ decision, kind: "outsideList" as const, label: "Choose a feat: Grappler (outside the list)" }],
+      },
+    });
+    const { recorder } = renderBuild(legacy, versaOptions);
+    await user.click(await screen.findByRole("button", { name: /off the path/ }));
+    const stop = await backToPath(user);
+    await user.click(await stop.findByRole("radio", { name: "Lucky" }));
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].build.offPath).toBeUndefined();
+    expect(recorder.saves[0].build.features.some(feature => feature.id === "feature-1234")).toBe(true);
+  });
+});
+
 // ─── Work item 7: a class's typed choices are asked ──────────────────────────────────────────────
 
 describe("a class's typed choice", () => {
@@ -435,6 +639,85 @@ describe("a class's typed choice", () => {
 });
 
 // ─── Fix pass 1 (09-R1): Back to path for a choice ────────────────────────────────────────────────
+
+describe("the way back from a class's own feat choice answered outside its list (09-U1, 09-R9)", () => {
+  const classTalent = { ...runeguard, choices: [{ kind: "feat" as const, key: "talent", label: "Class talent", count: 1, level: 4, filter: { families: ["T"] } }] };
+
+  /** Picks Lucky outside the class talent list at the Level 4 stop and confirms: the first save. */
+  async function pickOutside(user: User) {
+    const stop = await openStop(user);
+    await user.click(stop.getByRole("button", { name: "This adds" }));
+    await user.click(await stop.findByRole("button", { name: "Pick outside this list for Class talent" }));
+    const picker = within(await stop.findByRole("region", { name: /^Pick outside this list/ }));
+    await user.click(await picker.findByRole("option", { name: /^Lucky\b/ }));
+    await user.click(await picker.findByRole("button", { name: "Select Lucky" }));
+    await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
+  }
+  /** "Back to path" from the Off the path list, then the reopened row of the finished Level 4 stop. */
+  async function backToPath(user: User) {
+    const list = await screen.findByRole("region", { name: "Off the path" });
+    await user.click(within(list).getByRole("button", { name: /^Back to path for/ }));
+    const finished = within(await screen.findByRole("form", { name: /^Finished Level 4/ }));
+    await user.click((await finished.findAllByRole("button", { name: /Class talent/ }))[0]);
+    return finished;
+  }
+
+  test("after the real pick and save, Back to path shows the paved feat picker; one save holds the paved feat and drops the note and the outside feat", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderBuild(ready(), [classTalent, runeSight, runeWard, runicSurge, lucky, knack]);
+    await pickOutside(user);
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].build.offPath?.[0]?.kind).toBe("outsideList");
+    expect(recorder.saves[0].build.features.some(feature => feature.source.catalogId === LUCKY)).toBe(true);
+
+    const finished = await backToPath(user);
+    expect(recorder.saves).toHaveLength(1);
+    expect(screen.getAllByText("1 off path").length).toBeGreaterThan(0);
+    await user.click(await finished.findByRole("radio", { name: "Rune Knack" }));
+    await user.click(finished.getByRole("button", { name: "Save answers" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(2));
+
+    const paved = recorder.saves[1];
+    expect(paved.acquire).toEqual([expect.objectContaining({
+      optionId: RUNE_IDS.runeguard, selections: [expect.objectContaining({ key: "talent", selections: [expect.objectContaining({ catalogId: KNACK })] })],
+    })]);
+    expect(paved.build.offPath).toBeUndefined();
+    // 09-R9: the paved answer replaces the off-road one, so no leftover feat can answer another choice.
+    expect(paved.build.features.some(feature => feature.source.catalogId === LUCKY)).toBe(false);
+  });
+
+  test("while the note stands, the outside feat answers no other choice: a species' feat choice stays open", async () => {
+    const user = userEvent.setup();
+    const anyFeat: PcCatalogOptionDetail = {
+      id: 85, kind: "species", name: "Anyfolk", source: "IRONVALE", origin: "homebrew", revision: 1, sections: [], references: [],
+      metadata: { sizes: ["Small"] }, choices: [{ kind: "feat", key: "gift", label: "Species feat", count: 1, filter: { families: ["O"] } }],
+    };
+    const sheet = ready();
+    const { recorder } = renderBuild(
+      reprojectSheet(sheet, { build: { ...sheet.build, species: { name: "Anyfolk", catalogId: 85, catalogRevision: 1 } } }),
+      [classTalent, runeSight, runeWard, runicSurge, lucky, knack, anyFeat],
+    );
+    await pickOutside(user);
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    // Lucky is an origin feat, so held by hand it would answer Anyfolk's choice; picked outside a list, it answers nothing.
+    await user.click(await screen.findByRole("button", { name: /^Origin/ }));
+    const stop = within(await screen.findByRole("form", { name: "Origin" }));
+    expect(await stop.findByRole("button", { name: "Still open from Anyfolk" })).toBeVisible();
+  });
+
+  test("cancelling the reopened chooser sends nothing and keeps the mark", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderBuild(ready(), [classTalent, runeSight, runeWard, runicSurge, lucky, knack]);
+    await pickOutside(user);
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    const finished = await backToPath(user);
+    expect(await finished.findByRole("radio", { name: "Rune Knack" })).toBeVisible();
+    await user.click(finished.getByRole("button", { name: "Clear answers" }));
+    expect(recorder.saves).toHaveLength(1);
+    const list = await screen.findByRole("region", { name: "Off the path" });
+    expect(within(list).getByText(/Lucky \(outside the list\)/)).toBeVisible();
+  });
+});
 
 describe("the way back from a choice answered off the path", () => {
   const catalogOptions = [runeguard, runeSight, runeWard, talentSurge, lucky];

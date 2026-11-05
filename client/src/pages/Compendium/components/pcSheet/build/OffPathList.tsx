@@ -44,13 +44,13 @@ export function OffPathList({ status, onShow, onReopen, blocked }: OffPathListPr
   const rootRef = useRef<HTMLElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   if (status.marks.length === 0) return null;
-  /** After a way back closes, focus goes to the mark's own row, or the heading when the mark is gone. */
+  /** After a way back closes, focus goes to the mark's own row, or the list's heading when the mark is gone, or the open stop's heading when no mark is left. */
   const closeAsking = () => {
     const decision = asking?.decision;
     setAsking(undefined);
     setTimeout(() => {
       const row = [...(rootRef.current?.querySelectorAll<HTMLElement>("[data-mark]") ?? [])].find(el => el.dataset.mark === decision);
-      ([...(row?.querySelectorAll<HTMLElement>("button:not(:disabled)") ?? [])].at(-1) ?? headingRef.current)?.focus();
+      ([...(row?.querySelectorAll<HTMLElement>("button:not(:disabled)") ?? [])].at(-1) ?? headingRef.current ?? document.querySelector<HTMLElement>("[data-stop-heading]"))?.focus();
     }, 0);
   };
   return (

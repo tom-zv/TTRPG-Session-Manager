@@ -286,6 +286,21 @@ describe("a feat the text only mentions is a pick, not a grant (X40)", () => {
   });
 });
 
+describe("a feat taken at an Ability Score Improvement level answers that line only (09-U4)", () => {
+  test("it does not answer an origin's open feat choice, while a feat taken any other way does", () => {
+    const mentioning = { ...human, references: [{ relation: "mention" as const, option: { id: lucky.id, kind: "feat" as const, name: "Lucky", source: "IRONVALE", origin: "homebrew" as const } }] };
+    const catalogWith = catalogOf([runeguardOption, runeSight, runeWard, runicSurge, wayfarer, alert, mentioning, lucky]);
+    const versatile = `origin:line:${ORIGIN_IDS.human}:feature:choice.versatile`;
+    const base = humanWayfarer();
+    const withFeat = (id: string): PcBuild => ({
+      ...base, skills: { ...base.skills, perception: { rank: "proficient" as const } }, features: [...base.features, featHeld(lucky, id)],
+    });
+    const keysOf = (subjectBuild: PcBuild) => openDecisions(subjectBuild, runeguardTamsin.entity, catalogWith).decisions.map(decision => decision.key);
+    expect(keysOf(withFeat("feature-feat-at-level-4"))).toContain(versatile);
+    expect(keysOf(withFeat("feature-lucky"))).not.toContain(versatile);
+  });
+});
+
 describe("an Ability Score Improvement line is answered by a feat held at that level (work item 6)", () => {
   const ASI_FEATURE = 215;
   const asiFeat = originOption({ id: 302, kind: "feat", name: "Ability Score Improvement" });
@@ -303,8 +318,10 @@ describe("an Ability Score Improvement line is answered by a feat held at that l
 
   test("the class-feature line is open until a feat is held for that level, then it is not", () => {
     expect(keys(level4([]))).toContain(line);
-    expect(keys(level4([{ ...featHeld(asiFeat, "feature-asi"), acquiredAtLevel: 4 }]))).not.toContain(line);
+    expect(keys(level4([{ ...featHeld(asiFeat, "feature-feat-at-level-4"), acquiredAtLevel: 4 }]))).not.toContain(line);
     // A feat taken at another level does not stand in for it.
-    expect(keys(level4([{ ...featHeld(asiFeat, "feature-asi"), acquiredAtLevel: 2 }]))).toContain(line);
+    expect(keys(level4([{ ...featHeld(asiFeat, "feature-feat-at-level-2"), acquiredAtLevel: 2 }]))).toContain(line);
+    // Nor does a feat that arrived at that level some other way (09-R5): only the stop's own feat answers the line.
+    expect(keys(level4([{ ...featHeld(asiFeat, "feature-asi"), acquiredAtLevel: 4 }]))).toContain(line);
   });
 });

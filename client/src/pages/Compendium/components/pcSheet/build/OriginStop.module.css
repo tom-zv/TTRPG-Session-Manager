@@ -140,3 +140,35 @@
     min-height: var(--control-h-lg);
   }
 }
+
+/* The choices of a new or held origin that can leave the path: name, state, then the two ways off. */
+.offRows {
+  display: grid;
+  gap: var(--spacing-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.offRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-xs) var(--spacing-sm);
+}
+
+.offName {
+  font-weight: var(--fw-semibold);
+}
+
+.hatches {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-xs);
+}
+
+@media (pointer: coarse) {
+  .offRow button {
+    min-height: var(--control-h-lg);
+  }
+}

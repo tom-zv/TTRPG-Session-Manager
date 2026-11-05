@@ -167,7 +167,7 @@ export function StopShell({ label, heading, headingNote, decisions, focus, fallb
       }}
     >
       <div className={styles.decisionsColumn}>
-        <h3 className={styles.sectionHeading}>
+        <h3 className={styles.sectionHeading} tabIndex={-1} data-stop-heading="">
           {heading}
           {headingNote && <span className={styles.headingNote}>{headingNote}</span>}
         </h3>

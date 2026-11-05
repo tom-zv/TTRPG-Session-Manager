@@ -1,5 +1,7 @@
-import type { PcBuild, PcCatalogState, PcClassId, PcOffPathNote, PcOrigin, PcOriginRef } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcCatalogState, PcClassId, PcFeature, PcFeatureId, PcOffPathNote, PcOrigin, PcOriginRef } from "shared/DTO/pcSheets/types.js";
 import { pcTotalLevel, recordedHitPoints } from "shared/domain/encounters/dnd5e/pcLevels.js";
+import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { removeFeature } from "../features/buildChanges.js";
 import type { StopKey } from "./buildStatus.js";
 
 /**
@@ -55,6 +57,8 @@ export type MarkContext = {
   classLevels: Partial<Record<StopKey, number>>;
   /** Counters the plan would give but the build holds by hand (`openDecisions`). */
   detached?: readonly DetachedCounter[];
+  /** Set-aside decisions that are an Ability Score Improvement line: they are answered by a feat, never by adding the line. */
+  feats?: ReadonlySet<string>;
 };
 
 /** A custom origin is typed: no link, and not a link the viewer cannot see (a redacted one keeps its book). */
@@ -125,7 +129,7 @@ export function offPathMarks(source: MarkSource, context: MarkContext): OffPathM
   for (const note of build.offPath ?? []) {
     const stop = stopOfDecision(note.decision, held, build);
     if (stop === undefined) continue;
-    marks.push({ decision: note.decision, kind: note.kind, label: note.label, stop, back: backOf(note, source) });
+    marks.push({ decision: note.decision, kind: note.kind, label: note.label, stop, back: backOf(note, source, context.feats?.has(note.decision) ?? false) });
   }
 
   for (const counter of context.detached ?? []) {
@@ -148,14 +152,42 @@ export function offPathMarks(source: MarkSource, context: MarkContext): OffPathM
   return marks;
 }
 
-function backOf(note: PcOffPathNote, source: MarkSource): MarkBack {
+function backOf(note: PcOffPathNote, source: MarkSource, feat: boolean): MarkBack {
   if (note.kind === "typedValue") {
     const sum = source.conModifier === undefined ? undefined : recordedHitPoints(source.build, source.conModifier);
     return sum === undefined ? { kind: "rewalk" } : { kind: "derive", total: sum };
   }
   if (note.kind === "outsideList") return { kind: "reopen" };
   // A choice (`…:choice.<key>` or a typed `…:choice:<option>:<key>`) has no plan line to add: it is simply open again.
-  return /:choice[.:]/.test(note.decision) ? { kind: "drop" } : { kind: "clear" };
+  return feat || /:choice[.:]/.test(note.decision) ? { kind: "drop" } : { kind: "clear" };
+}
+
+const OUTSIDE_PREFIX = "feature-outside-";
+
+/**
+ * The id of the feature an option picked outside a choice's list becomes (design §5). It is named after the
+ * choice's decision key, so the `outsideList` note finds its feature without a field of its own: a paved
+ * answer removes it, and no choice counts it as an answer. A key too long for an id is hashed.
+ */
+export function outsideFeatureId(decision: string): PcFeatureId {
+  if (OUTSIDE_PREFIX.length + decision.length <= PC_LIMITS.localId) return `${OUTSIDE_PREFIX}${decision}` as PcFeatureId;
+  let hash = 0x811c9dc5;
+  for (const char of decision) hash = Math.imul(hash ^ char.charCodeAt(0), 0x01000193) >>> 0;
+  return `${OUTSIDE_PREFIX}${decision.slice(0, PC_LIMITS.localId - OUTSIDE_PREFIX.length - 9)}#${hash.toString(36)}` as PcFeatureId;
+}
+
+/** Whether a feature is an option picked outside a choice's list. One saved before such features were named is not recognised. */
+export const isOutsideFeature = (feature: Pick<PcFeature, "id">) => feature.id.startsWith(OUTSIDE_PREFIX);
+
+/**
+ * The save that takes the paved answers to these decisions: their notes go, and so does each feature an
+ * outside pick made for them (the paved answer replaces the off-road one). A feature that cannot be
+ * identified (picked before features were named after their decision) stays.
+ */
+export function withPavedAnswers(build: PcBuild, decisions: ReadonlySet<string>): PcBuild {
+  if (decisions.size === 0) return build;
+  const kept = withNotes(build, (build.offPath ?? []).filter(note => !decisions.has(note.decision)));
+  return [...decisions].reduce((result, decision) => removeFeature(result, outsideFeatureId(decision)), kept);
 }
 
 /** The build with one decision's note removed (the way back for a set-aside or an outside-the-list answer). */

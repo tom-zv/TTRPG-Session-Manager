@@ -4,7 +4,7 @@ import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.j
 import { isPcOriginKind, pcAcquireOwner, pcOriginAt } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcAvailableLevel, pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { subclassLevel } from "../../options/editor/classTableModel.js";
-import { offPathMarks, type DetachedCounter, type MarkSource, type OffPathMark } from "./marks.js";
+import { isOutsideFeature, offPathMarks, outsideFeatureId, type DetachedCounter, type MarkSource, type OffPathMark } from "./marks.js";
 import { NO_ANSWERS, previewAcquire, type AcquireCatalog, type AcquireItem, type AcquireNode } from "../features/acquireDraft.js";
 
 /** One stop on the Build track (design §4). */
@@ -33,7 +33,9 @@ export function stopKey(stop: BuildStop): StopKey | undefined {
  * (`choice`), or something it adds.
  */
 export type OpenDecision =
-  | { kind: "line"; key: string; stop: StopKey; label: string; source: string; item: AcquireItem; line: PcAcquireLine; choice?: PcCatalogChoice }
+  | { kind: "line"; key: string; stop: StopKey; label: string; source: string; item: AcquireItem; line: PcAcquireLine; choice?: PcCatalogChoice;
+    /** An Ability Score Improvement class-feature line: the feat it links, which answers it as its own feature (work item 6). */
+    asiFeat?: { id: number; name: string } }
   /** A feature's choice the catalog leaves to the player's own words: ticking it is its answer. */
   | { kind: "manual"; key: string; stop: StopKey; label: string; source: string; item: AcquireItem; choice: Extract<PcCatalogChoice, { kind: "manual" }> }
   | { kind: "subclass"; key: string; stop: StopKey; label: string; classId: PcClassId; level: number }
@@ -125,7 +127,10 @@ export function buildStatus(build: PcBuild, play: PcPlayState, found?: OpenFound
   const counted = found && !found.loading ? found : undefined;
   // Class levels are known from the records alone, so the typed marks show before the catalog is read.
   const classLevels = counted?.classLevels ?? recordClassLevels(build, records);
-  const marks = offPathMarks({ build, ...source }, { classLevels, detached: counted?.detached });
+  const marks = offPathMarks({ build, ...source }, {
+    classLevels, detached: counted?.detached,
+    feats: new Set((counted?.setAside ?? []).flatMap(decision => decision.kind === "line" && decision.asiFeat ? [decision.key] : [])),
+  });
   return {
     origin, stops, total, available, ...(nextLevel !== undefined ? { nextLevel } : {}),
     open: counted?.decisions.length ?? 0, offPath: marks.length, marks,
@@ -212,7 +217,7 @@ export function originChoiceAnswered(option: PcCatalogOptionDetail, choice: PcCa
     case "feat":
     case "optionalFeature": {
       const fixed = new Set(givenReferences(option).map(reference => reference.option.id));
-      const picks = build.features.filter(feature => feature.source.catalogId !== undefined && !fixed.has(feature.source.catalogId)
+      const picks = build.features.filter(feature => feature.source.catalogId !== undefined && !fixed.has(feature.source.catalogId) && !isOutsideFeature(feature)
         && (choice.kind === "feat" ? feature.category === "feat"
           : feature.category === "class" && (entry === undefined || feature.classId === undefined || feature.classId === entry.id)));
       return picks.length >= choice.count;
@@ -258,6 +263,13 @@ const isShared = (choice: PcCatalogChoice): choice is Shared => choice.kind === 
  * and a choice is answered only when all its picks come from the pool. So a Human Fighter's two class
  * skills answer the class's choice, not the species' "any skill" as well; and a feat taken through
  * another feature's choice answers no origin-feat choice. Other kinds are judged one at a time.
+ *
+ * A choice answered from outside its list (an `outsideList` note) is never answered while its note stands,
+ * and the feature that outside pick made answers no choice (design §5, §8 4). This is the one judgement the
+ * open decisions, the Level stop's earlier choices and every plan list share, so a reopened choice gets its
+ * paved chooser wherever it is drawn. A note saved before outside picks were named after their decision
+ * cannot tell which feature it made: its choice still takes one held value, as it did, so that value
+ * answers nothing else.
  */
 export function originChoicesAnswered(held: readonly HeldOrigin[], build: PcBuild): (option: PcCatalogOptionDetail, choice: PcCatalogChoice) => boolean {
   const claimed = fixedClaims(held.flatMap(origin => origin.lines));
@@ -271,7 +283,8 @@ export function originChoicesAnswered(held: readonly HeldOrigin[], build: PcBuil
       .filter(([skill, value]) => isProficient(value?.rank) && !claimed.skills.has(skill) && !pickedBy(skill)).map(([skill]) => skill),
     proficiency: [...new Set(Object.values(build.training).flat().map(entry => entry.trim().toLowerCase()))]
       .filter(entry => !claimed.training.has(entry) && !pickedBy(entry)),
-    feat: build.features.flatMap(feature => feature.category === "feat" && feature.source.catalogId !== undefined
+    // A feat taken at an Ability Score Improvement level answers that line only, never an origin's feat choice.
+    feat: build.features.flatMap(feature => feature.category === "feat" && !isAsiFeat(feature) && !isOutsideFeature(feature) && feature.source.catalogId !== undefined
       && !claimed.feats.has(feature.source.catalogId) && !references.has(feature.source.catalogId) && !pickedFeats.has(feature.source.catalogId)
       ? [String(feature.source.catalogId)] : []),
   };
@@ -280,10 +293,13 @@ export function originChoicesAnswered(held: readonly HeldOrigin[], build: PcBuil
 
   const listSize = (choice: Shared) => choice.kind === "feat" || choice.values.length === 0 ? Infinity : choice.values.length;
   const keyOf = (option: PcCatalogOptionDetail, choice: PcCatalogChoice) => `${option.id}:${choice.key}`;
+  // Whose outside pick is a feature named after its decision: that pair is off the path and claims nothing.
+  const outsideHeld = (option: PcCatalogOptionDetail, choice: PcCatalogChoice) => notesFor(build, option, choice)
+    .some(note => note.kind === "outsideList" && build.features.some(feature => feature.id === outsideFeatureId(note.decision)));
   const answered = new Set<string>();
   for (const kind of ["skill", "proficiency", "feat"] as const) {
     const values = pool[kind];
-    const asked = held.flatMap(origin => origin.choices.filter(isShared).filter(choice => choice.kind === kind)
+    const asked = held.flatMap(origin => origin.choices.filter(isShared).filter(choice => choice.kind === kind && !outsideHeld(origin.option, choice))
       .map(choice => ({ key: keyOf(origin.option, choice), choice, allowed: values.filter(value => fits(choice, value)) })))
       .sort((a, b) => listSize(a.choice) - listSize(b.choice) || a.allowed.length - b.allowed.length);
     // Each value's slot holder; slots are `<choice>#<n>`. Augmenting paths move earlier picks without dropping them.
@@ -310,7 +326,8 @@ export function originChoicesAnswered(held: readonly HeldOrigin[], build: PcBuil
       else owner = before;
     }
   }
-  return (option, choice) => isShared(choice) ? answered.has(keyOf(option, choice)) : originChoiceAnswered(option, choice, build);
+  return (option, choice) => !outsideNoted(build, option, choice)
+    && (isShared(choice) ? answered.has(keyOf(option, choice)) : originChoiceAnswered(option, choice, build));
 }
 
 /** A preview node of a held origin option, as `originChoicesAnswered` takes it. */
@@ -318,6 +335,27 @@ export const heldOrigin = (node: AcquireNode): HeldOrigin =>
   ({ option: node.option, lines: node.lines.map(view => view.line), choices: [...node.choices, ...node.earlierChoices] });
 
 /** A choice's open line is `<option>:<kind>:choice.<key>`; a pick's line has one more part. */
+/** The id of the feat a Level stop takes in place of its Ability Score Improvement line (work item 6). */
+export const asiFeatId = (level: number) => `feature-feat-at-level-${level}`;
+const isAsiFeat = (feature: { id: string }) => feature.id.startsWith("feature-feat-at-level-");
+
+/**
+ * Whether a note of the build sets a choice aside or answers it from outside its list: that choice is no
+ * longer open at any stop (design §8, 4). The note's key is `…line:<option>:<kind>:choice.<key>`, or a typed choice's `…choice:<option>:<key>`.
+ */
+export function choiceNoted(build: PcBuild, option: PcCatalogOptionDetail, choice: PcCatalogChoice): boolean {
+  return notesFor(build, option, choice).some(note => note.kind === "ruleAside" || note.kind === "outsideList");
+}
+
+/** Whether a choice is answered from outside its list: off the path, and never answered, while its note stands. */
+const outsideNoted = (build: PcBuild, option: PcCatalogOptionDetail, choice: PcCatalogChoice) =>
+  notesFor(build, option, choice).some(note => note.kind === "outsideList");
+
+/** The notes of the build about one choice of an option, on whichever stop it sits. */
+const notesFor = (build: PcBuild, option: PcCatalogOptionDetail, choice: PcCatalogChoice) => (build.offPath ?? []).filter(note =>
+  note.decision.includes(`line:${option.id}:`) && note.decision.endsWith(`choice.${choice.key}`)
+  || note.decision.endsWith(`choice:${option.id}:${choice.key}`));
+
 const choiceKeyOf = (line: PcAcquireLine) => line.apply ? undefined : /:choice\.(.+)$/.exec(line.key)?.[1];
 
 /** Lines that are not decisions: the class's own Hit Die and rules are set by the class itself. */
@@ -429,16 +467,20 @@ export function openDecisions(build: PcBuild, entity: DnD5eEntityDetails, catalo
       // A class's Ability Score Improvement line is answered by a feat held for that level (work item 6): the
       // Level stop took the feat in its place, so the class-feature line is not left open behind it.
       const target = line.apply?.kind === "feature" ? catalog.options.get(line.apply.optionId) : undefined;
-      if (target && asiFeatOf(target)) {
+      const asiFeat = target ? asiFeatOf(target) : undefined;
+      if (target && asiFeat) {
         const at = /^level:(\d+)$/.exec(stopOf(line));
-        if (at && build.features.some(held => held.category === "feat" && held.acquiredAtLevel === Number(at[1]))) continue;
+        if (at && build.features.some(held => held.category === "feat" && held.id === asiFeatId(Number(at[1])))) continue;
       }
       const choiceKey = choiceKeyOf(line);
       const choice = choiceKey === undefined ? undefined : option.choices.find(entry => entry.key === choiceKey);
-      if (choice && isPcOriginKind(option.kind) && isAnswered(option, choice)) continue;
       const stop = stopOf(line);
       const key = keyOn(stop, `line:${line.key}`);
-      const found: OpenDecision = { kind: "line", key, stop, label: line.label, source: option.name, item, line, ...(choice ? { choice } : {}) };
+      // A choice answered from outside its list is not answered (`originChoicesAnswered`): it is kept below as
+      // set aside, so "Back to path" can reopen its paved chooser (design §5).
+      if (choice && isPcOriginKind(option.kind) && isAnswered(option, choice)) continue;
+      const found: OpenDecision = { kind: "line", key, stop, label: line.label, source: option.name, item, line, ...(choice ? { choice } : {}),
+        ...(asiFeat && /^level:\d+$/.test(stop) ? { asiFeat: { id: asiFeat.id, name: asiFeat.name } } : {}) };
       if (ruleAside.has(key)) setAside.push(found);
       else decisions.push(found);
     }

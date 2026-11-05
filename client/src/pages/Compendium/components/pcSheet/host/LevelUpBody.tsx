@@ -1,5 +1,5 @@
 import { useContext, useEffect, useId, useState, type ReactNode } from "react";
-import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild, PcBuildSave, PcClass, PcClassId, PcFeature, PcFeatureId, PcLevelRecord, PcOffPathNote, PcOrigin } from "shared/DTO/pcSheets/types.js";
 import { PC_HIT_DICE } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { PC_KIND_CATEGORY } from "shared/domain/encounters/dnd5e/pcAcquire.js";
@@ -21,8 +21,8 @@ import { addFeature, catalogOrigin, catalogParagraphs, newLocalId } from "../fea
 import { PcOptionPicker } from "../features/PcOptionPicker.js";
 import { useAcquirePreview } from "../features/useAcquirePreview.js";
 import { useCommand } from "../useCommand.js";
-import { asiFeatOf, heldItems, heldOrigin, originChoicesAnswered } from "../build/buildStatus.js";
-import { liveNotes, withNotes } from "../build/marks.js";
+import { asiFeatId, asiFeatOf, choiceNoted, heldItems, heldOrigin, originChoicesAnswered } from "../build/buildStatus.js";
+import { liveNotes, outsideFeatureId, withNotes } from "../build/marks.js";
 import { BuildLayoutContext, StopShell, useDecisionFocus, useStopEffects, type StopDecision } from "../build/BuildShell.js";
 import styles from "./LevelUp.module.css";
 
@@ -192,7 +192,7 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
   const asiDetail = (catalog?.useDetails ?? noDetails)(asi ? [asi.feat.id] : []).options.get(asi?.feat.id ?? -1);
   const asiDecision = asi ? `level:${total + 1}:line:${asi.lineKey}` : undefined;
   const featFor = (option: PcCatalogOptionDetail): PcFeature => ({
-    id: `feature-feat-at-level-${total + 1}` as PcFeatureId, name: option.name, source: catalogOrigin(option), category: PC_KIND_CATEGORY[option.kind],
+    id: asiFeatId(total + 1) as PcFeatureId, name: option.name, source: catalogOrigin(option), category: PC_KIND_CATEGORY[option.kind],
     ...(option.level !== undefined ? { level: option.level } : {}), acquiredAtLevel: total + 1, choices: [], paragraphs: catalogParagraphs(option),
   });
   const levelFeat = state.feat?.kind === "picked" ? state.feat.feature : state.feat === undefined && asiDetail ? featFor(asiDetail) : undefined;
@@ -204,7 +204,10 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
   // Earlier choices of a held class are judged over every class, species and background held (08-R1).
   const held = useAcquirePreview(catalog, { build: next, entity: sheet.entity }, ready ? heldItems(next).filter(item => item.featureId === undefined) : [], NO_ANSWERS).preview;
   const originAnswered = held.loading ? undefined
-    : originChoicesAnswered(held.nodes.filter(node => node.depth === 0).map(heldOrigin), next);
+    : (() => {
+      const judged = originChoicesAnswered(held.nodes.filter(node => node.depth === 0).map(heldOrigin), next);
+      return (option: PcCatalogOptionDetail, choice: PcCatalogChoice) => judged(option, choice) || choiceNoted(next, option, choice);
+    })();
   const lost = items.length > 0 ? lostRules(sheet.entity, previous, preview.build) : [];
   const kept = lost.filter(rule => state.answers.ticks[`keep:${rule.label}`]);
 
@@ -375,7 +378,7 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
             outside: { ...state.outside, [outsidePicker.outside]: {
               optionId: option.id, label: outsidePicker.label, name: option.name,
               feature: {
-                id: newLocalId("feature") as PcFeatureId, name: option.name, source: catalogOrigin(option), category: PC_KIND_CATEGORY[option.kind],
+                id: outsideFeatureId(outsidePicker.outside), name: option.name, source: catalogOrigin(option), category: PC_KIND_CATEGORY[option.kind],
                 ...(option.level !== undefined ? { level: option.level } : {}), acquiredAtLevel: total + 1, choices: [], paragraphs: catalogParagraphs(option),
               },
             } },

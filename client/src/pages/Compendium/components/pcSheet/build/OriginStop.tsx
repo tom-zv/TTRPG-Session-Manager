@@ -1,5 +1,6 @@
 import { useContext, useEffect, useId, useMemo, useState } from "react";
-import type { PcBuild, PcBuildSave, PcOrigin, PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcBuildSave, PcFeature, PcOffPathNote, PcOrigin, PcSheet } from "shared/DTO/pcSheets/types.js";
+import { PC_KIND_CATEGORY } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
@@ -12,12 +13,13 @@ import { usePcCatalogAdapter, type PcCatalogDetails } from "../catalogAdapter.js
 import { CommandNote } from "../CommandNote.js";
 import { changedAcquisitions, NO_ANSWERS, refusedLines, withTypedAnswers, type AcquireAnswers, type AcquirePreview } from "../features/acquireDraft.js";
 import { AcquirePlanList } from "../features/AcquirePlanList.js";
-import { catalogOrigin, sameJson } from "../features/buildChanges.js";
+import { addFeature, catalogOrigin, catalogParagraphs, sameJson } from "../features/buildChanges.js";
 import { PcOptionPicker } from "../features/PcOptionPicker.js";
 import { useAcquirePreview } from "../features/useAcquirePreview.js";
 import { useCommand } from "../useCommand.js";
 import { BuildLayoutContext, StopShell, useDecisionFocus, useStopEffects, type DecisionState, type StopDecision } from "./BuildShell.js";
 import type { OpenDecision } from "./buildStatus.js";
+import { outsideFeatureId, withNotes, withPavedAnswers } from "./marks.js";
 import { ScoresDecision } from "./ScoresDecision.js";
 import { finalScores, heldIncreases, placedScores, readScores, scoreModifier, scoresIssue, type Scores, type ScoresDraft } from "./scores.js";
 import styles from "./OriginStop.module.css";
@@ -37,6 +39,10 @@ type OriginState = {
   /** Unset leaves the stored scores. */
   scores?: ScoresDraft;
   answers: AcquireAnswers;
+  /** Choices set aside here, by decision key, with the choice's name (design §5); stored as `ruleAside` notes. */
+  aside?: Record<string, string>;
+  /** Choices answered with an option from outside their list: the option as its own feature, stored with an `outsideList` note. */
+  outside?: Record<string, { optionId: number; label: string; name: string; feature: PcFeature }>;
   skipped: Partial<Record<Decision, true>>;
 };
 const initialOrigin = (): OriginState => ({ answers: NO_ANSWERS, skipped: {} });
@@ -69,6 +75,9 @@ type OriginStopProps = {
   /** The decisions still open on Origin: choices of the background or species it holds. */
   open?: readonly OpenDecision[];
   onPendingChange?: (pending: boolean) => void;
+  /** Decisions reopened from the Off the path list: they are among `open`, and a paved answer saved here replaces their note. */
+  reopened?: ReadonlySet<string>;
+  onSettled?: () => void;
 };
 
 /**
@@ -76,7 +85,7 @@ type OriginStopProps = {
  * Languages and Ability scores, each with Skip for now. What a new background or species adds is
  * previewed and ticked as at a Level stop. Confirm is one build save.
  */
-export function OriginStop({ blocked, open = [], onPendingChange }: OriginStopProps) {
+export function OriginStop({ blocked, open = [], onPendingChange, reopened, onSettled }: OriginStopProps) {
   const adapter = usePcSheetAdapter();
   const { sheet, context } = adapter;
   const catalog = usePcCatalogAdapter();
@@ -85,6 +94,8 @@ export function OriginStop({ blocked, open = [], onPendingChange }: OriginStopPr
   const blockedId = useId();
   const [state, setState] = useState<OriginState>(() => originAnswers.get(entityId) ?? initialOrigin());
   const [picker, setPicker] = useState<"background" | "species" | "lineage" | null>(null);
+  /** The choice whose "Pick outside this list" chooser is open. */
+  const [outsidePick, setOutsidePick] = useState<{ decision: string; label: string } | null>(null);
   // At the wide layout a chooser is drawn in the workspace of its decision; otherwise it is the modal.
   const inPlace = useContext(BuildLayoutContext) === "wide";
   const focus = useDecisionFocus();
@@ -107,6 +118,7 @@ export function OriginStop({ blocked, open = [], onPendingChange }: OriginStopPr
   const skip = (decision: Decision, patch: Partial<OriginState> = {}) =>
     update({ ...patch, skipped: { ...state.skipped, [decision]: true } });
   const drop = () => {
+    onSettled?.();
     originAnswers.delete(entityId);
     setState(initialOrigin());
     setRefused({ lines: {}, other: [] });
@@ -151,6 +163,8 @@ export function OriginStop({ blocked, open = [], onPendingChange }: OriginStopPr
     ...(languagesChanged ? { training: { ...previous.training, languages } } : {}),
     ...(scoresTouched && placed ? { originScores: { method: draft.method, base: placed } } : {}),
   };
+  const outsideFeatures = Object.values(state.outside ?? {});
+  const withOutside = outsideFeatures.reduce((build, entry) => addFeature(build, entry.feature), next);
   // A held background or species with something open is read again, so it can be answered here: its
   // choices in its plan, and each line it gives outright but the build lacks as a line to add (08-R2).
   const heldOpen = (["background", "species"] as const).flatMap(kind => {
@@ -161,13 +175,16 @@ export function OriginStop({ blocked, open = [], onPendingChange }: OriginStopPr
       (decision.kind === "line" || decision.kind === "manual") && decision.item.optionId === optionId);
     return lines.length > 0 ? [{ kind, origin, optionId, lines }] : [];
   });
-  const items = [...changedAcquisitions(previous, next), ...heldOpen.map(({ optionId }) => ({ optionId }))];
+  const items = [
+    ...changedAcquisitions(previous, next), ...heldOpen.map(({ optionId }) => ({ optionId })),
+    ...outsideFeatures.map(entry => ({ optionId: entry.optionId, featureId: entry.feature.id })),
+  ];
   // A base chosen here (or stored) holds no origin increases, so a new background's or species' are meant (design §8).
   const baseExcludesIncreases = stored !== undefined || (scoresTouched && placed !== undefined);
   const answers = useMemo<AcquireAnswers>(() => baseExcludesIncreases && originIncreases.length > 0
     ? { ...state.answers, ticks: { ...Object.fromEntries(originIncreases.map(id => [id, true])), ...state.answers.ticks } }
     : state.answers, [baseExcludesIncreases, originIncreases, state.answers]);
-  const { preview, refresh } = useAcquirePreview(catalog, { build: next, entity: { ...sheet.entity, abilityScores: before }, previous }, items, answers);
+  const { preview, refresh } = useAcquirePreview(catalog, { build: withOutside, entity: { ...sheet.entity, abilityScores: before }, previous }, items, answers);
   const newOrigins = [newBackground?.catalogId, newSpecies?.catalogId].filter(id => id !== undefined);
   const foundIncreases = preview.nodes
     .filter(node => node.depth === 0 && newOrigins.includes(node.option.id))
@@ -186,9 +203,38 @@ export function OriginStop({ blocked, open = [], onPendingChange }: OriginStopPr
   const hp = Math.min(PLAYER_CHARACTER_LIMITS.hp[1], Math.max(PLAYER_CHARACTER_LIMITS.hp[0], sheet.entity.hp + conChange * level));
   // A score typed before the held increases are read would be taken with them in its base.
   const scoresWaiting = heldWaiting && (!heldFailed || scoresTouched);
-  const typedAnswers = withTypedAnswers(next, preview);
+  // The choices that can leave the path here: a new species' or background's, and the open ones of a held one.
+  const given = (draft: { picks: unknown[]; distribution?: unknown; text?: string } | undefined) =>
+    draft !== undefined && (draft.picks.length > 0 || draft.distribution !== undefined || Boolean(draft.text?.trim()));
+  const offRows = [
+    // A typed choice makes no plan line: its decision is `origin:choice:<option>:<key>`.
+    ...preview.nodes.filter(node => node.depth === 0 && newOrigins.includes(node.option.id)).flatMap(node => node.choices.flatMap(choice =>
+      choice.kind === "manual" ? [{ decision: `origin:choice:${node.option.id}:${choice.key}`, node, choice }] : [])),
+    ...preview.nodes.filter(node => node.depth === 0 && newOrigins.includes(node.option.id)).flatMap(node => node.lines.flatMap(view => {
+      const key = view.line.apply || view.state !== "open" || view.line.unticked !== "choice" ? undefined : /:choice\.(.+)$/.exec(view.line.key)?.[1];
+      const choice = key === undefined ? undefined : node.choices.find(entry => entry.key === key);
+      return choice ? [{ decision: `origin:line:${view.line.key}`, node, choice }] : [];
+    })),
+    ...heldOpen.flatMap(({ optionId, lines }) => {
+      const node = preview.nodes.find(candidate => candidate.id === String(optionId));
+      return node ? lines.flatMap(line => (line.kind === "line" || line.kind === "manual") && line.choice ? [{ decision: line.key, node, choice: line.choice }] : []) : [];
+    }),
+  ];
+  const noted = (decision: string) => state.outside?.[decision] !== undefined || state.aside?.[decision] !== undefined;
+  const notes: PcOffPathNote[] = offRows.flatMap(({ decision, node, choice }): PcOffPathNote[] => {
+    const outside = state.outside?.[decision];
+    if (outside) return [{ decision, kind: "outsideList", label: `${choice.label}: ${outside.name} (outside the list)` }];
+    return state.aside?.[decision] !== undefined && !given(node.drafts[choice.key]) ? [{ decision, kind: "ruleAside", label: `${choice.label} set aside` }] : [];
+  });
+  // A reopened decision answered with a paved answer here loses its note, and its outside feature, in the same save.
+  const answeredReopened = new Set(offRows.filter(row => reopened?.has(row.decision) && given(row.node.drafts[row.choice.key])).map(row => row.decision));
+  const typedAnswers = withPavedAnswers(notes.length > 0
+    ? withNotes(withTypedAnswers(withOutside, preview), [
+      ...(previous.offPath ?? []).filter(note => !notes.some(added => added.decision === note.decision)), ...notes,
+    ])
+    : withTypedAnswers(withOutside, preview), answeredReopened);
   const changed = Boolean(newBackground || newSpecies || newLineage) || languagesChanged || scoresTouched || preview.requests.length > 0
-    || !sameJson(typedAnswers, next);
+    || !sameJson(typedAnswers, withOutside) || notes.length > 0;
   useStopEffects([
     { label: "Level", now: String(level) },
     !bound && level > 0 && hp !== sheet.entity.hp ? { label: "Max HP", was: String(sheet.entity.hp), now: String(hp) } : { label: "Max HP", now: String(sheet.entity.hp) },
@@ -227,10 +273,53 @@ export function OriginStop({ blocked, open = [], onPendingChange }: OriginStopPr
     }
   };
 
-  const plan = (optionId: number | undefined, stage?: "level") => {
+  /**
+   * What one option adds and asks. A held option's row passes the decisions the build status gives it (open,
+   * or reopened from a mark): those are its questions, as on a finished stop, and nothing is judged again here.
+   */
+  const plan = (optionId: number | undefined, stage?: "level", asked?: readonly OpenDecision[]) => {
     const part = previewOf(preview, optionId);
     if (!part || (part.nodes.length === 0 && part.unavailable.length === 0 && !part.loading)) return null;
-    return <AcquirePlanList preview={part} stage={stage} answers={state.answers} onAnswers={answers => update({ answers })} refused={refused.lines} disabled={command.locked} />;
+    const answered = asked && ((option: { id: number }, choice: { key: string }) =>
+      !asked.some(decision => decision.kind !== "subclass" && decision.kind !== "hp" && decision.item.optionId === option.id && decision.choice?.key === choice.key));
+    return <AcquirePlanList preview={part} stage={stage} originAnswered={answered} answers={state.answers} onAnswers={answers => update({ answers })} refused={refused.lines} disabled={command.locked} />;
+  };
+  /** Each choice of an option that can leave the path: set aside, or (a feat) answered from outside its list. */
+  const offPathFor = (optionId: number | undefined) => {
+    const mine = offRows.filter(row => row.node.option.id === optionId);
+    if (mine.length === 0) return null;
+    const clear = { picks: [], dirty: true };
+    return (
+      <ul className={styles.offRows} aria-label="Leave a choice off the path">
+        {mine.map(({ decision, node, choice }) => {
+          const outside = state.outside?.[decision];
+          const aside = state.aside?.[decision] !== undefined && !given(node.drafts[choice.key]);
+          const without = <T,>(record: Record<string, T> | undefined) => Object.fromEntries(Object.entries(record ?? {}).filter(([key]) => key !== decision));
+          return (
+            <li key={decision} className={styles.offRow}>
+              <span className={styles.offName}>{choice.label}</span>
+              <span className={styles.muted}>{outside ? `Outside the list: ${outside.name}` : aside ? "Set aside" : "Off the path"}</span>
+              {outside || aside ? (
+                <Button size="sm" variant="ghost" aria-label={`Back to the path for ${choice.label}`}
+                  onClick={() => update({ aside: without(state.aside), outside: without(state.outside) })}>Back to path</Button>
+              ) : (
+                <span className={styles.hatches} role="group" aria-label={`Off the path for ${choice.label}`}>
+                  <Button size="sm" variant="ghost" aria-label={`Set ${choice.label} aside`} disabled={command.locked}
+                    onClick={() => update({
+                      aside: { ...state.aside, [decision]: choice.label },
+                      answers: { ...state.answers, choices: { ...state.answers.choices, [node.id]: { ...state.answers.choices[node.id], [choice.key]: clear } } },
+                    })}>Set this rule aside</Button>
+                  {catalog && choice.kind === "feat" && (
+                    <Button size="sm" variant="ghost" aria-label={`Pick outside this list for ${choice.label}`} disabled={command.locked}
+                      onClick={() => setOutsidePick({ decision, label: choice.label })}>Pick outside this list</Button>
+                  )}
+                </span>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    );
   };
   type PickerKind = "background" | "species" | "lineage";
   /** The decision a chooser answers: lineage is part of Species. */
@@ -298,6 +387,7 @@ export function OriginStop({ blocked, open = [], onPendingChange }: OriginStopPr
     workspace: (
       <>
         {inWorkspace("background")}
+        {offPathFor(newBackground?.catalogId)}
         {plan(newBackground?.catalogId) ?? (picker !== "background" && (
           <p className={styles.muted}>
             {previous.background ? `${previous.background.name} is this character's background.`
@@ -358,6 +448,7 @@ export function OriginStop({ blocked, open = [], onPendingChange }: OriginStopPr
           </div>
         )}
         {plan(newSpecies?.catalogId)}
+        {offPathFor(newSpecies?.catalogId)}
       </>
     ),
   }, {
@@ -403,17 +494,18 @@ export function OriginStop({ blocked, open = [], onPendingChange }: OriginStopPr
     // A line given outright is not drawn by the plan at this stage (it was offered before), so it is a tick here.
     const adds = lines.flatMap(decision => decision.kind === "line" && !decision.choice
       ? [{ decision, view: node?.lines.find(view => view.line.key === decision.line.key) }] : []);
-    const given = Object.values(state.answers.choices[String(optionId)] ?? {}).some(draft => draft.picks.length > 0 || draft.distribution !== undefined || Boolean(draft.text?.trim()))
-      || adds.some(({ view }) => view?.state === "add" && view.ticked);
+    const taken = Object.values(state.answers.choices[String(optionId)] ?? {}).some(draft => given(draft))
+      || adds.some(({ view }) => view?.state === "add" && view.ticked) || lines.some(line => noted(line.key));
     return {
       key: `open:${kind}`,
       label: `Still open from ${origin.name}`,
-      state: given ? "done" : "open",
+      state: taken ? "done" : "open",
       answer: `${lines.length} open`,
       note: kind === "species" ? "Species" : "Background",
       workspace: !node ? <p className={styles.muted} role="status">{preview.loading ? "Reading the Compendium…" : `${origin.name} is not available in this campaign.`}</p> : (
         <>
-          {lines.some(decision => decision.choice) && plan(optionId, "level")}
+          {lines.some(decision => decision.choice) && plan(optionId, "level", lines)}
+          {offPathFor(optionId)}
           {adds.map(({ decision, view }) => view?.state === "add" ? (
             <label key={decision.key} className={styles.choice}>
               <input
@@ -467,6 +559,29 @@ export function OriginStop({ blocked, open = [], onPendingChange }: OriginStopPr
       )}
     >
       {!inPlace && chooser}
+      {outsidePick && (
+        <PcOptionPicker
+          isOpen
+          presentation="modal"
+          title={`Pick outside this list: ${outsidePick.label}`}
+          filter={{ kind: "feat" }}
+          onClose={() => setOutsidePick(null)}
+          onPick={option => {
+            const { decision, label } = outsidePick;
+            update({
+              outside: { ...state.outside, [decision]: {
+                optionId: option.id, label, name: option.name,
+                feature: {
+                  id: outsideFeatureId(decision), name: option.name, source: catalogOrigin(option), category: PC_KIND_CATEGORY[option.kind],
+                  ...(option.level !== undefined ? { level: option.level } : {}), choices: [], paragraphs: catalogParagraphs(option),
+                },
+              } },
+              aside: Object.fromEntries(Object.entries(state.aside ?? {}).filter(([key]) => key !== decision)),
+            });
+            setOutsidePick(null);
+          }}
+        />
+      )}
     </StopShell>
   );
 }
