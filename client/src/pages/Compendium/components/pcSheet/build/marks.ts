@@ -16,8 +16,10 @@ export type MarkBack =
   | { kind: "link"; part: CustomPart; classId?: PcClassId }
   /** Open the paved chooser of the decision again, without changing anything until a paved answer is given. */
   | { kind: "reopen" }
-  /** Remove the note; the decision is open again. */
+  /** Acquire the set-aside plan line and remove the note, in one save. */
   | { kind: "clear" }
+  /** Remove the note only: the set-aside decision is a choice, which is open again on its stop. */
+  | { kind: "drop" }
   /** Replace the typed maximum with the sum of the records. `total` is that sum. */
   | { kind: "derive"; total: number }
   /** Hit points cannot be derived: some level has no record with hit points. */
@@ -151,7 +153,9 @@ function backOf(note: PcOffPathNote, source: MarkSource): MarkBack {
     const sum = source.conModifier === undefined ? undefined : recordedHitPoints(source.build, source.conModifier);
     return sum === undefined ? { kind: "rewalk" } : { kind: "derive", total: sum };
   }
-  return note.kind === "ruleAside" ? { kind: "clear" } : { kind: "reopen" };
+  if (note.kind === "outsideList") return { kind: "reopen" };
+  // A choice (`…:choice.<key>` or a typed `…:choice:<option>:<key>`) has no plan line to add: it is simply open again.
+  return /:choice[.:]/.test(note.decision) ? { kind: "drop" } : { kind: "clear" };
 }
 
 /** The build with one decision's note removed (the way back for a set-aside or an outside-the-list answer). */

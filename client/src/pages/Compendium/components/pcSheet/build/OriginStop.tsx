@@ -10,7 +10,7 @@ import { capitalize } from "src/utils/text.js";
 import { isBound, usePcSheetAdapter } from "../adapter.js";
 import { usePcCatalogAdapter, type PcCatalogDetails } from "../catalogAdapter.js";
 import { CommandNote } from "../CommandNote.js";
-import { changedAcquisitions, NO_ANSWERS, refusedLines, type AcquireAnswers, type AcquirePreview } from "../features/acquireDraft.js";
+import { changedAcquisitions, NO_ANSWERS, refusedLines, withTypedAnswers, type AcquireAnswers, type AcquirePreview } from "../features/acquireDraft.js";
 import { AcquirePlanList } from "../features/AcquirePlanList.js";
 import { catalogOrigin, sameJson } from "../features/buildChanges.js";
 import { PcOptionPicker } from "../features/PcOptionPicker.js";
@@ -157,7 +157,8 @@ export function OriginStop({ blocked, open = [], onPendingChange }: OriginStopPr
     const origin = previous[kind];
     if (origin?.catalogId === undefined) return [];
     const optionId = origin.catalogId;
-    const lines = open.filter((decision): decision is Extract<OpenDecision, { kind: "line" }> => decision.kind === "line" && decision.item.optionId === optionId);
+    const lines = open.filter((decision): decision is Extract<OpenDecision, { kind: "line" | "manual" }> =>
+      (decision.kind === "line" || decision.kind === "manual") && decision.item.optionId === optionId);
     return lines.length > 0 ? [{ kind, origin, optionId, lines }] : [];
   });
   const items = [...changedAcquisitions(previous, next), ...heldOpen.map(({ optionId }) => ({ optionId }))];
@@ -185,7 +186,9 @@ export function OriginStop({ blocked, open = [], onPendingChange }: OriginStopPr
   const hp = Math.min(PLAYER_CHARACTER_LIMITS.hp[1], Math.max(PLAYER_CHARACTER_LIMITS.hp[0], sheet.entity.hp + conChange * level));
   // A score typed before the held increases are read would be taken with them in its base.
   const scoresWaiting = heldWaiting && (!heldFailed || scoresTouched);
-  const changed = Boolean(newBackground || newSpecies || newLineage) || languagesChanged || scoresTouched || preview.requests.length > 0;
+  const typedAnswers = withTypedAnswers(next, preview);
+  const changed = Boolean(newBackground || newSpecies || newLineage) || languagesChanged || scoresTouched || preview.requests.length > 0
+    || !sameJson(typedAnswers, next);
   useStopEffects([
     { label: "Level", now: String(level) },
     !bound && level > 0 && hp !== sheet.entity.hp ? { label: "Max HP", was: String(sheet.entity.hp), now: String(hp) } : { label: "Max HP", now: String(sheet.entity.hp) },
@@ -205,7 +208,7 @@ export function OriginStop({ blocked, open = [], onPendingChange }: OriginStopPr
     };
     const change: PcBuildSave = {
       expectedRevision: sheet.revisions.build,
-      build: next,
+      build: typedAnswers,
       ...(Object.keys(entity).length > 0 ? { entity } : {}),
       ...(preview.requests.length > 0 ? { acquire: preview.requests } : {}),
     };
@@ -398,8 +401,9 @@ export function OriginStop({ blocked, open = [], onPendingChange }: OriginStopPr
   }, ...heldOpen.map(({ kind, origin, optionId, lines }): StopDecision => {
     const node = preview.nodes.find(candidate => candidate.id === String(optionId));
     // A line given outright is not drawn by the plan at this stage (it was offered before), so it is a tick here.
-    const adds = lines.filter(decision => !decision.choice).map(decision => ({ decision, view: node?.lines.find(view => view.line.key === decision.line.key) }));
-    const given = Object.values(state.answers.choices[String(optionId)] ?? {}).some(draft => draft.picks.length > 0 || draft.distribution !== undefined)
+    const adds = lines.flatMap(decision => decision.kind === "line" && !decision.choice
+      ? [{ decision, view: node?.lines.find(view => view.line.key === decision.line.key) }] : []);
+    const given = Object.values(state.answers.choices[String(optionId)] ?? {}).some(draft => draft.picks.length > 0 || draft.distribution !== undefined || Boolean(draft.text?.trim()))
       || adds.some(({ view }) => view?.state === "add" && view.ticked);
     return {
       key: `open:${kind}`,

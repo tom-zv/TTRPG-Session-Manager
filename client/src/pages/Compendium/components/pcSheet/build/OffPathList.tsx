@@ -1,10 +1,9 @@
-import { useId, useState } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
 import type { PcAcquireRequest, PcBuild, PcBuildSave, PcClassId } from "shared/DTO/pcSheets/types.js";
 import { validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import { PLAYER_CHARACTER_LIMITS } from "shared/domain/encounters/dnd5e/playerCharacter.js";
 import { Button } from "src/components/Button/Button.js";
-import { ConfirmDialog } from "src/components/ConfirmDialog/ConfirmDialog.js";
 import Dialog from "src/components/Dialog/Dialog.js";
 import { usePcSheetAdapter, type PcSheetAdapter } from "../adapter.js";
 import { usePcCatalogAdapter } from "../catalogAdapter.js";
@@ -42,13 +41,24 @@ type OffPathListProps = {
 export function OffPathList({ status, onShow, onReopen, blocked }: OffPathListProps) {
   const headingId = useId();
   const [asking, setAsking] = useState<OffPathMark>();
+  const rootRef = useRef<HTMLElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
   if (status.marks.length === 0) return null;
+  /** After a way back closes, focus goes to the mark's own row, or the heading when the mark is gone. */
+  const closeAsking = () => {
+    const decision = asking?.decision;
+    setAsking(undefined);
+    setTimeout(() => {
+      const row = [...(rootRef.current?.querySelectorAll<HTMLElement>("[data-mark]") ?? [])].find(el => el.dataset.mark === decision);
+      ([...(row?.querySelectorAll<HTMLElement>("button:not(:disabled)") ?? [])].at(-1) ?? headingRef.current)?.focus();
+    }, 0);
+  };
   return (
-    <section aria-labelledby={headingId}>
-      <h3 id={headingId} className="visually-hidden">Off the path</h3>
+    <section aria-labelledby={headingId} ref={rootRef}>
+      <h3 id={headingId} ref={headingRef} tabIndex={-1} className="visually-hidden">Off the path</h3>
       <ul className={styles.list}>
         {status.marks.map(mark => (
-          <li key={`${mark.kind}:${mark.decision}`} className={styles.mark}>
+          <li key={`${mark.kind}:${mark.decision}`} className={styles.mark} data-mark={mark.decision}>
             <span className={styles.label}>{mark.label}</span>
             <span className={styles.kind}>{KIND_WORDS[mark.kind]}</span>
             <span className={styles.actions}>
@@ -60,8 +70,27 @@ export function OffPathList({ status, onShow, onReopen, blocked }: OffPathListPr
           </li>
         ))}
       </ul>
-      {asking && <BackToPath key={asking.decision} mark={asking} onClose={() => setAsking(undefined)} />}
+      {asking && <BackToPath key={asking.decision} mark={asking} onClose={closeAsking} />}
     </section>
+  );
+}
+
+/**
+ * A yes/no question of a mark's way back. Like ConfirmDialog, but its message sits in a `div` (it holds lists
+ * and notes) and its controls are tall enough for a touch.
+ */
+function MarkDialog({ title, message, confirmLabel, onConfirm, onCancel }: {
+  title: string; message: ReactNode; confirmLabel: string; onConfirm: () => void; onCancel: () => void;
+}) {
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  return (
+    <Dialog isOpen title={title} onClose={onCancel} initialFocusRef={cancelRef} className={styles.dialog}>
+      <div className={styles.dialogBody}>{message}</div>
+      <div className={styles.dialogActions}>
+        <Button ref={cancelRef} onClick={onCancel}>Cancel</Button>
+        <Button variant="primary" onClick={onConfirm}>{confirmLabel}</Button>
+      </div>
+    </Dialog>
   );
 }
 
@@ -86,6 +115,7 @@ function BackToPath({ mark, onClose }: { mark: OffPathMark; onClose: () => void 
   const { back } = mark;
   if (back.kind === "link") return <LinkToCompendium part={back.part} classId={back.classId} onClose={onClose} />;
   if (back.kind === "derive") return <DeriveHitPoints mark={mark} total={back.total} onClose={onClose} />;
+  if (back.kind === "drop") return <DropNote mark={mark} onClose={onClose} />;
   if (back.kind === "clear" || back.kind === "follow") return <AcquireAgain mark={mark} follow={back.kind === "follow"} onClose={onClose} />;
   return null;
 }
@@ -112,8 +142,7 @@ function DeriveHitPoints({ mark, total, onClose }: { mark: OffPathMark; total: n
   const { sheet } = adapter;
   const maximum = Math.min(PLAYER_CHARACTER_LIMITS.hp[1], Math.max(PLAYER_CHARACTER_LIMITS.hp[0], total));
   return (
-    <ConfirmDialog
-      isOpen
+    <MarkDialog
       title="Derive maximum hit points"
       message={(
         <div className={styles.dialogBody}>
@@ -124,6 +153,27 @@ function DeriveHitPoints({ mark, total, onClose }: { mark: OffPathMark; total: n
       )}
       confirmLabel="Confirm"
       onConfirm={() => void save({ expectedRevision: sheet.revisions.build, build: withoutNote(sheet.build, mark.decision), entity: { hp: maximum } })}
+      onCancel={onClose}
+    />
+  );
+}
+
+/** Back to path for a set-aside choice: the note goes in one save, and the choice is open on its stop again. */
+function DropNote({ mark, onClose }: { mark: OffPathMark; onClose: () => void }) {
+  const { adapter, command, issues, save } = useMarkSave(onClose);
+  const { sheet } = adapter;
+  return (
+    <MarkDialog
+      title="Back to the path"
+      message={(
+        <>
+          {mark.label}: the rule applies again, and the choice is open on its stop.
+          {issues.length > 0 && <ul className={styles.error} role="alert">{issues.map(text => <li key={text}>{text}</li>)}</ul>}
+          <CommandNote command={command} />
+        </>
+      )}
+      confirmLabel="Confirm"
+      onConfirm={() => void save({ expectedRevision: sheet.revisions.build, build: withoutNote(sheet.build, mark.decision) })}
       onCancel={onClose}
     />
   );
@@ -158,8 +208,7 @@ function AcquireAgain({ mark, follow, onClose }: { mark: OffPathMark; follow: bo
   };
   const gone = found.request === undefined && !found.loading;
   return (
-    <ConfirmDialog
-      isOpen
+    <MarkDialog
       title={follow ? "Follow the class again" : "Back to the path"}
       message={(
         <div className={styles.dialogBody}>
@@ -214,7 +263,7 @@ function LinkToCompendium({ part, classId, onClose }: { part: CustomPart; classI
     );
   }
   return (
-    <Dialog isOpen title={title} onClose={onClose}>
+    <Dialog isOpen title={title} onClose={onClose} className={styles.dialog}>
       <div className={styles.dialogBody}>
         <p>{picked.name} replaces the typed entry. Lines named like something you already have start unticked.</p>
         <AcquirePlanList preview={preview} answers={answers} onAnswers={setAnswers} refused={refused} disabled={command.locked} />

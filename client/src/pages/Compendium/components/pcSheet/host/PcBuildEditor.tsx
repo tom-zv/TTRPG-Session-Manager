@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { FiArrowDown, FiArrowUp, FiChevronDown, FiChevronRight, FiPlus, FiX } from "react-icons/fi";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type {
-  PcAbility, PcBuild, PcBuildSave, PcCalculatedModifier, PcClass, PcClassId, PcModifierInput, PcOrigin, PcPoolView, PcRank, PcSheet, PcSkill,
+  PcAbility, PcBuild, PcBuildSave, PcCalculatedModifier, PcClass, PcClassId, PcModifierInput, PcOffPathNote, PcOrigin, PcPoolView, PcRank, PcSheet, PcSkill,
 } from "shared/DTO/pcSheets/types.js";
 import { detachRemovedClasses, withoutLostPoolLinks } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { PC_HIT_DICE } from "shared/domain/encounters/dnd5e/pcClassRules.js";
@@ -22,6 +22,7 @@ import { useUnloadWarning } from "../../sheetEditor/DraftSlot.js";
 import { ConfirmPrompt } from "../../sheetEditor/SheetEditorToolbar.js";
 import { isBound, usePcSheetAdapter } from "../adapter.js";
 import { BuildLayoutContext } from "../build/BuildShell.js";
+import { liveNotes, withNotes } from "../build/marks.js";
 import { usePcCatalogAdapter, type PcCatalogDetails } from "../catalogAdapter.js";
 import { changedAcquisitions, keepRules, lostRules, NO_ANSWERS, refusedLines, type AcquireAnswers } from "../features/acquireDraft.js";
 import { AcquirePlanList } from "../features/AcquirePlanList.js";
@@ -259,9 +260,13 @@ function buildChange(base: PcSheet, fields: BuildFields): PcBuildSave {
   const { startingClassId, advancement, progressionNotes, skills, saves } = fields;
   const build = { startingClassId, advancement, progressionNotes, skills, saves };
   const { entity, armor } = basicsPatch(base, basics);
+  // A maximum typed here is an off-path answer (design §5): a note on `hp` says so. Notes of levels
+  // that no longer exist are dropped by this save.
+  const typed: PcOffPathNote[] = entity.hp === undefined ? [] : [{ decision: "hp", kind: "typedValue", label: `Maximum HP typed: ${entity.hp}` }];
+  const notes = [...liveNotes(base.build).filter(note => typed.length === 0 || note.decision !== "hp"), ...typed];
   return {
     expectedRevision: base.revisions.build,
-    build: {
+    build: withNotes({
       ...base.build,
       ...build,
       armor,
@@ -270,7 +275,7 @@ function buildChange(base: PcSheet, fields: BuildFields): PcBuildSave {
       training: Object.fromEntries((Object.keys(TRAINING) as Training[]).map(key =>
         [key, training[key].map(value => value.trim()).filter(Boolean)],
       )) as PcBuild["training"],
-    },
+    }, notes),
     ...(Object.keys(entity).length > 0 ? { entity } : {}),
   };
 }

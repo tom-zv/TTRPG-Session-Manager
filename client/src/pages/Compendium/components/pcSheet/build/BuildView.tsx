@@ -218,6 +218,19 @@ function BuildViewBody({ onClose, leaveGuard, onGuardedChange, onRetryChange, la
       : <p className={styles.note}>Only someone who can edit this build can change its origin.</p>;
   }
 
+  /* Below Details in the rail; on a phone, below the stop, where the page scrolls to it. */
+  const offPathList = canEdit && (
+    <OffPathList
+      status={status}
+      blocked={blocked}
+      onShow={showStopOf}
+      onReopen={(decision, target) => {
+        setReopened(current => new Set([...current, decision]));
+        showStopOf(target);
+      }}
+    />
+  );
+
   return (
     <BuildLayoutContext.Provider value={layout}>
       <StopFootnoteContext.Provider value={<LooseEnds onOpenTab={onOpenTab && (tab => close(() => onOpenTab(tab)))} />}>
@@ -273,17 +286,6 @@ function BuildViewBody({ onClose, leaveGuard, onGuardedChange, onRetryChange, la
                   }}
                 />
               </div>
-              {canEdit && (
-                <OffPathList
-                  status={status}
-                  blocked={blocked}
-                  onShow={showStopOf}
-                  onReopen={(decision, target) => {
-                    setReopened(current => new Set([...current, decision]));
-                    showStopOf(target);
-                  }}
-                />
-              )}
               {/* Collapsing Details while a section is shown brings back the open stop, as the track does. */}
               <DetailsNav
                 entries={DETAILS_SECTIONS}
@@ -292,6 +294,7 @@ function BuildViewBody({ onClose, leaveGuard, onGuardedChange, onRetryChange, la
                 onOpen={setSection}
                 onCollapse={stopPending ? undefined : () => setSection(null)}
               />
+              {layout !== "compact" && offPathList}
             </div>
             <div className={styles.main}>
               {/* Both stay mounted: a stop's save in flight and Details' one draft outlive switching. */}
@@ -309,6 +312,7 @@ function BuildViewBody({ onClose, leaveGuard, onGuardedChange, onRetryChange, la
                   onMarksChange: setMarked,
                 }}
               />
+              {layout === "compact" && offPathList}
             </div>
           </div>
         </article>

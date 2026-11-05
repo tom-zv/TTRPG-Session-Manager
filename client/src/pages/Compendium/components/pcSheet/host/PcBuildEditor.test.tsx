@@ -828,6 +828,8 @@ test("Basics and defenses save as stat-block fields, and only the edited ones ar
     resistances: [{ damageType: "fire" }, { damageType: "cold", conditionNote: "while raging, unarmored" }],
   });
   expect(saves[0].build.armor).toEqual({ ...nerisVoss.build.armor, manual: 17 });
+  // A maximum typed in Details is an off-path answer: a note on `hp` says so (design §5).
+  expect(saves[0].build.offPath).toEqual([{ decision: "hp", kind: "typedValue", label: "Maximum HP typed: 46" }]);
 });
 
 test("a catalog class whose stored Hit Die differs from its option can be corrected, and a class known by name gets no rules fields (stand-alone editor)", async () => {

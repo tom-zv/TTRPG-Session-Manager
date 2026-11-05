@@ -1,6 +1,7 @@
 import { useContext, useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { FiPlus } from "react-icons/fi";
-import type { PcBuild, PcBuildSave, PcFeature, PcLevelRecord, PcOrigin } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcBuildSave, PcFeature, PcLevelRecord, PcOffPathNote, PcOrigin } from "shared/DTO/pcSheets/types.js";
+import { isPcOriginKind } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import { PLAYER_CHARACTER_LIMITS } from "shared/domain/encounters/dnd5e/playerCharacter.js";
@@ -9,11 +10,11 @@ import { isBound, PcSheetAdapterContext, usePcSheetAdapter, type PcSheetAdapter 
 import { usePcCatalogAdapter } from "../catalogAdapter.js";
 import { CommandNote } from "../CommandNote.js";
 import {
-  acquireItemId, changedAcquisitions, NO_ANSWERS, refusedLines, type AcquireAnswers, type AcquireItem, type AcquireNode, type AcquirePreview,
+  acquireItemId, changedAcquisitions, NO_ANSWERS, refusedLines, withTypedAnswers, type AcquireAnswers, type AcquireItem, type AcquireNode, type AcquirePreview,
 } from "../features/acquireDraft.js";
 import { AcquirePlanList } from "../features/AcquirePlanList.js";
 import { AddMenu } from "../features/AddMenu.js";
-import { catalogOrigin } from "../features/buildChanges.js";
+import { catalogOrigin, sameJson } from "../features/buildChanges.js";
 import { driftedOrigins } from "../features/CatalogDriftNotice.js";
 import { ChoiceFields, type ChoiceDraft } from "../features/ChoiceFields.js";
 import { PcOptionPicker } from "../features/PcOptionPicker.js";
@@ -47,6 +48,15 @@ const METHOD_WORDS: Record<NonNullable<PcLevelRecord["hp"]>["method"], string> =
 };
 const given = (draft: ChoiceDraft | undefined) =>
   draft !== undefined && (draft.picks.length > 0 || draft.distribution !== undefined || Boolean(draft.text?.trim()));
+
+/** The typed answers an origin kept (`choice.<key>.<text>`), leaving out the ability increases it marked. */
+function typedAnswersOf(origin: PcOrigin): { key: string; text: string }[] {
+  return (origin.applied ?? []).flatMap(mark => {
+    const [, key, ...rest] = mark.split(".");
+    const text = rest.join(".");
+    return mark.startsWith("choice.") && key && text && !/^(str|dex|con|int|wis|cha)(\.|$)/.test(text) ? [{ key, text }] : [];
+  });
+}
 
 /** What one item adds, out of a preview of several: its node and those of what it grants. */
 function previewOf(preview: AcquirePreview, item: AcquireItem): AcquirePreview {
@@ -87,10 +97,14 @@ export function FinishedStop({ stop, status, blocked, onPendingChange, reopened,
   const bound = isBound(context);
 
   const [answers, setAnswers] = useState<AcquireAnswers>(NO_ANSWERS);
-  const [subclass, setSubclass] = useState<PcOrigin>();
+  // Each class that lacks a subclass here has its own decision (X37): the answers by class.
+  const [subclasses, setSubclasses] = useState<Record<string, PcOrigin>>({});
   // Unanswered until the player picks Average or Roll, so a save of another answer here adds no hit points (08-R3).
   const [hp, setHp] = useState<{ method?: "average" | "manual"; value: string }>({ value: "" });
-  const [picker, setPicker] = useState(false);
+  // The decision key whose subclass chooser is open.
+  const [picker, setPicker] = useState<string | null>(null);
+  // Open decisions set aside here, by key, with what the Off the path list will say (design §5).
+  const [aside, setAside] = useState<Record<string, string>>({});
   const [refused, setRefused] = useState<{ lines: Record<string, string>; other: string[] }>({ lines: {}, other: [] });
   const [issues, setIssues] = useState<string[]>([]);
   useEffect(() => {
@@ -98,11 +112,15 @@ export function FinishedStop({ stop, status, blocked, onPendingChange, reopened,
   }, [command.pending, onPendingChange]);
   useEffect(() => () => onPendingChange?.(false), [onPendingChange]);
 
-  const subclassOpen = decisions.find(decision => decision.kind === "subclass");
+  const subclassesOpen = decisions.filter((decision): decision is Extract<OpenDecision, { kind: "subclass" }> => decision.kind === "subclass");
+  const chosenSubclasses = subclassesOpen.flatMap(decision => subclasses[decision.key] ? [{ decision, subclass: subclasses[decision.key] }] : []);
   const hpOpen = decisions.find(decision => decision.kind === "hp");
   const previous = sheet.build;
-  const next: PcBuild = subclass && subclassOpen
-    ? { ...previous, classes: previous.classes.map(candidate => candidate.id === subclassOpen.classId ? { ...candidate, subclass } : candidate) }
+  const next: PcBuild = chosenSubclasses.length > 0
+    ? { ...previous, classes: previous.classes.map(candidate => {
+      const chosen = chosenSubclasses.find(({ decision }) => decision.classId === candidate.id);
+      return chosen ? { ...candidate, subclass: chosen.subclass } : candidate;
+    }) }
     : previous;
   // The held options with something open here, read against the build as it is: what they gave earlier
   // stays unticked, so the save carries only what is answered here. A subclass chosen here is new.
@@ -124,11 +142,14 @@ export function FinishedStop({ stop, status, blocked, onPendingChange, reopened,
   // A reopened decision answered here is a paved answer: its note goes in the same save.
   const answeredReopened = new Set<string>();
   // Read after the rows are built: answering a reopened decision is a change too.
-  const changed = () => preview.requests.length > 0 || subclass !== undefined || hpAnswered || answeredReopened.size > 0;
+  const changed = () => preview.requests.length > 0 || chosenSubclasses.length > 0 || hpAnswered || answeredReopened.size > 0 || Object.keys(aside).length > 0
+    || !sameJson(withTypedAnswers(next, preview), next);
   const reset = () => {
     onSettled?.();
+    setAside({});
     setAnswers(NO_ANSWERS);
-    setSubclass(undefined);
+    setSubclasses({});
+    setPicker(null);
     setHp({ value: "" });
     setRefused({ lines: {}, other: [] });
     setIssues([]);
@@ -140,10 +161,11 @@ export function FinishedStop({ stop, status, blocked, onPendingChange, reopened,
     const levels = hpAnswered && record && roll !== undefined
       ? previous.levels?.map(entry => entry.level === record.level ? { ...entry, hp: { method: hp.method === "average" ? "average" as const : "manual" as const, value: roll } } : entry)
       : undefined;
-    const settled = (next.offPath ?? []).filter(note => !answeredReopened.has(note.decision));
+    const setAsideNow = Object.entries(aside).map(([decision, label]): PcOffPathNote => ({ decision, kind: "ruleAside", label: `${label} set aside` }));
+    const settled = [...(next.offPath ?? []).filter(note => !answeredReopened.has(note.decision) && !(decision => aside[decision] !== undefined)(note.decision)), ...setAsideNow];
     const change: PcBuildSave = {
       expectedRevision: sheet.revisions.build,
-      build: { ...withNotes(next, settled), ...(levels ? { levels } : {}) },
+      build: { ...withNotes(withTypedAnswers(next, preview), settled), ...(levels ? { levels } : {}) },
       ...(gained !== undefined ? { entity: { hp: Math.min(PLAYER_CHARACTER_LIMITS.hp[1], sheet.entity.hp + gained) } } : {}),
       ...(preview.requests.length > 0 ? { acquire: preview.requests } : {}),
     };
@@ -174,7 +196,7 @@ export function FinishedStop({ stop, status, blocked, onPendingChange, reopened,
     let workspace: ReactNode;
     if (!node) {
       workspace = <p className={styles.muted} role="status">{preview.loading ? "Reading the Compendium…" : `${decision.source} is not available in this campaign.`}</p>;
-    } else if (decision.kind === "manual" && choice?.kind === "manual") {
+    } else if (decision.kind === "manual" && choice?.kind === "manual" && !isPcOriginKind(node.option.kind)) {
       const draft = node.drafts[choice.key];
       answered = given(draft);
       workspace = (
@@ -212,12 +234,18 @@ export function FinishedStop({ stop, status, blocked, onPendingChange, reopened,
       workspace = <p className={styles.muted}>{view?.reason ?? "Waits for a choice."}</p>;
     }
     if (answered && reopened?.has(decision.key)) answeredReopened.add(decision.key);
+    const isAside = aside[decision.key] !== undefined && !answered;
     return {
       key: decision.key,
       label: decision.label,
-      state: answered ? "done" : "open",
-      answer: answered ? "Answered" : "Open",
+      state: answered ? "done" : isAside ? "skipped" : "open",
+      answer: answered ? "Answered" : isAside ? "Set aside" : "Open",
       note: decision.source,
+      actions: answered || reopened?.has(decision.key) ? undefined : isAside ? (
+        <Button size="sm" variant="ghost" aria-label={`Back to the path for ${decision.label}`} onClick={() => setAside(({ [decision.key]: _gone, ...rest }) => rest)}>Back to path</Button>
+      ) : (
+        <Button size="sm" variant="ghost" aria-label={`Set ${decision.label} aside`} onClick={() => setAside(current => ({ ...current, [decision.key]: decision.label }))}>Set this rule aside</Button>
+      ),
       workspace,
     };
   };
@@ -229,9 +257,16 @@ export function FinishedStop({ stop, status, blocked, onPendingChange, reopened,
       label: "Class for this level",
       state: "done",
       answer: `${entry.origin.name} ${classLevel}`,
-      workspace: <p className={styles.muted}>{entry.origin.name} took level {classLevel} here.</p>,
+      workspace: (
+        <>
+          <p className={styles.muted}>{entry.origin.name} took level {classLevel} here.</p>
+          {classLevel === 1 && typedAnswersOf(entry.origin).map(answer => (
+            <p key={answer.key} className={styles.text}>Typed for {entry.origin.name}: {answer.text}</p>
+          ))}
+        </>
+      ),
     });
-    if (entry.subclass && !subclassOpen && status.subclassAt[entry.id] === classLevel) rows.push({
+    if (entry.subclass && !subclassesOpen.some(open => open.classId === entry.id) && status.subclassAt[entry.id] === classLevel) rows.push({
       key: "subclass",
       label: "Subclass",
       state: "done",
@@ -239,49 +274,57 @@ export function FinishedStop({ stop, status, blocked, onPendingChange, reopened,
       workspace: <p className={styles.muted}>{entry.subclass.name} arrived at {entry.origin.name} {classLevel}.</p>,
     });
   }
-  if (subclassOpen && subclassOpen.kind === "subclass") {
-    const owner = previous.classes.find(candidate => candidate.id === subclassOpen.classId);
+  for (const open of subclassesOpen) {
+    const owner = previous.classes.find(candidate => candidate.id === open.classId);
+    const subclass = subclasses[open.key];
+    const choose = (value: PcOrigin | undefined) => setSubclasses(current => {
+      const rest = { ...current };
+      if (value) rest[open.key] = value;
+      else delete rest[open.key];
+      return rest;
+    });
+    const picking = picker === open.key;
     const chooser = (
       <PcOptionPicker
-        isOpen={picker}
+        isOpen={picking}
         presentation={inPlace ? "inline" : "modal"}
         title={`Choose ${owner?.origin.name ?? ""} subclass`}
         filter={{ kind: "subclass", parentId: owner?.origin.catalogId }}
         onClose={() => {
-          if (inPlace) focus.returnTo(subclassOpen.key);
-          setPicker(false);
+          if (inPlace) focus.returnTo(open.key);
+          setPicker(null);
         }}
         onPick={option => {
-          setSubclass(catalogOrigin(option));
-          setPicker(false);
+          choose(catalogOrigin(option));
+          setPicker(null);
         }}
         onCustom={name => {
-          setSubclass({ name });
-          setPicker(false);
+          choose({ name });
+          setPicker(null);
         }}
       />
     );
     rows.push({
-      key: subclassOpen.key,
-      label: owner ? `Subclass · arrives at ${owner.origin.name} ${subclassOpen.level}` : "Subclass",
+      key: open.key,
+      label: owner ? `Subclass · arrives at ${owner.origin.name} ${open.level}` : "Subclass",
       state: subclass ? "done" : "open",
       answer: subclass?.name ?? "None chosen",
       actions: catalog && (
         <>
           <Button size="sm" variant="secondary" onClick={() => {
-            focus.set(subclassOpen.key);
-            setPicker(true);
+            focus.set(open.key);
+            setPicker(open.key);
           }}>{subclass ? "Change…" : "Choose…"}</Button>
-          {subclass && <Button size="sm" variant="ghost" onClick={() => setSubclass(undefined)}>Clear</Button>}
+          {subclass && <Button size="sm" variant="ghost" onClick={() => choose(undefined)}>Clear</Button>}
         </>
       ),
       workspace: (
         <>
-          {inPlace && picker && chooser}
+          {inPlace && picking && chooser}
           {!inPlace && chooser}
           {subclass?.catalogId !== undefined ? (
-            <AcquirePlanList preview={previewOf(preview, { optionId: subclass.catalogId, classId: subclassOpen.classId })} answers={answers} onAnswers={setAnswers} refused={refused.lines} disabled={command.locked} />
-          ) : !picker && <p className={styles.muted}>{catalog ? "Choose the subclass this character took." : "The Compendium is not available here, so the subclass cannot be chosen."}</p>}
+            <AcquirePlanList preview={previewOf(preview, { optionId: subclass.catalogId, classId: open.classId })} answers={answers} onAnswers={setAnswers} refused={refused.lines} disabled={command.locked} />
+          ) : !picking && <p className={styles.muted}>{catalog ? "Choose the subclass this character took." : "The Compendium is not available here, so the subclass cannot be chosen."}</p>}
         </>
       ),
     });

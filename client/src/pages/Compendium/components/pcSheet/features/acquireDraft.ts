@@ -1,11 +1,11 @@
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type {
-  PcAcquireEntity, PcAcquireLine, PcAcquireRequest, PcBuild, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcManualPoolId, PcPoolId, PcSpell,
+  PcAcquireEntity, PcAcquireLine, PcAcquireRequest, PcBuild, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcManualPoolId, PcOrigin, PcPoolId, PcSpell,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
-import { applyAcquireLines, isPcOriginKind, pcAcquireChoices, pcAcquireOwner, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { applyAcquireLines, isPcOriginKind, parsePcOriginRef, pcAcquireChoices, pcAcquireOwner, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcRulesClass, poolCapacity } from "shared/domain/encounters/dnd5e/pcClassRules.js";
-import { calculatePcSheet, initialPcPlayState, isPcManualPoolId } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { calculatePcSheet, initialPcPlayState, isPcManualPoolId, PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { newLocalId } from "./buildChanges.js";
 import { choicesFromDrafts, draftsFromChoices, type ChoiceDrafts } from "./ChoiceFields.js";
 import { castingText, scalingFor, scalingText } from "./rulesText.js";
@@ -152,8 +152,10 @@ export function previewAcquire(
     const earlierQuestions = new Set(earlierContext && pcAcquireChoices(option, earlierContext).map(choice => choice.key));
 
     // A class, species or background stores no answers, only what they add: free text has nowhere to go.
+    // Its typed (manual) choices are asked: the answer is kept as a mark on the origin, not sent to the server.
     const reached = pcAcquireChoices(option, { build, classId, characterLevel })
-      .filter(choice => !isPcOriginKind(option.kind) || (choice.kind !== "manual" && !(choice.kind === "spell" && (choice.filter.known || choice.key.includes("-expanded-")))));
+      .filter(choice => !isPcOriginKind(option.kind) || (choice.kind === "manual" || !(choice.kind === "spell" && (choice.filter.known || choice.key.includes("-expanded-")))));
+    const manualKeys = new Set(reached.filter(choice => choice.kind === "manual").map(choice => choice.key));
     const typed = answers.choices[id] ?? {};
     const isAnswered = (choice: PcCatalogChoice) => feature?.choices.some(entry => entry.key === choice.key) ?? false;
     const asked = reached.filter(choice => fresh || !isAnswered(choice));
@@ -196,7 +198,8 @@ export function previewAcquire(
     });
 
     for (const group of batches(lines.filter(view => view.state === "add" && view.ticked).map(view => view.line))) {
-      const sent = item.answered || given.length === 0 ? undefined : given;
+      const sendable = isPcOriginKind(option.kind) ? given.filter(choice => !manualKeys.has(choice.key)) : given;
+      const sent = item.answered || sendable.length === 0 ? undefined : sendable;
       if (group.length === 0 && !sent) continue;
       requestNodes.push(id);
       requests.push({
@@ -226,6 +229,39 @@ export function previewAcquire(
     nodes, requests, requestNodes, build, entity, needed: [...needed], loading, unavailable,
     invalid: nodes.some(node => Object.keys(node.errors).length > 0),
   };
+}
+
+/** The mark an origin keeps for a typed answer: `choice.<key>.<text>`, beside the increases it marked as applied. */
+export const typedAnswerMark = (key: string, text: string) => `choice.${key}.${text.trim()}`.slice(0, PC_LIMITS.label);
+
+/**
+ * The build with the typed answers (a class's, species' or background's `manual` choices) kept as marks on
+ * the origins that asked, replacing an earlier answer to the same choice. The server never sees them: it
+ * keeps `applied` as sent (work item 7).
+ */
+export function withTypedAnswers(build: PcBuild, preview: AcquirePreview): PcBuild {
+  let result = build;
+  for (const node of preview.nodes) {
+    if (node.depth !== 0 || !isPcOriginKind(node.option.kind)) continue;
+    const classId = node.id.split("@")[1] as PcClassId | undefined;
+    const ref = pcAcquireOwner(node.option, { build: result, classId });
+    if (!ref) continue;
+    const marks = [...node.choices, ...node.earlierChoices].flatMap(choice => {
+      const text = choice.kind === "manual" ? node.drafts[choice.key]?.text?.trim() : undefined;
+      return text ? [{ key: choice.key, mark: typedAnswerMark(choice.key, text) }] : [];
+    });
+    if (marks.length === 0) continue;
+    const { kind, id } = parsePcOriginRef(ref);
+    const update = (origin: PcOrigin): PcOrigin => ({
+      ...origin,
+      applied: [...(origin.applied ?? []).filter(mark => !marks.some(entry => mark.startsWith(`choice.${entry.key}.`))), ...marks.map(entry => entry.mark)],
+    });
+    result = kind === "class" ? { ...result, classes: result.classes.map(entry => entry.id === id ? { ...entry, origin: update(entry.origin) } : entry) }
+      : kind === "subclass" ? { ...result, classes: result.classes.map(entry => entry.id === id && entry.subclass ? { ...entry, subclass: update(entry.subclass) } : entry) }
+        : kind === "species" && result.species ? { ...result, species: update(result.species) }
+          : kind === "background" && result.background ? { ...result, background: update(result.background) } : result;
+  }
+  return result;
 }
 
 /**

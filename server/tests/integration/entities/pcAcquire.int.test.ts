@@ -115,6 +115,18 @@ describe('acquiring catalog options with a build save', () => {
     expect(pool(levelled, 'Rune Charges')?.capacity).toBe(8);
   });
 
+  test('a class keeps the typed answer of its own choice, in the save that acquires it and in one that changes it', async () => {
+    const { save, read, runeguard, levelTo } = await setup();
+    const { option } = await runeguard();
+    const request = levelTo(await read(), option, 1);
+    const withMark = (build: PcBuild, mark: string) => ({ ...build, classes: build.classes.map(entry => ({ ...entry, origin: { ...entry.origin, applied: [mark] } })) });
+    const first = (await save({ ...request, build: withMark(request.build, 'choice.tool.Smith tools') }).expect(200)).body as PcSheet;
+    expect(first.build.classes[0].origin.applied).toEqual(['choice.tool.Smith tools']);
+    const again = levelTo(first, option, 1);
+    const second = (await save({ ...again, build: withMark(first.build, 'choice.tool.Mason tools') }).expect(200)).body as PcSheet;
+    expect(second.build.classes[0].origin.applied).toEqual(['choice.tool.Mason tools']);
+  });
+
   test('a forged key, an unreached level, or a hidden or foreign option is refused and the stored build stays', async () => {
     const { save, read, stored, create, hide, elsewhere, acquired } = await setup();
     const { option, strike } = await acquired();

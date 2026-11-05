@@ -62,3 +62,12 @@
     min-height: var(--control-h-lg);
   }
 }
+
+/* The dialogs of a mark's way back: touch-sized controls, the × included. */
+@media (pointer: coarse) {
+  .dialog :is(button, input, select, textarea),
+  .dialog :global(.close-button) {
+    min-width: var(--control-h-lg);
+    min-height: var(--control-h-lg);
+  }
+}

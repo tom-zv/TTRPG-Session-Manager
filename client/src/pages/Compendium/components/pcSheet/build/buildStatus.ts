@@ -211,7 +211,7 @@ export function originChoiceAnswered(option: PcCatalogOptionDetail, choice: PcCa
     }
     case "feat":
     case "optionalFeature": {
-      const fixed = new Set(option.references.map(reference => reference.option.id));
+      const fixed = new Set(givenReferences(option).map(reference => reference.option.id));
       const picks = build.features.filter(feature => feature.source.catalogId !== undefined && !fixed.has(feature.source.catalogId)
         && (choice.kind === "feat" ? feature.category === "feat"
           : feature.category === "class" && (entry === undefined || feature.classId === undefined || feature.classId === entry.id)));
@@ -223,10 +223,26 @@ export function originChoiceAnswered(option: PcCatalogOptionDetail, choice: PcCa
         .filter(spell => !choice.filter.levels?.length || choice.filter.levels.includes(spell.level));
       return spells.length >= choice.count;
     }
-    case "manual":
-      return true;
+    case "manual": {
+      // A typed answer is kept as a mark on the origin that asked (work item 7).
+      const applied = (owner && pcOriginAt(build, owner)?.applied) ?? [];
+      return applied.some(mark => mark.startsWith(`choice.${choice.key}.`));
+    }
   }
 }
+
+/**
+ * The Ability Score Improvement feat a class feature links, by any relation (text-only included): at such a
+ * level the Level stop asks "Choose a feat" in place of the class-feature line (work item 6, X33).
+ */
+export function asiFeatOf(option: PcCatalogOptionDetail) {
+  if (option.kind !== "classFeature") return undefined;
+  return option.references.find(reference => reference.option.kind === "feat" && /ability score improvement/i.test(reference.option.name))?.option;
+}
+
+/** What an option gives outright: its grants, features and progression, not the options its text merely mentions (X40). */
+const givenReferences = (option: PcCatalogOptionDetail) =>
+  option.references.filter(reference => reference.relation === "grant" || reference.relation === "feature" || reference.relation === "progression");
 
 /** A held class, subclass, species or background as the preview resolves it, with no answers. */
 export type HeldOrigin = { option: PcCatalogOptionDetail; lines: readonly PcAcquireLine[]; choices: readonly PcCatalogChoice[] };
@@ -245,7 +261,7 @@ const isShared = (choice: PcCatalogChoice): choice is Shared => choice.kind === 
  */
 export function originChoicesAnswered(held: readonly HeldOrigin[], build: PcBuild): (option: PcCatalogOptionDetail, choice: PcCatalogChoice) => boolean {
   const claimed = fixedClaims(held.flatMap(origin => origin.lines));
-  const references = new Set(held.flatMap(origin => origin.option.references.map(reference => reference.option.id)));
+  const references = new Set(held.flatMap(origin => givenReferences(origin.option).map(reference => reference.option.id)));
   const featurePicks = build.features.flatMap(feature => feature.choices.flatMap(choice => choice.selections));
   const pickedFeats = new Set(featurePicks.flatMap(selection => selection.catalogId === undefined ? [] : [selection.catalogId]));
   const pickedBy = (value: string) => featurePicks.some(selection => same(selection.key, value) || same(selection.label, value));
@@ -410,6 +426,13 @@ export function openDecisions(build: PcBuild, entity: DnD5eEntityDetails, catalo
       }
       // A package of spells is one choice: its spells are not decisions of their own.
       if (line.unticked === "choice" && line.apply?.kind === "spell") continue;
+      // A class's Ability Score Improvement line is answered by a feat held for that level (work item 6): the
+      // Level stop took the feat in its place, so the class-feature line is not left open behind it.
+      const target = line.apply?.kind === "feature" ? catalog.options.get(line.apply.optionId) : undefined;
+      if (target && asiFeatOf(target)) {
+        const at = /^level:(\d+)$/.exec(stopOf(line));
+        if (at && build.features.some(held => held.category === "feat" && held.acquiredAtLevel === Number(at[1]))) continue;
+      }
       const choiceKey = choiceKeyOf(line);
       const choice = choiceKey === undefined ? undefined : option.choices.find(entry => entry.key === choiceKey);
       if (choice && isPcOriginKind(option.kind) && isAnswered(option, choice)) continue;
@@ -418,6 +441,18 @@ export function openDecisions(build: PcBuild, entity: DnD5eEntityDetails, catalo
       const found: OpenDecision = { kind: "line", key, stop, label: line.label, source: option.name, item, line, ...(choice ? { choice } : {}) };
       if (ruleAside.has(key)) setAside.push(found);
       else decisions.push(found);
+    }
+    // A held class, subclass, species or background asks its typed choices too, open until the origin keeps an answer.
+    if (!feature && isPcOriginKind(option.kind)) {
+      for (const choice of [...node.choices, ...node.earlierChoices]) {
+        if (choice.kind !== "manual" || isAnswered(option, choice)) continue;
+        const stop = option.kind === "species" || option.kind === "background" ? "origin"
+          : item.classId !== undefined ? atClassLevel(item.classId, choice.level ?? (option.kind === "class" ? 1 : ownLevel ?? 1)) : "untracked";
+        const key = keyOn(stop, `choice:${option.id}:${choice.key}`);
+        const found: OpenDecision = { kind: "manual", key, stop, label: choice.label, source: option.name, item, choice };
+        if (ruleAside.has(key)) setAside.push(found);
+        else decisions.push(found);
+      }
     }
     // A feature's manual choice makes no plan line; it is open until the feature holds an answer to it.
     if (feature) {

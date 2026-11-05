@@ -177,8 +177,11 @@ export class BuildResolver {
   async origin(origin: PcOrigin, previous: PcOrigin | undefined, path: string, kinds?: readonly PcCatalogKind[]): Promise<PcOrigin> {
     const requested = this.restore(origin, previous);
     if (requested.catalogId === undefined) return typedOrigin(requested);
-    if (previous?.catalogId === requested.catalogId) return previous;
-    return originOf(await this.require(requested.catalogId, `${path}.catalogId`, kinds));
+    // The marks the request carries (a typed answer of the origin's own `manual` choice, besides the
+    // increases already applied) are kept; the rest of the origin is the stored or the option's.
+    const kept = (resolved: PcOrigin): PcOrigin => requested.applied === undefined ? resolved : { ...resolved, applied: requested.applied };
+    if (previous?.catalogId === requested.catalogId) return kept(previous);
+    return kept(originOf(await this.require(requested.catalogId, `${path}.catalogId`, kinds)));
   }
 
   /** One new or changed answer against the option's current choice definition. */

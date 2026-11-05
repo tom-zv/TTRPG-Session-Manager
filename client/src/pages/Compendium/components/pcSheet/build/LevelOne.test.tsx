@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, test } from "vitest";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { PcCatalogAdapterContext } from "../catalogAdapter.js";
-import { RUNE_IDS, runeguardCatalog } from "../testSupport/acquireFixtures.js";
+import { RUNE_IDS, runeguard, runeguardCatalog, runeSight, runeWard, runicSurge } from "../testSupport/acquireFixtures.js";
 import { createFakeCatalog } from "../testSupport/catalogFixtures.js";
 import { legacyPc, reprojectSheet } from "../testSupport/fixtures.js";
 import { renderSheet } from "../testSupport/renderSheet.js";
@@ -34,8 +34,8 @@ function BuildHost() {
   return <><button type="button" onClick={() => setOpen(true)}>Build</button><BuildChip onOpen={() => setOpen(true)} /></>;
 }
 
-function renderLevelOne(sheet: PcSheet) {
-  const catalog = createFakeCatalog({ options: runeguardCatalog() });
+function renderLevelOne(sheet: PcSheet, options = runeguardCatalog()) {
+  const catalog = createFakeCatalog({ options });
   return renderSheet(<PcCatalogAdapterContext.Provider value={catalog.adapter}><BuildHost /></PcCatalogAdapterContext.Provider>, { sheet });
 }
 
@@ -163,5 +163,20 @@ describe("a typed class at Level 1", () => {
     expect(stop.queryByText("Choose a Hit Die for Homebrew Knight.")).not.toBeInTheDocument();
     await focusOn(user, stop, "Hit points");
     expect(stop.getByRole("radio", { name: "Class maximum (12)" })).toBeChecked();
+  });
+});
+
+describe("a class's typed choice at Level 1", () => {
+  test("is asked in This adds, answered by typing, and kept on the class origin in the level's one save", async () => {
+    const user = userEvent.setup();
+    const toolClass = { ...runeguard, choices: [{ kind: "manual" as const, key: "tool", label: "Artisan's tool", text: "Any artisan's tool" }] };
+    const { recorder } = renderLevelOne(classless(10), [toolClass, runeSight, runeWard, runicSurge]);
+    const stop = await pickRuneguard(user);
+    await focusOn(user, stop, "This adds");
+    await user.type(await stop.findByRole("textbox", { name: /Any artisan/ }), "Smith's tools");
+    await user.click(stop.getByRole("button", { name: "Confirm Level 1" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].build.classes[0].origin.applied).toEqual(["choice.tool.Smith's tools"]);
+    expect(recorder.saves[0].acquire?.[0].selections).toBeUndefined();
   });
 });

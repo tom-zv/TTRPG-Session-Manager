@@ -270,3 +270,41 @@ describe("skill, proficiency and feat choices are judged together over what no o
     expect(keys({ ...base, features: [...base.features, featHeld(lucky, "feature-lucky")] })).not.toContain(versatile);
   });
 });
+
+describe("a feat the text only mentions is a pick, not a grant (X40)", () => {
+  test("a Human who takes Skilled through Versatile, whose text recommends Skilled, reads Versatile answered", () => {
+    const mentioning = { ...human, references: [{ relation: "mention" as const, option: { id: lucky.id, kind: "feat" as const, name: "Lucky", source: "IRONVALE", origin: "homebrew" as const } }] };
+    const catalogWith = catalogOf([runeguardOption, runeSight, runeWard, runicSurge, wayfarer, alert, mentioning, lucky]);
+    const versatile = `origin:line:${ORIGIN_IDS.human}:feature:choice.versatile`;
+    const base = humanWayfarer();
+    const taken = { ...base, skills: { ...base.skills, perception: { rank: "proficient" as const } }, features: [...base.features, featHeld(lucky, "feature-lucky")] };
+    expect(openDecisions(taken, runeguardTamsin.entity, catalogWith).decisions.map(decision => decision.key)).not.toContain(versatile);
+    // A grant, by contrast, is the species' own and answers nothing.
+    const granting = { ...human, references: [{ ...mentioning.references[0], relation: "grant" as const }] };
+    const catalogGranting = catalogOf([runeguardOption, runeSight, runeWard, runicSurge, wayfarer, alert, granting, lucky]);
+    expect(openDecisions(taken, runeguardTamsin.entity, catalogGranting).decisions.map(decision => decision.key)).toContain(versatile);
+  });
+});
+
+describe("an Ability Score Improvement line is answered by a feat held at that level (work item 6)", () => {
+  const ASI_FEATURE = 215;
+  const asiFeat = originOption({ id: 302, kind: "feat", name: "Ability Score Improvement" });
+  const asiFeature = originOption({
+    id: ASI_FEATURE, kind: "classFeature", name: "Ability Score Improvement", level: 4,
+    references: [{ relation: "mention", option: { id: asiFeat.id, kind: "feat", name: asiFeat.name, source: "IRONVALE", origin: "homebrew" } }],
+  });
+  const klass = { ...runeguardOption, references: [...runeguardOption.references.filter(reference => reference.option.id !== RUNE_IDS.runicSurge), { relation: "progression" as const, option: { id: ASI_FEATURE, kind: "classFeature" as const, name: "Ability Score Improvement", source: "IRONVALE", origin: "homebrew" as const }, level: 4 }] };
+  const subject = catalogOf([klass, runeSight, runeWard, asiFeature, asiFeat]);
+  const level4 = (features: PcBuild["features"]): PcBuild => ({
+    ...atLevel(4, { features: [...build.features, ...features], levels: [1, 2, 3, 4].map(level => ({ level, classId: runeguard, hp: { method: "average" as const, value: 6 } })) }),
+  });
+  const keys = (subjectBuild: PcBuild) => openDecisions(subjectBuild, runeguardTamsin.entity, subject).decisions.map(decision => decision.key);
+  const line = `level:4:line:${RUNE_IDS.runeguard}:feature:${ASI_FEATURE}`;
+
+  test("the class-feature line is open until a feat is held for that level, then it is not", () => {
+    expect(keys(level4([]))).toContain(line);
+    expect(keys(level4([{ ...featHeld(asiFeat, "feature-asi"), acquiredAtLevel: 4 }]))).not.toContain(line);
+    // A feat taken at another level does not stand in for it.
+    expect(keys(level4([{ ...featHeld(asiFeat, "feature-asi"), acquiredAtLevel: 2 }]))).toContain(line);
+  });
+});
