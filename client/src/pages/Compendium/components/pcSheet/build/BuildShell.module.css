@@ -168,10 +168,6 @@
   --decision-tone: var(--success);
 }
 
-.decision[data-state="skipped"] {
-  --decision-tone: var(--warning);
-}
-
 .decision[data-state="auto"] {
   border-style: dashed;
   background: none;

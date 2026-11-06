@@ -41,11 +41,6 @@
   font-weight: var(--fw-semibold);
 }
 
-.leaveOut {
-  color: var(--text-secondary);
-  font-weight: var(--fw-regular);
-}
-
 .kind,
 .muted,
 .detail {
@@ -159,8 +154,7 @@
 
 @media (pointer: coarse) {
   .lines[data-ticking] .lineLabel,
-  .earlier > summary,
-  .leaveOut {
+  .earlier > summary {
     min-height: var(--control-h-lg);
     align-items: center;
   }

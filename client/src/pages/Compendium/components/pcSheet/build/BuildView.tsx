@@ -17,7 +17,7 @@ import { FinishedStop } from "./FinishedStop.js";
 import { LevelStop } from "./LevelStop.js";
 import { LevelTrack, type LockedStop, type OpenStop } from "./LevelTrack.js";
 import { LooseEnds } from "./LooseEnds.js";
-import { OffPathList } from "./OffPathList.js";
+import { CustomChoicesList } from "./CustomChoicesList.js";
 import { OriginStop } from "./OriginStop.js";
 import { useBuildStatus } from "./useBuildStatus.js";
 
@@ -109,8 +109,8 @@ function BuildViewBody({ onClose, leaveGuard, onGuardedChange, onRetryChange, la
     });
   };
   const [stopEffects, setStopEffects] = useState<StopEffect[]>();
-  // Decisions answered off the path whose paved chooser a mark's "Back to path" showed again; nothing
-  // changes until a paved answer is saved, and clearing the stop's answers closes them.
+  // Decisions answered outside the standard whose standard chooser a mark's "Reset to standard" showed again; nothing
+  // changes until a standard answer is saved, and clearing the stop's answers closes them.
   const [reopened, setReopened] = useState<ReadonlySet<string>>(new Set());
 
   const hasClass = sheet.build.classes.length > 0;
@@ -198,7 +198,7 @@ function BuildViewBody({ onClose, leaveGuard, onGuardedChange, onRetryChange, la
   const effects = showStop && stopEffects ? stopEffects : current;
   const chips = [
     ...(status.open > 0 ? [<Badge key="open" tone="accent">{status.open} open</Badge>] : []),
-    ...(status.offPath > 0 ? [<Badge key="off" tone="warning">{status.offPath} off path</Badge>] : []),
+    ...(status.custom > 0 ? [<Badge key="off" tone="warning">{status.custom} custom</Badge>] : []),
   ];
 
   const finished = open !== "level" && open !== "origin"
@@ -220,8 +220,8 @@ function BuildViewBody({ onClose, leaveGuard, onGuardedChange, onRetryChange, la
   }
 
   /* Below Details in the rail; on a phone, below the stop, where the page scrolls to it. */
-  const offPathList = canEdit && (
-    <OffPathList
+  const customChoicesList = canEdit && (
+    <CustomChoicesList
       status={status}
       blocked={blocked}
       onShow={showStopOf}
@@ -295,7 +295,7 @@ function BuildViewBody({ onClose, leaveGuard, onGuardedChange, onRetryChange, la
                 onOpen={setSection}
                 onCollapse={stopPending ? undefined : () => setSection(null)}
               />
-              {layout !== "compact" && offPathList}
+              {layout !== "compact" && customChoicesList}
             </div>
             <div className={styles.main}>
               {/* Both stay mounted: a stop's save in flight and Details' one draft outlive switching. */}
@@ -313,7 +313,7 @@ function BuildViewBody({ onClose, leaveGuard, onGuardedChange, onRetryChange, la
                   onMarksChange: setMarked,
                 }}
               />
-              {layout === "compact" && offPathList}
+              {layout === "compact" && customChoicesList}
             </div>
           </div>
         </article>

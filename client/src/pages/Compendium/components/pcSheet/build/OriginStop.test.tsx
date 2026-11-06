@@ -42,13 +42,13 @@ function renderOrigin(options: Partial<Parameters<typeof renderSheet>[1]> = {}, 
 
 type User = ReturnType<typeof userEvent.setup>;
 type Stop = ReturnType<typeof renderOrigin>["stop"];
-/** A decision's row: its answer and its buttons (Choose…, Skip for now). */
+/** A decision's row: its answer and its buttons (Choose…, Change…). */
 const row = (stop: Stop, name: string) => within(stop.getByRole("listitem", { name }));
 /** The workspace of the decision in focus: its chooser or editor. */
 const decision = (stop: Stop, name: string) => within(stop.getByRole("region", { name }));
 const focusOn = (user: User, stop: Stop, name: string) => user.click(stop.getByRole("button", { name }));
 /** The row's own buttons, beside the one that brings it into focus. */
-const ROW_ACTIONS = /Choose|Change|Clear|Skip/;
+const ROW_ACTIONS = /Choose|Change|Clear/;
 
 async function choose(user: User, stop: Stop, name: "Background" | "Species", option: string) {
   await user.click(row(stop, name).getByRole("button", { name: "Choose…" }));
@@ -117,7 +117,7 @@ describe("Confirm Origin is one build save", () => {
     expect(row(stop, "Background").getByText("Acolyte")).toBeVisible();
   });
 
-  test("a new background's increases start ticked once the scores are set here; an unticked one stays out", async () => {
+  test("a new background's increases start ticked once the scores are set here; both are sent", async () => {
     const user = userEvent.setup();
     const { stop, recorder } = renderOrigin();
     await choose(user, stop, "Background", "Acolyte");
@@ -132,32 +132,28 @@ describe("Confirm Origin is one build save", () => {
     // Both are taken, so they read as a plain list until something is left out.
     expect(await ticked.findByText(/INT \+2/)).toBeVisible();
     expect(ticked.queryByRole("checkbox")).not.toBeInTheDocument();
-    await user.click(ticked.getByRole("button", { name: "Leave something out…" }));
-    expect(ticked.getByRole("checkbox", { name: /INT \+2/ })).toBeChecked();
-    expect(ticked.getByRole("checkbox", { name: /WIS \+1/ })).toBeChecked();
-
-    await user.click(ticked.getByRole("checkbox", { name: /INT \+2/ }));
-    expect(ticked.getByRole("checkbox", { name: /INT \+2/ })).not.toBeChecked();
+    expect(ticked.queryByRole("button", { name: "Leave something out…" })).not.toBeInTheDocument();
     await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
     const keys = recorder.saves[0].acquire?.find(request => request.optionId === CATALOG_IDS.acolyte)?.keys ?? [];
     expect(keys).toContain(`${CATALOG_IDS.acolyte}:abilityIncrease:choice.abilities.wis`);
-    expect(keys).not.toContain(`${CATALOG_IDS.acolyte}:abilityIncrease:choice.abilities.int`);
+    expect(keys).toContain(`${CATALOG_IDS.acolyte}:abilityIncrease:choice.abilities.int`);
   });
 
-  test("Species skipped: Confirm saves the rest, and Species is still open", async () => {
+  test("C1: Species left blank: Confirm saves the rest, the foot names the blanks, and Species is still open", async () => {
     const user = userEvent.setup();
     const { stop, recorder } = renderOrigin();
     await choose(user, stop, "Background", "Acolyte");
-    await user.click(row(stop, "Species").getByRole("button", { name: "Skip species for now" }));
-    expect(row(stop, "Species").getByText("Skipped for now")).toBeVisible();
+    expect(row(stop, "Species").queryByRole("button", { name: /Skip/ })).not.toBeInTheDocument();
+    expect(row(stop, "Species").getByText("Not chosen")).toBeVisible();
+    expect(stop.getByText(/left blank: (it stays|they stay) open on this stop/)).toBeVisible();
     await placeArray(user, stop, ARRAY);
     await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
     expect(recorder.saves[0].build.background).toMatchObject({ name: "Acolyte" });
     expect(recorder.saves[0].build.species).toBeUndefined();
     expect(recorder.saves[0].build.originScores).toEqual({ method: "array", base: ARRAY_BASE });
-    await waitFor(() => expect(row(stop, "Species").getByText("Not chosen yet")).toBeVisible());
+    await waitFor(() => expect(row(stop, "Species").getByText("Not chosen")).toBeVisible());
     expect(row(stop, "Species").getByRole("button", { name: "Choose…" })).toBeVisible();
   });
 
@@ -319,7 +315,7 @@ test("X27: a species that gives languages fills Languages before Confirm, and Co
     <PcCatalogAdapterContext.Provider value={catalog.adapter}><OriginStop /></PcCatalogAdapterContext.Provider>, { sheet },
   );
   const stop = within(screen.getByRole("form", { name: "Origin" }));
-  expect(row(stop, "Languages").getByText("Not chosen yet")).toBeVisible();
+  expect(row(stop, "Languages").getByText("Not chosen")).toBeVisible();
   await choose(user, stop, "Species", "Gnomeling");
   await waitFor(() => expect(row(stop, "Languages").getByText("Common, Gnomish")).toBeVisible());
   expect(stop.getByRole("button", { name: "Languages" })).toHaveAccessibleDescription("Done Common, Gnomish");
@@ -344,18 +340,14 @@ describe("a species' own choices (09-R3, 09-R6)", () => {
     return { ...result, stop: within(screen.getByRole("form", { name: "Origin" })) };
   };
 
-  test("a choice of a new species can be set aside: Confirm stores a ruleAside note on origin:line, and Back to path undoes it before saving", async () => {
+  test("O2: a choice of a new species offers no set-aside control; left blank, Confirm stores no note and it stays open", async () => {
     const user = userEvent.setup();
     const { stop, recorder } = render();
     await choose(user, stop, "Species", "Skillfolk");
-    await user.click(await stop.findByRole("button", { name: "Set Species skill aside" }));
-    expect(stop.getByText("Set aside")).toBeVisible();
-    await user.click(stop.getByRole("button", { name: "Back to the path for Species skill" }));
-    expect(stop.getByRole("button", { name: "Set Species skill aside" })).toBeVisible();
-    await user.click(stop.getByRole("button", { name: "Set Species skill aside" }));
+    expect(stop.queryByRole("button", { name: /aside/ })).not.toBeInTheDocument();
     await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
-    expect(recorder.saves[0].build.offPath).toEqual([{ decision: "origin:line:82:skill:choice.craft", kind: "ruleAside", label: "Species skill set aside" }]);
+    expect(recorder.saves[0].build.customNotes).toBeUndefined();
   });
 
   test("a typed choice of a new species is asked, kept as a mark on the species, and sent to the server as nothing", async () => {
@@ -367,18 +359,6 @@ describe("a species' own choices (09-R3, 09-R6)", () => {
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
     expect(recorder.saves[0].build.species?.applied).toEqual(["choice.tool.Smith's tools"]);
     expect(recorder.saves[0].acquire?.some(request => request.selections !== undefined && JSON.stringify(request.selections).includes("Smith"))).not.toBe(true);
-  });
-
-  test("09-R8: a typed choice of a new species can be set aside too; its typed text is not kept", async () => {
-    const user = userEvent.setup();
-    const { stop, recorder } = render();
-    await choose(user, stop, "Species", "Toolfolk");
-    await user.type(await stop.findByRole("textbox", { name: "Any artisan's tool" }), "Smith's tools");
-    await user.click(await stop.findByRole("button", { name: "Set Artisan's tool aside" }));
-    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
-    await waitFor(() => expect(recorder.saves).toHaveLength(1));
-    expect(recorder.saves[0].build.offPath).toEqual([{ decision: "origin:choice:83:tool", kind: "ruleAside", label: "Artisan's tool set aside" }]);
-    expect(recorder.saves[0].build.species?.applied ?? []).toEqual([]);
   });
 
   test("changing the species before Confirm drops the typed answer of the first", async () => {

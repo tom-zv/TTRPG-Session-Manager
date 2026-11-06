@@ -58,17 +58,17 @@ describe("PC sheet write decoding", () => {
     expect(validatePcBuildSave({ ...save, acquire })).toEqual({ ok: true, value: { ...save, acquire } });
   });
 
-  test("accepts level records, origin scores and off-path notes, and refuses a misspelt key inside a record", () => {
+  test("accepts level records, origin scores and custom notes, and refuses a misspelt key inside a record", () => {
     const rich = { ...build, levels: [{ level: 1, classId: "wizard", hp: { method: "max", value: 6 } }],
       originScores: { method: "array", base: { str: 8, dex: 14, con: 13, int: 15, wis: 12, cha: 10 } },
-      offPath: [{ decision: "origin:species", kind: "typedValue", label: "Species typed by hand" }] };
+      customNotes: [{ decision: "origin:species", kind: "typedValue", label: "Species typed by hand" }] };
     expect(validatePcBuildSave({ ...save, build: rich })).toMatchObject({ ok: true });
     expect(validatePcBuildSave({ ...save, build: { ...rich, levels: [{ lvl: 1, level: 1, classId: "wizard" }] } }))
       .toMatchObject({ ok: false, issues: [{ path: "build.levels.0.lvl", message: "Unknown field." }] });
     expect(validatePcBuildSave({ ...save, build: { ...rich, levels: [{ level: 21, classId: "wizard" }] } }))
       .toMatchObject({ ok: false, issues: [{ path: "build.levels.0.level" }] });
-    expect(validatePcBuildSave({ ...save, build: { ...rich, offPath: [{ decision: "hp", kind: "other", label: "x" }] } }))
-      .toMatchObject({ ok: false, issues: [{ path: "build.offPath.0.kind" }] });
+    expect(validatePcBuildSave({ ...save, build: { ...rich, customNotes: [{ decision: "hp", kind: "other", label: "x" }] } }))
+      .toMatchObject({ ok: false, issues: [{ path: "build.customNotes.0.kind" }] });
     expect(validatePcBuildSave({ ...save, build: { ...rich, originScores: { method: "array", base: { str: 8 } } } }))
       .toMatchObject({ ok: false });
   });

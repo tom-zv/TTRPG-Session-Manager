@@ -1,6 +1,6 @@
 import type {
   PcAbility, PcAcquireRequest, PcAttack, PcBuild, PcBuildSave, PcCastingPayment, PcClass, PcCondition, PcFeatureChoice, PcFeatureChoiceSelection, PcFeature,
-  PcLevelRecord, PcModifierInput, PcOffPathNote, PcPartyLevelGrant, PcOrigin, PcOriginScores, PcPoolDefinition, PcRecoveryRule, PcRest, PcSheetCommand, PcSheetCommandKind,
+  PcLevelRecord, PcModifierInput, PcCustomNote, PcPartyLevelGrant, PcOrigin, PcOriginScores, PcPoolDefinition, PcRecoveryRule, PcRest, PcSheetCommand, PcSheetCommandKind,
   PcSpell, PcSpellSource,
 } from "shared/DTO/pcSheets/types.js";
 import type { PcCatalogResource, PcCatalogSpellcasting, PcPactSlots } from "shared/DTO/pcCatalog/types.js";
@@ -251,7 +251,7 @@ const build = object<PcBuild>({
     method: choices("array", "pointBuy", "manual"),
     base: object<PcOriginScores["base"]>(Object.fromEntries(ABILITY_KEYS.map(key => [key, integer(1, 30)])) as Record<PcAbility, Check>),
   })),
-  offPath: optional(list(object<PcOffPathNote>({
+  customNotes: optional(list(object<PcCustomNote>({
     decision: text(PC_LIMITS.label, true), kind: choices("outsideList", "ruleAside", "typedValue"), label: text(200, true),
   }), 100)),
 });

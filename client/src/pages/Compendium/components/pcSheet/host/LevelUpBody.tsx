@@ -1,6 +1,6 @@
 import { useContext, useEffect, useId, useState, type ReactNode } from "react";
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import type { PcBuild, PcBuildSave, PcClass, PcClassId, PcFeature, PcFeatureId, PcLevelRecord, PcOffPathNote, PcOrigin } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcBuildSave, PcClass, PcClassId, PcFeature, PcFeatureId, PcLevelRecord, PcCustomNote, PcOrigin } from "shared/DTO/pcSheets/types.js";
 import { PC_HIT_DICE } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { PC_KIND_CATEGORY } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
@@ -13,8 +13,9 @@ import { usePcCatalogAdapter, type PcCatalogDetails } from "../catalogAdapter.js
 import { subclassLevel as subclassArrives } from "../../options/editor/classTableModel.js";
 import { CommandNote } from "../CommandNote.js";
 import {
-  acquireItemId, changedAcquisitions, characterLevelOf, withTypedAnswers, keepRules, lostRules, NO_ANSWERS, refusedLines, type AcquireAnswers, type AcquirePreview,
+  changedAcquisitions, characterLevelOf, withTypedAnswers, keepRules, lostRules, NO_ANSWERS, refusedLines, type AcquireAnswers, type AcquirePreview,
 } from "../features/acquireDraft.js";
+import { blankHint } from "../build/blankHint.js";
 import { AcquirePlanList } from "../features/AcquirePlanList.js";
 import type { ChoiceDraft } from "../features/ChoiceFields.js";
 import { addFeature, catalogOrigin, catalogParagraphs, newLocalId } from "../features/buildChanges.js";
@@ -40,24 +41,20 @@ export type LevelUpState = {
   hitPoints: { method: "average" | "roll" | "manual" | "max" | "keep" | "total"; value: string };
   /** The total level the level-up started from (0 without a class). "Level up again" moves it to the current one. */
   startLevel: number;
-  /** The subclass decision was skipped for now: it stays open and is left out of the save. */
-  skipSubclass?: boolean;
   /** The subclass answer of the class that had the level, kept while another class takes it, so undoing
    *  the new class gives that answer back. */
-  heldSubclass?: { subclass?: PcOrigin; skipSubclass?: boolean };
+  heldSubclass?: { subclass?: PcOrigin };
   /** The class's subclass decision is offered before its level ("Show all subclasses", design §5). */
   showSubclass?: boolean;
-  /** Choices set aside at this stop, by decision key (design §3.8) with what the Off the path list says; stored as `ruleAside` notes. */
-  aside?: Record<string, string>;
   /** Choices answered from outside their list: the option picked is acquired as its own feature, and a note says so. */
   outside?: Record<string, { optionId: number; label: string; name: string; feature: PcFeature }>;
   /** What a typed class gives at this level, named by the player; each is added as a feature of the class at this level. */
   given?: string[];
   /**
    * The "Choose a feat" decision at an Ability Score Improvement level (work item 6): a feat picked here,
-   * or the decision skipped for now or set aside. Unset, the level's Ability Score Improvement feat stands.
+   * (blank: the level's Ability Score Improvement feat stands, and the decision stays open).
    */
-  feat?: { kind: "picked"; feature: PcFeature } | { kind: "skipped" } | { kind: "aside" };
+  feat?: { kind: "picked"; feature: PcFeature };
 };
 
 /**
@@ -79,8 +76,6 @@ const noDetails = (): PcCatalogDetails => ({ options: new Map(), failed: new Set
 const answered = (draft: ChoiceDraft | undefined) =>
   draft !== undefined && (draft.picks.length > 0 || draft.distribution !== undefined || Boolean(draft.text?.trim()));
 const average = (faces: number) => Math.floor(faces / 2) + 1;
-/** Lines the class sets itself: they are not decisions, so taking them out is no mark. */
-const NOT_DECISION_LINES = new Set<string>(["hitDie", "classRules"]);
 /** Lines named in "This adds"; the others are counted. */
 const NAMED_LINES = new Set<string>(["feature", "pool", "spellSource", "classRules"]);
 
@@ -190,7 +185,6 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
     return undefined;
   })();
   const asiDetail = (catalog?.useDetails ?? noDetails)(asi ? [asi.feat.id] : []).options.get(asi?.feat.id ?? -1);
-  const asiDecision = asi ? `level:${total + 1}:line:${asi.lineKey}` : undefined;
   const featFor = (option: PcCatalogOptionDetail): PcFeature => ({
     id: asiFeatId(total + 1) as PcFeatureId, name: option.name, source: catalogOrigin(option), category: PC_KIND_CATEGORY[option.kind],
     ...(option.level !== undefined ? { level: option.level } : {}), acquiredAtLevel: total + 1, choices: [], paragraphs: catalogParagraphs(option),
@@ -228,13 +222,6 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
     const line = node.lines.find(view => !view.line.apply && !view.earlier && view.line.key.endsWith(`:choice.${choice.key}`));
     return { node, choice, decision: line ? `level:${total + 1}:line:${line.line.key}` : undefined };
   });
-  // Lines the player took out of what this level gives: set aside, with a note (design §5). Only a line
-  // that starts ticked is one the player set aside; the options picked outside a list are not.
-  const outsideNodes = new Set(outsideItems.map(item => acquireItemId(item)));
-  const unticked = preview.nodes.filter(node => node.depth === 0 && !outsideNodes.has(node.id)).flatMap(node =>
-    node.lines.filter(view => view.state === "add" && !view.earlier && view.reason === undefined && !NOT_DECISION_LINES.has(view.line.kind)
-      && view.id !== asi?.lineId && state.answers.ticks[view.id] === false));
-
   // A typed class without a chosen die has none: no number is shown until it is chosen (X22).
   const faces = state.newClass && state.newClass.hitDie === undefined ? undefined : nextEntry?.hitDie;
   const conBefore = modifier(sheet.entity.abilityScores.con);
@@ -284,21 +271,15 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
       level: newLevel, classId: nextEntry.id,
       ...(!bound && validRoll && hpMethod && rolled !== undefined ? { hp: { method: hpMethod, value: rolled } } : {}),
     };
-    // Off-path answers of this stop are part of its one save (design §5): a note is written here and
-    // removed in the save that takes the paved answer.
-    const decided = new Set([
-      ...Object.keys(state.outside ?? {}),
-      ...choiceRows.filter(row => row.decision !== undefined && state.aside?.[row.decision] !== undefined && !answered(row.node.drafts[row.choice.key])).flatMap(row => row.decision ?? []),
-    ]);
-    const added: PcOffPathNote[] = [
-      ...choiceRows.flatMap((row): PcOffPathNote[] => {
+    // Custom answers of this stop are part of its one save (design §5): a note is written here and
+    // removed in the save that takes the standard answer.
+    const added: PcCustomNote[] = [
+      ...choiceRows.flatMap((row): PcCustomNote[] => {
         if (row.decision === undefined) return [];
         const outside = state.outside?.[row.decision];
         if (outside) return [{ decision: row.decision, kind: "outsideList", label: `${row.choice.label}: ${outside.name} (outside the list)` }];
-        return decided.has(row.decision) ? [{ decision: row.decision, kind: "ruleAside", label: `${row.choice.label} set aside` }] : [];
+        return [];
       }),
-      ...unticked.map((view): PcOffPathNote => ({ decision: `level:${newLevel}:line:${view.line.key}`, kind: "ruleAside", label: `${view.line.label} set aside` })),
-      ...(asiDecision && asi && state.feat?.kind === "aside" ? [{ decision: asiDecision, kind: "ruleAside" as const, label: `${asi.label} set aside` }] : []),
       ...(typedTotal && validTotal ? [{ decision: "hp", kind: "typedValue" as const, label: `Maximum HP typed: ${totalValue}` }] : []),
     ];
     const taken = new Set(preview.requests.flatMap(request => request.keys.map(key => `level:${newLevel}:line:${key}`)));
@@ -331,12 +312,11 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
   const takeNewClass = (newClass: NonNullable<LevelUpState["newClass"]>) => set({
     newClass,
     subclass: undefined,
-    skipSubclass: undefined,
-    heldSubclass: state.newClass ? state.heldSubclass : { subclass: state.subclass, skipSubclass: state.skipSubclass },
+    heldSubclass: state.newClass ? state.heldSubclass : { subclass: state.subclass },
   });
   const takeHeldClass = (classId: PcClassId) =>
-    set({ classId, newClass: undefined, subclass: undefined, skipSubclass: undefined, heldSubclass: undefined });
-  const undoNewClass = () => set({ newClass: undefined, heldSubclass: undefined, ...state.heldSubclass ?? { subclass: undefined, skipSubclass: undefined } });
+    set({ classId, newClass: undefined, subclass: undefined, heldSubclass: undefined });
+  const undoNewClass = () => set({ newClass: undefined, heldSubclass: undefined, ...state.heldSubclass ?? { subclass: undefined } });
   /**
    * A class the character has takes the level as its own radio does (undoing a new class gives the
    * held answers back); another one starts at 1. The chooser leaves held classes out; this covers a pick that
@@ -373,7 +353,6 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
       onClose={closePicker}
       onPick={option => {
         if (outsidePicker) {
-          const asideRest = Object.fromEntries(Object.entries(state.aside ?? {}).filter(([key]) => key !== outsidePicker.outside));
           set({
             outside: { ...state.outside, [outsidePicker.outside]: {
               optionId: option.id, label: outsidePicker.label, name: option.name,
@@ -382,25 +361,18 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
                 ...(option.level !== undefined ? { level: option.level } : {}), acquiredAtLevel: total + 1, choices: [], paragraphs: catalogParagraphs(option),
               },
             } },
-            aside: asideRest,
           });
           closePicker();
         } else if (picker === "feat") {
           set({ feat: { kind: "picked", feature: featFor(option) } });
           closePicker();
         } else if (picker === "subclass") {
-          set({ subclass: catalogOrigin(option), skipSubclass: undefined });
+          set({ subclass: catalogOrigin(option) });
           closePicker();
         } else pickClass(option);
       }}
-      footer={picker === "feat" ? (
-        <Button size="sm" variant="ghost" onClick={() => {
-          set({ feat: { kind: "aside" } });
-          closePicker();
-        }}>Set this rule aside</Button>
-      ) : undefined}
       onCustom={outsidePicker || picker === "feat" ? undefined : name => {
-        if (picker === "subclass") set({ subclass: { name }, skipSubclass: undefined });
+        if (picker === "subclass") set({ subclass: { name } });
         else takeNewClass({ id: newLocalId("class") as PcClassId, origin: { name } });
         closePicker();
       }}
@@ -499,20 +471,18 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
   if (offersSubclass) decisions.push({
     key: "subclass",
     label: chosen ? `Subclass · arrives at ${chosen.origin.name} ${chosen.level + 1}` : "Subclass",
-    state: state.subclass ? "done" : state.skipSubclass ? "skipped" : "open",
-    answer: state.subclass?.name ?? (state.skipSubclass ? "Skipped for now" : "None chosen"),
+    state: state.subclass ? "done" : "open",
+    answer: state.subclass?.name ?? "Not chosen",
     actions: (
       <>
         {catalog && <Button size="sm" variant="secondary" onClick={() => openPicker("subclass")}>{state.subclass ? "Change…" : "Choose…"}</Button>}
         {state.subclass && <Button size="sm" variant="ghost" onClick={() => set({ subclass: undefined })}>Clear</Button>}
-        {!state.subclass && !state.skipSubclass && <Button size="sm" variant="ghost" onClick={() => set({ skipSubclass: true })}>Skip for now</Button>}
       </>
     ),
     workspace: inWorkspace("subclass") ?? (
       <p className={styles.muted}>
         {state.subclass ? `${state.subclass.name} is chosen; what it adds is under This adds.`
-          : state.skipSubclass ? "The subclass stays open: choose it at a later level."
-            : catalog ? "Choose a subclass, or skip it for now." : "The Compendium is not available here, so the subclass cannot be chosen."}
+          : catalog ? "Choose a subclass; left blank, it stays open." : "The Compendium is not available here, so the subclass cannot be chosen."}
       </p>
     ),
   });
@@ -520,27 +490,26 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
   if (ready && asi) decisions.push({
     key: "feat",
     label: "Choose a feat",
-    state: levelFeat ? "done" : state.feat ? "skipped" : "open",
-    answer: levelFeat?.name ?? (state.feat?.kind === "aside" ? "Set aside" : state.feat?.kind === "skipped" ? "Skipped for now" : "None chosen"),
+    state: levelFeat ? "done" : "open",
+    answer: levelFeat?.name ?? "Not chosen",
     note: asi.label,
     actions: (
       <>
         {catalog && <Button size="sm" variant="secondary" onClick={() => openPicker("feat")}>{levelFeat ? "Change…" : "Choose…"}</Button>}
         {state.feat !== undefined && <Button size="sm" variant="ghost" onClick={() => set({ feat: undefined })}>{`Use ${asi.feat.name}`}</Button>}
-        {state.feat === undefined && <Button size="sm" variant="ghost" onClick={() => set({ feat: { kind: "skipped" } })}>Skip for now</Button>}
       </>
     ),
     workspace: inWorkspace("feat") ?? (
       <p className={styles.muted}>
         {levelFeat ? `${levelFeat.name} is taken at this level; its own choices are under This adds.`
-          : state.feat?.kind === "aside" ? "This rule is set aside: it stays on the Off the path list."
-            : "Choose a feat, or skip it for now."}
+          : "Choose a feat; left blank, it stays open."}
       </p>
     ),
   });
 
   const unanswered = openChoices.filter(({ node, choice }) => !answered(node.drafts[choice.key]) || node.errors[choice.key]).length;
   const adds = levelAddsSummary(preview, openChoices.length);
+  const blank = (offersSubclass && !state.subclass ? 1 : 0) + (ready && asi && !levelFeat ? 1 : 0) + (ready ? unanswered : 0);
   if (ready) decisions.push({
     key: "adds",
     label: "This adds",
@@ -590,12 +559,9 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
               {choiceRows.map(({ node, choice, decision }) => {
                 const draft = node.drafts[choice.key];
                 const outside = decision ? state.outside?.[decision] : undefined;
-                const setAside = decision !== undefined && state.aside?.[decision] !== undefined;
                 const given = answered(draft);
                 const [tone, word] = outside ? ["done", `Outside the list: ${outside.name}`]
-                  : setAside ? ["waiting", "Set aside"]
-                    : node.errors[choice.key] ? ["error", "Half answered"] : given ? ["done", "Answered"] : ["waiting", "Skipped for now"];
-                const clear = { picks: [], dirty: true };
+                  : node.errors[choice.key] ? ["error", "Half answered"] : given ? ["done", "Answered"] : ["waiting", "Not chosen"];
                 const withoutDecision = <T,>(record: Record<string, T> | undefined) =>
                   Object.fromEntries(Object.entries(record ?? {}).filter(([key]) => key !== decision));
                 return (
@@ -605,49 +571,24 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
                       <span className={styles.choiceSource}>{node.option.name}</span>
                     </span>
                     <span className={styles.state} data-tone={tone}>{word}</span>
-                    {given && (
+                    {decision && outside && (
                       <Button
                         size="sm"
                         variant="ghost"
-                        aria-label={`Skip ${choice.label} for now`}
-                        onClick={() => set({ answers: { ...state.answers, choices: {
-                          ...state.answers.choices, [node.id]: { ...state.answers.choices[node.id], [choice.key]: clear },
-                        } } })}
-                      >Skip for now</Button>
+                        aria-label={`Reset to standard for ${choice.label}`}
+                        onClick={() => set({ outside: withoutDecision(state.outside) })}
+                      >Reset to standard</Button>
                     )}
-                    {decision && (outside || setAside) && (
+                    {decision && !outside && catalog && (choice.kind === "feat" || choice.kind === "optionalFeature") && (
                       <Button
                         size="sm"
                         variant="ghost"
-                        aria-label={`Back to the path for ${choice.label}`}
-                        onClick={() => set({ aside: withoutDecision(state.aside), outside: withoutDecision(state.outside) })}
-                      >Back to path</Button>
-                    )}
-                    {decision && !outside && !setAside && (
-                      <span className={styles.hatches} role="group" aria-label={`Off the path for ${choice.label}`}>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          aria-label={`Set ${choice.label} aside`}
-                          onClick={() => set({
-                            aside: { ...state.aside, [decision]: choice.label },
-                            answers: { ...state.answers, choices: {
-                              ...state.answers.choices, [node.id]: { ...state.answers.choices[node.id], [choice.key]: clear },
-                            } },
-                          })}
-                        >Set this rule aside</Button>
-                        {catalog && (choice.kind === "feat" || choice.kind === "optionalFeature") && (
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            aria-label={`Pick outside this list for ${choice.label}`}
-                            onClick={() => {
-                              focus.set("adds");
-                              setPicker({ outside: decision, kind: choice.kind === "feat" ? "feat" : "optionalFeature", label: choice.label });
-                            }}
-                          >Pick outside this list</Button>
-                        )}
-                      </span>
+                        aria-label={`Pick outside this list for ${choice.label}`}
+                        onClick={() => {
+                          focus.set("adds");
+                          setPicker({ outside: decision, kind: choice.kind === "feat" ? "feat" : "optionalFeature", label: choice.label });
+                        }}
+                      >Pick outside this list</Button>
                     )}
                   </li>
                 );
@@ -777,7 +718,7 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
           <CommandNote command={command} />
         </>
       )}
-      hint={blocked ?? "Saved as one change. A conflict keeps your answers."}
+      hint={blocked ?? blankHint(blank) ?? "Saved as one change. A conflict keeps your answers."}
       hintId={blockedId}
       actions={(
         <>

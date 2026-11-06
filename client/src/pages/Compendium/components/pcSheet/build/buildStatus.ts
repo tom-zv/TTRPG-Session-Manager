@@ -4,7 +4,7 @@ import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.j
 import { isPcOriginKind, pcAcquireOwner, pcOriginAt } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcAvailableLevel, pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { subclassLevel } from "../../options/editor/classTableModel.js";
-import { isOutsideFeature, offPathMarks, outsideFeatureId, type DetachedCounter, type MarkSource, type OffPathMark } from "./marks.js";
+import { isOutsideFeature, customMarks, outsideFeatureId, type DetachedCounter, type MarkSource, type CustomMark } from "./marks.js";
 import { NO_ANSWERS, previewAcquire, type AcquireCatalog, type AcquireItem, type AcquireNode } from "../features/acquireDraft.js";
 
 /** One stop on the Build track (design §4). */
@@ -50,7 +50,7 @@ export type OpenFound = {
   subclassAt: Partial<Record<PcClassId, number>>;
   /** Counters a class plan gives that the build holds as hand-made ones (a mark, design §5). */
   detached: DetachedCounter[];
-  /** Decisions answered off the path (a note), kept so a mark's way back can show its chooser again. Never counted as open. */
+  /** Decisions answered outside the standard (a note), kept so a mark's way back can show its chooser again. Never counted as open. */
   setAside: OpenDecision[];
   /** The class level of each recorded level, by stop key. */
   classLevels: Partial<Record<StopKey, number>>;
@@ -71,10 +71,10 @@ export type BuildStatus = {
   nextLevel?: number;
   /** Open decisions, counted once the catalog is read. */
   open: number;
-  /** The number of off-path marks. */
-  offPath: number;
+  /** The number of custom marks. */
+  custom: number;
   /** The marks themselves (design §5), each on its stop. */
-  marks: OffPathMark[];
+  marks: CustomMark[];
   /** The open decisions themselves, each on its stop. Empty until the catalog is read. */
   decisions: OpenDecision[];
   holes: StopKey[];
@@ -127,13 +127,13 @@ export function buildStatus(build: PcBuild, play: PcPlayState, found?: OpenFound
   const counted = found && !found.loading ? found : undefined;
   // Class levels are known from the records alone, so the typed marks show before the catalog is read.
   const classLevels = counted?.classLevels ?? recordClassLevels(build, records);
-  const marks = offPathMarks({ build, ...source }, {
+  const marks = customMarks({ build, ...source }, {
     classLevels, detached: counted?.detached,
     feats: new Set((counted?.setAside ?? []).flatMap(decision => decision.kind === "line" && decision.asiFeat ? [decision.key] : [])),
   });
   return {
     origin, stops, total, available, ...(nextLevel !== undefined ? { nextLevel } : {}),
-    open: counted?.decisions.length ?? 0, offPath: marks.length, marks,
+    open: counted?.decisions.length ?? 0, custom: marks.length, marks,
     decisions: counted?.decisions ?? [], holes: counted?.holes ?? [], subclassAt: counted?.subclassAt ?? {}, classLevels,
     detached: counted?.detached ?? [], setAside: counted?.setAside ?? [],
   };
@@ -267,7 +267,7 @@ const isShared = (choice: PcCatalogChoice): choice is Shared => choice.kind === 
  * A choice answered from outside its list (an `outsideList` note) is never answered while its note stands,
  * and the feature that outside pick made answers no choice (design §5, §8 4). This is the one judgement the
  * open decisions, the Level stop's earlier choices and every plan list share, so a reopened choice gets its
- * paved chooser wherever it is drawn. A note saved before outside picks were named after their decision
+ * standard chooser wherever it is drawn. A note saved before outside picks were named after their decision
  * cannot tell which feature it made: its choice still takes one held value, as it did, so that value
  * answers nothing else.
  */
@@ -293,7 +293,7 @@ export function originChoicesAnswered(held: readonly HeldOrigin[], build: PcBuil
 
   const listSize = (choice: Shared) => choice.kind === "feat" || choice.values.length === 0 ? Infinity : choice.values.length;
   const keyOf = (option: PcCatalogOptionDetail, choice: PcCatalogChoice) => `${option.id}:${choice.key}`;
-  // Whose outside pick is a feature named after its decision: that pair is off the path and claims nothing.
+  // Whose outside pick is a feature named after its decision: that pair is custom and claims nothing.
   const outsideHeld = (option: PcCatalogOptionDetail, choice: PcCatalogChoice) => notesFor(build, option, choice)
     .some(note => note.kind === "outsideList" && build.features.some(feature => feature.id === outsideFeatureId(note.decision)));
   const answered = new Set<string>();
@@ -347,12 +347,12 @@ export function choiceNoted(build: PcBuild, option: PcCatalogOptionDetail, choic
   return notesFor(build, option, choice).some(note => note.kind === "ruleAside" || note.kind === "outsideList");
 }
 
-/** Whether a choice is answered from outside its list: off the path, and never answered, while its note stands. */
+/** Whether a choice is answered from outside its list: custom, and never answered, while its note stands. */
 const outsideNoted = (build: PcBuild, option: PcCatalogOptionDetail, choice: PcCatalogChoice) =>
   notesFor(build, option, choice).some(note => note.kind === "outsideList");
 
 /** The notes of the build about one choice of an option, on whichever stop it sits. */
-const notesFor = (build: PcBuild, option: PcCatalogOptionDetail, choice: PcCatalogChoice) => (build.offPath ?? []).filter(note =>
+const notesFor = (build: PcBuild, option: PcCatalogOptionDetail, choice: PcCatalogChoice) => (build.customNotes ?? []).filter(note =>
   note.decision.includes(`line:${option.id}:`) && note.decision.endsWith(`choice.${choice.key}`)
   || note.decision.endsWith(`choice:${option.id}:${choice.key}`));
 
@@ -392,8 +392,8 @@ export function openDecisions(build: PcBuild, entity: DnD5eEntityDetails, catalo
   const atCharacterLevel = (level: number | undefined): StopKey =>
     level !== undefined && records.some(record => record.level === level) ? `level:${level}` : "untracked";
   const keyOn = (stop: StopKey, rest: string) => stop === "untracked" ? `untracked:${rest}` : `${stop}:${rest}`;
-  // A decision answered off the path (set aside, or picked outside its list) is a mark, never open (§8, 4).
-  const ruleAside = new Set((build.offPath ?? []).filter(note => note.kind === "ruleAside" || note.kind === "outsideList").map(note => note.decision));
+  // A decision answered outside the standard (set aside, or picked outside its list) is a mark, never open (§8, 4).
+  const ruleAside = new Set((build.customNotes ?? []).filter(note => note.kind === "ruleAside" || note.kind === "outsideList").map(note => note.decision));
 
   /** Lines at each recorded level's class level, from the class and its subclass, for the holes. */
   const linesAt = new Set<StopKey>();
@@ -477,7 +477,7 @@ export function openDecisions(build: PcBuild, entity: DnD5eEntityDetails, catalo
       const stop = stopOf(line);
       const key = keyOn(stop, `line:${line.key}`);
       // A choice answered from outside its list is not answered (`originChoicesAnswered`): it is kept below as
-      // set aside, so "Back to path" can reopen its paved chooser (design §5).
+      // set aside, so "Reset to standard" can reopen its standard chooser (design §5).
       if (choice && isPcOriginKind(option.kind) && isAnswered(option, choice)) continue;
       const found: OpenDecision = { kind: "line", key, stop, label: line.label, source: option.name, item, line, ...(choice ? { choice } : {}),
         ...(asiFeat && /^level:\d+$/.test(stop) ? { asiFeat: { id: asiFeat.id, name: asiFeat.name } } : {}) };

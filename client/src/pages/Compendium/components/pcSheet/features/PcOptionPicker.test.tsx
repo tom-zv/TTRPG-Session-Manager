@@ -242,22 +242,22 @@ describe("Choosing a PC catalog option", () => {
     expect(onPick).not.toHaveBeenCalled();
   });
 
-  test("a caller that passes only onCustom gets Custom: \"name\" in the Off the path foot, as before", async () => {
+  test("a caller that passes only onCustom gets Custom: \"name\" in the Custom foot, as before", async () => {
     const user = userEvent.setup();
     const onCustom = vi.fn();
     renderPicker({ kind: "class" }, { onCustom });
     await user.click(screen.getByRole("button", { name: "Open picker" }));
-    const foot = palette().getByRole("region", { name: "Off the path" });
+    const foot = palette().getByRole("region", { name: "Custom" });
     expect(within(foot).getByRole("button", { name: "Custom…" })).toBeInTheDocument();
     await user.type(search(), "Homebrew Knight");
     await user.click(within(foot).getByRole("button", { name: "Custom: “Homebrew Knight”" }));
     expect(onCustom).toHaveBeenCalledWith("Homebrew Knight");
   });
 
-  test("the footer slot sits in the Off the path foot of the list", async () => {
+  test("the footer slot sits in the Custom foot of the list", async () => {
     const user = userEvent.setup();
     renderPicker({ kind: "class" }, { footer: <button type="button">Show all</button> });
     await user.click(screen.getByRole("button", { name: "Open picker" }));
-    expect(within(palette().getByRole("region", { name: "Off the path" })).getByRole("button", { name: "Show all" })).toBeInTheDocument();
+    expect(within(palette().getByRole("region", { name: "Custom" })).getByRole("button", { name: "Show all" })).toBeInTheDocument();
   });
 });

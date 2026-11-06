@@ -29,7 +29,7 @@ type PcOptionPickerProps = {
   /** Offers the typed name as a custom entry, for a player without a fitting option. */
   onCustom?: (name: string) => void;
   /**
-   * More hatches for the "Off the path" foot of the list view (design §5), drawn after "Custom…". The foot
+   * More hatches for the quiet "Custom" foot of the list view, drawn after "Custom…". The foot
    * stays in view while the list scrolls; it is not drawn in the detail.
    */
   footer?: ReactNode;
@@ -431,8 +431,7 @@ function PickerContent({ catalog, filter, searchRef, onPick, pickLabel, onCustom
             </nav>
           )}
           {(onCustom || footer) && (
-            <section className={styles.offPath} aria-label="Off the path">
-              <h5 className={styles.offPathHeading}>Off the path</h5>
+            <section className={styles.customFoot} aria-label="Custom">
               {onCustom && (
                 <div className={styles.custom}>
                   {q.trim()

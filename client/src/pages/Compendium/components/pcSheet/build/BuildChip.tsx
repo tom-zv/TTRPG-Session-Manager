@@ -19,10 +19,10 @@ export function BuildChip({ onOpen }: { onOpen?: () => void }) {
   const parts = [
     ...(levelUp ? [levelLabel] : []),
     ...(status.open > 0 ? [`${status.open} open`] : []),
-    ...(status.offPath > 0 ? [`${status.offPath} off the path`] : []),
+    ...(status.custom > 0 ? [`${status.custom} custom`] : []),
   ];
   if (parts.length === 0) return null;
-  const label = levelUp ? levelLabel : status.open > 0 ? `${status.open} open` : `${status.offPath} off path`;
+  const label = levelUp ? levelLabel : status.open > 0 ? `${status.open} open` : `${status.custom} custom`;
   return (
     <Button size="sm" variant="secondary" className={styles.chip} icon={<FiTrendingUp aria-hidden="true" />} aria-label={parts.join(", ")} onClick={onOpen}>
       {label}

@@ -1,5 +1,5 @@
 import { useContext, useEffect, useId, useMemo, useState } from "react";
-import type { PcBuild, PcBuildSave, PcFeature, PcOffPathNote, PcOrigin, PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcBuildSave, PcFeature, PcCustomNote, PcOrigin, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { PC_KIND_CATEGORY } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
@@ -12,6 +12,7 @@ import { isBound, usePcSheetAdapter } from "../adapter.js";
 import { usePcCatalogAdapter, type PcCatalogDetails } from "../catalogAdapter.js";
 import { CommandNote } from "../CommandNote.js";
 import { changedAcquisitions, NO_ANSWERS, refusedLines, withTypedAnswers, type AcquireAnswers, type AcquirePreview } from "../features/acquireDraft.js";
+import { blankHint } from "./blankHint.js";
 import { AcquirePlanList } from "../features/AcquirePlanList.js";
 import { addFeature, catalogOrigin, catalogParagraphs, sameJson } from "../features/buildChanges.js";
 import { PcOptionPicker } from "../features/PcOptionPicker.js";
@@ -19,7 +20,7 @@ import { useAcquirePreview } from "../features/useAcquirePreview.js";
 import { useCommand } from "../useCommand.js";
 import { BuildLayoutContext, StopShell, useDecisionFocus, useStopEffects, type DecisionState, type StopDecision } from "./BuildShell.js";
 import type { OpenDecision } from "./buildStatus.js";
-import { outsideFeatureId, withNotes, withPavedAnswers } from "./marks.js";
+import { outsideFeatureId, withNotes, withStandardAnswers } from "./marks.js";
 import { ScoresDecision } from "./ScoresDecision.js";
 import { finalScores, heldIncreases, placedScores, readScores, scoreModifier, scoresIssue, type Scores, type ScoresDraft } from "./scores.js";
 import styles from "./OriginStop.module.css";
@@ -39,13 +40,10 @@ type OriginState = {
   /** Unset leaves the stored scores. */
   scores?: ScoresDraft;
   answers: AcquireAnswers;
-  /** Choices set aside here, by decision key, with the choice's name (design §5); stored as `ruleAside` notes. */
-  aside?: Record<string, string>;
   /** Choices answered with an option from outside their list: the option as its own feature, stored with an `outsideList` note. */
   outside?: Record<string, { optionId: number; label: string; name: string; feature: PcFeature }>;
-  skipped: Partial<Record<Decision, true>>;
 };
-const initialOrigin = (): OriginState => ({ answers: NO_ANSWERS, skipped: {} });
+const initialOrigin = (): OriginState => ({ answers: NO_ANSWERS });
 
 /**
  * The Origin stop's answers by entity id, like a Level stop's (design §4.1): closing Build or following
@@ -75,14 +73,14 @@ type OriginStopProps = {
   /** The decisions still open on Origin: choices of the background or species it holds. */
   open?: readonly OpenDecision[];
   onPendingChange?: (pending: boolean) => void;
-  /** Decisions reopened from the Off the path list: they are among `open`, and a paved answer saved here replaces their note. */
+  /** Decisions reopened from the Custom choices list: they are among `open`, and a standard answer saved here replaces their note. */
   reopened?: ReadonlySet<string>;
   onSettled?: () => void;
 };
 
 /**
  * The Origin stop (design §4.1, J1 steps 5–7): Background, Species with its size and lineage,
- * Languages and Ability scores, each with Skip for now. What a new background or species adds is
+ * Languages and Ability scores; a blank one stays open. What a new background or species adds is
  * previewed and ticked as at a Level stop. Confirm is one build save.
  */
 export function OriginStop({ blocked, open = [], onPendingChange, reopened, onSettled }: OriginStopProps) {
@@ -113,10 +111,6 @@ export function OriginStop({ blocked, open = [], onPendingChange, reopened, onSe
     originAnswers.set(entityId, next);
     setState(next);
   };
-  const answer = (decision: Decision, patch: Partial<OriginState>) =>
-    update({ ...patch, skipped: { ...state.skipped, [decision]: undefined } });
-  const skip = (decision: Decision, patch: Partial<OriginState> = {}) =>
-    update({ ...patch, skipped: { ...state.skipped, [decision]: true } });
   const drop = () => {
     onSettled?.();
     originAnswers.delete(entityId);
@@ -220,17 +214,16 @@ export function OriginStop({ blocked, open = [], onPendingChange, reopened, onSe
       return node ? lines.flatMap(line => (line.kind === "line" || line.kind === "manual") && line.choice ? [{ decision: line.key, node, choice: line.choice }] : []) : [];
     }),
   ];
-  const noted = (decision: string) => state.outside?.[decision] !== undefined || state.aside?.[decision] !== undefined;
-  const notes: PcOffPathNote[] = offRows.flatMap(({ decision, node, choice }): PcOffPathNote[] => {
+  const noted = (decision: string) => state.outside?.[decision] !== undefined;
+  const notes: PcCustomNote[] = offRows.flatMap(({ decision, choice }): PcCustomNote[] => {
     const outside = state.outside?.[decision];
-    if (outside) return [{ decision, kind: "outsideList", label: `${choice.label}: ${outside.name} (outside the list)` }];
-    return state.aside?.[decision] !== undefined && !given(node.drafts[choice.key]) ? [{ decision, kind: "ruleAside", label: `${choice.label} set aside` }] : [];
+    return outside ? [{ decision, kind: "outsideList", label: `${choice.label}: ${outside.name} (outside the list)` }] : [];
   });
-  // A reopened decision answered with a paved answer here loses its note, and its outside feature, in the same save.
+  // A reopened decision answered with a standard answer here loses its note, and its outside feature, in the same save.
   const answeredReopened = new Set(offRows.filter(row => reopened?.has(row.decision) && given(row.node.drafts[row.choice.key])).map(row => row.decision));
-  const typedAnswers = withPavedAnswers(notes.length > 0
+  const typedAnswers = withStandardAnswers(notes.length > 0
     ? withNotes(withTypedAnswers(withOutside, preview), [
-      ...(previous.offPath ?? []).filter(note => !notes.some(added => added.decision === note.decision)), ...notes,
+      ...(previous.customNotes ?? []).filter(note => !notes.some(added => added.decision === note.decision)), ...notes,
     ])
     : withTypedAnswers(withOutside, preview), answeredReopened);
   const changed = Boolean(newBackground || newSpecies || newLineage) || languagesChanged || scoresTouched || preview.requests.length > 0
@@ -284,36 +277,27 @@ export function OriginStop({ blocked, open = [], onPendingChange, reopened, onSe
       !asked.some(decision => decision.kind !== "subclass" && decision.kind !== "hp" && decision.item.optionId === option.id && decision.choice?.key === choice.key));
     return <AcquirePlanList preview={part} stage={stage} originAnswered={answered} answers={state.answers} onAnswers={answers => update({ answers })} refused={refused.lines} disabled={command.locked} />;
   };
-  /** Each choice of an option that can leave the path: set aside, or (a feat) answered from outside its list. */
-  const offPathFor = (optionId: number | undefined) => {
-    const mine = offRows.filter(row => row.node.option.id === optionId);
+  /** Each feat choice of an option can be answered from outside its list; the way back is Reset to standard. */
+  const customFor = (optionId: number | undefined) => {
+    const mine = offRows.filter(row => row.node.option.id === optionId && (state.outside?.[row.decision] !== undefined || (catalog && row.choice.kind === "feat")));
     if (mine.length === 0) return null;
-    const clear = { picks: [], dirty: true };
     return (
-      <ul className={styles.offRows} aria-label="Leave a choice off the path">
-        {mine.map(({ decision, node, choice }) => {
+      <ul className={styles.offRows} aria-label="Custom choices">
+        {mine.map(({ decision, choice }) => {
           const outside = state.outside?.[decision];
-          const aside = state.aside?.[decision] !== undefined && !given(node.drafts[choice.key]);
           const without = <T,>(record: Record<string, T> | undefined) => Object.fromEntries(Object.entries(record ?? {}).filter(([key]) => key !== decision));
           return (
             <li key={decision} className={styles.offRow}>
               <span className={styles.offName}>{choice.label}</span>
-              <span className={styles.muted}>{outside ? `Outside the list: ${outside.name}` : aside ? "Set aside" : "Off the path"}</span>
-              {outside || aside ? (
-                <Button size="sm" variant="ghost" aria-label={`Back to the path for ${choice.label}`}
-                  onClick={() => update({ aside: without(state.aside), outside: without(state.outside) })}>Back to path</Button>
+              {outside ? (
+                <>
+                  <span className={styles.muted}>{`Outside the list: ${outside.name}`}</span>
+                  <Button size="sm" variant="ghost" aria-label={`Reset to standard for ${choice.label}`}
+                    onClick={() => update({ outside: without(state.outside) })}>Reset to standard</Button>
+                </>
               ) : (
-                <span className={styles.hatches} role="group" aria-label={`Off the path for ${choice.label}`}>
-                  <Button size="sm" variant="ghost" aria-label={`Set ${choice.label} aside`} disabled={command.locked}
-                    onClick={() => update({
-                      aside: { ...state.aside, [decision]: choice.label },
-                      answers: { ...state.answers, choices: { ...state.answers.choices, [node.id]: { ...state.answers.choices[node.id], [choice.key]: clear } } },
-                    })}>Set this rule aside</Button>
-                  {catalog && choice.kind === "feat" && (
-                    <Button size="sm" variant="ghost" aria-label={`Pick outside this list for ${choice.label}`} disabled={command.locked}
-                      onClick={() => setOutsidePick({ decision, label: choice.label })}>Pick outside this list</Button>
-                  )}
-                </span>
+                <Button size="sm" variant="ghost" aria-label={`Pick outside this list for ${choice.label}`} disabled={command.locked}
+                  onClick={() => setOutsidePick({ decision, label: choice.label })}>Pick outside this list</Button>
               )}
             </li>
           );
@@ -335,11 +319,7 @@ export function OriginStop({ blocked, open = [], onPendingChange, reopened, onSe
   };
   const choose = (kind: PickerKind, label: string) =>
     catalog && <Button size="sm" variant="secondary" onClick={() => openPicker(kind)}>{label}</Button>;
-  const skipButton = (decision: Decision, label: string, patch?: Partial<OriginState>) => (
-    <Button size="sm" variant="ghost" aria-label={`Skip ${label} for now`} onClick={() => skip(decision, patch)}>Skip for now</Button>
-  );
-  const stateOf = (answered: boolean, decision: Decision): DecisionState => answered ? "done" : state.skipped[decision] ? "skipped" : "open";
-  const unanswered = (decision: Decision) => state.skipped[decision] ? "Skipped for now" : "Not chosen yet";
+  const stateOf = (answered: boolean): DecisionState => answered ? "done" : "open";
 
   const backgroundShown = previous.background ?? newBackground;
   const lineageShown = previous.lineage || newLineage;
@@ -353,14 +333,14 @@ export function OriginStop({ blocked, open = [], onPendingChange, reopened, onSe
       filter={picker === "lineage" ? { kind: "lineage", parentId: species?.catalogId } : { kind: picker ?? "background" }}
       onClose={closePicker}
       onPick={option => {
-        if (picker === "background") answer("background", { background: catalogOrigin(option) });
-        else if (picker === "species") answer("species", { species: catalogOrigin(option), lineage: undefined, size: undefined });
+        if (picker === "background") update({ background: catalogOrigin(option) });
+        else if (picker === "species") update({ species: catalogOrigin(option), lineage: undefined, size: undefined });
         else update({ lineage: option.name });
         closePicker();
       }}
       onCustom={name => {
-        if (picker === "background") answer("background", { background: { name } });
-        else if (picker === "species") answer("species", { species: { name }, lineage: undefined, size: undefined });
+        if (picker === "background") update({ background: { name } });
+        else if (picker === "species") update({ species: { name }, lineage: undefined, size: undefined });
         else update({ lineage: name });
         closePicker();
       }}
@@ -371,8 +351,8 @@ export function OriginStop({ blocked, open = [], onPendingChange, reopened, onSe
   const decisions: StopDecision[] = [{
     key: "background",
     label: "Background",
-    state: stateOf(backgroundShown !== undefined, "background"),
-    answer: backgroundShown?.name ?? unanswered("background"),
+    state: stateOf(backgroundShown !== undefined),
+    answer: backgroundShown?.name ?? "Not chosen",
     actions: previous.background ? undefined : newBackground ? (
       <>
         {choose("background", "Change…")}
@@ -381,17 +361,16 @@ export function OriginStop({ blocked, open = [], onPendingChange, reopened, onSe
     ) : (
       <>
         {choose("background", "Choose…")}
-        {!state.skipped.background && skipButton("background", "background")}
       </>
     ),
     workspace: (
       <>
         {inWorkspace("background")}
-        {offPathFor(newBackground?.catalogId)}
+        {customFor(newBackground?.catalogId)}
         {plan(newBackground?.catalogId) ?? (picker !== "background" && (
           <p className={styles.muted}>
             {previous.background ? `${previous.background.name} is this character's background.`
-              : newBackground ? `${newBackground.name} adds nothing to choose.` : "Choose a background, or skip it for now."}
+              : newBackground ? `${newBackground.name} adds nothing to choose.` : "Choose a background; left blank, it stays open."}
           </p>
         ))}
       </>
@@ -399,8 +378,8 @@ export function OriginStop({ blocked, open = [], onPendingChange, reopened, onSe
   }, {
     key: "species",
     label: "Species",
-    state: stateOf(species !== undefined, "species"),
-    answer: species ? [species.name, lineageShown].filter(Boolean).join(" · ") : unanswered("species"),
+    state: stateOf(species !== undefined),
+    answer: species ? [species.name, lineageShown].filter(Boolean).join(" · ") : "Not chosen",
     actions: previous.species ? undefined : newSpecies ? (
       <>
         {choose("species", "Change…")}
@@ -409,13 +388,12 @@ export function OriginStop({ blocked, open = [], onPendingChange, reopened, onSe
     ) : (
       <>
         {choose("species", "Choose…")}
-        {!state.skipped.species && skipButton("species", "species")}
       </>
     ),
     workspace: (
       <>
         {inWorkspace("species")}
-        {!species && picker === null && <p className={styles.muted}>Choose a species, or skip it for now.</p>}
+        {!species && picker === null && <p className={styles.muted}>Choose a species; left blank, it stays open.</p>}
         {newSpecies && sizes.length > 1 && (
           <fieldset className={styles.inlineGroup}>
             <legend className={styles.subLabel}>Size</legend>
@@ -448,27 +426,25 @@ export function OriginStop({ blocked, open = [], onPendingChange, reopened, onSe
           </div>
         )}
         {plan(newSpecies?.catalogId)}
-        {offPathFor(newSpecies?.catalogId)}
+        {customFor(newSpecies?.catalogId)}
       </>
     ),
   }, {
     key: "languages",
     label: "Languages",
-    state: stateOf(shownLanguages.length > 0, "languages"),
-    answer: shownLanguages.length > 0 ? shownLanguages.join(", ") : unanswered("languages"),
-    actions: shownLanguages.length === 0 && !state.skipped.languages ? skipButton("languages", "languages") : undefined,
-    workspace: <TagInput label="Languages" items={shownLanguages} placeholder="Add language…" onChange={list => answer("languages", { languages: list })} />,
+    state: stateOf(shownLanguages.length > 0),
+    answer: shownLanguages.length > 0 ? shownLanguages.join(", ") : "Not chosen",
+    workspace: <TagInput label="Languages" items={shownLanguages} placeholder="Add language…" onChange={list => update({ languages: list })} />,
   }, {
     key: "scores",
     label: "Ability scores",
-    state: stateOf(scoresAnswered, "scores"),
-    answer: scoresAnswered ? ABILITY_KEYS.map(ability => `${ability.toUpperCase()} ${after[ability]}`).join(" · ") : unanswered("scores"),
-    actions: !scoresAnswered && !state.skipped.scores ? skipButton("scores", "ability scores", { scores: undefined }) : undefined,
+    state: stateOf(scoresAnswered),
+    answer: scoresAnswered ? ABILITY_KEYS.map(ability => `${ability.toUpperCase()} ${after[ability]}`).join(" · ") : "Not chosen",
     workspace: (
       <>
         <ScoresDecision
           draft={draft}
-          onDraft={scores => answer("scores", { scores })}
+          onDraft={scores => update({ scores })}
           increases={increases}
           increasesLabel="Increases"
           disabled={command.locked || heldWaiting}
@@ -505,7 +481,7 @@ export function OriginStop({ blocked, open = [], onPendingChange, reopened, onSe
       workspace: !node ? <p className={styles.muted} role="status">{preview.loading ? "Reading the Compendium…" : `${origin.name} is not available in this campaign.`}</p> : (
         <>
           {lines.some(decision => decision.choice) && plan(optionId, "level", lines)}
-          {offPathFor(optionId)}
+          {customFor(optionId)}
           {adds.map(({ decision, view }) => view?.state === "add" ? (
             <label key={decision.key} className={styles.choice}>
               <input
@@ -541,7 +517,7 @@ export function OriginStop({ blocked, open = [], onPendingChange, reopened, onSe
           <CommandNote command={command} />
         </>
       )}
-      hint={blocked ?? "Saved as one change. Open decisions stay on your list."}
+      hint={blocked ?? blankHint(decisions.filter(entry => entry.state === "open").length) ?? "Saved as one change. Open decisions stay on your list."}
       hintId={blockedId}
       actions={(
         <>
@@ -576,7 +552,6 @@ export function OriginStop({ blocked, open = [], onPendingChange, reopened, onSe
                   ...(option.level !== undefined ? { level: option.level } : {}), choices: [], paragraphs: catalogParagraphs(option),
                 },
               } },
-              aside: Object.fromEntries(Object.entries(state.aside ?? {}).filter(([key]) => key !== decision)),
             });
             setOutsidePick(null);
           }}

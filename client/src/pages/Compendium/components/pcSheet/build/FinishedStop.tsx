@@ -1,6 +1,6 @@
 import { useContext, useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { FiPlus } from "react-icons/fi";
-import type { PcBuild, PcBuildSave, PcFeature, PcFeatureId, PcLevelRecord, PcOffPathNote, PcOrigin } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcBuildSave, PcFeature, PcFeatureId, PcLevelRecord, PcOrigin } from "shared/DTO/pcSheets/types.js";
 import { isPcOriginKind, PC_KIND_CATEGORY } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
@@ -21,7 +21,7 @@ import { PcOptionPicker } from "../features/PcOptionPicker.js";
 import { useAcquirePreview } from "../features/useAcquirePreview.js";
 import { useCommand } from "../useCommand.js";
 import { BuildLayoutContext, StopShell, useDecisionFocus, type StopDecision } from "./BuildShell.js";
-import { withNotes, withPavedAnswers } from "./marks.js";
+import { withStandardAnswers } from "./marks.js";
 import { asiFeatId, decisionsOn, stopKey, type BuildStatus, type BuildStop, type OpenDecision } from "./buildStatus.js";
 import styles from "./FinishedStop.module.css";
 
@@ -34,8 +34,8 @@ type FinishedStopProps = {
   blocked?: string;
   onPendingChange?: (pending: boolean) => void;
   /**
-   * Decisions answered off the path whose paved chooser a mark's "Back to path" opened again (design §5).
-   * Their note stays until a paved answer is saved; clearing the answers closes them and changes nothing.
+   * Decisions answered outside the standard whose standard chooser a mark's "Reset to standard" opened again (design §5).
+   * Their note stays until a standard answer is saved; clearing the answers closes them and changes nothing.
    */
   reopened?: ReadonlySet<string>;
   onSettled?: () => void;
@@ -105,8 +105,6 @@ export function FinishedStop({ stop, status, blocked, onPendingChange, reopened,
   const [hp, setHp] = useState<{ method?: "average" | "manual"; value: string }>({ value: "" });
   // The decision key whose subclass chooser is open.
   const [picker, setPicker] = useState<string | null>(null);
-  // Open decisions set aside here, by key, with what the Off the path list will say (design §5).
-  const [aside, setAside] = useState<Record<string, string>>({});
   // The Ability Score Improvement lines (by decision key) answered with a feat taken at their level (work item 6).
   const [featsTaken, setFeatsTaken] = useState<Record<string, boolean>>({});
   const [refused, setRefused] = useState<{ lines: Record<string, string>; other: string[] }>({ lines: {}, other: [] });
@@ -156,14 +154,13 @@ export function FinishedStop({ stop, status, blocked, onPendingChange, reopened,
   const hpAnswered = hpOpen !== undefined && !bound && validRoll && (hp.method === "average" || hp.value.trim() !== "");
   const gained = hpAnswered && roll !== undefined ? Math.max(1, roll + con) : undefined;
 
-  // A reopened decision answered here is a paved answer: its note goes in the same save.
+  // A reopened decision answered here is a standard answer: its note goes in the same save.
   const answeredReopened = new Set<string>();
   // Read after the rows are built: answering a reopened decision is a change too.
-  const changed = () => preview.requests.length > 0 || chosenSubclasses.length > 0 || hpAnswered || answeredReopened.size > 0 || Object.keys(aside).length > 0
+  const changed = () => preview.requests.length > 0 || chosenSubclasses.length > 0 || hpAnswered || answeredReopened.size > 0
     || !sameJson(withTypedAnswers(next, preview), next);
   const reset = () => {
     onSettled?.();
-    setAside({});
     setFeatsTaken({});
     setAnswers(NO_ANSWERS);
     setSubclasses({});
@@ -179,12 +176,10 @@ export function FinishedStop({ stop, status, blocked, onPendingChange, reopened,
     const levels = hpAnswered && record && roll !== undefined
       ? previous.levels?.map(entry => entry.level === record.level ? { ...entry, hp: { method: hp.method === "average" ? "average" as const : "manual" as const, value: roll } } : entry)
       : undefined;
-    const setAsideNow = Object.entries(aside).map(([decision, label]): PcOffPathNote => ({ decision, kind: "ruleAside", label: `${label} set aside` }));
-    const settled = [...(next.offPath ?? []).filter(note => aside[note.decision] === undefined), ...setAsideNow];
     // A reopened decision answered here loses its note, and its outside feature, in the same save (design §5).
     const change: PcBuildSave = {
       expectedRevision: sheet.revisions.build,
-      build: { ...withPavedAnswers(withNotes(withTypedAnswers(next, preview), settled), answeredReopened), ...(levels ? { levels } : {}) },
+      build: { ...withStandardAnswers(withTypedAnswers(next, preview), answeredReopened), ...(levels ? { levels } : {}) },
       ...(gained !== undefined ? { entity: { hp: Math.min(PLAYER_CHARACTER_LIMITS.hp[1], sheet.entity.hp + gained) } } : {}),
       ...(preview.requests.length > 0 ? { acquire: preview.requests } : {}),
     };
@@ -269,18 +264,12 @@ export function FinishedStop({ stop, status, blocked, onPendingChange, reopened,
       workspace = <p className={styles.muted}>{view?.reason ?? "Waits for a choice."}</p>;
     }
     if (answered && reopened?.has(decision.key)) answeredReopened.add(decision.key);
-    const isAside = aside[decision.key] !== undefined && !answered;
     return {
       key: decision.key,
       label: decision.label,
-      state: answered ? "done" : isAside ? "skipped" : "open",
-      answer: answered ? "Answered" : isAside ? "Set aside" : "Open",
+      state: answered ? "done" : "open",
+      answer: answered ? "Answered" : "Not chosen",
       note: decision.source,
-      actions: answered || reopened?.has(decision.key) ? undefined : isAside ? (
-        <Button size="sm" variant="ghost" aria-label={`Back to the path for ${decision.label}`} onClick={() => setAside(({ [decision.key]: _gone, ...rest }) => rest)}>Back to path</Button>
-      ) : (
-        <Button size="sm" variant="ghost" aria-label={`Set ${decision.label} aside`} onClick={() => setAside(current => ({ ...current, [decision.key]: decision.label }))}>Set this rule aside</Button>
-      ),
       workspace,
     };
   };

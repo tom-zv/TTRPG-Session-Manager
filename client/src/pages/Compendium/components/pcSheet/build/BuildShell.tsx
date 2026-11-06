@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
-import { FiCheck, FiChevronRight, FiEdit2, FiSkipForward, FiSliders, FiZap } from "react-icons/fi";
+import { FiCheck, FiChevronRight, FiEdit2, FiSliders, FiZap } from "react-icons/fi";
 import type { PcSheetLayout } from "../usePcSheetLayout.js";
 import styles from "./BuildShell.module.css";
 
@@ -45,7 +45,7 @@ export function ModeBar({ effects, label }: { effects: StopEffect[]; label: stri
   );
 }
 
-export type DecisionState = "done" | "open" | "skipped" | "auto";
+export type DecisionState = "done" | "open" | "auto";
 
 /** One decision of a stop: a row with its answer and buttons; its chooser or editor is the decision's panel. */
 export type StopDecision = {
@@ -54,7 +54,7 @@ export type StopDecision = {
   state: DecisionState;
   answer?: ReactNode;
   note?: ReactNode;
-  /** The row's buttons (Choose…, Skip for now). */
+  /** The row's buttons (Choose…, Change…). */
   actions?: ReactNode;
   /** Drawn in the decision's panel while this decision is in focus (`workspace` is the code name). */
   workspace: ReactNode;
@@ -96,7 +96,6 @@ export function focusedDecision(decisions: StopDecision[], focus: DecisionFocus,
 const STATES: Record<DecisionState, { icon: ReactNode; word: string }> = {
   open: { icon: <FiEdit2 />, word: "To choose" },
   done: { icon: <FiCheck />, word: "Done" },
-  skipped: { icon: <FiSkipForward />, word: "Skipped" },
   auto: { icon: <FiZap />, word: "Automatic" },
 };
 

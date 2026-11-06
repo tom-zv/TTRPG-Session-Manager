@@ -1,12 +1,11 @@
 import { useState } from "react";
 import { screen, within } from "@testing-library/react";
-import { userEvent } from "@testing-library/user-event";
 import { beforeEach, expect, test } from "vitest";
 import type { PcAcquireRequest, PcBuild } from "shared/DTO/pcSheets/types.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { usePcSheetAdapter } from "../adapter.js";
 import { PcCatalogAdapterContext, usePcCatalogAdapter } from "../catalogAdapter.js";
-import { RUNE_IDS, runeguard, runeguardCatalog } from "../testSupport/acquireFixtures.js";
+import { RUNE_IDS, runeguardCatalog } from "../testSupport/acquireFixtures.js";
 import { createFakeCatalog } from "../testSupport/catalogFixtures.js";
 import { emptyCaster } from "../testSupport/fixtures.js";
 import { renderSheet } from "../testSupport/renderSheet.js";
@@ -77,22 +76,10 @@ test("adding a caster class lists its Hit Die, saves, rules, spell source, uses 
   }]);
 });
 
-test("Leave something out… turns the lines into a tick list; an unticked line keeps it open and its key out of the save", async () => {
-  const user = userEvent.setup();
+test("what a level adds reads as a plain list: nothing offers to leave a line out", async () => {
   const { requests } = renderPreview();
   const plan = within(await screen.findByRole("region", { name: "What Runeguard adds" }));
-  await user.click(plan.getByRole("button", { name: "Leave something out…" }));
-  expect(plan.getByRole("checkbox", { name: /Hit Die d12/ })).toBeDisabled();
-  await user.click(plan.getByRole("checkbox", { name: /Rune Charges/ }));
-  expect(plan.getByRole("checkbox", { name: /Rune Charges/ })).not.toBeChecked();
-  expect(requests()[0].keys).not.toContain(key("pool", "rune-charges"));
-  expect(requests()[0].keys).toContain(key("spellSource", "class"));
-  expect(runeguard.metadata.resources?.[0].key).toBe("rune-charges");
-  // While a line is left out the tick list cannot be folded away, so the unticked line stays in view.
-  expect(plan.queryByRole("button", { name: "Done" })).not.toBeInTheDocument();
-
-  await user.click(plan.getByRole("checkbox", { name: /Rune Charges/ }));
-  await user.click(plan.getByRole("button", { name: "Done" }));
+  expect(plan.queryByRole("button", { name: /Leave something out|Done/ })).not.toBeInTheDocument();
   expect(plan.queryByRole("checkbox")).not.toBeInTheDocument();
   expect(requests()[0].keys).toContain(key("pool", "rune-charges"));
 });

@@ -411,8 +411,8 @@ export function validatePcBuild(build: PcBuild): PcFieldIssue[] {
   if (build.levels?.some((record, index) => !classes.has(record.classId) || (index > 0 && record.level <= (build.levels?.[index - 1]?.level ?? 0)))) {
     issue("levels", "Level records must be sorted, one per level, and name a class of the build.");
   }
-  if (build.offPath && new Set(build.offPath.map(note => note.decision)).size !== build.offPath.length) {
-    issue("offPath", "Each decision has at most one note.");
+  if (build.customNotes && new Set(build.customNotes.map(note => note.decision)).size !== build.customNotes.length) {
+    issue("customNotes", "Each decision has at most one note.");
   }
   if (build.attunementLimit !== undefined && !isPcInteger(build.attunementLimit, 0, PC_LIMITS.combatBonus)) issue("attunementLimit", "Invalid attunement limit.");
   if (build.proficiencyOverride !== undefined && !isPcInteger(build.proficiencyOverride, 0, PC_LIMITS.proficiency)) {

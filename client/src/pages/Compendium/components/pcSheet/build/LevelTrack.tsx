@@ -50,7 +50,7 @@ export function LevelTrack({ stops, layout, open, originDone = false, locked, op
   locked?: LockedStop;
   /** Open decisions by stop. */
   openCounts?: Partial<Record<StopKey, number>>;
-  /** Decisions answered off the path on each stop (design §5), counted beside its open ones. */
+  /** Decisions answered outside the standard on each stop (design §5), counted beside its open ones. */
   offCounts?: Partial<Record<StopKey, number>>;
   onOpen?: (stop: OpenStop) => void;
 }) {
@@ -84,7 +84,7 @@ export function LevelTrack({ stops, layout, open, originDone = false, locked, op
                 {sub && <span id={subId} className={styles.sub}>{sub}</span>}
               </span>
               {count > 0 && <span id={countId} className={styles.count}>{count} open</span>}
-              {off > 0 && <span id={offId} className={`${styles.count} ${styles.offCount}`}>{off} off path</span>}
+              {off > 0 && <span id={offId} className={`${styles.count} ${styles.offCount}`}>{off} custom</span>}
             </>
           );
           return (

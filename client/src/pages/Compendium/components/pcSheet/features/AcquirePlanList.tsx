@@ -1,8 +1,6 @@
-import { useId, useState } from "react";
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcAcquireLine, PcBuild } from "shared/DTO/pcSheets/types.js";
 import { isPcOriginKind } from "shared/domain/encounters/dnd5e/pcAcquire.js";
-import { Button } from "src/components/Button/Button.js";
 import { heldOrigin, originChoicesAnswered } from "../build/buildStatus.js";
 import { CATALOG_KIND_LABELS } from "./buildChanges.js";
 import { ChoiceFields, type ChoiceDraft } from "./ChoiceFields.js";
@@ -110,8 +108,7 @@ function isQuiet({ node, lines, earlierChoices }: NodeView, stage: "acquire" | "
 /**
  * What acquiring options adds (design §6): one section per option and per feature it grants, its open
  * choices, and its lines grouped by kind. What is granted is taken, so the lines read as a plain list;
- * "Leave something out…" turns an option's lines into a tick list, which stays open while a line is
- * unticked or refused. A line that waits for a choice, or one the character holds, says so.
+ * it becomes a tick list only while a line is unticked or refused. A line that waits for a choice, or one the character holds, says so.
  */
 export function AcquirePlanList({
   preview, answers, onAnswers, refused = {}, disabled = false, showUnavailable = true, stage = "acquire", originAnswered,
@@ -158,17 +155,10 @@ function PlanNode({ view, answers, onAnswers, onChoices, refused, disabled }: {
   disabled: boolean;
 }) {
   const { node, lines, held, earlierLines, earlierChoices } = view;
-  const linesId = useId();
-  // Opened by the player; it stays open once they tick or untick something, until Done.
-  const [expanded, setExpanded] = useState(false);
-  const optional = lines.filter(line => line.state === "add");
-  // An unticked or refused line is always in view, so the tick list opens by itself for it.
-  const mustShow = optional.some(line => !line.ticked) || lines.some(line => refused[line.id] !== undefined);
-  const ticking = expanded || mustShow;
-  const tick = (line: AcquireLineView, ticked: boolean) => {
-    setExpanded(true);
+  // An unticked or refused line is always in view: the tick list opens by itself for it (nothing offers to untick).
+  const ticking = lines.some(line => line.state === "add" && !line.ticked) || lines.some(line => refused[line.id] !== undefined);
+  const tick = (line: AcquireLineView, ticked: boolean) =>
     onAnswers({ ...answers, ticks: { ...answers.ticks, [line.id]: ticked } });
-  };
   const lineProps = { onTick: tick, refused, disabled };
 
   return (
@@ -178,18 +168,6 @@ function PlanNode({ view, answers, onAnswers, onChoices, refused, disabled }: {
           {node.option.name}
           <span className={styles.kind}>{CATALOG_KIND_LABELS[node.option.kind]}</span>
         </h5>
-        {optional.length > 0 && !(ticking && mustShow) && (
-          <Button
-            size="sm"
-            variant="ghost"
-            className={styles.leaveOut}
-            aria-expanded={ticking}
-            aria-controls={linesId}
-            onClick={() => setExpanded(!expanded)}
-          >
-            {ticking ? "Done" : "Leave something out…"}
-          </Button>
-        )}
       </div>
       {node.choices.length > 0 && (
         <ChoiceFields definitions={node.choices} value={node.drafts} onChange={onChoices} errors={node.errors} />
@@ -200,7 +178,7 @@ function PlanNode({ view, answers, onAnswers, onChoices, refused, disabled }: {
           <ChoiceFields definitions={earlierChoices} value={node.drafts} onChange={onChoices} errors={node.errors} />
         </details>
       )}
-      <div id={linesId} className={styles.groups}>
+      <div className={styles.groups}>
         <PlanLines lines={lines} ticking={ticking} {...lineProps} />
       </div>
       {held.length > 0 && (

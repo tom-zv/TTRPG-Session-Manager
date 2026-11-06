@@ -243,7 +243,7 @@ describe('build and play revisions are independent', () => {
 });
 
 describe('level records, scores and grants', () => {
-  test('levels, origin scores and off-path notes read back equal, and lowering a class drops the records above it', async () => {
+  test('levels, origin scores and custom notes read back equal, and lowering a class drops the records above it', async () => {
     const { owner, read, saveBuild, allowLevels } = await setup();
     await allowLevels();
     const base = wizard((await read()).build);
@@ -251,15 +251,30 @@ describe('level records, scores and grants', () => {
       ...base,
       levels: [1, 2, 3].map(level => ({ level, classId: WIZARD, hp: { method: 'average' as const, value: 4 } })),
       originScores: { method: 'array', base: { str: 8, dex: 14, con: 13, int: 15, wis: 12, cha: 10 } },
-      offPath: [{ decision: 'origin:species', kind: 'typedValue', label: 'Species typed by hand' }],
+      customNotes: [{ decision: 'origin:species', kind: 'typedValue', label: 'Species typed by hand' }],
     };
     const saved = (await saveBuild(owner.token, { expectedRevision: 0, build: rich }).expect(200)).body as PcSheet;
-    expect(saved.build).toMatchObject({ levels: rich.levels, originScores: rich.originScores, offPath: rich.offPath });
-    expect((await read()).build).toMatchObject({ levels: rich.levels, originScores: rich.originScores, offPath: rich.offPath });
+    expect(saved.build).toMatchObject({ levels: rich.levels, originScores: rich.originScores, customNotes: rich.customNotes });
+    expect((await read()).build).toMatchObject({ levels: rich.levels, originScores: rich.originScores, customNotes: rich.customNotes });
 
     const lowered = (await saveBuild(owner.token, { expectedRevision: saved.revisions.build, build: wizard(saved.build, 2) }).expect(200)).body as PcSheet;
     expect(lowered.build.levels?.map(entry => entry.level)).toEqual([1, 2]);
     expect(lowered.build.originScores).toEqual(rich.originScores);
+  });
+
+  test('a stored build holding the legacy `offPath` key is read as `customNotes` and saves under the new key', async () => {
+    const { owner, read, saveBuild, id, allowLevels } = await setup();
+    await allowLevels();
+    const note = { decision: 'origin:species', kind: 'typedValue', label: 'Species typed by hand' };
+    const first = (await saveBuild(owner.token, { expectedRevision: 0, build: wizard((await read()).build) }).expect(200)).body as PcSheet;
+    await dnd5ePool.execute("UPDATE dnd5e.pc_sheets SET build = JSON_SET(build, '$.offPath', CAST(? AS JSON)) WHERE entity_id = ?", [JSON.stringify([note]), id]);
+    const seen = await read();
+    expect(seen.build.customNotes).toEqual([note]);
+    expect(seen.build).not.toHaveProperty('offPath');
+    const saved = (await saveBuild(owner.token, { expectedRevision: first.revisions.build, build: seen.build }).expect(200)).body as PcSheet;
+    expect(saved.build.customNotes).toEqual([note]);
+    expect(saved.build).not.toHaveProperty('offPath');
+    expect(await storedBuild(id)).not.toHaveProperty('offPath');
   });
 
   test('a GM grants a level without touching the build revision; the controlling player is refused and has no such capability', async () => {

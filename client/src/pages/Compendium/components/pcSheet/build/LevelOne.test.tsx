@@ -149,7 +149,7 @@ describe("a typed class at Level 1", () => {
     await user.click(stop.getByRole("button", { name: "Choose a class…" }));
     const picker = within(await stop.findByRole("region", { name: "Choose a class" }));
     await user.type(picker.getByRole("combobox", { name: "Search options" }), "Homebrew Knight");
-    await user.click(within(picker.getByRole("region", { name: "Off the path" })).getByRole("button", { name: "Custom: “Homebrew Knight”" }));
+    await user.click(within(picker.getByRole("region", { name: "Custom" })).getByRole("button", { name: "Custom: “Homebrew Knight”" }));
 
     await focusOn(user, stop, "Hit points");
     expect(stop.getByRole("radio", { name: "Class maximum" })).toBeChecked();

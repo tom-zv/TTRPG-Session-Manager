@@ -141,7 +141,7 @@
   }
 }
 
-/* The choices of a new or held origin that can leave the path: name, state, then the two ways off. */
+/* The choices of a new or held origin that can leave the standard: name, state, then the two ways off. */
 .offRows {
   display: grid;
   gap: var(--spacing-xs);
@@ -159,12 +159,6 @@
 
 .offName {
   font-weight: var(--fw-semibold);
-}
-
-.hatches {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: var(--spacing-xs);
 }
 
 @media (pointer: coarse) {

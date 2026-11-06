@@ -16,31 +16,31 @@ import { useAcquirePreview } from "../features/useAcquirePreview.js";
 import { useCommand } from "../useCommand.js";
 import { heldItems, type BuildStatus, type StopKey } from "./buildStatus.js";
 import { placingAt } from "./FinishedStop.js";
-import { withoutNote, type CustomPart, type OffPathMark } from "./marks.js";
-import styles from "./OffPath.module.css";
+import { withoutNote, type CustomPart, type CustomMark } from "./marks.js";
+import styles from "./CustomChoices.module.css";
 
-const KIND_WORDS: Record<OffPathMark["kind"], string> = {
-  custom: "Typed", outsideList: "Outside the list", ruleAside: "Set aside", typedValue: "Typed value", counter: "Counter of your own", moved: "The path moved",
+const KIND_WORDS: Record<CustomMark["kind"], string> = {
+  custom: "Typed", outsideList: "Outside the list", ruleAside: "Left out", typedValue: "Typed value", counter: "Counter of your own", moved: "Changed in the Compendium",
 };
 
-type OffPathListProps = {
+type CustomChoicesListProps = {
   status: Pick<BuildStatus, "marks">;
   /** Shows the stop that holds a mark's decision. */
   onShow: (stop: StopKey) => void;
-  /** Shows the stop with the decision's paved chooser again (nothing changes until a paved answer is saved). */
+  /** Shows the stop with the decision's standard chooser again (nothing changes until a standard answer is saved). */
   onReopen: (decision: string, stop: StopKey) => void;
   /** Why saving waits (another draft holds the build). */
   blocked?: string;
 };
 
 /**
- * Everything the build decided away from the paved path, in one place with its kind (design §5, D14):
+ * Everything the build decided away from the standard, in one place with its kind (design §5, D14):
  * typed origins, set-aside rules, answers from outside a list, typed hit points, counters made manual,
- * and entries the Compendium changed. Each has "Back to path". Open decisions are never listed here.
+ * and entries the Compendium changed. Each has "Reset to standard". Open decisions are never listed here.
  */
-export function OffPathList({ status, onShow, onReopen, blocked }: OffPathListProps) {
+export function CustomChoicesList({ status, onShow, onReopen, blocked }: CustomChoicesListProps) {
   const headingId = useId();
-  const [asking, setAsking] = useState<OffPathMark>();
+  const [asking, setAsking] = useState<CustomMark>();
   const rootRef = useRef<HTMLElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   if (status.marks.length === 0) return null;
@@ -55,7 +55,7 @@ export function OffPathList({ status, onShow, onReopen, blocked }: OffPathListPr
   };
   return (
     <section aria-labelledby={headingId} ref={rootRef}>
-      <h3 id={headingId} ref={headingRef} tabIndex={-1} className="visually-hidden">Off the path</h3>
+      <h3 id={headingId} ref={headingRef} tabIndex={-1} className="visually-hidden">Custom choices</h3>
       <ul className={styles.list}>
         {status.marks.map(mark => (
           <li key={`${mark.kind}:${mark.decision}`} className={styles.mark} data-mark={mark.decision}>
@@ -95,23 +95,23 @@ function MarkDialog({ title, message, confirmLabel, onConfirm, onCancel }: {
 }
 
 function BackButton({ mark, blocked, onAsk, onReopen, onShow }: {
-  mark: OffPathMark; blocked?: string; onAsk: () => void; onReopen: OffPathListProps["onReopen"]; onShow: OffPathListProps["onShow"];
+  mark: CustomMark; blocked?: string; onAsk: () => void; onReopen: CustomChoicesListProps["onReopen"]; onShow: CustomChoicesListProps["onShow"];
 }) {
   const { back } = mark;
-  const label = `${back.kind === "link" ? "Link to a Compendium entry" : back.kind === "derive" ? "Derive" : back.kind === "follow" ? "Follow the class again" : "Back to path"} for ${mark.label}`;
+  const label = `${back.kind === "link" ? "Link to a Compendium entry" : back.kind === "derive" ? "Derive" : back.kind === "follow" ? "Follow the class again" : "Reset to standard"} for ${mark.label}`;
   if (back.kind === "rewalk") return null;
   if (back.kind === "review") {
     return <Button size="sm" variant="secondary" aria-label={label} onClick={() => onShow(mark.stop)}>Review update</Button>;
   }
   if (back.kind === "reopen") {
-    return <Button size="sm" variant="secondary" aria-label={label} disabled={blocked !== undefined} onClick={() => onReopen(mark.decision, mark.stop)}>Back to path</Button>;
+    return <Button size="sm" variant="secondary" aria-label={label} disabled={blocked !== undefined} onClick={() => onReopen(mark.decision, mark.stop)}>Reset to standard</Button>;
   }
-  const words = back.kind === "link" ? "Link to a Compendium entry…" : back.kind === "derive" ? "Derive" : back.kind === "follow" ? "Follow the class again" : "Back to path";
+  const words = back.kind === "link" ? "Link to a Compendium entry…" : back.kind === "derive" ? "Derive" : back.kind === "follow" ? "Follow the class again" : "Reset to standard";
   return <Button size="sm" variant="secondary" aria-label={label} disabled={blocked !== undefined} onClick={onAsk}>{words}</Button>;
 }
 
 /** The question behind a way back that saves: what it will do, then Confirm (or Cancel, which sends nothing). */
-function BackToPath({ mark, onClose }: { mark: OffPathMark; onClose: () => void }) {
+function BackToPath({ mark, onClose }: { mark: CustomMark; onClose: () => void }) {
   const { back } = mark;
   if (back.kind === "link") return <LinkToCompendium part={back.part} classId={back.classId} onClose={onClose} />;
   if (back.kind === "derive") return <DeriveHitPoints mark={mark} total={back.total} onClose={onClose} />;
@@ -130,14 +130,14 @@ function useMarkSave(onClose: () => void) {
     const invalid = decoded.ok ? validatePcBuild(change.build).map(issue => issue.message) : decoded.issues.map(issue => issue.message);
     setIssues(invalid);
     if (invalid.length > 0 || !decoded.ok) return undefined;
-    const outcome = await command.submit(() => through.saveBuild(decoded.value), { describe: () => "Back on the path." });
+    const outcome = await command.submit(() => through.saveBuild(decoded.value), { describe: () => "Reset to standard." });
     if (outcome?.kind === "ok") onClose();
     return outcome;
   };
   return { adapter, command, issues, save };
 }
 
-function DeriveHitPoints({ mark, total, onClose }: { mark: OffPathMark; total: number; onClose: () => void }) {
+function DeriveHitPoints({ mark, total, onClose }: { mark: CustomMark; total: number; onClose: () => void }) {
   const { adapter, command, issues, save } = useMarkSave(onClose);
   const { sheet } = adapter;
   const maximum = Math.min(PLAYER_CHARACTER_LIMITS.hp[1], Math.max(PLAYER_CHARACTER_LIMITS.hp[0], total));
@@ -158,13 +158,13 @@ function DeriveHitPoints({ mark, total, onClose }: { mark: OffPathMark; total: n
   );
 }
 
-/** Back to path for a set-aside choice: the note goes in one save, and the choice is open on its stop again. */
-function DropNote({ mark, onClose }: { mark: OffPathMark; onClose: () => void }) {
+/** Reset to standard for a set-aside choice: the note goes in one save, and the choice is open on its stop again. */
+function DropNote({ mark, onClose }: { mark: CustomMark; onClose: () => void }) {
   const { adapter, command, issues, save } = useMarkSave(onClose);
   const { sheet } = adapter;
   return (
     <MarkDialog
-      title="Back to the path"
+      title="Reset to standard"
       message={(
         <>
           {mark.label}: the rule applies again, and the choice is open on its stop.
@@ -194,8 +194,8 @@ function useLineRequest(decision: string) {
   return { request, loading: preview.loading, label: node?.lines.find(view => view.line.key === lineKey)?.line.label };
 }
 
-/** Back to path for a set-aside line, or a class counter made manual: acquire the line, drop the note (or the manual counter). */
-function AcquireAgain({ mark, follow, onClose }: { mark: OffPathMark; follow: boolean; onClose: () => void }) {
+/** Reset to standard for a set-aside line, or a class counter made manual: acquire the line, drop the note (or the manual counter). */
+function AcquireAgain({ mark, follow, onClose }: { mark: CustomMark; follow: boolean; onClose: () => void }) {
   const { adapter, command, issues, save } = useMarkSave(onClose);
   const { sheet } = adapter;
   const found = useLineRequest(mark.decision);
@@ -209,7 +209,7 @@ function AcquireAgain({ mark, follow, onClose }: { mark: OffPathMark; follow: bo
   const gone = found.request === undefined && !found.loading;
   return (
     <MarkDialog
-      title={follow ? "Follow the class again" : "Back to the path"}
+      title={follow ? "Follow the class again" : "Reset to standard"}
       message={(
         <div className={styles.dialogBody}>
           <p>{gone ? `${label} can no longer be added from the Compendium.` : `${label} is added${level ? ` at level ${level[1]}` : ""}, and it is no longer set aside.`}</p>
@@ -229,7 +229,7 @@ function AcquireAgain({ mark, follow, onClose }: { mark: OffPathMark; follow: bo
 }
 
 /**
- * Back to path for a typed class, subclass, species or background (J4 case 3): pick the Compendium entry,
+ * Reset to standard for a typed class, subclass, species or background (J4 case 3): pick the Compendium entry,
  * then see what the plan would add against what the character holds. A line named like a feature the
  * player typed starts unticked (the preview's own rule), so nothing is held twice.
  */

@@ -326,12 +326,12 @@ export interface PcOriginScores {
   base: Record<PcAbility, number>;
 }
 
-/** A decision answered off the paved path, kept because it cannot be recomputed. */
-export interface PcOffPathNote {
+/** A decision answered outside the standard, kept because it cannot be recomputed. */
+export interface PcCustomNote {
   /** A decision key (`level:3:subclass`, `origin:species`, `hp`, ...). */
   decision: string;
   kind: "outsideList" | "ruleAside" | "typedValue";
-  /** What the player sees in the Off the path list, written when the note is made. */
+  /** What the player sees in the Custom choices list, written when the note is made. */
   label: string;
 }
 
@@ -373,7 +373,7 @@ export interface PcBuild {
    */
   levels?: PcLevelRecord[];
   originScores?: PcOriginScores;
-  offPath?: PcOffPathNote[];
+  customNotes?: PcCustomNote[];
 }
 
 export interface PcCondition {

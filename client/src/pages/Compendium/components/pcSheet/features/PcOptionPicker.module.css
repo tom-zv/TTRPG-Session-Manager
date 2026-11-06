@@ -176,8 +176,8 @@
   gap: var(--spacing-xs) var(--spacing-sm);
 }
 
-/* "Off the path" (design §5): the last item of the list, kept in view while the list scrolls. */
-.offPath {
+/* The "Custom" foot: the last item of the list, kept in view while the list scrolls. */
+.customFoot {
   position: sticky;
   bottom: 0;
   z-index: 1;
@@ -187,13 +187,6 @@
   padding: var(--spacing-xs) var(--spacing-sm) var(--spacing-sm);
   border-top: 1px solid var(--border-subtle);
   background: var(--bg-secondary);
-}
-
-.offPathHeading {
-  margin: 0;
-  color: var(--text-secondary);
-  font-size: var(--fs-xs);
-  font-weight: 600;
 }
 
 /* The detail: a recessed tile whose head (Back, Select) stays in view while its text scrolls. */

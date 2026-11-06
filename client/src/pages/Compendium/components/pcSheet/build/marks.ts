@@ -1,22 +1,22 @@
-import type { PcBuild, PcCatalogState, PcClassId, PcFeature, PcFeatureId, PcOffPathNote, PcOrigin, PcOriginRef } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcCatalogState, PcClassId, PcFeature, PcFeatureId, PcCustomNote, PcOrigin, PcOriginRef } from "shared/DTO/pcSheets/types.js";
 import { pcTotalLevel, recordedHitPoints } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { removeFeature } from "../features/buildChanges.js";
 import type { StopKey } from "./buildStatus.js";
 
 /**
- * Off-path marks (design §5, D14): what a stop decided away from the paved path. Some are stored notes
- * (`build.offPath`), some are derived from the build; open decisions are never marks (§8, 4).
+ * Custom marks (design §5, D14): what a stop decided away from the standard. Some are stored notes
+ * (`build.customNotes`), some are derived from the build; open decisions are never marks (§8, 4).
  */
 
 /** The part of a build a custom entry stands for. */
 export type CustomPart = "class" | "subclass" | "species" | "background";
 
-/** What "Back to path" does for a mark (design §5). */
+/** What "Reset to standard" does for a mark (design §5). */
 export type MarkBack =
   /** Pick a Compendium entry for the typed one (the picker of that kind). */
   | { kind: "link"; part: CustomPart; classId?: PcClassId }
-  /** Open the paved chooser of the decision again, without changing anything until a paved answer is given. */
+  /** Open the standard chooser of the decision again, without changing anything until a standard answer is given. */
   | { kind: "reopen" }
   /** Acquire the set-aside plan line and remove the note, in one save. */
   | { kind: "clear" }
@@ -31,11 +31,11 @@ export type MarkBack =
   /** Review the changed entry (the catalog drift flow). */
   | { kind: "review"; ref: PcOriginRef };
 
-export type OffPathMark = {
+export type CustomMark = {
   /** The decision key (design §3.8), or the origin it concerns for a derived mark. */
   decision: string;
   kind: "custom" | "outsideList" | "ruleAside" | "typedValue" | "counter" | "moved";
-  /** What the Off the path list says. */
+  /** What the Custom choices list says. */
   label: string;
   /** The stop that holds the decision. */
   stop: StopKey;
@@ -82,16 +82,16 @@ const kindWord: Record<CustomPart, string> = { class: "class", subclass: "subcla
 const stateWord = (state: PcCatalogState) => state === "removed" ? "was removed from the Compendium" : "changed in the Compendium";
 
 /**
- * The marks of a build, in the order the Off the path list shows them: typed origins, stored notes,
+ * The marks of a build, in the order the Custom choices list shows them: typed origins, stored notes,
  * counters made manual, changed entries. A note whose decision no longer exists is left out (the next
  * save from Build drops it).
  */
-export function offPathMarks(source: MarkSource, context: MarkContext): OffPathMark[] {
+export function customMarks(source: MarkSource, context: MarkContext): CustomMark[] {
   const { build } = source;
   const total = pcTotalLevel(build);
   const records = (build.levels ?? []).filter(record => record.level >= 1 && record.level <= total);
   const held = new Set(records.map(record => record.level));
-  const marks: OffPathMark[] = [];
+  const marks: CustomMark[] = [];
 
   /** The stop where a class reaches the given class level. */
   const atClassLevel = (classId: PcClassId, level: number): StopKey => {
@@ -126,7 +126,7 @@ export function offPathMarks(source: MarkSource, context: MarkContext): OffPathM
     });
   }
 
-  for (const note of build.offPath ?? []) {
+  for (const note of build.customNotes ?? []) {
     const stop = stopOfDecision(note.decision, held, build);
     if (stop === undefined) continue;
     marks.push({ decision: note.decision, kind: note.kind, label: note.label, stop, back: backOf(note, source, context.feats?.has(note.decision) ?? false) });
@@ -147,12 +147,12 @@ export function offPathMarks(source: MarkSource, context: MarkContext): OffPathM
         : build.classes.find(entry => entry.id === classId)?.subclass?.name;
     if (name === undefined) continue;
     const stop = classId === undefined ? "origin" : atClassLevel(classId, ref.startsWith("class:") ? 1 : build.classes.find(entry => entry.id === classId)?.level ?? 1);
-    marks.push({ decision: ref, kind: "moved", stop, label: `${name}: the path moved (${stateWord(state)})`, back: { kind: "review", ref } });
+    marks.push({ decision: ref, kind: "moved", stop, label: `${name}: changed in the Compendium (${stateWord(state)})`, back: { kind: "review", ref } });
   }
   return marks;
 }
 
-function backOf(note: PcOffPathNote, source: MarkSource, feat: boolean): MarkBack {
+function backOf(note: PcCustomNote, source: MarkSource, feat: boolean): MarkBack {
   if (note.kind === "typedValue") {
     const sum = source.conModifier === undefined ? undefined : recordedHitPoints(source.build, source.conModifier);
     return sum === undefined ? { kind: "rewalk" } : { kind: "derive", total: sum };
@@ -166,7 +166,7 @@ const OUTSIDE_PREFIX = "feature-outside-";
 
 /**
  * The id of the feature an option picked outside a choice's list becomes (design §5). It is named after the
- * choice's decision key, so the `outsideList` note finds its feature without a field of its own: a paved
+ * choice's decision key, so the `outsideList` note finds its feature without a field of its own: a standard
  * answer removes it, and no choice counts it as an answer. A key too long for an id is hashed.
  */
 export function outsideFeatureId(decision: string): PcFeatureId {
@@ -180,40 +180,40 @@ export function outsideFeatureId(decision: string): PcFeatureId {
 export const isOutsideFeature = (feature: Pick<PcFeature, "id">) => feature.id.startsWith(OUTSIDE_PREFIX);
 
 /**
- * The save that takes the paved answers to these decisions: their notes go, and so does each feature an
- * outside pick made for them (the paved answer replaces the off-road one). A feature that cannot be
+ * The save that takes the standard answers to these decisions: their notes go, and so does each feature an
+ * outside pick made for them (the standard answer replaces the outside one). A feature that cannot be
  * identified (picked before features were named after their decision) stays.
  */
-export function withPavedAnswers(build: PcBuild, decisions: ReadonlySet<string>): PcBuild {
+export function withStandardAnswers(build: PcBuild, decisions: ReadonlySet<string>): PcBuild {
   if (decisions.size === 0) return build;
-  const kept = withNotes(build, (build.offPath ?? []).filter(note => !decisions.has(note.decision)));
+  const kept = withNotes(build, (build.customNotes ?? []).filter(note => !decisions.has(note.decision)));
   return [...decisions].reduce((result, decision) => removeFeature(result, outsideFeatureId(decision)), kept);
 }
 
 /** The build with one decision's note removed (the way back for a set-aside or an outside-the-list answer). */
 export function withoutNote(build: PcBuild, decision: string): PcBuild {
-  return withNotes(build, (build.offPath ?? []).filter(note => note.decision !== decision));
+  return withNotes(build, (build.customNotes ?? []).filter(note => note.decision !== decision));
 }
 
 /** The build with exactly these notes: none leaves the key out, as a build that never had one. */
-export function withNotes(build: PcBuild, notes: readonly PcOffPathNote[]): PcBuild {
+export function withNotes(build: PcBuild, notes: readonly PcCustomNote[]): PcBuild {
   const others: PcBuild = { ...build };
-  delete others.offPath;
-  return notes.length > 0 ? { ...others, offPath: [...notes] } : others;
+  delete others.customNotes;
+  return notes.length > 0 ? { ...others, customNotes: [...notes] } : others;
 }
 
 /** The build with a note stored for its decision, replacing the one it had. */
-export function withNote(build: PcBuild, note: PcOffPathNote): PcBuild {
-  const rest = (build.offPath ?? []).filter(entry => entry.decision !== note.decision);
-  return { ...build, offPath: [...rest, { ...note, label: note.label.slice(0, 200) }] };
+export function withNote(build: PcBuild, note: PcCustomNote): PcBuild {
+  const rest = (build.customNotes ?? []).filter(entry => entry.decision !== note.decision);
+  return { ...build, customNotes: [...rest, { ...note, label: note.label.slice(0, 200) }] };
 }
 
 /**
  * The notes that still describe a decision of this build. A note for a level that was removed is
  * dropped, so the next save from Build does not keep it.
  */
-export function liveNotes(build: PcBuild): PcOffPathNote[] {
+export function liveNotes(build: PcBuild): PcCustomNote[] {
   const total = pcTotalLevel(build);
   const held = new Set((build.levels ?? []).filter(record => record.level >= 1 && record.level <= total).map(record => record.level));
-  return (build.offPath ?? []).filter(note => stopOfDecision(note.decision, held, build) !== undefined);
+  return (build.customNotes ?? []).filter(note => stopOfDecision(note.decision, held, build) !== undefined);
 }

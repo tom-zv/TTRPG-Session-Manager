@@ -1,4 +1,4 @@
-/* The Off the path list in the rail (design §5, the mock's "Off the path" scene): each mark with its way back. */
+/* The Custom choices list in the rail (design §5, the mock's "Custom choices" scene): each mark with its way back. */
 .list {
   display: grid;
   gap: var(--spacing-xs);

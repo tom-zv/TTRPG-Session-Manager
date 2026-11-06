@@ -16,7 +16,7 @@ const atLevel = (level: number, patch: Partial<PcBuild> = {}): PcBuild =>
 describe("which level a character may take", () => {
   test("a milestone character without a grant has nothing available", () => {
     const status = buildStatus(build, play());
-    expect(status).toMatchObject({ total: 3, available: false, open: 0, offPath: 0 });
+    expect(status).toMatchObject({ total: 3, available: false, open: 0, custom: 0 });
     expect(status.nextLevel).toBeUndefined();
     expect(status.stops.map(stop => stop.kind)).toEqual(["untracked"]);
   });

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { PcBuild, PcClassId } from "shared/DTO/pcSheets/types.js";
 import { RUNE_IDS, runeguardTamsin } from "../testSupport/acquireFixtures.js";
-import { liveNotes, offPathMarks, withNote, withoutNote } from "./marks.js";
+import { liveNotes, customMarks, withNote, withoutNote } from "./marks.js";
 
 const base = runeguardTamsin.build;
 const classId = base.classes[0].id;
@@ -11,8 +11,8 @@ const recorded = (patch: Partial<PcBuild> = {}): PcBuild => ({
   ...patch,
 });
 const classLevels = { "level:1": 1, "level:2": 2, "level:3": 3 } as const;
-const marks = (build: PcBuild, extra: Partial<Parameters<typeof offPathMarks>[0]> = {}) =>
-  offPathMarks({ build, conModifier: 1, ...extra }, { classLevels });
+const marks = (build: PcBuild, extra: Partial<Parameters<typeof customMarks>[0]> = {}) =>
+  customMarks({ build, conModifier: 1, ...extra }, { classLevels });
 
 describe("what is a mark", () => {
   test("a catalog build has none, and an open decision is never one", () => {
@@ -32,7 +32,7 @@ describe("what is a mark", () => {
   });
 
   test("a ruleAside note is a mark that clears, an outsideList note one that reopens the chooser", () => {
-    const build = recorded({ offPath: [
+    const build = recorded({ customNotes: [
       { decision: "level:3:line:x", kind: "ruleAside", label: "Rune Ward" },
       { decision: "level:2:line:y", kind: "outsideList", label: "Feat: Lucky" },
     ] });
@@ -42,35 +42,35 @@ describe("what is a mark", () => {
   });
 
   test("a note whose level is no longer held is not shown and is dropped by liveNotes", () => {
-    const build = recorded({ offPath: [{ decision: "level:5:line:z", kind: "ruleAside", label: "Gone" }] });
+    const build = recorded({ customNotes: [{ decision: "level:5:line:z", kind: "ruleAside", label: "Gone" }] });
     expect(marks(build)).toEqual([]);
     expect(liveNotes(build)).toEqual([]);
   });
 
   test("typed hit points derive only when every level has recorded hit points", () => {
     const note = { decision: "hp", kind: "typedValue" as const, label: "Maximum HP typed" };
-    expect(marks(recorded({ offPath: [note] }))[0].back).toEqual({ kind: "derive", total: 21 });
-    const missing = recorded({ offPath: [note], levels: [{ level: 1, classId }, { level: 2, classId }, { level: 3, classId }] });
+    expect(marks(recorded({ customNotes: [note] }))[0].back).toEqual({ kind: "derive", total: 21 });
+    const missing = recorded({ customNotes: [note], levels: [{ level: 1, classId }, { level: 2, classId }, { level: 3, classId }] });
     expect(marks(missing)[0].back).toEqual({ kind: "rewalk" });
   });
 
-  test("changed or removed catalog state is the path moved, with a way to review it", () => {
+  test("changed or removed catalog state is changed in the Compendium, with a way to review it", () => {
     const states = { [`class:${classId}`]: "changed", species: "current" } as const;
     expect(marks(recorded(), { catalogStates: states })).toMatchObject([{ kind: "moved", stop: "level:1", back: { kind: "review" } }]);
   });
 
   test("a counter the build holds by hand while the class plan gives one is a mark", () => {
     const detached = [{ key: "level:3:line:pool", stop: "level:3" as const, label: "Rune Charges" }];
-    expect(offPathMarks({ build: recorded() }, { classLevels, detached })).toMatchObject([{ kind: "counter", back: { kind: "follow" } }]);
+    expect(customMarks({ build: recorded() }, { classLevels, detached })).toMatchObject([{ kind: "counter", back: { kind: "follow" } }]);
   });
 });
 
 describe("notes", () => {
-  test("a note replaces the one for its decision and removing it leaves the build without offPath", () => {
+  test("a note replaces the one for its decision and removing it leaves the build without customNotes", () => {
     const once = withNote(recorded(), { decision: "hp", kind: "typedValue", label: "a" });
     const twice = withNote(once, { decision: "hp", kind: "typedValue", label: "b" });
-    expect(twice.offPath).toEqual([{ decision: "hp", kind: "typedValue", label: "b" }]);
-    expect(withoutNote(twice, "hp").offPath).toBeUndefined();
+    expect(twice.customNotes).toEqual([{ decision: "hp", kind: "typedValue", label: "b" }]);
+    expect(withoutNote(twice, "hp").customNotes).toBeUndefined();
     expect(RUNE_IDS.classId as PcClassId).toBe(classId);
   });
 });

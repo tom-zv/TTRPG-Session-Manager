@@ -43,47 +43,41 @@ async function openStop(user: User, level = 4) {
 const runicSurgeKey = `${RUNE_IDS.runeguard}:feature:${RUNE_IDS.runicSurge}`;
 
 describe("a rule set aside at a stop", () => {
-  test("unticking what a level gives and confirming saves without its key and with one ruleAside note", async () => {
+  /** Tamsin with levels 1–4 recorded and a stored `ruleAside` note on Level 4's Runic Surge line (nothing writes one any more). */
+  const leftOutSurge = () => {
+    const { build } = runeguardTamsin;
+    const base = reprojectSheet(runeguardTamsin, {
+      entity: { ...runeguardTamsin.entity, templateId: ++nextId },
+      build: {
+        ...build,
+        classes: [{ ...build.classes[0], level: 4 }],
+        levels: [1, 2, 3, 4].map(level => ({ level, classId: RUNE_IDS.classId, hp: { method: "average" as const, value: 6 } })),
+      },
+    });
+    return reprojectSheet(base, { build: { ...base.build, customNotes: [{ decision: `level:4:line:${runicSurgeKey}`, kind: "ruleAside" as const, label: "Runic Surge set aside" }] } });
+  };
+
+  test("O2: a stored ruleAside note still lists as Left out and counts custom, not open; Reset to standard adds the line and drops the note; cancelling sends nothing", async () => {
     const user = userEvent.setup();
-    const { recorder } = renderBuild();
-    const stop = await openStop(user);
+    const { recorder } = renderBuild(leftOutSurge());
+    await user.click(await screen.findByRole("button", { name: /custom/ }));
 
-    await user.click(stop.getByRole("button", { name: "Leave something out…" }));
-    await user.click(stop.getByRole("checkbox", { name: /Runic Surge/ }));
-    await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
-    await waitFor(() => expect(recorder.saves).toHaveLength(1));
-
-    const [save] = recorder.saves;
-    expect(save.acquire?.flatMap(request => request.keys) ?? []).not.toContain(runicSurgeKey);
-    expect(save.build.offPath).toEqual([{ decision: `level:4:line:${runicSurgeKey}`, kind: "ruleAside", label: expect.stringContaining("Runic Surge") }]);
-  });
-
-  test("the stop then shows 1 off path and 0 open, and Back to path adds the line and drops the note; cancelling sends nothing", async () => {
-    const user = userEvent.setup();
-    const { recorder } = renderBuild();
-    const stop = await openStop(user);
-    await user.click(stop.getByRole("button", { name: "Leave something out…" }));
-    await user.click(stop.getByRole("checkbox", { name: /Runic Surge/ }));
-    await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
-    await waitFor(() => expect(recorder.saves).toHaveLength(1));
-
-    const list = await screen.findByRole("region", { name: "Off the path" });
+    const list = await screen.findByRole("region", { name: "Custom choices" });
     expect(within(list).getByText(/Runic Surge set aside/)).toBeVisible();
-    // The header chip and the stop on the track both count it.
-    expect(screen.getAllByText("1 off path")).toHaveLength(2);
+    expect(within(list).getByText("Left out")).toBeVisible();
     expect(screen.queryByText(/\d+ open/)).not.toBeInTheDocument();
 
-    await user.click(within(list).getByRole("button", { name: /^Back to path for/ }));
-    const question = within(await screen.findByRole("dialog", { name: "Back to the path" }));
+    await user.click(within(list).getByRole("button", { name: /^Reset to standard for/ }));
+    const question = within(await screen.findByRole("dialog", { name: "Reset to standard" }));
     await user.click(question.getByRole("button", { name: "Cancel" }));
-    expect(recorder.saves).toHaveLength(1);
+    expect(recorder.saves).toHaveLength(0);
 
-    await user.click(within(list).getByRole("button", { name: /^Back to path for/ }));
-    await user.click(within(await screen.findByRole("dialog", { name: "Back to the path" })).getByRole("button", { name: "Confirm" }));
-    await waitFor(() => expect(recorder.saves).toHaveLength(2));
-    const [, back] = recorder.saves;
+    await user.click(within(list).getByRole("button", { name: /^Reset to standard for/ }));
+    await user.click(within(await screen.findByRole("dialog", { name: "Reset to standard" })).getByRole("button", { name: "Confirm" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    const [back] = recorder.saves;
     expect(back.acquire).toEqual([{ optionId: RUNE_IDS.runeguard, classId: RUNE_IDS.classId, keys: [runicSurgeKey] }]);
-    expect(back.build.offPath).toBeUndefined();
+    expect(back.build.customNotes).toBeUndefined();
   });
 
   test("an answer typed as a total is stored with a typedValue note on hp, and Derive restores the sum of the records", async () => {
@@ -99,15 +93,15 @@ describe("a rule set aside at a stop", () => {
     await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
     expect(recorder.saves[0].entity).toEqual({ hp: 40 });
-    expect(recorder.saves[0].build.offPath).toEqual([{ decision: "hp", kind: "typedValue", label: expect.stringContaining("40") }]);
+    expect(recorder.saves[0].build.customNotes).toEqual([{ decision: "hp", kind: "typedValue", label: expect.stringContaining("40") }]);
     // The new record has hit points of its own, so every level has one and the sum can be derived.
     expect(recorder.saves[0].build.levels?.at(-1)?.hp?.method).toBe("manual");
 
-    const list = await screen.findByRole("region", { name: "Off the path" });
+    const list = await screen.findByRole("region", { name: "Custom choices" });
     await user.click(within(list).getByRole("button", { name: /^Derive\b/ }));
     await user.click(within(await screen.findByRole("dialog", { name: "Derive maximum hit points" })).getByRole("button", { name: "Confirm" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(2));
-    expect(recorder.saves[1].build.offPath).toBeUndefined();
+    expect(recorder.saves[1].build.customNotes).toBeUndefined();
     expect(recorder.saves[1].entity?.hp).toEqual(expect.any(Number));
   });
 
@@ -122,7 +116,7 @@ describe("a rule set aside at a stop", () => {
     await user.click(stop.getByRole("radio", { name: "Type a total" }));
     await user.type(stop.getByRole("spinbutton", { name: "Maximum hit points" }), "40");
     await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
-    const list = await screen.findByRole("region", { name: "Off the path" });
+    const list = await screen.findByRole("region", { name: "Custom choices" });
     const derive = within(list).getByRole("button", { name: /^Derive\b/ });
     await user.click(derive);
     const dialog = await screen.findByRole("dialog", { name: "Derive maximum hit points" });
@@ -131,7 +125,7 @@ describe("a rule set aside at a stop", () => {
     await waitFor(() => expect(within(list).getByRole("button", { name: /^Derive\b/ })).toHaveFocus());
     await user.click(within(list).getByRole("button", { name: /^Derive\b/ }));
     await user.click(within(await screen.findByRole("dialog", { name: "Derive maximum hit points" })).getByRole("button", { name: "Confirm" }));
-    await waitFor(() => expect(screen.queryByRole("region", { name: "Off the path" })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Custom choices" })).not.toBeInTheDocument());
     // 09-U9: the last mark is gone with its list, so focus goes to the open stop's heading, not the page.
     await waitFor(() => expect(document.activeElement).toBe(document.querySelector("[data-stop-heading]")));
     errors.mockRestore();
@@ -146,7 +140,7 @@ describe("a rule set aside at a stop", () => {
     await user.click(stop.getByRole("radio", { name: "Type a total" }));
     await user.type(stop.getByRole("spinbutton", { name: "Maximum hit points" }), "40");
     await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
-    const list = await screen.findByRole("region", { name: "Off the path" });
+    const list = await screen.findByRole("region", { name: "Custom choices" });
     const details = screen.getAllByRole("navigation").find(nav => nav.textContent?.includes("Details")) ?? screen.getByRole("navigation", { name: /Details/ });
     expect(details.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
@@ -160,7 +154,7 @@ describe("a rule set aside at a stop", () => {
     await user.type(stop.getByRole("spinbutton", { name: "Maximum hit points" }), "40");
     await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
-    const list = await screen.findByRole("region", { name: "Off the path" });
+    const list = await screen.findByRole("region", { name: "Custom choices" });
     expect(within(list).queryByRole("button", { name: /^Derive\b/ })).not.toBeInTheDocument();
     expect(within(list).getByText("Re-walk levels to derive it.")).toBeVisible();
   });
@@ -201,9 +195,9 @@ describe("a choice answered from outside its list", () => {
     expect(taken).toMatchObject({ name: "Lucky", category: "feat", acquiredAtLevel: 4 });
     // A feat with no plan lines of its own needs no request: the feature in the build is the acquisition.
     expect(save.acquire?.some(request => request.optionId === LUCKY) ?? false).toBe(false);
-    const talent = save.build.offPath?.find(note => note.kind === "outsideList");
+    const talent = save.build.customNotes?.find(note => note.kind === "outsideList");
     expect(talent).toMatchObject({ decision: expect.stringContaining(":choice.talent"), label: expect.stringContaining("Lucky") });
-    expect(save.build.offPath).toHaveLength(1);
+    expect(save.build.customNotes).toHaveLength(1);
     // The choice itself has no answer: the sent acquire for Runeguard carries no selections.
     expect(save.acquire?.find(request => request.optionId === RUNE_IDS.runeguard)?.selections).toBeUndefined();
   });
@@ -228,8 +222,8 @@ describe("a class that is not in the Compendium", () => {
   test("it is a mark with a way to link it; the plan offers what the character lacks and leaves a same-named hand-typed feature unticked", async () => {
     const user = userEvent.setup();
     const { recorder } = renderBuild(typedClass());
-    await user.click(screen.getByRole("button", { name: /off the path/ }));
-    const list = await screen.findByRole("region", { name: "Off the path" });
+    await user.click(screen.getByRole("button", { name: /custom/ }));
+    const list = await screen.findByRole("region", { name: "Custom choices" });
     expect(within(list).getByText(/Class: Runeguard \(typed\)/)).toBeVisible();
 
     await user.click(within(list).getByRole("button", { name: /^Link to a Compendium entry/ }));
@@ -281,7 +275,7 @@ describe("a typed class takes a level by hand", () => {
 });
 
 describe("a decision left open at a finished stop", () => {
-  test("Set this rule aside saves a ruleAside note, and the stop then counts it off the path, not open", async () => {
+  test("O2: a blank decision of a finished stop reads Not chosen and offers no way to set it aside", async () => {
     const user = userEvent.setup();
     const { build } = runeguardTamsin;
     // Tamsin never took Rune Ward (level 3), so it is an open decision of her levels built before tracking.
@@ -289,18 +283,11 @@ describe("a decision left open at a finished stop", () => {
       entity: { ...runeguardTamsin.entity, templateId: ++nextId },
       build: { ...build, features: build.features.filter(feature => feature.source.catalogId !== RUNE_IDS.runeWard) },
     });
-    const { recorder } = renderBuild(missing);
+    renderBuild(missing);
     await user.click(screen.getByRole("button", { name: /open/ }));
     const stop = within(await screen.findByRole("form", { name: /^Finished Levels 1–3/ }));
-    await user.click(stop.getByRole("button", { name: "Set Rune Ward aside" }));
-    await user.click(stop.getByRole("button", { name: "Save answers" }));
-    await waitFor(() => expect(recorder.saves).toHaveLength(1));
-    expect(recorder.saves[0].build.offPath).toEqual([
-      { decision: `untracked:line:${RUNE_IDS.runeguard}:feature:${RUNE_IDS.runeWard}`, kind: "ruleAside", label: "Rune Ward set aside" },
-    ]);
-    expect(recorder.saves[0].acquire?.flatMap(request => request.keys) ?? []).not.toContain(`${RUNE_IDS.runeguard}:feature:${RUNE_IDS.runeWard}`);
-    await waitFor(() => expect(screen.queryByText(/\d+ open/)).not.toBeInTheDocument());
-    expect(screen.getAllByText("1 off path").length).toBeGreaterThan(0);
+    expect(stop.queryByRole("button", { name: /aside|Set this rule aside/ })).not.toBeInTheDocument();
+    expect(stop.getAllByText("Not chosen").length).toBeGreaterThan(0);
   });
 });
 
@@ -368,7 +355,7 @@ describe("a feat at an Ability Score Improvement level", () => {
     const request = save.acquire?.find(entry => entry.optionId === ASI.feat);
     expect(request).toMatchObject({ featureId: taken[0].id });
     expect(request?.selections).toBeDefined();
-    expect(save.build.offPath).toBeUndefined();
+    expect(save.build.customNotes).toBeUndefined();
   });
 
   test("a different feat can be picked, and the decision can be skipped without a mark", async () => {
@@ -386,31 +373,26 @@ describe("a feat at an Ability Score Improvement level", () => {
     expect(recorder.saves[0].build.features.map(feature => feature.name)).not.toContain("Ability Score Improvement");
   });
 
-  test("set aside from the chooser's foot stores a ruleAside note on the class-feature line; skipping for now stores nothing", async () => {
+  test("O2: the feat chooser has no set-aside control", async () => {
     const user = userEvent.setup();
-    const { recorder } = renderBuild(ready(), asiCatalog);
+    renderBuild(ready(), asiCatalog);
     const stop = await openStop(user);
     await user.click(within(stop.getByRole("listitem", { name: "Choose a feat" })).getByRole("button", { name: "Change…" }));
     const picker = within((await stop.findAllByRole("region", { name: "Choose a feat" })).at(-1)!);
-    await user.click(within(await picker.findByRole("region", { name: "Off the path" })).getByRole("button", { name: "Set this rule aside" }));
-    await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
-    await waitFor(() => expect(recorder.saves).toHaveLength(1));
-    expect(recorder.saves[0].build.offPath).toEqual([
-      { decision: `level:4:line:${RUNE_IDS.runeguard}:feature:${ASI.feature}`, kind: "ruleAside", label: "Ability Score Improvement set aside" },
-    ]);
-    expect(recorder.saves[0].build.features.some(feature => feature.category === "feat")).toBe(false);
+    await picker.findByRole("option", { name: /^Tough\b/ });
+    expect(picker.queryByRole("button", { name: "Set this rule aside" })).not.toBeInTheDocument();
   });
 
-  test("skipping for now saves the level without the feat and without a note", async () => {
+  test("the feat decision has no skip or aside state: the Ability Score Improvement stands, and confirming writes no note", async () => {
     const user = userEvent.setup();
     const { recorder } = renderBuild(ready(), asiCatalog);
     const stop = await openStop(user);
-    await user.click(within(stop.getByRole("listitem", { name: "Choose a feat" })).getByRole("button", { name: "Skip for now" }));
+    const row = within(stop.getByRole("listitem", { name: "Choose a feat" }));
+    expect(row.getAllByText("Ability Score Improvement").length).toBeGreaterThan(0);
+    expect(row.queryByRole("button", { name: /Skip|aside/ })).not.toBeInTheDocument();
     await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
-    expect(recorder.saves[0].build.offPath).toBeUndefined();
-    expect(recorder.saves[0].build.features.some(feature => feature.category === "feat")).toBe(false);
-    expect(recorder.saves[0].acquire?.flatMap(request => request.keys) ?? []).not.toContain(`${RUNE_IDS.runeguard}:feature:${ASI.feature}`);
+    expect(recorder.saves[0].build.customNotes).toBeUndefined();
   });
 });
 
@@ -427,19 +409,19 @@ describe("a feat skipped at an Ability Score Improvement level is still a feat d
     });
   };
 
-  test("Back to path on a set-aside ASI note removes the note only and leaves Choose a feat open; the class feature is never acquired directly", async () => {
+  test("Reset to standard on a set-aside ASI note removes the note only and leaves Choose a feat open; the class feature is never acquired directly", async () => {
     const user = userEvent.setup();
     const base = skipped();
-    const sheet = reprojectSheet(base, { build: { ...base.build, offPath: [
+    const sheet = reprojectSheet(base, { build: { ...base.build, customNotes: [
       { decision: `level:4:line:${RUNE_IDS.runeguard}:feature:${ASI.feature}`, kind: "ruleAside" as const, label: "Ability Score Improvement set aside" },
     ] } });
     const { recorder } = renderBuild(sheet, asiCatalog);
-    await user.click(await screen.findByRole("button", { name: /off the path/ }));
-    const list = await screen.findByRole("region", { name: "Off the path" });
-    await user.click(within(list).getByRole("button", { name: /^Back to path for/ }));
+    await user.click(await screen.findByRole("button", { name: /custom/ }));
+    const list = await screen.findByRole("region", { name: "Custom choices" });
+    await user.click(within(list).getByRole("button", { name: /^Reset to standard for/ }));
     await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Confirm" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
-    expect(recorder.saves[0].build.offPath).toBeUndefined();
+    expect(recorder.saves[0].build.customNotes).toBeUndefined();
     expect(recorder.saves[0].acquire).toBeUndefined();
     await user.click(await screen.findByRole("button", { name: /^Level 4/ }));
     const stop = within(await screen.findByRole("form", { name: /^Finished Level 4/ }));
@@ -470,24 +452,21 @@ describe("a held species' open choice at the Origin stop (09-R3)", () => {
     choices: [{ kind: "skill", key: "craft", label: "Species skill", count: 1, values: [{ value: "arcana", label: "Arcana" }, { value: "history", label: "History" }] }],
   };
 
-  test("it can be set aside there: the note is written in Origin's one save and the choice is no longer open", async () => {
+  test("O2: the choice is only answered or left open at Origin: no set-aside control", async () => {
     const user = userEvent.setup();
     const sheet = reprojectSheet(runeguardTamsin, {
       entity: { ...runeguardTamsin.entity, templateId: ++nextId },
       build: { ...runeguardTamsin.build, species: { name: "Skillfolk", catalogId: 82, catalogRevision: 1 } },
     });
-    const { recorder } = renderBuild(sheet, [...runeguardCatalog(), skillfolk]);
+    renderBuild(sheet, [...runeguardCatalog(), skillfolk]);
     await user.click(await screen.findByRole("button", { name: /open/ }));
     await user.click(await screen.findByRole("button", { name: /^Origin/ }));
     const stop = within(await screen.findByRole("form", { name: "Origin" }));
     await user.click(stop.getByRole("button", { name: "Still open from Skillfolk" }));
-    await user.click(await stop.findByRole("button", { name: "Set Species skill aside" }));
-    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
-    await waitFor(() => expect(recorder.saves).toHaveLength(1));
-    expect(recorder.saves[0].build.offPath).toEqual([{ decision: "origin:line:82:skill:choice.craft", kind: "ruleAside", label: "Species skill set aside" }]);
+    expect(stop.queryByRole("button", { name: /aside/ })).not.toBeInTheDocument();
   });
 
-  test("its row asks only what is open: a choice set aside beside it is not asked again", async () => {
+  test("its row asks only what is open: a choice left out by a stored note beside it is not asked again", async () => {
     const user = userEvent.setup();
     const twofold: PcCatalogOptionDetail = {
       ...skillfolk, id: 84, name: "Twofold",
@@ -495,18 +474,15 @@ describe("a held species' open choice at the Origin stop (09-R3)", () => {
     };
     const sheet = reprojectSheet(runeguardTamsin, {
       entity: { ...runeguardTamsin.entity, templateId: ++nextId },
-      build: { ...runeguardTamsin.build, species: { name: "Twofold", catalogId: 84, catalogRevision: 1 } },
+      build: {
+        ...runeguardTamsin.build, species: { name: "Twofold", catalogId: 84, catalogRevision: 1 },
+        customNotes: [{ decision: "origin:line:84:feature:choice.gift", kind: "ruleAside", label: "Species feat set aside" }],
+      },
     });
-    const { recorder } = renderBuild(sheet, [...runeguardCatalog(), twofold, lucky]);
+    renderBuild(sheet, [...runeguardCatalog(), twofold, lucky]);
     await user.click(await screen.findByRole("button", { name: /open/ }));
     await user.click(await screen.findByRole("button", { name: /^Origin/ }));
-    let stop = within(await screen.findByRole("form", { name: "Origin" }));
-    await user.click(stop.getByRole("button", { name: "Still open from Twofold" }));
-    await user.click(await stop.findByRole("button", { name: "Set Species feat aside" }));
-    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
-    await waitFor(() => expect(recorder.saves).toHaveLength(1));
-
-    stop = within(await screen.findByRole("form", { name: "Origin" }));
+    const stop = within(await screen.findByRole("form", { name: "Origin" }));
     await user.click(await stop.findByRole("button", { name: "Still open from Twofold" }));
     await user.click(await stop.findByText("Open choices from earlier levels (1)"));
     expect(stop.getByRole("radio", { name: "Arcana" })).toBeInTheDocument();
@@ -538,39 +514,39 @@ describe("the way back from a species' feat choice answered outside its list (09
     await user.click(await picker.findByRole("button", { name: "Select Grappler" }));
     await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
   }
-  /** "Back to path" from the Off the path list, then the reopened row of the Origin stop. */
+  /** "Reset to standard" from the Custom choices list, then the reopened row of the Origin stop. */
   async function backToPath(user: User) {
-    const list = await screen.findByRole("region", { name: "Off the path" });
-    await user.click(within(list).getByRole("button", { name: /^Back to path for Choose a feat/ }));
+    const list = await screen.findByRole("region", { name: "Custom choices" });
+    await user.click(within(list).getByRole("button", { name: /^Reset to standard for Choose a feat/ }));
     const stop = within(await screen.findByRole("form", { name: "Origin" }));
     await user.click(await stop.findByRole("button", { name: "Still open from Versa" }));
-    // The paved chooser sits where an open choice of a held species does.
+    // The standard chooser sits where an open choice of a held species does.
     await user.click(await stop.findByText("Open choices from earlier levels (1)"));
     return stop;
   }
 
-  test("after the real pick and save, Back to path shows the paved feat picker; one save holds the paved feat and drops the note and the outside feat", async () => {
+  test("after the real pick and save, Reset to standard shows the standard feat picker; one save holds the standard feat and drops the note and the outside feat", async () => {
     const user = userEvent.setup();
     const { recorder } = renderBuild(holdsVersa(), versaOptions);
     await pickOutside(user);
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
-    expect(recorder.saves[0].build.offPath).toEqual([{ decision, kind: "outsideList", label: expect.stringContaining("Grappler") }]);
+    expect(recorder.saves[0].build.customNotes).toEqual([{ decision, kind: "outsideList", label: expect.stringContaining("Grappler") }]);
     expect(recorder.saves[0].build.features.some(feature => feature.source.catalogId === GRAPPLER)).toBe(true);
 
     const stop = await backToPath(user);
     expect(recorder.saves).toHaveLength(1);
-    // 09-U10: the paved chooser of that choice, the one an open choice gets.
+    // 09-U10: the standard chooser of that choice, the one an open choice gets.
     await user.click(await stop.findByRole("radio", { name: "Lucky" }));
     await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(2));
 
-    const paved = recorder.saves[1];
-    expect(paved.acquire).toEqual([expect.objectContaining({
+    const standard = recorder.saves[1];
+    expect(standard.acquire).toEqual([expect.objectContaining({
       optionId: 83, selections: [expect.objectContaining({ key: "versatile", selections: [expect.objectContaining({ catalogId: LUCKY })] })],
     })]);
-    expect(paved.build.offPath).toBeUndefined();
-    // 09-R9: the paved answer replaces the off-road one.
-    expect(paved.build.features.some(feature => feature.source.catalogId === GRAPPLER)).toBe(false);
+    expect(standard.build.customNotes).toBeUndefined();
+    // 09-R9: the standard answer replaces the outside one.
+    expect(standard.build.features.some(feature => feature.source.catalogId === GRAPPLER)).toBe(false);
   });
 
   test("cancelling the reopened chooser sends nothing and keeps the mark", async () => {
@@ -582,11 +558,11 @@ describe("the way back from a species' feat choice answered outside its list (09
     expect(await stop.findByRole("radio", { name: "Lucky" })).toBeVisible();
     await user.click(stop.getByRole("button", { name: "Clear answers" }));
     expect(recorder.saves).toHaveLength(1);
-    const list = await screen.findByRole("region", { name: "Off the path" });
+    const list = await screen.findByRole("region", { name: "Custom choices" });
     expect(within(list).getByText(/Grappler \(outside the list\)/)).toBeVisible();
   });
 
-  test("a note written before the outside feat was named after it: the paved save drops the note and keeps the feat it cannot identify", async () => {
+  test("a note written before the outside feat was named after it: the standard save drops the note and keeps the feat it cannot identify", async () => {
     const user = userEvent.setup();
     const sheet = holdsVersa();
     const legacy = reprojectSheet(sheet, {
@@ -596,16 +572,16 @@ describe("the way back from a species' feat choice answered outside its list (09
           id: "feature-1234" as typeof sheet.build.features[number]["id"], name: "Grappler", category: "feat" as const, choices: [], paragraphs: [],
           source: { name: "Grappler", book: "XPHB", catalogId: GRAPPLER, catalogRevision: 1 },
         }],
-        offPath: [{ decision, kind: "outsideList" as const, label: "Choose a feat: Grappler (outside the list)" }],
+        customNotes: [{ decision, kind: "outsideList" as const, label: "Choose a feat: Grappler (outside the list)" }],
       },
     });
     const { recorder } = renderBuild(legacy, versaOptions);
-    await user.click(await screen.findByRole("button", { name: /off the path/ }));
+    await user.click(await screen.findByRole("button", { name: /custom/ }));
     const stop = await backToPath(user);
     await user.click(await stop.findByRole("radio", { name: "Lucky" }));
     await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
-    expect(recorder.saves[0].build.offPath).toBeUndefined();
+    expect(recorder.saves[0].build.customNotes).toBeUndefined();
     expect(recorder.saves[0].build.features.some(feature => feature.id === "feature-1234")).toBe(true);
   });
 });
@@ -638,7 +614,7 @@ describe("a class's typed choice", () => {
   });
 });
 
-// ─── Fix pass 1 (09-R1): Back to path for a choice ────────────────────────────────────────────────
+// ─── Fix pass 1 (09-R1): Reset to standard for a choice ────────────────────────────────────────────────
 
 describe("the way back from a class's own feat choice answered outside its list (09-U1, 09-R9)", () => {
   const classTalent = { ...runeguard, choices: [{ kind: "feat" as const, key: "talent", label: "Class talent", count: 1, level: 4, filter: { families: ["T"] } }] };
@@ -653,37 +629,37 @@ describe("the way back from a class's own feat choice answered outside its list 
     await user.click(await picker.findByRole("button", { name: "Select Lucky" }));
     await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
   }
-  /** "Back to path" from the Off the path list, then the reopened row of the finished Level 4 stop. */
+  /** "Reset to standard" from the Custom choices list, then the reopened row of the finished Level 4 stop. */
   async function backToPath(user: User) {
-    const list = await screen.findByRole("region", { name: "Off the path" });
-    await user.click(within(list).getByRole("button", { name: /^Back to path for/ }));
+    const list = await screen.findByRole("region", { name: "Custom choices" });
+    await user.click(within(list).getByRole("button", { name: /^Reset to standard for/ }));
     const finished = within(await screen.findByRole("form", { name: /^Finished Level 4/ }));
     await user.click((await finished.findAllByRole("button", { name: /Class talent/ }))[0]);
     return finished;
   }
 
-  test("after the real pick and save, Back to path shows the paved feat picker; one save holds the paved feat and drops the note and the outside feat", async () => {
+  test("after the real pick and save, Reset to standard shows the standard feat picker; one save holds the standard feat and drops the note and the outside feat", async () => {
     const user = userEvent.setup();
     const { recorder } = renderBuild(ready(), [classTalent, runeSight, runeWard, runicSurge, lucky, knack]);
     await pickOutside(user);
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
-    expect(recorder.saves[0].build.offPath?.[0]?.kind).toBe("outsideList");
+    expect(recorder.saves[0].build.customNotes?.[0]?.kind).toBe("outsideList");
     expect(recorder.saves[0].build.features.some(feature => feature.source.catalogId === LUCKY)).toBe(true);
 
     const finished = await backToPath(user);
     expect(recorder.saves).toHaveLength(1);
-    expect(screen.getAllByText("1 off path").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("1 custom").length).toBeGreaterThan(0);
     await user.click(await finished.findByRole("radio", { name: "Rune Knack" }));
     await user.click(finished.getByRole("button", { name: "Save answers" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(2));
 
-    const paved = recorder.saves[1];
-    expect(paved.acquire).toEqual([expect.objectContaining({
+    const standard = recorder.saves[1];
+    expect(standard.acquire).toEqual([expect.objectContaining({
       optionId: RUNE_IDS.runeguard, selections: [expect.objectContaining({ key: "talent", selections: [expect.objectContaining({ catalogId: KNACK })] })],
     })]);
-    expect(paved.build.offPath).toBeUndefined();
-    // 09-R9: the paved answer replaces the off-road one, so no leftover feat can answer another choice.
-    expect(paved.build.features.some(feature => feature.source.catalogId === LUCKY)).toBe(false);
+    expect(standard.build.customNotes).toBeUndefined();
+    // 09-R9: the standard answer replaces the outside one, so no leftover feat can answer another choice.
+    expect(standard.build.features.some(feature => feature.source.catalogId === LUCKY)).toBe(false);
   });
 
   test("while the note stands, the outside feat answers no other choice: a species' feat choice stays open", async () => {
@@ -714,12 +690,12 @@ describe("the way back from a class's own feat choice answered outside its list 
     expect(await finished.findByRole("radio", { name: "Rune Knack" })).toBeVisible();
     await user.click(finished.getByRole("button", { name: "Clear answers" }));
     expect(recorder.saves).toHaveLength(1);
-    const list = await screen.findByRole("region", { name: "Off the path" });
+    const list = await screen.findByRole("region", { name: "Custom choices" });
     expect(within(list).getByText(/Lucky \(outside the list\)/)).toBeVisible();
   });
 });
 
-describe("the way back from a choice answered off the path", () => {
+describe("the way back from a choice answered outside the standard", () => {
   const catalogOptions = [runeguard, runeSight, runeWard, talentSurge, lucky];
   /** Tamsin with levels 1–4 recorded and Runic Surge held with its unanswered feat choice. */
   const holdingSurge = (kind: "ruleAside" | "outsideList" | undefined) => {
@@ -740,30 +716,30 @@ describe("the way back from a choice answered off the path", () => {
     const key = found.decisions.find(decision => decision.key.endsWith(":choice.talent"))?.key;
     expect(key).toBeDefined();
     if (kind === undefined || key === undefined) return { sheet: base, key: key ?? "" };
-    return { sheet: reprojectSheet(base, { build: { ...base.build, offPath: [{ decision: key, kind, label: "Rune talent note" }] } }), key };
+    return { sheet: reprojectSheet(base, { build: { ...base.build, customNotes: [{ decision: key, kind, label: "Rune talent note" }] } }), key };
   };
 
-  test("Back to path for a set-aside choice removes the note in one save, and the choice is open again", async () => {
+  test("Reset to standard for a set-aside choice removes the note in one save, and the choice is open again", async () => {
     const user = userEvent.setup();
     const { sheet } = holdingSurge("ruleAside");
     const { recorder } = renderBuild(sheet, catalogOptions);
-    await user.click(screen.getByRole("button", { name: /off the path/ }));
-    const list = await screen.findByRole("region", { name: "Off the path" });
-    await user.click(within(list).getByRole("button", { name: /^Back to path for/ }));
+    await user.click(screen.getByRole("button", { name: /custom/ }));
+    const list = await screen.findByRole("region", { name: "Custom choices" });
+    await user.click(within(list).getByRole("button", { name: /^Reset to standard for/ }));
     await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Confirm" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
-    expect(recorder.saves[0].build.offPath).toBeUndefined();
+    expect(recorder.saves[0].build.customNotes).toBeUndefined();
     expect(recorder.saves[0].acquire).toBeUndefined();
     await waitFor(() => expect(screen.getAllByText("1 open").length).toBeGreaterThan(0));
   });
 
-  test("Back to path for an outside-the-list choice shows its paved chooser open again; the note stays until a paved answer is saved", async () => {
+  test("Reset to standard for an outside-the-list choice shows its standard chooser open again; the note stays until a standard answer is saved", async () => {
     const user = userEvent.setup();
     const { sheet } = holdingSurge("outsideList");
     const { recorder } = renderBuild(sheet, catalogOptions);
-    await user.click(screen.getByRole("button", { name: /off the path/ }));
-    const list = await screen.findByRole("region", { name: "Off the path" });
-    await user.click(within(list).getByRole("button", { name: /^Back to path for/ }));
+    await user.click(screen.getByRole("button", { name: /custom/ }));
+    const list = await screen.findByRole("region", { name: "Custom choices" });
+    await user.click(within(list).getByRole("button", { name: /^Reset to standard for/ }));
     const stop = within(await screen.findByRole("form", { name: /^Finished Level 4/ }));
     expect(await stop.findByRole("listitem", { name: /Rune talent/ })).toBeVisible();
     expect(recorder.saves).toEqual([]);

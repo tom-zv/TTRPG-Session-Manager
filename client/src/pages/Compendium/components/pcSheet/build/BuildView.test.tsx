@@ -143,17 +143,12 @@ describe("the Level stop takes a level as the dialog did", () => {
     expect(within(stop.getByRole("region", { name: "This adds" })).getByText("Nothing new.")).toBeVisible();
   });
 
-  test("unticking a new line leaves its key out", async () => {
+  test("O2: the Level stop offers no way to leave a line or a rule out", async () => {
     const user = userEvent.setup();
-    const { recorder } = renderBuild();
+    renderBuild();
     const stop = await openStop(user);
-    await user.click(stop.getByRole("button", { name: "Leave something out…" }));
-    await user.click(stop.getByRole("checkbox", { name: /Runic Surge/ }));
-    await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
-    await waitFor(() => expect(recorder.saves).toHaveLength(1));
-    expect(recorder.saves[0].acquire).toBeUndefined();
-    expect(recorder.saves[0].build.classes[0].level).toBe(4);
-    expect(recorder.saves[0].build.levels).toEqual([record(4, { method: "average", value: 7 })]);
+    expect(stop.queryByRole("button", { name: /Leave something out|Set this rule aside|Skip .*for now/ })).not.toBeInTheDocument();
+    expect(stop.queryByRole("checkbox", { name: /Runic Surge/ })).not.toBeInTheDocument();
   });
 
   test("a conflict keeps the answers, and the next Confirm sends them against the current build", async () => {
@@ -174,14 +169,10 @@ describe("the Level stop takes a level as the dialog did", () => {
     await focusOn(user, stop, "Hit points");
     await user.click(stop.getByRole("radio", { name: "Roll" }));
     await user.type(stop.getByRole("spinbutton", { name: "Hit points rolled on a d12" }), "11");
-    await focusOn(user, stop, "This adds");
-    await user.click(stop.getByRole("button", { name: "Leave something out…" }));
-    await user.click(stop.getByRole("checkbox", { name: /Runic Surge/ }));
     await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
 
     expect(await stop.findByText(/changed elsewhere/i)).toBeVisible();
     expect(subclassRow(stop).getByText("Stonebound")).toBeVisible();
-    expect(stop.getByRole("checkbox", { name: /Runic Surge/ })).not.toBeChecked();
     await focusOn(user, stop, "Hit points");
     expect(stop.getByRole("spinbutton", { name: "Hit points rolled on a d12" })).toHaveValue(11);
 
@@ -352,19 +343,19 @@ describe("the subclass decision", () => {
     expect(stop.queryByRole("listitem", { name: /^Subclass/ })).not.toBeInTheDocument();
   });
 
-  test("without the class's datum the lowest subclass row decides; Skip for now leaves it out of the save", async () => {
+  test("without the class's datum the lowest subclass row decides; left blank it confirms and the foot names the blank", async () => {
     const user = userEvent.setup();
     const { recorder } = renderBuild({}, withSubclass());
     const stop = await openStop(user);
     const subclass = within(await stop.findByRole("listitem", { name: /^Subclass/ }));
-    await user.click(subclass.getByRole("button", { name: "Skip for now" }));
-    expect(subclass.getByText("Skipped for now")).toBeVisible();
+    expect(subclass.getByText("Not chosen")).toBeVisible();
+    expect(stop.getByText("1 choice left blank: it stays open on this stop")).toBeVisible();
     await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
     expect(recorder.saves[0].build.classes[0].subclass).toBeUndefined();
   });
 
-  test("undoing another class gives back the subclass answers as they were: a choice, then a skip", async () => {
+  test("undoing another class gives back the subclass answers as they were: a choice, then a blank", async () => {
     const user = userEvent.setup();
     const { recorder } = renderBuild({}, withSubclass());
     const stop = await openStop(user);
@@ -378,9 +369,8 @@ describe("the subclass decision", () => {
     };
 
     await stop.findByRole("listitem", { name: /^Subclass/ });
-    await user.click(subclassRow(stop).getByRole("button", { name: "Skip for now" }));
     await takeGloomblade();
-    expect(subclassRow(stop).getByText("Skipped for now")).toBeVisible();
+    expect(subclassRow(stop).getByText("Not chosen")).toBeVisible();
 
     await user.click(subclassRow(stop).getByRole("button", { name: "Choose…" }));
     const picker = within(await stop.findByRole("region", { name: "Choose Runeguard subclass" }));
@@ -414,12 +404,12 @@ describe("Build's two save models", () => {
     expect(stop.getByRole("button", { name: "Confirm Level 4" })).toBeEnabled();
   });
 
-  test("a Details save on a build with level records, origin scores and off-path notes sends them unchanged", async () => {
+  test("a Details save on a build with level records, origin scores and custom notes sends them unchanged", async () => {
     const user = userEvent.setup();
     const levels = [record(2, { method: "average", value: 7 }), record(3)];
     const originScores = { method: "pointBuy" as const, base: { str: 8, dex: 12, con: 13, int: 15, wis: 10, cha: 10 } };
-    const offPath = [{ decision: "level:3:hp", kind: "typedValue" as const, label: "Typed hit points" }];
-    const sheet = own(reprojectSheet(runeguardTamsin, { build: { ...runeguardTamsin.build, levels, originScores, offPath } }));
+    const customNotes = [{ decision: "level:3:hp", kind: "typedValue" as const, label: "Typed hit points" }];
+    const sheet = own(reprojectSheet(runeguardTamsin, { build: { ...runeguardTamsin.build, levels, originScores, customNotes } }));
     const { recorder } = renderBuild({ sheet });
     await user.click(screen.getByRole("button", { name: "Build" }));
     await screen.findByText("Edit by hand");
@@ -427,7 +417,7 @@ describe("Build's two save models", () => {
     await user.type(details.getByRole("textbox", { name: "Progression notes" }), "Training soon.");
     await user.click(details.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
-    expect(recorder.saves[0].build).toMatchObject({ levels, originScores, offPath });
+    expect(recorder.saves[0].build).toMatchObject({ levels, originScores, customNotes });
   });
 });
 
@@ -650,18 +640,16 @@ describe("Build is a mode of the sheet", () => {
 });
 
 describe("cleanup from earlier steps", () => {
-  test("X16: a choice of the new level answered and then skipped for now leaves the save without its selections", async () => {
+  test("C1: a blank choice of the new level does not block Confirm, and the save carries no selections for it", async () => {
     const user = userEvent.setup();
     const lore = { key: "rune-lore", label: "Rune lore", kind: "skill" as const, count: 1, level: 4, values: [{ value: "arcana", label: "Arcana" }, { value: "history", label: "History" }] };
     const { recorder } = renderBuild({}, [{ ...runeguard, choices: [lore] }, runeSight, runeWard, runicSurge]);
     const stop = await openStop(user);
     await focusOn(user, stop, "This adds");
     const choices = within(stop.getByRole("region", { name: "Choices at this level" }));
-    expect(choices.getByText("Skipped for now")).toBeVisible();
-    await user.click(stop.getByRole("radio", { name: "Arcana" }));
-    expect(choices.getByText("Answered")).toBeVisible();
-    await user.click(choices.getByRole("button", { name: "Skip Rune lore for now" }));
-    expect(choices.getByText("Skipped for now")).toBeVisible();
+    expect(choices.getByText("Not chosen")).toBeVisible();
+    expect(stop.getByText("1 choice left blank: it stays open on this stop")).toBeVisible();
+    expect(stop.queryByRole("button", { name: /Skip/ })).not.toBeInTheDocument();
     await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
 
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
@@ -708,7 +696,7 @@ describe("cleanup from earlier steps", () => {
     const base = ready();
     const built = reprojectSheet(base, { build: {
       ...base.build, levels,
-      offPath: [{ decision: `level:1:line:${runeguard.id}:skill:choice.skills`, kind: "ruleAside" as const, label: "Choose skill proficiencies set aside" }],
+      customNotes: [{ decision: `level:1:line:${runeguard.id}:skill:choice.skills`, kind: "ruleAside" as const, label: "Choose skill proficiencies set aside" }],
     } });
     renderBuild({ sheet: built }, catalog);
     const stop = await openStop(user);
@@ -722,7 +710,7 @@ describe("cleanup from earlier steps", () => {
     const catalog = [{ ...runeguard, choices: [tool] }, runeSight, runeWard, runicSurge];
     const levels = [record(1, { method: "max", value: 12 }), record(2, { method: "average", value: 7 }), record(3, { method: "average", value: 7 })];
     const base = ready();
-    const withNote = (offPath: PcBuild["offPath"]) => own(reprojectSheet(base, { build: { ...base.build, levels, ...(offPath ? { offPath } : {}) } }));
+    const withNote = (customNotes: PcBuild["customNotes"]) => own(reprojectSheet(base, { build: { ...base.build, levels, ...(customNotes ? { customNotes } : {}) } }));
     // Control: the typed choice is open at the next Level stop.
     const control = renderBuild({ sheet: withNote(undefined) }, catalog);
     let stop = await openStop(user);
