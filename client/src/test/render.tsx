@@ -9,7 +9,6 @@ import type { CampaignDTO, CampaignPartyMemberDTO } from "shared/DTO/campaigns/t
 import type { User } from "src/api/types.js";
 import { json } from "./msw/handlers.js";
 import { server } from "./msw/server.js";
-import { initQueryClient } from "src/pages/SoundManager/services/AudioService/queryClient.js";
 
 export interface ProviderOptions {
   /** Initial location for the MemoryRouter, for example `/compendium`. */
@@ -88,8 +87,6 @@ function makeWrapper({ route = "/", sessionToken, user, campaigns, party = {} }:
     if (defaults.length > 0) server.use(...defaults);
   }
   const queryClient = createTestQueryClient();
-  // The audio service reads the cache through a module-level client; point it at this one.
-  initQueryClient(queryClient);
   const Wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={[route]}>

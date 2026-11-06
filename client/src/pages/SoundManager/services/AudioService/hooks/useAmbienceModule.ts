@@ -1,16 +1,16 @@
 import { useCallback, useMemo, useSyncExternalStore } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { AudioEventTypes, on, off } from "../events.js";
-import { AmbienceModule } from "../modules/ambienceModule.js";
+import { ambienceModule, pendingVolumeSaves, VOLUME_SAVE_DELAY_MS } from "../playback.js";
 import { getVolume } from "../volumeStore.js";
 import type { AudioCollection, AudioFile } from "../../../types/AudioItem.js";
+import { collectionKeys } from "../../../api/collections/useCollectionQueries.js";
 import {
-  useActivateAmbienceFile,
-  useDeactivateAmbienceFile,
+  getCachedAmbienceActive,
+  useSetAmbienceFileActive,
+  type SetAmbienceFileActiveVars,
 } from "../../../api/collections/mutations/useAmbienceMutations.js";
 import { useUpdateFileVolume } from "src/pages/SoundManager/api/collections/mutations/useCollectionItemMutations.js";
-import { useDebounce } from "src/hooks/useDebounce.js";
-
-export const ambienceModule = new AmbienceModule();
 
 type AmbienceSnapshot = {
   playingCollectionId: number | undefined;
@@ -58,6 +58,16 @@ const subscribeToAmbienceSnapshot = (onStoreChange: () => void) => {
   };
 };
 
+/** Start or stop a file of the running collection to match its saved `active` flag. */
+const applyActivation = (collectionId: number, file: AudioFile, active: boolean) => {
+  if (active) void ambienceModule.activateAmbienceFile(collectionId, file);
+  else ambienceModule.deactivateAmbienceFile(collectionId, file.id);
+};
+
+const reconcileReverted = ({ collectionId, file }: SetAmbienceFileActiveVars, active: boolean) =>
+  applyActivation(collectionId, file, active);
+
+/** Called once, by `AudioProvider`. Components read it through `useAmbienceAudio`. */
 export function useAmbienceModule() {
   const { playingCollectionId, playingFileIds, volume } = useSyncExternalStore(
     subscribeToAmbienceSnapshot,
@@ -65,59 +75,41 @@ export function useAmbienceModule() {
     getAmbienceSnapshot
   );
 
-  // Get mutation functions
-  const activateMutation = useActivateAmbienceFile();
-  const deactivateMutation = useDeactivateAmbienceFile();
-  const updateVolumeMutation = useUpdateFileVolume("ambience");
+  const queryClient = useQueryClient();
+  const setFileActive = useSetAmbienceFileActive({ onReverted: reconcileReverted });
+  const { mutate: saveFileVolume } = useUpdateFileVolume("ambience");
 
-  // Debounce volume updates to avoid excessive API calls
-  const debouncedUpdateVolume = useDebounce(
-    (collectionId: number, fileId: number, volume: number) => {
-      updateVolumeMutation.mutate({ collectionId, fileId, volume });
+  // Start or stop a collection. The detail copy is the freshest record of which files are active.
+  const toggleCollection = useCallback(
+    (collection: AudioCollection) => {
+      const detail = queryClient.getQueryData<AudioCollection>(collectionKeys.collection("ambience", collection.id));
+      void ambienceModule.toggleCollection(detail ?? collection);
     },
-    800
+    [queryClient]
   );
 
-  // Toggle collection activation (play/stop)
-  const toggleCollection = useCallback((collection: AudioCollection) => {
-    const isPlaying = ambienceModule.toggleCollection(collection.id);
-    return isPlaying;
-  }, []);
-
-  // Toggle file activation (mark as active/inactive)
+  // Flip whether a file plays when its collection runs, and save it.
   const toggleFileActivation = useCallback(
     (collection: AudioCollection, file: AudioFile) => {
-      if (!file.active) {
-        
-        ambienceModule.activateAmbienceFile(collection.id, file);
-        
-        activateMutation.mutate({
-          collectionId: collection.id,
-          fileId: file.id,
-        });
-      } else {
-        ambienceModule.deactivateAmbienceFile(collection.id, file.id);
-
-        deactivateMutation.mutate({
-          collectionId: collection.id,
-          fileId: file.id,
-        });
-      }
-      return !file.active; // Return the intended state
+      const current = getCachedAmbienceActive(queryClient, collection.id, file.id) ?? !!file.active;
+      const active = !current;
+      applyActivation(collection.id, file, active);
+      setFileActive({ collectionId: collection.id, file, active });
     },
-    [activateMutation, deactivateMutation]
+    [queryClient, setFileActive]
   );
 
-  // Set volume for a specific sound
+  // Volume applies at once and saves per membership after the last change.
   const setFileVolume = useCallback(
     (collectionId: number, fileId: number, volume: number) => {
-      ambienceModule.setFileVolume(fileId, volume);
-      debouncedUpdateVolume(collectionId, fileId, volume);
+      ambienceModule.setFileVolume(collectionId, fileId, volume);
+      pendingVolumeSaves.schedule(`ambience:${collectionId}:${fileId}`, VOLUME_SAVE_DELAY_MS, () =>
+        saveFileVolume({ collectionId, fileId, volume })
+      );
     },
-    [debouncedUpdateVolume]
+    [saveFileVolume]
   );
 
-  // Set master volume for all ambience
   const setMasterVolume = useCallback((volume: number) => {
     ambienceModule.setMasterVolume(volume);
   }, []);

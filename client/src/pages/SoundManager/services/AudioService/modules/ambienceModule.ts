@@ -1,211 +1,235 @@
 import { Howl } from "howler";
-import { getCollectionFromCache } from "../queryClient.js";
 import { AudioEventTypes, emit } from "../events.js";
-import { AudioFile, isAudioFile } from "../../../types/AudioItem.js";
+import { AudioCollection, AudioFile, isAudioFile } from "../../../types/AudioItem.js";
 import { resolveAudioSource } from "../utils/pathResolvers.js";
-import { getVolume, setVolume } from '../volumeStore.js';
+import { getVolume, setVolume } from "../volumeStore.js";
+import {
+  fadeVolume,
+  PendingStart,
+  releaseHowl,
+  settleGroup,
+  type PlaybackResult,
+  type StartResult,
+} from "./playbackSupport.js";
 
+const FADE_IN_MS = 2000;
+const FADE_OUT_MS = 1000;
+
+/** One file of the running collection, from activation until it is stopped or fails. */
+type AmbienceSound = {
+  file: AudioFile;
+  /** The file's own volume; the Howl plays at base × ambience master. */
+  baseVolume: number;
+  howl: Howl | null;
+  /** True once Howler reports playback for this file. */
+  isPlaying: boolean;
+  pending: PendingStart;
+};
+
+/**
+ * Runs one ambience collection at a time. Each active file loops; a sound is owned from the moment
+ * its activation is registered, before its source resolves, so deactivating or stopping in the
+ * meantime keeps it from starting.
+ */
 export class AmbienceModule {
-  private currentAmbienceCollection: {
-    collectionId: number;
-  } | null = null;
+  private runningCollectionId: number | null = null;
+  /** Sounds owned by the running collection, keyed by file ID, including pending starts. */
+  private sounds = new Map<number, AmbienceSound>();
+  /** Stopped sounds still fading out; reset unloads them at once. */
+  private fadingSounds = new Map<Howl, ReturnType<typeof setTimeout>>();
 
-  private currentAmbientFiles: Map<
-    number,
-    {
-      howl: Howl;
-      volume: number;
+  /**
+   * Stop the running collection, or start this one with every file whose `active` flag is set.
+   * A collection without active files runs silent.
+   */
+  toggleCollection(collection: AudioCollection): Promise<PlaybackResult> {
+    if (collection.id === this.runningCollectionId) {
+      this.stopAmbienceCollection();
+      return Promise.resolve("stopped");
     }
-  > = new Map();
-
-  private fadingSounds = new Set<Howl>();
-
-  async activateAmbienceFile(collectionId: number, file: AudioFile): Promise<void> {
-    // Check if the collection is currently playing
-    const collection = this.currentAmbienceCollection;
-    if (collection?.collectionId === collectionId) {
-      if (isAudioFile(file)) {
-        await this.playAmbienceSound(file, collection);
-      }
-    }
+    return this.playAmbienceCollection(collection);
   }
 
-  deactivateAmbienceFile(collectionId: number, fileId: number): void {
-    if (this.currentAmbienceCollection?.collectionId === collectionId) {
-      const sound = this.currentAmbientFiles.get(fileId);
-      if (sound) {
-        this.stopAmbienceSound(fileId);
-      }
-    }
-  }
-
-  // Internal method to actually play an ambience sound
-  private async playAmbienceSound(
-    file: AudioFile,
-    collection: { collectionId: number }
-  ): Promise<number | undefined> {
-    const audioSrc = await resolveAudioSource(file);
-    if (collection !== this.currentAmbienceCollection || this.currentAmbientFiles.has(file.id)) return undefined;
-
-    if (!audioSrc) {
-      console.warn(
-        `Could not resolve audio source for ambience file ${
-          file.name || file.id
-        }`
-      );
-      return undefined;
-    }
-
-    const howl = new Howl({
-      src: [audioSrc],
-      volume:
-        (file.volume !== undefined ? file.volume : 1) * getVolume("ambience"),
-      html5: true,
-      loop: true,
-    });
-
-    this.currentAmbientFiles.set(file.id, {
-      howl,
-      volume: getVolume("ambience") * (file.volume || 1),
-    });
-
-    emit(AudioEventTypes.AMBIENCE_FILE_CHANGE, [
-      ...this.currentAmbientFiles.keys(),
-    ]);
-
-    howl.play();
-    howl.fade(0, getVolume("ambience") * (file.volume || 1), 2000);
-
-    return file.id;
-  }
-
-  // Internal method to actually stop an ambience sound
-  private stopAmbienceSound(id: number): void {
-    const sound = this.currentAmbientFiles.get(id);
-    if (sound) {
-      this.currentAmbientFiles.delete(id);
-
-      this.fadingSounds.add(sound.howl);
-      sound.howl.fade(sound.volume, 0, 1000);
-      sound.howl.once("fade", () => {
-        if (!this.fadingSounds.delete(sound.howl)) return;
-        sound.howl.stop();
-        sound.howl.unload();
-      });
-      emit(AudioEventTypes.AMBIENCE_FILE_CHANGE, [
-        ...this.currentAmbientFiles.keys(),
-      ]);
-    }
-  }
-
-  // Check if an ambience file is currently playing
-  isAmbienceFilePlaying(fileId: number): boolean {
-    return this.currentAmbientFiles.has(fileId);
-  }
-
-  async playAmbienceCollection(collectionId: number): Promise<void> {
-    // First stop any currently playing ambience sounds
+  playAmbienceCollection(collection: AudioCollection): Promise<StartResult> {
     this.stopAmbienceCollection();
-    const cachedCollection = getCollectionFromCache("ambience", collectionId);
-    if (!cachedCollection || !cachedCollection.items) return;
+    this.runningCollectionId = collection.id;
+    emit(AudioEventTypes.AMBIENCE_COLLECTION_CHANGE, collection.id);
 
-    const operation = {
-      collectionId: collectionId,
-    };
-    this.currentAmbienceCollection = operation;
-
-    // Play all active ambience items from the collection
-    for (const item of cachedCollection.items) {
-      if (this.currentAmbienceCollection !== operation) return;
-      if (isAudioFile(item) && item.active) {
-        await this.playAmbienceSound(item, operation);
-      }
-    }
-
-    // Emit event that ambience collection has changed
-    if (this.currentAmbienceCollection === operation) {
-      emit(AudioEventTypes.AMBIENCE_COLLECTION_CHANGE, operation.collectionId);
-    }
+    const active = (collection.items ?? []).filter((item): item is AudioFile => isAudioFile(item) && !!item.active);
+    return settleGroup(active.map((file) => this.startSound(file)));
   }
 
   stopAmbienceCollection(): void {
-    this.currentAmbientFiles.forEach((_, id) => {
-      this.stopAmbienceSound(id);
-    });
-
-    this.currentAmbienceCollection = null;
-
-    // Emit event that ambience collection has been stopped
+    for (const sound of this.sounds.values()) this.stopSound(sound);
+    this.sounds.clear();
+    const wasRunning = this.runningCollectionId !== null;
+    this.runningCollectionId = null;
+    if (!wasRunning) return;
+    emit(AudioEventTypes.AMBIENCE_FILE_CHANGE);
     emit(AudioEventTypes.AMBIENCE_COLLECTION_CHANGE, null);
   }
 
-  /** The GM session ended: stop and unload every sound at once (no fade) and forget the collection. */
-  reset(): void {
-    for (const howl of this.fadingSounds) {
-      this.fadingSounds.delete(howl);
-      howl.stop();
-      howl.unload();
-    }
-    this.currentAmbientFiles.forEach(({ howl }) => {
-      howl.stop();
-      howl.unload();
-    });
-    this.currentAmbientFiles.clear();
-    this.currentAmbienceCollection = null;
-    emit(AudioEventTypes.AMBIENCE_FILE_CHANGE, []);
-    emit(AudioEventTypes.AMBIENCE_COLLECTION_CHANGE, null);
+  /** A file was marked active. It starts only if its collection is the running one. */
+  activateAmbienceFile(collectionId: number, file: AudioFile): Promise<PlaybackResult> {
+    if (collectionId !== this.runningCollectionId) return Promise.resolve("stopped");
+    return this.startSound(file);
   }
 
-  // Toggle ambience collection by ID
-  async toggleCollection(collectionId: number): Promise<boolean> {
-    if (!collectionId) return false;
-
-    // If this collection is already playing, stop it
-    if (this.currentAmbienceCollection?.collectionId === collectionId) {
-      this.stopAmbienceCollection();
-      return false;
-    } else {
-      // Otherwise, play the new collection
-      await this.playAmbienceCollection(collectionId);
-      return true;
-    }
+  /** Cancel a pending start or fade out a playing file when it is marked inactive. */
+  deactivateAmbienceFile(collectionId: number, fileId: number): void {
+    if (collectionId !== this.runningCollectionId) return;
+    const sound = this.sounds.get(fileId);
+    if (!sound) return;
+    this.sounds.delete(fileId);
+    this.stopSound(sound);
+    emit(AudioEventTypes.AMBIENCE_FILE_CHANGE);
   }
 
-  setFileVolume(id: number, volume: number): void {
-    if (volume < 0 || volume > 1) return;
-
-    const sound = this.currentAmbientFiles.get(id);
-    if (sound) {
-      sound.howl.volume(volume * getVolume("ambience"));
-      sound.volume = volume * getVolume("ambience");
-    }
+  setFileVolume(collectionId: number, fileId: number, volume: number): void {
+    if (volume < 0 || volume > 1 || collectionId !== this.runningCollectionId) return;
+    const sound = this.sounds.get(fileId);
+    if (!sound) return;
+    sound.baseVolume = volume;
+    sound.howl?.volume(this.targetVolume(sound));
   }
 
   setMasterVolume(volume: number): void {
     if (volume < 0 || volume > 1) return;
-
-    const prevMasterVolume = getVolume("ambience");
     setVolume("ambience", volume);
-
-    // Update all currently playing ambience sounds
-    this.currentAmbientFiles.forEach((sound) => {
-      // Adjust volume based on individual sound settings
-      const newSoundVolume = volume * (sound.volume / prevMasterVolume);
-      sound.howl.volume(newSoundVolume);
-      sound.volume = newSoundVolume;
-    });
+    for (const sound of this.sounds.values()) sound.howl?.volume(this.targetVolume(sound));
   }
 
-  // Getter methods
+  /** The GM session ended: cancel pending sounds and unload every sound at once, without fades. */
+  reset(): void {
+    for (const sound of this.sounds.values()) {
+      sound.pending.settle("cancelled");
+      if (sound.howl) releaseHowl(sound.howl);
+    }
+    for (const [howl, timer] of this.fadingSounds) {
+      clearTimeout(timer);
+      releaseHowl(howl);
+    }
+    this.fadingSounds.clear();
+    this.sounds.clear();
+    this.runningCollectionId = null;
+    emit(AudioEventTypes.AMBIENCE_FILE_CHANGE);
+    emit(AudioEventTypes.AMBIENCE_COLLECTION_CHANGE, null);
+  }
+
+  // State getters
+
+  isAmbienceFilePlaying(fileId: number): boolean {
+    return !!this.sounds.get(fileId)?.isPlaying;
+  }
+
   get currentCollectionId(): number | undefined {
-    return this.currentAmbienceCollection?.collectionId;
+    return this.runningCollectionId ?? undefined;
   }
 
+  /** Files whose playback has started. */
   get playingFileIds(): number[] {
-    return Array.from(this.currentAmbientFiles.keys());
+    return [...this.sounds.values()].filter((sound) => sound.isPlaying).map((sound) => sound.file.id);
   }
 
   get volume(): number {
     return getVolume("ambience");
+  }
+
+  // Internals
+
+  private targetVolume(sound: AmbienceSound): number {
+    return sound.baseVolume * getVolume("ambience");
+  }
+
+  private startSound(file: AudioFile): Promise<StartResult> {
+    const existing = this.sounds.get(file.id);
+    if (existing) return existing.pending.promise;
+
+    const sound: AmbienceSound = {
+      file,
+      baseVolume: file.volume ?? 1,
+      howl: null,
+      isPlaying: false,
+      pending: new PendingStart(),
+    };
+    this.sounds.set(file.id, sound);
+    void this.openSound(sound);
+    return sound.pending.promise;
+  }
+
+  private owns(sound: AmbienceSound): boolean {
+    return this.sounds.get(sound.file.id) === sound;
+  }
+
+  private async openSound(sound: AmbienceSound): Promise<void> {
+    let source = "";
+    try {
+      source = await resolveAudioSource(sound.file);
+    } catch (error) {
+      console.error("Could not resolve ambience source:", error);
+    }
+    if (!this.owns(sound)) return;
+    if (!source) {
+      console.warn(`Could not resolve audio source for ambience file ${sound.file.name || sound.file.id}`);
+      this.soundFailed(sound);
+      return;
+    }
+
+    const howl = new Howl({
+      src: [source],
+      volume: 0,
+      html5: true,
+      loop: true,
+      onplay: () => {
+        if (!this.owns(sound) || sound.isPlaying) return;
+        sound.isPlaying = true;
+        sound.pending.settle("started");
+        emit(AudioEventTypes.AMBIENCE_FILE_CHANGE);
+      },
+      onloaderror: (_soundId, error) => {
+        console.error(`Error loading ambience file ${sound.file.name || sound.file.id}:`, error);
+        this.soundFailed(sound);
+      },
+      onplayerror: (_soundId, error) => {
+        console.error(`Error playing ambience file ${sound.file.name || sound.file.id}:`, error);
+        this.soundFailed(sound);
+      },
+    });
+    sound.howl = howl;
+    howl.play();
+    fadeVolume(howl, 0, this.targetVolume(sound), FADE_IN_MS);
+  }
+
+  /** One file failed; its siblings keep playing. */
+  private soundFailed(sound: AmbienceSound): void {
+    if (!this.owns(sound)) return;
+    this.sounds.delete(sound.file.id);
+    if (sound.howl) releaseHowl(sound.howl);
+    sound.howl = null;
+    sound.pending.settle("failed");
+    if (sound.isPlaying) emit(AudioEventTypes.AMBIENCE_FILE_CHANGE);
+  }
+
+  /** The caller has already dropped `sound` from `sounds`. */
+  private stopSound(sound: AmbienceSound): void {
+    sound.pending.settle("cancelled");
+    const { howl, isPlaying } = sound;
+    sound.howl = null;
+    sound.isPlaying = false;
+    if (!howl) return;
+
+    const volume = howl.volume() as number;
+    if (!isPlaying || volume === 0) {
+      releaseHowl(howl);
+      return;
+    }
+
+    // Howler also emits "fade" when this fade cancels the fade-in.
+    const timer = setTimeout(() => {
+      this.fadingSounds.delete(howl);
+      releaseHowl(howl);
+    }, FADE_OUT_MS);
+    this.fadingSounds.set(howl, timer);
+    howl.fade(volume, 0, FADE_OUT_MS);
   }
 }

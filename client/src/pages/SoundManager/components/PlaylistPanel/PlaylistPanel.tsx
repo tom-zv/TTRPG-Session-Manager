@@ -20,8 +20,7 @@ const PlaylistPanel: React.FC = React.memo(
   function PlaylistPanel() {
     // Get audio context functionality
     const { getAudioItemPlayState } = useAudioItemState();
-    const { togglePlaylist, currentPlaylistId, currentIndex } =
-      usePlaylistAudio();
+    const { togglePlaylist } = usePlaylistAudio();
     const { openPlaylistId, openPlaylist } = usePlaylistPanel();
     const [createDialogOpen, setCreateDialogOpen] = useState(false);
     const panelRef = useRef<HTMLDivElement>(null);
@@ -48,10 +47,10 @@ const PlaylistPanel: React.FC = React.memo(
     const selectedPlaylist = selectedItem && isAudioCollection(selectedItem) ? selectedItem : undefined;
     const displayedPlaylistId = selectedPlaylist?.id;
 
+    // Starts another playlist at its first track; pauses or resumes the loaded one.
     const handleTogglePlay = useCallback((playlist: AudioItem) => {
-      const startIndex = playlist.id === currentPlaylistId ? currentIndex : 0;
-      togglePlaylist(playlist.id, startIndex);
-    }, [togglePlaylist, currentPlaylistId, currentIndex]);
+      if (isAudioCollection(playlist)) togglePlaylist(playlist);
+    }, [togglePlaylist]);
 
     // Back from a playlist returns focus to its row. Opening one focuses the back button, which
     // PlaylistDetail does on mount.

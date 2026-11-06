@@ -2,6 +2,7 @@ import { useQueryClient, useMutation } from "@tanstack/react-query";
 import { CollectionType } from "shared/audio/types.js";
 import { AudioCollection } from "../../../types/AudioItem.js";
 import { getApiForType, collectionKeys } from "../useCollectionQueries.js";
+import { playlistModule } from "../../../services/AudioService/playback.js";
 
 /* useCollectionBaseMutations.ts
  * Mutation hooks for basic CRUD operations on collections using React Query
@@ -171,6 +172,10 @@ export const useDeleteCollections = (type: CollectionType) => {
       });
       // return saved value in context object
       return { previousCollections };
+    },
+    onSuccess: (_data, { ids }) => {
+      // A deleted playlist stops playing.
+      if (type === "playlist") ids.forEach((id) => playlistModule.handlePlaylistDeleted(id));
     },
     onError: (_err, _vars, context) => {
       queryClient.setQueryData(

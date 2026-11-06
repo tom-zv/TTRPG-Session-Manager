@@ -5,16 +5,16 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import { PlaylistModule } from '../modules/playlistModule.js';
+import { useQueryClient } from '@tanstack/react-query';
+import { collectionKeys, useGetCollectionById } from '../../../api/collections/useCollectionQueries.js';
+import type { AudioCollection } from '../../../types/AudioItem.js';
 import { AudioEventTypes, on, off } from '../events.js';
+import { playlistModule } from '../playback.js';
 import { getVolume } from '../volumeStore.js';
-
-// Create a singleton instance of PlaylistModule
-export const playlistModule = new PlaylistModule();
 
 type PlaylistSnapshot = {
   currentPlaylistId: number | null;
-  currentIndex: number;
+  currentTrackId: number | null;
   isPlaying: boolean;
   playlistVolume: number;
   duration: number;
@@ -25,7 +25,7 @@ let cachedPlaylistSnapshot: PlaylistSnapshot | null = null;
 const getPlaylistSnapshot = (): PlaylistSnapshot => {
   const nextSnapshot: PlaylistSnapshot = {
     currentPlaylistId: playlistModule.getCurrentPlaylistId(),
-    currentIndex: playlistModule.getCurrentTrackIndex(),
+    currentTrackId: playlistModule.getCurrentTrackId(),
     isPlaying: playlistModule.isPlaylistPlaying(),
     playlistVolume: getVolume('playlist'),
     duration: playlistModule.getDuration(),
@@ -34,7 +34,7 @@ const getPlaylistSnapshot = (): PlaylistSnapshot => {
   if (
     cachedPlaylistSnapshot &&
     cachedPlaylistSnapshot.currentPlaylistId === nextSnapshot.currentPlaylistId &&
-    cachedPlaylistSnapshot.currentIndex === nextSnapshot.currentIndex &&
+    cachedPlaylistSnapshot.currentTrackId === nextSnapshot.currentTrackId &&
     cachedPlaylistSnapshot.isPlaying === nextSnapshot.isPlaying &&
     cachedPlaylistSnapshot.playlistVolume === nextSnapshot.playlistVolume &&
     cachedPlaylistSnapshot.duration === nextSnapshot.duration
@@ -60,10 +60,12 @@ const subscribeToPlaylistSnapshot = (onStoreChange: () => void) => {
   };
 };
 
+/** Called once, by `AudioProvider`. Components read it through `usePlaylistAudio`. */
 export function usePlaylistModule() {
+  const queryClient = useQueryClient();
   const {
     currentPlaylistId,
-    currentIndex,
+    currentTrackId,
     isPlaying,
     playlistVolume,
     duration,
@@ -75,26 +77,34 @@ export function usePlaylistModule() {
   const [position, setPosition] = useState<number>(() =>
     playlistModule.getCurrentPlaylistPosition()
   );
-  
+
+  // The loaded playlist's detail stays subscribed while it is loaded, wherever the GM navigates;
+  // edits to it (remove, reorder, add) reach playback from here.
+  const { data: loadedPlaylist } = useGetCollectionById('playlist', currentPlaylistId ?? 0);
+  useEffect(() => {
+    if (loadedPlaylist) playlistModule.syncPlaylist(loadedPlaylist);
+  }, [loadedPlaylist]);
+
   /* Methods
   ***********/
-  // Toggle playlist or playlist track; Play, Pause or Resume based on context
-  const togglePlaylist = useCallback((collectionId: number, startIndex: number = 0) => {
-    return playlistModule.togglePlaylist(collectionId, startIndex);
-  }, []);
-    
+  /** Another playlist starts at `trackId` or its first track; the loaded one switches track, or pauses and resumes. */
+  const togglePlaylist = useCallback((collection: AudioCollection, trackId?: number) => {
+    const detail = queryClient.getQueryData<AudioCollection>(collectionKeys.collection('playlist', collection.id));
+    void playlistModule.togglePlaylist(detail ?? collection, trackId);
+  }, [queryClient]);
+
   const nextTrack = useCallback(() => {
-    playlistModule.nextTrack();
+    void playlistModule.nextTrack();
   }, []);
-  
+
   const previousTrack = useCallback(() => {
-    playlistModule.previousTrack();
+    void playlistModule.previousTrack();
   }, []);
-  
+
   const setVolume = useCallback((volume: number) => {
     playlistModule.updateVolume(volume);
   }, []);
-  
+
   const seekToPosition = useCallback((time: number) => {
     playlistModule.seek(time);
     setPosition(time); // Optimistic UI update
@@ -124,12 +134,12 @@ export function usePlaylistModule() {
 
     return () => window.clearInterval(intervalId);
   }, [isPlaying]);
-  
+
   return useMemo(
     () => ({
       // playlist id and state
       currentPlaylistId,
-      currentIndex,
+      currentTrackId,
       isPlaying,
       playlistVolume,
       position,
@@ -143,7 +153,7 @@ export function usePlaylistModule() {
     }),
     [
       currentPlaylistId,
-      currentIndex,
+      currentTrackId,
       isPlaying,
       playlistVolume,
       position,

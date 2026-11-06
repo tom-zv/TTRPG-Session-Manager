@@ -14,7 +14,7 @@ import {
 import { PlayPauseButton } from '../PlayPauseButton/PlayPauseButton.js';
 import { PlaylistArt, playlistArtHue } from '../PlaylistArt/PlaylistArt.js';
 import { usePlaylistPanel } from '../PlaylistPanel/PlaylistPanelContext.js';
-import type { AudioFile } from 'src/pages/SoundManager/types/AudioItem.js';
+import { isAudioFile, type AudioFile } from 'src/pages/SoundManager/types/AudioItem.js';
 import { removeTrackNumberPrefix } from '../../utils/trackName.js';
 import styles from './PlayBar.module.css';
 
@@ -36,7 +36,7 @@ const rangeStyle = (fraction: number) =>
 const PlayBar: React.FC<PlayBarProps> = React.memo(({ className = '' }) => {
   const {
     currentPlaylistId,
-    currentIndex,
+    currentTrackId,
     isPlaying,
     playlistVolume,
     nextTrack,
@@ -58,8 +58,11 @@ const PlayBar: React.FC<PlayBarProps> = React.memo(({ className = '' }) => {
     currentPlaylistId || 0
   );
 
+  // The track is identified by id; its number follows the playlist's current order.
+  const currentIndex = currentCollection?.items?.findIndex((item) => item.id === currentTrackId) ?? -1;
   const currentTrack = useMemo<AudioFile | undefined>(() => {
-    return currentCollection?.items?.[currentIndex] as AudioFile | undefined;
+    const item = currentIndex >= 0 ? currentCollection?.items?.[currentIndex] : undefined;
+    return item && isAudioFile(item) ? item : undefined;
   }, [currentCollection, currentIndex]);
 
   const trackCount = currentCollection?.items?.length ?? 0;
@@ -68,13 +71,10 @@ const PlayBar: React.FC<PlayBarProps> = React.memo(({ className = '' }) => {
   const formattedDuration = formatTime(duration);
   const formattedRemaining = `-${formatTime(Math.max(duration - position, 0))}`;
 
+  // Pauses or resumes the loaded playlist at its current track.
   const handleTogglePlay = useCallback(() => {
-    if (currentTrack && currentCollection) {
-      toggleAudioItem(currentTrack, currentCollection);
-    } else if (currentCollection) {
-      toggleAudioItem(currentCollection);
-    }
-  }, [currentTrack, currentCollection, toggleAudioItem]);
+    if (currentCollection) toggleAudioItem(currentCollection);
+  }, [currentCollection, toggleAudioItem]);
 
   const handleVolumeChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     const volume = parseFloat(e.target.value);

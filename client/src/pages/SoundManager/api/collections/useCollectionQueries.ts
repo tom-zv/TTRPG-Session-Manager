@@ -46,22 +46,23 @@ export const collectionKeys = {
     [...collectionKeys.type(type), id] as const,
 };
 
+const listQueryFn = (type: CollectionType) => async (): Promise<AudioCollection> => {
+  const collections = await getApiForType(type).getAllCollections();
+  // Transform the array of collections into a virtual collection object
+  return {
+    id: -1,
+    type: 'collection',
+    audioType: type,
+    name: `All ${type}s`,
+    items: collections,
+  } as AudioCollection;
+};
+
 // Fetch all collections of a specific type
 export const useGetCollectionsOfType = (type: CollectionType, options = {}) => {
   return useQuery({
     queryKey: collectionKeys.type(type),
-    queryFn: async () => {
-      const api = getApiForType(type);
-      const collections = await api.getAllCollections();
-      // Transform the array of collections into a virtual collection object
-      return {
-        id: -1,
-        type: 'collection',
-        audioType: type,
-        name: `All ${type}s`,
-        items: collections,
-      } as AudioCollection;
-    },
+    queryFn: listQueryFn(type),
     ...options,
   });
 };
@@ -72,7 +73,7 @@ export const useGetCollectionById = (
   id: number,
   options = {}
 ) => {
-  return useQuery({
+  return useQuery<AudioCollection>({
     queryKey: collectionKeys.collection(type, id),
     queryFn: () => getApiForType(type).getCollectionById(id, true),
     enabled: id > 0,
@@ -80,14 +81,24 @@ export const useGetCollectionById = (
   });
 };
 
-
+/**
+ * The list of all collections of a type (id -1) or one collection. Subscribes to the displayed
+ * query only, so a list view does not keep every detail fresh and a detail view does not refetch
+ * the list.
+ */
 export function useCollectionQuery(
   type: CollectionType,
   id: number,
   options = {}
 ) {
-  const allQuery = useGetCollectionsOfType(type, options);
-  const singleQuery = useGetCollectionById(type, id, options);
-  
-  return id === -1 ? allQuery : singleQuery;
+  return useQuery<AudioCollection>(
+    id === -1
+      ? { queryKey: collectionKeys.type(type), queryFn: listQueryFn(type), ...options }
+      : {
+          queryKey: collectionKeys.collection(type, id),
+          queryFn: () => getApiForType(type).getCollectionById(id, true),
+          enabled: id > 0,
+          ...options,
+        }
+  );
 }

@@ -10,7 +10,7 @@ import { FakeHowl, resetFakeHowls } from "src/test/fakes/howler.js";
 import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testUser } from "src/test/render.js";
-import { playlistModule } from "src/pages/SoundManager/services/AudioService/hooks/usePlaylistModule.js";
+import { playlistModule } from "src/pages/SoundManager/services/AudioService/playback.js";
 import { collectionKeys } from "src/pages/SoundManager/api/collections/useCollectionQueries.js";
 import type { AudioCollection } from "src/pages/SoundManager/types/AudioItem.js";
 import { AppRoutes } from "./router.js";
@@ -93,8 +93,11 @@ describe("GM audio workspace", () => {
       items: [{ id: 9, type: "file", name: "Theme", path: "audio/music/tavern.mp3", audioType: "music", duration: 60 }],
     };
     queryClient.setQueryData(collectionKeys.collection("playlist", playlist.id), playlist);
-    await playlistModule.playPlaylist(playlist.id);
+    const started = playlistModule.playPlaylist(playlist);
+    await waitFor(() => expect(FakeHowl.instances).toHaveLength(1));
     const howl = FakeHowl.instances[0];
+    howl.fireLoad(60);
+    await expect(started).resolves.toBe("started");
     expect(howl.src).toEqual(["/audio/music/tavern.mp3"]);
     await user.click(within(nav()).getByRole("link", { name: "Compendium" }));
     expect(await screen.findByText("Compendium section at /compendium")).toBeInTheDocument();
