@@ -344,6 +344,58 @@
   flex: 1;
 }
 
+/* What the stop adds, under the decision rows: a native disclosure, closed until it is opened. */
+.summaryBox {
+  min-width: 0;
+  padding-top: var(--spacing-xs);
+}
+
+.summaryHead {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  min-height: var(--control-h-sm);
+  padding: 0 var(--spacing-sm);
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+  list-style: none;
+  cursor: pointer;
+}
+
+.summaryHead::-webkit-details-marker {
+  display: none;
+}
+
+.summaryHead:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.summaryIcon {
+  flex: none;
+}
+
+.summaryIcon:dir(rtl) {
+  rotate: 180deg;
+}
+
+.summaryBox[open] > .summaryHead .summaryIcon {
+  rotate: 90deg;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .summaryIcon {
+    transition: rotate var(--transition-fast);
+  }
+}
+
+.summaryBody {
+  min-width: 0;
+  padding: var(--spacing-xs) var(--spacing-sm) var(--spacing-sm);
+}
+
 /* Details: editing by hand beside the path, a quiet disclosure at the rail's foot. Its summary is
    the toggle, the marker before the label (as Overrides in Details draws it). */
 .detailsBox {
@@ -544,6 +596,12 @@
 
 @media (pointer: coarse) {
   .looseEnd {
+    min-height: var(--control-h-lg);
+  }
+}
+
+@media (pointer: coarse) {
+  .summaryHead {
     min-height: var(--control-h-lg);
   }
 }

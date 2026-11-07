@@ -12,9 +12,10 @@ const identity = (detail: PcCatalogOptionDetail): PcCatalogOptionIdentity => {
   return { id, kind, name, source, origin, ...(edition ? { edition } : {}), ...(level !== undefined ? { level } : {}), ...(families ? { families } : {}) };
 };
 
-const option = (detail: Omit<PcCatalogOptionDetail, "metadata" | "choices" | "references" | "sections"> & Partial<PcCatalogOptionDetail>): PcCatalogOptionDetail => ({
+export const catalogOption = (detail: Omit<PcCatalogOptionDetail, "metadata" | "choices" | "references" | "sections"> & Partial<PcCatalogOptionDetail>): PcCatalogOptionDetail => ({
   metadata: {}, choices: [], references: [], sections: [], ...detail,
 });
+const option = catalogOption;
 
 export const CATALOG_IDS = {
   fighter: 1, wizard: 2, evoker: 3, champion: 4,
@@ -109,7 +110,7 @@ export const arcaneStudies: PcCatalogOptionDetail = option({
   ],
 });
 
-const spellSummary = (id: number, name: string, level: number, classes: string[], extra: Partial<SpellSummary> = {}): SpellSummary => ({
+export const spellSummary = (id: number, name: string, level: number, classes: string[], extra: Partial<SpellSummary> = {}): SpellSummary => ({
   id, name, source: "XPHB", level, school: "evocation", ritual: false, concentration: false, castingTime: "1 action",
   castingUnit: "action", components: { v: true, s: true, m: false }, classes, damageTypes: [], saves: [], aliases: [], ...extra,
 });
@@ -149,6 +150,8 @@ export type FakeCatalogOptions = {
   options?: PcCatalogOptionDetail[];
   /** Spell IDs on each class's or subclass's list, by option ID. */
   spellLists?: Record<number, number[]>;
+  /** The visible spells; the six of `CATALOG_SPELLS` by default. */
+  spells?: SpellSummary[];
   /** Answers the next write instead of applying it. */
   answer?: (call: { kind: "create" | "update" | "visibility"; id?: number }) => PcCatalogWriteOutcome | undefined;
 };
@@ -169,7 +172,7 @@ const matchesText = (detail: PcCatalogOptionDetail, q: string) => {
  * rows without placement or authoring. Writes change the store, and every mounted hook re-reads
  * it, the way a host invalidates its catalog queries after a write.
  */
-export function createFakeCatalog({ gm = false, campaignId = 1, options = catalogOptions(), answer, spellLists = {} }: FakeCatalogOptions = {}) {
+export function createFakeCatalog({ gm = false, campaignId = 1, options = catalogOptions(), answer, spellLists = {}, spells = CATALOG_SPELLS }: FakeCatalogOptions = {}) {
   let rows = options.map(entry => ({ ...entry }));
   let version = 0;
   const listeners = new Set<() => void>();
@@ -236,7 +239,7 @@ export function createFakeCatalog({ gm = false, campaignId = 1, options = catalo
       if (settings.enabled === false) return { data: undefined, status: "loading", retry: () => {} };
       calls.spellSearches.push(query);
       const needle = query.q.toLowerCase();
-      const found = CATALOG_SPELLS.filter(spell =>
+      const found = spells.filter(spell =>
         spell.name.toLowerCase().includes(needle)
         && (!query.levels?.length || query.levels.includes(spell.level))
         && (!query.classes?.length || query.classes.some(entry => spell.classes.some(name => name.toLowerCase() === entry.toLowerCase())))
@@ -248,7 +251,7 @@ export function createFakeCatalog({ gm = false, campaignId = 1, options = catalo
     useSpellDetail: id => {
       if (id === null) return { data: undefined, status: "loading", retry: () => {} };
       calls.spellDetails.push(id);
-      const found = CATALOG_SPELLS.find(spell => spell.id === id);
+      const found = spells.find(spell => spell.id === id);
       return ready(found ? catalogSpell(found) : undefined, "Spell not found.");
     },
     create: async input => {

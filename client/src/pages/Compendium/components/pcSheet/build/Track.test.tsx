@@ -184,8 +184,8 @@ describe("an open decision is answered on its own stop", () => {
     await openBuild(user);
     const stop = within(await screen.findByRole("form", { name: "Finished Level 1" }));
     await user.click(stop.getByRole("button", { name: "Choose skill proficiencies" }));
-    await user.click(stop.getByRole("checkbox", { name: "Athletics" }));
-    await user.click(stop.getByRole("checkbox", { name: "Religion" }));
+    await user.click(stop.getByRole("button", { name: /^Athletics/ }));
+    await user.click(stop.getByRole("button", { name: /^Religion/ }));
     await user.click(stop.getByRole("button", { name: "Save answers" }));
 
     // The header's count, and the one beside Level 2 on the track, where hit points are still open.
@@ -234,8 +234,8 @@ describe("an open choice of a held option, read as the Compendium host reads it 
     expect(counter.reads).toBeLessThan(30);
 
     await user.click(stop.getByRole("button", { name: "Choose skill proficiencies" }));
-    await user.click(stop.getByRole("checkbox", { name: "Athletics" }));
-    await user.click(stop.getByRole("checkbox", { name: "Religion" }));
+    await user.click(stop.getByRole("button", { name: /^Athletics/ }));
+    await user.click(stop.getByRole("button", { name: /^Religion/ }));
     await user.click(stop.getByRole("button", { name: "Save answers" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
     expect(recorder.saves[0].acquire?.map(request => request.optionId)).toEqual([runeguard.id]);
@@ -287,8 +287,8 @@ describe("a finished level saved without hit points (08-R3)", () => {
     const stop = within(form);
     expect(row(form, "Hit points")).toHaveAccessibleDescription("To choose Not recorded");
     await user.click(stop.getByRole("button", { name: "Choose skill proficiencies" }));
-    await user.click(stop.getByRole("checkbox", { name: "Athletics" }));
-    await user.click(stop.getByRole("checkbox", { name: "Religion" }));
+    await user.click(stop.getByRole("button", { name: /^Athletics/ }));
+    await user.click(stop.getByRole("button", { name: /^Religion/ }));
     await user.click(stop.getByRole("button", { name: "Save answers" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
     expect(recorder.saves[0].build.levels).toEqual(levels);

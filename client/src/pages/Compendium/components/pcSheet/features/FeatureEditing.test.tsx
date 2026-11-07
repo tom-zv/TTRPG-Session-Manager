@@ -86,7 +86,8 @@ describe("Editing an acquired feature", () => {
     const dialog = await open(user);
     await user.type(dialog.getByRole("textbox", { name: "Name" }), " Elder");
     await user.click(dialog.getByRole("button", { name: "Edit choices" }));
-    await user.selectOptions(dialog.getByRole("combobox", { name: "Increase 2 (+1)" }), "Charisma");
+    await user.click(dialog.getByRole("button", { name: /^Intelligence/ }));
+    await user.click(dialog.getByRole("button", { name: /^Charisma/ }));
     await user.click(dialog.getByRole("button", { name: "Save changes" }));
     expect(recorder.saves).toHaveLength(1);
     expect(feature()).toMatchObject({ name: "Acolyte Elder", paragraphs: acolyte.paragraphs, source: acolyte.source });

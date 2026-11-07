@@ -343,7 +343,7 @@ describe("a feat at an Ability Score Improvement level", () => {
     const row = stop.getByRole("button", { name: "Choose a feat" });
     expect(row).toHaveAccessibleDescription(/Ability Score Improvement/);
     await user.click(stop.getByRole("button", { name: "This adds" }));
-    await user.click(await stop.findByRole("radio", { name: /Strength/ }).catch(() => stop.findByRole("checkbox", { name: /Strength/ })));
+    await user.click(await stop.findByRole("button", { name: /^Strength/ }));
     await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
 
@@ -434,7 +434,7 @@ describe("a feat skipped at an Ability Score Improvement level is still a feat d
     await user.click(await screen.findByRole("button", { name: /open/ }));
     const stop = within(await screen.findByRole("form", { name: /^Finished Level 4/ }));
     await user.click(stop.getByRole("button", { name: "Choose a feat" }));
-    await user.click(await stop.findByRole("radio", { name: "Strength" }));
+    await user.click(await stop.findByRole("button", { name: /^Strength/ }));
     await user.click(stop.getByRole("button", { name: "Save answers" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
     const [save] = recorder.saves;
@@ -485,8 +485,8 @@ describe("a held species' open choice at the Origin stop (09-R3)", () => {
     const stop = within(await screen.findByRole("form", { name: "Origin" }));
     await user.click(await stop.findByRole("button", { name: "Still open from Twofold" }));
     await user.click(await stop.findByText("Open choices from earlier levels (1)"));
-    expect(stop.getByRole("radio", { name: "Arcana" })).toBeInTheDocument();
-    expect(stop.queryByRole("radio", { name: "Lucky" })).not.toBeInTheDocument();
+    expect(stop.getByRole("button", { name: /^Arcana/ })).toBeInTheDocument();
+    expect(stop.queryByRole("checkbox", { name: "Lucky" })).not.toBeInTheDocument();
   });
 });
 
@@ -536,7 +536,7 @@ describe("the way back from a species' feat choice answered outside its list (09
     const stop = await backToPath(user);
     expect(recorder.saves).toHaveLength(1);
     // 09-U10: the standard chooser of that choice, the one an open choice gets.
-    await user.click(await stop.findByRole("radio", { name: "Lucky" }));
+    await user.click(await stop.findByRole("checkbox", { name: "Lucky" }));
     await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(2));
 
@@ -555,7 +555,7 @@ describe("the way back from a species' feat choice answered outside its list (09
     await pickOutside(user);
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
     const stop = await backToPath(user);
-    expect(await stop.findByRole("radio", { name: "Lucky" })).toBeVisible();
+    expect(await stop.findByRole("checkbox", { name: "Lucky" })).toBeVisible();
     await user.click(stop.getByRole("button", { name: "Clear answers" }));
     expect(recorder.saves).toHaveLength(1);
     const list = await screen.findByRole("region", { name: "Custom choices" });
@@ -578,7 +578,7 @@ describe("the way back from a species' feat choice answered outside its list (09
     const { recorder } = renderBuild(legacy, versaOptions);
     await user.click(await screen.findByRole("button", { name: /custom/ }));
     const stop = await backToPath(user);
-    await user.click(await stop.findByRole("radio", { name: "Lucky" }));
+    await user.click(await stop.findByRole("checkbox", { name: "Lucky" }));
     await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
     expect(recorder.saves[0].build.customNotes).toBeUndefined();
@@ -649,7 +649,7 @@ describe("the way back from a class's own feat choice answered outside its list 
     const finished = await backToPath(user);
     expect(recorder.saves).toHaveLength(1);
     expect(screen.getAllByText("1 custom").length).toBeGreaterThan(0);
-    await user.click(await finished.findByRole("radio", { name: "Rune Knack" }));
+    await user.click(await finished.findByRole("checkbox", { name: "Rune Knack" }));
     await user.click(finished.getByRole("button", { name: "Save answers" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(2));
 
@@ -687,7 +687,7 @@ describe("the way back from a class's own feat choice answered outside its list 
     await pickOutside(user);
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
     const finished = await backToPath(user);
-    expect(await finished.findByRole("radio", { name: "Rune Knack" })).toBeVisible();
+    expect(await finished.findByRole("checkbox", { name: "Rune Knack" })).toBeVisible();
     await user.click(finished.getByRole("button", { name: "Clear answers" }));
     expect(recorder.saves).toHaveLength(1);
     const list = await screen.findByRole("region", { name: "Custom choices" });

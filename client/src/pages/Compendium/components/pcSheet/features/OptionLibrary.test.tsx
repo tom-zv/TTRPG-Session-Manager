@@ -209,7 +209,7 @@ describe("Adding an option to the character", () => {
     const user = userEvent.setup();
     const { recorder } = renderLibrary();
     const form = await openCinderWard(user);
-    await user.click(within(form).getByRole("radio", { name: "Ember shell" }));
+    await user.click(within(form).getByRole("button", { name: "Ember shell" }));
     await user.click(within(form).getByRole("checkbox", { name: "Track uses" }));
     const uses = within(form).getByRole("spinbutton", { name: "Uses" });
     await user.clear(uses);
@@ -262,21 +262,21 @@ describe("Adding an option to the character", () => {
     expect(recorder.runs).toHaveLength(0);
   });
 
-  test("Acolyte's weighted choice rejects two increases to one ability before submit", async () => {
+  test("Acolyte's weighted choice rejects a half-placed distribution before submit", async () => {
     const user = userEvent.setup();
     const { recorder } = renderLibrary();
     await search(user, "acolyte");
     await user.click(optionRow(/Acolyte/));
     await user.click(screen.getByRole("button", { name: "Add to character" }));
     const form = screen.getByRole("form", { name: "Add Acolyte" });
-    await user.click(within(form).getByRole("radio", { name: "+2 / +1" }));
-    await user.selectOptions(within(form).getByRole("combobox", { name: "Increase 1 (+2)" }), "Wisdom");
-    await user.selectOptions(within(form).getByRole("combobox", { name: "Increase 2 (+1)" }), "Wisdom");
+    // One ability takes one weight: a second press on it gives +2 back, so the answer stays half given.
+    await user.click(within(form).getByRole("button", { name: /^Wisdom/ }));
+    expect(within(form).getByRole("button", { name: "Wisdom, +2" })).toHaveAttribute("aria-pressed", "true");
     await user.click(within(form).getByRole("button", { name: "Add to character" }));
-    expect(within(form).getByText("Each increase must go to a different ability.")).toBeInTheDocument();
+    expect(within(form).getByText("Choose an ability for each increase (+2, +1).")).toBeInTheDocument();
     expect(recorder.saves).toHaveLength(0);
 
-    await user.selectOptions(within(form).getByRole("combobox", { name: "Increase 2 (+1)" }), "Intelligence");
+    await user.click(within(form).getByRole("button", { name: /^Intelligence/ }));
     await user.click(within(form).getByRole("button", { name: "Add to character" }));
     expect(recorder.saves).toHaveLength(1);
     expect(recorder.saves[0].build.features.at(-1)?.choices).toEqual([{
@@ -305,13 +305,14 @@ describe("Adding an option to the character", () => {
     await user.click(screen.getByRole("button", { name: "Add to character" }));
     const form = screen.getByRole("form", { name: "Add Eclectic Training" });
 
-    expect(within(form).getByRole("radio", { name: "Agonizing Blast" })).toBeInTheDocument();
-    await user.selectOptions(within(form).getByRole("combobox", { name: "Option family" }), "FS");
-    await user.click(within(form).getByRole("radio", { name: "Archery Style" }));
+    expect(within(form).getByRole("checkbox", { name: "Agonizing Blast" })).toBeInTheDocument();
+    // Both families are listed, grouped, with no choosing between them first.
+    expect(within(form).getByRole("heading", { name: "EI" })).toBeInTheDocument();
+    await user.click(within(form).getByRole("checkbox", { name: "Archery Style" }));
 
-    const spells = within(form).getByRole("list", { name: "Fire spell" });
-    expect(within(spells).getAllByRole("radio").map(radio => radio.closest("label")?.textContent)).toEqual(["Fire Bolt", "Chromatic Orb"]);
-    await user.click(within(spells).getByRole("radio", { name: "Fire Bolt" }));
+    const spells = within(form).getByRole("group", { name: "Fire spell" });
+    expect(within(spells).getAllByRole("checkbox").map(box => box.getAttribute("aria-label"))).toEqual(["Fire Bolt", "Chromatic Orb"]);
+    await user.click(within(spells).getByRole("checkbox", { name: "Fire Bolt" }));
     await user.click(within(form).getByRole("button", { name: "Add to character" }));
 
     expect(recorder.saves).toHaveLength(1);
@@ -338,8 +339,8 @@ describe("Adding an option to the character", () => {
     await user.click(optionRow(/Strict Invoker/));
     await user.click(screen.getByRole("button", { name: "Add to character" }));
     const form = screen.getByRole("form", { name: "Add Strict Invoker" });
-    expect(within(form).getByRole("radio", { name: "Agonizing Blast" })).toBeInTheDocument();
-    expect(within(form).queryByRole("radio", { name: "Lowercase Blast" })).not.toBeInTheDocument();
+    expect(within(form).getByRole("checkbox", { name: "Agonizing Blast" })).toBeInTheDocument();
+    expect(within(form).queryByRole("checkbox", { name: "Lowercase Blast" })).not.toBeInTheDocument();
   });
 
   test("a stale revision shows the conflict and does not resend", async () => {

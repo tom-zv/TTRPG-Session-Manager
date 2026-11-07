@@ -1,0 +1,420 @@
+/* The choosers of one choice (ChoiceChooser): ability tiles, chips, and the spell and option lists.
+   Quiet rows on the Play tab's tokens; the pressed state is the selected look and always has a mark. */
+
+.chooser,
+.abilityChooser,
+.chipChooser {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+  min-width: 0;
+}
+
+.muted {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
+.error {
+  margin: 0;
+  color: var(--danger-text);
+  font-size: var(--fs-sm);
+}
+
+.linkButton {
+  color: var(--accent-text);
+  text-decoration: underline;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.field label {
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
+.pickCount {
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+}
+
+/* Segmented control (the distribution). */
+.segmented {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  justify-self: start;
+  align-self: start;
+  max-width: 100%;
+  padding: 2px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--bg-primary);
+}
+
+.segment {
+  min-height: var(--control-h-sm);
+  padding: 0 var(--spacing-md);
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+  cursor: pointer;
+}
+
+.segment:hover:enabled {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.segment[aria-pressed="true"] {
+  background: var(--selected-bg);
+  color: var(--accent-text);
+}
+
+/* The six abilities as tiles, three to a row in a narrow panel. */
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(6.5rem, 1fr));
+  gap: var(--spacing-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tile {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-content: start;
+  gap: 2px var(--spacing-xs);
+  width: 100%;
+  min-height: 3.5rem;
+  padding: var(--spacing-xs) var(--spacing-sm);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+}
+
+.tile:hover:not([aria-disabled="true"]) {
+  background: var(--bg-hover);
+}
+
+.tile[aria-pressed="true"] {
+  border-color: var(--selected-border);
+  background: var(--selected-bg);
+}
+
+.tile[aria-disabled="true"] {
+  cursor: default;
+}
+
+.tile:not([data-offered]) {
+  border-style: dashed;
+  background: transparent;
+  color: var(--text-tertiary);
+}
+
+.tileAbbr {
+  grid-column: 1;
+  font-size: var(--fs-md);
+  font-weight: var(--fw-bold);
+}
+
+.tileWeight {
+  grid-column: 2;
+  grid-row: 1;
+  color: var(--accent-text);
+  font-size: var(--fs-md);
+  font-weight: var(--fw-bold);
+}
+
+.tileName {
+  grid-column: 1 / -1;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  overflow-wrap: anywhere;
+}
+
+.tileScore {
+  grid-column: 1 / -1;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.prompt {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
+/* Chips that wrap. */
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chipItem {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  max-width: 100%;
+}
+
+.chip,
+.toggle {
+  min-height: var(--control-h);
+  padding: 0 var(--spacing-md);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: var(--fs-md);
+  text-align: left;
+  cursor: pointer;
+}
+
+.toggle {
+  min-height: var(--control-h-sm);
+  padding: 0 var(--spacing-sm);
+  font-size: var(--fs-sm);
+}
+
+.chip:hover:enabled,
+.toggle:hover:enabled {
+  background: var(--bg-hover);
+}
+
+.chip[aria-pressed="true"],
+.toggle[aria-pressed="true"] {
+  border-color: var(--selected-border);
+  background: var(--selected-bg);
+  color: var(--accent-text);
+}
+
+.chip:disabled {
+  color: var(--text-tertiary);
+  cursor: default;
+  opacity: 0.6;
+}
+
+.chipHint {
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
+.peek {
+  font-size: var(--fs-sm);
+}
+
+/* The list of spells or options: its own scroll box, with the head held at the top. */
+.pickList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+  min-width: 0;
+  max-height: min(34rem, 70dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.pickHead {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  padding-bottom: var(--spacing-xs);
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-primary);
+}
+
+.chosen {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chosenChip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  min-height: var(--control-h-sm);
+  padding: 0 var(--spacing-sm);
+  border: 1px solid var(--selected-border);
+  border-radius: var(--radius-md);
+  background: var(--selected-bg);
+  color: var(--accent-text);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+
+.toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+}
+
+.toggleRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-xs);
+}
+
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  min-width: 0;
+}
+
+.groupHeading {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+}
+
+.rows {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  min-width: 0;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.row[data-chosen] {
+  background: var(--selected-bg);
+}
+
+.rowLine {
+  display: flex;
+  align-items: stretch;
+}
+
+/* The choose control: a real checkbox at the row's start, in its own touch-sized cell. */
+.rowCheck {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--control-h);
+  min-height: var(--control-h);
+  cursor: pointer;
+}
+
+.rowCheck input {
+  width: 1.1rem;
+  height: 1.1rem;
+  margin: 0;
+  accent-color: var(--accent-primary);
+  cursor: pointer;
+}
+
+.rowCheck input:disabled {
+  cursor: default;
+}
+
+/* The row's main press reads it: the whole line opens it in place. */
+.rowMain {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: var(--spacing-xs);
+  min-width: 0;
+  min-height: var(--control-h);
+  padding: var(--spacing-xs) var(--spacing-sm) var(--spacing-xs) 0;
+  color: var(--text-primary);
+  text-align: left;
+}
+
+button.rowMain {
+  cursor: pointer;
+}
+
+.rowMain svg {
+  flex: none;
+  margin-left: auto;
+  color: var(--text-secondary);
+}
+
+.rowText {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.rowName {
+  font-size: var(--fs-md);
+  font-weight: var(--fw-medium);
+}
+
+.rowFacts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--spacing-sm);
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
+.mark {
+  color: var(--accent-text);
+}
+
+.rowDetail {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--spacing-xs);
+  min-width: 0;
+  padding: var(--spacing-xs) var(--spacing-sm) var(--spacing-sm);
+  font-size: var(--fs-sm);
+}
+
+.pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-sm);
+}
+
+@media (pointer: coarse) {
+  .tile,
+  .chip,
+  .toggle,
+  .chosenChip,
+  .segment,
+  .rowMain,
+  .rowCheck {
+    min-height: var(--control-h-lg);
+  }
+
+  .rowCheck {
+    min-width: var(--control-h-lg);
+  }
+}

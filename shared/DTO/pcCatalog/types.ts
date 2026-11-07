@@ -52,6 +52,8 @@ export interface PcCatalogReference {
 export interface PcCatalogValue {
   value: string;
   label: string;
+  /** The Compendium item this value names, by name and source. */
+  item?: { name: string; source?: string };
 }
 
 interface PcCatalogChoiceBase {

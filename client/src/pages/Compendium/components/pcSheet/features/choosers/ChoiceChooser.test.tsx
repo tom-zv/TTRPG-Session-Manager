@@ -1,0 +1,296 @@
+import { useEffect, useState } from "react";
+import { screen, within } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
+import { beforeEach, describe, expect, test } from "vitest";
+import type { PcCatalogChoice } from "shared/DTO/pcCatalog/types.js";
+import type { PcFeatureChoice } from "shared/DTO/pcSheets/types.js";
+import { installLayoutApis } from "src/test/fakes/matchMedia.js";
+import { renderWithProviders, testUser } from "src/test/render.js";
+import { PcCatalogAdapterContext } from "../../catalogAdapter.js";
+import { catalogOption, createFakeCatalog, spellSummary } from "../../testSupport/catalogFixtures.js";
+import { choicesFromDrafts, draftsFromChoices, type ChoiceDrafts } from "../ChoiceFields.js";
+import { ChoiceChooser, type ChoiceChooserProps } from "./ChoiceChooser.js";
+
+beforeEach(installLayoutApis);
+
+type Spy = { drafts: ChoiceDrafts };
+
+/** One chooser with its draft kept the way a form keeps it; `spy.drafts` is what the form would save from. */
+function Harness({ definition, answers = [], report, ...rest }: { definition: PcCatalogChoice; answers?: PcFeatureChoice[]; report: (drafts: ChoiceDrafts) => void } & Partial<ChoiceChooserProps>) {
+  const [drafts, setDrafts] = useState<ChoiceDrafts>(() => draftsFromChoices([definition], answers));
+  useEffect(() => report(drafts));
+  return (
+    <ChoiceChooser
+      {...rest}
+      definition={definition}
+      draft={drafts[definition.key] ?? { picks: [] }}
+      onChange={draft => setDrafts({ ...drafts, [definition.key]: draft })}
+    />
+  );
+}
+
+function renderChooser(definition: PcCatalogChoice, props: Partial<ChoiceChooserProps> & { answers?: PcFeatureChoice[]; catalog?: Parameters<typeof createFakeCatalog>[0] } = {}) {
+  const spy: Spy = { drafts: {} };
+  const { catalog: options, ...rest } = props;
+  const catalog = createFakeCatalog(options);
+  renderWithProviders(
+    <PcCatalogAdapterContext.Provider value={catalog.adapter}><Harness definition={definition} report={drafts => { spy.drafts = drafts; }} {...rest} /></PcCatalogAdapterContext.Provider>,
+    { user: testUser() },
+  );
+  return { spy, calls: catalog.calls, saved: (original: PcFeatureChoice[] = []) => choicesFromDrafts([definition], spy.drafts, original) };
+}
+
+const background: PcCatalogChoice = {
+  kind: "weightedAbility", key: "abilities", label: "Ability score increases",
+  values: [{ value: "int", label: "Intelligence" }, { value: "wis", label: "Wisdom" }, { value: "cha", label: "Charisma" }],
+  distributions: [[2, 1], [1, 1, 1]],
+};
+const tile = (name: RegExp | string) => screen.getByRole("button", { name });
+
+describe("the ability chooser", () => {
+  test("the first press places +2 and the next +1; the saved answer is what the two selects used to give", async () => {
+    const user = userEvent.setup();
+    const { saved } = renderChooser(background);
+    expect(screen.getByText("Place +2")).toBeInTheDocument();
+    await user.click(tile(/^Intelligence/));
+    expect(tile("Intelligence, +2")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText("Place +1")).toBeInTheDocument();
+    await user.click(tile(/^Wisdom/));
+    expect(tile("Wisdom, +1")).toHaveAttribute("aria-pressed", "true");
+    expect(saved().choices).toEqual([{
+      key: "abilities", distribution: [2, 1],
+      selections: [{ key: "int", label: "Intelligence", weight: 2 }, { key: "wis", label: "Wisdom", weight: 1 }],
+    }]);
+  });
+
+  test("pressing a placed tile takes its weight back, and the next press places that weight again", async () => {
+    const user = userEvent.setup();
+    const { saved } = renderChooser(background);
+    await user.click(tile(/^Intelligence/));
+    await user.click(tile(/^Wisdom/));
+    await user.click(tile("Intelligence, +2"));
+    expect(tile("Intelligence")).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByText("Place +2")).toBeInTheDocument();
+    await user.click(tile(/^Charisma/));
+    expect(saved().choices[0].selections).toEqual([
+      { key: "cha", label: "Charisma", weight: 2 }, { key: "wis", label: "Wisdom", weight: 1 },
+    ]);
+  });
+
+  test("with every weight placed, pressing another offered ability moves the latest weight there, and the line says so", async () => {
+    const user = userEvent.setup();
+    const { saved } = renderChooser(background);
+    await user.click(tile(/^Intelligence/));
+    await user.click(tile(/^Wisdom/));
+    expect(screen.getByText("Intelligence +2, Wisdom +1. Press another ability to move +1")).toBeInTheDocument();
+    await user.click(tile(/^Charisma/));
+    expect(tile("Wisdom")).toHaveAttribute("aria-pressed", "false");
+    expect(tile("Charisma, +1")).toHaveAttribute("aria-pressed", "true");
+    expect(tile("Intelligence, +2")).toHaveAttribute("aria-pressed", "true");
+    expect(saved().choices[0].selections).toEqual([{ key: "int", label: "Intelligence", weight: 2 }, { key: "cha", label: "Charisma", weight: 1 }]);
+    // The weight placed last moves again: Charisma's +1 goes back to Wisdom.
+    await user.click(tile(/^Wisdom/));
+    expect(tile("Wisdom, +1")).toHaveAttribute("aria-pressed", "true");
+    expect(tile("Charisma")).toHaveAttribute("aria-pressed", "false");
+  });
+
+  test("an ability the choice does not list shows as unavailable and cannot be pressed", async () => {
+    const user = userEvent.setup();
+    const { saved } = renderChooser(background);
+    const strength = tile(/^Strength/);
+    expect(strength).toHaveAttribute("aria-disabled", "true");
+    expect(strength).toHaveAccessibleDescription("Not offered by this choice");
+    await user.click(strength);
+    expect(strength).toHaveAttribute("aria-pressed", "false");
+    expect(saved().choices).toEqual([]);
+  });
+
+  test("anyAbility offers all six", async () => {
+    const user = userEvent.setup();
+    renderChooser(background, { anyAbility: true });
+    const strength = tile(/^Strength/);
+    expect(strength).not.toHaveAttribute("aria-disabled");
+    await user.click(strength);
+    expect(tile("Strength, +2")).toHaveAttribute("aria-pressed", "true");
+  });
+
+  test("+1 / +1 / +1 over exactly three abilities places all three when it is chosen", async () => {
+    const user = userEvent.setup();
+    const { saved } = renderChooser(background);
+    await user.click(screen.getByRole("button", { name: "+1 / +1 / +1" }));
+    for (const name of ["Intelligence, +1", "Wisdom, +1", "Charisma, +1"]) expect(tile(name)).toHaveAttribute("aria-pressed", "true");
+    expect(saved().choices[0]).toMatchObject({ distribution: [1, 1, 1] });
+    expect(saved().choices[0].selections.map(pick => pick.key)).toEqual(["int", "wis", "cha"]);
+  });
+
+  test("with the scores, each tile says what its ability becomes", async () => {
+    const user = userEvent.setup();
+    renderChooser(background, { scores: { int: 10, wis: 14, cha: 8 } });
+    await user.click(tile(/^Intelligence/));
+    expect(tile(/^Intelligence/)).toHaveAccessibleName(/score 10 becomes 12/);
+    expect(tile(/^Wisdom/)).toHaveAccessibleName(/score 14/);
+  });
+
+  test("a choice of abilities without weights takes its count and switches at one", async () => {
+    const user = userEvent.setup();
+    const { saved } = renderChooser({
+      kind: "ability", key: "pick", label: "Ability", count: 1, amount: 1,
+      values: [{ value: "str", label: "Strength" }, { value: "dex", label: "Dexterity" }],
+    });
+    await user.click(tile(/^Strength/));
+    await user.click(tile(/^Dexterity/));
+    expect(tile(/^Strength/)).toHaveAttribute("aria-pressed", "false");
+    expect(saved().choices).toEqual([{ key: "pick", selections: [{ key: "dex", label: "Dexterity" }] }]);
+  });
+});
+
+describe("the chip chooser", () => {
+  const skills: PcCatalogChoice = {
+    kind: "skill", key: "skills", label: "Choose skill proficiencies", count: 2,
+    values: [{ value: "acrobatics", label: "Acrobatics" }, { value: "stealth", label: "Stealth" }, { value: "arcana", label: "Arcana" }],
+  };
+
+  test("chips name their ability, count the picks and turn the rest off once the count is reached", async () => {
+    const user = userEvent.setup();
+    const { saved } = renderChooser(skills);
+    expect(screen.getByText("0 of 2 chosen")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Stealth · DEX" }));
+    await user.click(screen.getByRole("button", { name: "Arcana · INT" }));
+    expect(screen.getByText("2 of 2 chosen")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Acrobatics · DEX" })).toBeDisabled();
+    // A chosen chip is pressed again to let it go.
+    await user.click(screen.getByRole("button", { name: "Stealth · DEX" }));
+    expect(screen.getByRole("button", { name: "Acrobatics · DEX" })).toBeEnabled();
+    expect(saved().choices).toEqual([{ key: "skills", selections: [{ key: "arcana", label: "Arcana" }] }]);
+  });
+
+  test("with one to choose, pressing another switches", async () => {
+    const user = userEvent.setup();
+    const { saved } = renderChooser({ ...skills, count: 1 } as PcCatalogChoice);
+    await user.click(screen.getByRole("button", { name: /^Stealth/ }));
+    await user.click(screen.getByRole("button", { name: /^Arcana/ }));
+    expect(screen.getByRole("button", { name: /^Stealth/ })).toHaveAttribute("aria-pressed", "false");
+    expect(saved().choices).toEqual([{ key: "skills", selections: [{ key: "arcana", label: "Arcana" }] }]);
+  });
+
+  test("a long list can be filtered by name", async () => {
+    const user = userEvent.setup();
+    const values = Array.from({ length: 30 }, (_, index) => ({ value: `v${index}`, label: index === 7 ? "Lute" : `Value ${index}` }));
+    renderChooser({ kind: "proficiency", key: "tool", label: "Tool", count: 1, values });
+    await user.type(screen.getByRole("searchbox", { name: "Filter proficiencies by name" }), "lute");
+    expect(screen.getAllByRole("button")).toHaveLength(1);
+  });
+});
+
+describe("the spell chooser", () => {
+  const level1 = Array.from({ length: 18 }, (_, index) =>
+    spellSummary(200 + index, `Spell ${String(index).padStart(2, "0")}`, 1, ["Cleric"], index % 2 === 0 ? { school: "evocation" } : { school: "abjuration", ritual: true }));
+  const cantrips = [spellSummary(300, "Guidance", 0, ["Cleric"], { school: "divination", concentration: true })];
+  const initiate: PcCatalogChoice = { kind: "spell", key: "spell", label: "Choose spells", count: 2, filter: { classes: ["Cleric"] } };
+
+  test("every match is listed without typing, grouped by level, with its facts", async () => {
+    renderChooser(initiate, { catalog: { spells: [...level1, ...cantrips] } });
+    expect(await screen.findAllByRole("checkbox")).toHaveLength(19);
+    expect(screen.getByRole("heading", { name: "Cantrips" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Level 1" })).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Guidance" })).toHaveAccessibleDescription(/Divination.*Concentration/);
+  });
+
+  test("one level is grouped by school, and the school and Ritual chips narrow the list", async () => {
+    const user = userEvent.setup();
+    renderChooser(initiate, { catalog: { spells: level1 } });
+    expect(await screen.findByRole("heading", { name: "Abjuration" })).toBeInTheDocument();
+    await user.click(within(screen.getByRole("group", { name: "School" })).getByRole("button", { name: "Evocation" }));
+    expect(screen.getAllByRole("checkbox")).toHaveLength(9);
+    await user.click(within(screen.getByRole("group", { name: "Show only" })).getByRole("button", { name: "Ritual" }));
+    expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
+  });
+
+  test("a row opens in place to the spell's text without choosing it, one at a time", async () => {
+    const user = userEvent.setup();
+    renderChooser(initiate, { catalog: { spells: level1 } });
+    await user.click(await screen.findByRole("button", { name: "Spell 00" }));
+    expect(await screen.findByText("Spell 00: the catalog's rules text.")).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Spell 00" })).not.toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Spell 01" }));
+    expect(await screen.findByText("Spell 01: the catalog's rules text.")).toBeInTheDocument();
+    expect(screen.queryByText("Spell 00: the catalog's rules text.")).not.toBeInTheDocument();
+  });
+
+  test("choosing two fills the count, turns the rest off and shows the chosen as removable chips", async () => {
+    const user = userEvent.setup();
+    const { saved } = renderChooser(initiate, { catalog: { spells: level1 } });
+    await user.click(await screen.findByRole("checkbox", { name: "Spell 03" }));
+    await user.click(screen.getByRole("checkbox", { name: "Spell 04" }));
+    expect(screen.getByText("2 of 2 chosen")).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Spell 05" })).toBeDisabled();
+    expect(saved().choices[0].selections.map(pick => pick.label)).toEqual(["Spell 03", "Spell 04"]);
+    // Reading stays possible on a full list; the open row's Choose is off.
+    await user.click(screen.getByRole("button", { name: "Spell 05" }));
+    expect(screen.getByRole("button", { name: "Choose Spell 05" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Remove Spell 03" }));
+    expect(screen.getByRole("checkbox", { name: "Spell 05" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Choose Spell 05" })).toBeEnabled();
+  });
+
+  test("a failed list shows the error with Retry and not also an empty-list line", async () => {
+    const catalog = createFakeCatalog();
+    const adapter = { ...catalog.adapter, useSpellSearch: () => ({ data: undefined, status: "error" as const, error: "down", retry: () => {} }) };
+    renderWithProviders(
+      <PcCatalogAdapterContext.Provider value={adapter}><Harness definition={initiate} report={() => {}} /></PcCatalogAdapterContext.Provider>,
+      { user: testUser() },
+    );
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(screen.queryByText("No spells match.")).not.toBeInTheDocument();
+  });
+
+  test("a pick the character already holds stays listed, whatever the filter says, and goes back as stored", async () => {
+    const user = userEvent.setup();
+    const held: PcFeatureChoice[] = [{ key: "spell", selections: [{ key: "server-key-9", label: "Spell 02", spellId: 202, acquired: undefined } as PcFeatureChoice["selections"][number]] }];
+    const { saved } = renderChooser(initiate, { catalog: { spells: level1 }, answers: held });
+    expect(await screen.findByRole("checkbox", { name: "Spell 02" })).toBeChecked();
+    await user.type(screen.getByRole("searchbox", { name: "Filter spells by name" }), "spell 09");
+    expect(screen.getAllByRole("checkbox")).toHaveLength(2);
+    await user.click(screen.getByRole("checkbox", { name: "Spell 09" }));
+    expect(saved(held).choices[0].selections[0]).toBe(held[0].selections[0]);
+    expect(saved(held).choices[0].selections).toHaveLength(2);
+  });
+
+  test("spells the character holds are not offered again", async () => {
+    renderChooser(initiate, { catalog: { spells: level1 }, heldSpells: [200] });
+    expect(await screen.findAllByRole("checkbox")).toHaveLength(17);
+    expect(screen.queryByRole("checkbox", { name: "Spell 00" })).not.toBeInTheDocument();
+  });
+});
+
+describe("the feat chooser", () => {
+  test("lists the matching feats and opens one to its text without choosing it", async () => {
+    const user = userEvent.setup();
+    renderChooser({ kind: "feat", key: "feat", label: "Choose a feat", count: 1, filter: { families: ["O"] } });
+    expect(await screen.findByRole("checkbox", { name: "Magic Initiate (Druid)" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Magic Initiate (Cleric)" }));
+    const article = await screen.findByRole("article", { name: "Magic Initiate (Cleric)" });
+    expect(within(article).getByText(/two cantrips and one level 1 spell/)).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Magic Initiate (Cleric)" })).not.toBeChecked();
+  });
+
+  test("a feat choice with one family and one source asks for that family and source, so every match is listed without a pager", async () => {
+    const generals = Array.from({ length: 120 }, (_, index) =>
+      catalogOption({ id: 900 + index, kind: "feat", name: `General ${String(index).padStart(3, "0")}`, source: index < 30 ? "XPHB" : "PHB", origin: "imported", edition: "2024", families: ["G"], sections: [{ text: "x" }] }));
+    const { calls } = renderChooser({ kind: "feat", key: "feat", label: "Choose a feat", count: 1, filter: { families: ["G"], sources: ["XPHB"] } }, { catalog: { options: generals } });
+    expect(await screen.findAllByRole("checkbox")).toHaveLength(30);
+    expect(calls.searches.at(-1)).toMatchObject({ kind: "feat", family: "G", source: "XPHB" });
+    expect(screen.queryByRole("navigation", { name: "Choose a feat pages" })).not.toBeInTheDocument();
+  });
+
+  test("the row's Choose and Remove button inside the open row answers the choice", async () => {
+    const user = userEvent.setup();
+    const { saved } = renderChooser({ kind: "feat", key: "feat", label: "Choose a feat", count: 1, filter: { families: ["O"] } });
+    await user.click(await screen.findByRole("button", { name: "Magic Initiate (Cleric)" }));
+    await user.click(screen.getByRole("button", { name: "Choose Magic Initiate (Cleric)" }));
+    expect(screen.getByRole("checkbox", { name: "Magic Initiate (Cleric)" })).toBeChecked();
+    expect(saved().choices[0].selections.map(pick => pick.label)).toEqual(["Magic Initiate (Cleric)"]);
+    await user.click(screen.getByRole("button", { name: "Remove Magic Initiate (Cleric) from your choices" }));
+    expect(screen.getByRole("checkbox", { name: "Magic Initiate (Cleric)" })).not.toBeChecked();
+  });
+});

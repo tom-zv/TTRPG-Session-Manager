@@ -99,6 +99,9 @@ const STATES: Record<DecisionState, { icon: ReactNode; word: string }> = {
   auto: { icon: <FiZap />, word: "Automatic" },
 };
 
+/** The summary a stop keeps under its decisions: a label for the disclosure and its read-only content. */
+export type StopSummarySlot = { label: string; content: ReactNode };
+
 type StopShellProps = {
   /** The form's name ("Level 4", "Origin"). */
   label: string;
@@ -108,6 +111,8 @@ type StopShellProps = {
   focus: DecisionFocus;
   /** In focus when nothing is chosen and nothing is open. */
   fallback?: string;
+  /** What the stop adds, read-only, as a disclosure closed by default under the rows (above `after`). */
+  summary?: StopSummarySlot;
   /** Alerts and notes under the rows. */
   after?: ReactNode;
   hint?: ReactNode;
@@ -124,7 +129,7 @@ type StopShellProps = {
  * wide layout (under its row otherwise), and one foot bar with Confirm. Beside the rows the panel has
  * a quiet heading naming its decision, and the focused row points at it.
  */
-export function StopShell({ label, heading, headingNote, decisions, focus, fallback, after, hint, hintId, actions, onSubmit, children }: StopShellProps) {
+export function StopShell({ label, heading, headingNote, decisions, focus, fallback, summary, after, hint, hintId, actions, onSubmit, children }: StopShellProps) {
   const layout = useContext(BuildLayoutContext);
   const footnote = useContext(StopFootnoteContext);
   const focused = focusedDecision(decisions, focus, fallback);
@@ -201,6 +206,15 @@ export function StopShell({ label, heading, headingNote, decisions, focus, fallb
             ];
           })}
         </ol>
+        {summary && (
+          <details className={styles.summaryBox}>
+            <summary className={styles.summaryHead}>
+              <FiChevronRight className={styles.summaryIcon} aria-hidden="true" />
+              {summary.label}
+            </summary>
+            <div className={styles.summaryBody}>{summary.content}</div>
+          </details>
+        )}
         {after}
         {footnote}
       </div>

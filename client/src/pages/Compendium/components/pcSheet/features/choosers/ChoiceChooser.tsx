@@ -1,0 +1,98 @@
+import { useId } from "react";
+import type { PcCatalogChoice } from "shared/DTO/pcCatalog/types.js";
+import type { PcAbility } from "shared/DTO/pcSheets/types.js";
+import { RichText } from "../../../RichText/RichText.js";
+import { AbilityChooser } from "./AbilityChooser.js";
+import { ChipChooser, skillAbility, type Chip } from "./ChipChooser.js";
+import { OptionChooser } from "./OptionChooser.js";
+import { SpellChooser } from "./SpellChooser.js";
+import { spellFitsFilter } from "./fits.js";
+import { linkedOptions, type ChoiceDraft, type Pick } from "./draft.js";
+import styles from "./Choosers.module.css";
+
+export type ChoiceChooserProps = {
+  definition: PcCatalogChoice;
+  draft: ChoiceDraft;
+  /** The new draft, already marked as changed. */
+  onChange: (draft: ChoiceDraft) => void;
+  error?: string;
+  /** The character's scores before the choice, so ability tiles show what they become. */
+  scores?: Partial<Record<PcAbility, number>>;
+  /** Ability choices offer all six abilities, not only the listed ones. */
+  anyAbility?: boolean;
+  /** Spells the character already holds, by ID, not offered again by a spell choice. */
+  heldSpells?: readonly number[];
+  disabled?: boolean;
+};
+
+/**
+ * One choice's answer, drawn as the control that fits its kind: ability tiles, chips, a spell or
+ * option list, or a text box for what the import cannot express. It presents only; the save's
+ * validators and the server decide what is accepted.
+ */
+export function ChoiceChooser({ definition, draft, onChange, error, scores, anyAbility, heldSpells, disabled }: ChoiceChooserProps) {
+  const textId = useId();
+  const setPicks = (picks: Pick[]) => onChange({ ...draft, picks, dirty: true });
+  let body;
+  switch (definition.kind) {
+    case "weightedAbility":
+    case "ability":
+      body = <AbilityChooser definition={definition} draft={draft} onChange={onChange} scores={scores} anyAbility={anyAbility} disabled={disabled} />;
+      break;
+    case "skill":
+    case "proficiency": {
+      const chips: Chip[] = definition.values.map(value => ({
+        pick: { key: value.value, label: value.label },
+        hint: definition.kind === "skill" ? skillAbility(value.value, value.label) : undefined,
+        item: value.item,
+      }));
+      body = <ChipChooser label={definition.label} count={definition.count} picks={draft.picks} chips={chips} onChange={setPicks} disabled={disabled} noun={definition.kind === "skill" ? "skills" : "proficiencies"} />;
+      break;
+    }
+    case "lineage":
+    case "variant":
+    case "catalog": {
+      const options = linkedOptions(definition.options.map(option => ({ key: `new-${option.id}`, label: option.name, catalogId: option.id })), draft.picks);
+      body = <ChipChooser label={definition.label} count={definition.count} picks={draft.picks} chips={options.map(pick => ({ pick }))} onChange={setPicks} disabled={disabled} noun="options" />;
+      break;
+    }
+    case "feat":
+    case "optionalFeature":
+      body = <OptionChooser definition={definition} picks={draft.picks} onChange={setPicks} disabled={disabled} />;
+      break;
+    case "spell":
+      body = (
+        <SpellChooser
+          label={definition.label}
+          count={definition.count}
+          query={{ levels: definition.filter.levels, classes: definition.filter.classes, sources: definition.filter.sources, damageTypes: definition.filter.damageTypes }}
+          fits={spell => spellFitsFilter(definition.filter, spell)}
+          picks={draft.picks}
+          onChange={setPicks}
+          exclude={heldSpells}
+          disabled={disabled}
+        />
+      );
+      break;
+    case "manual":
+      body = (
+        <>
+          <label htmlFor={textId} className={styles.muted}><RichText inline text={definition.text} /></label>
+          <textarea
+            id={textId}
+            rows={2}
+            value={draft.text ?? ""}
+            disabled={disabled}
+            onChange={event => onChange({ ...draft, text: event.target.value, dirty: true })}
+          />
+        </>
+      );
+      break;
+  }
+  return (
+    <div className={styles.chooser}>
+      {body}
+      {error && <p className={styles.error} role="alert">{error}</p>}
+    </div>
+  );
+}

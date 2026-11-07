@@ -61,9 +61,9 @@ async function choose(user: User, stop: Stop, name: "Background" | "Species", op
 async function chooseAcolyte(user: User, stop: Stop) {
   await choose(user, stop, "Background", "Acolyte");
   const plan = within(await stop.findByRole("region", { name: "What Acolyte adds" }));
-  await user.click(plan.getByRole("radio", { name: "+2 / +1" }));
-  await user.selectOptions(plan.getByRole("combobox", { name: "Increase 1 (+2)" }), "int");
-  await user.selectOptions(plan.getByRole("combobox", { name: "Increase 2 (+1)" }), "wis");
+  // +2 / +1 is preselected: the first press places +2, the next +1.
+  await user.click(plan.getByRole("button", { name: /^Intelligence/ }));
+  await user.click(plan.getByRole("button", { name: /^Wisdom/ }));
   await user.click(await plan.findByRole("checkbox", { name: /INT \+2/ }));
   await user.click(plan.getByRole("checkbox", { name: /WIS \+1/ }));
 }
@@ -122,9 +122,8 @@ describe("Confirm Origin is one build save", () => {
     const { stop, recorder } = renderOrigin();
     await choose(user, stop, "Background", "Acolyte");
     const plan = within(await stop.findByRole("region", { name: "What Acolyte adds" }));
-    await user.click(plan.getByRole("radio", { name: "+2 / +1" }));
-    await user.selectOptions(plan.getByRole("combobox", { name: "Increase 1 (+2)" }), "int");
-    await user.selectOptions(plan.getByRole("combobox", { name: "Increase 2 (+1)" }), "wis");
+    await user.click(plan.getByRole("button", { name: /^Intelligence/ }));
+    await user.click(plan.getByRole("button", { name: /^Wisdom/ }));
     await placeArray(user, stop, ARRAY);
     expect(decision(stop, "Ability scores").getByLabelText("Intelligence final 17")).toBeVisible();
     await focusOn(user, stop, "Background");

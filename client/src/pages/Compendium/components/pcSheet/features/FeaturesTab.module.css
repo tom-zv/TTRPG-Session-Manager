@@ -504,7 +504,6 @@
 
 .list,
 .plainList,
-.checkList,
 .inlineList {
   margin: 0;
   padding: 0;
@@ -659,26 +658,11 @@
   font-weight: var(--fw-semibold);
 }
 
-.inlineFieldset {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--spacing-xs) var(--spacing-md);
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-
 .checkRow {
   display: inline-flex;
   align-items: center;
   gap: var(--spacing-xs);
   min-height: var(--control-h-sm);
-}
-
-.checkList {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 var(--spacing-md);
 }
 
 .textEntry {

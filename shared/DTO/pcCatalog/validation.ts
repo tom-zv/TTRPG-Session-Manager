@@ -101,7 +101,7 @@ const metadata = object<PcCatalogMetadata>({
 
 const choiceBase = { key: label, label, level: optional(level) };
 const finite = (kind: "ability" | "skill" | "proficiency", value: Check) =>
-  object({ ...choiceBase, kind: oneOf(kind), count, values: list(object({ value, label }), 1),
+  object({ ...choiceBase, kind: oneOf(kind), count, values: list(object({ value, label, item: optional(object({ name: label, source: optional(source) })) }), 1),
     amount: optional(integer(1, 30)), context: optional(oneOf("starting", "multiclass", "spellcasting")) });
 const linked = (kind: "lineage" | "variant" | "catalog") =>
   object({ ...choiceBase, kind: oneOf(kind), count, optionIds: list(optionId), pendingKeys: optional(list(pendingKey, 1)) });

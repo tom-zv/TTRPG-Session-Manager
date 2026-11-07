@@ -497,9 +497,9 @@ describe("Editing held choices", () => {
     const form = screen.getByRole("form", { name: "Edit choices for Arcane Studies" });
 
     const traditions = within(form).getByRole("list", { name: "Traditions" });
-    expect(within(traditions).getAllByRole("checkbox")).toHaveLength(3);
-    expect(within(traditions).getByRole("checkbox", { name: "Magic Initiate (Cleric)" })).toBeChecked();
-    const spells = within(form).getByRole("list", { name: "Studied spells" });
+    expect(within(traditions).getAllByRole("button")).toHaveLength(3);
+    expect(within(traditions).getByRole("button", { name: "Magic Initiate (Cleric)" })).toHaveAttribute("aria-pressed", "true");
+    const spells = within(form).getByRole("group", { name: "Studied spells" });
     expect(within(spells).getByRole("checkbox", { name: "Fire Bolt" })).toBeChecked();
     expect(within(spells).getByRole("checkbox", { name: "Eldritch Blast" })).toBeChecked();
     // Two of two held: the rest are full, and no held target is listed twice.
@@ -507,10 +507,12 @@ describe("Editing held choices", () => {
     expect(within(spells).getAllByRole("checkbox", { name: "Fire Bolt" })).toHaveLength(1);
 
     // Narrowing the search keeps the held pick that no longer matches, unduplicated.
-    await user.type(within(form).getByRole("searchbox", { name: "Search spells" }), "fire");
-    expect(within(spells).getAllByRole("checkbox").map(box => box.closest("label")?.textContent)).toEqual(["Eldritch Blast", "Fire Bolt"]);
+    await user.type(within(spells).getByRole("searchbox", { name: "Filter spells by name" }), "fire");
+    expect(within(spells).getAllByRole("checkbox")).toHaveLength(2);
+    expect(within(spells).getByRole("checkbox", { name: "Eldritch Blast" })).toBeChecked();
+    expect(within(spells).queryByRole("checkbox", { name: "Magic Missile" })).not.toBeInTheDocument();
 
-    await user.click(within(traditions).getByRole("checkbox", { name: "Magic Initiate (Wizard)" }));
+    await user.click(within(traditions).getByRole("button", { name: "Magic Initiate (Wizard)" }));
     await user.click(within(form).getByRole("button", { name: "Save choices" }));
 
     expect(recorder.saves).toHaveLength(1);
@@ -641,7 +643,7 @@ describe("Adding a feature", () => {
     expect(screen.queryByRole("dialog", { name: "Add a feature" })).not.toBeInTheDocument();
     expect(recorder.saves).toHaveLength(0);
     expect(within(form).getByRole("combobox", { name: "Action timing" })).toHaveValue("reaction");
-    await user.click(within(form).getByRole("radio", { name: "Ember shell" }));
+    await user.click(within(form).getByRole("button", { name: "Ember shell" }));
     await user.click(within(form).getByRole("button", { name: "Add to character" }));
 
     expect(recorder.saves).toHaveLength(1);
