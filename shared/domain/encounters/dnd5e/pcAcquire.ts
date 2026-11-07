@@ -230,7 +230,9 @@ export function pcAcquireChoices(option: PcCatalogOptionDetail, context: Pick<Pc
   const classLevel = context.classLevel ?? entry?.level;
   const limit = CLASS_KINDS.includes(option.kind) && classLevel !== undefined ? classLevel : context.characterLevel;
   const starting = isStartingClass(option, context.build, entry);
-  return option.choices.filter(choice => (choice.level === undefined || choice.level <= limit)
+  // A catalog imported before expanded spell lists were dropped still holds them as typed "Choose spells".
+  return option.choices.filter(choice => !(choice.kind === "manual" && choice.key.includes("-expanded-"))
+    && (choice.level === undefined || choice.level <= limit)
     && !("context" in choice && (choice.context === "starting" || choice.context === "multiclass") && (choice.context === "starting") !== starting));
 }
 

@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import type { PcClass } from "shared/DTO/pcSheets/types.js";
 import { PC_HIT_DICE, spellcastingSlots } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { pcCatalogFixtureInputs } from "../../../../tests/fixtures/5eToolsPcCatalog.js";
+import type { PcCatalogKind } from "shared/DTO/pcCatalog/types.js";
 import { buildPcCatalogImportPlan, type PcCatalogImportRow } from "./pc-catalog-converter.js";
 import { createSourceFilter } from "./source-filter.js";
 
@@ -450,5 +451,95 @@ describe("PC option import planning", () => {
     for (const faces of PC_HIT_DICE) {
       expect(byName(plan.rows, `Die ${faces}`).content.metadata.hitDie).toEqual({ count: 1, faces });
     }
+  });
+});
+
+describe("proficiency choices that name any item or language", () => {
+  const itemsBase = { baseitem: [
+    ...["Bagpipes", "Drum", "Lute"].map(name => ({ name, source: "XPHB", type: "INS|XPHB" })),
+    { name: "Birdpipes", source: "SCAG", type: "INS" },
+    { name: "Horn of Blasting", source: "XDMG", type: "INS|XPHB", rarity: "rare" },
+    ...["Anvil Smith's Tools", "Brewer's Supplies"].map(name => ({ name, source: "XPHB", type: "AT|XPHB" })),
+    { name: "Cittern", source: "FRHoF", type: "INS|XPHB" },
+  ] };
+  // As upstream splits them: gaming sets and kits are in items.json, not items-base.json.
+  const items = { item: [
+    ...["Dice Set", "Playing Cards"].map(name => ({ name, source: "XPHB", type: "GS|XPHB" })),
+    { name: "Thieves' Tools", source: "XPHB", type: "T|XPHB" },
+  ] };
+  const monk = { name: "Monk", source: "XPHB", edition: "one", hd: { number: 1, faces: 8 }, proficiency: ["str", "dex"],
+    startingProficiencies: { tools: [{ anyArtisansTool: 1 }, { anyMusicalInstrument: 1 }] } };
+  const soldier = { name: "Soldier", source: "XPHB", toolProficiencies: [{ anyGamingSet: 1 }] };
+  const prodigy = { name: "Prodigy", source: "XPHB", toolProficiencies: [{ any: 1 }] };
+  const entertainer = { name: "Entertainer", source: "XPHB", toolProficiencies: [{ anyMusicalInstrument: 1 }], languageProficiencies: [{ anyStandard: 2 }] };
+  const bard = { name: "Bard", source: "XPHB", edition: "one", hd: { number: 1, faces: 8 }, proficiency: ["dex", "cha"],
+    startingProficiencies: { tools: [{ anyMusicalInstrument: 3 }] },
+    additionalSpells: [{ expanded: { 10: [{ all: "level=1;2|class=Cleric;Druid;Wizard" }], s6: [{ all: "level=6|class=Cleric" }] } }] };
+  const plan = (only = ["XPHB"]) => {
+    const inputs = pcCatalogFixtureInputs();
+    return buildPcCatalogImportPlan({
+      ...inputs, itemsBase, items,
+      backgrounds: { background: [...inputs.backgrounds.background, entertainer, soldier, prodigy] },
+      classFiles: [...inputs.classFiles, { file: "class/bard.json", data: { class: [bard] } }, { file: "class/monk.json", data: { class: [monk] } }],
+    }, createSourceFilter({ only }));
+  };
+  const valuesOfChoice = (rows: PcCatalogImportRow[], name: string, kind: PcCatalogKind, key: string) => {
+    const choice = byName(rows, name, kind).content.choices.find(choice => choice.key === key);
+    return choice && "values" in choice ? choice.values.map(value => value.value) : [];
+  };
+
+  test("a class's three instruments are real values, named by their Compendium item, in the option's edition", () => {
+    const { rows } = plan();
+    const choice = byName(rows, "Bard", "class").content.choices.find(choice => choice.key === "starting-tool-1-anyMusicalInstrument");
+    expect(choice).toMatchObject({ kind: "proficiency", context: "starting", count: 3 });
+    expect(choice && "values" in choice ? choice.values : []).toEqual([
+      { value: "bagpipes", label: "Bagpipes", item: { name: "Bagpipes", source: "XPHB" } },
+      { value: "drum", label: "Drum", item: { name: "Drum", source: "XPHB" } },
+      { value: "lute", label: "Lute", item: { name: "Lute", source: "XPHB" } },
+    ]);
+  });
+
+  test("a background picks one instrument and two standard languages, not typed text", () => {
+    const choices = byName(plan().rows, "Entertainer", "background").content.choices;
+    expect(choices.some(choice => choice.kind === "manual")).toBe(false);
+    expect(choices).toContainEqual(expect.objectContaining({ kind: "proficiency", key: "tool-1-anyMusicalInstrument", count: 1 }));
+    const languages = choices.find(choice => choice.key === "language-1-anyStandard");
+    expect(languages).toMatchObject({ kind: "proficiency", count: 2 });
+    expect(languages && "values" in languages ? languages.values.map(value => value.label) : []).toContain("Common Sign Language");
+    expect(languages && "values" in languages ? languages.values.map(value => value.label) : []).not.toContain("Abyssal");
+  });
+
+  test("a gaming set is a real choice over the sets of items.json", () => {
+    const choice = byName(plan().rows, "Soldier", "background").content.choices.find(choice => choice.key === "tool-1-anyGamingSet");
+    expect(choice).toMatchObject({ kind: "proficiency", count: 1 });
+    expect(valuesOfChoice(plan().rows, "Soldier", "background", "tool-1-anyGamingSet")).toEqual(["dice-set", "playing-cards"]);
+  });
+
+  test("tool `any` offers every tool: artisan's tools, instruments, gaming sets and kits like Thieves' Tools", () => {
+    expect(valuesOfChoice(plan().rows, "Prodigy", "background", "tool-1-any")).toEqual(
+      expect.arrayContaining(["thieves-tools", "dice-set", "brewer-s-supplies", "drum"]),
+    );
+  });
+
+  test("alternatives in one proficiency field are one pick over their union (the Monk's tool or instrument)", () => {
+    const { rows } = plan();
+    const choices = byName(rows, "Monk", "class").content.choices.filter(choice => choice.key.startsWith("starting-tool"));
+    expect(choices).toHaveLength(1);
+    expect(choices[0]).toMatchObject({ kind: "proficiency", key: "starting-tool-1-anyArtisansTool", count: 1 });
+    expect(valuesOfChoice(rows, "Monk", "class", "starting-tool-1-anyArtisansTool")).toEqual(
+      expect.arrayContaining(["anvil-smith-s-tools", "drum"]),
+    );
+  });
+
+  test("the tool lists respect the import's source filter", () => {
+    expect(valuesOfChoice(plan(["XPHB"]).rows, "Bard", "class", "starting-tool-1-anyMusicalInstrument")).not.toContain("cittern");
+    expect(valuesOfChoice(plan(["XPHB", "FRHoF"]).rows, "Bard", "class", "starting-tool-1-anyMusicalInstrument")).toContain("cittern");
+  });
+
+  test("an expanded spell list is no choice: no manual spell row, reported as unsupported", () => {
+    const { rows, unsupported } = plan();
+    const bardRow = byName(rows, "Bard", "class");
+    expect(bardRow.content.choices.filter(choice => choice.label === "Choose spells")).toEqual([]);
+    expect(unsupported.filter(issue => issue.label === bardRow.key && issue.message.includes("expansion"))).toHaveLength(1);
   });
 });

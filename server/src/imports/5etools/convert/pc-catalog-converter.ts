@@ -19,6 +19,10 @@ export interface PcCatalogInputs {
   backgrounds: unknown;
   feats: unknown;
   optionalFeatures: unknown;
+  /** items-base.json: the instruments and artisan's tools an `any…` tool key picks from. */
+  itemsBase?: unknown;
+  /** items.json: the gaming sets and kits (Thieves' Tools, Herbalism Kit, …), which upstream keeps out of items-base.json. */
+  items?: unknown;
 }
 
 export interface PcCatalogImportReference {
@@ -403,8 +407,50 @@ function expandVersions(row: InputRow, plan: PcCatalogImportPlan, filter: Source
   return variants;
 }
 
+type Editions<T> = Record<"2024" | "2014", T>;
+type ToolPoolKey = "anyMusicalInstrument" | "anyArtisansTool" | "anyGamingSet";
+/** What an `any…` tool key picks from, per edition of the option that has it; `kit` only feeds tool `any`. */
+type ToolPools = Record<ToolPoolKey | "kit", Editions<PcCatalogValue[]>>;
+
+const TOOL_TYPES: Record<keyof ToolPools, string> = { anyMusicalInstrument: "INS", anyArtisansTool: "AT", anyGamingSet: "GS", kit: "T" };
+const isToolPoolKey = (value: string): value is ToolPoolKey => value === "anyMusicalInstrument" || value === "anyArtisansTool" || value === "anyGamingSet";
+/** Languages a player may take: 2024 Player's Handbook "Standard" and "Rare", 2014 "Standard" and "Exotic". */
+const STANDARD_LANGUAGES: Editions<string[]> = {
+  "2024": ["Common", "Common Sign Language", "Draconic", "Dwarvish", "Elvish", "Giant", "Gnomish", "Goblin", "Halfling", "Orc"],
+  "2014": ["Common", "Dwarvish", "Elvish", "Giant", "Gnomish", "Goblin", "Halfling", "Orc"],
+};
+const RARE_LANGUAGES: Editions<string[]> = {
+  "2024": ["Abyssal", "Celestial", "Deep Speech", "Druidic", "Infernal", "Primordial", "Sylvan", "Thieves' Cant", "Undercommon"],
+  "2014": ["Abyssal", "Celestial", "Deep Speech", "Draconic", "Infernal", "Primordial", "Sylvan", "Undercommon"],
+};
+const nameKey = (name: string): string => name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+
+function toolPools(itemFiles: unknown[], filter: SourceFilter): ToolPools {
+  const empty = (): Editions<PcCatalogValue[]> => ({ "2024": [], "2014": [] });
+  const pools: ToolPools = { anyMusicalInstrument: empty(), anyArtisansTool: empty(), anyGamingSet: empty(), kit: empty() };
+  for (const file of itemFiles) {
+    if (!isRecord(file)) continue;
+    for (const item of [...records(file.baseitem), ...records(file.item)]) {
+      const name = text(item.name);
+      const source = text(item.source);
+      const [type, typeSource] = (text(item.type) ?? "").split("|");
+      const rarity = text(item.rarity);
+      if (!name || !source || (rarity && rarity !== "none") || !filter.keepsSource(source)) continue;
+      // A 2024 option lists the 2024 printing's items (type "INS|XPHB"); the 2014 printing has no suffix.
+      const edition = typeSource === "XPHB" ? "2024" : typeSource === undefined ? "2014" : undefined;
+      if (!edition) continue;
+      for (const key of Object.keys(TOOL_TYPES) as Array<keyof ToolPools>) {
+        if (type === TOOL_TYPES[key]) pools[key][edition].push({ value: nameKey(name), label: name, item: { name, source } });
+      }
+    }
+  }
+  for (const pool of Object.values(pools)) for (const edition of ["2024", "2014"] as const) pool[edition] = uniqueBy(pool[edition], value => value.value);
+  return pools;
+}
+
 type NormalizeContext = {
   row: PcCatalogImportRow;
+  pools: ToolPools;
   inferSpellChoices: boolean;
   unsupported: (message: string) => void;
   invalid: (message: string) => void;
@@ -460,10 +506,32 @@ const PROFICIENCY_FIELDS = [
   ["language", "languageProficiencies", "languages"], ["save", "savingThrowProficiencies", "savingThrows"],
 ] as const;
 
+/** The values an `any…` tool or language key picks from, in the option's edition. */
+function poolFor(kind: string, value: string, { row, pools }: NormalizeContext): PcCatalogValue[] | undefined {
+  const edition = row.edition === "2014" ? "2014" : "2024";
+  if (kind === "tool") {
+    if (value === "any") return uniqueBy(Object.values(pools).flatMap(pool => pool[edition]), item => item.value);
+    return isToolPoolKey(value) ? pools[value][edition] : undefined;
+  }
+  if (kind !== "language") return undefined;
+  const names = value === "anyStandard" ? STANDARD_LANGUAGES[edition] : value === "any" ? [...STANDARD_LANGUAGES[edition], ...RARE_LANGUAGES[edition]] : undefined;
+  return names?.map(name => ({ value: nameKey(name), label: name }));
+}
+
 function normalizeProficiencies(raw: UpstreamRecord, context: NormalizeContext, phase?: "starting" | "multiclass"): PcCatalogProficiency[] {
   const proficiencies: PcCatalogProficiency[] = [];
   for (const [kind, field, alternate] of PROFICIENCY_FIELDS) {
-    asArray(raw[field] ?? raw[alternate]).forEach((entry, index) => {
+    const entries = asArray(raw[field] ?? raw[alternate]);
+    // Upstream lists alternatives as separate entries ("artisan's tools or a musical instrument"): one pick over their union.
+    const anyPick = (entry: unknown): [string, number] | undefined => {
+      const keys = isRecord(entry) ? Object.entries(entry) : [];
+      const [value, count] = keys.length === 1 ? keys[0] : [];
+      return value && typeof count === "number" && integer(count) && poolFor(kind, value, context)?.length ? [value, count] : undefined;
+    };
+    const picks = entries.map(anyPick);
+    const alternatives = picks.map((pick, index) => (pick ? index : -1)).filter(index => index >= 0);
+    const merged = alternatives.length > 1 && picks.every(pick => !pick || pick[1] === picks[alternatives[0]]![1]) ? alternatives : [];
+    entries.forEach((entry, index) => {
       const add = (uid: string) => {
         const [value, source] = uid.split("|");
         const label = kind === "save" ? ABILITY_NAMES[value] ?? titleLabel(value) : titleLabel(value);
@@ -475,6 +543,15 @@ function normalizeProficiencies(raw: UpstreamRecord, context: NormalizeContext, 
       }
       if (!isRecord(entry)) return;
       const prefix = [phase, kind, index + 1].filter(Boolean).join("-");
+      if (merged.includes(index)) {
+        if (index !== merged[0]) return;
+        const [first, count] = picks[index]!;
+        const values = uniqueBy(merged.flatMap(position => poolFor(kind, picks[position]![0], context) ?? []), value => value.value);
+        if (values.length >= count) {
+          context.row.content.choices.push({ kind: "proficiency", key: `${prefix}-${first}`, label: `Choose ${kind} proficiencies`, context: phase, count, values });
+          return;
+        }
+      }
       for (const [value, enabled] of Object.entries(entry)) {
         if (enabled === true) {
           add(value);
@@ -484,6 +561,9 @@ function normalizeProficiencies(raw: UpstreamRecord, context: NormalizeContext, 
           if (count && values.length >= count) {
             context.row.content.choices.push({ kind: kind === "skill" ? "skill" : "proficiency", key: prefix, label: `Choose ${kind} proficiencies`, context: phase, count, values });
           } else context.unsupported(`Unsupported ${kind} proficiency choice.`);
+        } else if (integer(enabled) && (poolFor(kind, value, context)?.length ?? 0) >= integer(enabled)!) {
+          const values = poolFor(kind, value, context)!;
+          context.row.content.choices.push({ kind: "proficiency", key: `${prefix}-${value}`, label: `Choose ${kind} proficiencies`, context: phase, count: integer(enabled)!, values });
         } else if (enabled) {
           const label = titleCase(value);
           context.row.content.choices.push({ kind: "manual", key: `${prefix}-${value}`, label, text: `Choose ${typeof enabled === "number" ? `${enabled} ` : ""}${label.toLowerCase()} (${kind}).` });
@@ -576,6 +656,15 @@ function normalizeSpells(raw: UpstreamRecord, context: NormalizeContext): void {
           } else if (isRecord(value)) {
             if (value.choose !== undefined || value.all !== undefined) {
               if (groups.length > 1) return;
+              // `expanded` + `all` widens the class's own spell list (Magical Secrets); it is not a pick.
+              if (mode === "expanded" && value.choose === undefined) {
+                context.unsupported("Spell list expansion is not imported.");
+                return;
+              }
+              if (level === undefined && atLevel !== "_") {
+                context.unsupported("Spell choice has no class level.");
+                return;
+              }
               const expression = text(value.choose);
               const filter = expression ? spellFilter(expression) : undefined;
               const key = `spells-${index + 1}-${mode}-${atLevel}${path}`;
@@ -967,7 +1056,7 @@ function normalizePrimaryAbilities(raw: UpstreamRecord): PcAbility[] | undefined
   return abilities.length ? abilities : undefined;
 }
 
-function normalizeRow(input: InputRow, index: Map<string, InputRow>, variants: InputRow[], plan: PcCatalogImportPlan): PcCatalogImportRow {
+function normalizeRow(input: InputRow, index: Map<string, InputRow>, variants: InputRow[], plan: PcCatalogImportPlan, pools: ToolPools): PcCatalogImportRow {
   const { identity, normalized: raw } = input;
   const prerequisiteLevels = records(raw.prerequisite).map(branch => prerequisiteLevel(branch.level));
   const row: PcCatalogImportRow = {
@@ -981,7 +1070,7 @@ function normalizeRow(input: InputRow, index: Map<string, InputRow>, variants: I
   }
   const unsupportedMessages = new Set<string>();
   const context: NormalizeContext = {
-    row,
+    row, pools,
     inferSpellChoices: raw.additionalSpells === undefined,
     unsupported: message => unsupportedMessages.add(message),
     invalid: message => plan.invalid.push({ label: identity.key, message }),
@@ -1118,6 +1207,7 @@ export function buildPcCatalogImportPlan(inputs: PcCatalogInputs, filter: Source
     }
   }
   const firstInvalid = new Set(plan.invalid.map(issue => issue.label));
+  const pools = toolPools([inputs.itemsBase, inputs.items], filter);
 
   // When a 2014 base class is excluded (e.g. PHB) and 5etools provides a 2024-compatible twin
   // subclass on a kept class (same shortName, className, source), drop the orphaned 2014 copy.
@@ -1155,7 +1245,7 @@ export function buildPcCatalogImportPlan(inputs: PcCatalogInputs, filter: Source
   for (const key of kept) {
     const input = index.get(key);
     if (!input || firstInvalid.has(key)) continue;
-    const row = normalizeRow(input, index, uniqueBy(variants.get(key) ?? [], variant => variant.identity.key), plan);
+    const row = normalizeRow(input, index, uniqueBy(variants.get(key) ?? [], variant => variant.identity.key), plan, pools);
     plan.rows.push(row);
   }
   const invalid = new Set(plan.invalid.map(issue => issue.label));

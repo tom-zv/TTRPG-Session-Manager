@@ -2,6 +2,7 @@ import React, { useDeferredValue, useMemo, useRef, useState } from "react";
 import type { RenameResult } from "shared/domain/dnd5e/references.js";
 import type { DnD5eEntityDetails, DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.js";
 import {
+  useCreateDnD5eEntity,
   useDeleteDnD5eEntity,
   useDnD5eEntity,
   useDnD5eEntitySummaries,
@@ -36,6 +37,11 @@ import {
 import { UnsavedBar } from "../sheetEditor/DraftSlot.js";
 import { useDraftSlot, type DraftSlot } from "../sheetEditor/useDraftSlot.js";
 import { createEntityDraftState, type EntityDraftState } from "./editor/hooks/useEntityDraft.js";
+import { PlayerCharacterForm } from "./PlayerCharacterForm.js";
+import { openOnClassPicker } from "../pcSheet/build/LevelStop.js";
+import { DEFAULT_PLAYER_CHARACTER, playerCharacterTemplate, type PlayerCharacterInput } from "shared/domain/encounters/dnd5e/playerCharacter.js";
+import { defaultPlacement } from "shared/domain/compendiumScope.js";
+import { NewEntityDraftContext } from "./editor/model/options.js";
 import { createDefaultEntity, duplicateEntity, type EntityDraft } from "./editor/model/defaults.js";
 import { InventorySection } from "./InventorySection.js";
 import type { ItemMutationScope } from "../../api/query/itemCache.js";
@@ -141,6 +147,10 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
   const campaignId = viewer.campaignId;
   const [setupId, setSetupId] = useState<number>();
   const [building, setBuilding] = useState<string>();
+  // The GM's name-first form for a new player character, shown in the reader (design §1, J1).
+  const [creatingCharacter, setCreatingCharacter] = useState<string>();
+  const characterFormOpen = creatingCharacter === `${campaignId}`;
+  const createCharacter = useCreateDnD5eEntity();
   const buildOpen = building === `${campaignId}:${selectedId}`;
   const mayLeaveBuild = leaveThrough(sheetNavigation.leaveGuard);
   const campaign = useSelectedCampaign();
@@ -186,8 +196,8 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
   // On narrow screens the editor is always in the open reader, also after Forward to the selected
   // row's edit URL or a resize from the desktop layout. Closing the reader ends edit mode first.
   const detailState = useBrowserDetail({
-    selectedId: showingNew ? `new:${editing.from ?? ""}` : selectedId,
-    keepOpen: slotShown || buildOpen,
+    selectedId: showingNew ? `new:${editing.from ?? ""}` : characterFormOpen ? "new-character" : selectedId,
+    keepOpen: slotShown || buildOpen || characterFormOpen,
   });
   const editorRef = useRef<EntityEditorHandle>(null);
   const [repaired, setRepaired] = useState<Repaired | null>(null);
@@ -238,11 +248,39 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
   const newEntityButton = (
     <CreateButton onClick={() => mayLeaveBuild(() => {
       setBuilding(undefined);
+      setCreatingCharacter(undefined);
       onEdit({ target: "new", from: null });
     })}>
       New entity
     </CreateButton>
   );
+  // A character lives in a campaign's party; the form is not offered over a draft or in the shared library.
+  const newCharacterButton = campaignId !== null && !editing && !keptSlot && (
+    <CreateButton onClick={() => mayLeaveBuild(() => {
+      setBuilding(undefined);
+      createCharacter.reset();
+      setCreatingCharacter(`${campaignId}`);
+    })}>
+      New character
+    </CreateButton>
+  );
+  // The GM's route, not /mine: the template stays listed and browsable, and no one is its controller yet.
+  const submitCharacter = (input: PlayerCharacterInput) => {
+    createCharacter.mutate({
+      entity: { ...createDefaultEntity("pc"), ...playerCharacterTemplate(input) },
+      placement: defaultPlacement(campaignId),
+      viewer: scope.viewer,
+    }, {
+      onSuccess: ({ entity }) => {
+        openOnClassPicker(entity.templateId);
+        setCreatingCharacter(undefined);
+        onSelect(entity.templateId);
+        detailState.onRowSelected(entity.templateId, "keyboard");
+        setSetupId(undefined);
+        setBuilding(`${campaignId}:${entity.templateId}`);
+      },
+    });
+  };
   const unsavedBar = keptSlot && (
     <UnsavedBar
       name={parkedSlot ? `${draftName(keptSlot)} (${parkedSlot.campaignName})` : draftName(keptSlot)}
@@ -269,13 +307,28 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
   };
 
   let detail: React.ReactNode;
-  if (slotShown) {
+  if (characterFormOpen && !slotShown) {
+    detail = (
+      <PlayerCharacterForm
+        key="new-character"
+        defaults={DEFAULT_PLAYER_CHARACTER}
+        title="New character"
+        intro="Give it a name; Build opens right after, to choose a class, origin and scores."
+        submitLabel="Create character"
+        pending={createCharacter.isPending}
+        error={createCharacter.error}
+        onSubmit={submitCharacter}
+        onCancel={() => setCreatingCharacter(undefined)}
+      />
+    );
+  } else if (slotShown) {
     const target = slot.edit.target;
     const inventory = target !== "new" && hasInventory(slot.entity)
       && <InventorySection entityId={target} scope={scope} canEdit />;
     const stored = target === "new" ? undefined : entities?.find(entity => entity.templateId === target);
     const storedActions = stored && !createsEntity(slot) ? visibilityActions(stored) : [];
     detail = (
+      <NewEntityDraftContext value={createsEntity(slot)}>
       <EntityEditor
         ref={editorRef}
         key={slot.serial}
@@ -304,6 +357,7 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
       >
         {inventory}
       </EntityEditor>
+      </NewEntityDraftContext>
     );
   } else if (editing && slots.slot) {
     // Another entity's changes, or a draft from another campaign, are kept aside; edit mode here
@@ -345,6 +399,7 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
         close: () => mayLeaveBuild(() => {
           if (slotShown && editorRef.current?.settle() === false) return;
           setBuilding(undefined);
+          setCreatingCharacter(undefined);
           if (editing) onEditEnd(showingNew ? null : undefined);
           detailState.close();
         }),
@@ -358,7 +413,7 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
           options={filterOptions}
           resultCount={visibleEntities.length}
           total={hasRows ? catalog.length : undefined}
-          actions={!emptyOffersCreate && newEntityButton}
+          actions={!emptyOffersCreate && <>{newCharacterButton}{newEntityButton}</>}
         />
       }
       list={
@@ -384,6 +439,7 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
                 const choose = () => {
                   if (slotShown && editorRef.current?.settle() === false) return;
                   if (id !== selectedId) setBuilding(undefined);
+                  setCreatingCharacter(undefined);
                   onSelect(id);
                   detailState.onRowSelected(id, via);
                 };
@@ -400,10 +456,10 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
         {detail}
       </>}
       detailLabel="Entity details"
-      dialogTitle={slot?.edit.target === "new" ? "New entity" : selectedSummary?.name ?? openEntity?.name ?? "Entity"}
+      dialogTitle={characterFormOpen ? "New character" : slot?.edit.target === "new" ? "New entity" : selectedSummary?.name ?? openEntity?.name ?? "Entity"}
       // Only while shown: following an inventory link to an item must not leave this dialog over Items.
       // The campaigns dialog takes over the narrow reader's dialog until it closes.
-      hasSelection={isActive && showsRecord && (selectedSummary !== undefined || (!hasList && selectedId !== null) || showingNew) && overlay === null}
+      hasSelection={isActive && showsRecord && (selectedSummary !== undefined || (!hasList && selectedId !== null) || showingNew || characterFormOpen) && overlay === null}
       flushDetail={flushDetail}
     />
   );

@@ -1,3 +1,4 @@
+import { createContext } from "react";
 import { termOptions } from "../../../../api/query/libraryVocabulary.js";
 import type {
   DnD5eEntityDetails,
@@ -28,6 +29,16 @@ export const ROLE_OPTIONS = [
   { value: "npc", label: "NPC" },
   { value: "pc", label: "Player character" },
 ] satisfies Array<LabeledOption<DnD5eEntityDetails["role"]>>;
+
+/**
+ * True inside the editor of a draft that has no template yet. A new character is made with "New
+ * character" (name first), so a new entity's role list leaves out "Player character"; an existing
+ * entity keeps it, so a creature can still be promoted; so does a draft that already is a player
+ * character (a duplicate), which would otherwise show the raw `pc` value.
+ */
+export const NewEntityDraftContext = createContext(false);
+export const roleOptionsFor = (isNewDraft: boolean, role?: DnD5eEntityDetails["role"]) =>
+  isNewDraft && role !== "pc" ? ROLE_OPTIONS.filter(option => option.value !== "pc") : ROLE_OPTIONS;
 
 /** Sizes, damage types and conditions are custom-list kinds: read when used, so a term added in Sources & lists is offered at once. */
 export const sizeOptions = () => termOptions("creatureSize");

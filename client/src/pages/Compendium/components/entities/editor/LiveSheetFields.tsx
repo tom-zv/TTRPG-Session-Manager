@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useContext } from "react";
 import { ABILITY_FULL_NAMES, titleCase, type AbilityKey } from "src/pages/EncounterManager/components/dnd5e/Shared/dnd5eUtils.js";
 import { commitParse } from "../../sheetEditor/fieldSpec.js";
 import {
@@ -41,7 +41,7 @@ import {
   type RecordMode,
 } from "./model/fields.js";
 import type { ProficiencyField } from "./model/inference.js";
-import { SKILL_OPTIONS, SPEED_TYPE_OPTIONS } from "./model/options.js";
+import { NewEntityDraftContext, SKILL_OPTIONS, SPEED_TYPE_OPTIONS, roleOptionsFor } from "./model/options.js";
 
 // The entity sheet's values as live fields (the `live` presentation). Each draws a spec from
 // `model/fields.ts`; the targets presentation draws the same specs inside its editors.
@@ -68,7 +68,10 @@ export const LiveSubtitle: React.FC = () => {
   );
 };
 
-export const LiveRole: React.FC = () => <LiveSpecField spec={ROLE_FIELD} />;
+export const LiveRole: React.FC = () => {
+  const options = roleOptionsFor(useContext(NewEntityDraftContext), useActiveEdit().draft.role);
+  return <LiveSpecField spec={{ ...ROLE_FIELD, options }} />;
+};
 
 export const LiveAc: React.FC = () => <LiveSpecField spec={AC_FIELD} />;
 

@@ -589,6 +589,50 @@ describe("GM create and edit", () => {
     expect(saves.summaries).toBe(1);
   });
 
+  test("New character asks only for a name, creates a PC in the campaign through the GM route and opens its Build", async () => {
+    const user = userEvent.setup();
+    const saves = serveEditableCatalog([mara]);
+    server.use(http.get("/api/dnd5e/pc-options", () => json({ rows: [], total: 0, offset: 0, limit: 25 })));
+    renderAs(gm, "/compendium?section=entities");
+    await screen.findByRole("listbox", { name: "Entities" });
+
+    await user.click(screen.getByRole("button", { name: "New character" }));
+    const form = within(await screen.findByRole("form", { name: "New character" }));
+    expect(form.queryByRole("spinbutton")).not.toBeInTheDocument();
+    await user.click(form.getByRole("button", { name: "Create character" }));
+    expect(form.getByRole("textbox", { name: "Name" })).toHaveAccessibleDescription("Must not be empty.");
+    expect(saves.created).toEqual([]);
+
+    fireEvent.change(form.getByRole("textbox", { name: "Name" }), { target: { value: "Thalia" } });
+    await user.click(form.getByRole("button", { name: "Create character" }));
+
+    await waitFor(() => expect(saves.created).toHaveLength(1));
+    expect(saves.created[0]).toMatchObject({ name: "Thalia", role: "pc", ac: DEFAULT_PLAYER_CHARACTER.ac, hp: DEFAULT_PLAYER_CHARACTER.hp });
+    await waitFor(() => expect(currentUrl()).toBe(`/compendium?entity=${saves.created[0].templateId}`));
+    expect(await screen.findByRole("dialog", { name: "Choose a class" })).toBeVisible();
+  });
+
+  test("a new entity's role list has no Player character; an existing entity keeps it", async () => {
+    const user = userEvent.setup();
+    serveEditableCatalog([mara]);
+    renderAs(gm, `/compendium?entity=${mara.templateId}`);
+    await within(await screen.findByLabelText("Entity details")).findByRole("heading", { name: "Mara" });
+
+    await user.click(screen.getByRole("button", { name: "New entity" }));
+    await user.click(await within(details()).findByRole("button", { name: /^Edit Type/ }));
+    const roles = await screen.findByRole("combobox", { name: "Role" });
+    expect(within(roles).getAllByRole("option").map(item => item.textContent)).toEqual(["Creature", "NPC"]);
+  });
+
+  test("a duplicate of a player character keeps Player character in its role list", async () => {
+    const user = userEvent.setup();
+    serveEditableCatalog([aria]);
+    renderAs(gm, `/compendium?entity=new&from=${aria.templateId}`);
+    await user.click(await within(await screen.findByLabelText("Entity details")).findByRole("button", { name: /^Edit Type/ }));
+    const roles = await screen.findByRole("combobox", { name: "Role" });
+    expect(within(roles).getAllByRole("option").map(item => item.textContent)).toEqual(["Creature", "NPC", "Player character"]);
+  });
+
   test("a failed save keeps the draft and shows the error; Cancel returns to the previous selection", async () => {
     const user = userEvent.setup();
     serveEditableCatalog([mara], { failCreate: "Database unavailable" });

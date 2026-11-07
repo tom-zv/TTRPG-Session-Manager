@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import type { PcCatalogMetadata, PcCatalogOptionDetail, PcCatalogReference } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild, PcClass, PcClassId, PcFeature, PcFeatureId, PcManualPoolId, PcSpellId, PcSpellSource, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
-import { applyAcquireLines, detachRemovedClasses, refreshPcOrigin, resolveAcquirePlan, type PcAcquireContext } from "./pcAcquire.js";
+import { applyAcquireLines, detachRemovedClasses, pcAcquireChoices, refreshPcOrigin, resolveAcquirePlan, type PcAcquireContext } from "./pcAcquire.js";
 import { calculatePcSheet, initialPcBuild, initialPcPlayState, validatePcBuild } from "./pcSheet.js";
 
 const entity: DnD5eEntityDetails = {
@@ -285,6 +285,17 @@ describe("other options", () => {
     });
     expect(fresh(style, withClass(), { classId: ID }).filter(line => line.kind === "feature").map(line => line.key))
       .toEqual(["50:feature:50", "50:feature:12", "50:feature:choice.style"]);
+  });
+});
+
+describe("a catalog imported before expanded spell lists were dropped", () => {
+  test("its typed \"Choose spells\" for an expanded list is not asked, while a real pick still is", () => {
+    const bard = option(60, "class", "Bard", { choices: [
+      { key: "spells-1-expanded-10-1", label: "Choose spells", kind: "manual", text: "Use the spell selection rules.", level: 10 },
+      { key: "spells-1-expanded-s6-1", label: "Choose spells", kind: "manual", text: "Use the spell selection rules." },
+      { key: "spells-1-known-1-1", label: "Choose spells", kind: "manual", text: "Pick two." },
+    ] });
+    expect(pcAcquireChoices(bard, { build: withClass(), classId: ID, classLevel: 12, characterLevel: 12 }).map(choice => choice.key)).toEqual(["spells-1-known-1-1"]);
   });
 });
 

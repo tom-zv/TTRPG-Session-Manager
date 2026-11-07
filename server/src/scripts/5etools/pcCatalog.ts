@@ -6,6 +6,9 @@ import { isRecord } from "src/imports/5etools/convert/primitives.js";
 
 const INDEX = "class/index.json";
 const OPTION_FILES = ["races.json", "backgrounds.json", "feats.json", "optionalfeatures.json"];
+/** The items an `any…` tool key picks from: instruments and artisan's tools are in the first, gaming sets and kits in the second.
+ * A local data directory may lack either; the keys that need a missing file then stay typed text. */
+const ITEM_FILES = ["items-base.json", "items.json"];
 
 export const pcCatalogCommand: ImportCommand<CommonOptions> = {
   usage: `npm run import:5etools -- --only pc-catalog [options]\n${COMMON_USAGE}`,
@@ -30,13 +33,19 @@ async function runPcCatalogImport(options: CommonOptions, context: RunContext): 
   const [races, backgrounds, feats, optionalFeatures, ...classes] = mirror.revision
     ? await mirror.readAll(files)
     : await Promise.all(files.map(readLocal));
+  const [itemsBase, items] = await Promise.all(ITEM_FILES.map(async file => mirror.revision
+    ? mirror.readJson(file)
+    : readLocal(file).catch((error: unknown) => {
+      if (isRecord(error) && error.code === "ENOENT") return undefined;
+      throw error;
+    })));
   const revision = mirror.revision ?? createHash("sha256").update(
-    [INDEX, ...files].map(file => `${file}\0${hashes.get(file)}\n`).join(""),
+    [INDEX, ...files, ...ITEM_FILES.filter(file => hashes.has(file))].map(file => `${file}\0${hashes.get(file)}\n`).join(""),
   ).digest("hex");
   console.log(`Source revision: ${mirror.revision ? "commit" : "input hash"} ${revision}`);
 
   const plan = buildPcCatalogImportPlan({
-    races, backgrounds, feats, optionalFeatures,
+    races, backgrounds, feats, optionalFeatures, itemsBase, items,
     classFiles: classFiles.map((file, index) => ({ file, data: classes[index] })),
   }, context.filter);
   printPlan(plan, options.verbose);
