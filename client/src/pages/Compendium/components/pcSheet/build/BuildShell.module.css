@@ -108,6 +108,10 @@
 
 .decisionsColumn,
 .workspaceColumn {
+  /* The column scrolls; a chooser's list inside it does not scroll on its own (p4b-R4). */
+  --pick-list-height: none;
+  --pick-list-overflow: visible;
+
   min-width: 0;
   min-height: 0;
   padding-bottom: var(--spacing-md);

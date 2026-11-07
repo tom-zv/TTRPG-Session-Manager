@@ -283,6 +283,21 @@ describe("the feat chooser", () => {
     expect(screen.queryByRole("navigation", { name: "Choose a feat pages" })).not.toBeInTheDocument();
   });
 
+  test("pressing two of three family chips narrows the list to those two (p4b-R6)", async () => {
+    const user = userEvent.setup();
+    const optional = (id: number, name: string, family: string) =>
+      catalogOption({ id, kind: "optionalFeature", name, source: "XPHB", origin: "imported", edition: "2024", families: [family], sections: [{ text: name }] });
+    renderChooser(
+      { kind: "optionalFeature", key: "options", label: "Choose an option", count: 1, filter: { families: ["EI", "FS", "MV"] } },
+      { catalog: { options: [optional(951, "Agonizing Blast", "EI"), optional(952, "Archery", "FS"), optional(953, "Ambush", "MV")] } },
+    );
+    expect(await screen.findAllByRole("checkbox")).toHaveLength(3);
+    const families = within(screen.getByRole("group", { name: "Option family" }));
+    await user.click(families.getByRole("button", { name: "EI" }));
+    await user.click(families.getByRole("button", { name: "FS" }));
+    expect(screen.getAllByRole("checkbox").map(box => box.getAttribute("aria-label"))).toEqual(["Agonizing Blast", "Archery"]);
+  });
+
   test("the row's Choose and Remove button inside the open row answers the choice", async () => {
     const user = userEvent.setup();
     const { saved } = renderChooser({ kind: "feat", key: "feat", label: "Choose a feat", count: 1, filter: { families: ["O"] } });

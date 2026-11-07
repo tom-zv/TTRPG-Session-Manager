@@ -52,8 +52,10 @@ export function OptionChooser({ definition, picks, onChange, disabled = false }:
     setOffset(0);
   };
   const total = page.data?.total ?? 0;
-  // The query pages on the server; the save predicate decides what is offered.
-  const matches = (page.data?.rows ?? []).filter(row => fitsFamilyChoice(definition, row));
+  // The query pages on the server; the save predicate decides what is offered, and pressed chips narrow it (p4b-R6).
+  const matches = (page.data?.rows ?? []).filter(row => fitsFamilyChoice(definition, row)
+    && (family.size === 0 || (row.families ?? []).some(entry => family.has(entry)))
+    && (source.size === 0 || source.has(row.source)));
   const grouped = new Map(matches.map(row => [row.id, row.families?.find(entry => families.includes(entry)) ?? row.families?.[0] ?? "Other"]));
   const candidates: Pick[] = matches.map(row => ({ key: `new-${row.id}`, label: row.name, catalogId: row.id }));
   const rows: PickRow[] = linkedOptions(candidates, picks).map(pick => {

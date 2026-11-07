@@ -1,22 +1,22 @@
 import { useContext, useEffect, useId, useState, type ReactNode } from "react";
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import type { PcBuild, PcBuildSave, PcClass, PcClassId, PcFeature, PcFeatureId, PcLevelRecord, PcCustomNote, PcOrigin } from "shared/DTO/pcSheets/types.js";
+import type { PcAbility, PcBuild, PcBuildSave, PcClass, PcClassId, PcFeature, PcFeatureId, PcLevelRecord, PcCustomNote, PcOrigin } from "shared/DTO/pcSheets/types.js";
 import { PC_HIT_DICE } from "shared/domain/encounters/dnd5e/pcClassRules.js";
-import { PC_KIND_CATEGORY } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { isPcOriginKind, PC_KIND_CATEGORY } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { PC_LIMITS, validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import { DEFAULT_PLAYER_CHARACTER, PLAYER_CHARACTER_LIMITS } from "shared/domain/encounters/dnd5e/playerCharacter.js";
 import { Button } from "src/components/Button/Button.js";
-import { isBound, usePcSheetAdapter } from "../adapter.js";
+import { canRun, isBound, usePcSheetAdapter } from "../adapter.js";
 import { usePcCatalogAdapter, type PcCatalogDetails } from "../catalogAdapter.js";
 import { subclassLevel as subclassArrives } from "../../options/editor/classTableModel.js";
 import { CommandNote } from "../CommandNote.js";
 import {
-  changedAcquisitions, characterLevelOf, withTypedAnswers, keepRules, lostRules, NO_ANSWERS, refusedLines, type AcquireAnswers, type AcquirePreview,
+  acquireItemId, changedAcquisitions, characterLevelOf, withTypedAnswers, keepRules, lostRules, NO_ANSWERS, refusedLines,
+  type AcquireAnswers, type AcquireNode,
 } from "../features/acquireDraft.js";
 import { blankHint } from "../build/blankHint.js";
-import { AcquirePlanList } from "../features/AcquirePlanList.js";
 import type { ChoiceDraft } from "../features/ChoiceFields.js";
 import { addFeature, catalogOrigin, catalogParagraphs, newLocalId } from "../features/buildChanges.js";
 import { PcOptionPicker } from "../features/PcOptionPicker.js";
@@ -25,6 +25,15 @@ import { useCommand } from "../useCommand.js";
 import { asiFeatId, asiFeatOf, choiceNoted, heldItems, heldOrigin, originChoicesAnswered } from "../build/buildStatus.js";
 import { liveNotes, outsideFeatureId, withNotes } from "../build/marks.js";
 import { BuildLayoutContext, StopShell, useDecisionFocus, useStopEffects, type StopDecision } from "../build/BuildShell.js";
+import { choiceDecisions } from "../build/choiceDecisions.js";
+import { StopSummary, summaryGroups } from "../build/StopSummary.js";
+import {
+  ClassSpellsAskedContext, ClassSpellsPanel, classSpellAsk, classSpellsAnswer, NO_CLASS_SPELLS, prepareClassSpells, setUnprepared, spellsToPrepare,
+  useClassSpellData, withClassSpells, type ClassSpellPicks,
+} from "../build/classSpells.js";
+import {
+  packageSpellsTaken, RefusedLines, summaryGist, tickRow, twinRows, typedTwins, useStandardPreview, withoutReplacedTwins, withPackageChoices,
+} from "../build/stopLines.js";
 import styles from "./LevelUp.module.css";
 
 /** Every decision of one level-up, in one object, so a host can keep it across a conflict or a step change. */
@@ -55,6 +64,8 @@ export type LevelUpState = {
    * (blank: the level's Ability Score Improvement feat stands, and the decision stays open).
    */
   feat?: { kind: "picked"; feature: PcFeature };
+  /** Class spells picked at this level (O11), by the class that takes it. */
+  spells?: Partial<Record<PcClassId, ClassSpellPicks>>;
 };
 
 /**
@@ -76,24 +87,25 @@ const noDetails = (): PcCatalogDetails => ({ options: new Map(), failed: new Set
 const answered = (draft: ChoiceDraft | undefined) =>
   draft !== undefined && (draft.picks.length > 0 || draft.distribution !== undefined || Boolean(draft.text?.trim()));
 const average = (faces: number) => Math.floor(faces / 2) + 1;
-/** Lines named in "This adds"; the others are counted. */
-const NAMED_LINES = new Set<string>(["feature", "pool", "spellSource", "classRules"]);
+/** Above this many, the open choices from earlier levels wait behind one row. */
+const EARLIER_SHOWN = 3;
 
-/**
- * What this level adds, in a few words: the features and other named lines new at this level, a count
- * of the rest, and the choices it asks. Held options re-read on a level-up add nothing and go unnamed.
- */
-function levelAddsSummary(preview: AcquirePreview, choices: number): string | undefined {
-  const added = preview.nodes.flatMap(node => node.lines.filter(line => line.state === "add" && line.ticked && !line.earlier));
-  const named = [...new Set(added.filter(line => NAMED_LINES.has(line.line.kind)).map(line => line.line.label))];
-  const others = added.filter(line => !NAMED_LINES.has(line.line.kind)).length;
-  const parts = [
-    ...named,
-    ...(others > 0 ? [named.length > 0 ? `${others} more` : `${others} ${others === 1 ? "line" : "lines"}`] : []),
-    ...(choices > 0 ? [`${choices} ${choices === 1 ? "choice" : "choices"}`] : []),
+/** The names the build gives the options it links by ID. */
+function linkedName(build: PcBuild, optionId: number): string | undefined {
+  const origins = [
+    ...build.classes.flatMap(entry => [entry.origin, entry.subclass]),
+    build.species, build.background,
+    ...build.features.map(feature => feature.source),
   ];
-  return parts.length > 0 ? parts.join(", ") : undefined;
+  return origins.find(origin => origin?.catalogId === optionId)?.name;
 }
+
+/** Where an earlier choice was first asked: its class level (a subclass's own, the level it arrives at), or Origin for a species or background. */
+const earlierPlace = (node: AcquireNode, choice: PcCatalogChoice) => {
+  const level = choice.level ?? (node.option.kind === "subclass" ? node.option.level : undefined);
+  return level !== undefined ? `Level ${level}`
+    : node.option.kind === "species" || node.option.kind === "background" ? "Origin" : "Level 1";
+};
 
 /** The build one level up, with what the state chose. */
 export function levelledBuild(build: PcBuild, state: LevelUpState): PcBuild {
@@ -137,13 +149,15 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
   const catalog = usePcCatalogAdapter();
   const command = useCommand();
   const id = useId();
-  const [picker, setPicker] = useState<"class" | "subclass" | "feat" | { outside: string; kind: "feat" | "optionalFeature"; label: string } | null>(() =>
+  const [picker, setPicker] = useState<"class" | "subclass" | "feat" | { outside: string; kind: "feat" | "optionalFeature"; label: string; row: string } | null>(() =>
     startWithClassPicker && catalog && !state.newClass ? "class" : null);
   // At the wide layout a chooser is drawn in the workspace of its decision; otherwise it is the modal.
   const inPlace = useContext(BuildLayoutContext) === "wide";
   const focus = useDecisionFocus(picker === "class" ? "class" : undefined);
   const [refused, setRefused] = useState<{ lines: Record<string, string>; other: string[] }>({ lines: {}, other: [] });
   const [issues, setIssues] = useState<string[]>([]);
+  // More than a few open choices from earlier levels wait behind one row until it is opened.
+  const [earlierOpen, setEarlierOpen] = useState(false);
   const set = (patch: Partial<LevelUpState>) => onState({ ...state, ...patch });
   const blockedId = useId();
   useEffect(() => {
@@ -194,7 +208,10 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
   const featItems = levelFeat?.source.catalogId === undefined ? [] : [{ optionId: levelFeat.source.catalogId, featureId: levelFeat.id }];
   // The class-feature line is taken out of the plan while the decision stands in for it; not a mark of its own.
   const answers = asi ? { ...state.answers, ticks: { ...state.answers.ticks, [asi.lineId]: false } } : state.answers;
-  const { preview, refresh } = useAcquirePreview(catalog, { build: next, entity: sheet.entity, previous }, [...items, ...featItems], answers);
+  // What a pick made here gives is taken by default (p4d-R1): a new feat's or subclass's fixed ability increase.
+  const { preview, refresh } = useStandardPreview(catalog, { build: next, entity: sheet.entity, previous }, [...items, ...featItems], answers);
+  // A Compendium feature named like one the player typed waits for their word, on a tick row of its own.
+  const twins = ready ? typedTwins(preview.nodes, previous) : [];
   // Earlier choices of a held class are judged over every class, species and background held (08-R1).
   const held = useAcquirePreview(catalog, { build: next, entity: sheet.entity }, ready ? heldItems(next).filter(item => item.featureId === undefined) : [], NO_ANSWERS).preview;
   const originAnswered = held.loading ? undefined
@@ -222,6 +239,18 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
     const line = node.lines.find(view => !view.line.apply && !view.earlier && view.line.key.endsWith(`:choice.${choice.key}`));
     return { node, choice, decision: line ? `level:${total + 1}:line:${line.line.key}` : undefined };
   });
+  // The class spells this level lets the character pick (O11), read from the class as it will be (its rules
+  // come with the acquire) against what its source held before the level.
+  const spellEntry = ready && !manualClass ? preview.build.classes.find(entry => entry.id === nextEntry?.id) : undefined;
+  const modifiers = Object.fromEntries(Object.entries(preview.entity.abilityScores).map(([key, score]) => [key, modifier(score)])) as Record<PcAbility, number>;
+  const spellAsk = catalog && spellEntry ? classSpellAsk(spellEntry, previous, modifiers) : undefined;
+  const spellPicks = (spellAsk && state.spells?.[spellAsk.classId]) ?? NO_CLASS_SPELLS;
+  // Picks beyond what the class allows now (its rules or level changed since) are not sent.
+  const spellsCapped: ClassSpellPicks = spellAsk
+    ? { cantrips: spellPicks.cantrips.slice(0, spellAsk.cantrips), spells: spellPicks.spells.slice(0, spellAsk.spells) } : NO_CLASS_SPELLS;
+  // Each pick carries its level and book into the build; a pick whose spell is still being read keeps Confirm waiting (L3).
+  const spellData = useClassSpellData(spellAsk, spellsCapped);
+  const spellsTaken = spellData.picks;
   // A typed class without a chosen die has none: no number is shown until it is chosen (X22).
   const faces = state.newClass && state.newClass.hitDie === undefined ? undefined : nextEntry?.hitDie;
   const conBefore = modifier(sheet.entity.abilityScores.con);
@@ -257,9 +286,10 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
   ]);
 
   const submit = async () => {
-    if (!ready || preview.loading || command.locked || blocked) return;
+    if (!ready || preview.loading || spellData.reading || command.locked || blocked) return;
     const problems = [
       ...(preview.invalid ? ["Finish or clear the half-answered choices."] : []),
+      ...(spellData.missing.length > 0 ? [`${spellData.missing.join(", ")} could not be read from the Compendium: pick again or clear ${spellData.missing.length === 1 ? "it" : "them"} in Spells.`] : []),
       ...(nextEntry && state.newClass && state.newClass.hitDie === undefined ? [`Choose a Hit Die for ${nextEntry.origin.name}.`] : []),
       // A first level without a Hit Die is already asked for one above.
       ...(!bound && !firstLevel && gained === undefined
@@ -286,9 +316,11 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
     const replaced = new Set(added.map(note => note.decision));
     const kept_ = liveNotes(previous).filter(note => !replaced.has(note.decision) && !taken.has(note.decision));
     const notes = [...kept_, ...added];
+    const levelled = { ...withNotes(withTypedAnswers(keepRules(withoutReplacedTwins(next, twins), kept), preview), notes), ...(record ? { levels: [...(previous.levels ?? []), record] } : {}) };
     const change: PcBuildSave = {
       expectedRevision: sheet.revisions.build,
-      build: { ...withNotes(withTypedAnswers(keepRules(next, kept), preview), notes), ...(record ? { levels: [...(previous.levels ?? []), record] } : {}) },
+      // The class spells go into the class's source in this save; a class acquired here finds that source.
+      build: spellAsk ? withClassSpells(levelled, spellAsk, spellsTaken) : levelled,
       ...(!bound && newMaximum !== undefined ? { entity: { hp: newMaximum } } : {}),
       ...(preview.requests.length > 0 ? { acquire: preview.requests } : {}),
     };
@@ -300,8 +332,21 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
     const outcome = await command.submit(() => adapter.saveBuild(decoded.value), {
       describe: after => `${sheet.entity.name} is now level ${pcTotalLevel(after.build)}.`,
     });
-    if (outcome?.kind === "ok") onDone();
-    else if (outcome?.kind === "invalid" && outcome.issues.some(issue => issue.path.startsWith("acquire."))) {
+    if (outcome?.kind === "ok") {
+      const preparing = spellsToPrepare(spellAsk, spellsTaken);
+      onDone();
+      // A class that prepares gets its new spells prepared once the level is saved; a refusal leaves them
+      // preparable, and the loose ends say so in one line (the stop may be gone by then).
+      if (spellAsk && preparing.length > 0) {
+        const entityId = sheet.entity.templateId;
+        const left = { classId: spellAsk.classId, spellIds: preparing };
+        if (!canRun(context, "setPrepared")) setUnprepared(entityId, left);
+        else {
+          void prepareClassSpells(adapter, outcome.sheet, spellAsk.classId, preparing).then(failure =>
+            setUnprepared(entityId, failure === undefined ? undefined : { ...left, reason: failure }));
+        }
+      }
+    } else if (outcome?.kind === "invalid" && outcome.issues.some(issue => issue.path.startsWith("acquire."))) {
       setRefused(refusedLines(preview, outcome.issues));
       refresh();
     }
@@ -336,7 +381,7 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
   };
   /** Closes the chooser; drawn in place, it returns focus to its decision's row. */
   const closePicker = () => {
-    if (picker && inPlace) focus.returnTo(typeof picker === "string" ? picker : "adds");
+    if (picker && inPlace) focus.returnTo(typeof picker === "string" ? picker : picker.row);
     setPicker(null);
   };
 
@@ -347,7 +392,7 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
     <PcOptionPicker
       isOpen={picker !== null}
       presentation={inPlace ? "inline" : "modal"}
-      title={outsidePicker ? `Pick outside this list: ${outsidePicker.label}` : picker === "feat" ? "Choose a feat" : picker === "subclass" ? `Choose ${chosen?.origin.name ?? ""} subclass` : firstLevel ? "Choose a class" : "Take this level in another class"}
+      title={outsidePicker ? `Pick another ${outsidePicker.kind === "feat" ? "feat" : "option"}: ${outsidePicker.label}` : picker === "feat" ? "Choose a feat" : picker === "subclass" ? `Choose ${chosen?.origin.name ?? ""} subclass` : firstLevel ? "Choose a class" : "Take this level in another class"}
       filter={outsidePicker ? { kind: outsidePicker.kind === "feat" ? "feat" : undefined } : picker === "feat" ? { kind: "feat" } : picker === "subclass" ? { kind: "subclass", parentId: chosen?.origin.catalogId } : { kind: "class" }}
       excludeIds={picker === "class" ? heldCatalogIds : undefined}
       onClose={closePicker}
@@ -378,8 +423,7 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
       }}
     />
   );
-  const inWorkspace = (kind: "class" | "subclass" | "adds" | "feat") =>
-    inPlace && (kind === "adds" ? outsidePicker !== undefined : picker === kind) ? chooser : null;
+  const inWorkspace = (kind: "class" | "subclass" | "feat") => inPlace && picker === kind ? chooser : null;
 
   const classAnswer = state.newClass ? `${state.newClass.origin.name} 1${firstLevel ? "" : " (new class)"}`
     : chosen ? `${chosen.origin.name} ${chosen.level} → ${chosen.level + 1}` : "Not chosen yet";
@@ -396,6 +440,78 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
     // With one class and no Compendium to take another from, the panel has nothing to change.
     classAction = <Button size="sm" variant="secondary" onClick={changeClass}>Change class…</Button>;
   }
+  // One row per choice the level asks (O9), each after the row that brings it: the class's, the subclass's
+  // and the feat's own, then those of the other options the character holds.
+  const scores = sheet.entity.abilityScores;
+  const choiceAt = new Map<string, { node: AcquireNode; choice: PcCatalogChoice }>(preview.nodes.flatMap(node => [...node.choices, ...node.earlierChoices].map(choice => [`${node.id}:${choice.key}`, { node, choice }] as const)));
+  const outsideKeys = new Map<string, string>(choiceRows.flatMap(row => row.decision ? [[`${row.node.id}:${row.choice.key}`, row.decision] as const] : []));
+  const rootOf = (node: AcquireNode) => node.id.split(">")[0];
+  const classRoot = nextEntry?.origin.catalogId !== undefined ? acquireItemId({ optionId: nextEntry.origin.catalogId, classId: nextEntry.id }) : undefined;
+  const subclassRoot = offersSubclass && nextEntry?.subclass?.catalogId !== undefined
+    ? acquireItemId({ optionId: nextEntry.subclass.catalogId, classId: nextEntry.id }) : undefined;
+  const featRoot = asi && levelFeat?.source.catalogId !== undefined ? acquireItemId({ optionId: levelFeat.source.catalogId, featureId: levelFeat.id }) : undefined;
+  const nodesFrom = (root: string | undefined) => root === undefined ? [] : preview.nodes.filter(node => rootOf(node) === root);
+  const otherNodes = preview.nodes.filter(node => ![classRoot, subclassRoot, featRoot].includes(rootOf(node)));
+  /** "Pick another feat…" under a feat or optional-feature chooser: the pick is acquired as its own feature, with a note. */
+  const withOutside = (rows: StopDecision[]) => rows.map((row): StopDecision => {
+    const found = choiceAt.get(row.key);
+    const decision = outsideKeys.get(row.key);
+    if (!found || !decision || !catalog || (found.choice.kind !== "feat" && found.choice.kind !== "optionalFeature")) return row;
+    const { choice } = found;
+    const outside = state.outside?.[decision];
+    if (outside) {
+      return {
+        ...row, state: "done", answer: `${outside.name} (outside the list)`,
+        workspace: (
+          <div className={styles.another}>
+            <p className={styles.muted}>{outside.name} is taken from outside this list.</p>
+            <Button size="sm" variant="ghost" onClick={() => set({ outside: Object.fromEntries(Object.entries(state.outside ?? {}).filter(([key]) => key !== decision)) })}>
+              Reset to standard
+            </Button>
+          </div>
+        ),
+      };
+    }
+    const kind = choice.kind === "feat" ? "feat" : "optionalFeature";
+    const picking = outsidePicker?.row === row.key;
+    return {
+      ...row,
+      workspace: (
+        <>
+          {row.workspace}
+          {picking && inPlace ? chooser : (
+            <div className={styles.another}>
+              <Button size="sm" variant="ghost" onClick={() => {
+                focus.set(row.key);
+                setPicker({ outside: decision, kind, label: choice.label, row: row.key });
+              }}>{kind === "feat" ? "Pick another feat…" : "Pick another option…"}</Button>
+            </div>
+          )}
+        </>
+      ),
+    };
+  });
+  // The rows of a group of options: one per choice, then a tick row per typed twin among what they add.
+  // A "Spell package" row is a choice among the packages, and the spells of the one picked come with it (p4d-R1).
+  const packaged = (rows: StopDecision[]) => withPackageChoices(rows, { preview, answers: state.answers, onAnswers: answers => set({ answers }), disabled: command.locked });
+  const rowsFor = (nodes: AcquireNode[]) => !ready || nodes.length === 0 ? [] : [
+    ...withOutside(packaged(choiceDecisions({
+      preview: { ...preview, nodes }, answers: state.answers, onAnswers: answers => set({ answers }), scores, disabled: command.locked,
+    }))),
+    ...twinRows(twins.filter(twin => nodes.includes(twin.node)), state.answers, answers => set({ answers }), command.locked),
+  ];
+  // A held class, species or background stores no answers, so its earlier choices come back on every level
+  // (X35): only those the build holds no answer to are asked, and one answered here stays while it is.
+  const answeredOrigin = originAnswered ?? originChoicesAnswered(
+    preview.nodes.filter(node => node.depth === 0 && isPcOriginKind(node.option.kind)).map(heldOrigin), preview.build);
+  const earlierRows = !ready ? [] : packaged(choiceDecisions({
+    preview, answers: state.answers, onAnswers: answers => set({ answers }), scores, disabled: command.locked,
+    keep: (choice, node, earlier) => earlier && (!isPcOriginKind(node.option.kind) || answered(node.drafts[choice.key]) || !answeredOrigin(node.option, choice)),
+  })).map(row => {
+    const found = choiceAt.get(row.key);
+    return found ? { ...row, label: `${earlierPlace(found.node, found.choice)} · ${row.label}` } : row;
+  });
+
   const decisions: StopDecision[] = [{
     key: "class",
     label: firstLevel ? "Class" : `Class for level ${newLevel}`,
@@ -467,6 +583,40 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
       </>
     ),
   }];
+  if (manualClass) decisions.push({
+    key: "given",
+    label: "What this level gives",
+    state: "done",
+    answer: (state.given ?? []).length > 0 ? (state.given ?? []).join(", ") : "Nothing named",
+    workspace: (
+      <>
+        <p className={styles.muted}>This class is not in the Compendium, so nothing is added for you. Name anything this level gives.</p>
+        {(state.given ?? []).length > 0 && (
+          <ul className={styles.decisions}>
+            {(state.given ?? []).map((name, index) => (
+              <li key={`${name}-${index}`} className={styles.decision}>
+                <span className={styles.choiceName}>{name}</span>
+                <Button size="sm" variant="ghost" aria-label={`Remove ${name}`} onClick={() => set({ given: (state.given ?? []).filter((_, at) => at !== index) })}>Remove</Button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <GivenFeatureInput onAdd={name => set({ given: [...(state.given ?? []), name] })} />
+      </>
+    ),
+  });
+  // A rule the relinked class no longer gives: a tick row of its own after the Class row, off by default.
+  decisions.push(...lost.map(rule => tickRow({
+    key: `keep:${rule.label}`,
+    label: `Keep ${rule.label} as your own ${rule.poolId ? "counter" : "setting"}`,
+    checked: state.answers.ticks[`keep:${rule.label}`] ?? false,
+    onChange: checked => set({ answers: { ...state.answers, ticks: { ...state.answers.ticks, [`keep:${rule.label}`]: checked } } }),
+    answer: state.answers.ticks[`keep:${rule.label}`] ? "Kept" : "Goes with the class's name",
+    explain: `${rule.label} came from the class's name and the Compendium's rules do not include it, so it goes. Tick to keep it as your own ${rule.poolId ? "counter" : "setting"}.`,
+    disabled: command.locked,
+  })));
+  decisions.push(...rowsFor(nodesFrom(classRoot)));
+
 
   if (offersSubclass) decisions.push({
     key: "subclass",
@@ -481,11 +631,12 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
     ),
     workspace: inWorkspace("subclass") ?? (
       <p className={styles.muted}>
-        {state.subclass ? `${state.subclass.name} is chosen; what it adds is under This adds.`
+        {state.subclass ? `${state.subclass.name} arrives at this level.`
           : catalog ? "Choose a subclass; left blank, it stays open." : "The Compendium is not available here, so the subclass cannot be chosen."}
       </p>
     ),
   });
+  decisions.push(...rowsFor(nodesFrom(subclassRoot)));
 
   if (ready && asi) decisions.push({
     key: "feat",
@@ -501,104 +652,42 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
     ),
     workspace: inWorkspace("feat") ?? (
       <p className={styles.muted}>
-        {levelFeat ? `${levelFeat.name} is taken at this level; its own choices are under This adds.`
-          : "Choose a feat; left blank, it stays open."}
+        {levelFeat ? `${levelFeat.name} is taken at this level.` : "Choose a feat; left blank, it stays open."}
       </p>
     ),
   });
+  decisions.push(...rowsFor(nodesFrom(featRoot)));
 
-  const unanswered = openChoices.filter(({ node, choice }) => !answered(node.drafts[choice.key]) || node.errors[choice.key]).length;
-  const adds = levelAddsSummary(preview, openChoices.length);
-  const blank = (offersSubclass && !state.subclass ? 1 : 0) + (ready && asi && !levelFeat ? 1 : 0) + (ready ? unanswered : 0);
-  if (ready) decisions.push({
-    key: "adds",
-    label: "This adds",
-    state: unanswered > 0 ? "open" : "done",
-    answer: preview.loading ? "Reading the Compendium…" : adds ?? "Nothing but the level",
-    note: openChoices.length > 0 ? `${openChoices.length - unanswered} of ${openChoices.length} choices answered` : undefined,
-    workspace: (
-      <>
-        {lost.map(rule => (
-          <label key={rule.label} className={styles.lost}>
-            <input
-              type="checkbox"
-              checked={state.answers.ticks[`keep:${rule.label}`] ?? false}
-              onChange={event => set({ answers: { ...state.answers, ticks: { ...state.answers.ticks, [`keep:${rule.label}`]: event.target.checked } } })}
-            />
-            <span>
-              {rule.label} came from the class's name and the Compendium's rules do not include it, so it goes.
-              Tick to keep it as your own {rule.poolId ? "counter" : "setting"}.
-            </span>
-          </label>
-        ))}
-        {inWorkspace("adds")}
-        {manualClass && (
-          <section className={styles.section} aria-label="What this level gives you">
-            <h4 className={styles.heading}>What this level gives you</h4>
-            <p className={styles.muted}>This class is not in the Compendium, so nothing is added for you. Name anything this level gives.</p>
-            {(state.given ?? []).length > 0 && (
-              <ul className={styles.decisions}>
-                {(state.given ?? []).map((name, index) => (
-                  <li key={`${name}-${index}`} className={styles.decision}>
-                    <span className={styles.choiceName}>{name}</span>
-                    <Button size="sm" variant="ghost" aria-label={`Remove ${name}`} onClick={() => set({ given: (state.given ?? []).filter((_, at) => at !== index) })}>Remove</Button>
-                  </li>
-                ))}
-              </ul>
-            )}
-            <GivenFeatureInput onAdd={name => set({ given: [...(state.given ?? []), name] })} />
-          </section>
-        )}
-        {catalog
-          ? <AcquirePlanList stage="level" preview={preview} originAnswered={originAnswered} answers={state.answers} onAnswers={answers => set({ answers })} refused={refused.lines} disabled={command.locked} />
-          : <p className={styles.muted}>The Compendium is not available here, so nothing is added but the level.</p>}
-        {openChoices.length > 0 && (
-          <section className={styles.section} aria-label="Choices at this level">
-            <h4 className={styles.heading}>Choices at this level</h4>
-            <ul className={styles.decisions}>
-              {choiceRows.map(({ node, choice, decision }) => {
-                const draft = node.drafts[choice.key];
-                const outside = decision ? state.outside?.[decision] : undefined;
-                const given = answered(draft);
-                const [tone, word] = outside ? ["done", `Outside the list: ${outside.name}`]
-                  : node.errors[choice.key] ? ["error", "Half answered"] : given ? ["done", "Answered"] : ["waiting", "Not chosen"];
-                const withoutDecision = <T,>(record: Record<string, T> | undefined) =>
-                  Object.fromEntries(Object.entries(record ?? {}).filter(([key]) => key !== decision));
-                return (
-                  <li key={`${node.id}|${choice.key}`} className={styles.decision}>
-                    <span className={styles.choiceName}>
-                      {choice.label}
-                      <span className={styles.choiceSource}>{node.option.name}</span>
-                    </span>
-                    <span className={styles.state} data-tone={tone}>{word}</span>
-                    {decision && outside && (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        aria-label={`Reset to standard for ${choice.label}`}
-                        onClick={() => set({ outside: withoutDecision(state.outside) })}
-                      >Reset to standard</Button>
-                    )}
-                    {decision && !outside && catalog && (choice.kind === "feat" || choice.kind === "optionalFeature") && (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        aria-label={`Pick outside this list for ${choice.label}`}
-                        onClick={() => {
-                          focus.set("adds");
-                          setPicker({ outside: decision, kind: choice.kind === "feat" ? "feat" : "optionalFeature", label: choice.label });
-                        }}
-                      >Pick outside this list</Button>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-          </section>
-        )}
-      </>
-    ),
-  });
+  const unanswered = openChoices.filter(({ node, choice }) => {
+    const decision = outsideKeys.get(`${node.id}:${choice.key}`);
+    return (!answered(node.drafts[choice.key]) || node.errors[choice.key]) && !(decision && state.outside?.[decision]);
+  }).length;
+  // The foot counts only what stays open after Confirm (p4a-R2): a subclass shown early or of a typed class does not.
+  const subclassDue = parentId !== undefined && chosen !== undefined && subclassAt !== undefined && chosen.level + 1 >= subclassAt;
+  // A Spells row with nothing picked stays open too.
+  const spellsBlank = spellAsk !== undefined && spellsCapped.cantrips.length + spellsCapped.spells.length === 0;
+  const blank = (offersSubclass && subclassDue && !state.subclass ? 1 : 0) + (ready && asi && !levelFeat ? 1 : 0) + (ready ? unanswered : 0) + (spellsBlank ? 1 : 0);
+  decisions.push(...rowsFor(otherNodes));
+
+  if (spellAsk) {
+    const told = classSpellsAnswer(spellAsk, spellsTaken);
+    decisions.push({
+      key: "spells",
+      label: "Spells",
+      note: spellAsk.className,
+      state: told.done ? "done" : "open",
+      answer: told.text,
+      workspace: (
+        <ClassSpellsPanel
+          ask={spellAsk}
+          picks={spellPicks}
+          onPicks={picks => set({ spells: { ...state.spells, [spellAsk.classId]: picks } })}
+          disabled={command.locked}
+        />
+      ),
+    });
+  }
+
 
   let hpAnswer: ReactNode;
   if (bound) hpAnswer = "The encounter controls hit points";
@@ -693,17 +782,57 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
     ),
   });
 
+  // What is still open from earlier levels comes last; more than a few wait behind one row.
+  if (earlierRows.length > EARLIER_SHOWN && !earlierOpen) {
+    const show = () => {
+      setEarlierOpen(true);
+      focus.set(earlierRows[0].key);
+    };
+    decisions.push({
+      key: "earlier",
+      label: `${earlierRows.length} open from earlier levels`,
+      state: "open",
+      actions: <Button size="sm" variant="secondary" onClick={show}>Show</Button>,
+      workspace: <Button size="sm" variant="secondary" onClick={show}>{`Show the ${earlierRows.length} choices`}</Button>,
+    });
+  } else decisions.push(...earlierRows);
+
+  // The summary under the rows: what the save adds, each once, read-only.
+  const summaryExtra = [
+    { group: "Features", lines: [...(levelFeat ? [levelFeat.name] : []), ...Object.values(state.outside ?? {}).map(entry => entry.name), ...(manualClass ? state.given ?? [] : [])] },
+    { group: "Spells", lines: [...[...spellsTaken.cantrips, ...spellsTaken.spells].map(pick => pick.label), ...packageSpellsTaken(preview)] },
+  ];
+  // Closed, the summary still says what the level gives, in words (owner's eye).
+  const summaryCount = summaryGroups(preview, summaryExtra);
+  const gist = summaryGist(summaryCount, spellsTaken.cantrips.length);
+  const summary = ready && !preview.loading && summaryCount.length > 0
+    ? { label: gist ? `What this level adds · ${gist}` : "What this level adds", content: <StopSummary preview={preview} extra={summaryExtra} /> } : undefined;
+  /** A refused line is left out: its tick goes off, and the next Confirm sends the rest (L4). */
+  const leaveOut = (lineId: string) => {
+    set({ answers: { ...state.answers, ticks: { ...state.answers.ticks, [lineId]: false } } });
+    setRefused(current => ({ ...current, lines: Object.fromEntries(Object.entries(current.lines).filter(([key]) => key !== lineId)) }));
+  };
+
   return (
+    <ClassSpellsAskedContext.Provider value={spellAsk?.classId}>
     <StopShell
       label={`Level ${newLevel}`}
       heading={`Level ${newLevel}`}
       headingNote={chosen ? `${chosen.origin.name} ${chosen.level} → ${chosen.level + 1}` : state.newClass ? `${state.newClass.origin.name} 1` : undefined}
       decisions={decisions}
       focus={focus}
-      fallback="adds"
+      fallback="class"
+      summary={summary}
       onSubmit={() => void submit()}
       after={(
         <>
+          {ready && preview.loading && <p className={styles.muted} role="status">Reading the Compendium…</p>}
+          {ready && preview.unavailable.map(optionId => (
+            <p key={optionId} className={styles.muted} role="status">
+              No longer available: {linkedName(preview.build, optionId) ?? "an option"} was hidden or removed in the Compendium, so it adds nothing.
+            </p>
+          ))}
+          {ready && !catalog && !manualClass && <p className={styles.muted}>The Compendium is not available here, so nothing is added but the level.</p>}
           {movedOn && (
             <div className={styles.warning} role="alert">
               <p>{sheet.entity.name} is already level {level}: the sheet changed since this opened, perhaps from this level-up.</p>
@@ -711,9 +840,7 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
             </div>
           )}
           {refused.other.length > 0 && <ul className={styles.error} role="alert">{refused.other.map((text, index) => <li key={index}>{text}</li>)}</ul>}
-          {Object.keys(refused.lines).length > 0 && (
-            <p className={styles.error} role="alert">The Compendium changed since this opened. Check the marked lines and try again.</p>
-          )}
+          <RefusedLines preview={preview} lines={refused.lines} onLeaveOut={leaveOut} disabled={command.locked} />
           {issues.length > 0 && <ul className={styles.error} role="alert">{issues.map((text, index) => <li key={index}>{text}</li>)}</ul>}
           <CommandNote command={command} />
         </>
@@ -726,7 +853,7 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
           <Button
             type="submit"
             variant="primary"
-            disabled={!ready || movedOn || command.locked || preview.loading || blocked !== undefined}
+            disabled={!ready || movedOn || command.locked || preview.loading || spellData.reading || blocked !== undefined}
             loading={command.pending}
             aria-describedby={blocked ? blockedId : undefined}
           >
@@ -737,6 +864,7 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
     >
       {!inPlace && chooser}
     </StopShell>
+    </ClassSpellsAskedContext.Provider>
   );
 }
 

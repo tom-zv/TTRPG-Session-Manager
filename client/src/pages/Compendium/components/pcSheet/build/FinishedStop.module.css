@@ -66,6 +66,19 @@
   border-bottom: 0;
 }
 
+/* What the answers here will add, under what the level added. */
+.adding {
+  display: grid;
+  gap: var(--spacing-xs);
+  padding-top: var(--spacing-sm);
+}
+
+.addingHeading {
+  margin: 0;
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+}
+
 @media (pointer: coarse) {
   .check,
   .number {

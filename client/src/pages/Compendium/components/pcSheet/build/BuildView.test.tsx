@@ -92,15 +92,16 @@ describe("the Level stop takes a level as the dialog did", () => {
     const { recorder } = renderBuild();
     const stop = await openStop(user);
 
-    const plan = within(stop.getByRole("region", { name: "What Runeguard adds" }));
-    // Only what level 4 adds: Runic Surge, taken without a tick box. What Tamsin holds is not drawn.
+    // Only what level 4 adds, in the summary under the rows: Runic Surge, read-only. What Tamsin holds is not listed.
+    expect(stop.queryByRole("button", { name: "This adds" })).not.toBeInTheDocument();
+    const summary = await stop.findByText(/^What this level adds/);
+    await user.click(summary);
+    const plan = within(summary.closest("details")!);
     expect(plan.getByText("Runic Surge")).toBeVisible();
     expect(plan.queryByRole("checkbox")).not.toBeInTheDocument();
     for (const held of [/Rune Ward/, /Rune Charges/, /Hit Die d12/, /Already has/, /earlier level/]) {
       expect(plan.queryByText(held)).not.toBeInTheDocument();
     }
-    // The row names what the level adds, not every option the character holds.
-    expect(stop.getByRole("button", { name: "This adds" })).toHaveAccessibleDescription("Done Runic Surge");
     await focusOn(user, stop, "Hit points");
     expect(stop.getByText(/Maximum HP 7 → 15/)).toBeVisible();
 
@@ -136,11 +137,16 @@ describe("the Level stop takes a level as the dialog did", () => {
     expect(recorder.saves[0].acquire).toBeUndefined();
   });
 
-  test("a level that adds nothing says so", async () => {
+  test("a level that adds nothing has no summary and no row for it", async () => {
     const user = userEvent.setup();
     renderBuild({}, [{ ...runeguard, references: runeguard.references.filter(entry => entry.level !== 4) }, runeSight, runeWard, runicSurge]);
     const stop = await openStop(user);
-    expect(within(stop.getByRole("region", { name: "This adds" })).getByText("Nothing new.")).toBeVisible();
+    await waitFor(() => expect(stop.getByRole("button", { name: "Confirm Level 4" })).toBeEnabled());
+    expect(stop.queryByText(/^What this level adds/)).not.toBeInTheDocument();
+    // Two rows: the class and the hit points.
+    expect(stop.getAllByRole("listitem", { name: /\S/ })).toHaveLength(2);
+    expect(stop.getByRole("listitem", { name: "Class for level 4" })).toBeVisible();
+    expect(stop.getByRole("listitem", { name: "Hit points" })).toBeVisible();
   });
 
   test("O2: the Level stop offers no way to leave a line or a rule out", async () => {
@@ -339,7 +345,7 @@ describe("the subclass decision", () => {
     const user = userEvent.setup();
     renderBuild({}, withSubclass(5));
     const stop = await openStop(user);
-    await stop.findByRole("region", { name: "What Runeguard adds" });
+    await stop.findByText(/^What this level adds/);
     expect(stop.queryByRole("listitem", { name: /^Subclass/ })).not.toBeInTheDocument();
   });
 
@@ -645,9 +651,8 @@ describe("cleanup from earlier steps", () => {
     const lore = { key: "rune-lore", label: "Rune lore", kind: "skill" as const, count: 1, level: 4, values: [{ value: "arcana", label: "Arcana" }, { value: "history", label: "History" }] };
     const { recorder } = renderBuild({}, [{ ...runeguard, choices: [lore] }, runeSight, runeWard, runicSurge]);
     const stop = await openStop(user);
-    await focusOn(user, stop, "This adds");
-    const choices = within(stop.getByRole("region", { name: "Choices at this level" }));
-    expect(choices.getByText("Not chosen")).toBeVisible();
+    expect(await stop.findByRole("button", { name: "Rune lore" })).toHaveAccessibleDescription("To choose Not chosen");
+    expect(stop.queryByRole("region", { name: "Choices at this level" })).not.toBeInTheDocument();
     expect(stop.getByText("1 choice left blank: it stays open on this stop")).toBeVisible();
     expect(stop.queryByRole("button", { name: /Skip/ })).not.toBeInTheDocument();
     await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
@@ -673,16 +678,37 @@ describe("cleanup from earlier steps", () => {
     } });
     const { unmount } = renderBuild({ sheet: built }, catalog);
     let stop = await openStop(user);
-    await focusOn(user, stop, "This adds");
-    expect(stop.queryByText(/Open choices from earlier levels/)).not.toBeInTheDocument();
+    await stop.findByText(/^What this level adds/);
+    expect(stop.queryByRole("button", { name: /Choose skill proficiencies/ })).not.toBeInTheDocument();
     expect(screen.queryByText(/\d+ open/)).not.toBeInTheDocument();
     unmount();
 
     // Skipped at level 1: it is still open, so the Level stop offers it again.
     renderBuild({ sheet: own(reprojectSheet(built, { build: { ...built.build, skills: answered.build.skills } })) }, catalog);
     stop = await openStop(user);
-    await focusOn(user, stop, "This adds");
-    expect(stop.getByText("Open choices from earlier levels (1)")).toBeVisible();
+    // Named with the level that asked it, after this level's own rows.
+    expect(await stop.findByRole("button", { name: "Level 1 · Choose skill proficiencies" })).toBeVisible();
+  });
+
+  test("more than three open choices from earlier levels wait behind one row that opens them", async () => {
+    const user = userEvent.setup();
+    const pick = (key: string, label: string, values: string[]) =>
+      ({ key, label, kind: "skill" as const, count: 1, values: values.map(value => ({ value, label: value.charAt(0).toUpperCase() + value.slice(1) })) });
+    const choices = [
+      pick("first", "First knack", ["stealth"]), pick("second", "Second knack", ["survival"]),
+      pick("third", "Third knack", ["nature"]), pick("fourth", "Fourth knack", ["performance"]),
+    ];
+    const levels = [record(1, { method: "max", value: 12 }), record(2, { method: "average", value: 7 }), record(3, { method: "average", value: 7 })];
+    const base = ready();
+    renderBuild({ sheet: reprojectSheet(base, { build: { ...base.build, levels } }) }, [{ ...runeguard, choices }, runeSight, runeWard, runicSurge]);
+    const stop = await openStop(user);
+    const row = await stop.findByRole("listitem", { name: "4 open from earlier levels" });
+    expect(stop.queryByRole("button", { name: "Level 1 · First knack" })).not.toBeInTheDocument();
+    await user.click(within(row).getByRole("button", { name: "Show" }));
+    for (const name of ["First knack", "Second knack", "Third knack", "Fourth knack"]) {
+      expect(stop.getByRole("button", { name: `Level 1 · ${name}` })).toBeVisible();
+    }
+    expect(stop.queryByRole("listitem", { name: /open from earlier levels/ })).not.toBeInTheDocument();
   });
 
   test("09-R4: a level-1 choice set aside is not offered again as an open choice from an earlier level", async () => {
@@ -700,8 +726,8 @@ describe("cleanup from earlier steps", () => {
     } });
     renderBuild({ sheet: built }, catalog);
     const stop = await openStop(user);
-    await focusOn(user, stop, "This adds");
-    expect(stop.queryByText(/Open choices from earlier levels/)).not.toBeInTheDocument();
+    await stop.findByText(/^What this level adds/);
+    expect(stop.queryByRole("button", { name: /Choose skill proficiencies/ })).not.toBeInTheDocument();
   });
 
   test("09-R7: a typed choice set aside is not offered again as an open choice from an earlier level", async () => {
@@ -714,14 +740,13 @@ describe("cleanup from earlier steps", () => {
     // Control: the typed choice is open at the next Level stop.
     const control = renderBuild({ sheet: withNote(undefined) }, catalog);
     let stop = await openStop(user);
-    await focusOn(user, stop, "This adds");
-    expect(stop.getByText("Open choices from earlier levels (1)")).toBeVisible();
+    expect(await stop.findByRole("button", { name: "Level 1 · Artisan's tool" })).toBeVisible();
     control.unmount();
 
     renderBuild({ sheet: withNote([{ decision: `level:1:choice:${runeguard.id}:tool`, kind: "ruleAside", label: "Artisan's tool set aside" }]) }, catalog);
     stop = await openStop(user);
-    await focusOn(user, stop, "This adds");
-    expect(stop.queryByText(/Open choices from earlier levels/)).not.toBeInTheDocument();
+    await stop.findByText(/^What this level adds/);
+    expect(stop.queryByRole("button", { name: /Artisan's tool/ })).not.toBeInTheDocument();
   });
 
   test("X20: while the sheet's watch joins again the open stop stays, with Confirm waiting", async () => {

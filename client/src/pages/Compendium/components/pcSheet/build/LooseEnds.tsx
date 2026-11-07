@@ -1,7 +1,9 @@
+import { useContext } from "react";
 import type { PcCatalogSuggestion } from "shared/DTO/pcCatalog/types.js";
 import { Button } from "src/components/Button/Button.js";
 import { usePcSheetAdapter, type PcSheetTab } from "../adapter.js";
 import { usePcCatalogAdapter, type PcCatalogDetails } from "../catalogAdapter.js";
+import { ClassSpellsAskedContext, unpreparedText, useUnprepared } from "./classSpells.js";
 import styles from "./BuildShell.module.css";
 
 const noDetails = (): PcCatalogDetails => ({ options: new Map(), failed: new Set(), loading: false, refresh: () => {} });
@@ -44,28 +46,40 @@ function equipmentText(suggestions: readonly PcCatalogSuggestion[]): string {
 /**
  * The loose ends after the stops (D8, the mock's "Next, in its own tab"): spells left to pick under the
  * sheet's limits, and while the character carries nothing, the starting equipment its class and
- * background suggest. Each links to its tab; nothing is picked here.
+ * background suggest. Each links to its tab; nothing is picked here. Under a Level stop whose Spells row
+ * asks for a class's spells, that class's are left to the row (one place per concern); after Confirm this
+ * is the reminder, with why the new spells were not prepared when that failed.
  */
 export function LooseEnds({ onOpenTab }: { onOpenTab?: (tab: Extract<PcSheetTab, "spells" | "gear">) => void }) {
   const { sheet } = usePcSheetAdapter();
   const catalog = usePcCatalogAdapter();
+  const asked = useContext(ClassSpellsAskedContext);
   const { build } = sheet;
+  // Said while any of the new spells is still unprepared, also under a later stop for the same class (L1).
+  const unprepared = unpreparedText(sheet, useUnprepared(sheet.entity.templateId));
   const starting = build.classes.find(entry => entry.id === (build.startingClassId ?? build.classes[0]?.id));
   const origins = [starting?.origin, build.background].flatMap(origin => origin?.catalogId !== undefined ? [{ id: origin.catalogId, name: origin.name }] : []);
   const details = (catalog?.useDetails ?? noDetails)(origins.map(origin => origin.id));
-  const spells = spellsToPick(sheet.calculated);
+  const askedSources = new Set<string>(asked === undefined ? [] : build.spellSources.filter(source => source.classId === asked).map(source => source.id));
+  const spells = spellsToPick({
+    ...sheet.calculated,
+    spellPreparation: sheet.calculated.spellPreparation.filter(entry => !askedSources.has(entry.sourceId)),
+  });
   const gear = sheet.inventory.items.length > 0 ? [] : origins.flatMap(({ id, name }) => {
     const suggestions = details.options.get(id)?.metadata.equipmentSuggestions ?? [];
     return suggestions.length > 0 ? [{ name, text: equipmentText(suggestions) }] : [];
   });
-  if (!spells && gear.length === 0) return null;
-  const many = Boolean(spells) && gear.length > 0;
+  if (!spells && !unprepared && gear.length === 0) return null;
+  const many = Boolean(spells || unprepared) && gear.length > 0;
   return (
     <section className={styles.looseEnds} aria-label="Loose ends">
       <h4 className={styles.subheading}>{many ? "Next, in their own tabs" : "Next, in its own tab"}</h4>
-      {spells && (
+      {(spells || unprepared) && (
         <div className={styles.looseEnd}>
-          <span className={styles.looseEndText}><strong>Spells</strong> · {spells}</span>
+          <span className={styles.looseEndText}>
+            <strong>Spells</strong>{spells && ` · ${spells}`}
+            {unprepared && <span className={styles.looseEndGear}>{unprepared}</span>}
+          </span>
           {onOpenTab && <Button size="sm" variant="ghost" onClick={() => onOpenTab("spells")}>Open Spells</Button>}
         </div>
       )}

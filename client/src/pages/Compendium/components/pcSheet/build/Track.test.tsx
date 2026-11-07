@@ -4,7 +4,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, test } from "vitest";
 import type { PcCatalogChoice, PcCatalogOptionDetail, PcCatalogOptionIdentity } from "shared/DTO/pcCatalog/types.js";
-import type { PcAcquireEntity, PcBuildSave, PcClassId, PcFeatureId, PcLevelRecord, PcSheet, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
+import type { PcAcquireEntity, PcBuildSave, PcClassId, PcFeatureId, PcLevelRecord, PcSheet, PcSpell, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import { applyAcquireLines, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
@@ -68,7 +68,7 @@ function tracked(levels: PcLevelRecord[] = [record(1, { method: "max", value: 10
   });
 }
 
-/** Applies a save's acquire requests the way the server does, then stores the build. */
+/** Applies a save's acquire requests the way the server does (a spell by its name), then stores the build. */
 function serverSave(options: PcCatalogOptionDetail[]) {
   const byId = new Map(options.map(option => [option.id, option]));
   return (change: PcBuildSave, current: PcSheet) => {
@@ -83,7 +83,9 @@ function serverSave(options: PcCatalogOptionDetail[]) {
         ...(request.featureId ? { featureId: request.featureId } : {}), ...(request.selections ? { selections: request.selections } : {}),
       };
       const lines = resolveAcquirePlan(option, context).lines.filter(line => request.keys.includes(line.key));
-      ({ build, entity } = applyAcquireLines(option, context, lines, { options: byId, spells: new Map(), newId: prefix => `saved-${prefix}-${++ids}` }));
+      const spells = new Map(lines.flatMap(({ key, apply }) => apply?.kind === "spell"
+        ? [[key, { name: apply.spell.name, level: 1 } as Omit<PcSpell, "id" | "availability">] as const] : []));
+      ({ build, entity } = applyAcquireLines(option, context, lines, { options: byId, spells, newId: prefix => `saved-${prefix}-${++ids}` }));
     }
     return saveLocally(current, { ...change, build });
   };
@@ -159,7 +161,13 @@ describe("a finished stop reads its level back", () => {
     expect(row(stop, "Class for this level")).toHaveAccessibleDescription("Done Runeguard 3");
     expect(row(stop, "Subclass")).toHaveAccessibleDescription("Done Stonebound");
     expect(row(stop, "Hit points")).toHaveAccessibleDescription("Done d10: 6 (average)");
-    expect(row(stop, "Acquired at level 3")).toHaveAccessibleDescription("Done Rune Ward, Stone Skin");
+    // What the level added is the summary under the rows, closed until opened.
+    const summary = within(stop).getByText("What this level added · 2 features");
+    expect(summary.closest("details")).not.toHaveAttribute("open");
+    await user.click(summary);
+    expect(within(summary.closest("details")!).getByText("Rune Ward")).toBeVisible();
+    expect(within(summary.closest("details")!).getByText("Stone Skin")).toBeVisible();
+    expect(within(stop).queryByRole("button", { name: /^Acquired at level/ })).not.toBeInTheDocument();
     expect(within(stop).queryByRole("button", { name: "Save answers" })).not.toBeInTheDocument();
     expect(stop).toHaveTextContent("Nothing to confirm on a finished stop.");
   });
@@ -184,8 +192,13 @@ describe("an open decision is answered on its own stop", () => {
     await openBuild(user);
     const stop = within(await screen.findByRole("form", { name: "Finished Level 1" }));
     await user.click(stop.getByRole("button", { name: "Choose skill proficiencies" }));
-    await user.click(stop.getByRole("button", { name: /^Athletics/ }));
-    await user.click(stop.getByRole("button", { name: /^Religion/ }));
+    // The panel holds the chooser alone: the choice is named once, by its row (and the panel's heading beside it).
+    const panel = within(stop.getByRole("region", { name: "Choose skill proficiencies" }));
+    expect(panel.queryByRole("group", { name: /Choose skill proficiencies/ })).not.toBeInTheDocument();
+    expect(panel.queryByText(/choose 2/)).not.toBeInTheDocument();
+    await user.click(panel.getByRole("button", { name: /^Athletics/ }));
+    await user.click(panel.getByRole("button", { name: /^Religion/ }));
+    expect(stop.getByRole("button", { name: "Choose skill proficiencies" })).toHaveAccessibleDescription("Done Athletics, Religion · 2 of 2");
     await user.click(stop.getByRole("button", { name: "Save answers" }));
 
     // The header's count, and the one beside Level 2 on the track, where hit points are still open.
@@ -360,3 +373,97 @@ describe("loose ends", () => {
 function own4() {
   return withGrantedLevel(tracked(), 4);
 }
+
+// ─── p4d-R1: a subclass whose spells come in alternative packages (a land's circle spells) ──────────────
+
+const VEILBOUND = 204;
+const PACKAGE: PcCatalogChoice = { kind: "manual", key: "spell-package", label: "Spell package", text: "Choose a spell package from the option's rules." };
+const packageSpell = (name: string, group: string, level: number) => ({ name, source: "PHB", group, level, mode: "prepared" as const });
+/** Granite or Mist, each with spells at Runeguard 3, 4 and 5, as the importer writes a subclass with several `additionalSpells` groups. */
+const veilbound: PcCatalogOptionDetail = {
+  ...stonebound, id: VEILBOUND, name: "Veilbound", references: [], choices: [PACKAGE],
+  metadata: { spellSuggestions: [
+    packageSpell("Shield", "Granite", 3), packageSpell("Longstrider", "Granite", 3), packageSpell("Stoneskin", "Granite", 4), packageSpell("Wall of Stone", "Granite", 5),
+    packageSpell("Fog Cloud", "Mist", 3), packageSpell("Misty Step", "Mist", 4), packageSpell("Mislead", "Mist", 5),
+  ] },
+};
+const packageOptions = () => [runeguardD10, runeSight, runeWard, runicSurge, veilbound];
+const spellKey = (group: string, name: string) => `${VEILBOUND}:spell:${`${group}|${name}|PHB`.toLowerCase()}`;
+const sentKeys = (save: PcBuildSave | undefined) => save?.acquire?.flatMap(request => request.keys) ?? [];
+const heldSpells = (save: PcBuildSave | undefined) => save?.build.spellSources.flatMap(source => source.spells.map(spell => spell.name)) ?? [];
+
+/** Tamsin as Runeguard 3 with levels 1–3 recorded and `subclass` held (none: the subclass is still to choose). */
+function packaged(subclass?: PcCatalogOptionDetail): PcSheet {
+  const base = tracked();
+  const { subclass: _stonebound, ...entry } = base.build.classes[0];
+  const origin = subclass && { name: subclass.name, book: subclass.source, catalogId: subclass.id, catalogRevision: 1 };
+  return reprojectSheet(base, { build: { ...base.build, classes: [{ ...entry, ...(origin ? { subclass: origin } : {}) }], features: base.build.features.slice(0, 2) } });
+}
+
+/** Opens a stop from the track, opening Build first unless it stays open after a save. */
+async function openOn(user: User, name: string | RegExp, form: string | RegExp) {
+  if (!screen.queryByRole("navigation", { name: "Build track" })) await openBuild(user);
+  await user.click(await track().findByRole("button", { name }));
+  return within(await screen.findByRole("form", { name: form }));
+}
+
+describe("a subclass's alternative spell packages (p4d-R1)", () => {
+  test("at the Level stop the package is one choice by name: the spells of the one picked are sent and listed, the others are not, and the next level sends only its new one", async () => {
+    const user = userEvent.setup();
+    const options = packageOptions();
+    const { recorder } = renderTrack(withGrantedLevel(packaged(), 5), createFakeCatalog({ options }).adapter, options);
+    const stop = await openOn(user, /^Level 4/, "Level 4");
+    await user.click(stop.getByRole("button", { name: "Choose…" }));
+    const picker = within(await stop.findByRole("region", { name: "Choose Runeguard subclass" }));
+    await user.click(await picker.findByRole("option", { name: /^Veilbound\b/ }));
+    await user.click(await picker.findByRole("button", { name: "Select Veilbound" }));
+
+    await user.click(await stop.findByRole("button", { name: "Spell package" }));
+    const panel = within(stop.getByRole("region", { name: "Spell package" }));
+    // A choice among the packages by name, not a box to type in.
+    expect(panel.queryByRole("textbox")).not.toBeInTheDocument();
+    await user.click(panel.getByRole("radio", { name: "Granite" }));
+    expect(stop.getByRole("button", { name: "Spell package" })).toHaveAccessibleDescription(/Granite/);
+    const summary = await stop.findByText(/^What this level adds/);
+    await user.click(summary);
+    const listed = within(summary.closest("details")!);
+    expect(listed.getByText("Shield")).toBeVisible();
+    expect(listed.getByText("Stoneskin")).toBeVisible();
+    expect(listed.queryByText("Fog Cloud")).not.toBeInTheDocument();
+
+    await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    const [save] = recorder.saves;
+    expect(sentKeys(save)).toEqual(expect.arrayContaining([spellKey("Granite", "Shield"), spellKey("Granite", "Longstrider"), spellKey("Granite", "Stoneskin")]));
+    expect(sentKeys(save).filter(key => key.includes(":spell:"))).toHaveLength(3);
+    expect(save.build.classes[0].subclass?.applied).toContain("choice.spell-package.Granite");
+
+    // Level 5: the package held, only its new spell is sent; nothing held is sent again.
+    const next = await openOn(user, /^Level 5/, "Level 5");
+    await user.click(next.getByRole("button", { name: "Confirm Level 5" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(2));
+    expect(sentKeys(recorder.saves[1]).filter(key => key.includes(":spell:"))).toEqual([spellKey("Granite", "Wall of Stone")]);
+    expect(heldSpells(recorder.saves[1]).filter(name => name === "Shield")).toHaveLength(1);
+  });
+
+  test("at a finished stop the open package is answered by name: its spells are sent once and listed, and the row is answered", async () => {
+    const user = userEvent.setup();
+    const options = packageOptions();
+    const { recorder } = renderTrack(packaged(veilbound), createFakeCatalog({ options }).adapter, options);
+    const stop = await openOn(user, /^Level 3/, /^Finished Level 3/);
+    await user.click(stop.getByRole("button", { name: "Spell package" }));
+    const panel = within(stop.getByRole("region", { name: "Spell package" }));
+    expect(panel.queryByRole("textbox")).not.toBeInTheDocument();
+    await user.click(panel.getByRole("radio", { name: "Mist" }));
+    const summary = await stop.findByText(/^What this level added · .*answers here add/);
+    await user.click(summary);
+    expect(within(summary.closest("details")!).getByText("Fog Cloud")).toBeVisible();
+
+    await user.click(stop.getByRole("button", { name: "Save answers" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(sentKeys(recorder.saves[0]).filter(key => key.includes(":spell:"))).toEqual([spellKey("Mist", "Fog Cloud")]);
+    expect(recorder.saves[0].build.classes[0].subclass?.applied).toContain("choice.spell-package.Mist");
+    // Answered, the choice is no longer open on that stop.
+    await waitFor(() => expect(stop.queryByRole("button", { name: "Spell package" })).not.toBeInTheDocument());
+  });
+});

@@ -68,8 +68,10 @@ describe("a character without a class takes Level 1 in Build", () => {
     const stop = await pickRuneguard(user);
 
     expect(stop.getByRole("radio", { name: "Runeguard 1" })).toBeChecked();
-    await focusOn(user, stop, "This adds");
-    expect(within(stop.getByRole("region", { name: "What Runeguard adds" })).getByText("Rune Sight")).toBeVisible();
+    // What the level adds is the summary under the rows, closed until it is opened.
+    const summary = await stop.findByText(/^What this level adds/);
+    await user.click(summary);
+    expect(within(summary.closest("details")!).getByText("Rune Sight")).toBeVisible();
     await focusOn(user, stop, "Hit points");
     // The stored maximum is the creation default, so the class maximum is preselected: d12 + 2, not 10 + 14.
     expect(stop.getByRole("radio", { name: "Class maximum (14)" })).toBeChecked();
@@ -167,16 +169,56 @@ describe("a typed class at Level 1", () => {
 });
 
 describe("a class's typed choice at Level 1", () => {
-  test("is asked in This adds, answered by typing, and kept on the class origin in the level's one save", async () => {
+  test("is asked in its own row, answered by typing, and kept on the class origin in the level's one save", async () => {
     const user = userEvent.setup();
     const toolClass = { ...runeguard, choices: [{ kind: "manual" as const, key: "tool", label: "Artisan's tool", text: "Any artisan's tool" }] };
     const { recorder } = renderLevelOne(classless(10), [toolClass, runeSight, runeWard, runicSurge]);
     const stop = await pickRuneguard(user);
-    await focusOn(user, stop, "This adds");
+    await focusOn(user, stop, "Artisan's tool");
     await user.type(await stop.findByRole("textbox", { name: /Any artisan/ }), "Smith's tools");
     await user.click(stop.getByRole("button", { name: "Confirm Level 1" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
     expect(recorder.saves[0].build.classes[0].origin.applied).toEqual(["choice.tool.Smith's tools"]);
     expect(recorder.saves[0].acquire?.[0].selections).toBeUndefined();
+  });
+});
+
+describe("O9: a choice of the class's first level is drawn once", () => {
+  test("its name is one row, its chooser is in that row's panel only, and what the level adds is a closed summary listing each feature once", async () => {
+    const user = userEvent.setup();
+    const skills = {
+      kind: "skill" as const, key: "skills", label: "Choose skill proficiencies", count: 2,
+      values: [{ value: "athletics", label: "Athletics" }, { value: "insight", label: "Insight" }, { value: "religion", label: "Religion" }],
+    };
+    const { recorder } = renderLevelOne(classless(10), [{ ...runeguard, choices: [skills] }, runeSight, runeWard, runicSurge]);
+    const stop = await pickRuneguard(user);
+
+    // One row, no "This adds" row, no list of the level's choices, no plan line waiting for it.
+    expect(stop.getAllByText("Choose skill proficiencies")).toHaveLength(1);
+    expect(stop.queryByRole("button", { name: "This adds" })).not.toBeInTheDocument();
+    expect(stop.queryByRole("region", { name: "Choices at this level" })).not.toBeInTheDocument();
+    expect(stop.queryByText(/Waits for/)).not.toBeInTheDocument();
+    await focusOn(user, stop, "Choose skill proficiencies");
+    const panel = within(stop.getByRole("region", { name: "Choose skill proficiencies" }));
+    // The panel names the decision once and holds the chips; nothing else of the level.
+    expect(stop.getAllByText("Choose skill proficiencies")).toHaveLength(2);
+    expect(panel.queryByText("Rune Sight")).not.toBeInTheDocument();
+    await user.click(panel.getByRole("button", { name: /^Athletics/ }));
+    await user.click(panel.getByRole("button", { name: /^Religion/ }));
+    expect(stop.getAllByRole("button", { name: /^Athletics/ })).toHaveLength(1);
+    expect(stop.getByRole("button", { name: "Choose skill proficiencies" })).toHaveAccessibleDescription("Done Athletics, Religion · 2 of 2");
+
+    const summary = stop.getByText(/^What this level adds/);
+    const disclosure = summary.closest("details")!;
+    expect(disclosure).not.toHaveAttribute("open");
+    await user.click(summary);
+    expect(within(disclosure).getAllByText("Rune Sight")).toHaveLength(1);
+    expect(within(disclosure).queryByRole("checkbox")).not.toBeInTheDocument();
+
+    await user.click(stop.getByRole("button", { name: "Confirm Level 1" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].acquire?.[0].selections).toEqual([
+      { key: "skills", selections: [{ key: "athletics", label: "Athletics" }, { key: "religion", label: "Religion" }] },
+    ]);
   });
 });

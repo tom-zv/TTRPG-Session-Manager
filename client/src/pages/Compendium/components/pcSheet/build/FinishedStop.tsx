@@ -12,16 +12,20 @@ import { CommandNote } from "../CommandNote.js";
 import {
   acquireItemId, changedAcquisitions, NO_ANSWERS, refusedLines, withTypedAnswers, type AcquireAnswers, type AcquireItem, type AcquireNode, type AcquirePreview,
 } from "../features/acquireDraft.js";
-import { AcquirePlanList } from "../features/AcquirePlanList.js";
 import { AddMenu } from "../features/AddMenu.js";
 import { addFeature, catalogOrigin, catalogParagraphs, sameJson } from "../features/buildChanges.js";
 import { driftedOrigins } from "../features/CatalogDriftNotice.js";
-import { ChoiceFields, type ChoiceDraft } from "../features/ChoiceFields.js";
+import type { ChoiceDraft } from "../features/ChoiceFields.js";
+import { ChoiceChooser } from "../features/choosers/ChoiceChooser.js";
 import { PcOptionPicker } from "../features/PcOptionPicker.js";
-import { useAcquirePreview } from "../features/useAcquirePreview.js";
 import { useCommand } from "../useCommand.js";
 import { BuildLayoutContext, StopShell, useDecisionFocus, type StopDecision } from "./BuildShell.js";
+import { choiceDecisions, describeAnswer } from "./choiceDecisions.js";
 import { withStandardAnswers } from "./marks.js";
+import { StopSummary, summaryGroups } from "./StopSummary.js";
+import {
+  packageDecision, packageSpellsTaken, RefusedLines, summaryGist, twinRows, typedTwins, useStandardPreview, withoutReplacedTwins, withPackageChoices,
+} from "./stopLines.js";
 import { asiFeatId, decisionsOn, stopKey, type BuildStatus, type BuildStop, type OpenDecision } from "./buildStatus.js";
 import styles from "./FinishedStop.module.css";
 
@@ -49,13 +53,41 @@ const METHOD_WORDS: Record<NonNullable<PcLevelRecord["hp"]>["method"], string> =
 const given = (draft: ChoiceDraft | undefined) =>
   draft !== undefined && (draft.picks.length > 0 || draft.distribution !== undefined || Boolean(draft.text?.trim()));
 
-/** The typed answers an origin kept (`choice.<key>.<text>`), leaving out the ability increases it marked. */
+/** The typed answers an origin kept (`choice.<key>.<text>`), leaving out the ability increases it marked; the last one per choice. */
 function typedAnswersOf(origin: PcOrigin): { key: string; text: string }[] {
-  return (origin.applied ?? []).flatMap(mark => {
+  const answers = new Map<string, string>();
+  for (const mark of origin.applied ?? []) {
     const [, key, ...rest] = mark.split(".");
     const text = rest.join(".");
-    return mark.startsWith("choice.") && key && text && !/^(str|dex|con|int|wis|cha)(\.|$)/.test(text) ? [{ key, text }] : [];
-  });
+    if (mark.startsWith("choice.") && key && text && !/^(str|dex|con|int|wis|cha)(\.|$)/.test(text)) answers.set(key, text);
+  }
+  return [...answers].map(([key, text]) => ({ key, text }));
+}
+
+/** The class, subclass, species or background an acquire item names, as the build holds it. */
+function originOf(build: PcBuild, item: AcquireItem): PcOrigin | undefined {
+  const entry = item.classId === undefined ? undefined : build.classes.find(candidate => candidate.id === item.classId);
+  return [entry?.origin, entry?.subclass, build.species, build.background].find(origin => origin?.catalogId === item.optionId);
+}
+
+/**
+ * The build without the typed answers of choices now answered for real (R1: a choice typed before a
+ * re-import made it a list). The mark goes in the same save as the answer.
+ */
+function withoutTypedAnswers(build: PcBuild, answered: readonly { item: AcquireItem; key: string }[]): PcBuild {
+  if (answered.length === 0) return build;
+  const strip = (origin: PcOrigin): PcOrigin => {
+    const keys = answered.filter(({ item }) => item.optionId === origin.catalogId).map(({ key }) => `choice.${key}.`);
+    if (keys.length === 0 || !origin.applied) return origin;
+    const applied = origin.applied.filter(mark => !keys.some(prefix => mark.startsWith(prefix)));
+    return { ...origin, applied };
+  };
+  return {
+    ...build,
+    classes: build.classes.map(entry => ({ ...entry, origin: strip(entry.origin), ...(entry.subclass ? { subclass: strip(entry.subclass) } : {}) })),
+    ...(build.species ? { species: strip(build.species) } : {}),
+    ...(build.background ? { background: strip(build.background) } : {}),
+  };
 }
 
 const noDetails = (): PcCatalogDetails => ({ options: new Map(), failed: new Set(), loading: false, refresh: () => {} });
@@ -144,7 +176,10 @@ export function FinishedStop({ stop, status, blocked, onPendingChange, reopened,
   }, [decisions]);
   const featItems = asiFeatures.flatMap(({ feature }) => feature.source.catalogId === undefined ? [] : [{ optionId: feature.source.catalogId, featureId: feature.id }]);
   const allItems: AcquireItem[] = [...items, ...changedAcquisitions(previous, sized), ...featItems];
-  const { preview, refresh } = useAcquirePreview(catalog, { build: next, entity: sheet.entity, previous }, allItems, answers);
+  // A feat or subclass taken here gives its fixed ability increase by default, as at the Level stop (p4d-R1).
+  const { preview, refresh } = useStandardPreview(catalog, { build: next, entity: sheet.entity, previous }, allItems, answers);
+  // Held options' lines are earlier here, so only what a feat or subclass taken here adds can be a twin.
+  const twins = typedTwins(preview.nodes, previous);
   const nodeOf = (item: AcquireItem): AcquireNode | undefined => preview.nodes.find(node => node.id === acquireItemId(item));
 
   const faces = entry?.hitDie;
@@ -156,6 +191,8 @@ export function FinishedStop({ stop, status, blocked, onPendingChange, reopened,
 
   // A reopened decision answered here is a standard answer: its note goes in the same save.
   const answeredReopened = new Set<string>();
+  // A choice answered here that the character had typed an answer to before it became a list (R1): the typed mark goes in the same save.
+  const retyped: { item: AcquireItem; key: string }[] = [];
   // Read after the rows are built: answering a reopened decision is a change too.
   const changed = () => preview.requests.length > 0 || chosenSubclasses.length > 0 || hpAnswered || answeredReopened.size > 0
     || !sameJson(withTypedAnswers(next, preview), next);
@@ -179,7 +216,7 @@ export function FinishedStop({ stop, status, blocked, onPendingChange, reopened,
     // A reopened decision answered here loses its note, and its outside feature, in the same save (design §5).
     const change: PcBuildSave = {
       expectedRevision: sheet.revisions.build,
-      build: { ...withStandardAnswers(withTypedAnswers(next, preview), answeredReopened), ...(levels ? { levels } : {}) },
+      build: { ...withoutTypedAnswers(withStandardAnswers(withTypedAnswers(withoutReplacedTwins(next, twins), preview), answeredReopened), retyped), ...(levels ? { levels } : {}) },
       ...(gained !== undefined ? { entity: { hp: Math.min(PLAYER_CHARACTER_LIMITS.hp[1], sheet.entity.hp + gained) } } : {}),
       ...(preview.requests.length > 0 ? { acquire: preview.requests } : {}),
     };
@@ -201,12 +238,31 @@ export function FinishedStop({ stop, status, blocked, onPendingChange, reopened,
   const setDrafts = (node: AcquireNode, drafts: AcquireAnswers["choices"][string]) =>
     setAnswers({ ...answers, choices: { ...answers.choices, [node.id]: drafts } });
 
+  const typedFor = (item: AcquireItem, key: string) => {
+    const origin = originOf(previous, item);
+    return origin && typedAnswersOf(origin).find(entry => entry.key === key)?.text;
+  };
+  /** The rows of a feat or subclass chosen here, after the row that brings it: one per choice it asks, then a tick row per typed twin. */
+  const choiceRowsOf = (item: AcquireItem | undefined) => {
+    if (item === undefined) return [];
+    const own = previewOf(preview, item);
+    return [
+      ...withPackageChoices(choiceDecisions({ preview: own, answers, onAnswers: setAnswers, scores: sheet.entity.abilityScores, disabled: command.locked }),
+        { preview, answers, onAnswers: setAnswers, disabled: command.locked }),
+      ...twinRows(twins.filter(twin => own.nodes.includes(twin.node)), answers, setAnswers, command.locked),
+    ];
+  };
+
   /** A row for one open decision of a held option: its chooser, or the line to add. */
   const openRow = (decision: Extract<OpenDecision, { kind: "line" | "manual" }>): StopDecision => {
     const node = nodeOf(decision.item);
     const choice = decision.choice && node && [...node.choices, ...node.earlierChoices].find(entry => entry.key === decision.choice?.key);
     const view = decision.kind === "line" ? node?.lines.find(line => line.line.key === decision.line.key) : undefined;
+    // A "Spell package" is a choice among the packages; the spells of the one picked come with it (p4d-R1).
+    const spellPackage = node && choice ? packageDecision({ node, choice, answers, onAnswers: setAnswers, build: preview.build, disabled: command.locked }) : undefined;
     let answered = false;
+    let answer: string | undefined;
+    let typed: string | undefined;
     let workspace: ReactNode;
     if (!node) {
       workspace = <p className={styles.muted} role="status">{preview.loading ? "Reading the Compendium…" : `${decision.source} is not available in this campaign.`}</p>;
@@ -215,9 +271,10 @@ export function FinishedStop({ stop, status, blocked, onPendingChange, reopened,
       const item = taken?.source.catalogId === undefined ? undefined : { optionId: taken.source.catalogId, featureId: taken.id };
       const featNode = item && nodeOf(item);
       answered = featNode !== undefined && Object.keys(featNode.errors).length === 0;
+      // The feat's own choices are rows after this one.
       workspace = taken && item ? (
         <>
-          <AcquirePlanList preview={previewOf(preview, item)} answers={answers} onAnswers={setAnswers} refused={refused.lines} disabled={command.locked} />
+          <p className={styles.text}>{taken.name} is taken at this level.</p>
           <Button size="sm" variant="ghost" disabled={command.locked} onClick={() => setFeatsTaken(({ [decision.key]: _gone, ...rest }) => rest)}>Not now</Button>
         </>
       ) : (
@@ -226,6 +283,10 @@ export function FinishedStop({ stop, status, blocked, onPendingChange, reopened,
           <Button size="sm" variant="secondary" disabled={command.locked} onClick={() => setFeatsTaken(current => ({ ...current, [decision.key]: true }))}>Choose a feat</Button>
         </>
       );
+    } else if (spellPackage) {
+      answered = spellPackage.done;
+      answer = spellPackage.answer;
+      workspace = spellPackage.workspace;
     } else if (decision.kind === "manual" && choice?.kind === "manual" && !isPcOriginKind(node.option.kind)) {
       const draft = node.drafts[choice.key];
       answered = given(draft);
@@ -244,8 +305,22 @@ export function FinishedStop({ stop, status, blocked, onPendingChange, reopened,
         </>
       );
     } else if (choice) {
-      answered = given(node.drafts[choice.key]) && !node.errors[choice.key];
-      workspace = <ChoiceFields definitions={[choice]} value={node.drafts} onChange={drafts => setDrafts(node, drafts)} errors={node.errors} />;
+      // The chooser alone: the row names the choice and says what is picked.
+      const draft = node.drafts[choice.key];
+      answered = given(draft) && !node.errors[choice.key];
+      answer = describeAnswer(choice, draft).text;
+      typed = choice.kind === "manual" ? undefined : typedFor(decision.item, choice.key);
+      if (answered && typed) retyped.push({ item: decision.item, key: choice.key });
+      workspace = (
+        <ChoiceChooser
+          definition={choice}
+          draft={draft ?? { picks: [] }}
+          onChange={next => setDrafts(node, { ...answers.choices[node.id], [choice.key]: next })}
+          error={node.errors[choice.key]}
+          scores={sheet.entity.abilityScores}
+          disabled={command.locked}
+        />
+      );
     } else if (view?.state === "add") {
       answered = view.ticked;
       workspace = (
@@ -268,13 +343,17 @@ export function FinishedStop({ stop, status, blocked, onPendingChange, reopened,
       key: decision.key,
       label: decision.label,
       state: answered ? "done" : "open",
-      answer: answered ? "Answered" : "Not chosen",
-      note: decision.source,
+      answer: answer ?? (answered ? "Answered" : "Not chosen"),
+      // A typed answer from before the choice became a list is a hint on its row, until it is answered.
+      note: typed && !answered ? `${decision.source} · Typed earlier: ${typed}` : decision.source,
       workspace,
     };
   };
 
   const rows: StopDecision[] = [];
+  // A typed answer to a choice that is open here again (now a list) shows on that choice's row, not twice.
+  const hinted = new Set(decisions.flatMap(decision => (decision.kind === "line" || decision.kind === "manual") && decision.choice
+    && entry && decision.item.classId === entry.id && decision.item.optionId === entry.origin.catalogId ? [decision.choice.key] : []));
   if (entry && classLevel !== undefined) {
     rows.push({
       key: "class",
@@ -284,7 +363,7 @@ export function FinishedStop({ stop, status, blocked, onPendingChange, reopened,
       workspace: (
         <>
           <p className={styles.muted}>{entry.origin.name} took level {classLevel} here.</p>
-          {classLevel === 1 && typedAnswersOf(entry.origin).map(answer => (
+          {classLevel === 1 && typedAnswersOf(entry.origin).filter(answer => !hinted.has(answer.key)).map(answer => (
             <p key={answer.key} className={styles.text}>Typed for {entry.origin.name}: {answer.text}</p>
           ))}
         </>
@@ -346,12 +425,16 @@ export function FinishedStop({ stop, status, blocked, onPendingChange, reopened,
         <>
           {inPlace && picking && chooser}
           {!inPlace && chooser}
-          {subclass?.catalogId !== undefined ? (
-            <AcquirePlanList preview={previewOf(preview, { optionId: subclass.catalogId, classId: open.classId })} answers={answers} onAnswers={setAnswers} refused={refused.lines} disabled={command.locked} />
-          ) : !picking && <p className={styles.muted}>{catalog ? "Choose the subclass this character took." : "The Compendium is not available here, so the subclass cannot be chosen."}</p>}
+          {!picking && (
+            <p className={styles.muted}>
+              {subclass ? `${subclass.name} arrived at ${owner?.origin.name ?? "the class"} ${open.level}.`
+                : catalog ? "Choose the subclass this character took." : "The Compendium is not available here, so the subclass cannot be chosen."}
+            </p>
+          )}
         </>
       ),
     });
+    rows.push(...choiceRowsOf(subclass?.catalogId === undefined ? undefined : { optionId: subclass.catalogId, classId: open.classId }));
   }
   if (record) {
     rows.push(record.hp ? {
@@ -392,7 +475,10 @@ export function FinishedStop({ stop, status, blocked, onPendingChange, reopened,
     });
   }
   for (const decision of decisions) {
-    if (decision.kind === "line" || decision.kind === "manual") rows.push(openRow(decision));
+    if (decision.kind !== "line" && decision.kind !== "manual") continue;
+    rows.push(openRow(decision));
+    const feat = asiFeatures.find(taken => taken.decision.key === decision.key)?.feature;
+    rows.push(...choiceRowsOf(feat?.source.catalogId === undefined ? undefined : { optionId: feat.source.catalogId, featureId: feat.id }));
   }
 
   // What was taken at this level, and anything else taken there by hand.
@@ -403,17 +489,44 @@ export function FinishedStop({ stop, status, blocked, onPendingChange, reopened,
     : feature.acquiredAtLevel === undefined || feature.acquiredAtLevel <= untrackedTo);
   const hole = status.holes.includes(key);
   const placing = useMemo(() => level === undefined ? undefined : placingAt(adapter, level), [adapter, level]);
-  rows.push({
+  const addMenu = placing && context.capabilities.editBuild && (
+    <PcSheetAdapterContext.Provider value={placing}>
+      <AddMenu
+        label="Add something taken at this level"
+        icon={<><FiPlus aria-hidden="true" /> Add something taken at this level</>}
+        triggerClassName="btn btn-ghost btn-sm"
+        offer={["catalog", "custom"]}
+      />
+    </PcSheetAdapterContext.Provider>
+  );
+  // A level with nothing recorded is a decision of its own: what it gave is added from its row.
+  if (hole) rows.push({
     key: "acquired",
-    label: level !== undefined ? `Acquired at level ${level}` : "Acquired before level tracking",
-    state: hole ? "open" : "done",
-    answer: acquired.length > 0 ? acquired.map(feature => feature.name).join(", ") : "Nothing recorded",
+    label: "What this level gave",
+    state: "open",
+    answer: "Nothing recorded",
     workspace: (
       <>
-        {hole && entry && classLevel !== undefined && (
+        {entry && classLevel !== undefined && (
           <p className={styles.notice}>{entry.origin.name} has nothing recorded for level {classLevel}. Add what this level gives you.</p>
         )}
-        {acquired.length > 0 ? (
+        {addMenu}
+      </>
+    ),
+  });
+  // What was taken, read-only and closed under the rows (O9), and what a feat or subclass taken here will add.
+  const takenHere = [{ group: "Features", lines: asiFeatures.map(({ feature }) => feature.name) }, { group: "Spells", lines: packageSpellsTaken(preview) }];
+  const adding = summaryGroups(preview, takenHere);
+  const addingGist = summaryGist(adding);
+  const summary = acquired.length === 0 && adding.length === 0 ? undefined : {
+    label: [
+      level !== undefined ? "What this level added" : "What these levels added",
+      ...(acquired.length > 0 ? [`${acquired.length} ${acquired.length === 1 ? "feature" : "features"}`] : []),
+      ...(addingGist ? [`answers here add ${addingGist}`] : []),
+    ].join(" · "),
+    content: (
+      <>
+        {acquired.length > 0 && (
           <ul className={styles.features}>
             {acquired.map(feature => (
               <li key={feature.id} className={styles.feature}>
@@ -425,20 +538,16 @@ export function FinishedStop({ stop, status, blocked, onPendingChange, reopened,
               </li>
             ))}
           </ul>
-        ) : !hole && <p className={styles.muted}>Nothing was recorded here.</p>}
-        {placing && context.capabilities.editBuild && (
-          <PcSheetAdapterContext.Provider value={placing}>
-            <AddMenu
-              label="Add something taken at this level"
-              icon={<><FiPlus aria-hidden="true" /> Add something taken at this level</>}
-              triggerClassName="btn btn-ghost btn-sm"
-              offer={["catalog", "custom"]}
-            />
-          </PcSheetAdapterContext.Provider>
+        )}
+        {adding.length > 0 && (
+          <section className={styles.adding} aria-label="Your answers here add">
+            <h5 className={styles.addingHeading}>Your answers here add</h5>
+            <StopSummary preview={preview} extra={takenHere} />
+          </section>
         )}
       </>
     ),
-  });
+  };
 
   const drifted = driftedOrigins(sheet).filter(({ ref, origin }) => level !== undefined && (
     (ref.startsWith("feature:") && acquired.some(feature => `feature:${feature.id}` === ref))
@@ -449,6 +558,13 @@ export function FinishedStop({ stop, status, blocked, onPendingChange, reopened,
   const headingNote = stop.kind === "untracked" ? "Built before level tracking"
     : entry && classLevel !== undefined ? `${entry.origin.name} ${classLevel} · finished` : "Finished";
   const hasOpen = decisions.length > 0;
+  // A refused line drawn in its own row says so there; the others are listed with a way to leave them out (L4).
+  const inRows = new Set(decisions.flatMap(decision => decision.kind === "line" ? nodeOf(decision.item)?.lines.filter(view => view.line.key === decision.line.key).map(view => view.id) ?? [] : []));
+  const refusedElsewhere = Object.fromEntries(Object.entries(refused.lines).filter(([lineId]) => !inRows.has(lineId)));
+  const leaveOut = (lineId: string) => {
+    setAnswers({ ...answers, ticks: { ...answers.ticks, [lineId]: false } });
+    setRefused(current => ({ ...current, lines: Object.fromEntries(Object.entries(current.lines).filter(([key]) => key !== lineId)) }));
+  };
   return (
     <StopShell
       label={`Finished ${heading}`}
@@ -456,16 +572,19 @@ export function FinishedStop({ stop, status, blocked, onPendingChange, reopened,
       headingNote={headingNote}
       decisions={rows}
       focus={focus}
-      fallback="acquired"
+      fallback="class"
+      summary={summary}
       onSubmit={() => void submit()}
       after={(
         <>
+          {!hole && addMenu}
           {drifted.map(({ ref, origin, state }) => (
             <p key={ref} className={styles.notice} role="status">
               <strong>{origin.name}</strong> {state === "removed" ? "was removed from" : "changed in"} the Compendium since it was taken. The Features tab can review it.
             </p>
           ))}
           {refused.other.length > 0 && <ul className={styles.error} role="alert">{refused.other.map((text, index) => <li key={index}>{text}</li>)}</ul>}
+          <RefusedLines preview={preview} lines={refusedElsewhere} onLeaveOut={leaveOut} disabled={command.locked} />
           {issues.length > 0 && <ul className={styles.error} role="alert">{issues.map((text, index) => <li key={index}>{text}</li>)}</ul>}
           <CommandNote command={command} />
         </>

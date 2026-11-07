@@ -2,14 +2,16 @@ import { useState } from "react";
 import { screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import type { PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { PcAcquireEntity, PcBuildSave, PcFeatureId, PcSheet } from "shared/DTO/pcSheets/types.js";
+import { applyAcquireLines, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { PcCatalogAdapterContext } from "../catalogAdapter.js";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import { RUNE_IDS, runeguard, runeguardCatalog, runeguardTamsin, runeSight, runeWard, runicSurge } from "../testSupport/acquireFixtures.js";
 import { createFakeCatalog } from "../testSupport/catalogFixtures.js";
 import { reprojectSheet, withGrantedLevel } from "../testSupport/fixtures.js";
-import { renderSheet } from "../testSupport/renderSheet.js";
+import { renderSheet, saveLocally, type RenderSheetOptions } from "../testSupport/renderSheet.js";
 import { openDecisions } from "./buildStatus.js";
 import { BuildChip } from "./BuildChip.js";
 import { BuildView } from "./BuildView.js";
@@ -30,9 +32,34 @@ function BuildHost() {
   return <><button type="button" onClick={() => setOpen(true)}>Build</button><BuildChip onOpen={() => setOpen(true)} /></>;
 }
 
-function renderBuild(sheet: PcSheet = ready(), options: PcCatalogOptionDetail[] = runeguardCatalog()) {
+/** Applies a save's acquire requests the way the server does (its `applied` marks included), then stores the build. */
+function serverSave(options: PcCatalogOptionDetail[]) {
+  const byId = new Map(options.map(option => [option.id, option]));
+  return (change: PcBuildSave, current: PcSheet) => {
+    let { build } = change;
+    let entity: PcAcquireEntity = { abilityScores: current.entity.abilityScores, speeds: current.entity.speeds, senses: current.entity.senses };
+    let ids = 0;
+    for (const request of change.acquire ?? []) {
+      const option = byId.get(request.optionId);
+      if (!option) continue;
+      const context = {
+        build, entity, characterLevel: pcTotalLevel(build), ...(request.classId ? { classId: request.classId } : {}),
+        ...(request.featureId ? { featureId: request.featureId } : {}), ...(request.selections ? { selections: request.selections } : {}),
+      };
+      const lines = resolveAcquirePlan(option, context).lines.filter(line => request.keys.includes(line.key));
+      ({ build, entity } = applyAcquireLines(option, context, lines, { options: byId, spells: new Map(), newId: prefix => `saved-${prefix}-${++ids}` }));
+    }
+    return saveLocally(current, { ...change, build });
+  };
+}
+
+/** `save`: true applies the acquire as the server does; a function answers each save itself. */
+function renderBuild(sheet: PcSheet = ready(), options: PcCatalogOptionDetail[] = runeguardCatalog(), save: boolean | RenderSheetOptions["saveBuild"] = false) {
   const catalog = createFakeCatalog({ options });
-  return renderSheet(<PcCatalogAdapterContext.Provider value={catalog.adapter}><BuildHost /></PcCatalogAdapterContext.Provider>, { sheet });
+  const saveBuild = save === true ? serverSave(options) : save === false ? undefined : save;
+  return renderSheet(<PcCatalogAdapterContext.Provider value={catalog.adapter}><BuildHost /></PcCatalogAdapterContext.Provider>, {
+    sheet, ...(saveBuild ? { saveBuild } : {}),
+  });
 }
 
 type User = ReturnType<typeof userEvent.setup>;
@@ -177,16 +204,17 @@ const GRAPPLER = 303;
 const grappler: PcCatalogOptionDetail = { ...lucky, id: GRAPPLER, name: "Grappler", families: ["G"], sections: [{ text: "Grappler." }] };
 
 describe("a choice answered from outside its list", () => {
-  test("Pick outside this list acquires the feat as its own feature, leaves the choice unanswered and stores an outsideList note", async () => {
+  test("Pick another feat, under the choice's chooser, acquires the feat as its own feature, leaves the choice unanswered and stores an outsideList note", async () => {
     const user = userEvent.setup();
     const { recorder } = renderBuild(ready(), [runeguard, runeSight, runeWard, talentSurge, lucky]);
     const stop = await openStop(user);
-    await user.click(stop.getByRole("button", { name: "This adds" }));
-    await user.click(await stop.findByRole("button", { name: "Pick outside this list for Rune talent" }));
-    const picker = within(await stop.findByRole("region", { name: /^Pick outside this list/ }));
+    await user.click(await stop.findByRole("button", { name: "Rune talent" }));
+    const panel = within(stop.getByRole("region", { name: "Rune talent" }));
+    await user.click(panel.getByRole("button", { name: "Pick another feat…" }));
+    const picker = within(await stop.findByRole("region", { name: /^Pick another feat/ }));
     await user.click(await picker.findByRole("option", { name: /^Lucky\b/ }));
     await user.click(await picker.findByRole("button", { name: "Select Lucky" }));
-    expect(await stop.findByText("Outside the list: Lucky")).toBeVisible();
+    expect(stop.getByRole("button", { name: "Rune talent" })).toHaveAccessibleDescription("Done Lucky (outside the list)");
 
     await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
@@ -258,7 +286,7 @@ describe("a typed class takes a level by hand", () => {
     });
     const { recorder } = renderBuild(reprojectSheet(typed, { play: { ...typed.play, grantedLevel: 4 } }));
     const stop = await openStop(user);
-    await user.click(stop.getByRole("button", { name: "This adds" }));
+    await user.click(stop.getByRole("button", { name: "What this level gives" }));
     expect(stop.getByText(/not in the Compendium, so nothing is added for you/)).toBeVisible();
     await user.type(stop.getByRole("textbox", { name: "Feature this level gives" }), "Extra Attack");
     await user.click(stop.getByRole("button", { name: "Add what this level gives you" }));
@@ -342,7 +370,8 @@ describe("a feat at an Ability Score Improvement level", () => {
 
     const row = stop.getByRole("button", { name: "Choose a feat" });
     expect(row).toHaveAccessibleDescription(/Ability Score Improvement/);
-    await user.click(stop.getByRole("button", { name: "This adds" }));
+    // The feat's own choice is a row after the feat's.
+    await user.click(await stop.findByRole("button", { name: "Ability scores" }));
     await user.click(await stop.findByRole("button", { name: /^Strength/ }));
     await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
@@ -434,6 +463,8 @@ describe("a feat skipped at an Ability Score Improvement level is still a feat d
     await user.click(await screen.findByRole("button", { name: /open/ }));
     const stop = within(await screen.findByRole("form", { name: /^Finished Level 4/ }));
     await user.click(stop.getByRole("button", { name: "Choose a feat" }));
+    // The feat's own choice is a row after the feat's.
+    await user.click(await stop.findByRole("button", { name: "Ability scores" }));
     await user.click(await stop.findByRole("button", { name: /^Strength/ }));
     await user.click(stop.getByRole("button", { name: "Save answers" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
@@ -442,6 +473,127 @@ describe("a feat skipped at an Ability Score Improvement level is still a feat d
       .toEqual([["feature-feat-at-level-4", "Ability Score Improvement", 4]]);
     expect(save.acquire?.flatMap(request => request.keys) ?? []).not.toContain(`${RUNE_IDS.runeguard}:feature:${ASI.feature}`);
     expect(save.acquire?.flatMap(request => request.keys).some(key => key.includes("choice.scores"))).toBe(true);
+  });
+});
+
+// ─── p4d-R1: what a pick made at a stop gives is taken by default; a typed twin waits for a tick ──────
+
+const DURABLE = 304;
+/** A feat with a fixed increase, as the converter writes Durable's CON +1. */
+const durable: PcCatalogOptionDetail = { ...otherFeat, id: DURABLE, name: "Durable", sections: [{ text: "Durable: hardier." }], metadata: { abilityIncreases: [{ ability: "con", amount: 1 }] } };
+const durableKey = `${DURABLE}:abilityIncrease:fixed.con`;
+const keysOf = (save: PcBuildSave | undefined) => save?.acquire?.flatMap(request => request.keys) ?? [];
+
+/** Levels the character to 5 and confirms: a feat held with its increase marked sends it no more. */
+async function confirmLevelFive(user: User, recorder: { saves: PcBuildSave[] }, saved: number) {
+  // Build stays open after a save: the track's Level 5 is the next stop.
+  await user.click(await screen.findByRole("button", { name: /^Level 5/ }));
+  const stop = within(await screen.findByRole("form", { name: "Level 5" }));
+  await user.click(stop.getByRole("button", { name: "Confirm Level 5" }));
+  await waitFor(() => expect(recorder.saves).toHaveLength(saved + 1));
+  return recorder.saves[saved];
+}
+
+describe("a feat's fixed ability increase picked at a stop (p4d-R1)", () => {
+  test("at the Level stop it is taken without a tick, listed in the summary, sent once, and not sent again at the next level", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderBuild(own(withGrantedLevel(runeguardTamsin, 5)), [...asiCatalog, durable], true);
+    const stop = await openStop(user);
+    await user.click(within(stop.getByRole("listitem", { name: "Choose a feat" })).getByRole("button", { name: "Change…" }));
+    const picker = within((await stop.findAllByRole("region", { name: "Choose a feat" })).at(-1)!);
+    await user.click(await picker.findByRole("option", { name: /^Durable\b/ }));
+    await user.click(await picker.findByRole("button", { name: "Select Durable" }));
+    // No tick box for it: what the feat gives is taken.
+    expect(stop.queryByRole("checkbox", { name: /CON/ })).not.toBeInTheDocument();
+    const summary = await stop.findByText(/^What this level adds · .*1 ability increase/);
+    await user.click(summary);
+    expect(within(summary.closest("details")!).getByText("CON +1")).toBeVisible();
+
+    await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].acquire?.find(request => request.optionId === DURABLE)?.keys).toContain(durableKey);
+
+    const next = await confirmLevelFive(user, recorder, 1);
+    expect(keysOf(next)).not.toContain(durableKey);
+  });
+
+  test("at a finished stop the feat taken there gives its increase by default, says so in the summary, and it is not sent again", async () => {
+    const user = userEvent.setup();
+    const durableAsi = { ...asiFeat, choices: [], metadata: { abilityIncreases: [{ ability: "con", amount: 1 }] } };
+    const catalog = [asiClass, runeSight, runeWard, asiFeature, durableAsi];
+    const { build } = runeguardTamsin;
+    const sheet = own(withGrantedLevel(reprojectSheet(runeguardTamsin, { build: {
+      ...build,
+      classes: [{ ...build.classes[0], level: 4 }],
+      levels: [1, 2, 3, 4].map(level => ({ level, classId: RUNE_IDS.classId, hp: { method: "average" as const, value: 6 } })),
+    } }), 5));
+    const { recorder } = renderBuild(sheet, catalog, true);
+    await user.click(await screen.findByRole("button", { name: /open/ }));
+    await user.click(await screen.findByRole("button", { name: /^Level 4/ }));
+    const stop = within(await screen.findByRole("form", { name: /^Finished Level 4/ }));
+    await user.click(stop.getByRole("button", { name: "Choose a feat" }));
+    const summary = await stop.findByText(/answers here add .*1 ability increase/);
+    await user.click(summary);
+    expect(within(summary.closest("details")!).getByText("CON +1")).toBeVisible();
+    await user.click(stop.getByRole("button", { name: "Save answers" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(keysOf(recorder.saves[0])).toContain(`${ASI.feat}:abilityIncrease:fixed.con`);
+
+    const next = await confirmLevelFive(user, recorder, 1);
+    expect(keysOf(next)).not.toContain(`${ASI.feat}:abilityIncrease:fixed.con`);
+  });
+});
+
+describe("a Compendium feature named like one the player typed (p4d-R1)", () => {
+  const typedSurge = () => {
+    const base = ready();
+    return reprojectSheet(base, { build: { ...base.build, features: [...base.build.features, {
+      id: "feature-typed-surge" as PcFeatureId, name: "Runic Surge", source: { name: "Runic Surge" }, category: "class" as const, choices: [], paragraphs: [],
+    }] } });
+  };
+
+  test("is a tick row after the class's rows, off by default: Confirm keeps the typed one and adds nothing", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderBuild(typedSurge());
+    const stop = await openStop(user);
+    const tick = stop.getByRole("checkbox", { name: "Replace your typed Runic Surge with the Compendium's" });
+    expect(tick).not.toBeChecked();
+    await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(keysOf(recorder.saves[0])).not.toContain(runicSurgeKey);
+    expect(recorder.saves[0].build.features.filter(feature => feature.name === "Runic Surge")).toEqual([expect.objectContaining({ id: "feature-typed-surge" })]);
+  });
+
+  test("ticked, the Compendium's is acquired and the typed one goes in the same save", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderBuild(typedSurge());
+    const stop = await openStop(user);
+    await user.click(stop.getByRole("checkbox", { name: "Replace your typed Runic Surge with the Compendium's" }));
+    await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(keysOf(recorder.saves[0])).toContain(runicSurgeKey);
+    expect(recorder.saves[0].build.features.some(feature => feature.id === "feature-typed-surge")).toBe(false);
+  });
+});
+
+describe("a line a save was refused for (L4)", () => {
+  test("can be left out, and the next Confirm sends the rest without it", async () => {
+    const user = userEvent.setup();
+    const save: RenderSheetOptions["saveBuild"] = (change, current) => {
+      const at = (change.acquire ?? []).findIndex(request => request.keys.includes(runicSurgeKey));
+      if (at < 0) return saveLocally(current, change);
+      return { kind: "invalid", issues: [{ path: `acquire.${at}.keys.${change.acquire![at].keys.indexOf(runicSurgeKey)}`, message: "It was removed." }] };
+    };
+    const { recorder } = renderBuild(ready(), runeguardCatalog(), save);
+    const stop = await openStop(user);
+    await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(await stop.findByText(/Runic Surge: It was removed\./)).toBeVisible();
+    await user.click(stop.getByRole("button", { name: "Leave out Runic Surge" }));
+    await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(2));
+    expect(keysOf(recorder.saves[1])).not.toContain(runicSurgeKey);
+    expect(recorder.saves[1].build.levels?.at(-1)).toMatchObject({ level: 4 });
   });
 });
 
@@ -622,9 +774,9 @@ describe("the way back from a class's own feat choice answered outside its list 
   /** Picks Lucky outside the class talent list at the Level 4 stop and confirms: the first save. */
   async function pickOutside(user: User) {
     const stop = await openStop(user);
-    await user.click(stop.getByRole("button", { name: "This adds" }));
-    await user.click(await stop.findByRole("button", { name: "Pick outside this list for Class talent" }));
-    const picker = within(await stop.findByRole("region", { name: /^Pick outside this list/ }));
+    await user.click(await stop.findByRole("button", { name: "Class talent" }));
+    await user.click(stop.getByRole("button", { name: "Pick another feat…" }));
+    const picker = within(await stop.findByRole("region", { name: /^Pick another feat/ }));
     await user.click(await picker.findByRole("option", { name: /^Lucky\b/ }));
     await user.click(await picker.findByRole("button", { name: "Select Lucky" }));
     await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
@@ -743,5 +895,46 @@ describe("the way back from a choice answered outside the standard", () => {
     const stop = within(await screen.findByRole("form", { name: /^Finished Level 4/ }));
     expect(await stop.findByRole("listitem", { name: /Rune talent/ })).toBeVisible();
     expect(recorder.saves).toEqual([]);
+  });
+});
+
+describe("a typed answer to a choice that a re-import made a list (R1)", () => {
+  const instrument = {
+    kind: "proficiency" as const, key: "tool", label: "Musical instrument", count: 1,
+    values: [{ value: "lute", label: "Lute" }, { value: "flute", label: "Flute" }],
+  };
+  /** Tamsin with levels 1–3 recorded who typed "Lute" when the class's instrument was a free-text choice. */
+  const typedLute = () => {
+    const { build } = runeguardTamsin;
+    return reprojectSheet(runeguardTamsin, {
+      entity: { ...runeguardTamsin.entity, templateId: ++nextId },
+      build: {
+        ...build,
+        classes: [{ ...build.classes[0], origin: { ...build.classes[0].origin, applied: ["choice.tool.Lute"] } }],
+        levels: [1, 2, 3].map(level => ({ level, classId: RUNE_IDS.classId, hp: { method: "average" as const, value: 6 } })),
+      },
+    });
+  };
+
+  test("shows once, as a hint on the open choice's row; answering the choice drops the typed mark in the same save", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderBuild(typedLute(), [{ ...runeguard, choices: [instrument] }, runeSight, runeWard, runicSurge]);
+    await user.click(await screen.findByRole("button", { name: /open/ }));
+    const stop = within(await screen.findByRole("form", { name: "Finished Level 1" }));
+    const row = within(stop.getByRole("listitem", { name: "Musical instrument" }));
+    expect(row.getByText(/Typed earlier: Lute/)).toBeVisible();
+    await user.click(stop.getByRole("button", { name: "Class for this level" }));
+    expect(stop.queryByText(/Typed for Runeguard/)).not.toBeInTheDocument();
+
+    await user.click(stop.getByRole("button", { name: "Musical instrument" }));
+    await user.click(stop.getByRole("button", { name: /^Lute/ }));
+    expect(row.queryByText(/Typed earlier/)).not.toBeInTheDocument();
+    await user.click(stop.getByRole("button", { name: "Save answers" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    const [save] = recorder.saves;
+    expect(save.build.classes[0].origin.applied ?? []).not.toContain("choice.tool.Lute");
+    expect(save.acquire).toEqual([expect.objectContaining({
+      optionId: RUNE_IDS.runeguard, selections: [{ key: "tool", selections: [{ key: "lute", label: "Lute" }] }],
+    })]);
   });
 });

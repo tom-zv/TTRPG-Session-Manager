@@ -1,0 +1,84 @@
+/* The tick of a tick row: the row's one control, beside its label. */
+.tick {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--control-h-sm);
+  min-height: var(--control-h-sm);
+  cursor: pointer;
+}
+
+.muted {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
+/* A refused save's lines: the alert's tint and edge, each line with its way on. */
+.refused {
+  display: grid;
+  gap: var(--spacing-xs);
+  padding: var(--spacing-xs) var(--spacing-sm);
+  border-inline-start: 3px solid var(--danger);
+  border-radius: var(--radius-sm);
+  background: rgba(var(--danger-rgb), 0.08);
+  color: var(--danger-text);
+  font-size: var(--fs-sm);
+}
+
+.refused p {
+  margin: 0;
+}
+
+.refusedLines {
+  display: grid;
+  gap: var(--spacing-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.refusedLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-xs) var(--spacing-sm);
+  overflow-wrap: anywhere;
+}
+
+@media (pointer: coarse) {
+  .tick {
+    min-width: var(--control-h-lg);
+    min-height: var(--control-h-lg);
+  }
+}
+
+/* A "Spell package" choice: one radio per package (or a tick per spell), as rows. */
+.packages {
+  display: grid;
+  gap: var(--spacing-xs);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.packages legend {
+  padding: 0;
+  margin-block-end: var(--spacing-xs);
+}
+
+.package {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  min-height: var(--control-h-sm);
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+@media (pointer: coarse) {
+  .package {
+    min-height: var(--control-h-lg);
+  }
+}
