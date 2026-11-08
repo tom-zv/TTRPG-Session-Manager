@@ -2,7 +2,9 @@ import { describe, expect, test } from "vitest";
 import type { PcCatalogMetadata, PcCatalogOptionDetail, PcCatalogReference } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild, PcClass, PcClassId, PcFeature, PcFeatureId, PcManualPoolId, PcSpellId, PcSpellSource, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
-import { applyAcquireLines, detachRemovedClasses, pcAcquireChoices, refreshPcOrigin, resolveAcquirePlan, type PcAcquireContext } from "./pcAcquire.js";
+import {
+  applyAcquireLines, applyPcBackgroundCustom, detachRemovedClasses, pcAcquireChoices, refreshPcOrigin, resolveAcquirePlan, withoutPcBackgroundCustom, type PcAcquireContext,
+} from "./pcAcquire.js";
 import { calculatePcSheet, initialPcBuild, initialPcPlayState, validatePcBuild } from "./pcSheet.js";
 
 const entity: DnD5eEntityDetails = {
@@ -372,5 +374,88 @@ describe("a feature and a spell that use a built-in pool the change takes away",
   test("a link that was already broken is left for validation to refuse", () => {
     const broken = { ...build, features: [{ ...build.features[0], poolIds: ["slot:9" as const] }] };
     expect(validatePcBuild(refreshPcOrigin(broken, `class:${ID}`, wizard)!)).toContainEqual(expect.objectContaining({ field: "features.poolIds" }));
+  });
+});
+
+describe("a background's custom parts (O6, O7)", () => {
+  const initiate = option(41, "feat", "Magic Initiate (Wizard)", { families: ["O"] });
+  const sage = option(40, "background", "Sage", {
+    metadata: { proficiencies: [
+      { kind: "skill", value: "arcana", label: "Arcana" }, { kind: "skill", value: "history", label: "History" }, { kind: "tool", value: "calligraphers", label: "Calligrapher's Supplies" },
+    ] },
+    choices: [{ kind: "weightedAbility", key: "abilities", label: "Ability Scores", distributions: [[2, 1], [1, 1, 1]],
+      values: [{ value: "con", label: "Constitution" }, { value: "int", label: "Intelligence" }, { value: "wis", label: "Wisdom" }] }],
+    references: [{ relation: "grant", option: initiate }],
+  });
+  const BASE = entity.abilityScores;
+  const held = (patch: Partial<PcBuild["background"] & object> = {}): PcBuild =>
+    withClass(classOf(), { background: { name: "Sage", catalogId: 40, catalogRevision: 1, ...patch } });
+  const feat: PcFeature = { id: "feature-alert" as PcFeatureId, name: "Alert", source: { name: "Alert", catalogId: 50 }, category: "feat", choices: [], paragraphs: [] };
+
+  test("each custom part leaves the standard part it replaces out of the plan and out of the choices", () => {
+    const build = held({ custom: { abilities: [{ ability: "str", amount: 2 }, { ability: "dex", amount: 1 }], feat: feat.id, skills: ["stealth", "athletics"], tools: ["Thieves' Tools"] } });
+    const input = { build: { ...build, features: [feat] }, entity, characterLevel: 3 };
+    const kinds = resolveAcquirePlan(sage, input).lines.map(line => `${line.kind}:${line.label}`);
+    expect(kinds.some(kind => kind.startsWith("abilityIncrease"))).toBe(false);
+    expect(kinds.some(kind => kind.startsWith("skill"))).toBe(false);
+    expect(kinds.some(kind => kind.includes("Calligrapher"))).toBe(false);
+    expect(kinds.some(kind => kind.includes("Magic Initiate"))).toBe(false);
+    expect(pcAcquireChoices(sage, input).map(choice => choice.key)).not.toContain("abilities");
+    // Without custom parts the same plan has them all.
+    const standard = resolveAcquirePlan(sage, { build: held(), entity, characterLevel: 3 }).lines.map(line => line.kind);
+    expect(standard).toEqual(expect.arrayContaining(["skill", "training", "feature"]));
+    expect(pcAcquireChoices(sage, { build: held(), characterLevel: 3 }).map(choice => choice.key)).toContain("abilities");
+  });
+
+  test("Any ability on a held background takes its standard increases and their marks off, and adds the custom ones once", () => {
+    const stored = held({ applied: ["choice.abilities.int", "choice.abilities.wis"] });
+    const scores = { ...BASE, int: BASE.int + 2, wis: BASE.wis + 1 };
+    const next = held({ applied: stored.background?.applied, custom: { abilities: [{ ability: "str", amount: 2 }, { ability: "dex", amount: 1 }] } });
+    const result = applyPcBackgroundCustom(stored, next, { ...entity, abilityScores: scores }, sage);
+    expect(result.entity.abilityScores).toEqual({ ...BASE, str: BASE.str + 2, dex: BASE.dex + 1 });
+    expect(result.build.background?.applied).toBeUndefined();
+
+    // An unrelated save of the same build counts nothing again.
+    const again = applyPcBackgroundCustom(result.build, result.build, result.entity, sage);
+    expect(again.entity.abilityScores).toEqual(result.entity.abilityScores);
+    // Moving the increases counts only the difference; removing them takes exactly them off.
+    const moved = applyPcBackgroundCustom(result.build, held({ custom: { abilities: [{ ability: "str", amount: 1 }, { ability: "con", amount: 1 }, { ability: "cha", amount: 1 }] } }), result.entity, sage);
+    expect(moved.entity.abilityScores).toEqual({ ...BASE, str: BASE.str + 1, con: BASE.con + 1, cha: BASE.cha + 1 });
+    const reset = applyPcBackgroundCustom(moved.build, held(), moved.entity, sage);
+    expect(reset.entity.abilityScores).toEqual(BASE);
+  });
+
+  test("Other proficiencies on a held background swaps its skills and tool for the custom ones", () => {
+    const stored: PcBuild = { ...held(), skills: { arcana: { rank: "proficient" }, history: { rank: "proficient" } }, training: { ...held().training, tools: ["Calligrapher's Supplies"] } };
+    const next: PcBuild = { ...stored, background: { ...stored.background!, custom: { skills: ["stealth", "athletics"], tools: ["Thieves' Tools"] } } };
+    const { build } = applyPcBackgroundCustom(stored, next, entity, sage);
+    const proficient = Object.entries(build.skills).filter(([, value]) => value?.rank === "proficient").map(([skill]) => skill).sort();
+    expect(proficient).toEqual(["athletics", "stealth"]);
+    expect(build.training.tools).toEqual(["Thieves' Tools"]);
+  });
+
+  test("Another feat on a held background takes the copy of its granted feat away; a replaced custom feat goes", () => {
+    const copy: PcFeature = { id: "feature-initiate" as PcFeatureId, name: "Magic Initiate (Wizard)", source: { name: "Magic Initiate (Wizard)", catalogId: 41 }, category: "feat", choices: [], paragraphs: [] };
+    const stored: PcBuild = { ...held(), features: [copy] };
+    const next: PcBuild = { ...held({ custom: { feat: feat.id } }), features: [copy, feat] };
+    const { build } = applyPcBackgroundCustom(stored, next, entity, sage);
+    expect(build.features.map(entry => entry.name)).toEqual(["Alert"]);
+    const other: PcFeature = { ...feat, id: "feature-lucky" as PcFeatureId, name: "Lucky" };
+    const swapped = applyPcBackgroundCustom(build, { ...held({ custom: { feat: other.id } }), features: [...build.features, other] }, entity, sage);
+    expect(swapped.build.features.map(entry => entry.name)).toEqual(["Lucky"]);
+  });
+
+  test("a typed background's parts go when they are taken away, and the scores lose exactly its increases", () => {
+    const typed: PcBuild = {
+      ...withClass(classOf(), { background: { name: "Lamplighter", custom: { abilities: [{ ability: "str", amount: 1 }, { ability: "con", amount: 1 }, { ability: "cha", amount: 1 }], skills: ["history"], tools: ["Lamp oil kit"] } } }),
+      skills: { history: { rank: "proficient" } },
+    };
+    const added = applyPcBackgroundCustom(null, typed, entity);
+    expect(added.entity.abilityScores).toEqual({ ...BASE, str: BASE.str + 1, con: BASE.con + 1, cha: BASE.cha + 1 });
+    expect(added.build.training.tools).toContain("Lamp oil kit");
+    const gone = withoutPcBackgroundCustom(added.build, added.entity);
+    expect(gone.entity.abilityScores).toEqual(BASE);
+    expect(gone.build.skills.history?.rank ?? "none").toBe("none");
+    expect(gone.build.training.tools).not.toContain("Lamp oil kit");
   });
 });

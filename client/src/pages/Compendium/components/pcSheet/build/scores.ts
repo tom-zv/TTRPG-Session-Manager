@@ -108,6 +108,7 @@ const abilityOf = (value: string | undefined): PcAbility | undefined => ABILITY_
  * The increases the build's origins and features applied, read from their `applied` marks and the
  * catalog options that gave them (`needed`). A fixed increase has its amount in the option; a split
  * gives its weights in the order the abilities were chosen. An option not read yet counts nothing.
+ * A background's custom increases are counted once, from the background itself (they have no mark).
  */
 export function heldIncreases(build: PcBuild, options: ReadonlyMap<number, PcCatalogOptionDetail>): { increases: Scores; needed: number[] } {
   const origins: (PcOrigin | undefined)[] = [
@@ -116,6 +117,7 @@ export function heldIncreases(build: PcBuild, options: ReadonlyMap<number, PcCat
     ...build.features.map(feature => feature.source),
   ];
   const increases = { ...NO_INCREASES };
+  for (const { ability, amount } of build.background?.custom?.abilities ?? []) increases[ability] += amount;
   const needed: number[] = [];
   for (const origin of origins) {
     if (!origin?.applied?.length || origin.catalogId === undefined) continue;

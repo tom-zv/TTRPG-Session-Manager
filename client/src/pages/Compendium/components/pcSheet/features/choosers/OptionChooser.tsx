@@ -24,6 +24,8 @@ type OptionChooserProps = {
   picks: Pick[];
   onChange: (picks: Pick[]) => void;
   disabled?: boolean;
+  /** The family listed first (a background's feat: Origin feats, with any feat further down). */
+  firstGroup?: string;
 };
 
 /**
@@ -31,7 +33,7 @@ type OptionChooserProps = {
  * the allowed families, one of the allowed sources), as one list: grouped by family when there are
  * several, each row openable to its text. Every match is listed without paging below 100.
  */
-export function OptionChooser({ definition, picks, onChange, disabled = false }: OptionChooserProps) {
+export function OptionChooser({ definition, picks, onChange, disabled = false, firstGroup }: OptionChooserProps) {
   const catalog = usePcCatalogAdapter();
   const { families } = definition.filter;
   const sources = definition.filter.sources ?? [];
@@ -66,7 +68,7 @@ export function OptionChooser({ definition, picks, onChange, disabled = false }:
       pick,
       name: pick.label,
       group,
-      groupOrder: group === "Chosen" ? "" : group,
+      groupOrder: group === "Chosen" ? "" : group === firstGroup ? " " : group,
       facts: match ? <span>{match.source}</span> : undefined,
       detail: id === undefined ? undefined : () => <OptionDetail id={id} />,
     };

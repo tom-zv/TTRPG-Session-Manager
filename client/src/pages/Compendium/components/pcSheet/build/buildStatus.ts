@@ -272,7 +272,14 @@ const isShared = (choice: PcCatalogChoice): choice is Shared => choice.kind === 
  * answers nothing else.
  */
 export function originChoicesAnswered(held: readonly HeldOrigin[], build: PcBuild): (option: PcCatalogOptionDetail, choice: PcCatalogChoice) => boolean {
-  const claimed = fixedClaims(held.flatMap(origin => origin.lines));
+  // A background's custom parts are its own, as fixed lines are: they answer no other choice.
+  const own = build.background?.custom;
+  const fixed = fixedClaims(held.flatMap(origin => origin.lines));
+  const claimed: FixedClaims = {
+    skills: new Set([...fixed.skills, ...own?.skills ?? []]),
+    training: new Set([...fixed.training, ...(own?.tools ?? []).map(tool => tool.trim().toLowerCase())]),
+    feats: fixed.feats,
+  };
   const references = new Set(held.flatMap(origin => givenReferences(origin.option).map(reference => reference.option.id)));
   const featurePicks = build.features.flatMap(feature => feature.choices.flatMap(choice => choice.selections));
   const pickedFeats = new Set(featurePicks.flatMap(selection => selection.catalogId === undefined ? [] : [selection.catalogId]));
@@ -284,7 +291,8 @@ export function originChoicesAnswered(held: readonly HeldOrigin[], build: PcBuil
     proficiency: [...new Set(Object.values(build.training).flat().map(entry => entry.trim().toLowerCase()))]
       .filter(entry => !claimed.training.has(entry) && !pickedBy(entry)),
     // A feat taken at an Ability Score Improvement level answers that line only, never an origin's feat choice.
-    feat: build.features.flatMap(feature => feature.category === "feat" && !isAsiFeat(feature) && !isOutsideFeature(feature) && feature.source.catalogId !== undefined
+    feat: build.features.flatMap(feature => feature.category === "feat" && !isAsiFeat(feature) && !isOutsideFeature(feature) && feature.id !== own?.feat
+      && feature.source.catalogId !== undefined
       && !claimed.feats.has(feature.source.catalogId) && !references.has(feature.source.catalogId) && !pickedFeats.has(feature.source.catalogId)
       ? [String(feature.source.catalogId)] : []),
   };

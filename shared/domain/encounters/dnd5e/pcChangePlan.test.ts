@@ -316,6 +316,27 @@ describe("replacing a background or species", () => {
     expect(result.build.background).toEqual(pcCatalogOrigin(scribe));
   });
 
+  test("its custom parts go with it: the custom increases come off once, its custom skills, tool and feat go", () => {
+    const alert: PcFeature = { id: "feature-alert" as PcFeatureId, name: "Alert", source: { name: "Alert", catalogId: 499 }, category: "feat", choices: [], paragraphs: [] };
+    const custom = { abilities: [{ ability: "dex" as const, amount: 2 as const }, { ability: "int" as const, amount: 1 as const }], skills: ["stealth" as const], tools: ["Thieves' Tools"], feat: alert.id };
+    const state: State = {
+      build: withClasses([{ id: RG, origin: pcCatalogOrigin(runeguard), level: 3, hitDie: 12 }], {
+        background: { ...pcCatalogOrigin(quarryHand), custom }, originScores: { method: "array", base: BASE },
+        skills: { stealth: { rank: "proficient" } }, features: [alert],
+      }),
+      entity: { ...ENTITY, abilityScores: { ...BASE, dex: BASE.dex + 2, int: BASE.int + 1 } }, play: initialPcPlayState(),
+    };
+    state.build = { ...state.build, training: { ...state.build.training, tools: ["Thieves' Tools"] } };
+    const result = plan(state, { kind: "background", to: pcCatalogOrigin(scribe) }, catalog);
+    expect(result.entity.abilityScores).toEqual(BASE);
+    expect(result.build.background).toEqual(pcCatalogOrigin(scribe));
+    expect(labels(result.removes, "abilityIncrease")).toEqual(["Quarry Hand: DEX +2", "Quarry Hand: INT +1"]);
+    expect(result.build.skills.stealth?.rank ?? "none").toBe("none");
+    expect(result.build.training.tools).not.toContain("Thieves' Tools");
+    expect(featureNames(result.build)).not.toContain("Alert");
+    expect(validatePcBuild(result.build)).toEqual([]);
+  });
+
   test("round trip: replaced by itself and taken again gives back the same feat, uses and scores", () => {
     const quarry = quarryTamsin();
     const away = applyPlan(quarry, plan(quarry, { kind: "background", to: pcCatalogOrigin(quarryHand) }, catalog));

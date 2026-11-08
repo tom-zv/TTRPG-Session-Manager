@@ -159,6 +159,19 @@ button.stop:hover {
   white-space: nowrap;
 }
 
+/* Origin not finished, with nothing counted open: a quiet word where a count would sit. */
+.unfinished {
+  flex: none;
+  margin-inline-start: auto;
+  color: var(--text-secondary);
+  font-size: var(--fs-2xs);
+  white-space: nowrap;
+}
+
+.unfinished + .offCount {
+  margin-inline-start: 4px;
+}
+
 /* An custom count is amber and sits after the open one (design §5). */
 .offCount {
   background: color-mix(in srgb, var(--accent-warning) 18%, transparent);

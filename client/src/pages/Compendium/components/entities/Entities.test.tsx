@@ -589,7 +589,7 @@ describe("GM create and edit", () => {
     expect(saves.summaries).toBe(1);
   });
 
-  test("New character asks only for a name, creates a PC in the campaign through the GM route and opens its Build", async () => {
+  test("New character asks only for a name, creates a PC in the campaign through the GM route and opens its Build on Origin", async () => {
     const user = userEvent.setup();
     const saves = serveEditableCatalog([mara]);
     server.use(http.get("/api/dnd5e/pc-options", () => json({ rows: [], total: 0, offset: 0, limit: 25 })));
@@ -609,7 +609,9 @@ describe("GM create and edit", () => {
     await waitFor(() => expect(saves.created).toHaveLength(1));
     expect(saves.created[0]).toMatchObject({ name: "Thalia", role: "pc", ac: DEFAULT_PLAYER_CHARACTER.ac, hp: DEFAULT_PLAYER_CHARACTER.hp });
     await waitFor(() => expect(currentUrl()).toBe(`/compendium?entity=${saves.created[0].templateId}`));
-    expect(await screen.findByRole("dialog", { name: "Choose a class" })).toBeVisible();
+    // O3: a new character starts on Origin; the class picker waits for Level 1, after Origin's Confirm.
+    expect(await screen.findByRole("form", { name: "Origin" })).toBeVisible();
+    expect(screen.queryByRole("dialog", { name: "Choose a class" })).not.toBeInTheDocument();
   });
 
   test("a new entity's role list has no Player character; an existing entity keeps it", async () => {
@@ -806,7 +808,7 @@ describe("player characters", () => {
     expect(await within(details("Character details")).findByRole("article", { name: "Bram character sheet" })).toBeVisible();
   });
 
-  test("a player without a character creates one by name, which opens Build on its Level 1 stop", async () => {
+  test("a player without a character creates one by name, which opens Build on its Origin stop", async () => {
     const user = userEvent.setup();
     const assigned: Record<number, DnD5eEntityDetails[]> = { [player.id]: [] };
     serveCompendiumApi(assigned);
@@ -835,17 +837,15 @@ describe("player characters", () => {
 
     // The server needs every field: the defaults go with the name.
     expect(created).toEqual([{ ...DEFAULT_PLAYER_CHARACTER, name: "Thalia" }]);
-    // Build opens on Level 1 with its first decision, the class, in the picker; closing it leaves the stop.
-    expect(await screen.findByRole("dialog", { name: "Choose a class" })).toBeVisible();
-    await user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Choose a class" })).not.toBeInTheDocument());
-    const sheet = within(screen.getByLabelText("Character details"));
+    // O3: Build opens on Origin, background first; the class picker waits for Level 1, after Origin's Confirm.
+    const sheet = within(await screen.findByLabelText("Character details"));
+    const stop = within(await sheet.findByRole("form", { name: "Origin" }));
+    expect(screen.queryByRole("dialog", { name: "Choose a class" })).not.toBeInTheDocument();
     // Build keeps the sheet's header: the character's name is its heading.
     expect(sheet.getByRole("heading", { level: 2, name: "Thalia" })).toBeVisible();
-    const stop = within(sheet.getByRole("form", { name: "Level 1" }));
-    expect(stop.getByRole("button", { name: "Choose a class…" })).toBeVisible();
-    // Until a class is chosen there is nothing to confirm.
-    expect(stop.getByRole("button", { name: "Confirm Level 1" })).toBeDisabled();
+    expect(within(stop.getByRole("listitem", { name: "Background" })).getByRole("button", { name: "Choose…" })).toBeVisible();
+    // Until something is answered there is nothing to confirm.
+    expect(stop.getByRole("button", { name: "Confirm Origin" })).toBeDisabled();
     await waitFor(() => expect(currentUrl()).toBe("/compendium?entity=21"));
   });
 

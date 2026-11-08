@@ -36,6 +36,22 @@ export interface PcOrigin {
   catalogRevision?: number;
   /** Server-owned: ability increases this acquisition already added, which the scores themselves cannot show. */
   applied?: string[];
+  /** A background's parts chosen instead of its standard ones (only `build.background` takes this). */
+  custom?: PcOriginCustom;
+}
+
+/**
+ * A background's custom parts. A present key replaces that standard part of a Compendium background (its
+ * choices are not asked and its lines not applied) and is the whole of that part for a typed background.
+ * The save applies each once, as the difference from the stored background (`applyPcBackgroundCustom`).
+ */
+export interface PcOriginCustom {
+  /** The increases, +2/+1 or +1/+1/+1 on different abilities. A present empty part is chosen and not answered yet. */
+  abilities?: { ability: PcAbility; amount: 1 | 2 }[];
+  /** The held feature (a feat) that stands in for the granted Origin feat. */
+  feat?: PcFeatureId;
+  skills?: PcSkill[];
+  tools?: string[];
 }
 
 /** One catalog-linked origin of a build. */

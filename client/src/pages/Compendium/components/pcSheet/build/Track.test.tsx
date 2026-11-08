@@ -280,9 +280,9 @@ describe("a line a held background gives outright but the build lacks (08-R2)", 
     expect(track().getByRole("button", { name: /^Origin/ })).toHaveAccessibleDescription(/1 open/);
     expect(await readsSettle(counter)).toBe(0);
 
-    await user.click(stop.getByRole("button", { name: "Still open from Hearthkeeper" }));
+    await user.click(stop.getByRole("button", { name: "Perception" }));
     await user.click(stop.getByRole("checkbox", { name: "Add Perception from Hearthkeeper" }));
-    expect(stop.getByRole("button", { name: "Still open from Hearthkeeper" })).toHaveAccessibleDescription(/^Done/);
+    expect(stop.getByRole("button", { name: "Perception" })).toHaveAccessibleDescription(/^Done/);
     await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
     expect(recorder.saves[0].acquire).toEqual([{ optionId: HEARTH, keys: [`${HEARTH}:skill:perception`] }]);

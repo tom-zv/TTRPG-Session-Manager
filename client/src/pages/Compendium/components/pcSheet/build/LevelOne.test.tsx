@@ -42,13 +42,23 @@ function renderLevelOne(sheet: PcSheet, options = runeguardCatalog()) {
 type User = ReturnType<typeof userEvent.setup>;
 
 /**
+ * Opens Build from the sheet's button or chip. A character with no class, background, species or scores opens
+ * on Origin (O3); Level 1 is the next stop on the track.
+ */
+async function openLevelOne(user: User, button: "Build" | "Choose a class") {
+  await user.click(screen.getByRole("button", { name: button }));
+  await screen.findByRole("form", { name: "Origin" });
+  await user.click(screen.getByRole("button", { name: "Level 1" }));
+  return within(await screen.findByRole("form", { name: "Level 1" }));
+}
+
+/**
  * The chip, which asks for a class on a character without one, opens Build on Level 1, whose first
  * decision is the class; picks Runeguard there, in the class's workspace.
  */
 async function pickRuneguard(user: User) {
   expect(screen.queryByRole("button", { name: "Level up" })).not.toBeInTheDocument();
-  await user.click(screen.getByRole("button", { name: "Choose a class" }));
-  const stop = within(await screen.findByRole("form", { name: "Level 1" }));
+  const stop = await openLevelOne(user, "Choose a class");
   expect(stop.getByRole("group", { name: "Class" })).toBeVisible();
   await user.click(stop.getByRole("button", { name: "Choose a class…" }));
   const picker = within(await stop.findByRole("region", { name: "Choose a class" }));
@@ -128,16 +138,14 @@ describe("a character without a class takes Level 1 in Build", () => {
   test("leaving Build without a class saves nothing, and the stop is there again next time", async () => {
     const user = userEvent.setup();
     const { recorder } = renderLevelOne(classless(10));
-    await user.click(screen.getByRole("button", { name: "Build" }));
-    const stop = within(await screen.findByRole("form", { name: "Level 1" }));
+    const stop = await openLevelOne(user, "Build");
     // Opened from the sheet (not right after creation), the stop waits with its class decision closed.
     expect(screen.queryByRole("dialog", { name: "Choose a class" })).not.toBeInTheDocument();
     expect(stop.queryByRole("region", { name: "Choose a class" })).not.toBeInTheDocument();
     expect(stop.getByRole("button", { name: "Confirm Level 1" })).toBeDisabled();
 
     await user.click(screen.getByRole("button", { name: "Back to sheet" }));
-    await user.click(screen.getByRole("button", { name: "Choose a class" }));
-    expect(within(await screen.findByRole("form", { name: "Level 1" })).getByRole("button", { name: "Choose a class…" })).toBeVisible();
+    expect((await openLevelOne(user, "Choose a class")).getByRole("button", { name: "Choose a class…" })).toBeVisible();
     expect(recorder.saves).toEqual([]);
   });
 });
@@ -146,8 +154,7 @@ describe("a typed class at Level 1", () => {
   test("shows no maximum until a hit die is chosen, and the message that asked for one goes once it is", async () => {
     const user = userEvent.setup();
     renderLevelOne(classless(10));
-    await user.click(screen.getByRole("button", { name: "Choose a class" }));
-    const stop = within(await screen.findByRole("form", { name: "Level 1" }));
+    const stop = await openLevelOne(user, "Choose a class");
     await user.click(stop.getByRole("button", { name: "Choose a class…" }));
     const picker = within(await stop.findByRole("region", { name: "Choose a class" }));
     await user.type(picker.getByRole("combobox", { name: "Search options" }), "Homebrew Knight");

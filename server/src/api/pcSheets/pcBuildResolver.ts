@@ -6,10 +6,10 @@ import type {
   PcFeatureChoiceSelection, PcFeature, PcFieldIssue, PcOrigin, PcPoolDefinition, PcSpell, PcSpellSource,
 } from "shared/DTO/pcSheets/types.js";
 import type { PcCatalogChoice, PcCatalogKind, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { PC_LIMITS, pcCustomIncreaseIssue } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { buildSpellLookup, resolveSpell } from "shared/domain/dnd5e/spell.js";
 import {
-  applyAcquireLines, isPcOriginKind, pcAcquireOwner,
+  applyAcquireLines, applyPcBackgroundCustom, isPcOriginKind, pcAcquireOwner,
   pcCatalogOrigin as originOf, pcCatalogParagraphs as sectionParagraphs, resolveAcquirePlan, type PcAcquireContext,
 } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { findAssignablePcOption } from "src/api/compendium/pcCatalog/pcCatalogOptionModel.js";
@@ -176,12 +176,36 @@ export class BuildResolver {
 
   async origin(origin: PcOrigin, previous: PcOrigin | undefined, path: string, kinds?: readonly PcCatalogKind[]): Promise<PcOrigin> {
     const requested = this.restore(origin, previous);
-    if (requested.catalogId === undefined) return typedOrigin(requested);
+    // A background's custom parts are the player's, as sent (`validatePcBuild` checks them, `backgroundCustom` applies them).
+    const custom = (resolved: PcOrigin): PcOrigin => {
+      const next = { ...resolved };
+      delete next.custom;
+      return origin.custom ? { ...next, custom: origin.custom } : next;
+    };
+    if (requested.catalogId === undefined) return custom(typedOrigin(requested));
     // The marks the request carries (a typed answer of the origin's own `manual` choice, besides the
     // increases already applied) are kept; the rest of the origin is the stored or the option's.
-    const kept = (resolved: PcOrigin): PcOrigin => requested.applied === undefined ? resolved : { ...resolved, applied: requested.applied };
+    const kept = (resolved: PcOrigin): PcOrigin => custom(requested.applied === undefined ? resolved : { ...resolved, applied: requested.applied });
     if (previous?.catalogId === requested.catalogId) return kept(previous);
     return kept(originOf(await this.require(requested.catalogId, `${path}.catalogId`, kinds)));
+  }
+
+  /**
+   * The background's custom parts, applied once against the stored build (`applyPcBackgroundCustom`): before
+   * the save's acquire lines, as the client's preview applies them. Their rule (+2/+1 or +1/+1/+1 on different
+   * abilities, a feat of the build) is refused on its path.
+   */
+  async backgroundCustom(stored: PcBuild | null, state: { build: PcBuild; entity: PcAcquireEntity }): Promise<{ build: PcBuild; entity: PcAcquireEntity }> {
+    const background = state.build.background;
+    const custom = background?.custom;
+    if (!custom && !stored?.background?.custom) return state;
+    const wrong = custom?.abilities && pcCustomIncreaseIssue(custom.abilities);
+    if (wrong) throw buildIssue("build.background.custom.abilities", wrong);
+    if (custom?.feat !== undefined && !state.build.features.some(feature => feature.id === custom.feat && feature.category === "feat")) {
+      throw buildIssue("build.background.custom.feat", "The background's feat is not one of the character's feats.");
+    }
+    const option = background?.catalogId !== undefined && custom ? await this.option(background.catalogId) : null;
+    return applyPcBackgroundCustom(stored, state.build, state.entity, option ?? undefined);
   }
 
   /** One new or changed answer against the option's current choice definition. */

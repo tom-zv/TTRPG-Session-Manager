@@ -1,4 +1,4 @@
-import type { PcBuild, PcCatalogState, PcClassId, PcFeature, PcFeatureId, PcCustomNote, PcOrigin, PcOriginRef } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcCatalogState, PcClassId, PcFeature, PcFeatureId, PcCustomNote, PcOrigin, PcOriginCustom, PcOriginRef } from "shared/DTO/pcSheets/types.js";
 import { pcTotalLevel, recordedHitPoints } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { removeFeature } from "../features/buildChanges.js";
@@ -29,12 +29,38 @@ export type MarkBack =
   /** Acquire the class's counter again; the manual one goes in the same save. */
   | { kind: "follow"; line: string }
   /** Review the changed entry (the catalog drift flow). */
-  | { kind: "review"; ref: PcOriginRef };
+  | { kind: "review"; ref: PcOriginRef }
+  /** The background's standard part again in place of its custom one, in one save (design §5, O6). */
+  | { kind: "standard"; part: BackgroundPart };
+
+/** A part of a Compendium background the player can customize: one switch each. */
+export type BackgroundPart = "abilities" | "feat" | "proficiencies";
+
+/** Whether the background's custom parts hold this part (proficiencies are skills and tools together). */
+export const hasCustomPart = (custom: PcOriginCustom | undefined, part: BackgroundPart) =>
+  part === "proficiencies" ? custom?.skills !== undefined || custom?.tools !== undefined : custom?.[part] !== undefined;
+
+/** The custom parts without one part: what "Reset to standard" saves. */
+export function withoutCustomPart(custom: PcOriginCustom | undefined, part: BackgroundPart): PcOriginCustom | undefined {
+  const next = { ...custom };
+  if (part === "proficiencies") {
+    delete next.skills;
+    delete next.tools;
+  } else delete next[part];
+  return Object.keys(next).length > 0 ? next : undefined;
+}
+
+/** The background with these custom parts, none leaving the key out. */
+export function withCustomParts(origin: PcOrigin, custom: PcOriginCustom | undefined): PcOrigin {
+  const next = { ...origin };
+  delete next.custom;
+  return custom ? { ...next, custom } : next;
+}
 
 export type CustomMark = {
   /** The decision key (design §3.8), or the origin it concerns for a derived mark. */
   decision: string;
-  kind: "custom" | "outsideList" | "ruleAside" | "typedValue" | "counter" | "moved";
+  kind: "custom" | "customized" | "outsideList" | "ruleAside" | "typedValue" | "counter" | "moved";
   /** What the Custom choices list says. */
   label: string;
   /** The stop that holds the decision. */
@@ -125,6 +151,14 @@ export function customMarks(source: MarkSource, context: MarkContext): CustomMar
       label: `${kindWord[part][0].toUpperCase()}${kindWord[part].slice(1)}: ${origin.name} (typed)`, back: { kind: "link", part },
     });
   }
+  // A Compendium background's customized parts, each its own way back; a typed background's parts are simply its own.
+  const background = build.background;
+  if (background && (background.catalogId !== undefined || background.book !== undefined)) {
+    for (const part of ["abilities", "feat", "proficiencies"] as const) {
+      if (!hasCustomPart(background.custom, part)) continue;
+      marks.push({ decision: `origin:background:${part}`, kind: "customized", stop: "origin", label: customPartLabel(build, background, part), back: { kind: "standard", part } });
+    }
+  }
 
   for (const note of build.customNotes ?? []) {
     const stop = stopOfDecision(note.decision, held, build);
@@ -150,6 +184,23 @@ export function customMarks(source: MarkSource, context: MarkContext): CustomMar
     marks.push({ decision: ref, kind: "moved", stop, label: `${name}: changed in the Compendium (${stateWord(state)})`, back: { kind: "review", ref } });
   }
   return marks;
+}
+
+const ABILITY_WORDS = { str: "STR", dex: "DEX", con: "CON", int: "INT", wis: "WIS", cha: "CHA" } as const;
+
+/** What a customized part of the background holds, in words. */
+function customPartLabel(build: PcBuild, background: PcOrigin, part: BackgroundPart): string {
+  const custom = background.custom ?? {};
+  if (part === "abilities") {
+    const placed = (custom.abilities ?? []).map(({ ability, amount }) => `${ABILITY_WORDS[ability]} +${amount}`).join(", ");
+    return `${background.name}: increases to any ability${placed ? ` (${placed})` : ""}`;
+  }
+  if (part === "feat") {
+    const feat = build.features.find(feature => feature.id === custom.feat);
+    return `${background.name}: ${feat ? feat.name : "another feat"} in place of its feat`;
+  }
+  const chosen = [...(custom.skills ?? []).map(skill => skill.replace(/\b\w/g, letter => letter.toUpperCase())), ...custom.tools ?? []];
+  return `${background.name}: other proficiencies${chosen.length > 0 ? ` (${chosen.join(", ")})` : ""}`;
 }
 
 function backOf(note: PcCustomNote, source: MarkSource, feat: boolean): MarkBack {

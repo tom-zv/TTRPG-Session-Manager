@@ -45,7 +45,7 @@ export function LevelTrack({ stops, layout, open, originDone = false, locked, op
   layout: PcSheetLayout;
   /** The stop shown in the main area; none while a Details section is. */
   open?: OpenStop;
-  /** Origin has its background and species. */
+  /** Origin has its background, species and ability scores. */
   originDone?: boolean;
   locked?: LockedStop;
   /** Open decisions by stop. */
@@ -75,7 +75,9 @@ export function LevelTrack({ stops, layout, open, originDone = false, locked, op
           const count = key ? openCounts[key] ?? 0 : 0;
           const off = key ? offCounts[key] ?? 0 : 0;
           const offId = `${baseId}-${index}-off`;
-          const described = [sub ? subId : undefined, count > 0 ? countId : undefined, off > 0 ? offId : undefined].filter(Boolean).join(" ");
+          // Origin without its background, species or scores says so quietly: a word, not a count (O3).
+          const unfinished = stop.kind === "origin" && !originDone && count === 0;
+          const described = [sub ? subId : undefined, count > 0 || unfinished ? countId : undefined, off > 0 ? offId : undefined].filter(Boolean).join(" ");
           const body = (
             <>
               <span className={styles.marker} aria-hidden="true">{glyph}</span>
@@ -84,6 +86,7 @@ export function LevelTrack({ stops, layout, open, originDone = false, locked, op
                 {sub && <span id={subId} className={styles.sub}>{sub}</span>}
               </span>
               {count > 0 && <span id={countId} className={styles.count}>{count} open</span>}
+              {unfinished && <span id={countId} className={styles.unfinished}>Not finished</span>}
               {off > 0 && <span id={offId} className={`${styles.count} ${styles.offCount}`}>{off} custom</span>}
             </>
           );

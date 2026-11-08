@@ -77,9 +77,9 @@ function redactOrigin(origin: PcOrigin, scope: LinkScope): PcOrigin {
   return typedOrigin(origin);
 }
 
-/** An origin without its catalog link and what the server keeps beside it. */
-export function typedOrigin({ name, book, page }: PcOrigin): PcOrigin {
-  return { name, ...(book !== undefined ? { book } : {}), ...(page !== undefined ? { page } : {}) };
+/** An origin without its catalog link and what the server keeps beside it. A background keeps its custom parts. */
+export function typedOrigin({ name, book, page, custom }: PcOrigin): PcOrigin {
+  return { name, ...(book !== undefined ? { book } : {}), ...(page !== undefined ? { page } : {}), ...(custom ? { custom } : {}) };
 }
 
 /**

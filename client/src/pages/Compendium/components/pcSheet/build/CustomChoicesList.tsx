@@ -1,26 +1,29 @@
 import { useId, useRef, useState, type ReactNode } from "react";
-import type { PcAcquireRequest, PcBuild, PcBuildSave, PcClassId } from "shared/DTO/pcSheets/types.js";
+import type { PcAcquireLine, PcAcquireRequest, PcBuild, PcBuildSave, PcClassId } from "shared/DTO/pcSheets/types.js";
+import { applyPcBackgroundCustom, withoutPcBackgroundCustom } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import { PLAYER_CHARACTER_LIMITS } from "shared/domain/encounters/dnd5e/playerCharacter.js";
 import { Button } from "src/components/Button/Button.js";
 import Dialog from "src/components/Dialog/Dialog.js";
 import { usePcSheetAdapter, type PcSheetAdapter } from "../adapter.js";
-import { usePcCatalogAdapter } from "../catalogAdapter.js";
+import { usePcCatalogAdapter, type PcCatalogDetails } from "../catalogAdapter.js";
 import { CommandNote } from "../CommandNote.js";
 import { acquireItemId, changedAcquisitions, NO_ANSWERS, refusedLines, type AcquireAnswers } from "../features/acquireDraft.js";
 import { AcquirePlanList } from "../features/AcquirePlanList.js";
-import { catalogOrigin } from "../features/buildChanges.js";
+import { catalogOrigin, sameJson } from "../features/buildChanges.js";
 import { PcOptionPicker } from "../features/PcOptionPicker.js";
 import { useAcquirePreview } from "../features/useAcquirePreview.js";
 import { useCommand } from "../useCommand.js";
 import { heldItems, type BuildStatus, type StopKey } from "./buildStatus.js";
 import { placingAt } from "./FinishedStop.js";
-import { withoutNote, type CustomPart, type CustomMark } from "./marks.js";
+import { withCustomParts, withoutCustomPart, withoutNote, type BackgroundPart, type CustomPart, type CustomMark } from "./marks.js";
 import styles from "./CustomChoices.module.css";
 
+const noDetails = (): PcCatalogDetails => ({ options: new Map(), failed: new Set(), loading: false, refresh: () => {} });
+
 const KIND_WORDS: Record<CustomMark["kind"], string> = {
-  custom: "Typed", outsideList: "Outside the list", ruleAside: "Left out", typedValue: "Typed value", counter: "Counter of your own", moved: "Changed in the Compendium",
+  custom: "Typed", customized: "Customized", outsideList: "Outside the list", ruleAside: "Left out", typedValue: "Typed value", counter: "Counter of your own", moved: "Changed in the Compendium",
 };
 
 type CustomChoicesListProps = {
@@ -70,7 +73,7 @@ export function CustomChoicesList({ status, onShow, onReopen, blocked }: CustomC
           </li>
         ))}
       </ul>
-      {asking && <BackToPath key={asking.decision} mark={asking} onClose={closeAsking} />}
+      {asking && <ResetDialog key={asking.decision} mark={asking} onClose={closeAsking} />}
     </section>
   );
 }
@@ -111,9 +114,10 @@ function BackButton({ mark, blocked, onAsk, onReopen, onShow }: {
 }
 
 /** The question behind a way back that saves: what it will do, then Confirm (or Cancel, which sends nothing). */
-function BackToPath({ mark, onClose }: { mark: CustomMark; onClose: () => void }) {
+function ResetDialog({ mark, onClose }: { mark: CustomMark; onClose: () => void }) {
   const { back } = mark;
   if (back.kind === "link") return <LinkToCompendium part={back.part} classId={back.classId} onClose={onClose} />;
+  if (back.kind === "standard") return <StandardPart part={back.part} onClose={onClose} />;
   if (back.kind === "derive") return <DeriveHitPoints mark={mark} total={back.total} onClose={onClose} />;
   if (back.kind === "drop") return <DropNote mark={mark} onClose={onClose} />;
   if (back.kind === "clear" || back.kind === "follow") return <AcquireAgain mark={mark} follow={back.kind === "follow"} onClose={onClose} />;
@@ -212,7 +216,9 @@ function AcquireAgain({ mark, follow, onClose }: { mark: CustomMark; follow: boo
       title={follow ? "Follow the class again" : "Reset to standard"}
       message={(
         <div className={styles.dialogBody}>
-          <p>{gone ? `${label} can no longer be added from the Compendium.` : `${label} is added${level ? ` at level ${level[1]}` : ""}, and it is no longer set aside.`}</p>
+          <p>{gone ? `${label} can no longer be added from the Compendium.`
+            : follow ? `The class counts ${label} again${level ? ` from level ${level[1]}` : ""}, and your own counter goes.`
+              : `${label} is added${level ? ` at level ${level[1]}` : ""}, as the standard choice.`}</p>
           {issues.length > 0 && <ul className={styles.error} role="alert">{issues.map(text => <li key={text}>{text}</li>)}</ul>}
           <CommandNote command={command} />
         </div>
@@ -222,6 +228,58 @@ function AcquireAgain({ mark, follow, onClose }: { mark: CustomMark; follow: boo
         if (!found.request || found.loading) return;
         const placed = level ? placingAt(adapter, Number(level[1])) : adapter;
         void save({ expectedRevision: sheet.revisions.build, build: without(sheet.build), acquire: [found.request] }, placed);
+      }}
+      onCancel={onClose}
+    />
+  );
+}
+
+const PART_LINES: Record<BackgroundPart, (line: PcAcquireLine) => boolean> = {
+  abilities: () => false,
+  feat: line => line.apply?.kind === "feature" && line.apply.optionKind === "feat",
+  proficiencies: line => line.apply?.kind === "skill" || (line.apply?.kind === "training" && line.apply.list === "tools"),
+};
+
+/**
+ * Reset to standard for a customized part of the background (O6): the custom part goes and the standard one
+ * comes back in one save. The granted feat and proficiencies are acquired again; the increases are open again
+ * at Origin, among the background's three abilities.
+ */
+function StandardPart({ part, onClose }: { part: BackgroundPart; onClose: () => void }) {
+  const { adapter, command, issues, save } = useMarkSave(onClose);
+  const { sheet } = adapter;
+  const catalog = usePcCatalogAdapter();
+  const background = sheet.build.background;
+  const optionId = background?.catalogId;
+  const next: PcBuild = background ? { ...sheet.build, background: withCustomParts(background, withoutCustomPart(background.custom, part)) } : sheet.build;
+  const details = (catalog?.useDetails ?? noDetails)(optionId === undefined ? [] : [optionId]);
+  const option = optionId === undefined ? undefined : details.options.get(optionId);
+  // The plan is read over the build as the save leaves it, so what comes back is what the server adds.
+  const prepared = applyPcBackgroundCustom(sheet.build, next, sheet.entity, option);
+  const items = optionId === undefined ? [] : [{ optionId }];
+  const { preview } = useAcquirePreview(catalog, { build: prepared.build, entity: { ...sheet.entity, ...prepared.entity } }, items, NO_ANSWERS);
+  const lines = preview.nodes.find(node => node.depth === 0)?.lines.filter(view => view.state === "add" && PART_LINES[part](view.line)) ?? [];
+  const custom = background?.custom;
+  const gone = part === "abilities" ? (custom?.abilities ?? []).map(({ ability, amount }) => `${ability.toUpperCase()} +${amount}`)
+    : part === "feat" ? sheet.build.features.filter(feature => feature.id === custom?.feat).map(feature => feature.name)
+      : [...custom?.skills ?? [], ...custom?.tools ?? []];
+  const back = part === "abilities" ? `${background?.name ?? "The background"} offers its three abilities again; the increases are open at Origin.`
+    : lines.length > 0 ? `${lines.map(view => view.line.label).join(", ")} ${lines.length === 1 ? "comes" : "come"} back.` : "The standard part comes back.";
+  return (
+    <MarkDialog
+      title="Reset to standard"
+      message={(
+        <div className={styles.dialogBody}>
+          <p>{back}{gone.length > 0 ? ` ${gone.join(", ")} ${gone.length === 1 ? "goes" : "go"}.` : ""}</p>
+          {issues.length > 0 && <ul className={styles.error} role="alert">{issues.map(text => <li key={text}>{text}</li>)}</ul>}
+          <CommandNote command={command} />
+        </div>
+      )}
+      confirmLabel="Confirm"
+      onConfirm={() => {
+        if (preview.loading || optionId === undefined) return;
+        const keys = lines.filter(view => view.ticked).map(view => view.line.key);
+        void save({ expectedRevision: sheet.revisions.build, build: next, ...(keys.length > 0 ? { acquire: [{ optionId, keys }] } : {}) });
       }}
       onCancel={onClose}
     />
@@ -240,7 +298,11 @@ function LinkToCompendium({ part, classId, onClose }: { part: CustomPart; classI
   const [picked, setPicked] = useState<ReturnType<typeof catalogOrigin>>();
   const [answers, setAnswers] = useState<AcquireAnswers>(NO_ANSWERS);
   const [refused, setRefused] = useState<Record<string, string>>({});
-  const previous = sheet.build;
+  // A typed background's own parts (increases, feat, proficiencies) go with it.
+  const cleared = part === "background" ? withoutPcBackgroundCustom(sheet.build, sheet.entity) : { build: sheet.build, entity: sheet.entity };
+  const previous = cleared.build;
+  const scores = cleared.entity.abilityScores;
+  const scoresMoved = !sameJson(scores, sheet.entity.abilityScores);
   const owner = previous.classes.find(entry => entry.id === classId);
   const next: PcBuild = !picked ? previous : part === "class"
     ? { ...previous, classes: previous.classes.map(entry => entry.id === classId ? { ...entry, origin: picked } : entry) }
@@ -248,7 +310,7 @@ function LinkToCompendium({ part, classId, onClose }: { part: CustomPart; classI
       ? { ...previous, classes: previous.classes.map(entry => entry.id === classId ? { ...entry, subclass: picked } : entry) }
       : { ...previous, [part]: picked };
   const items = picked ? changedAcquisitions(previous, next) : [];
-  const { preview, refresh } = useAcquirePreview(catalog, { build: next, entity: sheet.entity, previous }, items, answers);
+  const { preview, refresh } = useAcquirePreview(catalog, { build: next, entity: { ...sheet.entity, abilityScores: scores }, previous }, items, answers);
   const title = `Link ${part === "subclass" ? "subclass" : part} to the Compendium`;
   if (!picked) {
     return (
@@ -265,7 +327,7 @@ function LinkToCompendium({ part, classId, onClose }: { part: CustomPart; classI
   return (
     <Dialog isOpen title={title} onClose={onClose} className={styles.dialog}>
       <div className={styles.dialogBody}>
-        <p>{picked.name} replaces the typed entry. Lines named like something you already have start unticked.</p>
+        <p>{picked.name} replaces the typed entry{part === "background" && sheet.build.background?.custom ? ", and the typed background's increases, feat and proficiencies go" : ""}. Lines named like something you already have start unticked.</p>
         <AcquirePlanList preview={preview} answers={answers} onAnswers={setAnswers} refused={refused} disabled={command.locked} />
         {issues.length > 0 && <ul className={styles.error} role="alert">{issues.map(text => <li key={text}>{text}</li>)}</ul>}
         <CommandNote command={command} />
@@ -276,7 +338,8 @@ function LinkToCompendium({ part, classId, onClose }: { part: CustomPart; classI
             disabled={preview.loading || preview.invalid || command.locked}
             loading={command.pending}
             onClick={() => void save({
-              expectedRevision: sheet.revisions.build, build: next, ...(preview.requests.length > 0 ? { acquire: preview.requests } : {}),
+              expectedRevision: sheet.revisions.build, build: next, ...(scoresMoved ? { entity: { abilityScores: scores } } : {}),
+              ...(preview.requests.length > 0 ? { acquire: preview.requests } : {}),
             }).then(outcome => {
               if (outcome?.kind === "invalid") {
                 setRefused(refusedLines(preview, outcome.issues).lines);

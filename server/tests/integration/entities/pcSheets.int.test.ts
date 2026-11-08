@@ -7,6 +7,7 @@ import type { Spell, SpellCreateRequest } from 'shared/domain/dnd5e/spell.js';
 import type { PcBuild, PcClassId, PcFeature, PcFeatureId, PcSheet, PcSheetConflict } from 'shared/DTO/pcSheets/types.js';
 import campaignService from 'src/api/campaigns/campaignService.js';
 import { setPcAuthorityReader } from 'src/api/pcSheets/pcSheetAccess.js';
+import { withoutPcBackgroundCustom } from 'shared/domain/encounters/dnd5e/pcAcquire.js';
 import { dnd5ePool } from 'src/db.js';
 import { createCampaign, createGm, createPlayer } from '../../support/factories.js';
 import { asToken, createHttpAgent } from '../../support/http.js';
@@ -28,9 +29,10 @@ async function listOption(id: number, campaignId: number, hidden = false) {
 }
 
 async function catalogOption(
-  kind: string, name: string, options: { hidden?: boolean; campaignId?: number; text?: string; choices?: unknown[]; families?: string[] } = {},
+  kind: string, name: string,
+  options: { hidden?: boolean; campaignId?: number; text?: string; choices?: unknown[]; families?: string[]; metadata?: Record<string, unknown> } = {},
 ) {
-  const content = JSON.stringify({ sections: [{ text: options.text ?? `${name} rules.` }], metadata: {}, choices: options.choices ?? [] });
+  const content = JSON.stringify({ sections: [{ text: options.text ?? `${name} rules.` }], metadata: options.metadata ?? {}, choices: options.choices ?? [] });
   const [result] = await dnd5ePool.execute<ResultSetHeader>(
     `INSERT INTO dnd5e.pc_catalog_options (kind, name, source, families, search_text, content, availability, is_hidden)
      VALUES (?, ?, 'HB', ?, '', ?, ?, ?)`,
@@ -845,6 +847,104 @@ describe('catalog choices are typed and validated on the server', () => {
     await save({ distribution: [2, 1], selections: [pick('cha', 2), pick('int', 1)] }, 2).expect(400);
     const rechosen = (await save({ distribution: [1, 1, 1], selections: [pick('int', 1), pick('wis', 1), pick('cha', 1)] }, 2).expect(200)).body as PcSheet;
     expect(rechosen.build.features[0].choices[0].selections.map(selection => selection.weight)).toEqual([1, 1, 1]);
+  });
+});
+
+describe("a background's custom parts (O5, O6, O7)", () => {
+  const BASE = pcInput('x').abilityScores;
+  const values = [{ value: 'int', label: 'Intelligence' }, { value: 'wis', label: 'Wisdom' }, { value: 'cha', label: 'Charisma' }];
+  const acolyteOption = () => catalogOption('background', 'Acolyte', {
+    metadata: { proficiencies: [{ kind: 'skill', value: 'insight', label: 'Insight' }, { kind: 'skill', value: 'religion', label: 'Religion' }] },
+    choices: [{ key: 'abilities', label: 'Ability Scores', kind: 'weightedAbility', values, distributions: [[2, 1], [1, 1, 1]] }],
+  });
+  const standard = (acolyte: number, first: string, second: string) => ({
+    optionId: acolyte,
+    selections: [{ key: 'abilities', distribution: [2, 1], selections: [{ key: first, label: first, weight: 2 }, { key: second, label: second, weight: 1 }] }],
+    keys: [`${acolyte}:abilityIncrease:choice.abilities.${first}`, `${acolyte}:abilityIncrease:choice.abilities.${second}`],
+  });
+
+  test('O5: the standard increases refuse an ability the background does not list; custom increases refuse a bad rule, a repeat or an unknown ability or skill', async () => {
+    const { owner, id, read, saveBuild } = await setup();
+    const acolyte = await acolyteOption();
+    const base = (await read()).build;
+    const build = { ...base, background: { name: 'Acolyte', catalogId: acolyte }, originScores: { method: 'manual', base: BASE } };
+    await saveBuild(owner.token, { expectedRevision: 0, build, acquire: [standard(acolyte, 'str', 'wis')] }).expect(400);
+    const custom = (value: unknown) => saveBuild(owner.token, { expectedRevision: 0, build: { ...build, background: { ...build.background, custom: value } } });
+    const refused = async (value: unknown, path: string) => {
+      const response = await custom(value).expect(400);
+      expect(response.body.details).toEqual(expect.arrayContaining([expect.objectContaining({ path })]));
+    };
+    await refused({ abilities: [{ ability: 'str', amount: 2 }, { ability: 'dex', amount: 2 }] }, 'build.background.custom.abilities');
+    await refused({ abilities: [{ ability: 'str', amount: 2 }, { ability: 'str', amount: 1 }] }, 'build.background.custom.abilities');
+    await refused({ abilities: [{ ability: 'luck', amount: 2 }, { ability: 'str', amount: 1 }] }, 'build.background.custom.abilities.0.ability');
+    await refused({ skills: ['juggling', 'history'] }, 'build.background.custom.skills.0');
+    expect(await sheetRow(id)).toBeNull();
+  });
+
+  test('O6: standard, then Any ability, then an unrelated save, then Reset to standard: each set of increases is counted once', async () => {
+    const { owner, read, saveBuild } = await setup();
+    const acolyte = await acolyteOption();
+    const base = (await read()).build;
+    const build = { ...base, background: { name: 'Acolyte', catalogId: acolyte }, originScores: { method: 'manual', base: BASE } };
+    const taken = (await saveBuild(owner.token, { expectedRevision: 0, build, entity: { abilityScores: BASE }, acquire: [standard(acolyte, 'int', 'wis')] }).expect(200)).body as PcSheet;
+    expect(taken.entity.abilityScores).toEqual({ ...BASE, int: BASE.int + 2, wis: BASE.wis + 1 });
+
+    // Any ability on: the server takes the standard increases off and adds the custom ones.
+    const anyAbility = { abilities: [{ ability: 'str' as const, amount: 2 as const }, { ability: 'dex' as const, amount: 1 as const }] };
+    const custom = (await saveBuild(owner.token, {
+      expectedRevision: 1, build: { ...taken.build, background: { ...taken.build.background!, custom: anyAbility } },
+    }).expect(200)).body as PcSheet;
+    expect(custom.entity.abilityScores).toEqual({ ...BASE, str: BASE.str + 2, dex: BASE.dex + 1 });
+    expect(custom.build.background?.custom).toEqual(anyAbility);
+    expect(custom.build.background?.applied).toBeUndefined();
+
+    // A save that does not touch the background keeps the custom increases, counted once.
+    const unrelated = (await saveBuild(owner.token, { expectedRevision: 2, build: { ...custom.build, story: { notes: 'Lamps.' } } }).expect(200)).body as PcSheet;
+    expect(unrelated.entity.abilityScores).toEqual(custom.entity.abilityScores);
+    expect(unrelated.build.background?.custom).toEqual(anyAbility);
+
+    // Reset to standard and the standard answer in one save: the base plus exactly one set.
+    const plain = { ...unrelated.build.background! };
+    delete plain.custom;
+    const reset = (await saveBuild(owner.token, {
+      expectedRevision: 3, build: { ...unrelated.build, background: plain }, acquire: [standard(acolyte, 'cha', 'int')],
+    }).expect(200)).body as PcSheet;
+    expect(reset.entity.abilityScores).toEqual({ ...BASE, cha: BASE.cha + 2, int: BASE.int + 1 });
+    expect(reset.build.background?.custom).toBeUndefined();
+  });
+
+  test('O7: a typed background with increases, a feat, two skills and a tool saves and reads back; linking it to the Compendium takes all four away', async () => {
+    const { owner, read, saveBuild } = await setup();
+    const alert = await catalogOption('feat', 'Alert', { families: ['O'] });
+    const acolyte = await acolyteOption();
+    const base = (await read()).build;
+    const feat = feature('feat-alert', alert);
+    const custom = {
+      abilities: [{ ability: 'str' as const, amount: 1 as const }, { ability: 'con' as const, amount: 1 as const }, { ability: 'cha' as const, amount: 1 as const }],
+      feat: feat.id, skills: ['history' as const, 'insight' as const], tools: ['Lamp oil kit'],
+    };
+    const saved = (await saveBuild(owner.token, {
+      expectedRevision: 0, entity: { abilityScores: BASE },
+      build: { ...base, background: { name: 'Lamplighter', custom }, originScores: { method: 'manual', base: BASE }, features: [feat] },
+    }).expect(200)).body as PcSheet;
+    expect(saved.build.background).toEqual({ name: 'Lamplighter', custom });
+    expect(saved.entity.abilityScores).toEqual({ ...BASE, str: BASE.str + 1, con: BASE.con + 1, cha: BASE.cha + 1 });
+    expect(saved.calculated.skills.history.rank).toBe('proficient');
+    expect(saved.calculated.skills.insight.rank).toBe('proficient');
+    expect(saved.build.training.tools).toContain('Lamp oil kit');
+    expect(saved.build.features.map(entry => entry.source.catalogId)).toContain(alert);
+
+    // Linking, as Custom choices does it: the parts come off the build and the scores, and the link is one save.
+    const cleared = withoutPcBackgroundCustom(saved.build, saved.entity);
+    const linked = (await saveBuild(owner.token, {
+      expectedRevision: 1, entity: { abilityScores: cleared.entity.abilityScores },
+      build: { ...cleared.build, background: { name: 'Acolyte', book: 'HB', catalogId: acolyte } },
+    }).expect(200)).body as PcSheet;
+    expect(linked.build.background?.custom).toBeUndefined();
+    expect(linked.entity.abilityScores).toEqual(BASE);
+    expect(linked.calculated.skills.history.rank).not.toBe('proficient');
+    expect(linked.build.training.tools).not.toContain('Lamp oil kit');
+    expect(linked.build.features.map(entry => entry.source.catalogId)).not.toContain(alert);
   });
 });
 

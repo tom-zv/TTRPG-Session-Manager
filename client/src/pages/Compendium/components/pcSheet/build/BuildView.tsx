@@ -14,7 +14,7 @@ import { BuildLayoutContext, DetailsNav, ModeBar, StopEffectsContext, StopFootno
 import { stopKey, type StopKey } from "./buildStatus.js";
 import styles from "./BuildView.module.css";
 import { FinishedStop } from "./FinishedStop.js";
-import { LevelStop } from "./LevelStop.js";
+import { LevelStop, openOnClassPicker } from "./LevelStop.js";
 import { LevelTrack, type LockedStop, type OpenStop } from "./LevelTrack.js";
 import { LooseEnds } from "./LooseEnds.js";
 import { CustomChoicesList } from "./CustomChoicesList.js";
@@ -126,7 +126,10 @@ function BuildViewBody({ onClose, leaveGuard, onGuardedChange, onRetryChange, la
   }
   const valid = (stop: OpenStop | null): stop is OpenStop =>
     stop !== null && (stop === "level" ? nextLevel !== undefined : stopKeys.has(stop));
-  const open: OpenStop = valid(chosen) ? chosen : nextLevel !== undefined ? "level" : valid(landing) ? landing : "origin";
+  // A new character (no class, background, species or scores) starts on Origin; its Confirm goes on to Level 1 (O3).
+  const { background, species, originScores } = sheet.build;
+  const originFirst = !hasClass && background === undefined && species === undefined && originScores === undefined;
+  const open: OpenStop = valid(chosen) ? chosen : originFirst ? "origin" : nextLevel !== undefined ? "level" : valid(landing) ? landing : "origin";
   const blocked = detailsDirty ? "Save or discard your changes under Details first."
     : !context.capabilities.editBuild ? "Reconnecting to the sheet…" : undefined;
   const openCounts: Partial<Record<StopKey, number>> = {};
@@ -215,7 +218,12 @@ function BuildViewBody({ onClose, leaveGuard, onGuardedChange, onRetryChange, la
   } else {
     stop = canEdit
       ? <OriginStop key={sheet.entity.templateId} blocked={blocked} open={[...status.decisions, ...status.setAside.filter(decision => reopened.has(decision.key))].filter(decision => decision.stop === "origin")}
-        reopened={reopened} onSettled={() => setReopened(new Set())} onPendingChange={onStopPending} />
+        reopened={reopened} onSettled={() => setReopened(new Set())} onPendingChange={onStopPending}
+        onConfirmed={hasClass ? undefined : () => {
+          // Level 1 opens with the class picker, as it does after creation.
+          openOnClassPicker(sheet.entity.templateId);
+          setChosen("level");
+        }} />
       : <p className={styles.note}>Only someone who can edit this build can change its origin.</p>;
   }
 
@@ -278,7 +286,7 @@ function BuildViewBody({ onClose, leaveGuard, onGuardedChange, onRetryChange, la
                   offCounts={offCounts}
                   layout={layout}
                   open={showStop ? open : undefined}
-                  originDone={sheet.build.background !== undefined && sheet.build.species !== undefined}
+                  originDone={background !== undefined && species !== undefined && originScores !== undefined}
                   locked={locked}
                   onOpen={next => {
                     if (stopPending) return;

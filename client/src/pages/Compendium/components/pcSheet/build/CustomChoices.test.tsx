@@ -9,7 +9,7 @@ import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.
 import { PcCatalogAdapterContext } from "../catalogAdapter.js";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import { RUNE_IDS, runeguard, runeguardCatalog, runeguardTamsin, runeSight, runeWard, runicSurge } from "../testSupport/acquireFixtures.js";
-import { createFakeCatalog } from "../testSupport/catalogFixtures.js";
+import { CATALOG_IDS, catalogOptions, createFakeCatalog } from "../testSupport/catalogFixtures.js";
 import { reprojectSheet, withGrantedLevel } from "../testSupport/fixtures.js";
 import { renderSheet, saveLocally, type RenderSheetOptions } from "../testSupport/renderSheet.js";
 import { openDecisions } from "./buildStatus.js";
@@ -614,7 +614,9 @@ describe("a held species' open choice at the Origin stop (09-R3)", () => {
     await user.click(await screen.findByRole("button", { name: /open/ }));
     await user.click(await screen.findByRole("button", { name: /^Origin/ }));
     const stop = within(await screen.findByRole("form", { name: "Origin" }));
-    await user.click(stop.getByRole("button", { name: "Still open from Skillfolk" }));
+    // O9: the choice is a row of its own, its panel the chooser.
+    await user.click(await stop.findByRole("button", { name: "Species skill" }));
+    expect(within(stop.getByRole("region", { name: "Species skill" })).getByRole("button", { name: /^Arcana/ })).toBeVisible();
     expect(stop.queryByRole("button", { name: /aside/ })).not.toBeInTheDocument();
   });
 
@@ -635,9 +637,9 @@ describe("a held species' open choice at the Origin stop (09-R3)", () => {
     await user.click(await screen.findByRole("button", { name: /open/ }));
     await user.click(await screen.findByRole("button", { name: /^Origin/ }));
     const stop = within(await screen.findByRole("form", { name: "Origin" }));
-    await user.click(await stop.findByRole("button", { name: "Still open from Twofold" }));
-    await user.click(await stop.findByText("Open choices from earlier levels (1)"));
+    await user.click(await stop.findByRole("button", { name: "Species skill" }));
     expect(stop.getByRole("button", { name: /^Arcana/ })).toBeInTheDocument();
+    expect(stop.queryByRole("button", { name: "Species feat" })).not.toBeInTheDocument();
     expect(stop.queryByRole("checkbox", { name: "Lucky" })).not.toBeInTheDocument();
   });
 });
@@ -659,7 +661,7 @@ describe("the way back from a species' feat choice answered outside its list (09
     await user.click(await screen.findByRole("button", { name: /open/ }));
     await user.click(await screen.findByRole("button", { name: /^Origin/ }));
     const stop = within(await screen.findByRole("form", { name: "Origin" }));
-    await user.click(stop.getByRole("button", { name: "Still open from Versa" }));
+    await user.click(await stop.findByRole("button", { name: "Choose a feat" }));
     await user.click(await stop.findByRole("button", { name: "Pick outside this list for Choose a feat" }));
     const picker = within(await screen.findByRole("dialog", { name: /^Pick outside this list/ }));
     await user.click(await picker.findByRole("option", { name: /^Grappler\b/ }));
@@ -671,9 +673,8 @@ describe("the way back from a species' feat choice answered outside its list (09
     const list = await screen.findByRole("region", { name: "Custom choices" });
     await user.click(within(list).getByRole("button", { name: /^Reset to standard for Choose a feat/ }));
     const stop = within(await screen.findByRole("form", { name: "Origin" }));
-    await user.click(await stop.findByRole("button", { name: "Still open from Versa" }));
-    // The standard chooser sits where an open choice of a held species does.
-    await user.click(await stop.findByText("Open choices from earlier levels (1)"));
+    // The standard chooser sits where an open choice of a held species does: its own row.
+    await user.click(await stop.findByRole("button", { name: "Choose a feat" }));
     return stop;
   }
 
@@ -830,7 +831,7 @@ describe("the way back from a class's own feat choice answered outside its list 
     // Lucky is an origin feat, so held by hand it would answer Anyfolk's choice; picked outside a list, it answers nothing.
     await user.click(await screen.findByRole("button", { name: /^Origin/ }));
     const stop = within(await screen.findByRole("form", { name: "Origin" }));
-    expect(await stop.findByRole("button", { name: "Still open from Anyfolk" })).toBeVisible();
+    expect(await stop.findByRole("button", { name: "Species feat" })).toHaveAccessibleDescription("To choose Not chosen");
   });
 
   test("cancelling the reopened chooser sends nothing and keeps the mark", async () => {
@@ -936,5 +937,136 @@ describe("a typed answer to a choice that a re-import made a list (R1)", () => {
     expect(save.acquire).toEqual([expect.objectContaining({
       optionId: RUNE_IDS.runeguard, selections: [{ key: "tool", selections: [{ key: "lute", label: "Lute" }] }],
     })]);
+  });
+});
+
+describe("a typed answer kept from before a choice was a real one (R1)", () => {
+  const skillfolk: PcCatalogOptionDetail = {
+    id: 86, kind: "species", name: "Skillfolk", source: "IRONVALE", origin: "homebrew", revision: 2, sections: [], references: [],
+    metadata: { sizes: ["Small"] },
+    choices: [{ kind: "skill", key: "craft", label: "Species skill", count: 1, values: [{ value: "arcana", label: "Arcana" }, { value: "history", label: "History" }] }],
+  };
+
+  test("shows once on the choice's row, and the save that answers the choice drops it", async () => {
+    const user = userEvent.setup();
+    const sheet = own(runeguardTamsin);
+    const { recorder } = renderBuild(reprojectSheet(sheet, {
+      build: { ...sheet.build, species: { name: "Skillfolk", catalogId: 86, catalogRevision: 1, applied: ["choice.craft.Lore of lutes"] } },
+    }), [...runeguardCatalog(), skillfolk]);
+    await user.click(screen.getByRole("button", { name: "Build" }));
+    const stop = within(await screen.findByRole("form", { name: "Origin" }));
+    const skillRow = within(await stop.findByRole("listitem", { name: "Species skill" }));
+    expect(skillRow.getByText("Typed earlier: Lore of lutes")).toBeVisible();
+    await user.click(stop.getByRole("button", { name: "Species skill" }));
+    await user.click(stop.getByRole("button", { name: /^History/ }));
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].build.species?.applied ?? []).not.toContain("choice.craft.Lore of lutes");
+    expect(recorder.saves[0].acquire).toEqual([expect.objectContaining({ optionId: 86 })]);
+  });
+});
+
+// ─── O6, O7: a background's custom parts ──────────────────────────────────────────────────────────
+
+describe("a background's custom parts in the Custom choices list (O6, O7)", () => {
+  const BASE = { str: 8, dex: 13, con: 14, int: 15, wis: 12, cha: 10 };
+  const options = () => [...runeguardCatalog(), ...catalogOptions()];
+  const initiate = {
+    id: "feature-initiate" as PcSheet["build"]["features"][number]["id"], name: "Magic Initiate (Cleric)", category: "feat" as const, choices: [], paragraphs: [],
+    source: { name: "Magic Initiate (Cleric)", book: "XPHB", catalogId: CATALOG_IDS.initiateCleric },
+  };
+  /** Tamsin holding Acolyte with STR +2 / DEX +1 in place of its increases and Athletics / Stealth in place of its skills. */
+  const customAcolyte = () => {
+    const sheet = own(runeguardTamsin);
+    return reprojectSheet(sheet, {
+      entity: { ...sheet.entity, abilityScores: { ...BASE, str: 10, dex: 14 } },
+      build: {
+        ...sheet.build,
+        background: {
+          name: "Acolyte", book: "XPHB", catalogId: CATALOG_IDS.acolyte,
+          custom: { abilities: [{ ability: "str", amount: 2 }, { ability: "dex", amount: 1 }], skills: ["athletics", "stealth"] },
+        },
+        originScores: { method: "array", base: BASE },
+        skills: { athletics: { rank: "proficient" }, stealth: { rank: "proficient" } },
+        features: [...sheet.build.features, initiate],
+      },
+    });
+  };
+  const listed = async (user: User) => {
+    await user.click(await screen.findByRole("button", { name: /custom/ }));
+    return screen.findByRole("region", { name: "Custom choices" });
+  };
+
+  test("each customized part is a custom choice, counted custom on Origin and never open", async () => {
+    const user = userEvent.setup();
+    renderBuild(customAcolyte(), options());
+    const list = await listed(user);
+    expect(within(list).getAllByText("Customized")).toHaveLength(2);
+    expect(within(list).getByText(/Acolyte: increases to any ability \(STR \+2, DEX \+1\)/)).toBeVisible();
+    expect(within(list).getByText(/Acolyte: other proficiencies \(Athletics, Stealth\)/)).toBeVisible();
+    const origin = screen.getByRole("button", { name: /^Origin/ });
+    expect(origin).toHaveAccessibleDescription(/2 custom/);
+    expect(origin).not.toHaveAccessibleDescription(/open/);
+  });
+
+  test("Reset to standard for the increases drops them in one save; the background's own increases are open at Origin", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderBuild(customAcolyte(), options());
+    const list = await listed(user);
+    await user.click(within(list).getByRole("button", { name: /^Reset to standard for Acolyte: increases/ }));
+    const question = within(await screen.findByRole("dialog", { name: "Reset to standard" }));
+    expect(question.getByText(/the increases are open at Origin\. STR \+2, DEX \+1 go\./)).toBeVisible();
+    await user.click(question.getByRole("button", { name: "Confirm" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    const [save] = recorder.saves;
+    // The server takes the custom increases off the stored scores: no scores are sent.
+    expect(save.build.background?.custom).toEqual({ skills: ["athletics", "stealth"] });
+    expect(save.entity).toBeUndefined();
+    expect(save.acquire).toBeUndefined();
+  });
+
+  test("Reset to standard for the proficiencies brings the background's skills back in one save", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderBuild(customAcolyte(), options());
+    const list = await listed(user);
+    await user.click(within(list).getByRole("button", { name: /^Reset to standard for Acolyte: other proficiencies/ }));
+    const question = within(await screen.findByRole("dialog", { name: "Reset to standard" }));
+    expect(await question.findByText(/Insight, Religion come back\. athletics, stealth go\./i)).toBeVisible();
+    await user.click(question.getByRole("button", { name: "Confirm" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    const [save] = recorder.saves;
+    expect(save.build.background?.custom).toEqual({ abilities: [{ ability: "str", amount: 2 }, { ability: "dex", amount: 1 }] });
+    expect(save.acquire).toEqual([{ optionId: CATALOG_IDS.acolyte, keys: [`${CATALOG_IDS.acolyte}:skill:insight`, `${CATALOG_IDS.acolyte}:skill:religion`] }]);
+  });
+
+  test("O7: linking a typed background to the Compendium takes its own increases, skills and tool away", async () => {
+    const user = userEvent.setup();
+    const sheet = own(runeguardTamsin);
+    const typed = reprojectSheet(sheet, {
+      entity: { ...sheet.entity, abilityScores: { ...BASE, str: 9, con: 15, cha: 11 } },
+      build: {
+        ...sheet.build,
+        background: { name: "Lamplighter", custom: { abilities: [{ ability: "str", amount: 1 }, { ability: "con", amount: 1 }, { ability: "cha", amount: 1 }], skills: ["history"], tools: ["Lamp oil kit"] } },
+        originScores: { method: "array", base: BASE },
+        skills: { history: { rank: "proficient" } },
+        training: { ...sheet.build.training, tools: ["Lamp oil kit"] },
+      },
+    });
+    const { recorder } = renderBuild(typed, options());
+    const list = await listed(user);
+    expect(within(list).getByText(/Lamplighter/)).toBeVisible();
+    await user.click(within(list).getByRole("button", { name: /^Link to a Compendium entry/ }));
+    const picker = within(await screen.findByRole("dialog", { name: "Link background to the Compendium" }));
+    await user.click(await picker.findByRole("option", { name: /^Acolyte\b/ }));
+    await user.click(await picker.findByRole("button", { name: "Select Acolyte" }));
+    const plan = within(await screen.findByRole("dialog", { name: "Link background to the Compendium" }));
+    await user.click(plan.getByRole("button", { name: "Link and confirm" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    const [save] = recorder.saves;
+    expect(save.build.background).toMatchObject({ name: "Acolyte", catalogId: CATALOG_IDS.acolyte });
+    expect(save.build.background?.custom).toBeUndefined();
+    expect(save.build.skills.history?.rank ?? "none").toBe("none");
+    expect(save.build.training.tools).not.toContain("Lamp oil kit");
+    expect(save.entity?.abilityScores).toEqual(BASE);
   });
 });

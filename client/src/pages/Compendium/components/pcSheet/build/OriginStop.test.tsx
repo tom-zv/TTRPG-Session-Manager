@@ -57,15 +57,14 @@ async function choose(user: User, stop: Stop, name: "Background" | "Species", op
   await user.click(await picker.findByRole("button", { name: `Select ${option}` }));
 }
 
-/** Acolyte with +2 Intelligence and +1 Wisdom, both increases ticked. */
+/** Acolyte with +2 Intelligence and +1 Wisdom, answered on the background's own row. */
 async function chooseAcolyte(user: User, stop: Stop) {
   await choose(user, stop, "Background", "Acolyte");
-  const plan = within(await stop.findByRole("region", { name: "What Acolyte adds" }));
+  await focusOn(user, stop, "Ability score increases");
+  const increases = decision(stop, "Ability score increases");
   // +2 / +1 is preselected: the first press places +2, the next +1.
-  await user.click(plan.getByRole("button", { name: /^Intelligence/ }));
-  await user.click(plan.getByRole("button", { name: /^Wisdom/ }));
-  await user.click(await plan.findByRole("checkbox", { name: /INT \+2/ }));
-  await user.click(plan.getByRole("checkbox", { name: /WIS \+1/ }));
+  await user.click(increases.getByRole("button", { name: /^Intelligence/ }));
+  await user.click(increases.getByRole("button", { name: /^Wisdom/ }));
 }
 
 async function placeArray(user: User, stop: Stop, scores: Record<string, number>) {
@@ -117,21 +116,15 @@ describe("Confirm Origin is one build save", () => {
     expect(row(stop, "Background").getByText("Acolyte")).toBeVisible();
   });
 
-  test("a new background's increases start ticked once the scores are set here; both are sent", async () => {
+  test("a new background's increases are added once the scores are set here; both are sent", async () => {
     const user = userEvent.setup();
     const { stop, recorder } = renderOrigin();
-    await choose(user, stop, "Background", "Acolyte");
-    const plan = within(await stop.findByRole("region", { name: "What Acolyte adds" }));
-    await user.click(plan.getByRole("button", { name: /^Intelligence/ }));
-    await user.click(plan.getByRole("button", { name: /^Wisdom/ }));
+    await chooseAcolyte(user, stop);
+    // A character with levels and no origin scores holds its increases already: they wait for the scores.
+    expect(row(stop, "Ability score increases").getByText("Set the scores under Ability scores so these are added.")).toBeVisible();
     await placeArray(user, stop, ARRAY);
     expect(decision(stop, "Ability scores").getByLabelText("Intelligence final 17")).toBeVisible();
-    await focusOn(user, stop, "Background");
-    const ticked = within(await stop.findByRole("region", { name: "What Acolyte adds" }));
-    // Both are taken, so they read as a plain list until something is left out.
-    expect(await ticked.findByText(/INT \+2/)).toBeVisible();
-    expect(ticked.queryByRole("checkbox")).not.toBeInTheDocument();
-    expect(ticked.queryByRole("button", { name: "Leave something out…" })).not.toBeInTheDocument();
+    expect(row(stop, "Ability score increases").queryByText(/Set the scores/)).not.toBeInTheDocument();
     await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
     const keys = recorder.saves[0].acquire?.find(request => request.optionId === CATALOG_IDS.acolyte)?.keys ?? [];
@@ -220,10 +213,10 @@ test("a refused acquire line is marked, every other answer stays, and the next C
 
   expect(await stop.findByText(/The Compendium changed since this opened/)).toBeVisible();
   expect(decision(stop, "Ability scores").getByRole("combobox", { name: "Intelligence base" })).toHaveValue("15");
-  await focusOn(user, stop, "Background");
-  expect(within(stop.getByRole("region", { name: "What Acolyte adds" })).getByText("This option is no longer available.")).toBeVisible();
+  // The refused line is named under the rows; every answer stays.
+  expect(stop.getByText(/^.+: This option is no longer available\.$/)).toBeVisible();
   expect(row(stop, "Background").getByRole("button", { name: "Change…" })).toBeVisible();
-  expect(within(stop.getByRole("region", { name: "What Acolyte adds" })).getByRole("checkbox", { name: /INT \+2/ })).toBeChecked();
+  expect(row(stop, "Ability score increases").getByText("Intelligence +2, Wisdom +1")).toBeVisible();
 
   await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
   await waitFor(() => expect(recorder.saves).toHaveLength(2));
@@ -353,6 +346,7 @@ describe("a species' own choices (09-R3, 09-R6)", () => {
     const user = userEvent.setup();
     const { stop, recorder } = render();
     await choose(user, stop, "Species", "Toolfolk");
+    await focusOn(user, stop, "Artisan's tool");
     await user.type(await stop.findByRole("textbox", { name: "Any artisan's tool" }), "Smith's tools");
     await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
@@ -364,6 +358,7 @@ describe("a species' own choices (09-R3, 09-R6)", () => {
     const user = userEvent.setup();
     const { stop, recorder } = render();
     await choose(user, stop, "Species", "Toolfolk");
+    await focusOn(user, stop, "Artisan's tool");
     await user.type(await stop.findByRole("textbox", { name: "Any artisan's tool" }), "Smith's tools");
     await user.click(row(stop, "Species").getByRole("button", { name: "Change…" }));
     const picker = within(await screen.findByRole("dialog", { name: "Choose species" }));
@@ -373,5 +368,188 @@ describe("a species' own choices (09-R3, 09-R6)", () => {
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
     expect(recorder.saves[0].build.species?.name).toBe("Gearfolk");
     expect(recorder.saves[0].build.species?.applied ?? []).toEqual([]);
+  });
+});
+
+describe("a background's rows (O5, O9)", () => {
+  test("O9: each choice of a new background is one row with its chooser; what the origin adds waits, folded, under the rows", async () => {
+    const user = userEvent.setup();
+    const { stop } = renderOrigin();
+    await choose(user, stop, "Background", "Acolyte");
+    expect(await stop.findByRole("listitem", { name: "Ability score increases" })).toBeVisible();
+    // No list of what the background adds beside its choices: the summary holds it, closed until opened.
+    expect(stop.queryByRole("region", { name: /What Acolyte adds/ })).not.toBeInTheDocument();
+    const summary = await stop.findByText(/^What your origin adds/);
+    expect(stop.getByText("Insight")).not.toBeVisible();
+    await user.click(summary);
+    expect(stop.getByText("Insight")).toBeVisible();
+  });
+
+  test("O5: the increases offer the background's three abilities; a fourth cannot be pressed", async () => {
+    const user = userEvent.setup();
+    const { stop } = renderOrigin();
+    await choose(user, stop, "Background", "Acolyte");
+    await focusOn(user, stop, "Ability score increases");
+    const increases = decision(stop, "Ability score increases");
+    const strength = increases.getByRole("button", { name: /^Strength/ });
+    expect(strength).toHaveAttribute("aria-disabled", "true");
+    await user.click(strength);
+    expect(row(stop, "Ability score increases").getByText("Not chosen")).toBeVisible();
+    await user.click(increases.getByRole("button", { name: /^Charisma/ }));
+    expect(row(stop, "Ability score increases").getByText(/Charisma \+2/)).toBeVisible();
+  });
+});
+
+describe("Customize… on a Compendium background (O6)", () => {
+  async function customize(user: User, stop: Stop, part: "Any ability" | "Another feat" | "Other proficiencies") {
+    await focusOn(user, stop, "Background");
+    const panel = decision(stop, "Background");
+    if (!panel.queryByRole("switch", { name: new RegExp(part) })) await user.click(panel.getByRole("button", { name: "Customize…" }));
+    await user.click(panel.getByRole("switch", { name: new RegExp(part) }));
+  }
+
+  test("every switch starts off", async () => {
+    const user = userEvent.setup();
+    const { stop } = renderOrigin();
+    await choose(user, stop, "Background", "Acolyte");
+    await focusOn(user, stop, "Background");
+    const panel = decision(stop, "Background");
+    await user.click(panel.getByRole("button", { name: "Customize…" }));
+    for (const name of [/Any ability/, /Another feat/, /Other proficiencies/]) expect(panel.getByRole("switch", { name })).not.toBeChecked();
+  });
+
+  test("Any ability: the increases may go anywhere, are kept on the background, and the background's own are not acquired", async () => {
+    const user = userEvent.setup();
+    const { stop, recorder } = renderOrigin();
+    await choose(user, stop, "Background", "Acolyte");
+    await customize(user, stop, "Any ability");
+    // One row of increases, now marked custom, with all six abilities offered.
+    expect(stop.getAllByRole("listitem", { name: "Ability score increases" })).toHaveLength(1);
+    await focusOn(user, stop, "Ability score increases");
+    const increases = decision(stop, "Ability score increases");
+    await user.click(increases.getByRole("button", { name: /^Strength/ }));
+    await user.click(increases.getByRole("button", { name: /^Dexterity/ }));
+    await placeArray(user, stop, ARRAY);
+    expect(decision(stop, "Ability scores").getByLabelText("Strength final 10")).toBeVisible();
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    const [save] = recorder.saves;
+    expect(save.build.background?.custom).toEqual({ abilities: [{ ability: "str", amount: 2 }, { ability: "dex", amount: 1 }] });
+    // The base goes as it is: the server adds the custom increases once.
+    expect(save.entity?.abilityScores).toEqual(ARRAY_BASE);
+    const keys = save.acquire?.find(request => request.optionId === CATALOG_IDS.acolyte)?.keys ?? [];
+    expect(keys.some(key => key.includes(":abilityIncrease:"))).toBe(false);
+    expect(keys).toContain(`${CATALOG_IDS.acolyte}:skill:insight`);
+  });
+
+  test("an increase left unplaced with Any ability on keeps Confirm from saving and says why", async () => {
+    const user = userEvent.setup();
+    const { stop, recorder } = renderOrigin();
+    await choose(user, stop, "Background", "Acolyte");
+    await customize(user, stop, "Any ability");
+    await focusOn(user, stop, "Ability score increases");
+    await user.click(decision(stop, "Ability score increases").getByRole("button", { name: /^Strength/ }));
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    expect(await stop.findByText("Place every ability score increase, or clear them.")).toBeVisible();
+    expect(recorder.saves).toHaveLength(0);
+  });
+
+  test("Another feat: the picked feat is held with its own choices as rows, and the background's feat is not acquired", async () => {
+    const user = userEvent.setup();
+    const { stop, recorder } = renderOrigin();
+    await choose(user, stop, "Background", "Acolyte");
+    await customize(user, stop, "Another feat");
+    await focusOn(user, stop, "Feat");
+    await user.click(await decision(stop, "Feat").findByRole("checkbox", { name: /^Cinder Ward\b/ }));
+    // The new feat's own choice is a row of its own.
+    await focusOn(user, stop, "Ward effect");
+    await user.click(decision(stop, "Ward effect").getByRole("button", { name: /^Frost shell/ }));
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    const [save] = recorder.saves;
+    const feat = save.build.features.find(feature => feature.id === save.build.background?.custom?.feat);
+    expect(feat).toMatchObject({ name: "Cinder Ward", category: "feat", source: { catalogId: CATALOG_IDS.cinderWard } });
+    expect(save.acquire).toEqual(expect.arrayContaining([expect.objectContaining({ optionId: CATALOG_IDS.cinderWard, featureId: feat?.id })]));
+    const keys = save.acquire?.find(request => request.optionId === CATALOG_IDS.acolyte)?.keys ?? [];
+    expect(keys.some(key => key.includes(":feature:"))).toBe(false);
+  });
+
+  test("Other proficiencies: as many skills as the background grants, from all eighteen, in place of its own", async () => {
+    const user = userEvent.setup();
+    const { stop, recorder } = renderOrigin();
+    await choose(user, stop, "Background", "Acolyte");
+    await customize(user, stop, "Other proficiencies");
+    await focusOn(user, stop, "Skill proficiencies");
+    const skills = decision(stop, "Skill proficiencies");
+    await user.click(skills.getByRole("button", { name: /^Athletics/ }));
+    await user.click(skills.getByRole("button", { name: /^Stealth/ }));
+    // Two are granted, so a third waits.
+    expect(skills.getByRole("button", { name: /^Arcana/ })).toBeDisabled();
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    const [save] = recorder.saves;
+    expect(save.build.background?.custom).toEqual({ skills: ["athletics", "stealth"] });
+    const keys = save.acquire?.find(request => request.optionId === CATALOG_IDS.acolyte)?.keys ?? [];
+    expect(keys.some(key => key.includes(":skill:"))).toBe(false);
+  });
+});
+
+describe("a typed background's own parts (O7)", () => {
+  async function typeBackground(user: User, stop: Stop, name: string) {
+    await user.click(row(stop, "Background").getByRole("button", { name: "Choose…" }));
+    const picker = within(await screen.findByRole("dialog", { name: "Choose background" }));
+    await user.type(picker.getByRole("combobox", { name: "Search options" }), name);
+    await user.click(within(picker.getByRole("region", { name: "Custom" })).getByRole("button", { name: `Custom: “${name}”` }));
+  }
+
+  test("increases to any ability, a feat, two skills and a tool are rows, saved on the background", async () => {
+    const user = userEvent.setup();
+    const { stop, recorder } = renderOrigin();
+    await typeBackground(user, stop, "Lamplighter");
+    for (const name of ["Ability score increases", "Feat", "Skill proficiencies", "Tool proficiency"]) {
+      expect(stop.getByRole("listitem", { name })).toBeVisible();
+    }
+    // A typed background has no Customize: its parts are its own.
+    await focusOn(user, stop, "Background");
+    expect(decision(stop, "Background").queryByRole("button", { name: "Customize…" })).not.toBeInTheDocument();
+
+    await focusOn(user, stop, "Ability score increases");
+    const increases = decision(stop, "Ability score increases");
+    await user.click(increases.getByRole("button", { name: "+1 / +1 / +1" }));
+    for (const ability of [/^Strength/, /^Constitution/, /^Charisma/]) await user.click(increases.getByRole("button", { name: ability }));
+    await focusOn(user, stop, "Feat");
+    await user.click(await decision(stop, "Feat").findByRole("checkbox", { name: /^Magic Initiate \(Wizard\)/ }));
+    await focusOn(user, stop, "Skill proficiencies");
+    await user.click(decision(stop, "Skill proficiencies").getByRole("button", { name: /^History/ }));
+    await user.click(decision(stop, "Skill proficiencies").getByRole("button", { name: /^Insight/ }));
+    await focusOn(user, stop, "Tool proficiency");
+    const tools = decision(stop, "Tool proficiency");
+    await user.type(tools.getByRole("textbox", { name: "Not listed" }), "Lamp oil kit");
+    await user.click(tools.getByRole("button", { name: "Add" }));
+    await placeArray(user, stop, ARRAY);
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+
+    const [save] = recorder.saves;
+    const feat = save.build.features.find(feature => feature.source.catalogId === CATALOG_IDS.initiateWizard);
+    expect(save.build.background).toEqual({
+      name: "Lamplighter",
+      custom: {
+        abilities: [{ ability: "str", amount: 1 }, { ability: "con", amount: 1 }, { ability: "cha", amount: 1 }],
+        feat: feat?.id, skills: ["history", "insight"], tools: ["Lamp oil kit"],
+      },
+    });
+    expect(save.entity?.abilityScores).toEqual(ARRAY_BASE);
+  });
+
+  test("the feat may stay blank: the rest saves", async () => {
+    const user = userEvent.setup();
+    const { stop, recorder } = renderOrigin();
+    await typeBackground(user, stop, "Lamplighter");
+    await focusOn(user, stop, "Skill proficiencies");
+    await user.click(decision(stop, "Skill proficiencies").getByRole("button", { name: /^History/ }));
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].build.background).toEqual({ name: "Lamplighter", custom: { skills: ["history"] } });
   });
 });

@@ -88,9 +88,10 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
     const resolver = new BuildResolver(connection, viewer);
     const currentDomain = dnd5eEntityDbToDomain(locked.entity);
     const resolved = detachRemovedClasses(locked.row.build, await resolver.build(save.build, locked.row.build), currentDomain);
-    let state = { build: resolved, entity: acquireEntity({ ...currentDomain, ...patch }) };
+    const sent = acquireEntity({ ...currentDomain, ...patch });
+    let state = await resolver.backgroundCustom(locked.row.build, { build: resolved, entity: sent });
     for (const [index, request] of (save.acquire ?? []).entries()) state = await resolver.acquire(state, request, `acquire.${index}`);
-    return storeBuild(connection, entityId, viewer, locked, state.build, save.acquire?.length ? { ...patch, ...state.entity } : patch);
+    return storeBuild(connection, entityId, viewer, locked, state.build, save.acquire?.length || state.entity !== sent ? { ...patch, ...state.entity } : patch);
   }, "READ COMMITTED");
   if (changed) notifyPcSheetChanged(entityId);
   return sheet;

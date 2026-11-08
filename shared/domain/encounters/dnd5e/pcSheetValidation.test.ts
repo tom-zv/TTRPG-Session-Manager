@@ -73,6 +73,18 @@ describe("PC sheet write decoding", () => {
       .toMatchObject({ ok: false });
   });
 
+  test("decodes a background's custom parts and refuses an unknown ability or skill", () => {
+    const custom = { abilities: [{ ability: "str", amount: 2 }, { ability: "dex", amount: 1 }], skills: ["stealth"], tools: ["Lute"] };
+    const ok = validatePcBuildSave({ ...save, build: { ...build, background: { name: "Lamplighter", custom } } });
+    expect(ok).toMatchObject({ ok: true, value: { build: { background: { custom } } } });
+    expect(validatePcBuildSave({ ...save, build: { ...build, background: { name: "Lamplighter", custom: { abilities: [{ ability: "luck", amount: 2 }] } } } }))
+      .toMatchObject({ ok: false, issues: [{ path: "build.background.custom.abilities.0.ability" }] });
+    expect(validatePcBuildSave({ ...save, build: { ...build, background: { name: "Lamplighter", custom: { abilities: [{ ability: "str", amount: 3 }] } } } }))
+      .toMatchObject({ ok: false, issues: [{ path: "build.background.custom.abilities.0.amount" }] });
+    expect(validatePcBuildSave({ ...save, build: { ...build, background: { name: "Lamplighter", custom: { skills: ["juggling"] } } } }))
+      .toMatchObject({ ok: false, issues: [{ path: "build.background.custom.skills.0" }] });
+  });
+
   test("keeps each Play choice by its entry key", () => {
     const playChoices = { actions: { "spell:book:shield": true, dagger: false }, limitedUses: { slots: false } };
     expect(validatePcBuildSave({ ...save, build: { ...build, playChoices } }))

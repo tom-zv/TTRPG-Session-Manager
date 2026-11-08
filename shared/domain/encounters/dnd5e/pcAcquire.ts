@@ -3,7 +3,7 @@ import type {
 } from "shared/DTO/pcCatalog/types.js";
 import type {
   PcAbility, PcAcquireEntity, PcAcquireLine, PcAcquirePlan, PcBuild, PcBuildPatch, PcClass, PcClassId, PcFeature, PcFeatureChoice,
-  PcFeatureId, PcManualPoolId, PcOrigin, PcOriginRef, PcPoolDefinition, PcSkill, PcSpell, PcSpellId, PcSpellSource, PcSpellSourceId,
+  PcFeatureId, PcManualPoolId, PcOrigin, PcOriginCustom, PcOriginRef, PcPoolDefinition, PcSkill, PcSpell, PcSpellId, PcSpellSource, PcSpellSourceId,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
 import { classCasting } from "./pcClassRules.js";
@@ -221,6 +221,24 @@ const trainingListOf = (choice: PcCatalogChoice) =>
 export const sensePattern = (sense: string) => new RegExp(`^\\s*${sense}\\b\\D*(\\d+)`, "i");
 const titleCase = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
 
+/** The custom parts of the background an option is, when the build holds it as its background. */
+function backgroundCustomOf(option: PcCatalogOptionDetail, build: PcBuild): PcOriginCustom | undefined {
+  return option.kind === "background" && build.background?.catalogId === option.id ? build.background.custom : undefined;
+}
+
+/** A background's tool choices, also one imported as typed text ("Choose 1 musical instrument"). */
+/** A background's choice of tools: its training list is tools, or it is typed under a tool-like key. */
+export const isPcToolChoice = (choice: PcCatalogChoice) => (choice.kind === "proficiency" && trainingListOf(choice) === "tools")
+  || (choice.kind === "manual" && /tool|instrument|gaming|kit/i.test(choice.key));
+
+/** Whether a background's choice is one of the standard parts its custom parts replace. */
+function replacedByCustom(choice: PcCatalogChoice, custom: PcOriginCustom): boolean {
+  return (custom.abilities !== undefined && (choice.kind === "weightedAbility" || (choice.kind === "ability" && !isCastingAbilityChoice(choice))))
+    || (custom.feat !== undefined && choice.kind === "feat")
+    || (custom.skills !== undefined && choice.kind === "skill")
+    || (custom.tools !== undefined && isPcToolChoice(choice));
+}
+
 /**
  * The choices that can be answered at the context's level. A class asks either its starting or its
  * multiclass questions.
@@ -230,8 +248,10 @@ export function pcAcquireChoices(option: PcCatalogOptionDetail, context: Pick<Pc
   const classLevel = context.classLevel ?? entry?.level;
   const limit = CLASS_KINDS.includes(option.kind) && classLevel !== undefined ? classLevel : context.characterLevel;
   const starting = isStartingClass(option, context.build, entry);
+  const custom = backgroundCustomOf(option, context.build);
   // A catalog imported before expanded spell lists were dropped still holds them as typed "Choose spells".
   return option.choices.filter(choice => !(choice.kind === "manual" && choice.key.includes("-expanded-"))
+    && !(custom && replacedByCustom(choice, custom))
     && (choice.level === undefined || choice.level <= limit)
     && !("context" in choice && (choice.context === "starting" || choice.context === "multiclass") && (choice.context === "starting") !== starting));
 }
@@ -328,7 +348,9 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
   };
   if (starting) metadata.savingThrows?.forEach(value => addSave(value));
   if (option.kind === "class") (starting ? metadata.startingProficiencies : metadata.multiclassProficiencies)?.forEach(addProficiency);
-  metadata.proficiencies?.forEach(addProficiency);
+  // A background's custom part stands in for its standard one: the replaced lines are not offered.
+  const custom = backgroundCustomOf(option, build);
+  metadata.proficiencies?.filter(({ kind }) => !(kind === "skill" && custom?.skills) && !(kind === "tool" && custom?.tools)).forEach(addProficiency);
 
   for (const [mode, distance] of Object.entries(metadata.speeds ?? {})) {
     // A species sets the walking speed, also a slower one. Anything else only raises a speed.
@@ -349,7 +371,7 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
   const addIncrease = (ability: PcAbility, amount: number, mark: string, level?: number) => add("abilityIncrease", mark, `${ability.toUpperCase()} ${signed(amount)}`, {
     apply: { kind: "abilityIncrease", ability, amount, mark }, present: applied.includes(mark), unticked: "abilityIncrease", level,
   });
-  for (const ability of ABILITY_KEYS) {
+  for (const ability of custom?.abilities ? [] : ABILITY_KEYS) {
     const amount = (metadata.abilityIncreases ?? []).reduce((sum, increase) => abilityOf(increase.ability) === ability ? sum + increase.amount : sum, 0);
     if (amount !== 0) addIncrease(ability, amount, `fixed.${ability}`);
   }
@@ -358,6 +380,7 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
   const offered = new Set(option.choices.flatMap(choice => "options" in choice ? choice.options.map(target => target.id) : []));
   for (const reference of option.references) {
     if (reference.relation !== "progression" && reference.relation !== "feature" && reference.relation !== "grant") continue;
+    if (custom?.feat !== undefined && reference.option.kind === "feat") continue;
     const level = reference.level ?? (reference.relation === "grant" ? undefined : reference.option.level);
     if (reached(level) && !offered.has(reference.option.id)) addFeature(reference.option, level);
   }
@@ -707,4 +730,167 @@ export function detachRemovedClasses(previous: PcBuild | null, next: PcBuild, en
     }),
   };
   return withoutPoolLinks(settled, new Set([...removed, ...(classGone ? lostBuiltInPools(previous, next) : [])]));
+}
+
+// ─── A background's custom parts ──────────────────────────────────────────────
+
+/** The background an origin is again: the same Compendium entry, or the same typed name. */
+const sameBackground = (a: PcOrigin | undefined, b: PcOrigin | undefined) => a !== undefined && b !== undefined
+  && (a.catalogId !== undefined || b.catalogId !== undefined ? a.catalogId === b.catalogId : same(a.name, b.name));
+
+const clampScore = (score: number) => Math.min(30, Math.max(1, score));
+
+/**
+ * A feature with what only it owns: the spell sources it grants and manual pools nothing else refers to
+ * (the shared twin of the sheet's own removal, for a part the save takes away).
+ */
+function withoutFeature(build: PcBuild, id: PcFeatureId): PcBuild {
+  const feature = build.features.find(entry => entry.id === id);
+  if (!feature) return build;
+  const features = build.features.filter(entry => entry.id !== id);
+  const gone = new Set(build.spellSources.filter(source => source.featureId === id).map(source => source.id));
+  const spellSources = build.spellSources.filter(source => !gone.has(source.id));
+  const attacks = build.attacks
+    .filter(attack => attack.roll.kind !== "spell" || !gone.has(attack.roll.sourceId))
+    .map(attack => attack.featureId === id ? { ...attack, featureId: undefined } : attack);
+  const used = new Set<string>([...features.flatMap(entry => entry.poolIds ?? []),
+    ...spellSources.flatMap(source => source.spells.flatMap(spell => spell.freeUsePoolId ? [spell.freeUsePoolId] : []))]);
+  const owned = new Set<string>(feature.poolIds ?? []);
+  return { ...build, features, spellSources, attacks, pools: build.pools.filter(pool => !owned.has(pool.id) || used.has(pool.id)) };
+}
+
+const withSkill = (build: PcBuild, skill: PcSkill, held: boolean): PcBuild => {
+  const rank = build.skills[skill]?.rank;
+  if (held ? rank === "proficient" || rank === "expertise" : rank !== "proficient") return build;
+  return { ...build, skills: { ...build.skills, [skill]: { ...build.skills[skill], rank: held ? "proficient" : "none" } } };
+};
+const withoutTool = (build: PcBuild, tool: string): PcBuild => {
+  const at = build.training.tools.findIndex(known => same(known, tool));
+  return at < 0 ? build : { ...build, training: { ...build.training, tools: build.training.tools.filter((_, index) => index !== at) } };
+};
+const withTool = (build: PcBuild, tool: string): PcBuild =>
+  build.training.tools.some(known => same(known, tool)) ? build : { ...build, training: { ...build.training, tools: [...build.training.tools, tool] } };
+
+/** `choice.<key>.<value>` of one of these choices. */
+const markOf = (mark: string, keys: ReadonlySet<string>) => [...keys].some(key => mark.startsWith(`choice.${key}.`));
+
+/**
+ * The increase each of a background's standard ability marks stands for (`fixed.<ability>`, `choice.<key>.<ability>`),
+ * as the sheet reads them: a split gives its weights in the order the abilities were chosen.
+ */
+function standardIncreases(origin: PcOrigin, option: PcCatalogOptionDetail): { mark: string; ability: PcAbility; amount: number }[] {
+  const marks = origin.applied ?? [];
+  return marks.flatMap(mark => {
+    const fixed = /^fixed\.(\w+)$/.exec(mark);
+    if (fixed) {
+      const ability = abilityOf(fixed[1]);
+      const amount = (option.metadata.abilityIncreases ?? []).reduce((sum, entry) => abilityOf(entry.ability) === ability ? sum + entry.amount : sum, 0);
+      return ability ? [{ mark, ability, amount }] : [];
+    }
+    const picked = /^choice\.(.+)\.(\w+)$/.exec(mark);
+    const choice = picked ? option.choices.find(entry => entry.key === picked[1]) : undefined;
+    const ability = abilityOf(picked?.[2]);
+    if (!picked || !ability || !choice || (choice.kind !== "weightedAbility" && (choice.kind !== "ability" || isCastingAbilityChoice(choice)))) return [];
+    if (choice.kind !== "weightedAbility") return [{ mark, ability, amount: "amount" in choice ? choice.amount ?? 1 : 1 }];
+    const ofChoice = marks.filter(entry => entry.startsWith(`choice.${picked[1]}.`));
+    const weights = choice.distributions.find(distribution => distribution.length === ofChoice.length) ?? [];
+    return [{ mark, ability, amount: weights[ofChoice.indexOf(mark)] ?? 1 }];
+  });
+}
+
+/**
+ * A background's custom parts, applied once as the difference from the stored build (design: one rule for
+ * the save and its preview). Run by the server on every build save and by the client over its preview, both
+ * with the build as sent: the scores sent (or held) are those before this save's custom change.
+ *
+ * - The same background as stored: what its custom parts were comes off and what they are goes on, so a
+ *   part saved again adds nothing, one reset takes it off once, and one changed moves it.
+ * - A part turned on replaces the standard part it held, given the background's `option`: the increases its
+ *   marks stand for (marks dropped), its fixed skills and tools, its granted feat.
+ * - A new background (none stored, or another one): its custom parts go on. What a replaced background
+ *   added, custom parts included, is taken away by the caller that replaces it (`resolveChangePlan`,
+ *   `withoutPcBackgroundCustom`), as its standard parts are.
+ */
+export function applyPcBackgroundCustom(
+  stored: PcBuild | null, build: PcBuild, entity: PcAcquireEntity, option?: PcCatalogOptionDetail,
+): { build: PcBuild; entity: PcAcquireEntity } {
+  const now = build.background;
+  const again = sameBackground(stored?.background, now);
+  const was: PcOriginCustom = again ? stored?.background?.custom ?? {} : {};
+  const next: PcOriginCustom = now?.custom ?? {};
+  let result = build;
+  const delta = new Map<PcAbility, number>();
+  const bump = (ability: PcAbility, amount: number) => delta.set(ability, (delta.get(ability) ?? 0) + amount);
+  const standard = again && option?.id === now?.catalogId ? option : undefined;
+
+  if (JSON.stringify(was.abilities ?? []) !== JSON.stringify(next.abilities ?? [])) {
+    was.abilities?.forEach(({ ability, amount }) => bump(ability, -amount));
+    next.abilities?.forEach(({ ability, amount }) => bump(ability, amount));
+  }
+  if (now && standard && next.abilities && !was.abilities) {
+    const gone = standardIncreases(now, standard);
+    gone.forEach(({ ability, amount }) => bump(ability, -amount));
+    const marks = (now.applied ?? []).filter(mark => !gone.some(entry => entry.mark === mark));
+    const background: PcOrigin = { ...now, applied: marks };
+    if (marks.length === 0) delete background.applied;
+    result = { ...result, background };
+  }
+
+  if (standard && next.skills && !was.skills) {
+    for (const { kind, value } of standard.metadata.proficiencies ?? []) {
+      const skill = (Object.keys(PC_SKILL_ABILITIES) as PcSkill[]).find(key => same(key, value));
+      if (kind === "skill" && skill) result = withSkill(result, skill, false);
+    }
+  }
+  for (const skill of was.skills ?? []) if (!next.skills?.includes(skill)) result = withSkill(result, skill, false);
+  for (const skill of next.skills ?? []) result = withSkill(result, skill, true);
+
+  if (standard && next.tools && !was.tools) {
+    for (const { kind, label } of standard.metadata.proficiencies ?? []) if (kind === "tool") result = withoutTool(result, label);
+    const choices = standard.choices.filter(isPcToolChoice);
+    for (const choice of choices) {
+      if (choice.kind !== "proficiency") continue;
+      const held = choice.values.filter(value => result.training.tools.some(known => same(known, value.label))).slice(0, choice.count);
+      held.forEach(value => { result = withoutTool(result, value.label); });
+    }
+    const keys = new Set(choices.map(choice => choice.key));
+    const background = result.background;
+    if (background?.applied?.some(mark => markOf(mark, keys))) {
+      const marks = background.applied.filter(mark => !markOf(mark, keys));
+      const kept: PcOrigin = { ...background, applied: marks };
+      if (marks.length === 0) delete kept.applied;
+      result = { ...result, background: kept };
+    }
+  }
+  for (const tool of was.tools ?? []) if (!next.tools?.some(entry => same(entry, tool))) result = withoutTool(result, tool);
+  for (const tool of next.tools ?? []) result = withTool(result, tool);
+
+  if (standard && next.feat !== undefined && was.feat === undefined) {
+    const granted = standard.references.filter(reference => GIVEN.has(reference.relation) && reference.option.kind === "feat").map(reference => reference.option.id);
+    for (const id of granted) {
+      const copy = result.features.find(feature => feature.source.catalogId === id && feature.id !== next.feat && feature.classId === undefined);
+      if (copy) result = withoutFeature(result, copy.id);
+    }
+  }
+  if (was.feat !== undefined && was.feat !== next.feat) result = withoutFeature(result, was.feat);
+
+  if (delta.size === 0) return { build: result, entity };
+  const abilityScores = { ...entity.abilityScores };
+  delta.forEach((amount, ability) => { abilityScores[ability] = clampScore(abilityScores[ability] + amount); });
+  return { build: result, entity: { ...entity, abilityScores } };
+}
+
+/** What a background gives outright. */
+const GIVEN = new Set(["grant", "feature", "progression"]);
+
+/**
+ * The build and scores without the background's custom parts: what replacing the background (or linking a
+ * typed one to the Compendium) takes away besides its standard parts. The background itself stays.
+ */
+export function withoutPcBackgroundCustom(build: PcBuild, entity: PcAcquireEntity): { build: PcBuild; entity: PcAcquireEntity } {
+  const background = build.background;
+  if (!background?.custom) return { build, entity };
+  const kept: PcOrigin = { ...background };
+  delete kept.custom;
+  return applyPcBackgroundCustom(build, { ...build, background: kept }, entity);
 }

@@ -141,28 +141,47 @@
   }
 }
 
-/* The choices of a new or held origin that can leave the standard: name, state, then the two ways off. */
-.offRows {
+/* "Customize…" in the Background panel: the switches of a Compendium background, each with its hint. */
+.customize {
+  display: grid;
+  justify-items: start;
+  gap: var(--spacing-xs);
+  min-width: 0;
+}
+
+.switches {
   display: grid;
   gap: var(--spacing-xs);
-  margin: 0;
-  padding: 0;
-  list-style: none;
+  min-width: 0;
 }
 
-.offRow {
+.switch {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--spacing-xs) var(--spacing-sm);
+  align-items: flex-start;
+  gap: var(--spacing-sm);
+  min-height: var(--control-h-sm);
+  cursor: pointer;
 }
 
-.offName {
-  font-weight: var(--fw-semibold);
+.switch input {
+  flex: none;
+  margin: 0.2rem 0 0;
+  accent-color: var(--accent-color);
+}
+
+.switch input:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.switchText {
+  display: grid;
+  min-width: 0;
 }
 
 @media (pointer: coarse) {
-  .offRow button {
+  .customize button,
+  .switch {
     min-height: var(--control-h-lg);
   }
 }

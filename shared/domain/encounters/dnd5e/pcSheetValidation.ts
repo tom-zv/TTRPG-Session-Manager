@@ -1,6 +1,6 @@
 import type {
   PcAbility, PcAcquireRequest, PcAttack, PcBuild, PcBuildSave, PcCastingPayment, PcClass, PcCondition, PcFeatureChoice, PcFeatureChoiceSelection, PcFeature,
-  PcLevelRecord, PcModifierInput, PcCustomNote, PcPartyLevelGrant, PcOrigin, PcOriginScores, PcPoolDefinition, PcRecoveryRule, PcRest, PcSheetCommand, PcSheetCommandKind,
+  PcLevelRecord, PcModifierInput, PcCustomNote, PcPartyLevelGrant, PcOrigin, PcOriginCustom, PcOriginScores, PcPoolDefinition, PcRecoveryRule, PcRest, PcSheetCommand, PcSheetCommandKind,
   PcSpell, PcSpellSource,
 } from "shared/DTO/pcSheets/types.js";
 import type { PcCatalogResource, PcCatalogSpellcasting, PcPactSlots } from "shared/DTO/pcCatalog/types.js";
@@ -98,9 +98,14 @@ const rowId = matches(value => typeof value === "string" && value.length <= PC_L
   && value.length > 0 && !/[^A-Za-z0-9_-]/.test(value), "Expected a carried row ID.");
 
 const catalogId = integer(1, PC_LIMITS.revision);
+const skillName = choices(...Object.keys(PC_SKILL_ABILITIES));
 const origin = object<PcOrigin>({
   name: label, book: optional(shortText), page: optional(amount), catalogId: optional(catalogId),
   catalogRevision: optional(integer(0, PC_LIMITS.revision)), applied: optional(list(shortText)),
+  custom: optional(object<PcOriginCustom>({
+    abilities: optional(list(object<NonNullable<PcOriginCustom["abilities"]>[number]>({ ability, amount: choices(1, 2) }), 3)),
+    feat: optional(featureId), skills: optional(list(skillName, Object.keys(PC_SKILL_ABILITIES).length)), tools: optional(list(label)),
+  })),
 });
 
 const byLevel = (check: Check) => list(check, PC_LIMITS.level, 1);

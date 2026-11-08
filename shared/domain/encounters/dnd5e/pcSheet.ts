@@ -385,6 +385,16 @@ export function projectPcSheet(input: PcSheetInput): PcSheet {
 }
 
 /** Validate identities and mechanical references after structural decoding and catalog resolution. */
+/** Why a background's custom increases break the rule (+2/+1 or +1/+1/+1, each on a different ability), or undefined. None is blank, not wrong. */
+export function pcCustomIncreaseIssue(increases: readonly { ability: string; amount: number }[]): string | undefined {
+  // None placed yet: the part is chosen and left blank.
+  if (increases.length === 0) return undefined;
+  const amounts = increases.map(entry => entry.amount).sort((a, b) => b - a).join(",");
+  if (amounts !== "2,1" && amounts !== "1,1,1") return "The increases are +2 and +1, or +1 three times.";
+  if (new Set(increases.map(entry => entry.ability)).size !== increases.length) return "Each increase must go to a different ability.";
+  return undefined;
+}
+
 export function validatePcBuild(build: PcBuild): PcFieldIssue[] {
   const issues: PcFieldIssue[] = [];
   const issue = (field: string, message: string) => issues.push({ field, message });
@@ -410,6 +420,17 @@ export function validatePcBuild(build: PcBuild): PcFieldIssue[] {
   }
   if (build.levels?.some((record, index) => !classes.has(record.classId) || (index > 0 && record.level <= (build.levels?.[index - 1]?.level ?? 0)))) {
     issue("levels", "Level records must be sorted, one per level, and name a class of the build.");
+  }
+  const customOn = [...build.classes.flatMap(entry => [entry.origin, entry.subclass]), build.species,
+    ...build.features.map(feature => feature.source), ...build.spellSources.map(source => source.origin), ...build.pools.map(pool => pool.source)];
+  if (customOn.some(origin => origin?.custom !== undefined)) issue("custom", "Only a background takes custom parts.");
+  const custom = build.background?.custom;
+  const increaseIssue = custom?.abilities && pcCustomIncreaseIssue(custom.abilities);
+  if (increaseIssue) issue("background.custom.abilities", increaseIssue);
+  if (custom?.skills && new Set(custom.skills).size !== custom.skills.length) issue("background.custom.skills", "A skill is repeated.");
+  if (custom?.tools && new Set(custom.tools.map(tool => tool.trim().toLowerCase())).size !== custom.tools.length) issue("background.custom.tools", "A tool is repeated.");
+  if (custom?.feat !== undefined && !build.features.some(feature => feature.id === custom.feat && feature.category === "feat")) {
+    issue("background.custom.feat", "The background's feat is not one of the character's feats.");
   }
   if (build.customNotes && new Set(build.customNotes.map(note => note.decision)).size !== build.customNotes.length) {
     issue("customNotes", "Each decision has at most one note.");

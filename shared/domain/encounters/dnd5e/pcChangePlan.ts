@@ -3,7 +3,9 @@ import type { PcChange, PcChangeEntity, PcChangeInput, PcChangePlan, PcChangeRem
 import type {
   PcAbility, PcBuild, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcOrigin, PcPoolId, PcSkill, PcSpellId,
 } from "shared/DTO/pcSheets/types.js";
-import { detachRemovedClasses, isPcOriginKind, resolveAcquirePlan, sensePattern, withoutLostPoolLinks, withoutPoolLinks, type PcAcquireContext } from "./pcAcquire.js";
+import {
+  detachRemovedClasses, isPcOriginKind, resolveAcquirePlan, sensePattern, withoutLostPoolLinks, withoutPcBackgroundCustom, withoutPoolLinks, type PcAcquireContext,
+} from "./pcAcquire.js";
 import { pcTotalLevel } from "./pcLevels.js";
 import { calculatePcSheet, PC_SKILL_ABILITIES } from "./pcSheet.js";
 import { ABILITY_KEYS } from "./playerCharacter.js";
@@ -90,6 +92,7 @@ export function resolveChangePlan(
         delete next.lineage;
       }
       draft.build = next;
+      if (old && change.kind === "background") dropBackgroundCustom(draft, old);
       if (old) dropOrigin(draft, old, undefined, { training: true });
       break;
     }
@@ -264,6 +267,25 @@ function grantedCopies(draft: Draft, option: PcCatalogOptionDetail, scope: Scope
   // A class, species or background keeps no answers: each pick from a list became a feature.
   if (isPcOriginKind(option.kind)) offered.forEach(count);
   return copies;
+}
+
+/**
+ * A replaced background's custom parts go with it, all of them: the increases, the skills and tools (unlike
+ * standard ones, the build says these are the background's), and the feat that stood in for its own.
+ */
+function dropBackgroundCustom(draft: Draft, old: PcOrigin) {
+  const { custom } = old;
+  if (!custom) return;
+  const { entity } = draft.input;
+  const cleared = withoutPcBackgroundCustom(draft.input.build, { abilityScores: draft.scores, speeds: entity.speeds, ...(entity.senses ? { senses: entity.senses } : {}) });
+  draft.scores = { ...cleared.entity.abilityScores };
+  for (const { ability, amount } of custom.abilities ?? []) {
+    draft.increases.push({ what: "abilityIncrease", id: `custom.${ability}`, label: `${old.name}: ${ability.toUpperCase()} +${amount}` });
+  }
+  draft.build = { ...draft.build, skills: cleared.build.skills, training: cleared.build.training };
+  for (const label of [...custom.skills ?? [], ...custom.tools ?? []]) draft.lastRemoves.push({ what: "training", label: titleCase(label) });
+  const feat = custom.feat === undefined ? undefined : draft.input.build.features.find(feature => feature.id === custom.feat);
+  if (feat) dropOrHold(draft, feat);
 }
 
 /**

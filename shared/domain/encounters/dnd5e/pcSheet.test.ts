@@ -186,3 +186,29 @@ describe("PC sheet projection", () => {
     expect(sheet.calculated.attacks[0]).toMatchObject({ rollValue: 7, damageValues: [{ expression: "2d8", type: "cold" }] });
   });
 });
+
+describe("a background's custom parts (O6, O7)", () => {
+  const withCustom = (custom: NonNullable<PcBuild["background"]>["custom"], features: PcFeature[] = []): PcBuild =>
+    ({ ...initialPcBuild(entity), background: { name: "Lamplighter", custom }, features });
+  const fields = (build: PcBuild) => validatePcBuild(build).map(issue => issue.field);
+
+  test("increases are +2 and +1, or +1 three times, each on a different ability; none placed yet is blank, not wrong", () => {
+    expect(fields(withCustom({ abilities: [{ ability: "str", amount: 2 }, { ability: "dex", amount: 1 }] }))).toEqual([]);
+    expect(fields(withCustom({ abilities: [{ ability: "str", amount: 1 }, { ability: "dex", amount: 1 }, { ability: "con", amount: 1 }] }))).toEqual([]);
+    expect(fields(withCustom({ abilities: [] }))).toEqual([]);
+    for (const abilities of [
+      [{ ability: "str" as const, amount: 2 as const }],
+      [{ ability: "str" as const, amount: 2 as const }, { ability: "dex" as const, amount: 2 as const }],
+      [{ ability: "str" as const, amount: 2 as const }, { ability: "str" as const, amount: 1 as const }],
+    ]) expect(fields(withCustom({ abilities }))).toEqual(["background.custom.abilities"]);
+  });
+
+  test("a repeated skill or tool, a feat the build does not hold, or custom parts on a species are refused", () => {
+    expect(fields(withCustom({ skills: ["history", "history"] }))).toEqual(["background.custom.skills"]);
+    expect(fields(withCustom({ tools: ["Lute", " lute"] }))).toEqual(["background.custom.tools"]);
+    expect(fields(withCustom({ feat: "feature-gone" as PcFeature["id"] }))).toEqual(["background.custom.feat"]);
+    const alert: PcFeature = { id: "feature-alert" as PcFeature["id"], name: "Alert", source: { name: "Alert" }, category: "feat", choices: [], paragraphs: [] };
+    expect(fields(withCustom({ feat: alert.id }, [alert]))).toEqual([]);
+    expect(fields({ ...initialPcBuild(entity), species: { name: "Gnomeling", custom: { skills: ["history"] } } })).toEqual(["custom"]);
+  });
+});

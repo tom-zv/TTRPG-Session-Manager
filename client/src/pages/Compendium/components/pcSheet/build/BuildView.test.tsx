@@ -9,7 +9,7 @@ import type { LeaveGuard } from "../../../hooks/useCompendiumUrl.js";
 import { PcCatalogAdapterContext } from "../catalogAdapter.js";
 import { RUNE_IDS, runeguard, runeguardCatalog, runeguardTamsin, runeSight, runeWard, runicSurge } from "../testSupport/acquireFixtures.js";
 import { createFakeCatalog } from "../testSupport/catalogFixtures.js";
-import { boundNeris, gmContext, NERIS_IDS, reprojectSheet, withGrantedLevel } from "../testSupport/fixtures.js";
+import { boundNeris, gmContext, legacyPc, NERIS_IDS, reprojectSheet, withGrantedLevel } from "../testSupport/fixtures.js";
 import { deferred, renderSheet, saveLocally } from "../testSupport/renderSheet.js";
 import { BuildChip } from "./BuildChip.js";
 import { BuildView } from "./BuildView.js";
@@ -468,6 +468,44 @@ describe("Origin on the track", () => {
     expect(track.getByRole("button", { name: "Origin" })).toHaveAttribute("aria-current", "step");
     await user.click(track.getByRole("button", { name: "Level 4" }));
     expect(await screen.findByRole("form", { name: "Level 4" })).toBeVisible();
+  });
+
+  test("O3: a new character opens on Origin, marked not finished; its Confirm goes on to Level 1 with the class picker open", async () => {
+    const user = userEvent.setup();
+    const sheet = own(legacyPc);
+    expect([sheet.build.classes.length, sheet.build.background, sheet.build.species, sheet.build.originScores]).toEqual([0, undefined, undefined, undefined]);
+    const { recorder } = renderBuild({ sheet });
+    await user.click(screen.getByRole("button", { name: "Build" }));
+    const stop = within(await screen.findByRole("form", { name: "Origin" }));
+    const track = within(screen.getByRole("navigation", { name: "Build track" }));
+    expect(track.getByRole("button", { name: "Origin" })).toHaveAccessibleDescription("Not finished");
+
+    await user.click(stop.getByRole("button", { name: "Languages" }));
+    await user.type(stop.getByPlaceholderText("Add language…"), "Dwarvish{Enter}");
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    const level = within(await screen.findByRole("form", { name: "Level 1" }));
+    expect(await level.findByRole("region", { name: "Choose a class" })).toBeVisible();
+  });
+
+  test("a character with a class and a level to take opens on that level, as before", async () => {
+    const user = userEvent.setup();
+    renderBuild();
+    await user.click(screen.getByRole("button", { name: "Build" }));
+    expect(await screen.findByRole("form", { name: "Level 4" })).toBeVisible();
+  });
+
+  test("Origin is finished once it has a background, a species and scores; until then the track says so without a count", async () => {
+    const user = userEvent.setup();
+    const sheet = own(runeguardTamsin);
+    const done = reprojectSheet(sheet, { build: {
+      ...sheet.build, background: { name: "Lamplighter" }, species: { name: "Gnomeling" }, originScores: { method: "manual", base: sheet.entity.abilityScores },
+    } });
+    renderBuild({ sheet: reprojectSheet(sheet, { build: { ...done.build, originScores: undefined } }) });
+    await user.click(screen.getByRole("button", { name: "Build" }));
+    const origin = within(screen.getByRole("navigation", { name: "Build track" })).getByRole("button", { name: "Origin" });
+    await waitFor(() => expect(origin).toHaveAccessibleDescription(/Not finished/));
+    expect(origin).not.toHaveAccessibleDescription(/open/);
   });
 
   test("without a level to take, Build opens on Origin", async () => {
