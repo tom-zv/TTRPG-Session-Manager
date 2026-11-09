@@ -87,17 +87,16 @@ export function useCampaignParty(campaignId: number | null, options: { enabled?:
  */
 export function useCurrentEncounter(campaignId: number | null) {
   const userId = useAuth().currentUser?.id;
-  const queryClient = useQueryClient();
   return useQuery({
     queryKey: CAMPAIGN_KEYS.currentEncounter(userId ?? 0, campaignId ?? 0),
-    queryFn: async ({ signal }) => {
+    queryFn: async ({ signal, client }) => {
       try {
         return await getCurrentEncounter(campaignId!, signal);
       } catch (error) {
         // The campaign was archived or this player left its roster: read the campaign list again,
         // so the selection falls back as on the next load.
         if (error instanceof CampaignApiError && error.status === 404 && userId !== undefined) {
-          void queryClient.invalidateQueries({ queryKey: CAMPAIGN_KEYS.list(userId), exact: true });
+          void client.invalidateQueries({ queryKey: CAMPAIGN_KEYS.list(userId), exact: true });
         }
         throw error;
       }
