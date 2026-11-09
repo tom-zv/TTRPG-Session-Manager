@@ -209,6 +209,8 @@ describe("a background's custom parts (O6, O7)", () => {
     expect(fields(withCustom({ feat: "feature-gone" as PcFeature["id"] }))).toEqual(["background.custom.feat"]);
     const alert: PcFeature = { id: "feature-alert" as PcFeature["id"], name: "Alert", source: { name: "Alert" }, category: "feat", choices: [], paragraphs: [] };
     expect(fields(withCustom({ feat: alert.id }, [alert]))).toEqual([]);
+    // Deleting the custom feat elsewhere (the Features tab) is refused with where to change it (p4e-R4).
+    expect(validatePcBuild(withCustom({ feat: alert.id }))).toEqual([expect.objectContaining({ message: "Change this feat at Origin: Background › Customize." })]);
     expect(fields({ ...initialPcBuild(entity), species: { name: "Gnomeling", custom: { skills: ["history"] } } })).toEqual(["custom"]);
   });
 });

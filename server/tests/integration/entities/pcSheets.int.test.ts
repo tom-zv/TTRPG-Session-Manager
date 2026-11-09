@@ -913,6 +913,65 @@ describe("a background's custom parts (O5, O6, O7)", () => {
     expect(reset.build.background?.custom).toBeUndefined();
   });
 
+  test('p4e-R2: a Compendium background refuses a custom part that would replace its standard part with less', async () => {
+    const { owner, id, read, saveBuild } = await setup();
+    const acolyte = await acolyteOption();
+    const base = (await read()).build;
+    const build = { ...base, background: { name: 'Acolyte', catalogId: acolyte }, originScores: { method: 'manual', base: BASE } };
+    const refused = async (custom: unknown, path: string) => {
+      const response = await saveBuild(owner.token, { expectedRevision: 0, build: { ...build, background: { ...build.background, custom } } }).expect(400);
+      expect(response.body.details).toEqual(expect.arrayContaining([expect.objectContaining({ path })]));
+    };
+    await refused({ abilities: [] }, 'build.background.custom.abilities');
+    await refused({ skills: ['stealth'] }, 'build.background.custom.skills');
+    await refused({ skills: [] }, 'build.background.custom.skills');
+    expect(await sheetRow(id)).toBeNull();
+    // A whole part saves.
+    await saveBuild(owner.token, { expectedRevision: 0, build: { ...build, background: { ...build.background, custom: { skills: ['stealth', 'athletics'] } } } }).expect(200);
+  });
+
+  test("p4e-R3: Other proficiencies on a Criminal Rogue keeps the class's Thieves' Tools, and takes only what no other source gives", async () => {
+    const { owner, read, saveBuild, allowLevels } = await setup();
+    await allowLevels();
+    const thieves = { kind: 'tool', value: 'thieves', label: "Thieves' Tools" };
+    const rogue = await catalogOption('class', 'Rogue', { metadata: { startingProficiencies: [thieves] } });
+    const criminal = await catalogOption('background', 'Criminal', { metadata: { proficiencies: [{ kind: 'skill', value: 'stealth', label: 'Stealth' }, thieves] } });
+    const base = (await read()).build;
+    const held: PcBuild = {
+      ...base, startingClassId: WIZARD, classes: [{ id: WIZARD, origin: { name: 'Rogue', catalogId: rogue }, level: 1, hitDie: 8 }],
+      background: { name: 'Criminal', catalogId: criminal }, skills: { stealth: { rank: 'proficient' } }, training: { ...base.training, tools: ["Thieves' Tools"] },
+    };
+    const first = (await saveBuild(owner.token, { expectedRevision: 0, build: held }).expect(200)).body as PcSheet;
+    const custom = { skills: ['athletics' as const], tools: ["Navigator's Tools"] };
+    const swapped = (await saveBuild(owner.token, {
+      expectedRevision: 1, build: { ...first.build, background: { ...first.build.background!, custom } },
+    }).expect(200)).body as PcSheet;
+    expect(swapped.build.training.tools).toEqual(expect.arrayContaining(["Thieves' Tools", "Navigator's Tools"]));
+    expect(swapped.calculated.skills.stealth.rank).not.toBe('proficient');
+    expect(swapped.calculated.skills.athletics.rank).toBe('proficient');
+  });
+
+  test('p4e-R1: updating a customized background from the Compendium keeps its custom parts, and the scores count them once', async () => {
+    const { owner, read, saveBuild, command } = await setup();
+    const acolyte = await acolyteOption();
+    const base = (await read()).build;
+    const anyAbility = { abilities: [{ ability: 'str' as const, amount: 2 as const }, { ability: 'dex' as const, amount: 1 as const }], skills: ['stealth' as const, 'athletics' as const] };
+    const saved = (await saveBuild(owner.token, {
+      expectedRevision: 0, entity: { abilityScores: BASE },
+      build: { ...base, background: { name: 'Acolyte', catalogId: acolyte, custom: anyAbility }, originScores: { method: 'manual', base: BASE } },
+    }).expect(200)).body as PcSheet;
+    expect(saved.entity.abilityScores).toEqual({ ...BASE, str: BASE.str + 2, dex: BASE.dex + 1 });
+
+    const refreshed = (await command(owner.token, { kind: 'refreshOrigin', originRef: 'background', expected: { build: 1 } }).expect(200)).body as PcSheet;
+    expect(refreshed.build.background?.custom).toEqual(anyAbility);
+    expect(refreshed.entity.abilityScores).toEqual(saved.entity.abilityScores);
+    expect(refreshed.calculated.skills.stealth.rank).toBe('proficient');
+    // An unrelated save after the update counts nothing again.
+    const after = (await saveBuild(owner.token, { expectedRevision: 2, build: { ...refreshed.build, story: { notes: 'Bells.' } } }).expect(200)).body as PcSheet;
+    expect(after.entity.abilityScores).toEqual(saved.entity.abilityScores);
+    expect(after.build.background?.custom).toEqual(anyAbility);
+  });
+
   test('O7: a typed background with increases, a feat, two skills and a tool saves and reads back; linking it to the Compendium takes all four away', async () => {
     const { owner, read, saveBuild } = await setup();
     const alert = await catalogOption('feat', 'Alert', { families: ['O'] });

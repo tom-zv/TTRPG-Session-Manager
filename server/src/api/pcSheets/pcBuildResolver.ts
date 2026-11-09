@@ -9,8 +9,8 @@ import type { PcCatalogChoice, PcCatalogKind, PcCatalogOptionDetail } from "shar
 import { PC_LIMITS, pcCustomIncreaseIssue } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { buildSpellLookup, resolveSpell } from "shared/domain/dnd5e/spell.js";
 import {
-  applyAcquireLines, applyPcBackgroundCustom, isPcOriginKind, pcAcquireOwner,
-  pcCatalogOrigin as originOf, pcCatalogParagraphs as sectionParagraphs, resolveAcquirePlan, type PcAcquireContext,
+  applyAcquireLines, applyPcBackgroundCustom, isPcOriginKind, NO_OTHER_GRANTS, pcAcquireOwner, pcBackgroundCustomTakes, pcCustomPartIssue, pcOtherGrantIds,
+  pcOtherGrants, pcCatalogOrigin as originOf, pcCatalogParagraphs as sectionParagraphs, resolveAcquirePlan, type PcAcquireContext, type PcOtherGrants,
 } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { findAssignablePcOption } from "src/api/compendium/pcCatalog/pcCatalogOptionModel.js";
 import { fetchSpellById, fetchSpellRefIndex, type SpellWithTags } from "src/api/compendium/spells/spellModel.js";
@@ -202,10 +202,21 @@ export class BuildResolver {
     const wrong = custom?.abilities && pcCustomIncreaseIssue(custom.abilities);
     if (wrong) throw buildIssue("build.background.custom.abilities", wrong);
     if (custom?.feat !== undefined && !state.build.features.some(feature => feature.id === custom.feat && feature.category === "feat")) {
-      throw buildIssue("build.background.custom.feat", "The background's feat is not one of the character's feats.");
+      throw buildIssue("build.background.custom.feat", "Change this feat at Origin: Background › Customize.");
     }
     const option = background?.catalogId !== undefined && custom ? await this.option(background.catalogId) : null;
-    return applyPcBackgroundCustom(stored, state.build, state.entity, option ?? undefined);
+    const short = option && custom && pcCustomPartIssue(custom, stored?.background?.catalogId === option.id ? stored.background.custom : undefined, option);
+    if (short) throw buildIssue(`build.background.custom.${short.part}`, short.message);
+    // A skill or tool the build's other sources still give stays when a part goes (p4e-R3): they are read only then.
+    const others = pcBackgroundCustomTakes(stored, state.build) ? await this.otherGrants(state.build) : NO_OTHER_GRANTS;
+    return applyPcBackgroundCustom(stored, state.build, state.entity, option ?? undefined, others);
+  }
+
+  /** What the build's held sources other than its background give in skills and tools (`pcOtherGrants`). */
+  private async otherGrants(build: PcBuild): Promise<PcOtherGrants> {
+    const ids = pcOtherGrantIds(build);
+    const read = await Promise.all(ids.map(async id => [id, await this.option(id)] as const));
+    return pcOtherGrants(build, new Map(read.flatMap(([id, option]) => option ? [[id, option] as const] : [])));
   }
 
   /** One new or changed answer against the option's current choice definition. */

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import type { PcAcquireEntity, PcBuildSave, PcFeatureId, PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { PcAcquireEntity, PcBuildSave, PcFeature, PcFeatureId, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { applyAcquireLines, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
@@ -15,6 +15,7 @@ import { renderSheet, saveLocally, type RenderSheetOptions } from "../testSuppor
 import { openDecisions } from "./buildStatus.js";
 import { BuildChip } from "./BuildChip.js";
 import { BuildView } from "./BuildView.js";
+import { outsideFeatureId } from "./marks.js";
 
 beforeEach(() => {
   installLayoutApis();
@@ -699,6 +700,29 @@ describe("the way back from a species' feat choice answered outside its list (09
     })]);
     expect(standard.build.customNotes).toBeUndefined();
     // 09-R9: the standard answer replaces the outside one.
+    expect(standard.build.features.some(feature => feature.source.catalogId === GRAPPLER)).toBe(false);
+  });
+
+  test("p4e-R6: a background's feat choice answered outside its list before can be reset: one save holds the standard feat and drops the note and the outside feat", async () => {
+    const user = userEvent.setup();
+    const versed: PcCatalogOptionDetail = { ...versa, id: 85, kind: "background", name: "Versed", metadata: {} };
+    const noted = "origin:line:85:feature:choice.versatile";
+    const outside: PcFeature = { id: outsideFeatureId(noted), name: "Grappler", source: { name: "Grappler", catalogId: GRAPPLER }, category: "feat", choices: [], paragraphs: [] };
+    const sheet = reprojectSheet(runeguardTamsin, {
+      entity: { ...runeguardTamsin.entity, templateId: ++nextId },
+      build: {
+        ...runeguardTamsin.build, background: { name: "Versed", catalogId: 85, catalogRevision: 1 }, features: [...runeguardTamsin.build.features, outside],
+        customNotes: [{ decision: noted, kind: "outsideList", label: "Choose a feat: Grappler (outside the list)" }],
+      },
+    });
+    const { recorder } = renderBuild(sheet, [...runeguardCatalog(), versed, lucky, grappler]);
+    await user.click(await screen.findByRole("button", { name: /custom/ }));
+    const stop = await backToPath(user);
+    await user.click(await stop.findByRole("checkbox", { name: "Lucky" }));
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    const [standard] = recorder.saves;
+    expect(standard.build.customNotes).toBeUndefined();
     expect(standard.build.features.some(feature => feature.source.catalogId === GRAPPLER)).toBe(false);
   });
 

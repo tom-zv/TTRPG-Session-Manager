@@ -11,7 +11,7 @@ import { SheetHeaderBar } from "../PcSheetFrame.js";
 import { PcCommandScope, useCommand } from "../useCommand.js";
 import type { PcSheetLayout } from "../usePcSheetLayout.js";
 import { BuildLayoutContext, DetailsNav, ModeBar, StopEffectsContext, StopFootnoteContext, type StopEffect } from "./BuildShell.js";
-import { stopKey, type StopKey } from "./buildStatus.js";
+import { originDone, startsAtOrigin, stopKey, type StopKey } from "./buildStatus.js";
 import styles from "./BuildView.module.css";
 import { FinishedStop } from "./FinishedStop.js";
 import { LevelStop, openOnClassPicker } from "./LevelStop.js";
@@ -126,9 +126,8 @@ function BuildViewBody({ onClose, leaveGuard, onGuardedChange, onRetryChange, la
   }
   const valid = (stop: OpenStop | null): stop is OpenStop =>
     stop !== null && (stop === "level" ? nextLevel !== undefined : stopKeys.has(stop));
-  // A new character (no class, background, species or scores) starts on Origin; its Confirm goes on to Level 1 (O3).
-  const { background, species, originScores } = sheet.build;
-  const originFirst = !hasClass && background === undefined && species === undefined && originScores === undefined;
+  // A new character starts on Origin; its Confirm goes on to Level 1 (O3).
+  const originFirst = startsAtOrigin(sheet.build);
   const open: OpenStop = valid(chosen) ? chosen : originFirst ? "origin" : nextLevel !== undefined ? "level" : valid(landing) ? landing : "origin";
   const blocked = detailsDirty ? "Save or discard your changes under Details first."
     : !context.capabilities.editBuild ? "Reconnecting to the sheet…" : undefined;
@@ -286,7 +285,7 @@ function BuildViewBody({ onClose, leaveGuard, onGuardedChange, onRetryChange, la
                   offCounts={offCounts}
                   layout={layout}
                   open={showStop ? open : undefined}
-                  originDone={background !== undefined && species !== undefined && originScores !== undefined}
+                  originDone={originDone(sheet.build)}
                   locked={locked}
                   onOpen={next => {
                     if (stopPending) return;

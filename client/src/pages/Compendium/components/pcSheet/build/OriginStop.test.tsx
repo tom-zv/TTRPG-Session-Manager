@@ -454,6 +454,41 @@ describe("Customize… on a Compendium background (O6)", () => {
     expect(recorder.saves).toHaveLength(0);
   });
 
+  test("p4e-R2: a part switched on and left short is not saved: the background's own stay, and the row says what is missing", async () => {
+    const user = userEvent.setup();
+    const { stop, recorder } = renderOrigin();
+    await choose(user, stop, "Background", "Acolyte");
+    await customize(user, stop, "Other proficiencies");
+    await focusOn(user, stop, "Skill proficiencies");
+    await user.click(decision(stop, "Skill proficiencies").getByRole("button", { name: /^Athletics/ }));
+    expect(row(stop, "Skill proficiencies").getByText(/Choose 2 skills; until then the background's own stay/)).toBeVisible();
+    await customize(user, stop, "Another feat");
+    expect(row(stop, "Feat").getByText(/Choose a feat; until then the background's own stays/)).toBeVisible();
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    const [save] = recorder.saves;
+    expect(save.build.background?.custom).toBeUndefined();
+    const keys = save.acquire?.find(request => request.optionId === CATALOG_IDS.acolyte)?.keys ?? [];
+    expect(keys).toContain(`${CATALOG_IDS.acolyte}:skill:insight`);
+  });
+
+  test("p4e-R5: turning a stored part's switch off is Reset to standard in the same save: the custom part goes and the standard lines come back", async () => {
+    const user = userEvent.setup();
+    const base = fresh();
+    const sheet = reprojectSheet(base, { build: {
+      ...base.build, background: { name: "Acolyte", book: "XPHB", catalogId: CATALOG_IDS.acolyte, custom: { skills: ["athletics", "stealth"] } },
+      skills: { athletics: { rank: "proficient" }, stealth: { rank: "proficient" } },
+    } });
+    const { stop, recorder } = renderOrigin({ sheet });
+    await customize(user, stop, "Other proficiencies");
+    expect(stop.queryByRole("listitem", { name: "Skill proficiencies" })).toBeNull();
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    const [save] = recorder.saves;
+    expect(save.build.background?.custom).toBeUndefined();
+    expect(save.acquire).toEqual([{ optionId: CATALOG_IDS.acolyte, keys: expect.arrayContaining([`${CATALOG_IDS.acolyte}:skill:insight`, `${CATALOG_IDS.acolyte}:skill:religion`]) }]);
+  });
+
   test("Another feat: the picked feat is held with its own choices as rows, and the background's feat is not acquired", async () => {
     const user = userEvent.setup();
     const { stop, recorder } = renderOrigin();

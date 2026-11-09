@@ -46,7 +46,7 @@ export interface PcOrigin {
  * The save applies each once, as the difference from the stored background (`applyPcBackgroundCustom`).
  */
 export interface PcOriginCustom {
-  /** The increases, +2/+1 or +1/+1/+1 on different abilities. A present empty part is chosen and not answered yet. */
+  /** The increases, +2/+1 or +1/+1/+1 on different abilities. A Compendium background's part is saved only when placed; an empty one counts as none placed. */
   abilities?: { ability: PcAbility; amount: 1 | 2 }[];
   /** The held feature (a feat) that stands in for the granted Origin feat. */
   feat?: PcFeatureId;

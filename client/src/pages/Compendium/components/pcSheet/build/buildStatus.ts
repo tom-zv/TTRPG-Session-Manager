@@ -529,4 +529,15 @@ export function openDecisions(build: PcBuild, entity: DnD5eEntityDetails, catalo
 }
 
 /** The open decisions of one stop, in the order they were found. */
+/** A new character, with no class, background, species or origin scores, starts at Origin (O3): Build opens there, and the sheet's chip says so. */
+export const startsAtOrigin = (build: PcBuild) =>
+  build.classes.length === 0 && build.background === undefined && build.species === undefined && build.originScores === undefined;
+
+/**
+ * Origin reads done once it holds a background, a species and scores: chosen at Origin, or a character from
+ * before origin scores existed, whose scores came with its class levels (p4e-R7).
+ */
+export const originDone = (build: PcBuild) =>
+  build.background !== undefined && build.species !== undefined && (build.originScores !== undefined || build.classes.length > 0);
+
 export const decisionsOn = (status: Pick<BuildStatus, "decisions">, stop: StopKey) => status.decisions.filter(decision => decision.stop === stop);

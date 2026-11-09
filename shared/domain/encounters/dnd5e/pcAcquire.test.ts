@@ -3,7 +3,7 @@ import type { PcCatalogMetadata, PcCatalogOptionDetail, PcCatalogReference } fro
 import type { PcBuild, PcClass, PcClassId, PcFeature, PcFeatureId, PcManualPoolId, PcSpellId, PcSpellSource, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
 import {
-  applyAcquireLines, applyPcBackgroundCustom, detachRemovedClasses, pcAcquireChoices, refreshPcOrigin, resolveAcquirePlan, withoutPcBackgroundCustom, type PcAcquireContext,
+  applyAcquireLines, applyPcBackgroundCustom, detachRemovedClasses, pcAcquireChoices, pcOtherGrants, refreshPcOrigin, resolveAcquirePlan, withoutPcBackgroundCustom, type PcAcquireContext,
 } from "./pcAcquire.js";
 import { calculatePcSheet, initialPcBuild, initialPcPlayState, validatePcBuild } from "./pcSheet.js";
 
@@ -407,6 +407,19 @@ describe("a background's custom parts (O6, O7)", () => {
     expect(pcAcquireChoices(sage, { build: held(), characterLevel: 3 }).map(choice => choice.key)).toContain("abilities");
   });
 
+  test("a Compendium update keeps the background's custom parts, so the plan still leaves the replaced parts out (p4e-R1)", () => {
+    const custom = { abilities: [{ ability: "str" as const, amount: 2 as const }, { ability: "dex" as const, amount: 1 as const }], feat: feat.id, skills: ["stealth" as const, "athletics" as const], tools: ["Thieves' Tools"] };
+    const build: PcBuild = { ...held({ custom }), features: [feat] };
+    const refreshed = refreshPcOrigin(build, "background", { ...sage, revision: 2 })!;
+    expect(refreshed.background).toEqual({ name: "Sage", book: sage.source, catalogId: 40, catalogRevision: 2, custom });
+    const input = { build: refreshed, entity, characterLevel: 3 };
+    const kinds = resolveAcquirePlan(sage, input).lines.map(line => line.kind);
+    expect(kinds).not.toEqual(expect.arrayContaining(["abilityIncrease"]));
+    expect(kinds).not.toEqual(expect.arrayContaining(["skill"]));
+    expect(resolveAcquirePlan(sage, input).lines.some(line => line.label.includes("Magic Initiate"))).toBe(false);
+    expect(pcAcquireChoices(sage, input).map(choice => choice.key)).not.toContain("abilities");
+  });
+
   test("Any ability on a held background takes its standard increases and their marks off, and adds the custom ones once", () => {
     const stored = held({ applied: ["choice.abilities.int", "choice.abilities.wis"] });
     const scores = { ...BASE, int: BASE.int + 2, wis: BASE.wis + 1 };
@@ -443,6 +456,42 @@ describe("a background's custom parts (O6, O7)", () => {
     const other: PcFeature = { ...feat, id: "feature-lucky" as PcFeatureId, name: "Lucky" };
     const swapped = applyPcBackgroundCustom(build, { ...held({ custom: { feat: other.id } }), features: [...build.features, other] }, entity, sage);
     expect(swapped.build.features.map(entry => entry.name)).toEqual(["Lucky"]);
+  });
+
+  test("p4e-R3: a part that goes leaves what another held source gives: a class's fixed tool, a feat's pick, a class choice that needs it", () => {
+    const thieves = { kind: "tool" as const, value: "thieves", label: "Thieves' Tools" };
+    const rogue = option(10, "class", "Rogue", {
+      metadata: { startingProficiencies: [thieves] },
+      choices: [{ kind: "skill", key: "skills", label: "Skills", count: 2, values: [{ value: "stealth", label: "Stealth" }, { value: "acrobatics", label: "Acrobatics" }, { value: "deception", label: "Deception" }] }],
+    });
+    const criminal = option(42, "background", "Criminal", { metadata: { proficiencies: [{ kind: "skill", value: "stealth", label: "Stealth" }, { kind: "skill", value: "perception", label: "Perception" }, thieves] } });
+    const skilled = option(51, "feat", "Skilled", { choices: [{ kind: "skill", key: "pick", label: "Skill", count: 1, values: [] }] });
+    const pick: PcFeature = { ...feat, id: "feature-skilled" as PcFeatureId, name: "Skilled", source: { name: "Skilled", catalogId: 51 }, choices: [{ key: "pick", selections: [{ key: "history", label: "History" }] }] };
+    // Rogue's two picks were Stealth and Acrobatics; Criminal gave Perception (and Stealth again); the feat gave History.
+    const stored: PcBuild = {
+      ...withClass(classOf({ level: 1 }), { startingClassId: ID, background: { name: "Criminal", catalogId: 42 } }), features: [pick],
+      skills: { stealth: { rank: "proficient" }, acrobatics: { rank: "proficient" }, perception: { rank: "proficient" }, history: { rank: "proficient" } },
+      training: { ...withClass().training, tools: ["Thieves' Tools"] },
+    };
+    const others = pcOtherGrants(stored, new Map([[10, rogue], [51, skilled]]));
+    const next: PcBuild = { ...stored, background: { ...stored.background!, custom: { skills: ["athletics", "history"], tools: ["Navigator's Tools"] } } };
+    const { build } = applyPcBackgroundCustom(stored, next, entity, criminal, others);
+    const proficient = Object.entries(build.skills).filter(([, value]) => value?.rank === "proficient").map(([skill]) => skill).sort();
+    // Stealth stays for the Rogue's choice (only Acrobatics is left of its list); Perception goes; History stays for the feat.
+    expect(proficient).toEqual(["acrobatics", "athletics", "history", "stealth"]);
+    expect(build.training.tools).toEqual(["Thieves' Tools", "Navigator's Tools"]);
+    // Taking the custom part away again leaves History, which the feat gives.
+    const reset = applyPcBackgroundCustom(build, { ...build, background: { name: "Criminal", catalogId: 42 } }, entity, criminal, pcOtherGrants(build, new Map([[10, rogue], [51, skilled]])));
+    expect(reset.build.skills.history?.rank).toBe("proficient");
+    expect(reset.build.skills.athletics?.rank).toBe("none");
+    expect(reset.build.training.tools).toEqual(["Thieves' Tools"]);
+  });
+
+  test("p4e-R4: a later save of the same custom parts does not bring back a skill or tool the player took away", () => {
+    const stored: PcBuild = { ...held({ custom: { skills: ["stealth", "athletics"], tools: ["Thieves' Tools"] } }), skills: { athletics: { rank: "proficient" } } };
+    const { build } = applyPcBackgroundCustom(stored, stored, entity, sage);
+    expect(build.skills.stealth?.rank ?? "none").toBe("none");
+    expect(build.training.tools).toEqual([]);
   });
 
   test("a typed background's parts go when they are taken away, and the scores lose exactly its increases", () => {

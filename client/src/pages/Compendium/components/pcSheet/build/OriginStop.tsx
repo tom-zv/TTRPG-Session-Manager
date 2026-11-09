@@ -1,7 +1,7 @@
 import { useContext, useEffect, useId, useMemo, useState } from "react";
 import type { PcCatalogChoice } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild, PcBuildSave, PcFeature, PcFeatureId, PcCustomNote, PcOrigin, PcSheet } from "shared/DTO/pcSheets/types.js";
-import { applyPcBackgroundCustom, PC_KIND_CATEGORY } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { applyPcBackgroundCustom, PC_KIND_CATEGORY, pcBackgroundGrantCounts, pcReplacedByCustom } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
@@ -19,12 +19,14 @@ import { addFeature, catalogOrigin, catalogParagraphs, newLocalId, removeFeature
 import { PcOptionPicker } from "../features/PcOptionPicker.js";
 import { useAcquirePreview } from "../features/useAcquirePreview.js";
 import { useCommand } from "../useCommand.js";
-import { customDecisions, customDraftOf, customOf, CustomizeSwitches, grantCounts, partsOf, type CustomDraft } from "./BackgroundCustom.js";
+import {
+  customDecisions, customDraftOf, customOf, CustomizeSwitches, draftHas, heldBesides, partsOf, switchedOn, useOtherGrants, useStandardParts, type CustomDraft,
+} from "./BackgroundCustom.js";
 import { blankHint } from "./blankHint.js";
 import { BuildLayoutContext, StopShell, useDecisionFocus, useStopEffects, type DecisionState, type StopDecision } from "./BuildShell.js";
 import type { OpenDecision } from "./buildStatus.js";
 import { choiceDecisions } from "./choiceDecisions.js";
-import { outsideFeatureId, withCustomParts, withNotes, withStandardAnswers } from "./marks.js";
+import { hasCustomPart, outsideFeatureId, withCustomParts, withNotes, withStandardAnswers } from "./marks.js";
 import { ScoresDecision } from "./ScoresDecision.js";
 import { finalScores, heldIncreases, placedScores, readScores, scoreModifier, scoresIssue, type Scores, type ScoresDraft } from "./scores.js";
 import { stopSummary } from "./StopSummary.js";
@@ -161,7 +163,8 @@ export function OriginStop({ blocked, open = [], onPendingChange, reopened, onSe
   // The background's custom parts: stored, or as switched and answered here.
   const storedCustom = useMemo(() => customDraftOf(previous.background?.custom, previous), [previous]);
   const customDraft = state.custom ?? (previous.background ? storedCustom : {});
-  const { custom, problem: customProblem } = background ? customOf(customDraft, typedBackground, grantCounts(backgroundOption)) : {};
+  const { custom, problem: customProblem } = background
+    ? customOf(customDraft, typedBackground, pcBackgroundGrantCounts(backgroundOption), previous.background?.custom) : {};
   const customChanged = background !== undefined && !sameJson(background.custom, custom);
   const backgroundOut = background && (customChanged || newBackground) ? withCustomParts(background, custom) : undefined;
 
@@ -206,10 +209,21 @@ export function OriginStop({ blocked, open = [], onPendingChange, reopened, onSe
     ? { ...state.answers, ticks: { ...Object.fromEntries(originIncreases.map(id => [id, true])), ...state.answers.ticks } }
     : state.answers, [increasesMeant, originIncreases, state.answers]);
   // The preview runs over the build as the save leaves it once the custom parts are applied, as the server applies them.
-  const prepared = applyPcBackgroundCustom(previous, withOutside, { ...sheet.entity, abilityScores: before }, backgroundOption);
+  const { others } = useOtherGrants(previous);
+  const prepared = applyPcBackgroundCustom(previous, withOutside, { ...sheet.entity, abilityScores: before }, backgroundOption, others);
   const { preview, refresh } = useAcquirePreview(
     catalog, { build: prepared.build, entity: { ...sheet.entity, abilityScores: prepared.entity.abilityScores }, previous }, items, answers,
   );
+  // A stored part whose switch is turned off here is Reset to standard, in this same save (p4e-R5): its standard lines come back.
+  const resetParts = (["abilities", "feat", "proficiencies"] as const).filter(part => hasCustomPart(previous.background?.custom, part) && !draftHas(customDraft, part));
+  const standard = useStandardParts(
+    { build: prepared.build, entity: { ...sheet.entity, abilityScores: prepared.entity.abilityScores } }, previous.background?.catalogId, resetParts,
+  );
+  // A line the stop's own plan already sends is not sent twice.
+  const sent = new Set(preview.requests.flatMap(request => request.keys));
+  const standardKeys = standard.request?.keys.filter(key => !sent.has(key)) ?? [];
+  const requests = standard.request && standardKeys.length > 0 ? [...preview.requests, { ...standard.request, keys: standardKeys }] : preview.requests;
+  const loading = preview.loading || standard.loading;
   const newOrigins = [newBackground?.catalogId, newSpecies?.catalogId].filter(id => id !== undefined);
   const foundIncreases = preview.nodes
     .filter(node => node.depth === 0 && newOrigins.includes(node.option.id))
@@ -237,9 +251,11 @@ export function OriginStop({ blocked, open = [], onPendingChange, reopened, onSe
   const isHeld = (node: AcquireNode) => node.depth === 0 && heldOpen.some(entry => entry.optionId === node.option.id);
   const choiceOf = new Map<string, { node: AcquireNode; choice: PcCatalogChoice }>(
     preview.nodes.flatMap(node => [...node.choices, ...node.earlierChoices].map(choice => [`${node.id}:${choice.key}`, { node, choice }] as const)));
-  // A species' feat choice can be answered with a feat from outside its list (its decision names the choice's line).
-  const outsideDecision = (node: AcquireNode, choice: PcCatalogChoice) =>
-    node.option.kind === "species" && choice.kind === "feat" && node.depth === 0 ? `origin:line:${node.option.id}:feature:choice.${choice.key}` : undefined;
+  // A species' or background's feat choice can hold an answer from outside its list (its decision names the choice's line).
+  // Only a species' offers a new one; a background's stored one can still be reset with a standard answer (p4e-R6).
+  const noteDecision = (node: AcquireNode, choice: PcCatalogChoice) => (node.option.kind === "species" || node.option.kind === "background")
+    && choice.kind === "feat" && node.depth === 0 ? `origin:line:${node.option.id}:feature:choice.${choice.key}` : undefined;
+  const outsideDecision = (node: AcquireNode, choice: PcCatalogChoice) => node.option.kind === "species" ? noteDecision(node, choice) : undefined;
   const notes: PcCustomNote[] = [...choiceOf.values()].flatMap(({ node, choice }): PcCustomNote[] => {
     const decision = outsideDecision(node, choice);
     const outside = decision ? state.outside?.[decision] : undefined;
@@ -247,7 +263,7 @@ export function OriginStop({ blocked, open = [], onPendingChange, reopened, onSe
   });
   // A reopened decision answered with a standard answer here loses its note, and its outside feature, in the same save.
   const answeredReopened = new Set([...choiceOf.values()].flatMap(({ node, choice }) => {
-    const decision = outsideDecision(node, choice);
+    const decision = noteDecision(node, choice);
     return decision && reopened?.has(decision) && given(node.drafts[choice.key]) ? [decision] : [];
   }));
   // A typed answer kept from before the choice was a real one ("Typed earlier: lute") goes once the real choice is answered (R1).
@@ -267,7 +283,7 @@ export function OriginStop({ blocked, open = [], onPendingChange, reopened, onSe
       ...(previous.customNotes ?? []).filter(note => !notes.some(added => added.decision === note.decision)), ...notes,
     ])
     : withTypedAnswers(withOutside, preview), answeredReopened));
-  const changed = Boolean(newBackground || newSpecies || newLineage) || languagesChanged || scoresTouched || preview.requests.length > 0
+  const changed = Boolean(newBackground || newSpecies || newLineage) || languagesChanged || scoresTouched || requests.length > 0
     || customChanged || !sameJson(typedAnswers, withOutside) || notes.length > 0;
   useStopEffects([
     { label: "Level", now: String(level) },
@@ -275,7 +291,7 @@ export function OriginStop({ blocked, open = [], onPendingChange, reopened, onSe
   ]);
 
   const submit = async () => {
-    if (!changed || preview.loading || command.locked || blocked || scoresWaiting) return;
+    if (!changed || loading || command.locked || blocked || scoresWaiting) return;
     const scoresProblem = scoresTouched ? scoresIssue(draft) : undefined;
     const problems = [
       ...(preview.invalid ? ["Finish or clear the half-answered choices."] : []),
@@ -291,7 +307,7 @@ export function OriginStop({ blocked, open = [], onPendingChange, reopened, onSe
       expectedRevision: sheet.revisions.build,
       build: typedAnswers,
       ...(Object.keys(entity).length > 0 ? { entity } : {}),
-      ...(preview.requests.length > 0 ? { acquire: preview.requests } : {}),
+      ...(requests.length > 0 ? { acquire: requests } : {}),
     };
     const decoded = validatePcBuildSave(change);
     const invalid = decoded.ok ? validatePcBuild(change.build).map(issue => issue.message) : decoded.issues.map(issue => issue.message);
@@ -318,7 +334,9 @@ export function OriginStop({ blocked, open = [], onPendingChange, reopened, onSe
     const part: AcquirePreview = { ...preview, nodes: nodesOf(preview, id) };
     return choiceDecisions({
       preview: part, answers: state.answers, onAnswers: answers => update({ answers }), scores: before, disabled: command.locked,
-      keep: (choice, node, earlier) => isHeld(node) ? asks(node.option.id, choice.key) : !earlier,
+      // A background's choice its switched-on part stands in for is not asked, even before that part is complete.
+      keep: (choice, node, earlier) => !(standsIn(node) && pcReplacedByCustom(choice, drafted))
+        && (isHeld(node) ? asks(node.option.id, choice.key) : !earlier),
     }).map(row => {
       const found = choiceOf.get(row.key);
       if (!found) return row;
@@ -352,6 +370,9 @@ export function OriginStop({ blocked, open = [], onPendingChange, reopened, onSe
       };
     });
   };
+  /** The background's switched-on parts, and whether a node is that background (its standard parts are theirs). */
+  const drafted = switchedOn(customDraft);
+  const standsIn = (node: AcquireNode) => node.depth === 0 && node.option.kind === "background" && node.option.id === background?.catalogId;
   /** A held origin's line it gives outright but the build lacks: a row with its tick (08-R2). */
   const lineRows = (kind: "background" | "species"): StopDecision[] => heldOpen.filter(entry => entry.kind === kind).flatMap(({ origin, optionId, lines }) => {
     const node = preview.nodes.find(candidate => candidate.id === String(optionId));
@@ -421,7 +442,7 @@ export function OriginStop({ blocked, open = [], onPendingChange, reopened, onSe
   const backgroundId = background?.catalogId === undefined ? undefined : String(background.catalogId);
   const speciesId = species?.catalogId === undefined ? undefined : String(species.catalogId);
   const customRows = background ? customDecisions({
-    draft: customDraft, onChange: next => update({ custom: next }), option: backgroundOption, scores: before, typed: typedBackground,
+    draft: customDraft, onChange: next => update({ custom: next }), option: backgroundOption, scores: before, typed: typedBackground, held: heldBesides(previous, backgroundOption),
     newFeatId: () => newLocalId("feature") as PcFeatureId, disabled: command.locked,
   }) : [];
   // The custom feat's own choices follow its row.
@@ -573,7 +594,7 @@ export function OriginStop({ blocked, open = [], onPendingChange, reopened, onSe
           <Button
             type="submit"
             variant="primary"
-            disabled={!changed || command.locked || preview.loading || scoresWaiting || blocked !== undefined}
+            disabled={!changed || command.locked || loading || scoresWaiting || blocked !== undefined}
             loading={command.pending}
             aria-describedby={blocked ? blockedId : undefined}
           >

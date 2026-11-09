@@ -1,15 +1,18 @@
-import { useId, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import type { PcAbility, PcBuild, PcFeature, PcFeatureId, PcOriginCustom, PcSkill } from "shared/DTO/pcSheets/types.js";
-import { isPcToolChoice } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import type { PcAbility, PcAcquireLine, PcAcquireRequest, PcBuild, PcFeature, PcFeatureId, PcOriginCustom, PcSkill } from "shared/DTO/pcSheets/types.js";
+import { isPcToolChoice, pcBackgroundGrantCounts, pcOtherGrantIds, pcOtherGrants, type PcOtherGrants } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { PC_SKILL_ABILITIES } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { ABILITY_KEYS } from "shared/domain/encounters/dnd5e/playerCharacter.js";
 import { Button } from "src/components/Button/Button.js";
+import { usePcCatalogAdapter, type PcCatalogDetails } from "../catalogAdapter.js";
+import { NO_ANSWERS } from "../features/acquireDraft.js";
 import { AbilityChooser } from "../features/choosers/AbilityChooser.js";
 import { ChipChooser, skillAbility, type Chip } from "../features/choosers/ChipChooser.js";
 import type { ChoiceDraft, Pick } from "../features/choosers/draft.js";
 import { OptionChooser } from "../features/choosers/OptionChooser.js";
 import type { FamilyChoice } from "../features/choosers/fits.js";
+import { useAcquirePreview, type AcquirePreviewBase } from "../features/useAcquirePreview.js";
 import type { StopDecision } from "./BuildShell.js";
 import { describeAnswer } from "./choiceDecisions.js";
 import type { BackgroundPart } from "./marks.js";
@@ -55,6 +58,44 @@ export type CustomDraft = {
   tools?: string[];
 };
 
+const noDetails = (): PcCatalogDetails => ({ options: new Map(), failed: new Set(), loading: false, refresh: () => {} });
+
+/**
+ * What the build's sources other than its background give in skills and tools, read from their options: a
+ * background's part that goes leaves those (p4e-R3). The server reads the same before it saves.
+ */
+export function useOtherGrants(build: PcBuild): { others: PcOtherGrants; loading: boolean } {
+  const catalog = usePcCatalogAdapter();
+  const details = (catalog?.useDetails ?? noDetails)(pcOtherGrantIds(build));
+  const others = useMemo(() => pcOtherGrants(build, details.options), [build, details.options]);
+  return { others, loading: details.loading };
+}
+
+/** The plan lines of a background's standard part. */
+const PART_LINES: Record<BackgroundPart, (line: PcAcquireLine) => boolean> = {
+  abilities: () => false,
+  feat: line => line.apply?.kind === "feature" && line.apply.optionKind === "feat",
+  proficiencies: line => line.apply?.kind === "skill" || (line.apply?.kind === "training" && line.apply.list === "tools"),
+};
+
+/**
+ * Reset to standard for parts of a Compendium background (O6, p4e-R5): the standard lines those parts held
+ * back, read from the background's plan over `base`, the build as the save leaves it once the parts are
+ * gone (`applyPcBackgroundCustom`). The granted feat and the fixed skills and tools are acquired again in
+ * the same save; the increases and any standard choice are open again at Origin. Custom choices' Reset to
+ * standard and a switch turned off at Origin both save this.
+ */
+export function useStandardParts(base: AcquirePreviewBase, optionId: number | undefined, parts: readonly BackgroundPart[]) {
+  const catalog = usePcCatalogAdapter();
+  const items = optionId === undefined || parts.length === 0 ? [] : [{ optionId }];
+  const { preview } = useAcquirePreview(catalog, base, items, NO_ANSWERS);
+  const lines = items.length === 0 ? [] : preview.nodes.find(node => node.depth === 0)?.lines
+    .filter(view => view.state === "add" && parts.some(part => PART_LINES[part](view.line))) ?? [];
+  const keys = lines.filter(view => view.ticked).map(view => view.line.key);
+  const request: PcAcquireRequest | undefined = optionId !== undefined && keys.length > 0 ? { optionId, keys } : undefined;
+  return { lines, request, loading: items.length > 0 && preview.loading };
+}
+
 /** The draft of stored custom parts. */
 export function customDraftOf(custom: PcOriginCustom | undefined, build: PcBuild): CustomDraft {
   const draft: CustomDraft = {};
@@ -75,29 +116,82 @@ export function customDraftOf(custom: PcOriginCustom | undefined, build: PcBuild
   return draft;
 }
 
-/** The parts to store, and what keeps them from being saved (an increase placed without the other, a feat switched on and not chosen). */
-export function customOf(draft: CustomDraft, typed: boolean, counts = grantCounts(undefined)): { custom?: PcOriginCustom; problem?: string } {
+/** The increases placed in a draft, and how many its distribution asks. */
+function placedIncreases(abilities: ChoiceDraft): { placed: NonNullable<PcOriginCustom["abilities"]>; wanted: number } {
+  const weights = ANY_ABILITY.distributions[abilities.distribution ?? 0] ?? [];
+  const placed = weights.flatMap((amount, index) => {
+    const ability = ABILITY_KEYS.find(key => key === abilities.weighted?.[index]);
+    return ability ? [{ ability, amount: amount === 2 ? 2 as const : 1 as const }] : [];
+  });
+  return { placed, wanted: weights.length };
+}
+
+/**
+ * What a Compendium background's switched-on part still lacks, by part, in words for its row; a complete part
+ * is absent. Such a part is not saved: the standard part stays as it was until it is complete (p4e-R2).
+ */
+export function missingParts(draft: CustomDraft, counts: { skills: number; tools: number }): Partial<Record<BackgroundPart, string>> {
+  const missing: Partial<Record<BackgroundPart, string>> = {};
+  const stays = "until then the background's own stay";
+  if (draft.abilities && placedIncreases(draft.abilities).placed.length < placedIncreases(draft.abilities).wanted) {
+    missing.abilities = `Place the increases; ${stays}`;
+  }
+  if (draft.feat === null) missing.feat = "Choose a feat; until then the background's own stays";
+  if (draft.skills !== undefined || draft.tools !== undefined) {
+    const lacks = [
+      ...(counts.skills > (draft.skills?.length ?? 0) ? [`${counts.skills} ${counts.skills === 1 ? "skill" : "skills"}`] : []),
+      ...(counts.tools > (draft.tools?.length ?? 0) ? [`${counts.tools} ${counts.tools === 1 ? "tool" : "tools"}`] : []),
+    ];
+    if (lacks.length > 0) missing.proficiencies = `Choose ${lacks.join(" and ")}; ${stays}`;
+  }
+  return missing;
+}
+
+/**
+ * The parts to store, and what keeps them from being saved (an increase placed without the others). For a
+ * Compendium background a part switched on but not complete keeps its stored state (`stored`): a blank part
+ * is open, and the standard part it would replace is never taken away by it (p4e-R2). A typed background's
+ * parts are its own, saved as far as they are answered.
+ */
+export function customOf(
+  draft: CustomDraft, typed: boolean, counts = pcBackgroundGrantCounts(undefined), stored?: PcOriginCustom,
+): { custom?: PcOriginCustom; problem?: string } {
   const custom: PcOriginCustom = {};
   const problems: string[] = [];
+  const missing = typed ? {} : missingParts(draft, counts);
+  const keep = (key: keyof PcOriginCustom) => {
+    if (stored?.[key] !== undefined) Object.assign(custom, { [key]: stored[key] });
+  };
   if (draft.abilities) {
-    const weights = ANY_ABILITY.distributions[draft.abilities.distribution ?? 0] ?? [];
-    const placed = weights.flatMap((amount, index) => {
-      const ability = ABILITY_KEYS.find(key => key === draft.abilities?.weighted?.[index]);
-      return ability ? [{ ability, amount: amount === 2 ? 2 as const : 1 as const }] : [];
-    });
-    // Half placed, the part stays (empty) so the background's own increases do not come back; Confirm waits.
-    if (placed.length > 0 && placed.length < weights.length) {
-      problems.push("Place every ability score increase, or clear them.");
-      custom.abilities = [];
-    } else if (placed.length > 0 || !typed) custom.abilities = placed;
+    const { placed, wanted } = placedIncreases(draft.abilities);
+    if (placed.length > 0 && placed.length < wanted) problems.push("Place every ability score increase, or clear them.");
+    if (missing.abilities) keep("abilities");
+    else if (placed.length > 0) custom.abilities = placed;
   }
   if (draft.feat) custom.feat = draft.feat.feature.id;
-  else if (draft.feat === null && !typed) problems.push("Choose the feat, or turn Another feat off.");
-  // A list the background grants none of stays out, so Other proficiencies on Acolyte replaces its skills only.
-  if (draft.skills && (draft.skills.length > 0 || (!typed && counts.skills > 0))) custom.skills = draft.skills as PcSkill[];
-  if (draft.tools && (draft.tools.length > 0 || (!typed && counts.tools > 0))) custom.tools = draft.tools;
+  else if (missing.feat) keep("feat");
+  if (missing.proficiencies) {
+    keep("skills");
+    keep("tools");
+  } else {
+    // A list the background grants none of stays out, so Other proficiencies on Acolyte replaces its skills only.
+    if (draft.skills && (draft.skills.length > 0 || (!typed && counts.skills > 0))) custom.skills = draft.skills as PcSkill[];
+    if (draft.tools && (draft.tools.length > 0 || (!typed && counts.tools > 0))) custom.tools = draft.tools;
+  }
   return { custom: Object.keys(custom).length > 0 ? custom : undefined, problem: problems[0] };
 }
+
+/**
+ * The parts switched on in a draft, as keys of a custom block (`pcReplacedByCustom` reads only which keys are
+ * present): the standard rows they stand in for are not drawn while the switch is on, even before the part
+ * is complete and saved.
+ */
+export const switchedOn = (draft: CustomDraft): PcOriginCustom => ({
+  ...(draft.abilities ? { abilities: [] } : {}),
+  ...(draft.feat !== undefined ? { feat: "" as PcFeatureId } : {}),
+  ...(draft.skills !== undefined ? { skills: [] } : {}),
+  ...(draft.tools !== undefined ? { tools: [] } : {}),
+});
 
 /** Whether the draft holds a part, as its switch shows it. */
 export const draftHas = (draft: CustomDraft, part: BackgroundPart) =>
@@ -135,15 +229,6 @@ export function partsOf(option: PcCatalogOptionDetail | undefined): BackgroundPa
     parts.push("proficiencies");
   }
   return parts;
-}
-
-/** As many skills and tools as the background grants (two skills and one tool for a typed one). */
-export function grantCounts(option: PcCatalogOptionDetail | undefined): { skills: number; tools: number } {
-  if (!option) return { skills: 2, tools: 1 };
-  const fixed = (kind: "skill" | "tool") => (option.metadata.proficiencies ?? []).filter(entry => entry.kind === kind).length;
-  const chosen = (test: (choice: PcCatalogChoice) => boolean) => option.choices.filter(test)
-    .reduce((sum, choice) => sum + ("count" in choice ? choice.count : 1), 0);
-  return { skills: fixed("skill") + chosen(choice => choice.kind === "skill"), tools: fixed("tool") + chosen(isPcToolChoice) };
 }
 
 /** The tool chips: the background's own list first (with its Compendium items), then the rules' tools. */
@@ -226,6 +311,31 @@ function TypedTool({ onAdd, disabled }: { onAdd: (name: string) => void; disable
   );
 }
 
+const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/**
+ * The skills and tools the character holds besides the background's own (its standard ones and its custom
+ * ones): another source gave them, or the player did in Details. A custom part does not offer them, so the
+ * part never claims one and taking it away later never takes another source's (p4e-R3).
+ */
+export function heldBesides(build: PcBuild, option: PcCatalogOptionDetail | undefined): { skills: PcSkill[]; tools: string[] } {
+  const custom = build.background?.custom;
+  const ownSkills = new Set<string>(custom?.skills ?? []);
+  const ownTools = [...custom?.tools ?? []];
+  for (const { kind, value, label } of option?.metadata.proficiencies ?? []) {
+    if (kind === "skill") ownSkills.add(value.trim().toLowerCase());
+    else if (kind === "tool") ownTools.push(label);
+  }
+  for (const choice of option?.choices ?? []) {
+    if (choice.kind === "skill") (choice.values.length > 0 ? choice.values.map(value => value.value) : SKILLS).forEach(value => ownSkills.add(value.trim().toLowerCase()));
+    else if (choice.kind === "proficiency" && isPcToolChoice(choice)) ownTools.push(...choice.values.map(value => value.label));
+  }
+  return {
+    skills: SKILLS.filter(skill => ["proficient", "expertise"].includes(build.skills[skill]?.rank ?? "") && !ownSkills.has(skill)),
+    tools: build.training.tools.filter(tool => !ownTools.some(own => same(own, tool))),
+  };
+}
+
 type CustomRowsOptions = {
   draft: CustomDraft;
   onChange: (draft: CustomDraft) => void;
@@ -235,21 +345,24 @@ type CustomRowsOptions = {
   scores?: Partial<Record<PcAbility, number>>;
   /** A typed background asks every part; a Compendium one only those switched on. */
   typed: boolean;
+  /** The skills and tools held besides the background's own (`heldBesides`): not offered. */
+  held?: { skills: readonly PcSkill[]; tools: readonly string[] };
   /** The id a newly chosen feat is held under. */
   newFeatId: () => PcFeatureId;
   disabled?: boolean;
 };
 
 /** One row per custom part: its chooser in the panel and nothing else (O9). */
-export function customDecisions({ draft, onChange, option, scores, typed, newFeatId, disabled }: CustomRowsOptions): StopDecision[] {
+export function customDecisions({ draft, onChange, option, scores, typed, held = { skills: [], tools: [] }, newFeatId, disabled }: CustomRowsOptions): StopDecision[] {
   const rows: StopDecision[] = [];
-  const counts = grantCounts(option);
-  const note = typed ? undefined : "Custom";
+  const counts = pcBackgroundGrantCounts(option);
+  const missing = typed ? {} : missingParts(draft, counts);
+  const note = (part: BackgroundPart) => typed ? undefined : missing[part] ?? "Custom";
   if (typed || draft.abilities) {
     const abilities = draft.abilities ?? { picks: [] };
     const answer = describeAnswer(ANY_ABILITY, abilities);
     rows.push({
-      key: "custom:abilities", label: "Ability score increases", note, answer: answer.text, state: answer.done ? "done" : "open",
+      key: "custom:abilities", label: "Ability score increases", note: note("abilities"), answer: answer.text, state: answer.done ? "done" : "open",
       workspace: <AbilityChooser definition={ANY_ABILITY} draft={abilities} anyAbility scores={scores} disabled={disabled}
         onChange={next => onChange({ ...draft, abilities: next })} />,
     });
@@ -257,7 +370,7 @@ export function customDecisions({ draft, onChange, option, scores, typed, newFea
   if (typed || draft.feat !== undefined) {
     const picks: Pick[] = draft.feat ? [{ key: `new-${draft.feat.optionId}`, label: draft.feat.feature.name, catalogId: draft.feat.optionId }] : [];
     rows.push({
-      key: "custom:feat", label: "Feat", note, answer: draft.feat?.feature.name ?? "Not chosen", state: draft.feat ? "done" : "open",
+      key: "custom:feat", label: "Feat", note: note("feat"), answer: draft.feat?.feature.name ?? "Not chosen", state: draft.feat ? "done" : "open",
       workspace: <OptionChooser definition={ANY_FEAT} picks={picks} firstGroup="O" disabled={disabled} onChange={next => {
         const pick = next.at(-1);
         if (!pick?.catalogId) {
@@ -275,24 +388,35 @@ export function customDecisions({ draft, onChange, option, scores, typed, newFea
   if (proficiencies && counts.skills > 0) {
     const skills = draft.skills ?? [];
     rows.push({
-      key: "custom:skills", label: "Skill proficiencies", note, state: skills.length >= counts.skills ? "done" : "open",
+      key: "custom:skills", label: "Skill proficiencies", note: note("proficiencies"), state: skills.length >= counts.skills ? "done" : "open",
       answer: skills.length > 0 ? `${skills.map(titleCase).join(", ")}${countWords(skills.length, counts.skills)}` : "Not chosen",
-      workspace: <ChipChooser label="Skill proficiencies" count={counts.skills} chips={skillChips} picks={asPicks(skills, titleCase)} noun="skills" disabled={disabled}
-        onChange={next => onChange({ ...draft, skills: next.map(pick => pick.key), tools: draft.tools ?? [] })} />,
+      workspace: (
+        <>
+          <ChipChooser label="Skill proficiencies" count={counts.skills} picks={asPicks(skills, titleCase)} noun="skills" disabled={disabled}
+            chips={skillChips.filter(chip => !held.skills.includes(chip.pick.key as PcSkill) || skills.includes(chip.pick.key))}
+            onChange={next => onChange({ ...draft, skills: next.map(pick => pick.key), tools: draft.tools ?? [] })} />
+          {held.skills.length > 0 && <p className={styles.muted}>{`Not offered, as you have them already: ${held.skills.map(titleCase).join(", ")}.`}</p>}
+        </>
+      ),
     });
   }
   if (proficiencies && counts.tools > 0) {
     const tools = draft.tools ?? [];
     const label = counts.tools > 1 ? "Tool proficiencies" : "Tool proficiency";
     rows.push({
-      key: "custom:tools", label, note, state: tools.length >= counts.tools ? "done" : "open",
+      key: "custom:tools", label, note: note("proficiencies"), state: tools.length >= counts.tools ? "done" : "open",
       answer: tools.length > 0 ? `${tools.join(", ")}${countWords(tools.length, counts.tools)}` : "Not chosen",
       workspace: (
         <>
-          <ChipChooser label={label} count={counts.tools} chips={toolChips(option, tools)} picks={asPicks(tools)} noun="tools" disabled={disabled}
+          <ChipChooser label={label} count={counts.tools} picks={asPicks(tools)} noun="tools" disabled={disabled}
+            chips={toolChips(option, tools).filter(chip => !held.tools.some(tool => same(tool, chip.pick.label)) || tools.some(tool => same(tool, chip.pick.label)))}
             onChange={next => onChange({ ...draft, tools: next.map(pick => pick.label), skills: draft.skills ?? [] })} />
+          {held.tools.length > 0 && <p className={styles.muted}>{`Not offered, as you have them already: ${held.tools.join(", ")}.`}</p>}
           <TypedTool disabled={disabled || tools.length >= counts.tools}
-            onAdd={name => onChange({ ...draft, tools: [...tools.filter(tool => tool.toLowerCase() !== name.toLowerCase()), name].slice(-counts.tools), skills: draft.skills ?? [] })} />
+            onAdd={name => {
+              if (held.tools.some(tool => same(tool, name))) return;
+              onChange({ ...draft, tools: [...tools.filter(tool => !same(tool, name)), name].slice(-counts.tools), skills: draft.skills ?? [] });
+            }} />
         </>
       ),
     });

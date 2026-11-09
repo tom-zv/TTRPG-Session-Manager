@@ -384,7 +384,6 @@ export function projectPcSheet(input: PcSheetInput): PcSheet {
   };
 }
 
-/** Validate identities and mechanical references after structural decoding and catalog resolution. */
 /** Why a background's custom increases break the rule (+2/+1 or +1/+1/+1, each on a different ability), or undefined. None is blank, not wrong. */
 export function pcCustomIncreaseIssue(increases: readonly { ability: string; amount: number }[]): string | undefined {
   // None placed yet: the part is chosen and left blank.
@@ -395,6 +394,7 @@ export function pcCustomIncreaseIssue(increases: readonly { ability: string; amo
   return undefined;
 }
 
+/** Validate identities and mechanical references after structural decoding and catalog resolution. */
 export function validatePcBuild(build: PcBuild): PcFieldIssue[] {
   const issues: PcFieldIssue[] = [];
   const issue = (field: string, message: string) => issues.push({ field, message });
@@ -429,8 +429,9 @@ export function validatePcBuild(build: PcBuild): PcFieldIssue[] {
   if (increaseIssue) issue("background.custom.abilities", increaseIssue);
   if (custom?.skills && new Set(custom.skills).size !== custom.skills.length) issue("background.custom.skills", "A skill is repeated.");
   if (custom?.tools && new Set(custom.tools.map(tool => tool.trim().toLowerCase())).size !== custom.tools.length) issue("background.custom.tools", "A tool is repeated.");
+  // The custom feat is held only through the background: deleting it elsewhere is refused with where to change it.
   if (custom?.feat !== undefined && !build.features.some(feature => feature.id === custom.feat && feature.category === "feat")) {
-    issue("background.custom.feat", "The background's feat is not one of the character's feats.");
+    issue("background.custom.feat", "Change this feat at Origin: Background › Customize.");
   }
   if (build.customNotes && new Set(build.customNotes.map(note => note.decision)).size !== build.customNotes.length) {
     issue("customNotes", "Each decision has at most one note.");

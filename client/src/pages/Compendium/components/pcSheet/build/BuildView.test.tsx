@@ -497,15 +497,22 @@ describe("Origin on the track", () => {
 
   test("Origin is finished once it has a background, a species and scores; until then the track says so without a count", async () => {
     const user = userEvent.setup();
-    const sheet = own(runeguardTamsin);
-    const done = reprojectSheet(sheet, { build: {
-      ...sheet.build, background: { name: "Lamplighter" }, species: { name: "Gnomeling" }, originScores: { method: "manual", base: sheet.entity.abilityScores },
-    } });
-    renderBuild({ sheet: reprojectSheet(sheet, { build: { ...done.build, originScores: undefined } }) });
+    const sheet = own(legacyPc);
+    renderBuild({ sheet: reprojectSheet(sheet, { build: { ...sheet.build, background: { name: "Lamplighter" }, species: { name: "Gnomeling" } } }) });
     await user.click(screen.getByRole("button", { name: "Build" }));
     const origin = within(screen.getByRole("navigation", { name: "Build track" })).getByRole("button", { name: "Origin" });
     await waitFor(() => expect(origin).toHaveAccessibleDescription(/Not finished/));
     expect(origin).not.toHaveAccessibleDescription(/open/);
+  });
+
+  test("p4e-R7: a character from before origin scores, with a class level, a background and a species, is not marked unfinished", async () => {
+    const user = userEvent.setup();
+    const sheet = own(runeguardTamsin);
+    renderBuild({ sheet: reprojectSheet(sheet, { build: { ...sheet.build, background: { name: "Lamplighter" }, species: { name: "Gnomeling" }, originScores: undefined } }) });
+    await user.click(screen.getByRole("button", { name: "Build" }));
+    const origin = within(screen.getByRole("navigation", { name: "Build track" })).getByRole("button", { name: "Origin" });
+    await screen.findByRole("form", { name: "Origin" });
+    expect(origin).not.toHaveAccessibleDescription(/Not finished/);
   });
 
   test("without a level to take, Build opens on Origin", async () => {

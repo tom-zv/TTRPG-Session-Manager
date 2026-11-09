@@ -226,13 +226,44 @@ function backgroundCustomOf(option: PcCatalogOptionDetail, build: PcBuild): PcOr
   return option.kind === "background" && build.background?.catalogId === option.id ? build.background.custom : undefined;
 }
 
-/** A background's tool choices, also one imported as typed text ("Choose 1 musical instrument"). */
-/** A background's choice of tools: its training list is tools, or it is typed under a tool-like key. */
+/** A background's choice of tools: its training list is tools, or it is typed under a tool-like key ("Choose 1 musical instrument"). */
 export const isPcToolChoice = (choice: PcCatalogChoice) => (choice.kind === "proficiency" && trainingListOf(choice) === "tools")
   || (choice.kind === "manual" && /tool|instrument|gaming|kit/i.test(choice.key));
 
-/** Whether a background's choice is one of the standard parts its custom parts replace. */
-function replacedByCustom(choice: PcCatalogChoice, custom: PcOriginCustom): boolean {
+/**
+ * As many skills and tools as a background grants, fixed and chosen: what Other proficiencies replaces, so
+ * its custom lists hold as many (two skills and one tool for a typed background, which has no entry).
+ */
+export function pcBackgroundGrantCounts(option: PcCatalogOptionDetail | undefined): { skills: number; tools: number } {
+  if (!option) return { skills: 2, tools: 1 };
+  const fixed = (kind: "skill" | "tool") => (option.metadata.proficiencies ?? []).filter(entry => entry.kind === kind).length;
+  const chosen = (test: (choice: PcCatalogChoice) => boolean) => option.choices.filter(test)
+    .reduce((sum, choice) => sum + ("count" in choice ? choice.count : 1), 0);
+  return { skills: fixed("skill") + chosen(choice => choice.kind === "skill"), tools: fixed("tool") + chosen(isPcToolChoice) };
+}
+
+/**
+ * Why a Compendium background's custom part cannot replace its standard part, or undefined: a part saved
+ * blank or short would take the standard part away with nothing in its place (p4e-R2). Only a part that
+ * changed from the stored one is checked, so a later change to the background refuses no unrelated save.
+ */
+export function pcCustomPartIssue(
+  custom: PcOriginCustom, stored: PcOriginCustom | undefined, option: PcCatalogOptionDetail,
+): { part: "abilities" | "skills" | "tools"; message: string } | undefined {
+  const changed = (part: "abilities" | "skills" | "tools") => custom[part] !== undefined && JSON.stringify(custom[part]) !== JSON.stringify(stored?.[part]);
+  if (changed("abilities") && custom.abilities?.length === 0) return { part: "abilities", message: "Place the increases, or turn Any ability off." };
+  const counts = pcBackgroundGrantCounts(option);
+  for (const part of ["skills", "tools"] as const) {
+    const count = counts[part];
+    if (changed(part) && custom[part]?.length !== count) {
+      return { part, message: `Choose ${count} ${part === "skills" ? (count === 1 ? "skill" : "skills") : (count === 1 ? "tool" : "tools")}, as many as the background grants, or turn Other proficiencies off.` };
+    }
+  }
+  return undefined;
+}
+
+/** Whether a background's choice is one of the standard parts its custom parts replace (a present key replaces). */
+export function pcReplacedByCustom(choice: PcCatalogChoice, custom: PcOriginCustom): boolean {
   return (custom.abilities !== undefined && (choice.kind === "weightedAbility" || (choice.kind === "ability" && !isCastingAbilityChoice(choice))))
     || (custom.feat !== undefined && choice.kind === "feat")
     || (custom.skills !== undefined && choice.kind === "skill")
@@ -251,7 +282,7 @@ export function pcAcquireChoices(option: PcCatalogOptionDetail, context: Pick<Pc
   const custom = backgroundCustomOf(option, context.build);
   // A catalog imported before expanded spell lists were dropped still holds them as typed "Choose spells".
   return option.choices.filter(choice => !(choice.kind === "manual" && choice.key.includes("-expanded-"))
-    && !(custom && replacedByCustom(choice, custom))
+    && !(custom && pcReplacedByCustom(choice, custom))
     && (choice.level === undefined || choice.level <= limit)
     && !("context" in choice && (choice.context === "starting" || choice.context === "multiclass") && (choice.context === "starting") !== starting));
 }
@@ -613,8 +644,9 @@ export function applyAcquireLines(
 
 // ─── Refreshing an origin ─────────────────────────────────────────────────────
 
-const refreshedOrigin = (option: PcCatalogOptionDetail, { applied }: PcOrigin): PcOrigin =>
-  ({ ...pcCatalogOrigin(option), ...(applied ? { applied } : {}) });
+/** An origin at its option's current version. What the build keeps beside the link stays: the applied marks, and a background's custom parts, whose effects the build still holds. */
+const refreshedOrigin = (option: PcCatalogOptionDetail, { applied, custom }: PcOrigin): PcOrigin =>
+  ({ ...pcCatalogOrigin(option), ...(applied ? { applied } : {}), ...(custom ? { custom } : {}) });
 
 /** The player's own text stays in `paragraphs`, beside the new acquired text. */
 function refreshedFeature(feature: PcFeature, option: PcCatalogOptionDetail, choices: PcFeatureChoice[]): PcFeature {
@@ -759,14 +791,110 @@ function withoutFeature(build: PcBuild, id: PcFeatureId): PcBuild {
   return { ...build, features, spellSources, attacks, pools: build.pools.filter(pool => !owned.has(pool.id) || used.has(pool.id)) };
 }
 
-const withSkill = (build: PcBuild, skill: PcSkill, held: boolean): PcBuild => {
+/**
+ * The skills and tools a build's other held sources give, besides its background (p4e-R3): what a background's
+ * part may not take away when it goes. A class, subclass or species keeps no answers to its choices, only the
+ * skills and tools they gave, so each such choice is kept as its list and count: as many of its values stay
+ * held as it asks.
+ */
+export interface PcOtherGrants {
+  /** Given outright by another held option, or picked in a choice a held feature keeps. */
+  skills: ReadonlySet<PcSkill>;
+  tools: readonly string[];
+  choices: readonly { skills?: readonly PcSkill[]; tools?: readonly string[]; count: number }[];
+}
+
+export const NO_OTHER_GRANTS: PcOtherGrants = { skills: new Set(), tools: [], choices: [] };
+
+const skillOf = (value: string) => (Object.keys(PC_SKILL_ABILITIES) as PcSkill[]).find(key => same(key, value));
+
+/** The catalog options `pcOtherGrants` reads: every held class, subclass, species and catalog feature but the background. */
+export function pcOtherGrantIds(build: PcBuild): number[] {
+  const ids = [
+    ...build.classes.flatMap(entry => [entry.origin.catalogId, entry.subclass?.catalogId]), build.species?.catalogId,
+    ...build.features.map(feature => feature.source.catalogId),
+  ];
+  return [...new Set(ids.filter((id): id is number => id !== undefined && id !== build.background?.catalogId))];
+}
+
+/** What the build's other held sources give in skills and tools, from their options (`pcOtherGrantIds`); one not read gives nothing. */
+export function pcOtherGrants(build: PcBuild, options: ReadonlyMap<number, PcCatalogOptionDetail>): PcOtherGrants {
+  const skills = new Set<PcSkill>();
+  const tools: string[] = [];
+  const choices: PcOtherGrants["choices"][number][] = [];
+  const characterLevel = build.classes.reduce((sum, entry) => sum + entry.level, 0);
+  const fixed = (list: readonly PcCatalogProficiency[] | undefined) => list?.forEach(({ kind, value, label }) => {
+    const skill = kind === "skill" ? skillOf(value) : undefined;
+    if (skill) skills.add(skill);
+    else if (kind === "tool") tools.push(label);
+  });
+  const asked = (option: PcCatalogOptionDetail, classId?: PcClassId) => {
+    for (const choice of pcAcquireChoices(option, { build, classId, characterLevel })) {
+      if (choice.kind === "skill") {
+        const values = choice.values.length > 0 ? choice.values.flatMap(value => skillOf(value.value) ?? skillOf(value.label) ?? []) : Object.keys(PC_SKILL_ABILITIES) as PcSkill[];
+        choices.push({ skills: values, count: choice.count });
+      } else if (choice.kind === "proficiency" && trainingListOf(choice) === "tools") {
+        choices.push({ tools: choice.values.map(value => value.label), count: choice.count });
+      }
+    }
+  };
+  for (const entry of build.classes) {
+    const own = entry.origin.catalogId === undefined ? undefined : options.get(entry.origin.catalogId);
+    if (own) {
+      fixed(isStartingClass(own, build, entry) ? own.metadata.startingProficiencies : own.metadata.multiclassProficiencies);
+      fixed(own.metadata.proficiencies);
+      asked(own, entry.id);
+    }
+    const subclass = entry.subclass?.catalogId === undefined ? undefined : options.get(entry.subclass.catalogId);
+    if (subclass) {
+      fixed(subclass.metadata.proficiencies);
+      asked(subclass, entry.id);
+    }
+  }
+  const species = build.species?.catalogId === undefined ? undefined : options.get(build.species.catalogId);
+  if (species) {
+    fixed(species.metadata.proficiencies);
+    asked(species);
+  }
+  for (const feature of build.features) {
+    const option = feature.source.catalogId === undefined || feature.source.catalogId === build.background?.catalogId ? undefined : options.get(feature.source.catalogId);
+    if (!option) continue;
+    fixed(option.metadata.proficiencies);
+    for (const answer of feature.choices) {
+      const choice = option.choices.find(entry => entry.key === answer.key);
+      for (const pick of answer.selections) {
+        const skill = choice?.kind === "skill" ? skillOf(pick.key) ?? skillOf(pick.label) : undefined;
+        if (skill) skills.add(skill);
+        else if (choice?.kind === "proficiency" && trainingListOf(choice) === "tools") tools.push(pick.label);
+      }
+    }
+  }
+  return { skills, tools, choices };
+}
+
+const holdsSkill = (build: PcBuild, skill: PcSkill) => ["proficient", "expertise"].includes(build.skills[skill]?.rank ?? "");
+const holdsTool = (build: PcBuild, tool: string) => build.training.tools.some(known => same(known, tool));
+
+/** Whether another held source still gives a skill or tool, so taking it away would take theirs. */
+function givenElsewhere(build: PcBuild, others: PcOtherGrants, what: { skill: PcSkill } | { tool: string }): boolean {
+  if ("skill" in what) {
+    return others.skills.has(what.skill) || others.choices.some(choice => choice.skills?.includes(what.skill)
+      && choice.skills.filter(skill => skill !== what.skill && holdsSkill(build, skill)).length < choice.count);
+  }
+  return others.tools.some(tool => same(tool, what.tool)) || others.choices.some(choice => choice.tools?.some(tool => same(tool, what.tool))
+    && choice.tools.filter(tool => !same(tool, what.tool) && holdsTool(build, tool)).length < choice.count);
+}
+
+const withSkill = (build: PcBuild, skill: PcSkill, held: boolean, others: PcOtherGrants = NO_OTHER_GRANTS): PcBuild => {
   const rank = build.skills[skill]?.rank;
   if (held ? rank === "proficient" || rank === "expertise" : rank !== "proficient") return build;
+  if (!held && givenElsewhere(build, others, { skill })) return build;
   return { ...build, skills: { ...build.skills, [skill]: { ...build.skills[skill], rank: held ? "proficient" : "none" } } };
 };
-const withoutTool = (build: PcBuild, tool: string): PcBuild => {
+const withoutTool = (build: PcBuild, tool: string, others: PcOtherGrants): PcBuild => {
   const at = build.training.tools.findIndex(known => same(known, tool));
-  return at < 0 ? build : { ...build, training: { ...build.training, tools: build.training.tools.filter((_, index) => index !== at) } };
+  if (at < 0 || givenElsewhere(build, others, { tool })) return build;
+  return { ...build, training: { ...build.training, tools: build.training.tools.filter((_, index) => index !== at) } };
 };
 const withTool = (build: PcBuild, tool: string): PcBuild =>
   build.training.tools.some(known => same(known, tool)) ? build : { ...build, training: { ...build.training, tools: [...build.training.tools, tool] } };
@@ -812,7 +940,7 @@ function standardIncreases(origin: PcOrigin, option: PcCatalogOptionDetail): { m
  *   `withoutPcBackgroundCustom`), as its standard parts are.
  */
 export function applyPcBackgroundCustom(
-  stored: PcBuild | null, build: PcBuild, entity: PcAcquireEntity, option?: PcCatalogOptionDetail,
+  stored: PcBuild | null, build: PcBuild, entity: PcAcquireEntity, option?: PcCatalogOptionDetail, others: PcOtherGrants = NO_OTHER_GRANTS,
 ): { build: PcBuild; entity: PcAcquireEntity } {
   const now = build.background;
   const again = sameBackground(stored?.background, now);
@@ -836,22 +964,30 @@ export function applyPcBackgroundCustom(
     result = { ...result, background };
   }
 
+  // A skill or tool another held source still gives stays (`others`). A part saved again adds only what it did not
+  // have before, so a skill or tool the player took away in Details stays away (p4e-R4).
   if (standard && next.skills && !was.skills) {
     for (const { kind, value } of standard.metadata.proficiencies ?? []) {
-      const skill = (Object.keys(PC_SKILL_ABILITIES) as PcSkill[]).find(key => same(key, value));
-      if (kind === "skill" && skill) result = withSkill(result, skill, false);
+      const skill = skillOf(value);
+      if (kind === "skill" && skill) result = withSkill(result, skill, false, others);
     }
   }
-  for (const skill of was.skills ?? []) if (!next.skills?.includes(skill)) result = withSkill(result, skill, false);
-  for (const skill of next.skills ?? []) result = withSkill(result, skill, true);
+  for (const skill of was.skills ?? []) if (!next.skills?.includes(skill)) result = withSkill(result, skill, false, others);
+  for (const skill of next.skills ?? []) if (!was.skills?.includes(skill)) result = withSkill(result, skill, true);
 
   if (standard && next.tools && !was.tools) {
-    for (const { kind, label } of standard.metadata.proficiencies ?? []) if (kind === "tool") result = withoutTool(result, label);
+    for (const { kind, label } of standard.metadata.proficiencies ?? []) if (kind === "tool") result = withoutTool(result, label, others);
     const choices = standard.choices.filter(isPcToolChoice);
     for (const choice of choices) {
       if (choice.kind !== "proficiency") continue;
-      const held = choice.values.filter(value => result.training.tools.some(known => same(known, value.label))).slice(0, choice.count);
-      held.forEach(value => { result = withoutTool(result, value.label); });
+      // The build keeps which values the choice gave only as tools: as many of its held values go as it asks, none another source needs.
+      let taken = 0;
+      for (const value of choice.values) {
+        if (taken >= choice.count || !holdsTool(result, value.label)) continue;
+        const after = withoutTool(result, value.label, others);
+        if (after !== result) taken++;
+        result = after;
+      }
     }
     const keys = new Set(choices.map(choice => choice.key));
     const background = result.background;
@@ -862,8 +998,8 @@ export function applyPcBackgroundCustom(
       result = { ...result, background: kept };
     }
   }
-  for (const tool of was.tools ?? []) if (!next.tools?.some(entry => same(entry, tool))) result = withoutTool(result, tool);
-  for (const tool of next.tools ?? []) result = withTool(result, tool);
+  for (const tool of was.tools ?? []) if (!next.tools?.some(entry => same(entry, tool))) result = withoutTool(result, tool, others);
+  for (const tool of next.tools ?? []) if (!was.tools?.some(entry => same(entry, tool))) result = withTool(result, tool);
 
   if (standard && next.feat !== undefined && was.feat === undefined) {
     const granted = standard.references.filter(reference => GIVEN.has(reference.relation) && reference.option.kind === "feat").map(reference => reference.option.id);
@@ -887,10 +1023,20 @@ const GIVEN = new Set(["grant", "feature", "progression"]);
  * The build and scores without the background's custom parts: what replacing the background (or linking a
  * typed one to the Compendium) takes away besides its standard parts. The background itself stays.
  */
-export function withoutPcBackgroundCustom(build: PcBuild, entity: PcAcquireEntity): { build: PcBuild; entity: PcAcquireEntity } {
+export function withoutPcBackgroundCustom(
+  build: PcBuild, entity: PcAcquireEntity, others: PcOtherGrants = NO_OTHER_GRANTS,
+): { build: PcBuild; entity: PcAcquireEntity } {
   const background = build.background;
   if (!background?.custom) return { build, entity };
   const kept: PcOrigin = { ...background };
   delete kept.custom;
-  return applyPcBackgroundCustom(build, { ...build, background: kept }, entity);
+  return applyPcBackgroundCustom(build, { ...build, background: kept }, entity, undefined, others);
+}
+
+/** Whether a save could take a skill or tool away for the background's custom parts: only then are the other sources read. */
+export function pcBackgroundCustomTakes(stored: PcBuild | null, build: PcBuild): boolean {
+  const was = sameBackground(stored?.background, build.background) ? stored?.background?.custom ?? {} : {};
+  const next = build.background?.custom ?? {};
+  return (next.skills !== undefined && was.skills === undefined) || (next.tools !== undefined && was.tools === undefined)
+    || (was.skills ?? []).some(skill => !next.skills?.includes(skill)) || (was.tools ?? []).some(tool => !next.tools?.some(entry => same(entry, tool)));
 }

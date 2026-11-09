@@ -1,5 +1,5 @@
 import { useId, useRef, useState, type ReactNode } from "react";
-import type { PcAcquireLine, PcAcquireRequest, PcBuild, PcBuildSave, PcClassId } from "shared/DTO/pcSheets/types.js";
+import type { PcAcquireRequest, PcBuild, PcBuildSave, PcClassId } from "shared/DTO/pcSheets/types.js";
 import { applyPcBackgroundCustom, withoutPcBackgroundCustom } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
@@ -17,6 +17,7 @@ import { useAcquirePreview } from "../features/useAcquirePreview.js";
 import { useCommand } from "../useCommand.js";
 import { heldItems, type BuildStatus, type StopKey } from "./buildStatus.js";
 import { placingAt } from "./FinishedStop.js";
+import { useOtherGrants, useStandardParts } from "./BackgroundCustom.js";
 import { withCustomParts, withoutCustomPart, withoutNote, type BackgroundPart, type CustomPart, type CustomMark } from "./marks.js";
 import styles from "./CustomChoices.module.css";
 
@@ -234,12 +235,6 @@ function AcquireAgain({ mark, follow, onClose }: { mark: CustomMark; follow: boo
   );
 }
 
-const PART_LINES: Record<BackgroundPart, (line: PcAcquireLine) => boolean> = {
-  abilities: () => false,
-  feat: line => line.apply?.kind === "feature" && line.apply.optionKind === "feat",
-  proficiencies: line => line.apply?.kind === "skill" || (line.apply?.kind === "training" && line.apply.list === "tools"),
-};
-
 /**
  * Reset to standard for a customized part of the background (O6): the custom part goes and the standard one
  * comes back in one save. The granted feat and proficiencies are acquired again; the increases are open again
@@ -255,10 +250,10 @@ function StandardPart({ part, onClose }: { part: BackgroundPart; onClose: () => 
   const details = (catalog?.useDetails ?? noDetails)(optionId === undefined ? [] : [optionId]);
   const option = optionId === undefined ? undefined : details.options.get(optionId);
   // The plan is read over the build as the save leaves it, so what comes back is what the server adds.
-  const prepared = applyPcBackgroundCustom(sheet.build, next, sheet.entity, option);
-  const items = optionId === undefined ? [] : [{ optionId }];
-  const { preview } = useAcquirePreview(catalog, { build: prepared.build, entity: { ...sheet.entity, ...prepared.entity } }, items, NO_ANSWERS);
-  const lines = preview.nodes.find(node => node.depth === 0)?.lines.filter(view => view.state === "add" && PART_LINES[part](view.line)) ?? [];
+  const { others, loading } = useOtherGrants(sheet.build);
+  const prepared = applyPcBackgroundCustom(sheet.build, next, sheet.entity, option, others);
+  const standard = useStandardParts({ build: prepared.build, entity: { ...sheet.entity, ...prepared.entity } }, optionId, [part]);
+  const { lines } = standard;
   const custom = background?.custom;
   const gone = part === "abilities" ? (custom?.abilities ?? []).map(({ ability, amount }) => `${ability.toUpperCase()} +${amount}`)
     : part === "feat" ? sheet.build.features.filter(feature => feature.id === custom?.feat).map(feature => feature.name)
@@ -277,9 +272,8 @@ function StandardPart({ part, onClose }: { part: BackgroundPart; onClose: () => 
       )}
       confirmLabel="Confirm"
       onConfirm={() => {
-        if (preview.loading || optionId === undefined) return;
-        const keys = lines.filter(view => view.ticked).map(view => view.line.key);
-        void save({ expectedRevision: sheet.revisions.build, build: next, ...(keys.length > 0 ? { acquire: [{ optionId, keys }] } : {}) });
+        if (standard.loading || loading || optionId === undefined) return;
+        void save({ expectedRevision: sheet.revisions.build, build: next, ...(standard.request ? { acquire: [standard.request] } : {}) });
       }}
       onCancel={onClose}
     />
@@ -299,7 +293,9 @@ function LinkToCompendium({ part, classId, onClose }: { part: CustomPart; classI
   const [answers, setAnswers] = useState<AcquireAnswers>(NO_ANSWERS);
   const [refused, setRefused] = useState<Record<string, string>>({});
   // A typed background's own parts (increases, feat, proficiencies) go with it.
-  const cleared = part === "background" ? withoutPcBackgroundCustom(sheet.build, sheet.entity) : { build: sheet.build, entity: sheet.entity };
+  // What another source still gives stays (p4e-R3).
+  const { others, loading: othersLoading } = useOtherGrants(sheet.build);
+  const cleared = part === "background" ? withoutPcBackgroundCustom(sheet.build, sheet.entity, others) : { build: sheet.build, entity: sheet.entity };
   const previous = cleared.build;
   const scores = cleared.entity.abilityScores;
   const scoresMoved = !sameJson(scores, sheet.entity.abilityScores);
@@ -335,7 +331,7 @@ function LinkToCompendium({ part, classId, onClose }: { part: CustomPart; classI
           <Button variant="ghost" onClick={onClose}>Cancel</Button>
           <Button
             variant="primary"
-            disabled={preview.loading || preview.invalid || command.locked}
+            disabled={preview.loading || othersLoading || preview.invalid || command.locked}
             loading={command.pending}
             onClick={() => void save({
               expectedRevision: sheet.revisions.build, build: next, ...(scoresMoved ? { entity: { abilityScores: scores } } : {}),
