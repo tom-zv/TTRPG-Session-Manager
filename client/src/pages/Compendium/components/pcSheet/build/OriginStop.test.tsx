@@ -577,6 +577,16 @@ describe("a typed background's own parts (O7)", () => {
     expect(save.entity?.abilityScores).toEqual(ARRAY_BASE);
   });
 
+  test("without Compendium tools to offer, the tool row falls back to the rules' tools, then a typed name", async () => {
+    const user = userEvent.setup();
+    const { stop } = renderOrigin();
+    await typeBackground(user, stop, "Lamplighter");
+    await focusOn(user, stop, "Tool proficiency");
+    const tools = decision(stop, "Tool proficiency");
+    expect(tools.getByRole("button", { name: /^Smith's Tools/ })).toBeVisible();
+    expect(tools.getByRole("textbox", { name: "Not listed" })).toBeVisible();
+  });
+
   test("the feat may stay blank: the rest saves", async () => {
     const user = userEvent.setup();
     const { stop, recorder } = renderOrigin();

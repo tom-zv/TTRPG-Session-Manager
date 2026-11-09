@@ -93,7 +93,9 @@ describe("O11: a spellcasting class's level asks for its spells", () => {
   test("Level 1 offers the class's list with its limits; the picks go into the class's one source in the save, and the levelled one is prepared after it", async () => {
     const user = userEvent.setup();
     const { recorder } = renderBuild(classless(), { run: (_command, current) => ({ kind: "ok", sheet: current }) });
-    await user.click(screen.getByRole("button", { name: "Choose a class" }));
+    await user.click(screen.getByRole("button", { name: "Start at Origin" }));
+    await screen.findByRole("form", { name: "Origin" });
+    await user.click(screen.getByRole("button", { name: "Level 1" }));
     const stop = within(await screen.findByRole("form", { name: "Level 1" }));
     await user.click(stop.getByRole("button", { name: "Choose a class…" }));
     const picker = within(await stop.findByRole("region", { name: "Choose a class" }));

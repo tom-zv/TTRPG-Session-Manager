@@ -488,6 +488,16 @@ describe("Origin on the track", () => {
     expect(await level.findByRole("region", { name: "Choose a class" })).toBeVisible();
   });
 
+  test("the chip says Start at Origin while a new character's Origin is untouched, and Choose a class after", async () => {
+    const sheet = own(legacyPc);
+    const { unmount } = renderBuild({ sheet });
+    expect(await screen.findByRole("button", { name: "Start at Origin" })).toBeVisible();
+    unmount();
+    renderBuild({ sheet: reprojectSheet(sheet, { build: { ...sheet.build, background: { name: "Lamplighter" } } }) });
+    expect(await screen.findByRole("button", { name: /^Choose a class/ })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Start at Origin" })).not.toBeInTheDocument();
+  });
+
   test("a character with a class and a level to take opens on that level, as before", async () => {
     const user = userEvent.setup();
     renderBuild();

@@ -45,7 +45,7 @@ type User = ReturnType<typeof userEvent.setup>;
  * Opens Build from the sheet's button or chip. A character with no class, background, species or scores opens
  * on Origin (O3); Level 1 is the next stop on the track.
  */
-async function openLevelOne(user: User, button: "Build" | "Choose a class") {
+async function openLevelOne(user: User, button: "Build" | "Start at Origin") {
   await user.click(screen.getByRole("button", { name: button }));
   await screen.findByRole("form", { name: "Origin" });
   await user.click(screen.getByRole("button", { name: "Level 1" }));
@@ -53,12 +53,12 @@ async function openLevelOne(user: User, button: "Build" | "Choose a class") {
 }
 
 /**
- * The chip, which asks for a class on a character without one, opens Build on Level 1, whose first
- * decision is the class; picks Runeguard there, in the class's workspace.
+ * The chip, which says to start at Origin on a new character, opens Build there; Level 1's first decision
+ * is the class; picks Runeguard there, in the class's workspace.
  */
 async function pickRuneguard(user: User) {
   expect(screen.queryByRole("button", { name: "Level up" })).not.toBeInTheDocument();
-  const stop = await openLevelOne(user, "Choose a class");
+  const stop = await openLevelOne(user, "Start at Origin");
   expect(stop.getByRole("group", { name: "Class" })).toBeVisible();
   await user.click(stop.getByRole("button", { name: "Choose a class…" }));
   const picker = within(await stop.findByRole("region", { name: "Choose a class" }));
@@ -145,7 +145,7 @@ describe("a character without a class takes Level 1 in Build", () => {
     expect(stop.getByRole("button", { name: "Confirm Level 1" })).toBeDisabled();
 
     await user.click(screen.getByRole("button", { name: "Back to sheet" }));
-    expect((await openLevelOne(user, "Choose a class")).getByRole("button", { name: "Choose a class…" })).toBeVisible();
+    expect((await openLevelOne(user, "Start at Origin")).getByRole("button", { name: "Choose a class…" })).toBeVisible();
     expect(recorder.saves).toEqual([]);
   });
 });
@@ -154,7 +154,7 @@ describe("a typed class at Level 1", () => {
   test("shows no maximum until a hit die is chosen, and the message that asked for one goes once it is", async () => {
     const user = userEvent.setup();
     renderLevelOne(classless(10));
-    const stop = await openLevelOne(user, "Choose a class");
+    const stop = await openLevelOne(user, "Start at Origin");
     await user.click(stop.getByRole("button", { name: "Choose a class…" }));
     const picker = within(await stop.findByRole("region", { name: "Choose a class" }));
     await user.type(picker.getByRole("combobox", { name: "Search options" }), "Homebrew Knight");

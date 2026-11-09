@@ -209,7 +209,7 @@ export function OriginStop({ blocked, open = [], onPendingChange, reopened, onSe
     ? { ...state.answers, ticks: { ...Object.fromEntries(originIncreases.map(id => [id, true])), ...state.answers.ticks } }
     : state.answers, [increasesMeant, originIncreases, state.answers]);
   // The preview runs over the build as the save leaves it once the custom parts are applied, as the server applies them.
-  const { others } = useOtherGrants(previous);
+  const { others, options: otherOptions } = useOtherGrants(previous);
   const prepared = applyPcBackgroundCustom(previous, withOutside, { ...sheet.entity, abilityScores: before }, backgroundOption, others);
   const { preview, refresh } = useAcquirePreview(
     catalog, { build: prepared.build, entity: { ...sheet.entity, abilityScores: prepared.entity.abilityScores }, previous }, items, answers,
@@ -443,6 +443,7 @@ export function OriginStop({ blocked, open = [], onPendingChange, reopened, onSe
   const speciesId = species?.catalogId === undefined ? undefined : String(species.catalogId);
   const customRows = background ? customDecisions({
     draft: customDraft, onChange: next => update({ custom: next }), option: backgroundOption, scores: before, typed: typedBackground, held: heldBesides(previous, backgroundOption),
+    loaded: [...details.options.values(), ...otherOptions.values()],
     newFeatId: () => newLocalId("feature") as PcFeatureId, disabled: command.locked,
   }) : [];
   // The custom feat's own choices follow its row.

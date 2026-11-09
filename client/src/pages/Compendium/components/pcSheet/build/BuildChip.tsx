@@ -2,6 +2,7 @@ import { FiTrendingUp } from "react-icons/fi";
 import { Button } from "src/components/Button/Button.js";
 import { usePcSheetAdapter } from "../adapter.js";
 import styles from "./BuildShell.module.css";
+import { startsAtOrigin } from "./buildStatus.js";
 import { useBuildStatus } from "./useBuildStatus.js";
 
 /**
@@ -12,9 +13,10 @@ import { useBuildStatus } from "./useBuildStatus.js";
 export function BuildChip({ onOpen }: { onOpen?: () => void }) {
   const { sheet, context } = usePcSheetAdapter();
   const status = useBuildStatus();
-  // A character without a class has Level 1 available: the chip asks for the class and opens Build on it.
+  // A character without a class has Level 1 available: the chip asks for the class and opens Build on it. A new
+  // character starts at Origin instead, where Build opens (O3).
   const levelUp = status.available;
-  const levelLabel = sheet.build.classes.length === 0 ? "Choose a class" : "Level up";
+  const levelLabel = startsAtOrigin(sheet.build) ? "Start at Origin" : sheet.build.classes.length === 0 ? "Choose a class" : "Level up";
   if (!onOpen || !context.capabilities.editBuild) return null;
   const parts = [
     ...(levelUp ? [levelLabel] : []),

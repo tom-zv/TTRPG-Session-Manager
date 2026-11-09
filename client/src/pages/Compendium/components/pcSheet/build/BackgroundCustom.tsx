@@ -64,11 +64,11 @@ const noDetails = (): PcCatalogDetails => ({ options: new Map(), failed: new Set
  * What the build's sources other than its background give in skills and tools, read from their options: a
  * background's part that goes leaves those (p4e-R3). The server reads the same before it saves.
  */
-export function useOtherGrants(build: PcBuild): { others: PcOtherGrants; loading: boolean } {
+export function useOtherGrants(build: PcBuild): { others: PcOtherGrants; options: ReadonlyMap<number, PcCatalogOptionDetail>; loading: boolean } {
   const catalog = usePcCatalogAdapter();
   const details = (catalog?.useDetails ?? noDetails)(pcOtherGrantIds(build));
   const others = useMemo(() => pcOtherGrants(build, details.options), [build, details.options]);
-  return { others, loading: details.loading };
+  return { others, options: details.options, loading: details.loading };
 }
 
 /** The plan lines of a background's standard part. */
@@ -231,14 +231,24 @@ export function partsOf(option: PcCatalogOptionDetail | undefined): BackgroundPa
   return parts;
 }
 
-/** The tool chips: the background's own list first (with its Compendium items), then the rules' tools. */
-export function toolChips(option: PcCatalogOptionDetail | undefined, picks: readonly string[]): Chip[] {
-  const own = (option?.choices ?? []).flatMap(choice => choice.kind === "proficiency" && isPcToolChoice(choice)
-    ? choice.values.map((value): Chip => ({ pick: { key: value.label, label: value.label }, ...(value.item ? { item: value.item } : {}) })) : []);
+/** A tool choice's values as chips, with the Compendium items they name. */
+const choiceToolChips = (option: PcCatalogOptionDetail) => option.choices.flatMap(choice => choice.kind === "proficiency" && isPcToolChoice(choice)
+  ? choice.values.map((value): Chip => ({ pick: { key: value.label, label: value.label }, ...(value.item ? { item: value.item } : {}) })) : []);
+
+/**
+ * The tool chips (O6, O7): the background's own tools first, then the Compendium's tool values that the loaded
+ * options carry (the import's lists, whose values name their items). The rules' English list is offered only
+ * when no loaded option has such values; a typed name stays the last resort (`TypedTool`).
+ */
+export function toolChips(option: PcCatalogOptionDetail | undefined, picks: readonly string[], loaded: Iterable<PcCatalogOptionDetail> = []): Chip[] {
+  const own = option ? choiceToolChips(option) : [];
   const fixed = (option?.metadata.proficiencies ?? []).filter(entry => entry.kind === "tool").map((entry): Chip => ({ pick: { key: entry.label, label: entry.label } }));
+  const compendium = [...loaded].filter(entry => entry.id !== option?.id).flatMap(choiceToolChips);
+  const named = [...own, ...compendium].some(chip => chip.item);
+  const rest = named ? compendium : RULE_TOOLS.map((name): Chip => ({ pick: { key: name, label: name } }));
   const chips: Chip[] = [];
   const seen = new Set<string>();
-  for (const chip of [...own, ...fixed, ...RULE_TOOLS.map((name): Chip => ({ pick: { key: name, label: name } })), ...picks.map((name): Chip => ({ pick: { key: name, label: name } }))]) {
+  for (const chip of [...own, ...fixed, ...rest, ...picks.map((name): Chip => ({ pick: { key: name, label: name } }))]) {
     const key = chip.pick.label.trim().toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
@@ -345,6 +355,8 @@ type CustomRowsOptions = {
   scores?: Partial<Record<PcAbility, number>>;
   /** A typed background asks every part; a Compendium one only those switched on. */
   typed: boolean;
+  /** The options read for the stop, whose tool choices offer the Compendium's tools (`toolChips`). */
+  loaded?: Iterable<PcCatalogOptionDetail>;
   /** The skills and tools held besides the background's own (`heldBesides`): not offered. */
   held?: { skills: readonly PcSkill[]; tools: readonly string[] };
   /** The id a newly chosen feat is held under. */
@@ -353,7 +365,7 @@ type CustomRowsOptions = {
 };
 
 /** One row per custom part: its chooser in the panel and nothing else (O9). */
-export function customDecisions({ draft, onChange, option, scores, typed, held = { skills: [], tools: [] }, newFeatId, disabled }: CustomRowsOptions): StopDecision[] {
+export function customDecisions({ draft, onChange, option, scores, typed, loaded, held = { skills: [], tools: [] }, newFeatId, disabled }: CustomRowsOptions): StopDecision[] {
   const rows: StopDecision[] = [];
   const counts = pcBackgroundGrantCounts(option);
   const missing = typed ? {} : missingParts(draft, counts);
@@ -409,7 +421,7 @@ export function customDecisions({ draft, onChange, option, scores, typed, held =
       workspace: (
         <>
           <ChipChooser label={label} count={counts.tools} picks={asPicks(tools)} noun="tools" disabled={disabled}
-            chips={toolChips(option, tools).filter(chip => !held.tools.some(tool => same(tool, chip.pick.label)) || tools.some(tool => same(tool, chip.pick.label)))}
+            chips={toolChips(option, tools, loaded).filter(chip => !held.tools.some(tool => same(tool, chip.pick.label)) || tools.some(tool => same(tool, chip.pick.label)))}
             onChange={next => onChange({ ...draft, tools: next.map(pick => pick.label), skills: draft.skills ?? [] })} />
           {held.tools.length > 0 && <p className={styles.muted}>{`Not offered, as you have them already: ${held.tools.join(", ")}.`}</p>}
           <TypedTool disabled={disabled || tools.length >= counts.tools}
