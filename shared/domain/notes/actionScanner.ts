@@ -134,13 +134,57 @@ export function scanObsidianSpans(text: string): ObsidianSpan[] {
   return spans;
 }
 
+function countLeadingQuotes(linePrefix: string): number {
+  let count = 0;
+  let rest = linePrefix;
+  while (true) {
+    const match = /^[^\S\r\n]*>[ \t]?/.exec(rest);
+    if (!match) break;
+    count += 1;
+    rest = rest.slice(match[0].length);
+  }
+  return count;
+}
+
+function lineStartOf(text: string, offset: number): number {
+  let index = offset;
+  while (index > 0 && text[index - 1] !== "\n" && text[index - 1] !== "\r") {
+    index -= 1;
+  }
+  if (index === 0 && text.startsWith("\uFEFF")) return 1;
+  return index;
+}
+
 /**
- * A line break followed by a line that ends the paragraph: a blank line, or a line that starts a
- * block able to interrupt a paragraph (ATX heading, non-empty bullet item, ordered item `1.`/`1)`,
- * blockquote, thematic break or setext underline). Indentation is not limited, so a nested item
- * also counts: a false "not closed" shows a chip, a missed break would lose the link silently.
+ * True when any line break between `openerRange.end` and `closerStart` starts a new block: a blank
+ * line, or a line starting an ATX heading, non-empty bullet item, ordered item (`\d{1,9}[.)]`),
+ * deeper blockquote, thematic break or setext underline. Up to the opener line's leading `>` depth
+ * is stripped first so a link continuing across lines of the same blockquote or callout stays
+ * valid. Indentation is not limited: a false "not closed" shows a chip, whereas a missed break
+ * would lose the link silently.
  */
-const PARAGRAPH_BREAK = /(?:\r\n|\n|\r(?!\n))[^\S\r\n]*(?:\r\n|[\r\n]|#{1,6}[ \t\r\n]|[-*+][ \t]+\S|1[.)][ \t]+\S|>|(?:(?:\*[ \t]*){3,}|(?:_[ \t]*){3,}|=+[ \t]*|-+[ \t]*)[\r\n])/;
+function hasParagraphBreak(text: string, openerRange: SourceRange, closerStart: number): boolean {
+  const quoteDepth = countLeadingQuotes(text.slice(lineStartOf(text, openerRange.start), openerRange.start));
+  const lines = text.slice(openerRange.end, closerStart).split(/\r\n|\n|\r/);
+  for (let i = 1; i < lines.length; i += 1) {
+    const isFullLine = i < lines.length - 1;
+    let rest = lines[i];
+    for (let q = 0; q < quoteDepth; q += 1) {
+      const match = /^[^\S\r\n]*>[ \t]?/.exec(rest);
+      if (!match) break;
+      rest = rest.slice(match[0].length);
+    }
+    const trimmed = rest.replace(/^[^\S\r\n]*/, "");
+    if (isFullLine && trimmed.length === 0) return true;
+    if (/^#{1,6}[ \t]/.test(trimmed) || (isFullLine && /^#{1,6}$/.test(trimmed))) return true;
+    if (isFullLine ? /^[-*+][ \t]+\S/.test(trimmed) : /^[-*+][ \t]+(?:\S|$)/.test(trimmed)) return true;
+    if (isFullLine ? /^\d{1,9}[.)][ \t]+\S/.test(trimmed) : /^\d{1,9}[.)][ \t]+(?:\S|$)/.test(trimmed)) return true;
+    if (trimmed.startsWith(">")) return true;
+    if (isFullLine && /^(?:(?:\*[ \t]*){3,}|(?:_[ \t]*){3,}|=+[ \t]*|-+[ \t]*)$/.test(trimmed)) return true;
+  }
+  return false;
+}
+
 const ACTION_MARKER = /^%%ttrpg(?=\[%%$|\]|\s|%%$)/;
 
 export function scanActions(text: string): { actions: FoundAction[]; problems: MarkerProblem[] } {
@@ -158,7 +202,7 @@ export function scanActions(text: string): { actions: FoundAction[]; problems: M
     const range = { start: span.start, end: span.end };
     const marker = text.slice(range.start, range.end);
     if (!ACTION_MARKER.test(marker)) continue;
-    if (open && PARAGRAPH_BREAK.test(text.slice(open.range.end, range.start))) {
+    if (open && hasParagraphBreak(text, open.range, range.start)) {
       problems.push({ range: open.range, reason: "Link is not closed" });
       open = undefined;
     }

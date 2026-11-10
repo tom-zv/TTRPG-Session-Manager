@@ -94,7 +94,7 @@ test("An unclosed link opener, a stray link closer, a nested opener and a link s
       { range: { start: separated.length - close.length, end: separated.length }, reason: "Link was never opened" },
     ],
   });
-  for (const blockStart of ["- next item", "1. next item", "## Heading", "> quote", "***", "---"]) {
+  for (const blockStart of ["- next item", "1. next item", "2. next item", "2) next item", "## Heading", "> quote", "***", "---"]) {
     const interrupted = `${open}first line\n${blockStart}\nmore${close}`;
     expect(scanActions(interrupted)).toEqual({
       actions: [],
@@ -104,7 +104,20 @@ test("An unclosed link opener, a stray link closer, a nested opener and a link s
       ],
     });
   }
-  expect(scanActions(`${open}first line\n2. still text${close}`).actions).toHaveLength(1);
+  const listInterrupted = `1. ${open}Gate\n2. item${close}`;
+  expect(scanActions(listInterrupted).problems).toEqual([
+    { range: { start: 3, end: 3 + open.length }, reason: "Link is not closed" },
+    { range: { start: listInterrupted.length - close.length, end: listInterrupted.length }, reason: "Link was never opened" },
+  ]);
+  expect(scanActions(`> ${open}Gate\n> opens${close}`)).toMatchObject({
+    actions: [{ form: "link", action: { label: "Gate\n> opens", effects: [bell] } }],
+    problems: [],
+  });
+  const deeperQuote = `> ${open}Gate\n>> deeper${close}`;
+  expect(scanActions(deeperQuote).problems).toEqual([
+    { range: { start: 2, end: 2 + open.length }, reason: "Link is not closed" },
+    { range: { start: deeperQuote.length - close.length, end: deeperQuote.length }, reason: "Link was never opened" },
+  ]);
   expect(scanActions(`${open}  ${close}`).actions).toEqual([]);
   expect(scanActions(`${open}  ${close}`).problems[0]?.reason).toMatch(/link.*empty/i);
 });
