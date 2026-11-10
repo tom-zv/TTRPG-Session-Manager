@@ -307,7 +307,7 @@ describe("Adding an option to the character", () => {
 
     expect(within(form).getByRole("checkbox", { name: "Agonizing Blast" })).toBeInTheDocument();
     // Both families are listed, grouped, with no choosing between them first.
-    expect(within(form).getByRole("heading", { name: "EI" })).toBeInTheDocument();
+    expect(within(form).getByRole("heading", { name: "Eldritch invocation" })).toBeInTheDocument();
     await user.click(within(form).getByRole("checkbox", { name: "Archery Style" }));
 
     const spells = within(form).getByRole("group", { name: "Fire spell" });

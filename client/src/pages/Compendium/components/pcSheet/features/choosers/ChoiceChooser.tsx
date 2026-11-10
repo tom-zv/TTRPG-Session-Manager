@@ -4,6 +4,7 @@ import type { PcAbility } from "shared/DTO/pcSheets/types.js";
 import { RichText } from "../../../RichText/RichText.js";
 import { AbilityChooser } from "./AbilityChooser.js";
 import { ChipChooser, skillAbility, type Chip } from "./ChipChooser.js";
+import { proficiencyKindOf, valueLabel } from "./valueLabels.js";
 import { OptionChooser } from "./OptionChooser.js";
 import { SpellChooser } from "./SpellChooser.js";
 import { spellFitsFilter } from "./fits.js";
@@ -42,7 +43,7 @@ export function ChoiceChooser({ definition, draft, onChange, error, scores, anyA
     case "skill":
     case "proficiency": {
       const chips: Chip[] = definition.values.map(value => ({
-        pick: { key: value.value, label: value.label },
+        pick: { key: value.value, label: valueLabel(value.label, proficiencyKindOf(definition.label)) },
         hint: definition.kind === "skill" ? skillAbility(value.value, value.label) : undefined,
         item: value.item,
       }));

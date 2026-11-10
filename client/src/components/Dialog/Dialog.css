@@ -72,6 +72,13 @@
   color: var(--text-secondary);
   transition: background var(--transition-fast), color var(--transition-fast);
 }
+/* Touch: the close button reaches the large control height (44px). */
+@media (pointer: coarse) {
+  .close-button {
+    width: var(--control-h-lg);
+    height: var(--control-h-lg);
+  }
+}
 .close-button:hover {
   background: var(--bg-hover);
   color: var(--text-primary);

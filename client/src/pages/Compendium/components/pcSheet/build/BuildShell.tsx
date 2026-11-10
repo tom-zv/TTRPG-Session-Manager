@@ -56,8 +56,8 @@ export type StopDecision = {
   note?: ReactNode;
   /** The row's buttons (Choose…, Change…). */
   actions?: ReactNode;
-  /** Drawn in the decision's panel while this decision is in focus (`workspace` is the code name). */
-  workspace: ReactNode;
+  /** Drawn in the decision's panel while this decision is in focus (`workspace` is the code name). A row with only a status to say has none: its row says it. */
+  workspace?: ReactNode;
 };
 
 /**
@@ -147,7 +147,7 @@ export function StopShell({ label, heading, headingNote, decisions, focus, fallb
     if (focus.key === undefined && focused) focus.set(focused.key);
   };
   const panelHeadingId = `${workspaceId}-heading`;
-  const workspace = focused && (
+  const workspace = focused && focused.workspace != null && (
     <section
       id={workspaceId}
       className={styles.workspace}
@@ -191,7 +191,7 @@ export function StopShell({ label, heading, headingNote, decisions, focus, fallb
                   aria-labelledby={labelId}
                   aria-describedby={decision.answer !== undefined ? `${stateId} ${answerId}` : stateId}
                   aria-current={isFocused || undefined}
-                  aria-controls={isFocused && beside ? workspaceId : undefined}
+                  aria-controls={isFocused && beside && decision.workspace != null ? workspaceId : undefined}
                   onClick={() => focus.set(decision.key)}
                 >
                   <span id={labelId} className={styles.decisionLabel}>{decision.label}</span>

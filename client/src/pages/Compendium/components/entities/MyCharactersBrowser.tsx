@@ -43,7 +43,7 @@ type MyCharactersBrowserProps = {
  * A player's characters in the selected campaign: the player characters they run that are in its
  * party. A player usually has one, so the browser centres on it: the column shows that character
  * (with a switcher only when there are several), the reader its sheet. Without one, the column is the
- * name-only form that creates it, an on-ramp to Build at its Level 1 stop. After that the player adds features, spells
+ * name-only form that creates it, an on-ramp to Build, which opens on Origin. After that the player adds features, spells
  * and gear in place on the sheet and changes everything else in Build.
  *
  * Lists, sheets and inventories come only from the My Characters reads for this campaign; a direct
@@ -116,7 +116,7 @@ export const MyCharactersBrowser: React.FC<MyCharactersBrowserProps> = ({ viewer
   });
   const submitNew = (input: PlayerCharacterInput) => {
     create.mutate(input, {
-      // The form is the on-ramp: the new sheet opens on Build, at its Level 1 stop, on the class picker.
+      // The form is the on-ramp: the new sheet opens on Build, on Origin.
       onSuccess: entity => {
         openOnClassPicker(entity.templateId);
         setCreatingAnother(false);
@@ -132,11 +132,12 @@ export const MyCharactersBrowser: React.FC<MyCharactersBrowserProps> = ({ viewer
   const column = creating ? (
     <PlayerCharacterForm
       key="new"
+      focusName={creatingAnother}
       defaults={DEFAULT_PLAYER_CHARACTER}
       title={sorted.length === 0 ? "Create your character" : "New character"}
       intro={sorted.length === 0
-        ? "You don't have a character in this campaign yet. Give it a name; Build opens right after, on Level 1, to choose a class, origin and scores."
-        : "Give it a name; Build opens right after, on Level 1."}
+        ? "You don't have a character in this campaign yet. Give it a name; Build opens right after, on Origin, to choose a background, species, class and scores."
+        : "Give it a name; Build opens right after, on Origin."}
       submitLabel="Create character"
       pending={create.isPending}
       error={create.error}
@@ -196,7 +197,7 @@ export const MyCharactersBrowser: React.FC<MyCharactersBrowserProps> = ({ viewer
   if (creating && selectedId === null) {
     detail = (
       <EmptyState compact title="Your character sheet appears here">
-        Name your character to create it, then build it here, starting at Level 1.
+        Name your character to create it, then build it here, starting at Origin.
       </EmptyState>
     );
   } else {

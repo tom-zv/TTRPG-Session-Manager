@@ -234,6 +234,7 @@ export function ClassSpellsPanel({ ask, picks, onPicks, disabled }: {
       {ask.cantrips > 0 && (
         <SpellChooser
           label="Cantrips"
+          named
           count={ask.cantrips}
           query={cantripQuery}
           picks={picks.cantrips}
@@ -244,7 +245,8 @@ export function ClassSpellsPanel({ ask, picks, onPicks, disabled }: {
       )}
       {ask.spells > 0 && (
         <SpellChooser
-          label={ask.knows ? "Spells known" : "Prepared spells"}
+          label={ask.maxLevel > 1 ? `Level 1–${ask.maxLevel} spells` : "Level 1 spells"}
+          named
           count={ask.spells}
           query={spellQuery}
           picks={picks.spells}

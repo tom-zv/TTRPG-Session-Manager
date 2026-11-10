@@ -194,7 +194,7 @@ function IdentityLine({ sheet }: { sheet: PcSheet }) {
   const parts = [classNames(sheet), build.lineage ?? build.species?.name, build.background?.name].filter(Boolean);
   return (
     <p className={styles.identity}>
-      {calculated.level > 0 && <span className={styles.level}>Level {calculated.level}</span>}
+      {build.classes.length > 0 && calculated.level > 0 && <span className={styles.level}>Level {calculated.level}</span>}
       {build.advancement === "xp" && <span className={styles.identityPart}><XpChip /></span>}
       {parts.map(part => <span key={part} className={styles.identityPart}>{part}</span>)}
     </p>

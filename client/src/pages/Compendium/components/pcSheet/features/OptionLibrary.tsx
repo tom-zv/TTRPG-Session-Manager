@@ -30,6 +30,7 @@ import { AcquireOptionForm } from "./AcquireOptionForm.js";
 import { EMPTY_OPTION_FILTERS, OptionFilters, activeOptionFilterCount, type OptionFilterState } from "./OptionFilters.js";
 import { formatOptionMeta, sanitizeQueryForKind } from "./optionKindConfig.js";
 import browserStyles from "../../browser/Browser.module.css";
+import { familyName } from "./familyNames.js";
 import styles from "./FeaturesTab.module.css";
 import previewStyles from "./OptionPreview.module.css";
 
@@ -99,7 +100,7 @@ function choiceSummary(choice: PcCatalogChoice): string {
       return `Choose ${choice.count}: ${choice.options.map(option => option.name).join(", ") || "none visible"}`;
     case "feat":
     case "optionalFeature":
-      return `Choose ${choice.count} from ${choice.filter.families.join(", ")}`;
+      return `Choose ${choice.count} from ${[...new Set(choice.filter.families.map(familyName))].join(", ")}`;
     case "spell":
       return `Choose ${choice.count} spell${choice.count === 1 ? "" : "s"}${choice.filter.levels ? ` of level ${choice.filter.levels.join(", ")}` : ""}${choice.filter.classes ? ` from the ${choice.filter.classes.join(", ")} list` : ""}`;
     case "manual":

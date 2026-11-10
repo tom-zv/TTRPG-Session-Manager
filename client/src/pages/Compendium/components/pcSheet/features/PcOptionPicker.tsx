@@ -4,7 +4,9 @@ import {
 import {
   PC_CATALOG_KINDS, type PcCatalogEdition, type PcCatalogKind, type PcCatalogOptionDetail, type PcCatalogOptionIdentity,
 } from "shared/DTO/pcCatalog/types.js";
+import { ENTITY_LIMITS } from "shared/domain/encounters/dnd5e/entityValidation.js";
 import { Button } from "src/components/Button/Button.js";
+import { useDebouncedValue } from "src/hooks/useDebouncedValue.js";
 import Dialog from "src/components/Dialog/Dialog.js";
 import { usePcCatalogAdapter, type PcCatalogAdapter } from "../catalogAdapter.js";
 import { CATALOG_KIND_LABELS } from "./buildChanges.js";
@@ -91,7 +93,8 @@ function InlinePicker({ title, filter, onPick, onClose, pickLabel = "Select", on
   return (
     <section ref={regionRef} className={styles.inline} aria-labelledby={titleId}>
       <div className={styles.inlineHead}>
-        <h4 id={titleId} className={styles.inlineTitle}>{title}</h4>
+        {/* The decision's panel heading names it; this one stays for assistive technology only. */}
+        <h4 id={titleId} className={`${styles.inlineTitle} visually-hidden`}>{title}</h4>
         <Button size="sm" variant="ghost" aria-label={`Close ${title.toLowerCase()}`} onClick={onClose}>Close</Button>
       </div>
       {catalog ? (
@@ -182,6 +185,11 @@ function PickerContent({ catalog, filter, searchRef, onPick, pickLabel, onCustom
   const id = useId();
   const listId = `${id}-results`;
   const [q, setQ] = useState("");
+  // The search runs once typing pauses, not on every key.
+  const settledQ = useDebouncedValue(q, 200);
+  /** "Custom…" pressed with nothing typed: its name is asked for here, in place. */
+  const [naming, setNaming] = useState(false);
+  const [customName, setCustomName] = useState("");
   const [edition, setEdition] = useState<PcCatalogEdition>();
   const [kind, setKind] = useState<PcCatalogKind | "">("");
   const [source, setSource] = useState("");
@@ -202,7 +210,7 @@ function PickerContent({ catalog, filter, searchRef, onPick, pickLabel, onCustom
   const activeKind = filter.kind ?? (kind || undefined);
   const visibleFilters = visibleFiltersForKind(activeKind);
   const query = sanitizeQueryForKind({
-    q: q.trim() || undefined,
+    q: settledQ.trim() || undefined,
     kind: activeKind,
     edition: filter.edition ?? edition,
     source: filter.source ?? (source.trim() || undefined),
@@ -437,10 +445,31 @@ function PickerContent({ catalog, filter, searchRef, onPick, pickLabel, onCustom
                   {q.trim()
                     ? <Button size="sm" variant="ghost" onClick={() => onCustom(q.trim())}>{`Custom: “${q.trim()}”`}</Button>
                     : (
-                      <>
-                        <Button size="sm" variant="ghost" onClick={() => searchRef.current?.focus()}>Custom…</Button>
-                        <span className={styles.status}>Type its name to use your own.</span>
-                      </>
+                      naming ? (
+                        // Not a form: the picker sits inside the stop's own form.
+                        <div className={styles.customName}>
+                          <input
+                            autoFocus
+                            aria-label="Custom name"
+                            value={customName}
+                            maxLength={ENTITY_LIMITS.name}
+                            autoComplete="off"
+                            onChange={event => setCustomName(event.target.value)}
+                            onKeyDown={event => {
+                              if (event.key !== "Enter") return;
+                              event.preventDefault();
+                              event.stopPropagation();
+                              if (customName.trim()) onCustom(customName.trim());
+                            }}
+                          />
+                          <Button size="sm" variant="secondary" disabled={!customName.trim()} onClick={() => onCustom(customName.trim())}>Use this name</Button>
+                        </div>
+                      ) : (
+                        <>
+                          <Button size="sm" variant="ghost" onClick={() => setNaming(true)}>Custom…</Button>
+                          <span className={styles.status}>Type its name to use your own.</span>
+                        </>
+                      )
                     )}
                 </div>
               )}

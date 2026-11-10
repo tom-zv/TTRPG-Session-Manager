@@ -742,7 +742,7 @@ describe("cleanup from earlier steps", () => {
     renderBuild({ sheet: own(reprojectSheet(built, { build: { ...built.build, skills: answered.build.skills } })) }, catalog);
     stop = await openStop(user);
     // Named with the level that asked it, after this level's own rows.
-    expect(await stop.findByRole("button", { name: "Level 1 · Choose skill proficiencies" })).toBeVisible();
+    expect(await stop.findByRole("button", { name: "Level 1 · Runeguard · Skill proficiencies (2)" })).toBeVisible();
   });
 
   test("more than three open choices from earlier levels wait behind one row that opens them", async () => {

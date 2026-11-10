@@ -587,7 +587,7 @@ export function OriginStop({ blocked, open = [], onPendingChange, reopened, onSe
           <CommandNote command={command} />
         </>
       )}
-      hint={blocked ?? blankHint(decisions.filter(entry => entry.state === "open").length) ?? "Saved as one change. Open decisions stay on your list."}
+      hint={blocked ?? blankHint(decisions.filter(entry => entry.state === "open").length) ?? "Open choices stay on your list after you confirm."}
       hintId={blockedId}
       actions={(
         <>

@@ -3,6 +3,7 @@ import type { PcAbility } from "shared/DTO/pcSheets/types.js";
 import type { AcquireAnswers, AcquireNode, AcquirePreview } from "../features/acquireDraft.js";
 import type { ChoiceDraft } from "../features/choosers/draft.js";
 import { ChoiceChooser } from "../features/choosers/ChoiceChooser.js";
+import { proficiencyKindOf } from "../features/choosers/valueLabels.js";
 import type { StopDecision } from "./BuildShell.js";
 
 type ChoiceDecisionsOptions = {
@@ -26,6 +27,38 @@ type ChoiceDecisionsOptions = {
 const ABILITY_NAMES: Record<string, string> = {
   str: "Strength", dex: "Dexterity", con: "Constitution", int: "Intelligence", wis: "Wisdom", cha: "Charisma",
 };
+
+const words = (text: string) => text.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();
+const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+const plural = (noun: string) => (noun.endsWith("y") ? `${noun.slice(0, -1)}ies` : noun.endsWith("s") ? noun : `${noun}s`);
+
+/** What the choice picks, in words ("Cantrips", "Level 1 spell", "Musical instruments"), before the count. */
+function pickedNoun(choice: PcCatalogChoice): { one: string; many: string } {
+  if (choice.kind === "spell") {
+    const levels = choice.filter.levels ?? [];
+    if (levels.length === 1) return levels[0] === 0 ? { one: "Cantrip", many: "Cantrips" } : { one: `Level ${levels[0]} spell`, many: `Level ${levels[0]} spells` };
+    return { one: "Spell", many: "Spells" };
+  }
+  if (choice.kind === "proficiency" || choice.kind === "skill") {
+    // A pool named by the rules ("musicalInstrument") is the choice key's last part; otherwise the label's kind ("tool").
+    const named = /-([a-z]+[A-Z][A-Za-z]*)$/.exec(choice.key)?.[1];
+    const kind = proficiencyKindOf(choice.label);
+    const one = capital(named ? words(named) : kind ? `${kind} proficiency` : "proficiency");
+    return { one, many: plural(one) };
+  }
+  return { one: choice.label, many: choice.label };
+}
+
+/** The import's stock labels ("Choose spells", "Choose tool proficiencies") say nothing of what or from where. */
+const isStockLabel = (choice: PcCatalogChoice) => choice.label === "Choose spells" || /^Choose \w+ proficiencies$/.test(choice.label);
+
+/** A row's label: where the choice comes from and what it picks. One rule for every stop's rows; an authored label stays. */
+export function choiceRowLabel(choice: PcCatalogChoice, source: string): string {
+  if ((choice.kind !== "spell" && choice.kind !== "proficiency" && choice.kind !== "skill") || !isStockLabel(choice)) return choice.label;
+  const noun = pickedNoun(choice);
+  const count = choice.count;
+  return `${source} · ${count > 1 ? `${noun.many} (${count})` : noun.one}`;
+}
 
 /** The choice's picks in words, and whether it is answered in full. */
 export function describeAnswer(choice: PcCatalogChoice, draft: ChoiceDraft | undefined): { text: string; done: boolean } {
@@ -57,14 +90,15 @@ export function describeAnswer(choice: PcCatalogChoice, draft: ChoiceDraft | und
  * is the summary's, not the panel's.
  */
 export function choiceDecisions({ preview, answers, onAnswers, keep = (_choice, _node, earlier) => !earlier, scores, anyAbility, heldSpells, disabled }: ChoiceDecisionsOptions): StopDecision[] {
-  return preview.nodes.flatMap(node => {
+  const rows = preview.nodes.flatMap(node => {
     const draw = (choices: PcCatalogChoice[], earlier: boolean) => choices.filter(choice => keep(choice, node, earlier)).map((choice): StopDecision => {
       const draft = node.drafts[choice.key];
       const answer = describeAnswer(choice, draft);
+      const label = choiceRowLabel(choice, node.option.name);
       return {
         key: `${node.id}:${choice.key}`,
-        label: choice.label,
-        note: node.option.name,
+        label,
+        ...(label === choice.label ? { note: node.option.name } : {}),
         answer: answer.text,
         state: answer.done ? "done" : "open",
         workspace: (
@@ -82,5 +116,16 @@ export function choiceDecisions({ preview, answers, onAnswers, keep = (_choice, 
       };
     });
     return [...draw(node.choices, false), ...draw(node.earlierChoices, true)];
+  });
+  // Two rows never read alike (two Ability score increases at Level 4): number the repeats.
+  const seen = new Map<string, number>();
+  rows.forEach(row => seen.set(row.label, (seen.get(row.label) ?? 0) + 1));
+  const next = new Map<string, number>();
+  return rows.map(row => {
+    const total = seen.get(row.label) ?? 1;
+    if (total === 1) return row;
+    const index = (next.get(row.label) ?? 0) + 1;
+    next.set(row.label, index);
+    return { ...row, label: `${row.label} (${index} of ${total})` };
   });
 }

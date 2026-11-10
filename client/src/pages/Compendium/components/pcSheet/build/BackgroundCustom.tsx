@@ -25,7 +25,7 @@ const ABILITY_NAMES: Record<PcAbility, string> = {
   str: "Strength", dex: "Dexterity", con: "Constitution", int: "Intelligence", wis: "Wisdom", cha: "Charisma",
 };
 const SKILLS = Object.keys(PC_SKILL_ABILITIES) as PcSkill[];
-const titleCase = (value: string) => value.replace(/\b\w/g, letter => letter.toUpperCase());
+const titleCase = (value: string) => value.replace(/\b\w/g, letter => letter.toUpperCase()).replace(/ Of /g, " of ");
 
 /** The increases any background takes when they are its own: +2/+1 or +1/+1/+1 on any of the six. */
 export const ANY_ABILITY: Extract<PcCatalogChoice, { kind: "weightedAbility" }> = {

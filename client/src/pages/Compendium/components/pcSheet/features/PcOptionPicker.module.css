@@ -169,6 +169,18 @@
   white-space: normal;
 }
 
+.customName {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-xs) var(--spacing-sm);
+}
+
+.customName input {
+  flex: 1 1 10rem;
+  min-width: 0;
+}
+
 .custom {
   display: flex;
   flex-wrap: wrap;
@@ -228,7 +240,7 @@
 .inlineHead {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: var(--spacing-sm);
 }
 

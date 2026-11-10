@@ -293,8 +293,8 @@ describe("the feat chooser", () => {
     );
     expect(await screen.findAllByRole("checkbox")).toHaveLength(3);
     const families = within(screen.getByRole("group", { name: "Option family" }));
-    await user.click(families.getByRole("button", { name: "EI" }));
-    await user.click(families.getByRole("button", { name: "FS" }));
+    await user.click(families.getByRole("button", { name: "Eldritch invocation" }));
+    await user.click(families.getByRole("button", { name: "Fighting style" }));
     expect(screen.getAllByRole("checkbox").map(box => box.getAttribute("aria-label"))).toEqual(["Agonizing Blast", "Archery"]);
   });
 

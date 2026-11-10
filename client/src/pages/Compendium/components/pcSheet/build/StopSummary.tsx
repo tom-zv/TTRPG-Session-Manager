@@ -6,7 +6,9 @@ import styles from "./StopSummary.module.css";
 const GROUPS: { label: string; kinds: PcAcquireLine["kind"][] }[] = [
   { label: "Features", kinds: ["feature", "pool"] },
   { label: "Proficiencies", kinds: ["save", "skill", "training"] },
-  { label: "Spells", kinds: ["spellSource", "spell"] },
+  { label: "Spells", kinds: ["spell"] },
+  // The class's spell list is a grant, not a spell: the gist counts spells, not "Bard spells".
+  { label: "Spell lists", kinds: ["spellSource"] },
   { label: "Increases", kinds: ["abilityIncrease"] },
   { label: "Class rules", kinds: ["hitDie", "classRules"] },
   { label: "Speed and senses", kinds: ["speed", "sense"] },

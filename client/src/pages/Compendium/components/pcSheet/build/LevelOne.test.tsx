@@ -201,19 +201,19 @@ describe("O9: a choice of the class's first level is drawn once", () => {
     const stop = await pickRuneguard(user);
 
     // One row, no "This adds" row, no list of the level's choices, no plan line waiting for it.
-    expect(stop.getAllByText("Choose skill proficiencies")).toHaveLength(1);
+    expect(stop.getAllByText("Runeguard · Skill proficiencies (2)")).toHaveLength(1);
     expect(stop.queryByRole("button", { name: "This adds" })).not.toBeInTheDocument();
     expect(stop.queryByRole("region", { name: "Choices at this level" })).not.toBeInTheDocument();
     expect(stop.queryByText(/Waits for/)).not.toBeInTheDocument();
-    await focusOn(user, stop, "Choose skill proficiencies");
-    const panel = within(stop.getByRole("region", { name: "Choose skill proficiencies" }));
+    await focusOn(user, stop, "Runeguard · Skill proficiencies (2)");
+    const panel = within(stop.getByRole("region", { name: "Runeguard · Skill proficiencies (2)" }));
     // The panel names the decision once and holds the chips; nothing else of the level.
-    expect(stop.getAllByText("Choose skill proficiencies")).toHaveLength(2);
+    expect(stop.getAllByText("Runeguard · Skill proficiencies (2)")).toHaveLength(2);
     expect(panel.queryByText("Rune Sight")).not.toBeInTheDocument();
     await user.click(panel.getByRole("button", { name: /^Athletics/ }));
     await user.click(panel.getByRole("button", { name: /^Religion/ }));
     expect(stop.getAllByRole("button", { name: /^Athletics/ })).toHaveLength(1);
-    expect(stop.getByRole("button", { name: "Choose skill proficiencies" })).toHaveAccessibleDescription("Done Athletics, Religion · 2 of 2");
+    expect(stop.getByRole("button", { name: "Runeguard · Skill proficiencies (2)" })).toHaveAccessibleDescription("Done Athletics, Religion · 2 of 2");
 
     const summary = stop.getByText(/^What this level adds/);
     const disclosure = summary.closest("details")!;

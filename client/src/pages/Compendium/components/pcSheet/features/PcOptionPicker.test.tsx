@@ -254,6 +254,29 @@ describe("Choosing a PC catalog option", () => {
     expect(onCustom).toHaveBeenCalledWith("Homebrew Knight");
   });
 
+  test("Custom… opens a name field in place, and Enter or the button uses the name", async () => {
+    const user = userEvent.setup();
+    const onCustom = vi.fn();
+    renderPicker({ kind: "class" }, { onCustom });
+    await user.click(screen.getByRole("button", { name: "Open picker" }));
+    const foot = palette().getByRole("region", { name: "Custom" });
+    await user.click(within(foot).getByRole("button", { name: "Custom…" }));
+    const name = within(foot).getByRole("textbox", { name: "Custom name" });
+    expect(name).toHaveFocus();
+    expect(within(foot).getByRole("button", { name: "Use this name" })).toBeDisabled();
+    await user.type(name, "Homebrew Knight{Enter}");
+    expect(onCustom).toHaveBeenCalledWith("Homebrew Knight");
+  });
+
+  test("the search runs once typing pauses, not on each key", async () => {
+    const user = userEvent.setup();
+    const { catalog } = renderPicker({ kind: "class" });
+    await user.click(screen.getByRole("button", { name: "Open picker" }));
+    await user.type(search(), "wizard");
+    await waitFor(() => expect(catalog.calls.searches.at(-1)).toMatchObject({ q: "wizard" }));
+    expect(catalog.calls.searches.filter(query => query.q !== undefined)).toHaveLength(1);
+  });
+
   test("the footer slot sits in the Custom foot of the list", async () => {
     const user = userEvent.setup();
     renderPicker({ kind: "class" }, { footer: <button type="button">Show all</button> });

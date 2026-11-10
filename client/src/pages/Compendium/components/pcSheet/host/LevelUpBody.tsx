@@ -629,12 +629,9 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
         {state.subclass && <Button size="sm" variant="ghost" onClick={() => set({ subclass: undefined })}>Clear</Button>}
       </>
     ),
-    workspace: inWorkspace("subclass") ?? (
-      <p className={styles.muted}>
-        {state.subclass ? `${state.subclass.name} arrives at this level.`
-          : catalog ? "Choose a subclass; left blank, it stays open." : "The Compendium is not available here, so the subclass cannot be chosen."}
-      </p>
-    ),
+    workspace: inWorkspace("subclass") ?? (catalog ? undefined : (
+      <p className={styles.muted}>The Compendium is not available here, so the subclass cannot be chosen.</p>
+    )),
   });
   decisions.push(...rowsFor(nodesFrom(subclassRoot)));
 
@@ -650,11 +647,7 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
         {state.feat !== undefined && <Button size="sm" variant="ghost" onClick={() => set({ feat: undefined })}>{`Use ${asi.feat.name}`}</Button>}
       </>
     ),
-    workspace: inWorkspace("feat") ?? (
-      <p className={styles.muted}>
-        {levelFeat ? `${levelFeat.name} is taken at this level.` : "Choose a feat; left blank, it stays open."}
-      </p>
-    ),
+    workspace: inWorkspace("feat"),
   });
   decisions.push(...rowsFor(nodesFrom(featRoot)));
 
@@ -845,7 +838,7 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
           <CommandNote command={command} />
         </>
       )}
-      hint={blocked ?? blankHint(blank) ?? "Saved as one change. A conflict keeps your answers."}
+      hint={blocked ?? blankHint(blank) ?? "Confirm saves this level."}
       hintId={blockedId}
       actions={(
         <>

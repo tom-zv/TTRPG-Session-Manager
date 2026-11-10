@@ -21,6 +21,8 @@ export type PickRow = {
 type PickListProps = {
   /** Names the list ("Spells", "Feat"). */
   label: string;
+  /** Says the label in the count ("Cantrips · 0 of 2 chosen"), for a panel that holds more than one list. */
+  named?: boolean;
   /** What a row is called, for the filter box and the open buttons ("spells", "feats"). */
   noun: string;
   count: number;
@@ -44,7 +46,7 @@ type PickListProps = {
  * it in place (with a Choose / Remove button inside), one open at a time. The head says "1 of 2 chosen" and holds the chosen as removable chips;
  * it stays at the top while the list scrolls inside its own box.
  */
-export function PickList({ label, noun, count, picks, onChange, rows, toolbar, filter, onFilter, footer, empty, disabled = false }: PickListProps) {
+export function PickList({ label, named = false, noun, count, picks, onChange, rows, toolbar, filter, onFilter, footer, empty, disabled = false }: PickListProps) {
   const filterId = useId();
   const [own, setOwn] = useState("");
   const [openKey, setOpenKey] = useState<string | null>(null);
@@ -65,7 +67,7 @@ export function PickList({ label, noun, count, picks, onChange, rows, toolbar, f
   return (
     <div className={styles.pickList} role="group" aria-label={label}>
       <div className={styles.pickHead}>
-        <span className={styles.pickCount} role="status">{picks.length} of {count} chosen</span>
+        <span className={styles.pickCount} role="status">{named ? `${label} · ` : ""}{picks.length} of {count} chosen</span>
         {picks.length > 0 && (
           <ul className={styles.chosen} aria-label={`Chosen ${noun}`}>
             {picks.map(pick => (

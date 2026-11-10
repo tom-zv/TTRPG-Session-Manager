@@ -106,9 +106,9 @@ describe("O11: a spellcasting class's level asks for its spells", () => {
     expect(row).toHaveAccessibleDescription("To choose Not chosen");
     await user.click(row);
     const cantrips = within(stop.getByRole("group", { name: "Cantrips" }));
-    const prepared = within(stop.getByRole("group", { name: "Prepared spells" }));
-    expect(cantrips.getByText("0 of 2 chosen")).toBeVisible();
-    expect(prepared.getByText("0 of 4 chosen")).toBeVisible();
+    const prepared = within(stop.getByRole("group", { name: /^Level 1.*spells$/ }));
+    expect(cantrips.getByText("Cantrips · 0 of 2 chosen")).toBeVisible();
+    expect(prepared.getByText("Level 1 spells · 0 of 4 chosen")).toBeVisible();
     // Only the class's list, and nothing above the level the class can cast.
     expect(cantrips.queryByRole("checkbox", { name: "Fire Bolt" })).not.toBeInTheDocument();
     expect(prepared.queryByRole("checkbox", { name: "Shatter" })).not.toBeInTheDocument();
@@ -146,8 +146,8 @@ describe("O11: a spellcasting class's level asks for its spells", () => {
     // Five prepared at level 2, three held: two to pick; no cantrip to add. Held spells are not offered.
     await user.click(stop.getByRole("button", { name: "Spells" }));
     expect(stop.queryByRole("group", { name: "Cantrips" })).not.toBeInTheDocument();
-    const prepared = within(stop.getByRole("group", { name: "Prepared spells" }));
-    expect(prepared.getByText("0 of 2 chosen")).toBeVisible();
+    const prepared = within(stop.getByRole("group", { name: /^Level 1.*spells$/ }));
+    expect(prepared.getByText(/spells · 0 of 2 chosen/)).toBeVisible();
     expect(prepared.queryByRole("checkbox", { name: "Healing Word" })).not.toBeInTheDocument();
     // Level 2 still casts only level 1 spells.
     expect(prepared.queryByRole("checkbox", { name: "Shatter" })).not.toBeInTheDocument();
@@ -189,7 +189,7 @@ describe("O11: a spellcasting class's level asks for its spells", () => {
     const { recorder } = renderBuild(songweaverOne(), { run: () => ({ kind: "invalid", issues: [{ path: "spellId", message: "The limit is reached." }] }) });
     const stop = await openLevelStop(user, 2);
     await user.click(stop.getByRole("button", { name: "Spells" }));
-    await user.click(within(stop.getByRole("group", { name: "Prepared spells" })).getByRole("checkbox", { name: "Thunderwave" }));
+    await user.click(within(stop.getByRole("group", { name: /^Level 1.*spells$/ })).getByRole("checkbox", { name: "Thunderwave" }));
     await user.click(stop.getByRole("button", { name: "Confirm Level 2" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
     expect(await screen.findByText(/could not be prepared: The limit is reached\. They are ready to prepare on the Spells tab\./)).toBeVisible();

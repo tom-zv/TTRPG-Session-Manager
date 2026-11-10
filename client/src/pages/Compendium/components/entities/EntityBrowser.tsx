@@ -311,6 +311,7 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
     detail = (
       <PlayerCharacterForm
         key="new-character"
+        focusName
         defaults={DEFAULT_PLAYER_CHARACTER}
         title="New character"
         intro="Give it a name; Build opens right after, to choose a class, origin and scores."
@@ -425,7 +426,7 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
             failed={failed}
             loading={loading || (hasRows && switching && !emptyOffersCreate)}
             empty={emptyOffersCreate
-              ? { text: "No entities yet.", action: newEntityButton }
+              ? { text: "No entities yet.", action: <>{newCharacterButton}{newEntityButton}</> }
               : listed && catalog.length === 0 ? { text: "No entities yet." } : undefined}
             noMatch={listed && catalog.length > 0 && visibleEntities.length === 0}
           />

@@ -42,6 +42,7 @@ function facts(spell: SpellSummary) {
 type SpellChooserProps = {
   /** Names the list ("Cantrips", "Choose spells"). */
   label: string;
+  named?: boolean;
   count: number;
   /** Which spells are offered, as the spell lookup takes them (levels, classes, sources, damage types, a class's list). */
   query: Omit<PcSpellSearch, "q" | "limit">;
@@ -60,7 +61,7 @@ type SpellChooserProps = {
  * pressing school, Ritual and Concentration; the name filter comes last. A pick the character already
  * holds stays listed, and is sent back as stored.
  */
-export function SpellChooser({ label, count, query, fits, picks, onChange, exclude = [], disabled = false }: SpellChooserProps) {
+export function SpellChooser({ label, named, count, query, fits, picks, onChange, exclude = [], disabled = false }: SpellChooserProps) {
   const catalog = usePcCatalogAdapter();
   const [schools, setSchools] = useState<ReadonlySet<string>>(new Set());
   const [flags, setFlags] = useState<ReadonlySet<string>>(new Set());
@@ -105,6 +106,7 @@ export function SpellChooser({ label, count, query, fits, picks, onChange, exclu
       {result.status === "error" && <p className={styles.error}>Could not load spells. <button type="button" className={styles.linkButton} onClick={result.retry}>Retry</button></p>}
       <PickList
         label={label}
+        named={named}
         noun="spells"
         count={count}
         picks={picks}

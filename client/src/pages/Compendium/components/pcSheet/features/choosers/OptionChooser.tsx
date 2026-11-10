@@ -6,6 +6,7 @@ import { linkedOptions, type Pick } from "./draft.js";
 import { ToggleChips } from "./ChipChooser.js";
 import { PickList, type PickRow } from "./PickList.js";
 import { Button } from "src/components/Button/Button.js";
+import { familyName } from "../familyNames.js";
 import styles from "./Choosers.module.css";
 
 /** One request reads this many; a list with fewer matches is whole, and pages only above it. */
@@ -67,15 +68,15 @@ export function OptionChooser({ definition, picks, onChange, disabled = false, f
     return {
       pick,
       name: pick.label,
-      group,
-      groupOrder: group === "Chosen" ? "" : group === firstGroup ? " " : group,
+      group: group === "Chosen" || group === "Other" ? group : familyName(group),
+      groupOrder: group === "Chosen" ? "" : group === firstGroup ? " " : familyName(group),
       facts: match ? <span>{match.source}</span> : undefined,
       detail: id === undefined ? undefined : () => <OptionDetail id={id} />,
     };
   });
   const toolbar = (families.length > 1 || sources.length > 1) && (
     <div className={styles.toolbar}>
-      {families.length > 1 && <ToggleChips label="Option family" options={families.map(entry => ({ key: entry, label: entry }))} value={family} onChange={restart(setFamily)} />}
+      {families.length > 1 && <ToggleChips label="Option family" options={families.map(entry => ({ key: entry, label: familyName(entry) }))} value={family} onChange={restart(setFamily)} />}
       {sources.length > 1 && <ToggleChips label="Source" options={sources.map(entry => ({ key: entry, label: entry }))} value={source} onChange={restart(setSource)} />}
     </div>
   );

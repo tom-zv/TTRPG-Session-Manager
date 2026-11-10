@@ -3,7 +3,7 @@ import { OriginBadge, type RecordOrigin } from "./OriginBadge.js";
 import styles from "./Provenance.module.css";
 
 const WORDING: Record<RecordOrigin, (source: string) => string> = {
-  imported: source => `From the official ${source} import.`,
+  imported: source => `As published in ${source}.`,
   edited: source => `Changed in the app from the official ${source} version.`,
   homebrew: source => `Made in the app (source ${source}).`,
 };

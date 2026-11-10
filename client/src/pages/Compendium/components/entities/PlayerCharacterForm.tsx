@@ -18,6 +18,8 @@ type PlayerCharacterFormProps = {
   onSubmit: (input: PlayerCharacterInput) => void;
   /** Omitted when there is nothing to go back to (a player's first character). */
   onCancel?: () => void;
+  /** Puts the cursor in Name on open: for a form the person asked for, not one a tab lands on. */
+  focusName?: boolean;
 };
 
 /**
@@ -25,7 +27,7 @@ type PlayerCharacterFormProps = {
  * Level 1 and Origin stops, or in Details. The server still needs every field, so the defaults go with it.
  */
 export const PlayerCharacterForm: React.FC<PlayerCharacterFormProps> = ({
-  defaults, title, intro, submitLabel, pending, error, onSubmit, onCancel,
+  defaults, title, intro, submitLabel, pending, error, onSubmit, onCancel, focusName = false,
 }) => {
   const id = useId();
   const [name, setName] = useState(defaults.name);
@@ -60,6 +62,7 @@ export const PlayerCharacterForm: React.FC<PlayerCharacterFormProps> = ({
         <label className={styles.label} htmlFor={`${id}-name`}>Name</label>
         <input
           id={`${id}-name`}
+          autoFocus={focusName}
           aria-invalid={nameIssue ? true : undefined}
           aria-describedby={nameIssue ? `${id}-name-issue` : undefined}
           value={name}

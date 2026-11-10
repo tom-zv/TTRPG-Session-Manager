@@ -355,15 +355,16 @@ export function FinishedStop({ stop, status, blocked, onPendingChange, reopened,
   const hinted = new Set(decisions.flatMap(decision => (decision.kind === "line" || decision.kind === "manual") && decision.choice
     && entry && decision.item.classId === entry.id && decision.item.optionId === entry.origin.catalogId ? [decision.choice.key] : []));
   if (entry && classLevel !== undefined) {
+    const typedAnswers = classLevel === 1 ? typedAnswersOf(entry.origin).filter(answer => !hinted.has(answer.key)) : [];
     rows.push({
       key: "class",
       label: "Class for this level",
       state: "done",
       answer: `${entry.origin.name} ${classLevel}`,
-      workspace: (
+      // The row says it; a panel only when there is a typed answer to show.
+      workspace: typedAnswers.length === 0 ? undefined : (
         <>
-          <p className={styles.muted}>{entry.origin.name} took level {classLevel} here.</p>
-          {classLevel === 1 && typedAnswersOf(entry.origin).filter(answer => !hinted.has(answer.key)).map(answer => (
+          {typedAnswers.map(answer => (
             <p key={answer.key} className={styles.text}>Typed for {entry.origin.name}: {answer.text}</p>
           ))}
         </>
@@ -374,7 +375,6 @@ export function FinishedStop({ stop, status, blocked, onPendingChange, reopened,
       label: "Subclass",
       state: "done",
       answer: entry.subclass.name,
-      workspace: <p className={styles.muted}>{entry.subclass.name} arrived at {entry.origin.name} {classLevel}.</p>,
     });
   }
   for (const open of subclassesOpen) {
