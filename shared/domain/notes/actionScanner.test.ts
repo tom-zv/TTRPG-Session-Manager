@@ -118,6 +118,13 @@ test("An unclosed link opener, a stray link closer, a nested opener and a link s
     { range: { start: 2, end: 2 + open.length }, reason: "Link is not closed" },
     { range: { start: deeperQuote.length - close.length, end: deeperQuote.length }, reason: "Link was never opened" },
   ]);
+  for (const fence of ["```", "~~~"]) {
+    const quotedFence = `> ${open}Gate\n> ${fence}\n> code\n> ${fence}\n> opens${close}`;
+    expect(scanActions(quotedFence).problems).toEqual([
+      { range: { start: 2, end: 2 + open.length }, reason: "Link is not closed" },
+      { range: { start: quotedFence.length - close.length, end: quotedFence.length }, reason: "Link was never opened" },
+    ]);
+  }
   expect(scanActions(`${open}  ${close}`).actions).toEqual([]);
   expect(scanActions(`${open}  ${close}`).problems[0]?.reason).toMatch(/link.*empty/i);
 });

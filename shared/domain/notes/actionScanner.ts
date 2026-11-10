@@ -151,17 +151,16 @@ function lineStartOf(text: string, offset: number): number {
   while (index > 0 && text[index - 1] !== "\n" && text[index - 1] !== "\r") {
     index -= 1;
   }
-  if (index === 0 && text.startsWith("\uFEFF")) return 1;
   return index;
 }
 
 /**
  * True when any line break between `openerRange.end` and `closerStart` starts a new block: a blank
- * line, or a line starting an ATX heading, non-empty bullet item, ordered item (`\d{1,9}[.)]`),
- * deeper blockquote, thematic break or setext underline. Up to the opener line's leading `>` depth
- * is stripped first so a link continuing across lines of the same blockquote or callout stays
- * valid. Indentation is not limited: a false "not closed" shows a chip, whereas a missed break
- * would lose the link silently.
+ * line, or a line starting a code fence, ATX heading, non-empty bullet item, ordered item
+ * (`\d{1,9}[.)]`), deeper blockquote, thematic break or setext underline. Up to the opener line's
+ * leading `>` depth is stripped first so a link continuing across lines of the same blockquote or
+ * callout stays valid. Indentation is not limited (except 0–3 spaces for fences): a false "not
+ * closed" shows a chip, whereas a missed break would lose the link silently.
  */
 function hasParagraphBreak(text: string, openerRange: SourceRange, closerStart: number): boolean {
   const quoteDepth = countLeadingQuotes(text.slice(lineStartOf(text, openerRange.start), openerRange.start));
@@ -174,6 +173,7 @@ function hasParagraphBreak(text: string, openerRange: SourceRange, closerStart: 
       if (!match) break;
       rest = rest.slice(match[0].length);
     }
+    if (/^ {0,3}(?:`{3,}[^`]*|~{3,}.*)$/.test(rest)) return true;
     const trimmed = rest.replace(/^[^\S\r\n]*/, "");
     if (isFullLine && trimmed.length === 0) return true;
     if (/^#{1,6}[ \t]/.test(trimmed) || (isFullLine && /^#{1,6}$/.test(trimmed))) return true;
