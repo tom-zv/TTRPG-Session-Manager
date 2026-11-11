@@ -1,4 +1,4 @@
-import type { PcCatalogSuggestion } from "shared/DTO/pcCatalog/types.js";
+import { isTextSuggestion, type PcCatalogSuggestion, type PcCatalogTextSuggestion } from "shared/DTO/pcCatalog/types.js";
 import type { PcAbility } from "shared/DTO/pcSheets/types.js";
 import { PC_CATALOG_LIMITS } from "shared/DTO/pcCatalog/validation.js";
 import { PC_HIT_DICE } from "shared/domain/encounters/dnd5e/pcClassRules.js";
@@ -8,8 +8,8 @@ import { LiveInput, LiveSelect, LiveSpecField, LiveTokenList, RemoveLiveEntry } 
 import { SpellSearch } from "../../sheetEditor/SpellSearch.js";
 import type { OptionDraft, OptionModes } from "./model/optionDraft.js";
 import {
-  ABILITY_INCREASES, addRow, distanceField, HIT_DIE_COUNT, numberField, PROFICIENCY_KINDS, proficiencyTokens, removeRow, rowLens, ruleFields, SENSES,
-  sizeTokens, SPEEDS, SUBCLASS_ENTRY_LEVEL, textField, withField, type ProficiencyList, type RuleField,
+  ABILITY_INCREASES, addRow, distanceField, HIT_DIE_COUNT, numberField, PROFICIENCY_KINDS, proficiencyTokens, removeRow, ruleFields, SENSES,
+  sizeTokens, SPEEDS, SUBCLASS_ENTRY_LEVEL, suggestionLens, textField, withField, type ProficiencyList, type RuleField,
 } from "./model/optionFields.js";
 import { AbilityToggles, Group, Line } from "./EditorParts.js";
 import { useOptionEdit } from "./OptionEditContext.js";
@@ -118,9 +118,27 @@ function Suggestions({ list, legend, noun }: { list: "spellSuggestions" | "equip
     <Group legend={legend}>
       {rows.map((row, index) => {
         const key = edit.modes[list][index];
-        const lens = rowLens(list, key);
         const id = `${list}[${key}]`;
         const place = `${noun} ${index + 1}`;
+        const remove = (
+          <RemoveLiveEntry label={`Remove ${("name" in row ? row.name : row.label) || place}`} focusId={list} onRemove={() => {
+            const { patch, modes } = removeRow(list, key, edit.draft, edit.modes);
+            return edit.commit(patch, modes);
+          }} />
+        );
+        if (isTextSuggestion(row)) {
+          // Equipment that names no item ("Musical instrument", "11 GP"): it keeps its text and has no source.
+          const lens = suggestionLens<PcCatalogTextSuggestion>(list, key);
+          return (
+            <div key={key} className={styles.suggestion} role="group" aria-label={place}>
+              <strong><LiveSpecField spec={textField(lens, "label", { id: `${id}.label`, label: `${place} text` }, { required: true })} alsoTargets={[id]} /></strong>
+              <span className={styles.pair}>× <LiveSpecField spec={numberField(lens, "quantity", { id: `${id}.quantity`, label: `${place} quantity`, placeholder: "1" }, { min: 1, max: 999 })} /></span>
+              <span className={styles.pair}>package <LiveSpecField spec={textField(lens, "group", { id: `${id}.group`, label: `${place} package`, placeholder: "none" })} /></span>
+              {remove}
+            </div>
+          );
+        }
+        const lens = suggestionLens<PcCatalogSuggestion>(list, key);
         return (
           <div key={key} className={styles.suggestion} role="group" aria-label={place}>
             <strong><LiveSpecField spec={textField(lens, "name", { id: `${id}.name`, label: `${place} name` }, { required: true })} alsoTargets={[id]} /></strong>
@@ -137,10 +155,7 @@ function Suggestions({ list, legend, noun }: { list: "spellSuggestions" | "equip
             )}
             <span className={styles.pair}>package <LiveSpecField spec={textField(lens, "group", { id: `${id}.group`, label: `${place} package`, placeholder: "none" })} /></span>
             <span className={styles.pair}>note <LiveSpecField spec={textField(lens, "label", { id: `${id}.label`, label: `${place} note`, placeholder: "none" })} /></span>
-            <RemoveLiveEntry label={`Remove ${row.name || place}`} focusId={list} onRemove={() => {
-              const { patch, modes } = removeRow(list, key, edit.draft, edit.modes);
-              return edit.commit(patch, modes);
-            }} />
+            {remove}
           </div>
         );
       })}

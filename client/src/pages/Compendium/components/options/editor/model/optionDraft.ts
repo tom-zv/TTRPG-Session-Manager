@@ -1,5 +1,5 @@
 import type {
-  PcCatalogChoiceInput, PcCatalogKind, PcCatalogMetadata, PcCatalogOptionInput, PcCatalogSectionInput, PcCatalogSuggestion,
+  PcCatalogChoiceInput, PcCatalogEquipmentSuggestion, PcCatalogKind, PcCatalogMetadata, PcCatalogOptionInput, PcCatalogSectionInput,
 } from "shared/DTO/pcCatalog/types.js";
 
 /** Every metadata field the editor knows. They sit beside the option's own fields in the draft. */
@@ -66,10 +66,12 @@ export const blankOptionDraft = (kind: PcCatalogKind = "feat"): OptionDraft =>
  * Whether a row goes into the write body. A blank row was added and never filled. A title without
  * text is kept, so the missing text is reported and not lost.
  */
-export const isFilledRow = (row: PcCatalogSectionInput | PcCatalogSuggestion): boolean =>
-  "name" in row ? row.name.trim() !== "" : row.text.trim() !== "" || (row.title ?? "").trim() !== "";
+export const isFilledRow = (row: PcCatalogSectionInput | PcCatalogEquipmentSuggestion): boolean =>
+  "name" in row ? row.name.trim() !== ""
+  : "kind" in row ? row.label.trim() !== ""
+  : row.text.trim() !== "" || (row.title ?? "").trim() !== "";
 
-const filled = <Row extends PcCatalogSectionInput | PcCatalogSuggestion>(rows: Row[]): Row[] => rows.filter(isFilledRow);
+const filled = <Row extends PcCatalogSectionInput | PcCatalogEquipmentSuggestion>(rows: Row[]): Row[] => rows.filter(isFilledRow);
 
 /** The write body. Blank rows and absent fields stay out of it. */
 export function draftToInput({ extraMetadata, ...draft }: OptionDraft): PcCatalogOptionInput {

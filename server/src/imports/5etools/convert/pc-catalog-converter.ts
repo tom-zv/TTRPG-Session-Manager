@@ -2,10 +2,12 @@ import {
   PC_CATALOG_KINDS,
   type PcCatalogChoice, type PcCatalogEdition, type PcCatalogKind, type PcCatalogMetadata,
   type PcCatalogProficiency, type PcCatalogRelationKind, type PcCatalogResource, type PcCatalogSection,
-  type PcCatalogSpellcasting, type PcCatalogSpellFilter, type PcCatalogSuggestion, type PcCatalogValue,
+  type PcCatalogEquipmentSuggestion, type PcCatalogSpellcasting, type PcCatalogSpellFilter, type PcCatalogSuggestion, type PcCatalogValue,
   type PcProgressionTable,
 } from "shared/DTO/pcCatalog/types.js";
+import { PC_CATALOG_LIMITS } from "shared/DTO/pcCatalog/validation.js";
 import type { PcAbility } from "shared/DTO/pcSheets/types.js";
+import { PC_COIN_VALUES } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { PC_HIT_DICE } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { ABILITY_NAMES, SIZE_NAMES } from "./constants.js";
 import { ITEM_COPY_PROFILE, resolveCopies, type UpstreamRecord } from "./copy.js";
@@ -518,6 +520,16 @@ function poolFor(kind: string, value: string, { row, pools }: NormalizeContext):
   return names?.map(name => ({ value: nameKey(name), label: name }));
 }
 
+const POOL_PHRASES: Record<string, string> = {
+  anyMusicalInstrument: "musical instrument", anyArtisansTool: "artisan's tool", anyGamingSet: "gaming set", anyStandard: "standard language",
+};
+
+/** The label of alternatives merged into one pick, naming every pool ("Choose 1 artisan's tool or musical instrument"). The key and values stay those of the first pool. */
+function mergedLabel(kind: string, count: number, poolKeys: string[]): string {
+  const names = [...new Set(poolKeys.map(key => POOL_PHRASES[key]))];
+  return names.every(Boolean) && names.length > 1 ? `Choose ${count} ${names.join(" or ")}` : `Choose ${kind} proficiencies`;
+}
+
 function normalizeProficiencies(raw: UpstreamRecord, context: NormalizeContext, phase?: "starting" | "multiclass"): PcCatalogProficiency[] {
   const proficiencies: PcCatalogProficiency[] = [];
   for (const [kind, field, alternate] of PROFICIENCY_FIELDS) {
@@ -548,7 +560,7 @@ function normalizeProficiencies(raw: UpstreamRecord, context: NormalizeContext, 
         const [first, count] = picks[index]!;
         const values = uniqueBy(merged.flatMap(position => poolFor(kind, picks[position]![0], context) ?? []), value => value.value);
         if (values.length >= count) {
-          context.row.content.choices.push({ kind: "proficiency", key: `${prefix}-${first}`, label: `Choose ${kind} proficiencies`, context: phase, count, values });
+          context.row.content.choices.push({ kind: "proficiency", key: `${prefix}-${first}`, label: mergedLabel(kind, count, merged.map(position => picks[position]![0])), context: phase, count, values });
           return;
         }
       }
@@ -764,16 +776,54 @@ function normalizeSpells(raw: UpstreamRecord, context: NormalizeContext): void {
   if (suggestions.length) row.content.metadata.spellSuggestions = uniqueBy(suggestions, value => JSON.stringify(value));
 }
 
-function normalizeEquipment(raw: UpstreamRecord): PcCatalogSuggestion[] {
+/** Upstream's `equipmentType` keys: gear the player picks from a kind, not one item. */
+const EQUIPMENT_TYPES: Record<string, string> = {
+  instrumentMusical: "Musical instrument", toolArtisan: "Artisan's tools", setGaming: "Gaming set",
+  weaponSimple: "Simple weapon", weaponSimpleMelee: "Simple melee weapon", weaponMartial: "Martial weapon",
+  weaponMartialMelee: "Martial melee weapon", focusSpellcastingArcane: "Arcane focus",
+  focusSpellcastingDruidic: "Druidic focus", focusSpellcastingHoly: "Holy symbol",
+};
+const equipmentType = (key: string): string => EQUIPMENT_TYPES[key] ?? titleCase(key.replace(/([a-z])([A-Z])/g, "$1 $2"));
+
+/** Copper as the sheet's purse writes coins: "11 GP", "10 GP 5 SP". */
+function coinText(copper: number): string {
+  let left = copper;
+  const parts = (["gp", "sp", "cp"] as const).flatMap(coin => {
+    const count = Math.floor(left / PC_COIN_VALUES[coin]);
+    left -= count * PC_COIN_VALUES[coin];
+    return count > 0 ? [`${count} ${coin.toUpperCase()}`] : [];
+  });
+  return parts.join(" ");
+}
+const copper = (value: unknown): number | undefined =>
+  typeof value === "number" && Number.isInteger(value) && value > 0 ? value : undefined;
+
+/**
+ * Starting equipment per package ("A", "B"; `_` is none), in upstream order. An item is a link by name
+ * and source; a kind to pick (`equipmentType`), a keepsake (`special`) and coins (`value`, or what a
+ * pouch contains) are text entries that name no item.
+ */
+function normalizeEquipment(raw: UpstreamRecord): PcCatalogEquipmentSuggestion[] {
   const data = isRecord(raw.startingEquipment) ? raw.startingEquipment.defaultData : raw.startingEquipment;
-  const suggestions: PcCatalogSuggestion[] = [];
+  const suggestions: PcCatalogEquipmentSuggestion[] = [];
   for (const pack of records(data)) {
-    for (const [group, entries] of Object.entries(pack)) {
+    for (const [key, entries] of Object.entries(pack)) {
+      const group = key === "_" ? undefined : key;
+      const add = (label: string, quantity?: number) =>
+        suggestions.push({ kind: "text", label: label.slice(0, PC_CATALOG_LIMITS.name), group, ...quantity === undefined ? {} : { quantity } });
       for (const value of asArray(entries)) {
+        const entry = isRecord(value) ? value : {};
+        const quantity = integer(entry.quantity, 1, 999);
         const uid = text(isRecord(value) ? value.item : value);
         const item = uid && suggestion(uid, "DMG");
-        if (!item) continue;
-        suggestions.push({ ...item, group: group === "_" ? undefined : group, quantity: isRecord(value) ? integer(value.quantity, 1, 999) : undefined });
+        const types = [...strings(entry.equipmentType), ...strings(entry.equipmentTypes)];
+        const special = text(entry.special);
+        const worth = copper(entry.worthValue);
+        if (item) suggestions.push({ ...item, group, quantity });
+        else if (types.length) add(text(entry.displayName) ?? types.map(equipmentType).join(" or "), quantity);
+        else if (special) add(worth === undefined ? special : `${special} (worth ${coinText(worth)})`, quantity);
+        const coins = copper(entry.value) ?? copper(entry.containsValue);
+        if (coins !== undefined) add(coinText(coins));
       }
     }
   }

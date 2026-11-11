@@ -8,7 +8,7 @@ import type { WriteIssue, WriteValidation } from "shared/domain/writeValidation.
 import {
   PC_CATALOG_KINDS, type PcCatalogCampaigns, type PcCatalogChoiceInput, type PcCatalogCreateInput, type PcCatalogDuplicateInput, type PcCatalogMetadata,
   type PcCatalogOptionInput, type PcCatalogProficiency, type PcCatalogReferenceInput,
-  type PcCatalogSectionInput, type PcCatalogSpellFilter, type PcCatalogSuggestion, type PcCatalogVisibilityInput,
+  type PcCatalogSectionInput, type PcCatalogSpellFilter, type PcCatalogSuggestion, type PcCatalogTextSuggestion, type PcCatalogVisibilityInput,
 } from "./types.js";
 
 export const PC_CATALOG_LIMITS = {
@@ -78,6 +78,12 @@ const suggestion = object<PcCatalogSuggestion>({
   name: label, source, label: optional(label), level: optional(integer(0, 20)), quantity: optional(integer(1, 999)),
   group: optional(label), mode: optional(oneOf("innate", "known", "prepared", "expanded")),
 });
+const textSuggestion = object<PcCatalogTextSuggestion>({
+  kind: oneOf("text"), label, quantity: optional(integer(1, 999)), group: optional(label),
+});
+/** An item by name and source, or text that names none (`kind: "text"`). */
+const equipmentSuggestion: Check = (value, path) => isRecord(value) && Object.hasOwn(value, "kind")
+  ? textSuggestion(value, path) : suggestion(value, path);
 const metadata = object<PcCatalogMetadata>({
   hitDie: optional(object({ count: integer(1, 20), faces: oneOf(...PC_HIT_DICE) })),
   savingThrows: optional(list(ability)),
@@ -92,7 +98,7 @@ const metadata = object<PcCatalogMetadata>({
   senses: optional(object({ darkvision: optional(distance), blindsight: optional(distance),
     tremorsense: optional(distance), truesight: optional(distance) })),
   spellSuggestions: optional(list(suggestion)),
-  equipmentSuggestions: optional(list(suggestion)),
+  equipmentSuggestions: optional(list(equipmentSuggestion)),
   spellcastingAbility: optional(ability),
   spellcasting: optional(checkPcSpellcasting),
   resources: optional(list(checkPcCatalogResource)),

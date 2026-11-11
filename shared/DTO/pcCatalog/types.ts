@@ -104,6 +104,7 @@ export interface PcCatalogProficiency {
   source?: string;
 }
 
+/** A spell or Compendium item the option names, by name and source. */
 export interface PcCatalogSuggestion {
   name: string;
   source: string;
@@ -113,6 +114,24 @@ export interface PcCatalogSuggestion {
   group?: string;
   mode?: "innate" | "known" | "prepared" | "expanded";
 }
+
+/**
+ * Starting equipment that names no Compendium item: an instrument of the player's choice, coins
+ * ("11 GP"), a keepsake. It is shown as written; nothing looks it up, counts it as a use of an item
+ * or renames it.
+ */
+export interface PcCatalogTextSuggestion {
+  kind: "text";
+  label: string;
+  quantity?: number;
+  group?: string;
+}
+
+/** An entry of `equipmentSuggestions`: a Compendium item, or text. */
+export type PcCatalogEquipmentSuggestion = PcCatalogSuggestion | PcCatalogTextSuggestion;
+
+export const isTextSuggestion = (suggestion: PcCatalogEquipmentSuggestion): suggestion is PcCatalogTextSuggestion =>
+  "kind" in suggestion && suggestion.kind === "text";
 
 /** Indexed by level minus one. A table shorter than the level keeps its last entry. */
 export type PcProgressionTable = number[];
@@ -180,7 +199,7 @@ export interface PcCatalogMetadata {
   speeds?: Record<string, number>;
   senses?: Record<string, number>;
   spellSuggestions?: PcCatalogSuggestion[];
-  equipmentSuggestions?: PcCatalogSuggestion[];
+  equipmentSuggestions?: PcCatalogEquipmentSuggestion[];
   /** Older stored rows only. New rows write `spellcasting.ability`. */
   spellcastingAbility?: string;
   spellcasting?: PcCatalogSpellcasting;

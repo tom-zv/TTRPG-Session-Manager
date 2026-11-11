@@ -1,5 +1,6 @@
 import type {
-  PcCatalogChoiceInput, PcCatalogKind, PcCatalogProficiency, PcCatalogResource, PcCatalogSectionInput, PcCatalogSpellcasting, PcCatalogSuggestion,
+  PcCatalogChoiceInput, PcCatalogEquipmentSuggestion, PcCatalogKind, PcCatalogProficiency, PcCatalogResource, PcCatalogSectionInput,
+  PcCatalogSpellcasting, PcCatalogSuggestion, PcCatalogTextSuggestion,
 } from "shared/DTO/pcCatalog/types.js";
 import type { PcAbility } from "shared/DTO/pcSheets/types.js";
 import { PC_CATALOG_LIMITS } from "shared/DTO/pcCatalog/validation.js";
@@ -59,13 +60,21 @@ export const entryLens = <L extends keyof Keyed>(list: L, key: string): Lens<Key
 });
 
 type Rows = {
-  sections: PcCatalogSectionInput; prerequisites: PcCatalogSectionInput; spellSuggestions: PcCatalogSuggestion; equipmentSuggestions: PcCatalogSuggestion;
+  sections: PcCatalogSectionInput; prerequisites: PcCatalogSectionInput; spellSuggestions: PcCatalogSuggestion;
+  equipmentSuggestions: PcCatalogEquipmentSuggestion;
 };
 /** A text or suggestion row by the key the modes give it. */
 export const rowLens = <L extends RowList>(list: L, key: string): Lens<Rows[L]> => ({
   get: (draft, modes) => (draft[list] as Rows[L][] | undefined)?.[modes[list].indexOf(key)],
   set: (value, draft, modes) => ({ [list]: (draft[list] as Rows[L][]).map((row, index) => index === modes[list].indexOf(key) ? value : row) }),
 });
+
+/**
+ * A suggestion row as the shape it holds: a spell or item link, or equipment text. The caller reads the
+ * row first; an edit keeps the row's shape, so the lens stays right for it.
+ */
+export const suggestionLens = <S extends PcCatalogSuggestion | PcCatalogTextSuggestion>(list: "spellSuggestions" | "equipmentSuggestions", key: string): Lens<S> =>
+  rowLens(list, key) as unknown as Lens<S>;
 
 export const addRow = <L extends RowList>(list: L, row: Rows[L], draft: OptionDraft, modes: OptionModes): { patch: Partial<OptionDraft>; modes: Partial<OptionModes>; key: string } => {
   const key = newRowKey();

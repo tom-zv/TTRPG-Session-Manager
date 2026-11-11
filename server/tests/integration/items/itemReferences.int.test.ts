@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { Item, ItemDetails, ItemWriteResult } from 'shared/domain/dnd5e/item.js';
-import type { PcCatalogOptionDetail } from 'shared/DTO/pcCatalog/types.js';
+import type { PcCatalogEquipmentSuggestion, PcCatalogOptionDetail } from 'shared/DTO/pcCatalog/types.js';
 import type { DnD5eEntityDetails } from 'shared/domain/encounters/dnd5e/entity.js';
 import type { RecordUsage } from 'shared/domain/dnd5e/references.js';
 import type { Spell } from 'shared/domain/dnd5e/spell.js';
@@ -17,6 +17,8 @@ test('usage lists the character carrying an item, the NPC holding it and the rec
   const tale = await createItem('Old Tale', { details: { description: 'Of the {@item whispering lantern|homebrew|lamp}.' } });
   await createItem('Other Tale', { details: { description: 'Of the {@item Whispering Lantern|ASHES} or a {@item Whispering Lantern}.' } });
   const keeper = await createOption('Keeper', { metadata: { equipmentSuggestions: [{ name: 'Whispering Lantern', source: 'homebrew' }] } });
+  // Text equipment names no item, even when it reads like one.
+  await createOption('Minstrel', { metadata: { equipmentSuggestions: [{ kind: 'text', label: 'Whispering Lantern', group: 'A' }] } });
   const lin = await createEntity('Lin', { role: 'pc' });
   const mara = await createEntity('Mara', { role: 'npc', settings: { compendium: { featured: true } } });
   const dragon = await createEntity('Dragon', trait('Guards the {@item Whispering Lantern|homebrew}.'));
@@ -39,7 +41,9 @@ test('renaming an item repairs the tags and equipment that mean it, and leaves t
   const lantern = await createItem('Whispering Lantern');
   const text = 'A {@item Whispering Lantern|homebrew|lamp}, a {@item Whispering Lantern}, a {@item Whispering Lantern|ASHES} and a {@spell Whispering Lantern}.';
   const tale = await createItem('Old Tale', { details: { description: text } });
-  const keeper = await createOption('Keeper', { description: text, metadata: { equipmentSuggestions: [{ name: 'Whispering Lantern', source: 'homebrew' }] } });
+  const gear: PcCatalogEquipmentSuggestion[] = [{ name: 'Whispering Lantern', source: 'homebrew' }, { kind: 'text', label: 'Whispering Lantern', quantity: 2 }];
+  const keeper = await createOption('Keeper', { description: text, metadata: { equipmentSuggestions: gear } });
+  const minstrel = await createOption('Minstrel', { metadata: { equipmentSuggestions: gear.slice(1) } });
   const dragon = await createEntity('Dragon', trait(text));
   const slain = await createEntity('Slain', trait(text));
   await send('delete', `/entities/${slain.templateId}`).expect(response => expect(response.status).toBeLessThan(300));
@@ -52,7 +56,8 @@ test('renaming an item repairs the tags and equipment that mean it, and leaves t
   expect(((await send('get', `/items/${tale.id}`)).body as { item: Item }).item.details.description).toBe(repaired);
   const option = (await send('get', `/pc-options/${keeper.id}`)).body as PcCatalogOptionDetail;
   expect(option.sections[0].text).toBe(repaired);
-  expect(option.metadata.equipmentSuggestions).toEqual([{ name: 'Screaming Lantern', source: 'homebrew' }]);
+  expect(option.metadata.equipmentSuggestions).toEqual([{ name: 'Screaming Lantern', source: 'homebrew' }, gear[1]]);
+  expect(((await send('get', `/pc-options/${minstrel.id}`)).body as PcCatalogOptionDetail).metadata.equipmentSuggestions).toEqual(gear.slice(1));
   expect(((await send('get', `/entities/${dragon.templateId}`)).body as { entity: DnD5eEntityDetails }).entity.traits?.[0].description).toBe(repaired);
 
   // A tag that a second item also fits means neither, so a rename leaves it.

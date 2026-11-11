@@ -28,3 +28,28 @@ describe("PC catalog class rules", () => {
     expect(validatePcCatalogOption(option(metadata))).toMatchObject({ ok: false, issues: [{ path }] });
   });
 });
+
+describe("PC catalog equipment suggestions", () => {
+  const gear = (equipmentSuggestions: unknown[], list = "equipmentSuggestions") =>
+    ({ kind: "background", name: "Entertainer", description: "A performer.", metadata: { [list]: equipmentSuggestions } });
+
+  test("takes item links and text entries that name no item, side by side", () => {
+    const body = gear([{ kind: "text", label: "Musical instrument", group: "A" }, { name: "Costume", source: "XPHB", quantity: 2, group: "A" },
+      { kind: "text", label: "11 GP", group: "A" }, { kind: "text", label: "sticks of incense", quantity: 5 }]);
+    expect(validatePcCatalogOption(body)).toEqual({ ok: true, value: body });
+  });
+
+  test.each([
+    ["an item link without its source", [{ name: "Costume" }], "metadata.equipmentSuggestions.0.source"],
+    ["a text entry that also names an item", [{ kind: "text", label: "Costume", name: "Costume", source: "XPHB" }], "metadata.equipmentSuggestions.0.name"],
+    ["a text entry without text", [{ kind: "text", label: " " }], "metadata.equipmentSuggestions.0.label"],
+    ["an unknown entry kind", [{ kind: "coins", label: "11 GP" }], "metadata.equipmentSuggestions.0.kind"],
+  ])("refuses %s", (_case, entries, path) => {
+    expect(validatePcCatalogOption(gear(entries))).toMatchObject({ ok: false, issues: [{ path }] });
+  });
+
+  test("a spell suggestion still names a spell: text is equipment only", () => {
+    expect(validatePcCatalogOption(gear([{ kind: "text", label: "Any cantrip" }], "spellSuggestions")))
+      .toMatchObject({ ok: false, issues: [{ path: "metadata.spellSuggestions.0.kind" }] });
+  });
+});

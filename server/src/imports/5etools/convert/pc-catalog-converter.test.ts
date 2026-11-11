@@ -5,6 +5,7 @@ import { pcCatalogFixtureInputs } from "../../../../tests/fixtures/5eToolsPcCata
 import type { PcCatalogKind } from "shared/DTO/pcCatalog/types.js";
 import { buildPcCatalogImportPlan, type PcCatalogImportRow } from "./pc-catalog-converter.js";
 import { createSourceFilter } from "./source-filter.js";
+import { validatePcCatalogOption } from "shared/DTO/pcCatalog/validation.js";
 
 const plan2024 = () => buildPcCatalogImportPlan(pcCatalogFixtureInputs(), createSourceFilter({ only: ["XPHB"] }));
 
@@ -511,7 +512,7 @@ describe("proficiency choices that name any item or language", () => {
 
   test("a gaming set is a real choice over the sets of items.json", () => {
     const choice = byName(plan().rows, "Soldier", "background").content.choices.find(choice => choice.key === "tool-1-anyGamingSet");
-    expect(choice).toMatchObject({ kind: "proficiency", count: 1 });
+    expect(choice).toMatchObject({ kind: "proficiency", count: 1, label: "Choose tool proficiencies" });
     expect(valuesOfChoice(plan().rows, "Soldier", "background", "tool-1-anyGamingSet")).toEqual(["dice-set", "playing-cards"]);
   });
 
@@ -525,7 +526,7 @@ describe("proficiency choices that name any item or language", () => {
     const { rows } = plan();
     const choices = byName(rows, "Monk", "class").content.choices.filter(choice => choice.key.startsWith("starting-tool"));
     expect(choices).toHaveLength(1);
-    expect(choices[0]).toMatchObject({ kind: "proficiency", key: "starting-tool-1-anyArtisansTool", count: 1 });
+    expect(choices[0]).toMatchObject({ kind: "proficiency", key: "starting-tool-1-anyArtisansTool", count: 1, label: "Choose 1 artisan's tool or musical instrument" });
     expect(valuesOfChoice(rows, "Monk", "class", "starting-tool-1-anyArtisansTool")).toEqual(
       expect.arrayContaining(["anvil-smith-s-tools", "drum"]),
     );
@@ -623,5 +624,75 @@ describe("skill picks a class feature states only in its text (N2, N3)", () => {
     expect(skillExpert.content.choices.map(choice => [choice.kind, choice.key])).toEqual([["skill", "skill-1"], ["expertise", "expertise-1"]]);
     expect(byName(rows, "Boon of Terror", "feat").content.choices).toEqual([]);
     expect(unsupported).toContainEqual(expect.objectContaining({ label: byName(rows, "Boon of Terror", "feat").key, message: expect.stringContaining("intimidation") }));
+  });
+});
+
+describe("starting equipment (N21)", () => {
+  // As the cached upstream data has them (backgrounds.json, class/class-monk.json).
+  const entertainer = { name: "Entertainer", source: "XPHB", startingEquipment: [{
+    A: [{ equipmentType: "instrumentMusical" }, { item: "costume|xphb", quantity: 2 }, { item: "mirror|xphb" }, { item: "perfume|xphb" },
+      { item: "traveler's clothes|xphb" }, { value: 1100 }],
+    B: [{ value: 5000 }],
+  }] };
+  const oldEntertainer = { name: "Entertainer", source: "PHB", startingEquipment: [{ _: [{ equipmentType: "instrumentMusical" },
+    { special: "the favor of an admirer (love letter, lock of hair, or trinket)" }, "costume clothes|phb", { item: "pouch|phb", containsValue: 1500 }] }] };
+  const monk = { name: "Monk", source: "XPHB", edition: "one", hd: { number: 1, faces: 8 }, proficiency: ["str", "dex"], startingEquipment: {
+    additionalFromBackground: true, entries: ["(A) Spear, 5 Daggers, … and 11 GP; or (B) 50 GP"],
+    defaultData: [{ A: [{ item: "spear|xphb" }, { item: "dagger|xphb", quantity: 5 }, { equipmentTypes: ["instrumentMusical", "toolArtisan"] },
+      { item: "explorer's pack|xphb" }, { value: 1100 }], B: [{ value: 5000 }] }],
+  } };
+  // The other upstream shapes, in one background.
+  const wanderer = { name: "Wanderer", source: "XPHB", startingEquipment: [{ _: [
+    { special: "sticks of incense", quantity: 5 }, { special: "small piece of jewelry", worthValue: 1050 },
+    { equipmentType: "setGaming", displayName: "Gaming Set (same as above)" }, { equipmentType: "weaponSimple", quantity: 2 },
+    { special: "purse", containsValue: 2000 },
+  ] }] };
+  // One source at a time: with both, the XPHB Entertainer replaces its PHB twin. PHB is otherwise left out by default.
+  const plan = (source: string) => {
+    const inputs = pcCatalogFixtureInputs();
+    return buildPcCatalogImportPlan({
+      ...inputs,
+      backgrounds: { background: [...inputs.backgrounds.background, entertainer, oldEntertainer, wanderer] },
+      classFiles: [...inputs.classFiles, { file: "class/monk.json", data: { class: [monk] } }],
+    }, createSourceFilter({ only: [source], exclude: [] }));
+  };
+  const gear = (name: string, kind: PcCatalogKind, source = "XPHB") =>
+    byName(plan(source).rows, name, kind).content.metadata.equipmentSuggestions;
+  const text = (label: string, group?: string, quantity?: number) => ({ kind: "text", label, group, ...quantity ? { quantity } : {} });
+  const item = (name: string, group?: string, quantity?: number, source = "xphb") => ({ name, source, label: undefined, group, quantity });
+
+  test("the Entertainer's packages keep the instrument, two costumes, the other items and 11 GP in A, and 50 GP in B, in order", () => {
+    expect(gear("Entertainer", "background")).toEqual([
+      text("Musical instrument", "A"), item("costume", "A", 2), item("mirror", "A"), item("perfume", "A"), item("traveler's clothes", "A"),
+      text("11 GP", "A"), text("50 GP", "B"),
+    ]);
+  });
+
+  test("a class's gear keeps its items and quantities, and names a pick between kinds", () => {
+    expect(gear("Monk", "class")).toEqual([
+      item("spear", "A"), item("dagger", "A", 5), text("Musical instrument or Artisan's tools", "A"), item("explorer's pack", "A"),
+      text("11 GP", "A"), text("50 GP", "B"),
+    ]);
+  });
+
+  test("a keepsake is text, and a pouch stays an item followed by the coins it holds", () => {
+    expect(gear("Entertainer", "background", "PHB")).toEqual([
+      text("Musical instrument"), text("the favor of an admirer (love letter, lock of hair, or trinket)"),
+      item("costume clothes", undefined, undefined, "phb"), item("pouch", undefined, undefined, "phb"), text("15 GP"),
+    ]);
+  });
+
+  test("quantities, worth, an authored name for a kind, and coins in a purse", () => {
+    expect(gear("Wanderer", "background")).toEqual([
+      text("sticks of incense", undefined, 5), text("small piece of jewelry (worth 10 GP 5 SP)"), text("Gaming Set (same as above)"),
+      text("Simple weapon", undefined, 2), text("purse"), text("20 GP"),
+    ]);
+  });
+
+  test("the converted gear passes the catalog's write validation", () => {
+    for (const [name, kind] of [["Entertainer", "background"], ["Monk", "class"], ["Wanderer", "background"]] as const) {
+      const metadata = { equipmentSuggestions: JSON.parse(JSON.stringify(gear(name, kind))) as unknown };
+      expect(validatePcCatalogOption({ kind, name, description: "Gear.", metadata })).toMatchObject({ ok: true });
+    }
   });
 });

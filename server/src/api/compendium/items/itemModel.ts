@@ -10,6 +10,7 @@ import {
   type ItemRelation,
   type StoredItemDetails,
 } from "shared/domain/dnd5e/item.js";
+import { isTextSuggestion, type PcCatalogEquipmentSuggestion } from "shared/DTO/pcCatalog/types.js";
 import type { RecordUsage } from "shared/domain/dnd5e/references.js";
 import { readRecordUsage } from "src/api/compendium/references/recordUsage.js";
 import { means, readNamedRecord, type RecordName } from "src/api/compendium/references/renameReferences.js";
@@ -603,7 +604,7 @@ export async function fetchItemUsage(db: PoolConnection, item: ItemDB, viewer: I
       [item.id, item.id]
     ),
     options: suggesting
-      .filter(row => (row.suggestions as Array<{ name: string; source: string }>).some(suggestion => means(suggestion, record)))
+      .filter(row => (row.suggestions as PcCatalogEquipmentSuggestion[]).some(suggestion => !isTextSuggestion(suggestion) && means(suggestion, record)))
       .map(row => row.id as number),
   });
 }

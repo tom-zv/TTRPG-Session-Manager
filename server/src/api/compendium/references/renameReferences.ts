@@ -1,6 +1,6 @@
 import type { PoolConnection, RowDataPacket } from "mysql2/promise";
 import type { PcBuild } from "shared/DTO/pcSheets/types.js";
-import type { PcCatalogKind } from "shared/DTO/pcCatalog/types.js";
+import { isTextSuggestion, type PcCatalogEquipmentSuggestion, type PcCatalogKind } from "shared/DTO/pcCatalog/types.js";
 import type { ItemEffect } from "shared/domain/dnd5e/item.js";
 import type { RenameResult } from "shared/domain/dnd5e/references.js";
 import { fitsReferenceTag } from "shared/domain/dnd5e/richText.js";
@@ -241,13 +241,16 @@ async function repairCandidates(
   }
   if (ids.options.size > 0) {
     const [rows] = await connection.query<Array<RowDataPacket & {
-      id: number; search_text: string; content: { metadata?: Partial<Record<"spellSuggestions" | "equipmentSuggestions", Array<{ name: string; source: string }>>> };
+      id: number; search_text: string; content: { metadata?: Partial<Record<"spellSuggestions" | "equipmentSuggestions", PcCatalogEquipmentSuggestion[]>> };
     }>>("SELECT id, search_text, content FROM dnd5e.pc_catalog_options WHERE id IN (?) FOR UPDATE", [[...ids.options]]);
     for (const { id, search_text, content } of rows) {
       const next = renameTagsIn(content, record);
       const list = record.tag === "spell" ? "spellSuggestions" as const : record.tag === "item" ? "equipmentSuggestions" as const : null;
       const suggestions = list && next.metadata?.[list];
-      if (next.metadata && suggestions) next.metadata[list] = suggestions.map(suggestion => renameReference(suggestion, record));
+      // Text equipment names no item, so a rename leaves it as written.
+      if (next.metadata && suggestions) {
+        next.metadata[list] = suggestions.map(suggestion => isTextSuggestion(suggestion) ? suggestion : renameReference(suggestion, record));
+      }
       if (sameJson(next, content)) continue;
       await connection.execute(
         "UPDATE dnd5e.pc_catalog_options SET content = ?, search_text = ?, revision = revision + 1 WHERE id = ?",

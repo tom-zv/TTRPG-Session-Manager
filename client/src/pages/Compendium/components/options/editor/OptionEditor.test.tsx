@@ -154,6 +154,20 @@ describe("Option editor", () => {
     expect(field("Name")).toHaveValue("Glyph Warden");
   });
 
+  test("equipment that names no item opens as its text and saves back without a source", async () => {
+    const authoring = runeWarden();
+    const maul = { name: "Maul", source: "XPHB", quantity: 1, group: "A" };
+    const gear = [maul, { kind: "text" as const, label: "Musical instrument", group: "A" }, { kind: "text" as const, label: "11 GP", group: "A" }];
+    const { catalog, user } = await open(`/compendium?option=${WARDEN}&edit=1`, {}, { ...authoring, metadata: { ...authoring.metadata, equipmentSuggestions: gear } });
+    const instrument = group("Equipment 2");
+    expect(instrument.getByRole("textbox", { name: "Equipment 2 text" })).toHaveValue("Musical instrument");
+    expect(instrument.queryByRole("combobox", { name: "Equipment 2 source" })).not.toBeInTheDocument();
+    expect(group("Equipment 1").getByRole("combobox", { name: "Equipment 1 source" })).toHaveValue("XPHB");
+    await retype(user, instrument.getByRole("textbox", { name: "Equipment 2 quantity" }), "2");
+    await save(user);
+    expect(catalog.calls.updates.map(({ input }) => input.metadata?.equipmentSuggestions)).toEqual([[maul, { ...gear[1], quantity: 2 }, gear[2]]]);
+  });
+
   test("Undo restores a removed choice", async () => {
     const { user } = await open(`/compendium?option=${WARDEN}&edit=1`);
     await user.click(screen.getByRole("button", { name: "Remove choice Oath" }));

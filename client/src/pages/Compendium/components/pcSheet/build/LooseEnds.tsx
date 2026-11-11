@@ -1,5 +1,5 @@
 import { useContext } from "react";
-import type { PcCatalogSuggestion } from "shared/DTO/pcCatalog/types.js";
+import { isTextSuggestion, type PcCatalogEquipmentSuggestion } from "shared/DTO/pcCatalog/types.js";
 import { Button } from "src/components/Button/Button.js";
 import { usePcSheetAdapter, type PcSheetTab } from "../adapter.js";
 import { usePcCatalogAdapter, type PcCatalogDetails } from "../catalogAdapter.js";
@@ -33,11 +33,13 @@ function spellsToPick({ spellPreparation, spells }: { spellPreparation: { source
   return `${list} to pick`;
 }
 
-/** A suggestion list as one line per option: "A: Maul, 4 Javelins", "B: 75 GP". */
-function equipmentLines(suggestions: readonly PcCatalogSuggestion[]): string[] {
+/** A suggestion list as one line per option: "A: Maul, 4 Javelins", "B: 75 GP". Text entries read as written. */
+function equipmentLines(suggestions: readonly PcCatalogEquipmentSuggestion[]): string[] {
   const groups = new Map<string, string[]>();
-  for (const { label, name, quantity, group } of suggestions) {
-    const text = `${quantity && quantity > 1 ? `${quantity} ` : ""}${label ?? name}`;
+  for (const suggestion of suggestions) {
+    const { quantity, group } = suggestion;
+    const name = isTextSuggestion(suggestion) ? suggestion.label : suggestion.label ?? suggestion.name;
+    const text = `${quantity && quantity > 1 ? `${quantity} ` : ""}${name}`;
     groups.set(group ?? "", [...groups.get(group ?? "") ?? [], text]);
   }
   return [...groups].map(([group, names]) => `${group ? `${group}: ` : ""}${names.join(", ")}`);
