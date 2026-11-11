@@ -1,9 +1,6 @@
-import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcAcquireLine, PcBuild } from "shared/DTO/pcSheets/types.js";
-import { isPcOriginKind } from "shared/domain/encounters/dnd5e/pcAcquire.js";
-import { heldOrigin, originChoicesAnswered } from "../build/buildStatus.js";
 import { CATALOG_KIND_LABELS } from "./buildChanges.js";
-import { ChoiceFields, type ChoiceDraft } from "./ChoiceFields.js";
+import { ChoiceFields } from "./ChoiceFields.js";
 import type { AcquireAnswers, AcquireLineView, AcquireNode, AcquirePreview } from "./acquireDraft.js";
 import styles from "./AcquirePlanList.module.css";
 
@@ -26,20 +23,7 @@ type AcquirePlanListProps = {
   disabled?: boolean;
   /** Says which options can no longer be read. Off where the host says so itself. */
   showUnavailable?: boolean;
-  /**
-   * `level`: a Level stop. Only what this level adds is drawn: no held lines, nothing offered at an
-   * earlier level, and an option that adds nothing and asks nothing at this level gets no section.
-   * `acquire` (default): an option acquired now, where a held line still explains why it adds nothing.
-   */
-  stage?: "acquire" | "level";
-  /**
-   * At a Level stop: whether a held class, species or background's earlier choice is answered, judged
-   * over every option the build holds (`originChoicesAnswered`). Without it only the preview's options are.
-   */
-  originAnswered?: OriginAnswered;
 };
-
-type OriginAnswered = (option: PcCatalogOptionDetail, choice: PcCatalogChoice) => boolean;
 
 /** The names the build gives the options it links by ID. */
 function linkedName(build: PcBuild, optionId: number): string | undefined {
@@ -66,25 +50,8 @@ type NodeView = {
  */
 const tucked = (node: AcquireNode, line: AcquireLineView) => !node.fresh && line.state === "held";
 
-const drafted = (draft: ChoiceDraft | undefined) =>
-  draft !== undefined && (draft.picks.length > 0 || draft.distribution !== undefined || Boolean(draft.text?.trim()));
-
-function viewOf(node: AcquireNode, stage: "acquire" | "level", answered: OriginAnswered): NodeView {
+function viewOf(node: AcquireNode): NodeView {
   const current = node.lines.filter(line => !line.earlier);
-  if (stage === "level") {
-    return {
-      node,
-      lines: current.filter(line => line.state !== "held"),
-      held: [],
-      earlierLines: [],
-      // A held class, species or background stores no answers, so its earlier choices come back on every
-      // level (X35): only those the build does not hold an answer to are offered, and one answered here
-      // stays while its answer is given.
-      earlierChoices: isPcOriginKind(node.option.kind)
-        ? node.earlierChoices.filter(choice => drafted(node.drafts[choice.key]) || !answered(node.option, choice))
-        : node.earlierChoices,
-    };
-  }
   return {
     node,
     lines: current.filter(line => !tucked(node, line)),
@@ -95,13 +62,11 @@ function viewOf(node: AcquireNode, stage: "acquire" | "level", answered: OriginA
 }
 
 /**
- * A node with nothing to draw. At a Level stop: nothing added and nothing asked at this level. Otherwise
- * a held option with nothing new to add or answer, such as most features on a level-up, or a granted
+ * A node with nothing to draw: a held option with nothing new to add or answer, such as most features on a level-up, or a granted
  * option with nothing of its own: its parent already lists it as a feature line.
  */
-function isQuiet({ node, lines, earlierChoices }: NodeView, stage: "acquire" | "level"): boolean {
+function isQuiet({ node, earlierChoices }: NodeView): boolean {
   if (node.choices.length > 0 || earlierChoices.length > 0) return false;
-  if (stage === "level") return lines.length === 0;
   return node.depth > 0 && node.lines.length === 0 || !node.fresh && node.lines.every(line => line.state === "held" || line.state === "fixed");
 }
 
@@ -111,12 +76,10 @@ function isQuiet({ node, lines, earlierChoices }: NodeView, stage: "acquire" | "
  * it becomes a tick list only while a line is unticked or refused. A line that waits for a choice, or one the character holds, says so.
  */
 export function AcquirePlanList({
-  preview, answers, onAnswers, refused = {}, disabled = false, showUnavailable = true, stage = "acquire", originAnswered,
+  preview, answers, onAnswers, refused = {}, disabled = false, showUnavailable = true,
 }: AcquirePlanListProps) {
-  const answered = originAnswered ?? originChoicesAnswered(
-    preview.nodes.filter(node => node.depth === 0 && isPcOriginKind(node.option.kind)).map(heldOrigin), preview.build);
-  const views = preview.nodes.map(node => viewOf(node, stage, answered));
-  const shown = views.filter(view => !isQuiet(view, stage));
+  const views = preview.nodes.map(viewOf);
+  const shown = views.filter(view => !isQuiet(view));
   const answer = (node: AcquireNode, drafts: AcquireAnswers["choices"][string]) =>
     onAnswers({ ...answers, choices: { ...answers.choices, [node.id]: drafts } });
 

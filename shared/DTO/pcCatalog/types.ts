@@ -72,7 +72,11 @@ export interface PcCatalogSpellFilter {
 
 export type PcCatalogChoice =
   | (PcCatalogChoiceBase & {
-      kind: "ability" | "skill" | "proficiency";
+      /**
+       * `expertise`: Expertise in skills from `values` that the character is proficient in (a skill it
+       * lacks, or has Expertise in from another answer, is not offered).
+       */
+      kind: "ability" | "skill" | "proficiency" | "expertise";
       values: PcCatalogValue[];
       count: number;
       amount?: number;

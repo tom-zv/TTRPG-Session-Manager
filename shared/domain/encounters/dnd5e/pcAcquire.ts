@@ -230,6 +230,24 @@ function backgroundCustomOf(option: PcCatalogOptionDetail, build: PcBuild): PcOr
 export const isPcToolChoice = (choice: PcCatalogChoice) => (choice.kind === "proficiency" && trainingListOf(choice) === "tools")
   || (choice.kind === "manual" && /tool|instrument|gaming|kit/i.test(choice.key));
 
+const skillOf = (value: string) => (Object.keys(PC_SKILL_ABILITIES) as PcSkill[]).find(key => same(key, value));
+
+/**
+ * The skills a choice of Expertise may raise (N2): those the character is proficient in, and those at
+ * Expertise that no other feature's answer gave it (set by hand, as on a character built before the choice
+ * existed), so a held Expertise can be named as the answer. `ownFeature` is the feature that asks: its own
+ * answers are offered again.
+ */
+export function pcExpertiseSkills(build: PcBuild, ownFeature?: PcFeatureId): Set<PcSkill> {
+  const claimed = new Set(build.features.filter(feature => feature.id !== ownFeature)
+    .flatMap(feature => feature.choices.filter(choice => choice.rank === "expertise"))
+    .flatMap(choice => choice.selections.flatMap(selection => skillOf(selection.key) ?? [])));
+  return new Set((Object.keys(PC_SKILL_ABILITIES) as PcSkill[]).filter(skill => {
+    const rank = build.skills[skill]?.rank;
+    return rank === "proficient" || (rank === "expertise" && !claimed.has(skill));
+  }));
+}
+
 /**
  * As many skills and tools as a background grants, fixed and chosen: what Other proficiencies replaces, so
  * its custom lists hold as many (two skills and one tool for a typed background, which has no entry).
@@ -364,11 +382,14 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
     });
   };
   const addSkill = (value: string, detail = value, level?: number) => {
-    const skill = (Object.keys(PC_SKILL_ABILITIES) as PcSkill[]).find(key => same(key, value));
+    const skill = skillOf(value);
     if (skill) add("skill", detail, titleCase(skill), {
       apply: { kind: "skill", skill }, present: ["proficient", "expertise"].includes(build.skills[skill]?.rank ?? ""), level,
     });
   };
+  const addExpertise = (skill: PcSkill, detail: string, level?: number) => add("skill", detail, `${titleCase(skill)} Expertise`, {
+    apply: { kind: "skill", skill, rank: "expertise" }, present: build.skills[skill]?.rank === "expertise", level,
+  });
   const addTraining = (list: keyof PcBuild["training"], value: string, detail: string, level?: number) => add("training", detail, value, {
     apply: { kind: "training", list, value }, present: build.training[list].some(known => same(known, value)), level,
   });
@@ -445,7 +466,7 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
   for (const choice of choices) {
     if (choice.kind === "manual" || isCastingAbilityChoice(choice)) continue;
     if (choice.kind === "spell" && !spellChoices.includes(choice)) continue;
-    const picks = selectionsOf(choice, selections);
+    let picks = selectionsOf(choice, selections);
     const at = (value: string | number) => `choice.${choice.key}.${value}`;
     let kind: PcAcquireLine["kind"];
     switch (choice.kind) {
@@ -453,6 +474,19 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
         kind = "skill";
         picks.forEach(pick => addSkill(pick.key, at(pick.key), choice.level));
         break;
+      case "expertise": {
+        kind = "skill";
+        // A skill this plan gives before the choice counts as held (a feat's own skill pick). A pick the
+        // character is not proficient in adds nothing and leaves the choice open.
+        const eligible = pcExpertiseSkills(build, held?.id);
+        for (const line of lines.values()) if (line.apply?.kind === "skill" && !line.apply.rank) eligible.add(line.apply.skill);
+        picks = picks.filter(pick => {
+          const skill = skillOf(pick.key);
+          if (skill && eligible.has(skill)) addExpertise(skill, at(skill), choice.level);
+          return skill !== undefined && eligible.has(skill);
+        });
+        break;
+      }
       case "proficiency":
         kind = "training";
         picks.forEach(pick => addTraining(trainingListOf(choice), pick.label, at(pick.key), choice.level));
@@ -563,9 +597,13 @@ export function applyAcquireLines(
       case "save":
         build = { ...build, saves: { ...build.saves, [apply.ability]: { ...build.saves[apply.ability], rank: "proficient" } } };
         break;
-      case "skill":
-        build = { ...build, skills: { ...build.skills, [apply.skill]: { ...build.skills[apply.skill], rank: "proficient" } } };
+      case "skill": {
+        // Expertise needs the proficiency: one the confirmed lines left out is not raised.
+        const rank = build.skills[apply.skill]?.rank;
+        if (apply.rank === "expertise" && rank !== "proficient" && rank !== "expertise") break;
+        build = { ...build, skills: { ...build.skills, [apply.skill]: { ...build.skills[apply.skill], rank: apply.rank ?? "proficient" } } };
         break;
+      }
       case "training":
         if (!build.training[apply.list].some(known => same(known, apply.value))) {
           build = { ...build, training: { ...build.training, [apply.list]: [...build.training[apply.list], apply.value] } };
@@ -805,8 +843,6 @@ export interface PcOtherGrants {
 }
 
 export const NO_OTHER_GRANTS: PcOtherGrants = { skills: new Set(), tools: [], choices: [] };
-
-const skillOf = (value: string) => (Object.keys(PC_SKILL_ABILITIES) as PcSkill[]).find(key => same(key, value));
 
 /** The catalog options `pcOtherGrants` reads: every held class, subclass, species and catalog feature but the background. */
 export function pcOtherGrantIds(build: PcBuild): number[] {

@@ -238,6 +238,7 @@ export class BuildResolver {
     switch (definition.kind) {
       case "ability":
       case "skill":
+      case "expertise":
       case "proficiency":
       case "weightedAbility": {
         const weights = definition.kind === "weightedAbility" ? choice.distribution : undefined;
@@ -253,7 +254,9 @@ export class BuildResolver {
           }
           return kept(selection) ?? { key: value.value, label: value.label, ...(weight !== undefined ? { weight } : {}) };
         });
-        return { key: choice.key, ...(weights ? { distribution: [...weights] } : {}), selections };
+        return {
+          key: choice.key, ...(weights ? { distribution: [...weights] } : {}), ...(definition.kind === "expertise" ? { rank: "expertise" as const } : {}), selections,
+        };
       }
       case "spell": {
         const selections: PcFeatureChoiceSelection[] = [];
@@ -463,6 +466,12 @@ export class BuildResolver {
       characterLevel: Math.max(1, build.classes.reduce((sum, candidate) => sum + candidate.level, 0)),
     };
     const { lines } = resolveAcquirePlan(option, context);
+    // An Expertise pick makes a line only for a skill the character is proficient in (N2).
+    for (const [c, answer] of (request.selections ?? []).entries()) {
+      if (option.choices.find(choice => choice.key === answer.key)?.kind !== "expertise") continue;
+      const at = answer.selections.findIndex(pick => !lines.some(line => line.key === `${option.id}:skill:choice.${answer.key}.${pick.key}`));
+      if (at >= 0) throw issue(`selections.${c}.selections.${at}.key`, "Choose a skill the character is proficient in.");
+    }
     const confirmed = new Map<string, string>();
     for (const [index, key] of keys.entries()) {
       const line = lines.find(candidate => candidate.key === key);
@@ -490,7 +499,11 @@ export class BuildResolver {
         spells.set(key, acquiredSpell(found));
       }
     }
-    return applyAcquireLines(option, context, added, { options, spells, newId: prefix => `${prefix}-${randomUUID()}` });
+    const applied = applyAcquireLines(option, context, added, { options, spells, newId: prefix => `${prefix}-${randomUUID()}` });
+    // Expertise in a skill whose proficiency line was left out is refused, not dropped.
+    const raised = added.find(({ apply }) => apply?.kind === "skill" && apply.rank === "expertise" && applied.build.skills[apply.skill]?.rank !== "expertise");
+    if (raised) throw issue(confirmed.get(raised.key)!, "Choose a skill the character is proficient in.");
+    return applied;
   }
 
   async build(build: PcBuild, stored: PcBuild | null): Promise<PcBuild> {

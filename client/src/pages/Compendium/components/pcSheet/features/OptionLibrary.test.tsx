@@ -285,6 +285,18 @@ describe("Adding an option to the character", () => {
     }]);
   });
 
+  test("a feat's preview lists its fixed ability increase", async () => {
+    const user = userEvent.setup();
+    const durable = {
+      id: 73, kind: "feat" as const, name: "Durable", source: "XPHB", origin: "imported" as const,
+      metadata: { abilityIncreases: [{ ability: "con", amount: 1 }] }, choices: [], references: [], sections: [{ text: "Speedy Recovery." }],
+    };
+    renderLibrary({ catalog: { options: [...catalogOptions(), durable] } });
+    await search(user, "durable");
+    await user.click(optionRow(/Durable/));
+    expect(await screen.findByText("Constitution +1")).toBeVisible();
+  });
+
   test("family and spell choices reach every allowed family and match the server's damage type predicate", async () => {
     const user = userEvent.setup();
     const archery = {

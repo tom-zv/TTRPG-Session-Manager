@@ -15,6 +15,7 @@ import { emptyCaster } from "../testSupport/fixtures.js";
 import { renderSheet } from "../testSupport/renderSheet.js";
 import { StopShell, useDecisionFocus } from "./BuildShell.js";
 import { choiceDecisions, choiceRowLabel } from "./choiceDecisions.js";
+import { summaryGist } from "./stopLines.js";
 import { stopSummary } from "./StopSummary.js";
 
 beforeEach(() => {
@@ -109,8 +110,25 @@ describe("choiceRowLabel", () => {
     expect(choiceRowLabel(spells([0], 2), "Magic Initiate")).toBe("Magic Initiate · Cantrips (2)");
     expect(choiceRowLabel(spells([1], 1), "Magic Initiate")).toBe("Magic Initiate · Level 1 spell");
     const tools = (key: string, count: number): PcCatalogChoice => ({ kind: "proficiency", key, label: "Choose tool proficiencies", count, values: [] });
-    expect(choiceRowLabel(tools("background-tool-1-musicalInstrument", 1), "Entertainer")).toBe("Entertainer · Musical instrument");
-    expect(choiceRowLabel(tools("background-tool-1-musicalInstrument", 3), "Musician")).toBe("Musician · Musical instruments (3)");
+    // The importer's real keys (pc-catalog-converter: `${phase}-tool-${n}-${upstream name}`).
+    expect(choiceRowLabel(tools("tool-1-anyMusicalInstrument", 1), "Entertainer")).toBe("Entertainer · Musical instrument");
+    expect(choiceRowLabel(tools("starting-tool-1-anyMusicalInstrument", 3), "Bard")).toBe("Bard · Musical instruments (3)");
+    expect(choiceRowLabel(tools("tool-1-anyArtisansTool", 1), "Guild Artisan")).toBe("Guild Artisan · Artisan's tool");
+    expect(choiceRowLabel(tools("tool-1-anyArtisansTool", 2), "Guild Artisan")).toBe("Guild Artisan · Artisan's tools (2)");
+    expect(choiceRowLabel(tools("tool-1-anyGamingSet", 1), "Soldier")).toBe("Soldier · Gaming set");
+    expect(choiceRowLabel(tools("tool-1-anyGamingSet", 2), "Soldier")).toBe("Soldier · Gaming sets (2)");
+    const languages = (count: number): PcCatalogChoice => ({ kind: "proficiency", key: "language-1-anyStandard", label: "Choose language proficiencies", count, values: [] });
+    expect(choiceRowLabel(languages(1), "Acolyte")).toBe("Acolyte · Standard language");
+    expect(choiceRowLabel(languages(2), "Entertainer")).toBe("Entertainer · Standard languages (2)");
+    expect(choiceRowLabel({ ...tools("tool-1-anyFooBar", 1), label: "Choose tool proficiencies" }, "X")).toBe("X · Foo bar");
+    expect(choiceRowLabel({ ...tools("tool-1-anyGamingSet", 1), label: "Pick a game" }, "Soldier")).toBe("Pick a game");
     expect(choiceRowLabel({ ...spells([1], 1), label: "Ward effect" }, "Rune")).toBe("Ward effect");
   });
+});
+
+test("the closed summary's count leaves out the class's spell list line", () => {
+  expect(summaryGist([
+    { label: "Spells", lines: ["Vicious Mockery", "Healing Word"] },
+    { label: "Spell lists", lines: ["Bard spells"] },
+  ], 1)).toBe("1 cantrip, 1 spell");
 });

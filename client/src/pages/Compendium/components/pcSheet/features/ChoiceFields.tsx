@@ -72,7 +72,7 @@ export function choicesFromDrafts(definitions: PcCatalogChoice[], drafts: Choice
       }
       default: {
         if (draft.picks.length > definition.count) errors[definition.key] = `Choose at most ${definition.count}.`;
-        else answer(draft.picks.length > 0 ? { key: definition.key, selections: draft.picks } : null);
+        else answer(draft.picks.length > 0 ? { key: definition.key, ...(definition.kind === "expertise" ? { rank: "expertise" as const } : {}), selections: draft.picks } : null);
       }
     }
   }

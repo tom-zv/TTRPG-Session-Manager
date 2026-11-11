@@ -56,7 +56,7 @@ function ProficiencyValues({ choice }: { choice: FiniteChoice }) {
   const edit = useOptionEdit();
   const lens = lensOf<FiniteChoice>(choice.key);
   const spec: OptionTokens = tokenField<PcCatalogValue>({
-    id: `${idOf(choice)}.values`, label: "Values", noun: `value for ${choice.label}`, ...(choice.kind === "skill" ? skillTokenOptions : {}),
+    id: `${idOf(choice)}.values`, label: "Values", noun: `value for ${choice.label}`, ...(choice.kind === "skill" || choice.kind === "expertise" ? skillTokenOptions : {}),
   }, {
     read: draft => lens.get(draft, edit.modes)?.values ?? [],
     write: (values, draft) => {
@@ -66,7 +66,7 @@ function ProficiencyValues({ choice }: { choice: FiniteChoice }) {
     format: value => value.label,
     parse: label => ({ value: label.toLowerCase(), label }),
   });
-  const missing = choice.kind === "skill" ? allSkills().filter(skill => !choice.values.some(({ value }) => value === skill.value)) : [];
+  const missing = choice.kind === "skill" || choice.kind === "expertise" ? allSkills().filter(skill => !choice.values.some(({ value }) => value === skill.value)) : [];
   return (
     <Line label="From">
       <LiveTokenList spec={spec} />
@@ -210,6 +210,7 @@ function ChoiceFields({ choice, catalog }: { choice: PcCatalogChoiceInput; catal
   switch (choice.kind) {
     case "ability":
     case "skill":
+    case "expertise":
     case "proficiency": return <FiniteFields choice={choice} />;
     case "weightedAbility": return <WeightedFields choice={choice} />;
     case "lineage":

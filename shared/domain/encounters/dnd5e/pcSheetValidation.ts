@@ -152,7 +152,7 @@ const modifier = object<PcModifierInput>({
     : typeof value === "string" ? shortText(value, path) : combatBonus(value, path)),
 });
 const featureChoices = list(object<PcFeatureChoice>({
-  key: id, distribution: optional(list(integer(1, PC_LIMITS.combatBonus), ABILITY_KEYS.length)),
+  key: id, distribution: optional(list(integer(1, PC_LIMITS.combatBonus), ABILITY_KEYS.length)), rank: optional(choices("expertise")),
   selections: list(object<PcFeatureChoiceSelection>({
     key: id, label, paragraphs: optional(paragraphs), catalogId: optional(catalogId), spellId: optional(catalogId),
     weight: optional(integer(1, PC_LIMITS.combatBonus)),

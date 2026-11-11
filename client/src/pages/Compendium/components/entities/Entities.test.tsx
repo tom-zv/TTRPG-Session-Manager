@@ -562,6 +562,8 @@ describe("GM create and edit", () => {
 
     // 14-E17: the toolbar's New entity is there while the list loads; the empty catalog's box takes it over.
     await screen.findByText("No entities yet.");
+    // A fresh campaign can start with a character: the empty box offers it beside New entity.
+    expect(screen.getByRole("button", { name: "New character" })).toBeVisible();
     await user.click(screen.getByRole("button", { name: "New entity" }));
     await waitFor(() => expect(currentUrl()).toBe("/compendium?entity=new"));
     await rename(user, "New Entity", "Mara");

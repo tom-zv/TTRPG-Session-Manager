@@ -206,6 +206,8 @@ function BuildViewBody({ onClose, leaveGuard, onGuardedChange, onRetryChange, la
   const finished = open !== "level" && open !== "origin"
     ? status.stops.find((candidate): candidate is Extract<typeof candidate, { kind: "recorded" | "untracked" }> => stopKey(candidate) === open)
     : undefined;
+  // The starting gear is said where the character starts: Origin and Level 1, not at every stop after.
+  const startsHere = open === "origin" || (open === "level" && nextLevel === 1) || (finished?.kind === "recorded" && finished.level === 1);
   let stop;
   if (open === "level" && nextLevel !== undefined) {
     stop = canEdit
@@ -241,7 +243,7 @@ function BuildViewBody({ onClose, leaveGuard, onGuardedChange, onRetryChange, la
 
   return (
     <BuildLayoutContext.Provider value={layout}>
-      <StopFootnoteContext.Provider value={<LooseEnds onOpenTab={onOpenTab && (tab => close(() => onOpenTab(tab)))} />}>
+      <StopFootnoteContext.Provider value={<LooseEnds gear={startsHere} onOpenTab={onOpenTab && (tab => close(() => onOpenTab(tab)))} />}>
       <StopEffectsContext.Provider value={setStopEffects}>
         <article className={styles.view} data-layout={layout} aria-label={`${sheet.entity.name} build`}>
           <SheetHeaderBar

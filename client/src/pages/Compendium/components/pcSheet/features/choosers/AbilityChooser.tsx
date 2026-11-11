@@ -10,7 +10,7 @@ const NAMES: Record<PcAbility, string> = {
   str: "Strength", dex: "Dexterity", con: "Constitution", int: "Intelligence", wis: "Wisdom", cha: "Charisma",
 };
 
-type FiniteDefinition = Extract<PcCatalogChoice, { kind: "ability" | "skill" | "proficiency" }>;
+type FiniteDefinition = Extract<PcCatalogChoice, { kind: "ability" | "skill" | "proficiency" | "expertise" }>;
 type AbilityDefinition = Extract<PcCatalogChoice, { kind: "weightedAbility" }> | FiniteDefinition;
 
 type AbilityChooserProps = {

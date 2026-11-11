@@ -543,3 +543,85 @@ describe("proficiency choices that name any item or language", () => {
     expect(unsupported.filter(issue => issue.label === bardRow.key && issue.message.includes("expansion"))).toHaveLength(1);
   });
 });
+
+describe("skill picks a class feature states only in its text (N2, N3)", () => {
+  // Entries as upstream prints them (class-bard.json, class-rogue.json, class-ranger.json, class-wizard.json, feats.json).
+  const bard = { className: "Bard", classSource: "XPHB", source: "XPHB" };
+  const lore = { ...bard, subclassShortName: "Lore", subclassSource: "XPHB" };
+  const bardFile = {
+    class: [
+      { name: "Bard", source: "XPHB", edition: "one", hd: { number: 1, faces: 8 }, classFeatures: ["Expertise|Bard|XPHB|2", "Expertise|Bard|XPHB|9", "Scholar|Bard|XPHB|2", "Deft Explorer|Bard|XPHB|2"] },
+      { name: "Rogue", source: "PHB", hd: { number: 1, faces: 8 }, classFeatures: ["Expertise|Rogue|PHB|1"] },
+      { name: "Bard", source: "PHB", hd: { number: 1, faces: 8 }, classFeatures: ["Expertise|Bard|PHB|10"] },
+    ],
+    subclass: [{ ...bard, name: "College of Lore", shortName: "Lore", subclassFeatures: ["Bonus Proficiencies|Bard|XPHB|Lore|XPHB|3"] }],
+    classFeature: [
+      { ...bard, name: "Expertise", level: 2, entries: [
+        "You gain {@variantrule Expertise|XPHB} in two of your skill proficiencies of your choice. {@skill Performance|XPHB} and {@skill Persuasion|XPHB} are recommended if you have proficiency in them.",
+        "At Bard level 9, you gain {@variantrule Expertise|XPHB} in two more of your skill proficiencies of your choice.",
+      ] },
+      { ...bard, name: "Expertise", level: 9, entries: ["You gain {@variantrule Expertise|XPHB} in two of your Skill Proficiencies of your choice."] },
+      { ...bard, name: "Scholar", level: 2, entries: ["While studying magic, you also specialized in another field of study. Choose one of the following skills in which you have proficiency: {@skill Arcana|XPHB}, {@skill History|XPHB}, {@skill Investigation|XPHB}, {@skill Medicine|XPHB}, {@skill Nature|XPHB}, or {@skill Religion|XPHB}. You have {@variantrule Expertise|XPHB} in the chosen skill."] },
+      { ...bard, name: "Deft Explorer", level: 2, entries: ["Thanks to your travels, you gain the following benefits.", { type: "entries", entries: [
+        { type: "entries", name: "Expertise", entries: ["Choose one of your skill proficiencies with which you lack {@variantrule Expertise|XPHB}. You gain {@variantrule Expertise|XPHB} in that skill."] },
+        { type: "entries", name: "Languages", entries: ["You know two languages of your choice from the language tables in {@book chapter 2|XPHB|2|Choose Languages}."] },
+      ] }] },
+      { name: "Expertise", source: "PHB", className: "Rogue", classSource: "PHB", level: 1, entries: [
+        "At 1st level, choose two of your skill proficiencies, or one of your skill proficiencies and your proficiency with {@item thieves' tools|phb}. Your proficiency bonus is doubled for any ability check you make that uses either of the chosen proficiencies.",
+      ] },
+      { name: "Expertise", source: "PHB", className: "Bard", classSource: "PHB", level: 10, entries: [
+        "At 10th level, you can choose another two skill proficiencies. Your proficiency bonus is doubled for any ability check you make that uses either of the chosen proficiencies.",
+      ] },
+    ],
+    subclassFeature: [{ ...lore, name: "Bonus Proficiencies", level: 3, header: 2, entries: ["You gain proficiency with three skills of your choice."] }],
+  };
+  const feats = [
+    { name: "Skill Expert", source: "XPHB", category: "G", skillProficiencies: [{ any: 1 }], expertise: [{ anyProficientSkill: 1 }], entries: ["You gain the following benefits."] },
+    { name: "Boon of Terror", source: "XPHB", category: "EB", expertise: [{ intimidation: true }], entries: ["Terror."] },
+  ];
+  const plan = () => {
+    const inputs = pcCatalogFixtureInputs();
+    return buildPcCatalogImportPlan({
+      ...inputs, feats: { feat: [...inputs.feats.feat, ...feats] },
+      classFiles: [...inputs.classFiles, { file: "class/bard.json", data: bardFile }],
+    }, createSourceFilter({ only: ["XPHB", "PHB"], exclude: [] }));
+  };
+  const choicesOf = (rows: PcCatalogImportRow[], name: string, level: number) => {
+    const row = rows.find(candidate => candidate.name === name && candidate.level === level && (candidate.kind === "classFeature" || candidate.kind === "subclassFeature"));
+    if (!row) throw new Error(`Missing ${name} ${level}`);
+    return row.content.choices.map(choice => ({ ...choice, values: "values" in choice ? choice.values.map(value => value.value) : [] }));
+  };
+
+  test("Expertise asks once for as many of the character's skills as the paragraph of its own level says", () => {
+    const { rows } = plan();
+    const [atTwo] = choicesOf(rows, "Expertise", 2);
+    expect(choicesOf(rows, "Expertise", 2)).toHaveLength(1);
+    expect(atTwo).toMatchObject({ kind: "expertise", key: "expertise-1", count: 2 });
+    expect(atTwo.values).toHaveLength(18);
+    expect(choicesOf(rows, "Expertise", 9)).toMatchObject([{ kind: "expertise", count: 2 }]);
+    // The 2014 wording, and a nested paragraph of a feature that grants more than Expertise.
+    expect(choicesOf(rows, "Expertise", 10)).toMatchObject([{ kind: "expertise", count: 2 }]);
+    expect(choicesOf(rows, "Deft Explorer", 2)).toMatchObject([{ kind: "expertise", count: 1 }]);
+  });
+
+  test("Scholar's Expertise offers only its listed skills, and Expertise that may take a tool stays text", () => {
+    const { rows, unsupported } = plan();
+    expect(choicesOf(rows, "Scholar", 2)).toEqual([expect.objectContaining({
+      kind: "expertise", count: 1, values: ["arcana", "history", "investigation", "medicine", "nature", "religion"],
+    })]);
+    expect(choicesOf(rows, "Expertise", 1)).toEqual([]);
+    expect(unsupported).toContainEqual(expect.objectContaining({ label: expect.stringContaining("expertise|rogue|phb|1"), message: expect.stringContaining("tool") }));
+  });
+
+  test("College of Lore's Bonus Proficiencies is a choice of three skills", () => {
+    expect(choicesOf(plan().rows, "Bonus Proficiencies", 3)).toEqual([expect.objectContaining({ kind: "skill", key: "skill-1", count: 3, values: expect.arrayContaining(["arcana", "sleight of hand"]) })]);
+  });
+
+  test("a feat's `anyProficientSkill` Expertise follows its own skill choice; a fixed Expertise is reported", () => {
+    const { rows, unsupported } = plan();
+    const skillExpert = byName(rows, "Skill Expert", "feat");
+    expect(skillExpert.content.choices.map(choice => [choice.kind, choice.key])).toEqual([["skill", "skill-1"], ["expertise", "expertise-1"]]);
+    expect(byName(rows, "Boon of Terror", "feat").content.choices).toEqual([]);
+    expect(unsupported).toContainEqual(expect.objectContaining({ label: byName(rows, "Boon of Terror", "feat").key, message: expect.stringContaining("intimidation") }));
+  });
+});

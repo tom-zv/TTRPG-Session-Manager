@@ -4,14 +4,14 @@ import { newEntryKey } from "./optionFields.js";
 
 type ChoiceOf<K extends PcCatalogChoiceInput["kind"]> = Extract<PcCatalogChoiceInput, { kind: K }>;
 /** Abilities, skills or other proficiencies to pick from. */
-export type FiniteChoice = ChoiceOf<"ability" | "skill" | "proficiency">;
+export type FiniteChoice = ChoiceOf<"ability" | "skill" | "proficiency" | "expertise">;
 export type WeightedChoice = ChoiceOf<"weightedAbility">;
 export type LinkedChoice = Extract<PcCatalogChoiceInput, { optionIds: number[] }>;
 export type FamilyChoice = ChoiceOf<"feat" | "optionalFeature">;
 export type SpellChoice = ChoiceOf<"spell">;
 
 export const CHOICE_KIND_LABELS: Record<PcCatalogChoiceInput["kind"], string> = {
-  ability: "Ability", skill: "Skill", proficiency: "Proficiency", weightedAbility: "Ability scores (split)", lineage: "Lineage",
+  ability: "Ability", skill: "Skill", expertise: "Expertise", proficiency: "Proficiency", weightedAbility: "Ability scores (split)", lineage: "Lineage",
   variant: "Variant", catalog: "Listed options", feat: "Feat", optionalFeature: "Optional feature", spell: "Spell", manual: "Free text",
 };
 
@@ -49,6 +49,7 @@ type Start<C> = C extends PcCatalogChoiceInput ? Omit<C, "key"> : never;
  */
 export const NEW_CHOICES: ReadonlyArray<{ value: string; label: string; start: () => Start<PcCatalogChoiceInput> }> = [
   { value: "skill", label: "Skills", start: () => ({ kind: "skill", label: "Skills", count: 2, values: allSkills() }) },
+  { value: "expertise", label: "Expertise in skills", start: () => ({ kind: "expertise", label: "Expertise", count: 2, values: allSkills() }) },
   { value: "tool", label: "Tools", start: () => ({ kind: "proficiency", label: "Tools", count: 1, values: [] }) },
   { value: "language", label: "Languages", start: () => ({ kind: "proficiency", label: "Languages", count: 1, values: [] }) },
   { value: "weapon", label: "Weapons", start: () => ({ kind: "proficiency", label: "Weapons", count: 1, values: [] }) },

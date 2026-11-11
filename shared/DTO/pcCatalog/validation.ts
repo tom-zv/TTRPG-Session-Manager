@@ -100,7 +100,7 @@ const metadata = object<PcCatalogMetadata>({
 });
 
 const choiceBase = { key: label, label, level: optional(level) };
-const finite = (kind: "ability" | "skill" | "proficiency", value: Check) =>
+const finite = (kind: "ability" | "skill" | "proficiency" | "expertise", value: Check) =>
   object({ ...choiceBase, kind: oneOf(kind), count, values: list(object({ value, label, item: optional(object({ name: label, source: optional(source) })) }), 1),
     amount: optional(integer(1, 30)), context: optional(oneOf("starting", "multiclass", "spellcasting")) });
 const linked = (kind: "lineage" | "variant" | "catalog") =>
@@ -111,6 +111,7 @@ const group = (kind: "feat" | "optionalFeature") => object({
 const choiceShapes: Record<PcCatalogChoiceInput["kind"], Check> = {
   ability: finite("ability", ability),
   skill: finite("skill", skill),
+  expertise: finite("expertise", skill),
   proficiency: finite("proficiency", label),
   weightedAbility: object({
     ...choiceBase, kind: oneOf("weightedAbility"), values: list(object({ value: ability, label }), 1),

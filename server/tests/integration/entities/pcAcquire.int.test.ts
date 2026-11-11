@@ -193,6 +193,41 @@ describe('acquiring catalog options with a build save', () => {
     expect(again.build).toEqual(saved.build);
     expect(again.entity.abilityScores.con).toBe(13);
   });
+
+  test('a feature\'s skill picks give proficiency, Expertise raises proficient skills and is stored as Expertise, and a skill without proficiency is refused (N2, N3)', async () => {
+    const { save, read, stored, create, detail } = await setup();
+    const all = ['arcana', 'history', 'insight', 'stealth'].map(value => ({ value, label: value }));
+    const bonus = await detail((await create({
+      kind: 'subclassFeature', name: 'Bonus Proficiencies', description: 'You gain proficiency with three skills of your choice.',
+      choices: [{ key: 'skill-1', label: 'Choose skill proficiencies', kind: 'skill', count: 3, values: all }],
+    })).id);
+    const expertise = await detail((await create({
+      kind: 'classFeature', name: 'Expertise', description: 'You gain Expertise in two of your skill proficiencies of your choice.',
+      choices: [{ key: 'expertise-1', label: 'Choose skills for Expertise', kind: 'expertise', count: 2, values: all }],
+    })).id);
+    const picks = (key: string, ...skills: string[]) => [{ key, selections: skills.map(skill => ({ key: skill, label: skill })) }];
+    const acquire = (option: PcCatalogOptionDetail, selections: ReturnType<typeof picks>, skills: string[]) => ({
+      optionId: option.id, selections, keys: [`${option.id}:feature:${option.id}`, ...skills.map(skill => `${option.id}:skill:choice.${selections[0].key}.${skill}`)],
+    });
+
+    const first = await read();
+    const proficient = (await save({ expectedRevision: 0, build: first.build, acquire: [acquire(bonus, picks('skill-1', 'arcana', 'history', 'insight'), ['arcana', 'history', 'insight'])] }).expect(200)).body as PcSheet;
+    expect(['arcana', 'history', 'insight', 'stealth'].map(skill => proficient.build.skills[skill as 'arcana']?.rank)).toEqual(['proficient', 'proficient', 'proficient', undefined]);
+
+    const before = await stored();
+    const refused = await save({ expectedRevision: 1, build: proficient.build, acquire: [acquire(expertise, picks('expertise-1', 'arcana', 'stealth'), ['arcana'])] }).expect(400);
+    expect(refused.body.details).toEqual([expect.objectContaining({ path: 'acquire.0.selections.0.selections.1.key' })]);
+    expect(await stored()).toEqual(before);
+
+    // The answer is sent without its rank: the server takes it from the choice.
+    const raised = (await save({ expectedRevision: 1, build: proficient.build, acquire: [acquire(expertise, picks('expertise-1', 'arcana', 'history'), ['arcana', 'history'])] }).expect(200)).body as PcSheet;
+    expect(raised.build.features.find(feature => feature.name === 'Expertise')?.choices).toEqual([
+      { key: 'expertise-1', rank: 'expertise', selections: [{ key: 'arcana', label: 'arcana' }, { key: 'history', label: 'history' }] },
+    ]);
+    expect(raised.calculated.skills.arcana).toMatchObject({ rank: 'expertise', proficiency: 2 * proficient.calculated.skills.arcana.proficiency });
+    expect(raised.calculated.skills.insight.rank).toBe('proficient');
+    expect((await stored())?.build.skills).toMatchObject({ arcana: { rank: 'expertise' }, history: { rank: 'expertise' }, insight: { rank: 'proficient' } });
+  });
 });
 
 describe('catalog changes after an option was acquired', () => {

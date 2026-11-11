@@ -3,7 +3,8 @@ import type { PcCatalogMetadata, PcCatalogOptionDetail, PcCatalogReference } fro
 import type { PcBuild, PcClass, PcClassId, PcFeature, PcFeatureId, PcManualPoolId, PcSpellId, PcSpellSource, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
 import {
-  applyAcquireLines, applyPcBackgroundCustom, detachRemovedClasses, pcAcquireChoices, pcOtherGrants, refreshPcOrigin, resolveAcquirePlan, withoutPcBackgroundCustom, type PcAcquireContext,
+  applyAcquireLines, applyPcBackgroundCustom, detachRemovedClasses, pcAcquireChoices, pcExpertiseSkills, pcOtherGrants, refreshPcOrigin, resolveAcquirePlan,
+  withoutPcBackgroundCustom, type PcAcquireContext,
 } from "./pcAcquire.js";
 import { calculatePcSheet, initialPcBuild, initialPcPlayState, validatePcBuild } from "./pcSheet.js";
 
@@ -287,6 +288,53 @@ describe("other options", () => {
     });
     expect(fresh(style, withClass(), { classId: ID }).filter(line => line.kind === "feature").map(line => line.key))
       .toEqual(["50:feature:50", "50:feature:12", "50:feature:choice.style"]);
+  });
+});
+
+describe("Expertise, a choice among the skills the character is proficient in (N2)", () => {
+  const SKILLS = ["acrobatics", "animal handling", "arcana", "athletics", "deception", "history", "insight", "intimidation", "investigation",
+    "medicine", "nature", "perception", "performance", "persuasion", "religion", "sleight of hand", "stealth", "survival"];
+  const expertise = option(70, "classFeature", "Expertise", { level: 2, choices: [
+    { key: "expertise-1", label: "Choose skills for Expertise", kind: "expertise", count: 2, values: SKILLS.map(value => ({ value, label: value })) },
+  ] });
+  const picks = (...skills: string[]) => [{ key: "expertise-1", rank: "expertise" as const, selections: skills.map(key => ({ key, label: key })) }];
+  const skilled = withClass(classOf(), { skills: {
+    arcana: { rank: "proficient", adjustment: 1 }, history: { rank: "proficient" }, insight: { rank: "none" }, stealth: { rank: "expertise" },
+  } });
+
+  test("two proficient skills get Expertise, keep their other settings, and the feature keeps the answer", () => {
+    const { build } = acquire(expertise, skilled, { selections: picks("arcana", "history") });
+    expect(build.skills).toMatchObject({ arcana: { rank: "expertise", adjustment: 1 }, history: { rank: "expertise" } });
+    expect(build.features.find(feature => feature.source.catalogId === 70)?.choices).toEqual(picks("arcana", "history"));
+    expect(fresh(expertise, build, { selections: picks("arcana", "history") }).filter(line => line.kind === "skill")).toEqual([]);
+  });
+
+  test("a skill the character is not proficient in gives no line, so the choice stays open and nothing is raised", () => {
+    const lines = fresh(expertise, skilled, { selections: picks("arcana", "insight") }).filter(line => line.kind === "skill").map(line => line.key);
+    expect(lines).toEqual(["70:skill:choice.expertise-1.arcana", "70:skill:choice.expertise-1"]);
+    expect(acquire(expertise, skilled, { selections: picks("arcana", "insight") }).build.skills.insight).toEqual({ rank: "none" });
+  });
+
+  test("Expertise set by hand can be named as the answer; Expertise another feature's answer gave cannot", () => {
+    expect([...pcExpertiseSkills(skilled)].sort()).toEqual(["arcana", "history", "stealth"]);
+    const answered: PcFeature = { id: "feature-rogue" as PcFeatureId, name: "Expertise", source: { name: "Expertise", catalogId: 71 }, category: "class",
+      choices: picks("stealth"), paragraphs: [] };
+    const held = { ...skilled, features: [answered] };
+    expect(pcExpertiseSkills(held).has("stealth")).toBe(false);
+    expect(pcExpertiseSkills(held, answered.id).has("stealth")).toBe(true);
+    const { lines } = resolveAcquirePlan(expertise, { build: skilled, entity, characterLevel: 3, selections: picks("stealth") });
+    expect(lines.find(line => line.key === "70:skill:choice.expertise-1.stealth")).toMatchObject({ alreadyPresent: true });
+  });
+
+  test("a feat's own skill pick counts as held for its Expertise, which is not raised without that proficiency", () => {
+    const expert = option(72, "feat", "Skill Expert", { choices: [
+      { key: "skill-1", label: "Choose skill proficiencies", kind: "skill", count: 1, values: SKILLS.map(value => ({ value, label: value })) },
+      { key: "expertise-1", label: "Choose skills for Expertise", kind: "expertise", count: 1, values: SKILLS.map(value => ({ value, label: value })) },
+    ] });
+    const selections = [{ key: "skill-1", selections: [{ key: "insight", label: "Insight" }] }, { ...picks("insight")[0] }];
+    expect(acquire(expert, skilled, { selections }).build.skills.insight).toEqual({ rank: "expertise" });
+    const withoutSkill = acquire(expert, skilled, { selections }, key => key !== "72:skill:choice.skill-1.insight");
+    expect(withoutSkill.build.skills.insight).toEqual({ rank: "none" });
   });
 });
 

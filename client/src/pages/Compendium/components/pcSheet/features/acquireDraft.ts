@@ -1,9 +1,11 @@
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type {
-  PcAcquireEntity, PcAcquireLine, PcAcquireRequest, PcBuild, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcManualPoolId, PcOrigin, PcPoolId, PcSpell,
+  PcAcquireEntity, PcAcquireLine, PcAcquireRequest, PcBuild, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcManualPoolId, PcOrigin, PcPoolId, PcSkill, PcSpell,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
-import { applyAcquireLines, isPcOriginKind, parsePcOriginRef, pcAcquireChoices, pcAcquireOwner, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import {
+  applyAcquireLines, isPcOriginKind, parsePcOriginRef, pcAcquireChoices, pcAcquireOwner, pcExpertiseSkills, resolveAcquirePlan,
+} from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcRulesClass, poolCapacity } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { calculatePcSheet, initialPcPlayState, isPcManualPoolId, PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { newLocalId } from "./buildChanges.js";
@@ -191,9 +193,18 @@ export function previewAcquire(
           : line.apply.kind === "feature" && line.apply.level !== undefined ? `Level ${line.apply.level}` : undefined);
       return { ...view, state: "add", earlier, reason, detail, ticked: answers.ticks[view.id] ?? reason === undefined };
     });
+    // An Expertise choice offers the skills the character is proficient in, with those this plan gives (N2).
+    const eligible = pcExpertiseSkills(build, feature?.id);
+    for (const { line } of lines) if (line.apply?.kind === "skill" && !line.apply.rank) eligible.add(line.apply.skill);
+    const offered = asked.map(choice => {
+      if (choice.kind !== "expertise") return choice;
+      const picked = given.find(answer => answer.key === choice.key)?.selections ?? [];
+      if (picked.some(pick => !eligible.has(pick.key as PcSkill))) errors[choice.key] = "Choose skills the character is proficient in.";
+      return { ...choice, values: choice.values.filter(value => eligible.has(value.value as PcSkill) || picked.some(pick => pick.key === value.value)) };
+    });
     nodes.push({
       id, option, depth, fresh, lines, errors,
-      choices: asked.filter(choice => !earlierQuestions.has(choice.key)), earlierChoices: asked.filter(choice => earlierQuestions.has(choice.key)),
+      choices: offered.filter(choice => !earlierQuestions.has(choice.key)), earlierChoices: offered.filter(choice => earlierQuestions.has(choice.key)),
       drafts: { ...draftsFromChoices(reached, item.answered ? [] : feature?.choices ?? []), ...typed },
     });
 

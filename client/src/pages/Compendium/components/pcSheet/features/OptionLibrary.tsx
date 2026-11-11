@@ -92,6 +92,8 @@ function choiceSummary(choice: PcCatalogChoice): string {
     case "skill":
     case "proficiency":
       return `Choose ${choice.count} of ${choice.values.map(value => value.label).join(", ")}`;
+    case "expertise":
+      return `Expertise in ${choice.count} of ${choice.values.map(value => value.label).join(", ")} you are proficient in`;
     case "weightedAbility":
       return `Increase ${choice.values.map(value => value.label).join(", ")} by ${choice.distributions.map(entry => entry.map(weight => `+${weight}`).join("/")).join(" or ")}`;
     case "lineage":
@@ -112,6 +114,10 @@ function choiceSummary(choice: PcCatalogChoice): string {
 const sectionSource = ({ title, text }: PcCatalogSection) =>
   title ? `**${title}.**${/^\s*(?:- |\||\*\*)/.test(text) ? "\n\n" : " "}${text}` : text;
 
+const ABILITY_WORDS: Record<string, string> = {
+  str: "Strength", dex: "Dexterity", con: "Constitution", int: "Intelligence", wis: "Wisdom", cha: "Charisma",
+};
+
 /** The facts a player compares options by, read from the option's rules: a class's Hit Die, saves and so on. */
 function keyFacts({ metadata }: PcCatalogOptionDetail): { label: string; value: string }[] {
   const upper = (values: readonly string[]) => values.map(value => value.toUpperCase()).join(", ");
@@ -122,6 +128,11 @@ function keyFacts({ metadata }: PcCatalogOptionDetail): { label: string; value: 
   const casting = metadata.spellcasting?.progression === "none" ? undefined : metadata.spellcasting?.ability ?? metadata.spellcastingAbility;
   if (casting) facts.push({ label: "Spellcasting", value: casting.toUpperCase() });
   if (metadata.subclassEntryLevel !== undefined) facts.push({ label: "Subclass", value: `Level ${metadata.subclassEntryLevel}` });
+  const increases = (metadata.abilityIncreases ?? []).flatMap(({ ability, amount }) => {
+    const name = ABILITY_WORDS[ability.trim().toLowerCase().slice(0, 3)];
+    return name && amount !== 0 ? [`${name} ${amount > 0 ? "+" : "−"}${Math.abs(amount)}`] : [];
+  });
+  if (increases.length > 0) facts.push({ label: "Ability increase", value: increases.join(", ") });
   if (metadata.sizes?.length) facts.push({ label: "Size", value: metadata.sizes.join(" or ") });
   const speeds = Object.entries(metadata.speeds ?? {});
   if (speeds.length > 0) facts.push({ label: "Speed", value: speeds.map(([mode, feet]) => `${mode === "walk" ? "" : `${mode} `}${feet} ft.`).join(", ") });

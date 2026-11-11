@@ -575,6 +575,84 @@ function normalizeProficiencies(raw: UpstreamRecord, context: NormalizeContext, 
   return uniqueBy(proficiencies, ({ kind, value, source }) => `${kind}|${value}|${source ?? ""}`);
 }
 
+/** `expertise` of a feat: `anyProficientSkill: N` is a choice of Expertise among the skills the character has (N2). */
+function normalizeExpertise(raw: UpstreamRecord, context: NormalizeContext): void {
+  for (const entry of records(raw.expertise)) {
+    for (const [value, enabled] of Object.entries(entry)) {
+      const count = value === "anyProficientSkill" ? integer(enabled) : undefined;
+      if (count && !context.row.content.choices.some(choice => choice.key === "expertise-1")) {
+        context.row.content.choices.push({ kind: "expertise", key: "expertise-1", label: EXPERTISE_LABEL, count, values: valuesOf(skills) });
+      } else context.unsupported(`Unsupported expertise "${value}".`);
+    }
+  }
+}
+
+const EXPERTISE_LABEL = "Choose skills for Expertise";
+const COUNT_WORDS: Readonly<Record<string, number>> = { one: 1, two: 2, three: 3, four: 4, five: 5 };
+/** Expertise in any of the character's skills: 2024 ("gain Expertise in two of your skill proficiencies"), 2014 ("choose two of your skill proficiencies. Your proficiency bonus is doubled"). */
+const EXPERTISE_ANY = [
+  /\bgain Expertise in (one|two|three|four) (?:more )?of your skill proficiencies of your choice\b/i,
+  /\bchoose (?:(one|two|three|four) (?:more )?of your|another (one|two|three|four)) skill proficiencies(?: with which you lack Expertise)?\. (?:You gain Expertise in th(?:at|ose) skills?|Your proficiency bonus is doubled)/i,
+];
+/** Expertise in one listed skill the character has (2024 Wizard's Scholar). */
+const EXPERTISE_LIST = /\bchoose (one|two) of the following skills in which you have proficiency: ([^.]+)\. You have Expertise in the chosen skills?\b/i;
+const SKILLS_ANY = /\bgain proficiency (?:with|in) (one|two|three|four|five) skills of your choice\./i;
+const SKILLS_LIST = /\bgain proficiency (?:with|in) (one|two|three) (?:of the following skills(?: of your choice)?|skills from the following list): ([^.]+)\./i;
+/** Words that make a sentence more than a pick of skills: a tool, an alternative, a skill held already. */
+const NOT_A_SKILL_PICK = /\btools?\b|alternatively|already/i;
+
+/** The plain text of each paragraph, nested ones included, in order. */
+function paragraphs(entries: unknown): string[] {
+  return asArray(entries).flatMap(entry => typeof entry === "string" ? [render5eToolsText(entry)]
+    : isRecord(entry) ? paragraphs(entry.entries ?? entry.items) : []);
+}
+
+/** "Arcana, History, or Religion" as skill keys, or undefined when one is not a skill. */
+function skillList(text: string): string[] | undefined {
+  const names = text.split(/,\s*(?:and |or )?|\s+(?:and|or)\s+/).map(name => compact(name)).filter(Boolean);
+  return names.length > 0 && names.every(name => skills.includes(name)) ? names : undefined;
+}
+
+/**
+ * A class or subclass feature's skill picks, which upstream states only in its text (N2, N3): Expertise in
+ * skills the character has (Bard, Rogue, Ranger, Scholar) and proficiency in skills of the player's choice
+ * (College of Lore's Bonus Proficiencies). The first sentence of each kind counts: later ones repeat a
+ * later level's own feature. A pick that may also take a tool or another benefit stays text.
+ */
+function featureSkillChoices(raw: UpstreamRecord, context: NormalizeContext): void {
+  const { choices } = context.row.content;
+  let expertise = choices.some(choice => choice.kind === "expertise");
+  let skillPick = choices.some(choice => choice.kind === "skill");
+  for (const paragraph of paragraphs(raw.entries)) {
+    const excluded = NOT_A_SKILL_PICK.test(paragraph);
+    if (!expertise && /Expertise|proficiency bonus is doubled/i.test(paragraph)) {
+      if (excluded) {
+        if (/skill proficiencies/i.test(paragraph)) context.unsupported("Expertise that can also take a tool is a manual choice.");
+        continue;
+      }
+      const any = EXPERTISE_ANY.map(pattern => pattern.exec(paragraph)).find(Boolean);
+      const listed = any ? undefined : EXPERTISE_LIST.exec(paragraph);
+      const list = listed ? skillList(listed[2]) : skills;
+      const count = COUNT_WORDS[(any?.[1] ?? any?.[2] ?? listed?.[1] ?? "").toLowerCase()];
+      if (count && list && count <= list.length) {
+        choices.push({ kind: "expertise", key: "expertise-1", label: EXPERTISE_LABEL, count, values: valuesOf(list) });
+        expertise = true;
+        continue;
+      }
+    }
+    if (!skillPick && !excluded) {
+      const any = SKILLS_ANY.exec(paragraph);
+      const listed = any ? undefined : SKILLS_LIST.exec(paragraph);
+      const list = listed ? skillList(listed[2]) : skills;
+      const count = COUNT_WORDS[(any?.[1] ?? listed?.[1] ?? "").toLowerCase()];
+      if (count && list && count <= list.length) {
+        choices.push({ kind: "skill", key: "skill-1", label: "Choose skill proficiencies", count, values: valuesOf(list) });
+        skillPick = true;
+      }
+    }
+  }
+}
+
 function normalizeMovement(raw: UpstreamRecord, metadata: PcCatalogMetadata): void {
   const sizes = strings(raw.size).map(code => SIZE_NAMES[code]).filter(Boolean);
   if (sizes.length) metadata.sizes = sizes;
@@ -1148,6 +1226,8 @@ function normalizeRow(input: InputRow, index: Map<string, InputRow>, variants: I
   }
   const proficiencies = normalizeProficiencies(raw, context);
   if (proficiencies.length) metadata.proficiencies = proficiencies;
+  normalizeExpertise(raw, context);
+  if (row.kind === "classFeature" || row.kind === "subclassFeature") featureSkillChoices(raw, context);
   const equipment = normalizeEquipment(raw);
   if (equipment.length) metadata.equipmentSuggestions = equipment;
   normalizeMovement(raw, metadata);

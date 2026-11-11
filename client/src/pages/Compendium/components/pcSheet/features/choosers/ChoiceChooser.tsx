@@ -41,13 +41,15 @@ export function ChoiceChooser({ definition, draft, onChange, error, scores, anyA
       body = <AbilityChooser definition={definition} draft={draft} onChange={onChange} scores={scores} anyAbility={anyAbility} disabled={disabled} />;
       break;
     case "skill":
+    case "expertise":
     case "proficiency": {
+      const skills = definition.kind !== "proficiency";
       const chips: Chip[] = definition.values.map(value => ({
         pick: { key: value.value, label: valueLabel(value.label, proficiencyKindOf(definition.label)) },
-        hint: definition.kind === "skill" ? skillAbility(value.value, value.label) : undefined,
+        hint: skills ? skillAbility(value.value, value.label) : undefined,
         item: value.item,
       }));
-      body = <ChipChooser label={definition.label} count={definition.count} picks={draft.picks} chips={chips} onChange={setPicks} disabled={disabled} noun={definition.kind === "skill" ? "skills" : "proficiencies"} />;
+      body = <ChipChooser label={definition.label} count={definition.count} picks={draft.picks} chips={chips} onChange={setPicks} disabled={disabled} noun={skills ? "skills" : "proficiencies"} />;
       break;
     }
     case "lineage":

@@ -33,14 +33,14 @@ function spellsToPick({ spellPreparation, spells }: { spellPreparation: { source
   return `${list} to pick`;
 }
 
-/** A suggestion list as text: "A: Maul, 4 Javelins; B: 75 GP". */
-function equipmentText(suggestions: readonly PcCatalogSuggestion[]): string {
+/** A suggestion list as one line per option: "A: Maul, 4 Javelins", "B: 75 GP". */
+function equipmentLines(suggestions: readonly PcCatalogSuggestion[]): string[] {
   const groups = new Map<string, string[]>();
   for (const { label, name, quantity, group } of suggestions) {
     const text = `${quantity && quantity > 1 ? `${quantity} ` : ""}${label ?? name}`;
     groups.set(group ?? "", [...groups.get(group ?? "") ?? [], text]);
   }
-  return [...groups].map(([group, names]) => `${group ? `${group}: ` : ""}${names.join(", ")}`).join("; ");
+  return [...groups].map(([group, names]) => `${group ? `${group}: ` : ""}${names.join(", ")}`);
 }
 
 /**
@@ -50,7 +50,7 @@ function equipmentText(suggestions: readonly PcCatalogSuggestion[]): string {
  * asks for a class's spells, that class's are left to the row (one place per concern); after Confirm this
  * is the reminder, with why the new spells were not prepared when that failed.
  */
-export function LooseEnds({ onOpenTab }: { onOpenTab?: (tab: Extract<PcSheetTab, "spells" | "gear">) => void }) {
+export function LooseEnds({ gear: showGear = true, onOpenTab }: { gear?: boolean; onOpenTab?: (tab: Extract<PcSheetTab, "spells" | "gear">) => void }) {
   const { sheet } = usePcSheetAdapter();
   const catalog = usePcCatalogAdapter();
   const asked = useContext(ClassSpellsAskedContext);
@@ -65,9 +65,9 @@ export function LooseEnds({ onOpenTab }: { onOpenTab?: (tab: Extract<PcSheetTab,
     ...sheet.calculated,
     spellPreparation: sheet.calculated.spellPreparation.filter(entry => !askedSources.has(entry.sourceId)),
   });
-  const gear = sheet.inventory.items.length > 0 ? [] : origins.flatMap(({ id, name }) => {
+  const gear = !showGear || sheet.inventory.items.length > 0 ? [] : origins.flatMap(({ id, name }) => {
     const suggestions = details.options.get(id)?.metadata.equipmentSuggestions ?? [];
-    return suggestions.length > 0 ? [{ name, text: equipmentText(suggestions) }] : [];
+    return suggestions.length > 0 ? [{ name, lines: equipmentLines(suggestions) }] : [];
   });
   if (!spells && !unprepared && gear.length === 0) return null;
   const many = Boolean(spells || unprepared) && gear.length > 0;
@@ -87,7 +87,12 @@ export function LooseEnds({ onOpenTab }: { onOpenTab?: (tab: Extract<PcSheetTab,
         <div className={styles.looseEnd}>
           <span className={styles.looseEndText}>
             <strong>Starting gear</strong>
-            {gear.map(entry => <span key={entry.name} className={styles.looseEndGear}>{entry.name}: {entry.text}</span>)}
+            {gear.map(entry => (
+              <span key={entry.name} className={styles.looseEndGear}>
+                {entry.name}
+                {entry.lines.map(line => <span key={line} className={styles.looseEndGear}>{line}</span>)}
+              </span>
+            ))}
           </span>
           {onOpenTab && <Button size="sm" variant="ghost" onClick={() => onOpenTab("gear")}>Open Gear</Button>}
         </div>

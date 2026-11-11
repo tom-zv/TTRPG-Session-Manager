@@ -185,6 +185,8 @@ export interface PcFeatureChoice {
   key: string;
   /** weightedAbility: the chosen distribution, whose ordered weights the selections take. */
   distribution?: number[];
+  /** An `expertise` choice's answer: its skills were proficient already and got Expertise, so it gives no proficiency. */
+  rank?: "expertise";
   selections: PcFeatureChoiceSelection[];
 }
 
@@ -589,7 +591,8 @@ export type PcBuildPatch =
   | { kind: "hitDie"; hitDie: PcClass["hitDie"] }
   | { kind: "classRules"; block: keyof NonNullable<PcClass["rules"]>; spellcasting?: PcCatalogSpellcasting }
   | { kind: "save"; ability: PcAbility }
-  | { kind: "skill"; skill: PcSkill }
+  /** `rank`: Expertise in a skill the character is proficient in, else proficiency. */
+  | { kind: "skill"; skill: PcSkill; rank?: "expertise" }
   | { kind: "training"; list: keyof PcBuild["training"]; value: string }
   | { kind: "speed"; mode: string; distance: number }
   | { kind: "sense"; sense: string; distance: number }

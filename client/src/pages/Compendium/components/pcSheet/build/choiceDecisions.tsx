@@ -32,6 +32,14 @@ const words = (text: string) => text.replace(/([a-z])([A-Z])/g, "$1 $2").toLower
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const plural = (noun: string) => (noun.endsWith("y") ? `${noun.slice(0, -1)}ies` : noun.endsWith("s") ? noun : `${noun}s`);
 
+/** The importer's pool keys (pc-catalog-converter), in words. */
+const POOL_NOUNS: Record<string, { one: string; many: string }> = {
+  anyMusicalInstrument: { one: "Musical instrument", many: "Musical instruments" },
+  anyArtisansTool: { one: "Artisan's tool", many: "Artisan's tools" },
+  anyGamingSet: { one: "Gaming set", many: "Gaming sets" },
+  anyStandard: { one: "Standard language", many: "Standard languages" },
+};
+
 /** What the choice picks, in words ("Cantrips", "Level 1 spell", "Musical instruments"), before the count. */
 function pickedNoun(choice: PcCatalogChoice): { one: string; many: string } {
   if (choice.kind === "spell") {
@@ -40,10 +48,14 @@ function pickedNoun(choice: PcCatalogChoice): { one: string; many: string } {
     return { one: "Spell", many: "Spells" };
   }
   if (choice.kind === "proficiency" || choice.kind === "skill") {
-    // A pool named by the rules ("musicalInstrument") is the choice key's last part; otherwise the label's kind ("tool").
+    // A pool named by the rules is the choice key's last part, as the importer writes it. Known pools read in words;
+    // an unknown one falls back to its key without the upstream "any".
     const named = /-([a-z]+[A-Z][A-Za-z]*)$/.exec(choice.key)?.[1];
+    const pool = named ? POOL_NOUNS[named] : undefined;
+    if (pool) return pool;
+    const generic = named?.replace(/^any(?=[A-Z])/, "");
     const kind = proficiencyKindOf(choice.label);
-    const one = capital(named ? words(named) : kind ? `${kind} proficiency` : "proficiency");
+    const one = capital(generic ? words(generic) : kind ? `${kind} proficiency` : "proficiency");
     return { one, many: plural(one) };
   }
   return { one: choice.label, many: choice.label };

@@ -203,6 +203,10 @@ export function originChoiceAnswered(option: PcCatalogOptionDetail, choice: PcCa
       const allowed = choice.values.length === 0 ? skills : skills.filter(skill => choice.values.some(value => same(value.value, skill) || same(value.label, skill)));
       return allowed.length >= choice.count;
     }
+    case "expertise": {
+      const raised = Object.entries(build.skills).filter(([, value]) => value?.rank === "expertise").map(([skill]) => skill);
+      return raised.filter(skill => choice.values.some(value => same(value.value, skill) || same(value.label, skill))).length >= choice.count;
+    }
     case "proficiency": {
       const known = Object.values(build.training).flat();
       if (choice.values.length === 0) return known.length >= choice.count;
@@ -281,7 +285,8 @@ export function originChoicesAnswered(held: readonly HeldOrigin[], build: PcBuil
     feats: fixed.feats,
   };
   const references = new Set(held.flatMap(origin => givenReferences(origin.option).map(reference => reference.option.id)));
-  const featurePicks = build.features.flatMap(feature => feature.choices.flatMap(choice => choice.selections));
+  // An Expertise answer names a skill it raised, not one it gave.
+  const featurePicks = build.features.flatMap(feature => feature.choices.flatMap(choice => choice.rank === "expertise" ? [] : choice.selections));
   const pickedFeats = new Set(featurePicks.flatMap(selection => selection.catalogId === undefined ? [] : [selection.catalogId]));
   const pickedBy = (value: string) => featurePicks.some(selection => same(selection.key, value) || same(selection.label, value));
 

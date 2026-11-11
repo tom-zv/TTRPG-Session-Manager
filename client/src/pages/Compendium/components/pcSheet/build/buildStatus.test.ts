@@ -135,6 +135,17 @@ describe("open decisions and the stop each belongs to", () => {
     expect(where(open(answered)).map(([, key]) => key)).toEqual(["untracked:subclass:" + runeguardClass]);
   });
 
+  test("an Expertise answer on one of the class's skills keeps the class choice answered; a skill pick on it does not (N2)", () => {
+    const skills = { ...build.skills, athletics: { rank: "expertise" as const }, religion: { rank: "proficient" as const } };
+    const feature = (rank?: "expertise"): PcBuild["features"][number] => ({
+      id: "feature-expertise" as PcBuild["features"][number]["id"], name: "Expertise", category: "class", paragraphs: [], source: { name: "Expertise" },
+      choices: [{ key: "expertise-1", ...(rank ? { rank } : {}), selections: [{ key: "athletics", label: "Athletics" }] }],
+    });
+    const classChoice = `untracked:line:${RUNE_IDS.runeguard}:skill:choice.skills`;
+    expect(where(open({ ...build, skills, features: [feature("expertise")] })).map(([, key]) => key)).not.toContain(classChoice);
+    expect(where(open({ ...build, skills, features: [feature()] })).map(([, key]) => key)).toContain(classChoice);
+  });
+
   test("a record saved without hit points keeps Hit points open on its level", () => {
     const levels = [...records([1, 2]), { level: 3, classId: runeguardClass }];
     expect(where(open({ ...build, levels }))).toContainEqual(["level:3", "level:3:hp"]);

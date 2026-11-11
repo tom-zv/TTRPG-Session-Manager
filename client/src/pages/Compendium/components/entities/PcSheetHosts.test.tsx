@@ -459,6 +459,7 @@ describe("leaving a build editor with unsaved changes", () => {
 
     await leave(() => user.click(screen.getByRole("button", { name: "New character" })), "discard");
     expect(await screen.findByRole("form", { name: "New character" })).toBeVisible();
+    expect(screen.getByRole("textbox", { name: "Name" })).toHaveFocus();
     expect(editor()).not.toBeInTheDocument();
   });
 
