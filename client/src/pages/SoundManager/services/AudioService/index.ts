@@ -7,3 +7,4 @@ export {
   useSfxAudio,
   Audio,
 } from './AudioContext.js';
+export * from "./audioCommands.js";

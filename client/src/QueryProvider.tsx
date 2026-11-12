@@ -12,6 +12,16 @@ const queryClient = new QueryClient({
   },
 });
 
+let activeQueryClient = queryClient;
+
+/** The client the app renders with, for code outside React. */
+export const getActiveQueryClient = () => activeQueryClient;
+
+/** Tests register the client they render with. */
+export const setActiveQueryClient = (client: QueryClient) => {
+  activeQueryClient = client;
+};
+
 interface QueryProviderProps {
   children: React.ReactNode;
 }
