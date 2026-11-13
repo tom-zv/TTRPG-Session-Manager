@@ -99,25 +99,25 @@ test("Selecting a note shows its text and puts the note in the address.", async 
     http.get("/api/notes/note", ({ request }) => {
       const path = new URL(request.url).searchParams.get("path");
       return path === atlas || path === overview
-        ? json(noteDto(path, path === atlas ? "# Atlas and Coast" : "# Overview"))
+        ? json(noteDto(path, path === atlas ? "Atlas and Coast" : "Overview"))
         : apiError(404, "Note not found");
     }),
   );
   renderNotes();
 
   await user.click(await screen.findByRole("button", { name: "Overview.md" }));
-  expect(await reader().findByText("# Overview")).toBeVisible();
+  expect(await reader().findByText("Overview")).toBeVisible();
   expect(currentUrl()).toBe(noteUrl(overview));
 
   await user.click(screen.getByText("Campaign", { selector: "summary" }));
   const atlasButton = screen.getByRole("button", { name: "Atlas & Coast.md" });
   await user.click(atlasButton);
-  expect(await reader().findByText("# Atlas and Coast")).toBeVisible();
+  expect(await reader().findByText("Atlas and Coast")).toBeVisible();
   expect(atlasButton).toHaveAttribute("aria-current", "true");
   expect(currentUrl()).toBe(noteUrl(atlas));
 
   await go(-1);
-  expect(await reader().findByText("# Overview")).toBeVisible();
+  expect(await reader().findByText("Overview")).toBeVisible();
   expect(currentUrl()).toBe(noteUrl(overview));
 });
 
@@ -126,27 +126,27 @@ test("Opening the page with a note in the address shows that note.", async () =>
     treeResponse(),
     http.get("/api/notes/note", ({ request }) => {
       const path = new URL(request.url).searchParams.get("path");
-      return path === session ? json(noteDto(path, "# Session One")) : apiError(404, "Note not found");
+      return path === session ? json(noteDto(path, "Session One")) : apiError(404, "Note not found");
     }),
   );
   renderNotes(noteUrl(session));
 
-  expect(await screen.findByText("# Session One")).toBeVisible();
+  expect(await screen.findByText("Session One")).toBeVisible();
 });
 
 test("Selecting a note again fetches the file again, so changed content shows.", async () => {
   const user = userEvent.setup();
-  let content = "# Before editing";
+  let content = "Before editing";
   server.use(treeResponse(), http.get("/api/notes/note", () => json(noteDto(overview, content))));
   renderNotes();
 
   const button = await screen.findByRole("button", { name: "Overview.md" });
   await user.click(button);
-  expect(await reader().findByText("# Before editing")).toBeVisible();
+  expect(await reader().findByText("Before editing")).toBeVisible();
 
-  content = "# After editing";
+  content = "After editing";
   await user.click(button);
-  expect(await reader().findByText("# After editing")).toBeVisible();
+  expect(await reader().findByText("After editing")).toBeVisible();
 });
 
 test("A note that cannot be loaded shows the server's message.", async () => {
@@ -158,7 +158,7 @@ test("A note that cannot be loaded shows the server's message.", async () => {
 
 test("After going to another page and back, the page shows the same note.", async () => {
   const user = userEvent.setup();
-  let content = "# Before switching pages";
+  let content = "Before switching pages";
   let vault = tree;
   server.use(
     http.get("/api/notes/tree", () => json(vault)),
@@ -166,15 +166,15 @@ test("After going to another page and back, the page shows the same note.", asyn
   );
   renderNotes();
   await user.click(await screen.findByRole("button", { name: "Overview.md" }));
-  expect(await reader().findByText("# Before switching pages")).toBeVisible();
+  expect(await reader().findByText("Before switching pages")).toBeVisible();
 
   await go("/compendium?section=items");
   expect(currentUrl()).toBe("/compendium?section=items");
-  content = "# After switching pages";
+  content = "After switching pages";
   vault = { ...tree, notes: [...tree.notes, { path: "New note.md" }] };
   await go("/notes");
 
-  expect(await reader().findByText("# After switching pages")).toBeVisible();
+  expect(await reader().findByText("After switching pages")).toBeVisible();
   expect(await screen.findByRole("button", { name: "New note.md" })).toBeVisible();
   expect(screen.getByRole("button", { name: "Overview.md" })).toHaveAttribute("aria-current", "true");
   expect(currentUrl()).toBe(noteUrl(overview));
