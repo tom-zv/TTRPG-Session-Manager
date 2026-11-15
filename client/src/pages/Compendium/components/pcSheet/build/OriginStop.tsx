@@ -23,7 +23,8 @@ import {
   useOtherGrants, useStandardParts, type CustomDraft,
 } from "./BackgroundCustom.js";
 import { blankHint } from "./blankHint.js";
-import { COMMON, LanguagesChooser, languagesAnswer, STANDARD_PICKS } from "./LanguagesChooser.js";
+import { LanguagesChooser, languagesAnswer, STANDARD_PICKS } from "./LanguagesChooser.js";
+import { heldOriginLanguages, isTypedOrigin, originLanguageRules, originScoresAnswered } from "./originRows.js";
 import { BuildLayoutContext, StopShell, useDecisionFocus, useStopEffects, type DecisionState, type StopDecision } from "./BuildShell.js";
 import type { AnsweredChoice, OpenDecision } from "./buildStatus.js";
 import { choiceDecisions, choiceRowLabel } from "./choiceDecisions.js";
@@ -65,7 +66,6 @@ const noDetails = (): PcCatalogDetails => ({ options: new Map(), failed: new Set
 const isSize = (value: string): value is Size => (PLAYER_CHARACTER_SIZES as readonly string[]).includes(value);
 const mapScores = (value: (ability: keyof Scores) => number): Scores =>
   Object.fromEntries(ABILITY_KEYS.map(ability => [ability, value(ability)])) as Scores;
-const isTyped = (origin: PcOrigin | undefined) => origin !== undefined && origin.catalogId === undefined && origin.book === undefined;
 const isAbilityChoice = (choice: PcCatalogChoice) => choice.kind === "weightedAbility" || (choice.kind === "ability" && choice.context !== "spellcasting");
 
 /** The nodes of one requested item: its own and those of what it grants. */
@@ -134,7 +134,7 @@ export function OriginStop({ blocked, open = [], answered = [], onPendingChange,
   const newSpecies = previous.species ? undefined : state.species;
   const background = previous.background ?? newBackground;
   const species = previous.species ?? newSpecies;
-  const typedBackground = isTyped(background);
+  const typedBackground = isTypedOrigin(background);
 
   const heldIds = heldIncreases(previous, new Map()).needed;
   const details = (catalog?.useDetails ?? noDetails)([...new Set([
@@ -170,14 +170,9 @@ export function OriginStop({ blocked, open = [], answered = [], onPendingChange,
 
   // The 2024 rules ask Common and two standard languages; a 2014 background or species, or one that gives languages
   // of its own, asks its languages as its choices and lines (N11).
-  const originOptions = [backgroundOption, species?.catalogId === undefined ? undefined : details.options.get(species.catalogId)];
-  const languageRules = originOptions.some(option => option?.edition === "2014" || option?.metadata.proficiencies?.some(entry => entry.kind === "language"))
-    ? "2014" as const : "2024" as const;
+  const languageRules = originLanguageRules([backgroundOption, species?.catalogId === undefined ? undefined : details.options.get(species.catalogId)]);
   // Common is held: a character choosing its first origin under the 2024 rules starts with it.
-  const firstOrigin = !previous.background || !previous.species;
-  const heldLanguages = firstOrigin && languageRules === "2024" && !previous.training.languages.some(name => name.trim().toLowerCase() === COMMON.toLowerCase())
-    ? [COMMON, ...previous.training.languages] : previous.training.languages;
-  const languages = state.languages ?? heldLanguages;
+  const languages = state.languages ?? heldOriginLanguages(previous, languageRules);
   const languagesChanged = !sameJson(languages, previous.training.languages);
 
   // The background's custom parts: stored, or as switched and answered here.
@@ -385,8 +380,13 @@ export function OriginStop({ blocked, open = [], answered = [], onPendingChange,
       const outside = decision ? state.outside?.[decision] : undefined;
       const earlierText = origin && node.depth === 0 ? typedEarlier(origin, choice) : [];
       const increasesWait = isAbilityChoice(choice) && !increasesMeant && newOrigins.includes(node.option.id);
+      // A held species' lineage named before its choice was answered is said on that row, which stays open until
+      // the choice is answered from its list (P5c-R1).
+      const namedEarlier = row.state === "open" && node.depth === 0 && choice.key === lineageChoice?.key && node.option.id === previous.species?.catalogId
+        ? previous.lineage : undefined;
       const note = earlierText.length > 0 ? `Typed earlier: ${earlierText.join(", ")}`
-        : increasesWait ? "Set the scores under Ability scores so these are added." : row.note;
+        : namedEarlier ? `Named earlier: ${namedEarlier}`
+          : increasesWait ? "Set the scores under Ability scores so these are added." : row.note;
       const without = <T,>(record: Record<string, T> | undefined) => Object.fromEntries(Object.entries(record ?? {}).filter(([key]) => key !== decision));
       return {
         ...row,
@@ -489,8 +489,10 @@ export function OriginStop({ blocked, open = [], answered = [], onPendingChange,
   const sizeOpen = newSpecies !== undefined && sizes.length > 1 && size === undefined;
   // Scores are answered once chosen in full (N5): a partly placed array or unspent points stay open, with what is left.
   const progress = scoresProgress(draft);
-  const scoresGiven = previous.originScores !== undefined || scoresTouched;
-  const scoresAnswered = scoresGiven && progress.complete;
+  // Untouched, they are answered as the build's open count says (D17): chosen in full here before (a saved point buy with
+  // points left stays open, P5c-R3), or a character's from before origin scores, which keeps the scores its levels came with.
+  const scoresGiven = stored !== undefined || previous.classes.length > 0 || scoresTouched;
+  const scoresAnswered = scoresTouched ? progress.complete : originScoresAnswered(previous);
   // A partly placed array cannot be saved: Confirm asks for all six, so it is not counted as left blank.
   const scoresBlocking = scoresTouched && draft.method === "array" && placed === undefined && Object.keys(draft.base).length > 0;
 

@@ -8,6 +8,7 @@ import { isOutsideFeature, customMarks, outsideFeatureId, type DetachedCounter, 
 import { NO_ANSWERS, previewAcquire, type AcquireCatalog, type AcquireItem, type AcquireNode } from "../features/acquireDraft.js";
 import type { Pick as ChoicePick } from "../features/choosers/draft.js";
 import { proficiencyKindOf, valueLabel } from "../features/choosers/valueLabels.js";
+import { openOriginRows, originScoresAnswered } from "./originRows.js";
 
 /** One stop on the Build track (design §4). */
 export type BuildStop =
@@ -41,7 +42,9 @@ export type OpenDecision =
   /** A feature's choice the catalog leaves to the player's own words: ticking it is its answer. */
   | { kind: "manual"; key: string; stop: StopKey; label: string; source: string; item: AcquireItem; choice: Extract<PcCatalogChoice, { kind: "manual" }> }
   | { kind: "subclass"; key: string; stop: StopKey; label: string; classId: PcClassId; level: number }
-  | { kind: "hp"; key: string; stop: StopKey; label: string; record: PcLevelRecord };
+  | { kind: "hp"; key: string; stop: StopKey; label: string; record: PcLevelRecord }
+  /** One of Origin's own rows left unfinished (D17): Background, Species, a custom part, Languages, Ability scores. */
+  | { kind: "origin"; key: string; stop: "origin"; label: string; row: string };
 
 /**
  * A choice a held option or origin feature answered, on the stop that asked it, with what the build holds
@@ -502,7 +505,7 @@ const typedTwin = (build: PcBuild, { apply }: PcAcquireLine) =>
   || (apply?.kind === "pool" && build.pools.some(pool => pool.resourceKey === undefined && same(pool.label, apply.resource.label)));
 
 /**
- * The open decisions of a build (design §4.1): the preview run over every option it holds, each line
+ * The open decisions of a build (design §4.1): Origin's own unfinished rows (D17), and the preview run over every option it holds, each line
  * that is not `alreadyPresent` (and has no `ruleAside` note) placed on its stop. A class or subclass
  * line goes to the record whose class level matches the line's level, a species or background line to
  * Origin, any other to the record at the line's character level; without such a record it goes to the
@@ -672,6 +675,9 @@ export function openDecisions(build: PcBuild, entity: DnD5eEntityDetails, catalo
     }
   }
 
+  // Origin's own rows, by the rules the stop draws them with (D17); a held background's or species' choices are lines above.
+  decisions.unshift(...openOriginRows(build, catalog.options).map(({ key, label }): OpenDecision => ({ kind: "origin", key: `origin:row:${key}`, stop: "origin", label, row: key })));
+
   for (const record of records) {
     if (record.hp) continue;
     const stop: StopKey = `level:${record.level}`;
@@ -692,10 +698,9 @@ export const startsAtOrigin = (build: PcBuild) =>
   build.classes.length === 0 && build.background === undefined && build.species === undefined && build.originScores === undefined;
 
 /**
- * Origin reads done once it holds a background, a species and scores: chosen at Origin, or a character from
+ * Origin reads done once it holds a background, a species and scores: chosen in full at Origin, or a character from
  * before origin scores existed, whose scores came with its class levels (p4e-R7).
  */
-export const originDone = (build: PcBuild) =>
-  build.background !== undefined && build.species !== undefined && (build.originScores !== undefined || build.classes.length > 0);
+export const originDone = (build: PcBuild) => build.background !== undefined && build.species !== undefined && originScoresAnswered(build);
 
 export const decisionsOn = (status: Pick<BuildStatus, "decisions">, stop: StopKey) => status.decisions.filter(decision => decision.stop === stop);

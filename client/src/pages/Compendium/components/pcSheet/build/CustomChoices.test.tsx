@@ -8,9 +8,9 @@ import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { PcCatalogAdapterContext } from "../catalogAdapter.js";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import { RUNE_IDS, runeguard, runeguardCatalog, runeguardTamsin, runeSight, runeWard, runicSurge } from "../testSupport/acquireFixtures.js";
+import { RUNE_IDS, runeguard, runeguardCatalog, runeguardTamsin as tamsin, runeSight, runeWard, runicSurge } from "../testSupport/acquireFixtures.js";
 import { CATALOG_IDS, catalogOptions, createFakeCatalog } from "../testSupport/catalogFixtures.js";
-import { reprojectSheet, withGrantedLevel } from "../testSupport/fixtures.js";
+import { reprojectSheet, withFinishedOrigin, withGrantedLevel } from "../testSupport/fixtures.js";
 import { renderSheet, saveLocally, type RenderSheetOptions } from "../testSupport/renderSheet.js";
 import { openDecisions } from "./buildStatus.js";
 import { BuildChip } from "./BuildChip.js";
@@ -21,6 +21,9 @@ beforeEach(() => {
   installLayoutApis();
   installMatchMedia(1280);
 });
+
+/** Tamsin, Runeguard 3, with an Origin that has nothing left to choose: what these tests count is her levels' and her options' (D17). */
+const runeguardTamsin = reprojectSheet(tamsin, { build: withFinishedOrigin(tamsin.build) });
 
 let nextId = 3900;
 const own = (sheet: PcSheet): PcSheet => reprojectSheet(sheet, { entity: { ...sheet.entity, templateId: ++nextId } });

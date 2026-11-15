@@ -2,7 +2,8 @@
 // 04's DTOs; nothing here reaches the network. Step 09 uses it; 10 and 11 may reuse it in harnesses.
 import { useSyncExternalStore } from "react";
 import type {
-  PcCatalogCreateInput, PcCatalogOptionDetail, PcCatalogOptionIdentity, PcCatalogOptionInput, PcCatalogPage, PcCatalogQuery,
+  PcCatalogChoice, PcCatalogCreateInput, PcCatalogLinkedOption, PcCatalogOptionDetail, PcCatalogOptionIdentity, PcCatalogOptionInput, PcCatalogPage,
+  PcCatalogQuery,
 } from "shared/DTO/pcCatalog/types.js";
 import type { Spell, SpellSummary } from "shared/domain/dnd5e/spell.js";
 import { catalogDetailsFrom, type PcCatalogAdapter, type PcCatalogLoad, type PcCatalogWriteOutcome, type PcSpellSearch } from "../catalogAdapter.js";
@@ -187,14 +188,39 @@ export function createFakeCatalog({ gm = false, campaignId = 1, options = catalo
   const useVersion = () => useSyncExternalStore(subscribe, () => version);
   const calls: FakeCatalogCalls = { searches: [], details: [], spellSearches: [], spellDetails: [], creates: [], updates: [], visibility: [] };
 
-  const visible = () => rows.filter(row => gm || !row.placement?.hidden).map(row => {
-    if (gm) return row;
-    // Players never receive placement or the GM authoring input (step 04).
-    const rest = { ...row };
-    delete rest.placement;
-    delete rest.authoring;
-    return rest;
-  });
+  // Hidden from players: a hidden row, or one below a hidden parent (the server's inherited rule).
+  const hiddenIds = () => {
+    const byId = new Map(rows.map(row => [row.id, row]));
+    const hidden = (row: PcCatalogOptionDetail | undefined, seen = new Set<number>()): boolean => {
+      if (!row || seen.has(row.id)) return false;
+      if (row.placement?.hidden) return true;
+      return row.parent !== undefined && hidden(byId.get(row.parent.id), seen.add(row.id));
+    };
+    return new Set(rows.filter(row => hidden(row)).map(row => row.id));
+  };
+  const visible = () => {
+    const hidden = hiddenIds();
+    // Like the server's read: a GM's marks each link players cannot see; a player's leaves them out,
+    // with any linked choice that keeps fewer targets than its count.
+    const linked = (option: PcCatalogLinkedOption): PcCatalogLinkedOption[] =>
+      !hidden.has(option.id) ? [option] : gm ? [{ ...option, hidden: true }] : [];
+    return rows.filter(row => gm || !hidden.has(row.id)).map(row => {
+      const shown = {
+        ...row,
+        references: row.references.flatMap(reference => linked(reference.option).map(option => ({ ...reference, option }))),
+        choices: row.choices.flatMap<PcCatalogChoice>(choice => {
+          if (!("options" in choice)) return [choice];
+          const options = choice.options.flatMap(linked);
+          return options.length >= choice.count ? [{ ...choice, options }] : [];
+        }),
+      };
+      if (gm) return shown;
+      // Players never receive placement or the GM authoring input (step 04).
+      delete shown.placement;
+      delete shown.authoring;
+      return shown;
+    });
+  };
   const summary = (row: PcCatalogOptionDetail) => ({
     ...identity(row), ...(row.parent ? { parent: row.parent } : {}), ...(row.placement ? { placement: row.placement } : {}),
   });

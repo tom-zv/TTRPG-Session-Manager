@@ -1,0 +1,60 @@
+import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
+import type { PcBuild, PcOrigin } from "shared/DTO/pcSheets/types.js";
+import { pcBackgroundGrantCounts } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { customDraftOf, customPartStates } from "./BackgroundCustom.js";
+import { COMMON, languagesAnswer } from "./LanguagesChooser.js";
+import { scoresProgress } from "./scores.js";
+
+// The Origin stop's own rows (Background, a background's custom parts, Species, Languages, Ability scores) as the
+// stored build answers them. The stop draws them from these rules and the build's open count counts them by the
+// same rules (D17), so the Origin badge, the stop's foot and the sheet's total agree.
+
+export type LanguageRules = "2024" | "2014";
+
+/** A background or species with no Compendium entry and no book: typed by the player. */
+export const isTypedOrigin = (origin: PcOrigin | undefined) => origin !== undefined && origin.catalogId === undefined && origin.book === undefined;
+
+/**
+ * The 2024 rules ask Common and two standard languages; a 2014 background or species, or one that gives languages
+ * of its own, asks its languages as its choices and lines (N11).
+ */
+export const originLanguageRules = (options: readonly (PcCatalogOptionDetail | undefined)[]): LanguageRules =>
+  options.some(option => option?.edition === "2014" || option?.metadata.proficiencies?.some(entry => entry.kind === "language")) ? "2014" : "2024";
+
+/** The languages Origin starts from: the stored list, with Common held by a character choosing its first origin under the 2024 rules. */
+export function heldOriginLanguages(build: PcBuild, rules: LanguageRules): string[] {
+  const firstOrigin = !build.background || !build.species;
+  const { languages } = build.training;
+  return firstOrigin && rules === "2024" && !languages.some(name => name.trim().toLowerCase() === COMMON.toLowerCase()) ? [COMMON, ...languages] : languages;
+}
+
+/**
+ * Scores are answered once chosen in full at Origin by the rule the stop's row uses (N5): stored point buy with points
+ * unspent stays open, and counted, after it is saved (P5c-R3). A character with class levels from before origin scores
+ * existed has its scores from its levels, kept as they are (p4e-R7, D17).
+ */
+export const originScoresAnswered = (build: PcBuild) =>
+  build.originScores ? scoresProgress(build.originScores).complete : build.classes.length > 0;
+
+/** One of the Origin stop's own rows: its key on the stop and its label. */
+export type OriginRow = { key: string; label: string };
+
+/**
+ * The Origin stop's own rows the stored build leaves unfinished, in the stop's order (D17). A choice of a held
+ * background or species is not among them: those are the plan's lines, counted once by `openDecisions`.
+ */
+export function openOriginRows(build: PcBuild, options: ReadonlyMap<number, PcCatalogOptionDetail>): OriginRow[] {
+  const optionOf = (origin: PcOrigin | undefined) => origin?.catalogId === undefined ? undefined : options.get(origin.catalogId);
+  const backgroundOption = optionOf(build.background);
+  const rows: OriginRow[] = [];
+  if (!build.background) rows.push({ key: "background", label: "Background" });
+  else {
+    const parts = customPartStates(customDraftOf(build.background.custom, build), isTypedOrigin(build.background), pcBackgroundGrantCounts(backgroundOption));
+    rows.push(...parts.filter(part => !part.done).map(({ key, label }) => ({ key, label })));
+  }
+  if (!build.species) rows.push({ key: "species", label: "Species" });
+  const rules = originLanguageRules([backgroundOption, optionOf(build.species)]);
+  if (!languagesAnswer(heldOriginLanguages(build, rules), [], rules).done) rows.push({ key: "languages", label: "Languages" });
+  if (!originScoresAnswered(build)) rows.push({ key: "scores", label: "Ability scores" });
+  return rows;
+}

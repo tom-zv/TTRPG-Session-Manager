@@ -7,9 +7,9 @@ import type { PcBuild, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import type { LeaveGuard } from "../../../hooks/useCompendiumUrl.js";
 import { PcCatalogAdapterContext } from "../catalogAdapter.js";
-import { RUNE_IDS, runeguard, runeguardCatalog, runeguardTamsin, runeSight, runeWard, runicSurge } from "../testSupport/acquireFixtures.js";
+import { RUNE_IDS, runeguard, runeguardCatalog, runeguardTamsin as tamsin, runeSight, runeWard, runicSurge } from "../testSupport/acquireFixtures.js";
 import { CATALOG_IDS, catalogOptions, createFakeCatalog } from "../testSupport/catalogFixtures.js";
-import { boundNeris, gmContext, legacyPc, NERIS_IDS, reprojectSheet, withGrantedLevel } from "../testSupport/fixtures.js";
+import { boundNeris, gmContext, legacyPc, NERIS_IDS, reprojectSheet, withFinishedOrigin, withGrantedLevel } from "../testSupport/fixtures.js";
 import { deferred, renderSheet, saveLocally } from "../testSupport/renderSheet.js";
 import { BuildChip } from "./BuildChip.js";
 import { BuildView } from "./BuildView.js";
@@ -18,6 +18,9 @@ beforeEach(() => {
   installLayoutApis();
   installMatchMedia(1280);
 });
+
+/** Tamsin, Runeguard 3, with an Origin that has nothing left to choose, so what is open is her levels' (D17). */
+const runeguardTamsin = reprojectSheet(tamsin, { build: withFinishedOrigin(tamsin.build) });
 
 // A stop keeps its answers per character across views, so every test gets a character of its own.
 let nextId = 900;
@@ -470,7 +473,7 @@ describe("Origin on the track", () => {
     expect(await screen.findByRole("form", { name: "Level 4" })).toBeVisible();
   });
 
-  test("O3: a new character opens on Origin, marked not finished; its Confirm goes on to Level 1 with the class picker open", async () => {
+  test("O3, D17: a new character opens on Origin, its four open rows counted there as in the foot; its Confirm goes on to Level 1 with the class picker open", async () => {
     const user = userEvent.setup();
     const sheet = own(legacyPc);
     expect([sheet.build.classes.length, sheet.build.background, sheet.build.species, sheet.build.originScores]).toEqual([0, undefined, undefined, undefined]);
@@ -478,7 +481,9 @@ describe("Origin on the track", () => {
     await user.click(screen.getByRole("button", { name: "Build" }));
     const stop = within(await screen.findByRole("form", { name: "Origin" }));
     const track = within(screen.getByRole("navigation", { name: "Build track" }));
-    expect(track.getByRole("button", { name: "Origin" })).toHaveAccessibleDescription("Not finished");
+    // Background, Species, Languages and Ability scores: the track and the foot count the same rows.
+    expect(track.getByRole("button", { name: "Origin" })).toHaveAccessibleDescription("4 open");
+    expect(stop.getByText("4 choices left blank: they stay open on this stop")).toBeVisible();
 
     await user.click(stop.getByRole("button", { name: "Languages" }));
     await user.click(stop.getByRole("button", { name: /^Dwarvish/ }));
@@ -493,11 +498,12 @@ describe("Origin on the track", () => {
   test("the chip says Start at Origin while a new character's Origin is untouched, and Choose a class after", async () => {
     const sheet = own(legacyPc);
     const { unmount } = renderBuild({ sheet });
-    expect(await screen.findByRole("button", { name: "Start at Origin" })).toBeVisible();
+    // Its name adds what is open (D17): Background, Species, Languages and Ability scores.
+    expect(await screen.findByRole("button", { name: "Start at Origin, 4 open" })).toBeVisible();
     unmount();
     renderBuild({ sheet: reprojectSheet(sheet, { build: { ...sheet.build, background: { name: "Lamplighter" } } }) });
     expect(await screen.findByRole("button", { name: /^Choose a class/ })).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Start at Origin" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Start at Origin/ })).not.toBeInTheDocument();
   });
 
   test("a character with a class and a level to take opens on that level, as before", async () => {
@@ -507,14 +513,15 @@ describe("Origin on the track", () => {
     expect(await screen.findByRole("form", { name: "Level 4" })).toBeVisible();
   });
 
-  test("Origin is finished once it has a background, a species and scores; until then the track says so without a count", async () => {
+  test("Origin is finished once it has a background, a species and scores; until then the track counts its open rows (D17)", async () => {
     const user = userEvent.setup();
     const sheet = own(legacyPc);
     renderBuild({ sheet: reprojectSheet(sheet, { build: { ...sheet.build, background: { name: "Lamplighter" }, species: { name: "Gnomeling" } } }) });
     await user.click(screen.getByRole("button", { name: "Build" }));
     const origin = within(screen.getByRole("navigation", { name: "Build track" })).getByRole("button", { name: "Origin" });
-    await waitFor(() => expect(origin).toHaveAccessibleDescription(/Not finished/));
-    expect(origin).not.toHaveAccessibleDescription(/open/);
+    // The typed background's four parts, Languages and Ability scores.
+    await waitFor(() => expect(origin).toHaveAccessibleDescription(/\b6 open\b/));
+    expect(origin).not.toHaveAccessibleDescription(/Not finished/);
   });
 
   test("p4e-R7: a character from before origin scores, with a class level, a background and a species, is not marked unfinished", async () => {

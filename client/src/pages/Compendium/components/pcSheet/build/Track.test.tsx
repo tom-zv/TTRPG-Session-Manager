@@ -12,7 +12,7 @@ import type { PcSheetTab } from "../adapter.js";
 import { catalogDetailsFrom, PcCatalogAdapterContext, type PcCatalogAdapter } from "../catalogAdapter.js";
 import { RUNE_IDS, runeguard, runeguardTamsin, runeSight, runeWard, runicSurge } from "../testSupport/acquireFixtures.js";
 import { createFakeCatalog } from "../testSupport/catalogFixtures.js";
-import { emptyCaster, reprojectSheet, withGrantedLevel } from "../testSupport/fixtures.js";
+import { emptyCaster, reprojectSheet, withFinishedOrigin, withGrantedLevel } from "../testSupport/fixtures.js";
 import { renderSheet, saveLocally } from "../testSupport/renderSheet.js";
 import { BuildChip } from "./BuildChip.js";
 import { BuildView } from "./BuildView.js";
@@ -52,8 +52,9 @@ function tracked(levels: PcLevelRecord[] = [record(1, { method: "max", value: 10
   const { build } = runeguardTamsin;
   return reprojectSheet(runeguardTamsin, {
     entity: { ...runeguardTamsin.entity, templateId: ++nextId },
+    // Her Origin has nothing left to choose: what is open is her levels' (D17).
     build: {
-      ...build,
+      ...withFinishedOrigin(build),
       classes: [{ ...build.classes[0], hitDie: 10, subclass: stoneOrigin }],
       features: [
         { ...build.features[0], acquiredAtLevel: 1, classId },
@@ -511,5 +512,122 @@ describe("a subclass's alternative spell packages (p4d-R1)", () => {
     expect(recorder.saves[0].build.classes[0].subclass?.applied).toContain("choice.spell-package.Mist");
     // Answered, the choice is no longer open on that stop: it shows what it was answered with (N10).
     await waitFor(() => expect(stop.getByRole("button", { name: "Spell package" })).toHaveAccessibleDescription(/^Done Mist/));
+  });
+});
+
+// ─── D17: Origin's own rows are counted with its plan's lines ────────────────────
+
+describe("Origin counts every unfinished row once, on the track, in its foot and on the chip (D17, P5-U12)", () => {
+  const ELF = 760;
+  const HIGH_ELF = 761;
+  const elfIdentity = { id: ELF, kind: "species" as const, name: "Elf", source: "IRONVALE", origin: "homebrew" as const };
+  const highElf: PcCatalogOptionDetail = {
+    id: HIGH_ELF, kind: "lineage", name: "High Elf", source: "IRONVALE", origin: "homebrew", revision: 1, sections: [{ text: "Of the high towers." }],
+    metadata: {}, choices: [], references: [], parent: elfIdentity,
+  };
+  /** The 2024 Elf: its lineage and a skill are its choices. */
+  const elf: PcCatalogOptionDetail = {
+    ...elfIdentity, revision: 1, sections: [{ text: "Of the old woods." }], metadata: { sizes: ["Medium"] },
+    references: [{ relation: "variant", option: identity(highElf) }],
+    choices: [
+      { kind: "lineage", key: "lineage", label: "Choose a lineage", count: 1, options: [identity(highElf)] },
+      { kind: "skill", key: "skill-1", label: "Choose skill proficiencies", count: 1, values: [{ value: "insight", label: "Insight" }, { value: "perception", label: "Perception" }] },
+    ],
+  };
+  const options = () => [...catalogOptions(), elf, highElf];
+  /** A Sage Elf whose Origin was confirmed with nothing else answered, before any class. */
+  const confirmedElf = (patch: Partial<PcSheet["build"]> = {}): PcSheet => reprojectSheet(runeguardTamsin, {
+    entity: { ...runeguardTamsin.entity, templateId: ++nextId },
+    build: {
+      ...runeguardTamsin.build, classes: [], startingClassId: undefined, features: [], pools: [], spellSources: [], skills: {}, saves: {},
+      background: { name: "Sage", book: "XPHB" }, species: { name: "Elf", catalogId: ELF, catalogRevision: 1 },
+      training: { ...runeguardTamsin.build.training, languages: ["Common"] }, ...patch,
+    },
+  });
+  const origin = () => track().getByRole("button", { name: /^Origin/ });
+
+  test("a confirmed Elf has four: lineage, skill, Languages and Ability scores; a saved answer takes one off everywhere, and Origin reopens with the rest", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderTrack(confirmedElf(), createFakeCatalog({ options: options() }).adapter, options());
+    expect(await screen.findByRole("button", { name: "Choose a class, 4 open" })).toBeVisible();
+    await openBuild(user);
+    await waitFor(() => expect(origin()).toHaveAccessibleDescription(/\b4 open\b/));
+    await user.click(origin());
+    const form = await screen.findByRole("form", { name: "Origin" });
+    const stop = within(form);
+    expect(stop.getByText("4 choices left blank: they stay open on this stop")).toBeVisible();
+
+    // Two languages answer Languages: the foot counts what stays open after Confirm.
+    await user.click(stop.getByRole("button", { name: "Languages" }));
+    await user.click(stop.getByRole("button", { name: /^Elvish/ }));
+    expect(stop.getByText("4 choices left blank: they stay open on this stop")).toBeVisible();
+    await user.click(stop.getByRole("button", { name: /^Dwarvish/ }));
+    expect(stop.getByText("3 choices left blank: they stay open on this stop")).toBeVisible();
+    expect(origin()).toHaveAccessibleDescription(/\b4 open\b/);
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].build.training.languages).toEqual(["Common", "Elvish", "Dwarvish"]);
+    await waitFor(() => expect(origin()).toHaveAccessibleDescription(/\b3 open\b/));
+    // The view's total (the sum of the stops; only Origin has any) says the same.
+    expect(screen.getAllByText("3 open")).toHaveLength(2);
+
+    // Reopened, Origin shows Languages done and the three rows still to choose, counted the same.
+    await user.click(origin());
+    const again = within(await screen.findByRole("form", { name: "Origin" }));
+    expect(again.getByRole("button", { name: "Languages" })).toHaveAccessibleDescription(/^Done/);
+    expect(again.getByRole("button", { name: "Ability scores" })).toHaveAccessibleDescription(/^To choose/);
+    expect(again.getByText("3 choices left blank: they stay open on this stop")).toBeVisible();
+  });
+
+  test("P5c-R3: point buy saved with points left stays open and counted once after the save, and reads done once they are spent", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderTrack(
+      confirmedElf({ training: { ...runeguardTamsin.build.training, languages: ["Common", "Elvish", "Dwarvish"] } }),
+      createFakeCatalog({ options: options() }).adapter, options(),
+    );
+    await openBuild(user);
+    await waitFor(() => expect(origin()).toHaveAccessibleDescription(/\b3 open\b/));
+    const pointBuy = async (stop: ReturnType<typeof within>, scores: [string, number][]) => {
+      for (const [name, value] of scores) await user.selectOptions(stop.getByRole("combobox", { name: `${name} base` }), String(value));
+    };
+
+    await user.click(origin());
+    const stop = within(await screen.findByRole("form", { name: "Origin" }));
+    await user.click(stop.getByRole("button", { name: "Ability scores" }));
+    await user.click(stop.getByRole("button", { name: "Point buy" }));
+    await pointBuy(stop, [["Intelligence", 8], ["Wisdom", 8], ["Charisma", 8], ["Strength", 15], ["Dexterity", 15], ["Constitution", 14]]);
+    expect(stop.getByRole("button", { name: "Ability scores" })).toHaveAccessibleDescription("To choose 2 points left");
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].build.originScores).toEqual({ method: "pointBuy", base: { str: 15, dex: 15, con: 14, int: 8, wis: 8, cha: 8 } });
+    // Lineage, skill and the unspent points: the stored scores count once, as the foot said before Confirm.
+    await waitFor(() => expect(origin()).toHaveAccessibleDescription(/\b3 open\b/));
+    expect(screen.getAllByText("3 open")).toHaveLength(2);
+
+    // Reopened, the row resumes with what is left; spending the points answers it, and the count drops after the save.
+    await user.click(origin());
+    const again = within(await screen.findByRole("form", { name: "Origin" }));
+    expect(again.getByRole("button", { name: "Ability scores" })).toHaveAccessibleDescription("To choose 2 points left");
+    expect(again.getByText("3 choices left blank: they stay open on this stop")).toBeVisible();
+    await user.click(again.getByRole("button", { name: "Ability scores" }));
+    await pointBuy(again, [["Constitution", 15]]);
+    expect(again.getByRole("button", { name: "Ability scores" })).toHaveAccessibleDescription(/^Done/);
+    await user.click(again.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(2));
+    expect(recorder.saves[1].build.originScores).toEqual({ method: "pointBuy", base: { str: 15, dex: 15, con: 15, int: 8, wis: 8, cha: 8 } });
+    await waitFor(() => expect(origin()).toHaveAccessibleDescription(/\b2 open\b/));
+  });
+
+  test("P5c-R1: a lineage named before its choice was answered is said on the lineage row, which stays open and counted", async () => {
+    const user = userEvent.setup();
+    const sheet = confirmedElf({ lineage: "High Elf", training: { ...runeguardTamsin.build.training, languages: ["Common", "Elvish", "Dwarvish"] } });
+    renderTrack(sheet, createFakeCatalog({ options: options() }).adapter, options());
+    await openBuild(user);
+    await waitFor(() => expect(origin()).toHaveAccessibleDescription(/\b3 open\b/));
+    await user.click(origin());
+    const stop = within(await screen.findByRole("form", { name: "Origin" }));
+    const lineage = within(stop.getByRole("listitem", { name: "Elf · Lineage" }));
+    expect(lineage.getByText("Named earlier: High Elf")).toBeVisible();
+    expect(lineage.getByRole("button", { name: "Elf · Lineage" })).toHaveAccessibleDescription(/^To choose/);
   });
 });

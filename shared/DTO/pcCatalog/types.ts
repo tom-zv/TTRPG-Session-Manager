@@ -23,6 +23,15 @@ export interface PcCatalogOptionIdentity {
   families?: string[];
 }
 
+/** An option that another option's detail links to: a reference's target or a choice's offer. */
+export interface PcCatalogLinkedOption extends PcCatalogOptionIdentity {
+  /**
+   * GM reads only: players in the read's campaign cannot see this option (hidden there, or below a hidden
+   * option), so it cannot be given to a character there. Absent when it can, and in every player read.
+   */
+  hidden?: true;
+}
+
 /** The option's campaigns and visibility as the read's campaign sees them. */
 export interface PcCatalogPlacement extends CompendiumGmState {
   /** Null for an every-campaign option, else the campaign this read is in (`campaignIds` has them all). */
@@ -44,7 +53,7 @@ export type PcCatalogRelationKind = "parent" | "progression" | "feature" | "vari
 
 export interface PcCatalogReference {
   relation: PcCatalogRelationKind;
-  option: PcCatalogOptionIdentity;
+  option: PcCatalogLinkedOption;
   level?: number;
   grantsSubclass?: boolean;
 }
@@ -88,7 +97,7 @@ export type PcCatalogChoice =
       /** Choose a distribution and apply its ordered weights to different allowed abilities. */
       distributions: number[][];
     })
-  | (PcCatalogChoiceBase & { kind: "lineage" | "variant" | "catalog"; count: number; options: PcCatalogOptionIdentity[] })
+  | (PcCatalogChoiceBase & { kind: "lineage" | "variant" | "catalog"; count: number; options: PcCatalogLinkedOption[] })
   | (PcCatalogChoiceBase & {
       kind: "feat" | "optionalFeature";
       count: number;

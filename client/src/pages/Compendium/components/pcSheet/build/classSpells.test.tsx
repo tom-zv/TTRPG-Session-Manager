@@ -95,7 +95,7 @@ describe("O11: a spellcasting class's level asks for its spells", () => {
     const base = classless();
     const initiate = { id: "initiate-spells" as PcSpellSourceId, origin: { name: "Magic Initiate" }, ability: "cha" as const, spells: [spell(702, "Minor Illusion", 0, "learned")] };
     renderBuild(reprojectSheet(base, { build: { ...base.build, spellSources: [...base.build.spellSources, initiate] } }));
-    await user.click(screen.getByRole("button", { name: "Start at Origin" }));
+    await user.click(screen.getByRole("button", { name: /^Start at Origin\b/ }));
     await screen.findByRole("form", { name: "Origin" });
     await user.click(screen.getByRole("button", { name: "Level 1" }));
     const stop = within(await screen.findByRole("form", { name: "Level 1" }));
@@ -112,7 +112,7 @@ describe("O11: a spellcasting class's level asks for its spells", () => {
   test("Level 1 offers the class's list with its limits; the picks go into the class's one source in the save, and the levelled one is prepared after it", async () => {
     const user = userEvent.setup();
     const { recorder } = renderBuild(classless(), { run: (_command, current) => ({ kind: "ok", sheet: current }) });
-    await user.click(screen.getByRole("button", { name: "Start at Origin" }));
+    await user.click(screen.getByRole("button", { name: /^Start at Origin\b/ }));
     await screen.findByRole("form", { name: "Origin" });
     await user.click(screen.getByRole("button", { name: "Level 1" }));
     const stop = within(await screen.findByRole("form", { name: "Level 1" }));

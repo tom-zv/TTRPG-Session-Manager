@@ -421,17 +421,37 @@ type CustomRowsOptions = {
   disabled?: boolean;
 };
 
+type CustomPartKey = "custom:abilities" | "custom:feat" | "custom:skills" | "custom:tools";
+
+/**
+ * The rows a background's custom parts ask, and whether each is answered: every part of a typed background, the
+ * switched-on parts of a Compendium one. One rule for the rows and for the build's open count (D17).
+ */
+export function customPartStates(draft: CustomDraft, typed: boolean, counts: { skills: number; tools: number }): { key: CustomPartKey; label: string; done: boolean }[] {
+  const parts: { key: CustomPartKey; label: string; done: boolean }[] = [];
+  if (typed || draft.abilities) parts.push({ key: "custom:abilities", label: ANY_ABILITY.label, done: describeAnswer(ANY_ABILITY, draft.abilities ?? { picks: [] }).done });
+  if (typed || draft.feat !== undefined) parts.push({ key: "custom:feat", label: "Feat", done: Boolean(draft.feat) });
+  const proficiencies = typed || draft.skills !== undefined || draft.tools !== undefined;
+  if (proficiencies && counts.skills > 0) parts.push({ key: "custom:skills", label: "Skill proficiencies", done: (draft.skills ?? []).length >= counts.skills });
+  if (proficiencies && counts.tools > 0) {
+    parts.push({ key: "custom:tools", label: counts.tools > 1 ? "Tool proficiencies" : "Tool proficiency", done: (draft.tools ?? []).length >= counts.tools });
+  }
+  return parts;
+}
+
 /** One row per custom part: its chooser in the panel and nothing else (O9). */
 export function customDecisions({ draft, onChange, option, scores, typed, loaded, toolItems, held = { skills: [], tools: [] }, newFeatId, disabled }: CustomRowsOptions): StopDecision[] {
   const rows: StopDecision[] = [];
   const counts = pcBackgroundGrantCounts(option);
+  const parts = customPartStates(draft, typed, counts);
+  const stateOf = (key: CustomPartKey) => parts.some(part => part.key === key && part.done) ? "done" as const : "open" as const;
   const missing = typed ? {} : missingParts(draft, counts);
   const note = (part: BackgroundPart) => typed ? undefined : missing[part] ?? "Custom";
   if (typed || draft.abilities) {
     const abilities = draft.abilities ?? { picks: [] };
     const answer = describeAnswer(ANY_ABILITY, abilities);
     rows.push({
-      key: "custom:abilities", label: "Ability score increases", note: note("abilities"), answer: answer.text, state: answer.done ? "done" : "open",
+      key: "custom:abilities", label: ANY_ABILITY.label, note: note("abilities"), answer: answer.text, state: stateOf("custom:abilities"),
       workspace: <AbilityChooser definition={ANY_ABILITY} draft={abilities} anyAbility scores={scores} disabled={disabled}
         onChange={next => onChange({ ...draft, abilities: next })} />,
     });
@@ -439,7 +459,7 @@ export function customDecisions({ draft, onChange, option, scores, typed, loaded
   if (typed || draft.feat !== undefined) {
     const picks: Pick[] = draft.feat ? [{ key: `new-${draft.feat.optionId}`, label: draft.feat.feature.name, catalogId: draft.feat.optionId }] : [];
     rows.push({
-      key: "custom:feat", label: "Feat", note: note("feat"), answer: draft.feat?.feature.name ?? "Not chosen", state: draft.feat ? "done" : "open",
+      key: "custom:feat", label: "Feat", note: note("feat"), answer: draft.feat?.feature.name ?? "Not chosen", state: stateOf("custom:feat"),
       workspace: <OptionChooser definition={ANY_FEAT} picks={picks} firstGroup="O" disabled={disabled} onChange={next => {
         const pick = next.at(-1);
         if (!pick?.catalogId) {
@@ -457,7 +477,7 @@ export function customDecisions({ draft, onChange, option, scores, typed, loaded
   if (proficiencies && counts.skills > 0) {
     const skills = draft.skills ?? [];
     rows.push({
-      key: "custom:skills", label: "Skill proficiencies", note: note("proficiencies"), state: skills.length >= counts.skills ? "done" : "open",
+      key: "custom:skills", label: "Skill proficiencies", note: note("proficiencies"), state: stateOf("custom:skills"),
       answer: skills.length > 0 ? `${skills.map(titleCase).join(", ")}${countWords(skills.length, counts.skills)}` : "Not chosen",
       workspace: (
         <>
@@ -473,7 +493,7 @@ export function customDecisions({ draft, onChange, option, scores, typed, loaded
     const tools = draft.tools ?? [];
     const label = counts.tools > 1 ? "Tool proficiencies" : "Tool proficiency";
     rows.push({
-      key: "custom:tools", label, note: note("proficiencies"), state: tools.length >= counts.tools ? "done" : "open",
+      key: "custom:tools", label, note: note("proficiencies"), state: stateOf("custom:tools"),
       answer: tools.length > 0 ? `${tools.join(", ")}${countWords(tools.length, counts.tools)}` : "Not chosen",
       workspace: (
         <>

@@ -2,7 +2,7 @@ import type { PoolConnection, ResultSetHeader, RowDataPacket } from "mysql2/prom
 import type { CompendiumPlacement } from "shared/domain/compendiumScope.js";
 import { dnd5ePool, type SqlExecutor } from "src/db.js";
 import type {
-  PcCatalogAssignmentQuery, PcCatalogChoice, PcCatalogChoiceInput, PcCatalogEdition, PcCatalogKind, PcCatalogOptionAuthoring,
+  PcCatalogAssignmentQuery, PcCatalogChoice, PcCatalogChoiceInput, PcCatalogEdition, PcCatalogKind, PcCatalogLinkedOption, PcCatalogOptionAuthoring,
   PcCatalogOptionDetail, PcCatalogOptionIdentity, PcCatalogOrigin, PcCatalogPlacement, PcCatalogReferenceInput, PcCatalogRelationKind, PcCatalogSection, PcCatalogSectionInput,
 } from "shared/DTO/pcCatalog/types.js";
 import type { PcCatalogContent, PcCatalogImportRow, PcCatalogStoredSection } from "src/imports/5etools/convert/pc-catalog-converter.js";
@@ -152,6 +152,8 @@ interface DetailRow extends OptionRow, PcCatalogIdentityRow, PcCatalogPlacementR
   position: number | null;
   target_unavailable: number;
   target: PcCatalogIdentityRow | null;
+  /** GM reads: the target is out of the players' visibility in the read's campaign. */
+  target_hidden?: number | null;
 }
 
 export function projectPcCatalogIdentity(row: PcCatalogIdentityRow): PcCatalogOptionIdentity {
@@ -341,38 +343,45 @@ export async function readPcCatalogOption(
 ): Promise<PcCatalogOptionDetail | null> {
   const root = pcCatalogOptionVisibility("o", query);
   const target = pcCatalogOptionVisibility("t", query);
+  // A GM's read joins hidden targets too. Each is marked by the players' rule for this campaign
+  // (overrides, listing and hidden ancestors), which is also the one a character's save assigns by.
+  const assignable = query.includeHidden ? pcCatalogOptionVisibility("t", { campaignId: query.campaignId }) : undefined;
   const [rows] = await executor.execute<DetailRow[]>(
     `SELECT ${OPTION_COLUMNS}, o.id, ${pcCatalogOriginSql("o")} AS origin, o.revision, o.derived_from_id, ${pcCatalogPlacementSql("o")},
           r.position, r.target_id IS NOT NULL AND t.id IS NULL AS target_unavailable,
           CASE WHEN t.id IS NOT NULL THEN JSON_OBJECT(
             'id', t.id, 'kind', t.kind, 'name', t.name, 'source', t.source, 'origin', ${pcCatalogOriginSql("t")},
             'edition', t.edition, 'level', t.level, 'families', t.families
-          ) END AS target
+          ) END AS target${assignable ? `,
+          t.id IS NOT NULL AND NOT (${assignable.sql}) AS target_hidden` : ""}
      FROM dnd5e.pc_catalog_options o
      LEFT JOIN dnd5e.pc_catalog_relations r ON r.option_id = o.id
      LEFT JOIN dnd5e.pc_catalog_options t ON t.id = r.target_id AND t.kind = r.target_kind AND ${target.sql}
      WHERE o.id = ? AND ${root.sql}
      ORDER BY r.position`,
-    [query.campaignId, ...target.params, query.optionId, ...root.params],
+    [query.campaignId, ...assignable?.params ?? [], ...target.params, query.optionId, ...root.params],
   );
   const row = rows[0];
   if (!row) return null;
-  const targets = new Map<number, PcCatalogOptionIdentity>();
+  const targets = new Map<number, PcCatalogLinkedOption>();
   const unavailablePositions = new Set<number>();
   const references = rows.flatMap(row => {
     if (row.position === null || !row.relation) return [];
     if (row.target_unavailable) unavailablePositions.add(row.position);
     if (!row.target) return [];
-    const option = projectPcCatalogIdentity(row.target);
+    const identity = projectPcCatalogIdentity(row.target);
+    const option: PcCatalogLinkedOption = row.target_hidden ? { ...identity, hidden: true } : identity;
     targets.set(row.position, option);
     return [{
       relation: row.relation, option, level: row.relation_level ?? undefined, grantsSubclass: Boolean(row.grants_subclass) || undefined,
     }];
   });
+  const parent = rows.find(entry => entry.relation === "parent");
   const { sections, prerequisites, metadata, choices } = row.content;
   return {
     ...projectPcCatalogIdentity(row),
-    parent: references.find(ref => ref.relation === "parent")?.option,
+    // The option's own parent, without the players' mark: a hidden parent hides this option from them too.
+    parent: parent?.target ? projectPcCatalogIdentity(parent.target) : undefined,
     placement: query.includeHidden ? projectPcCatalogPlacement(row, query.campaignId) : undefined,
     page: row.page ?? undefined,
     sections: visibleSections(sections, unavailablePositions),

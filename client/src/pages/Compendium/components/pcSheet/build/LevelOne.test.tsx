@@ -46,7 +46,8 @@ type User = ReturnType<typeof userEvent.setup>;
  * on Origin (O3); Level 1 is the next stop on the track.
  */
 async function openLevelOne(user: User, button: "Build" | "Start at Origin") {
-  await user.click(screen.getByRole("button", { name: button }));
+  // The chip's name adds what Origin leaves open ("Start at Origin, 4 open", D17).
+  await user.click(screen.getByRole("button", { name: button === "Build" ? button : /^Start at Origin\b/ }));
   await screen.findByRole("form", { name: "Origin" });
   await user.click(screen.getByRole("button", { name: "Level 1" }));
   return within(await screen.findByRole("form", { name: "Level 1" }));

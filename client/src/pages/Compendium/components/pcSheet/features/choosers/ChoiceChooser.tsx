@@ -65,7 +65,9 @@ export function ChoiceChooser({ definition, draft, onChange, error, scores, anyA
     case "lineage":
     case "variant":
     case "catalog": {
-      const options = linkedOptions(definition.options.map(option => ({ key: `new-${option.id}`, label: option.name, catalogId: option.id })), draft.picks);
+      // A target players cannot see is not offered (the save would refuse it), but a pick already held stays.
+      const offered = definition.options.filter(option => !option.hidden);
+      const options = linkedOptions(offered.map(option => ({ key: `new-${option.id}`, label: option.name, catalogId: option.id })), draft.picks);
       body = <ChipChooser label={definition.label} count={definition.count} picks={draft.picks} chips={options.map(pick => ({ pick }))} onChange={setPicks} disabled={disabled} noun="options" />;
       break;
     }

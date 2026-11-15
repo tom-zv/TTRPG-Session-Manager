@@ -3,6 +3,7 @@ import type {
   PcCatalogCreateInput, PcCatalogDuplicateInput, PcCatalogOptionAuthoring, PcCatalogOptionDetail, PcCatalogOptionInput,
   PcCatalogPage, PcCatalogQuery, PcCatalogWriteResult,
 } from "shared/DTO/pcCatalog/types.js";
+import { assignablePcCatalogDetail } from "shared/DTO/pcCatalog/assignable.js";
 import type { CompendiumCampaigns } from "shared/domain/compendiumScope.js";
 import type { RecordUsage } from "shared/domain/dnd5e/references.js";
 import type { Spell, SpellSummary } from "shared/domain/dnd5e/spell.js";
@@ -44,7 +45,10 @@ export type PcSpellSearch = {
 /** A tool the Compendium has as an item: its name, and the book its item is read from. */
 export type PcToolItem = { name: string; source: string };
 
-/** Several options' details at once. */
+/**
+ * Several options' details at once, as a character takes them: a GM's read without the targets players
+ * cannot see (`assignablePcCatalogDetail`), since the character's save refuses those.
+ */
 export type PcCatalogDetails = {
   options: ReadonlyMap<number, PcCatalogOptionDetail>;
   /** Options that cannot be read: hidden, removed or outside the campaign. */
@@ -61,14 +65,14 @@ export type PcCatalogDetailRead = {
   isFetching: boolean;
 };
 
-/** Sorts reads into options and failed: a refused read is failed, not still loading. */
+/** Sorts reads into options and failed: a refused read is failed, not still loading. Options are as a character takes them. */
 export function catalogDetailsFrom(
   ids: readonly number[], reads: readonly PcCatalogDetailRead[], refresh: () => void,
 ): PcCatalogDetails {
   const options = new Map<number, PcCatalogOptionDetail>();
   const failed = new Set<number>();
   reads.forEach((read, index) => {
-    if (read.data) options.set(ids[index], read.data);
+    if (read.data) options.set(ids[index], assignablePcCatalogDetail(read.data));
     else if (read.status !== "pending") failed.add(ids[index]);
   });
   return { options, failed, loading: reads.some(read => read.isFetching), refresh };
@@ -108,10 +112,10 @@ export type PcCatalogAdapter = {
   canAuthor: boolean;
   /** One page of visible options. `offset`/`limit` follow step 04 (1–100, default 25). */
   useSearch: (query: Omit<PcCatalogQuery, "campaignId">, options?: { enabled?: boolean }) => PcCatalogLoad<PcCatalogPage>;
-  /** One option's detail; `null` reads nothing. */
+  /** One option's detail, as the viewer reads it (a GM's names hidden targets); `null` reads nothing. */
   useDetail: (id: number | null) => PcCatalogLoad<PcCatalogOptionDetail>;
   /**
-   * The details of `ids`, read fresh when the caller mounts or asks for an ID first: catalog edits in
+   * The details of `ids` as a character takes them (see PcCatalogDetails), read fresh when the caller mounts or asks for an ID first: catalog edits in
    * another browser are not pushed, and an acquire preview must match what the server will apply.
    */
   useDetails: (ids: readonly number[]) => PcCatalogDetails;

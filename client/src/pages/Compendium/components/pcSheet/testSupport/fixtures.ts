@@ -42,6 +42,15 @@ export function reprojectSheet(sheet: PcSheet, patch: Partial<Omit<PcSheetInput,
   });
 }
 
+/**
+ * A build whose Origin has nothing left to choose (D17): a background and a species from a book (neither typed nor
+ * linked, so they ask nothing more), and Common with two languages. For tests that count what the levels leave open.
+ */
+export const withFinishedOrigin = (build: PcBuild): PcBuild => ({
+  ...build, background: { name: "Sage", book: "XPHB" }, species: { name: "Elf", book: "XPHB" },
+  training: { ...build.training, languages: ["Common", "Elvish", "Draconic"] },
+});
+
 /** The sheet with levels granted up to `level`: a level is available when it is above the total. */
 export const withGrantedLevel = (sheet: PcSheet, level: number): PcSheet =>
   reprojectSheet(sheet, { play: { ...sheet.play, grantedLevel: level } });

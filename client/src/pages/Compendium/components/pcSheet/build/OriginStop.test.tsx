@@ -627,8 +627,25 @@ describe("a typed background's own parts (O7)", () => {
 });
 
 describe("Ability scores say when they are chosen (F2)", () => {
-  /** A character whose scores were never set: every score the default 10. */
-  const unset = () => own(reprojectSheet(fresh(), { entity: { ...fresh().entity, abilityScores: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 } } }));
+  /** A new character whose scores were never set: every score the default 10, and no class yet. */
+  const unset = () => own(reprojectSheet(fresh(), {
+    entity: { ...fresh().entity, abilityScores: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 } },
+    build: { ...fresh().build, classes: [], startingClassId: undefined, features: [], pools: [], spellSources: [] },
+  }));
+
+  test("D17: a character with class levels from before origin scores keeps its scores: the row is done with them, and nothing is saved for it", async () => {
+    const user = userEvent.setup();
+    const { stop, recorder } = renderOrigin();
+    expect(stop.getByRole("button", { name: "Ability scores" })).toHaveAccessibleDescription("Done STR 9 · DEX 12 · CON 13 · INT 16 · WIS 11 · CHA 10");
+    // Background, Species and Languages are what the foot counts, as the track does.
+    expect(stop.getByText("3 choices left blank: they stay open on this stop")).toBeVisible();
+    await focusOn(user, stop, "Languages");
+    await user.click(decision(stop, "Languages").getByRole("button", { name: /^Dwarvish/ }));
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].build.originScores).toBeUndefined();
+    expect(recorder.saves[0].entity?.abilityScores).toBeUndefined();
+  });
 
   test("N16, N5: scores never set start on the standard array with nothing placed; the row stays to choose, with no placeholder 10s, until all six are placed", async () => {
     const user = userEvent.setup();

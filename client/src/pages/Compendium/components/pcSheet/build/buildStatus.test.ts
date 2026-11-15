@@ -4,10 +4,12 @@ import type { PcBuild, PcClassId, PcPlayState } from "shared/DTO/pcSheets/types.
 import { initialPcPlayState } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import type { AcquireCatalog } from "../features/acquireDraft.js";
 import { RUNE_IDS, runeguard as runeguardOption, runeguardTamsin, runeSight, runeWard, runicSurge } from "../testSupport/acquireFixtures.js";
+import { withFinishedOrigin } from "../testSupport/fixtures.js";
 import { buildStatus, openDecisions } from "./buildStatus.js";
 
-// Tamsin is a milestone Runeguard 3 with no level records.
-const build = runeguardTamsin.build;
+// Tamsin is a milestone Runeguard 3 with no level records. Her Origin has nothing left to choose (a background and a
+// species from a book, Common and two languages), so these tests count only what her class and options leave open (D17).
+const build = withFinishedOrigin(runeguardTamsin.build);
 const runeguard = build.classes[0].id;
 const play = (patch: Partial<PcPlayState> = {}): PcPlayState => ({ ...initialPcPlayState(), ...patch });
 const atLevel = (level: number, patch: Partial<PcBuild> = {}): PcBuild =>
@@ -360,5 +362,86 @@ describe("an Ability Score Improvement line is answered by a feat held at that l
     expect(keys(level4([{ ...featHeld(asiFeat, "feature-feat-at-level-2"), acquiredAtLevel: 2 }]))).toContain(line);
     // Nor does a feat that arrived at that level some other way (09-R5): only the stop's own feat answers the line.
     expect(keys(level4([{ ...featHeld(asiFeat, "feature-asi"), acquiredAtLevel: 4 }]))).toContain(line);
+  });
+});
+
+// ─── D17: Origin's own rows count with its plan's lines ─────────────────────────
+
+describe("every unfinished Origin row is counted once (D17, P5-U12)", () => {
+  const ELF = 760;
+  const HIGH_ELF = 761;
+  const highElf = originOption({ id: HIGH_ELF, kind: "lineage", name: "High Elf", parent: { id: ELF, kind: "species", name: "Elf", source: "IRONVALE", origin: "homebrew" } });
+  /** The 2024 Elf: its lineage and a Keen Senses skill are its choices. */
+  const elf = originOption({
+    id: ELF, kind: "species", name: "Elf",
+    choices: [
+      { kind: "lineage", key: "lineage", label: "Choose a lineage", count: 1, options: [{ id: HIGH_ELF, kind: "lineage", name: "High Elf", source: "IRONVALE", origin: "homebrew" }] },
+      { kind: "skill", key: "skill-1", label: "Keen Senses", count: 1, values: [{ value: "insight", label: "Insight" }, { value: "perception", label: "Perception" }] },
+    ],
+  });
+  const elfCatalog = catalogOf([runeguardWithChoices, runeSight, runeWard, runicSurge, elf, highElf]);
+  /** A character whose Origin was confirmed as a Sage Elf, with nothing else answered, before any class. */
+  const confirmedElf = (patch: Partial<PcBuild> = {}): PcBuild => ({
+    ...build, classes: [], features: [], pools: [], spellSources: [], startingClassId: undefined as PcClassId | undefined, skills: {},
+    species: { name: "Elf", catalogId: ELF }, training: { ...build.training, languages: ["Common"] }, ...patch,
+  });
+  const found = (subject: PcBuild, catalogWith = elfCatalog) => openDecisions(subject, runeguardTamsin.entity, catalogWith);
+  /** Each open decision on Origin: a row of its own by its key, a plan line by its choice. */
+  const named = (subject: PcBuild, catalogWith = elfCatalog) => found(subject, catalogWith).decisions.filter(decision => decision.stop === "origin")
+    .map(decision => decision.kind === "origin" ? decision.row : decision.kind === "line" ? `line:${decision.choice?.key ?? decision.line.key}` : decision.key);
+  const total = (subject: PcBuild) => buildStatus(subject, play(), found(subject)).open;
+
+  test("a confirmed Elf with nothing else answered has four: its lineage, its skill, Languages and Ability scores", () => {
+    expect(named(confirmedElf())).toEqual(["languages", "scores", "line:lineage", "line:skill-1"]);
+    expect(total(confirmedElf())).toBe(4);
+  });
+
+  test("each answer saved takes one off, and a half answer stays one", () => {
+    // One standard language of two is half answered: Languages is still one open row.
+    expect(named(confirmedElf({ training: { ...build.training, languages: ["Common", "Dwarvish"] } }))).toEqual(["languages", "scores", "line:lineage", "line:skill-1"]);
+    const languages = { training: { ...build.training, languages: ["Common", "Dwarvish", "Giant"] } };
+    expect(total(confirmedElf(languages))).toBe(3);
+    const scores = { ...languages, originScores: { method: "array" as const, base: { str: 15, dex: 14, con: 13, int: 12, wis: 10, cha: 8 } } };
+    expect(total(confirmedElf(scores))).toBe(2);
+    const skill = { ...scores, skills: { perception: { rank: "proficient" as const } } };
+    expect(named(confirmedElf(skill))).toEqual(["line:lineage"]);
+    const lineage = { ...skill, features: [featHeld(highElf, "feature-high-elf")] };
+    expect(total(confirmedElf(lineage))).toBe(0);
+  });
+
+  test("P5c-R3: stored scores are judged as the stop's row judges them: point buy with points left stays open, spent it is done", () => {
+    const pointBuy = (con: number) => confirmedElf({ originScores: { method: "pointBuy", base: { str: 15, dex: 15, con, int: 8, wis: 8, cha: 8 } } });
+    expect(named(pointBuy(14))).toContain("scores");
+    expect(named(pointBuy(15))).not.toContain("scores");
+  });
+
+  test("a character with class levels from before origin scores keeps its scores: Ability scores is not open", () => {
+    const withClass = confirmedElf({ classes: build.classes, startingClassId: build.startingClassId });
+    expect(named(withClass)).not.toContain("scores");
+    expect(named(confirmedElf())).toContain("scores");
+  });
+
+  test("a new character's Background and Species are open until chosen, and a typed background asks each of its parts until it holds them", () => {
+    expect(named(confirmedElf({ background: undefined, species: undefined }))).toEqual(["background", "species", "languages", "scores"]);
+    const typed = confirmedElf({ background: { name: "Lamplighter" } });
+    expect(named(typed)).toEqual(["custom:abilities", "custom:feat", "custom:skills", "custom:tools", "languages", "scores", "line:lineage", "line:skill-1"]);
+    const feat = featHeld(lucky, "feature-lamplighter-feat");
+    const held = confirmedElf({
+      background: { name: "Lamplighter", custom: { abilities: [{ ability: "dex", amount: 2 }, { ability: "wis", amount: 1 }], feat: feat.id, skills: ["stealth", "insight"], tools: ["Tinker's Tools"] } },
+      features: [feat],
+    });
+    expect(named(held, catalogOf([...elfCatalog.options.values(), lucky]))).toEqual(["languages", "scores", "line:lineage", "line:skill-1"]);
+  });
+
+  test("a choice set aside is not counted, and a 2014 species' language choice is its line alone, not Languages as well", () => {
+    const aside = confirmedElf({ customNotes: [{ decision: `origin:line:${ELF}:skill:choice.skill-1`, kind: "ruleAside", label: "Keen Senses: left out" }] });
+    expect(named(aside)).toEqual(["languages", "scores", "line:lineage"]);
+    expect(found(aside).setAside.map(decision => decision.key)).toEqual([`origin:line:${ELF}:skill:choice.skill-1`]);
+
+    const oldElf = originOption({
+      id: ELF, kind: "species", name: "Elf", edition: "2014",
+      choices: [{ kind: "proficiency", key: "language-1", label: "Choose a language", count: 1, values: [{ value: "dwarvish", label: "Dwarvish" }, { value: "giant", label: "Giant" }] }],
+    });
+    expect(named(confirmedElf(), catalogOf([runeguardWithChoices, runeSight, runeWard, runicSurge, oldElf]))).toEqual(["scores", "line:language-1"]);
   });
 });

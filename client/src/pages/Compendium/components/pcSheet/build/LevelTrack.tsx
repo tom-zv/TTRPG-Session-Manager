@@ -75,7 +75,8 @@ export function LevelTrack({ stops, layout, open, originDone = false, locked, op
           const count = key ? openCounts[key] ?? 0 : 0;
           const off = key ? offCounts[key] ?? 0 : 0;
           const offId = `${baseId}-${index}-off`;
-          // Origin without its background, species or scores says so quietly: a word, not a count (O3).
+          // Origin without its background, species or scores says so quietly while nothing is counted there yet (O3); once
+          // the status is read, its open rows are counted like any stop's (D17).
           const unfinished = stop.kind === "origin" && !originDone && count === 0;
           const described = [sub ? subId : undefined, count > 0 || unfinished ? countId : undefined, off > 0 ? offId : undefined].filter(Boolean).join(" ");
           const body = (
