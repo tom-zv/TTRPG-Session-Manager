@@ -282,6 +282,32 @@ describe("skill, proficiency and feat choices are judged together over what no o
   });
 });
 
+describe("a half-answered choice reopens with the picks no other claim holds (F2-R1)", () => {
+  test("the class's two-skill choice holding one pick keeps it; fixed lines, another answered choice and a feature pick keep theirs", () => {
+    const base = humanWayfarer();
+    // Religion is a feature's pick; Insight and Perception are left for Skillful (any skill) and the class's half answer.
+    const lore = {
+      id: "feature-lore" as PcBuild["features"][number]["id"], name: "Old Lore", category: "class" as const, paragraphs: [],
+      source: { name: "Old Lore", book: "IRONVALE" }, choices: [{ key: "lore", selections: [{ key: "religion", label: "Religion" }] }],
+    };
+    const subject = {
+      ...base, features: [...base.features, lore],
+      skills: { ...base.skills, insight: { rank: "proficient" as const }, perception: { rank: "proficient" as const }, religion: { rank: "proficient" as const } },
+    };
+    const found = openDecisions(subject, runeguardTamsin.entity, catalogOf([runeguardWithChoices, runeSight, runeWard, runicSurge, wayfarer, alert, human, lucky]));
+    const classChoice = found.decisions.find(decision => decision.key === `untracked:line:${RUNE_IDS.runeguard}:skill:choice.skills`);
+    expect(classChoice?.kind === "line" && classChoice.item.partial).toEqual({ skills: [{ key: "insight", label: "Insight" }] });
+    expect(found.decisions.map(decision => decision.key)).not.toContain(`origin:line:${ORIGIN_IDS.human}:skill:choice.skillful`);
+    expect(found.answered.find(answer => answer.choice?.key === "skillful")?.values).toEqual(["Perception"]);
+  });
+
+  test("a choice none of whose values is left over reopens with no picks", () => {
+    const found = openDecisions(humanWayfarer(), runeguardTamsin.entity, catalogOf([runeguardWithChoices, runeSight, runeWard, runicSurge, wayfarer, alert, human, lucky]));
+    const classChoice = found.decisions.find(decision => decision.key === `untracked:line:${RUNE_IDS.runeguard}:skill:choice.skills`);
+    expect(classChoice?.kind === "line" ? classChoice.item.partial : "missing").toBeUndefined();
+  });
+});
+
 describe("a feat the text only mentions is a pick, not a grant (X40)", () => {
   test("a Human who takes Skilled through Versatile, whose text recommends Skilled, reads Versatile answered", () => {
     const mentioning = { ...human, references: [{ relation: "mention" as const, option: { id: lucky.id, kind: "feat" as const, name: "Lucky", source: "IRONVALE", origin: "homebrew" as const } }] };

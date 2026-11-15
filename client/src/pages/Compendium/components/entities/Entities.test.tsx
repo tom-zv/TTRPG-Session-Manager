@@ -616,6 +616,34 @@ describe("GM create and edit", () => {
     expect(screen.queryByRole("dialog", { name: "Choose a class" })).not.toBeInTheDocument();
   });
 
+  test("New character from a campaign with no entities opens its form, Cancel returns to the empty box, and creating lands on Origin without a level", async () => {
+    const user = userEvent.setup();
+    const saves = serveEditableCatalog([]);
+    server.use(http.get("/api/dnd5e/pc-options", () => json({ rows: [], total: 0, offset: 0, limit: 25 })));
+    renderAs(gm, "/compendium?section=entities");
+    await screen.findByText("No entities yet.");
+
+    await user.click(screen.getByRole("button", { name: "New character" }));
+    const form = within(await screen.findByRole("form", { name: "New character" }));
+    expect(form.getByRole("textbox", { name: "Name" })).toHaveFocus();
+    await user.click(form.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("form", { name: "New character" })).not.toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "New character" })).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "New character" }));
+    const again = within(await screen.findByRole("form", { name: "New character" }));
+    fireEvent.change(again.getByRole("textbox", { name: "Name" }), { target: { value: "Thalia" } });
+    await user.click(again.getByRole("button", { name: "Create character" }));
+
+    await waitFor(() => expect(saves.created).toHaveLength(1));
+    expect(saves.created[0]).toMatchObject({ name: "Thalia", role: "pc" });
+    expect(await screen.findByRole("form", { name: "Origin" })).toBeVisible();
+    // No level number before a class is confirmed: neither the header nor the Build mode bar shows one.
+    expect(screen.getByText("Max HP", { selector: "dt" })).toBeVisible();
+    expect(screen.queryByText("Level", { selector: "dt" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/^Level \d+$/, { selector: "span:not([class*=name])" })).not.toBeInTheDocument();
+  });
+
   test("a new entity's role list has no Player character; an existing entity keeps it", async () => {
     const user = userEvent.setup();
     serveEditableCatalog([mara]);
@@ -828,6 +856,8 @@ describe("player characters", () => {
     // The name is all the form asks; an empty one is refused at the field and nothing is sent.
     const form = within(await screen.findByRole("form", { name: "Create your character" }));
     expect(form.queryByRole("spinbutton")).not.toBeInTheDocument();
+    // A tab landing on a player's first form does not raise a phone keyboard; the press on Create does focus the field.
+    expect(form.getByRole("textbox", { name: "Name" })).not.toHaveFocus();
     await user.click(form.getByRole("button", { name: "Create character" }));
     expect(form.getByRole("textbox", { name: "Name" })).toHaveFocus();
     expect(form.getByRole("textbox", { name: "Name" })).toHaveAccessibleDescription("Must not be empty.");

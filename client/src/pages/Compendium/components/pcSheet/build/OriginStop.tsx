@@ -7,7 +7,6 @@ import { validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import { ABILITY_KEYS, PLAYER_CHARACTER_LIMITS, PLAYER_CHARACTER_SIZES } from "shared/domain/encounters/dnd5e/playerCharacter.js";
 import { Button } from "src/components/Button/Button.js";
-import { TagInput } from "src/components/FormControls/TagInput.js";
 import { capitalize } from "src/utils/text.js";
 import { isBound, usePcSheetAdapter } from "../adapter.js";
 import { usePcCatalogAdapter, type PcCatalogDetails } from "../catalogAdapter.js";
@@ -20,15 +19,17 @@ import { PcOptionPicker } from "../features/PcOptionPicker.js";
 import { useAcquirePreview } from "../features/useAcquirePreview.js";
 import { useCommand } from "../useCommand.js";
 import {
-  customDecisions, customDraftOf, customOf, CustomizeSwitches, draftHas, heldBesides, partsOf, switchedOn, useOtherGrants, useStandardParts, type CustomDraft,
+  customDecisions, customDraftOf, customOf, CustomizeSwitches, draftHas, heldBesides, keptIncreases, leftOutNote, partOfChoice, partOfRow, partsOf, replacedByParts, switchedOn,
+  useOtherGrants, useStandardParts, type CustomDraft,
 } from "./BackgroundCustom.js";
 import { blankHint } from "./blankHint.js";
+import { COMMON, LanguagesChooser, languagesAnswer, STANDARD_PICKS } from "./LanguagesChooser.js";
 import { BuildLayoutContext, StopShell, useDecisionFocus, useStopEffects, type DecisionState, type StopDecision } from "./BuildShell.js";
-import type { OpenDecision } from "./buildStatus.js";
+import type { AnsweredChoice, OpenDecision } from "./buildStatus.js";
 import { choiceDecisions } from "./choiceDecisions.js";
 import { hasCustomPart, outsideFeatureId, withCustomParts, withNotes, withStandardAnswers } from "./marks.js";
 import { ScoresDecision } from "./ScoresDecision.js";
-import { finalScores, heldIncreases, placedScores, readScores, scoreModifier, scoresIssue, type Scores, type ScoresDraft } from "./scores.js";
+import { backgroundIncreases, finalScores, heldIncreases, placedScores, readScores, scoreModifier, scoresIssue, scoresProgress, type Scores, type ScoresDraft } from "./scores.js";
 import { stopSummary } from "./StopSummary.js";
 import styles from "./OriginStop.module.css";
 
@@ -75,6 +76,8 @@ type OriginStopProps = {
   blocked?: string;
   /** The decisions still open on Origin: choices of the background or species it holds. */
   open?: readonly OpenDecision[];
+  /** The choices Origin's background, species and their features answered before: shown done, as given (N10). */
+  answered?: readonly AnsweredChoice[];
   onPendingChange?: (pending: boolean) => void;
   /** Decisions reopened from the Custom choices list: they are among `open`, and a standard answer saved here replaces their note. */
   reopened?: ReadonlySet<string>;
@@ -89,7 +92,7 @@ type OriginStopProps = {
  * holds its chooser only (O9); what the origin adds is the summary under the rows. A background can be
  * customized part by part (O6), or typed with parts of its own (O7). Confirm is one build save.
  */
-export function OriginStop({ blocked, open = [], onPendingChange, reopened, onSettled, onConfirmed }: OriginStopProps) {
+export function OriginStop({ blocked, open = [], answered = [], onPendingChange, reopened, onSettled, onConfirmed }: OriginStopProps) {
   const adapter = usePcSheetAdapter();
   const { sheet, context } = adapter;
   const catalog = usePcCatalogAdapter();
@@ -155,10 +158,20 @@ export function OriginStop({ blocked, open = [], onPendingChange, reopened, onSe
 
   const sizes = [...new Set((newSpecies?.catalogId === undefined ? undefined : details.options.get(newSpecies.catalogId))
     ?.metadata.sizes?.map(size => size.toLowerCase()).filter(isSize) ?? [])];
-  const size = sizes.length === 1 ? sizes[0] : state.size !== undefined && sizes.includes(state.size) ? state.size : undefined;
+  // The species' only size, or its usual one (Medium) until another is chosen (N18).
+  const size = sizes.length === 1 ? sizes[0] : state.size !== undefined && sizes.includes(state.size) ? state.size : sizes.includes("medium") ? "medium" : undefined;
 
-  const languages = state.languages ?? previous.training.languages;
-  const languagesChanged = state.languages !== undefined && !sameJson(state.languages, previous.training.languages);
+  // The 2024 rules ask Common and two standard languages; a 2014 background or species, or one that gives languages
+  // of its own, asks its languages as its choices and lines (N11).
+  const originOptions = [backgroundOption, species?.catalogId === undefined ? undefined : details.options.get(species.catalogId)];
+  const languageRules = originOptions.some(option => option?.edition === "2014" || option?.metadata.proficiencies?.some(entry => entry.kind === "language"))
+    ? "2014" as const : "2024" as const;
+  // Common is held: a character choosing its first origin under the 2024 rules starts with it.
+  const firstOrigin = !previous.background || !previous.species;
+  const heldLanguages = firstOrigin && languageRules === "2024" && !previous.training.languages.some(name => name.trim().toLowerCase() === COMMON.toLowerCase())
+    ? [COMMON, ...previous.training.languages] : previous.training.languages;
+  const languages = state.languages ?? heldLanguages;
+  const languagesChanged = !sameJson(languages, previous.training.languages);
 
   // The background's custom parts: stored, or as switched and answered here.
   const storedCustom = useMemo(() => customDraftOf(previous.background?.custom, previous), [previous]);
@@ -189,19 +202,31 @@ export function OriginStop({ blocked, open = [], onPendingChange, reopened, onSe
   const withOutside = outsideFeatures.reduce((build, entry) => addFeature(build, entry.feature), withFeat);
   // A held background or species with something open is read again, so it can be answered here: its
   // choices as rows, and each line it gives outright but the build lacks as a row with a tick (08-R2).
-  const heldOpen = (["background", "species"] as const).flatMap(kind => {
+  type HeldOpen = { kind: "background" | "species" | "feature"; origin: PcOrigin; optionId: number; item: AcquireItem; id: string; lines: Extract<OpenDecision, { kind: "line" | "manual" }>[] };
+  const openLines = open.filter((decision): decision is Extract<OpenDecision, { kind: "line" | "manual" }> => decision.kind === "line" || decision.kind === "manual");
+  const heldOrigins = (["background", "species"] as const).flatMap((kind): (HeldOpen & { kind: typeof kind })[] => {
     const origin = previous[kind];
     if (origin?.catalogId === undefined) return [];
     const optionId = origin.catalogId;
-    const lines = open.filter((decision): decision is Extract<OpenDecision, { kind: "line" | "manual" }> =>
-      (decision.kind === "line" || decision.kind === "manual") && decision.item.optionId === optionId);
-    return lines.length > 0 ? [{ kind, origin, optionId, lines }] : [];
+    const lines = openLines.filter(decision => decision.item.featureId === undefined && decision.item.optionId === optionId);
+    // The decisions' item carries the picks a half-answered choice holds (F2-R1).
+    return lines.length > 0 ? [{ kind, origin, optionId, item: lines[0].item, id: String(optionId), lines }] : [];
   });
+  // A feature taken with the origin (Magic Initiate from a background, a species' feat) keeps its open choices
+  // here, where they were first asked (p4-U3).
+  const heldFeatures = [...new Set(openLines.flatMap(decision => decision.item.featureId === undefined ? [] : [acquireItemId(decision.item)]))]
+    .flatMap((id): HeldOpen[] => {
+      const lines = openLines.filter(decision => acquireItemId(decision.item) === id);
+      const item = lines[0]?.item;
+      const feature = previous.features.find(entry => entry.id === item?.featureId);
+      return item && feature ? [{ kind: "feature", origin: { name: feature.name }, optionId: item.optionId, item, id, lines }] : [];
+    });
+  const heldOpen = [...heldOrigins, ...heldFeatures];
   const newFeatItem: AcquireItem[] = customFeat && customFeat.feature.id !== storedFeat ? [{ optionId: customFeat.optionId, featureId: customFeat.feature.id }] : [];
   const items: AcquireItem[] = [
-    ...changedAcquisitions(previous, next), ...heldOpen.map(({ optionId }) => ({ optionId })), ...newFeatItem,
+    ...changedAcquisitions(previous, next), ...heldOpen.map(({ item }) => item), ...newFeatItem,
     ...outsideFeatures.map(entry => ({ optionId: entry.optionId, featureId: entry.feature.id })),
-  ];
+  ].filter((item, at, all) => all.findIndex(other => acquireItemId(other) === acquireItemId(item)) === at);
   // A base chosen here (or stored), or a character with no level yet, holds no origin increases: a new
   // background's or species' are meant (design §8).
   const increasesMeant = stored !== undefined || (scoresTouched && placed !== undefined) || previous.classes.length === 0;
@@ -232,7 +257,9 @@ export function OriginStop({ blocked, open = [], onPendingChange, reopened, onSe
   if (foundIncreases.join("\n") !== originIncreases.join("\n")) setOriginIncreases(foundIncreases);
   const after = preview.entity.abilityScores;
   // The languages the stop's answers give: a new species' or background's join the list before Confirm (X27).
-  const shownLanguages = state.languages ?? preview.build.training.languages;
+  const givenLanguages = preview.nodes.flatMap(node => node.lines.flatMap(view => view.state === "add" && view.ticked && view.line.apply?.kind === "training"
+    && view.line.apply.list === "languages" ? [view.line.apply.value] : []));
+  const languagesTold = languagesAnswer(languages, givenLanguages, languageRules);
   const increases = mapScores(ability => held[ability] + after[ability] - before[ability]);
 
   // Maximum HP follows a changed Constitution modifier at every level, as a level-up does.
@@ -246,9 +273,9 @@ export function OriginStop({ blocked, open = [], onPendingChange, reopened, onSe
     answer !== undefined && (answer.picks.length > 0 || answer.distribution !== undefined || Boolean(answer.text?.trim()));
 
   // A held origin's choices that are open (or reopened from a mark) are asked; a new one's are all asked.
-  const asks = (optionId: number, key: string) => heldOpen.some(entry => entry.optionId === optionId && entry.lines.some(line => line.choice?.key === key));
+  const asks = (node: AcquireNode, key: string) => heldOpen.some(entry => entry.id === node.id && entry.lines.some(line => line.choice?.key === key));
   // A held origin's choice is a row only when the build status asks it; its answered ones are not asked again.
-  const isHeld = (node: AcquireNode) => node.depth === 0 && heldOpen.some(entry => entry.optionId === node.option.id);
+  const isHeld = (node: AcquireNode) => node.depth === 0 && heldOpen.some(entry => entry.id === node.id);
   const choiceOf = new Map<string, { node: AcquireNode; choice: PcCatalogChoice }>(
     preview.nodes.flatMap(node => [...node.choices, ...node.earlierChoices].map(choice => [`${node.id}:${choice.key}`, { node, choice }] as const)));
   // A species' or background's feat choice can hold an answer from outside its list (its decision names the choice's line).
@@ -269,9 +296,11 @@ export function OriginStop({ blocked, open = [], onPendingChange, reopened, onSe
   // A typed answer kept from before the choice was a real one ("Typed earlier: lute") goes once the real choice is answered (R1).
   const typedEarlier = (origin: PcOrigin, choice: PcCatalogChoice) => choice.kind === "manual" || isAbilityChoice(choice) ? []
     : (origin.applied ?? []).filter(mark => mark.startsWith(`choice.${choice.key}.`)).map(mark => mark.slice(`choice.${choice.key}.`.length));
-  const withoutTypedEarlier = (build: PcBuild): PcBuild => heldOpen.reduce((result, { kind, optionId }) => {
+  const withoutTypedEarlier = (build: PcBuild): PcBuild => heldOrigins.reduce((result, { kind, optionId }) => {
     const origin = result[kind];
-    const answered = [...choiceOf.values()].filter(({ node, choice }) => node.id === String(optionId) && given(node.drafts[choice.key]) && typedEarlier(origin ?? { name: "" }, choice).length > 0);
+    // Answered here: picks the player made, not those a half-answered choice reopened with.
+    const answered = [...choiceOf.values()].filter(({ node, choice }) => node.id === String(optionId) && node.drafts[choice.key]?.dirty && given(node.drafts[choice.key])
+      && typedEarlier(origin ?? { name: "" }, choice).length > 0);
     if (!origin || answered.length === 0) return result;
     const applied = (origin.applied ?? []).filter(mark => !answered.some(({ choice }) => mark.startsWith(`choice.${choice.key}.`)));
     const kept: PcOrigin = { ...origin, applied };
@@ -283,12 +312,16 @@ export function OriginStop({ blocked, open = [], onPendingChange, reopened, onSe
       ...(previous.customNotes ?? []).filter(note => !notes.some(added => added.decision === note.decision)), ...notes,
     ])
     : withTypedAnswers(withOutside, preview), answeredReopened));
-  const changed = Boolean(newBackground || newSpecies || newLineage) || languagesChanged || scoresTouched || requests.length > 0
+  // Common held by default is saved with the stop's answers; on its own it is nothing to confirm.
+  const changed = Boolean(newBackground || newSpecies || newLineage) || (languagesChanged && state.languages !== undefined) || scoresTouched || requests.length > 0
     || customChanged || !sameJson(typedAnswers, withOutside) || notes.length > 0;
   useStopEffects([
-    { label: "Level", now: String(level) },
+    ...(previous.classes.length > 0 ? [{ label: "Level", now: String(level) }] : []),
     !bound && level > 0 && hp !== sheet.entity.hp ? { label: "Max HP", was: String(sheet.entity.hp), now: String(hp) } : { label: "Max HP", now: String(sheet.entity.hp) },
   ]);
+
+  // A switched-on part that is not complete is not saved: the foot says so before Confirm, and the note after it (R8).
+  const leftOut = background && !typedBackground ? leftOutNote(customDraft, pcBackgroundGrantCounts(backgroundOption)) : undefined;
 
   const submit = async () => {
     if (!changed || loading || command.locked || blocked || scoresWaiting) return;
@@ -315,7 +348,7 @@ export function OriginStop({ blocked, open = [], onPendingChange, reopened, onSe
     setRefused({ lines: {}, other: [] });
     if (problems.length > 0 || invalid.length > 0 || !decoded.ok) return;
     const outcome = await command.submit(() => adapter.saveBuild(decoded.value), {
-      describe: () => `Origin confirmed for ${sheet.entity.name}.`,
+      describe: () => [`Origin confirmed for ${sheet.entity.name}.`, leftOut].filter(Boolean).join(" "),
     });
     if (outcome?.kind === "ok") {
       drop();
@@ -331,12 +364,12 @@ export function OriginStop({ blocked, open = [], onPendingChange, reopened, onSe
    * the chooser; a species' feat choice also offers a feat from outside its list.
    */
   const choiceRows = (id: string, origin?: PcOrigin): StopDecision[] => {
-    const part: AcquirePreview = { ...preview, nodes: nodesOf(preview, id) };
+    const part: AcquirePreview = { ...shown, nodes: nodesOf(shown, id) };
     return choiceDecisions({
       preview: part, answers: state.answers, onAnswers: answers => update({ answers }), scores: before, disabled: command.locked,
       // A background's choice its switched-on part stands in for is not asked, even before that part is complete.
       keep: (choice, node, earlier) => !(standsIn(node) && pcReplacedByCustom(choice, drafted))
-        && (isHeld(node) ? asks(node.option.id, choice.key) : !earlier),
+        && (isHeld(node) ? asks(node, choice.key) : !earlier),
     }).map(row => {
       const found = choiceOf.get(row.key);
       if (!found) return row;
@@ -373,9 +406,20 @@ export function OriginStop({ blocked, open = [], onPendingChange, reopened, onSe
   /** The background's switched-on parts, and whether a node is that background (its standard parts are theirs). */
   const drafted = switchedOn(customDraft);
   const standsIn = (node: AcquireNode) => node.depth === 0 && node.option.kind === "background" && node.option.id === background?.catalogId;
+  // A switch takes effect in what the stop shows at once (N8): the standard lines its part replaces, and the rows of the
+  // feat it replaces, leave the rows and the summary while the part waits for its answer. The save keeps them until the
+  // part is complete (p4e-R2), and Confirm says so.
+  const featLines = preview.nodes.filter(standsIn).flatMap(node => node.lines.filter(view => drafted.feat !== undefined && replacedByParts(view.line, { feat: "" as PcFeatureId }))
+    .map(view => `${node.id}>${view.line.key}`));
+  const shown: AcquirePreview = !Object.keys(drafted).length ? preview : {
+    ...preview,
+    nodes: preview.nodes
+      .filter(node => !featLines.some(prefix => node.id === prefix || node.id.startsWith(`${prefix}>`)))
+      .map(node => standsIn(node) ? { ...node, lines: node.lines.filter(view => !replacedByParts(view.line, drafted)) } : node),
+  };
   /** A held origin's line it gives outright but the build lacks: a row with its tick (08-R2). */
-  const lineRows = (kind: "background" | "species"): StopDecision[] => heldOpen.filter(entry => entry.kind === kind).flatMap(({ origin, optionId, lines }) => {
-    const node = preview.nodes.find(candidate => candidate.id === String(optionId));
+  const lineRows = (kind: HeldOpen["kind"]): StopDecision[] => heldOpen.filter(entry => entry.kind === kind).flatMap(({ origin, id, lines }) => {
+    const node = preview.nodes.find(candidate => candidate.id === id);
     return lines.flatMap((decision): StopDecision[] => {
       if (decision.kind !== "line" || decision.choice) return [];
       const view = node?.lines.find(candidate => candidate.line.key === decision.line.key);
@@ -393,6 +437,22 @@ export function OriginStop({ blocked, open = [], onPendingChange, reopened, onSe
         ) : <p className={styles.muted} role="status">{!node ? (preview.loading ? "Reading the Compendium…" : `${origin.name} is not available in this campaign.`) : view?.reason ?? "Waits for a choice."}</p>,
       }];
     });
+  });
+
+  /**
+   * What a held background, species or origin feature answered before, read back from the build (N10): done rows,
+   * gone once that background or species is replaced or its Customize part stands in for the choice.
+   */
+  const answeredRows = (kind: "background" | "species" | "feature"): StopDecision[] => answered.flatMap((entry): StopDecision[] => {
+    const owner = kind === "feature" ? entry.featureId !== undefined
+      : entry.optionId !== undefined && entry.optionId === previous[kind]?.catalogId && !(kind === "background" ? newBackground : newSpecies);
+    if (!owner || (kind === "background" && entry.choice && pcReplacedByCustom(entry.choice, drafted))) return [];
+    if (kind === "feature" && !previous.features.some(feature => feature.id === entry.featureId)) return [];
+    const shown = entry.values.join(", ") || "Answered";
+    return [{
+      key: entry.key, label: entry.choice?.kind === "weightedAbility" ? "Ability score increases" : entry.label, note: entry.source, state: "done", answer: shown,
+      workspace: <p className={styles.muted}>{`${entry.label}: ${shown}, chosen with ${entry.source}.`}</p>,
+    }];
   });
 
   /** A refused line's label, for the message under the rows. */
@@ -414,7 +474,16 @@ export function OriginStop({ blocked, open = [], onPendingChange, reopened, onSe
   const stateOf = (answered: boolean): DecisionState => answered ? "done" : "open";
 
   const lineageShown = previous.lineage || newLineage;
-  const scoresAnswered = previous.originScores !== undefined || scoresTouched;
+  // Lineage is asked only of a species the Compendium has lineages for (N18); a typed species may name one.
+  const lineages = catalog?.useSearch({ kind: "lineage", parentId: species?.catalogId, limit: 1 }, { enabled: species?.catalogId !== undefined && !previous.lineage });
+  const hasLineages = (lineages?.data?.total ?? 0) > 0;
+  const sizeOpen = newSpecies !== undefined && sizes.length > 1 && size === undefined;
+  // Scores are answered once chosen in full (N5): a partly placed array or unspent points stay open, with what is left.
+  const progress = scoresProgress(draft);
+  const scoresGiven = previous.originScores !== undefined || scoresTouched;
+  const scoresAnswered = scoresGiven && progress.complete;
+  // A partly placed array cannot be saved: Confirm asks for all six, so it is not counted as left blank.
+  const scoresBlocking = scoresTouched && draft.method === "array" && placed === undefined && Object.keys(draft.base).length > 0;
 
   const chooser = (
     <PcOptionPicker
@@ -441,15 +510,52 @@ export function OriginStop({ blocked, open = [], onPendingChange, reopened, onSe
 
   const backgroundId = background?.catalogId === undefined ? undefined : String(background.catalogId);
   const speciesId = species?.catalogId === undefined ? undefined : String(species.catalogId);
+  // A custom or swapped tool offers the Compendium's tool items, read once such a row is asked (R8).
+  const toolItems = catalog?.useToolItems?.({ enabled: background !== undefined && (typedBackground || customDraft.tools !== undefined) }).data;
+  // Any ability's tiles preview from the scores without the held background's increases, which it replaces (N7).
+  const heldBackground = previous.background ? backgroundIncreases(previous, details.options) : undefined;
+  const customScores = heldBackground ? mapScores(ability => before[ability] - heldBackground[ability]) : before;
   const customRows = background ? customDecisions({
-    draft: customDraft, onChange: next => update({ custom: next }), option: backgroundOption, scores: before, typed: typedBackground, held: heldBesides(previous, backgroundOption),
-    loaded: [...details.options.values(), ...otherOptions.values()],
+    draft: customDraft, onChange: next => update({ custom: next }), option: backgroundOption, scores: customScores, typed: typedBackground, held: heldBesides(previous, backgroundOption),
+    loaded: [...details.options.values(), ...otherOptions.values()], toolItems,
     newFeatId: () => newLocalId("feature") as PcFeatureId, disabled: command.locked,
   }) : [];
   // The custom feat's own choices follow its row.
   const featRows = customFeat ? choiceRows(acquireItemId({ optionId: customFeat.optionId, featureId: customFeat.feature.id })) : [];
+  const featRowKeys = new Set(featRows.map(row => row.key));
   const customFeatAt = customRows.findIndex(row => row.key === "custom:feat");
   if (customFeatAt >= 0) customRows.splice(customFeatAt + 1, 0, ...featRows);
+
+  /**
+   * The background's choice rows with its custom rows in the place of the standard ones they replace, so a switch
+   * turned on does not move its row (p4-U6); custom rows without such a place follow.
+   */
+  const backgroundRows = (own: StopDecision[], custom: StopDecision[]): StopDecision[] => {
+    const node = shown.nodes.find(standsIn);
+    const out: StopDecision[] = [];
+    const placed = new Set<string>();
+    const push = (row: StopDecision) => {
+      if (placed.has(row.key)) return;
+      placed.add(row.key);
+      out.push(row);
+    };
+    for (const choice of node?.choices ?? []) {
+      const ownRow = own.find(row => row.key === `${node?.id}:${choice.key}`);
+      if (ownRow) push(ownRow);
+      const part = pcReplacedByCustom(choice, drafted) ? partOfChoice(choice) : undefined;
+      if (part) custom.filter(row => partOfRow(row.key) === part || (part === "feat" && featRowKeys.has(row.key))).forEach(push);
+    }
+    own.forEach(push);
+    custom.forEach(push);
+    return out;
+  };
+
+  /** A switch turned on: Any ability starts from the increases already placed (p4-U6). */
+  const switchCustom = (next: CustomDraft) => {
+    const kept = next.abilities && !customDraft.abilities && !next.abilities.weighted?.length
+      ? keptIncreases(backgroundOption, previous.background?.applied ?? [], backgroundId ? state.answers.choices[backgroundId] : undefined) : undefined;
+    update({ custom: kept ? { ...next, abilities: kept } : next });
+  };
 
   const decisions: StopDecision[] = [{
     key: "background",
@@ -468,19 +574,19 @@ export function OriginStop({ blocked, open = [], onPendingChange, reopened, onSe
         {picker !== "background" && !background && <p className={styles.muted}>Choose a background; left blank, it stays open.</p>}
         {picker !== "background" && typedBackground && <p className={styles.muted}>A background of your own: its increases, feat and proficiencies are the rows below.</p>}
         {background && !typedBackground && (
-          <CustomizeSwitches parts={partsOf(backgroundOption)} draft={customDraft} onChange={next => update({ custom: next })} disabled={command.locked} />
+          <CustomizeSwitches parts={partsOf(backgroundOption)} draft={customDraft} onChange={switchCustom} disabled={command.locked} />
         )}
       </>
     ),
   },
-  ...(backgroundId ? choiceRows(backgroundId, previous.background) : []),
-  ...customRows,
+  ...backgroundRows(backgroundId ? choiceRows(backgroundId, previous.background) : [], customRows),
   ...lineRows("background"),
+  ...answeredRows("background"),
   {
     key: "species",
     label: "Species",
-    state: stateOf(species !== undefined),
-    answer: species ? [species.name, lineageShown].filter(Boolean).join(" · ") : "Not chosen",
+    state: stateOf(species !== undefined && !sizeOpen),
+    answer: species ? [species.name, lineageShown, sizeOpen ? "Choose a size" : newSpecies && sizes.length > 1 && size ? capitalize(size) : undefined].filter(Boolean).join(" · ") : "Not chosen",
     actions: previous.species ? undefined : newSpecies ? (
       <>
         {choose("species", "Change…")}
@@ -502,7 +608,7 @@ export function OriginStop({ blocked, open = [], onPendingChange, reopened, onSe
             ))}
           </fieldset>
         )}
-        {species && (
+        {species && (previous.lineage || newLineage || species.catalogId === undefined || hasLineages) && (
           <div className={styles.inlineGroup} role="group" aria-label="Lineage">
             <span className={styles.subLabel}>Lineage</span>
             {previous.lineage ? <span>{previous.lineage}</span> : species.catalogId !== undefined ? (
@@ -527,17 +633,24 @@ export function OriginStop({ blocked, open = [], onPendingChange, reopened, onSe
   },
   ...(speciesId ? choiceRows(speciesId, previous.species) : []),
   ...lineRows("species"),
+  ...answeredRows("species"),
+  // An origin feature's open choices, the custom feat's aside (they follow its row).
+  ...heldFeatures.filter(entry => entry.item.featureId !== customFeat?.feature.id).flatMap(({ id, origin }) => choiceRows(id).map(row => ({ ...row, note: row.note ?? origin.name }))),
+  ...lineRows("feature"),
+  ...answeredRows("feature"),
   {
     key: "languages",
     label: "Languages",
-    state: stateOf(shownLanguages.length > 0),
-    answer: shownLanguages.length > 0 ? shownLanguages.join(", ") : "Not chosen",
-    workspace: <TagInput label="Languages" items={shownLanguages} placeholder="Add language…" onChange={list => update({ languages: list })} />,
+    state: stateOf(languagesTold.done),
+    answer: languagesTold.shown.length === 0 ? "Not chosen"
+      : `${languagesTold.shown.join(", ")}${languageRules === "2024" && !languagesTold.done ? ` · ${languagesTold.picks.length} of ${STANDARD_PICKS} to choose` : ""}`,
+    workspace: <LanguagesChooser own={languages} given={givenLanguages} rules={languageRules} onChange={list => update({ languages: list })} disabled={command.locked} />,
   }, {
     key: "scores",
     label: "Ability scores",
     state: stateOf(scoresAnswered),
-    answer: scoresAnswered ? ABILITY_KEYS.map(ability => `${ability.toUpperCase()} ${after[ability]}`).join(" · ") : "Not chosen",
+    answer: scoresAnswered ? ABILITY_KEYS.map(ability => `${ability.toUpperCase()} ${after[ability]}`).join(" · ")
+      : scoresGiven && progress.left ? (scoresBlocking ? `${progress.left}: place all six to confirm` : progress.left) : "Not chosen",
     workspace: (
       <>
         <ScoresDecision
@@ -573,7 +686,7 @@ export function OriginStop({ blocked, open = [], onPendingChange, reopened, onSe
       decisions={decisions}
       focus={focus}
       onSubmit={() => void submit()}
-      summary={stopSummary(preview, "What your origin adds")}
+      summary={stopSummary(shown, "What your origin adds")}
       after={(
         <>
           {refused.other.length > 0 && <ul className={styles.error} role="alert">{refused.other.map((text, index) => <li key={index}>{text}</li>)}</ul>}
@@ -584,10 +697,12 @@ export function OriginStop({ blocked, open = [], onPendingChange, reopened, onSe
             </div>
           )}
           {issues.length > 0 && <ul className={styles.error} role="alert">{issues.map((text, index) => <li key={index}>{text}</li>)}</ul>}
+          {leftOut && changed && <p className={styles.muted} role="status">{leftOut}</p>}
           <CommandNote command={command} />
         </>
       )}
-      hint={blocked ?? blankHint(decisions.filter(entry => entry.state === "open").length) ?? "Open choices stay on your list after you confirm."}
+      hint={blocked ?? blankHint(decisions.filter(entry => entry.state === "open" && !(entry.key === "scores" && scoresBlocking)).length)
+        ?? "Open choices stay on your list after you confirm."}
       hintId={blockedId}
       actions={(
         <>

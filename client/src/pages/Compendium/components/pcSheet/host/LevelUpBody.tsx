@@ -25,7 +25,7 @@ import { useCommand } from "../useCommand.js";
 import { asiFeatId, asiFeatOf, choiceNoted, heldItems, heldOrigin, originChoicesAnswered } from "../build/buildStatus.js";
 import { liveNotes, outsideFeatureId, withNotes } from "../build/marks.js";
 import { BuildLayoutContext, StopShell, useDecisionFocus, useStopEffects, type StopDecision } from "../build/BuildShell.js";
-import { choiceDecisions } from "../build/choiceDecisions.js";
+import { choiceDecisions, describeAnswer } from "../build/choiceDecisions.js";
 import { StopSummary, summaryGroups } from "../build/StopSummary.js";
 import {
   ClassSpellsAskedContext, ClassSpellsPanel, classSpellAsk, classSpellsAnswer, NO_CLASS_SPELLS, prepareClassSpells, setUnprepared, spellsToPrepare,
@@ -281,7 +281,8 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
   const conText = `${conAfter >= 0 ? "+" : "−"} ${Math.abs(conAfter)} CON`;
   const maximumChanges = !bound && newMaximum !== undefined && !keepMaximum && newMaximum !== sheet.entity.hp;
   useStopEffects([
-    { label: "Level", ...(firstLevel ? {} : { was: String(total) }), now: String(newLevel) },
+    // No level number until the first class is confirmed (a new character has none yet).
+    ...(firstLevel ? [] : [{ label: "Level", was: String(total), now: String(newLevel) }]),
     maximumChanges ? { label: "Max HP", was: String(sheet.entity.hp), now: String(newMaximum) } : { label: "Max HP", now: String(sheet.entity.hp) },
   ]);
 
@@ -651,14 +652,15 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
   });
   decisions.push(...rowsFor(nodesFrom(featRoot)));
 
+  // A partly answered choice stays open after Confirm too, as its row says (p4-U5).
   const unanswered = openChoices.filter(({ node, choice }) => {
     const decision = outsideKeys.get(`${node.id}:${choice.key}`);
-    return (!answered(node.drafts[choice.key]) || node.errors[choice.key]) && !(decision && state.outside?.[decision]);
+    return (!describeAnswer(choice, node.drafts[choice.key]).done || node.errors[choice.key]) && !(decision && state.outside?.[decision]);
   }).length;
   // The foot counts only what stays open after Confirm (p4a-R2): a subclass shown early or of a typed class does not.
   const subclassDue = parentId !== undefined && chosen !== undefined && subclassAt !== undefined && chosen.level + 1 >= subclassAt;
-  // A Spells row with nothing picked stays open too.
-  const spellsBlank = spellAsk !== undefined && spellsCapped.cantrips.length + spellsCapped.spells.length === 0;
+  // A Spells row not chosen in full stays open too, as its row says (p4-U5).
+  const spellsBlank = spellAsk !== undefined && !classSpellsAnswer(spellAsk, spellsTaken).done;
   const blank = (offersSubclass && subclassDue && !state.subclass ? 1 : 0) + (ready && asi && !levelFeat ? 1 : 0) + (ready ? unanswered : 0) + (spellsBlank ? 1 : 0);
   decisions.push(...rowsFor(otherNodes));
 

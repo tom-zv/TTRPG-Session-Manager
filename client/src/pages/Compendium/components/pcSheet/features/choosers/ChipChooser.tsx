@@ -5,8 +5,11 @@ import type { ItemTokenRenderer } from "../../../RichText/RichText.js";
 import { pressPick, type Pick } from "./draft.js";
 import styles from "./Choosers.module.css";
 
-/** One value of a chip chooser. `item` names a Compendium item the chip can preview without choosing it. */
-export type Chip = { pick: Pick; hint?: string; item?: { name: string; source?: string } };
+/**
+ * One value of a chip chooser. `item` names a Compendium item the chip can preview without choosing it. `held`
+ * says the character has it already ("Already proficient"): it cannot be pressed, so no pick is wasted on it (N9).
+ */
+export type Chip = { pick: Pick; hint?: string; item?: { name: string; source?: string }; held?: string };
 
 const LONG_LIST = 24;
 
@@ -88,17 +91,19 @@ export function ChipChooser({ label, count, picks, chips, onChange, disabled = f
     <ul className={styles.chips} aria-label={label}>
       {shown.map(chip => {
         const chosen = picks.some(pick => pick.key === chip.pick.key);
+        const held = chosen ? undefined : chip.held;
         return (
           <li key={chip.pick.key} className={styles.chipItem}>
             <button
               type="button"
               className={styles.chip}
               aria-pressed={chosen}
-              disabled={disabled || (!chosen && full && count > 1)}
+              disabled={disabled || held !== undefined || (!chosen && full && count > 1)}
               onClick={() => onChange(pressPick(picks, chip.pick, count))}
             >
               {chip.pick.label}
               {chip.hint && <>{" "}<span className={styles.chipHint}>· {chip.hint}</span></>}
+              {held && <>{" "}<span className={styles.chipHint}>· {held}</span></>}
             </button>
             {chip.item && renderItem && <ItemPeek item={chip.item} renderItem={renderItem} />}
           </li>

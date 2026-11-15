@@ -41,6 +41,9 @@ export type PcSpellSearch = {
   limit?: number;
 };
 
+/** A tool the Compendium has as an item: its name, and the book its item is read from. */
+export type PcToolItem = { name: string; source: string };
+
 /** Several options' details at once. */
 export type PcCatalogDetails = {
   options: ReadonlyMap<number, PcCatalogOptionDetail>;
@@ -114,6 +117,11 @@ export type PcCatalogAdapter = {
   useDetails: (ids: readonly number[]) => PcCatalogDetails;
   useSpellSearch: (query: PcSpellSearch, options?: { enabled?: boolean }) => PcCatalogLoad<SpellSummary[]>;
   useSpellDetail: (id: number | null) => PcCatalogLoad<Spell>;
+  /**
+   * The Compendium's tools: mundane tool items the viewer can see, one per name, for a custom or swapped tool
+   * proficiency (R8). Absent where the host reads no items; the rules' list of tool names stands in.
+   */
+  useToolItems?: (options?: { enabled?: boolean }) => PcCatalogLoad<PcToolItem[]>;
   /** GM: `POST /pc-options`. New rows start visible. */
   create: (input: PcCatalogCreateInput) => Promise<PcCatalogWriteOutcome>;
   /** GM, homebrew only: `PUT /pc-options/:id`, a whole replacement (start from `detail.authoring`). */

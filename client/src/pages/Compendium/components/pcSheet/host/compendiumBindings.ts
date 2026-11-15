@@ -11,9 +11,12 @@ import {
 } from "../../../api/query/usePcCatalog.js";
 import { DependantsError } from "../../provenance/DeleteRecordDialog.js";
 import { useSpell, useSpellIndex } from "../../../api/query/useSpellQueries.js";
+import { useItemIndex, type ItemIndexFilters } from "../../../api/query/useItemQueries.js";
 import { useItemViewer } from "../../../hooks/useItemViewer.js";
 import type { ItemMutationScope } from "../../../api/query/itemCache.js";
-import { catalogDetailsFrom, type PcCatalogAdapter, type PcCatalogDetails, type PcCatalogLoad, type PcCatalogWriteOutcome, type PcSpellSearch } from "../catalogAdapter.js";
+import {
+  catalogDetailsFrom, type PcCatalogAdapter, type PcCatalogDetails, type PcCatalogLoad, type PcCatalogWriteOutcome, type PcSpellSearch, type PcToolItem,
+} from "../catalogAdapter.js";
 
 function catalogLoad<T>(query: {
   data: T | null | undefined;
@@ -86,6 +89,27 @@ function useSpellSearch(query: PcSpellSearch, options?: { enabled?: boolean }): 
 
 const useSpellDetail: PcCatalogAdapter["useSpellDetail"] = id => catalogLoad(useSpell(id));
 
+/** Mundane tools, base gear only: what a tool proficiency names (R8). */
+const TOOL_FILTERS: ItemIndexFilters = { kinds: ["concrete"], categories: ["tool"], rarities: ["none"], specifics: false };
+const NO_VIEWER = { userId: -1, isGm: false, campaignId: null };
+
+/** The tool items the viewer can see, one per name (the first printing in the index's name-then-source order). */
+function useToolItems(options?: { enabled?: boolean }): PcCatalogLoad<PcToolItem[]> {
+  const viewer = useItemViewer();
+  const index = useItemIndex(viewer ?? NO_VIEWER, TOOL_FILTERS, { enabled: viewer !== null && (options?.enabled ?? true) });
+  const data = useMemo(() => {
+    if (!index.data) return undefined;
+    const seen = new Set<string>();
+    return index.data.items.flatMap(item => {
+      const key = item.name.trim().toLowerCase();
+      if (seen.has(key)) return [];
+      seen.add(key);
+      return [{ name: item.name, source: item.source }];
+    });
+  }, [index.data]);
+  return catalogLoad({ ...index, data });
+}
+
 async function catalogWrite(
   scope: ItemMutationScope, write: () => Promise<PcCatalogWriteResult>,
 ): Promise<PcCatalogWriteOutcome> {
@@ -114,7 +138,7 @@ export function useCompendiumPcCatalog(scope: ItemMutationScope): PcCatalogAdapt
   return useMemo(() => ({
     campaignId: scope.viewer.campaignId,
     canAuthor: scope.viewer.isGm,
-    useSearch, useDetail, useDetails, useSpellSearch, useSpellDetail,
+    useSearch, useDetail, useDetails, useSpellSearch, useSpellDetail, useToolItems,
     create: input => catalogWrite(scope, () => create({ scope, input })),
     update: (id, input) => catalogWrite(scope, () => update({ scope, id, input })),
     setVisibility: (id, hidden) => catalogWrite(scope, () => setVisibility({ scope, id, input: { hidden } })),

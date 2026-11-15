@@ -90,6 +90,25 @@ async function openLevelStop(user: User, level: number) {
 }
 
 describe("O11: a spellcasting class's level asks for its spells", () => {
+  test("N9: a cantrip the character knows from another source is not offered again", async () => {
+    const user = userEvent.setup();
+    const base = classless();
+    const initiate = { id: "initiate-spells" as PcSpellSourceId, origin: { name: "Magic Initiate" }, ability: "cha" as const, spells: [spell(702, "Minor Illusion", 0, "learned")] };
+    renderBuild(reprojectSheet(base, { build: { ...base.build, spellSources: [...base.build.spellSources, initiate] } }));
+    await user.click(screen.getByRole("button", { name: "Start at Origin" }));
+    await screen.findByRole("form", { name: "Origin" });
+    await user.click(screen.getByRole("button", { name: "Level 1" }));
+    const stop = within(await screen.findByRole("form", { name: "Level 1" }));
+    await user.click(stop.getByRole("button", { name: "Choose a class…" }));
+    const picker = within(await stop.findByRole("region", { name: "Choose a class" }));
+    await user.click(await picker.findByRole("option", { name: /^Songweaver\b/ }));
+    await user.click(await picker.findByRole("button", { name: "Select Songweaver" }));
+    await user.click(await stop.findByRole("button", { name: "Spells" }));
+    const cantrips = within(stop.getByRole("group", { name: "Cantrips" }));
+    expect(cantrips.getByRole("checkbox", { name: "Vicious Mockery" })).toBeVisible();
+    expect(cantrips.queryByRole("checkbox", { name: "Minor Illusion" })).not.toBeInTheDocument();
+  });
+
   test("Level 1 offers the class's list with its limits; the picks go into the class's one source in the save, and the levelled one is prepared after it", async () => {
     const user = userEvent.setup();
     const { recorder } = renderBuild(classless(), { run: (_command, current) => ({ kind: "ok", sheet: current }) });
@@ -116,8 +135,8 @@ describe("O11: a spellcasting class's level asks for its spells", () => {
     await user.click(cantrips.getByRole("checkbox", { name: "Minor Illusion" }));
     await user.click(prepared.getByRole("checkbox", { name: "Healing Word" }));
     expect(row).toHaveAccessibleDescription("To choose Vicious Mockery, Minor Illusion, Healing Word · 3 of 6");
-    // Left short of the limit it still confirms: the row is not a required one.
-    expect(stop.queryByText(/left blank/)).not.toBeInTheDocument();
+    // Left short of the limit it still confirms: the row is not a required one, and the foot counts it as open, as its row says (p4-U5).
+    expect(stop.getByText("1 choice left blank: it stays open on this stop")).toBeInTheDocument();
 
     await user.click(stop.getByRole("button", { name: "Confirm Level 1" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(1));

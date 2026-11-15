@@ -38,3 +38,27 @@ test("an Expertise pick the character is not proficient in is an error and nothi
   expect(sent.requests[0].selections).toContainEqual({ key: "expertise-1", rank: "expertise", selections: [{ key: "insight", label: "insight" }] });
   expect(sent.build.skills.insight).toEqual({ rank: "expertise" });
 });
+
+test("unticking the feat's own proficiency line makes its Expertise pick an error that keeps the pick; ticking it again or a held skill is valid (F3-R1)", () => {
+  const picks = { "skill-1": ["insight"], "expertise-1": ["insight"] };
+  const lineId = preview(picks).nodes[0].lines.find(view => view.line.apply?.kind === "skill" && !view.line.apply.rank)?.id ?? "";
+  const withTick = (ticked: boolean) => previewAcquire(
+    { build, entity: emptyCaster.entity }, [{ optionId: 90 }], { ...answers(picks), ticks: { [lineId]: ticked } }, catalog,
+  );
+
+  const unticked = withTick(false);
+  expect(unticked.invalid).toBe(true);
+  expect(unticked.nodes[0].errors["expertise-1"]).toMatch(/tick it again/i);
+  expect(unticked.nodes[0].drafts["expertise-1"].picks.map(pick => pick.key)).toEqual(["insight"]);
+  expect(unticked.build.skills.insight).toBeUndefined();
+
+  const ticked = withTick(true);
+  expect(ticked.invalid).toBe(false);
+  expect(ticked.build.skills.insight).toEqual({ rank: "expertise" });
+
+  const held = previewAcquire(
+    { build, entity: emptyCaster.entity }, [{ optionId: 90 }], { ...answers({ "skill-1": ["insight"], "expertise-1": ["arcana"] }), ticks: { [lineId]: false } }, catalog,
+  );
+  expect(held.invalid).toBe(false);
+  expect(held.build.skills.arcana).toEqual({ rank: "expertise" });
+});

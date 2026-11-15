@@ -193,7 +193,8 @@ function BuildViewBody({ onClose, leaveGuard, onGuardedChange, onRetryChange, la
   } : undefined;
 
   const current: StopEffect[] = [
-    { label: "Level", now: String(status.total) },
+    // No level number until Level 1 is confirmed with a class.
+    ...(hasClass ? [{ label: "Level", now: String(status.total) }] : []),
     { label: "Max HP", now: String(sheet.vitals.maxHp) },
   ];
   const showStop = section === null;
@@ -219,6 +220,7 @@ function BuildViewBody({ onClose, leaveGuard, onGuardedChange, onRetryChange, la
   } else {
     stop = canEdit
       ? <OriginStop key={sheet.entity.templateId} blocked={blocked} open={[...status.decisions, ...status.setAside.filter(decision => reopened.has(decision.key))].filter(decision => decision.stop === "origin")}
+        answered={status.answered.filter(entry => entry.stop === "origin")}
         reopened={reopened} onSettled={() => setReopened(new Set())} onPendingChange={onStopPending}
         onConfirmed={hasClass ? undefined : () => {
           // Level 1 opens with the class picker, as it does after creation.

@@ -167,6 +167,23 @@ describe("Choosing a PC catalog option", () => {
     expect(onPick).not.toHaveBeenCalled();
   });
 
+  test("N16: a chooser starts on the 2024 edition with All one press away; a list under one parent starts on All", async () => {
+    const user = userEvent.setup();
+    const { catalog } = renderPicker({ kind: "background" }, { modal: true });
+    await user.click(screen.getByRole("button", { name: "Open picker" }));
+    expect(palette().getByRole("button", { name: "2024" })).toHaveAttribute("aria-pressed", "true");
+    await waitFor(() => expect(catalog.calls.searches.filter(query => query.kind === "background").at(-1)).toMatchObject({ edition: "2024" }));
+    await user.click(palette().getByRole("button", { name: "All" }));
+    expect(catalog.calls.searches.filter(query => query.kind === "background").at(-1)?.edition).toBeUndefined();
+  });
+
+  test("N16: the subclasses of one class start on All", async () => {
+    const user = userEvent.setup();
+    renderPicker({ kind: "subclass", parentId: CATALOG_IDS.wizard }, { modal: true });
+    await user.click(screen.getByRole("button", { name: "Open picker" }));
+    expect(palette().getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "true");
+  });
+
   test("the modal class feature picker offers Level and Parent and applies the selected edition", async () => {
     const user = userEvent.setup();
     const { catalog } = renderPicker({ kind: "classFeature" }, { modal: true });

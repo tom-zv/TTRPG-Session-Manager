@@ -182,6 +182,52 @@ describe("a finished stop reads its level back", () => {
   });
 });
 
+describe("a finished stop shows what its choices were answered with (N10, p4-U4)", () => {
+  test("Level 1 shows the class's skill choice done with the skills it gave, and its summary lists them", async () => {
+    const user = userEvent.setup();
+    const sheet = tracked();
+    renderTrack(reprojectSheet(sheet, { build: { ...sheet.build, skills: { athletics: { rank: "proficient" }, insight: { rank: "proficient" } } } }));
+    await openBuild(user);
+    await user.click(track().getByRole("button", { name: "Level 1" }));
+    const stop = await screen.findByRole("form", { name: "Finished Level 1" });
+    expect(row(stop, "Choose skill proficiencies")).toHaveAccessibleDescription("Done Athletics, Insight");
+    const summary = within(stop).getByText("What this level added · 1 feature · 1 choice");
+    await user.click(summary);
+    expect(within(summary.closest("details")!).getByText("Runeguard · Athletics, Insight")).toBeVisible();
+    expect(track().getByRole("button", { name: "Level 1" })).not.toHaveAccessibleDescription(/open/);
+  });
+});
+
+describe("a partly answered class choice reopens with what it holds (F2-R1)", () => {
+  test("Level 1's skill choice saved with Athletics alone keeps Athletics picked; one more closes it with two skills", async () => {
+    const user = userEvent.setup();
+    const sheet = tracked();
+    const { recorder } = renderTrack(reprojectSheet(sheet, { build: { ...sheet.build, skills: { athletics: { rank: "proficient" } } } }));
+    await openBuild(user);
+    const stop = within(await screen.findByRole("form", { name: "Finished Level 1" }));
+    expect(stop.getByRole("button", { name: "Choose skill proficiencies" })).toHaveAccessibleDescription("To choose Athletics · 1 of 2");
+    await user.click(stop.getByRole("button", { name: "Choose skill proficiencies" }));
+    const panel = within(stop.getByRole("region", { name: "Choose skill proficiencies" }));
+    expect(panel.getByRole("button", { name: /^Athletics/ })).toHaveAttribute("aria-pressed", "true");
+    expect(panel.getByRole("button", { name: /^Athletics/ })).toBeEnabled();
+    expect(panel.queryByText(/Already proficient/)).not.toBeInTheDocument();
+    await user.click(panel.getByRole("button", { name: /^Insight/ }));
+    expect(stop.getByRole("button", { name: "Choose skill proficiencies" })).toHaveAccessibleDescription("Done Athletics, Insight · 2 of 2");
+    await user.click(stop.getByRole("button", { name: "Save answers" }));
+
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].acquire).toEqual([{
+      optionId: runeguard.id, classId,
+      selections: [{ key: "skills", selections: [{ key: "athletics", label: "Athletics" }, { key: "insight", label: "Insight" }] }],
+      keys: [`${runeguard.id}:skill:choice.skills.insight`],
+    }]);
+    // Only Insight is added: the build holds the two skills the choice asked for, and Level 1 reads it answered with them.
+    await user.click(track().getByRole("button", { name: "Level 1" }));
+    const reopened = await screen.findByRole("form", { name: "Finished Level 1" });
+    expect(await within(reopened).findByRole("button", { name: "Choose skill proficiencies" })).toHaveAccessibleDescription("Done Athletics, Insight");
+  });
+});
+
 describe("an open decision is answered on its own stop", () => {
   test("answering the skill choice on Level 1 sends one save with only its keys; the count drops by one and the records stay", async () => {
     const user = userEvent.setup();
@@ -463,7 +509,7 @@ describe("a subclass's alternative spell packages (p4d-R1)", () => {
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
     expect(sentKeys(recorder.saves[0]).filter(key => key.includes(":spell:"))).toEqual([spellKey("Mist", "Fog Cloud")]);
     expect(recorder.saves[0].build.classes[0].subclass?.applied).toContain("choice.spell-package.Mist");
-    // Answered, the choice is no longer open on that stop.
-    await waitFor(() => expect(stop.queryByRole("button", { name: "Spell package" })).not.toBeInTheDocument());
+    // Answered, the choice is no longer open on that stop: it shows what it was answered with (N10).
+    await waitFor(() => expect(stop.getByRole("button", { name: "Spell package" })).toHaveAccessibleDescription(/^Done Mist/));
   });
 });

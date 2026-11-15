@@ -20,13 +20,13 @@ import { ChoiceChooser } from "../features/choosers/ChoiceChooser.js";
 import { PcOptionPicker } from "../features/PcOptionPicker.js";
 import { useCommand } from "../useCommand.js";
 import { BuildLayoutContext, StopShell, useDecisionFocus, type StopDecision } from "./BuildShell.js";
-import { choiceDecisions, describeAnswer } from "./choiceDecisions.js";
+import { choiceDecisions, describeAnswer, heldByBuild } from "./choiceDecisions.js";
 import { withStandardAnswers } from "./marks.js";
 import { StopSummary, summaryGroups } from "./StopSummary.js";
 import {
   packageDecision, packageSpellsTaken, RefusedLines, summaryGist, twinRows, typedTwins, useStandardPreview, withoutReplacedTwins, withPackageChoices,
 } from "./stopLines.js";
-import { asiFeatId, decisionsOn, stopKey, type BuildStatus, type BuildStop, type OpenDecision } from "./buildStatus.js";
+import { asiFeatId, decisionsOn, stopKey, type AnsweredChoice, type BuildStatus, type BuildStop, type OpenDecision } from "./buildStatus.js";
 import styles from "./FinishedStop.module.css";
 
 type Finished = Extract<BuildStop, { kind: "recorded" | "untracked" }>;
@@ -307,10 +307,13 @@ export function FinishedStop({ stop, status, blocked, onPendingChange, reopened,
     } else if (choice) {
       // The chooser alone: the row names the choice and says what is picked.
       const draft = node.drafts[choice.key];
-      answered = given(draft) && !node.errors[choice.key];
-      answer = describeAnswer(choice, draft).text;
+      // A choice reopened half answered (F2-R1), or left so here, stays open until all its picks are made.
+      const described = describeAnswer(choice, draft);
+      answered = described.done && !node.errors[choice.key];
+      answer = described.text;
       typed = choice.kind === "manual" ? undefined : typedFor(decision.item, choice.key);
       if (answered && typed) retyped.push({ item: decision.item, key: choice.key });
+      const has = heldByBuild(preview.build, draft?.picks ?? []);
       workspace = (
         <ChoiceChooser
           definition={choice}
@@ -318,6 +321,8 @@ export function FinishedStop({ stop, status, blocked, onPendingChange, reopened,
           onChange={next => setDrafts(node, { ...answers.choices[node.id], [choice.key]: next })}
           error={node.errors[choice.key]}
           scores={sheet.entity.abilityScores}
+          held={has.held}
+          heldSpells={has.spells}
           disabled={command.locked}
         />
       );
@@ -480,6 +485,15 @@ export function FinishedStop({ stop, status, blocked, onPendingChange, reopened,
     const feat = asiFeatures.find(taken => taken.decision.key === decision.key)?.feature;
     rows.push(...choiceRowsOf(feat?.source.catalogId === undefined ? undefined : { optionId: feat.source.catalogId, featureId: feat.id }));
   }
+  // What the class and subclass choices here were answered with, as the build holds it (N10): done rows, and in the summary.
+  const answeredHere = status.answered.filter(answer => answer.stop === key);
+  const answerOf = (answer: AnsweredChoice) => answer.values.join(", ") || "Answered";
+  for (const answer of answeredHere) {
+    rows.push({
+      key: answer.key, label: answer.label, note: answer.source, state: "done", answer: answerOf(answer),
+      workspace: <p className={styles.muted}>{`${answer.label}: ${answerOf(answer)}, chosen with ${answer.source}.`}</p>,
+    });
+  }
 
   // What was taken at this level, and anything else taken there by hand.
   const level = stop.kind === "recorded" ? stop.level : undefined;
@@ -518,16 +532,23 @@ export function FinishedStop({ stop, status, blocked, onPendingChange, reopened,
   const takenHere = [{ group: "Features", lines: asiFeatures.map(({ feature }) => feature.name) }, { group: "Spells", lines: packageSpellsTaken(preview) }];
   const adding = summaryGroups(preview, takenHere);
   const addingGist = summaryGist(adding);
-  const summary = acquired.length === 0 && adding.length === 0 ? undefined : {
+  const summary = acquired.length === 0 && adding.length === 0 && answeredHere.length === 0 ? undefined : {
     label: [
       level !== undefined ? "What this level added" : "What these levels added",
       ...(acquired.length > 0 ? [`${acquired.length} ${acquired.length === 1 ? "feature" : "features"}`] : []),
+      ...(answeredHere.length > 0 ? [`${answeredHere.length} ${answeredHere.length === 1 ? "choice" : "choices"}`] : []),
       ...(addingGist ? [`answers here add ${addingGist}`] : []),
     ].join(" · "),
     content: (
       <>
-        {acquired.length > 0 && (
+        {(acquired.length > 0 || answeredHere.length > 0) && (
           <ul className={styles.features}>
+            {answeredHere.map(answer => (
+              <li key={answer.key} className={styles.feature}>
+                <strong>{answer.label}</strong>
+                <span className={styles.muted}>{[answer.source, answerOf(answer)].join(" · ")}</span>
+              </li>
+            ))}
             {acquired.map(feature => (
               <li key={feature.id} className={styles.feature}>
                 <strong>{feature.name}</strong>

@@ -1,7 +1,7 @@
 import type { PcCatalogChoice } from "shared/DTO/pcCatalog/types.js";
-import type { PcAbility } from "shared/DTO/pcSheets/types.js";
+import type { PcAbility, PcBuild } from "shared/DTO/pcSheets/types.js";
 import type { AcquireAnswers, AcquireNode, AcquirePreview } from "../features/acquireDraft.js";
-import type { ChoiceDraft } from "../features/choosers/draft.js";
+import type { ChoiceDraft, Pick } from "../features/choosers/draft.js";
 import { ChoiceChooser } from "../features/choosers/ChoiceChooser.js";
 import { proficiencyKindOf } from "../features/choosers/valueLabels.js";
 import type { StopDecision } from "./BuildShell.js";
@@ -72,6 +72,23 @@ export function choiceRowLabel(choice: PcCatalogChoice, source: string): string 
   return `${source} · ${count > 1 ? `${noun.many} (${count})` : noun.one}`;
 }
 
+/**
+ * What the build holds besides a choice's own picks (N9): its proficient skills, its other proficiencies and the
+ * spells it knows, so a chooser marks them and no pick is wasted on one. Read from the stop's preview, so the
+ * answers of the stop's other rows count too.
+ */
+export function heldByBuild(build: PcBuild, picks: readonly Pick[]) {
+  const own = new Set(picks.flatMap(pick => [pick.key, pick.label].map(name => name.trim().toLowerCase())));
+  const ownSpells = new Set(picks.flatMap(pick => pick.spellId === undefined ? [] : [pick.spellId]));
+  return {
+    held: {
+      skills: new Set(Object.entries(build.skills).filter(([skill, value]) => (value?.rank === "proficient" || value?.rank === "expertise") && !own.has(skill)).map(([skill]) => skill)),
+      proficiencies: new Set(Object.values(build.training).flat().map(name => name.trim().toLowerCase()).filter(name => !own.has(name))),
+    },
+    spells: build.spellSources.flatMap(source => source.spells.flatMap(spell => spell.spellId === undefined || ownSpells.has(spell.spellId) ? [] : [spell.spellId])),
+  };
+}
+
 /** The choice's picks in words, and whether it is answered in full. */
 export function describeAnswer(choice: PcCatalogChoice, draft: ChoiceDraft | undefined): { text: string; done: boolean } {
   const none = { text: "Not chosen", done: false };
@@ -107,6 +124,7 @@ export function choiceDecisions({ preview, answers, onAnswers, keep = (_choice, 
       const draft = node.drafts[choice.key];
       const answer = describeAnswer(choice, draft);
       const label = choiceRowLabel(choice, node.option.name);
+      const has = heldByBuild(preview.build, draft?.picks ?? []);
       return {
         key: `${node.id}:${choice.key}`,
         label,
@@ -121,7 +139,8 @@ export function choiceDecisions({ preview, answers, onAnswers, keep = (_choice, 
             error={node.errors[choice.key]}
             scores={scores}
             anyAbility={anyAbility?.(choice, node)}
-            heldSpells={heldSpells}
+            heldSpells={[...heldSpells ?? [], ...has.spells]}
+            held={has.held}
             disabled={disabled}
           />
         ),

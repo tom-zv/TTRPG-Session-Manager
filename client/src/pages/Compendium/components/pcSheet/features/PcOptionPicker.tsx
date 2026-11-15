@@ -41,6 +41,7 @@ type PcOptionPickerProps = {
 
 const PAGE_SIZE = 25;
 const EDITIONS = ["All", "2024", "2014"] as const;
+const DEFAULT_EDITION: PcCatalogEdition = "2024";
 
 function anchorStyle(anchor: DOMRect): CSSProperties {
   const margin = 8;
@@ -190,7 +191,8 @@ function PickerContent({ catalog, filter, searchRef, onPick, pickLabel, onCustom
   /** "Custom…" pressed with nothing typed: its name is asked for here, in place. */
   const [naming, setNaming] = useState(false);
   const [customName, setCustomName] = useState("");
-  const [edition, setEdition] = useState<PcCatalogEdition>();
+  // The 2024 rules come first (N16), All one press away; a list under one parent (its subclasses, its lineages) is that parent's own.
+  const [edition, setEdition] = useState<PcCatalogEdition | undefined>(filter.parentId === undefined ? DEFAULT_EDITION : undefined);
   const [kind, setKind] = useState<PcCatalogKind | "">("");
   const [source, setSource] = useState("");
   const [level, setLevel] = useState("");

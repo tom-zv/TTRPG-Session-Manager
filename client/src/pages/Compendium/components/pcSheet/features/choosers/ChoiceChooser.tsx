@@ -11,6 +11,8 @@ import { spellFitsFilter } from "./fits.js";
 import { linkedOptions, type ChoiceDraft, type Pick } from "./draft.js";
 import styles from "./Choosers.module.css";
 
+const HELD_WORDS = "Already proficient";
+
 export type ChoiceChooserProps = {
   definition: PcCatalogChoice;
   draft: ChoiceDraft;
@@ -23,6 +25,11 @@ export type ChoiceChooserProps = {
   anyAbility?: boolean;
   /** Spells the character already holds, by ID, not offered again by a spell choice. */
   heldSpells?: readonly number[];
+  /**
+   * What the character has already, besides this choice's own picks (N9): a skill or proficiency chip reads
+   * "Already proficient" and cannot be pressed. Values are compared without case.
+   */
+  held?: { skills: ReadonlySet<string>; proficiencies: ReadonlySet<string> };
   disabled?: boolean;
 };
 
@@ -31,7 +38,7 @@ export type ChoiceChooserProps = {
  * option list, or a text box for what the import cannot express. It presents only; the save's
  * validators and the server decide what is accepted.
  */
-export function ChoiceChooser({ definition, draft, onChange, error, scores, anyAbility, heldSpells, disabled }: ChoiceChooserProps) {
+export function ChoiceChooser({ definition, draft, onChange, error, scores, anyAbility, heldSpells, held, disabled }: ChoiceChooserProps) {
   const textId = useId();
   const setPicks = (picks: Pick[]) => onChange({ ...draft, picks, dirty: true });
   let body;
@@ -44,10 +51,13 @@ export function ChoiceChooser({ definition, draft, onChange, error, scores, anyA
     case "expertise":
     case "proficiency": {
       const skills = definition.kind !== "proficiency";
+      // An Expertise choice raises a skill held already: only a skill or proficiency choice can be wasted on one.
+      const has = definition.kind === "skill" ? held?.skills : definition.kind === "proficiency" ? held?.proficiencies : undefined;
       const chips: Chip[] = definition.values.map(value => ({
         pick: { key: value.value, label: valueLabel(value.label, proficiencyKindOf(definition.label)) },
         hint: skills ? skillAbility(value.value, value.label) : undefined,
         item: value.item,
+        ...(has && [value.value, value.label].some(name => has.has(name.trim().toLowerCase())) ? { held: HELD_WORDS } : {}),
       }));
       body = <ChipChooser label={definition.label} count={definition.count} picks={draft.picks} chips={chips} onChange={setPicks} disabled={disabled} noun={skills ? "skills" : "proficiencies"} />;
       break;

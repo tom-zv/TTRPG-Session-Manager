@@ -5,7 +5,7 @@ import { isPcToolChoice, pcBackgroundGrantCounts, pcOtherGrantIds, pcOtherGrants
 import { PC_SKILL_ABILITIES } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { ABILITY_KEYS } from "shared/domain/encounters/dnd5e/playerCharacter.js";
 import { Button } from "src/components/Button/Button.js";
-import { usePcCatalogAdapter, type PcCatalogDetails } from "../catalogAdapter.js";
+import { usePcCatalogAdapter, type PcCatalogDetails, type PcToolItem } from "../catalogAdapter.js";
 import { NO_ANSWERS } from "../features/acquireDraft.js";
 import { AbilityChooser } from "../features/choosers/AbilityChooser.js";
 import { ChipChooser, skillAbility, type Chip } from "../features/choosers/ChipChooser.js";
@@ -77,6 +77,28 @@ const PART_LINES: Record<BackgroundPart, (line: PcAcquireLine) => boolean> = {
   feat: line => line.apply?.kind === "feature" && line.apply.optionKind === "feat",
   proficiencies: line => line.apply?.kind === "skill" || (line.apply?.kind === "training" && line.apply.list === "tools"),
 };
+
+/**
+ * Whether a line of the background's own plan is one of the standard parts its switched-on parts stand in for
+ * (`switchedOn`): the increases, the granted feat, the skills or the tools.
+ */
+export function replacedByParts(line: PcAcquireLine, parts: PcOriginCustom): boolean {
+  return (parts.abilities !== undefined && line.kind === "abilityIncrease")
+    || (parts.feat !== undefined && PART_LINES.feat(line))
+    || (parts.skills !== undefined && line.apply?.kind === "skill")
+    || (parts.tools !== undefined && line.apply?.kind === "training" && line.apply.list === "tools");
+}
+
+/** The part a custom row answers, by its key (`custom:skills`), so it takes the place of the standard rows it replaces. */
+export const partOfRow = (key: string): BackgroundPart | undefined =>
+  key === "custom:abilities" ? "abilities" : key === "custom:feat" ? "feat" : key === "custom:skills" || key === "custom:tools" ? "proficiencies" : undefined;
+
+/** The part a background's own choice belongs to, when a switch replaces it. */
+export function partOfChoice(choice: PcCatalogChoice): BackgroundPart | undefined {
+  if (choice.kind === "weightedAbility" || (choice.kind === "ability" && choice.context !== "spellcasting")) return "abilities";
+  if (choice.kind === "feat") return "feat";
+  return choice.kind === "skill" || isPcToolChoice(choice) ? "proficiencies" : undefined;
+}
 
 /**
  * Reset to standard for parts of a Compendium background (O6, p4e-R5): the standard lines those parts held
@@ -193,6 +215,23 @@ export const switchedOn = (draft: CustomDraft): PcOriginCustom => ({
   ...(draft.tools !== undefined ? { tools: [] } : {}),
 });
 
+/**
+ * The background's own increases as Any ability's first answer (p4-U6): switching it on keeps what was placed,
+ * from this stop's answer to the background's split or, for a held background, the abilities its marks name.
+ */
+export function keptIncreases(option: PcCatalogOptionDetail | undefined, applied: readonly string[], drafts: Record<string, ChoiceDraft> | undefined): ChoiceDraft | undefined {
+  const choice = option?.choices.find((entry): entry is Extract<PcCatalogChoice, { kind: "weightedAbility" }> => entry.kind === "weightedAbility");
+  if (!choice) return undefined;
+  const draft = drafts?.[choice.key];
+  const marked = applied.filter(mark => mark.startsWith(`choice.${choice.key}.`)).map(mark => mark.slice(`choice.${choice.key}.`.length));
+  const weights = draft?.weighted?.length ? choice.distributions[Math.min(draft.distribution ?? 0, choice.distributions.length - 1)]
+    : choice.distributions.find(entry => entry.length === marked.length);
+  const abilities = draft?.weighted?.length ? draft.weighted : marked;
+  const distribution = ANY_ABILITY.distributions.findIndex(entry => entry.join() === weights?.join());
+  if (!weights || distribution < 0 || abilities.length !== weights.length || !abilities.every(ability => ABILITY_KEYS.some(key => key === ability))) return undefined;
+  return { picks: [], distribution, weighted: [...abilities] };
+}
+
 /** Whether the draft holds a part, as its switch shows it. */
 export const draftHas = (draft: CustomDraft, part: BackgroundPart) =>
   part === "proficiencies" ? draft.skills !== undefined || draft.tools !== undefined : draft[part] !== undefined;
@@ -236,14 +275,19 @@ const choiceToolChips = (option: PcCatalogOptionDetail) => option.choices.flatMa
   ? choice.values.map((value): Chip => ({ pick: { key: value.label, label: value.label }, ...(value.item ? { item: value.item } : {}) })) : []);
 
 /**
- * The tool chips (O6, O7): the background's own tools first, then the Compendium's tool values that the loaded
- * options carry (the import's lists, whose values name their items). The rules' English list is offered only
- * when no loaded option has such values; a typed name stays the last resort (`TypedTool`).
+ * The tool chips (O6, O7): the background's own tools first, then the Compendium's tools: its tool items (R8),
+ * and the tool values the loaded options carry (the import's lists, whose values name their items). The rules'
+ * English list is offered only when neither has any; a typed name stays the last resort (`TypedTool`).
  */
-export function toolChips(option: PcCatalogOptionDetail | undefined, picks: readonly string[], loaded: Iterable<PcCatalogOptionDetail> = []): Chip[] {
+export function toolChips(
+  option: PcCatalogOptionDetail | undefined, picks: readonly string[], loaded: Iterable<PcCatalogOptionDetail> = [], items: readonly PcToolItem[] = [],
+): Chip[] {
   const own = option ? choiceToolChips(option) : [];
   const fixed = (option?.metadata.proficiencies ?? []).filter(entry => entry.kind === "tool").map((entry): Chip => ({ pick: { key: entry.label, label: entry.label } }));
-  const compendium = [...loaded].filter(entry => entry.id !== option?.id).flatMap(choiceToolChips);
+  const compendium = [
+    ...[...loaded].filter(entry => entry.id !== option?.id).flatMap(choiceToolChips),
+    ...items.map((item): Chip => ({ pick: { key: item.name, label: item.name }, item })),
+  ];
   const named = [...own, ...compendium].some(chip => chip.item);
   const rest = named ? compendium : RULE_TOOLS.map((name): Chip => ({ pick: { key: name, label: name } }));
   const chips: Chip[] = [];
@@ -262,6 +306,17 @@ const SWITCHES: Record<BackgroundPart, { label: string; hint: string }> = {
   feat: { label: "Another feat", hint: "A feat of your choice in place of the background's." },
   proficiencies: { label: "Other proficiencies", hint: "Skills and tools of your choice in place of the background's." },
 };
+
+/**
+ * What Confirm leaves out of the save (R8): a switched-on part that is not complete keeps the background's own
+ * part, in words for after the save, or undefined when every part switched on is complete.
+ */
+export function leftOutNote(draft: CustomDraft, counts: { skills: number; tools: number }): string | undefined {
+  const parts = (Object.keys(missingParts(draft, counts)) as BackgroundPart[]).map(part => SWITCHES[part].label);
+  if (parts.length === 0) return undefined;
+  const one = parts.length === 1;
+  return `${parts.join(" and ")} ${one ? "is" : "are"} not complete, so ${one ? "it is" : "they are"} not saved: the background's own stay.`;
+}
 
 /** The HTML `switch` attribute, which React's types do not list yet. */
 const SWITCH_ATTRIBUTE = { switch: "" } as Record<string, string>;
@@ -357,6 +412,8 @@ type CustomRowsOptions = {
   typed: boolean;
   /** The options read for the stop, whose tool choices offer the Compendium's tools (`toolChips`). */
   loaded?: Iterable<PcCatalogOptionDetail>;
+  /** The Compendium's tool items (`useToolItems`), offered beside them. */
+  toolItems?: readonly PcToolItem[];
   /** The skills and tools held besides the background's own (`heldBesides`): not offered. */
   held?: { skills: readonly PcSkill[]; tools: readonly string[] };
   /** The id a newly chosen feat is held under. */
@@ -365,7 +422,7 @@ type CustomRowsOptions = {
 };
 
 /** One row per custom part: its chooser in the panel and nothing else (O9). */
-export function customDecisions({ draft, onChange, option, scores, typed, loaded, held = { skills: [], tools: [] }, newFeatId, disabled }: CustomRowsOptions): StopDecision[] {
+export function customDecisions({ draft, onChange, option, scores, typed, loaded, toolItems, held = { skills: [], tools: [] }, newFeatId, disabled }: CustomRowsOptions): StopDecision[] {
   const rows: StopDecision[] = [];
   const counts = pcBackgroundGrantCounts(option);
   const missing = typed ? {} : missingParts(draft, counts);
@@ -421,7 +478,7 @@ export function customDecisions({ draft, onChange, option, scores, typed, loaded
       workspace: (
         <>
           <ChipChooser label={label} count={counts.tools} picks={asPicks(tools)} noun="tools" disabled={disabled}
-            chips={toolChips(option, tools, loaded).filter(chip => !held.tools.some(tool => same(tool, chip.pick.label)) || tools.some(tool => same(tool, chip.pick.label)))}
+            chips={toolChips(option, tools, loaded, toolItems).filter(chip => !held.tools.some(tool => same(tool, chip.pick.label)) || tools.some(tool => same(tool, chip.pick.label)))}
             onChange={next => onChange({ ...draft, tools: next.map(pick => pick.label), skills: draft.skills ?? [] })} />
           {held.tools.length > 0 && <p className={styles.muted}>{`Not offered, as you have them already: ${held.tools.join(", ")}.`}</p>}
           <TypedTool disabled={disabled || tools.length >= counts.tools}

@@ -388,7 +388,7 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
   const hasRows = !loading && !failed;
   const catalog = entities ?? [];
   // With no draft about, the empty catalog's own box carries New entity (as Items does), not the toolbar.
-  const emptyOffersCreate = hasRows && catalog.length === 0 && !editing && !keptSlot;
+  const emptyOffersCreate = hasRows && catalog.length === 0 && !editing && !keptSlot && !characterFormOpen;
   // The record and its editor show whatever the list read does (as Items); not while the empty catalog offers the first record.
   const showsRecord = !emptyOffersCreate;
   const listed = hasRows && !switching && !emptyOffersCreate;

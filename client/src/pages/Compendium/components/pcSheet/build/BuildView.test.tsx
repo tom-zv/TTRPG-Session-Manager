@@ -8,7 +8,7 @@ import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.
 import type { LeaveGuard } from "../../../hooks/useCompendiumUrl.js";
 import { PcCatalogAdapterContext } from "../catalogAdapter.js";
 import { RUNE_IDS, runeguard, runeguardCatalog, runeguardTamsin, runeSight, runeWard, runicSurge } from "../testSupport/acquireFixtures.js";
-import { createFakeCatalog } from "../testSupport/catalogFixtures.js";
+import { CATALOG_IDS, catalogOptions, createFakeCatalog } from "../testSupport/catalogFixtures.js";
 import { boundNeris, gmContext, legacyPc, NERIS_IDS, reprojectSheet, withGrantedLevel } from "../testSupport/fixtures.js";
 import { deferred, renderSheet, saveLocally } from "../testSupport/renderSheet.js";
 import { BuildChip } from "./BuildChip.js";
@@ -481,11 +481,13 @@ describe("Origin on the track", () => {
     expect(track.getByRole("button", { name: "Origin" })).toHaveAccessibleDescription("Not finished");
 
     await user.click(stop.getByRole("button", { name: "Languages" }));
-    await user.type(stop.getByPlaceholderText("Add language…"), "Dwarvish{Enter}");
+    await user.click(stop.getByRole("button", { name: /^Dwarvish/ }));
     await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
     const level = within(await screen.findByRole("form", { name: "Level 1" }));
     expect(await level.findByRole("region", { name: "Choose a class" })).toBeVisible();
+    // No class is confirmed yet, so the mode bar shows no Level effect.
+    expect(screen.queryByText("Level", { selector: "dt" })).not.toBeInTheDocument();
   });
 
   test("the chip says Start at Origin while a new character's Origin is untouched, and Choose a class after", async () => {
@@ -530,6 +532,53 @@ describe("Origin on the track", () => {
     renderBuild({ sheet: own(runeguardTamsin) });
     await user.click(screen.getByRole("button", { name: "Build" }));
     expect(await screen.findByRole("form", { name: "Origin" })).toBeVisible();
+  });
+});
+
+describe("an origin feature's choices stay at Origin (F2)", () => {
+  /** A background that gives Magic Initiate, whose spell list and spell are its own choices, and asks Acolyte's increases. */
+  const acolyteIncreases = catalogOptions().find(option => option.id === CATALOG_IDS.acolyte)?.choices ?? [];
+  const hedgeScholar: PcCatalogOptionDetail = {
+    id: 90, kind: "background", name: "Hedge Scholar", source: "IRONVALE", origin: "homebrew", sections: [{ text: "Self-taught in the old ways." }], metadata: {},
+    choices: acolyteIncreases,
+    references: [{ relation: "grant", option: { id: CATALOG_IDS.magicInitiate, kind: "feat", name: "Magic Initiate", source: "XPHB", origin: "imported" } }],
+  };
+  const initiate = {
+    id: "feature-initiate" as PcBuild["features"][number]["id"], name: "Magic Initiate", category: "feat" as const, choices: [], paragraphs: [],
+    source: { name: "Magic Initiate", book: "XPHB", catalogId: CATALOG_IDS.magicInitiate },
+  };
+  const scholar = () => {
+    const sheet = own(runeguardTamsin);
+    return reprojectSheet(sheet, { build: {
+      ...sheet.build, background: { name: "Hedge Scholar", catalogId: 90 }, species: { name: "Gnomeling" }, features: [...sheet.build.features, initiate],
+    } });
+  };
+
+  test("p4-U3: Magic Initiate's open choices from a held background are rows on Origin, counted open there", async () => {
+    const user = userEvent.setup();
+    renderBuild({ sheet: scholar() }, [...runeguardCatalog(), ...catalogOptions(), hedgeScholar]);
+    await user.click(screen.getByRole("button", { name: "Build" }));
+    const stop = within(await screen.findByRole("form", { name: "Origin" }));
+    expect(await stop.findByRole("button", { name: /Spell list/ })).toBeVisible();
+    const origin = within(screen.getByRole("navigation", { name: "Build track" })).getByRole("button", { name: "Origin" });
+    expect(origin).toHaveAccessibleDescription(/open/);
+
+    await user.click(stop.getByRole("button", { name: /Spell list/ }));
+    await user.click(await stop.findByRole("button", { name: /^Magic Initiate \(Druid\)/ }));
+    expect(stop.getByRole("button", { name: /Spell list/ })).toHaveAccessibleDescription(/^Done/);
+  });
+
+  test("N10: a reopened Origin shows what its background and its feat were answered with", async () => {
+    const user = userEvent.setup();
+    const sheet = scholar();
+    const answered = { ...initiate, choices: [{ key: "list", selections: [{ key: "druid", label: "Magic Initiate (Druid)", catalogId: CATALOG_IDS.initiateDruid }] }] };
+    const build = { ...sheet.build, background: { name: "Hedge Scholar", catalogId: 90, applied: ["choice.abilities.int", "choice.abilities.wis"] },
+      features: [...sheet.build.features.filter(feature => feature.id !== initiate.id), answered] };
+    renderBuild({ sheet: reprojectSheet(sheet, { build }) }, [...runeguardCatalog(), ...catalogOptions(), hedgeScholar]);
+    await user.click(screen.getByRole("button", { name: "Build" }));
+    const stop = within(await screen.findByRole("form", { name: "Origin" }));
+    expect(await stop.findByRole("button", { name: "Ability score increases" })).toHaveAccessibleDescription("Done INT +2, WIS +1");
+    expect(stop.getByRole("button", { name: "Spell list" })).toHaveAccessibleDescription("Done Magic Initiate (Druid)");
   });
 });
 
@@ -697,6 +746,41 @@ describe("Build is a mode of the sheet", () => {
     expect(picker.getByRole("textbox", { name: "Source" })).toHaveValue("PHB");
     expect(stop.getByRole("button", { name: "Confirm Level 4" })).toBeEnabled();
     expect(recorder.saves).toHaveLength(0);
+  });
+});
+
+describe("a partly answered background choice reopens with what it holds (F2-R1)", () => {
+  test("Origin keeps the half answer picked, marks the background's own skill held, and closes at two", async () => {
+    const user = userEvent.setup();
+    const wanderer: PcCatalogOptionDetail = {
+      id: 91, kind: "background", name: "Wanderer", source: "IRONVALE", origin: "homebrew", sections: [{ text: "Long roads." }],
+      metadata: { proficiencies: [{ kind: "skill", value: "history", label: "History" }] }, references: [],
+      choices: [{ kind: "skill", key: "roads", label: "Road skills", count: 2,
+        values: ["athletics", "history", "insight", "survival"].map(value => ({ value, label: value.charAt(0).toUpperCase() + value.slice(1) })) }],
+    };
+    const base = own(runeguardTamsin);
+    // Saved with History (the background's own) and Athletics, the one pick made of two.
+    const sheet = reprojectSheet(base, { build: {
+      ...base.build, background: { name: "Wanderer", catalogId: 91 }, species: { name: "Gnomeling" },
+      skills: { athletics: { rank: "proficient" }, history: { rank: "proficient" } },
+    } });
+    const { recorder } = renderBuild({ sheet }, [...runeguardCatalog(), wanderer]);
+    await user.click(screen.getByRole("button", { name: "Build" }));
+    const stop = within(await screen.findByRole("form", { name: "Origin" }));
+    expect(await stop.findByRole("button", { name: "Road skills" })).toHaveAccessibleDescription("To choose Athletics · 1 of 2");
+    await user.click(stop.getByRole("button", { name: "Road skills" }));
+    const chooser = within(stop.getByRole("region", { name: "Road skills" }));
+    expect(chooser.getByRole("button", { name: /^Athletics/ })).toHaveAttribute("aria-pressed", "true");
+    expect(chooser.getByRole("button", { name: /^History.*Already proficient/ })).toBeDisabled();
+    await user.click(chooser.getByRole("button", { name: /^Survival/ }));
+    expect(stop.getByRole("button", { name: "Road skills" })).toHaveAccessibleDescription("Done Athletics, Survival · 2 of 2");
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].acquire).toEqual([{
+      optionId: 91, selections: [{ key: "roads", selections: [{ key: "athletics", label: "Athletics" }, { key: "survival", label: "Survival" }] }],
+      keys: ["91:skill:choice.roads.survival"],
+    }]);
   });
 });
 

@@ -30,7 +30,7 @@ export type ClassSpellAsk = {
   maxLevel: number;
   /** A class that knows its spells keeps them learned; one that prepares gets them preparable, then prepared. */
   knows: boolean;
-  /** Compendium spells the class's source holds already, not offered again. */
+  /** Compendium spells the character holds already, from any source, not offered again (N9). */
   held: number[];
 };
 
@@ -68,7 +68,7 @@ export function classSpellAsk(entry: PcClass, before: PcBuild, modifiers: Record
   return {
     classId: entry.id, className: entry.origin.name, listOptionId, cantrips, spells,
     maxLevel: casting.maxSpellLevel, knows: casting.knowsSpells === true,
-    held: held.flatMap(spell => spell.spellId ?? []),
+    held: before.spellSources.flatMap(source => source.spells.flatMap(spell => spell.spellId ?? [])),
   };
 }
 

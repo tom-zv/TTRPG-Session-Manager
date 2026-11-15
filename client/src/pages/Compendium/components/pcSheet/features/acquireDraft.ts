@@ -10,6 +10,7 @@ import { pcRulesClass, poolCapacity } from "shared/domain/encounters/dnd5e/pcCla
 import { calculatePcSheet, initialPcPlayState, isPcManualPoolId, PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { newLocalId } from "./buildChanges.js";
 import { choicesFromDrafts, draftsFromChoices, type ChoiceDrafts } from "./ChoiceFields.js";
+import type { Pick } from "./choosers/draft.js";
 import { castingText, scalingFor, scalingText } from "./rulesText.js";
 
 // What acquiring catalog options will do, for the preview and the save. The same rules the server runs
@@ -23,6 +24,11 @@ export type AcquireItem = {
   featureId?: PcFeatureId;
   /** The saved build already has this feature's answers. */
   answered?: boolean;
+  /**
+   * Picks a held class's, species' or background's half-answered choice holds, by choice key: the build keeps what
+   * they gave, not the answer (R7), so they are read back by the origin matching. The chooser starts from them.
+   */
+  partial?: Readonly<Record<string, Pick[]>>;
 };
 
 /** Everything the user decided in a preview. It survives a conflict: the preview is worked out again around it. */
@@ -193,19 +199,27 @@ export function previewAcquire(
           : line.apply.kind === "feature" && line.apply.level !== undefined ? `Level ${line.apply.level}` : undefined);
       return { ...view, state: "add", earlier, reason, detail, ticked: answers.ticks[view.id] ?? reason === undefined };
     });
-    // An Expertise choice offers the skills the character is proficient in, with those this plan gives (N2).
+    // An Expertise choice offers the skills the character is proficient in, with those this plan gives (N2): only
+    // a proficiency line that is ticked, as the server raises a skill only when its proficiency is sent (F3-R1).
+    // An unticked one leaves the pick in place, an error until it is ticked again or the pick changes.
     const eligible = pcExpertiseSkills(build, feature?.id);
-    for (const { line } of lines) if (line.apply?.kind === "skill" && !line.apply.rank) eligible.add(line.apply.skill);
+    for (const { line, state, ticked } of lines) if (line.apply?.kind === "skill" && !line.apply.rank && state === "add" && ticked) eligible.add(line.apply.skill);
     const offered = asked.map(choice => {
       if (choice.kind !== "expertise") return choice;
       const picked = given.find(answer => answer.key === choice.key)?.selections ?? [];
-      if (picked.some(pick => !eligible.has(pick.key as PcSkill))) errors[choice.key] = "Choose skills the character is proficient in.";
+      const ineligible = picked.filter(pick => !eligible.has(pick.key as PcSkill));
+      const unticked = ineligible.filter(pick => lines.some(view => view.line.apply?.kind === "skill" && !view.line.apply.rank && view.line.apply.skill === pick.key));
+      if (unticked.length > 0) errors[choice.key] = `${unticked.map(pick => pick.label).join(", ")}: its proficiency is not added here. Tick it again, or choose another skill.`;
+      else if (ineligible.length > 0) errors[choice.key] = "Choose skills the character is proficient in.";
       return { ...choice, values: choice.values.filter(value => eligible.has(value.value as PcSkill) || picked.some(pick => pick.key === value.value)) };
     });
     nodes.push({
       id, option, depth, fresh, lines, errors,
       choices: offered.filter(choice => !earlierQuestions.has(choice.key)), earlierChoices: offered.filter(choice => earlierQuestions.has(choice.key)),
-      drafts: { ...draftsFromChoices(reached, item.answered ? [] : feature?.choices ?? []), ...typed },
+      drafts: {
+        ...Object.fromEntries(Object.entries(item.partial ?? {}).map(([key, picks]) => [key, { picks }])),
+        ...draftsFromChoices(reached, item.answered ? [] : feature?.choices ?? []), ...typed,
+      },
     });
 
     for (const group of batches(lines.filter(view => view.state === "add" && view.ticked).map(view => view.line))) {

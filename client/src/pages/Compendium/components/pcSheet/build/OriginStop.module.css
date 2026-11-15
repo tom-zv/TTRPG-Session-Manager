@@ -48,6 +48,12 @@
   min-width: 0;
 }
 
+.languages {
+  display: grid;
+  gap: var(--spacing-sm);
+  min-width: 0;
+}
+
 .segmented {
   display: inline-flex;
   flex-wrap: wrap;

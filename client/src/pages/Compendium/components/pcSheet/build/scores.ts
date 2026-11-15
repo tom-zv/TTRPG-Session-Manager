@@ -19,13 +19,39 @@ export const scoreModifier = (score: number) => Math.floor((score - 10) / 2);
 const mapScores = (value: (ability: PcAbility) => number): Scores =>
   Object.fromEntries(ABILITY_KEYS.map(ability => [ability, value(ability)])) as Scores;
 
+/** The score a new character's entity holds before any is chosen. */
+const UNSET_SCORE = 10;
+
 /**
  * The scores as the character holds them: the stored method and base, or for a character without
  * them (scores typed before the Origin stop, D5) rolled or given, with the build's increases taken off.
+ * A character whose scores were never set (every base the default 10) starts on the standard array with
+ * nothing placed (N16).
  */
 export function readScores(build: PcBuild, scores: Scores, held: Scores): ScoresDraft {
   if (build.originScores) return { method: build.originScores.method, base: { ...build.originScores.base } };
-  return { method: "manual", base: mapScores(ability => scores[ability] - held[ability]) };
+  const base = mapScores(ability => scores[ability] - held[ability]);
+  if (ABILITY_KEYS.every(ability => base[ability] === UNSET_SCORE)) return { method: "array", base: {} };
+  return { method: "manual", base };
+}
+
+/**
+ * Whether the scores are chosen in full (N5): every standard array value placed, every point-buy point
+ * spent, or six rolled or given scores in range. `left` is what still waits, in words, when they are not.
+ */
+export function scoresProgress(draft: ScoresDraft): { complete: boolean; left?: string } {
+  switch (draft.method) {
+    case "array": {
+      const placed = ABILITY_KEYS.filter(ability => draft.base[ability] !== undefined).length;
+      return placed === ABILITY_KEYS.length ? { complete: true } : { complete: false, left: `${placed} of ${ABILITY_KEYS.length} placed` };
+    }
+    case "pointBuy": {
+      const left = pointBuyLeft(draft);
+      return left === 0 ? { complete: true } : { complete: false, left: left > 0 ? `${left} ${left === 1 ? "point" : "points"} left` : "Over budget" };
+    }
+    case "manual":
+      return scoresIssue(draft) === undefined ? { complete: true } : { complete: false, left: "Not every score typed" };
+  }
 }
 
 /** The array values not placed yet, each once. */
@@ -104,6 +130,30 @@ export const finalScores = (base: Scores, increases: Scores): Scores =>
 
 const abilityOf = (value: string | undefined): PcAbility | undefined => ABILITY_KEYS.find(key => key === value?.trim().toLowerCase().slice(0, 3));
 
+/** Adds what one origin's `applied` marks stand for, read from its catalog option (unread: nothing). */
+function addMarkedIncreases(increases: Scores, origin: PcOrigin, option: PcCatalogOptionDetail | undefined) {
+  if (!option) return;
+  const marks = origin.applied ?? [];
+  for (const mark of marks) {
+    const fixed = /^fixed\.(\w+)$/.exec(mark);
+    if (fixed) {
+      const ability = abilityOf(fixed[1]);
+      if (ability) increases[ability] += (option.metadata.abilityIncreases ?? []).reduce((sum, entry) => abilityOf(entry.ability) === ability ? sum + entry.amount : sum, 0);
+      continue;
+    }
+    const picked = /^choice\.(.+)\.(\w+)$/.exec(mark);
+    const ability = abilityOf(picked?.[2]);
+    const choice = picked ? option.choices.find(entry => entry.key === picked[1]) : undefined;
+    if (!ability || !picked || !choice) continue;
+    if (choice.kind === "ability") increases[ability] += choice.amount ?? 1;
+    else if (choice.kind === "weightedAbility") {
+      const ofChoice = marks.filter(entry => entry.startsWith(`choice.${picked[1]}.`));
+      const weights = choice.distributions.find(distribution => distribution.length === ofChoice.length) ?? [];
+      increases[ability] += weights[ofChoice.indexOf(mark)] ?? 1;
+    }
+  }
+}
+
 /**
  * The increases the build's origins and features applied, read from their `applied` marks and the
  * catalog options that gave them (`needed`). A fixed increase has its amount in the option; a split
@@ -122,27 +172,20 @@ export function heldIncreases(build: PcBuild, options: ReadonlyMap<number, PcCat
   for (const origin of origins) {
     if (!origin?.applied?.length || origin.catalogId === undefined) continue;
     needed.push(origin.catalogId);
-    const option = options.get(origin.catalogId);
-    if (!option) continue;
-    const marks = origin.applied;
-    for (const mark of marks) {
-      const fixed = /^fixed\.(\w+)$/.exec(mark);
-      if (fixed) {
-        const ability = abilityOf(fixed[1]);
-        if (ability) increases[ability] += (option.metadata.abilityIncreases ?? []).reduce((sum, entry) => abilityOf(entry.ability) === ability ? sum + entry.amount : sum, 0);
-        continue;
-      }
-      const picked = /^choice\.(.+)\.(\w+)$/.exec(mark);
-      const ability = abilityOf(picked?.[2]);
-      const choice = picked ? option.choices.find(entry => entry.key === picked[1]) : undefined;
-      if (!ability || !picked || !choice) continue;
-      if (choice.kind === "ability") increases[ability] += choice.amount ?? 1;
-      else if (choice.kind === "weightedAbility") {
-        const ofChoice = marks.filter(entry => entry.startsWith(`choice.${picked[1]}.`));
-        const weights = choice.distributions.find(distribution => distribution.length === ofChoice.length) ?? [];
-        increases[ability] += weights[ofChoice.indexOf(mark)] ?? 1;
-      }
-    }
+    addMarkedIncreases(increases, origin, options.get(origin.catalogId));
   }
   return { increases, needed: [...new Set(needed)] };
+}
+
+/**
+ * What the held background added to the scores: its custom increases and those its marks stand for. The tiles
+ * of its increases preview from the scores without them (N7), as Any ability replaces both.
+ */
+export function backgroundIncreases(build: PcBuild, options: ReadonlyMap<number, PcCatalogOptionDetail>): Scores {
+  const increases = { ...NO_INCREASES };
+  const background = build.background;
+  if (!background) return increases;
+  for (const { ability, amount } of background.custom?.abilities ?? []) increases[ability] += amount;
+  if (background.catalogId !== undefined) addMarkedIncreases(increases, background, options.get(background.catalogId));
+  return increases;
 }

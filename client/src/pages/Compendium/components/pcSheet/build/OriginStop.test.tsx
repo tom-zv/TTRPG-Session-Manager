@@ -31,8 +31,8 @@ const fresh = () => own(reprojectSheet(runeguardTamsin, {
   build: { ...runeguardTamsin.build, species: undefined, background: undefined, lineage: undefined, originScores: undefined },
 }));
 
-function renderOrigin(options: Partial<Parameters<typeof renderSheet>[1]> = {}, wrap = (adapter: PcCatalogAdapter) => adapter) {
-  const catalog = createFakeCatalog({ options: [...runeguardCatalog(), ...catalogOptions(), gnomeling] });
+function renderOrigin(options: Partial<Parameters<typeof renderSheet>[1]> = {}, wrap = (adapter: PcCatalogAdapter) => adapter, extra: PcCatalogOptionDetail[] = []) {
+  const catalog = createFakeCatalog({ options: [...runeguardCatalog(), ...catalogOptions(), gnomeling, ...extra] });
   const result = renderSheet(
     <PcCatalogAdapterContext.Provider value={wrap(catalog.adapter)}><OriginStop /></PcCatalogAdapterContext.Provider>,
     { sheet: fresh(), ...options },
@@ -290,9 +290,9 @@ test("answering the decision in focus from its workspace keeps that workspace; t
   const { stop } = renderOrigin({ sheet });
   // Languages is the first open decision, so its editor is in the workspace.
   const languages = decision(stop, "Languages");
-  await user.type(languages.getByPlaceholderText("Add language…"), "Dwarvish{Enter}");
-  expect(row(stop, "Languages").getByText("Dwarvish")).toBeVisible();
-  expect(decision(stop, "Languages").getByRole("button", { name: "Remove Dwarvish" })).toBeVisible();
+  await user.click(languages.getByRole("button", { name: /^Dwarvish/ }));
+  expect(row(stop, "Languages").getByText(/Dwarvish/)).toBeVisible();
+  expect(decision(stop, "Languages").getByRole("button", { name: /^Dwarvish/ })).toHaveAttribute("aria-pressed", "true");
   expect(stop.queryByRole("region", { name: "Ability scores" })).not.toBeInTheDocument();
 });
 
@@ -307,7 +307,8 @@ test("X27: a species that gives languages fills Languages before Confirm, and Co
     <PcCatalogAdapterContext.Provider value={catalog.adapter}><OriginStop /></PcCatalogAdapterContext.Provider>, { sheet },
   );
   const stop = within(screen.getByRole("form", { name: "Origin" }));
-  expect(row(stop, "Languages").getByText("Not chosen")).toBeVisible();
+  // Common is held under the 2024 rules; a species that gives its own languages asks no more (N11).
+  expect(stop.getByRole("button", { name: "Languages" })).toHaveAccessibleDescription("To choose Common · 0 of 2 to choose");
   await choose(user, stop, "Species", "Gnomeling");
   await waitFor(() => expect(row(stop, "Languages").getByText("Common, Gnomish")).toBeVisible());
   expect(stop.getByRole("button", { name: "Languages" })).toHaveAccessibleDescription("Done Common, Gnomish");
@@ -440,6 +441,32 @@ describe("Customize… on a Compendium background (O6)", () => {
     const keys = save.acquire?.find(request => request.optionId === CATALOG_IDS.acolyte)?.keys ?? [];
     expect(keys.some(key => key.includes(":abilityIncrease:"))).toBe(false);
     expect(keys).toContain(`${CATALOG_IDS.acolyte}:skill:insight`);
+  });
+
+  test("p4-U6: switching Any ability on keeps the increases already placed on the background's own row", async () => {
+    const user = userEvent.setup();
+    const { stop, recorder } = renderOrigin();
+    await chooseAcolyte(user, stop);
+    await customize(user, stop, "Any ability");
+    expect(stop.getByRole("button", { name: "Ability score increases" })).toHaveAccessibleDescription(/^Done Intelligence \+2, Wisdom \+1/);
+    await placeArray(user, stop, ARRAY);
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].build.background?.custom).toEqual({ abilities: [{ ability: "int", amount: 2 }, { ability: "wis", amount: 1 }] });
+  });
+
+  test("N7: the tiles of stored Any ability increases preview from the score without them", async () => {
+    const user = userEvent.setup();
+    const base = fresh();
+    const sheet = own(reprojectSheet(base, {
+      build: { ...base.build, background: { name: "Acolyte", book: "XPHB", catalogId: CATALOG_IDS.acolyte, custom: { abilities: [{ ability: "int", amount: 2 }, { ability: "dex", amount: 1 }] } } },
+      entity: { ...base.entity, abilityScores: { str: 10, dex: 14, con: 12, int: 17, wis: 10, cha: 8 } },
+    }));
+    const { stop } = renderOrigin({ sheet });
+    await focusOn(user, stop, "Ability score increases");
+    const increases = decision(stop, "Ability score increases");
+    expect(increases.getByRole("button", { name: "Intelligence, +2, score 15 becomes 17" })).toBeVisible();
+    expect(increases.getByRole("button", { name: "Dexterity, +1, score 13 becomes 14" })).toBeVisible();
   });
 
   test("an increase left unplaced with Any ability on keeps Confirm from saving and says why", async () => {
@@ -596,5 +623,200 @@ describe("a typed background's own parts (O7)", () => {
     await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
     expect(recorder.saves[0].build.background).toEqual({ name: "Lamplighter", custom: { skills: ["history"] } });
+  });
+});
+
+describe("Ability scores say when they are chosen (F2)", () => {
+  /** A character whose scores were never set: every score the default 10. */
+  const unset = () => own(reprojectSheet(fresh(), { entity: { ...fresh().entity, abilityScores: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 } } }));
+
+  test("N16, N5: scores never set start on the standard array with nothing placed; the row stays to choose, with no placeholder 10s, until all six are placed", async () => {
+    const user = userEvent.setup();
+    const { stop } = renderOrigin({ sheet: unset() });
+    const scoresRow = () => stop.getByRole("button", { name: "Ability scores" });
+    expect(scoresRow()).toHaveAccessibleDescription("To choose Not chosen");
+    await focusOn(user, stop, "Ability scores");
+    const scores = decision(stop, "Ability scores");
+    expect(scores.getByRole("button", { name: "Standard array" })).toHaveAttribute("aria-pressed", "true");
+    expect(scores.getByRole("combobox", { name: "Strength base" })).toHaveValue("");
+
+    await user.selectOptions(scores.getByRole("combobox", { name: "Strength base" }), "15");
+    await user.selectOptions(scores.getByRole("combobox", { name: "Dexterity base" }), "14");
+    expect(scoresRow()).toHaveAccessibleDescription("To choose 2 of 6 placed: place all six to confirm");
+    // It cannot be saved half placed, so the foot does not count it as left blank.
+    expect(stop.getByText(/left blank/)).toHaveTextContent("3 choices left blank: they stay open on this stop");
+
+    for (const [name, value] of [["Constitution", 13], ["Intelligence", 12], ["Wisdom", 10], ["Charisma", 8]] as const) {
+      await user.selectOptions(scores.getByRole("combobox", { name: `${name} base` }), String(value));
+    }
+    expect(scoresRow()).toHaveAccessibleDescription("Done STR 15 · DEX 14 · CON 13 · INT 12 · WIS 10 · CHA 8");
+  });
+
+  test("N5: point buy with points unspent stays open with the count, and is done once they are spent", async () => {
+    const user = userEvent.setup();
+    const { stop, recorder } = renderOrigin({ sheet: unset() });
+    await focusOn(user, stop, "Ability scores");
+    const scores = decision(stop, "Ability scores");
+    await user.click(scores.getByRole("button", { name: "Point buy" }));
+    expect(stop.getByRole("button", { name: "Ability scores" })).toHaveAccessibleDescription("To choose 27 points left");
+    for (const name of ["Strength", "Dexterity", "Constitution"]) await user.selectOptions(scores.getByRole("combobox", { name: `${name} base` }), "15");
+    expect(stop.getByRole("button", { name: "Ability scores" })).toHaveAccessibleDescription("Done STR 15 · DEX 15 · CON 15 · INT 8 · WIS 8 · CHA 8");
+    // Unspent points are the player's to leave: the scores save, and the row says what is left.
+    await user.selectOptions(scores.getByRole("combobox", { name: "Constitution base" }), "14");
+    expect(stop.getByRole("button", { name: "Ability scores" })).toHaveAccessibleDescription("To choose 2 points left");
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].build.originScores).toEqual({ method: "pointBuy", base: { str: 15, dex: 15, con: 14, int: 8, wis: 8, cha: 8 } });
+  });
+});
+
+describe("a Customize switch takes effect at once (F2)", () => {
+  const STREET_MUSICIAN = 86;
+  const streetMusician: PcCatalogOptionDetail = {
+    id: STREET_MUSICIAN, kind: "feat", name: "Street Musician", source: "IRONVALE", origin: "homebrew", edition: "2024", families: ["O"],
+    sections: [{ text: "You play for coin." }], metadata: {}, references: [],
+    choices: [{ kind: "proficiency", key: "instrument", label: "Street instrument", count: 1, values: [{ value: "lute", label: "Lute" }, { value: "flute", label: "Flute" }] }],
+  };
+  const busker: PcCatalogOptionDetail = {
+    id: 85, kind: "background", name: "Busker", source: "IRONVALE", origin: "homebrew", edition: "2024", sections: [{ text: "You sang in the square." }],
+    metadata: { proficiencies: [{ kind: "skill", value: "performance", label: "Performance" }] },
+    choices: [{
+      kind: "weightedAbility", key: "abilities", label: "Ability Scores",
+      values: [{ value: "dex", label: "Dexterity" }, { value: "wis", label: "Wisdom" }, { value: "cha", label: "Charisma" }], distributions: [[2, 1], [1, 1, 1]],
+    }],
+    references: [{ relation: "grant", option: { id: STREET_MUSICIAN, kind: "feat", name: "Street Musician", source: "IRONVALE", origin: "homebrew" } }],
+  };
+  const switchOn = async (user: User, stop: Stop, part: RegExp) => {
+    await focusOn(user, stop, "Background");
+    const panel = decision(stop, "Background");
+    if (!panel.queryByRole("switch", { name: part })) await user.click(panel.getByRole("button", { name: "Customize…" }));
+    await user.click(panel.getByRole("switch", { name: part }));
+  };
+
+  test("N8: Another feat and Other proficiencies take the standard feat, its rows and the skills out of the rows and the summary before they are answered; Confirm says the background's own stay", async () => {
+    const user = userEvent.setup();
+    const { stop, recorder } = renderOrigin({}, undefined, [busker, streetMusician]);
+    await choose(user, stop, "Background", "Busker");
+    expect(await stop.findByRole("listitem", { name: "Street instrument" })).toBeVisible();
+    await user.click(await stop.findByText(/^What your origin adds/));
+    expect(within(stop.getByRole("region", { name: "Features" })).getByText("Street Musician")).toBeVisible();
+    expect(within(stop.getByRole("region", { name: "Proficiencies" })).getByText("Performance")).toBeVisible();
+
+    await switchOn(user, stop, /Another feat/);
+    expect(stop.queryByRole("listitem", { name: "Street instrument" })).not.toBeInTheDocument();
+    expect(stop.queryByRole("region", { name: "Features" })).not.toBeInTheDocument();
+    await switchOn(user, stop, /Other proficiencies/);
+    expect(stop.queryByRole("region", { name: "Proficiencies" })).not.toBeInTheDocument();
+    expect(stop.getByText("Another feat and Other proficiencies are not complete, so they are not saved: the background's own stay.")).toBeVisible();
+
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    const [save] = recorder.saves;
+    expect(save.build.background?.custom).toBeUndefined();
+    expect(save.acquire?.find(request => request.optionId === 85)?.keys).toEqual(expect.arrayContaining(["85:skill:performance", `85:feature:${STREET_MUSICIAN}`]));
+  });
+
+  test("p4-U6: Any ability takes the place of the background's own increases row", async () => {
+    const user = userEvent.setup();
+    const { stop } = renderOrigin({}, undefined, [busker, streetMusician]);
+    await choose(user, stop, "Background", "Busker");
+    // The increases come before the granted feat's row, and stay there once they are custom.
+    const increasesFirst = async () => {
+      const increases = await stop.findByRole("listitem", { name: "Ability score increases" });
+      return Boolean(increases.compareDocumentPosition(stop.getByRole("listitem", { name: "Street instrument" })) & Node.DOCUMENT_POSITION_FOLLOWING);
+    };
+    expect(await increasesFirst()).toBe(true);
+    await switchOn(user, stop, /Any ability/);
+    expect(await increasesFirst()).toBe(true);
+  });
+
+  test("N9: a species' skill chooser marks the background's skill as held and does not let it be picked", async () => {
+    const user = userEvent.setup();
+    const keenfolk: PcCatalogOptionDetail = {
+      id: 87, kind: "species", name: "Keenfolk", source: "IRONVALE", origin: "homebrew", edition: "2024", sections: [{ text: "Sharp of ear." }],
+      metadata: { sizes: ["Medium"], speeds: { walk: 30 } }, references: [],
+      choices: [{ kind: "skill", key: "skill", label: "Keen sense", count: 1, values: ["perception", "performance", "survival"].map(value => ({ value, label: value[0].toUpperCase() + value.slice(1) })) }],
+    };
+    const { stop } = renderOrigin({}, undefined, [busker, streetMusician, keenfolk]);
+    await choose(user, stop, "Background", "Busker");
+    await choose(user, stop, "Species", "Keenfolk");
+    await focusOn(user, stop, "Keen sense");
+    const chooser = decision(stop, "Keen sense");
+    expect(chooser.getByRole("button", { name: /^Performance.*Already proficient/ })).toBeDisabled();
+    await user.click(chooser.getByRole("button", { name: /^Perception/ }));
+    expect(chooser.getByRole("button", { name: /^Perception/ })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  test("R8: a custom tool offers the Compendium's tool items, not the rules' list", async () => {
+    const user = userEvent.setup();
+    const tools = (adapter: PcCatalogAdapter): PcCatalogAdapter => ({
+      ...adapter, useToolItems: () => ({ data: [{ name: "Glassblower's Tools", source: "XPHB" }, { name: "Lyre", source: "XPHB" }], status: "ready", retry: () => {} }),
+    });
+    const { stop } = renderOrigin({ providers: { user: { id: 1, username: "gm", isGm: true, createdAt: "", lastLogin: "" } } }, tools);
+    await user.click(row(stop, "Background").getByRole("button", { name: "Choose…" }));
+    const picker = within(await screen.findByRole("dialog", { name: "Choose background" }));
+    await user.type(picker.getByRole("combobox", { name: "Search options" }), "Lamplighter");
+    await user.click(within(picker.getByRole("region", { name: "Custom" })).getByRole("button", { name: "Custom: “Lamplighter”" }));
+    await focusOn(user, stop, "Tool proficiency");
+    const chooser = decision(stop, "Tool proficiency");
+    expect(chooser.getByRole("button", { name: /^Glassblower's Tools/ })).toBeVisible();
+    expect(chooser.queryByRole("button", { name: /^Smith's Tools/ })).not.toBeInTheDocument();
+  });
+});
+
+describe("Languages and species follow the rules (F2)", () => {
+  const speechless = () => own(reprojectSheet(fresh(), { build: { ...fresh().build, training: { ...fresh().build.training, languages: [] } } }));
+
+  test("N11: Common is held and two standard languages are chosen, a typed name last; the list saves with Common", async () => {
+    const user = userEvent.setup();
+    const { stop, recorder } = renderOrigin({ sheet: speechless() });
+    await choose(user, stop, "Background", "Acolyte");
+    const languagesRow = () => stop.getByRole("button", { name: "Languages" });
+    expect(languagesRow()).toHaveAccessibleDescription("To choose Common · 0 of 2 to choose");
+    await focusOn(user, stop, "Languages");
+    const languages = decision(stop, "Languages");
+    expect(languages.getByRole("button", { name: /^Common.*Known/ })).toBeDisabled();
+    await user.click(languages.getByRole("button", { name: /^Elvish/ }));
+    expect(languagesRow()).toHaveAccessibleDescription("To choose Common, Elvish · 1 of 2 to choose");
+    await user.type(languages.getByRole("textbox", { name: "Not listed" }), "Sylvan");
+    await user.click(languages.getByRole("button", { name: "Add" }));
+    expect(languagesRow()).toHaveAccessibleDescription("Done Common, Elvish, Sylvan");
+    // Two are chosen: a third standard one waits until one is let go.
+    expect(languages.getByRole("button", { name: /^Dwarvish/ })).toBeDisabled();
+
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].build.training.languages).toEqual(["Common", "Elvish", "Sylvan"]);
+  });
+
+  test("N18: a species without lineages asks none, and one with two sizes starts on Medium", async () => {
+    const user = userEvent.setup();
+    const { stop, recorder } = renderOrigin();
+    await choose(user, stop, "Species", "Gnomeling");
+    expect(stop.getByRole("button", { name: "Species" })).toHaveAccessibleDescription("Done Gnomeling · Medium");
+    await focusOn(user, stop, "Species");
+    expect(decision(stop, "Species").queryByRole("group", { name: "Lineage" })).not.toBeInTheDocument();
+    expect(decision(stop, "Species").getByRole("radio", { name: "Medium" })).toBeChecked();
+    await placeArray(user, stop, ARRAY);
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].entity?.size).toBe("medium");
+  });
+
+  test("N18: a species with lineages offers them; one without a usual size stays open until its size is chosen", async () => {
+    const user = userEvent.setup();
+    const sprite: PcCatalogOptionDetail = { ...gnomeling, id: 88, name: "Sprite", metadata: { ...gnomeling.metadata, sizes: ["Tiny", "Small"] } };
+    const glade: PcCatalogOptionDetail = {
+      id: 89, kind: "lineage", name: "Glade Sprite", source: "IRONVALE", origin: "homebrew", sections: [{ text: "Of the glades." }], metadata: {}, choices: [], references: [],
+      parent: { id: 88, kind: "species", name: "Sprite", source: "IRONVALE", origin: "homebrew" },
+    };
+    const { stop } = renderOrigin({}, undefined, [sprite, glade]);
+    await choose(user, stop, "Species", "Sprite");
+    expect(stop.getByRole("button", { name: "Species" })).toHaveAccessibleDescription("To choose Sprite · Choose a size");
+    await focusOn(user, stop, "Species");
+    const panel = decision(stop, "Species");
+    expect(panel.getByRole("group", { name: "Lineage" })).toBeVisible();
+    await user.click(panel.getByRole("radio", { name: "Tiny" }));
+    expect(stop.getByRole("button", { name: "Species" })).toHaveAccessibleDescription("Done Sprite · Tiny");
   });
 });
