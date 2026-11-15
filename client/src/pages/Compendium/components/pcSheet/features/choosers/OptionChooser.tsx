@@ -56,7 +56,8 @@ export function OptionChooser({ definition, picks, onChange, disabled = false, f
   };
   const total = page.data?.total ?? 0;
   // The query pages on the server; the save predicate decides what is offered, and pressed chips narrow it (p4b-R6).
-  const matches = (page.data?.rows ?? []).filter(row => fitsFamilyChoice(definition, row)
+  // One hidden from players (a GM's search lists those) is not offered: the save takes only what players can see (P5-U6).
+  const matches = (page.data?.rows ?? []).filter(row => !row.placement?.hidden && fitsFamilyChoice(definition, row)
     && (family.size === 0 || (row.families ?? []).some(entry => family.has(entry)))
     && (source.size === 0 || source.has(row.source)));
   const grouped = new Map(matches.map(row => [row.id, row.families?.find(entry => families.includes(entry)) ?? row.families?.[0] ?? "Other"]));

@@ -15,7 +15,7 @@ import { DependantsError } from "../../provenance/DeleteRecordDialog.js";
 import { CATALOG_IDS, catalogOptions, createFakeCatalog, type FakeCatalogOptions } from "../testSupport/catalogFixtures.js";
 import { nerisVoss } from "../testSupport/fixtures.js";
 import { renderSheet, saveLocally } from "../testSupport/renderSheet.js";
-import { OptionLibrary, type OptionLibraryProps } from "./OptionLibrary.js";
+import { OptionLibrary, OptionPreview, type OptionLibraryProps } from "./OptionLibrary.js";
 
 beforeEach(() => {
   installMatchMedia(1280);
@@ -823,4 +823,18 @@ describe("Provenance", () => {
     expect(duplicate).toHaveBeenCalledWith(CATALOG_IDS.cinderWard, {});
     expect(await screen.findByRole("article", { name: "Cinder Ward (copy)" })).toBeVisible();
   });
+});
+
+test("a feature a class lists at several levels is listed at each, each its own entry (P5-console, progression-137)", () => {
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  const asi = { id: 137, kind: "classFeature" as const, name: "Ability Score Improvement", source: "XPHB", origin: "imported" as const };
+  const bard: PcCatalogOptionDetail = {
+    id: 136, kind: "class", name: "Bard", source: "XPHB", origin: "imported", sections: [], choices: [], metadata: {},
+    references: [4, 8, 12, 16].map(level => ({ relation: "progression" as const, option: asi, level })),
+  };
+  renderWithProviders(<OptionPreview detail={bard} />);
+  const references = within(screen.getByRole("region", { name: "References" }));
+  expect(references.getAllByRole("listitem").map(item => item.textContent)).toEqual([4, 8, 12, 16].map(level => `Ability Score ImprovementLevel ${level}`));
+  expect(errors.mock.calls.flat().join(" ")).not.toMatch(/same key/);
+  errors.mockRestore();
 });

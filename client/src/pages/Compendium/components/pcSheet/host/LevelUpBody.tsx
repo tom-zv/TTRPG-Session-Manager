@@ -26,6 +26,7 @@ import { asiFeatId, asiFeatOf, choiceNoted, heldItems, heldOrigin, originChoices
 import { liveNotes, outsideFeatureId, withNotes } from "../build/marks.js";
 import { BuildLayoutContext, StopShell, useDecisionFocus, useStopEffects, type StopDecision } from "../build/BuildShell.js";
 import { choiceDecisions, describeAnswer } from "../build/choiceDecisions.js";
+import { StartingClassContext } from "../build/LooseEnds.js";
 import { StopSummary, summaryGroups } from "../build/StopSummary.js";
 import {
   ClassSpellsAskedContext, ClassSpellsPanel, classSpellAsk, classSpellsAnswer, NO_CLASS_SPELLS, prepareClassSpells, setUnprepared, spellsToPrepare,
@@ -808,8 +809,12 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
     setRefused(current => ({ ...current, lines: Object.fromEntries(Object.entries(current.lines).filter(([key]) => key !== lineId)) }));
   };
 
+  // Before Level 1 is confirmed, the loose ends name the starting gear of the class taken here too (P5-U10).
+  const startingClass = firstLevel && state.newClass?.origin.catalogId !== undefined
+    ? { name: state.newClass.origin.name, catalogId: state.newClass.origin.catalogId } : undefined;
   return (
     <ClassSpellsAskedContext.Provider value={spellAsk?.classId}>
+    <StartingClassContext.Provider value={startingClass}>
     <StopShell
       label={`Level ${newLevel}`}
       heading={`Level ${newLevel}`}
@@ -859,6 +864,7 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
     >
       {!inPlace && chooser}
     </StopShell>
+    </StartingClassContext.Provider>
     </ClassSpellsAskedContext.Provider>
   );
 }

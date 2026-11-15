@@ -19,7 +19,7 @@ const entertainer: PcCatalogOptionDetail = {
 };
 
 describe("loose ends: starting gear", () => {
-  test("a background's packages list its items and the gear that names no item, one line per package", async () => {
+  test("a background's packages list its items, counted in the plural, and the gear that names no item, one line per package (P5-U10)", async () => {
     const sheet = reprojectSheet(emptyCaster, {
       inventory: [], build: { ...emptyCaster.build, background: { name: "Entertainer", catalogId: ENTERTAINER, catalogRevision: 1 } },
     });
@@ -28,7 +28,23 @@ describe("loose ends: starting gear", () => {
       { sheet },
     );
     const looseEnds = within(await screen.findByRole("region", { name: "Loose ends" }));
-    expect(looseEnds.getByText("A: Musical instrument, 2 costume, mirror, Traveler's Clothes, 11 GP")).toBeInTheDocument();
+    expect(looseEnds.getByText("A: Musical instrument, 2 Costumes, Mirror, Traveler's Clothes, 11 GP")).toBeInTheDocument();
     expect(looseEnds.getByText("B: 50 GP")).toBeInTheDocument();
+  });
+
+  test("a counted item takes -ves only where its word does, so a knife is not \"Knifes\" and a handkerchief is not \"Handkerchieves\" (P5c-R2)", async () => {
+    const packed: PcCatalogOptionDetail = { ...entertainer, metadata: { equipmentSuggestions: [
+      { name: "knife", source: "xphb", quantity: 2, group: "A" }, { name: "handkerchief", source: "xphb", quantity: 3, group: "A" },
+      { name: "torch", source: "xphb", quantity: 10, group: "A" }, { name: "flask of oil", source: "xphb", quantity: 2, group: "A" },
+    ] } };
+    const sheet = reprojectSheet(emptyCaster, {
+      inventory: [], build: { ...emptyCaster.build, background: { name: "Entertainer", catalogId: ENTERTAINER, catalogRevision: 1 } },
+    });
+    renderSheet(
+      <PcCatalogAdapterContext.Provider value={createFakeCatalog({ options: [packed] }).adapter}><LooseEnds /></PcCatalogAdapterContext.Provider>,
+      { sheet },
+    );
+    const looseEnds = within(await screen.findByRole("region", { name: "Loose ends" }));
+    expect(looseEnds.getByText("A: 2 Knives, 3 Handkerchiefs, 10 Torches, 2 Flasks of oil")).toBeInTheDocument();
   });
 });

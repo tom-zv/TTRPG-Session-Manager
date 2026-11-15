@@ -2,12 +2,12 @@ import { useState } from "react";
 import { screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, test } from "vitest";
-import type { PcCatalogChoice } from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild } from "shared/DTO/pcSheets/types.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { usePcSheetAdapter } from "../adapter.js";
 import { PcCatalogAdapterContext, usePcCatalogAdapter } from "../catalogAdapter.js";
-import { changedAcquisitions, NO_ANSWERS } from "../features/acquireDraft.js";
+import { changedAcquisitions, NO_ANSWERS, previewAcquire, type AcquireAnswers } from "../features/acquireDraft.js";
 import { useAcquirePreview } from "../features/useAcquirePreview.js";
 import { RUNE_IDS, runeguardCatalog } from "../testSupport/acquireFixtures.js";
 import { createFakeCatalog } from "../testSupport/catalogFixtures.js";
@@ -87,6 +87,61 @@ test("each choice is one decision whose row says the answer in words and whose p
   expect(screen.getByRole("button", { name: "Ability score increases" })).toHaveAccessibleDescription(/Strength \+2, Wisdom \+1/);
 });
 
+// Skill Expert as the 5etools import gives it (XPHB): a skill pick, an Expertise pick and an increase.
+const SKILLS = ["arcana", "athletics", "history", "insight"].map(value => ({ value, label: value[0].toUpperCase() + value.slice(1) }));
+const skillExpert: PcCatalogOptionDetail = {
+  id: 90, kind: "feat", name: "Skill Expert", source: "XPHB", origin: "imported", sections: [{ text: "Skill Expert rules." }], metadata: {}, references: [],
+  choices: [
+    { key: "skill-1", label: "Choose skill proficiencies", kind: "skill", count: 1, values: SKILLS },
+    { key: "expertise-1", label: "Choose skills for Expertise", kind: "expertise", count: 1, values: SKILLS },
+  ],
+};
+const expertBuild: PcBuild = { ...emptyCaster.build, skills: { arcana: { rank: "proficient" } } };
+const picked: AcquireAnswers = {
+  ticks: {},
+  choices: { "90": { "skill-1": { picks: [{ key: "athletics", label: "Athletics" }], dirty: true }, "expertise-1": { picks: [{ key: "athletics", label: "Athletics" }], dirty: true } } },
+};
+const proficiencyLine = previewAcquire({ build: expertBuild, entity: emptyCaster.entity }, [{ optionId: 90 }], picked, { options: new Map([[90, skillExpert]]), failed: new Set() })
+  .nodes[0].lines.find(view => view.line.apply?.kind === "skill" && !view.line.apply.rank)?.id ?? "";
+
+/** The feat's rows, with the tick of its own proficiency line as a stop's summary gives it. */
+function ExpertStop() {
+  const { sheet } = usePcSheetAdapter();
+  const catalog = usePcCatalogAdapter();
+  const [answers, setAnswers] = useState<AcquireAnswers>({ ...picked, ticks: { [proficiencyLine]: true } });
+  const focus = useDecisionFocus();
+  const { preview } = useAcquirePreview(catalog, { build: expertBuild, entity: sheet.entity }, [{ optionId: 90 }], answers);
+  return (
+    <>
+      <label>
+        <input type="checkbox" checked={answers.ticks[proficiencyLine] ?? false}
+          onChange={event => setAnswers({ ...answers, ticks: { ...answers.ticks, [proficiencyLine]: event.target.checked } })} />
+        Athletics proficiency
+      </label>
+      <StopShell label="Level 4" heading="Level 4" decisions={choiceDecisions({ preview, answers, onAnswers: setAnswers })} focus={focus} actions={null} onSubmit={() => {}} />
+    </>
+  );
+}
+
+test("an Expertise pick whose proficiency is unticked reopens its row and keeps the pick; ticking it again closes the row (P5-U2)", async () => {
+  const user = userEvent.setup();
+  const catalog = createFakeCatalog({ options: [skillExpert] });
+  renderSheet(<PcCatalogAdapterContext.Provider value={catalog.adapter}><ExpertStop /></PcCatalogAdapterContext.Provider>, { sheet: emptyCaster });
+  const row = await screen.findByRole("button", { name: "Choose skills for Expertise" });
+  expect(row).toHaveAccessibleDescription(/Athletics/);
+  expect(row).toHaveAccessibleDescription(/Done/);
+
+  await user.click(screen.getByRole("checkbox", { name: "Athletics proficiency" }));
+  expect(row).toHaveAccessibleDescription(/To choose/);
+  expect(row).toHaveAccessibleDescription(/Athletics · Check this choice/);
+  await user.click(row);
+  expect(within(screen.getByRole("region", { name: "Choose skills for Expertise" })).getByRole("alert")).toHaveTextContent(/tick it again/i);
+
+  await user.click(screen.getByRole("checkbox", { name: "Athletics proficiency" }));
+  expect(row).toHaveAccessibleDescription(/Done/);
+  expect(row).not.toHaveAccessibleDescription(/Check this choice/);
+});
+
 test("the stop's summary is a closed disclosure under the rows, each line once, with no inputs", async () => {
   const user = userEvent.setup();
   renderStop();
@@ -123,6 +178,16 @@ describe("choiceRowLabel", () => {
     expect(choiceRowLabel({ ...tools("tool-1-anyFooBar", 1), label: "Choose tool proficiencies" }, "X")).toBe("X · Foo bar");
     expect(choiceRowLabel({ ...tools("tool-1-anyGamingSet", 1), label: "Pick a game" }, "Soldier")).toBe("Pick a game");
     expect(choiceRowLabel({ ...spells([1], 1), label: "Ward effect" }, "Rune")).toBe("Ward effect");
+  });
+
+  test("a lineage, feat or feature choice and a typed proficiency name their source too (P5-U7, P5-U11)", () => {
+    expect(choiceRowLabel({ kind: "lineage", key: "lineage", label: "Choose a lineage", count: 1, options: [] }, "Elf")).toBe("Elf · Lineage");
+    expect(choiceRowLabel({ kind: "feat", key: "feats-1", label: "Choose feats", count: 1, filter: { families: ["O"] } }, "Human")).toBe("Human · Feat");
+    expect(choiceRowLabel({ kind: "catalog", key: "options-3", label: "Choose features", count: 2, options: [] }, "Path")).toBe("Path · Features (2)");
+    // The Monk's light martial weapons, as the importer keeps them (`starting-weapon-1-all`, label "All").
+    expect(choiceRowLabel({ kind: "manual", key: "starting-weapon-1-all", label: "All", text: "Choose all (weapon)." }, "Monk")).toBe("Monk · Weapon proficiencies");
+    expect(choiceRowLabel({ kind: "manual", key: "feats-1-any", label: "Choose feats", text: "Choose feats using the option's rules." }, "Custom Lineage")).toBe("Choose feats");
+    expect(choiceRowLabel({ kind: "feat", key: "gift", label: "Species feat", count: 1, filter: { families: ["O"] } }, "Elf")).toBe("Species feat");
   });
 });
 

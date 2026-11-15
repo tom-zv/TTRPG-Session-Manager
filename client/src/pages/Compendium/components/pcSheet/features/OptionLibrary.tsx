@@ -192,7 +192,8 @@ export function OptionPreview({ detail, fixedKind, onOpenReference }: {
           <h5 className={styles.subheading}>See also</h5>
           <ul className={previewStyles.references}>
             {references.map(reference => (
-              <li key={`${reference.relation}-${reference.option.id}`} className={previewStyles.reference}>
+              // A class lists one feature at several levels (the 2024 Bard's Ability Score Improvement at 4, 8, 12 and 16).
+              <li key={`${reference.relation}-${reference.option.id}-${reference.level ?? ""}`} className={previewStyles.reference}>
                 {onOpenReference ? (
                   <button type="button" className={previewStyles.referenceButton} onClick={() => onOpenReference(reference.option)}>
                     {reference.option.name}

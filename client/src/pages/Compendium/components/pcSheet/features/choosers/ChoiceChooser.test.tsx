@@ -298,6 +298,16 @@ describe("the feat chooser", () => {
     expect(screen.getAllByRole("checkbox").map(box => box.getAttribute("aria-label"))).toEqual(["Agonizing Blast", "Archery"]);
   });
 
+  test("a GM is not offered a feat hidden from players, which a character's save would refuse (P5-U6)", async () => {
+    const feat = (id: number, name: string, hidden: boolean) => catalogOption({
+      id, kind: "feat", name, source: "homebrew", origin: "homebrew", families: ["O"], sections: [{ text: name }], placement: { campaignId: 1, hidden },
+    });
+    renderChooser({ kind: "feat", key: "feat", label: "Choose a feat", count: 1, filter: { families: ["O"] } },
+      { catalog: { gm: true, options: [feat(961, "Open Gift", false), feat(962, "Sealed Gift", true)] } });
+    expect(await screen.findByRole("checkbox", { name: "Open Gift" })).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: "Sealed Gift" })).not.toBeInTheDocument();
+  });
+
   test("the row's Choose and Remove button inside the open row answers the choice", async () => {
     const user = userEvent.setup();
     const { saved } = renderChooser({ kind: "feat", key: "feat", label: "Choose a feat", count: 1, filter: { families: ["O"] } });

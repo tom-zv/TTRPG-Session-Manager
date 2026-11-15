@@ -40,8 +40,30 @@ const POOL_NOUNS: Record<string, { one: string; many: string }> = {
   anyStandard: { one: "Standard language", many: "Standard languages" },
 };
 
+/** The nouns of the import's other stock choices, by kind and label. */
+const STOCK_NOUNS: Partial<Record<PcCatalogChoice["kind"], { label: string; one: string; many: string }>> = {
+  lineage: { label: "Choose a lineage", one: "Lineage", many: "Lineages" },
+  variant: { label: "Choose a variant", one: "Variant", many: "Variants" },
+  feat: { label: "Choose feats", one: "Feat", many: "Feats" },
+  catalog: { label: "Choose features", one: "Feature", many: "Features" },
+};
+
+/**
+ * A proficiency choice the importer could not structure keeps the upstream word as its label ("All" for the
+ * Monk's light martial weapons, pc-catalog-converter `${phase}-${kind}-${n}-${value}`): the kind it is of.
+ */
+function typedProficiencyKind(choice: PcCatalogChoice): string | undefined {
+  if (choice.kind !== "manual" || /^Choose\b/.test(choice.label)) return undefined;
+  const kind = /(?:^|-)(weapon|armor|tool|language|skill|save)-\d+-[^-]+$/.exec(choice.key)?.[1];
+  return kind === "save" ? "saving throw" : kind;
+}
+
 /** What the choice picks, in words ("Cantrips", "Level 1 spell", "Musical instruments"), before the count. */
 function pickedNoun(choice: PcCatalogChoice): { one: string; many: string } {
+  const typed = typedProficiencyKind(choice);
+  if (typed) return { one: `${capital(typed)} proficiencies`, many: `${capital(typed)} proficiencies` };
+  const stock = STOCK_NOUNS[choice.kind];
+  if (stock) return stock;
   if (choice.kind === "spell") {
     const levels = choice.filter.levels ?? [];
     if (levels.length === 1) return levels[0] === 0 ? { one: "Cantrip", many: "Cantrips" } : { one: `Level ${levels[0]} spell`, many: `Level ${levels[0]} spells` };
@@ -61,14 +83,18 @@ function pickedNoun(choice: PcCatalogChoice): { one: string; many: string } {
   return { one: choice.label, many: choice.label };
 }
 
-/** The import's stock labels ("Choose spells", "Choose tool proficiencies") say nothing of what or from where. */
-const isStockLabel = (choice: PcCatalogChoice) => choice.label === "Choose spells" || /^Choose \w+ proficiencies$/.test(choice.label);
+/**
+ * The import's stock labels ("Choose spells", "Choose tool proficiencies", "Choose a lineage", "Choose feats", a typed
+ * proficiency's bare "All") say nothing of what or from where.
+ */
+const isStockLabel = (choice: PcCatalogChoice) => typedProficiencyKind(choice) !== undefined || STOCK_NOUNS[choice.kind]?.label === choice.label
+  || ((choice.kind === "spell" || choice.kind === "proficiency" || choice.kind === "skill") && (choice.label === "Choose spells" || /^Choose \w+ proficiencies$/.test(choice.label)));
 
 /** A row's label: where the choice comes from and what it picks. One rule for every stop's rows; an authored label stays. */
 export function choiceRowLabel(choice: PcCatalogChoice, source: string): string {
-  if ((choice.kind !== "spell" && choice.kind !== "proficiency" && choice.kind !== "skill") || !isStockLabel(choice)) return choice.label;
+  if (!isStockLabel(choice)) return choice.label;
   const noun = pickedNoun(choice);
-  const count = choice.count;
+  const count = "count" in choice ? choice.count : 1;
   return `${source} · ${count > 1 ? `${noun.many} (${count})` : noun.one}`;
 }
 
@@ -123,20 +149,23 @@ export function choiceDecisions({ preview, answers, onAnswers, keep = (_choice, 
     const draw = (choices: PcCatalogChoice[], earlier: boolean) => choices.filter(choice => keep(choice, node, earlier)).map((choice): StopDecision => {
       const draft = node.drafts[choice.key];
       const answer = describeAnswer(choice, draft);
+      // A pick that cannot be taken as it stands (an Expertise skill whose proficiency is unticked) keeps the row open:
+      // the pick stays, so ticking the proficiency again restores it (P5-U2).
+      const error = node.errors[choice.key];
       const label = choiceRowLabel(choice, node.option.name);
       const has = heldByBuild(preview.build, draft?.picks ?? []);
       return {
         key: `${node.id}:${choice.key}`,
         label,
         ...(label === choice.label ? { note: node.option.name } : {}),
-        answer: answer.text,
-        state: answer.done ? "done" : "open",
+        answer: error && answer.text !== "Not chosen" ? `${answer.text} · Check this choice` : answer.text,
+        state: answer.done && !error ? "done" : "open",
         workspace: (
           <ChoiceChooser
             definition={choice}
             draft={draft ?? { picks: [] }}
             onChange={next => onAnswers({ ...answers, choices: { ...answers.choices, [node.id]: { ...node.drafts, [choice.key]: next } } })}
-            error={node.errors[choice.key]}
+            error={error}
             scores={scores}
             anyAbility={anyAbility?.(choice, node)}
             heldSpells={[...heldSpells ?? [], ...has.spells]}

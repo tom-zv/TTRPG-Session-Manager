@@ -26,7 +26,7 @@ import { blankHint } from "./blankHint.js";
 import { COMMON, LanguagesChooser, languagesAnswer, STANDARD_PICKS } from "./LanguagesChooser.js";
 import { BuildLayoutContext, StopShell, useDecisionFocus, useStopEffects, type DecisionState, type StopDecision } from "./BuildShell.js";
 import type { AnsweredChoice, OpenDecision } from "./buildStatus.js";
-import { choiceDecisions } from "./choiceDecisions.js";
+import { choiceDecisions, choiceRowLabel } from "./choiceDecisions.js";
 import { hasCustomPart, outsideFeatureId, withCustomParts, withNotes, withStandardAnswers } from "./marks.js";
 import { ScoresDecision } from "./ScoresDecision.js";
 import { backgroundIncreases, finalScores, heldIncreases, placedScores, readScores, scoreModifier, scoresIssue, scoresProgress, type Scores, type ScoresDraft } from "./scores.js";
@@ -134,14 +134,21 @@ export function OriginStop({ blocked, open = [], answered = [], onPendingChange,
   const newSpecies = previous.species ? undefined : state.species;
   const background = previous.background ?? newBackground;
   const species = previous.species ?? newSpecies;
-  const newLineage = previous.lineage || !species ? undefined : state.lineage;
   const typedBackground = isTyped(background);
 
   const heldIds = heldIncreases(previous, new Map()).needed;
   const details = (catalog?.useDetails ?? noDetails)([...new Set([
-    ...heldIds, ...(newSpecies?.catalogId !== undefined ? [newSpecies.catalogId] : []), ...(background?.catalogId !== undefined ? [background.catalogId] : []),
+    ...heldIds, ...(species?.catalogId !== undefined ? [species.catalogId] : []), ...(background?.catalogId !== undefined ? [background.catalogId] : []),
   ])]);
   const backgroundOption = background?.catalogId === undefined ? undefined : details.options.get(background.catalogId);
+  // A species whose lineage is one of its choices (the 2024 Elf, Gnome, Tiefling) asks it once, as that choice's row: the
+  // lineage picked there is the build's lineage, and its own choices follow it (P5-U5).
+  const lineageChoice = (species?.catalogId === undefined ? undefined : details.options.get(species.catalogId))?.choices.find(choice => choice.kind === "lineage");
+  const lineagePick = lineageChoice && species?.catalogId !== undefined
+    ? state.answers.choices[String(species.catalogId)]?.[lineageChoice.key]?.picks[0]?.label : undefined;
+  // A held species whose lineage was named before its choice was answered takes the name of the lineage picked here.
+  const newLineage = !species ? undefined : lineageChoice ? (lineagePick !== previous.lineage ? lineagePick : undefined)
+    : previous.lineage ? undefined : state.lineage;
   const current = sheet.entity.abilityScores;
   const stored = previous.originScores;
   // Without stored origin scores, the base is worked out from the applied increases: it waits for their details.
@@ -449,8 +456,10 @@ export function OriginStop({ blocked, open = [], answered = [], onPendingChange,
     if (!owner || (kind === "background" && entry.choice && pcReplacedByCustom(entry.choice, drafted))) return [];
     if (kind === "feature" && !previous.features.some(feature => feature.id === entry.featureId)) return [];
     const shown = entry.values.join(", ") || "Answered";
+    // Named by the rule the open rows follow ("Elf · Lineage"), so a choice reads the same open and answered.
+    const label = entry.choice?.kind === "weightedAbility" ? "Ability score increases" : entry.choice ? choiceRowLabel(entry.choice, entry.source) : entry.label;
     return [{
-      key: entry.key, label: entry.choice?.kind === "weightedAbility" ? "Ability score increases" : entry.label, note: entry.source, state: "done", answer: shown,
+      key: entry.key, label, ...(label === entry.label ? { note: entry.source } : {}), state: "done", answer: shown,
       workspace: <p className={styles.muted}>{`${entry.label}: ${shown}, chosen with ${entry.source}.`}</p>,
     }];
   });
@@ -473,9 +482,9 @@ export function OriginStop({ blocked, open = [], answered = [], onPendingChange,
     catalog && <Button size="sm" variant="secondary" onClick={() => openPicker(kind)}>{label}</Button>;
   const stateOf = (answered: boolean): DecisionState => answered ? "done" : "open";
 
-  const lineageShown = previous.lineage || newLineage;
+  const lineageShown = lineageChoice ? undefined : previous.lineage || newLineage;
   // Lineage is asked only of a species the Compendium has lineages for (N18); a typed species may name one.
-  const lineages = catalog?.useSearch({ kind: "lineage", parentId: species?.catalogId, limit: 1 }, { enabled: species?.catalogId !== undefined && !previous.lineage });
+  const lineages = catalog?.useSearch({ kind: "lineage", parentId: species?.catalogId, limit: 1 }, { enabled: species?.catalogId !== undefined && !previous.lineage && !lineageChoice });
   const hasLineages = (lineages?.data?.total ?? 0) > 0;
   const sizeOpen = newSpecies !== undefined && sizes.length > 1 && size === undefined;
   // Scores are answered once chosen in full (N5): a partly placed array or unspent points stay open, with what is left.
@@ -550,6 +559,17 @@ export function OriginStop({ blocked, open = [], answered = [], onPendingChange,
     return out;
   };
 
+  /** The rows of what the lineage picked gives (its spellcasting ability, cantrip, skill) right after the lineage's own row (P5-U5). */
+  const withLineageRows = (rows: StopDecision[]): StopDecision[] => {
+    if (!lineageChoice || speciesId === undefined) return rows;
+    const at = rows.findIndex(entry => entry.key === `${speciesId}:${lineageChoice.key}`);
+    const prefix = `${speciesId}>${speciesId}:feature:choice.${lineageChoice.key}.`;
+    const own = rows.filter(entry => entry.key.startsWith(prefix));
+    if (at < 0 || own.length === 0) return rows;
+    const rest = rows.filter(entry => !own.includes(entry));
+    return [...rest.slice(0, at + 1), ...own, ...rest.slice(at + 1)];
+  };
+
   /** A switch turned on: Any ability starts from the increases already placed (p4-U6). */
   const switchCustom = (next: CustomDraft) => {
     const kept = next.abilities && !customDraft.abilities && !next.abilities.weighted?.length
@@ -557,6 +577,8 @@ export function OriginStop({ blocked, open = [], answered = [], onPendingChange,
     update({ custom: kept ? { ...next, abilities: kept } : next });
   };
 
+  const customizable = background !== undefined && !typedBackground && partsOf(backgroundOption).length > 0;
+  const lineageGroup = species !== undefined && !lineageChoice && Boolean(previous.lineage || newLineage || species.catalogId === undefined || hasLineages);
   const decisions: StopDecision[] = [{
     key: "background",
     label: "Background",
@@ -568,12 +590,13 @@ export function OriginStop({ blocked, open = [], answered = [], onPendingChange,
         <Button size="sm" variant="ghost" onClick={() => update({ background: undefined, custom: undefined })}>Clear</Button>
       </>
     ) : choose("background", "Choose…"),
-    workspace: (
+    // A confirmed background with nothing to customize has no panel: its row says it all (P5-U13).
+    workspace: previous.background && !customizable && picker !== "background" ? undefined : (
       <>
         {inWorkspace("background")}
         {picker !== "background" && !background && <p className={styles.muted}>Choose a background; left blank, it stays open.</p>}
         {picker !== "background" && typedBackground && <p className={styles.muted}>A background of your own: its increases, feat and proficiencies are the rows below.</p>}
-        {background && !typedBackground && (
+        {customizable && (
           <CustomizeSwitches parts={partsOf(backgroundOption)} draft={customDraft} onChange={switchCustom} disabled={command.locked} />
         )}
       </>
@@ -593,7 +616,8 @@ export function OriginStop({ blocked, open = [], answered = [], onPendingChange,
         <Button size="sm" variant="ghost" onClick={() => update({ species: undefined, lineage: undefined, size: undefined })}>Clear</Button>
       </>
     ) : choose("species", "Choose…"),
-    workspace: (
+    // A confirmed species with no lineage to show has no panel either.
+    workspace: previous.species && !lineageGroup && picker === null ? undefined : (
       <>
         {inWorkspace("species")}
         {!species && picker === null && <p className={styles.muted}>Choose a species; left blank, it stays open.</p>}
@@ -608,7 +632,7 @@ export function OriginStop({ blocked, open = [], answered = [], onPendingChange,
             ))}
           </fieldset>
         )}
-        {species && (previous.lineage || newLineage || species.catalogId === undefined || hasLineages) && (
+        {species && lineageGroup && (
           <div className={styles.inlineGroup} role="group" aria-label="Lineage">
             <span className={styles.subLabel}>Lineage</span>
             {previous.lineage ? <span>{previous.lineage}</span> : species.catalogId !== undefined ? (
@@ -631,7 +655,7 @@ export function OriginStop({ blocked, open = [], answered = [], onPendingChange,
       </>
     ),
   },
-  ...(speciesId ? choiceRows(speciesId, previous.species) : []),
+  ...(speciesId ? withLineageRows(choiceRows(speciesId, previous.species)) : []),
   ...lineRows("species"),
   ...answeredRows("species"),
   // An origin feature's open choices, the custom feat's aside (they follow its row).

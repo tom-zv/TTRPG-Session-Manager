@@ -244,12 +244,6 @@
   gap: var(--spacing-sm);
 }
 
-.inlineTitle {
-  margin: 0;
-  font-size: var(--fs-md);
-  font-weight: var(--fw-semibold);
-}
-
 /* Touch (X24): the search line, Custom, Select, Back, the result rows and the close button. */
 @media (pointer: coarse) {
   .dialog :global(.close-button) {

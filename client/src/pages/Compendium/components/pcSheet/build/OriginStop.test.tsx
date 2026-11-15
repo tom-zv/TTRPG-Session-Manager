@@ -819,4 +819,59 @@ describe("Languages and species follow the rules (F2)", () => {
     await user.click(panel.getByRole("radio", { name: "Tiny" }));
     expect(stop.getByRole("button", { name: "Species" })).toHaveAccessibleDescription("Done Sprite · Tiny");
   });
+
+  test("P5-U5: a species whose lineage is one of its choices asks it once; the lineage picked is saved, its own choices follow its row", async () => {
+    const user = userEvent.setup();
+    const species = { id: 85, kind: "species" as const, name: "Fernfolk", source: "IRONVALE", origin: "homebrew" as const };
+    const moss: PcCatalogOptionDetail = {
+      ...species, id: 86, kind: "lineage", name: "Fernfolk – Moss Lineage", sections: [{ text: "Of the moss." }], metadata: {}, references: [], parent: species,
+      choices: [{ kind: "skill", key: "skill-1", label: "Choose skill proficiencies", count: 1, values: [{ value: "insight", label: "Insight" }, { value: "survival", label: "Survival" }] }],
+    };
+    const fernfolk: PcCatalogOptionDetail = {
+      ...gnomeling, ...species, references: [{ relation: "variant", option: { id: 86, kind: "lineage", name: moss.name, source: "IRONVALE", origin: "homebrew" } }],
+      choices: [
+        { kind: "lineage", key: "lineage", label: "Choose a lineage", count: 1, options: [{ id: 86, kind: "lineage", name: moss.name, source: "IRONVALE", origin: "homebrew" }] },
+        { kind: "skill", key: "skill-1", label: "Choose skill proficiencies", count: 1, values: [{ value: "perception", label: "Perception" }, { value: "stealth", label: "Stealth" }] },
+      ],
+    };
+    const { stop, recorder } = renderOrigin({}, undefined, [fernfolk, moss]);
+    await choose(user, stop, "Species", "Fernfolk");
+    const lineageRow = await stop.findByRole("button", { name: "Fernfolk · Lineage" });
+    expect(lineageRow).toHaveAccessibleDescription(/To choose/);
+    await focusOn(user, stop, "Species");
+    expect(decision(stop, "Species").queryByRole("group", { name: "Lineage" })).not.toBeInTheDocument();
+    expect(stop.queryByRole("button", { name: /Choose lineage/ })).not.toBeInTheDocument();
+
+    await user.click(lineageRow);
+    await user.click(decision(stop, "Fernfolk · Lineage").getByRole("button", { name: /^Fernfolk – Moss Lineage/ }));
+    expect(lineageRow).toHaveAccessibleDescription(/Done Fernfolk – Moss Lineage/);
+    // The lineage's own choice is the next row.
+    const items = stop.getAllByRole("listitem");
+    const lineageAt = items.indexOf(stop.getByRole("listitem", { name: "Fernfolk · Lineage" }));
+    const skillAt = items.indexOf(stop.getByRole("listitem", { name: "Fernfolk – Moss Lineage · Skill proficiency" }));
+    // Nothing but the lineage's own panel (drawn under its row at a narrow width) comes between.
+    expect(items.slice(lineageAt + 1, skillAt).filter(item => item.hasAttribute("aria-labelledby"))).toEqual([]);
+    expect(skillAt).toBeGreaterThan(lineageAt);
+    // The Species row and panel leave the lineage to its row, picked or not.
+    expect(stop.getByRole("button", { name: "Species" })).toHaveAccessibleDescription("Done Fernfolk · Medium");
+    await focusOn(user, stop, "Species");
+    expect(decision(stop, "Species").queryByRole("group", { name: "Lineage" })).not.toBeInTheDocument();
+
+    await placeArray(user, stop, ARRAY);
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].build.lineage).toBe("Fernfolk – Moss Lineage");
+    expect(recorder.saves[0].acquire?.flatMap(request => request.keys)).toContain("85:feature:choice.lineage.86");
+  });
+
+  test("P5-U13: a confirmed background or species with nothing to show in its panel has no panel", async () => {
+    const user = userEvent.setup();
+    const { stop } = renderOrigin({ sheet: own(reprojectSheet(runeguardTamsin, {
+      build: { ...runeguardTamsin.build, species: { name: "Gnomeling", catalogId: GNOMELING, book: "IRONVALE" }, background: { name: "Wanderer" }, lineage: undefined },
+    })) });
+    await focusOn(user, stop, "Species");
+    expect(stop.queryByRole("region", { name: "Species" })).not.toBeInTheDocument();
+    await focusOn(user, stop, "Background");
+    expect(stop.queryByRole("region", { name: "Background" })).not.toBeInTheDocument();
+  });
 });

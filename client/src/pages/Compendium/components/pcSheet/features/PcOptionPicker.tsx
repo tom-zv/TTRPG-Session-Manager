@@ -94,8 +94,8 @@ function InlinePicker({ title, filter, onPick, onClose, pickLabel = "Select", on
   return (
     <section ref={regionRef} className={styles.inline} aria-labelledby={titleId}>
       <div className={styles.inlineHead}>
-        {/* The decision's panel heading names it; this one stays for assistive technology only. */}
-        <h4 id={titleId} className={`${styles.inlineTitle} visually-hidden`}>{title}</h4>
+        {/* The decision's panel heading names it; this name labels the region for assistive technology, not as a second heading (P5-U11). */}
+        <span id={titleId} className="visually-hidden">{title}</span>
         <Button size="sm" variant="ghost" aria-label={`Close ${title.toLowerCase()}`} onClick={onClose}>Close</Button>
       </div>
       {catalog ? (
@@ -233,8 +233,9 @@ function PickerContent({ catalog, filter, searchRef, onPick, pickLabel, onCustom
   const shownId = linked?.id ?? active?.id ?? null;
   const detail = catalog.useDetail(shownId);
   const shown = detail.status === "ready" && detail.data?.id === shownId ? detail.data : undefined;
-  // Only the row's own option can be picked; a linked one is read, then left with Back.
-  const selected = linked === undefined ? shown : undefined;
+  // Only the row's own option can be picked; a linked one is read, then left with Back. One hidden from players
+  // (a GM reads those too) is shown but not offered: a character's save takes only what its players can see (P5-U6).
+  const selected = linked === undefined && !shown?.placement?.hidden ? shown : undefined;
   const rowId = active ? `${listId}-${active.id}` : undefined;
 
   useEffect(() => {
@@ -429,7 +430,7 @@ function PickerContent({ catalog, filter, searchRef, onPick, pickLabel, onCustom
                   }}
                 >
                   <span className={styles.resultName}>{row.name}</span>{" "}
-                  <span className={styles.resultMeta}>{formatOptionMeta(row, activeKind)}</span>
+                  <span className={styles.resultMeta}>{[formatOptionMeta(row, activeKind), row.placement?.hidden ? "Hidden from players" : ""].filter(Boolean).join(" · ")}</span>
                 </li>
               ))}
             </ul>
@@ -493,6 +494,9 @@ function PickerContent({ catalog, filter, searchRef, onPick, pickLabel, onCustom
                 </Button>
               )}
             </div>
+            {linked === undefined && shown?.placement?.hidden && (
+              <p className={styles.status} role="note">Hidden from players, so a character cannot take it. Show it to players in the Compendium first.</p>
+            )}
             {shown ? (
               <OptionPreview detail={shown} fixedKind={linked ? undefined : activeKind} onOpenReference={openReference} />
             ) : detail.status === "loading" ? <p role="status">Loading option…</p> : (

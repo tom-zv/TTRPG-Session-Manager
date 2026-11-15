@@ -107,6 +107,21 @@ describe("a character without a class takes Level 1 in Build", () => {
     await waitFor(() => expect(screen.queryByRole("form", { name: /^Level / })).not.toBeInTheDocument());
   });
 
+  test("before Confirm, the loose ends name the starting gear of the class picked here (P5-U10)", async () => {
+    const user = userEvent.setup();
+    const catalog = runeguardCatalog().map(option => option.id !== RUNE_IDS.runeguard ? option : {
+      ...option, metadata: { ...option.metadata, equipmentSuggestions: [
+        { name: "javelin", source: "xphb", quantity: 4, group: "A" }, { name: "flask of oil", source: "xphb", quantity: 2, group: "A" }, { kind: "text" as const, label: "75 GP", group: "B" },
+      ] },
+    });
+    renderLevelOne(reprojectSheet(classless(10), { inventory: [] }), catalog);
+    await pickRuneguard(user);
+    const looseEnds = within(await screen.findByRole("region", { name: "Loose ends" }));
+    expect(looseEnds.getByText("Runeguard")).toBeInTheDocument();
+    expect(looseEnds.getByText("A: 4 Javelins, 2 Flasks of oil")).toBeInTheDocument();
+    expect(looseEnds.getByText("B: 75 GP")).toBeInTheDocument();
+  });
+
   test("an older character with 31 hit points keeps its maximum by default: no hit points in the save and none in the record", async () => {
     const user = userEvent.setup();
     const { recorder } = renderLevelOne(classless(31));

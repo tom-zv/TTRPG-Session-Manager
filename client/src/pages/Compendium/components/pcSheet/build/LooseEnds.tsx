@@ -1,4 +1,4 @@
-import { useContext } from "react";
+import { createContext, useContext } from "react";
 import { isTextSuggestion, type PcCatalogEquipmentSuggestion } from "shared/DTO/pcCatalog/types.js";
 import { Button } from "src/components/Button/Button.js";
 import { usePcSheetAdapter, type PcSheetTab } from "../adapter.js";
@@ -8,6 +8,37 @@ import styles from "./BuildShell.module.css";
 
 const noDetails = (): PcCatalogDetails => ({ options: new Map(), failed: new Set(), loading: false, refresh: () => {} });
 const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
+
+/**
+ * The class the open Level 1 stop takes before it is confirmed: its starting gear is said beside the background's
+ * from the start, not only after Confirm (P5-U10).
+ */
+export const StartingClassContext = createContext<{ name: string; catalogId: number } | undefined>(undefined);
+
+/**
+ * Words ending in f or fe whose plural is -ves. Only these: most such words take -s ("Chiefs", "Roofs",
+ * "Cliffs"), so the rule is not applied to the ending as a whole (P5c-R2).
+ */
+const VES_PLURALS: Record<string, string> = {
+  calf: "calves", elf: "elves", half: "halves", knife: "knives", leaf: "leaves", life: "lives", loaf: "loaves",
+  scarf: "scarves", sheaf: "sheaves", shelf: "shelves", thief: "thieves", wife: "wives", wolf: "wolves",
+};
+
+/** A word in the plural, from its last word: "Knife" → "Knives", "Torch" → "Torches", "Costume" → "Costumes". */
+function pluralOf(head: string): string {
+  const [, start, last] = /^(.*?)(\w+)$/.exec(head) ?? [head, "", head];
+  const ves = VES_PLURALS[last.toLowerCase()];
+  if (ves) return `${start}${last.charAt(0)}${ves.slice(1)}`;
+  return /s$/i.test(head) ? head : /(ch|sh|x|z)$/i.test(head) ? `${head}es` : /[^aeiou]y$/i.test(head) ? `${head.slice(0, -1)}ies` : `${head}s`;
+}
+
+/** An item's name for a count of it: "2 Costumes", "3 Flasks of oil"; a name that is plural already stays. */
+function countedName(name: string, quantity: number | undefined): string {
+  const named = name.charAt(0).toUpperCase() + name.slice(1);
+  if (!quantity || quantity <= 1) return named;
+  const [, head, tail] = /^(.*?)((?: of | \().*)?$/.exec(named) ?? [named, named, ""];
+  return `${quantity} ${pluralOf(head)}${tail ?? ""}`;
+}
 
 /** What the sheet's spell limits leave to pick: cantrips, and spells to prepare or learn. */
 function spellsToPick({ spellPreparation, spells }: { spellPreparation: { sourceId: string; limit?: number; count: number; cantripLimit?: number; known?: true }[]; spells: { sourceId: string; level: number }[] }) {
@@ -38,8 +69,8 @@ function equipmentLines(suggestions: readonly PcCatalogEquipmentSuggestion[]): s
   const groups = new Map<string, string[]>();
   for (const suggestion of suggestions) {
     const { quantity, group } = suggestion;
-    const name = isTextSuggestion(suggestion) ? suggestion.label : suggestion.label ?? suggestion.name;
-    const text = `${quantity && quantity > 1 ? `${quantity} ` : ""}${name}`;
+    const text = isTextSuggestion(suggestion) ? `${quantity && quantity > 1 ? `${quantity} ` : ""}${suggestion.label}`
+      : countedName(suggestion.label ?? suggestion.name, quantity);
     groups.set(group ?? "", [...groups.get(group ?? "") ?? [], text]);
   }
   return [...groups].map(([group, names]) => `${group ? `${group}: ` : ""}${names.join(", ")}`);
@@ -56,11 +87,12 @@ export function LooseEnds({ gear: showGear = true, onOpenTab }: { gear?: boolean
   const { sheet } = usePcSheetAdapter();
   const catalog = usePcCatalogAdapter();
   const asked = useContext(ClassSpellsAskedContext);
+  const taking = useContext(StartingClassContext);
   const { build } = sheet;
   // Said while any of the new spells is still unprepared, also under a later stop for the same class (L1).
   const unprepared = unpreparedText(sheet, useUnprepared(sheet.entity.templateId));
   const starting = build.classes.find(entry => entry.id === (build.startingClassId ?? build.classes[0]?.id));
-  const origins = [starting?.origin, build.background].flatMap(origin => origin?.catalogId !== undefined ? [{ id: origin.catalogId, name: origin.name }] : []);
+  const origins = [starting?.origin ?? taking, build.background].flatMap(origin => origin?.catalogId !== undefined ? [{ id: origin.catalogId, name: origin.name }] : []);
   const details = (catalog?.useDetails ?? noDetails)(origins.map(origin => origin.id));
   const askedSources = new Set<string>(asked === undefined ? [] : build.spellSources.filter(source => source.classId === asked).map(source => source.id));
   const spells = spellsToPick({

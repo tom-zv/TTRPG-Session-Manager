@@ -129,6 +129,28 @@ describe("Choosing a PC catalog option", () => {
     await waitFor(() => expect(trigger).toHaveFocus());
   });
 
+  test("a GM sees an option hidden from players marked and read, but cannot pick it for a character (P5-U6)", async () => {
+    const user = userEvent.setup();
+    const { onPick } = renderPicker({ kind: "feat" });
+    await user.click(screen.getByRole("button", { name: "Open picker" }));
+    // Homebrew without an edition is under All.
+    await user.click(palette().getByRole("button", { name: "All" }));
+    await user.type(search(), "Sealed");
+    const row = await palette().findByRole("option", { name: /^Sealed Rite/ });
+    expect(row).toHaveTextContent("Hidden from players");
+    await user.click(row);
+    expect(await palette().findByRole("note")).toHaveTextContent(/Hidden from players, so a character cannot take it/);
+    expect(palette().queryByRole("button", { name: "Select Sealed Rite" })).not.toBeInTheDocument();
+    await user.keyboard("{Enter}");
+    expect(onPick).not.toHaveBeenCalled();
+
+    await user.clear(search());
+    await user.type(search(), "Cinder");
+    await user.click(await palette().findByRole("option", { name: /^Cinder Ward/ }));
+    expect(await palette().findByRole("button", { name: "Select Cinder Ward" })).toBeEnabled();
+    expect(palette().queryByRole("note")).not.toBeInTheDocument();
+  });
+
   test("See also opens a linked option in the same detail; Escape goes back to it, then to the list, then closes", async () => {
     const user = userEvent.setup();
     const { onPick } = renderPicker({ kind: "background" });
