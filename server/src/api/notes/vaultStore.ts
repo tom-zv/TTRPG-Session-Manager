@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import type { Dirent } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -14,6 +14,7 @@ import { HttpError, NotFoundError, ValidationError } from "src/api/HttpErrors.js
 
 const VAULT_UNAVAILABLE = "The notes vault directory is not available";
 const VAULT_NOT_CONFIGURED = "No notes vault is configured";
+const NOTE_CHANGED = "The note changed on disk since you opened it";
 
 /** The configured vault root, or null when NOTES_VAULT_DIR is unset or blank. Read on every call. */
 export function getVaultDir(): string | null {
@@ -157,6 +158,45 @@ export async function readNote(notePath: string): Promise<NoteDTO> {
 
   const bytes = await fs.readFile(abs);
   return { path: notePath, content: bytes.toString("utf8"), hash: hashContent(bytes) };
+}
+
+async function assertUnchanged(abs: string, expectedHash: string): Promise<void> {
+  if (hashContent(await fs.readFile(abs)) !== expectedHash) throw new HttpError(412, NOTE_CHANGED);
+}
+
+/** Replaces an existing note that still has the content the caller read. Never creates a note. */
+export async function writeNote(
+  notePath: string,
+  content: string,
+  expectedHash: string,
+): Promise<NoteDTO> {
+  const problem = validateNotePath(notePath);
+  if (problem) throw new ValidationError(problem);
+
+  const abs = await resolveInside(notePath, "Note not found");
+  const stats = await fs.stat(abs);
+  if (!stats.isFile()) throw new NotFoundError("Note not found");
+
+  const bytes = Buffer.from(content, "utf8");
+  if (bytes.length > MAX_NOTE_BYTES) throw new HttpError(413, "Note is larger than 1 MB");
+  await assertUnchanged(abs, expectedHash);
+
+  // Written beside the target, so the rename replaces the note in one step.
+  const temp = path.join(
+    path.dirname(abs),
+    `.${path.basename(abs)}.${randomBytes(4).toString("hex")}.tmp`,
+  );
+  try {
+    await fs.writeFile(temp, bytes, { flag: "wx" });
+    await fs.chmod(temp, stats.mode & 0o7777);
+    // Obsidian may have saved while the temp file was being written.
+    await assertUnchanged(abs, expectedHash);
+    await fs.rename(temp, abs);
+  } catch (err) {
+    await fs.rm(temp, { force: true }).catch(() => {});
+    throw err;
+  }
+  return { path: notePath, content, hash: hashContent(bytes) };
 }
 
 export async function resolveAsset(
