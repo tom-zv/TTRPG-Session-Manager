@@ -4,7 +4,7 @@ import type {
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import {
-  applyAcquireLines, isPcOriginKind, parsePcOriginRef, pcAcquireChoices, pcAcquireOwner, pcExpertiseSkills, resolveAcquirePlan,
+  applyAcquireLines, isPcOriginKind, parsePcOriginRef, pcAcquireChoices, pcAcquireOwner, pcExpertiseSkills, pcFeatureChoiceAnswered, resolveAcquirePlan,
 } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcRulesClass, poolCapacity } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { calculatePcSheet, initialPcPlayState, isPcManualPoolId, PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
@@ -86,6 +86,10 @@ export type AcquirePreview = {
 
 export type AcquireCatalog = { options: ReadonlyMap<number, PcCatalogOptionDetail>; failed: ReadonlySet<number> };
 
+/** The ability a spell source that follows no class casts with, when its option asks it (`pcAcquire`'s casting choice). */
+export const isCastingAbilityChoice = (choice: PcCatalogChoice): choice is Extract<PcCatalogChoice, { kind: "ability" | "skill" | "proficiency" | "expertise" }> =>
+  choice.kind === "ability" && choice.context === "spellcasting";
+
 const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 export const characterLevelOf = (build: PcBuild) => Math.max(1, build.classes.reduce((sum, entry) => sum + entry.level, 0));
 
@@ -165,7 +169,9 @@ export function previewAcquire(
       .filter(choice => !isPcOriginKind(option.kind) || (choice.kind === "manual" || !(choice.kind === "spell" && (choice.filter.known || choice.key.includes("-expanded-")))));
     const manualKeys = new Set(reached.filter(choice => choice.kind === "manual").map(choice => choice.key));
     const typed = answers.choices[id] ?? {};
-    const isAnswered = (choice: PcCatalogChoice) => feature?.choices.some(entry => entry.key === choice.key) ?? false;
+    // A spellcasting ability its spell source never took is asked again, with no answer drawn (P7-origin-R1).
+    const isAnswered = (choice: PcCatalogChoice) => feature !== undefined && pcFeatureChoiceAnswered(build, option, feature, choice);
+    const stored = (feature?.choices ?? []).filter(entry => !reached.some(choice => choice.key === entry.key && !isAnswered(choice)));
     const asked = reached.filter(choice => fresh || !isAnswered(choice));
     const { choices: given, errors } = choicesFromDrafts(reached, typed);
     const selections = given.length > 0 ? answersMerged(feature?.choices ?? [], given) : undefined;
@@ -183,7 +189,9 @@ export function previewAcquire(
         return { ...view, state: "add", ticked: answers.ticks[view.id] ?? false, reason: entry ? `You chose d${entry.hitDie}.` : undefined };
       }
       if (line.alreadyPresent) return { ...view, state: "held", ticked: true };
-      const earlier = earlierKeys.has(line.key) || undefined;
+      // A held feature's spells that waited on its spellcasting ability come with the answer given here (P6-N1b).
+      const waited = line.apply?.kind === "spellSource" && given.some(answer => reached.some(choice => choice.key === answer.key && isCastingAbilityChoice(choice)));
+      const earlier = (!waited && earlierKeys.has(line.key)) || undefined;
       if (!line.apply) return { ...view, state: "open", ticked: false, earlier, reason: line.unticked === "class" ? "Choose the class it follows." : "Waits for your choice." };
       if (line.apply.kind === "feature" && catalog.failed.has(line.apply.optionId)) {
         return { ...view, state: "open", ticked: false, earlier, unavailable: true, reason: "Not available in this campaign." };
@@ -218,7 +226,7 @@ export function previewAcquire(
       choices: offered.filter(choice => !earlierQuestions.has(choice.key)), earlierChoices: offered.filter(choice => earlierQuestions.has(choice.key)),
       drafts: {
         ...Object.fromEntries(Object.entries(item.partial ?? {}).map(([key, picks]) => [key, { picks }])),
-        ...draftsFromChoices(reached, item.answered ? [] : feature?.choices ?? []), ...typed,
+        ...draftsFromChoices(reached, item.answered ? [] : stored), ...typed,
       },
     });
 

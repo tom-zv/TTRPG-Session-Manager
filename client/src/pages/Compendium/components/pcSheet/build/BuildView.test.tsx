@@ -857,6 +857,33 @@ describe("cleanup from earlier steps", () => {
     expect(stop.queryByRole("listitem", { name: /open from earlier levels/ })).not.toBeInTheDocument();
   });
 
+  test("P6-N1b: a held lineage's open spellcasting ability is named as Origin's among the choices from earlier levels", async () => {
+    const user = userEvent.setup();
+    const elfIdentity = { id: 760, kind: "species" as const, name: "Elf", source: "IRONVALE", origin: "homebrew" as const };
+    const highElf: PcCatalogOptionDetail = {
+      id: 761, kind: "lineage", name: "High Elf", source: "IRONVALE", origin: "homebrew", revision: 1, parent: elfIdentity, sections: [{ text: "Of the high towers." }],
+      metadata: {}, references: [],
+      choices: [{ kind: "ability", key: "spellcasting-ability", label: "Spellcasting ability", count: 1, context: "spellcasting",
+        values: [{ value: "int", label: "Intelligence" }, { value: "wis", label: "Wisdom" }, { value: "cha", label: "Charisma" }] }],
+    };
+    const highElfIdentity = { id: highElf.id, kind: highElf.kind, name: highElf.name, source: highElf.source, origin: highElf.origin };
+    const elf: PcCatalogOptionDetail = {
+      ...elfIdentity, revision: 1, sections: [{ text: "Of the old woods." }], metadata: {}, references: [{ relation: "variant", option: highElfIdentity }],
+      choices: [{ kind: "lineage", key: "lineage", label: "Choose a lineage", count: 1, options: [highElfIdentity] }],
+    };
+    const base = ready();
+    const lineage = { id: "feature-high-elf" as PcBuild["features"][number]["id"], name: "High Elf", category: "species" as const, choices: [], paragraphs: [],
+      source: { name: "High Elf", book: "IRONVALE", catalogId: highElf.id, catalogRevision: 1 } };
+    const sheet = reprojectSheet(base, { build: {
+      ...base.build, species: { name: "Elf", catalogId: elf.id, catalogRevision: 1 }, lineage: "High Elf", features: [...base.build.features, lineage],
+    } });
+    renderBuild({ sheet }, [...runeguardCatalog(), elf, highElf]);
+    const stop = await openStop(user);
+    // Origin counts it (the lineage was taken with the origin), so the Level stop names it as Origin's, not as level 1's.
+    expect(await stop.findByRole("button", { name: "Origin · Spellcasting ability" })).toBeVisible();
+    expect(stop.queryByRole("button", { name: "Level 1 · Spellcasting ability" })).not.toBeInTheDocument();
+  });
+
   test("09-R4: a level-1 choice set aside is not offered again as an open choice from an earlier level", async () => {
     const user = userEvent.setup();
     const skills = {

@@ -188,6 +188,17 @@ function castingAbility(option: PcCatalogOptionDetail, selections: PcFeatureChoi
   return fixed ?? (choice && abilityOf(selectionsOf(choice, selections)[0]?.key));
 }
 
+/**
+ * Whether a held feature's stored choice is answered. An answer to its spellcasting ability that never reached the
+ * feature's own spell source (made before the answer, so without an ability) is not: it is asked again, and the
+ * answer then sets the source's ability (P7-origin-R1).
+ */
+export function pcFeatureChoiceAnswered(build: PcBuild, option: PcCatalogOptionDetail, feature: PcFeature, choice: PcCatalogChoice): boolean {
+  if (!feature.choices.some(entry => entry.key === choice.key)) return false;
+  if (!isCastingAbilityChoice(choice)) return true;
+  return !build.spellSources.some(source => ownSource(option, `feature:${feature.id}`)(source) && source.ability === undefined);
+}
+
 /** Whether the option's spells belong to its class's own spell source. */
 function castsWithClass(option: PcCatalogOptionDetail, entry: PcClass | undefined): entry is PcClass {
   if (!entry || !CLASS_KINDS.includes(option.kind)) return false;
@@ -676,6 +687,14 @@ export function applyAcquireLines(
           candidate => ({ ...candidate, poolIds: [...candidate.poolIds ?? [], id] })) };
       }
     }
+  }
+  // A casting ability answered after the option's own spell source was made (its spells added before the answer) reaches
+  // that source, which had none: with or without lines, so the answer alone repairs it. An ability the source holds stays.
+  const answered = option.choices.some(choice => isCastingAbilityChoice(choice) && selectionsOf(choice, selections).length > 0);
+  const ability = answered && !castsWithClass(option, classEntry()) ? castingAbility(option, selections) : undefined;
+  if (ability) {
+    build = { ...build, spellSources: replaceWhere(build.spellSources, source => ownSource(option, owner)(source) && source.ability === undefined,
+      source => ({ ...source, ability })) };
   }
   return { build: withoutPoolLinks(build, lostBuiltInPools(context.build, build)), entity };
 }

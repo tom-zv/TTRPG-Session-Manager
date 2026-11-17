@@ -4,7 +4,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, test } from "vitest";
 import type { PcCatalogChoice, PcCatalogOptionDetail, PcCatalogOptionIdentity } from "shared/DTO/pcCatalog/types.js";
-import type { PcAcquireEntity, PcBuildSave, PcClassId, PcFeatureId, PcLevelRecord, PcSheet, PcSpell, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
+import type { PcAcquireEntity, PcBuildSave, PcClassId, PcFeature, PcFeatureId, PcLevelRecord, PcSheet, PcSpell, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import { applyAcquireLines, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
@@ -105,13 +105,20 @@ function BuildHost({ onTab }: { onTab: (tab: PcSheetTab) => void }) {
 
 function renderTrack(sheet: PcSheet, catalog: PcCatalogAdapter = createFakeCatalog({ options: catalogOptions() }).adapter, options = catalogOptions()) {
   const tabs: PcSheetTab[] = [];
+  // The sheet as the last save stored it, as a reload reads it.
+  const stored: { sheet?: PcSheet } = {};
+  const save = serverSave(options);
   const result = renderSheet(
     <QueryClientProvider client={new QueryClient()}>
       <PcCatalogAdapterContext.Provider value={catalog}><BuildHost onTab={tab => tabs.push(tab)} /></PcCatalogAdapterContext.Provider>
     </QueryClientProvider>,
-    { sheet, saveBuild: serverSave(options) },
+    { sheet, saveBuild: (change, current) => {
+      const outcome = save(change, current);
+      if (outcome.kind === "ok") stored.sheet = outcome.sheet;
+      return outcome;
+    } },
   );
-  return { ...result, tabs };
+  return { ...result, tabs, stored };
 }
 
 /**
@@ -679,6 +686,121 @@ describe("Origin counts every unfinished row once, on the track, in its foot and
     expect(last.getByText("2 choices left blank: they stay open on this stop")).toBeVisible();
   });
 
+  describe("P6-N1b: a High Elf's spellcasting ability, as the real catalog gives it", () => {
+    /** As the 2024 High Elf reads to a player: its ability is a casting choice, its cantrip a spell choice, and a skill of its own. */
+    const realHighElf: PcCatalogOptionDetail = { ...highElf, metadata: { spellSuggestions: [{ name: "Detect Magic", source: "XPHB", level: 3, mode: "innate" }] }, choices: [
+      { kind: "ability", key: "spellcasting-ability", label: "Spellcasting ability", count: 1, context: "spellcasting",
+        values: [{ value: "int", label: "Intelligence" }, { value: "wis", label: "Wisdom" }, { value: "cha", label: "Charisma" }] },
+      { kind: "spell", key: "spells-1-known-1", label: "Choose spells", count: 1, filter: { levels: [0], classes: ["Wizard"] }, level: 1 },
+      { kind: "skill", key: "skill-1", label: "Choose skill proficiencies", count: 1, values: [{ value: "arcana", label: "Arcana" }, { value: "history", label: "History" }] },
+    ] };
+    const realOptions = () => [...catalogOptions(), elf, realHighElf];
+    const languages = { training: { ...runeguardTamsin.build.training, languages: ["Common", "Elvish", "Dwarvish"] } };
+
+    test("after Confirm it stays an Origin row, counted once in place of its spells line; answered there, the spells come with it", async () => {
+      const user = userEvent.setup();
+      const { recorder, stored } = renderTrack(confirmedElf(languages), createFakeCatalog({ options: realOptions() }).adapter, realOptions());
+      await openBuild(user);
+      await user.click(origin());
+      const stop = within(await screen.findByRole("form", { name: "Origin" }));
+      await user.click(stop.getByRole("button", { name: "Elf · Lineage" }));
+      await user.click(within(stop.getByRole("region", { name: "Elf · Lineage" })).getByRole("button", { name: /^High Elf/ }));
+      // Elf's skill, the scores, and the lineage's ability, cantrip and skill.
+      expect(stop.getByText("5 choices left blank: they stay open on this stop")).toBeVisible();
+      await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+      await waitFor(() => expect(recorder.saves).toHaveLength(1));
+      expect(recorder.saves[0].acquire?.flatMap(request => request.keys)).toEqual([`${ELF}:feature:choice.lineage.${HIGH_ELF}`]);
+      await waitFor(() => expect(origin()).toHaveAccessibleDescription(/\b5 open\b/));
+      expect(screen.getAllByText("5 open")).toHaveLength(2);
+
+      // Reopened, the ability is a row to choose; the spells it waits on are not a row of their own.
+      await user.click(origin());
+      const again = within(await screen.findByRole("form", { name: "Origin" }));
+      const ability = again.getByRole("button", { name: "Spellcasting ability" });
+      expect(ability).toHaveAccessibleDescription(/^To choose/);
+      expect(again.queryByRole("button", { name: /High Elf spells/ })).not.toBeInTheDocument();
+      expect(again.getByText("5 choices left blank: they stay open on this stop")).toBeVisible();
+      await user.click(ability);
+      await user.click(within(again.getByRole("region", { name: "Spellcasting ability" })).getByRole("button", { name: /^Intelligence/ }));
+      expect(again.getByText("4 choices left blank: they stay open on this stop")).toBeVisible();
+      await user.click(again.getByRole("button", { name: "Confirm Origin" }));
+      await waitFor(() => expect(recorder.saves).toHaveLength(2));
+      // One request on the held lineage: the ability, and its spells with it.
+      expect(recorder.saves[1].acquire).toEqual([expect.objectContaining({
+        optionId: HIGH_ELF, featureId: expect.any(String), keys: [`${HIGH_ELF}:spellSource:own`],
+        selections: [{ key: "spellcasting-ability", selections: [expect.objectContaining({ key: "int" })] }],
+      })]);
+      await waitFor(() => expect(origin()).toHaveAccessibleDescription(/\b4 open\b/));
+      expect(screen.getAllByText("4 open")).toHaveLength(2);
+      // The spell source the answer made holds it.
+      expect(stored.sheet?.build.spellSources.filter(source => source.origin.catalogId === HIGH_ELF)).toEqual([expect.objectContaining({ ability: "int" })]);
+      await user.click(origin());
+      const last = within(await screen.findByRole("form", { name: "Origin" }));
+      expect(last.getByRole("button", { name: "Spellcasting ability" })).toHaveAccessibleDescription(/^Done Intelligence/);
+      expect(last.getByText("4 choices left blank: they stay open on this stop")).toBeVisible();
+    });
+
+    const heldFeature = (answers: PcFeature["choices"] = []): PcFeature => ({
+      id: "feature-high-elf" as PcFeatureId, name: "High Elf", category: "species", paragraphs: [],
+      source: { name: "High Elf", book: "IRONVALE", catalogId: HIGH_ELF, catalogRevision: 1 },
+      choices: [{ key: "spells-1-known-1", selections: [{ key: "1", label: "Fire Bolt", spellId: 1 }] }, { key: "skill-1", selections: [{ key: "arcana", label: "Arcana" }] }, ...answers],
+    });
+    /** Fire Bolt already in the lineage's own spell source, which has no ability: its cantrip has no attack and no DC. */
+    const sourceWithoutAbility = (feature: PcFeature) => ({ id: "source-high-elf" as PcSpellSourceId, origin: feature.source, featureId: feature.id,
+      spells: [{ id: "spell-fire-bolt" as PcSpell["id"], name: "Fire Bolt", level: 0, availability: "learned" as const }] });
+    const brokenSheet = (feature: PcFeature) => confirmedElf({
+      ...languages, lineage: "High Elf", features: [feature], spellSources: [sourceWithoutAbility(feature)], skills: { arcana: { rank: "proficient" } },
+    });
+
+    /** Answers the open ability at Origin with Wisdom, then checks the stored sheet and a reload of it. */
+    async function answerRepairs(sheet: PcSheet, gm: boolean) {
+      const user = userEvent.setup();
+      expect(sheet.calculated.spells.find(spell => spell.name === "Fire Bolt")).toMatchObject({ attack: undefined, dc: undefined });
+      const catalog = () => createFakeCatalog({ gm, options: realOptions() }).adapter;
+      const { recorder, stored, unmount } = renderTrack(sheet, catalog(), realOptions());
+      await openBuild(user);
+      // Elf's skill, the scores and the ability: the sum of the stops, and the rows Origin draws.
+      await waitFor(() => expect(origin()).toHaveAccessibleDescription(/\b3 open\b/));
+      expect(screen.getAllByText("3 open")).toHaveLength(2);
+      await user.click(origin());
+      const stop = within(await screen.findByRole("form", { name: "Origin" }));
+      expect(stop.getByText("3 choices left blank: they stay open on this stop")).toBeVisible();
+      const ability = stop.getByRole("button", { name: "Spellcasting ability" });
+      expect(ability).toHaveAccessibleDescription(/^To choose/);
+      await user.click(ability);
+      await user.click(within(stop.getByRole("region", { name: "Spellcasting ability" })).getByRole("button", { name: /^Wisdom/ }));
+      await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+      await waitFor(() => expect(recorder.saves).toHaveLength(1));
+      // The answer alone is sent: the spells are held already, and the server sets the ability on their source.
+      expect(recorder.saves[0].acquire).toEqual([expect.objectContaining({ optionId: HIGH_ELF, featureId: "feature-high-elf", keys: [],
+        selections: [{ key: "spellcasting-ability", selections: [expect.objectContaining({ key: "wis" })] }] })]);
+      await waitFor(() => expect(origin()).toHaveAccessibleDescription(/\b2 open\b/));
+      // One source, its one cantrip, now with the ability: Fire Bolt has an attack and a DC.
+      const saved = stored.sheet!;
+      expect(saved.build.spellSources).toEqual([{ ...sourceWithoutAbility(heldFeature()), ability: "wis" }]);
+      expect(saved.calculated.spells.find(spell => spell.name === "Fire Bolt")).toMatchObject({ ability: "wis", attack: expect.any(Number), dc: expect.any(Number) });
+      expect(saved.build.features.find(feature => feature.id === "feature-high-elf")?.choices)
+        .toContainEqual({ key: "spellcasting-ability", selections: [expect.objectContaining({ key: "wis" })] });
+
+      // Reloaded, the row reads the answer back done and the count stays down.
+      unmount();
+      renderTrack(saved, catalog(), realOptions());
+      await openBuild(user);
+      await waitFor(() => expect(origin()).toHaveAccessibleDescription(/\b2 open\b/));
+      await user.click(origin());
+      const again = within(await screen.findByRole("form", { name: "Origin" }));
+      expect(again.getByRole("button", { name: "Spellcasting ability" })).toHaveAccessibleDescription(/^Done Wisdom/);
+    }
+
+    test.each([["GM", true], ["player", false]])("%s: with its spells added and no ability (the reported state), Origin counts the ability once, and its answer reaches the spell source", async (_, gm) => {
+      await answerRepairs(brokenSheet(heldFeature()), gm);
+    });
+
+    test("an ability answered once that its spell source never took is open again, not Done, and answering it repairs the source", async () => {
+      await answerRepairs(brokenSheet(heldFeature([{ key: "spellcasting-ability", selections: [{ key: "int", label: "Intelligence" }] }])), false);
+    });
+  });
+
   describe("P6-N2: a lineage hidden in the campaign after it was taken", () => {
     const DROW = 762;
     const drowName = "Elf – Drow Lineage";
@@ -693,13 +815,20 @@ describe("Origin counts every unfinished row once, on the track, in its foot and
     };
     const drowOptions = () => [...catalogOptions(), drowElf, highElf, drow];
     const languages = { training: { ...runeguardTamsin.build.training, languages: ["Common", "Elvish", "Dwarvish"] } };
-    /** The Drow feature Origin saved with the lineage's name, as the server stores a lineage picked on its row. */
-    const heldDrow = { id: "feature-drow" as PcFeatureId, name: drowName, category: "species" as const, choices: [], paragraphs: [],
+    /** The Drow feature Origin saved with the lineage's name, as the server stores a lineage picked on its row, its own skill answered. */
+    const heldDrow = { id: "feature-drow" as PcFeatureId, name: drowName, category: "species" as const, paragraphs: [],
+      choices: [{ key: "skill-1", selections: [{ key: "stealth", label: "Stealth" }] }],
       source: { name: drowName, book: "IRONVALE", catalogId: DROW, catalogRevision: 1 } };
+    /**
+     * The same feature as a player's sheet read returns it: the server drops the link to an option the player cannot see and
+     * keeps its name and book (`pcSheetView` `redactOrigin`, P6-N2).
+     */
+    const playersDrow = { ...heldDrow, source: { name: drowName, book: "IRONVALE" } };
 
-    test.each([["GM", true], ["player", false]])("%s: the saved pick stays the lineage's answer, and the hidden lineage asks nothing", async (_, gm) => {
+    test.each([["GM", true, heldDrow], ["player", false, playersDrow]])("%s: the saved pick stays the lineage's answer, and the hidden lineage asks nothing", async (_, gm, held) => {
       const user = userEvent.setup();
-      renderTrack(confirmedElf({ ...languages, lineage: drowName, features: [heldDrow] }), createFakeCatalog({ gm, options: drowOptions() }).adapter, drowOptions());
+      const { recorder } = renderTrack(confirmedElf({ ...languages, lineage: drowName, features: [held], skills: { stealth: { rank: "proficient" } } }),
+        createFakeCatalog({ gm, options: drowOptions() }).adapter, drowOptions());
       await openBuild(user);
       // Elf's skill and the scores: neither the held lineage nor its own skill is open.
       await waitFor(() => expect(origin()).toHaveAccessibleDescription(/\b2 open\b/));
@@ -710,6 +839,15 @@ describe("Origin counts every unfinished row once, on the track, in its foot and
       expect(stop.queryByText(/^Named earlier/)).not.toBeInTheDocument();
       expect(stop.queryByRole("button", { name: /Drow Lineage · Skill/ })).not.toBeInTheDocument();
       expect(stop.getByText("2 choices left blank: they stay open on this stop")).toBeVisible();
+      // Answering Elf's skill saves nothing of the lineage: its feature and its answers stay as stored, and no request names it.
+      await user.click(stop.getByRole("button", { name: "Elf · Skill proficiency" }));
+      await user.click(within(stop.getByRole("region", { name: "Elf · Skill proficiency" })).getByRole("button", { name: /^Insight/ }));
+      await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+      await waitFor(() => expect(recorder.saves).toHaveLength(1));
+      expect(recorder.saves[0].build.lineage).toBe(drowName);
+      expect(recorder.saves[0].build.features).toEqual([held]);
+      expect(recorder.saves[0].acquire?.some(request => request.optionId === DROW || request.featureId === held.id)).toBe(false);
+      await waitFor(() => expect(origin()).toHaveAccessibleDescription(/\b1 open\b/));
     });
 
     test("a lineage only named stays open, and its chooser does not offer the hidden one (P5c-R1)", async () => {

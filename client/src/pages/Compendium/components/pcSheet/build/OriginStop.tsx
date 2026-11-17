@@ -490,9 +490,10 @@ export function OriginStop({ blocked, open = [], answered = [], onPendingChange,
   // Scores are answered once chosen in full (N5): a partly placed array or unspent points stay open, with what is left.
   const progress = scoresProgress(draft);
   // Untouched, they are answered as the build's open count says (D17): chosen in full here before (a saved point buy with
-  // points left stays open, P5c-R3), or a character's from before origin scores, which keeps the scores its levels came with.
-  const scoresGiven = stored !== undefined || previous.classes.length > 0 || scoresTouched;
-  const scoresAnswered = scoresTouched ? progress.complete : originScoresAnswered(previous);
+  // points left stays open, P5c-R3), or a character's from before origin scores, which keeps the scores its levels came with
+  // when they were set. Scores nobody chose stay "Not chosen", a class level or not (P6-N6).
+  const scoresGiven = stored !== undefined || scoresTouched;
+  const scoresAnswered = scoresTouched ? progress.complete : originScoresAnswered(previous, storedDraft);
   // A partly placed array cannot be saved: Confirm asks for all six, so it is not counted as left blank.
   const scoresBlocking = scoresTouched && draft.method === "array" && placed === undefined && Object.keys(draft.base).length > 0;
 

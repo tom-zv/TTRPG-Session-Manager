@@ -281,6 +281,52 @@ describe("other options", () => {
     expect(acquire(gift, build).build).toEqual(build);
   });
 
+  describe("a casting ability answered after its spells were added (P7-origin-R1)", () => {
+    const casting = { kind: "ability" as const, key: "spellcasting-ability", label: "Spellcasting ability", count: 1, context: "spellcasting" as const,
+      values: [{ value: "int", label: "Intelligence" }, { value: "wis", label: "Wisdom" }] };
+    const lineage = option(41, "feat", "Fey Lineage", { metadata: { spellSuggestions: [{ name: "Light", source: "PHB", mode: "innate" }] }, choices: [casting] });
+    const answer = (key: string) => [{ key: casting.key, selections: [{ key, label: key }] }];
+    /** Taken with its spells and no answer: its own source has no ability (the state the old order left). */
+    const unanswered = () => {
+      const { build } = acquire(lineage, withClass(), {}, () => true);
+      expect(build.spellSources).toEqual([expect.objectContaining({ featureId: build.features[0].id, spells: [expect.objectContaining({ name: "Light" })] })]);
+      expect(build.spellSources[0]).not.toHaveProperty("ability");
+      return build;
+    };
+
+    test("the answer alone, with no line, sets the ability on the source it already has: no second source, no second spell", () => {
+      const held = unanswered();
+      const [feature] = held.features;
+      // As the server merges an answer into the held feature before it applies the (here empty) lines.
+      const build = { ...held, features: [{ ...feature, choices: answer("wis") }] };
+      const after = applyAcquireLines(lineage, { build, entity, characterLevel: 3, featureId: feature.id, selections: answer("wis") }, [], {
+        options: new Map(), spells: new Map(), newId: () => "unused",
+      });
+      expect(after.build.spellSources).toEqual([{ ...held.spellSources[0], ability: "wis" }]);
+      expect(after.build.features).toEqual(build.features);
+      // The cantrip now has an attack and a DC on the sheet.
+      const sheet = calculatePcSheet(entity, after.build, initialPcPlayState());
+      expect(sheet.spells.find(spell => spell.name === "Light")).toMatchObject({ ability: "wis", attack: 5, dc: 13 });
+    });
+
+    test("an ability the source holds stays, and a class's own source is not given one", () => {
+      const held = unanswered();
+      const kept = { ...held, spellSources: [{ ...held.spellSources[0], ability: "int" as const }] };
+      const featureId = held.features[0].id;
+      expect(applyAcquireLines(lineage, { build: kept, entity, characterLevel: 3, featureId, selections: answer("wis") }, [], {
+        options: new Map(), spells: new Map(), newId: () => "unused",
+      }).build.spellSources[0].ability).toBe("int");
+
+      const caster = option(10, "class", "Runeguard", { ...runeguard, choices: [casting] });
+      // Made before class links existed: no class id, so only the class's casting tells it from the option's own source.
+      const classSource: PcSpellSource = { id: "source-class" as PcSpellSourceId, origin: { name: "Runeguard", catalogId: 10 }, spells: [] };
+      const build = withClass(classOf(), { spellSources: [classSource] });
+      expect(applyAcquireLines(caster, { build, entity, characterLevel: 3, classId: ID, selections: answer("wis") }, [], {
+        options: new Map(), spells: new Map(), newId: () => "unused",
+      }).build.spellSources).toEqual([classSource]);
+    });
+  });
+
   test("features offered by a choice are granted only as a pick", () => {
     const style = option(50, "classFeature", "Style", {
       references: [ward, strike].map(target => ({ relation: "feature", option: target })),

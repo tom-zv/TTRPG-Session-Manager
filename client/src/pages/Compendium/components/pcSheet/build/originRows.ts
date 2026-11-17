@@ -3,7 +3,7 @@ import type { PcBuild, PcOrigin } from "shared/DTO/pcSheets/types.js";
 import { pcBackgroundGrantCounts } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { customDraftOf, customPartStates } from "./BackgroundCustom.js";
 import { COMMON, languagesAnswer } from "./LanguagesChooser.js";
-import { scoresProgress } from "./scores.js";
+import { heldIncreases, readScores, scoresProgress, type Scores, type ScoresDraft } from "./scores.js";
 
 // The Origin stop's own rows (Background, a background's custom parts, Species, Languages, Ability scores) as the
 // stored build answers them. The stop draws them from these rules and the build's open count counts them by the
@@ -31,10 +31,16 @@ export function heldOriginLanguages(build: PcBuild, rules: LanguageRules): strin
 /**
  * Scores are answered once chosen in full at Origin by the rule the stop's row uses (N5): stored point buy with points
  * unspent stays open, and counted, after it is saved (P5c-R3). A character with class levels from before origin scores
- * existed has its scores from its levels, kept as they are (p4e-R7, D17).
+ * existed has its scores from its levels, kept as they are (p4e-R7, D17), when they were set: `stored` (the scores as
+ * `readScores` reads them) is typed in, not every base the untouched 10. Scores nobody chose stay open after a class
+ * level (P6-N6).
  */
-export const originScoresAnswered = (build: PcBuild) =>
-  build.originScores ? scoresProgress(build.originScores).complete : build.classes.length > 0;
+export const originScoresAnswered = (build: PcBuild, stored: ScoresDraft) =>
+  build.originScores ? scoresProgress(build.originScores).complete : build.classes.length > 0 && stored.method === "manual";
+
+/** The stored scores as Origin's row reads them: the entity's, less the increases the build applied (its options read). */
+export const storedScores = (build: PcBuild, scores: Scores, options: ReadonlyMap<number, PcCatalogOptionDetail>): ScoresDraft =>
+  readScores(build, scores, heldIncreases(build, options).increases);
 
 /** One of the Origin stop's own rows: its key on the stop and its label. */
 export type OriginRow = { key: string; label: string };
@@ -43,7 +49,7 @@ export type OriginRow = { key: string; label: string };
  * The Origin stop's own rows the stored build leaves unfinished, in the stop's order (D17). A choice of a held
  * background or species is not among them: those are the plan's lines, counted once by `openDecisions`.
  */
-export function openOriginRows(build: PcBuild, options: ReadonlyMap<number, PcCatalogOptionDetail>): OriginRow[] {
+export function openOriginRows(build: PcBuild, options: ReadonlyMap<number, PcCatalogOptionDetail>, scores: Scores): OriginRow[] {
   const optionOf = (origin: PcOrigin | undefined) => origin?.catalogId === undefined ? undefined : options.get(origin.catalogId);
   const backgroundOption = optionOf(build.background);
   const rows: OriginRow[] = [];
@@ -55,6 +61,6 @@ export function openOriginRows(build: PcBuild, options: ReadonlyMap<number, PcCa
   if (!build.species) rows.push({ key: "species", label: "Species" });
   const rules = originLanguageRules([backgroundOption, optionOf(build.species)]);
   if (!languagesAnswer(heldOriginLanguages(build, rules), [], rules).done) rows.push({ key: "languages", label: "Languages" });
-  if (!originScoresAnswered(build)) rows.push({ key: "scores", label: "Ability scores" });
+  if (!originScoresAnswered(build, storedScores(build, scores, options))) rows.push({ key: "scores", label: "Ability scores" });
   return rows;
 }

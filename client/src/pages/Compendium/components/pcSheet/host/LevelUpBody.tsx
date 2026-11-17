@@ -22,7 +22,7 @@ import { addFeature, catalogOrigin, catalogParagraphs, newLocalId } from "../fea
 import { PcOptionPicker } from "../features/PcOptionPicker.js";
 import { useAcquirePreview } from "../features/useAcquirePreview.js";
 import { useCommand } from "../useCommand.js";
-import { asiFeatId, asiFeatOf, choiceNoted, heldItems, heldOrigin, originChoicesAnswered } from "../build/buildStatus.js";
+import { asiFeatId, asiFeatOf, choiceNoted, heldItems, heldOrigin, isOriginFeature, originChoicesAnswered } from "../build/buildStatus.js";
 import { liveNotes, outsideFeatureId, withNotes } from "../build/marks.js";
 import { BuildLayoutContext, StopShell, useDecisionFocus, useStopEffects, type StopDecision } from "../build/BuildShell.js";
 import { choiceDecisions, describeAnswer } from "../build/choiceDecisions.js";
@@ -101,11 +101,14 @@ function linkedName(build: PcBuild, optionId: number): string | undefined {
   return origins.find(origin => origin?.catalogId === optionId)?.name;
 }
 
-/** Where an earlier choice was first asked: its class level (a subclass's own, the level it arrives at), or Origin for a species or background. */
-const earlierPlace = (node: AcquireNode, choice: PcCatalogChoice) => {
+/**
+ * Where an earlier choice was first asked: its class level (a subclass's own, the level it arrives at), or Origin for a
+ * species, a background or a feature taken with them (`fromOrigin`: a lineage, P6-N1b), whose open choices Origin counts.
+ */
+const earlierPlace = (node: AcquireNode, choice: PcCatalogChoice, fromOrigin: boolean) => {
   const level = choice.level ?? (node.option.kind === "subclass" ? node.option.level : undefined);
   return level !== undefined ? `Level ${level}`
-    : node.option.kind === "species" || node.option.kind === "background" ? "Origin" : "Level 1";
+    : node.option.kind === "species" || node.option.kind === "background" || fromOrigin ? "Origin" : "Level 1";
 };
 
 /** The build one level up, with what the state chose. */
@@ -506,12 +509,16 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
   // (X35): only those the build holds no answer to are asked, and one answered here stays while it is.
   const answeredOrigin = originAnswered ?? originChoicesAnswered(
     preview.nodes.filter(node => node.depth === 0 && isPcOriginKind(node.option.kind)).map(heldOrigin), preview.build);
+  // The held features taken with the origin, by preview node: their earlier choices are Origin's.
+  const heldOptions = new Map(held.nodes.map(node => [node.option.id, node.option]));
+  const originFeatureNodes = new Set(previous.features.flatMap(feature => feature.source.catalogId !== undefined && isOriginFeature(previous, feature, heldOptions)
+    ? [acquireItemId({ optionId: feature.source.catalogId, featureId: feature.id })] : []));
   const earlierRows = !ready ? [] : packaged(choiceDecisions({
     preview, answers: state.answers, onAnswers: answers => set({ answers }), scores, disabled: command.locked,
     keep: (choice, node, earlier) => earlier && (!isPcOriginKind(node.option.kind) || answered(node.drafts[choice.key]) || !answeredOrigin(node.option, choice)),
   })).map(row => {
     const found = choiceAt.get(row.key);
-    return found ? { ...row, label: `${earlierPlace(found.node, found.choice)} · ${row.label}` } : row;
+    return found ? { ...row, label: `${earlierPlace(found.node, found.choice, originFeatureNodes.has(found.node.id))} · ${row.label}` } : row;
   });
 
   const decisions: StopDecision[] = [{

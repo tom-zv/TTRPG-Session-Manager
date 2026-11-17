@@ -433,6 +433,82 @@ describe("every unfinished Origin row is counted once (D17, P5-U12)", () => {
     expect(found(leveled, catalogWith).decisions.find(decision => decision.key.endsWith(":casting"))?.stop).toBe("origin");
   });
 
+  /** The real catalog's High Elf, as a player reads it: its own spellcasting ability, a cantrip and a skill, and spells from level 3. */
+  const castingHighElf: PcCatalogOptionDetail = {
+    ...highElf,
+    metadata: { spellSuggestions: [{ name: "Detect Magic", source: "XPHB", level: 3, mode: "innate" }] },
+    choices: [
+      { kind: "ability", key: "spellcasting-ability", label: "Spellcasting ability", count: 1, context: "spellcasting",
+        values: [{ value: "int", label: "Intelligence" }, { value: "wis", label: "Wisdom" }, { value: "cha", label: "Charisma" }] },
+      { kind: "spell", key: "spells-1-known-1", label: "Choose spells", count: 1, filter: { levels: [0], classes: ["Wizard"] }, level: 1 },
+      { kind: "skill", key: "skill-1", label: "Keen Senses", count: 1, values: [{ value: "arcana", label: "Arcana" }, { value: "history", label: "History" }] },
+    ],
+  };
+  const castingCatalog = catalogOf([runeguardWithChoices, runeSight, runeWard, runicSurge, elf, castingHighElf]);
+  /** Saved as Origin saves a lineage picked on its row: a species feature named as the build's lineage, taken before any level. */
+  const heldHighElf = (choices: PcBuild["features"][number]["choices"] = []) => ({ ...featHeld(castingHighElf, "feature-high-elf"), category: "species" as const, choices });
+  const languagesDone = { training: { ...build.training, languages: ["Common", "Dwarvish", "Giant"] } };
+  const castingKey = "origin:choice:feature-high-elf:spellcasting-ability";
+
+  test("P6-N1b: a held lineage's spellcasting ability is an Origin row in place of its spells line, and stays one once its spells were added without it", () => {
+    const held = confirmedElf({ ...languagesDone, lineage: "High Elf", skills: { perception: { rank: "proficient" } }, features: [heldHighElf()] });
+    // Its ability, cantrip and skill are asked; its spells come with the ability, not as a row of their own.
+    expect(named(held, castingCatalog)).toEqual(["scores", "line:spells-1-known-1", "line:skill-1", castingKey]);
+    expect(found(held, castingCatalog).decisions.some(decision => decision.kind === "line" && decision.line.apply?.kind === "spellSource")).toBe(false);
+    // The cantrip and skill answered, and its spells added with no ability (the reported state): the ability alone is open, on Origin.
+    const answered = heldHighElf([
+      { key: "spells-1-known-1", selections: [{ key: "1", label: "Fire Bolt", spellId: 1 }] },
+      { key: "skill-1", selections: [{ key: "arcana", label: "Arcana" }] },
+    ]);
+    const added = { ...held, skills: { ...held.skills, arcana: { rank: "proficient" as const } }, features: [answered],
+      spellSources: [{ id: "source-high-elf" as PcBuild["spellSources"][number]["id"], origin: { name: "High Elf", book: "IRONVALE", catalogId: HIGH_ELF }, featureId: answered.id,
+        spells: [{ id: "spell-fire-bolt" as PcBuild["spellSources"][number]["spells"][number]["id"], name: "Fire Bolt", level: 0, availability: "learned" as const }] }] };
+    expect(named(added, castingCatalog)).toEqual(["scores", castingKey]);
+    expect(buildStatus(added, play(), found(added, castingCatalog)).open).toBe(2);
+    // Class levels taken since leave it Origin's, counted once.
+    const leveled = { ...added, classes: build.classes, startingClassId: build.startingClassId, levels: records([1, 2, 3]) };
+    expect(found(leveled, castingCatalog).decisions.filter(decision => decision.key.endsWith("spellcasting-ability")).map(decision => decision.stop)).toEqual(["origin"]);
+    // Answered on the feature while its spell source still has no ability, it stays open, so answering it again repairs the source (P7-origin-R1).
+    const withAnswer = { ...added, features: [{ ...answered, choices: [...answered.choices, { key: "spellcasting-ability", selections: [{ key: "int", label: "Intelligence" }] }] }] };
+    expect(named(withAnswer, castingCatalog)).toEqual(["scores", castingKey]);
+    expect(found(withAnswer, castingCatalog).answered.some(entry => entry.key.endsWith("spellcasting-ability"))).toBe(false);
+    // With the ability on the source as well, it is open nowhere.
+    const withAbility = { ...withAnswer, spellSources: withAnswer.spellSources.map(source => ({ ...source, ability: "int" as const })) };
+    expect(named(withAbility, castingCatalog)).toEqual(["scores"]);
+  });
+
+  test("P6-N2: a player's sheet keeps a hidden lineage without its catalog link; it still answers the lineage, and a typed feature does not", () => {
+    // The server drops the id of an option the viewer cannot see, and keeps its name and book (pcSheetView redactOrigin).
+    const redacted = { ...featHeld(highElf, "feature-high-elf"), category: "species" as const, source: { name: "High Elf", book: "IRONVALE" } };
+    const playerElf = { ...elf, choices: elf.choices.map(choice => choice.kind === "lineage" ? { ...choice, options: [] } : choice) };
+    const playerCatalog: AcquireCatalog = { options: new Map([...catalogOf([runeguardWithChoices, runeSight, runeWard, runicSurge, playerElf]).options]), failed: new Set([HIGH_ELF]) };
+    const held = confirmedElf({ ...languagesDone, lineage: "High Elf", features: [redacted] });
+    expect(named(held, playerCatalog)).toEqual(["scores", "line:skill-1"]);
+    expect(found(held, playerCatalog).answered.find(entry => entry.choice?.kind === "lineage")?.values).toEqual(["High Elf"]);
+    // A feature the player typed under that name has no book: the name stays only named, and open (P5c-R1).
+    const typed = confirmedElf({ ...languagesDone, lineage: "High Elf", features: [{ ...redacted, source: { name: "High Elf" } }] });
+    expect(named(typed, playerCatalog)).toEqual(["scores", "line:lineage", "line:skill-1"]);
+  });
+
+  test("P6-N6: scores nobody chose stay open after a class level; typed scores, or chosen ones, are kept", () => {
+    const leveled = { ...languagesDone, lineage: "High Elf", features: [{ ...featHeld(highElf, "feature-high-elf"), category: "species" as const }],
+      skills: { perception: { rank: "proficient" as const } }, classes: build.classes, startingClassId: build.startingClassId };
+    const scoresOpen = (subject: PcBuild, scores: Record<"str" | "dex" | "con" | "int" | "wis" | "cha", number>) =>
+      openDecisions(subject, { ...runeguardTamsin.entity, abilityScores: scores }, elfCatalog).decisions.some(decision => decision.kind === "origin" && decision.row === "scores");
+    const untouched = { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 };
+    expect(scoresOpen(confirmedElf(leveled), untouched)).toBe(true);
+    // The species' +1 to Strength was applied to untouched scores: still nobody chose them.
+    const increased = originOption({ ...elf, metadata: { abilityIncreases: [{ ability: "str", amount: 1 }] } });
+    const withIncrease = confirmedElf({ ...leveled, species: { name: "Elf", catalogId: ELF, applied: ["fixed.str"] } });
+    expect(openDecisions(withIncrease, { ...runeguardTamsin.entity, abilityScores: { ...untouched, str: 11 } }, catalogOf([runeguardWithChoices, runeSight, runeWard, runicSurge, increased, highElf]))
+      .decisions.some(decision => decision.kind === "origin" && decision.row === "scores")).toBe(true);
+    // Typed before Origin (one score off the default), or chosen at Origin: kept, as before (p4e-R7, D17).
+    expect(scoresOpen(confirmedElf(leveled), { ...untouched, int: 16 })).toBe(false);
+    expect(scoresOpen(confirmedElf({ ...leveled, originScores: { method: "manual", base: untouched } }), untouched)).toBe(false);
+    // Before any class level, scores nobody chose are open too.
+    expect(scoresOpen(confirmedElf({ ...leveled, classes: [], startingClassId: undefined }), untouched)).toBe(true);
+  });
+
   test("a new character's Background and Species are open until chosen, and a typed background asks each of its parts until it holds them", () => {
     expect(named(confirmedElf({ background: undefined, species: undefined }))).toEqual(["background", "species", "languages", "scores"]);
     const typed = confirmedElf({ background: { name: "Lamplighter" } });

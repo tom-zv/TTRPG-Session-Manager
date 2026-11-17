@@ -289,7 +289,7 @@ function BuildViewBody({ onClose, leaveGuard, onGuardedChange, onRetryChange, la
                   offCounts={offCounts}
                   layout={layout}
                   open={showStop ? open : undefined}
-                  originDone={originDone(sheet.build)}
+                  originDone={originDone(sheet.build, status)}
                   locked={locked}
                   onOpen={next => {
                     if (stopPending) return;

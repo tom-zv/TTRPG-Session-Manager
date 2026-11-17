@@ -1,14 +1,15 @@
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcAcquireLine, PcBuild, PcClassId, PcFeature, PcLevelRecord, PcPlayState, PcSkill } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
-import { isPcOriginKind, pcAcquireOwner, pcOriginAt } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { isPcOriginKind, pcAcquireOwner, pcFeatureChoiceAnswered, pcOriginAt } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcAvailableLevel, pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { subclassLevel } from "../../options/editor/classTableModel.js";
 import { isOutsideFeature, customMarks, outsideFeatureId, type DetachedCounter, type MarkSource, type CustomMark } from "./marks.js";
-import { NO_ANSWERS, previewAcquire, type AcquireCatalog, type AcquireItem, type AcquireNode } from "../features/acquireDraft.js";
+import { NO_ANSWERS, isCastingAbilityChoice, previewAcquire, type AcquireCatalog, type AcquireItem, type AcquireNode } from "../features/acquireDraft.js";
 import type { Pick as ChoicePick } from "../features/choosers/draft.js";
 import { proficiencyKindOf, valueLabel } from "../features/choosers/valueLabels.js";
-import { openOriginRows, originScoresAnswered } from "./originRows.js";
+import { openOriginRows } from "./originRows.js";
+import { scoresProgress } from "./scores.js";
 
 /** One stop on the Build track (design §4). */
 export type BuildStop =
@@ -20,6 +21,9 @@ export type BuildStop =
   | { kind: "recorded"; level: number; classId: PcClassId; label: string }
   /** The next level, when one is available. */
   | { kind: "next"; level: number; label: string };
+
+/** A choice answered without a plan line: typed words, or the ability a feature's spells are cast with. */
+export type LinelessChoice = Extract<PcCatalogChoice, { kind: "manual" }> | Extract<PcCatalogChoice, { kind: "ability" | "skill" | "proficiency" | "expertise" }>;
 
 /** A stop that holds decisions: Origin, the levels built before tracking, or one recorded level. */
 export type StopKey = "origin" | "untracked" | `level:${number}`;
@@ -39,8 +43,11 @@ export type OpenDecision =
   | { kind: "line"; key: string; stop: StopKey; label: string; source: string; item: AcquireItem; line: PcAcquireLine; choice?: PcCatalogChoice;
     /** An Ability Score Improvement class-feature line: the feat it links, which answers it as its own feature (work item 6). */
     asiFeat?: { id: number; name: string } }
-  /** A feature's choice the catalog leaves to the player's own words: ticking it is its answer. */
-  | { kind: "manual"; key: string; stop: StopKey; label: string; source: string; item: AcquireItem; choice: Extract<PcCatalogChoice, { kind: "manual" }> }
+  /**
+   * A choice that makes no plan line of its own: one the catalog leaves to the player's own words (ticking it is its answer),
+   * or a held feature's spellcasting ability, which its spells line waits on (P6-N1b).
+   */
+  | { kind: "manual"; key: string; stop: StopKey; label: string; source: string; item: AcquireItem; choice: LinelessChoice }
   | { kind: "subclass"; key: string; stop: StopKey; label: string; classId: PcClassId; level: number }
   | { kind: "hp"; key: string; stop: StopKey; label: string; record: PcLevelRecord }
   /** One of Origin's own rows left unfinished (D17): Background, Species, a custom part, Languages, Ability scores. */
@@ -206,14 +213,16 @@ const isLinked = (choice: PcCatalogChoice): choice is Extract<PcCatalogChoice, {
 /**
  * The held lineage that Origin saved as the build's lineage: the catalog feature named as `build.lineage`, which the
  * species' lineage row saves with the pick (P5-U5). It still answers that choice when the choice no longer offers it,
- * hidden in the campaign since it was taken (P6-N2). A lineage only named (typed, or named before the choice was
- * asked) has no such feature, so its choice stays open (P5c-R1).
+ * hidden in the campaign since it was taken (P6-N2). A player's sheet keeps that feature without its catalog link
+ * (the server drops a hidden option's id, `pcSheetView` `redactOrigin`), but with its book, which a typed feature has
+ * not. A lineage only named (typed, or named before the choice was asked) has no such feature, so its choice stays
+ * open (P5c-R1).
  */
 export function savedLineage(build: PcBuild): PcFeature | undefined {
   const { lineage, species } = build;
   if (!lineage || species?.catalogId === undefined) return undefined;
-  return build.features.find(feature => feature.category === "species" && feature.classId === undefined && feature.source.catalogId !== undefined
-    && feature.source.catalogId !== species.catalogId && same(feature.name, lineage));
+  return build.features.find(({ category, classId, source, name }) => category === "species" && classId === undefined
+    && (source.catalogId !== undefined || source.book !== undefined) && source.catalogId !== species.catalogId && same(name, lineage));
 }
 
 /** The held features that answer a lineage, variant or catalog choice: its targets, and for a species' lineage the one saved as its lineage. */
@@ -517,6 +526,10 @@ const notesFor = (build: PcBuild, option: PcCatalogOptionDetail, choice: PcCatal
   note.decision.includes(`line:${option.id}:`) && note.decision.endsWith(`choice.${choice.key}`)
   || note.decision.endsWith(`choice:${option.id}:${choice.key}`));
 
+/** Whether a held feature's spellcasting ability is asked and not answered: no answer, or one its spell source never took (P7-origin-R1). */
+const castingOpen = (build: PcBuild, feature: PcFeature, node: AcquireNode) =>
+  node.choices.some(choice => isCastingAbilityChoice(choice) && !pcFeatureChoiceAnswered(build, node.option, feature, choice));
+
 const choiceKeyOf = (line: PcAcquireLine) => line.apply ? undefined : /:choice\.(.+)$/.exec(line.key)?.[1];
 
 /** Lines that are not decisions: the class's own Hit Die and rules are set by the class itself. */
@@ -639,6 +652,8 @@ export function openDecisions(build: PcBuild, entity: DnD5eEntityDetails, catalo
       }
       // A package of spells is one choice: its spells are not decisions of their own.
       if (line.unticked === "choice" && line.apply?.kind === "spell") continue;
+      // A held feature's spells wait on its spellcasting ability, asked below: they come with its answer, not as a row of their own (P6-N1b).
+      if (feature && line.unticked === "choice" && line.apply?.kind === "spellSource" && castingOpen(build, feature, node)) continue;
       // A class's Ability Score Improvement line is answered by a feat held for that level (work item 6): the
       // Level stop took the feat in its place, so the class-feature line is not left open behind it.
       const target = line.apply?.kind === "feature" ? catalog.options.get(line.apply.optionId) : undefined;
@@ -693,14 +708,17 @@ export function openDecisions(build: PcBuild, entity: DnD5eEntityDetails, catalo
         if (choice.selections.length === 0) continue;
         // With its choice, so Origin names it by the rule its open row followed ("High Elf · Skill proficiency").
         const asked = [...node.choices, ...node.earlierChoices].find(entry => entry.key === choice.key);
+        // An ability its spell source never took is asked again below, not answered (P7-origin-R1).
+        if (asked && !pcFeatureChoiceAnswered(build, option, feature, asked)) continue;
         answered.push({ key: `origin:answered:${feature.id}:${choice.key}`, stop: "origin", label: asked?.label ?? choice.key, source: feature.name,
           values: choice.selections.map(selection => selection.label), featureId: feature.id, ...(asked ? { choice: asked } : {}) });
       }
     }
-    // A feature's manual choice makes no plan line; it is open until the feature holds an answer to it.
+    // A feature's manual choice and its spellcasting ability make no plan line; each is open until the feature holds an
+    // answer to it, on the feature's stop (P6-N1b: a lineage's ability stays Origin's after Confirm, its spells line or not).
     if (feature) {
       for (const choice of node.choices) {
-        if (choice.kind !== "manual" || feature.choices.some(entry => entry.key === choice.key)) continue;
+        if (!(choice.kind === "manual" || isCastingAbilityChoice(choice)) || pcFeatureChoiceAnswered(build, option, feature, choice)) continue;
         const stop = fromOrigin ? "origin" : atCharacterLevel(feature.acquiredAtLevel);
         decisions.push({ kind: "manual", key: keyOn(stop, `choice:${feature.id}:${choice.key}`), stop, label: choice.label, source: option.name, item, choice });
       }
@@ -708,7 +726,7 @@ export function openDecisions(build: PcBuild, entity: DnD5eEntityDetails, catalo
   }
 
   // Origin's own rows, by the rules the stop draws them with (D17); a held background's or species' choices are lines above.
-  decisions.unshift(...openOriginRows(build, catalog.options).map(({ key, label }): OpenDecision => ({ kind: "origin", key: `origin:row:${key}`, stop: "origin", label, row: key })));
+  decisions.unshift(...openOriginRows(build, catalog.options, entity.abilityScores).map(({ key, label }): OpenDecision => ({ kind: "origin", key: `origin:row:${key}`, stop: "origin", label, row: key })));
 
   for (const record of records) {
     if (record.hp) continue;
@@ -731,8 +749,12 @@ export const startsAtOrigin = (build: PcBuild) =>
 
 /**
  * Origin reads done once it holds a background, a species and scores: chosen in full at Origin, or a character from
- * before origin scores existed, whose scores came with its class levels (p4e-R7).
+ * before origin scores existed, whose scores came with its class levels (p4e-R7) and were set (P6-N6). Whether they were
+ * set takes the catalog (the increases the build applied), so once the status has counted, whether it counts Ability
+ * scores open says; before that, only scores stored at Origin or a class level do.
  */
-export const originDone = (build: PcBuild) => build.background !== undefined && build.species !== undefined && originScoresAnswered(build);
+export const originDone = (build: PcBuild, status: Pick<BuildStatus, "decisions">) => build.background !== undefined && build.species !== undefined
+  && (status.decisions.length > 0 ? !status.decisions.some(decision => decision.kind === "origin" && decision.row === "scores")
+    : build.originScores ? scoresProgress(build.originScores).complete : build.classes.length > 0);
 
 export const decisionsOn = (status: Pick<BuildStatus, "decisions">, stop: StopKey) => status.decisions.filter(decision => decision.stop === stop);

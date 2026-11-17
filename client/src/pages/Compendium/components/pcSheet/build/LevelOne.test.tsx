@@ -151,6 +151,37 @@ describe("a character without a class takes Level 1 in Build", () => {
     expect(recorder.saves[0].build.levels).toEqual([{ level: 1, classId: recorder.saves[0].build.classes[0].id, hp: { method: "max", value: 12 } }]);
   });
 
+  test("P6-N6: scores nobody chose stay an open, counted Origin row once Level 1 is confirmed", async () => {
+    const user = userEvent.setup();
+    const base = classless(10);
+    // Made in Build: a background, a species and its languages answered at Origin, the scores never chosen (every one the default 10).
+    const sheet = reprojectSheet(base, {
+      entity: { ...base.entity, abilityScores: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 } },
+      build: { ...base.build, background: { name: "Sage", book: "XPHB" }, species: { name: "Dwarf", book: "XPHB" }, originScores: undefined,
+        training: { ...base.build.training, languages: ["Common", "Dwarvish", "Elvish"] } },
+    });
+    const { recorder } = renderLevelOne(sheet);
+    await user.click(screen.getByRole("button", { name: "Build" }));
+    const origin = () => within(screen.getByRole("navigation", { name: "Build track" })).getByRole("button", { name: /^Origin/ });
+    await waitFor(() => expect(origin()).toHaveAccessibleDescription(/\b1 open\b/));
+    await user.click(screen.getByRole("button", { name: "Level 1" }));
+    const stop = within(await screen.findByRole("form", { name: "Level 1" }));
+    await user.click(stop.getByRole("button", { name: "Choose a class…" }));
+    const picker = within(await stop.findByRole("region", { name: "Choose a class" }));
+    await user.click(await picker.findByRole("option", { name: /^Runeguard\b/ }));
+    await user.click(await picker.findByRole("button", { name: "Select Runeguard" }));
+    await user.click(await stop.findByRole("button", { name: "Confirm Level 1" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].build.originScores).toBeUndefined();
+
+    // With the class, the scores are still to choose: Origin counts them, and its row says so, not "Done STR 10 …".
+    await waitFor(() => expect(origin()).toHaveAccessibleDescription(/\b1 open\b/));
+    await user.click(origin());
+    const again = within(await screen.findByRole("form", { name: "Origin" }));
+    expect(again.getByRole("button", { name: "Ability scores" })).toHaveAccessibleDescription("To choose Not chosen");
+    expect(again.getByText("1 choice left blank: it stays open on this stop")).toBeVisible();
+  });
+
   test("leaving Build without a class saves nothing, and the stop is there again next time", async () => {
     const user = userEvent.setup();
     const { recorder } = renderLevelOne(classless(10));
