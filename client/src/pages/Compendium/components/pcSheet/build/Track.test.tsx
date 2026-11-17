@@ -69,7 +69,7 @@ function tracked(levels: PcLevelRecord[] = [record(1, { method: "max", value: 10
   });
 }
 
-/** Applies a save's acquire requests the way the server does (a spell by its name), then stores the build. */
+/** Applies a save's acquire requests the way the server does (a spell by its name, answers merged into a held feature's), then stores the build. */
 function serverSave(options: PcCatalogOptionDetail[]) {
   const byId = new Map(options.map(option => [option.id, option]));
   return (change: PcBuildSave, current: PcSheet) => {
@@ -79,6 +79,11 @@ function serverSave(options: PcCatalogOptionDetail[]) {
     for (const request of change.acquire ?? []) {
       const option = byId.get(request.optionId);
       if (!option) continue;
+      const held = request.featureId === undefined ? undefined : build.features.find(feature => feature.id === request.featureId);
+      if (held && request.selections) {
+        const choices = [...new Map([...held.choices, ...request.selections].map(choice => [choice.key, choice])).values()];
+        build = { ...build, features: build.features.map(feature => feature === held ? { ...feature, choices } : feature) };
+      }
       const context = {
         build, entity, characterLevel: pcTotalLevel(build), ...(request.classId ? { classId: request.classId } : {}),
         ...(request.featureId ? { featureId: request.featureId } : {}), ...(request.selections ? { selections: request.selections } : {}),
@@ -616,6 +621,125 @@ describe("Origin counts every unfinished row once, on the track, in its foot and
     await waitFor(() => expect(recorder.saves).toHaveLength(2));
     expect(recorder.saves[1].build.originScores).toEqual({ method: "pointBuy", base: { str: 15, dex: 15, con: 15, int: 8, wis: 8, cha: 8 } });
     await waitFor(() => expect(origin()).toHaveAccessibleDescription(/\b2 open\b/));
+  });
+
+  /** A High Elf whose own choices are a skill and a typed spellcasting ability (P6-N1). */
+  const castingElf: PcCatalogOptionDetail = { ...highElf, choices: [
+    { kind: "skill", key: "skill-1", label: "Choose skill proficiencies", count: 1, values: [{ value: "arcana", label: "Arcana" }, { value: "history", label: "History" }] },
+    { kind: "manual", key: "casting", label: "Spellcasting ability", text: "Intelligence, Wisdom or Charisma" },
+  ] };
+  const castingOptions = () => [...catalogOptions(), elf, castingElf];
+
+  test("P6-N1: a High Elf's own choices stay Origin's after Confirm: counted once there, drawn there and answerable there", async () => {
+    const user = userEvent.setup();
+    const languages = { training: { ...runeguardTamsin.build.training, languages: ["Common", "Elvish", "Dwarvish"] } };
+    const { recorder } = renderTrack(confirmedElf(languages), createFakeCatalog({ options: castingOptions() }).adapter, castingOptions());
+    await openBuild(user);
+    await waitFor(() => expect(origin()).toHaveAccessibleDescription(/\b3 open\b/));
+    await user.click(origin());
+    const stop = within(await screen.findByRole("form", { name: "Origin" }));
+    await user.click(stop.getByRole("button", { name: "Elf · Lineage" }));
+    await user.click(within(stop.getByRole("region", { name: "Elf · Lineage" })).getByRole("button", { name: /^High Elf/ }));
+    // The lineage is answered and its two choices are asked: Elf's skill, the scores and those two stay open.
+    expect(stop.getByText("4 choices left blank: they stay open on this stop")).toBeVisible();
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    // The lineage is saved as Elf's answer, a feature of its own (taken before any level), with its own choices unanswered.
+    expect(recorder.saves[0].build.lineage).toBe("High Elf");
+    expect(recorder.saves[0].acquire?.flatMap(request => request.keys)).toEqual([`${ELF}:feature:choice.lineage.${HIGH_ELF}`]);
+    // Counted once, on Origin: its badge and the view's total agree with the foot before Confirm.
+    await waitFor(() => expect(origin()).toHaveAccessibleDescription(/\b4 open\b/));
+    expect(screen.getAllByText("4 open")).toHaveLength(2);
+
+    // Reopened, Origin draws the lineage done and its two choices to choose; answering them takes them off everywhere.
+    await user.click(origin());
+    const again = within(await screen.findByRole("form", { name: "Origin" }));
+    expect(again.getByRole("button", { name: "Elf · Lineage" })).toHaveAccessibleDescription(/^Done High Elf/);
+    expect(again.getByText("4 choices left blank: they stay open on this stop")).toBeVisible();
+    const skill = again.getByRole("button", { name: "High Elf · Skill proficiency" });
+    expect(skill).toHaveAccessibleDescription(/^To choose/);
+    await user.click(skill);
+    await user.click(within(again.getByRole("region", { name: "High Elf · Skill proficiency" })).getByRole("button", { name: /^Arcana/ }));
+    await user.click(again.getByRole("button", { name: "Spellcasting ability" }));
+    await user.type(again.getByRole("textbox", { name: "Intelligence, Wisdom or Charisma" }), "Intelligence");
+    expect(again.getByText("2 choices left blank: they stay open on this stop")).toBeVisible();
+    await user.click(again.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(2));
+    // The held lineage takes the answers: one request on its feature, no second High Elf and no lineage sent again.
+    expect(recorder.saves[1].acquire).toEqual([expect.objectContaining({
+      optionId: HIGH_ELF, featureId: expect.any(String),
+      selections: [{ key: "skill-1", selections: [expect.objectContaining({ label: "Arcana" })] }, { key: "casting", selections: [expect.objectContaining({ label: "Intelligence" })] }],
+    })]);
+    await waitFor(() => expect(origin()).toHaveAccessibleDescription(/\b2 open\b/));
+    expect(screen.getAllByText("2 open")).toHaveLength(2);
+    // Reopened again, its answers read back done on Origin, where they were asked.
+    await user.click(origin());
+    const last = within(await screen.findByRole("form", { name: "Origin" }));
+    expect(last.getByRole("button", { name: "High Elf · Skill proficiency" })).toHaveAccessibleDescription(/^Done Arcana/);
+    expect(last.getByText("2 choices left blank: they stay open on this stop")).toBeVisible();
+  });
+
+  describe("P6-N2: a lineage hidden in the campaign after it was taken", () => {
+    const DROW = 762;
+    const drowName = "Elf – Drow Lineage";
+    /** Drow, hidden from the campaign's players since it was taken; its own choice is a skill. */
+    const drow: PcCatalogOptionDetail = {
+      ...highElf, id: DROW, name: drowName, placement: { campaignId: 1, hidden: true },
+      choices: [{ kind: "skill", key: "skill-1", label: "Choose skill proficiencies", count: 1, values: [{ value: "stealth", label: "Stealth" }, { value: "deception", label: "Deception" }] }],
+    };
+    const drowElf: PcCatalogOptionDetail = {
+      ...elf, references: [...elf.references, { relation: "variant", option: identity(drow) }],
+      choices: elf.choices.map(choice => choice.kind === "lineage" ? { ...choice, options: [...choice.options, identity(drow)] } : choice),
+    };
+    const drowOptions = () => [...catalogOptions(), drowElf, highElf, drow];
+    const languages = { training: { ...runeguardTamsin.build.training, languages: ["Common", "Elvish", "Dwarvish"] } };
+    /** The Drow feature Origin saved with the lineage's name, as the server stores a lineage picked on its row. */
+    const heldDrow = { id: "feature-drow" as PcFeatureId, name: drowName, category: "species" as const, choices: [], paragraphs: [],
+      source: { name: drowName, book: "IRONVALE", catalogId: DROW, catalogRevision: 1 } };
+
+    test.each([["GM", true], ["player", false]])("%s: the saved pick stays the lineage's answer, and the hidden lineage asks nothing", async (_, gm) => {
+      const user = userEvent.setup();
+      renderTrack(confirmedElf({ ...languages, lineage: drowName, features: [heldDrow] }), createFakeCatalog({ gm, options: drowOptions() }).adapter, drowOptions());
+      await openBuild(user);
+      // Elf's skill and the scores: neither the held lineage nor its own skill is open.
+      await waitFor(() => expect(origin()).toHaveAccessibleDescription(/\b2 open\b/));
+      expect(screen.getAllByText("2 open")).toHaveLength(2);
+      await user.click(origin());
+      const stop = within(await screen.findByRole("form", { name: "Origin" }));
+      expect(stop.getByRole("button", { name: "Elf · Lineage" })).toHaveAccessibleDescription(/^Done Elf – Drow Lineage/);
+      expect(stop.queryByText(/^Named earlier/)).not.toBeInTheDocument();
+      expect(stop.queryByRole("button", { name: /Drow Lineage · Skill/ })).not.toBeInTheDocument();
+      expect(stop.getByText("2 choices left blank: they stay open on this stop")).toBeVisible();
+    });
+
+    test("a lineage only named stays open, and its chooser does not offer the hidden one (P5c-R1)", async () => {
+      const user = userEvent.setup();
+      renderTrack(confirmedElf({ ...languages, lineage: drowName }), createFakeCatalog({ gm: true, options: drowOptions() }).adapter, drowOptions());
+      await openBuild(user);
+      await waitFor(() => expect(origin()).toHaveAccessibleDescription(/\b3 open\b/));
+      await user.click(origin());
+      const stop = within(await screen.findByRole("form", { name: "Origin" }));
+      const lineage = within(stop.getByRole("listitem", { name: "Elf · Lineage" }));
+      expect(lineage.getByText(`Named earlier: ${drowName}`)).toBeVisible();
+      await user.click(lineage.getByRole("button", { name: "Elf · Lineage" }));
+      const panel = within(stop.getByRole("region", { name: "Elf · Lineage" }));
+      expect(panel.getByRole("button", { name: /^High Elf/ })).toBeVisible();
+      expect(panel.queryByRole("button", { name: /Drow/ })).not.toBeInTheDocument();
+    });
+  });
+
+  test("P6-N4: beside the rows, the Background panel is named by its row without a heading that repeats it; other panels keep theirs", async () => {
+    const user = userEvent.setup();
+    renderTrack(confirmedElf({ background: undefined }), createFakeCatalog({ options: options() }).adapter, options());
+    await openBuild(user);
+    await user.click(origin());
+    const stop = within(await screen.findByRole("form", { name: "Origin" }));
+    await user.click(stop.getByRole("button", { name: "Background" }));
+    const panel = stop.getByRole("region", { name: "Background" });
+    expect(within(panel).queryByRole("heading")).not.toBeInTheDocument();
+    expect(stop.queryAllByRole("heading", { name: "Background" })).toHaveLength(0);
+    await user.click(stop.getByRole("button", { name: "Languages" }));
+    expect(within(stop.getByRole("region", { name: "Languages" })).getByRole("heading", { level: 4, name: "Languages" })).toBeVisible();
   });
 
   test("P5c-R1: a lineage named before its choice was answered is said on the lineage row, which stays open and counted", async () => {

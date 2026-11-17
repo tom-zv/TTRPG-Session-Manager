@@ -586,6 +586,8 @@ export function OriginStop({ blocked, open = [], answered = [], onPendingChange,
     label: "Background",
     state: stateOf(background !== undefined),
     answer: background ? `${background.name}${typedBackground ? " (typed)" : ""}` : "Not chosen",
+    // Its panel's heading would only say "Background" again beside the row (P6-N4).
+    panelHeading: false,
     actions: previous.background ? undefined : newBackground ? (
       <>
         {choose("background", "Change…")}

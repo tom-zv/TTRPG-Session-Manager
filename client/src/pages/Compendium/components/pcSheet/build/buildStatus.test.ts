@@ -421,6 +421,18 @@ describe("every unfinished Origin row is counted once (D17, P5-U12)", () => {
     expect(named(confirmedElf())).toContain("scores");
   });
 
+  test("P6-N1: a held lineage's own choice is Origin's, counted once there, and stays there once levels are taken", () => {
+    const oneChoice = { ...highElf, choices: [{ kind: "manual" as const, key: "casting", label: "Spellcasting ability", text: "Intelligence, Wisdom or Charisma" }] };
+    const catalogWith = catalogOf([runeguardWithChoices, runeSight, runeWard, runicSurge, elf, oneChoice]);
+    // Saved as Origin saves a lineage picked on its row: a species feature named as the build's lineage, taken before any level.
+    const held = confirmedElf({ lineage: "High Elf", features: [{ ...featHeld(oneChoice, "feature-high-elf"), category: "species" }] });
+    expect(named(held, catalogWith)).toEqual(["languages", "scores", "line:skill-1", "origin:choice:feature-high-elf:casting"]);
+    expect(found(held, catalogWith).decisions.filter(decision => decision.stop !== "origin")).toEqual([]);
+    expect(buildStatus(held, play(), found(held, catalogWith)).open).toBe(4);
+    const leveled = { ...held, classes: build.classes, startingClassId: build.startingClassId, levels: records([1, 2, 3]) };
+    expect(found(leveled, catalogWith).decisions.find(decision => decision.key.endsWith(":casting"))?.stop).toBe("origin");
+  });
+
   test("a new character's Background and Species are open until chosen, and a typed background asks each of its parts until it holds them", () => {
     expect(named(confirmedElf({ background: undefined, species: undefined }))).toEqual(["background", "species", "languages", "scores"]);
     const typed = confirmedElf({ background: { name: "Lamplighter" } });

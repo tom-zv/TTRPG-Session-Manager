@@ -200,6 +200,30 @@ const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLow
 const isProficient = (rank: string | undefined) => rank === "proficient" || rank === "expertise";
 const CLASS_KINDS = new Set(["class", "subclass", "classFeature", "subclassFeature"]);
 
+const isLinked = (choice: PcCatalogChoice): choice is Extract<PcCatalogChoice, { kind: "lineage" | "variant" | "catalog" }> =>
+  choice.kind === "lineage" || choice.kind === "variant" || choice.kind === "catalog";
+
+/**
+ * The held lineage that Origin saved as the build's lineage: the catalog feature named as `build.lineage`, which the
+ * species' lineage row saves with the pick (P5-U5). It still answers that choice when the choice no longer offers it,
+ * hidden in the campaign since it was taken (P6-N2). A lineage only named (typed, or named before the choice was
+ * asked) has no such feature, so its choice stays open (P5c-R1).
+ */
+export function savedLineage(build: PcBuild): PcFeature | undefined {
+  const { lineage, species } = build;
+  if (!lineage || species?.catalogId === undefined) return undefined;
+  return build.features.find(feature => feature.category === "species" && feature.classId === undefined && feature.source.catalogId !== undefined
+    && feature.source.catalogId !== species.catalogId && same(feature.name, lineage));
+}
+
+/** The held features that answer a lineage, variant or catalog choice: its targets, and for a species' lineage the one saved as its lineage. */
+function linkedPicks(build: PcBuild, option: PcCatalogOptionDetail, choice: Extract<PcCatalogChoice, { kind: "lineage" | "variant" | "catalog" }>): PcFeature[] {
+  const ids = new Set(choice.options.map(target => target.id));
+  const picks = build.features.filter(feature => feature.source.catalogId !== undefined && ids.has(feature.source.catalogId));
+  const saved = choice.kind === "lineage" && option.kind === "species" && option.id === build.species?.catalogId ? savedLineage(build) : undefined;
+  return saved && !picks.includes(saved) ? [...picks, saved] : picks;
+}
+
 /**
  * Whether a held class, species or background has its choice answered (X35), for the kinds judged one
  * at a time. They store no answers, only what the answers gave, so a choice counts as answered when the
@@ -233,10 +257,8 @@ export function originChoiceAnswered(option: PcCatalogOptionDetail, choice: PcCa
     }
     case "lineage":
     case "variant":
-    case "catalog": {
-      const ids = new Set(choice.options.map(target => target.id));
-      return build.features.filter(feature => feature.source.catalogId !== undefined && ids.has(feature.source.catalogId)).length >= choice.count;
-    }
+    case "catalog":
+      return linkedPicks(build, option, choice).length >= choice.count;
     case "feat":
     case "optionalFeature": {
       const fixed = new Set(givenReferences(option).map(reference => reference.option.id));
@@ -293,10 +315,8 @@ function originChoiceValues(option: PcCatalogOptionDetail, choice: PcCatalogChoi
       return Object.values(build.training).flat().filter(known => choice.values.length === 0 || choice.values.some(value => same(known, value.label) || same(known, value.value)));
     case "lineage":
     case "variant":
-    case "catalog": {
-      const ids = new Set(choice.options.map(target => target.id));
-      return build.features.filter(feature => feature.source.catalogId !== undefined && ids.has(feature.source.catalogId)).map(feature => feature.name);
-    }
+    case "catalog":
+      return linkedPicks(build, option, choice).map(feature => feature.name);
     case "feat":
     case "optionalFeature": {
       const fixed = new Set(givenReferences(option).map(reference => reference.option.id));
@@ -326,8 +346,9 @@ const givenReferences = (option: PcCatalogOptionDetail) =>
 /**
  * Whether a feature is the origin's (p4-U3): the background's custom feat, or a feature taken with the origin
  * before any level (none recorded for it) that the held background or species gives, or the feat that answers
- * the species' or background's feat choice, or one picked outside that choice's list. Its open choices are
- * asked at Origin, as the Origin stop's foot promised.
+ * the species' or background's feat choice, or one picked outside that choice's list, or the lineage, variant or
+ * catalog option that answers one of their choices (P6-N1: a lineage is linked to its species as a variant, not
+ * given, and is taken before any level). Its open choices are asked at Origin, as the Origin stop's foot promised.
  */
 export function isOriginFeature(build: PcBuild, feature: PcFeature, options: ReadonlyMap<number, PcCatalogOptionDetail>): boolean {
   if (feature.classId !== undefined) return false;
@@ -341,6 +362,8 @@ export function isOriginFeature(build: PcBuild, feature: PcFeature, options: Rea
   });
   const id = feature.source.catalogId;
   if (id !== undefined && held.some(option => givenReferences(option).some(reference => reference.option.id === id))) return true;
+  if (id !== undefined && held.some(option => option.choices.some(choice => isLinked(choice) && choice.options.some(target => target.id === id)))) return true;
+  if (feature === savedLineage(build)) return true;
   return feature.category === "feat" && !isAsiFeat(feature) && held.some(option => option.choices.some(choice => choice.kind === "feat"));
 }
 
@@ -566,6 +589,12 @@ export function openDecisions(build: PcBuild, entity: DnD5eEntityDetails, catalo
   const matching = matchOriginChoices(previews.flatMap(({ node }) => node && isPcOriginKind(node.option.kind) ? [heldOrigin(node)] : []), build);
   const isAnswered = matching.answered;
   const answered: AnsweredChoice[] = [];
+  // A saved lineage its species' choice no longer offers (hidden in the campaign since, P6-N2) keeps what it gave, and
+  // asks nothing: its option cannot be taken now, so a save that answered its choices would be refused.
+  const speciesOption = build.species?.catalogId === undefined ? undefined : catalog.options.get(build.species.catalogId);
+  const lineage = savedLineage(build);
+  const lineageChoice = speciesOption?.choices.find(choice => choice.kind === "lineage");
+  const unoffered = lineage !== undefined && lineageChoice?.kind === "lineage" && !lineageChoice.options.some(target => target.id === lineage.source.catalogId);
 
   for (const { item: heldItem, node } of previews) {
     if (!node) continue;
@@ -575,6 +604,7 @@ export function openDecisions(build: PcBuild, entity: DnD5eEntityDetails, catalo
       .flatMap(choice => { const picks = matching.partial(option, choice); return picks.length > 0 ? [[choice.key, picks] as const] : []; })) : {};
     const item: AcquireItem = Object.keys(partial).length > 0 ? { ...heldItem, partial } : heldItem;
     const feature = item.featureId ? build.features.find(entry => entry.id === item.featureId) : undefined;
+    if (unoffered && feature === lineage) continue;
     const byClass = CLASS_KINDS.has(option.kind) && item.classId !== undefined;
     // "With the option itself": a class at its first level, a subclass where it arrives, a feature where it was taken.
     const ownLevel = option.kind === "class" ? 1
@@ -661,8 +691,10 @@ export function openDecisions(build: PcBuild, entity: DnD5eEntityDetails, catalo
     if (feature && fromOrigin) {
       for (const choice of feature.choices) {
         if (choice.selections.length === 0) continue;
-        answered.push({ key: `origin:answered:${feature.id}:${choice.key}`, stop: "origin", label: [...node.choices, ...node.earlierChoices].find(entry => entry.key === choice.key)?.label ?? choice.key, source: feature.name,
-          values: choice.selections.map(selection => selection.label), featureId: feature.id });
+        // With its choice, so Origin names it by the rule its open row followed ("High Elf · Skill proficiency").
+        const asked = [...node.choices, ...node.earlierChoices].find(entry => entry.key === choice.key);
+        answered.push({ key: `origin:answered:${feature.id}:${choice.key}`, stop: "origin", label: asked?.label ?? choice.key, source: feature.name,
+          values: choice.selections.map(selection => selection.label), featureId: feature.id, ...(asked ? { choice: asked } : {}) });
       }
     }
     // A feature's manual choice makes no plan line; it is open until the feature holds an answer to it.

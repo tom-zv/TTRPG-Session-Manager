@@ -58,6 +58,8 @@ export type StopDecision = {
   actions?: ReactNode;
   /** Drawn in the decision's panel while this decision is in focus (`workspace` is the code name). A row with only a status to say has none: its row says it. */
   workspace?: ReactNode;
+  /** False: the panel beside the rows has no heading of its own, where it would only repeat the row's label (P6-N4); it is still named by that label. */
+  panelHeading?: false;
 };
 
 /**
@@ -147,15 +149,16 @@ export function StopShell({ label, heading, headingNote, decisions, focus, fallb
     if (focus.key === undefined && focused) focus.set(focused.key);
   };
   const panelHeadingId = `${workspaceId}-heading`;
+  const headed = beside && focused?.panelHeading !== false;
   const workspace = focused && focused.workspace != null && (
     <section
       id={workspaceId}
       className={styles.workspace}
-      aria-label={beside ? undefined : focused.label}
-      aria-labelledby={beside ? panelHeadingId : undefined}
+      aria-label={headed ? undefined : focused.label}
+      aria-labelledby={headed ? panelHeadingId : undefined}
       onFocusCapture={hold}
     >
-      {beside && <h4 id={panelHeadingId} className={styles.panelHeading}>{focused.label}</h4>}
+      {headed && <h4 id={panelHeadingId} className={styles.panelHeading}>{focused.label}</h4>}
       {focused.workspace}
     </section>
   );
