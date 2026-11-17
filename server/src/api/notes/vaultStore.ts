@@ -1,3 +1,4 @@
+import { isUtf8 } from "node:buffer";
 import { createHash, randomBytes } from "node:crypto";
 import type { Dirent } from "node:fs";
 import fs from "node:fs/promises";
@@ -15,6 +16,8 @@ import { HttpError, NotFoundError, ValidationError } from "src/api/HttpErrors.js
 const VAULT_UNAVAILABLE = "The notes vault directory is not available";
 const VAULT_NOT_CONFIGURED = "No notes vault is configured";
 const NOTE_CHANGED = "The note changed on disk since you opened it";
+const NOT_UTF8 =
+  "This note is not saved as UTF-8, so saving it here would damage its characters. Edit it in Obsidian.";
 
 /** The configured vault root, or null when NOTES_VAULT_DIR is unset or blank. Read on every call. */
 export function getVaultDir(): string | null {
@@ -161,7 +164,10 @@ export async function readNote(notePath: string): Promise<NoteDTO> {
 }
 
 async function assertUnchanged(abs: string, expectedHash: string): Promise<void> {
-  if (hashContent(await fs.readFile(abs)) !== expectedHash) throw new HttpError(412, NOTE_CHANGED);
+  const current = await fs.readFile(abs);
+  if (hashContent(current) !== expectedHash) throw new HttpError(412, NOTE_CHANGED);
+  // A read decodes invalid bytes to U+FFFD, so saving that text back would replace them (10-R2).
+  if (!isUtf8(current)) throw new HttpError(422, NOT_UTF8);
 }
 
 /** Replaces an existing note that still has the content the caller read. Never creates a note. */

@@ -80,6 +80,20 @@ describe("vault store writes", () => {
     await expect(readFile(file, "utf8")).resolves.toBe("saved by Obsidian\n");
   });
 
+  test("a note that is not valid UTF-8 is refused with 422 and its bytes are unchanged", async () => {
+    // "Café naïve" in Latin-1: é and ï are single bytes that are not valid UTF-8.
+    const latin1 = Buffer.from([0x43, 0x61, 0x66, 0xe9, 0x20, 0x6e, 0x61, 0xef, 0x76, 0x65, 0x0a]);
+    const file = path.join(vault, "old.md");
+    await writeFile(file, latin1);
+    const read = await readNote("old.md");
+
+    await expect(writeNote("old.md", `${read.content}%%ttrpg Go :: sfx:1%%\n`, read.hash)).rejects.toMatchObject({
+      statusCode: 422,
+    });
+    expect((await readFile(file)).equals(latin1)).toBe(true);
+    expect((await entries()).filter(name => name.endsWith(".tmp"))).toEqual([]);
+  });
+
   test("saving a note that does not exist is a 404 and creates no file", async () => {
     await put("campaign/other.md", "other\n");
     const before = await entries();
