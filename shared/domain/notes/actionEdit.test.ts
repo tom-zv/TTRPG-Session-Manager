@@ -56,6 +56,22 @@ test("A note with Windows line endings gets Windows line endings in what is inse
   );
 });
 
+test("A block action inserted above a --- or === line gets a blank line after it, so that line does not turn it into a heading.", () => {
+  const rule = "## Inn\n---\nRoom\n";
+  expect(value(insertBlockAction(rule, afterHeading(rule), bell))).toBe(
+    "## Inn\n%%ttrpg Bell :: sfx:41%%\n\n---\nRoom\n",
+  );
+  const equals = "## Inn\r\n  ===  \r\n";
+  expect(value(insertBlockAction(equals, afterHeading(equals), bell))).toBe(
+    "## Inn\r\n%%ttrpg Bell :: sfx:41%%\r\n\r\n  ===  \r\n",
+  );
+  // A list item, a table row or indented code is not an underline: one line break as usual.
+  for (const below of ["- item\n", "|---|---|\n", "    ---\n"]) {
+    const text = `## Inn\n${below}`;
+    expect(value(insertBlockAction(text, afterHeading(text), bell))).toBe(`## Inn\n%%ttrpg Bell :: sfx:41%%\n${below}`);
+  }
+});
+
 test("Wrapping a phrase adds the opening and closing markers around exactly that phrase, and scanning the result finds a link action with that phrase.", () => {
   const text = "Ring the old bell now.";
   const start = text.indexOf("the");

@@ -18,6 +18,9 @@ function lineEnding(text: string): string {
 
 const bomLength = (text: string) => Number(text.startsWith("﻿"));
 
+/** A line of only `=` or `-` would underline the marker line above it into a setext heading. */
+const SETEXT_UNDERLINE = /^ {0,3}(?:=+|-+)[ \t]*(?:\r\n|\r|\n|$)/;
+
 const isLineStart = (text: string, offset: number) =>
   offset === bomLength(text) || /[\r\n]/.test(text.charAt(offset - 1));
 
@@ -92,7 +95,9 @@ export function insertBlockAction(text: string, offset: number, action: NoteActi
 
   const eol = lineEnding(text);
   const marker = formatActionMarker(valid.value);
-  const inserted = atLineStart ? marker + eol : eol + marker;
+  // A blank line keeps a following `---` or `===` line from turning the marker into a heading (11-R4).
+  const separator = SETEXT_UNDERLINE.test(text.slice(offset)) ? eol + eol : eol;
+  const inserted = atLineStart ? marker + separator : eol + marker;
   const before = scanActions(text);
   return checked(splice(text, { start: offset, end: offset }, inserted), {
     start: atLineStart ? offset : offset + eol.length,
