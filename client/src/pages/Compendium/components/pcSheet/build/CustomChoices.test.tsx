@@ -1097,3 +1097,28 @@ describe("a background's custom parts in the Custom choices list (O6, O7)", () =
     expect(save.entity?.abilityScores).toEqual(BASE);
   });
 });
+
+describe("an entry the Compendium changed since it was taken (owner's look, 2026-12-12)", () => {
+  test("is listed by its name with one button, which opens the stop that holds its review", async () => {
+    const user = userEvent.setup();
+    const sheet = ready();
+    renderBuild({ ...sheet, catalogStates: { [`class:${RUNE_IDS.classId}`]: "changed" as const } });
+    await user.click(screen.getByRole("button", { name: /^Level up\b/ }));
+    const list = within(await screen.findByRole("region", { name: "Custom choices" }));
+    const row = within(list.getByRole("listitem"));
+    expect(row.getAllByText(/changed in the Compendium/i)).toHaveLength(1);
+    expect(row.getAllByRole("button")).toHaveLength(1);
+    await user.click(row.getByRole("button", { name: `Review update for ${sheet.build.classes[0].origin.name}` }));
+    expect(await screen.findByRole("form", { name: "Finished Levels 1–3" })).toBeInTheDocument();
+  });
+
+  test("a removed entry says so and is only shown: there is nothing to update to", async () => {
+    const user = userEvent.setup();
+    const sheet = ready();
+    renderBuild({ ...sheet, catalogStates: { [`class:${RUNE_IDS.classId}`]: "removed" as const } });
+    await user.click(screen.getByRole("button", { name: /^Level up\b/ }));
+    const row = within(within(await screen.findByRole("region", { name: "Custom choices" })).getByRole("listitem"));
+    expect(row.getByText(/removed from the Compendium/i)).toBeInTheDocument();
+    expect(row.getAllByRole("button").map(button => button.textContent)).toEqual(["Show"]);
+  });
+});

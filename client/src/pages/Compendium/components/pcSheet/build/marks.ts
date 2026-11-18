@@ -28,8 +28,8 @@ export type MarkBack =
   | { kind: "rewalk" }
   /** Acquire the class's counter again; the manual one goes in the same save. */
   | { kind: "follow"; line: string }
-  /** Review the changed entry (the catalog drift flow). */
-  | { kind: "review"; ref: PcOriginRef }
+  /** Review the changed entry (the catalog drift flow). A removed entry has nothing to update to. */
+  | { kind: "review"; ref: PcOriginRef; state: "changed" | "removed" }
   /** The background's standard part again in place of its custom one, in one save (design §5, O6). */
   | { kind: "standard"; part: BackgroundPart };
 
@@ -105,7 +105,6 @@ function stopOfDecision(decision: string, held: ReadonlySet<number>, build: PcBu
 }
 
 const kindWord: Record<CustomPart, string> = { class: "class", subclass: "subclass", species: "species", background: "background" };
-const stateWord = (state: PcCatalogState) => state === "removed" ? "was removed from the Compendium" : "changed in the Compendium";
 
 /**
  * The marks of a build, in the order the Custom choices list shows them: typed origins, stored notes,
@@ -181,7 +180,7 @@ export function customMarks(source: MarkSource, context: MarkContext): CustomMar
         : build.classes.find(entry => entry.id === classId)?.subclass?.name;
     if (name === undefined) continue;
     const stop = classId === undefined ? "origin" : atClassLevel(classId, ref.startsWith("class:") ? 1 : build.classes.find(entry => entry.id === classId)?.level ?? 1);
-    marks.push({ decision: ref, kind: "moved", stop, label: `${name}: changed in the Compendium (${stateWord(state)})`, back: { kind: "review", ref } });
+    marks.push({ decision: ref, kind: "moved", stop, label: name, back: { kind: "review", ref, state } });
   }
   return marks;
 }

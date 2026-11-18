@@ -1,0 +1,152 @@
+import { writeFile } from 'node:fs/promises';
+import type { RowDataPacket } from 'mysql2/promise';
+import { describe, expect, test } from 'vitest';
+import type { PcCatalogOptionDetail } from 'shared/DTO/pcCatalog/types.js';
+import type { PcAcquireRequest, PcBuild, PcFeatureChoice, PcSheet } from 'shared/DTO/pcSheets/types.js';
+import type { DnD5eEntityDetails } from 'shared/domain/encounters/dnd5e/entity.js';
+import { pcCatalogOrigin, resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire.js';
+import { dnd5ePool } from 'src/db.js';
+import { import5eToolsPcCatalog } from 'src/imports/5etools/5eToolsPcCatalogImportService.js';
+import { buildPcCatalogImportPlan } from 'src/imports/5etools/convert/pc-catalog-converter.js';
+import { createSourceFilter } from 'src/imports/5etools/convert/source-filter.js';
+import { REAL_OPTIONS, REAL_SHEETS } from '../../../../client/src/pages/Compendium/components/pcSheet/testSupport/realShapes.generated.js';
+import { pcBuilderRealInputs } from '../../fixtures/5eToolsPcBuilder.js';
+import { createCampaign, createGm, createPlayer } from '../../support/factories.js';
+import { asToken, createHttpAgent } from '../../support/http.js';
+
+// The client's real-shape fixtures (`testSupport/realShapes.generated.ts`) come from here: the real 5etools entries
+// through the real importer and catalog read, and a character saved through the real build save and read back through
+// the real player projection. This test regenerates them and fails when the committed file drifts. To rewrite the file
+// after an intended change: `PC_REAL_SHAPES_WRITE=1 npm run test:int -- pcBuilderRealShapes`.
+
+const OUTPUT = new URL('../../../../client/src/pages/Compendium/components/pcSheet/testSupport/realShapes.generated.ts', import.meta.url);
+const ID_BASE = 9001;
+
+type Ids = Map<number, number>;
+
+/** Database IDs to stable ones (by kind, name and source), and generated local IDs to stable ones by first appearance. */
+function normalizer(ids: Ids) {
+  const local = new Map<string, string>();
+  const counts = new Map<string, number>();
+  const walk = (value: unknown, key?: string): unknown => {
+    if (Array.isArray(value)) return value.map(entry => walk(entry));
+    if (value && typeof value === 'object') {
+      return Object.fromEntries(Object.entries(value).map(([field, entry]) => {
+        // Record keys that are option IDs (`featureCatalog`) are renumbered too.
+        const renamed = /^\d+$/.test(field) && ids.has(Number(field)) ? String(ids.get(Number(field))) : walk(field) as string;
+        return [renamed, walk(entry, field)];
+      }));
+    }
+    if (typeof value === 'number' && key !== undefined && ['id', 'catalogId', 'optionId', 'parentId'].includes(key) && ids.has(value)) return ids.get(value);
+    if (typeof value === 'string') {
+      return value.replace(/\b(feature|source|pool|spell)-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/g, (found, prefix: string) => {
+        let stable = local.get(found);
+        if (!stable) {
+          const next = (counts.get(prefix) ?? 0) + 1;
+          counts.set(prefix, next);
+          stable = `${prefix}-${next}`;
+          local.set(found, stable);
+        }
+        return stable;
+      });
+    }
+    return value;
+  };
+  return walk;
+}
+
+async function setup() {
+  const plan = buildPcCatalogImportPlan(pcBuilderRealInputs(), createSourceFilter({ only: ['XPHB', 'SCAG'] }));
+  expect(plan.invalid).toEqual([]);
+  const result = await import5eToolsPcCatalog(plan, { revision: 'real-shapes', mode: 'upsert', continueOnError: false, force: false });
+  expect(result.failed).toEqual([]);
+
+  const http = createHttpAgent();
+  const [gm, player] = await Promise.all([createGm(), createPlayer()]);
+  const campaign = await createCampaign(gm.user, { members: [player.user] });
+  const [rows] = await dnd5ePool.execute<RowDataPacket[]>('SELECT id, kind, name, source FROM dnd5e.pc_catalog_options WHERE deleted_at IS NULL');
+  const keyOf = (row: RowDataPacket) => `${row.kind}|${row.name}|${row.source}`;
+  const sorted = [...rows].sort((a, b) => keyOf(a) < keyOf(b) ? -1 : keyOf(a) > keyOf(b) ? 1 : 0);
+  const ids: Ids = new Map(sorted.map((row, index) => [row.id as number, ID_BASE + index]));
+  const idOf = (kind: string, name: string) => {
+    const row = rows.find(entry => entry.kind === kind && entry.name === name);
+    if (!row) throw new Error(`Missing ${kind} ${name}`);
+    return row.id as number;
+  };
+  const detail = async (id: number) =>
+    (await asToken(http.get(`/api/dnd5e/pc-options/${id}?campaignId=${campaign.id}`), player.token).expect(200)).body as PcCatalogOptionDetail;
+  return { http, gm, player, campaign, ids, idOf, detail, sorted };
+}
+
+describe('the PC builder real-shape fixtures', () => {
+  test('the committed catalog options and player sheets are what the importer, the build save and the player read produce now', async () => {
+    const { http, gm, player, campaign, ids, idOf, detail, sorted } = await setup();
+    const normalize = normalizer(ids);
+
+    // Every imported option as a player of the campaign reads it.
+    const options = [];
+    for (const row of sorted) options.push(normalize(await detail(row.id as number)) as PcCatalogOptionDetail);
+
+    // A player's Elf with the High Elf lineage, Perception for Keen Senses and Intelligence for the lineage's spells,
+    // saved as Origin saves it: the species with its answers, then the lineage's own answer once it is held.
+    const { templateId: id } = ((await asToken(http.post(`/api/dnd5e/entities/mine?campaignId=${campaign.id}`), player.token).send({
+      name: 'Sylwen', size: 'medium', ac: 12, hp: 8, speed: 30, imageUrl: null, abilityScores: { str: 8, dex: 14, con: 12, int: 15, wis: 13, cha: 10 },
+    }).expect(201)).body as { entity: DnD5eEntityDetails }).entity;
+    const url = (path = '') => `/api/dnd5e/entities/${id}/pc-sheet${path}?campaignId=${campaign.id}`;
+    const read = async (token: string) => (await asToken(http.get(url()), token).expect(200)).body as PcSheet;
+    const save = async (body: object) => {
+      const response = await asToken(http.put(url('/build')), gm.token).send(body);
+      expect(response.body.details ?? []).toEqual([]);
+      expect(response.status).toBe(200);
+      return response.body as PcSheet;
+    };
+    const keysOf = (option: PcCatalogOptionDetail, build: PcBuild, entity: DnD5eEntityDetails, selections: PcFeatureChoice[], featureId?: string) =>
+      resolveAcquirePlan(option, { build, entity, characterLevel: 1, selections, ...(featureId ? { featureId: featureId as PcBuild['features'][number]['id'] } : {}) })
+        .lines.filter(line => line.apply && !line.alreadyPresent && !line.unticked).map(line => line.key);
+
+    const elf = await detail(idOf('species', 'Elf'));
+    const highElf = await detail(idOf('lineage', 'Elf – High Elf Lineage'));
+    const first = await read(player.token);
+    const withSpecies: PcBuild = { ...first.build, species: pcCatalogOrigin(elf), lineage: highElf.name };
+    const speciesAnswers: PcFeatureChoice[] = [
+      { key: 'lineage', selections: [{ key: `new-${highElf.id}`, label: highElf.name, catalogId: highElf.id }] },
+      { key: 'skill-1', selections: [{ key: 'perception', label: 'Perception' }] },
+    ];
+    const acquired = await save({
+      expectedRevision: first.revisions.build, build: withSpecies,
+      acquire: [{ optionId: elf.id, selections: speciesAnswers, keys: keysOf(elf, withSpecies, first.entity, speciesAnswers) } satisfies PcAcquireRequest],
+    });
+    const lineage = acquired.build.features.find(feature => feature.source.catalogId === highElf.id)!;
+    const ability: PcFeatureChoice[] = [{ key: 'spellcasting-ability', selections: [{ key: 'int', label: 'Intelligence' }] }];
+    await save({
+      expectedRevision: acquired.revisions.build, build: acquired.build,
+      acquire: [{ optionId: highElf.id, featureId: lineage.id, selections: ability, keys: keysOf(highElf, acquired.build, acquired.entity, ability, lineage.id) } satisfies PcAcquireRequest],
+    });
+    const held = await read(player.token);
+    // The GM hides the lineage for the campaign's players after it was taken.
+    await asToken(http.put(`/api/dnd5e/pc-options/${highElf.id}/visibility`), gm.token).send({ hidden: true }).expect(200);
+    const hidden = await read(player.token);
+    const sheet = (from: PcSheet) => {
+      const { build, entity, play, featureCatalog, catalogStates } = normalize(from) as PcSheet;
+      return { build, entity: { ...entity, templateId: 1, createdAt: '2026-12-12T00:00:00.000Z', controllerUserIds: [1] }, play, ...(featureCatalog ? { featureCatalog } : {}), ...(catalogStates ? { catalogStates } : {}) };
+    };
+    const sheets = { highElfHeld: sheet(held), highElfHidden: sheet(hidden) };
+
+    const generated = { options, sheets };
+    if (process.env.PC_REAL_SHAPES_WRITE === '1') {
+      await writeFile(OUTPUT, [
+        '// Generated by server/tests/integration/entities/pcBuilderRealShapes.int.test.ts from the real 5etools entries in',
+        '// server/tests/fixtures/5eToolsPcBuilder.ts, through the real importer, build save and player read. Do not edit:',
+        '// rewrite it with `PC_REAL_SHAPES_WRITE=1 npm run test:int -- pcBuilderRealShapes`. Read it through `realShapes.ts`.',
+        'import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";',
+        'import type { PcRealSheet } from "./realShapes.js";',
+        '',
+        `export const REAL_OPTIONS: PcCatalogOptionDetail[] = ${JSON.stringify(options, null, 1)};`,
+        '',
+        `export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden", PcRealSheet> = ${JSON.stringify(sheets, null, 1)};`,
+        '',
+      ].join('\n'));
+    }
+    expect(generated).toEqual({ options: REAL_OPTIONS, sheets: REAL_SHEETS });
+  });
+});

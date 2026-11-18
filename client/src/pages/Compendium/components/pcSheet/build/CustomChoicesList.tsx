@@ -64,9 +64,12 @@ export function CustomChoicesList({ status, onShow, onReopen, blocked }: CustomC
         {status.marks.map(mark => (
           <li key={`${mark.kind}:${mark.decision}`} className={styles.mark} data-mark={mark.decision}>
             <span className={styles.label}>{mark.label}</span>
-            <span className={styles.kind}>{KIND_WORDS[mark.kind]}</span>
+            <span className={styles.kind}>{mark.back.kind === "review" && mark.back.state === "removed" ? "Removed from the Compendium" : KIND_WORDS[mark.kind]}</span>
             <span className={styles.actions}>
-              <Button size="sm" variant="ghost" aria-label={`Show ${mark.label}`} onClick={() => onShow(mark.stop)}>Show</Button>
+              {/* A changed entry's review is at its stop: one button goes there, not two. */}
+              {!(mark.back.kind === "review" && mark.back.state === "changed") && (
+                <Button size="sm" variant="ghost" aria-label={`Show ${mark.label}`} onClick={() => onShow(mark.stop)}>Show</Button>
+              )}
               <BackButton mark={mark} blocked={blocked} onAsk={() => setAsking(mark)} onReopen={onReopen} onShow={onShow} />
             </span>
             {mark.back.kind === "rewalk" && <p className={styles.muted}>Re-walk levels to derive it.</p>}
@@ -105,7 +108,8 @@ function BackButton({ mark, blocked, onAsk, onReopen, onShow }: {
   const label = `${back.kind === "link" ? "Link to a Compendium entry" : back.kind === "derive" ? "Derive" : back.kind === "follow" ? "Follow the class again" : "Reset to standard"} for ${mark.label}`;
   if (back.kind === "rewalk") return null;
   if (back.kind === "review") {
-    return <Button size="sm" variant="secondary" aria-label={label} onClick={() => onShow(mark.stop)}>Review update</Button>;
+    if (back.state === "removed") return null;
+    return <Button size="sm" variant="secondary" aria-label={`Review update for ${mark.label}`} onClick={() => onShow(mark.stop)}>Review update</Button>;
   }
   if (back.kind === "reopen") {
     return <Button size="sm" variant="secondary" aria-label={label} disabled={blocked !== undefined} onClick={() => onReopen(mark.decision, mark.stop)}>Reset to standard</Button>;
