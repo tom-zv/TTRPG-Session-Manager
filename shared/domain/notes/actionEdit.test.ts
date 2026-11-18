@@ -1,0 +1,184 @@
+import { describe, expect, test } from "vitest";
+import {
+  deleteAction,
+  deleteRange,
+  insertBlockAction,
+  insertInlineAction,
+  replaceAction,
+  replaceProblem,
+  wrapAsLink,
+} from "./actionEdit.js";
+import { listHeadings, scanActions } from "./actionScanner.js";
+import type { NoteAction, ParseResult } from "./types.js";
+
+const bell: NoteAction = { label: "Bell", effects: [{ type: "sfx", id: 41 }] };
+const tavern: NoteAction = {
+  label: "Tavern",
+  effects: [{ type: "playlist", id: 3, trackIndex: 1 }, { type: "encounter", system: "dnd5e", id: 12 }],
+};
+
+function value(result: ParseResult<string>): string {
+  if (!result.ok) throw new Error(result.error);
+  return result.value;
+}
+
+const found = (text: string, index = 0) => scanActions(text).actions[index];
+const afterHeading = (text: string) => listHeadings(text)[0].insertOffset;
+
+test("Inserting a block action puts the marker on its own line after the heading and leaves every other byte alone.", () => {
+  const text = "﻿---\ntitle: x\n---\n## Inn  \nA quiet room. \n\n";
+  const result = value(insertBlockAction(text, afterHeading(text), bell));
+
+  expect(result).toBe("﻿---\ntitle: x\n---\n## Inn  \n%%ttrpg Bell :: sfx:41%%\nA quiet room. \n\n");
+  // Frontmatter must stay first, and a block marker needs a line of its own.
+  expect(insertBlockAction(text, 1, bell).ok).toBe(false);
+  expect(insertBlockAction(text, text.indexOf("quiet"), bell).ok).toBe(false);
+  expect(insertBlockAction("```\ncode\n```\n", 4, bell).ok).toBe(false);
+  expect(insertBlockAction("```\nunclosed\n", 13, bell).ok).toBe(false);
+  expect(insertBlockAction("%%\nhidden\n%%\n", 3, bell).ok).toBe(false);
+});
+
+test("Inserting at the end of a file that has no final line break still puts the marker on its own line.", () => {
+  const text = "Intro\n## Inn";
+
+  expect(value(insertBlockAction(text, afterHeading(text), bell))).toBe("Intro\n## Inn\n%%ttrpg Bell :: sfx:41%%");
+});
+
+test("A note with Windows line endings gets Windows line endings in what is inserted.", () => {
+  const text = "## Inn\r\nRoom\r\n";
+
+  expect(value(insertBlockAction(text, afterHeading(text), bell))).toBe(
+    "## Inn\r\n%%ttrpg Bell :: sfx:41%%\r\nRoom\r\n",
+  );
+  const unended = "Intro\r\n## Inn";
+  expect(value(insertBlockAction(unended, unended.length, bell))).toBe(
+    "Intro\r\n## Inn\r\n%%ttrpg Bell :: sfx:41%%",
+  );
+});
+
+test("Wrapping a phrase adds the opening and closing markers around exactly that phrase, and scanning the result finds a link action with that phrase.", () => {
+  const text = "Ring the old bell now.";
+  const start = text.indexOf("the");
+  const end = text.indexOf(" now");
+  const result = value(wrapAsLink(text, start, end, { ...bell, label: "the old bell" }));
+
+  expect(result).toBe("Ring %%ttrpg[%%the old bell%%ttrpg] :: sfx:41%% now.");
+  expect(found(result)).toMatchObject({ form: "link", action: { label: "the old bell", effects: bell.effects } });
+  expect(result.slice(found(result).wrapped!.start, found(result).wrapped!.end)).toBe("the old bell");
+  expect(value(wrapAsLink(text, start, end, bell))).toBe(
+    "Ring %%ttrpg[%%the old bell%%ttrpg] Bell :: sfx:41%% now.",
+  );
+});
+
+describe("Wrapping is refused for an empty selection, a selection across a blank line, one cutting through another marker, and one inside a code fence.", () => {
+  const marked = "one %%ttrpg A :: sfx:1%% two";
+  const linked = "%%ttrpg[%%old gate%%ttrpg] :: sfx:1%% and more";
+  test.each([
+    ["empty", "one two", 3, 3],
+    ["only spaces", "one two", 3, 4],
+    ["across a blank line", "one\n\ntwo", 0, 8],
+    ["across a blank Windows line", "one\r\n \r\ntwo", 0, 11],
+    ["cutting into a marker", marked, 0, 10],
+    ["containing a marker", marked, 0, marked.length],
+    ["inside a link", linked, linked.indexOf("old"), linked.indexOf("old") + 3],
+    ["inside a code fence", "```\none two\n```\n", 4, 7],
+    ["containing a code fence", "a\n```\nx\n```\nb", 0, 13],
+    ["inside inline code", "a `one two` b", 3, 6],
+  ])("%s", (_name, text, start, end) => {
+    expect(wrapAsLink(text, start, end, bell).ok).toBe(false);
+  });
+});
+
+test("Replacing an action changes only that marker and keeps its form.", () => {
+  const text = [
+    "%%ttrpg One :: sfx:1%%",
+    "say %%ttrpg Two :: sfx:2%% here",
+    "the %%ttrpg[%%gate%%ttrpg] Three :: sfx:3%% opens",
+  ].join("\r\n");
+
+  expect(value(replaceAction(text, found(text, 0), tavern))).toBe(
+    text.replace("%%ttrpg One :: sfx:1%%", "%%ttrpg Tavern :: playlist:3@1; encounter:dnd5e/12%%"),
+  );
+  const inline = value(replaceAction(text, found(text, 1), bell));
+  expect(inline).toBe(text.replace("Two :: sfx:2", "Bell :: sfx:41"));
+  expect(found(inline, 1).form).toBe("inline");
+  const link = value(replaceAction(text, found(text, 2), bell));
+  expect(link).toBe(text.replace("Three :: sfx:3", "Bell :: sfx:41"));
+  expect(found(link, 2).form).toBe("link");
+  // A link without a label of its own uses the wrapped text.
+  expect(value(replaceAction(text, found(text, 2), { ...bell, label: "" }))).toBe(
+    text.replace("] Three :: sfx:3", "] :: sfx:41"),
+  );
+  // An action read from another version of the text is not written over this one.
+  expect(replaceAction("moved\n" + text, found(text, 0), bell).ok).toBe(false);
+  expect(replaceAction(text.replace("One", "Uno"), found(text, 0), bell).ok).toBe(false);
+});
+
+test("Deleting a block action removes its line; deleting an inline action removes the marker and one space; deleting a link keeps its phrase.", () => {
+  const block = "a\r\n  %%ttrpg One :: sfx:1%%  \r\nb\r\n";
+  expect(value(deleteAction(block, found(block)))).toBe("a\r\nb\r\n");
+  const last = "a\n%%ttrpg One :: sfx:1%%";
+  expect(value(deleteAction(last, found(last)))).toBe("a");
+
+  for (const [text, expected] of [
+    ["say %%ttrpg A :: sfx:1%% here", "say here"],
+    ["say it %%ttrpg A :: sfx:1%%.", "say it."],
+    ["say%%ttrpg A :: sfx:1%% here", "say here"],
+    ["a %%ttrpg A :: sfx:1%%b", "a b"],
+  ]) {
+    expect(value(deleteAction(text, found(text)))).toBe(expected);
+  }
+
+  const link = "the %%ttrpg[%%old gate%%ttrpg] Gate :: sfx:3%% opens";
+  expect(value(deleteAction(link, found(link)))).toBe("the old gate opens");
+  expect(deleteAction("moved " + link, found(link)).ok).toBe(false);
+
+  // A reported stray marker goes alone; the phrase it opened stays.
+  const stray = "the %%ttrpg[%%old gate opens";
+  expect(value(deleteRange(stray, scanActions(stray).problems[0].range))).toBe("the old gate opens");
+  expect(deleteRange(stray, { start: 0, end: 3 }).ok).toBe(false);
+});
+
+test("An action the validator refuses (two playlists, no effects, empty label) is not inserted and returns the reason.", () => {
+  const refused: [NoteAction, string][] = [
+    [{ label: "Two", effects: [{ type: "playlist", id: 1 }, { type: "playlist", id: 2 }] }, "At most one playlist per action"],
+    [{ label: "None", effects: [] }, "An action needs at least one effect"],
+    [{ label: " ", effects: bell.effects }, "Label must not be empty"],
+  ];
+  for (const [action, error] of refused) {
+    expect(insertBlockAction("text", 0, action)).toEqual({ ok: false, error });
+    expect(insertInlineAction("text", 2, action)).toEqual({ ok: false, error });
+  }
+  expect(wrapAsLink("text", 0, 4, refused[0][0])).toEqual({ ok: false, error: refused[0][1] });
+  const text = "%%ttrpg Bell :: sfx:41%%";
+  expect(replaceAction(text, found(text), refused[1][0])).toEqual({ ok: false, error: refused[1][1] });
+});
+
+test("Every result scans back (with `scanActions`) to the action that was written.", () => {
+  const written = (result: ParseResult<string>) => scanActions(value(result));
+  const clean = (result: ParseResult<string>, form: string) => {
+    expect(written(result)).toMatchObject({ actions: [{ form, action: tavern }], problems: [] });
+  };
+
+  clean(insertBlockAction("", 0, tavern), "block");
+  clean(insertBlockAction("﻿text", 1, tavern), "block");
+  clean(insertInlineAction("some text", 4, tavern), "inline");
+  clean(wrapAsLink("some text", 0, 4, tavern), "link");
+  const old = "x %%ttrpg Old :: sfx:1%%";
+  clean(replaceAction(old, found(old), tavern), "inline");
+  // Repairing reported markers: a typo, a refused link pair, and a stray opener.
+  for (const [text, form] of [
+    ["%%ttrpg Typo :: playlist:three%%", "block"],
+    ["a %%ttrpg[%%gate%%ttrpg] Tavern :: playlist:three%% b", "link"],
+    ["a %%ttrpg[%%gate", "inline"],
+  ]) {
+    const problems = scanActions(text).problems;
+    for (const problem of form === "link" ? problems : problems.slice(0, 1)) {
+      clean(replaceProblem(text, problem, tavern), form);
+    }
+  }
+  // A place where the marker would not be read as one is refused.
+  expect(insertInlineAction("a `code` b", 4, tavern).ok).toBe(false);
+  expect(insertInlineAction("a %%note%% b", 5, tavern).ok).toBe(false);
+  expect(insertInlineAction("a %% unclosed", 8, tavern).ok).toBe(false);
+});
