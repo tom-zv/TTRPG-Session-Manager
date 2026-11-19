@@ -1,15 +1,17 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { formatActionMarker, formatLinkCloseMarker } from "shared/domain/notes/actionMarker.js";
 import type { FoundAction, MarkerProblem } from "shared/domain/notes/actionScanner.js";
 import type { NoteAction } from "shared/domain/notes/types.js";
+import type { NoteDTO } from "shared/DTO/notes/types.js";
 import { useAuth } from "src/app/contexts/AuthContext.js";
 import { Button } from "src/components/Button/Button.js";
 import { NOTE_KEYS } from "../api/query/keys.js";
 import { useNote } from "../api/query/useNoteQueries.js";
 import { useNoteEdits, type EditStatus } from "../hooks/useNoteEdits.js";
 import { ActionDialog } from "./ActionDialog/ActionDialog.js";
+import { NoteEditor } from "./NoteEditor/NoteEditor.js";
 import styles from "./Notes.module.css";
 import { NoteMarkdown } from "./NoteMarkdown/NoteMarkdown.js";
 
@@ -17,6 +19,8 @@ interface NoteViewProps {
   path: string | null;
   notePaths: string[];
   assetPaths: string[];
+  /** Told when the editor starts or stops holding changes that are not saved. */
+  onUnsavedChange?: (hasUnsavedChanges: boolean) => void;
 }
 
 /** An open action dialog, with the note version its offset or target was read from. */
@@ -40,14 +44,27 @@ function dialogAction(target: FoundAction, content: string): { initial: NoteActi
   return { initial: { ...target.action, label }, labelOptional: true };
 }
 
-export function NoteView({ path, notePaths, assetPaths }: NoteViewProps) {
+export function NoteView({ path, notePaths, assetPaths, onUnsavedChange }: NoteViewProps) {
   const isActive = useLocation().pathname === "/notes";
-  const note = useNote(path, { enabled: isActive });
+  const [unsaved, setUnsaved] = useState(false);
+  // A draft with changes keeps its own text: activating the page or Refresh does not read the note.
+  const note = useNote(path, { enabled: isActive && !unsaved });
   const queryClient = useQueryClient();
   const editable = useAuth().currentUser?.isGm === true;
   const [dialog, setDialog] = useState<DialogState | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
   const edits = useNoteEdits(dialog?.path ?? path, dialog?.hash ?? note.data?.hash);
+
+  /** The note as it was when Edit was pressed; non-null while editing. */
+  const [editSession, setEditSession] = useState<NoteDTO | null>(null);
+  if (editSession && editSession.path !== path) setEditSession(null);
+  // The editor stays open, with its draft, when the note can no longer be read.
+  const editorNote = editSession && editSession.path === path ? note.data ?? editSession : null;
+
+  const reportUnsaved = useCallback((value: boolean) => {
+    setUnsaved(value);
+    onUnsavedChange?.(value);
+  }, [onUnsavedChange]);
 
   // Leaving the note closes its dialog: it must not float over another note or page.
   if (dialog && (!isActive || dialog.path !== path)) setDialog(null);
@@ -116,7 +133,28 @@ export function NoteView({ path, notePaths, assetPaths }: NoteViewProps) {
         </div>
       )}
       {edits.pending && <p className={styles.status} role="status">Saving…</p>}
-      {path === null ? (
+      {editable && !editorNote && path !== null && (
+        <div className={styles.readerActions}>
+          <Button
+            size="sm"
+            disabled={!note.data || note.isError || edits.pending}
+            onClick={() => note.data && setEditSession(note.data)}
+          >
+            Edit
+          </Button>
+        </div>
+      )}
+      {editorNote ? (
+        <>
+          {note.isError && <p className={styles.error} role="alert">{note.error.message}</p>}
+          <NoteEditor
+            key={editorNote.path}
+            note={editorNote}
+            onClose={() => setEditSession(null)}
+            onUnsavedChange={reportUnsaved}
+          />
+        </>
+      ) : path === null ? (
         <p className={styles.status}>Select a note</p>
       ) : note.isPending ? (
         <p className={styles.status} role="status">Loading note…</p>

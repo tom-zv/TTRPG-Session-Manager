@@ -40,14 +40,8 @@ export function useNoteEdits(path: string | null, viewedHash: string | undefined
 
     saving.current = true;
     setPending(true);
-    const filter = { queryKey: NOTE_KEYS.note(note.path), exact: true };
     try {
-      // A read already on its way would put the older text and hash back after the save.
-      await queryClient.cancelQueries(filter);
-      const saved = await saveNote.mutateAsync({ path: note.path, content: result.value, baseHash: note.hash });
-      // The same for a read started while saving; cancelling it restores what it started from.
-      await queryClient.cancelQueries(filter);
-      queryClient.setQueryData(filter.queryKey, saved);
+      await saveNote.mutateAsync({ path: note.path, content: result.value, baseHash: note.hash });
       return {};
     } catch (error) {
       if (isNoteChangedError(error)) return { error: "changed" };
