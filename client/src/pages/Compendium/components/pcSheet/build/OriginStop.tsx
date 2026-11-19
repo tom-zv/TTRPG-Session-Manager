@@ -454,7 +454,8 @@ export function OriginStop({ blocked, open = [], answered = [], onPendingChange,
     const owner = kind === "feature" ? entry.featureId !== undefined
       : entry.optionId !== undefined && entry.optionId === previous[kind]?.catalogId && !(kind === "background" ? newBackground : newSpecies);
     if (!owner || (kind === "background" && entry.choice && pcReplacedByCustom(entry.choice, drafted))) return [];
-    if (kind === "feature" && !previous.features.some(feature => feature.id === entry.featureId)) return [];
+    // A stored custom feat being replaced here leaves with its answers, and they come back if the change is undone (F2-R4).
+    if (kind === "feature" && !withOutside.features.some(feature => feature.id === entry.featureId)) return [];
     const shown = entry.values.join(", ") || "Answered";
     // Named by the rule the open rows follow ("Elf · Lineage"), so a choice reads the same open and answered.
     const label = entry.choice?.kind === "weightedAbility" ? "Ability score increases" : entry.choice ? choiceRowLabel(entry.choice, entry.source) : entry.label;

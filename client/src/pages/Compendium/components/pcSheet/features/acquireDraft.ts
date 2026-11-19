@@ -25,10 +25,15 @@ export type AcquireItem = {
   /** The saved build already has this feature's answers. */
   answered?: boolean;
   /**
-   * Picks a held class's, species' or background's half-answered choice holds, by choice key: the build keeps what
-   * they gave, not the answer (R7), so they are read back by the origin matching. The chooser starts from them.
+   * Picks a held class's, species' or background's half-answered choice holds, by choice key: its stored answer, or for a
+   * legacy origin what the origin matching reads back from the build. The chooser starts from them.
    */
   partial?: Readonly<Record<string, Pick[]>>;
+  /**
+   * A legacy class's, species' or background's answers as the origin matching reads them (10-r7): sent with the first
+   * answer given to it, so the server stores them all and the origin is never read back by inference again.
+   */
+  attributed?: readonly PcFeatureChoice[];
 };
 
 /** Everything the user decided in a preview. It survives a conflict: the preview is worked out again around it. */
@@ -163,8 +168,8 @@ export function previewAcquire(
     const earlierKeys = new Set(earlierContext && resolveAcquirePlan(option, earlierContext).lines.map(line => line.key));
     const earlierQuestions = new Set(earlierContext && pcAcquireChoices(option, earlierContext).map(choice => choice.key));
 
-    // A class, species or background stores no answers, only what they add: free text has nowhere to go.
-    // Its typed (manual) choices are asked: the answer is kept as a mark on the origin, not sent to the server.
+    // A class, species or background stores its answers on itself (10-r7), but not free text: its typed (manual) choices
+    // are asked, and the answer is kept as a mark on the origin, not sent to the server.
     const reached = pcAcquireChoices(option, { build, classId, characterLevel })
       .filter(choice => !isPcOriginKind(option.kind) || (choice.kind === "manual" || !(choice.kind === "spell" && (choice.filter.known || choice.key.includes("-expanded-")))));
     const manualKeys = new Set(reached.filter(choice => choice.kind === "manual").map(choice => choice.key));
@@ -231,7 +236,9 @@ export function previewAcquire(
     });
 
     for (const group of batches(lines.filter(view => view.state === "add" && view.ticked).map(view => view.line))) {
-      const sendable = isPcOriginKind(option.kind) ? given.filter(choice => !manualKeys.has(choice.key)) : given;
+      const own = isPcOriginKind(option.kind) ? given.filter(choice => !manualKeys.has(choice.key)) : given;
+      // A legacy origin answered here sends the answers read back for its other choices too, so they are all stored.
+      const sendable = own.length > 0 && item.attributed ? answersMerged([...item.attributed], own) : own;
       const sent = item.answered || sendable.length === 0 ? undefined : sendable;
       if (group.length === 0 && !sent) continue;
       requestNodes.push(id);

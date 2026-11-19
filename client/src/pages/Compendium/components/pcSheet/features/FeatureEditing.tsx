@@ -1,5 +1,7 @@
 import { useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
-import type { PcFeature, PcManualPoolId, PcPoolDefinition } from "shared/DTO/pcSheets/types.js";
+import type { PcCatalogChoice } from "shared/DTO/pcCatalog/types.js";
+import type { PcAcquireRequest, PcFeature, PcFeatureChoice, PcManualPoolId, PcPoolDefinition, PcSkill } from "shared/DTO/pcSheets/types.js";
+import { pcExpertiseSkills } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { isPcManualPoolId } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { Button } from "src/components/Button/Button.js";
 import Dialog from "src/components/Dialog/Dialog.js";
@@ -44,11 +46,35 @@ function RemoveSection({ feature, onRemoved }: { feature: PcFeature; onRemoved: 
   );
 }
 
+/**
+ * The Expertise an edited answer gives (F3-R2): each newly picked skill is raised through the feature's own plan line, so
+ * the server checks it is one the character is proficient in and applies the rank, as at a stop. Undefined when the
+ * answers raise nothing new.
+ */
+function expertiseAcquire(feature: PcFeature, definitions: readonly PcCatalogChoice[], answers: readonly PcFeatureChoice[]): PcAcquireRequest | undefined {
+  const optionId = feature.source.catalogId;
+  if (optionId === undefined) return undefined;
+  const changed = answers.filter(answer => definitions.some(definition => definition.key === answer.key && definition.kind === "expertise")
+    && JSON.stringify(answer) !== JSON.stringify(feature.choices.find(choice => choice.key === answer.key)));
+  const keys = changed.flatMap(answer => {
+    const before = new Set(feature.choices.find(choice => choice.key === answer.key)?.selections.map(selection => selection.key));
+    return answer.selections.filter(selection => !before.has(selection.key)).map(selection => `${optionId}:skill:choice.${answer.key}.${selection.key}`);
+  });
+  return changed.length > 0 ? { optionId, featureId: feature.id, selections: changed, keys } : undefined;
+}
+
 function ChoicesForm({ feature, onClose }: { feature: PcFeature; onClose: () => void }) {
   const catalog = usePcCatalogAdapter();
   const load = catalog?.useDetail(feature.source.catalogId ?? null);
   const save = useBuildSave();
-  const definitions = load?.data?.choices ?? [];
+  const { sheet } = usePcSheetAdapter();
+  // An Expertise choice offers the skills the character is proficient in, as at a stop (N2), and what it holds already.
+  const eligible = pcExpertiseSkills(sheet.build, feature.id);
+  const definitions = (load?.data?.choices ?? []).map(definition => definition.kind !== "expertise" ? definition : {
+    ...definition,
+    values: definition.values.filter(value => eligible.has(value.value as PcSkill)
+      || feature.choices.some(choice => choice.key === definition.key && choice.selections.some(selection => selection.key === value.value))),
+  });
   const [drafts, setDrafts] = useState<ChoiceDrafts | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [unavailable, setUnavailable] = useState(false);
@@ -73,9 +99,10 @@ function ChoicesForm({ feature, onClose }: { feature: PcFeature; onClose: () => 
         setErrors(result.errors);
         if (Object.keys(result.errors).length > 0) return;
         setUnavailable(false);
+        const raised = expertiseAcquire(feature, definitions, result.choices);
         const outcome = await save.save(build => replaceFeature(build, feature.id, current => ({ ...current, choices: result.choices })), {
           describe: () => `Choices for ${feature.name} saved.`,
-        });
+        }, raised ? [raised] : undefined);
         if (outcome?.kind === "ok") onClose();
         else if (outcome?.kind === "invalid" && namesUnavailableLink(outcome.issues)) setUnavailable(true);
       }}

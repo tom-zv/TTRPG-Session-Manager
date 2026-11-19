@@ -99,6 +99,13 @@ const rowId = matches(value => typeof value === "string" && value.length <= PC_L
 
 const catalogId = integer(1, PC_LIMITS.revision);
 const skillName = choices(...Object.keys(PC_SKILL_ABILITIES));
+const featureChoices = list(object<PcFeatureChoice>({
+  key: id, distribution: optional(list(integer(1, PC_LIMITS.combatBonus), ABILITY_KEYS.length)), rank: optional(choices("expertise")),
+  selections: list(object<PcFeatureChoiceSelection>({
+    key: id, label, paragraphs: optional(paragraphs), catalogId: optional(catalogId), spellId: optional(catalogId),
+    weight: optional(integer(1, PC_LIMITS.combatBonus)),
+  })),
+}));
 const origin = object<PcOrigin>({
   name: label, book: optional(shortText), page: optional(amount), catalogId: optional(catalogId),
   catalogRevision: optional(integer(0, PC_LIMITS.revision)), applied: optional(list(shortText)),
@@ -106,7 +113,14 @@ const origin = object<PcOrigin>({
     abilities: optional(list(object<NonNullable<PcOriginCustom["abilities"]>[number]>({ ability, amount: choices(1, 2) }), 3)),
     feat: optional(featureId), skills: optional(list(skillName, Object.keys(PC_SKILL_ABILITIES).length)), tools: optional(list(label)),
   })),
+  choices: optional(featureChoices),
 });
+/** A class, subclass, species or background of the build: what a feature acquired for a choice names. */
+const buildOriginRef = matches(value => {
+  if (value === "species" || value === "background") return true;
+  const { kind, id } = typeof value === "string" ? parsePcOriginRef(value) : { kind: "", id: "" };
+  return (kind === "class" || kind === "subclass") && localId(id);
+}, "Expected a class, subclass, species or background.");
 
 const byLevel = (check: Check) => list(check, PC_LIMITS.level, 1);
 const progressionTable = byLevel(amount);
@@ -151,18 +165,12 @@ const modifier = object<PcModifierInput>({
   totalOverride: optional((value, path) => value === null ? undefined
     : typeof value === "string" ? shortText(value, path) : combatBonus(value, path)),
 });
-const featureChoices = list(object<PcFeatureChoice>({
-  key: id, distribution: optional(list(integer(1, PC_LIMITS.combatBonus), ABILITY_KEYS.length)), rank: optional(choices("expertise")),
-  selections: list(object<PcFeatureChoiceSelection>({
-    key: id, label, paragraphs: optional(paragraphs), catalogId: optional(catalogId), spellId: optional(catalogId),
-    weight: optional(integer(1, PC_LIMITS.combatBonus)),
-  })),
-}));
 const feature = object<PcFeature>({
   id: featureId, name: label, source: origin, category: choices("class", "subclass", "species", "background", "feat", "item", "other"),
   level: optional(integer(1, PC_LIMITS.level)),
   acquiredAtLevel: optional(integer(1, PC_LIMITS.level)),
   classId: optional(id),
+  from: optional(object<NonNullable<PcFeature["from"]>>({ ref: buildOriginRef, choice: id })),
   combatManeuver: optional(flag),
   choices: featureChoices,
   timing: optional(timing), actionLabel: optional(shortText), paragraphs, sourceParagraphs: optional(paragraphs), poolIds: optional(list(poolId)), pinned: optional(flag),
@@ -251,6 +259,7 @@ const build = object<PcBuild>({
   levels: optional(list(object<PcLevelRecord>({
     level: integer(1, PC_LIMITS.level), classId: id,
     hp: optional(object<NonNullable<PcLevelRecord["hp"]>>({ method: choices("max", "average", "roll", "manual"), value: integer(-PC_LIMITS.combatBonus, PC_LIMITS.combatBonus) })),
+    spells: optional(list(catalogId)),
   }), PC_LIMITS.level)),
   originScores: optional(object<PcOriginScores>({
     method: choices("array", "pointBuy", "manual"),

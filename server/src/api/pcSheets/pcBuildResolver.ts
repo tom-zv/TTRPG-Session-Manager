@@ -9,8 +9,9 @@ import type { PcCatalogChoice, PcCatalogKind, PcCatalogOptionDetail } from "shar
 import { PC_LIMITS, pcCustomIncreaseIssue } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { buildSpellLookup, resolveSpell } from "shared/domain/dnd5e/spell.js";
 import {
-  applyAcquireLines, applyPcBackgroundCustom, isPcOriginKind, NO_OTHER_GRANTS, pcAcquireOwner, pcBackgroundCustomTakes, pcCustomPartIssue, pcOtherGrantIds,
-  pcOtherGrants, pcCatalogOrigin as originOf, pcCatalogParagraphs as sectionParagraphs, resolveAcquirePlan, type PcAcquireContext, type PcOtherGrants,
+  applyAcquireLines, applyPcBackgroundCustom, isPcBuildOriginRef, isPcOriginKind, NO_OTHER_GRANTS, pcAcquireOwner, pcBackgroundCustomTakes, pcCustomPartIssue,
+  pcOriginAt, pcOtherGrantIds, pcOtherGrants, pcCatalogOrigin as originOf, pcCatalogParagraphs as sectionParagraphs, pcWithOriginAnswers, resolveAcquirePlan,
+  type PcAcquireContext, type PcOtherGrants,
 } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { findAssignablePcOption } from "src/api/compendium/pcCatalog/pcCatalogOptionModel.js";
 import { fetchSpellById, fetchSpellRefIndex, type SpellWithTags } from "src/api/compendium/spells/spellModel.js";
@@ -174,7 +175,12 @@ export class BuildResolver {
     });
   }
 
-  async origin(origin: PcOrigin, previous: PcOrigin | undefined, path: string, kinds?: readonly PcCatalogKind[]): Promise<PcOrigin> {
+  /**
+   * `answers`: a class, subclass, species or background, which stores the answers to its choices (10-r7). They are
+   * server-owned: a held link keeps the stored ones whatever the request says, and a newly linked one starts with none,
+   * so it is never read back by inference.
+   */
+  async origin(origin: PcOrigin, previous: PcOrigin | undefined, path: string, kinds?: readonly PcCatalogKind[], answers = false): Promise<PcOrigin> {
     const requested = this.restore(origin, previous);
     // A background's custom parts are the player's, as sent (`validatePcBuild` checks them, `backgroundCustom` applies them).
     const custom = (resolved: PcOrigin): PcOrigin => {
@@ -187,7 +193,8 @@ export class BuildResolver {
     // increases already applied) are kept; the rest of the origin is the stored or the option's.
     const kept = (resolved: PcOrigin): PcOrigin => custom(requested.applied === undefined ? resolved : { ...resolved, applied: requested.applied });
     if (previous?.catalogId === requested.catalogId) return kept(previous);
-    return kept(originOf(await this.require(requested.catalogId, `${path}.catalogId`, kinds)));
+    const linked = originOf(await this.require(requested.catalogId, `${path}.catalogId`, kinds));
+    return kept(answers ? { ...linked, choices: [] } : linked);
   }
 
   /**
@@ -326,7 +333,15 @@ export class BuildResolver {
     return resolved;
   }
 
+  /** A feature with the choice it was acquired for, which is server-owned: the stored one, never the request's. */
   async feature(feature: PcFeature, previous: PcFeature | undefined, path: string): Promise<PcFeature> {
+    const resolved = await this.featureLinks(feature, previous, path);
+    const next = { ...resolved };
+    delete next.from;
+    return previous?.from ? { ...next, from: previous.from } : next;
+  }
+
+  private async featureLinks(feature: PcFeature, previous: PcFeature | undefined, path: string): Promise<PcFeature> {
     const source = this.restore(feature.source, previous?.source);
     const choices = this.restoreChoices(feature.choices, previous?.choices);
     const catalogId = source.catalogId;
@@ -453,11 +468,16 @@ export class BuildResolver {
     let selections: PcFeatureChoice[] | undefined;
     if (request.selections) {
       const feature = build.features.find(candidate => `feature:${candidate.id}` === owner);
-      selections = await this.choices(option, request.selections, feature?.choices ?? [], path ? `${path}.selections` : "selections");
+      const stored = feature?.choices ?? (isPcBuildOriginRef(owner) ? pcOriginAt(build, owner)?.choices : undefined) ?? [];
+      // A stored pick sent back in the redacted form this viewer reads keeps its stored link.
+      selections = await this.choices(option, this.restoreChoices(request.selections, stored), stored, path ? `${path}.selections` : "selections");
       if (feature) {
         const answered = new Map([...feature.choices, ...selections].map(choice => [choice.key, choice]));
         selections = [...answered.values()];
         build = { ...build, features: build.features.map(candidate => candidate === feature ? { ...feature, choices: [...answered.values()] } : candidate) };
+      } else if (isPcBuildOriginRef(owner)) {
+        // A class's, subclass's, species' or background's answers are stored on it, per choice key (10-r7).
+        build = pcWithOriginAnswers(build, owner, selections);
       }
     }
 
@@ -515,8 +535,8 @@ export class BuildResolver {
       const path = `build.classes.${index}`;
       classes.push(withOwnedRules({
         ...entry,
-        origin: await this.origin(entry.origin, previous?.origin, `${path}.origin`, ["class"]),
-        ...(entry.subclass ? { subclass: await this.origin(entry.subclass, previous?.subclass, `${path}.subclass`, ["subclass"]) } : {}),
+        origin: await this.origin(entry.origin, previous?.origin, `${path}.origin`, ["class"], true),
+        ...(entry.subclass ? { subclass: await this.origin(entry.subclass, previous?.subclass, `${path}.subclass`, ["subclass"], true) } : {}),
       }, previous));
     }
     const features = [];
@@ -532,14 +552,28 @@ export class BuildResolver {
       const previous = byId(stored?.pools, pool.id);
       pools.push(withOwnedScaling({ ...pool, source: await this.origin(pool.source, previous?.source, `build.pools.${index}.source`) }, previous));
     }
-    return {
+    const resolved: PcBuild = {
       ...build,
       classes,
-      ...(build.species ? { species: await this.origin(build.species, stored?.species, "build.species", ["species"]) } : {}),
-      ...(build.background ? { background: await this.origin(build.background, stored?.background, "build.background", ["background"]) } : {}),
+      ...(build.species ? { species: await this.origin(build.species, stored?.species, "build.species", ["species"], true) } : {}),
+      ...(build.background ? { background: await this.origin(build.background, stored?.background, "build.background", ["background"], true) } : {}),
       features,
       spellSources: await this.linkSpells(spellSources, stored),
       pools,
+    };
+    // A feature acquired for a choice no longer answers it once that origin goes or links another option.
+    const kept = (ref: NonNullable<PcFeature["from"]>["ref"]) => {
+      const now = pcOriginAt(resolved, ref)?.catalogId;
+      return now !== undefined && stored !== null && pcOriginAt(stored, ref)?.catalogId === now;
+    };
+    return {
+      ...resolved,
+      features: resolved.features.map(feature => {
+        if (!feature.from || kept(feature.from.ref)) return feature;
+        const next = { ...feature };
+        delete next.from;
+        return next;
+      }),
     };
   }
 }

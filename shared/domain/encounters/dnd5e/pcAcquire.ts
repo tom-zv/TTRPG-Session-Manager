@@ -72,6 +72,21 @@ function updateOwnerOrigin(build: PcBuild, ref: PcOriginRef, update: (origin: Pc
   }
 }
 
+/** Whether a reference names one of the build's own origins: a class, subclass, species or background (they hold `choices`). */
+export const isPcBuildOriginRef = (ref: string | undefined): ref is PcOriginRef =>
+  ref === "species" || ref === "background" || ref?.startsWith("class:") === true || ref?.startsWith("subclass:") === true;
+
+/**
+ * The build with answers stored on the class, subclass, species or background they answer (10-r7): each replaces the
+ * stored answer to the same choice key, the rest stay. Any other reference stores nothing here.
+ */
+export function pcWithOriginAnswers(build: PcBuild, ref: PcOriginRef, answers: readonly PcFeatureChoice[]): PcBuild {
+  if (!isPcBuildOriginRef(ref) || answers.length === 0) return build;
+  return updateOwnerOrigin(build, ref, origin => ({
+    ...origin, choices: [...new Map([...origin.choices ?? [], ...answers].map(choice => [choice.key, choice])).values()],
+  }));
+}
+
 // ─── Class rules ──────────────────────────────────────────────────────────────
 
 /** Whether a class gets spells at some level, whatever its level now. */
@@ -644,11 +659,16 @@ export function applyAcquireLines(
           || (entry !== undefined && apply.level === entry.level && (context.classLevel ?? entry.level) === entry.level);
         const id = data.newId("feature") as PcFeatureId;
         const isOwner = apply.optionId === option.id;
+        // A pick of a class's, subclass's, species' or background's choice names that choice (10-r7).
+        const pickPrefix = `${option.id}:feature:choice.`;
+        const choice = isPcBuildOriginRef(owner) && key.startsWith(pickPrefix) && key.endsWith(`.${apply.optionId}`)
+          ? key.slice(pickPrefix.length, key.length - `.${apply.optionId}`.length) : undefined;
         build = { ...build, features: [...build.features, {
           id, name: detail.name, source: pcCatalogOrigin(detail), category: PC_KIND_CATEGORY[detail.kind],
           ...(apply.level !== undefined ? { level: apply.level } : {}),
           ...(gainedNow && build.classes.length > 0 ? { acquiredAtLevel: context.characterLevel } : {}),
           ...(featureClassId !== undefined ? { classId: featureClassId } : {}),
+          ...(choice && owner ? { from: { ref: owner, choice } } : {}),
           choices: isOwner ? selections : [], paragraphs: pcCatalogParagraphs(detail),
         }] };
         if (isOwner) owner = `feature:${id}`;
@@ -701,9 +721,9 @@ export function applyAcquireLines(
 
 // ─── Refreshing an origin ─────────────────────────────────────────────────────
 
-/** An origin at its option's current version. What the build keeps beside the link stays: the applied marks, and a background's custom parts, whose effects the build still holds. */
-const refreshedOrigin = (option: PcCatalogOptionDetail, { applied, custom }: PcOrigin): PcOrigin =>
-  ({ ...pcCatalogOrigin(option), ...(applied ? { applied } : {}), ...(custom ? { custom } : {}) });
+/** An origin at its option's current version. What the build keeps beside the link stays: the applied marks, a background's custom parts, whose effects the build still holds, and the stored answers. */
+const refreshedOrigin = (option: PcCatalogOptionDetail, { applied, custom, choices }: PcOrigin): PcOrigin =>
+  ({ ...pcCatalogOrigin(option), ...(applied ? { applied } : {}), ...(custom ? { custom } : {}), ...(choices ? { choices } : {}) });
 
 /** The player's own text stays in `paragraphs`, beside the new acquired text. */
 function refreshedFeature(feature: PcFeature, option: PcCatalogOptionDetail, choices: PcFeatureChoice[]): PcFeature {

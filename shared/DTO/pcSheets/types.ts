@@ -38,6 +38,15 @@ export interface PcOrigin {
   applied?: string[];
   /** A background's parts chosen instead of its standard ones (only `build.background` takes this). */
   custom?: PcOriginCustom;
+  /**
+   * Server-owned, only on a class, subclass, species or background: the answers given to the option's own choices, one
+   * per catalog choice `key`, the same shape and redaction rule as a feature's. Written from the `acquire` selections of
+   * the save that answers them, replaced per key when a choice is answered again, removed with the origin. Missing on an
+   * origin saved before answers were stored (a legacy origin, whose answers are read back from what the build holds);
+   * present, even empty, the answers are these and nothing is inferred. Typed (`manual`) answers and increases stay
+   * `applied` marks.
+   */
+  choices?: PcFeatureChoice[];
 }
 
 /**
@@ -160,6 +169,12 @@ export interface PcFeature {
    * Unset on a feature acquired otherwise or saved before the link existed.
    */
   classId?: PcClassId;
+  /**
+   * Server-owned: the class, subclass, species or background whose choice this feature was acquired to answer, and that
+   * choice's key. Unset on a feature acquired otherwise (a feat added from the Features tab), which answers no choice by
+   * itself. Dropped when that origin goes or links another option.
+   */
+  from?: { ref: PcOriginRef; choice: string };
   /** Overrides automatic Combat maneuvers grouping when set. */
   combatManeuver?: boolean;
   choices: PcFeatureChoice[];
@@ -336,6 +351,11 @@ export interface PcLevelRecord {
    * points (the character was in a live encounter).
    */
   hp?: { method: "max" | "average" | "roll" | "manual"; value: number };
+  /**
+   * The class spells picked at this level (compendium spell IDs), written by the save that takes or edits the level. A
+   * record without it says nothing about its spells.
+   */
+  spells?: number[];
 }
 
 /** The six scores before any increase the build applied, and how they were chosen. */

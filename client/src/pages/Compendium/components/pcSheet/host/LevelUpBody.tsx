@@ -22,7 +22,7 @@ import { addFeature, catalogOrigin, catalogParagraphs, newLocalId } from "../fea
 import { PcOptionPicker } from "../features/PcOptionPicker.js";
 import { useAcquirePreview } from "../features/useAcquirePreview.js";
 import { useCommand } from "../useCommand.js";
-import { asiFeatId, asiFeatOf, choiceNoted, heldItems, heldOrigin, isOriginFeature, originChoicesAnswered } from "../build/buildStatus.js";
+import { asiFeatId, asiFeatOf, choiceNoted, heldItems, heldOrigin, isOriginFeature, originChoicesAnswered, withHeldAnswers } from "../build/buildStatus.js";
 import { liveNotes, outsideFeatureId, withNotes } from "../build/marks.js";
 import { BuildLayoutContext, StopShell, useDecisionFocus, useStopEffects, type StopDecision } from "../build/BuildShell.js";
 import { choiceDecisions, describeAnswer } from "../build/choiceDecisions.js";
@@ -189,7 +189,15 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
   const nextEntry = givenBuild.classes.find(entry => entry.id === (state.newClass?.id ?? state.classId));
   // An option picked outside a choice's list is acquired as its own feature, through the same planned acquire.
   const outsideItems = Object.values(state.outside ?? {}).map(entry => ({ optionId: entry.optionId, featureId: entry.feature.id }));
-  const items = ready ? [...changedAcquisitions(previous, givenBuild), ...outsideItems] : [];
+  // A held class's answers as stored (or, for a legacy one, as read back) go with its item: a half answer's picks start its
+  // chooser, so a further pick keeps them, and a legacy class's first answered save stores the rest (10-r7).
+  const storedHeld = useAcquirePreview(catalog, { build: previous, entity: sheet.entity }, ready ? heldItems(previous).filter(item => item.featureId === undefined) : [], NO_ANSWERS).preview;
+  const storedOrigins = storedHeld.nodes.filter(node => node.depth === 0 && isPcOriginKind(node.option.kind));
+  const changedItems = ready ? changedAcquisitions(previous, givenBuild) : [];
+  const items = ready ? [
+    ...(storedHeld.loading ? changedItems : withHeldAnswers(changedItems, storedOrigins.map(heldOrigin), previous, new Map(storedOrigins.map(node => [node.option.id, node.option])))),
+    ...outsideItems,
+  ] : [];
   // An Ability Score Improvement level: its class feature links the feat of that name, so the stop asks "Choose a
   // feat" in place of the class-feature line (work item 6). The line is read from a first pass of the preview.
   const first = useAcquirePreview(catalog, { build: givenBuild, entity: sheet.entity, previous }, items, state.answers).preview;
@@ -302,9 +310,12 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
           : faces ? `Enter hit points from 1 to ${faces}.` : "Enter the hit points gained."] : []),
     ];
     // The level as it was taken (design §3.1). Without hit points while an encounter controls them.
+    // The class spells picked here are the level's own, so its finished stop can list them (10-r7).
+    const spellIds = spellAsk ? [...spellsTaken.cantrips, ...spellsTaken.spells].flatMap(pick => pick.spellId !== undefined && pick.spell ? [pick.spellId] : []) : [];
     const record: PcLevelRecord | undefined = nextEntry && {
       level: newLevel, classId: nextEntry.id,
       ...(!bound && validRoll && hpMethod && rolled !== undefined ? { hp: { method: hpMethod, value: rolled } } : {}),
+      ...(spellIds.length > 0 ? { spells: spellIds } : {}),
     };
     // Custom answers of this stop are part of its one save (design §5): a note is written here and
     // removed in the save that takes the standard answer.

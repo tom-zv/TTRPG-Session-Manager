@@ -35,8 +35,11 @@ const SPECIAL_FEATURE_FAMILIES = [
   { family: "metamagic", pattern: /^(MM|metamagic)$/i },
 ] as const;
 
-const buildSelections = (build: PcBuild): PcFeatureChoiceSelection[] =>
-  build.features.flatMap(feature => feature.choices.flatMap(choice => choice.selections));
+/** Every answered pick of the build: a feature's, and a class's, subclass's, species' or background's stored ones. */
+const buildSelections = (build: PcBuild): PcFeatureChoiceSelection[] => [
+  ...build.features.flatMap(feature => feature.choices),
+  ...pcBuildOrigins(build).flatMap(({ origin }) => origin.choices ?? []),
+].flatMap(choice => choice.selections);
 
 export async function linkScope(connection: PoolConnection, build: PcBuild | null, viewer: PcSheetViewer): Promise<LinkScope> {
   const options = new Map<number, PcFeatureCatalogEntry>();
@@ -72,9 +75,11 @@ export async function linkScope(connection: PoolConnection, build: PcBuild | nul
   return { options, spells };
 }
 
+/** An origin as the viewer may read it: a hidden link goes, and so does each stored answer's hidden link (10-r7). */
 function redactOrigin(origin: PcOrigin, scope: LinkScope): PcOrigin {
-  if (origin.catalogId === undefined || scope.options.has(origin.catalogId)) return origin;
-  return typedOrigin(origin);
+  const choices = origin.choices?.map(choice => ({ ...choice, selections: choice.selections.map(selection => redactSelection(selection, scope)) }));
+  const visible = origin.catalogId === undefined || scope.options.has(origin.catalogId) ? origin : typedOrigin(origin);
+  return choices ? { ...visible, choices } : visible;
 }
 
 /** An origin without its catalog link and what the server keeps beside it. A background keeps its custom parts. */

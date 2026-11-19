@@ -528,20 +528,24 @@ export function FinishedStop({ stop, status, blocked, onPendingChange, reopened,
       </>
     ),
   });
+  // The class spells picked at this level, as its record names them (10-r7); a record without them says nothing.
+  const heldSpells = sheet.build.spellSources.flatMap(source => source.spells);
+  const spellsHere = (record?.spells ?? []).flatMap(spellId => heldSpells.find(spell => spell.spellId === spellId) ?? []);
   // What was taken, read-only and closed under the rows (O9), and what a feat or subclass taken here will add.
   const takenHere = [{ group: "Features", lines: asiFeatures.map(({ feature }) => feature.name) }, { group: "Spells", lines: packageSpellsTaken(preview) }];
   const adding = summaryGroups(preview, takenHere);
   const addingGist = summaryGist(adding);
-  const summary = acquired.length === 0 && adding.length === 0 && answeredHere.length === 0 ? undefined : {
+  const summary = acquired.length === 0 && adding.length === 0 && answeredHere.length === 0 && spellsHere.length === 0 ? undefined : {
     label: [
       level !== undefined ? "What this level added" : "What these levels added",
       ...(acquired.length > 0 ? [`${acquired.length} ${acquired.length === 1 ? "feature" : "features"}`] : []),
       ...(answeredHere.length > 0 ? [`${answeredHere.length} ${answeredHere.length === 1 ? "choice" : "choices"}`] : []),
+      ...(spellsHere.length > 0 ? [`${spellsHere.length} ${spellsHere.length === 1 ? "spell" : "spells"}`] : []),
       ...(addingGist ? [`answers here add ${addingGist}`] : []),
     ].join(" · "),
     content: (
       <>
-        {(acquired.length > 0 || answeredHere.length > 0) && (
+        {(acquired.length > 0 || answeredHere.length > 0 || spellsHere.length > 0) && (
           <ul className={styles.features}>
             {answeredHere.map(answer => (
               <li key={answer.key} className={styles.feature}>
@@ -549,6 +553,12 @@ export function FinishedStop({ stop, status, blocked, onPendingChange, reopened,
                 <span className={styles.muted}>{[answer.source, answerOf(answer)].join(" · ")}</span>
               </li>
             ))}
+            {spellsHere.length > 0 && (
+              <li key="spells" className={styles.feature}>
+                <strong>Spells</strong>
+                <span className={styles.muted}>{spellsHere.map(spell => spell.name).join(", ")}</span>
+              </li>
+            )}
             {acquired.map(feature => (
               <li key={feature.id} className={styles.feature}>
                 <strong>{feature.name}</strong>

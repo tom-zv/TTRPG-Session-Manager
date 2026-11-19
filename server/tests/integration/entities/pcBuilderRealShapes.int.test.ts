@@ -104,6 +104,40 @@ describe('the PC builder real-shape fixtures', () => {
       resolveAcquirePlan(option, { build, entity, characterLevel: 1, selections, ...(featureId ? { featureId: featureId as PcBuild['features'][number]['id'] } : {}) })
         .lines.filter(line => line.apply && !line.alreadyPresent && !line.unticked).map(line => line.key);
 
+    const skill = (key: string) => ({ key, label: key[0].toUpperCase() + key.slice(1) });
+    const urlOf = (entity: number, path = '') => `/api/dnd5e/entities/${entity}/pc-sheet${path}?campaignId=${campaign.id}`;
+    const readOf = async (entity: number, token: string) => (await asToken(http.get(urlOf(entity)), token).expect(200)).body as PcSheet;
+    const saveOf = async (entity: number, body: object) => {
+      const response = await asToken(http.put(urlOf(entity, '/build')), gm.token).send(body);
+      expect(response.body.details ?? []).toEqual([]);
+      expect(response.status).toBe(200);
+      return response.body as PcSheet;
+    };
+    /** A player's new character, as the player's creation form makes it. */
+    const character = async (name: string) => ({ id: ((await asToken(http.post(`/api/dnd5e/entities/mine?campaignId=${campaign.id}`), player.token).send({
+      name, size: 'medium', ac: 12, hp: 8, speed: 30, imageUrl: null, abilityScores: { str: 10, dex: 14, con: 12, int: 10, wis: 13, cha: 15 },
+    }).expect(201)).body as { entity: DnD5eEntityDetails }).entity.templateId });
+    /** Origin's save as the client sends it: the species and background linked, each with its answers and every ticked line. */
+    const originOf = async ({ id: entity }: { id: number }, parts: { species?: PcCatalogOptionDetail; background?: PcCatalogOptionDetail }, answers: [PcCatalogOptionDetail, PcFeatureChoice[]][]) => {
+      const current = await readOf(entity, gm.token);
+      const build: PcBuild = { ...current.build,
+        ...(parts.species ? { species: pcCatalogOrigin(parts.species) } : {}), ...(parts.background ? { background: pcCatalogOrigin(parts.background) } : {}) };
+      const saved = await saveOf(entity, { expectedRevision: current.revisions.build, build, acquire: answers.map(([option, selections]) =>
+        ({ optionId: option.id, selections, keys: keysOf(option, build, current.entity, selections) }) satisfies PcAcquireRequest) });
+      return { id: entity, sheet: saved };
+    };
+    /** Level 1 in a class as the Level stop saves it: the class, its record with hit points, its answers and every ticked line. */
+    const levelOne = async ({ id: entity, sheet: current }: { id: number; sheet: PcSheet }, option: PcCatalogOptionDetail, hitDie: 8, selections: PcFeatureChoice[]) => {
+      const classId = 'class-1' as PcBuild['classes'][number]['id'];
+      const build: PcBuild = { ...current.build, startingClassId: classId, classes: [{ id: classId, origin: pcCatalogOrigin(option), level: 1, hitDie }],
+        levels: [{ level: 1, classId, hp: { method: 'max', value: hitDie } }] };
+      const keys = resolveAcquirePlan(option, { build, entity: current.entity, classId, characterLevel: 1, selections })
+        .lines.filter(line => line.apply && !line.alreadyPresent && !line.unticked).map(line => line.key);
+      const saved = await saveOf(entity, { expectedRevision: current.revisions.build, build,
+        acquire: [{ optionId: option.id, classId, classLevel: 1, selections, keys } satisfies PcAcquireRequest] });
+      return { id: entity, sheet: saved };
+    };
+
     const elf = await detail(idOf('species', 'Elf'));
     const highElf = await detail(idOf('lineage', 'Elf – High Elf Lineage'));
     const first = await read(player.token);
@@ -126,11 +160,37 @@ describe('the PC builder real-shape fixtures', () => {
     // The GM hides the lineage for the campaign's players after it was taken.
     await asToken(http.put(`/api/dnd5e/pc-options/${highElf.id}/visibility`), gm.token).send({ hidden: true }).expect(200);
     const hidden = await read(player.token);
+
+    // A Human Entertainer Bard 1 (P5-U3): Persuasion for the species' skill and Alert for its feat, then Deception,
+    // Insight and Stealth for the class's skills.
+    const human = await detail(idOf('species', 'Human'));
+    const entertainer = await detail(idOf('background', 'Entertainer'));
+    const alert = await detail(idOf('feat', 'Alert'));
+    const bard = await detail(idOf('class', 'Bard'));
+    const monk = await detail(idOf('class', 'Monk'));
+    const bountyHunter = await detail(idOf('background', 'Urban Bounty Hunter'));
+    const humanAnswers: PcFeatureChoice[] = [
+      { key: 'skill-1', selections: [{ key: 'persuasion', label: 'Persuasion' }] },
+      { key: 'feats-1', selections: [{ key: `new-${alert.id}`, label: alert.name, catalogId: alert.id }] },
+    ];
+    const lark = await character('Lark');
+    const larkOrigin = await originOf(lark, { species: human, background: entertainer }, [[human, humanAnswers], [entertainer, []]]);
+    const larkBard = await levelOne(larkOrigin, bard, 8, [{ key: 'starting-skill-1', selections: ['deception', 'insight', 'stealth'].map(skill) }]);
+
+    // An Urban Bounty Hunter Monk 1 with each skill choice half answered (P5-U4): Stealth alone for the background,
+    // Athletics alone for the class.
+    const pell = await character('Pell');
+    const pellOrigin = await originOf(pell, { background: bountyHunter }, [[bountyHunter, [{ key: 'skill-1', selections: [skill('stealth')] }]]]);
+    const pellMonk = await levelOne(pellOrigin, monk, 8, [{ key: 'starting-skill-1', selections: [skill('athletics')] }]);
+
     const sheet = (from: PcSheet) => {
       const { build, entity, play, featureCatalog, catalogStates } = normalize(from) as PcSheet;
       return { build, entity: { ...entity, templateId: 1, createdAt: '2026-12-12T00:00:00.000Z', controllerUserIds: [1] }, play, ...(featureCatalog ? { featureCatalog } : {}), ...(catalogStates ? { catalogStates } : {}) };
     };
-    const sheets = { highElfHeld: sheet(held), highElfHidden: sheet(hidden) };
+    const sheets = {
+      highElfHeld: sheet(held), highElfHidden: sheet(hidden),
+      humanBard: sheet(await readOf(larkBard.id, player.token)), bountyHunterMonk: sheet(await readOf(pellMonk.id, player.token)),
+    };
 
     const generated = { options, sheets };
     if (process.env.PC_REAL_SHAPES_WRITE === '1') {
@@ -143,7 +203,7 @@ describe('the PC builder real-shape fixtures', () => {
         '',
         `export const REAL_OPTIONS: PcCatalogOptionDetail[] = ${JSON.stringify(options, null, 1)};`,
         '',
-        `export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden", PcRealSheet> = ${JSON.stringify(sheets, null, 1)};`,
+        `export const REAL_SHEETS: Record<${Object.keys(sheets).map(name => JSON.stringify(name)).join(' | ')}, PcRealSheet> = ${JSON.stringify(sheets, null, 1)};`,
         '',
       ].join('\n'));
     }
