@@ -1,6 +1,6 @@
 import { useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import type { PcCatalogChoice } from "shared/DTO/pcCatalog/types.js";
-import type { PcAcquireRequest, PcFeature, PcFeatureChoice, PcManualPoolId, PcPoolDefinition, PcSkill } from "shared/DTO/pcSheets/types.js";
+import type { PcAcquireRequest, PcBuild, PcFeature, PcFeatureChoice, PcManualPoolId, PcPoolDefinition, PcSkill } from "shared/DTO/pcSheets/types.js";
 import { pcExpertiseSkills } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { isPcManualPoolId } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { Button } from "src/components/Button/Button.js";
@@ -63,18 +63,22 @@ function expertiseAcquire(feature: PcFeature, definitions: readonly PcCatalogCho
   return changed.length > 0 ? { optionId, featureId: feature.id, selections: changed, keys } : undefined;
 }
 
+/** A feature's choices as Features offers them: an Expertise choice lists the skills the character is proficient in, as at a stop (N2), and what it holds already (F3-R2). */
+function eligibleChoices(definitions: readonly PcCatalogChoice[], build: PcBuild, feature: PcFeature): PcCatalogChoice[] {
+  const eligible = pcExpertiseSkills(build, feature.id);
+  return definitions.map(definition => definition.kind !== "expertise" ? definition : {
+    ...definition,
+    values: definition.values.filter(value => eligible.has(value.value as PcSkill)
+      || feature.choices.some(choice => choice.key === definition.key && choice.selections.some(selection => selection.key === value.value))),
+  });
+}
+
 function ChoicesForm({ feature, onClose }: { feature: PcFeature; onClose: () => void }) {
   const catalog = usePcCatalogAdapter();
   const load = catalog?.useDetail(feature.source.catalogId ?? null);
   const save = useBuildSave();
   const { sheet } = usePcSheetAdapter();
-  // An Expertise choice offers the skills the character is proficient in, as at a stop (N2), and what it holds already.
-  const eligible = pcExpertiseSkills(sheet.build, feature.id);
-  const definitions = (load?.data?.choices ?? []).map(definition => definition.kind !== "expertise" ? definition : {
-    ...definition,
-    values: definition.values.filter(value => eligible.has(value.value as PcSkill)
-      || feature.choices.some(choice => choice.key === definition.key && choice.selections.some(selection => selection.key === value.value))),
-  });
+  const definitions = eligibleChoices(load?.data?.choices ?? [], sheet.build, feature);
   const [drafts, setDrafts] = useState<ChoiceDrafts | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [unavailable, setUnavailable] = useState(false);
@@ -223,7 +227,7 @@ export function useFeatureEditing(feature: PcFeature, onRemoved: () => void): Fe
   const editable = context.capabilities.editBuild && sheet.build.features.some(entry => entry.id === feature.id);
   const option = catalog?.useDetail(editable ? feature.source.catalogId ?? null : null);
   if (!editable) return {};
-  const definitions = option?.status === "ready" ? option.data?.choices ?? [] : [];
+  const definitions = option?.status === "ready" ? eligibleChoices(option.data?.choices ?? [], sheet.build, feature) : [];
 
   const close = () => setEditing(null);
   const openSection = (section: NonNullable<Editing>, event: MouseEvent<HTMLButtonElement>) => {

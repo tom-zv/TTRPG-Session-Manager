@@ -547,8 +547,9 @@ describe('acquired catalog and spell links follow the viewer\'s campaign scope',
 
     const player = await read();
     expect(JSON.stringify(player.build)).not.toMatch(/catalogId|spellId/);
-    expect(player.build.classes[0].origin).toEqual({ name: 'Arcanist', book: 'HB' });
-    expect(player.build.background).toEqual({ name: 'Sage', book: 'HB' });
+    // A hidden origin keeps its stored answers' text (none were given here), links stripped (10-r7).
+    expect(player.build.classes[0].origin).toEqual({ name: 'Arcanist', book: 'HB', choices: [] });
+    expect(player.build.background).toEqual({ name: 'Sage', book: 'HB', choices: [] });
     expect(player.build.features[0]).toMatchObject({
       name: 'Magic Origin', source: { name: 'Magic Origin', book: 'HB' }, paragraphs: ['Pick a feat and a cantrip.'],
       choices: [

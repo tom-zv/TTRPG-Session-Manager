@@ -73,6 +73,31 @@ describe("PC sheet write decoding", () => {
       .toMatchObject({ ok: false });
   });
 
+  test("10-r7: decodes an origin's stored answers, a feature's choice link and a level's spells, and a build without them", () => {
+    const answered = {
+      ...build,
+      classes: [{ ...wizard, origin: { ...wizard.origin, choices: [{ key: "skills", selections: [{ key: "arcana", label: "Arcana" }] }] } }],
+      species: { name: "Elf", catalogId: 40, choices: [{ key: "lineage", selections: [{ key: "pick-1", label: "High Elf", catalogId: 41 }] }] },
+      background: { name: "Sage", catalogId: 50, choices: [] },
+      features: [{ id: "high-elf", name: "High Elf", source: { name: "High Elf", catalogId: 41 }, category: "species", choices: [], paragraphs: [],
+        from: { ref: "species", choice: "lineage" } }],
+      levels: [{ level: 1, classId: "wizard", hp: { method: "max", value: 6 }, spells: [101, 102] }],
+    };
+    expect(validatePcBuildSave({ ...save, build: answered })).toEqual({ ok: true, value: { ...save, build: answered } });
+    expect(validatePcBuildSave(save)).toEqual({ ok: true, value: save });
+
+    const refused = (patch: object) => validatePcBuildSave({ ...save, build: { ...answered, ...patch } });
+    expect(refused({ features: [{ ...answered.features[0], from: { ref: "feature:other", choice: "lineage" } }] }))
+      .toMatchObject({ ok: false, issues: [{ path: "build.features.0.from.ref" }] });
+    expect(refused({ features: [{ ...answered.features[0], from: { ref: "species" } }] }))
+      .toMatchObject({ ok: false, issues: [{ path: "build.features.0.from.choice" }] });
+    expect(refused({ levels: [{ level: 1, classId: "wizard", spells: [0] }] })).toMatchObject({ ok: false, issues: [{ path: "build.levels.0.spells.0" }] });
+    expect(refused({ species: { ...answered.species, choices: [{ key: "lineage", selections: [{ key: "", label: "High Elf" }] }] } }))
+      .toMatchObject({ ok: false, issues: [{ path: "build.species.choices.0.selections.0.key" }] });
+    expect(refused({ background: { name: "Sage", choices: Array.from({ length: PC_LIMITS.entries + 1 }, (_, index) => ({ key: `c${index}`, selections: [] })) } }))
+      .toMatchObject({ ok: false });
+  });
+
   test("decodes a background's custom parts and refuses an unknown ability or skill", () => {
     const custom = { abilities: [{ ability: "str", amount: 2 }, { ability: "dex", amount: 1 }], skills: ["stealth"], tools: ["Lute"] };
     const ok = validatePcBuildSave({ ...save, build: { ...build, background: { name: "Lamplighter", custom } } });

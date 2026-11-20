@@ -76,12 +76,14 @@ export function acquireAsServer(build: PcBuild, entity: DnD5eEntityDetails, requ
 /** A build as it was saved before answers were stored (10-r7): no origin keeps its answers, no feature names its choice. */
 export function legacyBuild(build: PcBuild): PcBuild {
   const bare = (origin: PcOrigin): PcOrigin => {
-    const { choices: _choices, ...rest } = origin;
-    return rest;
+    const next = { ...origin };
+    delete next.choices;
+    return next;
   };
   const unlinked = (feature: PcFeature): PcFeature => {
-    const { from: _from, ...rest } = feature;
-    return rest;
+    const next = { ...feature };
+    delete next.from;
+    return next;
   };
   return {
     ...build,

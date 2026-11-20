@@ -288,7 +288,7 @@ describe('catalog changes after an option was acquired', () => {
     await hide(option.id);
     const player = await read();
     expect(player.catalogStates?.[ref]).toBe('current');
-    expect(player.build.classes[0].origin).toEqual({ name: 'Runeguard', book: 'homebrew' });
+    expect(player.build.classes[0].origin).toEqual({ name: 'Runeguard', book: 'homebrew', choices: [] });
     expect((await read(gm.token)).catalogStates?.[ref]).toBe('changed');
     await command({ kind: 'refreshOrigin', originRef: ref, expected: { build: 1 } }).expect(409);
 
