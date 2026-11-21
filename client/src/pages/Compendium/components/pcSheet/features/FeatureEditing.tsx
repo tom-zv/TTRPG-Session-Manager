@@ -1,6 +1,6 @@
 import { useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import type { PcCatalogChoice } from "shared/DTO/pcCatalog/types.js";
-import type { PcAcquireRequest, PcBuild, PcFeature, PcFeatureChoice, PcManualPoolId, PcPoolDefinition, PcSkill } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcFeature, PcManualPoolId, PcPoolDefinition, PcSkill } from "shared/DTO/pcSheets/types.js";
 import { pcExpertiseSkills } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { isPcManualPoolId } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { Button } from "src/components/Button/Button.js";
@@ -11,7 +11,7 @@ import { CommandNote } from "../CommandNote.js";
 import { recoveryLabel } from "../play/PlayTab.js";
 import { configFromPool, namesUnavailableLink, removeFeature, replaceFeature, useBuildSave, type BuildSave } from "./buildChanges.js";
 import { ChoiceFields, choicesFromDrafts, draftsFromChoices, type ChoiceDrafts } from "./ChoiceFields.js";
-import { PcFeatureEditor } from "./PcFeatureEditor.js";
+import { expertiseAcquire, PcFeatureEditor } from "./PcFeatureEditor.js";
 import { applyUses, featureManualPools, poolScaling, poolSharers } from "./featureUses.js";
 import { draftFromConfig, ResourceConfigFields, resourceFromDraft, type ResourceDraft } from "./ResourceConfigFields.js";
 import styles from "./FeaturesTab.module.css";
@@ -44,23 +44,6 @@ function RemoveSection({ feature, onRemoved }: { feature: PcFeature; onRemoved: 
       }} />}
     </div>
   );
-}
-
-/**
- * The Expertise an edited answer gives (F3-R2): each newly picked skill is raised through the feature's own plan line, so
- * the server checks it is one the character is proficient in and applies the rank, as at a stop. Undefined when the
- * answers raise nothing new.
- */
-function expertiseAcquire(feature: PcFeature, definitions: readonly PcCatalogChoice[], answers: readonly PcFeatureChoice[]): PcAcquireRequest | undefined {
-  const optionId = feature.source.catalogId;
-  if (optionId === undefined) return undefined;
-  const changed = answers.filter(answer => definitions.some(definition => definition.key === answer.key && definition.kind === "expertise")
-    && JSON.stringify(answer) !== JSON.stringify(feature.choices.find(choice => choice.key === answer.key)));
-  const keys = changed.flatMap(answer => {
-    const before = new Set(feature.choices.find(choice => choice.key === answer.key)?.selections.map(selection => selection.key));
-    return answer.selections.filter(selection => !before.has(selection.key)).map(selection => `${optionId}:skill:choice.${answer.key}.${selection.key}`);
-  });
-  return changed.length > 0 ? { optionId, featureId: feature.id, selections: changed, keys } : undefined;
 }
 
 /** A feature's choices as Features offers them: an Expertise choice lists the skills the character is proficient in, as at a stop (N2), and what it holds already (F3-R2). */

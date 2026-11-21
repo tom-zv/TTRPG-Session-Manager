@@ -39,24 +39,29 @@ function bardTwo(): PcSheet {
 
 function Controls() {
   const { sheet } = usePcSheetAdapter();
-  const { choices, panel } = useFeatureEditing(sheet.build.features.find(feature => feature.id === FEATURE)!, () => {});
-  return <>{choices}{panel}</>;
+  const { edit, choices, panel } = useFeatureEditing(sheet.build.features.find(feature => feature.id === FEATURE)!, () => {});
+  return <>{edit}{choices}{panel}</>;
+}
+
+/** The sheet with the Features controls, saved as the server saves: the acquire's lines applied after the answer is stored. */
+function renderBard() {
+  const options = realOptions();
+  const stored: { sheet?: PcSheet } = {};
+  const { recorder } = renderSheet(
+    <PcCatalogAdapterContext.Provider value={createFakeCatalog({ options: realCatalog() }).adapter}><Controls /></PcCatalogAdapterContext.Provider>,
+    { sheet: bardTwo(), saveBuild: (change, current) => {
+      const outcome = saveLocally(current, { ...change, build: acquireAsServer(change.build, current.entity, change.acquire ?? [], options) });
+      if (outcome.kind === "ok") stored.sheet = outcome.sheet;
+      return outcome;
+    } },
+  );
+  return { options, stored, recorder };
 }
 
 describe("F3-R2: Expertise edited in Features", () => {
   test("offers only proficient skills, and the save raises the picks it adds, which closes the feature's open decision", async () => {
     const user = userEvent.setup();
-    const options = realOptions();
-    const stored: { sheet?: PcSheet } = {};
-    const { recorder } = renderSheet(
-      <PcCatalogAdapterContext.Provider value={createFakeCatalog({ options: realCatalog() }).adapter}><Controls /></PcCatalogAdapterContext.Provider>,
-      { sheet: bardTwo(), saveBuild: (change, current) => {
-        // As the server saves it: the acquire's lines applied after the answer is stored.
-        const outcome = saveLocally(current, { ...change, build: acquireAsServer(change.build, current.entity, change.acquire ?? [], options) });
-        if (outcome.kind === "ok") stored.sheet = outcome.sheet;
-        return outcome;
-      } },
-    );
+    const { options, stored, recorder } = renderBard();
     await user.click(await screen.findByRole("button", { name: "Edit choices" }));
     const form = within(screen.getByRole("form", { name: "Edit choices for Expertise" }));
     // Proficient: Persuasion (Human), Acrobatics and Performance (Entertainer), Deception, Insight and Stealth (Bard).
@@ -74,6 +79,30 @@ describe("F3-R2: Expertise edited in Features", () => {
     }]);
     const saved = stored.sheet!;
     expect([saved.build.skills.deception?.rank, saved.build.skills.stealth?.rank, saved.build.skills.persuasion?.rank]).toEqual(["expertise", "expertise", "proficient"]);
+    const found = openDecisions(saved.build, saved.entity, { options, failed: new Set() });
+    expect(found.decisions.filter(decision => "source" in decision && decision.source === "Expertise")).toEqual([]);
+  });
+
+  // 10r7-R2: the Edit feature panel's own Edit choices follows the same rule as Edit choices.
+  test("Edit feature's choices offer only proficient skills, and its save raises the pick it adds, which closes the open decision", async () => {
+    const user = userEvent.setup();
+    const { options, stored, recorder } = renderBard();
+    await user.click(await screen.findByRole("button", { name: "Edit feature" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Edit feature · Expertise" }));
+    await user.click(await dialog.findByRole("button", { name: "Edit choices" }));
+    expect(dialog.queryByRole("button", { name: /^Athletics/ })).not.toBeInTheDocument();
+    await user.click(dialog.getByRole("button", { name: /^Insight/ }));
+    await user.click(dialog.getByRole("button", { name: /^Persuasion/ }));
+    await user.click(dialog.getByRole("button", { name: "Save changes" }));
+
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].acquire).toEqual([{
+      optionId: EXPERTISE.id, featureId: FEATURE,
+      selections: [{ key: "expertise-1", rank: "expertise", selections: [expect.objectContaining({ key: "insight" }), expect.objectContaining({ key: "persuasion" })] }],
+      keys: [`${EXPERTISE.id}:skill:choice.expertise-1.insight`, `${EXPERTISE.id}:skill:choice.expertise-1.persuasion`],
+    }]);
+    const saved = stored.sheet!;
+    expect([saved.build.skills.insight?.rank, saved.build.skills.persuasion?.rank, saved.build.skills.deception?.rank]).toEqual(["expertise", "expertise", "proficient"]);
     const found = openDecisions(saved.build, saved.entity, { options, failed: new Set() });
     expect(found.decisions.filter(decision => "source" in decision && decision.source === "Expertise")).toEqual([]);
   });

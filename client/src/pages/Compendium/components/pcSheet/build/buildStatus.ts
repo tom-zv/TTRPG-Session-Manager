@@ -761,9 +761,13 @@ export function openDecisions(build: PcBuild, entity: DnD5eEntityDetails, catalo
       : option.kind === "subclass" ? (item.classId && subclassAt[item.classId]) ?? option.level ?? 1
         : feature?.acquiredAtLevel ?? (byClass ? option.level : undefined);
     const fromOrigin = feature !== undefined && isOriginFeature(build, feature, catalog.options);
+    // A held feature's own decisions sit where it was taken. One taken with no level, before any class or kept from an
+    // origin it no longer answers, was gained before Level 1: Origin, a stop the track always draws (D17, 10r7-R3).
+    const featureStop = (taken: PcFeature): StopKey => fromOrigin || (taken.acquiredAtLevel === undefined && !byClass)
+      ? "origin" : atCharacterLevel(taken.acquiredAtLevel);
     const stopOf = (line: PcAcquireLine): StopKey => {
       if (option.kind === "species" || option.kind === "background" || fromOrigin) return "origin";
-      if (feature && line.level === undefined) return atCharacterLevel(feature.acquiredAtLevel);
+      if (feature && line.level === undefined) return featureStop(feature);
       const level = line.level ?? ownLevel;
       return byClass ? (level === undefined ? "untracked" : atClassLevel(item.classId, level)) : atCharacterLevel(level);
     };
@@ -858,7 +862,7 @@ export function openDecisions(build: PcBuild, entity: DnD5eEntityDetails, catalo
     if (feature) {
       for (const choice of node.choices) {
         if (!(choice.kind === "manual" || isCastingAbilityChoice(choice)) || pcFeatureChoiceAnswered(build, option, feature, choice)) continue;
-        const stop = fromOrigin ? "origin" : atCharacterLevel(feature.acquiredAtLevel);
+        const stop = featureStop(feature);
         decisions.push({ kind: "manual", key: keyOn(stop, `choice:${feature.id}:${choice.key}`), stop, label: choice.label, source: option.name, item, choice });
       }
     }

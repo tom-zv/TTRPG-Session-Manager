@@ -1,8 +1,9 @@
 import { describe, expect, test } from "vitest";
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcAcquireRequest, PcBuild, PcClassId, PcFeatureChoice, PcSheet } from "shared/DTO/pcSheets/types.js";
-import { pcCatalogOrigin, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { pcCatalogOrigin, pcWithoutLostPicks, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { NO_ANSWERS, previewAcquire, type AcquireCatalog } from "../features/acquireDraft.js";
+import { removeFeature } from "../features/buildChanges.js";
 import { gmContext } from "../testSupport/fixtures.js";
 import { acquireAsServer, legacyBuild, realOption, realOptions, realSheet } from "../testSupport/realShapes.js";
 import { buildStatus, decisionsOn, isOriginFeature, openDecisions, stopKey, type StopKey } from "./buildStatus.js";
@@ -110,7 +111,7 @@ describe("X43: two feat choices that share a feat each read their own answer", (
 });
 
 describe("F2-R2: a feat added in Features does not become an Origin feat", () => {
-  test("a Musician placed automatically beside a Human whose feat is Alert is not Origin's, and asks nothing at Origin", () => {
+  test("a Musician placed automatically beside a Human whose feat is Alert is not Origin's, and answers no Origin choice", () => {
     const sheet = realSheet("humanBard");
     // The background is Urban Bounty Hunter now, so the held Musician is the one the player added in Features
     // (automatic placement: no level), not the Entertainer's.
@@ -120,8 +121,52 @@ describe("F2-R2: a feat added in Features does not become an Origin feat", () =>
 
     expect(isOriginFeature(build, musician, options)).toBe(false);
     const view = read(sheet, build);
-    expect(view.found.decisions.filter(decision => decision.stop === "origin" && "source" in decision && decision.source === "Musician")).toEqual([]);
+    // It asks only its own instrument, which D17 counts at Origin (10r7-R3), and Origin lists nothing it answered.
+    expect(view.found.decisions.flatMap(decision => "source" in decision && decision.source === "Musician" ? [decision.choice?.key] : []))
+      .toEqual(["tool-1-anyMusicalInstrument"]);
+    expect(view.found.answered.filter(entry => entry.source === "Musician")).toEqual([]);
     expect(answered(view, "origin", "Human", "feats-1")).toEqual(["Alert"]);
+  });
+});
+
+describe("10r7-R1: a feature acquired for a choice and removed in Features reopens that choice", () => {
+  test.each(viewers)("Alert removed from a Human Entertainer Bard read by %s: Human's feat is open at Origin, its skill stays answered", (_viewer, sheetOf) => {
+    const sheet = sheetOf("humanBard");
+    const alert = sheet.build.features.find(feature => feature.name === "Alert")!;
+    expect(alert.from).toEqual({ ref: "species", choice: "feats-1" });
+    // The Features tab's Remove feature, then the build save, which drops the pick its answer held (`pcBuildResolver.build`).
+    const saved = pcWithoutLostPicks(sheet.build, removeFeature(sheet.build, alert.id));
+    const view = read(sheet, saved);
+    expect(answered(view, "origin", "Human", "feats-1")).toBeUndefined();
+    expect(open(view, "origin", "Human", "feats-1")).toBeDefined();
+    expect(answered(view, "origin", "Human", "skill-1")).toEqual(["Persuasion"]);
+    expect(view.status.open).toBe(read(sheet).status.open + 1);
+    countsOnce(view);
+  });
+});
+
+describe("10r7-R3 (D17): a feature taken with no level puts its open decisions on Origin, so the total is the sum of the drawn stops", () => {
+  /** The open decisions a feature's own source puts on the sheet, each with its stop. */
+  const asked = ({ found }: Read, source: string) => found.decisions.flatMap(decision => "source" in decision && decision.source === source ? [decision.stop] : []);
+
+  test("a Musician kept after its Entertainer was replaced: its instrument is asked at Origin, not on an undrawn stop", () => {
+    const sheet = realSheet("humanBard");
+    const build: PcBuild = { ...sheet.build, background: { ...pcCatalogOrigin(realOption("background", "Urban Bounty Hunter")), choices: [] } };
+    const view = read(sheet, build);
+    expect(asked(view, "Musician")).toEqual(["origin"]);
+    countsOnce(view);
+  });
+
+  test("a feat added in Features before any class: its open choice is asked at Origin and counted once", () => {
+    const sheet = realSheet("highElfHeld");
+    expect(sheet.build.classes).toEqual([]);
+    const build = acquireAsServer(sheet.build, sheet.entity, [{ optionId: MUSICIAN.id, keys: [`${MUSICIAN.id}:feature:${MUSICIAN.id}`] }], options);
+    const musician = build.features.find(feature => feature.source.catalogId === MUSICIAN.id);
+    expect(musician).toBeDefined();
+    expect(musician?.acquiredAtLevel).toBeUndefined();
+    const view = read(sheet, build);
+    expect(asked(view, "Musician")).toEqual(["origin"]);
+    countsOnce(view);
   });
 });
 

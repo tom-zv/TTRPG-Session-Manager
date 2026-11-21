@@ -1,6 +1,6 @@
 import { useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { PcCatalogChoice, PcCatalogSectionInput } from "shared/DTO/pcCatalog/types.js";
-import type { PcFeature, PcManualPoolId, PcTiming } from "shared/DTO/pcSheets/types.js";
+import type { PcAcquireRequest, PcFeature, PcFeatureChoice, PcManualPoolId, PcTiming } from "shared/DTO/pcSheets/types.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { Button } from "src/components/Button/Button.js";
 import Dialog from "src/components/Dialog/Dialog.js";
@@ -44,6 +44,23 @@ function withRules(feature: PcFeature, paragraphs: string[]): PcFeature {
   if (feature.source.catalogId === undefined && !isRedactedCatalogFeature(feature)) return { ...rest, paragraphs };
   const acquired = sourceParagraphs ?? feature.paragraphs;
   return sameJson(paragraphs, acquired) ? { ...rest, paragraphs } : { ...rest, paragraphs, sourceParagraphs: acquired };
+}
+
+/**
+ * The Expertise an edited answer gives (F3-R2): each newly picked skill is raised through the feature's own plan line, so
+ * the server checks it is one the character is proficient in and applies the rank, as at a stop. Undefined when the
+ * answers raise nothing new. Both Features editors send it: Edit choices and Edit feature's own choices.
+ */
+export function expertiseAcquire(feature: PcFeature, definitions: readonly PcCatalogChoice[], answers: readonly PcFeatureChoice[]): PcAcquireRequest | undefined {
+  const optionId = feature.source.catalogId;
+  if (optionId === undefined) return undefined;
+  const changed = answers.filter(answer => definitions.some(definition => definition.key === answer.key && definition.kind === "expertise")
+    && JSON.stringify(answer) !== JSON.stringify(feature.choices.find(choice => choice.key === answer.key)));
+  const keys = changed.flatMap(answer => {
+    const before = new Set(feature.choices.find(choice => choice.key === answer.key)?.selections.map(selection => selection.key));
+    return answer.selections.filter(selection => !before.has(selection.key)).map(selection => `${optionId}:skill:choice.${answer.key}.${selection.key}`);
+  });
+  return changed.length > 0 ? { optionId, featureId: feature.id, selections: changed, keys } : undefined;
 }
 
 type UsesDraft = { poolId?: PcManualPoolId; label?: string; opening?: ResourceConfig; value: ResourceDraft; error?: string };
@@ -124,6 +141,7 @@ export function PcFeatureEditor({ feature, definitions, renderFeedback, removal,
     if (checked.some(({ config }) => config && "error" in config) || Object.keys(answers?.errors ?? {}).length > 0) return;
 
     const name = fields.name.trim();
+    const raised = answers && choosing ? expertiseAcquire(feature, choosing.definitions, answers.choices) : undefined;
     const outcome = await save.save(build => {
       const edited = replaceFeature(build, feature.id, current => {
         const next = rulesChanged ? withRules(current, paragraphs) : { ...current };
@@ -149,7 +167,7 @@ export function PcFeatureEditor({ feature, definitions, renderFeedback, removal,
         if (!entry.changed || (entry.config && "error" in entry.config)) return next;
         return applyUses(next, feature.id, entry.poolId, entry.config, entry.opening);
       }, edited);
-    }, { describe: () => `Feature details saved for ${name}.` });
+    }, { describe: () => `Feature details saved for ${name}.` }, raised ? [raised] : undefined);
     if (outcome?.kind === "ok") onClose();
     else if (outcome?.kind === "invalid" && namesUnavailableLink(outcome.issues)) setUnavailable(true);
   };

@@ -134,6 +134,58 @@ describe('answers stored on the origin they answer', () => {
     expect((await stored()).species?.choices?.map(choice => choice.key)).toEqual(['lineage', 'skill-1']);
   });
 
+  // 10r7-R1: an answer is what the origin's choice gave, so a pick the build no longer holds no longer answers it.
+  test('a feature acquired for a choice and then removed reopens that choice: the Human\'s feat and the Elf\'s lineage, other answers kept', async () => {
+    const { read, save, stored, request, detail, highElf, skill, elfTaken } = await setup();
+    const taken = await elfTaken();
+    // Removed in the Features tab: the lineage feature goes, its answer with it; the skill answer stays.
+    await save({ expectedRevision: taken.revisions.build, build: { ...taken.build, features: taken.build.features.filter(feature => feature.source.catalogId !== highElf.id) } });
+    expect((await stored()).species?.choices).toEqual([skill('perception', 'Perception')]);
+
+    const human = await detail('species', 'Human');
+    const alert = await detail('feat', 'Alert');
+    const first = await read();
+    const build: PcBuild = { ...first.build, species: pcCatalogOrigin(human), lineage: undefined };
+    const feat: PcFeatureChoice = { key: 'feats-1', selections: [{ key: `new-${alert.id}`, label: alert.name, catalogId: alert.id }] };
+    const withHuman = await save({ expectedRevision: first.revisions.build, build, acquire: [request(human, first, build, [skill('insight', 'Insight'), feat])] });
+    const held = withHuman.build.features.find(feature => feature.source.catalogId === alert.id);
+    expect(held?.from).toEqual({ ref: 'species', choice: 'feats-1' });
+    expect((await stored()).species?.choices?.map(choice => choice.key)).toEqual(['skill-1', 'feats-1']);
+
+    await save({ expectedRevision: withHuman.revisions.build, build: { ...withHuman.build, features: withHuman.build.features.filter(feature => feature !== held) } });
+    expect((await stored()).species?.choices).toEqual([skill('insight', 'Insight')]);
+    expect((await read()).build.species?.choices).toEqual([skill('insight', 'Insight')]);
+  });
+
+  test('a spell an origin\'s choice gave, removed from its source, leaves that choice; the choice\'s other pick stays', async () => {
+    const { gm, read, save, stored, request } = await setup();
+    const http = createHttpAgent();
+    const spell = async (name: string) => ((await asToken(http.post('/api/dnd5e/spells'), gm.token).send({
+      name, source: 'homebrew', level: 0, school: 'evocation', ritual: false, concentration: false, castingTime: '1 action', castingUnit: 'action',
+      range: '60 feet', rangeFeet: 60, components: { v: true, s: true, m: false }, materialConsumed: false, duration: 'Instantaneous',
+      description: `${name} rules.`, classes: ['Wizard'], damageTypes: [], saves: [], conditions: [], aliases: [], placement: { campaignIds: null, hidden: false },
+    }).expect(201)).body as { spell: { id: number } }).spell.id;
+    const [mote, spark] = [await spell('Ember Mote'), await spell('Frost Spark')];
+    const starborn = (await asToken(http.post('/api/dnd5e/pc-options'), gm.token).send({
+      kind: 'species', name: 'Starborn', description: 'Born under stars.', placement: 'global',
+      choices: [{ key: 'cantrips', label: 'Cantrips', kind: 'spell', count: 2, filter: { levels: [0], classes: ['Wizard'] } }],
+    }).expect(201)).body as PcCatalogOptionDetail;
+
+    const first = await read();
+    const build: PcBuild = { ...first.build, species: pcCatalogOrigin(starborn) };
+    const cantrips: PcFeatureChoice = { key: 'cantrips', selections: [
+      { key: `new-${mote}`, label: 'Ember Mote', spellId: mote }, { key: `new-${spark}`, label: 'Frost Spark', spellId: spark },
+    ] };
+    const taken = await save({ expectedRevision: first.revisions.build, build, acquire: [request(starborn, first, build, [cantrips])] });
+    expect(taken.build.spellSources.flatMap(source => source.spells.map(entry => entry.spellId))).toEqual([mote, spark]);
+    expect((await stored()).species?.choices?.[0].selections.map(selection => selection.spellId)).toEqual([mote, spark]);
+
+    // Removed in the Spells tab: Ember Mote leaves its source; the answer keeps Frost Spark alone (the choice reads 1 of 2).
+    const spellSources = taken.build.spellSources.map(source => ({ ...source, spells: source.spells.filter(entry => entry.spellId !== mote) }));
+    await save({ expectedRevision: taken.revisions.build, build: { ...taken.build, spellSources } });
+    expect((await stored()).species?.choices).toEqual([{ key: 'cantrips', selections: [expect.objectContaining({ label: 'Frost Spark', spellId: spark })] }]);
+  });
+
   test('a level record keeps the spells picked at it, and a record without them stays without', async () => {
     const { read, save, stored } = await setup();
     const first = await read();

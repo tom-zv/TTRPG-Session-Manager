@@ -2,7 +2,7 @@ import type {
   PcCatalogChoice, PcCatalogKind, PcCatalogOptionDetail, PcCatalogProficiency, PcCatalogResource, PcCatalogSpellcasting,
 } from "shared/DTO/pcCatalog/types.js";
 import type {
-  PcAbility, PcAcquireEntity, PcAcquireLine, PcAcquirePlan, PcBuild, PcBuildPatch, PcClass, PcClassId, PcFeature, PcFeatureChoice,
+  PcAbility, PcAcquireEntity, PcAcquireLine, PcAcquirePlan, PcBuild, PcBuildPatch, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureChoiceSelection,
   PcFeatureId, PcManualPoolId, PcOrigin, PcOriginCustom, PcOriginRef, PcPoolDefinition, PcSkill, PcSpell, PcSpellId, PcSpellSource, PcSpellSourceId,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
@@ -85,6 +85,53 @@ export function pcWithOriginAnswers(build: PcBuild, ref: PcOriginRef, answers: r
   return updateOwnerOrigin(build, ref, origin => ({
     ...origin, choices: [...new Map([...origin.choices ?? [], ...answers].map(choice => [choice.key, choice])).values()],
   }));
+}
+
+/**
+ * `next`, a save of `previous`, without the stored picks whose feature or spell it no longer holds (10r7-R1): a feature
+ * acquired for a choice (`from`) or a spell a choice gave, removed from the build, no longer answers that choice, which
+ * reopens; the answer's other picks stay. Only while the origin links the same option on both sides: a replaced origin
+ * starts again with no answers.
+ */
+export function pcWithoutLostPicks(previous: PcBuild, next: PcBuild): PcBuild {
+  const same = (ref: PcOriginRef) => {
+    const now = pcOriginAt(next, ref)?.catalogId;
+    return now !== undefined && pcOriginAt(previous, ref)?.catalogId === now;
+  };
+  const lost = new Map<PcOriginRef, (choice: string, selection: PcFeatureChoiceSelection) => boolean>();
+  const drop = (ref: PcOriginRef, test: (choice: string, selection: PcFeatureChoiceSelection) => boolean) => {
+    const before = lost.get(ref);
+    lost.set(ref, before ? (choice, selection) => before(choice, selection) || test(choice, selection) : test);
+  };
+  const held = new Set(next.features.map(feature => feature.id));
+  for (const feature of previous.features) {
+    const { from } = feature;
+    if (!from || held.has(feature.id) || !same(from.ref)) continue;
+    drop(from.ref, (choice, selection) => choice === from.choice && selection.catalogId !== undefined && selection.catalogId === feature.source.catalogId);
+  }
+  // A spell a class's, subclass's, species' or background's choice gave sits on its own source or, for a class, the class's.
+  const spellsOf = (build: PcBuild, ref: PcOriginRef, origin: PcOrigin) => {
+    const { kind, id } = parsePcOriginRef(ref);
+    const classId = kind === "class" || kind === "subclass" ? id : undefined;
+    return new Set(build.spellSources
+      .filter(source => source.featureId === undefined && (classId !== undefined ? source.classId === classId : source.origin.catalogId === origin.catalogId))
+      .flatMap(source => source.spells.flatMap(spell => spell.spellId !== undefined ? [spell.spellId] : [])));
+  };
+  for (const { ref, origin } of pcBuildOrigins(next)) {
+    if (!isPcBuildOriginRef(ref) || !origin.choices?.some(choice => choice.selections.some(selection => selection.spellId !== undefined)) || !same(ref)) continue;
+    const before = spellsOf(previous, ref, origin);
+    const now = spellsOf(next, ref, origin);
+    drop(ref, (_choice, { spellId }) => spellId !== undefined && before.has(spellId) && !now.has(spellId));
+  }
+  let build = next;
+  for (const [ref, test] of lost) {
+    build = updateOwnerOrigin(build, ref, origin => origin.choices ? {
+      ...origin, choices: origin.choices
+        .map(choice => ({ ...choice, selections: choice.selections.filter(selection => !test(choice.key, selection)) }))
+        .filter((choice, index) => choice.selections.length > 0 || origin.choices![index].selections.length === 0),
+    } : origin);
+  }
+  return build;
 }
 
 // ─── Class rules ──────────────────────────────────────────────────────────────

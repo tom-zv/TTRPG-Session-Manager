@@ -10,7 +10,7 @@ import { PC_LIMITS, pcCustomIncreaseIssue } from "shared/domain/encounters/dnd5e
 import { buildSpellLookup, resolveSpell } from "shared/domain/dnd5e/spell.js";
 import {
   applyAcquireLines, applyPcBackgroundCustom, isPcBuildOriginRef, isPcOriginKind, NO_OTHER_GRANTS, pcAcquireOwner, pcBackgroundCustomTakes, pcCustomPartIssue,
-  pcOriginAt, pcOtherGrantIds, pcOtherGrants, pcCatalogOrigin as originOf, pcCatalogParagraphs as sectionParagraphs, pcWithOriginAnswers, resolveAcquirePlan,
+  pcOriginAt, pcOtherGrantIds, pcOtherGrants, pcCatalogOrigin as originOf, pcCatalogParagraphs as sectionParagraphs, pcWithOriginAnswers, pcWithoutLostPicks, resolveAcquirePlan,
   type PcAcquireContext, type PcOtherGrants,
 } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { findAssignablePcOption } from "src/api/compendium/pcCatalog/pcCatalogOptionModel.js";
@@ -566,7 +566,7 @@ export class BuildResolver {
       const now = pcOriginAt(resolved, ref)?.catalogId;
       return now !== undefined && stored !== null && pcOriginAt(stored, ref)?.catalogId === now;
     };
-    return {
+    const linked: PcBuild = {
       ...resolved,
       features: resolved.features.map(feature => {
         if (!feature.from || kept(feature.from.ref)) return feature;
@@ -575,5 +575,7 @@ export class BuildResolver {
         return next;
       }),
     };
+    // A pick whose feature or spell the save removed no longer answers its choice, which reopens (10r7-R1).
+    return stored ? pcWithoutLostPicks(stored, linked) : linked;
   }
 }
