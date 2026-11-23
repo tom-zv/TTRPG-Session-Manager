@@ -15,7 +15,12 @@ export type PreparedAction =
   | ({ kind: "action" } & FoundAction)
   | { kind: "invalid"; reason: string; range: { start: number; end: number } };
 
-export interface PreparedNote { markdown: string; actions: PreparedAction[] }
+export interface PreparedNote {
+  markdown: string;
+  actions: PreparedAction[];
+  /** Start of each generated Markdown link in the prepared text, indexed by action. */
+  actionLinkOffsets: number[];
+}
 
 function folderOf(path: string): string {
   return path.slice(0, Math.max(0, path.lastIndexOf("/")));
@@ -68,6 +73,21 @@ function relativeAssetPath(destination: string, notePath: string): string | null
   return segments.join("/");
 }
 
+/** Resolve a vault image by relative path, with optional Obsidian filename lookup. */
+export function resolveVaultImage(
+  destination: string,
+  assetPaths: string[],
+  notePath: string,
+  byName = false,
+): string | null {
+  const relative = relativeAssetPath(destination, notePath);
+  if (!relative) return null;
+  if (assetPaths.includes(relative)) return relative;
+  if (!byName) return null;
+  const target = decodeURIComponent(destination);
+  return target.includes("/") ? null : resolveByName(target, assetPaths, notePath);
+}
+
 function escapeLabel(label: string): string {
   return label.replace(/[\\[\]]/g, "\\$&");
 }
@@ -110,8 +130,8 @@ function rewriteText(text: string, context: PrepareContext, inLabel: boolean, st
   if (!inLabel) {
     text = text.replace(/(!\[[^\]\r\n]*\]\()(?:<([^>\r\n]+)>|((?:[^\s()]|\([^()\r\n]*\))+))([ \t]+(?:"[^"\r\n]*"|'[^'\r\n]*'|\([^)\r\n]*\))|[ \t]*)(\))/g,
       (image: string, open: string, angled: string | undefined, bare: string | undefined, title: string, close: string) => {
-        const path = relativeAssetPath(angled ?? bare ?? "", context.notePath);
-        return path && context.assetPaths.includes(path) ? open + context.assetUrl(path) + title + close : image;
+        const path = resolveVaultImage(angled ?? bare ?? "", context.assetPaths, context.notePath);
+        return path ? open + context.assetUrl(path) + title + close : image;
       });
   }
   text = text.replace(/(!?)\[\[([^\]|\r\n]+)(?:\|([^\]\r\n]*))?\]\]/g,
@@ -136,6 +156,13 @@ export function prepareObsidianMarkdown(text: string, context: PrepareContext): 
   let offset = bomLength;
   let spanIndex = 0;
   const chunks: string[] = [];
+  const actionLinkOffsets: number[] = [];
+  let markdownLength = 0;
+
+  function append(chunk: string): void {
+    chunks.push(chunk);
+    markdownLength += chunk.length;
+  }
 
   // Walk the source once, substituting syntax without sending generated Markdown through another rewrite.
   function appendThrough(end: number, inLabel = false): void {
@@ -145,7 +172,7 @@ export function prepareObsidianMarkdown(text: string, context: PrepareContext): 
       if (!plain.length) return;
       const startsLine = plainStart === bomLength || /[\r\n]/.test(text.charAt(plainStart - 1));
       const endsLine = limit === text.length || /[\r\n]/.test(text.charAt(limit));
-      chunks.push(rewriteText(plain.join(""), context, inLabel, startsLine, endsLine));
+      append(rewriteText(plain.join(""), context, inLabel, startsLine, endsLine));
       plain.length = 0;
     }
     while (spans[spanIndex] && spans[spanIndex].start < end) {
@@ -157,7 +184,7 @@ export function prepareObsidianMarkdown(text: string, context: PrepareContext): 
         plain.push(lineBreaks(original));
       } else {
         flushPlain(span.start);
-        chunks.push(original);
+        append(original);
         plainStart = span.end;
       }
       offset = span.end;
@@ -169,16 +196,17 @@ export function prepareObsidianMarkdown(text: string, context: PrepareContext): 
 
   for (const [index, item] of actions.entries()) {
     appendThrough(item.range.start);
-    chunks.push("[");
+    actionLinkOffsets.push(markdownLength);
+    append("[");
     if (item.kind === "action" && item.wrapped) {
       offset = item.wrapped.start;
       appendThrough(item.wrapped.end, true);
     } else {
-      chunks.push(item.kind === "action" ? escapeLabel(item.action.label) : "invalid action");
+      append(item.kind === "action" ? escapeLabel(item.action.label) : "invalid action");
     }
-    chunks.push("](ttrpg-action:" + index + ")");
+    append("](ttrpg-action:" + index + ")");
     offset = item.range.end;
   }
   appendThrough(text.length);
-  return { markdown: chunks.join(""), actions };
+  return { markdown: chunks.join(""), actions, actionLinkOffsets };
 }

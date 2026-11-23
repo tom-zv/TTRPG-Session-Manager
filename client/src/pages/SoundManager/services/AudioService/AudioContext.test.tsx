@@ -191,6 +191,17 @@ describe("ambience activation", () => {
     ),
   ];
 
+  test("a manual toggle stops a layer selected by a note mix even when its saved default is off", async () => {
+    server.use(http.put("/api/audio/collections/ambience/:id/files/:fileId", () => json({})));
+    await startNight();
+    act(() => { void ambienceModule.applyMix(night, [crickets]); });
+    await act(resolveAndLoad);
+    expect(audio.state.getAudioItemPlayState(crickets, night)).toBe("playing");
+
+    act(() => audio.controls.toggleAudioItem(crickets, night));
+    await waitFor(() => expect(audio.state.getAudioItemPlayState(crickets, night)).toBe("off"));
+  });
+
   test("a failed save restores the flag in both cached copies and stops the sound it started", async () => {
     server.use(http.put("/api/audio/collections/ambience/:id/files/:fileId", () => apiError(500, "down")));
     const { queryClient } = await startNight();

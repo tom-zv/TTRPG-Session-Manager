@@ -2,7 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import { userEvent, type UserEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import { beforeEach, expect, test, vi } from "vitest";
-import type { NoteAction } from "shared/domain/notes/types.js";
+import type { NoteAction, NoteEffect } from "shared/domain/notes/types.js";
 import { installLayoutApis } from "src/test/fakes/matchMedia.js";
 import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
@@ -123,4 +123,16 @@ test("An effect whose target no longer exists is shown as not found and can be r
   await user.click(save());
 
   expect(onSave.mock.calls).toEqual([[{ label: "Door", effects: [{ type: "sfx", id: 41 }] }]]);
+});
+
+test("An existing ambience mix survives saving unchanged.", async () => {
+  const user = userEvent.setup();
+  server.use(http.get("/api/audio/collections/ambience", () => json(collections([5, "Storm"]))));
+  const mix: NoteEffect = { type: "ambience", id: 5, fileIds: [41, 42] };
+  const onSave = renderDialog({ label: "Storm", effects: [mix] });
+  await screen.findByRole("combobox", { name: "Search ambiences" });
+
+  await user.click(save());
+
+  expect(onSave.mock.calls).toEqual([[{ label: "Storm", effects: [mix] }]]);
 });

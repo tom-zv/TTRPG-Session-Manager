@@ -10,22 +10,24 @@ import {
   type ReactElement,
   type ReactNode,
 } from "react";
-import ReactMarkdown, { type Components, type ExtraProps } from "react-markdown";
+import ReactMarkdown, { type Components, type ExtraProps, type UrlTransform } from "react-markdown";
 import { Link } from "react-router-dom";
+import rehypeRaw from "rehype-raw";
+import rehypeSanitize from "rehype-sanitize";
 import remarkGfm from "remark-gfm";
 import {
   listHeadings,
-  scanActions,
   scanObsidianSpans,
   type FoundAction,
   type MarkerProblem,
 } from "shared/domain/notes/actionScanner.js";
-import { prepareObsidianMarkdown, type PreparedAction } from "shared/domain/notes/obsidian.js";
+import { prepareObsidianMarkdown, resolveVaultImage, type PreparedAction } from "shared/domain/notes/obsidian.js";
 import { Button } from "src/components/Button/Button.js";
 import { ActionControl } from "./ActionControl.js";
 import { AuthImage } from "./AuthImage.js";
 import { Callout } from "./Callout.js";
 import styles from "./NoteMarkdown.module.css";
+import { noteHtmlSchema, rehypeNormalizeNoteHtml } from "./noteHtml.js";
 import { parseCallout } from "./parseCallout.js";
 
 interface NoteMarkdownProps {
@@ -35,6 +37,8 @@ interface NoteMarkdownProps {
   assetPaths: string[];
   /** Shows the controls that add, edit and delete actions. */
   editable?: boolean;
+  /** The surrounding document header already offers insertion at the top. */
+  hideTopAdd?: boolean;
   /** A change is being saved. */
   editsDisabled?: boolean;
   /** `offset` is a line start in `content`, as is every target's range. */
@@ -55,6 +59,7 @@ const AddActionButton: FC<{ offset: number; name: string }> = ({ offset, name })
     <Button
       variant="ghost"
       size="sm"
+      className={styles.sectionAddButton}
       aria-label={name}
       disabled={editsDisabled}
       onClick={() => onAddAction?.(offset)}
@@ -66,21 +71,18 @@ const AddActionButton: FC<{ offset: number; name: string }> = ({ offset, name })
 
 interface MarkedActionProps {
   action: PreparedAction;
-  /** The same marker as the note's own text reads; what an edit works on. */
-  target: FoundAction | MarkerProblem | undefined;
   children?: ReactNode;
 }
 
-const MarkedAction: FC<MarkedActionProps> = ({ action, target, children }) => {
+const MarkedAction: FC<MarkedActionProps> = ({ action, children }) => {
   const { editable, editsDisabled, onEditAction, onDeleteAction } = useContext(EditingContext);
   return (
     <ActionControl
-      // Edits are named and made from the original text, not the disarmed text that is rendered.
-      action={target && "form" in target ? { kind: "action", ...target } : action}
-      editable={editable && target !== undefined}
+      action={action}
+      editable={editable}
       editsDisabled={editsDisabled}
-      onEdit={() => target && onEditAction?.(target)}
-      onDelete={() => target && onDeleteAction?.(target)}
+      onEdit={() => onEditAction?.(action)}
+      onDelete={() => onDeleteAction?.(action)}
     >
       {children}
     </ActionControl>
@@ -88,7 +90,7 @@ const MarkedAction: FC<MarkedActionProps> = ({ action, target, children }) => {
 };
 
 /** Where an action added at the top goes: after the frontmatter, which must stay first. */
-function topOffset(content: string): number {
+export function getTopActionOffset(content: string): number {
   const first = scanObsidianSpans(content)[0];
   return first?.kind === "frontmatter" ? first.end : Number(content.startsWith("\uFEFF"));
 }
@@ -105,19 +107,6 @@ function encodePath(path: string): string {
 const assetUrl = (path: string) => ASSET_PREFIX + "path=" + encodePath(path);
 // The heading is dropped: scrolling to a heading is out of scope for now.
 const noteUrl = (path: string) => NOTE_PREFIX + encodePath(path);
-
-/**
- * Only a marker makes an action. The preparer writes `ttrpg-action:` links for markers, so the same
- * scheme typed in a note is broken first. The look-alike hyphen keeps the text and every offset.
- */
-const disarmTypedActionLinks = (content: string) => content.replace(/(ttrpg)-(?=action:)/gi, "$1\u2010");
-
-/** The allow-list: web links, mail, action markers and the app's own note and asset URLs. Everything else is dropped. */
-function urlTransform(url: string): string {
-  if (/^(?:https?:|mailto:|ttrpg-action:)/i.test(url)) return url;
-  if (url.startsWith(NOTE_PREFIX) || url.startsWith(ASSET_PREFIX)) return url;
-  return "";
-}
 
 type HastChild = NonNullable<ExtraProps["node"]>["children"][number];
 
@@ -195,10 +184,10 @@ function headingText(node: HastChild): string {
   return node.children.map(headingText).join("");
 }
 
-export const NoteMarkdown: FC<NoteMarkdownProps> = ({ path, content, notePaths, assetPaths, ...editing }) => {
-  const { markdown, actions } = useMemo(
+export const NoteMarkdown: FC<NoteMarkdownProps> = ({ path, content, notePaths, assetPaths, hideTopAdd, ...editing }) => {
+  const { markdown, actions, actionLinkOffsets } = useMemo(
     () =>
-      prepareObsidianMarkdown(disarmTypedActionLinks(content), {
+      prepareObsidianMarkdown(content, {
         notePath: path,
         notePaths,
         assetPaths,
@@ -208,27 +197,39 @@ export const NoteMarkdown: FC<NoteMarkdownProps> = ({ path, content, notePaths, 
     [path, content, notePaths, assetPaths],
   );
 
-  // The original text: disarming keeps every offset, but not every character.
-  const source = useMemo(() => {
-    const { actions: found, problems } = scanActions(content);
-    return {
-      markers: new Map([...found, ...problems].map(marker => [marker.range.start, marker])),
-      // By line, not by order: a quoted or underlined heading is rendered but takes no block marker.
-      headings: new Map(listHeadings(content).map(heading => [heading.line, heading.insertOffset])),
-    };
-  }, [content]);
+  // By line, since quoted, raw HTML and setext headings do not take a block marker.
+  const headings = useMemo(() => new Map(listHeadings(content).map(heading => [heading.line, heading.insertOffset])), [content]);
+
+  const urlTransform: UrlTransform = (url, key, node) => {
+    const offset = node.position?.start.offset;
+    if (key === "href" && url.startsWith(ACTION_SCHEME)) {
+      const index = Number(url.slice(ACTION_SCHEME.length));
+      // Only links generated at a scanner-recognized marker's location may run actions.
+      return offset !== undefined && actionLinkOffsets[index] === offset && url === ACTION_SCHEME + index ? url : "";
+    }
+    if (/^(?:https?:|mailto:)/i.test(url) || url.startsWith(NOTE_PREFIX) || url.startsWith(ASSET_PREFIX)) return url;
+    if (key === "src" && node.tagName === "img" && offset !== undefined && markdown[offset] === "<") {
+      const resolved = resolveVaultImage(url, assetPaths, path, true);
+      if (resolved) {
+        node.properties.alt ??= resolved.slice(resolved.lastIndexOf("/") + 1);
+        return assetUrl(resolved);
+      }
+    }
+    return "";
+  };
 
   const components = useMemo<Components>(() => {
     const Heading = ({ node, children, ...props }: JSX.IntrinsicElements["h1"] & ExtraProps) => {
       const Tag = node?.tagName as "h1" | "h2" | "h3" | "h4" | "h5" | "h6";
-      const offset = source.headings.get(node?.position?.start.line ?? 0);
+      const line = node?.position?.start.line;
+      const offset = headings.get(line ?? 0);
+      const title = <Tag {...props}>{children}</Tag>;
+      if (!node || offset === undefined) return title;
       return (
-        <>
-          <Tag {...props}>{children}</Tag>
-          {node && offset !== undefined && (
-            <AddActionButton offset={offset} name={`Add action under ${headingText(node).trim()}`} />
-          )}
-        </>
+        <div className={styles.sectionHeading} data-heading-line={line}>
+          {title}
+          <AddActionButton offset={offset} name={`Add action under ${headingText(node).trim()}`} />
+        </div>
       );
     };
 
@@ -245,28 +246,33 @@ export const NoteMarkdown: FC<NoteMarkdownProps> = ({ path, content, notePaths, 
         if (href.startsWith(ACTION_SCHEME)) {
           const action = actions[Number(href.slice(ACTION_SCHEME.length))];
           return action ? (
-            <MarkedAction action={action} target={source.markers.get(action.range.start)}>{children}</MarkedAction>
+            <MarkedAction action={action}>{children}</MarkedAction>
           ) : (
             <span role="note" className={styles.actionInvalid}>Invalid action: marker not found</span>
           );
         }
-        if (href.startsWith(NOTE_PREFIX)) return <Link to={href}>{children}</Link>;
+        if (href.startsWith(NOTE_PREFIX)) return <Link className={styles.noteLink} to={href}>{children}</Link>;
         return (
-          <a href={href} target="_blank" rel="noopener noreferrer">
+          <a className={styles.externalLink} href={href} target="_blank" rel="noopener noreferrer">
             {children}
           </a>
         );
       },
-      img: ({ src, alt }) => <AuthImage src={typeof src === "string" ? src : undefined} alt={alt} />,
+      img: ({ src, alt, width }) => <AuthImage src={typeof src === "string" ? src : undefined} alt={alt} width={width} />,
       blockquote: NoteBlockquote,
     };
-  }, [actions, source]);
+  }, [actions, headings]);
 
   return (
     <EditingContext.Provider value={editing}>
       <div className={styles.markdown}>
-        <AddActionButton offset={topOffset(content)} name="Add action at the top of the note" />
-        <ReactMarkdown remarkPlugins={[remarkGfm]} urlTransform={urlTransform} components={components}>
+        {!hideTopAdd && <AddActionButton offset={getTopActionOffset(content)} name="Add action at the top of the note" />}
+        <ReactMarkdown
+          remarkPlugins={[remarkGfm]}
+          rehypePlugins={[rehypeRaw, [rehypeSanitize, noteHtmlSchema], rehypeNormalizeNoteHtml]}
+          urlTransform={urlTransform}
+          components={components}
+        >
           {markdown}
         </ReactMarkdown>
       </div>

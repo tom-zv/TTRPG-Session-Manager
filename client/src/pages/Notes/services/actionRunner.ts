@@ -33,6 +33,9 @@ const EFFECT_NAMES: Record<NoteEffectType, string> = {
 };
 
 export function describeEffect(effect: NoteEffect): string {
+  if (effect.type === "ambience" && effect.fileIds) {
+    return `Ambience #${effect.id} (${effect.fileIds.length === 1 ? "1 sound" : `${effect.fileIds.length} sounds`})`;
+  }
   return `${EFFECT_NAMES[effect.type]} #${effect.id}`;
 }
 
@@ -41,7 +44,7 @@ async function startEffect(effect: NoteEffect, deps: ActionRunnerDeps): Promise<
     case "playlist":
       return deps.ensurePlaylistPlaying(effect.id, effect.trackIndex);
     case "ambience":
-      return deps.ensureAmbiencePlaying(effect.id);
+      return deps.ensureAmbiencePlaying(effect.id, effect.fileIds);
     case "sfx":
       return deps.retriggerSfxFile(effect.id);
     case "macro":

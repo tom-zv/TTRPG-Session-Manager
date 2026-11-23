@@ -57,7 +57,22 @@ export function parseEffect(text: string): ParseResult<NoteEffect> {
       if (trackIndex === null) return fail(`playlist: '${indexText}' is not a valid track index`);
       return { ok: true, value: { type, id, trackIndex } };
     }
-    case "ambience":
+    case "ambience": {
+      const at = target.indexOf("@");
+      const idText = at < 0 ? target : target.slice(0, at);
+      const id = parseId(idText);
+      if (id === null) return invalidId(idText);
+      if (at < 0) return { ok: true, value: { type, id } };
+
+      const fileIds: number[] = [];
+      for (const fileText of target.slice(at + 1).split(",")) {
+        const fileId = parseId(fileText);
+        if (fileId === null) return fail(`ambience: '${fileText}' is not a valid file id`);
+        if (fileIds.includes(fileId)) return fail(`ambience: file ${fileId} is listed twice`);
+        fileIds.push(fileId);
+      }
+      return { ok: true, value: { type, id, fileIds } };
+    }
     case "sfx":
     case "macro": {
       const id = parseId(target);
@@ -85,6 +100,10 @@ export function formatEffect(effect: NoteEffect): string {
       return effect.trackIndex === undefined
         ? `playlist:${effect.id}`
         : `playlist:${effect.id}@${effect.trackIndex}`;
+    case "ambience":
+      return effect.fileIds === undefined
+        ? `ambience:${effect.id}`
+        : `ambience:${effect.id}@${effect.fileIds.join(",")}`;
     case "encounter":
       return `encounter:${effect.system}/${effect.id}`;
     default:

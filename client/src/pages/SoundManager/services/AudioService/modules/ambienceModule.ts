@@ -15,6 +15,9 @@ import {
 const FADE_IN_MS = 2000;
 const FADE_OUT_MS = 1000;
 
+/** How applying a mix ended: the files that could not start. */
+export type MixResult = { failed: AudioFile[] };
+
 /** One file of the running collection, from activation until it is stopped or fails. */
 type AmbienceSound = {
   file: AudioFile;
@@ -35,6 +38,8 @@ export class AmbienceModule {
   private runningCollectionId: number | null = null;
   /** Sounds owned by the running collection, keyed by file ID, including pending starts. */
   private sounds = new Map<number, AmbienceSound>();
+  /** True while the running collection plays a mix a cue chose instead of its saved defaults. */
+  private customMix = false;
   /** Stopped sounds still fading out; reset unloads them at once. */
   private fadingSounds = new Map<Howl, ReturnType<typeof setTimeout>>();
 
@@ -53,10 +58,24 @@ export class AmbienceModule {
   playAmbienceCollection(collection: AudioCollection): Promise<StartResult> {
     this.stopAmbienceCollection();
     this.runningCollectionId = collection.id;
+    this.customMix = false;
     emit(AudioEventTypes.AMBIENCE_COLLECTION_CHANGE, collection.id);
 
-    const active = (collection.items ?? []).filter((item): item is AudioFile => isAudioFile(item) && !!item.active);
-    return settleGroup(active.map((file) => this.startSound(file)));
+    return settleGroup(this.defaultFiles(collection).map((file) => this.startSound(file)));
+  }
+
+  /**
+   * Make exactly `files` of `collection` sound, without writing their saved `active` flags.
+   * The same collection keeps matching loops, starts the missing files and fades out the rest;
+   * another collection replaces the running one. Resolves with the files that failed to start.
+   */
+  async applyMix(collection: AudioCollection, files: AudioFile[]): Promise<MixResult> {
+    return this.reconcile(collection, files, true);
+  }
+
+  /** Make the collection's saved defaults sound again after a custom mix, keeping matching loops. */
+  async applyDefaults(collection: AudioCollection): Promise<MixResult> {
+    return this.reconcile(collection, this.defaultFiles(collection), false);
   }
 
   stopAmbienceCollection(): void {
@@ -64,6 +83,7 @@ export class AmbienceModule {
     this.sounds.clear();
     const wasRunning = this.runningCollectionId !== null;
     this.runningCollectionId = null;
+    this.customMix = false;
     if (!wasRunning) return;
     emit(AudioEventTypes.AMBIENCE_FILE_CHANGE);
     emit(AudioEventTypes.AMBIENCE_COLLECTION_CHANGE, null);
@@ -112,6 +132,7 @@ export class AmbienceModule {
     this.fadingSounds.clear();
     this.sounds.clear();
     this.runningCollectionId = null;
+    this.customMix = false;
     emit(AudioEventTypes.AMBIENCE_FILE_CHANGE);
     emit(AudioEventTypes.AMBIENCE_COLLECTION_CHANGE, null);
   }
@@ -131,11 +152,44 @@ export class AmbienceModule {
     return [...this.sounds.values()].filter((sound) => sound.isPlaying).map((sound) => sound.file.id);
   }
 
+  /** Files of the running collection's current custom mix, or null when it plays its defaults. */
+  get mixFileIds(): number[] | null {
+    return this.customMix ? [...this.sounds.keys()] : null;
+  }
+
   get volume(): number {
     return getVolume("ambience");
   }
 
   // Internals
+
+  private defaultFiles(collection: AudioCollection): AudioFile[] {
+    return (collection.items ?? []).filter((item): item is AudioFile => isAudioFile(item) && !!item.active);
+  }
+
+  private async reconcile(collection: AudioCollection, files: AudioFile[], custom: boolean): Promise<MixResult> {
+    if (collection.id !== this.runningCollectionId) {
+      this.stopAmbienceCollection();
+      this.runningCollectionId = collection.id;
+      emit(AudioEventTypes.AMBIENCE_COLLECTION_CHANGE, collection.id);
+    }
+    this.customMix = custom;
+
+    const wanted = new Set(files.map((file) => file.id));
+    let stopped = false;
+    for (const [id, sound] of [...this.sounds]) {
+      if (wanted.has(id)) continue;
+      this.sounds.delete(id);
+      this.stopSound(sound);
+      stopped = true;
+    }
+    if (stopped) emit(AudioEventTypes.AMBIENCE_FILE_CHANGE);
+
+    // A retained file returns its existing start, so only the missing ones begin playing.
+    const results = await Promise.all(files.map((file) => this.startSound(file)));
+    const failed = files.filter((_, index) => results[index] === "failed");
+    return { failed };
+  }
 
   private targetVolume(sound: AmbienceSound): number {
     return sound.baseVolume * getVolume("ambience");

@@ -87,7 +87,7 @@ test("Clicking a block button in a note runs its effects; the failures appear ne
     expect(messageAfter(button)).toBe("Playlist #3 no longer exists; Macro #7 could not be played"),
   );
   expect(audio.ensurePlaylistPlaying).toHaveBeenCalledWith(3, 1);
-  expect(audio.ensureAmbiencePlaying).toHaveBeenCalledWith(5);
+  expect(audio.ensureAmbiencePlaying).toHaveBeenCalledWith(5, undefined);
   expect(audio.retriggerSfxFile).toHaveBeenCalledWith(41);
   expect(audio.retriggerMacro).toHaveBeenCalledWith(7);
   expect(requestedCampaigns).toEqual(["4"]);

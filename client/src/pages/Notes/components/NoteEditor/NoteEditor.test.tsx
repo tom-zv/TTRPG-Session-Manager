@@ -79,9 +79,10 @@ test("Edit shows the note's exact text in a text area, and Save sends it back wi
   const { text } = await openEditor(user);
 
   expect(text).toHaveValue(content.slice(1));
-  await user.click(button("Save"));
+  await user.click(button("Save and view"));
 
   await waitFor(() => expect(state.saves).toHaveLength(1));
+  await waitFor(() => expect(text).not.toBeInTheDocument());
   expect(sent(state)).toEqual([{ ifMatch: '"hash-1"', body: bytes(content) }]);
 });
 
@@ -107,14 +108,14 @@ test("After a successful save the new text is the loaded text and further Save s
   await user.type(text, " Two.");
   await user.keyboard("{Control>}s{/Control}");
   await waitFor(() => expect(screen.queryByText("Unsaved changes")).not.toBeInTheDocument());
-  await waitFor(() => expect(button("Save")).toBeEnabled());
+  await waitFor(() => expect(button("Save and view")).toBeEnabled());
   expect(button("Discard")).toBeDisabled();
 
   await user.type(text, " Three.");
   await user.click(button("Discard"));
   expect(text).toHaveValue("One. Two.");
 
-  await user.click(button("Save"));
+  await user.click(button("Save and view"));
   await waitFor(() => expect(state.saves).toHaveLength(2));
   expect(sent(state)).toEqual([
     { ifMatch: '"hash-1"', body: bytes("One. Two.") },
@@ -138,7 +139,7 @@ test("When the file changed on disk, Save is refused with a visible message and 
     staleTime: 0,
   });
   expect(queryClient.getQueryData<NoteDTO>(NOTE_KEYS.note(path))?.hash).toBe("hash-obsidian");
-  await user.click(button("Save"));
+  await user.click(button("Save and view"));
 
   const alert = await screen.findByRole("alert");
   expect(alert).toHaveTextContent("This note changed on disk.");
@@ -189,15 +190,15 @@ test("Selecting another note with unsaved changes asks first, and declining keep
   const text = screen.getByRole("textbox", { name: "Note text" });
   await user.type(text, " Mine.");
 
-  await user.click(button(other));
+  await user.click(button("Other"));
 
   expect(confirm).toHaveBeenCalledTimes(1);
   expect(text).toHaveValue("Loaded. Mine.");
-  expect(button(path)).toHaveAttribute("aria-current", "true");
+  expect(button("Session")).toHaveAttribute("aria-current", "true");
   expect(currentUrl()).toBe(noteUrl(path));
 
   confirm.mockReturnValue(true);
-  await user.click(button(other));
+  await user.click(button("Other"));
   expect(await screen.findByText("The other note.")).toBeVisible();
   expect(currentUrl()).toBe(noteUrl(other));
 });
@@ -285,7 +286,7 @@ test("Insert action puts the playlist picked by name in a block marker at a line
   await insert("Enter");
   select(text, text.value.indexOf(" is dark"));
   await insert("Look");
-  await user.click(button("Save"));
+  await user.click(button("Save and view"));
 
   await waitFor(() => expect(state.saves).toHaveLength(1));
   expect(sent(state)[0].body).toEqual(bytes(
@@ -308,7 +309,7 @@ test("Make action link wraps the selected words with the sound picked by name an
   await dialogReady();
   await pickTarget(user, "Sound", "Search sounds", "creak", "Door Creak");
   expect(button("Make action link")).toBeDisabled();
-  await user.click(button("Save"));
+  await user.click(button("Save and view"));
 
   await waitFor(() => expect(state.saves).toHaveLength(1));
   expect(sent(state)[0].body).toEqual(bytes(
@@ -325,7 +326,7 @@ test("A note with Windows line endings is saved with them unchanged when only on
   const start = text.value.indexOf("dark");
   await typeOver(user, text, start, start + "dark".length, "warm");
   await user.type(text, "{Enter}Rain falls.");
-  await user.click(button("Save"));
+  await user.keyboard("{Control>}s{/Control}");
 
   await waitFor(() => expect(state.saves).toHaveLength(1));
   const afterFirstSave = content.replace("dark", "warm") + "\r\nRain falls.";
@@ -334,7 +335,7 @@ test("A note with Windows line endings is saved with them unchanged when only on
   // Clearing every line break mid-edit and restoring lines still saves Windows line endings.
   await typeOver(user, text, 0, text.value.length, "x");
   await typeOver(user, text, 0, text.value.length, "Line one{Enter}Line two");
-  await user.click(button("Save"));
+  await user.click(button("Save and view"));
 
   await waitFor(() => expect(state.saves).toHaveLength(2));
   expect(sent(state)[1].body).toEqual(bytes("\uFEFFLine one\r\nLine two"));
@@ -347,7 +348,7 @@ test("A failed save (server error) shows the server's message and keeps the draf
   const { text } = await openEditor(user);
   await user.type(text, " Mine.");
 
-  await user.click(button("Save"));
+  await user.click(button("Save and view"));
 
   expect(await screen.findByRole("alert")).toHaveTextContent("Note is not UTF-8 text");
   expect(text).toHaveValue("Loaded. Mine.");

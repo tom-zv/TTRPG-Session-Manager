@@ -50,6 +50,7 @@ describe('action markers', () => {
     ['playlist with track index 0', { type: 'playlist', id: 3, trackIndex: 0 }],
     ['playlist with an index above the id limit', { type: 'playlist', id: 3, trackIndex: 2_147_483_648 }],
     ['ambience', { type: 'ambience', id: 5 }],
+    ['ambience mix', { type: 'ambience', id: 5, fileIds: [42, 41] }],
     ['sfx', { type: 'sfx', id: 41 }],
     ['macro', { type: 'macro', id: 7 }],
     ['encounter', { type: 'encounter', system: 'dnd5e', id: 12 }],
@@ -66,6 +67,20 @@ describe('action markers', () => {
     const parsed = parseEffect('playlist:3');
     expect(parsed).toEqual({ ok: true, value: { type: 'playlist', id: 3 } });
     expect(parsed.ok && 'trackIndex' in parsed.value).toBe(false);
+  });
+
+  test('An ambience mix lists member files after @ and keeps their order; malformed lists are refused.', () => {
+    expect(parseEffect('ambience:5@41,42')).toEqual({ ok: true, value: { type: 'ambience', id: 5, fileIds: [41, 42] } });
+    expect(formatEffect({ type: 'ambience', id: 5, fileIds: [42, 41] })).toBe('ambience:5@42,41');
+    for (const list of ['', '41,', ',41', '41,,42', '41,41', '0', '-1', 'x', '41 42', '2147483648']) {
+      expect(parseEffect(`ambience:5@${list}`).ok).toBe(false);
+    }
+    expect(errorOf(parseEffect('ambience:5@41,41'))).toContain('41');
+    expect(errorOf(parseEffect('ambience:x@41'))).toContain("'x'");
+  });
+
+  test('A mix counts as the one ambience effect of an action.', () => {
+    expect(errorOf(parseActionBody(' Scene :: ambience:5@41; ambience:6', block))).toContain('ambience');
   });
 
   test('An unknown effect type is refused and the message names it.', () => {

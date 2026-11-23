@@ -71,12 +71,12 @@ test("The tree lists the vault's notes grouped by folder.", async () => {
   expect(campaignFolder).not.toHaveAttribute("open");
   await user.click(campaign);
   expect(campaignFolder).toHaveAttribute("open");
-  expect(within(campaignFolder).getByRole("button", { name: "Atlas & Coast.md" })).toBeVisible();
+  expect(within(campaignFolder).getByRole("button", { name: "Atlas & Coast" })).toBeVisible();
   const archive = within(campaignFolder).getByText("Archive", { selector: "summary" });
   await user.click(archive);
-  expect(within(archive.closest("details")!).getByRole("button", { name: "Session One.md" })).toBeVisible();
-  expect(within(campaignFolder).queryByRole("button", { name: "Overview.md" })).not.toBeInTheDocument();
-  expect(finder.getByRole("button", { name: "Overview.md" })).toBeVisible();
+  expect(within(archive.closest("details")!).getByRole("button", { name: "Session One" })).toBeVisible();
+  expect(within(campaignFolder).queryByRole("button", { name: "Overview" })).not.toBeInTheDocument();
+  expect(finder.getByRole("button", { name: "Overview" })).toBeVisible();
 });
 
 test("Typing in the filter narrows the list to notes whose name matches, ignoring case.", async () => {
@@ -87,9 +87,9 @@ test("Typing in the filter narrows the list to notes whose name matches, ignorin
   await user.type(await screen.findByRole("searchbox", { name: "Filter notes" }), "aTLAs");
 
   const finder = within(screen.getByRole("region", { name: "Vault notes" }));
-  expect(finder.getByRole("button", { name: "Atlas & Coast.md, Campaign" })).toBeVisible();
-  expect(finder.getByRole("button", { name: "Atlas Primer.md" })).toBeVisible();
-  expect(finder.getAllByRole("button")).toHaveLength(2);
+  expect(finder.getByRole("button", { name: "Atlas & Coast, Campaign" })).toBeVisible();
+  expect(finder.getByRole("button", { name: "Atlas Primer" })).toBeVisible();
+  expect(finder.getAllByRole("listitem")).toHaveLength(2);
 });
 
 test("Selecting a note shows its text and puts the note in the address.", async () => {
@@ -105,19 +105,19 @@ test("Selecting a note shows its text and puts the note in the address.", async 
   );
   renderNotes();
 
-  await user.click(await screen.findByRole("button", { name: "Overview.md" }));
-  expect(await reader().findByText("Overview")).toBeVisible();
+  await user.click(await screen.findByRole("button", { name: "Overview" }));
+  expect(await reader().findByText("Overview", { selector: "p" })).toBeVisible();
   expect(currentUrl()).toBe(noteUrl(overview));
 
   await user.click(screen.getByText("Campaign", { selector: "summary" }));
-  const atlasButton = screen.getByRole("button", { name: "Atlas & Coast.md" });
+  const atlasButton = screen.getByRole("button", { name: "Atlas & Coast" });
   await user.click(atlasButton);
   expect(await reader().findByText("Atlas and Coast")).toBeVisible();
   expect(atlasButton).toHaveAttribute("aria-current", "true");
   expect(currentUrl()).toBe(noteUrl(atlas));
 
   await go(-1);
-  expect(await reader().findByText("Overview")).toBeVisible();
+  expect(await reader().findByText("Overview", { selector: "p" })).toBeVisible();
   expect(currentUrl()).toBe(noteUrl(overview));
 });
 
@@ -131,7 +131,7 @@ test("Opening the page with a note in the address shows that note.", async () =>
   );
   renderNotes(noteUrl(session));
 
-  expect(await screen.findByText("Session One")).toBeVisible();
+  expect(await screen.findByText("Session One", { selector: "p" })).toBeVisible();
 });
 
 test("Selecting a note again fetches the file again, so changed content shows.", async () => {
@@ -140,7 +140,7 @@ test("Selecting a note again fetches the file again, so changed content shows.",
   server.use(treeResponse(), http.get("/api/notes/note", () => json(noteDto(overview, content))));
   renderNotes();
 
-  const button = await screen.findByRole("button", { name: "Overview.md" });
+  const button = await screen.findByRole("button", { name: "Overview" });
   await user.click(button);
   expect(await reader().findByText("Before editing")).toBeVisible();
 
@@ -165,7 +165,7 @@ test("After going to another page and back, the page shows the same note.", asyn
     http.get("/api/notes/note", () => json(noteDto(overview, content))),
   );
   renderNotes();
-  await user.click(await screen.findByRole("button", { name: "Overview.md" }));
+  await user.click(await screen.findByRole("button", { name: "Overview" }));
   expect(await reader().findByText("Before switching pages")).toBeVisible();
 
   await go("/compendium?section=items");
@@ -175,7 +175,7 @@ test("After going to another page and back, the page shows the same note.", asyn
   await go("/notes");
 
   expect(await reader().findByText("After switching pages")).toBeVisible();
-  expect(await screen.findByRole("button", { name: "New note.md" })).toBeVisible();
-  expect(screen.getByRole("button", { name: "Overview.md" })).toHaveAttribute("aria-current", "true");
+  expect(await screen.findByRole("button", { name: "New note" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Overview" })).toHaveAttribute("aria-current", "true");
   expect(currentUrl()).toBe(noteUrl(overview));
 });

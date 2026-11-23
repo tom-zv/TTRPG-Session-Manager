@@ -6,6 +6,7 @@ const ASSET_PREFIX = "/api/notes/asset?";
 interface AuthImageProps {
   src?: string;
   alt?: string;
+  width?: number | string;
 }
 
 function bearerHeaders(): Record<string, string> {
@@ -13,7 +14,7 @@ function bearerHeaders(): Record<string, string> {
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
-function ImageForSource({ src = "", alt = "" }: AuthImageProps) {
+function ImageForSource({ src = "", alt = "", width }: AuthImageProps) {
   const isAsset = src.startsWith(ASSET_PREFIX);
   // undefined while loading, null once loading or decoding failed.
   const [url, setUrl] = useState<string | null | undefined>(isAsset ? undefined : src || null);
@@ -52,7 +53,7 @@ function ImageForSource({ src = "", alt = "" }: AuthImageProps) {
       </span>
     );
   }
-  return <img src={url} alt={alt} onError={() => setUrl(null)} />;
+  return <img src={url} alt={alt} width={width} onError={() => setUrl(null)} />;
 }
 
 /**

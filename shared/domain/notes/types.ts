@@ -2,7 +2,8 @@ import type { SystemType } from "../encounters/coreEncounter.js";
 
 export type NoteEffect =
   | { type: "playlist"; id: number; trackIndex?: number }
-  | { type: "ambience"; id: number }
+  /** `fileIds` is an exact mix of member files; without it the collection plays its saved defaults. */
+  | { type: "ambience"; id: number; fileIds?: number[] }
   | { type: "sfx"; id: number }
   | { type: "macro"; id: number }
   | { type: "encounter"; system: SystemType; id: number };

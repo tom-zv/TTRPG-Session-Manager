@@ -1,7 +1,7 @@
 import { expect, test, vi } from "vitest";
 import type { NoteEffect } from "shared/domain/notes/types.js";
 import type { CommandResult } from "src/pages/SoundManager/services/AudioService/index.js";
-import { runAction, type ActionRunnerDeps } from "./actionRunner.js";
+import { describeEffect, runAction, type ActionRunnerDeps } from "./actionRunner.js";
 
 const ok: CommandResult = { ok: true };
 
@@ -71,7 +71,7 @@ test("A missing target is reported by name and the effects after it still run.",
     { effect: playlist, ok: false, reason: "missing", message: "Playlist #3 no longer exists" },
     { effect: ambience, ok: true },
   ]);
-  expect(deps.ensureAmbiencePlaying).toHaveBeenCalledWith(5);
+  expect(deps.ensureAmbiencePlaying).toHaveBeenCalledWith(5, undefined);
 });
 
 test("An effect that throws is reported as unavailable and does not stop the others.", async () => {
@@ -103,4 +103,13 @@ test("An encounter that does not exist is reported and nothing navigates.", asyn
     { effect: encounter, ok: false, reason: "missing", message: "Encounter #12 no longer exists" },
   ]);
   expect(deps.navigate).not.toHaveBeenCalled();
+});
+
+test("An ambience mix is passed on with its files and described by their number.", async () => {
+  const deps = fakeDeps();
+  const mix: NoteEffect = { type: "ambience", id: 5, fileIds: [41, 42] };
+
+  expect(await run(deps, mix)).toEqual([{ effect: mix, ok: true }]);
+  expect(deps.ensureAmbiencePlaying).toHaveBeenCalledWith(5, [41, 42]);
+  expect(describeEffect(mix)).toBe("Ambience #5 (2 sounds)");
 });

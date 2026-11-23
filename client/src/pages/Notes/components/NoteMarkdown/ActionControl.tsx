@@ -1,7 +1,19 @@
-import { useState, type FC, type ReactNode } from "react";
-import { FiEdit2, FiTrash2 } from "react-icons/fi";
+import { useEffect, useRef, useState, type FC, type ReactNode } from "react";
+import {
+  FiAlertTriangle,
+  FiCheck,
+  FiCloudRain,
+  FiCrosshair,
+  FiEdit2,
+  FiLayers,
+  FiMusic,
+  FiPlay,
+  FiTrash2,
+  FiVolume2,
+  FiZap,
+} from "react-icons/fi";
 import type { PreparedAction } from "shared/domain/notes/obsidian.js";
-import type { NoteAction, NoteActionForm, NoteEffect } from "shared/domain/notes/types.js";
+import type { NoteAction, NoteActionForm, NoteEffect, NoteEffectType } from "shared/domain/notes/types.js";
 import { Button } from "src/components/Button/Button.js";
 import { useRunState } from "../../hooks/useActionRunner.js";
 import { describeEffect } from "../../services/actionRunner.js";
@@ -31,6 +43,21 @@ function summarize(effects: NoteEffect[]): string {
     .join(" + ");
 }
 
+function effectIcon(type: NoteEffectType): ReactNode {
+  switch (type) {
+    case "playlist":
+      return <FiMusic aria-hidden="true" />;
+    case "ambience":
+      return <FiCloudRain aria-hidden="true" />;
+    case "sfx":
+      return <FiVolume2 aria-hidden="true" />;
+    case "macro":
+      return <FiLayers aria-hidden="true" />;
+    case "encounter":
+      return <FiCrosshair aria-hidden="true" />;
+  }
+}
+
 interface ActionButtonProps {
   action: NoteAction;
   form: NoteActionForm;
@@ -40,12 +67,29 @@ interface ActionButtonProps {
 const ActionButton: FC<ActionButtonProps> = ({ action, form, children }) => {
   const { pending, run } = useRunState();
   const [failures, setFailures] = useState("");
+  const [justRan, setJustRan] = useState(false);
+  const timerRef = useRef<number | null>(null);
+
+  useEffect(() => () => {
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+  }, []);
 
   const handleClick = async () => {
     setFailures("");
+    setJustRan(false);
     const outcomes = await run(action);
-    if (outcomes) setFailures(outcomes.flatMap(outcome => (outcome.ok ? [] : [outcome.message])).join("; "));
+    if (!outcomes) return;
+    const errors = outcomes.flatMap(outcome => (outcome.ok ? [] : [outcome.message])).join("; ");
+    setFailures(errors);
+    if (!errors) {
+      setJustRan(true);
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+      timerRef.current = window.setTimeout(() => setJustRan(false), 1200);
+    }
   };
+
+  const primaryType = action.effects[0]?.type ?? "sfx";
+  const uniqueTypes = [...new Set(action.effects.map(effect => effect.type))];
 
   return (
     <>
@@ -53,16 +97,39 @@ const ActionButton: FC<ActionButtonProps> = ({ action, form, children }) => {
         type="button"
         className={styles.action}
         data-form={form}
+        data-effect={primaryType}
+        data-state={pending ? "pending" : justRan ? "success" : undefined}
         // A link with its own label is named by it; otherwise the visible text is the name.
         aria-label={form === "link" && action.label ? action.label : undefined}
         title={summarize(action.effects)}
         disabled={pending}
         onClick={() => void handleClick()}
       >
-        {form === "link" ? children ?? action.label : action.label}
+        {form === "link" ? (
+          <>
+            {children ?? action.label}
+            <FiZap className={styles.actionLinkIcon} aria-hidden="true" />
+          </>
+        ) : (
+          <>
+            <span className={styles.actionTriggerIcon} aria-hidden="true">
+              {justRan ? <FiCheck /> : <FiPlay />}
+            </span>
+            <span className={styles.actionLabel}>{action.label}</span>
+            {form === "block" && uniqueTypes.length > 0 && (
+              <span className={styles.actionEffectIcons} aria-hidden="true">
+                {uniqueTypes.map(type => (
+                  <span key={type} className={styles.effectPip} data-effect={type}>
+                    {effectIcon(type)}
+                  </span>
+                ))}
+              </span>
+            )}
+          </>
+        )}
       </button>
       {failures && " "}
-      <span role="status">{failures}</span>
+      <span role="status" className={styles.actionStatus}>{failures}</span>
     </>
   );
 };
@@ -70,7 +137,7 @@ const ActionButton: FC<ActionButtonProps> = ({ action, form, children }) => {
 type EditButtonsProps = Pick<ActionControlProps, "editsDisabled" | "onEdit" | "onDelete"> & { name: string };
 
 const EditButtons: FC<EditButtonsProps> = ({ name, editsDisabled, onEdit, onDelete }) => (
-  <>
+  <span className={styles.actionEditCluster}>
     <Button
       variant="ghost" size="sm" iconOnly icon={<FiEdit2 aria-hidden="true" />}
       aria-label={`Edit action ${name}`}
@@ -87,26 +154,27 @@ const EditButtons: FC<EditButtonsProps> = ({ name, editsDisabled, onEdit, onDele
         if (confirm(`Delete action ${name}? This cannot be undone.`)) onDelete?.();
       }}
     />
-  </>
+  </span>
 );
 
 export const ActionControl: FC<ActionControlProps> = ({ action, children, editable = false, ...edit }) => {
   if (action.kind === "invalid") {
     return (
-      <>
+      <span className={styles.actionWrap} data-form="inline">
         <span role="note" className={styles.actionInvalid}>
+          <FiAlertTriangle className={styles.actionInvalidIcon} aria-hidden="true" />
           Invalid action: {action.reason}
         </span>
         {editable && <EditButtons name={`(invalid: ${action.reason})`} {...edit} />}
-      </>
+      </span>
     );
   }
   return (
-    <>
+    <span className={styles.actionWrap} data-form={action.form}>
       <ActionButton action={action.action} form={action.form}>
         {children}
       </ActionButton>
       {editable && <EditButtons name={action.action.label} {...edit} />}
-    </>
+    </span>
   );
 };

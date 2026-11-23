@@ -1,4 +1,14 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import {
+  FiAlertTriangle,
+  FiArrowLeft,
+  FiCheck,
+  FiCopy,
+  FiLink,
+  FiRefreshCw,
+  FiRotateCcw,
+  FiZap,
+} from "react-icons/fi";
 import { useLocation } from "react-router-dom";
 import { insertBlockAction, insertInlineAction, wrapAsLink } from "shared/domain/notes/actionEdit.js";
 import type { NoteAction, ParseResult } from "shared/domain/notes/types.js";
@@ -45,6 +55,7 @@ export function NoteEditor({ note, onClose, onUnsavedChange }: NoteEditorProps) 
   const [busy, setBusy] = useState<"saving" | "reloading" | null>(null);
   // State lags behind a second call made before the next render.
   const inFlight = useRef(false);
+  const [saved, setSaved] = useState(false);
   const [changedOnDisk, setChangedOnDisk] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copy, setCopy] = useState<"copied" | "failed" | null>(null);
@@ -85,9 +96,11 @@ export function NoteEditor({ note, onClose, onUnsavedChange }: NoteEditorProps) 
   };
 
   // A refused save is never retried, and never sent with a newer hash than the draft's.
-  const save = () => run("saving", async () => {
+  const save = (close = false) => run("saving", async () => {
     try {
       markSaved(await saveNote.mutateAsync({ path: note.path, content: draft, baseHash }));
+      setSaved(true);
+      if (close) onClose();
       setChangedOnDisk(false);
       setCopy(null);
     } catch (failure) {
@@ -151,6 +164,31 @@ export function NoteEditor({ note, onClose, onUnsavedChange }: NoteEditorProps) 
   };
 
   const disabled = busy !== null;
+  const displayedText = textareaValue(draft);
+
+  const stats = useMemo(() => {
+    const lines = displayedText ? displayedText.split("\n").length : 0;
+    const words = displayedText.trim() ? displayedText.trim().split(/\s+/).length : 0;
+    return { lines, words };
+  }, [displayedText]);
+
+  const statusText = busy === "saving"
+    ? "Saving…"
+    : busy === "reloading"
+      ? "Reloading…"
+      : isDirty
+        ? "Unsaved changes"
+        : saved
+          ? "Saved"
+          : "";
+
+  const statusTone = busy
+    ? "busy"
+    : isDirty
+      ? "dirty"
+      : saved
+        ? "saved"
+        : undefined;
 
   return (
     <>
@@ -158,65 +196,124 @@ export function NoteEditor({ note, onClose, onUnsavedChange }: NoteEditorProps) 
       {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions */}
       <div className={styles.editor} onKeyDown={handleKeyDown}>
         <div className={styles.toolbar}>
-          <Button variant="primary" size="sm" disabled={disabled} onClick={() => void save()}>Save</Button>
-          <Button
-            size="sm"
-            disabled={disabled || !isDirty}
-            onClick={() => {
-              reset(note);
-              setError(null);
-              setChangedOnDisk(false);
-              setCopy(null);
-            }}
-          >
-            Discard
-          </Button>
-          <Button size="sm" disabled={disabled} onClick={() => openDialog(false)}>Insert action</Button>
-          <Button size="sm" disabled={disabled || selectionIn !== textareaValue(draft)} onClick={() => openDialog(true)}>
-            Make action link
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            className={styles.close}
-            disabled={disabled}
-            onClick={() => {
-              if (!isDirty || confirm("Discard your unsaved changes to this note?")) onClose();
-            }}
-          >
-            View
-          </Button>
+          <div className={styles.toolbarGroup}>
+            <Button
+              variant="primary"
+              size="sm"
+              icon={<FiCheck aria-hidden="true" />}
+              disabled={disabled}
+              onClick={() => void save(true)}
+            >
+              Save and view
+            </Button>
+            <Button
+              size="sm"
+              icon={<FiRotateCcw aria-hidden="true" />}
+              disabled={disabled || !isDirty}
+              onClick={() => {
+                reset(note);
+                setError(null);
+                setChangedOnDisk(false);
+                setCopy(null);
+              }}
+            >
+              Discard
+            </Button>
+          </div>
+
+          <span className={styles.toolbarDivider} aria-hidden="true" />
+
+          <div className={styles.toolbarGroup}>
+            <Button
+              size="sm"
+              icon={<FiZap aria-hidden="true" />}
+              disabled={disabled}
+              onClick={() => openDialog(false)}
+            >
+              Insert action
+            </Button>
+            <Button
+              size="sm"
+              icon={<FiLink aria-hidden="true" />}
+              disabled={disabled || selectionIn !== displayedText}
+              onClick={() => openDialog(true)}
+            >
+              Make action link
+            </Button>
+          </div>
+
+          <div className={styles.toolbarTrail}>
+            <p className={styles.status} data-tone={statusTone} role="status">
+              {statusText}
+            </p>
+            <Button
+              size="sm"
+              variant="ghost"
+              icon={<FiArrowLeft aria-hidden="true" />}
+              disabled={disabled}
+              onClick={() => {
+                if (!isDirty || confirm("Discard your unsaved changes to this note?")) onClose();
+              }}
+            >
+              Back to note
+            </Button>
+          </div>
         </div>
-        <p className={styles.status} role="status">
-          {busy === "saving" ? "Saving…" : busy === "reloading" ? "Reloading…" : isDirty ? "Unsaved changes" : ""}
-        </p>
+
         {changedOnDisk && (
-          <div role="alert" className={styles.problem}>
-            <p>This note changed on disk. Your changes were not saved.</p>
-            <div className={styles.toolbar}>
-              <Button size="sm" disabled={disabled} onClick={reload}>Reload</Button>
-              <Button size="sm" onClick={() => void copyDraft()}>Copy my text</Button>
-              {copy === "copied" && <span>Copied.</span>}
+          <div role="alert" className={styles.problemCard}>
+            <div className={styles.problemHeader}>
+              <FiAlertTriangle className={styles.problemIcon} aria-hidden="true" />
+              <p>This note changed on disk. Your changes were not saved.</p>
+            </div>
+            <div className={styles.problemActions}>
+              <Button size="sm" icon={<FiRefreshCw aria-hidden="true" />} disabled={disabled} onClick={reload}>
+                Reload
+              </Button>
+              <Button size="sm" icon={<FiCopy aria-hidden="true" />} onClick={() => void copyDraft()}>
+                Copy my text
+              </Button>
+              {copy === "copied" && <span className={styles.copiedNote}>Copied.</span>}
             </div>
             {copy === "failed" && (
               <label className={styles.fallback}>
                 Copying failed. Select your text here and copy it.
-                <textarea className={styles.text} readOnly rows={8} value={textareaValue(draft)} />
+                <textarea className={styles.text} readOnly rows={8} value={displayedText} />
               </label>
             )}
           </div>
         )}
-        {error && <p role="alert" className={styles.problem}>{error}</p>}
-        <textarea
-          ref={textarea}
-          className={`${styles.text} ${styles.main}`}
-          aria-label="Note text"
-          spellCheck={false}
-          readOnly={disabled}
-          value={textareaValue(draft)}
-          onChange={event => setDraft(applyTextareaEdit(draft, event.target.value, eol))}
-        />
+
+        {error && (
+          <div role="alert" className={styles.problemCard}>
+            <div className={styles.problemHeader}>
+              <FiAlertTriangle className={styles.problemIcon} aria-hidden="true" />
+              <p>{error}</p>
+            </div>
+          </div>
+        )}
+
+        <div className={styles.canvas}>
+          <textarea
+            ref={textarea}
+            className={`${styles.text} ${styles.main}`}
+            aria-label="Note text"
+            spellCheck={false}
+            readOnly={disabled}
+            value={displayedText}
+            onChange={event => setDraft(applyTextareaEdit(draft, event.target.value, eol))}
+          />
+          <div className={styles.editorFooter}>
+            <span>
+              {stats.lines} {stats.lines === 1 ? "line" : "lines"} · {stats.words} {stats.words === 1 ? "word" : "words"}
+            </span>
+            <span className={styles.shortcutHint}>
+              <kbd>Ctrl</kbd>+<kbd>S</kbd> to save in place
+            </span>
+          </div>
+        </div>
       </div>
+
       <ActionDialog
         isOpen={insertion !== null}
         labelOptional={insertion?.asLink}
