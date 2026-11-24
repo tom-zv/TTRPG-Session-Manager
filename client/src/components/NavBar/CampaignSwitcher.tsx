@@ -5,6 +5,7 @@ import { FiCheck, FiPlus, FiSettings } from 'react-icons/fi';
 import { useOutsidePress } from 'src/hooks/useOutsidePress.js';
 import { useJoinableCampaigns, useJoinCampaign } from 'src/api/query/useCampaignQueries.js';
 import { useCampaignSelection } from 'src/app/contexts/CampaignSelectionContext.js';
+import { useKeyboardShortcuts } from 'src/app/contexts/KeyboardShortcutsContext.js';
 import styles from './CampaignSwitcher.module.css';
 
 /**
@@ -32,6 +33,25 @@ const CampaignSwitcher = ({ isGm }: { isGm: boolean }) => {
     (items.find(item => item.getAttribute('aria-checked') === 'true') ?? items[0])?.focus();
   }, [open]);
   useOutsidePress([rootRef], () => setOpen(false), open);
+
+  const canOpenSwitcher = Boolean(campaigns || error) && (isGm || !error);
+  useKeyboardShortcuts({
+    id: 'global-campaign-switcher',
+    title: 'Navigation',
+    priority: 1,
+    enabled: canOpenSwitcher,
+    shortcuts: [
+      {
+        id: 'open-campaign-switcher',
+        bindings: [{ key: 'c', shift: true }],
+        label: 'Switch campaign',
+        section: 'navigation',
+        action: () => {
+          setOpen(true);
+        },
+      },
+    ],
+  });
 
   if (!isGm && error) return <span className={styles.note} role="status">Campaigns unavailable</span>;
   if (!campaigns && !error) return null;
@@ -84,6 +104,8 @@ const CampaignSwitcher = ({ isGm }: { isGm: boolean }) => {
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
+        aria-keyshortcuts="Shift+C"
+        title="Switch campaign (Shift+C)"
         onClick={() => setOpen(value => !value)}
         onKeyDown={(event) => {
           if (event.key === 'ArrowDown' && !open) {

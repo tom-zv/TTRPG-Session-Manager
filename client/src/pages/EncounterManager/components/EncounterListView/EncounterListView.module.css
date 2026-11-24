@@ -11,8 +11,21 @@
   min-width: 9rem;
 }
 
-.search {
+.searchWrap {
+  position: relative;
+  display: flex;
   flex: 1 1 16rem;
+  align-items: center;
+}
+
+.search {
+  width: 100%;
+  padding-right: 2.25rem;
+}
+
+.searchHint {
+  position: absolute;
+  right: var(--spacing-sm);
 }
 
 .encounterTableContainer {
@@ -52,6 +65,10 @@
 
 .encounterTable tbody tr:hover {
   background: color-mix(in srgb, var(--bg-hover) 50%, transparent);
+}
+
+.encounterTable tbody tr.selectedRow {
+  background: var(--selected-bg);
 }
 
 .encounterTable td.textRight,

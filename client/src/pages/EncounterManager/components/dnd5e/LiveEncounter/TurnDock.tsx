@@ -1,6 +1,7 @@
 import React, { useId, useRef, useState } from "react";
 import { FiChevronDown } from "react-icons/fi";
 import type { CombatEventSource } from "shared/DTO/combatStats.js";
+import { KeyHint } from "src/components/KeyboardShortcuts/KeyHint.js";
 import { Popover } from "src/components/Popover/Popover.js";
 import styles from "./TurnDock.module.css";
 
@@ -34,9 +35,11 @@ export const TurnDock: React.FC<TurnDockProps> = ({
           className={styles.nextTurnButton}
           onClick={onNextTurn}
           disabled={disabled}
-          title={canMutate ? "Advance to the next turn" : "Only the GM or the player whose turn it is can end the turn"}
+          aria-keyshortcuts={canMutate ? "t" : undefined}
+          title={canMutate ? "Advance to the next turn (t)" : "Only the GM or the player whose turn it is can end the turn"}
         >
-          Next Turn
+          <span>Next Turn</span>
+          {canMutate && !disabled && <KeyHint keys={["T"]} variant="button" />}
         </button>
       )}
     </div>

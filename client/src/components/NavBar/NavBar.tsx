@@ -2,6 +2,7 @@ import { Link, NavLink } from 'react-router-dom';
 import { GiDiceTwentyFacesTwenty } from 'react-icons/gi';
 import { FiExternalLink } from 'react-icons/fi';
 import { useSelectedCampaign } from 'src/app/contexts/CampaignSelectionContext.js';
+import { useKeyboardShortcutsContext } from 'src/app/contexts/KeyboardShortcutsContext.js';
 import styles from './NavBar.module.css';
 import UserMenu from './UserMenu.js';
 import CampaignSwitcher from './CampaignSwitcher.js';
@@ -29,18 +30,19 @@ const DriveLink = () => {
 };
 
 const NavBar = ({ isGm }: { isGm: boolean }) => {
+  const shortcuts = useKeyboardShortcutsContext();
   // The Encounter tab opens the selected campaign; the section resolves that campaign itself.
   // Campaigns have no tab: a GM reaches them through the campaign switcher or Home.
   const tabs = isGm
     ? [
-      { path: '/sound-manager', label: 'Sound Manager' },
-      { path: '/encounter-manager', label: 'Encounter Manager' },
-      { path: '/compendium', label: 'Compendium' },
-      { path: '/notes', label: 'Notes' },
+      { path: '/sound-manager', label: 'Sound Manager', keyHint: 'g then s', ariaShortcut: 'g s' },
+      { path: '/encounter-manager', label: 'Encounter Manager', keyHint: 'g then e', ariaShortcut: 'g e' },
+      { path: '/compendium', label: 'Compendium', keyHint: 'g then c', ariaShortcut: 'g c' },
+      { path: '/notes', label: 'Notes', keyHint: 'g then n', ariaShortcut: 'g n' },
     ]
     : [
-      { path: '/encounter-manager', label: 'Encounter' },
-      { path: '/compendium', label: 'Compendium' },
+      { path: '/encounter-manager', label: 'Encounter', keyHint: 'g then e', ariaShortcut: 'g e' },
+      { path: '/compendium', label: 'Compendium', keyHint: 'g then c', ariaShortcut: 'g c' },
     ];
 
   const brand = (
@@ -55,14 +57,27 @@ const NavBar = ({ isGm }: { isGm: boolean }) => {
       <div className={styles.container}>
         {/* Home belongs to the GM; a player's app has no home page. */}
         {isGm ? (
-          <Link to="/" className={styles.brand} aria-label="Home">{brand}</Link>
+          <Link
+            to="/"
+            className={styles.brand}
+            aria-label="Home"
+            title="Home (g then h)"
+            aria-keyshortcuts="g h"
+          >
+            {brand}
+          </Link>
         ) : (
           <span className={styles.brand}>{brand}</span>
         )}
         <ul className={styles.tabs}>
           {tabs.map(tab => (
             <li key={tab.path}>
-              <NavLink to={tab.path} className={({ isActive }) => (isActive ? `${styles.tab} ${styles.active}` : styles.tab)}>
+              <NavLink
+                to={tab.path}
+                title={`${tab.label} (${tab.keyHint})`}
+                aria-keyshortcuts={tab.ariaShortcut}
+                className={({ isActive }) => (isActive ? `${styles.tab} ${styles.active}` : styles.tab)}
+              >
                 {tab.label}
               </NavLink>
             </li>
@@ -71,6 +86,18 @@ const NavBar = ({ isGm }: { isGm: boolean }) => {
         <div className={styles.actions}>
           <CampaignSwitcher isGm={isGm} />
           <DriveLink />
+          {shortcuts && (
+            <button
+              type="button"
+              className={styles.shortcutsButton}
+              onClick={shortcuts.toggleHelp}
+              aria-label="Keyboard shortcuts"
+              aria-keyshortcuts="?"
+              title="Keyboard shortcuts (?)"
+            >
+              <kbd className={styles.shortcutsKey} aria-hidden="true">?</kbd>
+            </button>
+          )}
           <UserMenu />
         </div>
       </div>

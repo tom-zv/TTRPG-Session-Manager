@@ -66,6 +66,7 @@ const GraveEntityRowComponent: React.FC<GraveEntityRowProps> = ({
     <div
       ref={rowRef}
       className={`${styles.entityRow} ${styles.graveRow}${isSelected ? ` ${styles.selected}` : ""}${panel === "restore" ? ` ${styles.trayOpen}` : ""}`}
+      data-entity-instance-id={entity.instanceId}
       onClick={(event) => {
         if (!isFromNestedControl(event)) handleSelectRow();
       }}

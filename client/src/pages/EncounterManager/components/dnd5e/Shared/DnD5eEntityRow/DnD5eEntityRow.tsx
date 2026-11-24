@@ -133,6 +133,7 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
     <div
       ref={rowRef}
       className={rowClassName}
+      data-entity-instance-id={entity.instanceId}
       onClick={(e) => {
         if (!isFromNestedControl(e)) handleSelectRow();
       }}

@@ -1,0 +1,76 @@
+.hud {
+  position: fixed;
+  right: var(--spacing-md);
+  bottom: var(--spacing-md);
+  z-index: var(--z-toast);
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--spacing-sm);
+  max-width: calc(100vw - var(--spacing-xl));
+  padding: 0.45rem 0.75rem;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+  background: var(--surface-popover);
+  box-shadow: var(--shadow-popover);
+  color: var(--text-primary);
+  font-size: var(--fs-xs);
+  animation: chordFadeIn var(--transition-fast) ease-out;
+}
+
+.prefix {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding-right: var(--spacing-sm);
+  border-right: 1px solid var(--border-color-dark);
+}
+
+.prefixLabel {
+  color: var(--text-secondary);
+  font-weight: var(--fw-semibold);
+}
+
+.options {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  margin: 0;
+  padding: 0;
+}
+
+.option {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.optionLabel {
+  color: var(--text-primary);
+  font-weight: var(--fw-medium);
+}
+
+.dismissHint {
+  padding-left: var(--spacing-xs);
+  color: var(--text-tertiary);
+  font-size: var(--fs-2xs);
+}
+
+@keyframes chordFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (hover: none), (pointer: coarse) {
+  .hud {
+    display: none;
+  }
+}

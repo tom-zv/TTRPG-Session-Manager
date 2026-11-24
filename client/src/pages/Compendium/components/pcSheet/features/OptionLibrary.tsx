@@ -7,6 +7,8 @@ import type { PcFeatureId, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { useAsyncAction } from "../../provenance/useAsyncAction.js";
 import { Badge } from "src/components/Badge/Badge.js";
 import { Button } from "src/components/Button/Button.js";
+import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
+import { BrowserActiveContext } from "../../browser/BrowserLayout.js";
 import type { CompendiumCampaigns } from "shared/domain/compendiumScope.js";
 import { MdGroups } from "react-icons/md";
 import Dialog from "src/components/Dialog/Dialog.js";
@@ -499,13 +501,73 @@ export function OptionLibrary({
     found?.focus();
   });
 
-  if (!catalog || !page) return <p className={styles.muted}>Option lookup is not available here.</p>;
-
+  const isBrowserActive = useContext(BrowserActiveContext);
   const sheet = mode === "assign" ? sheetAdapter?.sheet : undefined;
   const acquired = sheet ? acquiredCatalogIds(sheet) : new Set<number>();
-  const canAcquire = mode === "assign" && !!sheetAdapter?.context.capabilities.editBuild && !onPick;
-  const rows = page.data?.rows ?? [];
+  const rows = page?.data?.rows ?? [];
   const shown = unassignedOnly ? rows.filter(row => !acquired.has(row.id)) : rows;
+  const compact = layout === "compact";
+  const open = () => {
+    if (compact) pendingFocus.current = { to: "detail" };
+  };
+
+  const stepOption = (delta: 1 | -1) => {
+    if (!page || page.status !== "ready" || shown.length === 0) return false;
+    const index = shown.findIndex(row => row.id === selected);
+    const nextIndex = index === -1
+      ? (delta > 0 ? 0 : shown.length - 1)
+      : Math.max(0, Math.min(shown.length - 1, index + delta));
+    const next = shown[nextIndex];
+    if (!next) return false;
+    show(next.id);
+    libraryRef.current?.querySelector<HTMLElement>(`[data-option-row="${next.id}"]`)?.scrollIntoView({ block: "nearest" });
+  };
+
+  useKeyboardShortcuts({
+    id: "compendium-options-actions",
+    title: "Compendium",
+    priority: 11,
+    enabled: Boolean(catalog && page) && mode === "library" && isBrowserActive && editing === null,
+    shortcuts: [
+      ...(page?.status === "ready" && shown.length > 0
+        ? [
+            {
+              id: "compendium-options-next",
+              bindings: [{ key: "j" }],
+              label: "Select next option",
+              section: "view" as const,
+              action: () => stepOption(1),
+            },
+            {
+              id: "compendium-options-prev",
+              bindings: [{ key: "k" }],
+              label: "Select previous option",
+              section: "view" as const,
+              action: () => stepOption(-1),
+            },
+          ]
+        : []),
+      ...(authoring
+        ? [
+            {
+              id: "compendium-new-option",
+              bindings: [{ key: "n" }],
+              label: "New option",
+              section: "view" as const,
+              action: () => {
+                open();
+                startEdit("new");
+                setOpener("new");
+              },
+            },
+          ]
+        : []),
+    ],
+  });
+
+  if (!catalog || !page) return <p className={styles.muted}>Option lookup is not available here.</p>;
+
+  const canAcquire = mode === "assign" && !!sheetAdapter?.context.capabilities.editBuild && !onPick;
   const acquiredOnPage = rows.filter(row => acquired.has(row.id)).length;
   const total = page.data?.total ?? 0;
   const changeFilters = (next: OptionFilterState) => {
@@ -513,11 +575,7 @@ export function OptionLibrary({
     setOffset(0);
   };
   const filtered = filters.q.trim() !== "" || activeOptionFilterCount(filters, false) > 0;
-  const compact = layout === "compact";
   const showingDetail = selected !== null || editing !== null;
-  const open = () => {
-    if (compact) pendingFocus.current = { to: "detail" };
-  };
   const back = () => {
     pendingFocus.current = { to: "list", from: opener ?? (editing === "new" ? "new" : selected ?? "new") };
     show(null);
@@ -534,7 +592,7 @@ export function OptionLibrary({
         resultLabel={page.status === "ready" ? `${total} option${total === 1 ? "" : "s"}` : page.status === "loading" ? "Searching…" : ""}
         onClear={filtered ? () => changeFilters(EMPTY_OPTION_FILTERS) : undefined}
         actions={authoring ? (
-          <Button size="sm" data-new-option="" onClick={() => { open(); startEdit("new"); setOpener("new"); }}>New option</Button>
+          <Button size="sm" data-new-option="" title="New option (n)" aria-keyshortcuts="n" onClick={() => { open(); startEdit("new"); setOpener("new"); }}>New option</Button>
         ) : undefined}
       >
         <OptionFilters

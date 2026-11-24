@@ -1,6 +1,8 @@
-import React, { useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import React, { useMemo, useRef, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import styles from './EncounterListView.module.css';
+import { useKeyboardShortcuts } from 'src/app/contexts/KeyboardShortcutsContext.js';
+import { KeyHint } from 'src/components/KeyboardShortcuts/KeyHint.js';
 import { useDeleteDnD5eEncounter} from '../../api/dnd5e/encounters/query/useDnD5eEncounterMutations.js';
 import 
   {AnySystemEncounterSummary, isSupportedSystem, supportedSystems, SystemType} from 'shared/domain/encounters/coreEncounter.js';
@@ -49,14 +51,18 @@ interface EncounterListViewProps {
   encounterSummaries: AnySystemEncounterSummary[];
   isGm: boolean;
   showStats: boolean;
+  isShown?: boolean;
 }
 
-export const EncounterListView: React.FC<EncounterListViewProps> = ({ system, campaign, setSystem, onOpen, encounterSummaries, isGm, showStats }) => {
-  
+export const EncounterListView: React.FC<EncounterListViewProps> = ({ system, campaign, setSystem, onOpen, encounterSummaries, isGm, showStats, isShown = true }) => {
+  const navigate = useNavigate();
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState<string>('');
   const [difficulty, setDifficulty] = useState<string>('');
   const [isCreateEncounterDialogOpen, setIsCreateEncounterDialogOpen] = useState(false);
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const tableBodyRef = useRef<HTMLTableSectionElement>(null);
   const encounters = useMemo(() => {
     if (!encounterSummaries) return [];
     const q = query.trim().toLowerCase();
@@ -96,6 +102,103 @@ export const EncounterListView: React.FC<EncounterListViewProps> = ({ system, ca
 
   const hasEncounters = encounterSummaries.length > 0;
   const filtering = query.trim() !== '' || status !== '' || difficulty !== '';
+  const activeSelectedId = selectedId !== null && encounters.some((e) => e.id === selectedId) ? selectedId : null;
+
+  const moveSelection = (delta: 1 | -1) => {
+    if (encounters.length === 0) return false;
+    const currentIndex = activeSelectedId === null ? -1 : encounters.findIndex((e) => e.id === activeSelectedId);
+    const nextIndex = currentIndex === -1
+      ? (delta > 0 ? 0 : encounters.length - 1)
+      : Math.max(0, Math.min(encounters.length - 1, currentIndex + delta));
+    const next = encounters[nextIndex];
+    if (!next) return false;
+    setSelectedId(next.id);
+    tableBodyRef.current?.querySelector<HTMLElement>(`tr[data-encounter-id="${next.id}"]`)?.scrollIntoView({ block: 'nearest' });
+  };
+
+  useKeyboardShortcuts({
+    id: 'encounter-list-view',
+    title: 'Encounters',
+    priority: 10,
+    enabled: isShown,
+    shortcuts: [
+      ...(isGm
+        ? [
+            {
+              id: 'enc-tab-list',
+              bindings: [{ key: '1' }],
+              label: 'Show Encounters tab',
+              section: 'view' as const,
+              action: () => {
+                if (!showStats) return false;
+                navigate(encounterPaths.campaign(campaign.id));
+              },
+            },
+            {
+              id: 'enc-tab-stats',
+              bindings: [{ key: '2' }],
+              label: 'Show Statistics tab',
+              section: 'view' as const,
+              action: () => {
+                if (showStats) return false;
+                navigate(encounterPaths.campaignStats(campaign.id));
+              },
+            },
+          ]
+        : []),
+      ...(!showStats
+        ? [
+            {
+              id: 'enc-search',
+              bindings: [{ key: '/' }, { key: 'k', ctrlOrMeta: true, allowInInput: true }],
+              label: 'Search encounters',
+              section: 'view' as const,
+              action: () => {
+                searchInputRef.current?.focus();
+                searchInputRef.current?.select();
+              },
+            },
+            ...(isGm
+              ? [
+                  {
+                    id: 'enc-new',
+                    bindings: [{ key: 'n' }],
+                    label: 'New encounter',
+                    section: 'view' as const,
+                    action: () => {
+                      setIsCreateEncounterDialogOpen(true);
+                    },
+                  },
+                ]
+              : []),
+            {
+              id: 'enc-next',
+              bindings: [{ key: 'j' }],
+              label: 'Select next encounter',
+              section: 'view' as const,
+              action: () => moveSelection(1),
+            },
+            {
+              id: 'enc-prev',
+              bindings: [{ key: 'k' }],
+              label: 'Select previous encounter',
+              section: 'view' as const,
+              action: () => moveSelection(-1),
+            },
+            {
+              id: 'enc-open',
+              bindings: [{ key: 'Enter' }],
+              label: 'Open selected encounter',
+              section: 'view' as const,
+              action: () => {
+                if (activeSelectedId === null) return false;
+                onOpen(activeSelectedId);
+              },
+            },
+          ]
+        : []),
+    ],
+  });
 
   const header = (
     <>
@@ -103,15 +206,15 @@ export const EncounterListView: React.FC<EncounterListViewProps> = ({ system, ca
         eyebrow={showStats ? "Campaign statistics" : "Encounters"}
         title={campaign.name}
         actions={isGm && !showStats && (
-          <CreateButton onClick={() => setIsCreateEncounterDialogOpen(true)}>
+          <CreateButton onClick={() => setIsCreateEncounterDialogOpen(true)} title="New Encounter (n)" aria-keyshortcuts="n">
             New Encounter
           </CreateButton>
         )}
       />
       {isGm && (
         <nav className={styles.modeSwitch} aria-label="Campaign encounter views">
-          <Link to={encounterPaths.campaign(campaign.id)} aria-current={!showStats ? "page" : undefined}>Encounters</Link>
-          <Link to={encounterPaths.campaignStats(campaign.id)} aria-current={showStats ? "page" : undefined}>Statistics</Link>
+          <Link to={encounterPaths.campaign(campaign.id)} aria-current={!showStats ? "page" : undefined} title="Encounters (1)" aria-keyshortcuts="1">Encounters</Link>
+          <Link to={encounterPaths.campaignStats(campaign.id)} aria-current={showStats ? "page" : undefined} title="Statistics (2)" aria-keyshortcuts="2">Statistics</Link>
         </nav>
       )}
     </>
@@ -130,14 +233,25 @@ export const EncounterListView: React.FC<EncounterListViewProps> = ({ system, ca
     <div className="page-container page-container--narrow">
       {header}
       <div className={styles.encounterToolbar} role="search" aria-label="Filter encounters">
-        <input
-          type="search"
-          className={styles.search}
-          aria-label="Search encounters"
-          placeholder="Search name, description, location…"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
+        <div className={styles.searchWrap}>
+          <input
+            ref={searchInputRef}
+            type="search"
+            className={styles.search}
+            aria-label="Search encounters"
+            placeholder="Search name, description, location…"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                if (query) setQuery('');
+                else e.currentTarget.blur();
+              }
+            }}
+          />
+          {!query && <KeyHint keys={['/']} variant="inline" className={styles.searchHint} />}
+        </div>
         <select
           aria-label="Game system"
           value={system}
@@ -197,9 +311,15 @@ export const EncounterListView: React.FC<EncounterListViewProps> = ({ system, ca
                 <th scope="col" className={styles.textRight}><span className="visually-hidden">Actions</span></th>
               </tr>
             </thead>
-            <tbody>
+            <tbody ref={tableBodyRef}>
               {encounters.map((enc) => (
-                <tr key={enc.id}>
+                <tr
+                  key={enc.id}
+                  data-encounter-id={enc.id}
+                  data-selected={enc.id === activeSelectedId || undefined}
+                  className={enc.id === activeSelectedId ? styles.selectedRow : undefined}
+                  onClick={() => setSelectedId(enc.id)}
+                >
                   <td>
                     <div className={styles.encounterName}>{enc.name}</div>
                     {enc.description && (

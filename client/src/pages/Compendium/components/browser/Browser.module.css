@@ -170,11 +170,27 @@
   pointer-events: none;
 }
 
-.searchInput {
-  /* Shares the finder column's first row with sort and Filters; wraps only when very narrow. */
+.searchWrap {
+  position: relative;
+  display: flex;
   flex: 1 1 8rem;
-  width: auto;
   min-width: 0;
+  align-items: center;
+}
+
+.searchInput {
+  width: 100%;
+  min-width: 0;
+  padding-right: 2rem;
+}
+
+.searchHint {
+  position: absolute;
+  right: 0.45rem;
+}
+
+.searchWrap:focus-within .searchHint {
+  opacity: 0;
 }
 
 .select {

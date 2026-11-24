@@ -82,7 +82,8 @@ export const AmbienceDeck: React.FC<AmbienceDeckProps> = ({
             className={styles.iconButton}
             aria-label="Collapse ambience"
             aria-expanded="true"
-            title="Collapse ambience"
+            aria-keyshortcuts="a"
+            title="Collapse ambience (a)"
             onClick={onCollapse}
           >
             <PiCaretDownBold aria-hidden="true" />

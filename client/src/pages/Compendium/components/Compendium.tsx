@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Group, Panel, Separator } from "react-resizable-panels";
 import { GiBookshelf, GiDragonHead, GiScrollUnfurled, GiSpellBook, GiSwapBag } from "react-icons/gi";
 import { useAuth } from "src/app/contexts/AuthContext.js";
+import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { useMediaQuery } from "src/hooks/useMediaQuery.js";
 import { MY_CHARACTER_KEYS } from "../api/query/myCharacterKeys.js";
 import { INVENTORY_KEYS } from "../api/query/inventoryKeys.js";
@@ -16,7 +17,7 @@ import { ITEM_KEYS, type ItemViewer } from "../api/query/itemKeys.js";
 import { ReferenceVisit, type ReferenceVisitKey } from "../hooks/ReferenceVisit.js";
 import { leaveThrough, useCompendiumUrl, type CompendiumSection, type LeaveGuard } from "../hooks/useCompendiumUrl.js";
 import { useItemViewer } from "../hooks/useItemViewer.js";
-import { BrowserDetailSlot, NARROW_BROWSER_QUERY } from "./browser/BrowserLayout.js";
+import { BrowserActiveContext, BrowserDetailSlot, NARROW_BROWSER_QUERY } from "./browser/BrowserLayout.js";
 import { CompendiumModeSwitch, type CompendiumMode } from "./CompendiumModeSwitch.js";
 import { LibraryDialog } from "./library/LibraryDialog.js";
 import { EntityBrowser } from "./entities/EntityBrowser.js";
@@ -78,6 +79,58 @@ export const Compendium: React.FC = () => {
   const [itemsReader, setItemsReader] = useState<HTMLDivElement | null>(null);
   const [optionsReader, setOptionsReader] = useState<HTMLDivElement | null>(null);
 
+  const switchSection = (next: CompendiumSection) => {
+    if (next !== section) mayLeaveSheet(() => showSection(next));
+  };
+
+  useKeyboardShortcuts({
+    id: "compendium-sections",
+    title: "Compendium",
+    priority: 10,
+    enabled: isActive,
+    shortcuts: [
+      {
+        id: "compendium-spells",
+        bindings: [{ key: "1" }],
+        label: "Switch to Spells",
+        section: "view",
+        action: () => { switchSection("spells"); },
+      },
+      {
+        id: "compendium-entities",
+        bindings: [{ key: "2" }],
+        label: "Switch to Entities",
+        section: "view",
+        action: () => { switchSection("entities"); },
+      },
+      {
+        id: "compendium-items",
+        bindings: [{ key: "3" }],
+        label: "Switch to Items",
+        section: "view",
+        action: () => { switchSection("items"); },
+      },
+      {
+        id: "compendium-options",
+        bindings: [{ key: "4" }],
+        label: "Switch to Options",
+        section: "view",
+        action: () => { switchSection("options"); },
+      },
+      ...(viewer?.isGm
+        ? [
+            {
+              id: "compendium-library",
+              bindings: [{ key: "l" }],
+              label: "Open Library (sources & lists)",
+              section: "view" as const,
+              action: () => { setLibraryOpen(true); },
+            },
+          ]
+        : []),
+    ],
+  });
+
   return (
     <div className={styles.compendium}>
       {/* The same Group in both layouts, so the column (and every browser's state) never remounts. */}
@@ -86,13 +139,14 @@ export const Compendium: React.FC = () => {
           <div className={styles.finder}>
             <h1 className="visually-hidden">Compendium</h1>
             <div className={styles.modeRow}>
-              <CompendiumModeSwitch modes={MODES} value={section} onChange={next => { if (next !== section) mayLeaveSheet(() => showSection(next)); }} />
+              <CompendiumModeSwitch modes={MODES} value={section} onChange={switchSection} />
               {viewer?.isGm && (
                 <button
                   type="button"
                   className={`icon-button ${styles.libraryButton}`}
                   aria-label="Library: sources and custom lists"
-                  title="Library: sources and custom lists"
+                  aria-keyshortcuts="l"
+                  title="Library: sources and custom lists (l)"
                   onClick={() => setLibraryOpen(true)}
                 >
                   <GiBookshelf aria-hidden="true" />
@@ -107,19 +161,21 @@ export const Compendium: React.FC = () => {
               className={styles.panel}
               hidden={section !== "spells"}
             >
-              <BrowserDetailSlot.Provider value={isNarrow ? null : spellsReader}>
-                <ReferenceVisit.Provider value={visits.spells}>
-                  <SpellBrowser
-                    isActive={isActive && section === "spells"}
-                    // A new spell's draft is not a selection; the previous one returns when it closes.
-                    selectedId={edits.spells?.target === "new" ? null : selection.spells}
-                    onSelect={id => select("spells", id)}
-                    editing={edits.spells}
-                    onEdit={edit => editRecord("spells", edit)}
-                    onEditEnd={selected => endEdit("spells", selected)}
-                  />
-                </ReferenceVisit.Provider>
-              </BrowserDetailSlot.Provider>
+              <BrowserActiveContext.Provider value={isActive && section === "spells"}>
+                <BrowserDetailSlot.Provider value={isNarrow ? null : spellsReader}>
+                  <ReferenceVisit.Provider value={visits.spells}>
+                    <SpellBrowser
+                      isActive={isActive && section === "spells"}
+                      // A new spell's draft is not a selection; the previous one returns when it closes.
+                      selectedId={edits.spells?.target === "new" ? null : selection.spells}
+                      onSelect={id => select("spells", id)}
+                      editing={edits.spells}
+                      onEdit={edit => editRecord("spells", edit)}
+                      onEditEnd={selected => endEdit("spells", selected)}
+                    />
+                  </ReferenceVisit.Provider>
+                </BrowserDetailSlot.Provider>
+              </BrowserActiveContext.Provider>
             </section>
             <section
               id="compendium-entities-panel"
@@ -131,40 +187,42 @@ export const Compendium: React.FC = () => {
               {/* Wait for the user: GMs browse the templates in the selected campaign, players their
                   characters in its party or the entities shown there. Keyed by viewer (account and
                   role); the player's browsers also by campaign, so a switch starts fresh. */}
-              <BrowserDetailSlot.Provider value={isNarrow ? null : entitiesReader}>
-                <ReferenceVisit.Provider value={visits.entities}>
-                  {authLoading || !viewer ? (
-                    <p className={browserStyles.status}>Loading…</p>
-                  ) : viewer.isGm ? (
-                    <EntityBrowser
-                      key={ITEM_KEYS.viewerSegment(viewer)}
-                      viewer={viewer}
-                      sheetNavigation={sheetNavigation}
-                      partyCampaignId={campaignId}
-                      isActive={entitiesActive}
-                      // A new entity's draft is not a selection; the previous one returns when it closes.
-                      selectedId={edits.entities?.target === "new" ? null : selection.entities}
-                      onSelect={id => select("entities", id)}
-                      editing={edits.entities}
-                      onEdit={edit => editRecord("entities", edit)}
-                      onEditEnd={selected => endEdit("entities", selected)}
-                    />
-                  ) : !playerViewer ? (
-                    <p className={browserStyles.status}>Choose a campaign to see your characters.</p>
-                  ) : (
-                    <PlayerEntities
-                      key={ITEM_KEYS.viewerSegment(viewer)}
-                      viewer={playerViewer}
-                      view={playerView}
-                      onViewChange={next => { if (next !== playerView) mayLeaveSheet(() => changeEntityView(next)); }}
-                      sheetNavigation={sheetNavigation}
-                      isActive={entitiesActive}
-                      selectedId={selection.entities}
-                      onSelect={id => select("entities", id)}
-                    />
-                  )}
-                </ReferenceVisit.Provider>
-              </BrowserDetailSlot.Provider>
+              <BrowserActiveContext.Provider value={entitiesActive}>
+                <BrowserDetailSlot.Provider value={isNarrow ? null : entitiesReader}>
+                  <ReferenceVisit.Provider value={visits.entities}>
+                    {authLoading || !viewer ? (
+                      <p className={browserStyles.status}>Loading…</p>
+                    ) : viewer.isGm ? (
+                      <EntityBrowser
+                        key={ITEM_KEYS.viewerSegment(viewer)}
+                        viewer={viewer}
+                        sheetNavigation={sheetNavigation}
+                        partyCampaignId={campaignId}
+                        isActive={entitiesActive}
+                        // A new entity's draft is not a selection; the previous one returns when it closes.
+                        selectedId={edits.entities?.target === "new" ? null : selection.entities}
+                        onSelect={id => select("entities", id)}
+                        editing={edits.entities}
+                        onEdit={edit => editRecord("entities", edit)}
+                        onEditEnd={selected => endEdit("entities", selected)}
+                      />
+                    ) : !playerViewer ? (
+                      <p className={browserStyles.status}>Choose a campaign to see your characters.</p>
+                    ) : (
+                      <PlayerEntities
+                        key={ITEM_KEYS.viewerSegment(viewer)}
+                        viewer={playerViewer}
+                        view={playerView}
+                        onViewChange={next => { if (next !== playerView) mayLeaveSheet(() => changeEntityView(next)); }}
+                        sheetNavigation={sheetNavigation}
+                        isActive={entitiesActive}
+                        selectedId={selection.entities}
+                        onSelect={id => select("entities", id)}
+                      />
+                    )}
+                  </ReferenceVisit.Provider>
+                </BrowserDetailSlot.Provider>
+              </BrowserActiveContext.Provider>
             </section>
             <section
               id="compendium-items-panel"
@@ -176,27 +234,29 @@ export const Compendium: React.FC = () => {
               {/* Players see only the items visible in their campaign, GMs every item there: wait for
                   the user, and start fresh per viewer. A campaign switch keeps the browser (and a
                   GM's draft); its reads are keyed by campaign. */}
-              <BrowserDetailSlot.Provider value={isNarrow ? null : itemsReader}>
-                <ReferenceVisit.Provider value={visits.items}>
-                  {authLoading || !viewer ? (
-                    <p className={browserStyles.status}>Loading…</p>
-                  ) : !viewer.isGm && campaignId === null ? (
-                    <p className={browserStyles.status}>Choose a campaign to browse items.</p>
-                  ) : (
-                    <ItemBrowser
-                      key={ITEM_KEYS.viewerSegment(viewer)}
-                      viewer={viewer}
-                      isActive={isActive && section === "items"}
-                      // A new item's draft is not a selection; the previous one returns when it closes.
-                      selectedId={edits.items?.target === "new" ? null : selection.items}
-                      onSelect={id => select("items", id)}
-                      editing={edits.items}
-                      onEdit={edit => editRecord("items", edit)}
-                      onEditEnd={selected => endEdit("items", selected)}
-                    />
-                  )}
-                </ReferenceVisit.Provider>
-              </BrowserDetailSlot.Provider>
+              <BrowserActiveContext.Provider value={isActive && section === "items"}>
+                <BrowserDetailSlot.Provider value={isNarrow ? null : itemsReader}>
+                  <ReferenceVisit.Provider value={visits.items}>
+                    {authLoading || !viewer ? (
+                      <p className={browserStyles.status}>Loading…</p>
+                    ) : !viewer.isGm && campaignId === null ? (
+                      <p className={browserStyles.status}>Choose a campaign to browse items.</p>
+                    ) : (
+                      <ItemBrowser
+                        key={ITEM_KEYS.viewerSegment(viewer)}
+                        viewer={viewer}
+                        isActive={isActive && section === "items"}
+                        // A new item's draft is not a selection; the previous one returns when it closes.
+                        selectedId={edits.items?.target === "new" ? null : selection.items}
+                        onSelect={id => select("items", id)}
+                        editing={edits.items}
+                        onEdit={edit => editRecord("items", edit)}
+                        onEditEnd={selected => endEdit("items", selected)}
+                      />
+                    )}
+                  </ReferenceVisit.Provider>
+                </BrowserDetailSlot.Provider>
+              </BrowserActiveContext.Provider>
             </section>
             <section
               id="compendium-options-panel"
@@ -206,22 +266,24 @@ export const Compendium: React.FC = () => {
               hidden={section !== "options"}
             >
               {isActive && section === "options" && (
-                <BrowserDetailSlot.Provider value={isNarrow ? null : optionsReader}>
-                  <ReferenceVisit.Provider value={visits.options}>
-                    {authLoading || !viewer ? (
-                      <p className={browserStyles.status}>Loading…</p>
-                    ) : !viewer.isGm && campaignId === null ? (
-                      <p className={browserStyles.status}>Choose a campaign to browse options.</p>
-                    ) : (
-                      <OptionsSection
-                        key={ITEM_KEYS.scopeSegment(viewer)}
-                        viewer={viewer}
-                        selectedId={selection.options}
-                        onSelect={id => select("options", id)}
-                      />
-                    )}
-                  </ReferenceVisit.Provider>
-                </BrowserDetailSlot.Provider>
+                <BrowserActiveContext.Provider value={true}>
+                  <BrowserDetailSlot.Provider value={isNarrow ? null : optionsReader}>
+                    <ReferenceVisit.Provider value={visits.options}>
+                      {authLoading || !viewer ? (
+                        <p className={browserStyles.status}>Loading…</p>
+                      ) : !viewer.isGm && campaignId === null ? (
+                        <p className={browserStyles.status}>Choose a campaign to browse options.</p>
+                      ) : (
+                        <OptionsSection
+                          key={ITEM_KEYS.scopeSegment(viewer)}
+                          viewer={viewer}
+                          selectedId={selection.options}
+                          onSelect={id => select("options", id)}
+                        />
+                      )}
+                    </ReferenceVisit.Provider>
+                  </BrowserDetailSlot.Provider>
+                </BrowserActiveContext.Provider>
               )}
             </section>
           </div>

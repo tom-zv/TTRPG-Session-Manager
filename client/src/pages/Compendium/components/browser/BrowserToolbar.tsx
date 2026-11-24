@@ -1,6 +1,9 @@
-import React, { useId } from "react";
+import React, { useCallback, useContext, useId, useRef } from "react";
 import { FiSliders } from "react-icons/fi";
+import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
+import { KeyHint } from "src/components/KeyboardShortcuts/KeyHint.js";
 import { useBrowserChrome } from "./BrowserChrome.js";
+import { BrowserActiveContext } from "./BrowserLayout.js";
 import styles from "./Browser.module.css";
 
 type BrowserToolbarProps = {
@@ -56,21 +59,75 @@ export const BrowserToolbar: React.FC<BrowserToolbarProps> = ({
   actions,
 }) => {
   const { condensed, setMode } = useBrowserChrome();
+  const isActive = useContext(BrowserActiveContext);
   const trayId = useId();
+  const internalSearchRef = useRef<HTMLInputElement | null>(null);
+
+  const assignSearchRef = useCallback((node: HTMLInputElement | null) => {
+    internalSearchRef.current = node;
+    if (typeof searchInputRef === "function") searchInputRef(node);
+    else if (searchInputRef && "current" in searchInputRef) {
+      (searchInputRef as React.MutableRefObject<HTMLInputElement | null>).current = node;
+    }
+  }, [searchInputRef]);
+
+  useKeyboardShortcuts({
+    id: `compendium-toolbar-${trayId}`,
+    title: "Compendium",
+    priority: 12,
+    enabled: isActive,
+    shortcuts: [
+      {
+        id: "compendium-search",
+        bindings: [{ key: "/" }, { key: "k", ctrlOrMeta: true, allowInInput: true }],
+        label: "Focus search",
+        section: "view",
+        action: () => {
+          const input = internalSearchRef.current;
+          if (!input || input.offsetParent === null) return false;
+          input.focus();
+          input.select();
+        },
+      },
+      ...(children
+        ? [
+            {
+              id: "compendium-toggle-filters",
+              bindings: [{ key: "f" }],
+              label: "Toggle Filters tray",
+              section: "view" as const,
+              action: () => {
+                setMode(condensed ? "expanded" : "manual");
+              },
+            },
+          ]
+        : []),
+    ],
+  });
 
   return (
     <div className={styles.filters} role="search" aria-label={label}>
       <div className={styles.filterRow}>
-        <input
-          ref={searchInputRef}
-          type="search"
-          className={styles.searchInput}
-          placeholder={search.placeholder}
-          aria-label={search.label}
-          value={search.value}
-          maxLength={search.maxLength}
-          onChange={event => search.onChange(event.target.value)}
-        />
+        <div className={styles.searchWrap}>
+          <input
+            ref={assignSearchRef}
+            type="search"
+            className={styles.searchInput}
+            placeholder={search.placeholder}
+            aria-label={search.label}
+            value={search.value}
+            maxLength={search.maxLength}
+            onChange={event => search.onChange(event.target.value)}
+            onKeyDown={event => {
+              if (event.key === "Escape") {
+                event.preventDefault();
+                if (search.value) search.onChange("");
+                else event.currentTarget.blur();
+              }
+            }}
+          />
+          {!search.value && <KeyHint keys={["/"]} variant="inline" className={styles.searchHint} />}
+        </div>
         {sort}
         {children && (
           <button
@@ -78,6 +135,8 @@ export const BrowserToolbar: React.FC<BrowserToolbarProps> = ({
             className={`${styles.trayToggle} ${condensed ? "" : styles.trayToggleOpen}`}
             aria-expanded={!condensed}
             aria-controls={trayId}
+            aria-keyshortcuts="f"
+            title={condensed ? "Show filters (f)" : "Hide filters (f)"}
             onClick={() => setMode(condensed ? "expanded" : "manual")}
           >
             <FiSliders aria-hidden="true" />

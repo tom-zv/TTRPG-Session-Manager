@@ -120,6 +120,42 @@ a.brand:focus-visible {
   text-decoration: none;
 }
 
+.shortcutsButton {
+  display: grid;
+  place-items: center;
+  width: var(--control-h-sm);
+  height: var(--control-h-sm);
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+}
+
+.shortcutsButton:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.shortcutsKey {
+  display: grid;
+  place-items: center;
+  width: 1.35rem;
+  height: 1.35rem;
+  border: 1px solid var(--border-color);
+  border-bottom-width: 2px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-tertiary);
+  color: inherit;
+  font-family: inherit;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  line-height: 1;
+}
+
+@media (hover: none), (pointer: coarse) {
+  .shortcutsButton {
+    display: none;
+  }
+}
+
 @media (max-width: 900px) {
   .brandName {
     display: none;

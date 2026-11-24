@@ -5,6 +5,8 @@ import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { Badge } from "src/components/Badge/Badge.js";
 import { Button } from "src/components/Button/Button.js";
+import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
+import { BrowserActiveContext } from "../browser/BrowserLayout.js";
 import { EmptyState } from "src/components/EmptyState/EmptyState.js";
 import { Popover } from "src/components/Popover/Popover.js";
 import { canRun, isBound, PC_SHEET_TABS, usePcSheetAdapter, type PcSheetTab, type PcSheetTabChange } from "./adapter.js";
@@ -348,6 +350,39 @@ export function PcSheetFrame({
   // A frame that unmounts within the delay must not set state afterwards.
   useEffect(() => () => window.clearTimeout(announceTimer.current), []);
   const status = useMemo<PcSheetStatus>(() => ({ announce, unavailable: () => setUnavailable(true) }), [announce]);
+  const isBrowserActive = useContext(BrowserActiveContext);
+  const quick = variant === "quick";
+
+  useKeyboardShortcuts({
+    id: `pc-sheet-tabs-${baseId}`,
+    title: "Character Sheet",
+    priority: 12,
+    enabled: !quick && isBrowserActive && !isUnavailable,
+    shortcuts: [
+      {
+        id: "pc-sheet-prev-tab",
+        bindings: [{ key: "," }],
+        label: "Previous sheet tab",
+        section: "view",
+        action: () => {
+          const index = PC_SHEET_TABS.indexOf(tab);
+          const prev = index <= 0 ? PC_SHEET_TABS.length - 1 : index - 1;
+          onTabChange(PC_SHEET_TABS[prev]);
+        },
+      },
+      {
+        id: "pc-sheet-next-tab",
+        bindings: [{ key: "." }],
+        label: "Next sheet tab",
+        section: "view",
+        action: () => {
+          const index = PC_SHEET_TABS.indexOf(tab);
+          const next = index >= PC_SHEET_TABS.length - 1 ? 0 : index + 1;
+          onTabChange(PC_SHEET_TABS[next]);
+        },
+      },
+    ],
+  });
 
   if (isUnavailable) {
     return <>{unavailable ?? <EmptyState compact headingLevel={3} title="This character is no longer available" />}</>;
@@ -373,8 +408,6 @@ export function PcSheetFrame({
     event.preventDefault();
     selectTab(PC_SHEET_TABS[target]);
   };
-
-  const quick = variant === "quick";
   const panelFor = (current: PcSheetTab): ReactNode => {
     switch (current) {
       case "play":

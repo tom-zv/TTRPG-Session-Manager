@@ -1,6 +1,8 @@
 import React, { useEffect, useId, useRef, useState } from "react";
+import { useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { FiArchive, FiArrowUpCircle, FiEdit2, FiExternalLink, FiFlag, FiPlus, FiRotateCcw, FiX } from "react-icons/fi";
+import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { CAMPAIGN_LIMITS, type CampaignDTO, type CampaignPartyMemberDTO } from "shared/DTO/campaigns/types.js";
 import { driveFolderUrlProblem } from "shared/domain/campaigns/driveLink.js";
 import { getUsers } from "src/api/usersApi.js";
@@ -44,12 +46,29 @@ const useFocusOnClose = (open: boolean, focus: () => void) => {
  * read-only, with Restore.
  */
 export const Campaigns: React.FC = () => {
+  const isActive = useLocation().pathname === "/campaigns";
   const { data: campaigns, error, isLoading } = useCampaigns();
   const active = campaigns?.filter((campaign) => !campaign.archived) ?? [];
   const archived = campaigns?.filter((campaign) => campaign.archived) ?? [];
   const [creating, setCreating] = useState(false);
   const headerActionsRef = useRef<HTMLDivElement>(null);
   useFocusOnClose(creating, () => headerActionsRef.current?.querySelector("button")?.focus());
+
+  useKeyboardShortcuts({
+    id: "campaigns-page",
+    title: "Campaigns",
+    priority: 10,
+    enabled: isActive && !creating,
+    shortcuts: [
+      {
+        id: "campaigns-new",
+        bindings: [{ key: "n" }],
+        label: "New campaign",
+        section: "view",
+        action: () => { setCreating(true); },
+      },
+    ],
+  });
 
   return (
     <div className="page-container page-container--narrow">
@@ -58,7 +77,7 @@ export const Campaigns: React.FC = () => {
         subtitle="Each campaign keeps its own encounters and players. Switch between them from the campaign menu at the top."
         actions={
           <div ref={headerActionsRef}>
-            {!creating && <CreateButton onClick={() => setCreating(true)}>New campaign</CreateButton>}
+            {!creating && <CreateButton onClick={() => setCreating(true)} title="New campaign (n)" aria-keyshortcuts="n">New campaign</CreateButton>}
           </div>
         }
       />

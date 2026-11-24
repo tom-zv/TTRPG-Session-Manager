@@ -301,7 +301,8 @@ describe("Option editor", () => {
     await save(user);
     expect(await screen.findByText(/Saving Glyph Warden repaired 2 references: 2 creatures/)).toBeInTheDocument();
     expect(catalog.calls.updates).toHaveLength(1);
-    expect(within(screen.getByRole("list", { name: "Creatures" })).getByRole("link", { name: "Bandit" })).toBeInTheDocument();
+    // The notice commits at once; leaving edit mode is a router transition that can land a render later.
+    expect(within(await screen.findByRole("list", { name: "Creatures" })).getByRole("link", { name: "Bandit" })).toBeInTheDocument();
 
     const reset = async () => {
       await user.click(screen.getByRole("button", { name: "Actions for Rune Warden" }));
@@ -315,7 +316,7 @@ describe("Option editor", () => {
     await user.click(screen.getByRole("button", { name: "Edit Rune Warden" }));
     await screen.findByRole("textbox", { name: "Name" });
     await reset();
-    expect(url()).toBe(`?option=${WARDEN}`);
+    await waitFor(() => expect(url()).toBe(`?option=${WARDEN}`));
   });
 
   test("a family the shared list does not know can be added to it", async () => {

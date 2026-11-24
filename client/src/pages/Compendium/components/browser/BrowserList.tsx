@@ -1,5 +1,7 @@
-import React, { memo, useEffect, useMemo, useRef } from "react";
+import React, { memo, useContext, useEffect, useMemo, useRef } from "react";
+import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { useStableCallback } from "src/hooks/useStableCallback.js";
+import { BrowserActiveContext } from "./BrowserLayout.js";
 import styles from "./Browser.module.css";
 
 export type SelectVia = "pointer" | "keyboard";
@@ -69,8 +71,53 @@ export const BrowserList = <Item,>({
   onActivate,
 }: BrowserListProps<Item>) => {
   const listRef = useRef<HTMLDivElement>(null);
+  const isActive = useContext(BrowserActiveContext);
   const optionId = (id: number) => `${idPrefix}-${id}`;
   const selectedOptionId = selectedId === null ? null : optionId(selectedId);
+
+  const selectAt = (next: number) => {
+    if (items.length === 0) return false;
+    onSelect(getId(items[Math.max(0, Math.min(items.length - 1, next))]), "keyboard");
+  };
+
+  useKeyboardShortcuts({
+    id: `compendium-list-${idPrefix}`,
+    title: "Compendium",
+    priority: 11,
+    enabled: isActive && items.length > 0,
+    shortcuts: [
+      {
+        id: "compendium-next-item",
+        bindings: [{ key: "j" }],
+        label: "Select next item",
+        section: "view",
+        action: () => {
+          const index = items.findIndex(item => getId(item) === selectedId);
+          return selectAt(index < 0 ? 0 : index + 1);
+        },
+      },
+      {
+        id: "compendium-prev-item",
+        bindings: [{ key: "k" }],
+        label: "Select previous item",
+        section: "view",
+        action: () => {
+          const index = items.findIndex(item => getId(item) === selectedId);
+          return selectAt(index < 0 ? items.length - 1 : index - 1);
+        },
+      },
+      {
+        id: "compendium-open-item",
+        bindings: [{ key: "Enter" }],
+        label: "Focus / open selected item",
+        section: "view",
+        action: () => {
+          if (selectedId === null) return false;
+          onActivate();
+        },
+      },
+    ],
+  });
 
   useEffect(() => {
     if (selectedOptionId === null) return;

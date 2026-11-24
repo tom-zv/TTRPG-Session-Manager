@@ -143,7 +143,8 @@ export function NoteTabBar({
           iconOnly
           icon={<FiArrowLeft aria-hidden="true" />}
           aria-label="Back"
-          title="Back in this tab"
+          aria-keyshortcuts="Shift+ArrowLeft"
+          title="Back in this tab (Shift+←)"
           disabled={!selectedTab?.back.length}
           data-keep-active-pane
           onClick={() => onNavigateHistory("back")}
@@ -154,7 +155,8 @@ export function NoteTabBar({
           iconOnly
           icon={<FiArrowRight aria-hidden="true" />}
           aria-label="Forward"
-          title="Forward in this tab"
+          aria-keyshortcuts="Shift+ArrowRight"
+          title="Forward in this tab (Shift+→)"
           disabled={!selectedTab?.forward.length}
           data-keep-active-pane
           onClick={() => onNavigateHistory("forward")}
@@ -231,7 +233,8 @@ export function NoteTabBar({
         iconOnly
         icon={<FiPlus aria-hidden="true" />}
         aria-label="New tab"
-        title="New tab"
+        aria-keyshortcuts="t"
+        title="New tab (t)"
         onClick={onNewTab}
       />
       <div className={styles.paneActions}>
@@ -303,7 +306,8 @@ export function NoteTabBar({
               iconOnly
               icon={<FiColumns aria-hidden="true" />}
               aria-label="Split pane right"
-              title="Split pane right"
+              aria-keyshortcuts="s"
+              title="Split pane right (s)"
               disabled={onSplitRight === undefined}
               onClick={onSplitRight}
             />

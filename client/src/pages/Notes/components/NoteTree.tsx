@@ -14,6 +14,7 @@ import { LuTextSearch } from "react-icons/lu";
 import { MdExpandMore } from "react-icons/md";
 import type { NoteSearchHitDTO, NoteTreeEntryDTO } from "shared/DTO/notes/types.js";
 import { validateNotePath } from "shared/domain/notes/vaultPath.js";
+import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { Button } from "src/components/Button/Button.js";
 import { useStableCallback } from "src/hooks/useStableCallback.js";
 import { NOTE_PATH_MIME } from "../services/noteDrag.js";
@@ -312,27 +313,62 @@ export function NoteTree({
     }
   }, [selectedPath]);
 
-  // Quick-focus search with `/` or Ctrl/Cmd+K when not typing in another field.
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement | null;
-      const inEditable = target && (
-        target.tagName === "INPUT"
-        || target.tagName === "TEXTAREA"
-        || target.tagName === "SELECT"
-        || target.isContentEditable
-      );
-      const isCmdK = (event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "k";
-      const isSlash = !event.ctrlKey && !event.metaKey && !event.altKey && event.key === "/";
-      if (!isCmdK && !(isSlash && !inEditable)) return;
-      if (collapsed || !inputRef.current || inputRef.current.offsetParent === null) return;
-      event.preventDefault();
-      inputRef.current.focus();
-      inputRef.current.select();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [collapsed]);
+  // Quick-focus search with `/` or Ctrl/Cmd+K, plus `n` (new note) and `Shift+F` (find in notes).
+  useKeyboardShortcuts({
+    id: "notes-tree",
+    title: "Notes",
+    priority: 12,
+    enabled: searchEnabled && !collapsed,
+    shortcuts: [
+      {
+        id: "notes-filter",
+        bindings: [{ key: "/" }, { key: "k", ctrlOrMeta: true, allowInInput: true }],
+        label: "Filter notes",
+        section: "view",
+        action: () => {
+          if (panel !== "files") {
+            setPanel("files");
+            window.setTimeout(() => {
+              inputRef.current?.focus();
+              inputRef.current?.select();
+            }, 0);
+            return;
+          }
+          if (!inputRef.current || inputRef.current.offsetParent === null) return false;
+          inputRef.current.focus();
+          inputRef.current.select();
+        },
+      },
+      ...(onOpenSearchHit
+        ? [
+            {
+              id: "notes-find-in-vault",
+              bindings: [{ key: "f", shift: true }],
+              label: "Find in notes",
+              section: "view" as const,
+              action: () => {
+                setPanel(current => (current === "find" ? "files" : "find"));
+                setExpanded(true);
+              },
+            },
+          ]
+        : []),
+      ...(onCreateNote
+        ? [
+            {
+              id: "notes-new-note",
+              bindings: [{ key: "n" }],
+              label: "New note",
+              section: "view" as const,
+              action: () => {
+                setPanel(current => (current === "create" ? "files" : "create"));
+                setExpanded(true);
+              },
+            },
+          ]
+        : []),
+    ],
+  });
 
   const openNote = useStableCallback((path: string, inNewTab: boolean) => {
     if (inNewTab) onOpenNewTab(path);
@@ -367,7 +403,8 @@ export function NoteTree({
               icon={<FiFilePlus aria-hidden="true" />}
               aria-label="New note…"
               aria-expanded={panel === "create"}
-              title="New note"
+              aria-keyshortcuts="n"
+              title="New note (n)"
               onClick={() => {
                 setPanel(current => (current === "create" ? "files" : "create"));
                 setExpanded(true);
@@ -383,7 +420,8 @@ export function NoteTree({
               icon={<LuTextSearch aria-hidden="true" />}
               aria-label="Find in notes"
               aria-pressed={panel === "find"}
-              title="Find in notes"
+              aria-keyshortcuts="Shift+F"
+              title="Find in notes (Shift+F)"
               onClick={() => {
                 setPanel(current => (current === "find" ? "files" : "find"));
                 setExpanded(true);

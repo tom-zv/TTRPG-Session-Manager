@@ -67,7 +67,8 @@ export const CompendiumModeSwitch: React.FC<CompendiumModeSwitchProps> = ({ mode
             aria-describedby={`${mode.panelId}-hint`}
             tabIndex={selected ? 0 : -1}
             className={styles.tab}
-            title={mode.hint}
+            aria-keyshortcuts={String(index + 1)}
+            title={`${mode.hint} (${index + 1})`}
             onClick={() => onChange(mode.value)}
             onKeyDown={handleKeyDown}
           >

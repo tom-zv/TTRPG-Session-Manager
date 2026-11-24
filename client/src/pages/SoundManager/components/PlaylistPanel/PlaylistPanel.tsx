@@ -1,4 +1,6 @@
 import React, { useState, useMemo, useCallback, useEffect, useRef } from "react";
+import { useLocation } from "react-router-dom";
+import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
 
 import { useGetCollectionsOfType } from "../../api/collections/useCollectionQueries.js";
 import { CollectionItemsDisplay } from "../CollectionItemsDisplay/CollectionItemsDisplay.js";
@@ -74,6 +76,25 @@ const PlaylistPanel: React.FC<PlaylistPanelProps> = React.memo(
 
     const openCreateDialog = () => setCreateDialogOpen(true);
     const playlistCount = playlists.length;
+    const isSoundManagerActive = useLocation().pathname === "/sound-manager";
+
+    useKeyboardShortcuts({
+      id: "sound-manager-playlists",
+      title: "Sound Manager",
+      priority: 11,
+      enabled: isSoundManagerActive && !selectedPlaylist,
+      shortcuts: [
+        {
+          id: "sm-new-playlist",
+          bindings: [{ key: "n" }],
+          label: "New playlist",
+          section: "view",
+          action: () => {
+            setCreateDialogOpen(true);
+          },
+        },
+      ],
+    });
 
     return (
       <div className={styles.playlistPanel} data-type="playlist" ref={panelRef}>
@@ -86,7 +107,8 @@ const PlaylistPanel: React.FC<PlaylistPanelProps> = React.memo(
                 className={tabStyles.addTab}
                 onClick={openCreateDialog}
                 aria-label="Create playlist"
-                title="Create playlist"
+                aria-keyshortcuts="n"
+                title="Create playlist (n)"
               >
                 <PiPlusBold aria-hidden />
               </button>

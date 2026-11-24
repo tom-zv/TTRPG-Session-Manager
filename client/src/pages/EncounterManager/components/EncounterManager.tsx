@@ -130,6 +130,7 @@ const CampaignPrep: React.FC<{
       encounterSummaries={encounterSummaries}
       isGm={isGm}
       showStats={showStats}
+      isShown={isShown}
     />
   );
 };

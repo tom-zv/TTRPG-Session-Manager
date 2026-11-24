@@ -18,6 +18,7 @@ import {
 import { ToggleSwitch } from "../Shared/ToggleSwitch/ToggleSwitch.js";
 import { useLiveEncounter } from "src/pages/EncounterManager/hooks/useLiveEncounter.js";
 import { useAuth } from "src/app/contexts/AuthContext.js";
+import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { useCampaignParty } from "src/api/query/useCampaignQueries.js";
 import { useOrderedEntities } from "src/pages/EncounterManager/hooks/dnd5e/useOrderedEntities.js";
 import { useEntitySelection } from "src/pages/EncounterManager/hooks/dnd5e/useEntitySelection.js";
@@ -384,6 +385,159 @@ export const LiveEncounter: React.FC<LiveEncounterProps> = ({
     actions.global.resetEncounter();
   };
 
+  const stepSelectedEntity = (delta: 1 | -1) => {
+    if (selectableEntities.length === 0) return false;
+    const currentIndex = selectableEntities.findIndex((entity) => entity.instanceId === selectedEntityId);
+    const nextIndex = currentIndex === -1
+      ? (delta > 0 ? 0 : selectableEntities.length - 1)
+      : Math.max(0, Math.min(selectableEntities.length - 1, currentIndex + delta));
+    const next = selectableEntities[nextIndex];
+    if (!next) return false;
+    handleSelectEntity(next.instanceId);
+    boardAreaElement
+      ?.querySelector<HTMLElement>(`[data-entity-instance-id="${next.instanceId}"]`)
+      ?.scrollIntoView({ block: "nearest" });
+  };
+
+  const focusSelectedHpInput = () => {
+    if (selectedEntityId === undefined) return false;
+    const input = boardAreaElement?.querySelector<HTMLInputElement>(
+      `[data-entity-instance-id="${selectedEntityId}"] input[aria-label="HP amount"]`,
+    );
+    if (!input || input.disabled) return false;
+    input.focus();
+    input.select();
+  };
+
+  const toggleQuickSheetByKey = () => {
+    if (quickSheetShown) {
+      sheetRoute.close();
+      return;
+    }
+    const targetId = isGm
+      ? (sideCardSheetable ? selectedEntity.instanceId : quickSheet.defaultInstanceId)
+      : quickSheet.defaultInstanceId;
+    if (targetId === undefined) return false;
+    const trigger = mySheetRef.current ?? headingRef.current;
+    if (trigger) openQuickSheet(targetId, trigger);
+    else sheetRoute.open(targetId);
+  };
+
+  useKeyboardShortcuts({
+    id: `live-encounter-${encounterId}`,
+    title: "Live Encounter",
+    priority: 10,
+    enabled: sheetRoute.boardActive && !isBootstrapping && !hasDataError,
+    shortcuts: [
+      ...(canEndTurn && isRunning && !nextTurnDisabled
+        ? [
+            {
+              id: "enc-next-turn",
+              bindings: [{ key: "t" }],
+              label: "Next turn",
+              section: "view" as const,
+              action: () => {
+                handleNextTurn();
+              },
+            },
+          ]
+        : []),
+      {
+        id: "enc-select-next",
+        bindings: [{ key: "j" }],
+        label: "Select next combatant",
+        section: "view",
+        action: () => stepSelectedEntity(1),
+      },
+      {
+        id: "enc-select-prev",
+        bindings: [{ key: "k" }],
+        label: "Select previous combatant",
+        section: "view",
+        action: () => stepSelectedEntity(-1),
+      },
+      ...(selectedEntity
+        ? [
+            {
+              id: "enc-pin-selected",
+              bindings: [{ key: "p" }],
+              label: "Pin / Unpin selected combatant",
+              section: "view" as const,
+              action: () => {
+                handleTogglePin();
+              },
+            },
+          ]
+        : []),
+      ...(isRunning && activeEntity
+        ? [
+            {
+              id: "enc-jump-active",
+              bindings: [{ key: "0" }],
+              label: "Jump to active turn combatant",
+              section: "view" as const,
+              action: () => {
+                setUserSelectedEntityId(undefined);
+                setPeekAt(undefined);
+                setIsPinned(false);
+                boardAreaElement
+                  ?.querySelector<HTMLElement>(`[data-entity-instance-id="${activeEntity.instanceId}"]`)
+                  ?.scrollIntoView({ block: "nearest" });
+              },
+            },
+          ]
+        : []),
+      ...(isRunning && !hideHpActions && selectedEntity
+        ? [
+            {
+              id: "enc-focus-hp",
+              bindings: [{ key: "d" }],
+              label: "Quick damage / heal selected (Enter / Shift+Enter)",
+              section: "view" as const,
+              action: () => focusSelectedHpInput(),
+            },
+          ]
+        : []),
+      ...(canMutate && encounter && actions
+        ? [
+            {
+              id: "enc-add-entity",
+              bindings: [{ key: "a" }],
+              label: "Add entity to encounter",
+              section: "view" as const,
+              action: () => {
+                setIsEntityPickerOpen(true);
+              },
+            },
+          ]
+        : []),
+      ...(canViewStats
+        ? [
+            {
+              id: "enc-open-stats",
+              bindings: [{ key: "s" }],
+              label: "Open Stats & Log",
+              section: "view" as const,
+              action: () => {
+                openStats();
+              },
+            },
+          ]
+        : []),
+      ...(quickSheet.openable.length > 0 || quickSheetShown
+        ? [
+            {
+              id: "enc-toggle-quicksheet",
+              bindings: [{ key: "q" }],
+              label: isGm ? "Toggle PC quick sheet" : "Toggle My sheet",
+              section: "view" as const,
+              action: () => toggleQuickSheetByKey(),
+            },
+          ]
+        : []),
+    ],
+  });
+
   return (
     <EncounterCampaignId.Provider value={campaignId}>
     <div className="page-container">
@@ -405,6 +559,8 @@ export const LiveEncounter: React.FC<LiveEncounterProps> = ({
                 className="btn btn-secondary"
                 aria-haspopup="dialog"
                 aria-expanded={quickSheetShown}
+                aria-keyshortcuts="q"
+                title="My sheet (q)"
                 onClick={(event) => quickSheetShown
                   ? sheetRoute.close()
                   : openQuickSheet(quickSheet.defaultInstanceId, event.currentTarget)}
@@ -413,13 +569,13 @@ export const LiveEncounter: React.FC<LiveEncounterProps> = ({
               </button>
             )}
             {canViewStats && (
-              <button type="button" className="btn btn-secondary" onClick={openStats}>Stats &amp; Log</button>
+              <button type="button" className="btn btn-secondary" aria-keyshortcuts="s" title="Stats & Log (s)" onClick={openStats}>Stats &amp; Log</button>
             )}
             {isGm && encounter && actions && (
               <EncounterSettingsPanel settings={encounter.settings} actions={actions} canMutate={canMutate} />
             )}
             {canMutate && encounter && actions && (
-              <button type="button" className="btn btn-secondary" onClick={() => setIsEntityPickerOpen(true)}>
+              <button type="button" className="btn btn-secondary" aria-keyshortcuts="a" title="Add entity (a)" onClick={() => setIsEntityPickerOpen(true)}>
                 + Add Entity
               </button>
             )}
@@ -624,10 +780,11 @@ export const LiveEncounter: React.FC<LiveEncounterProps> = ({
                           <button
                             className={`${styles.pinButton}${effectiveIsPinned ? " " + styles.pinButtonActive : ""}`}
                             onClick={handleTogglePin}
+                            aria-keyshortcuts="p"
                             title={
                               effectiveIsPinned
-                                ? "Pinned — click to follow active turn"
-                                : "Following active turn — click to pin"
+                                ? "Pinned — click to follow active turn (p)"
+                                : "Following active turn — click to pin (p)"
                             }
                             aria-label={
                               effectiveIsPinned
@@ -643,6 +800,8 @@ export const LiveEncounter: React.FC<LiveEncounterProps> = ({
                             type="button"
                             className={styles.sheetButton}
                             aria-haspopup="dialog"
+                            aria-keyshortcuts="q"
+                            title="Open quick sheet (q)"
                             aria-label={`Open ${selectedEntity.displayName ?? selectedEntity.name}'s quick sheet`}
                             onClick={(event) => openQuickSheet(selectedEntity.instanceId, event.currentTarget)}
                           >

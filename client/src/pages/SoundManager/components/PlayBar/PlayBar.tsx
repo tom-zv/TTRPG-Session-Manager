@@ -1,8 +1,10 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import {
   useAudioItemControls,
   usePlaylistAudio,
 } from '../../services/AudioService/AudioContext.js';
+import { useKeyboardShortcuts } from 'src/app/contexts/KeyboardShortcutsContext.js';
 import { useGetCollectionById } from '../../api/collections/useCollectionQueries.js';
 import {
   PiSkipBackFill,
@@ -89,6 +91,84 @@ const PlayBar: React.FC<PlayBarProps> = React.memo(({ className = '' }) => {
     }
   }, [isMuted, playlistVolume, setVolume]);
 
+  const isSoundManagerActive = useLocation().pathname === '/sound-manager';
+
+  useKeyboardShortcuts({
+    id: 'sound-manager-playback',
+    title: 'Sound Manager',
+    priority: 10,
+    enabled: isSoundManagerActive,
+    shortcuts: [
+      {
+        id: 'sm-play-pause',
+        bindings: [{ key: 'p' }, { key: ' ' }],
+        label: 'Play / Pause playlist',
+        section: 'view',
+        action: () => {
+          if (!currentCollection) return false;
+          handleTogglePlay();
+        },
+      },
+      {
+        id: 'sm-prev-track',
+        bindings: [{ key: 'ArrowLeft', shift: true }, { key: ',' }],
+        label: 'Previous track',
+        section: 'view',
+        action: () => {
+          if (!currentTrack) return false;
+          previousTrack();
+        },
+      },
+      {
+        id: 'sm-next-track',
+        bindings: [{ key: 'ArrowRight', shift: true }, { key: '.' }],
+        label: 'Next track',
+        section: 'view',
+        action: () => {
+          if (!currentTrack) return false;
+          nextTrack();
+        },
+      },
+      {
+        id: 'sm-mute',
+        bindings: [{ key: 'm' }],
+        label: 'Mute / Unmute playlist',
+        section: 'view',
+        action: () => {
+          toggleMute();
+        },
+      },
+    ],
+  });
+
+  useKeyboardShortcuts({
+    id: 'global-gm-audio',
+    title: 'Global Audio',
+    priority: 1,
+    enabled: true,
+    shortcuts: [
+      {
+        id: 'global-audio-play-pause',
+        bindings: [{ code: 'KeyP', alt: true, shift: true }],
+        label: 'Play / Pause music (anywhere)',
+        section: 'global',
+        action: () => {
+          if (!currentCollection) return false;
+          handleTogglePlay();
+        },
+      },
+      {
+        id: 'global-audio-mute',
+        bindings: [{ code: 'KeyM', alt: true, shift: true }],
+        label: 'Mute / Unmute music (anywhere)',
+        section: 'global',
+        action: () => {
+          toggleMute();
+        },
+      },
+    ],
+  });
+
   const handleSeek = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     seekToPosition(parseFloat(e.target.value));
   }, [seekToPosition]);
@@ -146,7 +226,8 @@ const PlayBar: React.FC<PlayBarProps> = React.memo(({ className = '' }) => {
             onClick={previousTrack}
             disabled={!currentTrack}
             aria-label="Previous track"
-            title="Previous track"
+            aria-keyshortcuts="Shift+ArrowLeft"
+            title="Previous track (Shift+←)"
           >
             <PiSkipBackFill aria-hidden />
           </button>
@@ -166,7 +247,8 @@ const PlayBar: React.FC<PlayBarProps> = React.memo(({ className = '' }) => {
             onClick={nextTrack}
             disabled={!currentTrack}
             aria-label="Next track"
-            title="Next track"
+            aria-keyshortcuts="Shift+ArrowRight"
+            title="Next track (Shift+→)"
           >
             <PiSkipForwardFill aria-hidden />
           </button>
@@ -203,7 +285,8 @@ const PlayBar: React.FC<PlayBarProps> = React.memo(({ className = '' }) => {
             onClick={toggleMute}
             aria-label="Mute playlist"
             aria-pressed={isMuted}
-            title={isMuted ? 'Unmute' : 'Mute'}
+            aria-keyshortcuts="m"
+            title={isMuted ? 'Unmute (m)' : 'Mute (m)'}
           >
             <VolumeIcon aria-hidden />
           </button>

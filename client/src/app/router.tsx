@@ -1,11 +1,14 @@
 import React from 'react';
-import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import SoundManager from '../pages/SoundManager/components/SoundManager.js';
 import NavBar from '../components/NavBar/NavBar.js';
 import { usePageTransition } from '../hooks/usePageTransition.js';
 import './AppLayout.css';
 import { GmSessionTeardown } from './GmSessionTeardown.js';
 import { AuthProvider, useAuth } from './contexts/AuthContext.js';
+import { KeyboardShortcutsProvider, useKeyboardShortcuts } from './contexts/KeyboardShortcutsContext.js';
+import { ChordHud } from 'src/components/KeyboardShortcuts/ChordHud.js';
+import { ShortcutsHelpDialog } from 'src/components/KeyboardShortcuts/ShortcutsHelpDialog.js';
 import AuthPage from 'src/pages/auth/AuthPage.js';
 import ProtectedRoute from './ProtectedRoute.js';
 import { EncounterManager } from 'src/pages/EncounterManager/components/EncounterManager.js';
@@ -70,6 +73,84 @@ const AppPages = React.memo(function AppPages({ isGm, userId }: { isGm: boolean;
   );
 });
 
+const GlobalNavigationShortcuts: React.FC<{ isGm: boolean }> = ({ isGm }) => {
+  const navigate = useNavigate();
+
+  useKeyboardShortcuts({
+    id: 'global-navigation',
+    title: 'Navigation',
+    priority: 0,
+    enabled: true,
+    shortcuts: [
+      ...(isGm
+        ? [
+          {
+            id: 'nav-home',
+            bindings: [{ chord: ['g', 'h'] as const }],
+            label: 'Go to Home',
+            chordLabel: 'Home',
+            section: 'navigation' as const,
+            action: () => { navigate('/'); },
+          },
+          {
+            id: 'nav-sound-manager',
+            bindings: [{ chord: ['g', 's'] as const }],
+            label: 'Go to Sound Manager',
+            chordLabel: 'Sound',
+            section: 'navigation' as const,
+            action: () => { navigate('/sound-manager'); },
+          },
+        ]
+        : []),
+      {
+        id: 'nav-encounter-manager',
+        bindings: [{ chord: ['g', 'e'] as const }],
+        label: isGm ? 'Go to Encounter Manager' : 'Go to Encounter',
+        chordLabel: isGm ? 'Encounters' : 'Encounter',
+        section: 'navigation',
+        action: () => { navigate('/encounter-manager'); },
+      },
+      {
+        id: 'nav-compendium',
+        bindings: [{ chord: ['g', 'c'] as const }],
+        label: 'Go to Compendium',
+        chordLabel: 'Compendium',
+        section: 'navigation',
+        action: () => { navigate('/compendium'); },
+      },
+      ...(isGm
+        ? [
+          {
+            id: 'nav-notes',
+            bindings: [{ chord: ['g', 'n'] as const }],
+            label: 'Go to Notes',
+            chordLabel: 'Notes',
+            section: 'navigation' as const,
+            action: () => { navigate('/notes'); },
+          },
+          {
+            id: 'nav-campaigns',
+            bindings: [{ chord: ['g', 'm'] as const }],
+            label: 'Go to Campaigns',
+            chordLabel: 'Campaigns',
+            section: 'navigation' as const,
+            action: () => { navigate('/campaigns'); },
+          },
+        ]
+        : []),
+      {
+        id: 'global-help',
+        bindings: [{ key: '?' }],
+        label: 'Show keyboard shortcuts',
+        section: 'global',
+        action: () => false,
+      },
+    ],
+  });
+
+  return null;
+};
+
 const AppLayout: React.FC = () => {
   usePageTransition();
   const { currentUser } = useAuth();
@@ -83,13 +164,18 @@ const AppLayout: React.FC = () => {
   return (
     // Keyed by account: another account in this tab starts from its own stored campaign.
     <CampaignSelectionProvider key={currentUser.id} userId={currentUser.id}>
-      <div className="app-shell">
-        <NavBar isGm={isGm} />
-        {!isGm && <OpenEncounterNotice />}
-        <main className="app-content">
-          <AppPages isGm={isGm} userId={currentUser.id} />
-        </main>
-      </div>
+      <KeyboardShortcutsProvider>
+        <GlobalNavigationShortcuts isGm={isGm} />
+        <div className="app-shell">
+          <NavBar isGm={isGm} />
+          {!isGm && <OpenEncounterNotice />}
+          <main className="app-content">
+            <AppPages isGm={isGm} userId={currentUser.id} />
+          </main>
+        </div>
+        <ChordHud />
+        <ShortcutsHelpDialog />
+      </KeyboardShortcutsProvider>
     </CampaignSelectionProvider>
   );
 };

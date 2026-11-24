@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type SetStateAction } from "react";
+import { useCallback, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type SetStateAction } from "react";
 import {
   FiAlertTriangle,
   FiBookOpen,
@@ -17,6 +17,7 @@ import { formatActionMarker, formatLinkCloseMarker } from "shared/domain/notes/a
 import { listHeadings, scanActions, type FoundAction, type MarkerProblem } from "shared/domain/notes/actionScanner.js";
 import type { NoteAction } from "shared/domain/notes/types.js";
 import { useAuth } from "src/app/contexts/AuthContext.js";
+import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { Badge } from "src/components/Badge/Badge.js";
 import { Button } from "src/components/Button/Button.js";
 import { NotesApiError } from "../api/notesApi.js";
@@ -162,6 +163,8 @@ interface NoteViewProps {
   onToggleColumns?: () => void;
   /** Whether this tab is visible in its pane. */
   isVisible?: boolean;
+  /** Whether this pane is the active pane in the Notes workspace. */
+  isActivePane?: boolean;
   /** Told when the editor starts or stops holding changes that are not saved. */
   onUnsavedChange?: (hasUnsavedChanges: boolean) => void;
   tabSession?: NoteTabSessionControl;
@@ -252,6 +255,7 @@ export function NoteView({
   twoColumns = false,
   onToggleColumns,
   isVisible = true,
+  isActivePane = true,
   onUnsavedChange,
   tabSession,
   intent,
@@ -523,10 +527,44 @@ export function NoteView({
   const editOutline = useMemo(() => editedText === null ? null : sourceOutline(editedText), [editedText]);
   const shownOutline = currentEdit ? editOutline : outline;
   const showOutline = outlineOpen && (currentEdit ? editOutline !== null : isReading) && (shownOutline?.count ?? 0) >= 2;
+  const shortcutGroupId = useId();
+  const canEditOpenNote = showEdit && Boolean(note.data) && !note.isError && !edits.pending;
+  useKeyboardShortcuts({
+    id: `note-view-active-${shortcutGroupId}`,
+    title: "Notes",
+    priority: 11,
+    enabled: isActive && isVisible && isActivePane,
+    shortcuts: [
+      ...(canEditOpenNote
+        ? [
+            {
+              id: "notes-edit-note",
+              bindings: [{ key: "e" }],
+              label: "Edit active note",
+              section: "view" as const,
+              action: () => { openEditor(); },
+            },
+          ]
+        : []),
+      ...(showOutlineToggle
+        ? [
+            {
+              id: "notes-toggle-outline",
+              bindings: [{ key: "o" }],
+              label: "Toggle outline panel",
+              section: "view" as const,
+              action: () => { toggleOutline(); },
+            },
+          ]
+        : []),
+    ],
+  });
+
   const readerActions: NoteReaderAction[] = [
     ...(showEdit ? [{
       label: "Edit",
       icon: <FiEdit3 aria-hidden="true" />,
+      title: "Edit note (e)",
       disabled: !note.data || note.isError || edits.pending,
       onClick: openEditor,
     }] : []),
@@ -534,7 +572,7 @@ export function NoteView({
       label: "Columns",
       ariaLabel: "Toggle two-column reading",
       icon: <LuNewspaper aria-hidden="true" />,
-      title: "Use two columns when the pane is wide enough",
+      title: "Use two columns when the pane is wide enough (c)",
       pressed: twoColumns,
       onClick: onToggleColumns,
     }] : []),
@@ -542,7 +580,7 @@ export function NoteView({
       label: "Outline",
       ariaLabel: outlineOpen ? "Hide note outline" : "Show note outline",
       icon: <FiList aria-hidden="true" />,
-      title: outlineOpen ? "Hide outline panel" : "Show outline panel",
+      title: outlineOpen ? "Hide outline panel (o)" : "Show outline panel (o)",
       pressed: outlineOpen,
       onClick: toggleOutline,
       className: styles.outlineToggle,
@@ -565,7 +603,8 @@ export function NoteView({
               icon={<FiSidebar aria-hidden="true" />}
               aria-label={sidebarCollapsed ? "Show vault explorer" : "Hide vault explorer"}
               aria-pressed={sidebarCollapsed}
-              title={sidebarCollapsed ? "Show vault explorer" : "Hide vault explorer"}
+              aria-keyshortcuts="b"
+              title={sidebarCollapsed ? "Show vault explorer (b)" : "Hide vault explorer (b)"}
               onClick={onToggleSidebar}
             />
           )}

@@ -1,8 +1,9 @@
 import React from "react";
-import { Link, useLocation } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { FiBookOpen, FiChevronRight, FiFlag, FiMusic, FiUsers } from "react-icons/fi";
 import { GiCrossedSwords } from "react-icons/gi";
 import { useCampaignSelection } from "src/app/contexts/CampaignSelectionContext.js";
+import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { encounterPaths } from "src/app/campaignSelection.js";
 import { useCampaignMembers, useCurrentEncounter } from "src/api/query/useCampaignQueries.js";
 import { useDnD5eEncounterSummaries } from "src/pages/EncounterManager/api/dnd5e/encounters/query/useDnD5eEncounterQueries.js";
@@ -29,9 +30,9 @@ const STATUS_LABEL: Record<CoreEncounter["status"], string> = {
 };
 
 const QUICK_LINKS = [
-  { to: "/sound-manager", label: "Sound Manager", hint: "Music, ambience and effects", icon: <FiMusic /> },
-  { to: encounterPaths.section, label: "Encounters", hint: "Plan and run fights", icon: <GiCrossedSwords /> },
-  { to: "/compendium", label: "Compendium", hint: "Creatures, items and spells", icon: <FiBookOpen /> },
+  { to: "/sound-manager", label: "Sound Manager", hint: "Music, ambience and effects", keyHint: "g then s", icon: <FiMusic /> },
+  { to: encounterPaths.section, label: "Encounters", hint: "Plan and run fights", keyHint: "g then e", icon: <GiCrossedSwords /> },
+  { to: "/compendium", label: "Compendium", hint: "Creatures, items and spells", keyHint: "g then c", icon: <FiBookOpen /> },
 ];
 
 /**
@@ -64,7 +65,7 @@ export const Home: React.FC = () => {
       <ul aria-label="Sections" className={styles.quickLinks}>
         {QUICK_LINKS.map(link => (
           <li key={link.to}>
-            <Link to={link.to} className={styles.quickLink}>
+            <Link to={link.to} className={styles.quickLink} title={`${link.label} (${link.keyHint})`}>
               <span className={styles.quickIcon} aria-hidden="true">{link.icon}</span>
               <span className={styles.quickText}>
                 <span className={styles.quickLabel}>{link.label}</span>
@@ -80,12 +81,32 @@ export const Home: React.FC = () => {
 };
 
 const CampaignOverview: React.FC<{ campaign: CampaignDTO }> = ({ campaign }) => {
+  const navigate = useNavigate();
   const current = useCurrentEncounter(campaign.id);
   const summaries = useDnD5eEncounterSummaries(campaign.id);
   const members = useCampaignMembers(campaign.id);
   const recent = [...(summaries.data ?? [])]
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
     .slice(0, RECENT_ENCOUNTERS);
+
+  useKeyboardShortcuts({
+    id: "home-overview",
+    title: "Home",
+    priority: 10,
+    enabled: Boolean(current.data),
+    shortcuts: [
+      {
+        id: "home-resume-encounter",
+        bindings: [{ key: "r" }],
+        label: current.data?.status === "active" ? "Resume current encounter" : "Open current encounter",
+        section: "view",
+        action: () => {
+          if (!current.data) return false;
+          navigate(encounterPaths.encounter(campaign.id, current.data.id));
+        },
+      },
+    ],
+  });
 
   return (
     <>
@@ -112,7 +133,12 @@ const CampaignOverview: React.FC<{ campaign: CampaignDTO }> = ({ campaign }) => 
                   {current.data.location && <span>{current.data.location}</span>}
                 </span>
               </div>
-              <Link className="btn btn-primary" to={encounterPaths.encounter(campaign.id, current.data.id)}>
+              <Link
+                className="btn btn-primary"
+                to={encounterPaths.encounter(campaign.id, current.data.id)}
+                aria-keyshortcuts="r"
+                title={current.data.status === "active" ? "Resume encounter (r)" : "Open encounter (r)"}
+              >
                 {current.data.status === "active" ? "Resume" : "Open"}
               </Link>
             </div>

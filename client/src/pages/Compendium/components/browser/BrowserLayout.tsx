@@ -15,6 +15,9 @@ export const NARROW_BROWSER_QUERY = "(max-width: 800px)";
  */
 export const BrowserDetailSlot = createContext<HTMLElement | null>(null);
 
+/** True while this Compendium browser section is the active page and active tab. */
+export const BrowserActiveContext = createContext(false);
+
 export type BrowserDetail = ReturnType<typeof useBrowserDetail>;
 
 type BrowserDetailOptions = {

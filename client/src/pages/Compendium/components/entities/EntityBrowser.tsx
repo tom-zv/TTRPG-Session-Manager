@@ -18,6 +18,7 @@ import { ProvenanceNote } from "../provenance/ProvenanceNote.js";
 import { RenameNotice, repairedBy, type Repaired } from "../provenance/RenameNotice.js";
 import { ProvenanceDialogs, provenanceActions, type ProvenanceOverlay } from "../provenance/provenanceActions.js";
 import { useCampaignList, useSelectedCampaign } from "src/app/contexts/CampaignSelectionContext.js";
+import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { ActionMenu, type ActionMenuItem } from "../ActionMenu/ActionMenu.js";
 import { CampaignsDialog } from "../sheetEditor/CampaignsDialog.js";
 import { PlacementFields } from "../sheetEditor/PlacementFields.js";
@@ -246,14 +247,54 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
     : undefined;
 
   const newEntityButton = (
-    <CreateButton onClick={() => mayLeaveBuild(() => {
-      setBuilding(undefined);
-      setCreatingCharacter(undefined);
-      onEdit({ target: "new", from: null });
-    })}>
+    <CreateButton
+      title="New entity (n)"
+      aria-keyshortcuts="n"
+      onClick={() => mayLeaveBuild(() => {
+        setBuilding(undefined);
+        setCreatingCharacter(undefined);
+        onEdit({ target: "new", from: null });
+      })}
+    >
       New entity
     </CreateButton>
   );
+
+  const canEditSelectedEntity = Boolean(selectedSummary) && !(selectedSummary?.role === "pc" && campaignId !== null);
+  useKeyboardShortcuts({
+    id: "compendium-entities-actions",
+    title: "Compendium",
+    priority: 11,
+    enabled: isActive && !editing && !building && !creatingCharacter,
+    shortcuts: [
+      {
+        id: "compendium-new-entity",
+        bindings: [{ key: "n" }],
+        label: "New entity",
+        section: "view",
+        action: () => {
+          mayLeaveBuild(() => {
+            setBuilding(undefined);
+            setCreatingCharacter(undefined);
+            onEdit({ target: "new", from: null });
+          });
+        },
+      },
+      ...(canEditSelectedEntity && selectedId !== null
+        ? [
+            {
+              id: "compendium-edit-entity",
+              bindings: [{ key: "e" }],
+              label: "Edit selected entity",
+              section: "view" as const,
+              action: () => {
+                onEdit({ target: selectedId, from: null });
+              },
+            },
+          ]
+        : []),
+    ],
+  });
   // A character lives in a campaign's party; the form is not offered over a draft or in the shared library.
   const newCharacterButton = campaignId !== null && !editing && !keptSlot && (
     <CreateButton onClick={() => mayLeaveBuild(() => {

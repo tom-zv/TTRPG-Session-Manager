@@ -46,6 +46,22 @@ export const LiveHpActionControl: React.FC<LiveHpActionControlProps> = ({
     onHeal(parsedAmount);
   }, [disabled, onHeal, parsedAmount]);
 
+  const handleAmountKeyDown = useCallback((e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      e.currentTarget.blur();
+      return;
+    }
+    if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (parsedAmount === null || disabled) return;
+      if (e.shiftKey) onHeal(parsedAmount);
+      else onDamage(parsedAmount);
+    }
+  }, [disabled, onDamage, onHeal, parsedAmount]);
+
   return (
     <div className={styles.hpQuickActions} role="group" aria-label={`Quick HP actions for ${entityName}`}>
       <div className={styles.hpAmountWrapper}>
@@ -58,9 +74,10 @@ export const LiveHpActionControl: React.FC<LiveHpActionControlProps> = ({
           value={amountValue}
           onClick={(e) => e.stopPropagation()}
           onChange={(e) => setAmountValue(e.target.value)}
+          onKeyDown={handleAmountKeyDown}
           aria-label="HP amount"
           aria-invalid={parsedAmount === null || undefined}
-          title={parsedAmount === null ? "Enter a positive whole HP amount" : undefined}
+          title={parsedAmount === null ? "Enter a positive whole HP amount" : "HP amount — Enter to damage, Shift+Enter to heal"}
         />
         <span className={styles.hpAmountHint}>HP</span>
       </div>

@@ -3,6 +3,7 @@ import { FiAlertCircle, FiAlertTriangle, FiBookOpen, FiFolder, FiLifeBuoy, FiLoc
 import { Group, Panel, Separator } from "react-resizable-panels";
 import { useLocation } from "react-router-dom";
 import { useAuth } from "src/app/contexts/AuthContext.js";
+import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { Badge } from "src/components/Badge/Badge.js";
 import { Button } from "src/components/Button/Button.js";
 import { ConfirmDialog } from "src/components/ConfirmDialog/ConfirmDialog.js";
@@ -463,6 +464,130 @@ export const Notes: FC = () => {
     workspace.openNote(created.path, "replace-active", { onOpen: () => requestIntent({ kind: "edit", path: created.path }) });
   };
 
+  const cycleTab = (delta: 1 | -1) => {
+    if (pane.tabs.length < 2) return false;
+    const currentIndex = pane.tabs.findIndex(tab => tab.id === pane.activeTabId);
+    const nextIndex = currentIndex === -1
+      ? 0
+      : (currentIndex + delta + pane.tabs.length) % pane.tabs.length;
+    workspace.activateTab(pane.id, pane.tabs[nextIndex]!.id, true);
+  };
+
+  const canSplitRight = Boolean(selectedPath && panes.length < MAX_NOTE_PANES);
+  const canSwitchPane = panes.length > 1;
+  const activeTab = pane.tabs.find(tab => tab.id === pane.activeTabId);
+
+  useKeyboardShortcuts({
+    id: "notes-workspace",
+    title: "Notes",
+    priority: 10,
+    enabled: enabled && !askingLeave,
+    shortcuts: [
+      {
+        id: "notes-toggle-sidebar",
+        bindings: [{ key: "b" }],
+        label: "Toggle Vault sidebar",
+        section: "view",
+        action: () => { setSidebarCollapsed(value => !value); },
+      },
+      {
+        id: "notes-toggle-columns",
+        bindings: [{ key: "c" }],
+        label: "Toggle two-column reading",
+        section: "view",
+        action: () => { setTwoColumns(value => !value); },
+      },
+      {
+        id: "notes-new-tab",
+        bindings: [{ key: "t" }],
+        label: "New tab",
+        section: "view",
+        action: () => { workspace.openBlankTab(activePaneId); },
+      },
+      ...(pane.activeTabId !== null
+        ? [
+            {
+              id: "notes-close-tab",
+              bindings: [{ key: "x" }],
+              label: "Close active tab",
+              section: "view" as const,
+              action: () => {
+                if (pane.activeTabId) workspace.closeTab(activePaneId, pane.activeTabId);
+              },
+            },
+          ]
+        : []),
+      ...(pane.tabs.length > 1
+        ? [
+            {
+              id: "notes-prev-tab",
+              bindings: [{ key: "," }],
+              label: "Previous tab",
+              section: "view" as const,
+              action: () => cycleTab(-1),
+            },
+            {
+              id: "notes-next-tab",
+              bindings: [{ key: "." }],
+              label: "Next tab",
+              section: "view" as const,
+              action: () => cycleTab(1),
+            },
+          ]
+        : []),
+      ...(activeTab?.back.length
+        ? [
+            {
+              id: "notes-history-back",
+              bindings: [{ key: "ArrowLeft", shift: true }],
+              label: "Tab history back",
+              section: "view" as const,
+              action: () => { navigateNoteHistory(activePaneId, "back"); },
+            },
+          ]
+        : []),
+      ...(activeTab?.forward.length
+        ? [
+            {
+              id: "notes-history-forward",
+              bindings: [{ key: "ArrowRight", shift: true }],
+              label: "Tab history forward",
+              section: "view" as const,
+              action: () => { navigateNoteHistory(activePaneId, "forward"); },
+            },
+          ]
+        : []),
+      ...(canSplitRight
+        ? [
+            {
+              id: "notes-split-right",
+              bindings: [{ key: "s" }],
+              label: "Split pane right",
+              section: "view" as const,
+              action: () => {
+                if (selectedPath) workspace.splitWithNote(activePaneId, "right", selectedPath);
+              },
+            },
+          ]
+        : []),
+      ...(canSwitchPane
+        ? [
+            {
+              id: "notes-switch-pane",
+              bindings: [{ key: "p" }],
+              label: "Switch active pane",
+              section: "view" as const,
+              action: () => {
+                const index = panes.findIndex(item => item.id === activePaneId);
+                const next = panes[(index + 1) % panes.length];
+                if (next) workspace.activatePane(next.id);
+              },
+            },
+          ]
+        : []),
+    ],
+  });
+
   if (isLoading) {
     return (
       <div className={styles.centeredState}>
@@ -541,6 +666,7 @@ export const Notes: FC = () => {
           onSelectNote: next => selectNote(next, owner.id),
           intent: owner.id === activePaneId ? intent : null,
           onIntentDone: finishIntent,
+          isActivePane: owner.id === activePaneId,
         }}
         dirtyTabIds={dirtyTabIds}
         tabSessions={tabSessions}

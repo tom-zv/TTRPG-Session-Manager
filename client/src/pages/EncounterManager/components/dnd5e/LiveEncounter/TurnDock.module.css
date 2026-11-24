@@ -46,6 +46,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 0.45rem;
   padding: 0.6rem 1rem;
   border-radius: 10px;
   border: 1px solid color-mix(in srgb, var(--accent-primary) 48%, black 52%);

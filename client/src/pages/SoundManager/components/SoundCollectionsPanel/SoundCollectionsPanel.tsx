@@ -1,5 +1,7 @@
 import React, { useState } from "react";
+import { useLocation } from "react-router-dom";
 import { Panel, Group, Separator, usePanelRef } from "react-resizable-panels";
+import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { DropArea } from "src/components/DropTargetContext/DropTargetContext.js";
 import { DROP_ZONES } from "src/components/DropTargetContext/dropZones.js";
 import { useAmbienceAudio } from "../../services/AudioService/AudioContext.js";
@@ -21,8 +23,31 @@ const zoneClassName = `drop-target ${deckStyles.zone}`;
  * scene, which lives here.
  */
 const SoundCollectionsPanel: React.FC = () => {
+  const isActive = useLocation().pathname === "/sound-manager";
   const [isAmbienceCollapsed, setIsAmbienceCollapsed] = useState(false);
   const ambiencePanelRef = usePanelRef();
+
+  useKeyboardShortcuts({
+    id: "sound-manager-ambience",
+    title: "Sound Manager",
+    priority: 10,
+    enabled: isActive,
+    shortcuts: [
+      {
+        id: "sm-toggle-ambience",
+        bindings: [{ key: "a" }],
+        label: "Collapse / Expand ambience",
+        section: "view",
+        action: () => {
+          if (ambiencePanelRef.current?.isCollapsed()) {
+            ambiencePanelRef.current.expand();
+          } else {
+            ambiencePanelRef.current?.collapse();
+          }
+        },
+      },
+    ],
+  });
 
   const { playingCollectionId } = useAmbienceAudio();
   const { collections, isLoading, error, refetch } = useDeckCollections("ambience");

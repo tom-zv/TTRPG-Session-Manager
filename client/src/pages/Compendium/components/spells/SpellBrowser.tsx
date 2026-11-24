@@ -3,6 +3,7 @@ import { MdContentCopy, MdEdit, MdPets, MdPlaylistAdd } from "react-icons/md";
 import type { RenameResult } from "shared/domain/dnd5e/references.js";
 import type { Spell, SpellSummary, SpellWriteResult } from "shared/domain/dnd5e/spell.js";
 import { useCampaignList, useSelectedCampaign } from "src/app/contexts/CampaignSelectionContext.js";
+import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { useItemViewer } from "../../hooks/useItemViewer.js";
 import { reachesOtherCampaigns } from "../../api/query/itemCache.js";
 import { OFFICIAL_KEYS } from "../../api/query/keys.js";
@@ -175,10 +176,41 @@ export const SpellBrowser: React.FC<SpellBrowserProps> = ({ isActive, selectedId
     : undefined;
 
   const newSpellButton = isGm && (
-    <CreateButton onClick={() => onEdit({ target: "new", from: null })}>
+    <CreateButton onClick={() => onEdit({ target: "new", from: null })} title="New spell (n)" aria-keyshortcuts="n">
       New spell
     </CreateButton>
   );
+
+  useKeyboardShortcuts({
+    id: "compendium-spells-actions",
+    title: "Compendium",
+    priority: 11,
+    enabled: isActive && isGm && !editing,
+    shortcuts: [
+      {
+        id: "compendium-new-spell",
+        bindings: [{ key: "n" }],
+        label: "New spell",
+        section: "view",
+        action: () => {
+          onEdit({ target: "new", from: null });
+        },
+      },
+      ...(selectedId !== null
+        ? [
+            {
+              id: "compendium-edit-spell",
+              bindings: [{ key: "e" }],
+              label: "Edit selected spell",
+              section: "view" as const,
+              action: () => {
+                onEdit({ target: selectedId, from: null });
+              },
+            },
+          ]
+        : []),
+    ],
+  });
 
   // Loading, a failed read and an empty catalog show in the place of the rows, under the toolbar.
   const loading = isLoading || !hasBeenActive;

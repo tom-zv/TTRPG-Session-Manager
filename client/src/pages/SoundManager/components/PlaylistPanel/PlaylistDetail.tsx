@@ -1,8 +1,11 @@
 import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { useLocation } from "react-router-dom";
 import { PiCaretLeft, PiFolderOpenBold, PiMagnifyingGlass, PiMusicNotesPlus, PiX } from "react-icons/pi";
 
+import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { Button } from "src/components/Button/Button.js";
 import { EmptyState } from "src/components/EmptyState/EmptyState.js";
+import { KeyHint } from "src/components/KeyboardShortcuts/KeyHint.js";
 import { DROP_ZONES } from "src/components/DropTargetContext/dropZones.js";
 import { useGetCollectionById } from "../../api/collections/useCollectionQueries.js";
 import { usePlaylistAudio } from "../../services/AudioService/AudioContext.js";
@@ -49,7 +52,9 @@ export const PlaylistDetail: React.FC<PlaylistDetailProps> = ({
   const { openPlaylist, revealRequest } = usePlaylistPanel();
   const { currentPlaylistId } = usePlaylistAudio();
   const { isDrawerVisible, showItemDrawer } = useItemDrawer();
+  const isSoundManagerActive = useLocation().pathname === "/sound-manager";
   const listRef = useRef<HTMLDivElement>(null);
+  const filterInputRef = useRef<HTMLInputElement>(null);
   const addSounds = useAddSounds("playlist", playlist);
 
   const { data: detail, isLoading } = useGetCollectionById("playlist", playlist.id);
@@ -100,11 +105,48 @@ export const PlaylistDetail: React.FC<PlaylistDetailProps> = ({
   }, [backRef]);
 
   const handleFilterKeyDown = useCallback((event: React.KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === "Escape" && event.currentTarget.value) {
+    if (event.key === "Escape") {
       event.stopPropagation();
-      setFilter((current) => ({ ...current, text: "" }));
+      event.preventDefault();
+      if (event.currentTarget.value) {
+        setFilter((current) => ({ ...current, text: "" }));
+      } else {
+        event.currentTarget.blur();
+      }
     }
   }, []);
+
+  useKeyboardShortcuts({
+    id: "sound-manager-playlist-detail",
+    title: "Sound Manager",
+    priority: 15,
+    enabled: isSoundManagerActive,
+    shortcuts: [
+      ...(trackCount > 0
+        ? [
+            {
+              id: "sm-filter-tracks",
+              bindings: [{ key: "/" }, { key: "k", ctrlOrMeta: true, allowInInput: true }],
+              label: "Filter playlist tracks",
+              section: "view" as const,
+              action: () => {
+                filterInputRef.current?.focus();
+                filterInputRef.current?.select();
+              },
+            },
+          ]
+        : []),
+      {
+        id: "sm-back-to-playlists",
+        bindings: [{ key: "Escape" }],
+        label: "Back to playlists",
+        section: "view",
+        action: () => {
+          openPlaylist(null);
+        },
+      },
+    ],
+  });
 
   const heroStyle = { "--playlist-hue": playlistArtHue(playlist.id) } as React.CSSProperties;
   const isEmpty = !isLoading && trackCount === 0;
@@ -125,6 +167,8 @@ export const PlaylistDetail: React.FC<PlaylistDetailProps> = ({
             icon={<PiCaretLeft aria-hidden />}
             onClick={() => openPlaylist(null)}
             aria-label="Back to playlists"
+            aria-keyshortcuts="Escape"
+            title="Back to playlists (Esc)"
           >
             Playlists
           </Button>
@@ -153,6 +197,7 @@ export const PlaylistDetail: React.FC<PlaylistDetailProps> = ({
           <label className={styles.filter}>
             <PiMagnifyingGlass className={styles.filterIcon} aria-hidden />
             <input
+              ref={filterInputRef}
               type="search"
               className={styles.filterInput}
               placeholder="Filter tracks"
@@ -161,7 +206,7 @@ export const PlaylistDetail: React.FC<PlaylistDetailProps> = ({
               onChange={(event) => setFilterText(event.target.value)}
               onKeyDown={handleFilterKeyDown}
             />
-            {filterText && (
+            {filterText ? (
               <>
                 <span className={styles.filterCount} aria-live="polite">
                   {matchCount}/{trackCount}
@@ -176,6 +221,8 @@ export const PlaylistDetail: React.FC<PlaylistDetailProps> = ({
                   <PiX aria-hidden />
                 </button>
               </>
+            ) : (
+              <KeyHint keys={["/"]} variant="inline" />
             )}
           </label>
           <AddSoundsButton addSounds={addSounds} />

@@ -5,6 +5,7 @@ import type { CompendiumPlacement } from "shared/domain/compendiumScope.js";
 import { HOMEBREW_ITEM_SOURCE, type Item, type ItemDetails, type ItemSummary, type ItemWriteResult } from "shared/domain/dnd5e/item.js";
 import type { RenameResult } from "shared/domain/dnd5e/references.js";
 import { useCampaignList, useSelectedCampaign } from "src/app/contexts/CampaignSelectionContext.js";
+import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { reachesOtherCampaigns, type ItemMutationScope } from "../../api/query/itemCache.js";
 import { ITEM_KEYS, type ItemViewer } from "../../api/query/itemKeys.js";
 import { OFFICIAL_KEYS } from "../../api/query/keys.js";
@@ -308,10 +309,41 @@ const ItemCatalog: React.FC<ItemCatalogProps> = ({
 
   const closeOverlay = () => setOverlay(null);
   const newItemButton = isGm && (
-    <CreateButton onClick={() => draft.onEdit({ target: "new", from: null })}>
+    <CreateButton onClick={() => draft.onEdit({ target: "new", from: null })} title="New item (n)" aria-keyshortcuts="n">
       New item
     </CreateButton>
   );
+
+  useKeyboardShortcuts({
+    id: "compendium-items-actions",
+    title: "Compendium",
+    priority: 11,
+    enabled: isActive && isGm && !editing,
+    shortcuts: [
+      {
+        id: "compendium-new-item",
+        bindings: [{ key: "n" }],
+        label: "New item",
+        section: "view",
+        action: () => {
+          draft.onEdit({ target: "new", from: null });
+        },
+      },
+      ...(selectedId !== null
+        ? [
+            {
+              id: "compendium-edit-item",
+              bindings: [{ key: "e" }],
+              label: "Edit selected item",
+              section: "view" as const,
+              action: () => {
+                draft.onEdit({ target: selectedId, from: null });
+              },
+            },
+          ]
+        : []),
+    ],
+  });
   const visibilityNotice = (item: Item) => (visibility.error && visibility.variables?.id === item.id
     && visibility.variables.scope.viewer.campaignId === viewer.campaignId
     ? <p className={browserStyles.statusError} role="alert">{visibility.error.message}</p>

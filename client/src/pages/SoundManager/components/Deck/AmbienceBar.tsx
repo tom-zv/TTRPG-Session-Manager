@@ -134,7 +134,8 @@ export const AmbienceBar: React.FC<AmbienceBarProps> = ({ collections, selected,
         className={deckStyles.iconButton}
         aria-label="Expand ambience"
         aria-expanded="false"
-        title="Expand ambience"
+        aria-keyshortcuts="a"
+        title="Expand ambience (a)"
         onClick={onExpand}
       >
         <PiCaretUpBold aria-hidden="true" />
