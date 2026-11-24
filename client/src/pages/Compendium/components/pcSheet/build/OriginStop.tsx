@@ -1,7 +1,7 @@
 import { useContext, useEffect, useId, useMemo, useState } from "react";
 import type { PcCatalogChoice } from "shared/DTO/pcCatalog/types.js";
-import type { PcBuild, PcBuildSave, PcFeature, PcFeatureId, PcCustomNote, PcOrigin, PcSheet } from "shared/DTO/pcSheets/types.js";
-import { applyPcBackgroundCustom, PC_KIND_CATEGORY, pcBackgroundGrantCounts, pcReplacedByCustom } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import type { PcBuild, PcBuildOrigin, PcBuildSave, PcFeature, PcFeatureId, PcCustomNote, PcOrigin, PcSheet } from "shared/DTO/pcSheets/types.js";
+import { applyPcBackgroundCustom, PC_KIND_CATEGORY, pcBackgroundGrantCounts, pcBuildOrigin, pcReplacedByCustom } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
@@ -39,8 +39,8 @@ type Decision = "background" | "species" | "languages" | "scores";
 
 /** The Origin stop's answers while it is open. Only an unanswered decision takes one here. */
 type OriginState = {
-  background?: PcOrigin;
-  species?: PcOrigin;
+  background?: PcBuildOrigin;
+  species?: PcBuildOrigin;
   lineage?: string;
   /** The species' size when it offers more than one. */
   size?: Size;
@@ -142,13 +142,15 @@ export function OriginStop({ blocked, open = [], answered = [], onPendingChange,
   ])]);
   const backgroundOption = background?.catalogId === undefined ? undefined : details.options.get(background.catalogId);
   // A species whose lineage is one of its choices (the 2024 Elf, Gnome, Tiefling) asks it once, as that choice's row: the
-  // lineage picked there is the build's lineage, and its own choices follow it (P5-U5).
+  // lineage picked there is held as its feature, and its own choices follow it (P5-U5). Any other species names its
+  // lineage here, from the Compendium's lineages for it or typed (N18).
   const lineageChoice = (species?.catalogId === undefined ? undefined : details.options.get(species.catalogId))?.choices.find(choice => choice.kind === "lineage");
-  const lineagePick = lineageChoice && species?.catalogId !== undefined
-    ? state.answers.choices[String(species.catalogId)]?.[lineageChoice.key]?.picks[0]?.label : undefined;
-  // A held species whose lineage was named before its choice was answered takes the name of the lineage picked here.
-  const newLineage = !species ? undefined : lineageChoice ? (lineagePick !== previous.lineage ? lineagePick : undefined)
-    : previous.lineage ? undefined : state.lineage;
+  // Without the species' details (a player's hidden species, its link dropped), the lineage its choice gave is the
+  // feature the build holds from it: that species asks no lineage here either.
+  const heldLineage = species !== undefined && species.catalogId === undefined
+    ? previous.features.find(feature => feature.category === "species" && feature.from?.ref === "species") : undefined;
+  const lineageAsChoice = lineageChoice !== undefined || heldLineage !== undefined;
+  const newLineage = !species || lineageAsChoice || previous.lineage ? undefined : state.lineage;
   const current = sheet.entity.abilityScores;
   const stored = previous.originScores;
   // Without stored origin scores, the base is worked out from the applied increases: it waits for their details.
@@ -183,8 +185,10 @@ export function OriginStop({ blocked, open = [], answered = [], onPendingChange,
   const customChanged = background !== undefined && !sameJson(background.custom, custom);
   const backgroundOut = background && (customChanged || newBackground) ? withCustomParts(background, custom) : undefined;
 
+  // A lineage is held once: a species whose choice asks it holds the feature picked there, never a name beside it (10cut-R1).
+  const { lineage: _named, ...withoutNamed } = previous;
   const next: PcBuild = {
-    ...previous,
+    ...(lineageAsChoice ? withoutNamed : previous),
     ...(backgroundOut ? { background: backgroundOut } : {}),
     ...(newSpecies ? { species: newSpecies } : {}),
     ...(newLineage ? { lineage: newLineage } : {}),
@@ -380,13 +384,8 @@ export function OriginStop({ blocked, open = [], answered = [], onPendingChange,
       const outside = decision ? state.outside?.[decision] : undefined;
       const earlierText = origin && node.depth === 0 ? typedEarlier(origin, choice) : [];
       const increasesWait = isAbilityChoice(choice) && !increasesMeant && newOrigins.includes(node.option.id);
-      // A held species' lineage named before its choice was answered is said on that row, which stays open until
-      // the choice is answered from its list (P5c-R1).
-      const namedEarlier = row.state === "open" && node.depth === 0 && choice.key === lineageChoice?.key && node.option.id === previous.species?.catalogId
-        ? previous.lineage : undefined;
       const note = earlierText.length > 0 ? `Typed earlier: ${earlierText.join(", ")}`
-        : namedEarlier ? `Named earlier: ${namedEarlier}`
-          : increasesWait ? "Set the scores under Ability scores so these are added." : row.note;
+        : increasesWait ? "Set the scores under Ability scores so these are added." : row.note;
       const without = <T,>(record: Record<string, T> | undefined) => Object.fromEntries(Object.entries(record ?? {}).filter(([key]) => key !== decision));
       return {
         ...row,
@@ -483,7 +482,7 @@ export function OriginStop({ blocked, open = [], answered = [], onPendingChange,
     catalog && <Button size="sm" variant="secondary" onClick={() => openPicker(kind)}>{label}</Button>;
   const stateOf = (answered: boolean): DecisionState => answered ? "done" : "open";
 
-  const lineageShown = lineageChoice ? undefined : previous.lineage || newLineage;
+  const lineageShown = lineageChoice ? undefined : heldLineage ? heldLineage.name : previous.lineage || newLineage;
   // Lineage is asked only of a species the Compendium has lineages for (N18); a typed species may name one.
   const lineages = catalog?.useSearch({ kind: "lineage", parentId: species?.catalogId, limit: 1 }, { enabled: species?.catalogId !== undefined && !previous.lineage && !lineageChoice });
   const hasLineages = (lineages?.data?.total ?? 0) > 0;
@@ -506,8 +505,8 @@ export function OriginStop({ blocked, open = [], answered = [], onPendingChange,
       filter={picker === "lineage" ? { kind: "lineage", parentId: species?.catalogId } : { kind: picker ?? "background" }}
       onClose={closePicker}
       onPick={option => {
-        if (picker === "background") update({ background: catalogOrigin(option), custom: undefined });
-        else if (picker === "species") update({ species: catalogOrigin(option), lineage: undefined, size: undefined });
+        if (picker === "background") update({ background: pcBuildOrigin(option), custom: undefined });
+        else if (picker === "species") update({ species: pcBuildOrigin(option), lineage: undefined, size: undefined });
         else update({ lineage: option.name });
         closePicker();
       }}
@@ -582,7 +581,7 @@ export function OriginStop({ blocked, open = [], answered = [], onPendingChange,
   };
 
   const customizable = background !== undefined && !typedBackground && partsOf(backgroundOption).length > 0;
-  const lineageGroup = species !== undefined && !lineageChoice && Boolean(previous.lineage || newLineage || species.catalogId === undefined || hasLineages);
+  const lineageGroup = species !== undefined && !lineageAsChoice && Boolean(previous.lineage || newLineage || species.catalogId === undefined || hasLineages);
   const decisions: StopDecision[] = [{
     key: "background",
     label: "Background",

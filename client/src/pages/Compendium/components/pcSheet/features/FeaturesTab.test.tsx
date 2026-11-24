@@ -206,7 +206,7 @@ describe("Acquired reader", () => {
     const background = feature("Acolyte", "background", 72);
     const metamagic = feature("Metamagic Adept", "feat", 78);
     metamagic.choices = [{ key: "options", selections: [{ key: "pick-1", label: "Subtle Spell", catalogId: 77 }] }];
-    const build = { ...nerisVoss.build, species: human.source, background: background.source, features: [
+    const build = { ...nerisVoss.build, species: { ...human.source, catalogId: 71, choices: [] }, background: { ...background.source, catalogId: 72, choices: [] }, features: [
       human, background, metamagic, feature("Magic Initiate", "feat", 74), feature("Witch Sight", "class", 75), feature("Ashen Eyes", "other", 76),
     ] };
     renderFeatures({}, { ...reprojectSheet(nerisVoss, { build }), featureCatalog: {
@@ -713,7 +713,7 @@ describe("Adding a feature", () => {
     const stonebound = atLevel2({ ...runeguard, id: RUNE_IDS.stonebound, name: "Stonebound", metadata: {}, references: [] });
     const STONEBOUND = "stonebound" as PcClassId;
     const twoClasses = reprojectSheet(runeguardTamsin, { build: { ...runeguardTamsin.build, classes: [
-      ...runeguardTamsin.build.classes, { id: STONEBOUND, origin: { name: "Stonebound", book: "IRONVALE", catalogId: RUNE_IDS.stonebound, catalogRevision: 1 }, level: 2, hitDie: 12 },
+      ...runeguardTamsin.build.classes, { id: STONEBOUND, origin: { name: "Stonebound", book: "IRONVALE", catalogId: RUNE_IDS.stonebound, catalogRevision: 1, choices: [] }, level: 2, hitDie: 12 },
     ] } });
 
     async function addImprovement(follows: string) {
@@ -889,7 +889,7 @@ describe("Compendium drift (design §2 step 8)", () => {
     const user = userEvent.setup();
     const ref = `class:${NERIS_IDS.wizard}` as const;
     const linked = reprojectSheet(nerisVoss, { build: { ...nerisVoss.build, classes: nerisVoss.build.classes.map(entry => entry.id === NERIS_IDS.wizard
-      ? { ...entry, origin: { name: "Wizard", book: "XPHB", catalogId: CATALOG_IDS.wizard } } : entry) } });
+      ? { ...entry, origin: { name: "Wizard", book: "XPHB", catalogId: CATALOG_IDS.wizard, choices: [] } } : entry) } });
     const sheet = { ...linked, catalogStates: { [ref]: "changed" as const } };
     let refuse = true;
     const { recorder } = renderSheet(

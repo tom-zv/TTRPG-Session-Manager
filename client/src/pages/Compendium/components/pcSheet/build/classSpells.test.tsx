@@ -8,7 +8,7 @@ import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.
 import { PcCatalogAdapterContext } from "../catalogAdapter.js";
 import { runeguardCatalog, runeguardTamsin } from "../testSupport/acquireFixtures.js";
 import { createFakeCatalog, spellSummary } from "../testSupport/catalogFixtures.js";
-import { legacyPc, reprojectSheet, withGrantedLevel } from "../testSupport/fixtures.js";
+import { newPc, reprojectSheet, withGrantedLevel } from "../testSupport/fixtures.js";
 import { renderSheet, type RenderSheetOptions } from "../testSupport/renderSheet.js";
 import { BuildChip } from "./BuildChip.js";
 import { BuildView } from "./BuildView.js";
@@ -57,7 +57,7 @@ function renderBuild(sheet: PcSheet, options: Partial<RenderSheetOptions> = {}, 
 type User = ReturnType<typeof userEvent.setup>;
 
 /** Old Bram without a class. */
-const classless = () => reprojectSheet(legacyPc, { entity: { ...legacyPc.entity, templateId: ++nextId, hp: 10 } });
+const classless = () => reprojectSheet(newPc, { entity: { ...newPc.entity, templateId: ++nextId, hp: 10 } });
 
 const songId = "songweaver" as PcClassId;
 const sourceId = "songweaver-spells" as PcSpellSourceId;
@@ -66,14 +66,14 @@ const spell = (id: number, name: string, level: number, availability: PcSpell["a
 
 /** A Songweaver 1 with level 2 granted: two cantrips, and three of its four prepared spells, all prepared. */
 function songweaverOne(): PcSheet {
-  const origin = { name: "Songweaver", book: "IRONVALE", catalogId: SONG, catalogRevision: 1 };
-  const base = reprojectSheet(legacyPc, {
-    entity: { ...legacyPc.entity, templateId: ++nextId },
+  const origin = { name: "Songweaver", book: "IRONVALE", catalogId: SONG, catalogRevision: 1, choices: [] };
+  const base = reprojectSheet(newPc, {
+    entity: { ...newPc.entity, templateId: ++nextId },
     build: {
-      ...legacyPc.build,
+      ...newPc.build,
       classes: [{ id: songId, origin, level: 1, hitDie: 8, rules: { spellcasting: songCasting } }],
       startingClassId: songId,
-      levels: [{ level: 1, classId: songId, hp: { method: "max", value: 8 } }],
+      levels: [{ level: 1, classId: songId, hp: { method: "max", value: 8 }, spells: [] }],
       spellSources: [{
         id: sourceId, origin, classId: songId,
         spells: [spell(701, "Vicious Mockery", 0, "learned"), spell(702, "Minor Illusion", 0, "learned"),

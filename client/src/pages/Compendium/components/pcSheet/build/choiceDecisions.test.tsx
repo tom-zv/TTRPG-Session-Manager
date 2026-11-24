@@ -26,7 +26,7 @@ beforeEach(() => {
 const before: PcBuild = { ...emptyCaster.build, classes: [], startingClassId: undefined };
 const after: PcBuild = {
   ...before, startingClassId: RUNE_IDS.classId,
-  classes: [{ id: RUNE_IDS.classId, origin: { name: "Runeguard", book: "IRONVALE", catalogId: RUNE_IDS.runeguard }, level: 1, hitDie: 12 }],
+  classes: [{ id: RUNE_IDS.classId, origin: { name: "Runeguard", book: "IRONVALE", catalogId: RUNE_IDS.runeguard, choices: [] }, level: 1, hitDie: 12 }],
 };
 
 const choices: PcCatalogChoice[] = [

@@ -464,15 +464,15 @@ describe("Ability Score Improvement as one option per source", () => {
       category: "class", level, choices: [], paragraphs: ["Old text."],
     });
     const entityId = await character("Vex", [
-      { id: FIGHTER, origin: { name: "Fighter", catalogId: fighter.id }, level: 6, hitDie: 10 },
-      { id: WARLOCK, origin: { name: "Warlock", catalogId: warlock.id }, level: 4, hitDie: 8 },
+      { id: FIGHTER, origin: { name: "Fighter", catalogId: fighter.id, choices: [] }, level: 6, hitDie: 10 },
+      { id: WARLOCK, origin: { name: "Warlock", catalogId: warlock.id, choices: [] }, level: 4, hitDie: 8 },
     ], [
       { ...feature("f-surge", surge.id, 2), name: "Action Surge", source: { name: "Action Surge", catalogId: surge.id, catalogRevision: 1 } },
       feature("f-4", fighter4, 4), feature("w-4", warlock4, 4),
     ]);
-    const hexknightId = await character("Ash", [{ id: "hex" as PcClassId, origin: { name: "Hexknight", catalogId: hexknight }, level: 4, hitDie: 10 }],
+    const hexknightId = await character("Ash", [{ id: "hex" as PcClassId, origin: { name: "Hexknight", catalogId: hexknight, choices: [] }, level: 4, hitDie: 10 }],
       [feature("h-4", warlock4, 4)]);
-    const twiceId = await character("Duo", ["c-a", "c-b"].map(id => ({ id: id as PcClassId, origin: { name: "Fighter", catalogId: fighter.id }, level: 4, hitDie: 10 })),
+    const twiceId = await character("Duo", ["c-a", "c-b"].map(id => ({ id: id as PcClassId, origin: { name: "Fighter", catalogId: fighter.id, choices: [] }, level: 4, hitDie: 10 })),
       [feature("d-4", fighter4, 4)]);
     return { fighter, warlock, hexknight, fighter4, fighter6, warlock4, surge, entityId, hexknightId, twiceId, feature };
   }

@@ -5,7 +5,7 @@ import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type {
   PcAbility, PcBuild, PcBuildSave, PcCalculatedModifier, PcClass, PcClassId, PcModifierInput, PcCustomNote, PcOrigin, PcPoolView, PcRank, PcSheet, PcSkill,
 } from "shared/DTO/pcSheets/types.js";
-import { detachRemovedClasses, withoutLostPoolLinks } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { detachRemovedClasses, pcBuildOrigin, withoutLostPoolLinks } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { PC_HIT_DICE } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { calculatePcSheet, PC_LIMITS, PC_SKILL_ABILITIES, validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
@@ -29,7 +29,7 @@ import { AcquirePlanList } from "../features/AcquirePlanList.js";
 import { useAcquirePreview } from "../features/useAcquirePreview.js";
 import type { PcOptionFilter } from "../features/OptionLibrary.js";
 import { PcOptionPicker } from "../features/PcOptionPicker.js";
-import { catalogOrigin, newLocalId, sameJson } from "../features/buildChanges.js";
+import { newLocalId, sameJson } from "../features/buildChanges.js";
 import { ClassRulesFields } from "./ClassRulesFields.js";
 import { MicroBadge } from "../ui/MicroBadge.js";
 import { SheetSection } from "../ui/SheetPrimitives.js";
@@ -1205,7 +1205,7 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
                           onPick={anchor => openPicker(anchor, {
                             label: `Choose ${entry.origin.name} subclass`,
                             filter: { kind: "subclass", parentId: entry.origin.catalogId },
-                            onPick: option => editClass(entry.id, { subclass: catalogOrigin(option) }),
+                            onPick: option => editClass(entry.id, { subclass: pcBuildOrigin(option) }),
                             onCustom: name => editClass(entry.id, { subclass: { name } }),
                           })}
                           onClear={() => editClass(entry.id, { subclass: undefined })}
@@ -1274,7 +1274,7 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
               onClick={event => openPicker(event.currentTarget, {
                 label: "Add class",
                 filter: { kind: "class" },
-                onPick: option => addClass({ origin: catalogOrigin(option), hitDie: option.metadata.hitDie?.faces }),
+                onPick: option => addClass({ origin: pcBuildOrigin(option), hitDie: option.metadata.hitDie?.faces }),
                 onCustom: name => addClass({ origin: { name }, rules: {} }),
               })}
             >

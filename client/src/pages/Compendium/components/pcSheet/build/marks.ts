@@ -1,4 +1,4 @@
-import type { PcBuild, PcCatalogState, PcClassId, PcFeature, PcFeatureId, PcCustomNote, PcOrigin, PcOriginCustom, PcOriginRef } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcBuildOrigin, PcCatalogState, PcClassId, PcFeature, PcFeatureId, PcCustomNote, PcOrigin, PcOriginCustom, PcOriginRef } from "shared/DTO/pcSheets/types.js";
 import { pcTotalLevel, recordedHitPoints } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { removeFeature } from "../features/buildChanges.js";
@@ -51,7 +51,7 @@ export function withoutCustomPart(custom: PcOriginCustom | undefined, part: Back
 }
 
 /** The background with these custom parts, none leaving the key out. */
-export function withCustomParts(origin: PcOrigin, custom: PcOriginCustom | undefined): PcOrigin {
+export function withCustomParts(origin: PcBuildOrigin, custom: PcOriginCustom | undefined): PcBuildOrigin {
   const next = { ...origin };
   delete next.custom;
   return custom ? { ...next, custom } : next;

@@ -7,7 +7,7 @@ const base = runeguardTamsin.build;
 const classId = base.classes[0].id;
 const recorded = (patch: Partial<PcBuild> = {}): PcBuild => ({
   ...base,
-  levels: [1, 2, 3].map(level => ({ level, classId, hp: { method: "average" as const, value: 6 } })),
+  levels: [1, 2, 3].map(level => ({ level, classId, hp: { method: "average" as const, value: 6 }, spells: [] })),
   ...patch,
 });
 const classLevels = { "level:1": 1, "level:2": 2, "level:3": 3 } as const;
@@ -50,7 +50,7 @@ describe("what is a mark", () => {
   test("typed hit points derive only when every level has recorded hit points", () => {
     const note = { decision: "hp", kind: "typedValue" as const, label: "Maximum HP typed" };
     expect(marks(recorded({ customNotes: [note] }))[0].back).toEqual({ kind: "derive", total: 21 });
-    const missing = recorded({ customNotes: [note], levels: [{ level: 1, classId }, { level: 2, classId }, { level: 3, classId }] });
+    const missing = recorded({ customNotes: [note], levels: [{ level: 1, classId, spells: [] }, { level: 2, classId, spells: [] }, { level: 3, classId, spells: [] }] });
     expect(marks(missing)[0].back).toEqual({ kind: "rewalk" });
   });
 

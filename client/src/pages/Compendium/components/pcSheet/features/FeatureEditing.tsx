@@ -48,7 +48,7 @@ function RemoveSection({ feature, onRemoved }: { feature: PcFeature; onRemoved: 
 
 /** A feature's choices as Features offers them: an Expertise choice lists the skills the character is proficient in, as at a stop (N2), and what it holds already (F3-R2). */
 function eligibleChoices(definitions: readonly PcCatalogChoice[], build: PcBuild, feature: PcFeature): PcCatalogChoice[] {
-  const eligible = pcExpertiseSkills(build, feature.id);
+  const eligible = pcExpertiseSkills(build, `feature:${feature.id}`);
   return definitions.map(definition => definition.kind !== "expertise" ? definition : {
     ...definition,
     values: definition.values.filter(value => eligible.has(value.value as PcSkill)

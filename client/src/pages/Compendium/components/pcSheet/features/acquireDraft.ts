@@ -25,15 +25,10 @@ export type AcquireItem = {
   /** The saved build already has this feature's answers. */
   answered?: boolean;
   /**
-   * Picks a held class's, species' or background's half-answered choice holds, by choice key: its stored answer, or for a
-   * legacy origin what the origin matching reads back from the build. The chooser starts from them.
+   * Picks a held class's, species' or background's half-answered choice holds, by choice key: its stored answer. The
+   * chooser starts from them.
    */
   partial?: Readonly<Record<string, Pick[]>>;
-  /**
-   * A legacy class's, species' or background's answers as the origin matching reads them (10-r7): sent with the first
-   * answer given to it, so the server stores them all and the origin is never read back by inference again.
-   */
-  attributed?: readonly PcFeatureChoice[];
 };
 
 /** Everything the user decided in a preview. It survives a conflict: the preview is worked out again around it. */
@@ -215,10 +210,11 @@ export function previewAcquire(
     // An Expertise choice offers the skills the character is proficient in, with those this plan gives (N2): only
     // a proficiency line that is ticked, as the server raises a skill only when its proficiency is sent (F3-R1).
     // An unticked one leaves the pick in place, an error until it is ticked again or the pick changes.
-    const eligible = pcExpertiseSkills(build, feature?.id);
-    for (const { line, state, ticked } of lines) if (line.apply?.kind === "skill" && !line.apply.rank && state === "add" && ticked) eligible.add(line.apply.skill);
+    const givenHere = lines.flatMap(({ line, state, ticked }) => line.apply?.kind === "skill" && !line.apply.rank && state === "add" && ticked ? [line.apply.skill] : []);
     const offered = asked.map(choice => {
       if (choice.kind !== "expertise") return choice;
+      const eligible = pcExpertiseSkills(build, owner, choice.key);
+      givenHere.forEach(skill => eligible.add(skill));
       const picked = given.find(answer => answer.key === choice.key)?.selections ?? [];
       const ineligible = picked.filter(pick => !eligible.has(pick.key as PcSkill));
       const unticked = ineligible.filter(pick => lines.some(view => view.line.apply?.kind === "skill" && !view.line.apply.rank && view.line.apply.skill === pick.key));
@@ -237,9 +233,7 @@ export function previewAcquire(
 
     for (const group of batches(lines.filter(view => view.state === "add" && view.ticked).map(view => view.line))) {
       const own = isPcOriginKind(option.kind) ? given.filter(choice => !manualKeys.has(choice.key)) : given;
-      // A legacy origin answered here sends the answers read back for its other choices too, so they are all stored.
-      const sendable = own.length > 0 && item.attributed ? answersMerged([...item.attributed], own) : own;
-      const sent = item.answered || sendable.length === 0 ? undefined : sendable;
+      const sent = item.answered || own.length === 0 ? undefined : own;
       if (group.length === 0 && !sent) continue;
       requestNodes.push(id);
       requests.push({
@@ -292,7 +286,7 @@ export function withTypedAnswers(build: PcBuild, preview: AcquirePreview): PcBui
     });
     if (marks.length === 0) continue;
     const { kind, id } = parsePcOriginRef(ref);
-    const update = (origin: PcOrigin): PcOrigin => ({
+    const update = <T extends PcOrigin>(origin: T): T => ({
       ...origin,
       applied: [...(origin.applied ?? []).filter(mark => !marks.some(entry => mark.startsWith(`choice.${entry.key}.`))), ...marks.map(entry => entry.mark)],
     });

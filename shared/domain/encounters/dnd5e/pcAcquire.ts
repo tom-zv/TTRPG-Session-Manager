@@ -2,7 +2,7 @@ import type {
   PcCatalogChoice, PcCatalogKind, PcCatalogOptionDetail, PcCatalogProficiency, PcCatalogResource, PcCatalogSpellcasting,
 } from "shared/DTO/pcCatalog/types.js";
 import type {
-  PcAbility, PcAcquireEntity, PcAcquireLine, PcAcquirePlan, PcBuild, PcBuildPatch, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureChoiceSelection,
+  PcAbility, PcAcquireEntity, PcAcquireLine, PcAcquirePlan, PcBuild, PcBuildOrigin, PcBuildPatch, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureChoiceSelection,
   PcFeatureId, PcManualPoolId, PcOrigin, PcOriginCustom, PcOriginRef, PcPoolDefinition, PcSkill, PcSpell, PcSpellId, PcSpellSource, PcSpellSourceId,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
@@ -25,6 +25,16 @@ export const pcCatalogOrigin = (option: PcCatalogOptionDetail): PcOrigin => ({
   name: option.name, book: option.source, ...(option.page !== undefined ? { page: option.page } : {}), catalogId: option.id,
   ...(option.revision !== undefined ? { catalogRevision: option.revision } : {}),
 });
+
+/** A class, subclass, species or background newly linked to an option: it has answered none of its choices yet. */
+export const pcBuildOrigin = (option: PcCatalogOptionDetail): PcBuildOrigin => ({ ...pcCatalogOrigin(option), catalogId: option.id, choices: [] });
+
+/** An origin placed on the build in place of another: linked, it starts with no answers; typed, it has none. */
+export function pcNewBuildOrigin(origin: PcOrigin): PcBuildOrigin {
+  const { catalogId, ...rest } = origin;
+  delete rest.choices;
+  return catalogId === undefined ? rest : { ...rest, catalogId, choices: [] };
+}
 
 export const pcCatalogParagraphs = (option: PcCatalogOptionDetail): string[] =>
   option.sections.map(section => section.title ? `${section.title}. ${section.text}` : section.text);
@@ -59,7 +69,7 @@ export function parsePcOriginRef(ref: string): { kind: string; id: string } {
   return at < 0 ? { kind: ref, id: "" } : { kind: ref.slice(0, at), id: ref.slice(at + 1) };
 }
 
-function updateOwnerOrigin(build: PcBuild, ref: PcOriginRef, update: (origin: PcOrigin) => PcOrigin): PcBuild {
+function updateOwnerOrigin(build: PcBuild, ref: PcOriginRef, update: <T extends PcOrigin>(origin: T) => T): PcBuild {
   const { kind, id } = parsePcOriginRef(ref);
   switch (kind) {
     case "class": return { ...build, classes: replaceWhere(build.classes, entry => entry.id === id, entry => ({ ...entry, origin: update(entry.origin) })) };
@@ -306,15 +316,19 @@ export const isPcToolChoice = (choice: PcCatalogChoice) => (choice.kind === "pro
 const skillOf = (value: string) => (Object.keys(PC_SKILL_ABILITIES) as PcSkill[]).find(key => same(key, value));
 
 /**
- * The skills a choice of Expertise may raise (N2): those the character is proficient in, and those at
- * Expertise that no other feature's answer gave it (set by hand, as on a character built before the choice
- * existed), so a held Expertise can be named as the answer. `ownFeature` is the feature that asks: its own
- * answers are offered again.
+ * The skills a choice of Expertise may raise (N2): those the character is proficient in, and those at Expertise that no
+ * other answer gave it, a feature's or a class's, subclass's, species' or background's stored one (set by hand, as on a
+ * character built before the choice existed), so a held Expertise can be named as the answer. `asker` is who asks: a
+ * feature's own answers are offered again, and an origin's answer to the same choice (`choiceKey`).
  */
-export function pcExpertiseSkills(build: PcBuild, ownFeature?: PcFeatureId): Set<PcSkill> {
-  const claimed = new Set(build.features.filter(feature => feature.id !== ownFeature)
-    .flatMap(feature => feature.choices.filter(choice => choice.rank === "expertise"))
-    .flatMap(choice => choice.selections.flatMap(selection => skillOf(selection.key) ?? [])));
+export function pcExpertiseSkills(build: PcBuild, asker?: PcOriginRef, choiceKey?: string): Set<PcSkill> {
+  const answers = [
+    ...build.features.flatMap(feature => feature.choices.map(choice => ({ ref: `feature:${feature.id}` as const, choice }))),
+    ...pcBuildOrigins(build).flatMap(({ ref, origin }) => isPcBuildOriginRef(ref) ? (origin.choices ?? []).map(choice => ({ ref, choice })) : []),
+  ];
+  const own = (ref: PcOriginRef, key: string) => ref === asker && (ref.startsWith("feature:") || key === choiceKey);
+  const claimed = new Set(answers.filter(({ ref, choice }) => choice.rank === "expertise" && !own(ref, choice.key))
+    .flatMap(({ choice }) => choice.selections.flatMap(selection => skillOf(selection.key) ?? [])));
   return new Set((Object.keys(PC_SKILL_ABILITIES) as PcSkill[]).filter(skill => {
     const rank = build.skills[skill]?.rank;
     return rank === "proficient" || (rank === "expertise" && !claimed.has(skill));
@@ -551,7 +565,7 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
         kind = "skill";
         // A skill this plan gives before the choice counts as held (a feat's own skill pick). A pick the
         // character is not proficient in adds nothing and leaves the choice open.
-        const eligible = pcExpertiseSkills(build, held?.id);
+        const eligible = pcExpertiseSkills(build, owner, choice.key);
         for (const line of lines.values()) if (line.apply?.kind === "skill" && !line.apply.rank) eligible.add(line.apply.skill);
         picks = picks.filter(pick => {
           const skill = skillOf(pick.key);
@@ -650,8 +664,9 @@ export function applyAcquireLines(
     const id = data.newId("source") as PcSpellSourceId;
     const ability = withClass ? undefined : castingAbility(option, selections);
     const featureId = withClass ? undefined : ownerFeature(build, owner)?.id;
-    // A class feature's spells go to the class's source, which is named after the class.
-    const origin = withClass && !isPcOriginKind(option.kind) ? { ...entry.origin, applied: undefined } : pcCatalogOrigin(option);
+    // A class feature's spells go to the class's source, which is named after the class. The class's marks and answers
+    // stay on the class alone: a copy here would be read past the class's redaction (10cut-A2).
+    const origin = withClass && !isPcOriginKind(option.kind) ? { ...entry.origin, applied: undefined, choices: undefined } : pcCatalogOrigin(option);
     build = { ...build, spellSources: [...build.spellSources, {
       id, origin, ...(withClass ? { classId } : {}), ...(featureId ? { featureId } : {}), ...(ability ? { ability } : {}), spells: [],
     }] };
@@ -769,8 +784,12 @@ export function applyAcquireLines(
 // ─── Refreshing an origin ─────────────────────────────────────────────────────
 
 /** An origin at its option's current version. What the build keeps beside the link stays: the applied marks, a background's custom parts, whose effects the build still holds, and the stored answers. */
-const refreshedOrigin = (option: PcCatalogOptionDetail, { applied, custom, choices }: PcOrigin): PcOrigin =>
-  ({ ...pcCatalogOrigin(option), ...(applied ? { applied } : {}), ...(custom ? { custom } : {}), ...(choices ? { choices } : {}) });
+const refreshedOrigin = (option: PcCatalogOptionDetail, { applied, custom }: PcOrigin): PcOrigin =>
+  ({ ...pcCatalogOrigin(option), ...(applied ? { applied } : {}), ...(custom ? { custom } : {}) });
+
+/** A held class, subclass, species or background at its option's current version, with its stored answers. */
+const refreshedBuildOrigin = (option: PcCatalogOptionDetail, origin: PcBuildOrigin): PcBuildOrigin =>
+  ({ ...refreshedOrigin(option, origin), catalogId: option.id, choices: origin.catalogId === undefined ? [] : origin.choices });
 
 /** The player's own text stays in `paragraphs`, beside the new acquired text. */
 function refreshedFeature(feature: PcFeature, option: PcCatalogOptionDetail, choices: PcFeatureChoice[]): PcFeature {
@@ -819,19 +838,21 @@ export function refreshPcOrigin(build: PcBuild, ref: PcOriginRef, option: PcCata
   switch (kind) {
     case "class":
       return withClasses(replaceWhere(build.classes, entry => entry.id === id, entry => {
-        const refreshed = { ...entry, origin: refreshedOrigin(option, entry.origin), hitDie: metadata.hitDie?.faces ?? entry.hitDie };
+        const refreshed = { ...entry, origin: refreshedBuildOrigin(option, entry.origin), hitDie: metadata.hitDie?.faces ?? entry.hitDie };
         return !metadata.spellcasting && castsBySubclassName(entry) ? refreshed : withRules(refreshed, "spellcasting", metadata.spellcasting);
       }));
     case "subclass":
       return withClasses(replaceWhere(build.classes, entry => entry.id === id, entry => {
         // Checked under the old name, which can be what makes an older build cast.
         const keepsTables = !entry.rules && (!metadata.spellcasting || isCaster(withoutSubclass(entry)));
-        const subclass = entry.subclass && refreshedOrigin(option, entry.subclass);
+        const subclass = entry.subclass && refreshedBuildOrigin(option, entry.subclass);
         return keepsTables ? { ...entry, subclass } : withRules({ ...entry, subclass }, "subclassSpellcasting", metadata.spellcasting);
       }));
     case "species":
-    case "background":
-      return updateOwnerOrigin(next, kind, origin => refreshedOrigin(option, origin));
+    case "background": {
+      const held = build[kind];
+      return held ? { ...next, [kind]: refreshedBuildOrigin(option, held) } : next;
+    }
     default:
       return { ...next, features: replaceWhere(build.features, feature => feature.id === id, feature => refreshedFeature(feature, option, choices ?? feature.choices)) };
   }
@@ -1081,7 +1102,7 @@ export function applyPcBackgroundCustom(
     const gone = standardIncreases(now, standard);
     gone.forEach(({ ability, amount }) => bump(ability, -amount));
     const marks = (now.applied ?? []).filter(mark => !gone.some(entry => entry.mark === mark));
-    const background: PcOrigin = { ...now, applied: marks };
+    const background: PcBuildOrigin = { ...now, applied: marks };
     if (marks.length === 0) delete background.applied;
     result = { ...result, background };
   }
@@ -1115,7 +1136,7 @@ export function applyPcBackgroundCustom(
     const background = result.background;
     if (background?.applied?.some(mark => markOf(mark, keys))) {
       const marks = background.applied.filter(mark => !markOf(mark, keys));
-      const kept: PcOrigin = { ...background, applied: marks };
+      const kept: PcBuildOrigin = { ...background, applied: marks };
       if (marks.length === 0) delete kept.applied;
       result = { ...result, background: kept };
     }
@@ -1150,7 +1171,7 @@ export function withoutPcBackgroundCustom(
 ): { build: PcBuild; entity: PcAcquireEntity } {
   const background = build.background;
   if (!background?.custom) return { build, entity };
-  const kept: PcOrigin = { ...background };
+  const kept: PcBuildOrigin = { ...background };
   delete kept.custom;
   return applyPcBackgroundCustom(build, { ...build, background: kept }, entity, undefined, others);
 }

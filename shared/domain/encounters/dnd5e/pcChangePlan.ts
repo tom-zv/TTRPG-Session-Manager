@@ -4,7 +4,7 @@ import type {
   PcAbility, PcBuild, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcOrigin, PcPoolId, PcSkill, PcSpellId,
 } from "shared/DTO/pcSheets/types.js";
 import {
-  detachRemovedClasses, isPcOriginKind, pcOtherGrants, resolveAcquirePlan, sensePattern, withoutLostPoolLinks, withoutPcBackgroundCustom, withoutPoolLinks, type PcAcquireContext,
+  detachRemovedClasses, isPcOriginKind, pcNewBuildOrigin, pcOtherGrants, resolveAcquirePlan, sensePattern, withoutLostPoolLinks, withoutPcBackgroundCustom, withoutPoolLinks, type PcAcquireContext,
 } from "./pcAcquire.js";
 import { pcTotalLevel } from "./pcLevels.js";
 import { calculatePcSheet, PC_SKILL_ABILITIES } from "./pcSheet.js";
@@ -76,7 +76,7 @@ export function resolveChangePlan(
       if (!entry) return refused(input, "The character has no such class.");
       if (!entry.subclass && !change.to) return refused(input);
       if (entry.subclass) dropSubclass(draft, entry);
-      draft.classes = draft.classes.map(candidate => candidate.id === entry.id ? { ...withoutSubclass(candidate), ...(change.to ? { subclass: change.to } : {}) } : candidate);
+      draft.classes = draft.classes.map(candidate => candidate.id === entry.id ? { ...withoutSubclass(candidate), ...(change.to ? { subclass: pcNewBuildOrigin(change.to) } : {}) } : candidate);
       break;
     }
     case "species":
@@ -86,7 +86,7 @@ export function resolveChangePlan(
       draft.replaced = change;
       const next = { ...build };
       delete next[change.kind];
-      if (change.to) next[change.kind] = change.to;
+      if (change.to) next[change.kind] = pcNewBuildOrigin(change.to);
       if (change.kind === "species" && next.lineage !== undefined) {
         draft.lastRemoves.push({ what: "lineage", label: next.lineage });
         delete next.lineage;
@@ -131,7 +131,7 @@ export function resolveChangePlan(
       // The hit points were rolled on the old class's die: the stop asks for them again.
       loseHitPoints(draft, record.hp);
       if (record.hp) draft.lastRemoves.push({ what: "level", id: String(record.level), label: `Hit points of level ${record.level}` });
-      draft.build = { ...draft.build, levels: records.map(entry => entry === record ? { level: entry.level, classId: change.toClassId } : entry) };
+      draft.build = { ...draft.build, levels: records.map(entry => entry === record ? { level: entry.level, classId: change.toClassId, spells: [] } : entry) };
       draft.touched.add(change.level);
       records.filter(entry => entry.level > change.level && (entry.classId === record.classId || entry.classId === change.toClassId))
         .forEach(entry => draft.touched.add(entry.level));
@@ -214,8 +214,8 @@ function lowerClass(draft: Draft, classId: PcClassId, count: number) {
   }
 }
 
-function withApplied(origin: PcOrigin, applied: string[]): PcOrigin {
-  const next: PcOrigin = { ...origin, applied };
+function withApplied<T extends PcOrigin>(origin: T, applied: string[]): T {
+  const next: T = { ...origin, applied };
   if (applied.length === 0) delete next.applied;
   return next;
 }

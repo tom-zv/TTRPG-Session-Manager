@@ -3,13 +3,13 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import type { PcBuild, PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcFeature, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import type { LeaveGuard } from "../../../hooks/useCompendiumUrl.js";
 import { PcCatalogAdapterContext } from "../catalogAdapter.js";
 import { RUNE_IDS, runeguard, runeguardCatalog, runeguardTamsin as tamsin, runeSight, runeWard, runicSurge } from "../testSupport/acquireFixtures.js";
 import { CATALOG_IDS, catalogOptions, createFakeCatalog } from "../testSupport/catalogFixtures.js";
-import { boundNeris, gmContext, legacyPc, NERIS_IDS, reprojectSheet, withFinishedOrigin, withGrantedLevel } from "../testSupport/fixtures.js";
+import { boundNeris, gmContext, newPc, NERIS_IDS, reprojectSheet, withFinishedOrigin, withGrantedLevel } from "../testSupport/fixtures.js";
 import { deferred, renderSheet, saveLocally } from "../testSupport/renderSheet.js";
 import { BuildChip } from "./BuildChip.js";
 import { BuildView } from "./BuildView.js";
@@ -87,7 +87,7 @@ async function showDetails(user: User, name: string) {
 }
 
 const record = (level: number, hp?: { method: "max" | "average" | "roll" | "manual"; value: number }) =>
-  ({ level, classId: RUNE_IDS.classId, ...(hp ? { hp } : {}) });
+  ({ level, classId: RUNE_IDS.classId, spells: [], ...(hp ? { hp } : {}) });
 
 describe("the Level stop takes a level as the dialog did", () => {
   test("level 3 → 4 sends only the new level's keys, the level, the hit points and the level's record", async () => {
@@ -207,7 +207,7 @@ describe("the Level stop takes a level as the dialog did", () => {
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
     const { build, entity } = recorder.saves[0];
     expect(build.classes[1]).toMatchObject({ origin: { name: "Gloomblade" }, level: 1, hitDie: 20, rules: {} });
-    expect(build.levels).toEqual([{ level: 4, classId: build.classes[1].id, hp: { method: "average", value: 11 } }]);
+    expect(build.levels).toEqual([{ level: 4, classId: build.classes[1].id, hp: { method: "average", value: 11 }, spells: [] }]);
     // d20 average 11 + CON 1.
     expect(entity).toEqual({ hp: 19 });
   });
@@ -339,7 +339,7 @@ describe("who may take a level, and when", () => {
     await user.click(stop.getByRole("button", { name: "Confirm Level 7" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
     expect(recorder.saves[0].entity).toBeUndefined();
-    expect(recorder.saves[0].build.levels).toEqual([{ level: 7, classId: NERIS_IDS.wizard }]);
+    expect(recorder.saves[0].build.levels).toEqual([{ level: 7, classId: NERIS_IDS.wizard, spells: [] }]);
   });
 });
 
@@ -475,7 +475,7 @@ describe("Origin on the track", () => {
 
   test("O3, D17: a new character opens on Origin, its four open rows counted there as in the foot; its Confirm goes on to Level 1 with the class picker open", async () => {
     const user = userEvent.setup();
-    const sheet = own(legacyPc);
+    const sheet = own(newPc);
     expect([sheet.build.classes.length, sheet.build.background, sheet.build.species, sheet.build.originScores]).toEqual([0, undefined, undefined, undefined]);
     const { recorder } = renderBuild({ sheet });
     await user.click(screen.getByRole("button", { name: "Build" }));
@@ -496,7 +496,7 @@ describe("Origin on the track", () => {
   });
 
   test("the chip says Start at Origin while a new character's Origin is untouched, and Choose a class after", async () => {
-    const sheet = own(legacyPc);
+    const sheet = own(newPc);
     const { unmount } = renderBuild({ sheet });
     // Its name adds what is open (D17): Background, Species, Languages and Ability scores.
     expect(await screen.findByRole("button", { name: "Start at Origin, 4 open" })).toBeVisible();
@@ -515,7 +515,7 @@ describe("Origin on the track", () => {
 
   test("Origin is finished once it has a background, a species and scores; until then the track counts its open rows (D17)", async () => {
     const user = userEvent.setup();
-    const sheet = own(legacyPc);
+    const sheet = own(newPc);
     renderBuild({ sheet: reprojectSheet(sheet, { build: { ...sheet.build, background: { name: "Lamplighter" }, species: { name: "Gnomeling" } } }) });
     await user.click(screen.getByRole("button", { name: "Build" }));
     const origin = within(screen.getByRole("navigation", { name: "Build track" })).getByRole("button", { name: "Origin" });
@@ -557,7 +557,7 @@ describe("an origin feature's choices stay at Origin (F2)", () => {
   const scholar = () => {
     const sheet = own(runeguardTamsin);
     return reprojectSheet(sheet, { build: {
-      ...sheet.build, background: { name: "Hedge Scholar", catalogId: 90 }, species: { name: "Gnomeling" }, features: [...sheet.build.features, initiate],
+      ...sheet.build, background: { name: "Hedge Scholar", catalogId: 90, choices: [] }, species: { name: "Gnomeling" }, features: [...sheet.build.features, initiate],
     } });
   };
 
@@ -579,7 +579,7 @@ describe("an origin feature's choices stay at Origin (F2)", () => {
     const user = userEvent.setup();
     const sheet = scholar();
     const answered = { ...initiate, choices: [{ key: "list", selections: [{ key: "druid", label: "Magic Initiate (Druid)", catalogId: CATALOG_IDS.initiateDruid }] }] };
-    const build = { ...sheet.build, background: { name: "Hedge Scholar", catalogId: 90, applied: ["choice.abilities.int", "choice.abilities.wis"] },
+    const build = { ...sheet.build, background: { name: "Hedge Scholar", catalogId: 90, applied: ["choice.abilities.int", "choice.abilities.wis"], choices: [] },
       features: [...sheet.build.features.filter(feature => feature.id !== initiate.id), answered] };
     renderBuild({ sheet: reprojectSheet(sheet, { build }) }, [...runeguardCatalog(), ...catalogOptions(), hedgeScholar]);
     await user.click(screen.getByRole("button", { name: "Build" }));
@@ -768,7 +768,7 @@ describe("a partly answered background choice reopens with what it holds (F2-R1)
     const base = own(runeguardTamsin);
     // Saved with History (the background's own) and Athletics, the one pick made of two.
     const sheet = reprojectSheet(base, { build: {
-      ...base.build, background: { name: "Wanderer", catalogId: 91 }, species: { name: "Gnomeling" },
+      ...base.build, background: { name: "Wanderer", catalogId: 91, choices: [{ key: "roads", selections: [{ key: "athletics", label: "Athletics" }] }] }, species: { name: "Gnomeling" },
       skills: { athletics: { rank: "proficient" }, history: { rank: "proficient" } },
     } });
     const { recorder } = renderBuild({ sheet }, [...runeguardCatalog(), wanderer]);
@@ -809,7 +809,7 @@ describe("cleanup from earlier steps", () => {
     expect(request.keys.some(key => key.includes("choice.rune-lore"))).toBe(false);
   });
 
-  test("X35: at a later Level stop the class's level-1 choice is offered only while the build does not hold its answer", async () => {
+  test("X35: at a later Level stop the class's level-1 choice is offered only while the class has not stored its answer", async () => {
     const user = userEvent.setup();
     const skills = {
       key: "skills", label: "Choose skill proficiencies", kind: "skill" as const, count: 2,
@@ -819,8 +819,10 @@ describe("cleanup from earlier steps", () => {
     // Built through the stops: levels 1–3 recorded, and the level-1 skills taken.
     const levels = [record(1, { method: "max", value: 12 }), record(2, { method: "average", value: 7 }), record(3, { method: "average", value: 7 })];
     const answered = ready();
+    const stored = [{ key: "skills", selections: [{ key: "athletics", label: "Athletics" }, { key: "religion", label: "Religion" }] }];
     const built = reprojectSheet(answered, { build: {
       ...answered.build, levels, skills: { ...answered.build.skills, athletics: { rank: "proficient" }, religion: { rank: "proficient" } },
+      classes: answered.build.classes.map(entry => entry.origin.catalogId === undefined ? entry : { ...entry, origin: { ...entry.origin, choices: stored } }),
     } });
     const { unmount } = renderBuild({ sheet: built }, catalog);
     let stop = await openStop(user);
@@ -830,7 +832,7 @@ describe("cleanup from earlier steps", () => {
     unmount();
 
     // Skipped at level 1: it is still open, so the Level stop offers it again.
-    renderBuild({ sheet: own(reprojectSheet(built, { build: { ...built.build, skills: answered.build.skills } })) }, catalog);
+    renderBuild({ sheet: own(reprojectSheet(built, { build: { ...built.build, skills: answered.build.skills, classes: answered.build.classes } })) }, catalog);
     stop = await openStop(user);
     // Named with the level that asked it, after this level's own rows.
     expect(await stop.findByRole("button", { name: "Level 1 · Runeguard · Skill proficiencies (2)" })).toBeVisible();
@@ -872,10 +874,11 @@ describe("cleanup from earlier steps", () => {
       choices: [{ kind: "lineage", key: "lineage", label: "Choose a lineage", count: 1, options: [highElfIdentity] }],
     };
     const base = ready();
-    const lineage = { id: "feature-high-elf" as PcBuild["features"][number]["id"], name: "High Elf", category: "species" as const, choices: [], paragraphs: [],
-      source: { name: "High Elf", book: "IRONVALE", catalogId: highElf.id, catalogRevision: 1 } };
+    const lineage: PcFeature = { id: "feature-high-elf" as PcBuild["features"][number]["id"], name: "High Elf", category: "species" as const, choices: [], paragraphs: [],
+      source: { name: "High Elf", book: "IRONVALE", catalogId: highElf.id, catalogRevision: 1 }, from: { ref: "species", choice: "lineage" } };
+    const answer = { key: "lineage", selections: [{ key: `new-${highElf.id}`, label: "High Elf", catalogId: highElf.id }] };
     const sheet = reprojectSheet(base, { build: {
-      ...base.build, species: { name: "Elf", catalogId: elf.id, catalogRevision: 1 }, lineage: "High Elf", features: [...base.build.features, lineage],
+      ...base.build, species: { name: "Elf", catalogId: elf.id, catalogRevision: 1, choices: [answer] }, features: [...base.build.features, lineage],
     } });
     renderBuild({ sheet }, [...runeguardCatalog(), elf, highElf]);
     const stop = await openStop(user);

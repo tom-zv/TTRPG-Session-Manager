@@ -3,7 +3,7 @@
 // from the real 5etools entries (`server/tests/fixtures/5eToolsPcBuilder.ts`) through the real importer, catalog read,
 // build save and player projection, and that test fails when the file drifts. New tests read the shapes from here.
 import type { PcCatalogKind, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import type { PcAcquireEntity, PcAcquireRequest, PcBuild, PcFeature, PcOrigin, PcPlayState, PcSheet, PcSheetContext, PcSpell } from "shared/DTO/pcSheets/types.js";
+import type { PcAcquireEntity, PcAcquireRequest, PcBuild, PcPlayState, PcSheet, PcSheetContext, PcSpell } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import { applyAcquireLines, pcAcquireOwner, pcWithOriginAnswers, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
@@ -71,25 +71,4 @@ export function acquireAsServer(build: PcBuild, entity: DnD5eEntityDetails, requ
     ({ build: current, entity: state } = applyAcquireLines(option, context, lines, { options, spells, newId: prefix => `saved-${prefix}-${++ids}` }));
   }
   return current;
-}
-
-/** A build as it was saved before answers were stored (10-r7): no origin keeps its answers, no feature names its choice. */
-export function legacyBuild(build: PcBuild): PcBuild {
-  const bare = (origin: PcOrigin): PcOrigin => {
-    const next = { ...origin };
-    delete next.choices;
-    return next;
-  };
-  const unlinked = (feature: PcFeature): PcFeature => {
-    const next = { ...feature };
-    delete next.from;
-    return next;
-  };
-  return {
-    ...build,
-    ...(build.species ? { species: bare(build.species) } : {}),
-    ...(build.background ? { background: bare(build.background) } : {}),
-    classes: build.classes.map(entry => ({ ...entry, origin: bare(entry.origin), ...(entry.subclass ? { subclass: bare(entry.subclass) } : {}) })),
-    features: build.features.map(unlinked),
-  };
 }

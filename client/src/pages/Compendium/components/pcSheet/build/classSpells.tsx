@@ -107,7 +107,8 @@ export function withClassSpells(build: PcBuild, ask: ClassSpellAsk, picks: Class
         : { ...source, classId: entry.id, spells: [...source.spells, ...spells] }),
     };
   }
-  const { applied: _applied, ...origin } = entry.origin;
+  // The class's marks and answers stay on the class (10cut-A2).
+  const { applied: _applied, choices: _choices, ...origin } = entry.origin;
   return {
     ...build,
     spellSources: [...build.spellSources, { id: newLocalId("source") as PcSpellSourceId, origin, classId: entry.id, spells }],

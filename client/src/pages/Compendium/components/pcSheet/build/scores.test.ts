@@ -89,10 +89,10 @@ describe("reading a character", () => {
       metadata: { abilityIncreases: [{ ability: "Wisdom", amount: 1 }] },
       choices: [{ kind: "weightedAbility", key: "abilities", label: "Ability Scores", values: [], distributions: [[2, 1], [1, 1, 1]] }],
     });
-    const held = build({ background: { name: "Acolyte", catalogId: 12, applied: ["fixed.wis", "choice.abilities.int", "choice.abilities.con"] } });
+    const held = build({ background: { name: "Acolyte", catalogId: 12, applied: ["fixed.wis", "choice.abilities.int", "choice.abilities.con"], choices: [] } });
     expect(heldIncreases(held, new Map([[12, acolyte]]))).toEqual({ increases: { ...NO_INCREASES, wis: 1, int: 2, con: 1 }, needed: [12] });
     // Three marks of the same split: one each.
-    const even = build({ background: { name: "Acolyte", catalogId: 12, applied: ["choice.abilities.int", "choice.abilities.wis", "choice.abilities.cha"] } });
+    const even = build({ background: { name: "Acolyte", catalogId: 12, applied: ["choice.abilities.int", "choice.abilities.wis", "choice.abilities.cha"], choices: [] } });
     expect(heldIncreases(even, new Map([[12, acolyte]])).increases).toEqual({ ...NO_INCREASES, int: 1, wis: 1, cha: 1 });
     // An option not read yet adds nothing until it is.
     expect(heldIncreases(held, new Map()).increases).toEqual(NO_INCREASES);

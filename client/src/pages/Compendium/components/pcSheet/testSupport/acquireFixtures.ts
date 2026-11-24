@@ -49,7 +49,7 @@ export const runeguard: PcCatalogOptionDetail = {
 
 export const runeguardCatalog = (): PcCatalogOptionDetail[] => [runeguard, runeSight, runeWard, runicSurge];
 
-const origin = { name: "Runeguard", book: "IRONVALE", catalogId: RUNE_IDS.runeguard, catalogRevision: 1 };
+const origin = { name: "Runeguard", book: "IRONVALE", catalogId: RUNE_IDS.runeguard, catalogRevision: 1, choices: [] };
 
 /** Tamsin as a Runeguard 3 who acquired the class at revision 1: features, pool and class spell list held. */
 export const runeguardTamsin: PcSheet = reprojectSheet(emptyCaster, {

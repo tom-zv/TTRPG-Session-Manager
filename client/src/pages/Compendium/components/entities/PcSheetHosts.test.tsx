@@ -12,18 +12,18 @@ import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testCampaign, testUser } from "src/test/render.js";
 import { currentUrl, go, RouterProbe } from "src/test/routerProbe.js";
 import { Compendium } from "../Compendium.js";
-import { NERIS_IDS, legacyPc, nerisVoss, withGrantedLevel } from "../pcSheet/testSupport/fixtures.js";
+import { NERIS_IDS, newPc, nerisVoss, withGrantedLevel } from "../pcSheet/testSupport/fixtures.js";
 import { deferred } from "../pcSheet/testSupport/renderSheet.js";
 
 vi.mock("src/services/SocketService/socket.js", async () => (await import("src/test/fakes/socket.js")).socketModule);
 
 const campaign = testCampaign();
-const npc: DnD5eEntityDetails = { ...legacyPc.entity, templateId: 105, name: "The Mayor", role: "npc", cr: "2" };
+const npc: DnD5eEntityDetails = { ...newPc.entity, templateId: 105, name: "The Mayor", role: "npc", cr: "2" };
 const pcId = nerisVoss.entity.templateId;
 const url = `/compendium?entity=${pcId}`;
 
-function serveCharacters(read: (id: number) => PcSheet | undefined = id => id === pcId ? nerisVoss : legacyPc) {
-  const entities = [nerisVoss.entity, legacyPc.entity, npc];
+function serveCharacters(read: (id: number) => PcSheet | undefined = id => id === pcId ? nerisVoss : newPc) {
+  const entities = [nerisVoss.entity, newPc.entity, npc];
   const summaries = entities.map(entity => ({ ...entity, gm: { hidden: false, libraryHidden: false } }));
   const requests: number[] = [];
   server.use(
@@ -108,7 +108,7 @@ test("a feature deep link selects its feature, tab changes replace history, and 
   const other = await screen.findByRole("option", { name: /^Old Bram/ });
   await act(() => void fireEvent.mouseDown(other));
   expect(await within(await sheet("Old Bram")).findByRole("tab", { name: "Play" })).toHaveAttribute("aria-selected", "true");
-  await waitFor(() => expect(currentUrl()).toBe(`/compendium?entity=${legacyPc.entity.templateId}`));
+  await waitFor(() => expect(currentUrl()).toBe(`/compendium?entity=${newPc.entity.templateId}`));
   await go(`${url}&tab=bogus&feature=${NERIS_IDS.magicalCunning}`);
   expect(await within(await sheet()).findByRole("tab", { name: "Play" })).toHaveAttribute("aria-selected", "true");
   await waitFor(() => expect(currentUrl()).toBe(url));
@@ -213,16 +213,16 @@ test("10-R1: Back or a link that leaves a dirty build asks first; declining keep
   expect(screen.getByRole("textbox", { name: "Progression notes" })).toHaveValue("Training soon.");
 
   // A link to another entity: declined the same way.
-  await go(`/compendium?entity=${legacyPc.entity.templateId}`);
+  await go(`/compendium?entity=${newPc.entity.templateId}`);
   await user.click(question().getByRole("button", { name: "Keep editing" }));
   await waitFor(() => expect(currentUrl()).toBe(url));
   expect(screen.getByRole("textbox", { name: "Progression notes" })).toHaveValue("Training soon.");
 
   // Accepted: the link is followed.
-  await go(`/compendium?entity=${legacyPc.entity.templateId}`);
+  await go(`/compendium?entity=${newPc.entity.templateId}`);
   await user.click(question().getByRole("button", { name: "Discard changes" }));
   expect(await sheet("Old Bram")).toBeVisible();
-  expect(currentUrl()).toBe(`/compendium?entity=${legacyPc.entity.templateId}`);
+  expect(currentUrl()).toBe(`/compendium?entity=${newPc.entity.templateId}`);
   expect(screen.queryByRole("form", { name: "Build" })).not.toBeInTheDocument();
   expect(confirm).not.toHaveBeenCalled();
   confirm.mockRestore();
@@ -262,7 +262,7 @@ describe("leaving a build editor with unsaved changes", () => {
   });
   afterEach(() => confirm.mockRestore());
 
-  const bramUrl = `/compendium?entity=${legacyPc.entity.templateId}`;
+  const bramUrl = `/compendium?entity=${newPc.entity.templateId}`;
   const notes = () => screen.getByRole("textbox", { name: "Progression notes" });
   const editor = () => screen.queryByRole("form", { name: "Build" });
   const row = (name: string) => screen.getByRole("option", { name: new RegExp(`^${name}`) });
@@ -360,7 +360,7 @@ describe("leaving a build editor with unsaved changes", () => {
   test("E24: a link while a Level stop's save is in flight is declined at once and leaves no entry behind", async () => {
     const user = userEvent.setup();
     const ready = withGrantedLevel(nerisVoss, 7);
-    serveCharacters(id => id === pcId ? ready : legacyPc);
+    serveCharacters(id => id === pcId ? ready : newPc);
     const saved = deferred<void>();
     server.use(http.put(`/api/dnd5e/entities/${pcId}/pc-sheet/build`, async () => {
       await saved.promise;

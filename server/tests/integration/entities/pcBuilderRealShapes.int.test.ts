@@ -4,7 +4,7 @@ import { describe, expect, test } from 'vitest';
 import type { PcCatalogOptionDetail } from 'shared/DTO/pcCatalog/types.js';
 import type { PcAcquireRequest, PcBuild, PcFeatureChoice, PcSheet } from 'shared/DTO/pcSheets/types.js';
 import type { DnD5eEntityDetails } from 'shared/domain/encounters/dnd5e/entity.js';
-import { pcCatalogOrigin, resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire.js';
+import { pcBuildOrigin, resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire.js';
 import { dnd5ePool } from 'src/db.js';
 import { import5eToolsPcCatalog } from 'src/imports/5etools/5eToolsPcCatalogImportService.js';
 import { buildPcCatalogImportPlan } from 'src/imports/5etools/convert/pc-catalog-converter.js';
@@ -121,7 +121,7 @@ describe('the PC builder real-shape fixtures', () => {
     const originOf = async ({ id: entity }: { id: number }, parts: { species?: PcCatalogOptionDetail; background?: PcCatalogOptionDetail }, answers: [PcCatalogOptionDetail, PcFeatureChoice[]][]) => {
       const current = await readOf(entity, gm.token);
       const build: PcBuild = { ...current.build,
-        ...(parts.species ? { species: pcCatalogOrigin(parts.species) } : {}), ...(parts.background ? { background: pcCatalogOrigin(parts.background) } : {}) };
+        ...(parts.species ? { species: pcBuildOrigin(parts.species) } : {}), ...(parts.background ? { background: pcBuildOrigin(parts.background) } : {}) };
       const saved = await saveOf(entity, { expectedRevision: current.revisions.build, build, acquire: answers.map(([option, selections]) =>
         ({ optionId: option.id, selections, keys: keysOf(option, build, current.entity, selections) }) satisfies PcAcquireRequest) });
       return { id: entity, sheet: saved };
@@ -129,8 +129,8 @@ describe('the PC builder real-shape fixtures', () => {
     /** Level 1 in a class as the Level stop saves it: the class, its record with hit points, its answers and every ticked line. */
     const levelOne = async ({ id: entity, sheet: current }: { id: number; sheet: PcSheet }, option: PcCatalogOptionDetail, hitDie: 8, selections: PcFeatureChoice[]) => {
       const classId = 'class-1' as PcBuild['classes'][number]['id'];
-      const build: PcBuild = { ...current.build, startingClassId: classId, classes: [{ id: classId, origin: pcCatalogOrigin(option), level: 1, hitDie }],
-        levels: [{ level: 1, classId, hp: { method: 'max', value: hitDie } }] };
+      const build: PcBuild = { ...current.build, startingClassId: classId, classes: [{ id: classId, origin: pcBuildOrigin(option), level: 1, hitDie }],
+        levels: [{ level: 1, classId, hp: { method: 'max', value: hitDie }, spells: [] }] };
       const keys = resolveAcquirePlan(option, { build, entity: current.entity, classId, characterLevel: 1, selections })
         .lines.filter(line => line.apply && !line.alreadyPresent && !line.unticked).map(line => line.key);
       const saved = await saveOf(entity, { expectedRevision: current.revisions.build, build,
@@ -141,7 +141,7 @@ describe('the PC builder real-shape fixtures', () => {
     const elf = await detail(idOf('species', 'Elf'));
     const highElf = await detail(idOf('lineage', 'Elf – High Elf Lineage'));
     const first = await read(player.token);
-    const withSpecies: PcBuild = { ...first.build, species: pcCatalogOrigin(elf), lineage: highElf.name };
+    const withSpecies: PcBuild = { ...first.build, species: pcBuildOrigin(elf) };
     const speciesAnswers: PcFeatureChoice[] = [
       { key: 'lineage', selections: [{ key: `new-${highElf.id}`, label: highElf.name, catalogId: highElf.id }] },
       { key: 'skill-1', selections: [{ key: 'perception', label: 'Perception' }] },

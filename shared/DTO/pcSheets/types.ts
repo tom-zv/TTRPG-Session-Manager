@@ -39,15 +39,21 @@ export interface PcOrigin {
   /** A background's parts chosen instead of its standard ones (only `build.background` takes this). */
   custom?: PcOriginCustom;
   /**
-   * Server-owned, only on a class, subclass, species or background: the answers given to the option's own choices, one
-   * per catalog choice `key`, the same shape and redaction rule as a feature's. Written from the `acquire` selections of
-   * the save that answers them, replaced per key when a choice is answered again, removed with the origin. Missing on an
-   * origin saved before answers were stored (a legacy origin, whose answers are read back from what the build holds);
-   * present, even empty, the answers are these and nothing is inferred. Typed (`manual`) answers and increases stay
-   * `applied` marks.
+   * Server-owned, only on a class, subclass, species or background (`PcBuildOrigin`, which requires it while linked): the
+   * answers given to the option's own choices, one per catalog choice `key`, the same shape and redaction rule as a
+   * feature's. Written from the `acquire` selections of the save that answers them, replaced per key when a choice is
+   * answered again, removed with the origin. The answers are these and nothing is inferred. Typed (`manual`) answers and
+   * increases stay `applied` marks.
    */
   choices?: PcFeatureChoice[];
 }
+
+/**
+ * A class, subclass, species or background of a build. Linked to the catalog, it stores the answers to the option's own
+ * choices (`choices`, `[]` until one is answered). Typed, it has none: an unlinked origin carries `choices` only as a
+ * player reads a hidden one (its link dropped, its answers kept with their links stripped), which the server restores.
+ */
+export type PcBuildOrigin = PcOrigin & ({ catalogId: PcCatalogOptionId; choices: PcFeatureChoice[] } | { catalogId?: undefined });
 
 /**
  * A background's custom parts. A present key replaces that standard part of a Compendium background (its
@@ -74,8 +80,8 @@ export type PcRulesClass = "bard" | "cleric" | "druid" | "fighter" | "paladin" |
 
 export interface PcClass {
   id: PcClassId;
-  origin: PcOrigin;
-  subclass?: PcOrigin;
+  origin: PcBuildOrigin;
+  subclass?: PcBuildOrigin;
   level: number;
   hitDie: 4 | 6 | 8 | 10 | 12 | 20;
   /**
@@ -351,11 +357,8 @@ export interface PcLevelRecord {
    * points (the character was in a live encounter).
    */
   hp?: { method: "max" | "average" | "roll" | "manual"; value: number };
-  /**
-   * The class spells picked at this level (compendium spell IDs), written by the save that takes or edits the level. A
-   * record without it says nothing about its spells.
-   */
-  spells?: number[];
+  /** The class spells picked at this level (compendium spell IDs), written by the save that takes the level: `[]` when it picked none. */
+  spells: number[];
 }
 
 /** The six scores before any increase the build applied, and how they were chosen. */
@@ -377,9 +380,9 @@ export interface PcBuild {
   version: 1;
   startingClassId?: PcClassId;
   classes: PcClass[];
-  species?: PcOrigin;
+  species?: PcBuildOrigin;
   lineage?: string;
-  background?: PcOrigin;
+  background?: PcBuildOrigin;
   advancement: "xp" | "milestone";
   progressionNotes?: string;
   training: { armor: string[]; weapons: string[]; tools: string[]; languages: string[] };

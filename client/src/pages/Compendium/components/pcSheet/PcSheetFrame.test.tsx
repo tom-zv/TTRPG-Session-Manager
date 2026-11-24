@@ -8,6 +8,7 @@ import type { PcSheetFocus, PcSheetTab, PcCommandOutcome } from "./adapter.js";
 import { PcSheetFrame, type PcSheetFrameProps } from "./PcSheetFrame.js";
 import { BOUND_ENCOUNTER_NAME, boundNeris, nerisVoss, reprojectSheet } from "./testSupport/fixtures.js";
 import { applyLocally, deferred, renderSheet, type RenderSheetOptions } from "./testSupport/renderSheet.js";
+import { realSheet } from "./testSupport/realShapes.js";
 
 beforeEach(() => {
   installMatchMedia(1280);
@@ -198,6 +199,21 @@ describe("PcSheetFrame play-state commands", () => {
     renderFrame({}, { sheet: reprojectSheet(nerisVoss, { currentHp: 10 }) });
     const line = screen.getByRole("button", { name: /hit points 10 \/ 40/i }).parentElement;
     expect(line).toHaveAttribute("data-health", "critical");
+  });
+
+  test("the identity line names a lineage taken as its species' choice by the feature it holds", () => {
+    const sheet = realSheet("highElfHeld");
+    expect(sheet.build.lineage).toBeUndefined();
+    renderFrame({}, { sheet });
+    expect(screen.getByText("Elf – High Elf Lineage")).toBeVisible();
+    expect(screen.queryByText("Elf", { exact: true })).not.toBeInTheDocument();
+  });
+
+  test("10cut-R1: a name typed beside a lineage the species' choice gave does not stand in for the held lineage", () => {
+    const sheet = realSheet("highElfHeld");
+    renderFrame({}, { sheet: { ...sheet, build: { ...sheet.build, lineage: "Wood Elf" } } });
+    expect(screen.getByText("Elf – High Elf Lineage")).toBeVisible();
+    expect(screen.queryByText("Wood Elf")).not.toBeInTheDocument();
   });
 
   test("combat vitals only render on Play while rests stay in the persistent header", async () => {

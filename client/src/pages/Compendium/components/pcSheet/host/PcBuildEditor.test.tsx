@@ -14,7 +14,7 @@ import { renderWithProviders, testCampaign, testUser } from "src/test/render.js"
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import { PcCatalogAdapterContext } from "../catalogAdapter.js";
 import { createFakeCatalog } from "../testSupport/catalogFixtures.js";
-import { NERIS_IDS, boundNeris, legacyPc, nerisVoss, reprojectSheet } from "../testSupport/fixtures.js";
+import { NERIS_IDS, boundNeris, newPc, nerisVoss, reprojectSheet } from "../testSupport/fixtures.js";
 import { deferred, renderSheet } from "../testSupport/renderSheet.js";
 import type { LeaveGuard } from "../../../hooks/useCompendiumUrl.js";
 import { PcBuildEditor } from "./PcBuildEditor.js";
@@ -240,9 +240,9 @@ test("Details keeps a stale draft on a watch notice, keeps local edits on confli
   expect(form.getByRole("button", { name: "Save" })).toBeDisabled();
 });
 
-test("an explicit legacy Arcana total survives editing another field until Use calculated is chosen", async () => {
+test("an Arcana total set on the stat block survives editing another field until Use calculated is chosen", async () => {
   const user = userEvent.setup();
-  let canonical = reprojectSheet(legacyPc, { entity: { ...legacyPc.entity, skills: { arcana: "+7" } } });
+  let canonical = reprojectSheet(newPc, { entity: { ...newPc.entity, skills: { arcana: "+7" } } });
   const path = `/api/dnd5e/entities/${canonical.entity.templateId}/pc-sheet`;
   const saves: PcBuildSave[] = [];
   server.use(
@@ -836,7 +836,7 @@ test("a catalog class whose stored Hit Die differs from its option can be correc
   const sheet = reprojectSheet(nerisVoss, { build: {
     ...nerisVoss.build,
     classes: nerisVoss.build.classes.map(entry => entry.id === NERIS_IDS.warlock
-      ? { ...entry, origin: { name: "Warlock", book: "XPHB", catalogId: warlock.id }, hitDie: 10 } : entry),
+      ? { ...entry, origin: { name: "Warlock", book: "XPHB", catalogId: warlock.id, choices: [] }, hitDie: 10 } : entry),
   } });
   const { form } = openEditor(sheet);
 
@@ -850,7 +850,7 @@ test("a catalog class whose Hit Die matches its option shows it read-only (stand
   const sheet = reprojectSheet(nerisVoss, { build: {
     ...nerisVoss.build,
     classes: nerisVoss.build.classes.map(entry => entry.id === NERIS_IDS.warlock
-      ? { ...entry, origin: { name: "Warlock", book: "XPHB", catalogId: warlock.id }, hitDie: 8 } : entry),
+      ? { ...entry, origin: { name: "Warlock", book: "XPHB", catalogId: warlock.id, choices: [] }, hitDie: 8 } : entry),
   } });
   const { form } = openEditor(sheet);
   expect(await form.findByLabelText("Warlock hit die")).toHaveTextContent("d8");

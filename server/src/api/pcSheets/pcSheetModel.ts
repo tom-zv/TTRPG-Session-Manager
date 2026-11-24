@@ -53,14 +53,6 @@ function readJsonColumn<T>(value: unknown): T | null {
   return (typeof value === "string" ? JSON.parse(value) : value) as T;
 }
 
-/** A stored build written before `offPath` became `customNotes` is read under the new key; the next save writes it back. */
-function readBuildColumn(value: unknown): PcBuild | null {
-  const stored = readJsonColumn<PcBuild & { offPath?: PcBuild["customNotes"] }>(value);
-  if (!stored || !("offPath" in stored)) return stored;
-  const { offPath, ...rest } = stored;
-  return rest.customNotes === undefined && offPath !== undefined ? { ...rest, customNotes: offPath } : rest;
-}
-
 /**
  * The character's sheet row on the caller's connection, or its defaults. `lock` takes it FOR UPDATE
  * (after the dnd5e.entities row, see above); an absent row is then covered by that entity lock.
@@ -75,7 +67,7 @@ export async function readPcSheetRow(db: SqlExecutor, entityId: number, lock = f
   const row = rows[0];
   if (!row) return { ...EMPTY_ROW };
   return {
-    build: readBuildColumn(row.build),
+    build: readJsonColumn<PcBuild>(row.build),
     play: readJsonColumn<PcPlayState>(row.play),
     buildRevision: Number(row.build_revision),
     playRevision: Number(row.play_revision),

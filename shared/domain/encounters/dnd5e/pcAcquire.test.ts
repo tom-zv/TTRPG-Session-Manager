@@ -37,7 +37,7 @@ const runeguard = option(10, "class", "Runeguard", {
 });
 
 const ID = "rune" as PcClassId;
-const classOf = (patch: Partial<PcClass> = {}): PcClass => ({ id: ID, origin: { name: "Runeguard", catalogId: 10 }, level: 3, hitDie: 8, ...patch });
+const classOf = (patch: Partial<PcClass> = {}): PcClass => ({ id: ID, origin: { name: "Runeguard", catalogId: 10, choices: [] }, level: 3, hitDie: 8, ...patch });
 const withClass = (entry = classOf(), patch: Partial<PcBuild> = {}): PcBuild => ({ ...initialPcBuild(entity), classes: [entry], ...patch });
 
 function acquire(detail: PcCatalogOptionDetail, build: PcBuild, context: Partial<PcAcquireContext> = {}, include: (key: string) => boolean = () => true) {
@@ -130,7 +130,7 @@ describe("a class's acquire plan", () => {
     } });
     const old: PcSpellSource = { id: "old" as PcSpellSourceId, origin: { name: "Cleric" }, ability: "wis", spells: ["Bless", "Cure Wounds"]
       .map(name => ({ id: name as PcSpellId, name, level: 1, availability: "preparable" })) };
-    const build = withClass(classOf({ origin: { name: "Cleric" }, level: 5, subclass: { name: "Life Domain", catalogId: 21 } }), { spellSources: [old] });
+    const build = withClass(classOf({ origin: { name: "Cleric" }, level: 5, subclass: { name: "Life Domain", catalogId: 21, choices: [] } }), { spellSources: [old] });
     expect(fresh(life, build, { classId: ID }).map(line => line.label)).toEqual(["Aid"]);
 
     const acquired = acquire(life, build, { classId: ID }).build;
@@ -140,7 +140,7 @@ describe("a class's acquire plan", () => {
 
   test("a subclass's casting reaches a class that does not cast, and never replaces the spell slots of an older Wizard", () => {
     const stonebound = option(20, "subclass", "Stonebound", { metadata: { spellcasting: { ability: "int", progression: "third", preparation: "known" } } });
-    const subclass = { name: "Stonebound", catalogId: 20 };
+    const subclass = { name: "Stonebound", catalogId: 20, choices: [] };
     const slots = (name: string) => {
       const build = withClass(classOf({ origin: { name }, subclass }));
       return calculatePcSheet(entity, acquire(stonebound, build, { classId: ID }).build, initialPcPlayState()).pools
@@ -156,7 +156,7 @@ describe("a feature one option gives at several class levels, such as Ability Sc
   const fighter = option(21, "class", "Fighter", { references: [4, 6, 8].map(level => gains(level, improvement)) });
   const FIGHTER = "fighter" as PcClassId;
   const atLevel = (level: number, build = withClass()): PcBuild =>
-    ({ ...build, classes: [classOf({ id: FIGHTER, origin: { name: "Fighter", catalogId: 21 }, level })] });
+    ({ ...build, classes: [classOf({ id: FIGHTER, origin: { name: "Fighter", catalogId: 21, choices: [] }, level })] });
   const levelUp = (build: PcBuild) => {
     const input = { build, entity, classId: FIGHTER, characterLevel: build.classes[0].level };
     const lines = resolveAcquirePlan(fighter, input).lines.filter(line => line.kind === "feature");
@@ -182,8 +182,8 @@ describe("a feature one option gives at several class levels, such as Ability Sc
     const multiclass = (fighterLevel: number, wizardLevel: number, features: PcFeature[] = []): PcBuild => ({
       ...initialPcBuild(entity), features,
       classes: [
-        classOf({ id: FIGHTER, origin: { name: "Fighter", catalogId: 21 }, level: fighterLevel }),
-        classOf({ id: WIZARD, origin: { name: "Wizard", catalogId: 22 }, level: wizardLevel }),
+        classOf({ id: FIGHTER, origin: { name: "Fighter", catalogId: 21, choices: [] }, level: fighterLevel }),
+        classOf({ id: WIZARD, origin: { name: "Wizard", catalogId: 22, choices: [] }, level: wizardLevel }),
       ],
     });
     const plan = (detail: PcCatalogOptionDetail, classId: PcClassId, build: PcBuild) => {
@@ -216,7 +216,7 @@ describe("a feature one option gives at several class levels, such as Ability Sc
     test("a subclass plan links its features to its class", () => {
       const champion = option(23, "subclass", "Champion", { references: [gains(4, improvement)] });
       const build = multiclass(4, 4);
-      const withSubclass = { ...build, classes: build.classes.map(entry => entry.id === FIGHTER ? { ...entry, subclass: { name: "Champion", catalogId: 23 } } : entry) };
+      const withSubclass = { ...build, classes: build.classes.map(entry => entry.id === FIGHTER ? { ...entry, subclass: { name: "Champion", catalogId: 23, choices: [] } } : entry) };
       expect(held(plan(champion, FIGHTER, withSubclass).build)).toEqual([[20, 4, FIGHTER]]);
     });
 
@@ -259,7 +259,7 @@ describe("other options", () => {
     const dwarf = option(30, "species", "Hill Dwarf", {
       metadata: { speeds: { walk: 25 }, senses: { darkvision: 60 }, abilityIncreases: [{ ability: "con", amount: 2 }] },
     });
-    const build = withClass(classOf(), { species: { name: "Hill Dwarf", catalogId: 30 } });
+    const build = withClass(classOf(), { species: { name: "Hill Dwarf", catalogId: 30, choices: [] } });
     expect(fresh(dwarf, build).find(line => line.kind === "abilityIncrease")).toMatchObject({ label: "CON +2", unticked: "abilityIncrease" });
 
     const once = acquire(dwarf, build);
@@ -367,9 +367,21 @@ describe("Expertise, a choice among the skills the character is proficient in (N
       choices: picks("stealth"), paragraphs: [] };
     const held = { ...skilled, features: [answered] };
     expect(pcExpertiseSkills(held).has("stealth")).toBe(false);
-    expect(pcExpertiseSkills(held, answered.id).has("stealth")).toBe(true);
+    expect(pcExpertiseSkills(held, `feature:${answered.id}`).has("stealth")).toBe(true);
     const { lines } = resolveAcquirePlan(expertise, { build: skilled, entity, characterLevel: 3, selections: picks("stealth") });
     expect(lines.find(line => line.key === "70:skill:choice.expertise-1.stealth")).toMatchObject({ alreadyPresent: true });
+  });
+
+  test("Expertise a class stored as its answer cannot be named by another choice; the class's same choice is offered it again (10-cut)", () => {
+    const stored = { ...skilled, classes: skilled.classes.map(entry => ({ ...entry, origin: { ...entry.origin, choices: [
+      { key: "expertise-1", rank: "expertise" as const, selections: [{ key: "stealth", label: "Stealth" }] },
+    ] } })) };
+    expect(pcExpertiseSkills(stored).has("stealth")).toBe(false);
+    expect(pcExpertiseSkills(stored, `class:${ID}`, "expertise-2").has("stealth")).toBe(false);
+    expect(pcExpertiseSkills(stored, `class:${ID}`, "expertise-1").has("stealth")).toBe(true);
+    // The plan of a feature's Expertise: the class's Stealth is not this answer's, so it raises nothing and the choice stays open.
+    const { lines } = resolveAcquirePlan(expertise, { build: stored, entity, characterLevel: 3, selections: picks("stealth") });
+    expect(lines.filter(line => line.kind === "skill").map(line => line.key)).toEqual(["70:skill:choice.expertise-1"]);
   });
 
   test("a feat's own skill pick counts as held for its Expertise, which is not raised without that proficiency", () => {
@@ -423,7 +435,7 @@ describe("refreshing an origin", () => {
 
   test("an older Fighter that casts through its subclass's name keeps casting", () => {
     const fighter = option(60, "class", "Fighter", { metadata: { hitDie: { count: 1, faces: 10 } } });
-    const build = withClass(classOf({ origin: { name: "Fighter", catalogId: 60 }, subclass: { name: "Eldritch Knight" } }));
+    const build = withClass(classOf({ origin: { name: "Fighter", catalogId: 60, choices: [] }, subclass: { name: "Eldritch Knight" } }));
     const refreshed = refreshPcOrigin(build, `class:${ID}`, fighter)!;
     expect(calculatePcSheet(entity, refreshed, initialPcPlayState()).effectiveCasterLevel).toBe(1);
   });
@@ -446,7 +458,7 @@ describe("answers stored with the choice they answer (10-r7)", () => {
 
   test("a class's, species' or background's answers replace the stored answer to the same key and keep the others", () => {
     const tool = { key: "starting-tool-1", selections: [{ key: "manual", label: "Lute" }] };
-    const build = withClass(classOf({ origin: { name: "Runeguard", catalogId: 10, choices: [skills, tool] } }), { species: { name: "Wayfarer", catalogId: 72 } });
+    const build = withClass(classOf({ origin: { name: "Runeguard", catalogId: 10, choices: [skills, tool] } }), { species: { name: "Wayfarer", catalogId: 72, choices: [] } });
     const again = { key: "starting-skill-1", selections: [{ key: "history", label: "History" }, { key: "insight", label: "Insight" }] };
     const feat = { key: "feat-1", selections: [{ key: "pick-1", label: "Tough", catalogId: 70 }] };
     const answered = pcWithOriginAnswers(pcWithOriginAnswers(build, `class:${ID}`, [again]), "species", [feat]);
@@ -490,7 +502,7 @@ describe("a feature and a spell that use a built-in pool the change takes away",
     hitDie: { count: 1, faces: 6 }, spellcasting: { ability: "int", progression: "full", preparation: "prepared" },
   } });
   const uses = `arcane-recovery:${ID}` as const;
-  const build = withClass(classOf({ origin: { name: "Wizard", catalogId: 70 }, hitDie: 6 }), {
+  const build = withClass(classOf({ origin: { name: "Wizard", catalogId: 70, choices: [] }, hitDie: 6 }), {
     features: [{ id: "recovery" as PcFeatureId, name: "Arcane Recovery", source: { name: "Wizard" }, category: "class", choices: [], paragraphs: [],
       poolIds: [uses, "slot:1", "own" as PcManualPoolId] }],
     pools: [{ id: "own" as PcManualPoolId, label: "Own", capacity: 1, source: { name: "House rule" }, recovery: [] }],
@@ -528,7 +540,7 @@ describe("a background's custom parts (O6, O7)", () => {
   });
   const BASE = entity.abilityScores;
   const held = (patch: Partial<PcBuild["background"] & object> = {}): PcBuild =>
-    withClass(classOf(), { background: { name: "Sage", catalogId: 40, catalogRevision: 1, ...patch } });
+    withClass(classOf(), { background: { name: "Sage", catalogId: 40, catalogRevision: 1, ...patch, choices: [] } });
   const feat: PcFeature = { id: "feature-alert" as PcFeatureId, name: "Alert", source: { name: "Alert", catalogId: 50 }, category: "feat", choices: [], paragraphs: [] };
 
   test("each custom part leaves the standard part it replaces out of the plan and out of the choices", () => {
@@ -550,7 +562,7 @@ describe("a background's custom parts (O6, O7)", () => {
     const custom = { abilities: [{ ability: "str" as const, amount: 2 as const }, { ability: "dex" as const, amount: 1 as const }], feat: feat.id, skills: ["stealth" as const, "athletics" as const], tools: ["Thieves' Tools"] };
     const build: PcBuild = { ...held({ custom }), features: [feat] };
     const refreshed = refreshPcOrigin(build, "background", { ...sage, revision: 2 })!;
-    expect(refreshed.background).toEqual({ name: "Sage", book: sage.source, catalogId: 40, catalogRevision: 2, custom });
+    expect(refreshed.background).toEqual({ name: "Sage", book: sage.source, catalogId: 40, catalogRevision: 2, custom, choices: [] });
     const input = { build: refreshed, entity, characterLevel: 3 };
     const kinds = resolveAcquirePlan(sage, input).lines.map(line => line.kind);
     expect(kinds).not.toEqual(expect.arrayContaining(["abilityIncrease"]));
@@ -608,7 +620,7 @@ describe("a background's custom parts (O6, O7)", () => {
     const pick: PcFeature = { ...feat, id: "feature-skilled" as PcFeatureId, name: "Skilled", source: { name: "Skilled", catalogId: 51 }, choices: [{ key: "pick", selections: [{ key: "history", label: "History" }] }] };
     // Rogue's two picks were Stealth and Acrobatics; Criminal gave Perception (and Stealth again); the feat gave History.
     const stored: PcBuild = {
-      ...withClass(classOf({ level: 1 }), { startingClassId: ID, background: { name: "Criminal", catalogId: 42 } }), features: [pick],
+      ...withClass(classOf({ level: 1 }), { startingClassId: ID, background: { name: "Criminal", catalogId: 42, choices: [] } }), features: [pick],
       skills: { stealth: { rank: "proficient" }, acrobatics: { rank: "proficient" }, perception: { rank: "proficient" }, history: { rank: "proficient" } },
       training: { ...withClass().training, tools: ["Thieves' Tools"] },
     };
@@ -620,7 +632,7 @@ describe("a background's custom parts (O6, O7)", () => {
     expect(proficient).toEqual(["acrobatics", "athletics", "history", "stealth"]);
     expect(build.training.tools).toEqual(["Thieves' Tools", "Navigator's Tools"]);
     // Taking the custom part away again leaves History, which the feat gives.
-    const reset = applyPcBackgroundCustom(build, { ...build, background: { name: "Criminal", catalogId: 42 } }, entity, criminal, pcOtherGrants(build, new Map([[10, rogue], [51, skilled]])));
+    const reset = applyPcBackgroundCustom(build, { ...build, background: { name: "Criminal", catalogId: 42, choices: [] } }, entity, criminal, pcOtherGrants(build, new Map([[10, rogue], [51, skilled]])));
     expect(reset.build.skills.history?.rank).toBe("proficient");
     expect(reset.build.skills.athletics?.rank).toBe("none");
     expect(reset.build.training.tools).toEqual(["Thieves' Tools"]);

@@ -7,7 +7,7 @@ import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.
 import { PcCatalogAdapterContext } from "../catalogAdapter.js";
 import { RUNE_IDS, runeguard, runeguardCatalog, runeSight, runeWard, runicSurge } from "../testSupport/acquireFixtures.js";
 import { createFakeCatalog } from "../testSupport/catalogFixtures.js";
-import { legacyPc, reprojectSheet } from "../testSupport/fixtures.js";
+import { newPc, reprojectSheet } from "../testSupport/fixtures.js";
 import { renderSheet } from "../testSupport/renderSheet.js";
 import { BuildChip } from "./BuildChip.js";
 import { BuildView } from "./BuildView.js";
@@ -21,7 +21,7 @@ beforeEach(() => {
 let nextId = 1900;
 /** Old Bram without a class: milestone advancement, no level granted, Constitution 15 (+2). */
 const classless = (hp: number): PcSheet => {
-  const sheet = reprojectSheet(legacyPc, { entity: { ...legacyPc.entity, templateId: ++nextId, hp } });
+  const sheet = reprojectSheet(newPc, { entity: { ...newPc.entity, templateId: ++nextId, hp } });
   expect(sheet.build).toMatchObject({ classes: [], advancement: "milestone" });
   expect(sheet.play.grantedLevel).toBeUndefined();
   return sheet;
@@ -97,7 +97,7 @@ describe("a character without a class takes Level 1 in Build", () => {
       expect.objectContaining({ level: 1, hitDie: 12, origin: expect.objectContaining({ name: "Runeguard", catalogId: RUNE_IDS.runeguard }) }),
     ]);
     expect(save.build.startingClassId).toBe(taken.id);
-    expect(save.build.levels).toEqual([{ level: 1, classId: taken.id, hp: { method: "max", value: 12 } }]);
+    expect(save.build.levels).toEqual([{ level: 1, classId: taken.id, hp: { method: "max", value: 12 }, spells: [] }]);
     expect(save.entity).toEqual({ hp: 14 });
     expect(save.acquire).toEqual([{
       optionId: RUNE_IDS.runeguard, classId: taken.id,
@@ -135,7 +135,7 @@ describe("a character without a class takes Level 1 in Build", () => {
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
     const [save] = recorder.saves;
     expect(save.entity).toBeUndefined();
-    expect(save.build.levels).toEqual([{ level: 1, classId: save.build.classes[0].id }]);
+    expect(save.build.levels).toEqual([{ level: 1, classId: save.build.classes[0].id, spells: [] }]);
   });
 
   test("the class maximum can still be chosen over a kept maximum", async () => {
@@ -148,7 +148,7 @@ describe("a character without a class takes Level 1 in Build", () => {
     await user.click(stop.getByRole("button", { name: "Confirm Level 1" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
     expect(recorder.saves[0].entity).toEqual({ hp: 14 });
-    expect(recorder.saves[0].build.levels).toEqual([{ level: 1, classId: recorder.saves[0].build.classes[0].id, hp: { method: "max", value: 12 } }]);
+    expect(recorder.saves[0].build.levels).toEqual([{ level: 1, classId: recorder.saves[0].build.classes[0].id, hp: { method: "max", value: 12 }, spells: [] }]);
   });
 
   test("P6-N6: scores nobody chose stay an open, counted Origin row once Level 1 is confirmed", async () => {

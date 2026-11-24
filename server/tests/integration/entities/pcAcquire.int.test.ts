@@ -65,7 +65,7 @@ async function setup() {
   /** The save a client sends after its preview: the class in the build and every ticked line. */
   const levelTo = (sheet: PcSheet, option: PcCatalogOptionDetail, level: number) => {
     const held = sheet.build.classes.find(entry => entry.id === ID);
-    const entry: PcClass = held ? { ...held, level } : { id: ID, origin: { name: option.name, catalogId: option.id }, level, hitDie: 8 };
+    const entry: PcClass = held ? { ...held, level } : { id: ID, origin: { name: option.name, catalogId: option.id, choices: [] }, level, hitDie: 8 };
     const build = { ...sheet.build, startingClassId: ID, classes: [entry] };
     const keys = resolveAcquirePlan(option, { build, entity: sheet.entity, classId: ID, characterLevel: level }).lines
       .filter(line => !line.alreadyPresent && !line.unticked).map(line => line.key);
@@ -75,7 +75,7 @@ async function setup() {
     const made = await runeguard();
     return { ...made, sheet: (await save(levelTo(await read(), made.option, level)).expect(200)).body as PcSheet };
   };
-  return { id, gm, elsewhere, read, save, command, stored, create, detail, edit, hide, remove, createSpell, runeguard, levelTo, acquired };
+  return { id, gm, owner, elsewhere, read, save, command, stored, create, detail, edit, hide, remove, createSpell, runeguard, levelTo, acquired };
 }
 
 describe('acquiring catalog options with a build save', () => {
@@ -227,6 +227,54 @@ describe('acquiring catalog options with a build save', () => {
     expect(raised.calculated.skills.arcana).toMatchObject({ rank: 'expertise', proficiency: 2 * proficient.calculated.skills.arcana.proficiency });
     expect(raised.calculated.skills.insight.rank).toBe('proficient');
     expect((await stored())?.build.skills).toMatchObject({ arcana: { rank: 'expertise' }, history: { rank: 'expertise' }, insight: { rank: 'proficient' } });
+  });
+});
+
+/** Every `catalogId` anywhere in a value: each link a read returns. */
+function catalogIds(value: unknown): unknown[] {
+  if (Array.isArray(value)) return value.flatMap(catalogIds);
+  if (value === null || typeof value !== 'object') return [];
+  return Object.entries(value).flatMap(([key, entry]) => key === 'catalogId' ? [entry] : catalogIds(entry));
+}
+
+describe('a class\'s answers live on the class (10cut-A2)', () => {
+  test('a class feature that makes the class its spell source copies none of them: a player reads no hidden pick through it, and saving the read back keeps the class\'s answer', async () => {
+    const { owner, save, read, stored, create, detail, hide, createSpell } = await setup();
+    await createSpell('Rune Veil');
+    const boon = await create({ kind: 'feat', name: 'Starlit Boon', description: 'A boon.' });
+    const veil = await detail((await create({
+      kind: 'classFeature', name: 'Veil Rune', description: 'Learn a veil.', level: 1,
+      metadata: { spellSuggestions: [{ name: 'Rune Veil', source: 'ironvale', mode: 'known' }] },
+    })).id);
+    const option = await detail((await create({
+      kind: 'class', name: 'Boonguard', description: 'Guards boons.', metadata: classRules,
+      choices: [{ key: 'boon', label: 'Boon', kind: 'feat', count: 1, filter: { families: [] } }],
+    })).id);
+    const ticked = (lines: ReturnType<typeof resolveAcquirePlan>['lines']) => lines.filter(line => line.apply && !line.alreadyPresent && !line.unticked).map(line => line.key);
+
+    // The class taken with its boon answered and its own spell source left unticked, as a review of an update may leave it.
+    const first = await read();
+    const build: PcBuild = { ...first.build, startingClassId: ID, classes: [{ id: ID, origin: { name: option.name, catalogId: option.id, choices: [] }, level: 1, hitDie: 12 }] };
+    const selections = [{ key: 'boon', selections: [{ key: `new-${boon.id}`, label: boon.name, catalogId: boon.id }] }];
+    const classKeys = ticked(resolveAcquirePlan(option, { build, entity: first.entity, classId: ID, characterLevel: 1, selections }).lines)
+      .filter(key => key !== `${option.id}:spellSource:class`);
+    const classed = (await save({ expectedRevision: first.revisions.build, build, acquire: [{ optionId: option.id, classId: ID, classLevel: 1, selections, keys: classKeys }] }).expect(200)).body as PcSheet;
+    expect(classed.build.spellSources).toEqual([]);
+    expect(classed.build.classes[0].origin.choices).toEqual([{ key: 'boon', selections: [expect.objectContaining({ catalogId: boon.id })] }]);
+
+    // A class feature with a spell, following the class: its spell makes the class's source.
+    const featureKeys = ticked(resolveAcquirePlan(veil, { build: classed.build, entity: classed.entity, classId: ID, characterLevel: 1 }).lines);
+    const withVeil = (await save({ expectedRevision: classed.revisions.build, build: classed.build, acquire: [{ optionId: veil.id, classId: ID, keys: featureKeys }] }).expect(200)).body as PcSheet;
+    expect(withVeil.build.spellSources).toEqual([expect.objectContaining({ classId: ID, origin: expect.objectContaining({ catalogId: option.id }) })]);
+    expect(withVeil.build.spellSources[0].origin).not.toHaveProperty('choices');
+
+    await hide(boon.id);
+    const seen = await read(owner.token);
+    expect(seen.build.classes[0].origin.choices).toEqual([{ key: 'boon', selections: [expect.objectContaining({ label: boon.name })] }]);
+    expect(catalogIds(seen.build)).not.toContain(boon.id);
+
+    await save({ expectedRevision: seen.revisions.build, build: seen.build }, owner.token).expect(200);
+    expect((await stored())?.build.classes[0].origin.choices).toEqual([{ key: 'boon', selections: [expect.objectContaining({ catalogId: boon.id })] }]);
   });
 });
 

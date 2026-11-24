@@ -1,14 +1,12 @@
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import type { PcAcquireLine, PcBuild, PcClassId, PcFeature, PcFeatureChoice, PcFeatureChoiceSelection, PcLevelRecord, PcOrigin, PcPlayState, PcSkill } from "shared/DTO/pcSheets/types.js";
+import type { PcAcquireLine, PcBuild, PcClassId, PcFeature, PcFeatureChoice, PcLevelRecord, PcOrigin, PcPlayState } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
-import { isPcBuildOriginRef, isPcOriginKind, pcAcquireOwner, pcBuildOrigins, pcFeatureChoiceAnswered, pcOriginAt } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { isPcOriginKind, pcAcquireOwner, pcFeatureChoiceAnswered, pcOriginAt } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcAvailableLevel, pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { subclassLevel } from "../../options/editor/classTableModel.js";
 import { isOutsideFeature, customMarks, outsideFeatureId, type DetachedCounter, type MarkSource, type CustomMark } from "./marks.js";
 import { NO_ANSWERS, isCastingAbilityChoice, previewAcquire, type AcquireCatalog, type AcquireItem, type AcquireNode } from "../features/acquireDraft.js";
 import type { Pick as ChoicePick } from "../features/choosers/draft.js";
-import { fitsFamilyChoice } from "../features/choosers/fits.js";
-import { proficiencyKindOf, valueLabel } from "../features/choosers/valueLabels.js";
 import { openOriginRows } from "./originRows.js";
 import { scoresProgress } from "./scores.js";
 
@@ -55,8 +53,8 @@ export type OpenDecision =
   | { kind: "origin"; key: string; stop: "origin"; label: string; row: string };
 
 /**
- * A choice a held option or origin feature answered, on the stop that asked it, with its answer (N10): a feature's and a
- * stored origin's as stored, a legacy origin's read back as `originChoicesAnswered` matches them.
+ * A choice a held option or origin feature answered, on the stop that asked it, with its answer (N10): a feature's and an
+ * origin's as stored, or the record its kind keeps (`originChoiceAnswered`).
  */
 export type AnsweredChoice = {
   key: string; stop: StopKey; label: string; source: string; values: string[];
@@ -184,54 +182,16 @@ export function heldItems(build: PcBuild): AcquireItem[] {
   return items;
 }
 
-/** What held options give as fixed lines (not picks of a choice): skills, proficiencies and feats. */
-type FixedClaims = { skills: ReadonlySet<string>; training: ReadonlySet<string>; feats: ReadonlySet<number> };
-
-/**
- * The skills, proficiencies and feats that the given plan lines give outright: lines with something to
- * apply whose key is not a choice's pick (`<option>:<kind>:choice.<key>.<value>`).
- */
-function fixedClaims(lines: Iterable<PcAcquireLine>): FixedClaims {
-  const skills = new Set<string>();
-  const training = new Set<string>();
-  const feats = new Set<number>();
-  for (const { key, apply } of lines) {
-    if (!apply || key.includes(":choice.")) continue;
-    if (apply.kind === "skill") skills.add(apply.skill);
-    else if (apply.kind === "training") training.add(apply.value.trim().toLowerCase());
-    else if (apply.kind === "feature" && apply.optionKind === "feat") feats.add(apply.optionId);
-  }
-  return { skills, training, feats };
-}
-
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
-const isProficient = (rank: string | undefined) => rank === "proficient" || rank === "expertise";
 const CLASS_KINDS = new Set(["class", "subclass", "classFeature", "subclassFeature"]);
 
 const isLinked = (choice: PcCatalogChoice): choice is Extract<PcCatalogChoice, { kind: "lineage" | "variant" | "catalog" }> =>
   choice.kind === "lineage" || choice.kind === "variant" || choice.kind === "catalog";
 
-/**
- * The held lineage that Origin saved as the build's lineage: the catalog feature named as `build.lineage`, which the
- * species' lineage row saves with the pick (P5-U5). It still answers that choice when the choice no longer offers it,
- * hidden in the campaign since it was taken (P6-N2). A player's sheet keeps that feature without its catalog link
- * (the server drops a hidden option's id, `pcSheetView` `redactOrigin`), but with its book, which a typed feature has
- * not. A lineage only named (typed, or named before the choice was asked) has no such feature, so its choice stays
- * open (P5c-R1).
- */
-export function savedLineage(build: PcBuild): PcFeature | undefined {
-  const { lineage, species } = build;
-  if (!lineage || species?.catalogId === undefined) return undefined;
-  return build.features.find(({ category, classId, source, name }) => category === "species" && classId === undefined
-    && (source.catalogId !== undefined || source.book !== undefined) && source.catalogId !== species.catalogId && same(name, lineage));
-}
-
-/** The held features that answer a lineage, variant or catalog choice: its targets, and for a species' lineage the one saved as its lineage. */
-function linkedPicks(build: PcBuild, option: PcCatalogOptionDetail, choice: Extract<PcCatalogChoice, { kind: "lineage" | "variant" | "catalog" }>): PcFeature[] {
+/** The held features that answer a lineage, variant or catalog choice: its targets. */
+function linkedPicks(build: PcBuild, choice: Extract<PcCatalogChoice, { kind: "lineage" | "variant" | "catalog" }>): PcFeature[] {
   const ids = new Set(choice.options.map(target => target.id));
-  const picks = build.features.filter(feature => feature.source.catalogId !== undefined && ids.has(feature.source.catalogId));
-  const saved = choice.kind === "lineage" && option.kind === "species" && option.id === build.species?.catalogId ? savedLineage(build) : undefined;
-  return saved && !picks.includes(saved) ? [...picks, saved] : picks;
+  return build.features.filter(feature => feature.source.catalogId !== undefined && ids.has(feature.source.catalogId));
 }
 
 /** The class, subclass, species or background of the build that links an option, if it holds one. */
@@ -245,18 +205,8 @@ function heldOriginOf(build: PcBuild, option: PcCatalogOptionDetail): PcOrigin |
   }
 }
 
-/**
- * The answers a held class, subclass, species or background stores (10-r7), or undefined for a legacy one, saved before
- * answers were stored, whose answers the matching below reads back from what the build holds.
- */
-export const storedAnswersOf = (build: PcBuild, option: PcCatalogOptionDetail): readonly PcFeatureChoice[] | undefined => heldOriginOf(build, option)?.choices;
-
-/**
- * The kinds a legacy origin's answers are inferred for (the matching, and Expertise from the build's ranks). A stored
- * origin answers them only with what it stored; the other kinds keep their own record (increase and typed marks, the
- * features that are a choice's own targets, the class's features and spells) where no answer is stored.
- */
-const INFERRED = new Set<PcCatalogChoice["kind"]>(["skill", "proficiency", "feat", "expertise"]);
+/** The answers a held class, subclass, species or background stores (10-r7): `[]` until one is answered. */
+const storedAnswersOf = (build: PcBuild, option: PcCatalogOptionDetail): readonly PcFeatureChoice[] => heldOriginOf(build, option)?.choices ?? [];
 
 /** Whether a stored answer fills its choice: every weight placed, the text given, or all its picks made. */
 const fills = (choice: PcCatalogChoice, answer: PcFeatureChoice) => choice.kind === "weightedAbility"
@@ -274,109 +224,79 @@ const storedValues = (choice: PcCatalogChoice, answer: PcFeatureChoice) => answe
 const PICKED = new Set<PcCatalogChoice["kind"]>(["skill", "proficiency", "expertise", "feat", "optionalFeature", "spell", "lineage", "variant", "catalog"]);
 
 /**
- * Whether a held class, species or background has its choice answered (X35), for the kinds judged one
- * at a time. They store no answers, only what the answers gave, so a choice counts as answered when the
- * build holds as many of its picks as it asks for: the increases it marked as applied, the features it
- * can grant, the spells of the option's source. Skill, proficiency and feat choices are judged together
- * by `originChoicesAnswered`; on their own here they count every matching value the build holds.
+ * What a held class's, subclass's, species' or background's own record answers a choice with where it stored no answer
+ * (10-r7, "Stored origins with no entry for a choice"): increase and typed marks, the features that are a choice's own
+ * targets, the class's features and spells. A skill, proficiency, Expertise or feat choice keeps none: what the build
+ * holds of those may have come from anywhere, so only the stored answer answers it.
  */
-export function originChoiceAnswered(option: PcCatalogOptionDetail, choice: PcCatalogChoice, build: PcBuild): boolean {
+function recordOf(option: PcCatalogOptionDetail, choice: PcCatalogChoice, build: PcBuild): { answered: boolean; values: string[] } {
   const entry = option.kind === "class" ? build.classes.find(candidate => candidate.origin.catalogId === option.id)
     : option.kind === "subclass" ? build.classes.find(candidate => candidate.subclass?.catalogId === option.id) : undefined;
   const owner = pcAcquireOwner(option, { build, classId: entry?.id });
+  // An increase or a typed answer is kept as a mark on the origin that asked (work item 7).
+  const marks = ((owner && pcOriginAt(build, owner)?.applied) ?? []).filter(mark => mark.startsWith(`choice.${choice.key}.`))
+    .map(mark => mark.slice(`choice.${choice.key}.`.length));
+  const counted = (values: string[], count: number) => ({ answered: values.length >= count, values });
   switch (choice.kind) {
+    case "skill":
+    case "proficiency":
+    case "expertise":
+    case "feat":
+      return { answered: false, values: [] };
     case "ability":
+      return { answered: marks.length > 0, values: marks.map(ability => choice.amount !== undefined ? `${ability.toUpperCase()} +${choice.amount}` : ability.toUpperCase()) };
     case "weightedAbility": {
-      const applied = (owner && pcOriginAt(build, owner)?.applied) ?? [];
-      return applied.some(mark => mark.startsWith(`choice.${choice.key}.`));
+      const weights = choice.distributions.find(distribution => distribution.length === marks.length) ?? [];
+      return { answered: marks.length > 0, values: marks.map((ability, at) => `${ability.toUpperCase()} +${weights[at] ?? 1}`) };
     }
-    case "skill": {
-      const skills = Object.entries(build.skills).filter(([, value]) => isProficient(value?.rank)).map(([skill]) => skill as PcSkill);
-      const allowed = choice.values.length === 0 ? skills : skills.filter(skill => choice.values.some(value => same(value.value, skill) || same(value.label, skill)));
-      return allowed.length >= choice.count;
-    }
-    case "expertise": {
-      const raised = Object.entries(build.skills).filter(([, value]) => value?.rank === "expertise").map(([skill]) => skill);
-      return raised.filter(skill => choice.values.some(value => same(value.value, skill) || same(value.label, skill))).length >= choice.count;
-    }
-    case "proficiency": {
-      const known = Object.values(build.training).flat();
-      if (choice.values.length === 0) return known.length >= choice.count;
-      return choice.values.filter(value => known.some(entry => same(entry, value.label) || same(entry, value.value))).length >= choice.count;
-    }
+    case "manual":
+      return { answered: marks.length > 0, values: marks };
     case "lineage":
     case "variant":
     case "catalog":
-      return linkedPicks(build, option, choice).length >= choice.count;
-    case "feat":
+      return counted(linkedPicks(build, choice).map(feature => feature.name), choice.count);
     case "optionalFeature": {
       const fixed = new Set(givenReferences(option).map(reference => reference.option.id));
-      const picks = build.features.filter(feature => feature.source.catalogId !== undefined && !fixed.has(feature.source.catalogId) && !isOutsideFeature(feature)
-        && (choice.kind === "feat" ? feature.category === "feat"
-          : feature.category === "class" && (entry === undefined || feature.classId === undefined || feature.classId === entry.id)));
-      return picks.length >= choice.count;
+      return counted(build.features.filter(feature => feature.source.catalogId !== undefined && !fixed.has(feature.source.catalogId) && !isOutsideFeature(feature)
+        && feature.category === "class" && (entry === undefined || feature.classId === undefined || feature.classId === entry.id)).map(feature => feature.name), choice.count);
     }
-    case "spell": {
-      const sources = build.spellSources.filter(source => entry ? source.classId === entry.id : source.origin.catalogId === option.id);
-      const spells = sources.flatMap(source => source.spells)
-        .filter(spell => !choice.filter.levels?.length || choice.filter.levels.includes(spell.level));
-      return spells.length >= choice.count;
-    }
-    case "manual": {
-      // A typed answer is kept as a mark on the origin that asked (work item 7).
-      const applied = (owner && pcOriginAt(build, owner)?.applied) ?? [];
-      return applied.some(mark => mark.startsWith(`choice.${choice.key}.`));
-    }
+    case "spell":
+      return counted(build.spellSources.filter(source => entry ? source.classId === entry.id : source.origin.catalogId === option.id).flatMap(source => source.spells)
+        .filter(spell => !choice.filter.levels?.length || choice.filter.levels.includes(spell.level)).map(spell => spell.name), choice.count);
   }
 }
 
-const titled = (value: string) => value.replace(/\b\w/g, letter => letter.toUpperCase());
-/** A value as the choice lists it, or as the build holds it. */
-const labelIn = (choice: PcCatalogChoice, value: string) =>
-  ("values" in choice ? choice.values.find(entry => same(entry.value, value) || same(entry.label, value))?.label : undefined) ?? titled(value);
+const storedEntry = (build: PcBuild, option: PcCatalogOptionDetail, choice: PcCatalogChoice) => {
+  const entry = storedAnswersOf(build, option).find(candidate => candidate.key === choice.key);
+  return entry && fills(choice, entry) ? { filled: entry } : { partial: entry };
+};
 
 /**
- * What the build holds for a held option's choice it answered, judged one at a time as `originChoiceAnswered`
- * judges it: the increases its marks stand for, the features it can grant, the spells of the option's source.
+ * Whether a held class, subclass, species or background has its choice answered (X35): by the answer it stored, every
+ * pick made, or for a kind that keeps its own record by that record. A choice answered from outside its list is never
+ * answered while its note stands, and the feature that outside pick made answers no choice (design §5, §8 4). This is
+ * the one judgement the open decisions, the Level stop's earlier choices and every plan list share, so a reopened
+ * choice gets its standard chooser wherever it is drawn.
  */
+export function originChoiceAnswered(option: PcCatalogOptionDetail, choice: PcCatalogChoice, build: PcBuild): boolean {
+  if (outsideNoted(build, option, choice)) return false;
+  return storedEntry(build, option, choice).filled !== undefined || recordOf(option, choice, build).answered;
+}
+
+/** What a held origin's answered choice gave, as its row reads it: the stored answer, or the record its kind keeps. */
 function originChoiceValues(option: PcCatalogOptionDetail, choice: PcCatalogChoice, build: PcBuild): string[] {
-  const entry = option.kind === "class" ? build.classes.find(candidate => candidate.origin.catalogId === option.id)
-    : option.kind === "subclass" ? build.classes.find(candidate => candidate.subclass?.catalogId === option.id) : undefined;
-  const owner = pcAcquireOwner(option, { build, classId: entry?.id });
-  const marks = ((owner && pcOriginAt(build, owner)?.applied) ?? []).filter(mark => mark.startsWith(`choice.${choice.key}.`))
-    .map(mark => mark.slice(`choice.${choice.key}.`.length));
-  switch (choice.kind) {
-    case "ability":
-      return marks.map(ability => "amount" in choice && choice.amount !== undefined ? `${ability.toUpperCase()} +${choice.amount}` : ability.toUpperCase());
-    case "weightedAbility": {
-      const weights = choice.distributions.find(distribution => distribution.length === marks.length) ?? [];
-      return marks.map((ability, at) => `${ability.toUpperCase()} +${weights[at] ?? 1}`);
-    }
-    case "manual":
-      return marks;
-    case "skill":
-      return Object.entries(build.skills).filter(([skill, value]) => isProficient(value?.rank)
-        && (choice.values.length === 0 || choice.values.some(entry => same(entry.value, skill) || same(entry.label, skill)))).map(([skill]) => labelIn(choice, skill));
-    case "expertise":
-      return Object.entries(build.skills).filter(([skill, value]) => value?.rank === "expertise"
-        && choice.values.some(entry => same(entry.value, skill) || same(entry.label, skill))).map(([skill]) => labelIn(choice, skill));
-    case "proficiency":
-      return Object.values(build.training).flat().filter(known => choice.values.length === 0 || choice.values.some(value => same(known, value.label) || same(known, value.value)));
-    case "lineage":
-    case "variant":
-    case "catalog":
-      return linkedPicks(build, option, choice).map(feature => feature.name);
-    case "feat":
-    case "optionalFeature": {
-      const fixed = new Set(givenReferences(option).map(reference => reference.option.id));
-      return build.features.filter(feature => feature.source.catalogId !== undefined && !fixed.has(feature.source.catalogId) && !isOutsideFeature(feature)
-        && (choice.kind === "feat" ? feature.category === "feat"
-          : feature.category === "class" && (entry === undefined || feature.classId === undefined || feature.classId === entry.id))).map(feature => feature.name);
-    }
-    case "spell":
-      return build.spellSources.filter(source => entry ? source.classId === entry.id : source.origin.catalogId === option.id).flatMap(source => source.spells)
-        .filter(spell => !choice.filter.levels?.length || choice.filter.levels.includes(spell.level)).map(spell => spell.name);
-  }
+  if (!originChoiceAnswered(option, choice, build)) return [];
+  const { filled } = storedEntry(build, option, choice);
+  return filled ? storedValues(choice, filled) : recordOf(option, choice, build).values;
+}
+
+/** A held origin's choices left half answered: the picks each stored answer holds, as its chooser makes them, for the kinds drawn as picks. */
+function originPartials(option: PcCatalogOptionDetail, choices: readonly PcCatalogChoice[], build: PcBuild): Record<string, ChoicePick[]> {
+  return Object.fromEntries(choices.flatMap(choice => {
+    if (!PICKED.has(choice.kind) || outsideNoted(build, option, choice) || originChoiceAnswered(option, choice, build)) return [];
+    const picks = storedEntry(build, option, choice).partial?.selections ?? [];
+    return picks.length > 0 ? [[choice.key, picks] as const] : [];
+  }));
 }
 
 /**
@@ -399,7 +319,7 @@ const givenReferences = (option: PcCatalogOptionDetail) =>
  * catalog option that answers one of their choices (P6-N1: a lineage is linked to its species as a variant, not
  * given, and is taken before any level). Its open choices are asked at Origin, as the Origin stop's foot promised.
  * A feature acquired for a choice says whose (10-r7), and a stored species' or background's feat choice names its
- * answer, so a feat added from the Features tab is not taken for one (F2-R2); a legacy origin's is still inferred.
+ * answer, so a feat added from the Features tab is not taken for one (F2-R2).
  */
 export function isOriginFeature(build: PcBuild, feature: PcFeature, options: ReadonlyMap<number, PcCatalogOptionDetail>): boolean {
   if (feature.classId !== undefined) return false;
@@ -415,226 +335,21 @@ export function isOriginFeature(build: PcBuild, feature: PcFeature, options: Rea
   const id = feature.source.catalogId;
   if (id !== undefined && held.some(option => givenReferences(option).some(reference => reference.option.id === id))) return true;
   if (id !== undefined && held.some(option => option.choices.some(choice => isLinked(choice) && choice.options.some(target => target.id === id)))) return true;
-  if (feature === savedLineage(build)) return true;
-  return feature.category === "feat" && !isAsiFeat(feature) && held.some(option => {
-    if (!option.choices.some(choice => choice.kind === "feat")) return false;
-    const stored = storedAnswersOf(build, option);
-    return stored === undefined || (id !== undefined && stored.some(answer => answer.selections.some(selection => selection.catalogId === id)));
-  });
-}
-
-/** A held class, subclass, species or background as the preview resolves it, with no answers. */
-export type HeldOrigin = { option: PcCatalogOptionDetail; lines: readonly PcAcquireLine[]; choices: readonly PcCatalogChoice[] };
-type Shared = PcCatalogChoice & { kind: "skill" | "proficiency" | "feat" };
-const isShared = (choice: PcCatalogChoice): choice is Shared => choice.kind === "skill" || choice.kind === "proficiency" || choice.kind === "feat";
-
-/**
- * Which choices of the held classes, subclasses, species and backgrounds are answered (X35, 08-R1). An origin
- * saved since answers are stored (10-r7) is read from its stored answers. A legacy one kept its skill picks as
- * plain skills, so a skill, proficiency or feat is not tied to the choice it answered. Those choices are judged
- * together: the pool is what the build holds that no held
- * option gives as a fixed line (and no held feature's own answers picked), and each choice takes values
- * from its own list only, each held value going to one choice at most. Narrower value lists take theirs first,
- * and a choice is answered only when all its picks come from the pool. So a Human Fighter's two class
- * skills answer the class's choice, not the species' "any skill" as well; and a feat taken through
- * another feature's choice answers no origin-feat choice. Other kinds are judged one at a time.
- *
- * A choice answered from outside its list (an `outsideList` note) is never answered while its note stands,
- * and the feature that outside pick made answers no choice (design §5, §8 4). This is the one judgement the
- * open decisions, the Level stop's earlier choices and every plan list share, so a reopened choice gets its
- * standard chooser wherever it is drawn. For a legacy origin, a note whose outside feature is not held (saved
- * before outside picks were named after their decision, or deleted since from the Features tab) cannot tell
- * which feature it made: its choice still takes one held value, so that value answers nothing else (X42). A
- * stored origin takes no part in the matching, so its other choices keep their own answers.
- */
-export function originChoicesAnswered(held: readonly HeldOrigin[], build: PcBuild): (option: PcCatalogOptionDetail, choice: PcCatalogChoice) => boolean {
-  return matchOriginChoices(held, build).answered;
+  return feature.category === "feat" && !isAsiFeat(feature) && id !== undefined && held.some(option => option.choices.some(choice => choice.kind === "feat")
+    && storedAnswersOf(build, option).some(answer => answer.selections.some(selection => selection.catalogId === id)));
 }
 
 /**
- * `originChoicesAnswered`, with what the build holds for each answered choice: the values matched to it. A held origin
- * that stores its answers (10-r7) is read from them and takes no part in the matching; its picks leave the pool, as a
- * feature's do. The matching is the fallback for legacy origins only.
+ * Held class, subclass, species and background items with the picks each half-answered choice stores (10-r7,
+ * `AcquireItem.partial`), so a further pick at a stop keeps them.
  */
-function matchOriginChoices(held: readonly HeldOrigin[], build: PcBuild): {
-  answered: (option: PcCatalogOptionDetail, choice: PcCatalogChoice) => boolean;
-  values: (option: PcCatalogOptionDetail, choice: PcCatalogChoice) => string[];
-  /** A choice left half answered: the picks it holds (a legacy origin's skill or proficiency picks the build holds), as its chooser makes them. */
-  partial: (option: PcCatalogOptionDetail, choice: PcCatalogChoice) => ChoicePick[];
-  /**
-   * A legacy origin's answers as the matching reads them, for the inferred kinds: what the save that first answers one of
-   * its choices sends with it, so the origin becomes stored with the rows reading as before. Undefined for a stored one.
-   */
-  attributed: (option: PcCatalogOptionDetail, options?: ReadonlyMap<number, PcCatalogOptionDetail>) => PcFeatureChoice[] | undefined;
-} {
-  // A background's custom parts are its own, as fixed lines are: they answer no other choice.
-  const own = build.background?.custom;
-  const fixed = fixedClaims(held.flatMap(origin => origin.lines));
-  const claimed: FixedClaims = {
-    skills: new Set([...fixed.skills, ...own?.skills ?? []]),
-    training: new Set([...fixed.training, ...(own?.tools ?? []).map(tool => tool.trim().toLowerCase())]),
-    feats: fixed.feats,
-  };
-  const references = new Set(held.flatMap(origin => givenReferences(origin.option).map(reference => reference.option.id)));
-  // A held feature's answers and a stored origin's are their own: what they picked answers no legacy origin's choice.
-  const storedOrigins = pcBuildOrigins(build).flatMap(({ ref, origin }) => isPcBuildOriginRef(ref) ? origin.choices ?? [] : []);
-  // An Expertise answer names a skill it raised, not one it gave.
-  const featurePicks = [...build.features.flatMap(feature => feature.choices), ...storedOrigins]
-    .flatMap(choice => choice.rank === "expertise" ? [] : choice.selections);
-  // A feature acquired for an origin's choice answers that one (its stored pick may be redacted for this viewer).
-  const pickedFeats = new Set([...featurePicks.flatMap(selection => selection.catalogId === undefined ? [] : [selection.catalogId]),
-    ...build.features.flatMap(feature => feature.from && feature.source.catalogId !== undefined ? [feature.source.catalogId] : [])]);
-  const storedOf = (option: PcCatalogOptionDetail) => storedAnswersOf(build, option);
-  const pickedBy = (value: string) => featurePicks.some(selection => same(selection.key, value) || same(selection.label, value));
-
-  const pool = {
-    skill: Object.entries(build.skills)
-      .filter(([skill, value]) => isProficient(value?.rank) && !claimed.skills.has(skill) && !pickedBy(skill)).map(([skill]) => skill),
-    proficiency: [...new Set(Object.values(build.training).flat().map(entry => entry.trim().toLowerCase()))]
-      .filter(entry => !claimed.training.has(entry) && !pickedBy(entry)),
-    // A feat taken at an Ability Score Improvement level answers that line only, never an origin's feat choice.
-    feat: build.features.flatMap(feature => feature.category === "feat" && !isAsiFeat(feature) && !isOutsideFeature(feature) && feature.id !== own?.feat
-      && feature.source.catalogId !== undefined
-      && !claimed.feats.has(feature.source.catalogId) && !references.has(feature.source.catalogId) && !pickedFeats.has(feature.source.catalogId)
-      ? [String(feature.source.catalogId)] : []),
-  };
-  const fits = (choice: Shared, value: string) => choice.kind === "feat" || choice.values.length === 0
-    || choice.values.some(entry => same(entry.value, value) || same(entry.label, value));
-
-  const listSize = (choice: Shared) => choice.kind === "feat" || choice.values.length === 0 ? Infinity : choice.values.length;
-  const keyOf = (option: PcCatalogOptionDetail, choice: PcCatalogChoice) => `${option.id}:${choice.key}`;
-  // Whose outside pick is a feature named after its decision: that pair is custom and claims nothing.
-  const outsideHeld = (option: PcCatalogOptionDetail, choice: PcCatalogChoice) => notesFor(build, option, choice)
-    .some(note => note.kind === "outsideList" && build.features.some(feature => feature.id === outsideFeatureId(note.decision)));
-  const answered = new Set<string>();
-  const matched = new Map<string, string[]>();
-  for (const kind of ["skill", "proficiency", "feat"] as const) {
-    const values = pool[kind];
-    const asked = held.filter(origin => storedOf(origin.option) === undefined)
-      .flatMap(origin => origin.choices.filter(isShared).filter(choice => choice.kind === kind && !outsideHeld(origin.option, choice))
-      .map(choice => ({ key: keyOf(origin.option, choice), choice, allowed: values.filter(value => fits(choice, value)) })))
-      .sort((a, b) => listSize(a.choice) - listSize(b.choice) || a.allowed.length - b.allowed.length);
-    // Each value's slot holder; slots are `<choice>#<n>`. Augmenting paths move earlier picks without dropping them.
-    let owner = new Map<string, string>();
-    const allowedOf = new Map(asked.map(entry => [entry.key, entry.allowed]));
-    const place = (slot: string, seen: Set<string>): boolean => {
-      for (const value of allowedOf.get(slot.slice(0, slot.lastIndexOf("#"))) ?? []) {
-        if (seen.has(value)) continue;
-        seen.add(value);
-        const holder = owner.get(value);
-        if (holder === undefined || place(holder, seen)) {
-          owner.set(value, slot);
-          return true;
-        }
-      }
-      return false;
-    };
-    for (const { key, choice } of asked) {
-      if (answered.has(key)) continue;
-      const before = new Map(owner);
-      let filled = true;
-      for (let n = 0; n < choice.count && filled; n++) filled = place(`${key}#${n}`, new Set());
-      if (filled) answered.add(key);
-      else owner = before;
-    }
-    // A legacy choice saved half answered (its picks were not stored) then takes what it can, by the same augmenting
-    // paths: an answered choice may move to another of its values, but keeps every pick, so it stays answered.
-    for (const { key, choice } of asked) {
-      if (answered.has(key)) continue;
-      for (let n = 0; n < choice.count && place(`${key}#${n}`, new Set()); n++);
-    }
-    for (const [value, slot] of owner) {
-      const key = slot.slice(0, slot.lastIndexOf("#"));
-      matched.set(key, [...matched.get(key) ?? [], value]);
-    }
-  }
-  const named = (choice: Shared, value: string) => choice.kind === "feat"
-    ? build.features.find(feature => String(feature.source.catalogId) === value)?.name ?? value
-    : choice.kind === "proficiency" ? Object.values(build.training).flat().find(known => same(known, value)) ?? value : labelIn(choice, value);
-  const storedEntry = (option: PcCatalogOptionDetail, choice: PcCatalogChoice) => storedOf(option)?.find(entry => entry.key === choice.key);
-  /** A stored origin's choice: its stored answer, or for a kind never inferred the record that kind keeps. */
-  const storedAnswered = (option: PcCatalogOptionDetail, choice: PcCatalogChoice) => {
-    const entry = storedEntry(option, choice);
-    return (entry !== undefined && fills(choice, entry)) || (!INFERRED.has(choice.kind) && originChoiceAnswered(option, choice, build));
-  };
-  const isAnswered = (option: PcCatalogOptionDetail, choice: PcCatalogChoice) => !outsideNoted(build, option, choice)
-    && (storedOf(option) !== undefined ? storedAnswered(option, choice)
-      : isShared(choice) ? answered.has(keyOf(option, choice)) : originChoiceAnswered(option, choice, build));
-  const values = (option: PcCatalogOptionDetail, choice: PcCatalogChoice): string[] => {
-    if (!isAnswered(option, choice)) return [];
-    if (storedOf(option) !== undefined) {
-      const entry = storedEntry(option, choice);
-      return entry !== undefined && fills(choice, entry) ? storedValues(choice, entry) : originChoiceValues(option, choice, build);
-    }
-    return isShared(choice) ? (matched.get(keyOf(option, choice)) ?? []).map(value => named(choice, value)) : originChoiceValues(option, choice, build);
-  };
-  const partial = (option: PcCatalogOptionDetail, choice: PcCatalogChoice): ChoicePick[] => {
-    if (isAnswered(option, choice) || outsideNoted(build, option, choice)) return [];
-    if (storedOf(option) !== undefined) return PICKED.has(choice.kind) ? storedEntry(option, choice)?.selections ?? [] : [];
-    return !isShared(choice) || choice.kind === "feat" ? []
-      : (matched.get(keyOf(option, choice)) ?? []).map(value => {
-        const listed = choice.values.find(entry => same(entry.value, value) || same(entry.label, value));
-        return listed ? { key: listed.value, label: valueLabel(listed.label, proficiencyKindOf(choice.label)) } : { key: value, label: named(choice, value) };
-      });
-  };
-  const attributed = (option: PcCatalogOptionDetail, options?: ReadonlyMap<number, PcCatalogOptionDetail>): PcFeatureChoice[] | undefined => {
-    if (storedOf(option) !== undefined) return undefined;
-    const asked = [...new Map(held.filter(origin => origin.option.id === option.id).flatMap(origin => origin.choices).map(choice => [choice.key, choice])).values()];
-    // An Expertise answer of a feature names the skills it raised; what is left at Expertise is the origin's.
-    const raisedElsewhere = new Set(build.features.flatMap(feature => feature.choices.filter(choice => choice.rank === "expertise"))
-      .flatMap(choice => choice.selections.map(selection => selection.key.toLowerCase())));
-    return asked.flatMap((choice): PcFeatureChoice[] => {
-      if (outsideNoted(build, option, choice) || !INFERRED.has(choice.kind)) return [];
-      const listed = (value: string): PcFeatureChoiceSelection[] => {
-        const entry = "values" in choice ? choice.values.find(candidate => same(candidate.value, value) || same(candidate.label, value)) : undefined;
-        return entry ? [{ key: entry.value, label: entry.label }] : [];
-      };
-      let selections: PcFeatureChoiceSelection[] = [];
-      if (choice.kind === "skill" || choice.kind === "proficiency") selections = (matched.get(keyOf(option, choice)) ?? []).flatMap(listed);
-      else if (choice.kind === "feat") {
-        selections = (matched.get(keyOf(option, choice)) ?? []).flatMap(value => {
-          const feature = build.features.find(candidate => String(candidate.source.catalogId) === value);
-          const detail = options?.get(Number(value));
-          // A held feat the choice's own filter would refuse is not sent as its answer: the save would be refused.
-          return feature && !(detail && !fitsFamilyChoice(choice, detail)) ? [{ key: `new-${value}`, label: feature.name, catalogId: Number(value) }] : [];
-        });
-      } else if (choice.kind === "expertise") {
-        selections = Object.entries(build.skills).filter(([skill, value]) => value?.rank === "expertise" && !raisedElsewhere.has(skill))
-          .flatMap(([skill]) => listed(skill)).slice(0, choice.count);
-      }
-      return selections.length > 0 ? [{ key: choice.key, ...(choice.kind === "expertise" ? { rank: "expertise" as const } : {}), selections }] : [];
-    });
-  };
-  return { answered: isAnswered, values, partial, attributed };
-}
-
-/**
- * Held class, subclass, species and background items with their answers as the stops send them (10-r7): the picks a
- * half-answered choice holds (`AcquireItem.partial`, so a further pick keeps them), and for a legacy origin what the
- * matching reads for its choices (`AcquireItem.attributed`), so its first answered save stores them all and its rows
- * read the same after it.
- */
-export function withHeldAnswers<T extends AcquireItem>(
-  items: readonly T[], held: readonly HeldOrigin[], build: PcBuild, options?: ReadonlyMap<number, PcCatalogOptionDetail>,
-): T[] {
-  const matching = matchOriginChoices(held, build);
+export function withHeldAnswers<T extends AcquireItem>(items: readonly T[], build: PcBuild, options: ReadonlyMap<number, PcCatalogOptionDetail>): T[] {
   return items.map(item => {
-    const origin = item.featureId === undefined ? held.find(entry => entry.option.id === item.optionId && isPcOriginKind(entry.option.kind)) : undefined;
-    if (!origin) return item;
-    const partial = Object.fromEntries(origin.choices.flatMap(choice => {
-      const picks = matching.partial(origin.option, choice);
-      return picks.length > 0 ? [[choice.key, picks] as const] : [];
-    }));
-    const attributed = matching.attributed(origin.option, options);
-    return {
-      ...item, ...(Object.keys(partial).length > 0 ? { partial: { ...item.partial, ...partial } } : {}), ...(attributed?.length ? { attributed } : {}),
-    };
+    const option = item.featureId === undefined ? options.get(item.optionId) : undefined;
+    const partial = option && isPcOriginKind(option.kind) ? originPartials(option, option.choices, build) : {};
+    return Object.keys(partial).length > 0 ? { ...item, partial: { ...item.partial, ...partial } } : item;
   });
 }
-
-/** A preview node of a held origin option, as `originChoicesAnswered` takes it. */
-export const heldOrigin = (node: AcquireNode): HeldOrigin =>
-  ({ option: node.option, lines: node.lines.map(view => view.line), choices: [...node.choices, ...node.earlierChoices] });
 
 /** A choice's open line is `<option>:<kind>:choice.<key>`; a pick's line has one more part. */
 /** The id of the feat a Level stop takes in place of its Ability Score Improvement line (work item 6). */
@@ -731,14 +446,13 @@ export function openDecisions(build: PcBuild, entity: DnD5eEntityDetails, catalo
     if (preview.loading) loading = true;
     return { item, node: preview.nodes.find(candidate => candidate.depth === 0) };
   });
-  const matching = matchOriginChoices(previews.flatMap(({ node }) => node && isPcOriginKind(node.option.kind) ? [heldOrigin(node)] : []), build);
-  const isAnswered = matching.answered;
+  const isAnswered = (option: PcCatalogOptionDetail, choice: PcCatalogChoice) => originChoiceAnswered(option, choice, build);
   const answered: AnsweredChoice[] = [];
-  // A saved lineage its species' choice no longer offers (hidden in the campaign since, P6-N2) keeps what it gave, and
+  // A held lineage its species' choice no longer offers (hidden in the campaign since, P6-N2) keeps what it gave, and
   // asks nothing: its option cannot be taken now, so a save that answered its choices would be refused.
   const speciesOption = build.species?.catalogId === undefined ? undefined : catalog.options.get(build.species.catalogId);
-  const lineage = savedLineage(build);
   const lineageChoice = speciesOption?.choices.find(choice => choice.kind === "lineage");
+  const lineage = lineageChoice && build.features.find(feature => feature.from?.ref === "species" && feature.from.choice === lineageChoice.key);
   const unoffered = lineage !== undefined && lineageChoice?.kind === "lineage" && !lineageChoice.options.some(target => target.id === lineage.source.catalogId);
 
   for (const { item: heldItem, node } of previews) {
@@ -746,13 +460,8 @@ export function openDecisions(build: PcBuild, entity: DnD5eEntityDetails, catalo
     const { option } = node;
     // A held origin's half-answered choice is reopened with the picks it holds, so its chooser starts from them (F2-R1).
     const ownOrigin = isPcOriginKind(option.kind) && !heldItem.featureId;
-    const partial = ownOrigin ? Object.fromEntries([...node.choices, ...node.earlierChoices]
-      .flatMap(choice => { const picks = matching.partial(option, choice); return picks.length > 0 ? [[choice.key, picks] as const] : []; })) : {};
-    // A legacy origin's first answered save also sends what the matching reads for its other choices (10-r7).
-    const attributed = ownOrigin ? matching.attributed(option, catalog.options) : undefined;
-    const item: AcquireItem = {
-      ...heldItem, ...(Object.keys(partial).length > 0 ? { partial } : {}), ...(attributed?.length ? { attributed } : {}),
-    };
+    const partial = ownOrigin ? originPartials(option, [...node.choices, ...node.earlierChoices], build) : {};
+    const item: AcquireItem = { ...heldItem, ...(Object.keys(partial).length > 0 ? { partial } : {}) };
     const feature = item.featureId ? build.features.find(entry => entry.id === item.featureId) : undefined;
     if (unoffered && feature === lineage) continue;
     const byClass = CLASS_KINDS.has(option.kind) && item.classId !== undefined;
@@ -762,9 +471,16 @@ export function openDecisions(build: PcBuild, entity: DnD5eEntityDetails, catalo
         : feature?.acquiredAtLevel ?? (byClass ? option.level : undefined);
     const fromOrigin = feature !== undefined && isOriginFeature(build, feature, catalog.options);
     // A held feature's own decisions sit where it was taken. One taken with no level, before any class or kept from an
-    // origin it no longer answers, was gained before Level 1: Origin, a stop the track always draws (D17, 10r7-R3).
-    const featureStop = (taken: PcFeature): StopKey => fromOrigin || (taken.acquiredAtLevel === undefined && !byClass)
-      ? "origin" : atCharacterLevel(taken.acquiredAtLevel);
+    // origin it no longer answers, was gained before Level 1: Origin, a stop the track always draws (D17, 10r7-R3). A class
+    // feature added after a later level was taken has no level of its own either (10r7-R6): its rule level's stop, or the
+    // class's current level's when the rule level has no record.
+    const featureStop = (taken: PcFeature): StopKey => {
+      if (fromOrigin || (taken.acquiredAtLevel === undefined && !byClass)) return "origin";
+      if (taken.acquiredAtLevel !== undefined) return atCharacterLevel(taken.acquiredAtLevel);
+      const atRule = option.level === undefined ? "untracked" : atClassLevel(item.classId, option.level);
+      const current = build.classes.find(entry => entry.id === item.classId)?.level;
+      return atRule !== "untracked" || current === undefined ? atRule : atClassLevel(item.classId, current);
+    };
     const stopOf = (line: PcAcquireLine): StopKey => {
       if (option.kind === "species" || option.kind === "background" || fromOrigin) return "origin";
       if (feature && line.level === undefined) return featureStop(feature);
@@ -807,7 +523,7 @@ export function openDecisions(build: PcBuild, entity: DnD5eEntityDetails, catalo
       const choice = choiceKey === undefined ? undefined : option.choices.find(entry => entry.key === choiceKey);
       const stop = stopOf(line);
       const key = keyOn(stop, `line:${line.key}`);
-      // A choice answered from outside its list is not answered (`originChoicesAnswered`): it is kept below as
+      // A choice answered from outside its list is not answered (`originChoiceAnswered`): it is kept below as
       // set aside, so "Reset to standard" can reopen its standard chooser (design §5).
       if (choice && isPcOriginKind(option.kind) && isAnswered(option, choice)) continue;
       const found: OpenDecision = { kind: "line", key, stop, label: line.label, source: option.name, item, line, ...(choice ? { choice } : {}),
@@ -827,21 +543,21 @@ export function openDecisions(build: PcBuild, entity: DnD5eEntityDetails, catalo
         else decisions.push(found);
       }
     }
-    // What a held option's answered choices gave, on the stop that asked them (N10): a stored origin's and a feature's
-    // answers as stored, a legacy origin's read back from the build.
+    // What a held option's answered choices gave, on the stop that asked them (N10): an origin's and a feature's answers
+    // as stored, or the record a kind keeps.
     if (!feature && isPcOriginKind(option.kind)) {
       const seen = new Set<string>();
       const stored = storedAnswersOf(build, option);
       for (const choice of [...node.choices, ...node.earlierChoices]) {
         if (seen.has(choice.key) || !isAnswered(option, choice)) continue;
         seen.add(choice.key);
-        // A legacy class's spells are one list across its levels: which level took which is not known, so no level lists
-        // them. A stored answer says which choice took them.
-        if (choice.kind === "spell" && !(option.kind === "species" || option.kind === "background") && !stored?.some(entry => entry.key === choice.key)) continue;
+        // A class's spells with no stored answer are one list across its levels: which level took which is not known, so
+        // no level lists them. A stored answer says which choice took them.
+        if (choice.kind === "spell" && !(option.kind === "species" || option.kind === "background") && !stored.some(entry => entry.key === choice.key)) continue;
         const stop = option.kind === "species" || option.kind === "background" ? "origin"
           : item.classId !== undefined ? atClassLevel(item.classId, choice.level ?? (option.kind === "class" ? 1 : ownLevel ?? 1)) : "untracked";
         answered.push({
-          key: keyOn(stop, `answered:${option.id}:${choice.key}`), stop, label: choice.label, source: option.name, values: matching.values(option, choice),
+          key: keyOn(stop, `answered:${option.id}:${choice.key}`), stop, label: choice.label, source: option.name, values: originChoiceValues(option, choice, build),
           optionId: option.id, choice,
         });
       }

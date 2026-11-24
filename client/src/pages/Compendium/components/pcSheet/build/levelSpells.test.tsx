@@ -45,11 +45,11 @@ function renderBuild(sheet: PcSheet, options: Partial<RenderSheetOptions> = {}) 
 }
 
 /** The real Human Entertainer Bard at Bard 3: its class spells, and a record for each level with only the given spells named. */
-function bardThree(records: Record<number, number[] | undefined>): PcSheet {
+function bardThree(records: Record<number, number[]>): PcSheet {
   const sheet = realSheet("humanBard");
   const held = [801, 802, 811, 812, 813, 814, 815, 821];
   const levels: PcLevelRecord[] = [1, 2, 3].map(level => ({
-    level, classId: CLASS, hp: { method: "average", value: 5 }, ...(records[level] ? { spells: records[level] } : {}),
+    level, classId: CLASS, hp: { method: "average", value: 5 }, spells: records[level] ?? [],
   }));
   const build: PcBuild = {
     ...sheet.build, classes: sheet.build.classes.map(entry => ({ ...entry, level: 3 })), levels,
@@ -66,7 +66,7 @@ async function finishedLevel(user: User, level: number) {
 }
 
 describe("a finished Bard's level lists the spells picked at it", () => {
-  test("Level 1 lists its two cantrips and four spells, Level 2 its own, and Level 3, with no record of its spells, none", async () => {
+  test("Level 1 lists its two cantrips and four spells, Level 2 its own, and Level 3, which picked none, none", async () => {
     const user = userEvent.setup();
     renderBuild(bardThree({ 1: [801, 802, 811, 812, 813, 814], 2: [815] }));
     await user.click(screen.getByRole("button", { name: "Build" }));
@@ -85,7 +85,7 @@ describe("a finished Bard's level lists the spells picked at it", () => {
     await user.click(summaryTwo);
     expect(within(summaryTwo.closest("details")!).getByText("Spells").closest("li")).toHaveTextContent("Dissonant Whispers");
 
-    // Shatter was picked at some level before records named their spells: no level claims it.
+    // Shatter was added later, outside a Level stop: no level claims it.
     const three = await finishedLevel(user, 3);
     const summaryThree = within(three).queryByText(/^What this level added/);
     expect(summaryThree?.textContent ?? "").not.toMatch(/spell/);
@@ -112,6 +112,6 @@ describe("the Level stop's save names the spells it picked", () => {
     const { build } = recorder.saves[0];
     expect(build.levels?.find(record => record.level === 2)?.spells).toEqual([803, 816]);
     // The earlier record is left as it was saved.
-    expect(build.levels?.find(record => record.level === 1)?.spells).toBeUndefined();
+    expect(build.levels?.find(record => record.level === 1)?.spells).toEqual([]);
   });
 });

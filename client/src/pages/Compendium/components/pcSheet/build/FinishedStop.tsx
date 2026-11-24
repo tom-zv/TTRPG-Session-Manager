@@ -1,7 +1,7 @@
 import { useContext, useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { FiPlus } from "react-icons/fi";
-import type { PcBuild, PcBuildSave, PcFeature, PcFeatureId, PcLevelRecord, PcOrigin } from "shared/DTO/pcSheets/types.js";
-import { isPcOriginKind, PC_KIND_CATEGORY } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import type { PcBuild, PcBuildOrigin, PcBuildSave, PcFeature, PcFeatureId, PcLevelRecord, PcOrigin } from "shared/DTO/pcSheets/types.js";
+import { isPcOriginKind, pcBuildOrigin, PC_KIND_CATEGORY } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import { PLAYER_CHARACTER_LIMITS } from "shared/domain/encounters/dnd5e/playerCharacter.js";
@@ -76,7 +76,7 @@ function originOf(build: PcBuild, item: AcquireItem): PcOrigin | undefined {
  */
 function withoutTypedAnswers(build: PcBuild, answered: readonly { item: AcquireItem; key: string }[]): PcBuild {
   if (answered.length === 0) return build;
-  const strip = (origin: PcOrigin): PcOrigin => {
+  const strip = <T extends PcOrigin>(origin: T): T => {
     const keys = answered.filter(({ item }) => item.optionId === origin.catalogId).map(({ key }) => `choice.${key}.`);
     if (keys.length === 0 || !origin.applied) return origin;
     const applied = origin.applied.filter(mark => !keys.some(prefix => mark.startsWith(prefix)));
@@ -132,7 +132,7 @@ export function FinishedStop({ stop, status, blocked, onPendingChange, reopened,
 
   const [answers, setAnswers] = useState<AcquireAnswers>(NO_ANSWERS);
   // Each class that lacks a subclass here has its own decision (X37): the answers by class.
-  const [subclasses, setSubclasses] = useState<Record<string, PcOrigin>>({});
+  const [subclasses, setSubclasses] = useState<Record<string, PcBuildOrigin>>({});
   // Unanswered until the player picks Average or Roll, so a save of another answer here adds no hit points (08-R3).
   const [hp, setHp] = useState<{ method?: "average" | "manual"; value: string }>({ value: "" });
   // The decision key whose subclass chooser is open.
@@ -385,7 +385,7 @@ export function FinishedStop({ stop, status, blocked, onPendingChange, reopened,
   for (const open of subclassesOpen) {
     const owner = previous.classes.find(candidate => candidate.id === open.classId);
     const subclass = subclasses[open.key];
-    const choose = (value: PcOrigin | undefined) => setSubclasses(current => {
+    const choose = (value: PcBuildOrigin | undefined) => setSubclasses(current => {
       const rest = { ...current };
       if (value) rest[open.key] = value;
       else delete rest[open.key];
@@ -403,7 +403,7 @@ export function FinishedStop({ stop, status, blocked, onPendingChange, reopened,
           setPicker(null);
         }}
         onPick={option => {
-          choose(catalogOrigin(option));
+          choose(pcBuildOrigin(option));
           setPicker(null);
         }}
         onCustom={name => {

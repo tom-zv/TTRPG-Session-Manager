@@ -115,6 +115,9 @@ const origin = object<PcOrigin>({
   })),
   choices: optional(featureChoices),
 });
+/** A class, subclass, species or background of the build: linked, it carries its stored answers, `[]` when none (10-cut). */
+const buildOrigin: Check = (value, path) => origin(value, path)
+  ?? (isInput(value) && value.catalogId !== undefined && value.choices === undefined ? issue(`${path}.choices`, "Expected the answers this origin stores.") : undefined);
 /** A class, subclass, species or background of the build: what a feature acquired for a choice names. */
 const buildOriginRef = matches(value => {
   if (value === "species" || value === "background") return true;
@@ -151,7 +154,7 @@ const capacityRule = (extra: Record<string, Check> = {}) => taggedVariant<PcCata
   }),
 });
 const pcClass = object<PcClass>({
-  id, origin, subclass: optional(origin), level: integer(1, PC_LIMITS.level), hitDie: choices(...PC_HIT_DICE),
+  id, origin: buildOrigin, subclass: optional(buildOrigin), level: integer(1, PC_LIMITS.level), hitDie: choices(...PC_HIT_DICE),
   rules: optional(object<NonNullable<PcClass["rules"]>>({
     spellcasting: optional(checkPcSpellcasting), subclassSpellcasting: optional(checkPcSpellcasting),
   })),
@@ -228,7 +231,7 @@ const playChoiceMap: Check = (value, path) => {
 };
 const build = object<PcBuild>({
   version: choices(PC_SHEET_VERSION), startingClassId: optional(id), classes: list(pcClass, PC_LIMITS.level),
-  species: optional(origin), lineage: optional(shortText), background: optional(origin),
+  species: optional(buildOrigin), lineage: optional(shortText), background: optional(buildOrigin),
   advancement: choices("xp", "milestone"), progressionNotes: optional(longText),
   training: object({ armor: list(shortText), weapons: list(shortText), tools: list(shortText), languages: list(shortText) }),
   story: object<PcBuild["story"]>({
@@ -259,7 +262,7 @@ const build = object<PcBuild>({
   levels: optional(list(object<PcLevelRecord>({
     level: integer(1, PC_LIMITS.level), classId: id,
     hp: optional(object<NonNullable<PcLevelRecord["hp"]>>({ method: choices("max", "average", "roll", "manual"), value: integer(-PC_LIMITS.combatBonus, PC_LIMITS.combatBonus) })),
-    spells: optional(list(catalogId)),
+    spells: list(catalogId),
   }), PC_LIMITS.level)),
   originScores: optional(object<PcOriginScores>({
     method: choices("array", "pointBuy", "manual"),

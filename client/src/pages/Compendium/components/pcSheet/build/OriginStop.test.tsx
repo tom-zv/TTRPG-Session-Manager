@@ -225,7 +225,7 @@ test("a refused acquire line is marked, every other answer stays, and the next C
 
 test("a character's background and species are answered without a Change button; only an open decision has a chooser", async () => {
   const sheet = own(reprojectSheet(runeguardTamsin, {
-    build: { ...runeguardTamsin.build, background: { name: "Acolyte", catalogId: CATALOG_IDS.acolyte }, species: undefined },
+    build: { ...runeguardTamsin.build, background: { name: "Acolyte", catalogId: CATALOG_IDS.acolyte, choices: [] }, species: undefined },
   }));
   const { stop } = renderOrigin({ sheet });
   expect(row(stop, "Background").getByText("Acolyte")).toBeVisible();
@@ -240,7 +240,7 @@ test("with increases applied but no origin scores, the scores wait for the backg
     entity: { ...runeguardTamsin.entity, abilityScores: { ...scores, int: scores.int + 2, wis: scores.wis + 1 } },
     build: {
       ...runeguardTamsin.build, originScores: undefined,
-      background: { name: "Acolyte", catalogId: CATALOG_IDS.acolyte, applied: ["choice.abilities.int", "choice.abilities.wis"] },
+      background: { name: "Acolyte", catalogId: CATALOG_IDS.acolyte, applied: ["choice.abilities.int", "choice.abilities.wis"], choices: [] },
     },
   }));
   // The Acolyte's details are held back until released.
@@ -283,7 +283,7 @@ test("answering the decision in focus from its workspace keeps that workspace; t
   const user = userEvent.setup();
   const sheet = own(reprojectSheet(runeguardTamsin, {
     build: {
-      ...runeguardTamsin.build, background: { name: "Acolyte", catalogId: CATALOG_IDS.acolyte }, species: { name: "Elf" }, originScores: undefined,
+      ...runeguardTamsin.build, background: { name: "Acolyte", catalogId: CATALOG_IDS.acolyte, choices: [] }, species: { name: "Elf" }, originScores: undefined,
       training: { ...runeguardTamsin.build.training, languages: [] },
     },
   }));
@@ -459,7 +459,7 @@ describe("Customize… on a Compendium background (O6)", () => {
     const user = userEvent.setup();
     const base = fresh();
     const sheet = own(reprojectSheet(base, {
-      build: { ...base.build, background: { name: "Acolyte", book: "XPHB", catalogId: CATALOG_IDS.acolyte, custom: { abilities: [{ ability: "int", amount: 2 }, { ability: "dex", amount: 1 }] } } },
+      build: { ...base.build, background: { name: "Acolyte", book: "XPHB", catalogId: CATALOG_IDS.acolyte, custom: { abilities: [{ ability: "int", amount: 2 }, { ability: "dex", amount: 1 }] }, choices: [] } },
       entity: { ...base.entity, abilityScores: { str: 10, dex: 14, con: 12, int: 17, wis: 10, cha: 8 } },
     }));
     const { stop } = renderOrigin({ sheet });
@@ -503,7 +503,7 @@ describe("Customize… on a Compendium background (O6)", () => {
     const user = userEvent.setup();
     const base = fresh();
     const sheet = reprojectSheet(base, { build: {
-      ...base.build, background: { name: "Acolyte", book: "XPHB", catalogId: CATALOG_IDS.acolyte, custom: { skills: ["athletics", "stealth"] } },
+      ...base.build, background: { name: "Acolyte", book: "XPHB", catalogId: CATALOG_IDS.acolyte, custom: { skills: ["athletics", "stealth"] }, choices: [] },
       skills: { athletics: { rank: "proficient" }, stealth: { rank: "proficient" } },
     } });
     const { stop, recorder } = renderOrigin({ sheet });
@@ -877,14 +877,15 @@ describe("Languages and species follow the rules (F2)", () => {
     await placeArray(user, stop, ARRAY);
     await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
-    expect(recorder.saves[0].build.lineage).toBe("Fernfolk – Moss Lineage");
+    // Held as the feature the choice gave, not named again as a string.
+    expect(recorder.saves[0].build.lineage).toBeUndefined();
     expect(recorder.saves[0].acquire?.flatMap(request => request.keys)).toContain("85:feature:choice.lineage.86");
   });
 
   test("P5-U13: a confirmed background or species with nothing to show in its panel has no panel", async () => {
     const user = userEvent.setup();
     const { stop } = renderOrigin({ sheet: own(reprojectSheet(runeguardTamsin, {
-      build: { ...runeguardTamsin.build, species: { name: "Gnomeling", catalogId: GNOMELING, book: "IRONVALE" }, background: { name: "Wanderer" }, lineage: undefined },
+      build: { ...runeguardTamsin.build, species: { name: "Gnomeling", catalogId: GNOMELING, book: "IRONVALE", choices: [] }, background: { name: "Wanderer" }, lineage: undefined },
     })) });
     await focusOn(user, stop, "Species");
     expect(stop.queryByRole("region", { name: "Species" })).not.toBeInTheDocument();

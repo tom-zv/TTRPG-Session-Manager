@@ -1,7 +1,7 @@
 import type { PoolConnection } from "mysql2/promise";
 import { ConflictError, ValidationError } from "src/api/HttpErrors.js";
 import type {
-  PcBuild, PcCatalogState, PcCommandIssue, PcConflictReason, PcFeatureCatalogEntry, PcFeatureChoiceSelection, PcOrigin,
+  PcBuild, PcBuildOrigin, PcCatalogState, PcCommandIssue, PcConflictReason, PcFeatureCatalogEntry, PcFeatureChoiceSelection, PcOrigin,
   PcRevisions, PcSheet, PcSheetContext,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eIdentifiedInventory } from "shared/domain/encounters/dnd5e/inventory.js";
@@ -75,15 +75,20 @@ export async function linkScope(connection: PoolConnection, build: PcBuild | nul
   return { options, spells };
 }
 
-/** An origin as the viewer may read it: a hidden link goes, and so does each stored answer's hidden link (10-r7). */
+/** An origin as the viewer may read it: a hidden link goes. */
 function redactOrigin(origin: PcOrigin, scope: LinkScope): PcOrigin {
-  const choices = origin.choices?.map(choice => ({ ...choice, selections: choice.selections.map(selection => redactSelection(selection, scope)) }));
-  const visible = origin.catalogId === undefined || scope.options.has(origin.catalogId) ? origin : typedOrigin(origin);
-  return choices ? { ...visible, choices } : visible;
+  return origin.catalogId === undefined || scope.options.has(origin.catalogId) ? origin : typedOrigin(origin);
+}
+
+/** A class, subclass, species or background as the viewer may read it: a hidden one keeps its stored answers, each answer's hidden link gone (10-r7). */
+function redactBuildOrigin(origin: PcBuildOrigin, scope: LinkScope): PcBuildOrigin {
+  if (origin.catalogId === undefined) return origin;
+  const choices = origin.choices.map(choice => ({ ...choice, selections: choice.selections.map(selection => redactSelection(selection, scope)) }));
+  return scope.options.has(origin.catalogId) ? { ...origin, choices } : { ...typedOrigin(origin), choices };
 }
 
 /** An origin without its catalog link and what the server keeps beside it. A background keeps its custom parts. */
-export function typedOrigin({ name, book, page, custom }: PcOrigin): PcOrigin {
+export function typedOrigin({ name, book, page, custom }: PcOrigin): PcOrigin & { catalogId?: undefined } {
   return { name, ...(book !== undefined ? { book } : {}), ...(page !== undefined ? { page } : {}), ...(custom ? { custom } : {}) };
 }
 
@@ -115,10 +120,10 @@ function redactBuild(build: PcBuild, scope: LinkScope): PcBuild {
   return {
     ...build,
     classes: build.classes.map(entry => ({
-      ...entry, origin: redactOrigin(entry.origin, scope), ...(entry.subclass ? { subclass: redactOrigin(entry.subclass, scope) } : {}),
+      ...entry, origin: redactBuildOrigin(entry.origin, scope), ...(entry.subclass ? { subclass: redactBuildOrigin(entry.subclass, scope) } : {}),
     })),
-    ...(build.species ? { species: redactOrigin(build.species, scope) } : {}),
-    ...(build.background ? { background: redactOrigin(build.background, scope) } : {}),
+    ...(build.species ? { species: redactBuildOrigin(build.species, scope) } : {}),
+    ...(build.background ? { background: redactBuildOrigin(build.background, scope) } : {}),
     features: build.features.map(feature => ({
       ...feature, source: redactOrigin(feature.source, scope),
       choices: feature.choices.map(choice => ({ ...choice, selections: choice.selections.map(selection => redactSelection(selection, scope)) })),

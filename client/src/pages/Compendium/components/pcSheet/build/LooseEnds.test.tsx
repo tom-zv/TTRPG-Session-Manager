@@ -21,7 +21,7 @@ const entertainer: PcCatalogOptionDetail = {
 describe("loose ends: starting gear", () => {
   test("a background's packages list its items, counted in the plural, and the gear that names no item, one line per package (P5-U10)", async () => {
     const sheet = reprojectSheet(emptyCaster, {
-      inventory: [], build: { ...emptyCaster.build, background: { name: "Entertainer", catalogId: ENTERTAINER, catalogRevision: 1 } },
+      inventory: [], build: { ...emptyCaster.build, background: { name: "Entertainer", catalogId: ENTERTAINER, catalogRevision: 1, choices: [] } },
     });
     renderSheet(
       <PcCatalogAdapterContext.Provider value={createFakeCatalog({ options: [entertainer] }).adapter}><LooseEnds /></PcCatalogAdapterContext.Provider>,
@@ -38,7 +38,7 @@ describe("loose ends: starting gear", () => {
       { name: "torch", source: "xphb", quantity: 10, group: "A" }, { name: "flask of oil", source: "xphb", quantity: 2, group: "A" },
     ] } };
     const sheet = reprojectSheet(emptyCaster, {
-      inventory: [], build: { ...emptyCaster.build, background: { name: "Entertainer", catalogId: ENTERTAINER, catalogRevision: 1 } },
+      inventory: [], build: { ...emptyCaster.build, background: { name: "Entertainer", catalogId: ENTERTAINER, catalogRevision: 1, choices: [] } },
     });
     renderSheet(
       <PcCatalogAdapterContext.Provider value={createFakeCatalog({ options: [packed] }).adapter}><LooseEnds /></PcCatalogAdapterContext.Provider>,

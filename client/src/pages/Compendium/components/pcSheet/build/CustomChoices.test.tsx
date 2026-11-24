@@ -2,9 +2,7 @@ import { useState } from "react";
 import { screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import type { PcAcquireEntity, PcBuildSave, PcFeature, PcFeatureId, PcSheet } from "shared/DTO/pcSheets/types.js";
-import { applyAcquireLines, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
-import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
+import type { PcBuildSave, PcFeature, PcFeatureId, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { PcCatalogAdapterContext } from "../catalogAdapter.js";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
@@ -12,6 +10,7 @@ import { RUNE_IDS, runeguard, runeguardCatalog, runeguardTamsin as tamsin, runeS
 import { CATALOG_IDS, catalogOptions, createFakeCatalog } from "../testSupport/catalogFixtures.js";
 import { reprojectSheet, withFinishedOrigin, withGrantedLevel } from "../testSupport/fixtures.js";
 import { renderSheet, saveLocally, type RenderSheetOptions } from "../testSupport/renderSheet.js";
+import { acquireAsServer } from "../testSupport/realShapes.js";
 import { openDecisions } from "./buildStatus.js";
 import { BuildChip } from "./BuildChip.js";
 import { BuildView } from "./BuildView.js";
@@ -36,25 +35,10 @@ function BuildHost() {
   return <><button type="button" onClick={() => setOpen(true)}>Build</button><BuildChip onOpen={() => setOpen(true)} /></>;
 }
 
-/** Applies a save's acquire requests the way the server does (its `applied` marks included), then stores the build. */
+/** Applies a save's acquire requests the way the server's resolver does (`acquireAsServer`), then stores the build. */
 function serverSave(options: PcCatalogOptionDetail[]) {
   const byId = new Map(options.map(option => [option.id, option]));
-  return (change: PcBuildSave, current: PcSheet) => {
-    let { build } = change;
-    let entity: PcAcquireEntity = { abilityScores: current.entity.abilityScores, speeds: current.entity.speeds, senses: current.entity.senses };
-    let ids = 0;
-    for (const request of change.acquire ?? []) {
-      const option = byId.get(request.optionId);
-      if (!option) continue;
-      const context = {
-        build, entity, characterLevel: pcTotalLevel(build), ...(request.classId ? { classId: request.classId } : {}),
-        ...(request.featureId ? { featureId: request.featureId } : {}), ...(request.selections ? { selections: request.selections } : {}),
-      };
-      const lines = resolveAcquirePlan(option, context).lines.filter(line => request.keys.includes(line.key));
-      ({ build, entity } = applyAcquireLines(option, context, lines, { options: byId, spells: new Map(), newId: prefix => `saved-${prefix}-${++ids}` }));
-    }
-    return saveLocally(current, { ...change, build });
-  };
+  return (change: PcBuildSave, current: PcSheet) => saveLocally(current, { ...change, build: acquireAsServer(change.build, current.entity, change.acquire ?? [], byId) });
 }
 
 /** `save`: true applies the acquire as the server does; a function answers each save itself. */
@@ -82,7 +66,7 @@ describe("a rule set aside at a stop", () => {
       build: {
         ...build,
         classes: [{ ...build.classes[0], level: 4 }],
-        levels: [1, 2, 3, 4].map(level => ({ level, classId: RUNE_IDS.classId, hp: { method: "average" as const, value: 6 } })),
+        levels: [1, 2, 3, 4].map(level => ({ level, classId: RUNE_IDS.classId, hp: { method: "average" as const, value: 6 }, spells: [] })),
       },
     });
     return reprojectSheet(base, { build: { ...base.build, customNotes: [{ decision: `level:4:line:${runicSurgeKey}`, kind: "ruleAside" as const, label: "Runic Surge set aside" }] } });
@@ -115,7 +99,7 @@ describe("a rule set aside at a stop", () => {
     const user = userEvent.setup();
     // Levels 1–3 with recorded hit points, so the sum is derivable: 3 levels of (6 + 0 CON).
     const sheet = ready();
-    const built = reprojectSheet(sheet, { build: { ...sheet.build, levels: [1, 2, 3].map(level => ({ level, classId: RUNE_IDS.classId, hp: { method: "average" as const, value: 6 } })) } });
+    const built = reprojectSheet(sheet, { build: { ...sheet.build, levels: [1, 2, 3].map(level => ({ level, classId: RUNE_IDS.classId, hp: { method: "average" as const, value: 6 }, spells: [] })) } });
     const { recorder } = renderBuild(built);
     const stop = await openStop(user);
     await user.click(stop.getByRole("button", { name: "Hit points" }));
@@ -140,7 +124,7 @@ describe("a rule set aside at a stop", () => {
     const user = userEvent.setup();
     const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const sheet = ready();
-    const built = reprojectSheet(sheet, { build: { ...sheet.build, levels: [1, 2, 3].map(level => ({ level, classId: RUNE_IDS.classId, hp: { method: "average" as const, value: 6 } })) } });
+    const built = reprojectSheet(sheet, { build: { ...sheet.build, levels: [1, 2, 3].map(level => ({ level, classId: RUNE_IDS.classId, hp: { method: "average" as const, value: 6 }, spells: [] })) } });
     renderBuild(built);
     const stop = await openStop(user);
     await user.click(stop.getByRole("button", { name: "Hit points" }));
@@ -165,7 +149,7 @@ describe("a rule set aside at a stop", () => {
   test("on a wide layout the list sits in the rail below Details", async () => {
     const user = userEvent.setup();
     const sheet = ready();
-    renderBuild(reprojectSheet(sheet, { build: { ...sheet.build, levels: [1, 2, 3].map(level => ({ level, classId: RUNE_IDS.classId, hp: { method: "average" as const, value: 6 } })) } }));
+    renderBuild(reprojectSheet(sheet, { build: { ...sheet.build, levels: [1, 2, 3].map(level => ({ level, classId: RUNE_IDS.classId, hp: { method: "average" as const, value: 6 }, spells: [] })) } }));
     const stop = await openStop(user);
     await user.click(stop.getByRole("button", { name: "Hit points" }));
     await user.click(stop.getByRole("radio", { name: "Type a total" }));
@@ -437,7 +421,7 @@ describe("a feat skipped at an Ability Score Improvement level is still a feat d
       build: {
         ...build,
         classes: [{ ...build.classes[0], level: 4 }],
-        levels: [1, 2, 3, 4].map(level => ({ level, classId: RUNE_IDS.classId, hp: { method: "average" as const, value: 6 } })),
+        levels: [1, 2, 3, 4].map(level => ({ level, classId: RUNE_IDS.classId, hp: { method: "average" as const, value: 6 }, spells: [] })),
       },
     });
   };
@@ -529,7 +513,7 @@ describe("a feat's fixed ability increase picked at a stop (p4d-R1)", () => {
     const sheet = own(withGrantedLevel(reprojectSheet(runeguardTamsin, { build: {
       ...build,
       classes: [{ ...build.classes[0], level: 4 }],
-      levels: [1, 2, 3, 4].map(level => ({ level, classId: RUNE_IDS.classId, hp: { method: "average" as const, value: 6 } })),
+      levels: [1, 2, 3, 4].map(level => ({ level, classId: RUNE_IDS.classId, hp: { method: "average" as const, value: 6 }, spells: [] })),
     } }), 5));
     const { recorder } = renderBuild(sheet, catalog, true);
     await user.click(await screen.findByRole("button", { name: /open/ }));
@@ -612,7 +596,7 @@ describe("a held species' open choice at the Origin stop (09-R3)", () => {
     const user = userEvent.setup();
     const sheet = reprojectSheet(runeguardTamsin, {
       entity: { ...runeguardTamsin.entity, templateId: ++nextId },
-      build: { ...runeguardTamsin.build, species: { name: "Skillfolk", catalogId: 82, catalogRevision: 1 } },
+      build: { ...runeguardTamsin.build, species: { name: "Skillfolk", catalogId: 82, catalogRevision: 1, choices: [] } },
     });
     renderBuild(sheet, [...runeguardCatalog(), skillfolk]);
     await user.click(await screen.findByRole("button", { name: /open/ }));
@@ -633,7 +617,7 @@ describe("a held species' open choice at the Origin stop (09-R3)", () => {
     const sheet = reprojectSheet(runeguardTamsin, {
       entity: { ...runeguardTamsin.entity, templateId: ++nextId },
       build: {
-        ...runeguardTamsin.build, species: { name: "Twofold", catalogId: 84, catalogRevision: 1 },
+        ...runeguardTamsin.build, species: { name: "Twofold", catalogId: 84, catalogRevision: 1, choices: [] },
         customNotes: [{ decision: "origin:line:84:feature:choice.gift", kind: "ruleAside", label: "Species feat set aside" }],
       },
     });
@@ -657,7 +641,7 @@ describe("the way back from a species' feat choice answered outside its list (09
   const decision = "origin:line:83:feature:choice.versatile";
   const holdsVersa = () => reprojectSheet(runeguardTamsin, {
     entity: { ...runeguardTamsin.entity, templateId: ++nextId },
-    build: { ...runeguardTamsin.build, species: { name: "Versa", catalogId: 83, catalogRevision: 1 } },
+    build: { ...runeguardTamsin.build, species: { name: "Versa", catalogId: 83, catalogRevision: 1, choices: [] } },
   });
 
   /** Picks Grappler outside Versa's list at Origin and confirms: the first save. */
@@ -714,7 +698,7 @@ describe("the way back from a species' feat choice answered outside its list (09
     const sheet = reprojectSheet(runeguardTamsin, {
       entity: { ...runeguardTamsin.entity, templateId: ++nextId },
       build: {
-        ...runeguardTamsin.build, background: { name: "Versed", catalogId: 85, catalogRevision: 1 }, features: [...runeguardTamsin.build.features, outside],
+        ...runeguardTamsin.build, background: { name: "Versed", catalogId: 85, catalogRevision: 1, choices: [] }, features: [...runeguardTamsin.build.features, outside],
         customNotes: [{ decision: noted, kind: "outsideList", label: "Choose a feat: Grappler (outside the list)" }],
       },
     });
@@ -850,7 +834,7 @@ describe("the way back from a class's own feat choice answered outside its list 
     };
     const sheet = ready();
     const { recorder } = renderBuild(
-      reprojectSheet(sheet, { build: { ...sheet.build, species: { name: "Anyfolk", catalogId: 85, catalogRevision: 1 } } }),
+      reprojectSheet(sheet, { build: { ...sheet.build, species: { name: "Anyfolk", catalogId: 85, catalogRevision: 1, choices: [] } } }),
       [classTalent, runeSight, runeWard, runicSurge, lucky, knack, anyFeat],
     );
     await pickOutside(user);
@@ -885,7 +869,7 @@ describe("the way back from a choice answered outside the standard", () => {
       build: {
         ...build,
         classes: [{ ...build.classes[0], level: 4 }],
-        levels: [1, 2, 3, 4].map(level => ({ level, classId: RUNE_IDS.classId, hp: { method: "average" as const, value: 6 } })),
+        levels: [1, 2, 3, 4].map(level => ({ level, classId: RUNE_IDS.classId, hp: { method: "average" as const, value: 6 }, spells: [] })),
         features: [...build.features, {
           id: "feature-surge" as typeof build.features[number]["id"], name: "Runic Surge", category: "class" as const, acquiredAtLevel: 4, choices: [], paragraphs: [],
           source: { name: "Runic Surge", book: "IRONVALE", catalogId: RUNE_IDS.runicSurge, catalogRevision: 1 },
@@ -939,7 +923,7 @@ describe("a typed answer to a choice that a re-import made a list (R1)", () => {
       build: {
         ...build,
         classes: [{ ...build.classes[0], origin: { ...build.classes[0].origin, applied: ["choice.tool.Lute"] } }],
-        levels: [1, 2, 3].map(level => ({ level, classId: RUNE_IDS.classId, hp: { method: "average" as const, value: 6 } })),
+        levels: [1, 2, 3].map(level => ({ level, classId: RUNE_IDS.classId, hp: { method: "average" as const, value: 6 }, spells: [] })),
       },
     });
   };
@@ -978,7 +962,7 @@ describe("a typed answer kept from before a choice was a real one (R1)", () => {
     const user = userEvent.setup();
     const sheet = own(runeguardTamsin);
     const { recorder } = renderBuild(reprojectSheet(sheet, {
-      build: { ...sheet.build, species: { name: "Skillfolk", catalogId: 86, catalogRevision: 1, applied: ["choice.craft.Lore of lutes"] } },
+      build: { ...sheet.build, species: { name: "Skillfolk", catalogId: 86, catalogRevision: 1, applied: ["choice.craft.Lore of lutes"], choices: [] } },
     }), [...runeguardCatalog(), skillfolk]);
     await user.click(screen.getByRole("button", { name: "Build" }));
     const stop = within(await screen.findByRole("form", { name: "Origin" }));
@@ -1011,7 +995,7 @@ describe("a background's custom parts in the Custom choices list (O6, O7)", () =
         ...sheet.build,
         background: {
           name: "Acolyte", book: "XPHB", catalogId: CATALOG_IDS.acolyte,
-          custom: { abilities: [{ ability: "str", amount: 2 }, { ability: "dex", amount: 1 }], skills: ["athletics", "stealth"] },
+          custom: { abilities: [{ ability: "str", amount: 2 }, { ability: "dex", amount: 1 }], skills: ["athletics", "stealth"] }, choices: [],
         },
         originScores: { method: "array", base: BASE },
         skills: { athletics: { rank: "proficient" }, stealth: { rank: "proficient" } },

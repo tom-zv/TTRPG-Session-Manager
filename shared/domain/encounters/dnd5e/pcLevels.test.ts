@@ -13,7 +13,7 @@ const fighter: PcClassId = "f" as PcClassId;
 const rogue: PcClassId = "r" as PcClassId;
 const entry = (id: PcClassId, level: number): PcClass => ({ id, origin: { name: id }, level, hitDie: 8 });
 const record = (level: number, classId = fighter, hp = true): PcLevelRecord =>
-  ({ level, classId, ...(hp ? { hp: { method: "average" as const, value: 5 } } : {}) });
+  ({ level, classId, spells: [], ...(hp ? { hp: { method: "average" as const, value: 5 } } : {}) });
 const make = (classes: PcClass[], patch: Partial<PcBuild> = {}): PcBuild => ({ ...initialPcBuild(entity), classes, ...patch });
 const play = (patch: Partial<ReturnType<typeof initialPcPlayState>> = {}) => ({ ...initialPcPlayState(), ...patch });
 

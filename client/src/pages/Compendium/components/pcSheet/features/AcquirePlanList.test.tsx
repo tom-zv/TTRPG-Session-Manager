@@ -22,7 +22,7 @@ const before: PcBuild = { ...emptyCaster.build, classes: [], startingClassId: un
 /** The build editor's draft once Runeguard is added at level 1. */
 const after: PcBuild = {
   ...before, startingClassId: RUNE_IDS.classId,
-  classes: [{ id: RUNE_IDS.classId, origin: { name: "Runeguard", book: "IRONVALE", catalogId: RUNE_IDS.runeguard }, level: 1, hitDie: 12 }],
+  classes: [{ id: RUNE_IDS.classId, origin: { name: "Runeguard", book: "IRONVALE", catalogId: RUNE_IDS.runeguard, choices: [] }, level: 1, hitDie: 12 }],
 };
 
 function Preview({ sent }: { sent: (requests: PcAcquireRequest[]) => void }) {

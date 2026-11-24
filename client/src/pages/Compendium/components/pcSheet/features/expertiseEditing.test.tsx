@@ -33,7 +33,7 @@ function bardTwo(): PcSheet {
   };
   return reprojectSheet(sheet, { build: {
     ...sheet.build, classes: sheet.build.classes.map(entry => ({ ...entry, level: 2 })), features: [...sheet.build.features, expertise],
-    levels: [...sheet.build.levels ?? [], { level: 2, classId: CLASS, hp: { method: "average", value: 5 } }],
+    levels: [...sheet.build.levels ?? [], { level: 2, classId: CLASS, hp: { method: "average", value: 5 }, spells: [] }],
   } });
 }
 

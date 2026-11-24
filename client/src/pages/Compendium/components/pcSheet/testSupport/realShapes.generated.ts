@@ -2959,7 +2959,6 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
    },
    "attacks": [],
    "classes": [],
-   "lineage": "Elf – High Elf Lineage",
    "species": {
     "book": "XPHB",
     "name": "Elf",
@@ -3235,7 +3234,6 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
    },
    "attacks": [],
    "classes": [],
-   "lineage": "Elf – High Elf Lineage",
    "species": {
     "book": "XPHB",
     "name": "Elf",
@@ -3446,6 +3444,7 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
       "method": "max"
      },
      "level": 1,
+     "spells": [],
      "classId": "class-1"
     }
    ],
@@ -3913,6 +3912,7 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
       "method": "max"
      },
      "level": 1,
+     "spells": [],
      "classId": "class-1"
     }
    ],

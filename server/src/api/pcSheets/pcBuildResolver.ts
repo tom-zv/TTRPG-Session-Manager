@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { PoolConnection } from "mysql2/promise";
 import { ValidationError } from "src/api/HttpErrors.js";
 import type {
-  PcAcquireEntity, PcAcquireRequest, PcBuild, PcClass, PcFeatureChoice,
+  PcAcquireEntity, PcAcquireRequest, PcBuild, PcBuildOrigin, PcClass, PcFeatureChoice,
   PcFeatureChoiceSelection, PcFeature, PcFieldIssue, PcOrigin, PcPoolDefinition, PcSpell, PcSpellSource,
 } from "shared/DTO/pcSheets/types.js";
 import type { PcCatalogChoice, PcCatalogKind, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
@@ -175,12 +175,7 @@ export class BuildResolver {
     });
   }
 
-  /**
-   * `answers`: a class, subclass, species or background, which stores the answers to its choices (10-r7). They are
-   * server-owned: a held link keeps the stored ones whatever the request says, and a newly linked one starts with none,
-   * so it is never read back by inference.
-   */
-  async origin(origin: PcOrigin, previous: PcOrigin | undefined, path: string, kinds?: readonly PcCatalogKind[], answers = false): Promise<PcOrigin> {
+  async origin(origin: PcOrigin, previous: PcOrigin | undefined, path: string, kinds?: readonly PcCatalogKind[]): Promise<PcOrigin> {
     const requested = this.restore(origin, previous);
     // A background's custom parts are the player's, as sent (`validatePcBuild` checks them, `backgroundCustom` applies them).
     const custom = (resolved: PcOrigin): PcOrigin => {
@@ -194,7 +189,19 @@ export class BuildResolver {
     const kept = (resolved: PcOrigin): PcOrigin => custom(requested.applied === undefined ? resolved : { ...resolved, applied: requested.applied });
     if (previous?.catalogId === requested.catalogId) return kept(previous);
     const linked = originOf(await this.require(requested.catalogId, `${path}.catalogId`, kinds));
-    return kept(answers ? { ...linked, choices: [] } : linked);
+    return kept(linked);
+  }
+
+  /**
+   * A class, subclass, species or background, which stores the answers to its choices (10-r7). They are server-owned: a
+   * held link keeps the stored ones whatever the request says, and a newly linked one starts with none.
+   */
+  async buildOrigin(origin: PcBuildOrigin, previous: PcBuildOrigin | undefined, path: string, kinds: readonly PcCatalogKind[]): Promise<PcBuildOrigin> {
+    const resolved = await this.origin(origin, previous, path, kinds);
+    const { catalogId } = resolved;
+    if (catalogId === undefined) return typedOrigin(resolved);
+    const held = previous?.catalogId === catalogId ? previous : undefined;
+    return { ...resolved, catalogId, choices: held?.catalogId !== undefined ? held.choices : [] };
   }
 
   /**
@@ -535,8 +542,8 @@ export class BuildResolver {
       const path = `build.classes.${index}`;
       classes.push(withOwnedRules({
         ...entry,
-        origin: await this.origin(entry.origin, previous?.origin, `${path}.origin`, ["class"], true),
-        ...(entry.subclass ? { subclass: await this.origin(entry.subclass, previous?.subclass, `${path}.subclass`, ["subclass"], true) } : {}),
+        origin: await this.buildOrigin(entry.origin, previous?.origin, `${path}.origin`, ["class"]),
+        ...(entry.subclass ? { subclass: await this.buildOrigin(entry.subclass, previous?.subclass, `${path}.subclass`, ["subclass"]) } : {}),
       }, previous));
     }
     const features = [];
@@ -555,8 +562,8 @@ export class BuildResolver {
     const resolved: PcBuild = {
       ...build,
       classes,
-      ...(build.species ? { species: await this.origin(build.species, stored?.species, "build.species", ["species"], true) } : {}),
-      ...(build.background ? { background: await this.origin(build.background, stored?.background, "build.background", ["background"], true) } : {}),
+      ...(build.species ? { species: await this.buildOrigin(build.species, stored?.species, "build.species", ["species"]) } : {}),
+      ...(build.background ? { background: await this.buildOrigin(build.background, stored?.background, "build.background", ["background"]) } : {}),
       features,
       spellSources: await this.linkSpells(spellSources, stored),
       pools,

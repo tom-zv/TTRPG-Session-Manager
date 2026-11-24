@@ -276,8 +276,8 @@ export const boundNeris: PcSheet = projectPcSheet({
   },
 });
 
-/** A PC saved before structured sheets: no extension, defaults projected by step 01. */
-export const legacyPc: PcSheet = projectPcSheet({
+/** A character as the app makes it (name, size, AC, HP, speed and scores), its sheet never saved: the defaults the sheet projects. */
+export const newPc: PcSheet = projectPcSheet({
   entity: {
     templateId: 102,
     name: "Old Bram",
@@ -285,19 +285,13 @@ export const legacyPc: PcSheet = projectPcSheet({
     role: "pc",
     ac: 16,
     hp: 31,
-    speeds: { walk: 25, swim: 25 },
+    speeds: { walk: 25 },
     size: "medium",
-    alignment: "Lawful Neutral",
+    alignment: "",
     abilityScores: { str: 16, dex: 10, con: 15, int: 9, wis: 13, cha: 11 },
-    skills: { athletics: "+5", perception: "+3", "Smithing lore": "+4" },
-    saves: { str: "+5", con: "+4" },
-    passivePerception: 13,
-    resistances: [{ damageType: "poison" }, { damageType: "fire", conditionNote: "while wearing the ember cloak" }],
-    traits: [{ name: "Dwarven Resilience", description: "Advantage on saves against poison." }],
-    actions: [{ name: "Warhammer", description: "Melee Weapon Attack: +5 to hit, 1d8 + 3 bludgeoning.", actionType: "action" }],
     source: "homebrew",
     imported: false,
-    locallyEdited: true,
+    locallyEdited: false,
   },
   currentHp: 31,
   context: persistentContext(),

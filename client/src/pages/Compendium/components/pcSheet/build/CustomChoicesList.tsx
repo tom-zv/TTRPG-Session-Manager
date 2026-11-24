@@ -1,6 +1,6 @@
 import { useId, useRef, useState, type ReactNode } from "react";
-import type { PcAcquireRequest, PcBuild, PcBuildSave, PcClassId } from "shared/DTO/pcSheets/types.js";
-import { applyPcBackgroundCustom, withoutPcBackgroundCustom } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import type { PcAcquireRequest, PcBuild, PcBuildOrigin, PcBuildSave, PcClassId } from "shared/DTO/pcSheets/types.js";
+import { applyPcBackgroundCustom, pcBuildOrigin, withoutPcBackgroundCustom } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import { PLAYER_CHARACTER_LIMITS } from "shared/domain/encounters/dnd5e/playerCharacter.js";
@@ -11,7 +11,7 @@ import { usePcCatalogAdapter, type PcCatalogDetails } from "../catalogAdapter.js
 import { CommandNote } from "../CommandNote.js";
 import { acquireItemId, changedAcquisitions, NO_ANSWERS, refusedLines, type AcquireAnswers } from "../features/acquireDraft.js";
 import { AcquirePlanList } from "../features/AcquirePlanList.js";
-import { catalogOrigin, sameJson } from "../features/buildChanges.js";
+import { sameJson } from "../features/buildChanges.js";
 import { PcOptionPicker } from "../features/PcOptionPicker.js";
 import { useAcquirePreview } from "../features/useAcquirePreview.js";
 import { useCommand } from "../useCommand.js";
@@ -284,6 +284,10 @@ function StandardPart({ part, onClose }: { part: BackgroundPart; onClose: () => 
   );
 }
 
+function withoutLineage({ lineage: _lineage, ...build }: PcBuild): PcBuild {
+  return build;
+}
+
 /**
  * Reset to standard for a typed class, subclass, species or background (J4 case 3): pick the Compendium entry,
  * then see what the plan would add against what the character holds. A line named like a feature the
@@ -293,7 +297,10 @@ function LinkToCompendium({ part, classId, onClose }: { part: CustomPart; classI
   const { adapter, command, issues, save } = useMarkSave(onClose);
   const { sheet } = adapter;
   const catalog = usePcCatalogAdapter();
-  const [picked, setPicked] = useState<ReturnType<typeof catalogOrigin>>();
+  const [picked, setPicked] = useState<PcBuildOrigin>();
+  // A species whose choice asks its lineage holds the lineage as the feature picked there: a lineage typed beside the
+  // typed species goes with it (10cut-R1).
+  const [asksLineage, setAsksLineage] = useState(false);
   const [answers, setAnswers] = useState<AcquireAnswers>(NO_ANSWERS);
   const [refused, setRefused] = useState<Record<string, string>>({});
   // A typed background's own parts (increases, feat, proficiencies) go with it.
@@ -308,7 +315,7 @@ function LinkToCompendium({ part, classId, onClose }: { part: CustomPart; classI
     ? { ...previous, classes: previous.classes.map(entry => entry.id === classId ? { ...entry, origin: picked } : entry) }
     : part === "subclass"
       ? { ...previous, classes: previous.classes.map(entry => entry.id === classId ? { ...entry, subclass: picked } : entry) }
-      : { ...previous, [part]: picked };
+      : { ...(part === "species" && asksLineage ? withoutLineage(previous) : previous), [part]: picked };
   const items = picked ? changedAcquisitions(previous, next) : [];
   const { preview, refresh } = useAcquirePreview(catalog, { build: next, entity: { ...sheet.entity, abilityScores: scores }, previous }, items, answers);
   const title = `Link ${part === "subclass" ? "subclass" : part} to the Compendium`;
@@ -320,7 +327,10 @@ function LinkToCompendium({ part, classId, onClose }: { part: CustomPart; classI
         title={title}
         filter={part === "subclass" ? { kind: "subclass", parentId: owner?.origin.catalogId } : { kind: part }}
         onClose={onClose}
-        onPick={option => setPicked(catalogOrigin(option))}
+        onPick={option => {
+          setPicked(pcBuildOrigin(option));
+          setAsksLineage(option.choices.some(choice => choice.kind === "lineage"));
+        }}
       />
     );
   }

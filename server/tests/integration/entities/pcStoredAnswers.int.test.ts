@@ -3,7 +3,7 @@ import { describe, expect, test } from 'vitest';
 import type { PcCatalogOptionDetail } from 'shared/DTO/pcCatalog/types.js';
 import type { PcAcquireRequest, PcBuild, PcFeatureChoice, PcOrigin, PcSheet } from 'shared/DTO/pcSheets/types.js';
 import type { DnD5eEntityDetails } from 'shared/domain/encounters/dnd5e/entity.js';
-import { pcBuildOrigins, pcCatalogOrigin, resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire.js';
+import { pcBuildOrigin, pcBuildOrigins, resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire.js';
 import { resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
 import { dnd5ePool } from 'src/db.js';
 import { import5eToolsPcCatalog } from 'src/imports/5etools/5eToolsPcCatalogImportService.js';
@@ -57,7 +57,7 @@ async function setup() {
   /** The Elf taken at Origin with the High Elf lineage and Perception. */
   const elfTaken = async () => {
     const first = await read();
-    const build: PcBuild = { ...first.build, species: pcCatalogOrigin(elf), lineage: highElf.name };
+    const build: PcBuild = { ...first.build, species: pcBuildOrigin(elf) };
     return save({ expectedRevision: first.revisions.build, build, acquire: [request(elf, first, build, [lineage, skill('perception', 'Perception')])] });
   };
   const hide = (option: PcCatalogOptionDetail) => asToken(http.put(`/api/dnd5e/pc-options/${option.id}/visibility`), gm.token).send({ hidden: true }).expect(200);
@@ -81,11 +81,11 @@ describe('answers stored on the origin they answer', () => {
   test('removing the origin removes its answers and the feature\'s link; taking it again starts with none stored', async () => {
     const { save, stored, elf, highElf, elfTaken } = await setup();
     const taken = await elfTaken();
-    const removed = await save({ expectedRevision: taken.revisions.build, build: { ...taken.build, species: undefined, lineage: undefined } });
+    const removed = await save({ expectedRevision: taken.revisions.build, build: { ...taken.build, species: undefined } });
     expect((await stored()).species).toBeUndefined();
     expect((await stored()).features.find(feature => feature.source.catalogId === highElf.id)).not.toHaveProperty('from');
 
-    await save({ expectedRevision: removed.revisions.build, build: { ...removed.build, species: pcCatalogOrigin(elf) } });
+    await save({ expectedRevision: removed.revisions.build, build: { ...removed.build, species: pcBuildOrigin(elf) } });
     expect((await stored()).species?.choices).toEqual([]);
   });
 
@@ -117,23 +117,6 @@ describe('answers stored on the origin they answer', () => {
     expect((await stored()).features.find(feature => feature.source.catalogId === highElf.id)?.from).toEqual({ ref: 'species', choice: 'lineage' });
   });
 
-  test('a legacy build, saved before answers were stored, validates and reads as before, and gains them on its first answered choice', async () => {
-    const { id, read, save, stored, request, elf, highElf, skill, elfTaken } = await setup();
-    await elfTaken();
-    await dnd5ePool.execute("UPDATE dnd5e.pc_sheets SET build = JSON_REMOVE(build, '$.species.choices') WHERE entity_id = ?", [id]);
-    const legacy = await read();
-    expect(legacy.build.species).not.toHaveProperty('choices');
-
-    // A save with no answer keeps it legacy.
-    const kept = await save({ expectedRevision: legacy.revisions.build, build: legacy.build });
-    expect((await stored()).species).not.toHaveProperty('choices');
-
-    // The client sends the answers it read back with the first one given (`AcquireItem.attributed`): all are stored.
-    const answers = [{ key: 'lineage', selections: [{ key: `new-${highElf.id}`, label: highElf.name, catalogId: highElf.id }] }, skill('insight', 'Insight')];
-    await save({ expectedRevision: kept.revisions.build, build: kept.build, acquire: [request(elf, kept, kept.build, answers)] });
-    expect((await stored()).species?.choices?.map(choice => choice.key)).toEqual(['lineage', 'skill-1']);
-  });
-
   // 10r7-R1: an answer is what the origin's choice gave, so a pick the build no longer holds no longer answers it.
   test('a feature acquired for a choice and then removed reopens that choice: the Human\'s feat and the Elf\'s lineage, other answers kept', async () => {
     const { read, save, stored, request, detail, highElf, skill, elfTaken } = await setup();
@@ -145,7 +128,7 @@ describe('answers stored on the origin they answer', () => {
     const human = await detail('species', 'Human');
     const alert = await detail('feat', 'Alert');
     const first = await read();
-    const build: PcBuild = { ...first.build, species: pcCatalogOrigin(human), lineage: undefined };
+    const build: PcBuild = { ...first.build, species: pcBuildOrigin(human) };
     const feat: PcFeatureChoice = { key: 'feats-1', selections: [{ key: `new-${alert.id}`, label: alert.name, catalogId: alert.id }] };
     const withHuman = await save({ expectedRevision: first.revisions.build, build, acquire: [request(human, first, build, [skill('insight', 'Insight'), feat])] });
     const held = withHuman.build.features.find(feature => feature.source.catalogId === alert.id);
@@ -172,7 +155,7 @@ describe('answers stored on the origin they answer', () => {
     }).expect(201)).body as PcCatalogOptionDetail;
 
     const first = await read();
-    const build: PcBuild = { ...first.build, species: pcCatalogOrigin(starborn) };
+    const build: PcBuild = { ...first.build, species: pcBuildOrigin(starborn) };
     const cantrips: PcFeatureChoice = { key: 'cantrips', selections: [
       { key: `new-${mote}`, label: 'Ember Mote', spellId: mote }, { key: `new-${spark}`, label: 'Frost Spark', spellId: spark },
     ] };
@@ -186,15 +169,47 @@ describe('answers stored on the origin they answer', () => {
     expect((await stored()).species?.choices).toEqual([{ key: 'cantrips', selections: [expect.objectContaining({ label: 'Frost Spark', spellId: spark })] }]);
   });
 
-  test('a level record keeps the spells picked at it, and a record without them stays without', async () => {
+  test('a level record keeps the spells picked at it, and `[]` when it picked none', async () => {
     const { read, save, stored } = await setup();
     const first = await read();
     const classId = 'class-1' as PcBuild['classes'][number]['id'];
     const build: PcBuild = { ...first.build, startingClassId: classId, classes: [{ id: classId, origin: { name: 'Bard' }, level: 2, hitDie: 8 }],
-      levels: [{ level: 1, classId, hp: { method: 'max', value: 8 }, spells: [101, 102, 111] }, { level: 2, classId, hp: { method: 'average', value: 5 } }] };
+      levels: [{ level: 1, classId, hp: { method: 'max', value: 8 }, spells: [101, 102, 111] }, { level: 2, classId, hp: { method: 'average', value: 5 }, spells: [] }] };
     await save({ expectedRevision: first.revisions.build, build });
     expect((await stored()).levels).toEqual(build.levels);
     expect((await read()).build.levels).toEqual(build.levels);
+  });
+
+  // 10-cut: the fields are required, so every path that writes a build writes them.
+  test('a first save, a level taken, a class moved and a refresh each store a linked origin\'s answers and every level record\'s spells', async () => {
+    const { read, save, stored, detail, command, elf } = await setup();
+    const [bard, monk] = [await detail('class', 'Bard'), await detail('class', 'Monk')];
+    const [bardId, monkId] = ['class-1', 'class-2'] as PcBuild['classes'][number]['id'][];
+    const spellsOf = (build: PcBuild) => (build.levels ?? []).map(record => [record.level, record.classId, record.spells]);
+
+    const first = await read();
+    const started = await save({ expectedRevision: first.revisions.build, build: { ...first.build, species: pcBuildOrigin(elf), startingClassId: bardId,
+      classes: [{ id: bardId, origin: pcBuildOrigin(bard), level: 1, hitDie: 8 }], levels: [{ level: 1, classId: bardId, hp: { method: 'max', value: 8 }, spells: [] }] } });
+    expect((await stored()).species?.choices).toEqual([]);
+    expect((await stored()).classes[0].origin.choices).toEqual([]);
+
+    const leveled = await save({ expectedRevision: started.revisions.build, build: { ...started.build,
+      classes: [...started.build.classes, { id: monkId, origin: pcBuildOrigin(monk), level: 1, hitDie: 8 }],
+      levels: [...started.build.levels!, { level: 2, classId: monkId, hp: { method: 'average', value: 5 }, spells: [] }] } });
+    expect(spellsOf(await stored())).toEqual([[1, bardId, []], [2, monkId, []]]);
+    expect((await stored()).classes.map(entry => entry.origin.choices)).toEqual([[], []]);
+
+    const moved = resolveChangePlan(leveled, { kind: 'class', level: 2, toClassId: bardId }, new Map([elf, bard, monk].map(option => [option.id, option]))).build;
+    const afterMove = await save({ expectedRevision: leveled.revisions.build, build: moved });
+    expect(spellsOf(await stored())).toEqual([[1, bardId, []], [2, bardId, []]]);
+
+    let revision = afterMove.revisions.build;
+    for (const originRef of ['species', `class:${bardId}`]) {
+      revision = ((await command({ kind: 'refreshOrigin', originRef, expected: { build: revision } }).expect(200)).body as PcSheet).revisions.build;
+    }
+    expect((await stored()).species?.choices).toEqual([]);
+    expect((await stored()).classes.find(entry => entry.id === bardId)?.origin.choices).toEqual([]);
+    expect(spellsOf(await stored())).toEqual([[1, bardId, []], [2, bardId, []]]);
   });
 });
 
@@ -209,14 +224,14 @@ describe('every key of a stored origin, through each place that copies one', () 
 
     // The background with an increase applied, its tool typed, a custom part and its stored answers; Bard 2 with its skills.
     const increase: PcFeatureChoice = { key: 'ability-1', distribution: [2, 1], selections: [{ key: 'cha', label: 'Charisma', weight: 2 }, { key: 'dex', label: 'Dexterity', weight: 1 }] };
-    const withBackground: PcBuild = { ...taken.build, background: { ...pcCatalogOrigin(entertainer), custom: { tools: ['Lute'] }, applied: ['choice.tool-1-anyMusicalInstrument.Lute'] } };
+    const withBackground: PcBuild = { ...taken.build, background: { ...pcBuildOrigin(entertainer), custom: { tools: ['Lute'] }, applied: ['choice.tool-1-anyMusicalInstrument.Lute'] } };
     const backgroundKeys = resolveAcquirePlan(entertainer, { build: withBackground, entity: taken.entity, characterLevel: 1, selections: [increase] })
       .lines.filter(line => line.apply && !line.alreadyPresent && (!line.unticked || line.kind === 'abilityIncrease')).map(line => line.key);
     const background = await save({ expectedRevision: taken.revisions.build, build: withBackground,
       acquire: [{ optionId: entertainer.id, selections: [increase], keys: backgroundKeys }] });
     const classId = 'class-1' as PcBuild['classes'][number]['id'];
-    const withClass: PcBuild = { ...background.build, startingClassId: classId, classes: [{ id: classId, origin: pcCatalogOrigin(bard), level: 2, hitDie: 8 }],
-      levels: [{ level: 1, classId, hp: { method: 'max', value: 8 }, spells: [1] }, { level: 2, classId, hp: { method: 'average', value: 5 } }] };
+    const withClass: PcBuild = { ...background.build, startingClassId: classId, classes: [{ id: classId, origin: pcBuildOrigin(bard), level: 2, hitDie: 8 }],
+      levels: [{ level: 1, classId, hp: { method: 'max', value: 8 }, spells: [1] }, { level: 2, classId, hp: { method: 'average', value: 5 }, spells: [] }] };
     const bardSkills: PcFeatureChoice = { key: 'starting-skill-1', selections: [{ key: 'deception', label: 'Deception' }, { key: 'history', label: 'History' }, { key: 'stealth', label: 'Stealth' }] };
     const classKeys = resolveAcquirePlan(bard, { build: withClass, entity: background.entity, classId, characterLevel: 2, selections: [bardSkills] })
       .lines.filter(line => line.apply && !line.alreadyPresent && !line.unticked).map(line => line.key);

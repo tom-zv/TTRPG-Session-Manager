@@ -8,7 +8,7 @@ const entity: DnD5eEntityDetails = {
   abilityScores: { str: 8, dex: 14, con: 12, int: 18, wis: 12, cha: 12 },
   speeds: { walk: 30 }, source: "homebrew", imported: false, locallyEdited: false,
 };
-const wizard = { id: "wizard", origin: { name: "Wizard", catalogId: 12 }, level: 1, hitDie: 6, spellcasting: "full" };
+const wizard = { id: "wizard", origin: { name: "Wizard", catalogId: 12, choices: [] }, level: 1, hitDie: 6, spellcasting: "full" };
 const build = { ...initialPcBuild(entity), classes: [wizard] };
 const save = { expectedRevision: 0, build };
 const expected = { build: 0, play: 0, inventory: 0 };
@@ -59,13 +59,13 @@ describe("PC sheet write decoding", () => {
   });
 
   test("accepts level records, origin scores and custom notes, and refuses a misspelt key inside a record", () => {
-    const rich = { ...build, levels: [{ level: 1, classId: "wizard", hp: { method: "max", value: 6 } }],
+    const rich = { ...build, levels: [{ level: 1, classId: "wizard", hp: { method: "max", value: 6 }, spells: [] }],
       originScores: { method: "array", base: { str: 8, dex: 14, con: 13, int: 15, wis: 12, cha: 10 } },
       customNotes: [{ decision: "origin:species", kind: "typedValue", label: "Species typed by hand" }] };
     expect(validatePcBuildSave({ ...save, build: rich })).toMatchObject({ ok: true });
-    expect(validatePcBuildSave({ ...save, build: { ...rich, levels: [{ lvl: 1, level: 1, classId: "wizard" }] } }))
+    expect(validatePcBuildSave({ ...save, build: { ...rich, levels: [{ lvl: 1, level: 1, classId: "wizard", spells: [] }] } }))
       .toMatchObject({ ok: false, issues: [{ path: "build.levels.0.lvl", message: "Unknown field." }] });
-    expect(validatePcBuildSave({ ...save, build: { ...rich, levels: [{ level: 21, classId: "wizard" }] } }))
+    expect(validatePcBuildSave({ ...save, build: { ...rich, levels: [{ level: 21, classId: "wizard", spells: [] }] } }))
       .toMatchObject({ ok: false, issues: [{ path: "build.levels.0.level" }] });
     expect(validatePcBuildSave({ ...save, build: { ...rich, customNotes: [{ decision: "hp", kind: "other", label: "x" }] } }))
       .toMatchObject({ ok: false, issues: [{ path: "build.customNotes.0.kind" }] });
@@ -73,7 +73,7 @@ describe("PC sheet write decoding", () => {
       .toMatchObject({ ok: false });
   });
 
-  test("10-r7: decodes an origin's stored answers, a feature's choice link and a level's spells, and a build without them", () => {
+  test("decodes an origin's stored answers, a feature's choice link and a level's spells; a linked origin or a level record without them is refused", () => {
     const answered = {
       ...build,
       classes: [{ ...wizard, origin: { ...wizard.origin, choices: [{ key: "skills", selections: [{ key: "arcana", label: "Arcana" }] }] } }],
@@ -96,6 +96,12 @@ describe("PC sheet write decoding", () => {
       .toMatchObject({ ok: false, issues: [{ path: "build.species.choices.0.selections.0.key" }] });
     expect(refused({ background: { name: "Sage", choices: Array.from({ length: PC_LIMITS.entries + 1 }, (_, index) => ({ key: `c${index}`, selections: [] })) } }))
       .toMatchObject({ ok: false });
+    // Linked, an origin carries its answers (`[]` when none) and a record its spells; typed, an origin has none to carry.
+    expect(refused({ species: { name: "Elf", catalogId: 40 } })).toMatchObject({ ok: false, issues: [{ path: "build.species.choices" }] });
+    expect(refused({ classes: [{ ...wizard, origin: { name: "Wizard", catalogId: 12 } }] })).toMatchObject({ ok: false, issues: [{ path: "build.classes.0.origin.choices" }] });
+    expect(refused({ classes: [{ ...wizard, subclass: { name: "Evoker", catalogId: 13 } }] })).toMatchObject({ ok: false, issues: [{ path: "build.classes.0.subclass.choices" }] });
+    expect(refused({ levels: [{ level: 1, classId: "wizard", hp: { method: "max", value: 6 } }] })).toMatchObject({ ok: false, issues: [{ path: "build.levels.0.spells" }] });
+    expect(refused({ background: { name: "Sage" } })).toMatchObject({ ok: true });
   });
 
   test("decodes a background's custom parts and refuses an unknown ability or skill", () => {

@@ -507,7 +507,7 @@ describe("PC sheet commands", () => {
 });
 
 describe("refreshing an origin", () => {
-  const origin = { name: "Wizard", catalogId: 12, catalogRevision: 1 };
+  const origin = { name: "Wizard", catalogId: 12, catalogRevision: 1, choices: [] };
   const sheet = projection(["refreshOrigin"], { build: { ...build, classes: [{ ...wizard, origin }] }, revisions: { build: 4 } });
   const command = { kind: "refreshOrigin", originRef: `class:${wizard.id}`, expected: { build: 4 } } as const;
   const option: PcCatalogOptionDetail = {

@@ -1,11 +1,11 @@
 import { describe, expect, test } from "vitest";
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcAcquireRequest, PcBuild, PcClassId, PcFeatureChoice, PcSheet } from "shared/DTO/pcSheets/types.js";
-import { pcCatalogOrigin, pcWithoutLostPicks, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
-import { NO_ANSWERS, previewAcquire, type AcquireCatalog } from "../features/acquireDraft.js";
+import { pcBuildOrigin, pcWithoutLostPicks, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import type { AcquireCatalog } from "../features/acquireDraft.js";
 import { removeFeature } from "../features/buildChanges.js";
 import { gmContext } from "../testSupport/fixtures.js";
-import { acquireAsServer, legacyBuild, realOption, realOptions, realSheet } from "../testSupport/realShapes.js";
+import { acquireAsServer, realOption, realOptions, realSheet } from "../testSupport/realShapes.js";
 import { buildStatus, decisionsOn, isOriginFeature, openDecisions, stopKey, type StopKey } from "./buildStatus.js";
 
 // Step 10-r7: a class's, subclass's, species' or background's answers are stored on it, and the stops read them before
@@ -82,7 +82,7 @@ const withOption = (option: PcCatalogOptionDetail) => new Map([...options, [opti
 /** The Human Bard taken to Bard 2, its Level 2 record saved with hit points, as the Level stop saves a level. */
 const atBard2 = (build: PcBuild): PcBuild => ({
   ...build, classes: build.classes.map(entry => ({ ...entry, level: 2 })),
-  levels: [...build.levels ?? [], { level: 2, classId: CLASS, hp: { method: "average", value: 5 } }],
+  levels: [...build.levels ?? [], { level: 2, classId: CLASS, hp: { method: "average", value: 5 }, spells: [] }],
 });
 
 /** The keys of a plan's lines for one choice's picks, as the client sends them for its answer. */
@@ -117,7 +117,7 @@ describe("F2-R2: a feat added in Features does not become an Origin feat", () =>
     // (automatic placement: no level), not the Entertainer's.
     const musician = sheet.build.features.find(feature => feature.source.catalogId === MUSICIAN.id)!;
     expect(musician.acquiredAtLevel).toBeUndefined();
-    const build: PcBuild = { ...sheet.build, background: { ...pcCatalogOrigin(realOption("background", "Urban Bounty Hunter")), choices: [] } };
+    const build: PcBuild = { ...sheet.build, background: pcBuildOrigin(realOption("background", "Urban Bounty Hunter")) };
 
     expect(isOriginFeature(build, musician, options)).toBe(false);
     const view = read(sheet, build);
@@ -151,7 +151,7 @@ describe("10r7-R3 (D17): a feature taken with no level puts its open decisions o
 
   test("a Musician kept after its Entertainer was replaced: its instrument is asked at Origin, not on an undrawn stop", () => {
     const sheet = realSheet("humanBard");
-    const build: PcBuild = { ...sheet.build, background: { ...pcCatalogOrigin(realOption("background", "Urban Bounty Hunter")), choices: [] } };
+    const build: PcBuild = { ...sheet.build, background: pcBuildOrigin(realOption("background", "Urban Bounty Hunter")) };
     const view = read(sheet, build);
     expect(asked(view, "Musician")).toEqual(["origin"]);
     countsOnce(view);
@@ -166,6 +166,26 @@ describe("10r7-R3 (D17): a feature taken with no level puts its open decisions o
     expect(musician?.acquiredAtLevel).toBeUndefined();
     const view = read(sheet, build);
     expect(asked(view, "Musician")).toEqual(["origin"]);
+    countsOnce(view);
+  });
+});
+
+describe("10r7-R6 (D17): a class feature added after a later level was taken asks its decisions on a drawn stop", () => {
+  test("the Bard's Level 2 Expertise filled in on a Bard 3: its choice is asked at Level 2, and the total is the sum of the drawn stops", () => {
+    const sheet = realSheet("humanBard");
+    const bard = realOption("class", "Bard");
+    const expertise = realOption("classFeature", "Expertise");
+    const atBard3: PcBuild = { ...atBard2(sheet.build), classes: sheet.build.classes.map(entry => ({ ...entry, level: 3 })),
+      levels: [...atBard2(sheet.build).levels ?? [], { level: 3, classId: CLASS, hp: { method: "average", value: 5 }, spells: [] }] };
+    // The hole filled from a later stop: the class's line is acquired with no class level, as the client sends it.
+    const build = acquireAsServer(atBard3, sheet.entity, [{ optionId: bard.id, classId: CLASS, keys: [`${bard.id}:feature:${expertise.id}`] }], options);
+    const held = build.features.find(feature => feature.source.catalogId === expertise.id);
+    expect(held).toMatchObject({ classId: CLASS, level: 2 });
+    expect(held?.acquiredAtLevel).toBeUndefined();
+
+    const view = read(sheet, build);
+    const stops = view.found.decisions.flatMap(decision => "source" in decision && decision.source === expertise.name ? [decision.stop] : []);
+    expect(stops).toEqual(["level:2"]);
     countsOnce(view);
   });
 });
@@ -209,56 +229,5 @@ describe("X42: an outside feat deleted while its note stands leaves another feat
     expect(view.found.setAside.map(decision => decision.key)).toEqual([`level:1:line:${BARD}:feature:choice.feat-at-1`]);
     expect(open(view, "level:2", "Bard", "feat-at-2")).toBeDefined();
     countsOnce(view);
-  });
-});
-
-describe("a legacy character, saved before answers were stored", () => {
-  /** The Monk as it was saved before this step, with Insight as well: the background's skills read complete, the Monk's half. */
-  const legacyMonk = () => {
-    const sheet = realSheet("bountyHunterMonk");
-    const build = legacyBuild({ ...sheet.build, skills: { ...sheet.build.skills, insight: { ...sheet.build.skills.insight, rank: "proficient" } } });
-    return { sheet, build };
-  };
-  const rows = ({ found }: Read) => ({
-    answered: found.answered.map(entry => `${entry.stop} ${entry.source} ${entry.choice?.key}: ${entry.values.join(", ")}`).sort(),
-    open: found.decisions.map(decision => decision.key).sort(),
-  });
-
-  test("reads as the matching reads it: no origin stores answers, and the stored-answer rules are not used", () => {
-    const { sheet, build } = legacyMonk();
-    expect(build.background?.choices).toBeUndefined();
-    const view = read(sheet, build);
-    expect(answered(view, "origin", "Urban Bounty Hunter", "skill-1")).toEqual(["Insight", "Stealth"]);
-    const monk = open(view, "level:1", "Monk", "starting-skill-1");
-    expect(monk?.kind === "line" && monk.item.partial?.["starting-skill-1"]).toEqual([{ key: "athletics", label: "Athletics" }]);
-  });
-
-  test("its first answered choice stores what the rows read, so they read the same after the save", () => {
-    const { sheet, build } = legacyMonk();
-    const before = read(sheet, build);
-    const tools = open(before, "origin", "Urban Bounty Hunter", "tool-1");
-    if (tools?.kind !== "line") throw new Error("The background's tool choice is not open");
-    expect(tools.item.attributed).toEqual([{ key: "skill-1", selections: [{ key: "insight", label: "Insight" }, { key: "stealth", label: "Stealth" }] }]);
-
-    // The Origin stop's save: the tool choice answered, through the preview that builds the request.
-    const catalog = catalogOf();
-    const node = previewAcquire({ build, entity: sheet.entity }, [tools.item], NO_ANSWERS, catalog).nodes.find(entry => entry.depth === 0)!;
-    const picks = [{ key: "gaming set", label: "Gaming Set" }, { key: "thieves' tools", label: "Thieves' Tools" }];
-    const preview = previewAcquire({ build, entity: sheet.entity }, [tools.item], { ticks: {}, choices: { [node.id]: { "tool-1": { picks, dirty: true } } } }, catalog);
-    expect(preview.requests.map(request => request.selections)).toEqual([[
-      { key: "skill-1", selections: [{ key: "insight", label: "Insight" }, { key: "stealth", label: "Stealth" }] },
-      { key: "tool-1", selections: picks },
-    ]]);
-    const saved = acquireAsServer(build, sheet.entity, preview.requests, options);
-    expect(saved.background?.choices?.map(choice => choice.key)).toEqual(["skill-1", "tool-1"]);
-    // The Monk was not answered: it stays legacy.
-    expect(saved.classes[0].origin.choices).toBeUndefined();
-
-    const after = read(sheet, saved);
-    const toolRow = `origin Urban Bounty Hunter tool-1: Gaming Set, Thieves' Tools`;
-    expect(rows(after)).toEqual({
-      answered: [...rows(before).answered, toolRow].sort(),
-      open: rows(before).open.filter(key => key !== tools.key),
-    });
   });
 });

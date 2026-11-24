@@ -1,8 +1,8 @@
 import { useContext, useEffect, useId, useState, type ReactNode } from "react";
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import type { PcAbility, PcBuild, PcBuildSave, PcClass, PcClassId, PcFeature, PcFeatureId, PcLevelRecord, PcCustomNote, PcOrigin } from "shared/DTO/pcSheets/types.js";
+import type { PcAbility, PcBuild, PcBuildOrigin, PcBuildSave, PcClass, PcClassId, PcFeature, PcFeatureId, PcLevelRecord, PcCustomNote } from "shared/DTO/pcSheets/types.js";
 import { PC_HIT_DICE } from "shared/domain/encounters/dnd5e/pcClassRules.js";
-import { isPcOriginKind, PC_KIND_CATEGORY } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { isPcOriginKind, pcBuildOrigin, PC_KIND_CATEGORY } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { PC_LIMITS, validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
@@ -22,7 +22,7 @@ import { addFeature, catalogOrigin, catalogParagraphs, newLocalId } from "../fea
 import { PcOptionPicker } from "../features/PcOptionPicker.js";
 import { useAcquirePreview } from "../features/useAcquirePreview.js";
 import { useCommand } from "../useCommand.js";
-import { asiFeatId, asiFeatOf, choiceNoted, heldItems, heldOrigin, isOriginFeature, originChoicesAnswered, withHeldAnswers } from "../build/buildStatus.js";
+import { asiFeatId, asiFeatOf, choiceNoted, heldItems, isOriginFeature, originChoiceAnswered, withHeldAnswers } from "../build/buildStatus.js";
 import { liveNotes, outsideFeatureId, withNotes } from "../build/marks.js";
 import { BuildLayoutContext, StopShell, useDecisionFocus, useStopEffects, type StopDecision } from "../build/BuildShell.js";
 import { choiceDecisions, describeAnswer } from "../build/choiceDecisions.js";
@@ -42,9 +42,9 @@ export type LevelUpState = {
   /** The class that gains the level. */
   classId?: PcClassId;
   /** A class added at level 1: from the catalog, or typed by the player. */
-  newClass?: { id: PcClassId; origin: PcOrigin; hitDie?: PcClass["hitDie"] };
+  newClass?: { id: PcClassId; origin: PcBuildOrigin; hitDie?: PcClass["hitDie"] };
   /** A subclass chosen at this level. */
-  subclass?: PcOrigin;
+  subclass?: PcBuildOrigin;
   answers: AcquireAnswers;
   /** Hit points gained before Constitution: typed, rolled or the average. A first level (no class yet)
    *  sets the maximum instead: the class maximum, or the stored maximum kept as it is (design §9). */
@@ -53,7 +53,7 @@ export type LevelUpState = {
   startLevel: number;
   /** The subclass answer of the class that had the level, kept while another class takes it, so undoing
    *  the new class gives that answer back. */
-  heldSubclass?: { subclass?: PcOrigin };
+  heldSubclass?: { subclass?: PcBuildOrigin };
   /** The class's subclass decision is offered before its level ("Show all subclasses", design §5). */
   showSubclass?: boolean;
   /** Choices answered from outside their list: the option picked is acquired as its own feature, and a note says so. */
@@ -189,13 +189,12 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
   const nextEntry = givenBuild.classes.find(entry => entry.id === (state.newClass?.id ?? state.classId));
   // An option picked outside a choice's list is acquired as its own feature, through the same planned acquire.
   const outsideItems = Object.values(state.outside ?? {}).map(entry => ({ optionId: entry.optionId, featureId: entry.feature.id }));
-  // A held class's answers as stored (or, for a legacy one, as read back) go with its item: a half answer's picks start its
-  // chooser, so a further pick keeps them, and a legacy class's first answered save stores the rest (10-r7).
+  // A held class's stored half answers go with its item: their picks start its chooser, so a further pick keeps them (10-r7).
   const storedHeld = useAcquirePreview(catalog, { build: previous, entity: sheet.entity }, ready ? heldItems(previous).filter(item => item.featureId === undefined) : [], NO_ANSWERS).preview;
   const storedOrigins = storedHeld.nodes.filter(node => node.depth === 0 && isPcOriginKind(node.option.kind));
   const changedItems = ready ? changedAcquisitions(previous, givenBuild) : [];
   const items = ready ? [
-    ...(storedHeld.loading ? changedItems : withHeldAnswers(changedItems, storedOrigins.map(heldOrigin), previous, new Map(storedOrigins.map(node => [node.option.id, node.option])))),
+    ...(storedHeld.loading ? changedItems : withHeldAnswers(changedItems, previous, new Map(storedOrigins.map(node => [node.option.id, node.option])))),
     ...outsideItems,
   ] : [];
   // An Ability Score Improvement level: its class feature links the feat of that name, so the stop asks "Choose a
@@ -224,13 +223,8 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
   const { preview, refresh } = useStandardPreview(catalog, { build: next, entity: sheet.entity, previous }, [...items, ...featItems], answers);
   // A Compendium feature named like one the player typed waits for their word, on a tick row of its own.
   const twins = ready ? typedTwins(preview.nodes, previous) : [];
-  // Earlier choices of a held class are judged over every class, species and background held (08-R1).
+  // The held options, for the features taken with the origin (below).
   const held = useAcquirePreview(catalog, { build: next, entity: sheet.entity }, ready ? heldItems(next).filter(item => item.featureId === undefined) : [], NO_ANSWERS).preview;
-  const originAnswered = held.loading ? undefined
-    : (() => {
-      const judged = originChoicesAnswered(held.nodes.filter(node => node.depth === 0).map(heldOrigin), next);
-      return (option: PcCatalogOptionDetail, choice: PcCatalogChoice) => judged(option, choice) || choiceNoted(next, option, choice);
-    })();
   const lost = items.length > 0 ? lostRules(sheet.entity, previous, preview.build) : [];
   const kept = lost.filter(rule => state.answers.ticks[`keep:${rule.label}`]);
 
@@ -315,7 +309,7 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
     const record: PcLevelRecord | undefined = nextEntry && {
       level: newLevel, classId: nextEntry.id,
       ...(!bound && validRoll && hpMethod && rolled !== undefined ? { hp: { method: hpMethod, value: rolled } } : {}),
-      ...(spellIds.length > 0 ? { spells: spellIds } : {}),
+      spells: spellIds,
     };
     // Custom answers of this stop are part of its one save (design §5): a note is written here and
     // removed in the save that takes the standard answer.
@@ -385,7 +379,7 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
    */
   const pickClass = (option: PcCatalogOptionDetail) => {
     const held = previous.classes.find(entry => entry.origin.catalogId === option.id);
-    if (!held) takeNewClass({ id: newLocalId("class") as PcClassId, origin: catalogOrigin(option), hitDie: option.metadata.hitDie?.faces });
+    if (!held) takeNewClass({ id: newLocalId("class") as PcClassId, origin: pcBuildOrigin(option), hitDie: option.metadata.hitDie?.faces });
     else if (state.newClass && held.id === state.classId) undoNewClass();
     else if ((state.newClass || held.id !== state.classId) && held.level < PC_LIMITS.level) takeHeldClass(held.id);
     closePicker();
@@ -428,7 +422,7 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
           set({ feat: { kind: "picked", feature: featFor(option) } });
           closePicker();
         } else if (picker === "subclass") {
-          set({ subclass: catalogOrigin(option) });
+          set({ subclass: pcBuildOrigin(option) });
           closePicker();
         } else pickClass(option);
       }}
@@ -516,10 +510,9 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
     }))),
     ...twinRows(twins.filter(twin => nodes.includes(twin.node)), state.answers, answers => set({ answers }), command.locked),
   ];
-  // A held class, species or background stores no answers, so its earlier choices come back on every level
-  // (X35): only those the build holds no answer to are asked, and one answered here stays while it is.
-  const answeredOrigin = originAnswered ?? originChoicesAnswered(
-    preview.nodes.filter(node => node.depth === 0 && isPcOriginKind(node.option.kind)).map(heldOrigin), preview.build);
+  // A held class's, species' or background's earlier choices come back on every level (X35): only those it stores no
+  // answer to (or set aside) are asked, and one answered here stays while it is.
+  const answeredOrigin = (option: PcCatalogOptionDetail, choice: PcCatalogChoice) => originChoiceAnswered(option, choice, next) || choiceNoted(next, option, choice);
   // The held features taken with the origin, by preview node: their earlier choices are Origin's.
   const heldOptions = new Map(held.nodes.map(node => [node.option.id, node.option]));
   const originFeatureNodes = new Set(previous.features.flatMap(feature => feature.source.catalogId !== undefined && isOriginFeature(previous, feature, heldOptions)

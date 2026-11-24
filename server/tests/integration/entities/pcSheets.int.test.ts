@@ -251,7 +251,7 @@ describe('level records, scores and grants', () => {
     const base = wizard((await read()).build);
     const rich: PcBuild = {
       ...base,
-      levels: [1, 2, 3].map(level => ({ level, classId: WIZARD, hp: { method: 'average' as const, value: 4 } })),
+      levels: [1, 2, 3].map(level => ({ level, classId: WIZARD, hp: { method: 'average' as const, value: 4 }, spells: [] })),
       originScores: { method: 'array', base: { str: 8, dex: 14, con: 13, int: 15, wis: 12, cha: 10 } },
       customNotes: [{ decision: 'origin:species', kind: 'typedValue', label: 'Species typed by hand' }],
     };
@@ -262,21 +262,6 @@ describe('level records, scores and grants', () => {
     const lowered = (await saveBuild(owner.token, { expectedRevision: saved.revisions.build, build: wizard(saved.build, 2) }).expect(200)).body as PcSheet;
     expect(lowered.build.levels?.map(entry => entry.level)).toEqual([1, 2]);
     expect(lowered.build.originScores).toEqual(rich.originScores);
-  });
-
-  test('a stored build holding the legacy `offPath` key is read as `customNotes` and saves under the new key', async () => {
-    const { owner, read, saveBuild, id, allowLevels } = await setup();
-    await allowLevels();
-    const note = { decision: 'origin:species', kind: 'typedValue', label: 'Species typed by hand' };
-    const first = (await saveBuild(owner.token, { expectedRevision: 0, build: wizard((await read()).build) }).expect(200)).body as PcSheet;
-    await dnd5ePool.execute("UPDATE dnd5e.pc_sheets SET build = JSON_SET(build, '$.offPath', CAST(? AS JSON)) WHERE entity_id = ?", [JSON.stringify([note]), id]);
-    const seen = await read();
-    expect(seen.build.customNotes).toEqual([note]);
-    expect(seen.build).not.toHaveProperty('offPath');
-    const saved = (await saveBuild(owner.token, { expectedRevision: first.revisions.build, build: seen.build }).expect(200)).body as PcSheet;
-    expect(saved.build.customNotes).toEqual([note]);
-    expect(saved.build).not.toHaveProperty('offPath');
-    expect(await storedBuild(id)).not.toHaveProperty('offPath');
   });
 
   test('a GM grants a level without touching the build revision; the controlling player is refused and has no such capability', async () => {
@@ -311,7 +296,7 @@ describe('catalog references resolve on the server', () => {
       choices: [{ key: 'skill', selections: [{ key: skill, label: 'Forged label' }] }], paragraphs: ['Forged text.'],
     });
 
-    const classAsFeat = { ...wizard(base, 1), classes: [{ id: WIZARD, origin: { name: 'Wizard', catalogId: alert }, level: 1, hitDie: 6 as const }] };
+    const classAsFeat = { ...wizard(base, 1), classes: [{ id: WIZARD, origin: { name: 'Wizard', catalogId: alert, choices: [] }, level: 1, hitDie: 6 as const }] };
     const refused = await saveBuild(owner.token, { expectedRevision: 0, build: classAsFeat, entity: { name: 'Renamed' } }).expect(400);
     expect(refused.body.details).toEqual([expect.objectContaining({ path: 'build.classes.0.origin.catalogId' })]);
     for (const optionId of [hidden, scopedAway, 999_999]) {
@@ -525,8 +510,8 @@ describe('acquired catalog and spell links follow the viewer\'s campaign scope',
     const base = (await read()).build;
     const acquired: PcBuild = {
       ...base, startingClassId: WIZARD,
-      classes: [{ id: WIZARD, origin: { name: 'x', catalogId: classOption }, level: 3, hitDie: 6 }],
-      background: { name: 'x', catalogId: background },
+      classes: [{ id: WIZARD, origin: { name: 'x', catalogId: classOption, choices: [] }, level: 3, hitDie: 6 }],
+      background: { name: 'x', catalogId: background, choices: [] },
       features: [feature('origin-1', origin, [
         { key: 'bonus', selections: [{ key: 'new', label: 'x', catalogId: tough }] },
         { key: 'cantrip', selections: [{ key: 'new', label: 'x', spellId: spell.id }] },
@@ -717,7 +702,7 @@ describe('catalog choices are typed and validated on the server', () => {
     const payload = (level: number) => ({
       expectedRevision: 0,
       build: {
-        ...base, background: { name: 'Farmer', catalogId: background },
+        ...base, background: { name: 'Farmer', catalogId: background, choices: [] },
         featurePlacements: [{ key: custom.id, hidden: true }, { key: "picked-option", level: 2 }],
         features: [
           parent, { ...custom, acquiredAtLevel: level }, feature('dueling', style, [], 'class'),
@@ -868,7 +853,7 @@ describe("a background's custom parts (O5, O6, O7)", () => {
     const { owner, id, read, saveBuild } = await setup();
     const acolyte = await acolyteOption();
     const base = (await read()).build;
-    const build = { ...base, background: { name: 'Acolyte', catalogId: acolyte }, originScores: { method: 'manual', base: BASE } };
+    const build = { ...base, background: { name: 'Acolyte', catalogId: acolyte, choices: [] }, originScores: { method: 'manual', base: BASE } };
     await saveBuild(owner.token, { expectedRevision: 0, build, acquire: [standard(acolyte, 'str', 'wis')] }).expect(400);
     const custom = (value: unknown) => saveBuild(owner.token, { expectedRevision: 0, build: { ...build, background: { ...build.background, custom: value } } });
     const refused = async (value: unknown, path: string) => {
@@ -886,7 +871,7 @@ describe("a background's custom parts (O5, O6, O7)", () => {
     const { owner, read, saveBuild } = await setup();
     const acolyte = await acolyteOption();
     const base = (await read()).build;
-    const build = { ...base, background: { name: 'Acolyte', catalogId: acolyte }, originScores: { method: 'manual', base: BASE } };
+    const build = { ...base, background: { name: 'Acolyte', catalogId: acolyte, choices: [] }, originScores: { method: 'manual', base: BASE } };
     const taken = (await saveBuild(owner.token, { expectedRevision: 0, build, entity: { abilityScores: BASE }, acquire: [standard(acolyte, 'int', 'wis')] }).expect(200)).body as PcSheet;
     expect(taken.entity.abilityScores).toEqual({ ...BASE, int: BASE.int + 2, wis: BASE.wis + 1 });
 
@@ -918,7 +903,7 @@ describe("a background's custom parts (O5, O6, O7)", () => {
     const { owner, id, read, saveBuild } = await setup();
     const acolyte = await acolyteOption();
     const base = (await read()).build;
-    const build = { ...base, background: { name: 'Acolyte', catalogId: acolyte }, originScores: { method: 'manual', base: BASE } };
+    const build = { ...base, background: { name: 'Acolyte', catalogId: acolyte, choices: [] }, originScores: { method: 'manual', base: BASE } };
     const refused = async (custom: unknown, path: string) => {
       const response = await saveBuild(owner.token, { expectedRevision: 0, build: { ...build, background: { ...build.background, custom } } }).expect(400);
       expect(response.body.details).toEqual(expect.arrayContaining([expect.objectContaining({ path })]));
@@ -939,8 +924,8 @@ describe("a background's custom parts (O5, O6, O7)", () => {
     const criminal = await catalogOption('background', 'Criminal', { metadata: { proficiencies: [{ kind: 'skill', value: 'stealth', label: 'Stealth' }, thieves] } });
     const base = (await read()).build;
     const held: PcBuild = {
-      ...base, startingClassId: WIZARD, classes: [{ id: WIZARD, origin: { name: 'Rogue', catalogId: rogue }, level: 1, hitDie: 8 }],
-      background: { name: 'Criminal', catalogId: criminal }, skills: { stealth: { rank: 'proficient' } }, training: { ...base.training, tools: ["Thieves' Tools"] },
+      ...base, startingClassId: WIZARD, classes: [{ id: WIZARD, origin: { name: 'Rogue', catalogId: rogue, choices: [] }, level: 1, hitDie: 8 }],
+      background: { name: 'Criminal', catalogId: criminal, choices: [] }, skills: { stealth: { rank: 'proficient' } }, training: { ...base.training, tools: ["Thieves' Tools"] },
     };
     const first = (await saveBuild(owner.token, { expectedRevision: 0, build: held }).expect(200)).body as PcSheet;
     const custom = { skills: ['athletics' as const], tools: ["Navigator's Tools"] };
@@ -959,7 +944,7 @@ describe("a background's custom parts (O5, O6, O7)", () => {
     const anyAbility = { abilities: [{ ability: 'str' as const, amount: 2 as const }, { ability: 'dex' as const, amount: 1 as const }], skills: ['stealth' as const, 'athletics' as const] };
     const saved = (await saveBuild(owner.token, {
       expectedRevision: 0, entity: { abilityScores: BASE },
-      build: { ...base, background: { name: 'Acolyte', catalogId: acolyte, custom: anyAbility }, originScores: { method: 'manual', base: BASE } },
+      build: { ...base, background: { name: 'Acolyte', catalogId: acolyte, choices: [], custom: anyAbility }, originScores: { method: 'manual', base: BASE } },
     }).expect(200)).body as PcSheet;
     expect(saved.entity.abilityScores).toEqual({ ...BASE, str: BASE.str + 2, dex: BASE.dex + 1 });
 
@@ -998,7 +983,7 @@ describe("a background's custom parts (O5, O6, O7)", () => {
     const cleared = withoutPcBackgroundCustom(saved.build, saved.entity);
     const linked = (await saveBuild(owner.token, {
       expectedRevision: 1, entity: { abilityScores: cleared.entity.abilityScores },
-      build: { ...cleared.build, background: { name: 'Acolyte', book: 'HB', catalogId: acolyte } },
+      build: { ...cleared.build, background: { name: 'Acolyte', book: 'HB', catalogId: acolyte, choices: [] } },
     }).expect(200)).body as PcSheet;
     expect(linked.build.background?.custom).toBeUndefined();
     expect(linked.entity.abilityScores).toEqual(BASE);
