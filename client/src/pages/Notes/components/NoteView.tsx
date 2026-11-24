@@ -5,6 +5,7 @@ import {
   FiBookOpen,
   FiChevronRight,
   FiClock,
+  FiColumns,
   FiCompass,
   FiEdit3,
   FiFileText,
@@ -73,6 +74,9 @@ function cleanHeadingLabel(raw: string): string {
 
 const noteTitleOf = (notePath: string) => notePath.split("/").at(-1)?.replace(/\.md$/, "") ?? notePath;
 const noteFolderOf = (notePath: string) => (notePath.includes("/") ? notePath.slice(0, notePath.lastIndexOf("/")) : "");
+const READER_COLUMNS_KEY = "ttrpg:notes:readerColumns";
+// Keep this in sync with the note-reader container queries.
+const READER_COLUMNS_MIN_REM = 58;
 
 export function NoteView({
   path,
@@ -89,6 +93,38 @@ export function NoteView({
   const isActive = useLocation().pathname === "/notes";
   const [unsaved, setUnsaved] = useState(false);
   const [outlineOpen, setOutlineOpen] = useState(true);
+  const [twoColumns, setTwoColumns] = useState(() => {
+    try {
+      return localStorage.getItem(READER_COLUMNS_KEY) === "2";
+    } catch {
+      return false;
+    }
+  });
+  const [readerIsWide, setReaderIsWide] = useState(true);
+  const observeBody = useCallback((body: HTMLDivElement | null) => {
+    bodyRef.current = body;
+    if (!body || typeof ResizeObserver === "undefined") return;
+    // The header is outside the query container. Measure the same content box for its toggle.
+    const observer = new ResizeObserver(([entry]) => {
+      const rem = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
+      setReaderIsWide(entry.contentRect.width >= READER_COLUMNS_MIN_REM * rem);
+    });
+    observer.observe(body);
+    return () => {
+      observer.disconnect();
+      bodyRef.current = null;
+    };
+  }, []);
+
+  const toggleColumns = () => {
+    const next = !twoColumns;
+    setTwoColumns(next);
+    try {
+      localStorage.setItem(READER_COLUMNS_KEY, next ? "2" : "1");
+    } catch {
+      // The toggle still works for this reader when storage is unavailable.
+    }
+  };
   // A draft with changes keeps its own text: activating the page or Refresh does not read the note.
   const note = useNote(path, { enabled: isActive && !unsaved });
   const queryClient = useQueryClient();
@@ -169,7 +205,9 @@ export function NoteView({
     [notePaths],
   );
 
-  const showOutlineToggle = !editorNote && Boolean(note.data) && !note.isError && noteMeta.headings.length >= 2;
+  const isReading = !editorNote && Boolean(note.data) && !note.isError;
+  const showColumnsToggle = isReading && readerIsWide;
+  const showOutlineToggle = isReading && noteMeta.headings.length >= 2;
   const showOutline = showOutlineToggle && outlineOpen;
 
   const scrollToHeading = (line: number) => {
@@ -274,22 +312,35 @@ export function NoteView({
                 </Button>
               </>
             )}
+            {editable && (showColumnsToggle || showOutlineToggle) && (
+              <span className={styles.headerDivider} aria-hidden="true" />
+            )}
+            {showColumnsToggle && (
+              <button
+                type="button"
+                className={styles.readerToggle}
+                data-active={twoColumns}
+                aria-label="Toggle two-column reading"
+                aria-pressed={twoColumns}
+                onClick={toggleColumns}
+              >
+                <FiColumns aria-hidden="true" />
+                <span>Columns</span>
+              </button>
+            )}
             {showOutlineToggle && (
-              <>
-                {editable && !editorNote && <span className={styles.headerDivider} aria-hidden="true" />}
-                <button
-                  type="button"
-                  className={styles.outlineToggle}
-                  data-active={outlineOpen}
-                  aria-label={outlineOpen ? "Hide note outline" : "Show note outline"}
-                  aria-pressed={outlineOpen}
-                  title={outlineOpen ? "Hide outline panel" : "Show outline panel"}
-                  onClick={() => setOutlineOpen(value => !value)}
-                >
-                  <FiList aria-hidden="true" />
-                  <span>Outline</span>
-                </button>
-              </>
+              <button
+                type="button"
+                className={`${styles.readerToggle} ${styles.outlineToggle}`}
+                data-active={outlineOpen}
+                aria-label={outlineOpen ? "Hide note outline" : "Show note outline"}
+                aria-pressed={outlineOpen}
+                title={outlineOpen ? "Hide outline panel" : "Show outline panel"}
+                onClick={() => setOutlineOpen(value => !value)}
+              >
+                <FiList aria-hidden="true" />
+                <span>Outline</span>
+              </button>
             )}
           </div>
         </header>
@@ -311,7 +362,7 @@ export function NoteView({
       )}
 
       <div className={styles.readerStage}>
-        <div ref={bodyRef} className={styles.documentBody} key={path} data-editing={Boolean(editorNote)}>
+        <div ref={observeBody} className={styles.documentBody} key={path} data-editing={Boolean(editorNote)}>
           {editorNote ? (
             <>
               {note.isError && <p className={styles.error} role="alert">{note.error.message}</p>}
@@ -402,7 +453,7 @@ export function NoteView({
               <p className={styles.error} role="alert">{note.error.message}</p>
             </div>
           ) : (
-            <div className={styles.documentSheet}>
+            <div className={styles.documentSheet} data-columns={twoColumns ? "2" : "1"}>
               <NoteMarkdown
                 path={note.data.path}
                 content={note.data.content}

@@ -392,7 +392,7 @@
   background: var(--border-color-dark);
 }
 
-.outlineToggle {
+.readerToggle {
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
@@ -410,23 +410,23 @@
     color var(--transition-fast) ease;
 }
 
-.outlineToggle svg {
+.readerToggle svg {
   width: 0.85rem;
   height: 0.85rem;
 }
 
-.outlineToggle:hover {
+.readerToggle:hover {
   background: var(--bg-hover);
   color: var(--text-primary);
 }
 
-.outlineToggle[data-active="true"] {
+.readerToggle[data-active="true"] {
   border-color: var(--selected-border);
   background: var(--selected-bg);
   color: var(--accent-text);
 }
 
-.outlineToggle[data-active="true"]:hover {
+.readerToggle[data-active="true"]:hover {
   background: rgba(var(--accent-primary-rgb), 0.24);
   color: var(--text-primary);
 }
@@ -550,6 +550,8 @@
 }
 
 .documentBody {
+  container-type: inline-size;
+  container-name: note-reader;
   flex: 1;
   min-width: 0;
   min-height: 0;
@@ -565,6 +567,12 @@
   max-width: 52rem;
   margin: 0;
   padding-bottom: var(--spacing-2xl);
+}
+
+@container note-reader (min-width: 58rem) {
+  .documentSheet[data-columns="2"] {
+    max-width: 86rem;
+  }
 }
 
 /* ===== On This Page Outline Rail ===== */

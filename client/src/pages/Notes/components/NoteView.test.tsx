@@ -53,6 +53,40 @@ const renderView = () =>
     user: testUser(),
   });
 
+test("Two-column reading starts off and remembers the selected layout when the reader reopens.", async () => {
+  const user = userEvent.setup();
+  vault("## Inn\nA room.\n");
+  const view = renderView();
+  const toggle = await screen.findByRole("button", { name: "Toggle two-column reading", pressed: false });
+  const sheet = screen.getByText("A room.").closest("[data-columns]");
+  expect(sheet).toHaveAttribute("data-columns", "1");
+
+  await user.click(toggle);
+  expect(toggle).toHaveAttribute("aria-pressed", "true");
+  expect(sheet).toHaveAttribute("data-columns", "2");
+
+  view.unmount();
+  renderView();
+  expect(await screen.findByRole("button", { name: "Toggle two-column reading" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByText("A room.").closest("[data-columns]")).toHaveAttribute("data-columns", "2");
+});
+
+test("Editing hides the column toggle without losing the reader's selected layout.", async () => {
+  const user = userEvent.setup();
+  vault("## Inn\nA room.\n");
+  renderView();
+  const name = "Toggle two-column reading";
+  await user.click(await screen.findByRole("button", { name }));
+
+  const edit = await screen.findByRole("button", { name: "Edit" });
+  await user.click(edit);
+  expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+  expect(screen.getByRole("textbox", { name: "Note text" }).closest("[data-columns]")).toBeNull();
+
+  await user.click(screen.getByRole("button", { name: "Back to note" }));
+  expect(screen.getByRole("button", { name })).toHaveAttribute("aria-pressed", "true");
+});
+
 /** Fills the open dialog with one sound effect and saves it. */
 async function saveSoundAction(user: UserEvent, label: string) {
   // The dialog takes focus a frame after it opens (jsdom has no layout, so the dialog itself).

@@ -626,3 +626,23 @@
   min-width: 2rem;
   min-height: 1rem;
 }
+
+@container note-reader (min-width: 58rem) {
+  [data-columns="2"] > .markdown {
+    column-count: 2;
+    column-gap: var(--spacing-2xl);
+    column-rule: 1px solid var(--border-subtle);
+  }
+
+  [data-columns="2"] > .markdown :is(.sectionHeading, h1, h2, h3, h4, h5, h6) {
+    break-after: avoid;
+  }
+
+  [data-columns="2"] > .markdown :is(.sectionHeading:has(> h1), table, .columnLayout) {
+    column-span: all;
+  }
+
+  [data-columns="2"] > .markdown :is(.callout, blockquote, pre, img, table, .columnLayout, .actionWrap[data-form="block"]) {
+    break-inside: avoid;
+  }
+}
