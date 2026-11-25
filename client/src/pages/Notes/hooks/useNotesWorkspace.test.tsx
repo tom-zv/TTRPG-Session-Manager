@@ -197,3 +197,32 @@ test("Away from /notes the address is left alone and the workspace keeps its tab
   act(() => result.current.navigate("/notes"));
   expect(url(result)).toBe(noteUrl("B.md"));
 });
+
+test("Going Back to the note address last seen before leaving Notes shows that note again.", () => {
+  const { result } = renderWorkspace(noteUrl("A.md"));
+  act(() => result.current.navigate("/compendium"));
+  act(() => result.current.workspace.openNote("B.md", "new-tab"));
+  expect(url(result)).toBe("/compendium");
+
+  act(() => result.current.navigate(-1));
+  expect(url(result)).toBe(noteUrl("A.md"));
+  expect(result.current.workspace.activePath).toBe("A.md");
+  expect(tabs(result)).toEqual(["A.md", "B.md"]);
+  expect(confirmSpy).not.toHaveBeenCalled();
+});
+
+test("An open and a pane activation in one event both apply.", () => {
+  const { result } = renderWorkspace(noteUrl("A.md"));
+  act(() => result.current.workspace.splitWithNote("pane-1", "right", "B.md"));
+  const [first, second] = result.current.workspace.state.panes;
+  expect(result.current.workspace.state.activePaneId).toBe(second!.id);
+
+  act(() => {
+    result.current.workspace.openNote("C.md", "new-tab", first!.id);
+    result.current.workspace.activatePane(first!.id);
+  });
+  expect(tabs(result, 0)).toEqual(["A.md", "C.md"]);
+  expect(result.current.workspace.state.activePaneId).toBe(first!.id);
+  expect(result.current.workspace.activePath).toBe("C.md");
+  expect(url(result)).toBe(noteUrl("C.md"));
+});

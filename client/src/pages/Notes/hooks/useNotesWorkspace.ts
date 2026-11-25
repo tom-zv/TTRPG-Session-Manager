@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
 import {
   activatePane,
@@ -42,6 +42,13 @@ export function useNotesWorkspace(dirtyTabIds: ReadonlySet<string> = new Set()) 
   const urlPath = isActive ? searchParams.get("note") || null : null;
   const [state, setState] = useState<NotesWorkspaceState>(() => createInitialWorkspace(urlPath));
   const [previousUrlPath, setPreviousUrlPath] = useState(urlPath);
+  // Actions in one event all start from the latest state, not the one this render saw.
+  const latest = useRef(state);
+  const latestUrl = useRef(urlPath);
+  useLayoutEffect(() => {
+    latest.current = state;
+    latestUrl.current = urlPath;
+  });
 
   const activePane = getActivePane(state);
   const activeTab = activePane.tabs.find(tab => tab.id === activePane.activeTabId);
@@ -53,7 +60,8 @@ export function useNotesWorkspace(dirtyTabIds: ReadonlySet<string> = new Set()) 
   const alreadyOpen = urlPath !== null && findTabByPath(activePane, urlPath) !== undefined;
   const heldPath = external && !alreadyOpen && activeTab && dirtyTabIds.has(activeTab.id) ? urlPath : null;
 
-  if (isActive && heldPath === null && urlPath !== previousUrlPath) {
+  // Tracked while away too (as null), so coming back to the address last seen is still a change.
+  if (heldPath === null && urlPath !== previousUrlPath) {
     setPreviousUrlPath(urlPath);
     if (external) setState(openNoteInPane(state, activePane.id, urlPath, "replace-active"));
   }
@@ -72,38 +80,45 @@ export function useNotesWorkspace(dirtyTabIds: ReadonlySet<string> = new Set()) 
     else setSearchParams(params => withNote(params, activePath), { replace: true });
   }, [heldPath, activePath, setSearchParams]);
 
-  /** Adopt `next` and point the address at its active note (a new history entry unless `replace`, as when a close picks the next note). */
-  const commit = (next: NotesWorkspaceState, replace = false) => {
-    if (next === state) return;
+  /** Apply `update` to the latest state and point the address at the result's active note (a new history entry unless `replace`, as when a close picks the next note). */
+  const commit = (update: (current: NotesWorkspaceState) => NotesWorkspaceState, replace = false) => {
+    const current = latest.current;
+    const next = update(current);
+    if (next === current) return;
+    latest.current = next;
     setState(next);
     const path = getActiveNotePath(next);
-    if (isActive && path !== urlPath) setSearchParams(params => withNote(params, path), { replace });
+    if (isActive && path !== latestUrl.current) {
+      latestUrl.current = path;
+      setSearchParams(params => withNote(params, path), { replace });
+    }
   };
 
   const hasDraft = (...tabIds: string[]) => tabIds.some(id => dirtyTabIds.has(id));
 
   /** Open a note in a pane (the active one by default). `replace-active` is the plain click. */
-  const openNote = (path: string, mode: OpenMode = "replace-active", paneId = state.activePaneId) => {
-    const pane = state.panes.find(p => p.id === paneId);
+  const openNote = (path: string, mode: OpenMode = "replace-active", paneId?: string) => {
+    const current = latest.current;
+    const pane = current.panes.find(p => p.id === (paneId ?? current.activePaneId));
     if (!pane) return;
     const replaced = pane.tabs.find(tab => tab.id === pane.activeTabId);
     const replacesDraft =
       mode === "replace-active" && replaced && !findTabByPath(pane, path) && hasDraft(replaced.id);
     if (replacesDraft && !confirmDiscard()) return;
-    commit(openNoteInPane(state, paneId, path, mode));
+    commit(s => openNoteInPane(s, pane.id, path, mode));
   };
 
   const closeNoteTab = (paneId: string, tabId: string) => {
     if (hasDraft(tabId) && !confirmDiscard()) return;
-    commit(closeTab(state, paneId, tabId), true);
+    commit(s => closeTab(s, paneId, tabId), true);
   };
 
   const closeNotePane = (paneId: string) => {
-    const pane = state.panes.find(p => p.id === paneId);
+    const pane = latest.current.panes.find(p => p.id === paneId);
     if (!pane) return;
     const drafts = pane.tabs.filter(tab => dirtyTabIds.has(tab.id)).length;
     if (drafts > 0 && !confirmDiscard(drafts)) return;
-    commit(closePane(state, paneId), true);
+    commit(s => closePane(s, paneId), true);
   };
 
   return {
@@ -112,20 +127,20 @@ export function useNotesWorkspace(dirtyTabIds: ReadonlySet<string> = new Set()) 
     activePath,
     openNote,
     splitWithNote: (targetPaneId: string, side: SplitSide, path: string) =>
-      commit(splitPaneWithNote(state, targetPaneId, side, path)),
-    activatePane: (paneId: string) => commit(activatePane(state, paneId)),
-    activateTab: (paneId: string, tabId: string) => commit(activateTab(state, paneId, tabId)),
+      commit(s => splitPaneWithNote(s, targetPaneId, side, path)),
+    activatePane: (paneId: string) => commit(s => activatePane(s, paneId)),
+    activateTab: (paneId: string, tabId: string) => commit(s => activateTab(s, paneId, tabId)),
     closeTab: closeNoteTab,
     closePane: closeNotePane,
     reorderTab: (paneId: string, fromIndex: number, toIndex: number) =>
-      commit(reorderTab(state, paneId, fromIndex, toIndex)),
+      commit(s => reorderTab(s, paneId, fromIndex, toIndex)),
     moveTabToPane: (
       fromPaneId: string,
       tabId: string,
       toPaneId: string,
       toIndex?: number,
       splitSide?: SplitSide,
-    ) => commit(moveTabToPane(state, fromPaneId, tabId, toPaneId, toIndex, splitSide)),
+    ) => commit(s => moveTabToPane(s, fromPaneId, tabId, toPaneId, toIndex, splitSide)),
   };
 }
 
