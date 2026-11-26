@@ -911,6 +911,30 @@ describe("Origin counts every unfinished row once, on the track, in its foot and
       expect(stop.queryByRole("group", { name: "Lineage" })).not.toBeInTheDocument();
       expect(stop.queryByRole("textbox", { name: "Lineage" })).not.toBeInTheDocument();
     });
+
+    test("10cut-A5: a player's hidden species without a lineage choice keeps its named lineage when Languages is saved, though a catalog pick it gave reads as one", async () => {
+      const user = userEvent.setup();
+      // A homebrew species with no lineage choice, its lineage named (N18), and a generic catalog choice answered with
+      // another species: the feature that gave is a species-category one from `ref: "species"`. The GM hid the species.
+      const species = { name: "Wildkin", choices: [{ key: "kin-gift", selections: [{ key: "new-77", label: "Duskborn" }] }] };
+      const gift: PcFeature = { id: "feature-duskborn" as PcFeatureId, name: "Duskborn", category: "species", paragraphs: [], choices: [],
+        from: { ref: "species", choice: "kin-gift" }, source: { name: "Duskborn", book: "IRONVALE" } };
+      const { recorder } = renderTrack(
+        confirmedElf({ training: { ...runeguardTamsin.build.training, languages: ["Common", "Elvish"] }, species, lineage: "Moonshadow", features: [gift] }),
+        createFakeCatalog({ gm: false, options: options() }).adapter, options(),
+      );
+      await openBuild(user);
+      await user.click(origin());
+      const stop = within(await screen.findByRole("form", { name: "Origin" }));
+      await user.click(stop.getByRole("button", { name: "Species" }));
+      expect(stop.queryByRole("textbox", { name: "Lineage" })).not.toBeInTheDocument();
+      await user.click(stop.getByRole("button", { name: "Languages" }));
+      await user.click(stop.getByRole("button", { name: /^Dwarvish/ }));
+      await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+      await waitFor(() => expect(recorder.saves).toHaveLength(1));
+      expect(recorder.saves[0].build.training.languages).toEqual(["Common", "Elvish", "Dwarvish"]);
+      expect(recorder.saves[0].build.lineage).toBe("Moonshadow");
+    });
   });
 
   test("P6-N4: beside the rows, the Background panel is named by its row without a heading that repeats it; other panels keep theirs", async () => {

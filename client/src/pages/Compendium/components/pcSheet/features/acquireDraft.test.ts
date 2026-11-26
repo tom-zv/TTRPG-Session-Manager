@@ -1,6 +1,6 @@
-import { expect, test } from "vitest";
-import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import type { PcBuild } from "shared/DTO/pcSheets/types.js";
+import { describe, expect, test } from "vitest";
+import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
+import type { PcBuild, PcFeatureChoice } from "shared/DTO/pcSheets/types.js";
 import { emptyCaster } from "../testSupport/fixtures.js";
 import { previewAcquire, type AcquireAnswers } from "./acquireDraft.js";
 
@@ -61,4 +61,113 @@ test("unticking the feat's own proficiency line makes its Expertise pick an erro
   );
   expect(held.invalid).toBe(false);
   expect(held.build.skills.arcana).toEqual({ rank: "expertise" });
+});
+
+describe("Expertise taken by one answer of a save is not offered to another (10cut-A1, A3)", () => {
+  const origin = (id: number, kind: "background" | "species", name: string, choices: PcCatalogChoice[]): PcCatalogOptionDetail => ({
+    id, kind, name, source: "IRONVALE", origin: "homebrew", revision: 1, sections: [{ text: `${name} rules.` }], metadata: {}, references: [], choices,
+  });
+  const expertise = (key: string, count = 1): PcCatalogChoice => ({ key, label: "Choose skills for Expertise", kind: "expertise", count, values: SKILLS });
+  const linked = (option: PcCatalogOptionDetail, choices: PcFeatureChoice[] = []) => ({ name: option.name, book: "IRONVALE", catalogId: option.id, catalogRevision: 1, choices });
+  const proficient: PcBuild["skills"] = { arcana: { rank: "proficient" }, insight: { rank: "proficient" } };
+  const draft = (picks: Record<string, Record<string, string[]>>): AcquireAnswers => ({
+    ticks: {},
+    choices: Object.fromEntries(Object.entries(picks).map(([node, byKey]) => [node, Object.fromEntries(Object.entries(byKey)
+      .map(([key, skills]) => [key, { picks: skills.map(skill => ({ key: skill, label: skill })), dirty: true }]))])),
+  });
+  const offeredIn = (result: ReturnType<typeof previewAcquire>, node: string, key: string) => {
+    const choice = result.nodes.find(entry => entry.id === node)?.choices.find(entry => entry.key === key);
+    return choice && "values" in choice ? choice.values.map(value => value.value) : [];
+  };
+
+  describe("A3: two Expertise choices of one background", () => {
+    const twin = origin(91, "background", "Twin Scholar", [expertise("expertise-a"), expertise("expertise-b")]);
+    const twinBuild: PcBuild = { ...emptyCaster.build, skills: proficient, background: linked(twin) };
+    const run = (picks: Record<string, string[]>) => previewAcquire(
+      { build: twinBuild, entity: emptyCaster.entity }, [{ optionId: twin.id }], draft({ "91": picks }), { options: new Map([[twin.id, twin]]), failed: new Set<number>() },
+    );
+
+    test("the second does not offer the skill the first took, both on one skill is an error on the second, and two skills are sent together", () => {
+      expect(offeredIn(run({ "expertise-a": ["insight"] }), "91", "expertise-b")).toEqual(["arcana"]);
+      const twice = run({ "expertise-a": ["insight"], "expertise-b": ["insight"] });
+      expect(twice.invalid).toBe(true);
+      expect(Object.keys(twice.nodes[0].errors)).toEqual(["expertise-b"]);
+
+      const both = run({ "expertise-a": ["insight"], "expertise-b": ["arcana"] });
+      expect(both.invalid).toBe(false);
+      expect(both.requests).toEqual([expect.objectContaining({ keys: [`${twin.id}:skill:choice.expertise-a.insight`, `${twin.id}:skill:choice.expertise-b.arcana`] })]);
+    });
+  });
+
+  describe("A3: a proficiency this plan gives does not free a skill another answer claims", () => {
+    const scholar = origin(95, "background", "Scholar", [expertise("expertise")]);
+    const kin = origin(96, "species", "Lorekin", [{ key: "skill-1", label: "Choose a skill proficiency", kind: "skill", count: 1, values: SKILLS }, expertise("expertise-1")]);
+    const claim: PcFeatureChoice = { key: "expertise", rank: "expertise", selections: [{ key: "insight", label: "insight" }] };
+    // Insight's rank was cleared in Details → Proficiencies; the background's stored answer still claims it. Stealth is
+    // Expertise set by hand that nothing claims.
+    const claimed: PcBuild = { ...emptyCaster.build, skills: { stealth: { rank: "expertise" } }, background: linked(scholar, [claim]), species: linked(kin) };
+    const run = (picks: Record<string, string[]>, patch: Partial<PcBuild> = {}) => previewAcquire(
+      { build: { ...claimed, ...patch }, entity: emptyCaster.entity }, [{ optionId: kin.id }], draft({ "96": picks }), { options: new Map([[kin.id, kin]]), failed: new Set<number>() },
+    );
+
+    test("a skill the background claims is not offered through the species' ticked proficiency, and both picks on it are an error that does not ask to tick it again", () => {
+      expect(offeredIn(run({ "skill-1": ["insight"] }), "96", "expertise-1")).toEqual(["stealth"]);
+      const twice = run({ "skill-1": ["insight"], "expertise-1": ["insight"] });
+      expect(twice.invalid).toBe(true);
+      expect(twice.nodes[0].errors["expertise-1"]).toBeDefined();
+      expect(twice.nodes[0].errors["expertise-1"]).not.toMatch(/tick it again/i);
+    });
+
+    test("an unclaimed skill the species gives is offered and valid; the species' own half answer and hand-set Expertise stay offered", () => {
+      expect(offeredIn(run({ "skill-1": ["arcana"] }), "96", "expertise-1")).toEqual(["arcana", "stealth"]);
+      const taken = run({ "skill-1": ["arcana"], "expertise-1": ["arcana"] });
+      expect(taken.invalid).toBe(false);
+      expect(taken.requests[0].keys).toContain(`${kin.id}:skill:choice.expertise-1.arcana`);
+      expect(taken.build.skills.arcana).toEqual({ rank: "expertise" });
+
+      const half = run({}, {
+        skills: { arcana: { rank: "expertise" }, stealth: { rank: "expertise" } },
+        species: linked(kin, [{ key: "skill-1", selections: [{ key: "arcana", label: "arcana" }] }, { key: "expertise-1", rank: "expertise", selections: [{ key: "arcana", label: "arcana" }] }]),
+      });
+      expect(offeredIn(half, "96", "expertise-1")).toEqual(["arcana", "stealth"]);
+    });
+  });
+
+  describe("A1: a held background and species, each with an Expertise choice, answered together at Origin", () => {
+    const sage = origin(93, "background", "Sage", [expertise("expertise", 2)]);
+    const elf = origin(94, "species", "Elf", [expertise("expertise")]);
+    const options = { options: new Map([[sage.id, sage], [elf.id, elf]]), failed: new Set<number>() };
+    // The background's request goes first, as Origin sends its held origins (background, then species).
+    const run = (picks: Record<string, Record<string, string[]>>, patch: Partial<PcBuild> = {}) => previewAcquire(
+      { build: { ...emptyCaster.build, skills: proficient, background: linked(sage), species: linked(elf), ...patch }, entity: emptyCaster.entity },
+      [{ optionId: sage.id }, { optionId: elf.id }], draft(picks), options,
+    );
+
+    test("Insight taken by the background first is not offered to the species", () => {
+      const result = run({ "93": { expertise: ["insight"] } });
+      expect(offeredIn(result, "94", "expertise")).toEqual(["arcana"]);
+      expect(result.invalid).toBe(false);
+    });
+
+    test("Insight picked on the species first and then on the background stays the background's: the species' pick is flagged before Confirm", () => {
+      expect(run({ "94": { expertise: ["insight"] } }).invalid).toBe(false);
+      const result = run({ "94": { expertise: ["insight"] }, "93": { expertise: ["insight"] } });
+      expect(result.invalid).toBe(true);
+      expect(result.nodes.find(node => node.id === "93")?.errors).toEqual({});
+      expect(result.nodes.find(node => node.id === "94")?.errors.expertise).toBeDefined();
+      // The pick stays drawn, so the player sees what to change.
+      expect(offeredIn(result, "94", "expertise")).toEqual(["arcana", "insight"]);
+      expect(run({ "94": { expertise: ["arcana"] }, "93": { expertise: ["insight"] } }).invalid).toBe(false);
+    });
+
+    test("a background's half answer keeps its own pick, which the species is not offered", () => {
+      const half = { background: linked(sage, [{ key: "expertise", rank: "expertise", selections: [{ key: "insight", label: "insight" }] }]), skills: { ...proficient, insight: { rank: "expertise" as const } } };
+      const result = run({}, half);
+      expect(offeredIn(result, "93", "expertise")).toEqual(["arcana", "insight"]);
+      expect(offeredIn(result, "94", "expertise")).toEqual(["arcana"]);
+      const completed = run({ "93": { expertise: ["insight", "arcana"] } }, half);
+      expect(completed.invalid).toBe(false);
+      expect(offeredIn(completed, "94", "expertise")).toEqual([]);
+    });
+  });
 });

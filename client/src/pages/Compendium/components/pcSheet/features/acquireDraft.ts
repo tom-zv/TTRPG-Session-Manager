@@ -4,7 +4,8 @@ import type {
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import {
-  applyAcquireLines, isPcOriginKind, parsePcOriginRef, pcAcquireChoices, pcAcquireOwner, pcExpertiseSkills, pcFeatureChoiceAnswered, resolveAcquirePlan,
+  applyAcquireLines, isPcBuildOriginRef, isPcOriginKind, parsePcOriginRef, pcAcquireChoices, pcAcquireOwner, pcExpertiseSkills, pcFeatureChoiceAnswered,
+  pcWithOriginAnswers, resolveAcquirePlan,
 } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcRulesClass, poolCapacity } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { calculatePcSheet, initialPcPlayState, isPcManualPoolId, PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
@@ -179,6 +180,11 @@ export function previewAcquire(
       build = { ...build, features: build.features.map(entry => entry === feature ? { ...entry, choices: selections } : entry) };
     }
 
+    // A class's, subclass's, species' or background's answers are stored on it before its plan, as the save stores them
+    // (`pcBuildResolver.acquire`): a later request's Expertise sees the skill this one claims, in request order (10cut-A1).
+    const originAnswers = isPcBuildOriginRef(owner) && !item.answered ? given.filter(choice => !manualKeys.has(choice.key)) : [];
+    if (owner && originAnswers.length > 0) build = pcWithOriginAnswers(build, owner, originAnswers);
+
     const context = { build, entity, classId, featureId, characterLevel, selections };
     const ownLine = `${option.id}:feature:${option.id}`;
     const lines = resolveAcquirePlan(option, context).lines.filter(line => line.key !== ownLine).map((line): AcquireLineView => {
@@ -209,15 +215,30 @@ export function previewAcquire(
     });
     // An Expertise choice offers the skills the character is proficient in, with those this plan gives (N2): only
     // a proficiency line that is ticked, as the server raises a skill only when its proficiency is sent (F3-R1).
-    // An unticked one leaves the pick in place, an error until it is ticked again or the pick changes.
+    // An unticked one leaves the pick in place, an error until it is ticked again or the pick changes. A skill another
+    // answer claims stays out either way (10cut-A3).
     const givenHere = lines.flatMap(({ line, state, ticked }) => line.apply?.kind === "skill" && !line.apply.rank && state === "add" && ticked ? [line.apply.skill] : []);
+    // As the plan judges them: in order, a skill an earlier Expertise choice of this option took is not offered to a later
+    // one (10cut-A3).
+    const planned = context.selections ?? feature?.choices ?? [];
+    const reserved = new Set<PcSkill>();
+    const eligibleFor = new Map<string, Set<PcSkill>>();
+    for (const choice of reached) {
+      if (choice.kind !== "expertise") continue;
+      const eligible = pcExpertiseSkills(build, owner, [choice.key, ...planned.map(answer => answer.key)], givenHere);
+      reserved.forEach(skill => eligible.delete(skill));
+      for (const pick of planned.find(answer => answer.key === choice.key)?.selections ?? []) {
+        if (eligible.has(pick.key as PcSkill)) reserved.add(pick.key as PcSkill);
+      }
+      eligibleFor.set(choice.key, eligible);
+    }
     const offered = asked.map(choice => {
       if (choice.kind !== "expertise") return choice;
-      const eligible = pcExpertiseSkills(build, owner, choice.key);
-      givenHere.forEach(skill => eligible.add(skill));
+      const eligible = eligibleFor.get(choice.key) ?? new Set<PcSkill>();
       const picked = given.find(answer => answer.key === choice.key)?.selections ?? [];
       const ineligible = picked.filter(pick => !eligible.has(pick.key as PcSkill));
-      const unticked = ineligible.filter(pick => lines.some(view => view.line.apply?.kind === "skill" && !view.line.apply.rank && view.line.apply.skill === pick.key));
+      const unticked = ineligible.filter(pick => lines.some(view => view.state === "add" && !view.ticked
+        && view.line.apply?.kind === "skill" && !view.line.apply.rank && view.line.apply.skill === pick.key));
       if (unticked.length > 0) errors[choice.key] = `${unticked.map(pick => pick.label).join(", ")}: its proficiency is not added here. Tick it again, or choose another skill.`;
       else if (ineligible.length > 0) errors[choice.key] = "Choose skills the character is proficient in.";
       return { ...choice, values: choice.values.filter(value => eligible.has(value.value as PcSkill) || picked.some(pick => pick.key === value.value)) };

@@ -146,7 +146,8 @@ export function OriginStop({ blocked, open = [], answered = [], onPendingChange,
   // lineage here, from the Compendium's lineages for it or typed (N18).
   const lineageChoice = (species?.catalogId === undefined ? undefined : details.options.get(species.catalogId))?.choices.find(choice => choice.kind === "lineage");
   // Without the species' details (a player's hidden species, its link dropped), the lineage its choice gave is the
-  // feature the build holds from it: that species asks no lineage here either.
+  // feature the build holds from it: that species asks no lineage here either. That guess only hides the second input:
+  // a name already held is kept, as the feature may be another choice's pick (10cut-A5).
   const heldLineage = species !== undefined && species.catalogId === undefined
     ? previous.features.find(feature => feature.category === "species" && feature.from?.ref === "species") : undefined;
   const lineageAsChoice = lineageChoice !== undefined || heldLineage !== undefined;
@@ -186,9 +187,10 @@ export function OriginStop({ blocked, open = [], answered = [], onPendingChange,
   const backgroundOut = background && (customChanged || newBackground) ? withCustomParts(background, custom) : undefined;
 
   // A lineage is held once: a species whose choice asks it holds the feature picked there, never a name beside it (10cut-R1).
+  // Only the species' known lineage choice drops the name (10cut-A5).
   const { lineage: _named, ...withoutNamed } = previous;
   const next: PcBuild = {
-    ...(lineageAsChoice ? withoutNamed : previous),
+    ...(lineageChoice ? withoutNamed : previous),
     ...(backgroundOut ? { background: backgroundOut } : {}),
     ...(newSpecies ? { species: newSpecies } : {}),
     ...(newLineage ? { lineage: newLineage } : {}),

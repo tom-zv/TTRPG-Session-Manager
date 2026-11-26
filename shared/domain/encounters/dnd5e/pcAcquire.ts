@@ -316,22 +316,27 @@ export const isPcToolChoice = (choice: PcCatalogChoice) => (choice.kind === "pro
 const skillOf = (value: string) => (Object.keys(PC_SKILL_ABILITIES) as PcSkill[]).find(key => same(key, value));
 
 /**
- * The skills a choice of Expertise may raise (N2): those the character is proficient in, and those at Expertise that no
- * other answer gave it, a feature's or a class's, subclass's, species' or background's stored one (set by hand, as on a
- * character built before the choice existed), so a held Expertise can be named as the answer. `asker` is who asks: a
- * feature's own answers are offered again, and an origin's answer to the same choice (`choiceKey`).
+ * The skills a choice of Expertise may raise (N2): those the character is proficient in, and those at Expertise set by
+ * hand (as on a character built before the choice existed), so a held Expertise can be named as the answer, leaving out
+ * every skill another answer claims for Expertise: a feature's, or a class's, subclass's, species' or background's stored
+ * one, even before its rank is raised (a claim stored by the same save, 10cut-A1, A3). `asker` is who asks: a feature's
+ * own answers are offered again, and an origin's answers to `choiceKeys` (the choice asking, and the others its request
+ * answers, which the plan judges in order). `granted` are the skills the asking plan gives before the choice (a feat's
+ * own skill pick): they count as held, and a claim elsewhere still leaves them out (10cut-A3).
  */
-export function pcExpertiseSkills(build: PcBuild, asker?: PcOriginRef, choiceKey?: string): Set<PcSkill> {
+export function pcExpertiseSkills(build: PcBuild, asker?: PcOriginRef, choiceKeys?: string | readonly string[], granted: Iterable<PcSkill> = []): Set<PcSkill> {
   const answers = [
     ...build.features.flatMap(feature => feature.choices.map(choice => ({ ref: `feature:${feature.id}` as const, choice }))),
     ...pcBuildOrigins(build).flatMap(({ ref, origin }) => isPcBuildOriginRef(ref) ? (origin.choices ?? []).map(choice => ({ ref, choice })) : []),
   ];
-  const own = (ref: PcOriginRef, key: string) => ref === asker && (ref.startsWith("feature:") || key === choiceKey);
+  const keys = new Set(typeof choiceKeys === "string" ? [choiceKeys] : choiceKeys);
+  const own = (ref: PcOriginRef, key: string) => ref === asker && (ref.startsWith("feature:") || keys.has(key));
   const claimed = new Set(answers.filter(({ ref, choice }) => choice.rank === "expertise" && !own(ref, choice.key))
     .flatMap(({ choice }) => choice.selections.flatMap(selection => skillOf(selection.key) ?? [])));
+  const given = new Set(granted);
   return new Set((Object.keys(PC_SKILL_ABILITIES) as PcSkill[]).filter(skill => {
     const rank = build.skills[skill]?.rank;
-    return rank === "proficient" || (rank === "expertise" && !claimed.has(skill));
+    return (rank === "proficient" || rank === "expertise" || given.has(skill)) && !claimed.has(skill);
   }));
 }
 
@@ -550,6 +555,7 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
     addSpell({ name, source, mode: mode === "known" || mode === "innate" ? mode : "prepared" }, [group, name, source].filter(Boolean).join("|").toLowerCase(), packages ? "choice" : undefined, level);
   }
 
+  const reservedExpertise = new Set<PcSkill>();
   for (const choice of choices) {
     if (choice.kind === "manual" || isCastingAbilityChoice(choice)) continue;
     if (choice.kind === "spell" && !spellChoices.includes(choice)) continue;
@@ -563,14 +569,19 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
         break;
       case "expertise": {
         kind = "skill";
-        // A skill this plan gives before the choice counts as held (a feat's own skill pick). A pick the
-        // character is not proficient in adds nothing and leaves the choice open.
-        const eligible = pcExpertiseSkills(build, owner, choice.key);
-        for (const line of lines.values()) if (line.apply?.kind === "skill" && !line.apply.rank) eligible.add(line.apply.skill);
+        // A skill this plan gives before the choice counts as held (a feat's own skill pick), unless another answer
+        // claims it, held or not (10cut-A3). A pick the
+        // character is not proficient in adds nothing and leaves the choice open. The request's own answers are judged
+        // in order: a skill an earlier Expertise choice of this plan took is taken (10cut-A3).
+        const granted = [...lines.values()].flatMap(line => line.apply?.kind === "skill" && !line.apply.rank ? [line.apply.skill] : []);
+        const eligible = pcExpertiseSkills(build, owner, [choice.key, ...selections.map(answer => answer.key)], granted);
+        reservedExpertise.forEach(skill => eligible.delete(skill));
         picks = picks.filter(pick => {
           const skill = skillOf(pick.key);
-          if (skill && eligible.has(skill)) addExpertise(skill, at(skill), choice.level);
-          return skill !== undefined && eligible.has(skill);
+          if (!skill || !eligible.has(skill)) return false;
+          addExpertise(skill, at(skill), choice.level);
+          reservedExpertise.add(skill);
+          return true;
         });
         break;
       }

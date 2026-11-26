@@ -4,7 +4,7 @@ import type { DnD5eEntityDetails } from 'shared/domain/encounters/dnd5e/entity.j
 import type { SpellCreateRequest, Spell } from 'shared/domain/dnd5e/spell.js';
 import type { PcCatalogCreateInput, PcCatalogOptionDetail } from 'shared/DTO/pcCatalog/types.js';
 import type { PcAcquireRequest, PcBuild, PcClass, PcClassId, PcSheet, PcSheetConflict } from 'shared/DTO/pcSheets/types.js';
-import { resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire.js';
+import { pcBuildOrigin, resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire.js';
 import { dnd5ePool } from 'src/db.js';
 import { createCampaign, createGm, createPlayer } from '../../support/factories.js';
 import { asToken, createHttpAgent } from '../../support/http.js';
@@ -227,6 +227,98 @@ describe('acquiring catalog options with a build save', () => {
     expect(raised.calculated.skills.arcana).toMatchObject({ rank: 'expertise', proficiency: 2 * proficient.calculated.skills.arcana.proficiency });
     expect(raised.calculated.skills.insight.rank).toBe('proficient');
     expect((await stored())?.build.skills).toMatchObject({ arcana: { rank: 'expertise' }, history: { rank: 'expertise' }, insight: { rank: 'proficient' } });
+  });
+
+  test('10cut-A3: two Expertise choices of one background, answered in one save, cannot both take one skill; two different skills both are raised', async () => {
+    const { save, read, stored, create, detail } = await setup();
+    const all = ['arcana', 'insight'].map(value => ({ value, label: value }));
+    const bonus = await detail((await create({
+      kind: 'feat', name: 'Scholar\'s Start', description: 'Two skills.',
+      choices: [{ key: 'skill-1', label: 'Choose skill proficiencies', kind: 'skill', count: 2, values: all }],
+    })).id);
+    const twin = await detail((await create({
+      kind: 'background', name: 'Twin Scholar', description: 'Studied twice.',
+      choices: [
+        { key: 'expertise-a', label: 'First Expertise', kind: 'expertise', count: 1, values: all },
+        { key: 'expertise-b', label: 'Second Expertise', kind: 'expertise', count: 1, values: all },
+      ],
+    })).id);
+    const first = await read();
+    const skills = [{ key: 'skill-1', selections: all.map(({ value }) => ({ key: value, label: value })) }];
+    const proficient = (await save({ expectedRevision: 0, build: first.build, acquire: [{
+      optionId: bonus.id, selections: skills, keys: [`${bonus.id}:feature:${bonus.id}`, `${bonus.id}:skill:choice.skill-1.arcana`, `${bonus.id}:skill:choice.skill-1.insight`],
+    }] }).expect(200)).body as PcSheet;
+    const build: PcBuild = { ...proficient.build, background: pcBuildOrigin(twin) };
+    const answers = (a: string, b: string) => ({
+      optionId: twin.id,
+      selections: [{ key: 'expertise-a', selections: [{ key: a, label: a }] }, { key: 'expertise-b', selections: [{ key: b, label: b }] }],
+      keys: [`${twin.id}:skill:choice.expertise-a.${a}`, `${twin.id}:skill:choice.expertise-b.${b}`],
+    });
+
+    const before = await stored();
+    const refused = await save({ expectedRevision: proficient.revisions.build, build, acquire: [answers('insight', 'insight')] }).expect(400);
+    expect(refused.body.details).toEqual([expect.objectContaining({ path: 'acquire.0.selections.1.selections.0.key' })]);
+    expect(await stored()).toEqual(before);
+
+    const raised = (await save({ expectedRevision: proficient.revisions.build, build, acquire: [answers('insight', 'arcana')] }).expect(200)).body as PcSheet;
+    expect(raised.build.background?.choices).toEqual([
+      { key: 'expertise-a', rank: 'expertise', selections: [{ key: 'insight', label: 'insight' }] },
+      { key: 'expertise-b', rank: 'expertise', selections: [{ key: 'arcana', label: 'arcana' }] },
+    ]);
+    expect((await stored())?.build.skills).toMatchObject({ arcana: { rank: 'expertise' }, insight: { rank: 'expertise' } });
+  });
+
+  test('10cut-A3: a skill a background\'s Expertise claims is refused to a species\' Expertise, held or given again by the species\' own proficiency; an unclaimed skill the species gives is raised', async () => {
+    const { save, read, stored, create, detail } = await setup();
+    const all = ['arcana', 'insight'].map(value => ({ value, label: value }));
+    const pick = (key: string, value: string) => ({ key, selections: [{ key: value, label: value }] });
+    const feat = await detail((await create({
+      kind: 'feat', name: 'Keen Ear', description: 'One skill.', choices: [{ key: 'skill-1', label: 'Choose a skill proficiency', kind: 'skill', count: 1, values: all }],
+    })).id);
+    const scholar = await detail((await create({
+      kind: 'background', name: 'Scholar', description: 'Studied.', choices: [{ key: 'expertise', label: 'Choose Expertise', kind: 'expertise', count: 1, values: all }],
+    })).id);
+    const lorekin = await detail((await create({
+      kind: 'species', name: 'Lorekin', description: 'Keepers of lore.',
+      choices: [
+        { key: 'skill-1', label: 'Choose a skill proficiency', kind: 'skill', count: 1, values: all },
+        { key: 'expertise-1', label: 'Choose Expertise', kind: 'expertise', count: 1, values: all },
+      ],
+    })).id);
+    const first = await read();
+    const proficient = (await save({ expectedRevision: 0, build: first.build, acquire: [{
+      optionId: feat.id, selections: [pick('skill-1', 'insight')], keys: [`${feat.id}:feature:${feat.id}`, `${feat.id}:skill:choice.skill-1.insight`],
+    }] }).expect(200)).body as PcSheet;
+    const claimed = (await save({ expectedRevision: proficient.revisions.build, build: { ...proficient.build, background: pcBuildOrigin(scholar) }, acquire: [{
+      optionId: scholar.id, selections: [pick('expertise', 'insight')], keys: [`${scholar.id}:skill:choice.expertise.insight`],
+    }] }).expect(200)).body as PcSheet;
+    expect(claimed.build.skills.insight?.rank).toBe('expertise');
+    const species = (sheet: PcSheet, skill: string, expertise = skill) => ({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, species: pcBuildOrigin(lorekin) }, acquire: [{
+      optionId: lorekin.id, selections: [pick('skill-1', skill), pick('expertise-1', expertise)],
+      keys: [`${lorekin.id}:skill:choice.skill-1.${skill}`, `${lorekin.id}:skill:choice.expertise-1.${expertise}`],
+    }] });
+    const refused = async (sheet: PcSheet) => {
+      const before = await stored();
+      const response = await save(species(sheet, 'insight')).expect(400);
+      expect(response.body.details).toEqual([expect.objectContaining({ path: 'acquire.0.selections.1.selections.0.key' })]);
+      expect(await stored()).toEqual(before);
+    };
+
+    // Held: Insight is still at Expertise, and the species' own Insight line is already present.
+    await refused(claimed);
+    // Cleared in Details → Proficiencies: the background's answer stays, and the species' proficiency would give Insight again.
+    const skills = { ...claimed.build.skills };
+    delete skills.insight;
+    const cleared = (await save({ expectedRevision: claimed.revisions.build, build: { ...claimed.build, skills } }).expect(200)).body as PcSheet;
+    expect(cleared.build.skills.insight?.rank).toBeUndefined();
+    expect(cleared.build.background?.choices).toEqual([{ key: 'expertise', rank: 'expertise', selections: [{ key: 'insight', label: 'insight' }] }]);
+    await refused(cleared);
+
+    // Arcana: not proficient and claimed by no answer. The species' proficiency gives it and its Expertise raises it.
+    const raised = (await save(species(cleared, 'arcana')).expect(200)).body as PcSheet;
+    expect(raised.build.species?.choices).toEqual([pick('skill-1', 'arcana'), { ...pick('expertise-1', 'arcana'), rank: 'expertise' }]);
+    expect((await stored())?.build.skills).toMatchObject({ arcana: { rank: 'expertise' } });
+    expect((await stored())?.build.skills.insight?.rank).toBeUndefined();
   });
 });
 
