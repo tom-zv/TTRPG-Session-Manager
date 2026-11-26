@@ -21,6 +21,7 @@ import styles from "./NoteEditor.module.css";
 
 interface NoteEditorProps {
   note: NoteDTO;
+  isVisible?: boolean;
   onClose: () => void;
   onUnsavedChange?: (hasUnsavedChanges: boolean) => void;
 }
@@ -46,8 +47,8 @@ function insertAtCursor(text: string, offset: number, action: NoteAction): Parse
 const messageOf = (error: unknown, fallback: string) => (error instanceof Error ? error.message : fallback);
 
 /** A plain text editor for one note. Mount it with the note's path as its key. */
-export function NoteEditor({ note, onClose, onUnsavedChange }: NoteEditorProps) {
-  const isActive = useLocation().pathname === "/notes";
+export function NoteEditor({ note, isVisible = true, onClose, onUnsavedChange }: NoteEditorProps) {
+  const isActive = useLocation().pathname === "/notes" && isVisible;
   const { draft, baseHash, eol, isDirty, setDraft, reset, markSaved } = useNoteDraft(note);
   const saveNote = useSaveNote();
   const reloadNote = useReloadNote();
@@ -63,7 +64,7 @@ export function NoteEditor({ note, onClose, onUnsavedChange }: NoteEditorProps) 
   const [selectionIn, setSelectionIn] = useState<string | null>(null);
   const [insertion, setInsertion] = useState<Insertion | null>(null);
 
-  // The dialog must not float over another page.
+  // The dialog is rendered in a portal and must close when the editor is hidden.
   if (insertion && !isActive) setInsertion(null);
 
   useLayoutEffect(() => onUnsavedChange?.(isDirty), [isDirty, onUnsavedChange]);

@@ -70,6 +70,7 @@ type NoteTreeProps = {
   notes: NoteTreeEntryDTO[];
   selectedPath: string | null;
   onSelect: (path: string) => void;
+  onOpenNewTab?: (path: string) => void;
   truncated: boolean;
   collapsed?: boolean;
   onRefresh?: () => void;
@@ -80,6 +81,7 @@ export function NoteTree({
   notes,
   selectedPath,
   onSelect,
+  onOpenNewTab,
   truncated,
   collapsed = false,
   onRefresh,
@@ -139,8 +141,16 @@ export function NoteTree({
           className={styles.noteButton}
           aria-label={folder ? `${name}, ${folder}` : undefined}
           aria-current={isSelected ? "true" : undefined}
-          onClick={() => {
-            onSelect(path);
+          onClick={event => {
+            if (onOpenNewTab && (event.ctrlKey || event.metaKey)) onOpenNewTab(path);
+            else onSelect(path);
+            setExpanded(false);
+          }}
+          onMouseDown={event => { if (onOpenNewTab && event.button === 1) event.preventDefault(); }}
+          onAuxClick={event => {
+            if (!onOpenNewTab || event.button !== 1) return;
+            event.preventDefault();
+            onOpenNewTab(path);
             setExpanded(false);
           }}
         >

@@ -349,6 +349,89 @@
 }
 
 /* ===== Document Reader Pane ===== */
+.tabWorkspace {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+}
+
+.tabBar {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  min-height: var(--control-h);
+  padding-inline: var(--spacing-xs);
+  border-bottom: 1px solid var(--border-color-dark);
+  background: var(--bg-secondary);
+}
+
+.tabList {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.tabItem {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  max-width: min(15rem, 100%);
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+}
+
+.tabItem:hover {
+  background: var(--bg-hover);
+}
+
+.tabItem[data-selected="true"] {
+  background: var(--selected-bg);
+  color: var(--accent-text);
+}
+
+.tabButton {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  min-width: 0;
+  min-height: var(--control-h-sm);
+  padding-inline: var(--spacing-sm) var(--spacing-xs);
+  color: inherit;
+  font-size: var(--fs-sm);
+}
+
+.tabButton:focus-visible {
+  outline-offset: -2px;
+}
+
+.tabButton svg,
+.dirtyDot {
+  flex-shrink: 0;
+}
+
+.tabName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dirtyDot {
+  width: 0.4rem;
+  height: 0.4rem;
+  border-radius: var(--radius-pill);
+  background: var(--warning);
+}
+
+.tabBody:not([hidden]) {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+}
+
 .reader {
   display: flex;
   flex-direction: column;

@@ -1,5 +1,5 @@
-import { act } from "@testing-library/react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { act, renderHook } from "@testing-library/react";
+import { BrowserRouter, useLocation, useNavigate } from "react-router-dom";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { renderHookWithProviders } from "src/test/render.js";
 import { getActiveNotePath } from "../services/workspaceState.js";
@@ -30,7 +30,7 @@ function renderWorkspace(route = "/notes") {
 
 const url = (result: { current: { location: { pathname: string; search: string } } }) =>
   result.current.location.pathname + result.current.location.search;
-const tabs = (result: { current: { workspace: { state: { panes: { tabs: { path: string }[] }[] } } } }, pane = 0) =>
+const tabs = (result: { current: { workspace: ReturnType<typeof useNotesWorkspace> } }, pane = 0) =>
   result.current.workspace.state.panes[pane]!.tabs.map(t => t.path);
 const activeTabId = (result: { current: { workspace: ReturnType<typeof useNotesWorkspace> } }) => {
   const pane = result.current.workspace.state.panes.find(p => p.id === result.current.workspace.state.activePaneId)!;
@@ -55,6 +55,58 @@ test("A bare /notes address gets the active note put back.", () => {
   const { result } = renderWorkspace("/notes");
   act(() => result.current.workspace.openNote("A.md"));
   act(() => result.current.navigate("/notes", { replace: true }));
+  expect(url(result)).toBe(noteUrl("A.md"));
+});
+
+test("Opening a blank tab pushes bare /notes and Back shows the previous note tab.", () => {
+  const { result } = renderWorkspace(noteUrl("A.md"));
+  act(() => result.current.workspace.openBlankTab());
+  expect(url(result)).toBe("/notes");
+  expect(result.current.workspace.activePath).toBeNull();
+  expect(tabs(result)).toEqual(["A.md", null]);
+
+  act(() => result.current.navigate(-1));
+  expect(url(result)).toBe(noteUrl("A.md"));
+  expect(result.current.workspace.activePath).toBe("A.md");
+  expect(tabs(result)).toEqual(["A.md", null]);
+});
+
+test("Browser Back can restore the note before the blank tab's address is rendered.", async () => {
+  const previousAddress = window.location.href;
+  const previousState: unknown = window.history.state;
+  window.history.replaceState(null, "", noteUrl("A.md"));
+  const { result, unmount } = renderHook(() => useNotesWorkspace(), { wrapper: BrowserRouter });
+  try {
+    await act(async () => {
+      const popped = new Promise<void>(resolve => {
+        window.addEventListener("popstate", () => resolve(), { once: true });
+      });
+      result.current.openBlankTab();
+      expect(window.location.search).toBe("");
+      window.history.back();
+      await popped;
+    });
+
+    expect(window.location.search).toBe("?note=A.md");
+    expect(result.current.activePath).toBe("A.md");
+    expect(result.current.state.panes[0]!.tabs.map(tab => tab.path)).toEqual(["A.md", null]);
+  } finally {
+    unmount();
+    window.history.replaceState(previousState, "", previousAddress);
+  }
+});
+
+test("A bare Notes address leaves a blank tab active, and closing it never asks to discard a draft.", () => {
+  const { result } = renderWorkspace(noteUrl("A.md"));
+  act(() => result.current.workspace.openBlankTab());
+  act(() => result.current.navigate("/compendium"));
+  act(() => result.current.navigate("/notes"));
+  expect(url(result)).toBe("/notes");
+  expect(result.current.workspace.activePath).toBeNull();
+
+  act(() => result.current.workspace.closeTab("pane-1", activeTabId(result)));
+  expect(confirmSpy).not.toHaveBeenCalled();
+  expect(tabs(result)).toEqual(["A.md"]);
   expect(url(result)).toBe(noteUrl("A.md"));
 });
 

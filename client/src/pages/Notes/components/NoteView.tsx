@@ -38,6 +38,8 @@ interface NoteViewProps {
   onSelectNote?: (path: string) => void;
   sidebarCollapsed?: boolean;
   onToggleSidebar?: () => void;
+  /** Whether this tab is visible in its pane. */
+  isVisible?: boolean;
   /** Told when the editor starts or stops holding changes that are not saved. */
   onUnsavedChange?: (hasUnsavedChanges: boolean) => void;
 }
@@ -86,11 +88,12 @@ export function NoteView({
   onSelectNote,
   sidebarCollapsed = false,
   onToggleSidebar,
+  isVisible = true,
   onUnsavedChange,
 }: NoteViewProps) {
   const titleRef = useRef<HTMLHeadingElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
-  const isActive = useLocation().pathname === "/notes";
+  const isActive = useLocation().pathname === "/notes" && isVisible;
   const [unsaved, setUnsaved] = useState(false);
   const [outlineOpen, setOutlineOpen] = useState(true);
   const [twoColumns, setTwoColumns] = useState(() => {
@@ -369,6 +372,7 @@ export function NoteView({
               <NoteEditor
                 key={editorNote.path}
                 note={editorNote}
+                isVisible={isVisible}
                 onClose={() => { setEditSession(null); titleRef.current?.focus(); }}
                 onUnsavedChange={reportUnsaved}
               />

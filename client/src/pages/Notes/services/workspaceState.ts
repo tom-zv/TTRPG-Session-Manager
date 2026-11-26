@@ -2,7 +2,7 @@
 
 export interface NoteTab {
   id: string;
-  path: string;
+  path: string | null;
 }
 
 export interface NotePane {
@@ -51,7 +51,8 @@ export function getActiveNotePath(state: NotesWorkspaceState): string | null {
 }
 
 /** The pane's tab that shows `path`, if any. */
-export const findTabByPath = (pane: NotePane, path: string) => pane.tabs.find(tab => tab.path === path);
+export const findTabByPath = (pane: NotePane, path: string | null) =>
+  path === null ? undefined : pane.tabs.find(tab => tab.path === path);
 
 /** The pane that stays when `index` is removed from `panes`: the one before it, else the one after. */
 const neighbourPaneId = (panes: NotePane[], index: number) => (panes[index - 1] ?? panes[index + 1])?.id;
@@ -83,18 +84,31 @@ export function openNoteInPane(
   const existing = findTabByPath(pane, path);
   if (existing) return activateTab(state, paneId, existing.id);
 
-  // A replaced tab gets a new id so its editor state is never carried over to another note.
-  const tab: NoteTab = { id: `tab-${state.nextId}`, path };
-  const activeIndex = pane.tabs.findIndex(t => t.id === pane.activeTabId);
-  const tabs =
-    mode === "replace-active" && activeIndex >= 0
-      ? pane.tabs.map((t, i) => (i === activeIndex ? tab : t))
-      : [...pane.tabs, tab];
+  const replaced = mode === "replace-active" ? pane.tabs.find(tab => tab.id === pane.activeTabId) : undefined;
+  // Filling a blank keeps its id. Replacing a note gets a fresh editor.
+  const fillsBlank = replaced?.path === null;
+  const tab: NoteTab = { id: fillsBlank ? replaced.id : `tab-${state.nextId}`, path };
+  const tabs = replaced ? pane.tabs.map(t => (t.id === replaced.id ? tab : t)) : [...pane.tabs, tab];
+  return {
+    ...state,
+    activePaneId: paneId,
+    nextId: fillsBlank ? state.nextId : state.nextId + 1,
+    panes: mapPane(state, paneId, p => ({ ...p, tabs, activeTabId: tab.id })),
+  };
+}
+
+export function openBlankTab(state: NotesWorkspaceState, paneId: string): NotesWorkspaceState {
+  const pane = findPane(state, paneId);
+  if (!pane) return state;
+  const existing = pane.tabs.find(tab => tab.path === null);
+  if (existing) return activateTab(state, paneId, existing.id);
+
+  const tab: NoteTab = { id: `tab-${state.nextId}`, path: null };
   return {
     ...state,
     activePaneId: paneId,
     nextId: state.nextId + 1,
-    panes: mapPane(state, paneId, p => ({ ...p, tabs, activeTabId: tab.id })),
+    panes: mapPane(state, paneId, p => ({ ...p, tabs: [...p.tabs, tab], activeTabId: tab.id })),
   };
 }
 
