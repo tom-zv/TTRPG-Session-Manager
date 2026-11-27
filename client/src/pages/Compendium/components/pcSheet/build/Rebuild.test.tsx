@@ -1,0 +1,217 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
+import { beforeEach, expect, test } from "vitest";
+import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
+import type { PcClassId, PcFeature, PcFeatureId, PcLevelRecord, PcManualPoolId, PcSheet, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
+import { pcBuildOrigin, pcCatalogOrigin } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
+import { PcCatalogAdapterContext } from "../catalogAdapter.js";
+import { createFakeCatalog } from "../testSupport/catalogFixtures.js";
+import { boundNeris, reprojectSheet } from "../testSupport/fixtures.js";
+import { acquireAsServer, realCatalog, realOption, realOptions, realSheet } from "../testSupport/realShapes.js";
+import { renderSheet, saveLocally, type RenderSheetOptions } from "../testSupport/renderSheet.js";
+import { BuildView } from "./BuildView.js";
+
+beforeEach(() => {
+  installLayoutApis();
+  installMatchMedia(1280);
+});
+
+// A second college alongside the imported College of Lore. Its second feature arrives three levels later.
+const lore = realOption("subclass", "College of Lore");
+const feature = realOption("subclassFeature", "Cutting Words");
+const verse = { ...feature, id: 9511, name: "First Verse" };
+const chorus = { ...feature, id: 9512, name: "Chorus", level: 6 };
+const refrain = { ...feature, id: 9513, name: "Refrain" };
+const song: PcCatalogOptionDetail = {
+  ...lore, id: 9510, name: "College of Song", choices: [],
+  references: [verse, chorus, refrain].map(option => ({ relation: "progression", option, level: option.level })),
+};
+const options = [...realCatalog(), song, verse, chorus, refrain];
+const bard = "class-1" as PcClassId;
+const monk = "class-2" as PcClassId;
+const pool = "pool-verse" as PcManualPoolId;
+const spell = "spell-verse" as PcSpellId;
+
+function singer() {
+  const sheet = realSheet("humanBard");
+  const levels: PcLevelRecord[] = [1, 2, 3, 4, 5, 6].map(level => ({ level, classId: bard, hp: { method: "average", value: 5 }, spells: [] }));
+  const features = [verse, chorus, refrain].map((option): PcFeature => ({
+    id: `feature-${option.id}` as PcFeatureId, classId: bard, source: pcCatalogOrigin(option), name: option.name,
+    category: "subclass", level: option.level, acquiredAtLevel: option.level, choices: [], paragraphs: ["My verse"],
+    ...(option === refrain ? { sourceParagraphs: ["Original"] } : {}),
+  }));
+  return reprojectSheet(sheet, {
+    build: {
+      ...sheet.build, levels, classes: [{ ...sheet.build.classes[0], level: 6, subclass: pcBuildOrigin(song) }],
+      features: [...sheet.build.features, ...features],
+      pools: [...sheet.build.pools, { id: pool, label: "Verses", capacity: 2, source: pcCatalogOrigin(verse), resourceKey: "verse", scaling: { kind: "fixed", amount: 2 }, recovery: [] }],
+      spellSources: [...sheet.build.spellSources, {
+        id: "source-verse" as PcSpellSourceId, featureId: features[0].id, origin: pcCatalogOrigin(verse),
+        spells: [{ id: spell, name: "Lullaby", availability: "preparable", level: 1 }],
+      }],
+    },
+    play: { ...sheet.play, spent: { [pool]: 1 }, preparedSpellIds: [spell] },
+  });
+}
+
+function renderBuild(sheet: PcSheet, saveBuild?: RenderSheetOptions["saveBuild"]) {
+  const catalog = createFakeCatalog({ options });
+  const { recorder } = renderSheet(
+    <PcCatalogAdapterContext.Provider value={catalog.adapter}><BuildView onClose={() => {}} layout="wide" /></PcCatalogAdapterContext.Provider>,
+    { sheet, saveBuild: saveBuild ?? ((change, current) => saveLocally(current, {
+      ...change, build: acquireAsServer(change.build, current.entity, change.acquire ?? [], realOptions(options)),
+    })) },
+  );
+  return { user: userEvent.setup(), recorder };
+}
+
+type User = ReturnType<typeof userEvent.setup>;
+const track = (name: string) => within(screen.getByRole("navigation", { name: "Build track" })).getByRole("button", { name });
+const button = (name: string) => screen.getByRole("button", { name });
+const group = (name: string) => screen.getByRole("region", { name });
+async function pick(user: User, stop: string, kind: string, name: string) {
+  await user.click(track(stop));
+  await user.click(await screen.findByRole("button", { name: `Change ${kind}…` }));
+  await user.click(await screen.findByRole("option", { name: new RegExp(`^${name}\\b`) }));
+  await user.click(await screen.findByRole("button", { name: `Select ${name}` }));
+  await screen.findByRole("heading", { name: "Change preview" });
+}
+const chooseLore = (user: User) => pick(user, "Level 3", "subclass", lore.name);
+
+test("changing the subclass at level 3 shows both levels, keeps edited text, and saves removals and additions together", async () => {
+  const { user, recorder } = renderBuild(singer());
+  await chooseLore(user);
+  expect(group("Removes")).toHaveTextContent("First Verse");
+  expect(group("Removes")).toHaveTextContent("Chorus");
+  expect(group("Keeps")).toHaveTextContent("Refrain");
+  expect(group("Adds")).toHaveTextContent("Cutting Words");
+  expect(track("Level 6")).toHaveAccessibleDescription(/Changed by this/);
+  expect(recorder.saves).toEqual([]);
+  await user.click(button("Confirm change"));
+  expect(recorder.saves).toHaveLength(1);
+  const save = recorder.saves[0];
+  expect(save.build.classes[0].subclass?.catalogId).toBe(lore.id);
+  expect(save.build.features.filter(entry => entry.category === "subclass").map(entry => entry.name)).toEqual(["Refrain"]);
+  expect(save.acquire).toContainEqual(expect.objectContaining({ optionId: lore.id, classId: bard, keys: [`${lore.id}:feature:9032`] }));
+  expect(await screen.findByText(/Lullaby.*Verses/)).toBeVisible();
+  expect(track("Level 6")).toHaveAccessibleDescription(/2 open/);
+  const counts = within(screen.getByRole("navigation", { name: "Build track" })).getAllByText(/^\d+ open$/);
+  const total = counts.reduce((sum, el) => sum + parseInt(el.textContent), 0);
+  expect(screen.getByText(`${total} open`)).toBeVisible();
+});
+
+test("cancel shows the previous subclass without a save", async () => {
+  const { user, recorder } = renderBuild(singer());
+  await chooseLore(user);
+  await user.click(button("Cancel change"));
+  expect(button("Subclass")).toHaveAccessibleDescription(/College of Song/);
+  expect(recorder.saves).toEqual([]);
+  expect(track("Level 6")).not.toHaveAccessibleDescription(/Changed by this/);
+});
+
+test("a refused addition marks the line and leaves the old subclass and its features intact", async () => {
+  const { user, recorder } = renderBuild(singer(), () => ({
+    kind: "invalid", issues: [{ path: "acquire.0.keys.0", message: "No longer visible" }],
+  }));
+  await chooseLore(user);
+  await user.click(button("Confirm change"));
+  await waitFor(() => expect(group("Adds")).toHaveTextContent(/College of Lore.*No longer visible/));
+  expect(group("Removes")).toHaveTextContent("Chorus");
+  await user.click(button("Cancel change"));
+  expect(button("Subclass")).toHaveAccessibleDescription(/College of Song/);
+  await chooseLore(user);
+  expect(group("Removes")).toHaveTextContent("First Verse");
+  expect(recorder.saves).toHaveLength(1);
+});
+
+test("a conflict rebuilds the preview around a newly customized feature and waits for another confirmation", async () => {
+  const sheet = singer();
+  const newer = reprojectSheet(sheet, {
+    revisions: { ...sheet.revisions, build: 7 },
+    build: { ...sheet.build, features: sheet.build.features.map(entry => entry.name === "Chorus" ? { ...entry, sourceParagraphs: ["Edited"] } : entry) },
+  });
+  const { user, recorder } = renderBuild(sheet, change => change.expectedRevision === 7
+    ? saveLocally(newer, change) : { kind: "conflict", reason: "Changed", sheet: newer });
+  await chooseLore(user);
+  await user.click(button("Confirm change"));
+  await waitFor(() => expect(group("Keeps")).toHaveTextContent("Chorus"));
+  expect(group("Removes")).not.toHaveTextContent("Chorus");
+  expect(recorder.saves).toHaveLength(1);
+  await user.click(button("Confirm change"));
+  expect(recorder.saves[1].expectedRevision).toBe(7);
+  expect(recorder.saves[1].build.features.some(entry => entry.name === "Chorus")).toBe(true);
+});
+
+test("changing an Elf to Human removes the lineage and darkvision with the full held catalog", async () => {
+  const elf = realSheet("highElfHeld");
+  const { classes, levels } = realSheet("humanBard").build;
+  const { user, recorder } = renderBuild(reprojectSheet(elf, { build: { ...elf.build, classes, levels } }));
+  await pick(user, "Origin", "species", "Human");
+  expect(group("Removes")).toHaveTextContent("Darkvision");
+  expect(group("Removes")).toHaveTextContent("High Elf Lineage");
+  await user.click(button("Confirm change"));
+  expect(recorder.saves[0].entity?.senses).toEqual([]);
+  expect(recorder.saves[0].build.features).toEqual([]);
+  expect(recorder.saves[0].build.species?.name).toBe("Human");
+});
+
+test.each(["Entertainer", "Urban Bounty Hunter"])("a customized Entertainer replaced by %s sends the scores without its increases", async name => {
+  const sheet = realSheet("humanBard");
+  const before = sheet.entity.abilityScores;
+  const custom = { abilities: [{ ability: "str" as const, amount: 2 as const }, { ability: "dex" as const, amount: 1 as const }] };
+  const { user, recorder } = renderBuild(reprojectSheet(sheet, {
+    build: { ...sheet.build, background: { ...sheet.build.background!, custom }, lineage: "Moonshadow" },
+    entity: { ...sheet.entity, abilityScores: { ...before, str: before.str + 2, dex: before.dex + 1 } },
+  }));
+  await pick(user, "Origin", "background", name);
+  expect(group("Removes")).toHaveTextContent("STR +2");
+  await user.click(button("Confirm change"));
+  expect(recorder.saves[0].entity?.abilityScores).toEqual(before);
+  expect(recorder.saves[0].build.background?.name).toBe(name);
+  expect(recorder.saves[0].build.background?.custom).toBeUndefined();
+  expect(recorder.saves[0].build.lineage).toBe("Moonshadow");
+});
+
+function multi() {
+  const sheet = realSheet("humanBard");
+  const extra = { ...realSheet("bountyHunterMonk").build.classes[0], id: monk };
+  return reprojectSheet(sheet, {
+    entity: { ...sheet.entity, hp: 18 },
+    build: { ...sheet.build, classes: [...sheet.build.classes, extra],
+      levels: [...sheet.build.levels!, { level: 2, classId: monk, hp: { method: "average", value: 5 }, spells: [] }] },
+  });
+}
+
+test("the starting class cannot move, moving the second level rewrites its record and asks for hit points again", async () => {
+  const { user, recorder } = renderBuild(multi());
+  await user.click(track("Level 1"));
+  expect(await screen.findByText(/starting class/i)).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Change class…" })).toBeNull();
+  await user.click(track("Level 2"));
+  await user.click(button("Change class…"));
+  await user.click(button("Bard"));
+  await user.click(await screen.findByRole("button", { name: "Confirm change" }));
+  expect(recorder.saves[0].build.levels?.[1]).toEqual({ level: 2, classId: bard, spells: [] });
+  expect(recorder.saves[0].entity!.hp).toBeLessThan(18);
+  expect(button("Hit points")).toHaveAccessibleDescription(/Not recorded/);
+  await user.click(button("Hit points"));
+  expect(await screen.findByRole("radio", { name: /Average/ })).toBeVisible();
+});
+
+test("in an encounter a move that lowers hit points is blocked but a subclass can change without writing HP", async () => {
+  const sheet = singer();
+  const extra = multi().build.classes[1];
+  const { user, recorder } = renderBuild(reprojectSheet(sheet, { context: boundNeris.context, build: {
+    ...sheet.build, classes: [...sheet.build.classes, extra], levels: [...sheet.build.levels!, { level: 7, classId: monk, spells: [] }],
+  } }));
+  await user.click(track("Level 3"));
+  await user.click(button("Change class…"));
+  await user.click(button("Monk"));
+  expect(await screen.findByText(/encounter controls hit points/i)).toBeVisible();
+  expect(button("Confirm change")).toBeDisabled();
+  await user.click(button("Cancel change"));
+  await chooseLore(user);
+  await user.click(button("Confirm change"));
+  expect(recorder.saves[0].entity).not.toHaveProperty("hp");
+});

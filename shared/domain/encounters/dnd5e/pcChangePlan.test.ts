@@ -297,13 +297,13 @@ describe("replacing a background or species", () => {
     expect(labels(result.removes)).toEqual(["Stoneborn: STR +2"]);
   });
 
-  test("the proficiencies it names stay, listed under keeps, because another answer can give them too", () => {
+  test("fixed proficiencies go when no other answer grants them", () => {
     const quarry = quarryTamsin();
     const state = { ...quarry, build: { ...quarry.build, skills: { athletics: { rank: "proficient" as const } }, training: { ...quarry.build.training, tools: ["Mason's Tools"] } } };
     const result = plan(state, { kind: "background" }, catalog);
-    expect(result.keeps).toEqual([{ what: "training", label: "Athletics" }, { what: "training", label: "Mason's Tools" }]);
-    expect(result.build.skills).toEqual(state.build.skills);
-    expect(result.build.training).toEqual(state.build.training);
+    expect(labels(result.removes, "training")).toEqual(["Athletics", "Mason's Tools"]);
+    expect(result.build.skills.athletics?.rank).toBe("none");
+    expect(result.build.training.tools).toEqual([]);
     expect(result.build).not.toHaveProperty("background");
   });
 
@@ -442,7 +442,7 @@ describe("what an old origin gave beside the player's own", () => {
     expect(guarded.entity.speeds).toEqual({ walk: 30, swim: 30 });
   });
 
-  test("Human to Dwarf: the feat picked through Human's filtered choice stays, listed as unattributed; the background's and the player's are not listed", () => {
+  test("Human to Dwarf: the feat linked to Human’s filtered pick goes while the other feats stay", () => {
     const picks: PcFeatureChoice[] = [{ key: "origin-feat", selections: [{ key: "skilled", label: "Skilled", catalogId: skilled.id }] }];
     const withSage = acquire(sage, start({ species: pcBuildOrigin(human), background: pcBuildOrigin(sage) }), {}, catalog);
     const humanTamsin = acquire(human, withSage, { selections: picks }, catalog);
@@ -453,10 +453,66 @@ describe("what an old origin gave beside the player's own", () => {
     const state = { ...humanTamsin, build: { ...humanTamsin.build, features: [...humanTamsin.build.features, taken] } };
 
     const result = plan(state, { kind: "species", to: pcCatalogOrigin(dwarf) }, catalog);
-    expect(featureNames(result.build)).toEqual(["Magic Initiate", "Skilled", "Alert"]);
-    expect(labels(result.removes, "feature")).toEqual([]);
-    expect(result.keeps.filter(entry => entry.what === "feature")).toEqual([{ what: "feature", id: picked.id, label: "Skilled", kept: "unattributed" }]);
+    expect(featureNames(result.build)).toEqual(["Magic Initiate", "Alert"]);
+    expect(labels(result.removes, "feature")).toEqual(["Skilled"]);
+    expect(result.keeps.filter(entry => entry.what === "feature")).toEqual([]);
+
+    const ambiguous = { ...state, build: { ...state.build, features: state.build.features.map(entry => withoutKey(entry, "from")) } };
+    expect(plan(ambiguous, { kind: "species" }, catalog).keeps).toContainEqual({ what: "feature", id: picked.id, label: "Skilled", kept: "unattributed" });
   });
+});
+
+test("a typed choice ending in an ability and a walking speed mark are not increases", () => {
+  const kin = option(700, "species", "Kin", { choices: [{ key: "gift", label: "Gift", kind: "manual", text: "Name your gift" }] });
+  const species = { ...pcBuildOrigin(kin), applied: ["choice.gift.str", "speed.walk.30"] };
+  const state = { entity: ENTITY, play: initialPcPlayState(), build: withClasses([], { species }) };
+  const result = plan(state, { kind: "species" }, new Map([[kin.id, kin]]));
+  expect(result.entity.abilityScores).toEqual(ENTITY.abilityScores);
+  expect(result.keeps).toEqual([]);
+  expect(result.removes).toEqual([]);
+});
+
+test("remaining grants protect skills, tools and languages, and Expertise needs both a proficiency and a claim", () => {
+  const skill = { kind: "skill", key: "skills", label: "Skills", count: 3, values: [] } as const;
+  const kin = option(700, "species", "Kin", { choices: [
+    { ...skill, values: [] }, { ...skill, kind: "expertise", key: "expert", values: [] },
+    { kind: "proficiency", key: "language", label: "Languages", count: 2, values: [] },
+    { kind: "proficiency", key: "tool", label: "Tools", count: 2, values: [] },
+  ] });
+  const guard = { ...runeguard, metadata: { startingProficiencies: [{ kind: "skill" as const, value: "insight", label: "Insight" }] },
+    choices: kin.choices };
+  const answer = (key: string, ...values: string[]): PcFeatureChoice => ({
+    key, ...(key === "expert" ? { rank: "expertise" } : {}), selections: values.map(value => ({ key: value.toLowerCase(), label: value })),
+  });
+  const origin = { ...pcBuildOrigin(guard), choices: [answer("expert", "Insight", "Arcana"), answer("language", "Elvish")] };
+  const build = withClasses([{ id: RG, level: 1, origin, hitDie: 12 }], {
+    levels: [{ level: 1, classId: RG, spells: [] }],
+    species: { ...pcBuildOrigin(kin), choices: [answer("skills", "Insight", "Arcana", "History"), answer("expert", "Religion"),
+      answer("language", "Elvish", "Dwarvish"), answer("tool", "Lute", "Drum")] },
+    background: { name: "Scholar", custom: { skills: ["history"], tools: ["Lute"] } },
+    skills: { insight: { rank: "expertise" }, arcana: { rank: "expertise" }, religion: { rank: "expertise" }, history: { rank: "expertise" } },
+    training: { ...initialPcBuild(ENTITY).training, languages: ["Elvish", "Dwarvish"], tools: ["Lute", "Drum"] },
+  });
+  const state = { entity: ENTITY, play: initialPcPlayState(), build };
+  const result = plan(state, { kind: "species" }, new Map([[kin.id, kin], [guard.id, guard]]));
+  expect(result.build.skills).toMatchObject({ insight: { rank: "expertise" }, arcana: { rank: "none" }, history: { rank: "proficient" }, religion: { rank: "proficient" } });
+  expect(result.build.training).toMatchObject({ languages: ["Elvish"], tools: ["Lute"] });
+  expect(labels(result.keeps, "training")).toEqual(expect.arrayContaining(["Insight", "Lute", "Elvish"]));
+  const partial = plan(state, { kind: "species" }, new Map([[kin.id, kin]]));
+  expect(partial.build.skills).toEqual(build.skills);
+  expect(partial.build.training).toEqual(build.training);
+});
+
+test("a nested feature without a class link takes its acquired pool even when that pool scales with the class", () => {
+  const child = option(700, "feat", "Gift");
+  const parent = { ...stoneCharge, references: [gains(3, child)] };
+  const state = stoneboundTamsin();
+  const id = "pool-gift" as PcManualPoolId;
+  state.build.features.push({ id: "feature-gift" as PcFeatureId, category: "feat", name: child.name, source: pcCatalogOrigin(child), poolIds: [id], choices: [], paragraphs: [] });
+  state.build.pools.push({ ...state.build.pools[0], id, label: "Gift", source: pcCatalogOrigin(child), resourceKey: "gift" });
+  const result = plan(state, { kind: "subclass", classId: RG }, new Map([...CATALOG, [parent.id, parent], [child.id, child]]));
+  expect(labels(result.removes, "feature")).toContain("Gift");
+  expect(labels(result.removes, "pool")).toContain("Gift");
 });
 
 test("an increase whose mark the option no longer names is kept, not subtracted", () => {
@@ -621,6 +677,26 @@ describe("a feature two classes hold, such as Ability Score Improvement", () => 
     expect(result.build.features.map(entry => entry.id)).toEqual(["feature-f-asi"]);
     expect(result.touchedLevels).toEqual([8]);
     expect(validatePcBuild(result.build)).toEqual([]);
+  });
+
+  test("moving the last Wizard level removes only its recorded spells and leaves at least one hit point", () => {
+    const state = fighterWizard();
+    state.entity.hp = 2;
+    const learned = { id: "spell-light" as PcSpellId, spellId: 7, name: "Light", level: 0, availability: "learned" as const };
+    const manual = { ...learned, id: "spell-fire" as PcSpellId, spellId: 8, name: "Fire Bolt" };
+    state.build.classes[1].level = 1;
+    state.build.levels = [1, 2, 3, 4, 5].map(level => ({ level, classId: level === 5 ? WIZARD : FIGHTER, spells: level === 5 ? [7] : [], hp: { method: "average", value: 4 } }));
+    state.build.features[1] = { ...state.build.features[1], level: undefined };
+    state.build.spellSources = [
+      { id: "wizard" as PcSpellSourceId, classId: WIZARD, origin: pcCatalogOrigin(wizard), spells: [learned, manual] },
+      { id: "fighter" as PcSpellSourceId, classId: FIGHTER, origin: pcCatalogOrigin(fighter), spells: [{ ...learned, id: "other" as PcSpellId }] },
+    ];
+    const result = plan(state, { kind: "class", level: 5, toClassId: FIGHTER }, catalog);
+    expect(result.entity.hp).toBe(1);
+    expect(result.build.features.map(entry => entry.id)).toEqual(["feature-f-asi"]);
+    expect(result.build.spellSources[0]).not.toHaveProperty("classId");
+    expect(result.build.spellSources.map(source => source.spells.map(spell => spell.id))).toEqual([[manual.id], ["other"]]);
+    expect(result.removes.filter(row => row.what === "spell").map(row => row.id)).toEqual([learned.id]);
   });
 
   test("a class the build does not hold is refused with the reason and nothing changed", () => {

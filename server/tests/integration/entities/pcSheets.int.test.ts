@@ -7,6 +7,7 @@ import type { Spell, SpellCreateRequest } from 'shared/domain/dnd5e/spell.js';
 import type { PcBuild, PcClassId, PcFeature, PcFeatureId, PcSheet, PcSheetConflict } from 'shared/DTO/pcSheets/types.js';
 import campaignService from 'src/api/campaigns/campaignService.js';
 import { setPcAuthorityReader } from 'src/api/pcSheets/pcSheetAccess.js';
+import { resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
 import { withoutPcBackgroundCustom } from 'shared/domain/encounters/dnd5e/pcAcquire.js';
 import { dnd5ePool } from 'src/db.js';
 import { createCampaign, createGm, createPlayer } from '../../support/factories.js';
@@ -897,6 +898,29 @@ describe("a background's custom parts (O5, O6, O7)", () => {
     }).expect(200)).body as PcSheet;
     expect(reset.entity.abilityScores).toEqual({ ...BASE, cha: BASE.cha + 2, int: BASE.int + 1 });
     expect(reset.build.background?.custom).toBeUndefined();
+  });
+
+  test.each(["same", "different"])("replacing a customized background with the %s entry takes its increases off just once", async which => {
+    const { owner, read, saveBuild } = await setup();
+    const acolyte = await acolyteOption();
+    const name = which === "same" ? "Acolyte" : "Sage";
+    const catalogId = which === "same" ? acolyte : await catalogOption("background", name);
+    const base = (await read()).build;
+    const custom = { abilities: [{ ability: "str", amount: 2 }, { ability: "dex", amount: 1 }] };
+    await saveBuild(owner.token, {
+      expectedRevision: 0, build: { ...base, background: { name: "Acolyte", catalogId: acolyte, choices: [], custom } },
+    }).expect(200);
+    const before = await read();
+    expect(before.entity.abilityScores).toEqual({ ...BASE, str: BASE.str + 2, dex: BASE.dex + 1 });
+    const { build, entity } = resolveChangePlan(before, { kind: "background", to: { name, catalogId } }, new Map());
+    expect(entity.abilityScores).toEqual(BASE);
+    await saveBuild(owner.token, {
+      expectedRevision: before.revisions.build, build, entity, acquire: which === "same" ? [standard(acolyte, "int", "wis")] : [],
+    }).expect(200);
+    const after = await read();
+    expect(after.entity.abilityScores).toEqual(which === "same" ? { ...BASE, int: BASE.int + 2, wis: BASE.wis + 1 } : BASE);
+    expect(after.build.background?.catalogId).toBe(catalogId);
+    expect(after.build.background?.custom).toBeUndefined();
   });
 
   test('p4e-R2: a Compendium background refuses a custom part that would replace its standard part with less', async () => {

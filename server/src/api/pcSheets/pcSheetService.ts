@@ -87,9 +87,23 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
     }
     const resolver = new BuildResolver(connection, viewer);
     const currentDomain = dnd5eEntityDbToDomain(locked.entity);
-    const resolved = detachRemovedClasses(locked.row.build, await resolver.build(save.build, locked.row.build), currentDomain);
+    // The change plan explicitly clears every mark when taking the same background anew.
+    // Resolve it as a fresh link, without restoring old answers or subtracting custom parts again.
+    // An ordinary edit (including Reset to standard) keeps the stored background as its baseline.
+    const background = save.build.background;
+    let previous = locked.row.build;
+    let requested = save.build;
+    if (previous?.background && background?.applied?.length === 0 && !background.custom
+      && !background.choices?.length && patch.abilityScores) {
+      previous = { ...previous };
+      delete previous.background;
+      const fresh = { ...background };
+      delete fresh.applied;
+      requested = { ...requested, background: fresh };
+    }
+    const resolved = detachRemovedClasses(locked.row.build, await resolver.build(requested, previous), currentDomain);
     const sent = acquireEntity({ ...currentDomain, ...patch });
-    let state = await resolver.backgroundCustom(locked.row.build, { build: resolved, entity: sent });
+    let state = await resolver.backgroundCustom(previous, { build: resolved, entity: sent });
     for (const [index, request] of (save.acquire ?? []).entries()) state = await resolver.acquire(state, request, `acquire.${index}`);
     return storeBuild(connection, entityId, viewer, locked, state.build, save.acquire?.length || state.entity !== sent ? { ...patch, ...state.entity } : patch);
   }, "READ COMMITTED");
