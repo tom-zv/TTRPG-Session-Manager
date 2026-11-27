@@ -1,0 +1,176 @@
+import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import type { PcChangeRemoval } from "shared/DTO/pcSheets/changePlan.js";
+import type { PcClassId, PcOrigin } from "shared/DTO/pcSheets/types.js";
+import { pcCatalogOrigin } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { Button } from "src/components/Button/Button.js";
+import { usePcSheetAdapter } from "../adapter.js";
+import { CommandNote } from "../CommandNote.js";
+import { refusedLines } from "../features/acquireDraft.js";
+import { PcOptionPicker } from "../features/PcOptionPicker.js";
+import type { CommandState } from "../useCommand.js";
+import { BuildLayoutContext, type ChangeHost, StopShell, type DecisionFocus, type StopDecision } from "./BuildShell.js";
+import { droppedNames, useChangePlan, type Replacement } from "./useChangePlan.js";
+import styles from "./ChangePreview.module.css";
+
+export type ChangeTarget = { kind: "class"; level: number } | { kind: "subclass"; classId: PcClassId } | { kind: "background" | "species" };
+
+type Props = {
+  host: ChangeHost;
+  target: ChangeTarget;
+  heading: string;
+  rows: StopDecision[];
+  focus: DecisionFocus;
+  command: CommandState;
+  blocked?: string;
+  onClose: (saved: boolean) => void;
+};
+
+function List({ title, children }: { title: string; children: ReactNode[] }) {
+  return (
+    <section aria-label={title} className={styles.group}>
+      <h5>{title}</h5>
+      {children.length ? <ul>{children}</ul> : <p>Nothing</p>}
+    </section>
+  );
+}
+
+function keptReason(row: PcChangeRemoval, old: string) {
+  if (row.kept === "unattributed") return `The sheet can't tell whether this came from ${old}. You can remove it yourself.`;
+  if (row.kept === "customText") return "You changed the wording.";
+  if (row.kept === "custom") return "Your own entry.";
+  if (row.what === "training") return "Still granted by another answer.";
+  if (row.what === "abilityIncrease") return "The original increase is unclear.";
+  return undefined;
+}
+
+/** The stop stays mounted with its own draft while this decision has the workspace and foot bar. */
+export function ChangePreview({ host, target, heading, rows, focus, command, blocked, onClose }: Props) {
+  const adapter = usePcSheetAdapter();
+  const { sheet } = adapter;
+  const { build } = sheet;
+  const inPlace = useContext(BuildLayoutContext) === "wide";
+  const { touch, report } = host;
+  const [change, setChange] = useState<Replacement>();
+  const { plan, preview, loading, save, error, refresh } = useChangePlan(change);
+  const [refused, setRefused] = useState<{ id?: string; label: string; message: string }[]>([]);
+  const title = useRef<HTMLHeadingElement>(null);
+  const level = target.kind === "class" ? target.level : undefined;
+  const classId = target.kind === "subclass" ? target.classId : build.levels?.find(record => record.level === level)?.classId;
+  const entry = build.classes.find(candidate => candidate.id === classId);
+  const old = target.kind === "class" ? entry?.origin : target.kind === "subclass" ? entry?.subclass : build[target.kind];
+  const replacement = change?.kind === "class" ? build.classes.find(candidate => candidate.id === change.toClassId)?.origin : change?.to;
+  const ready = plan && !loading;
+  const touched = ready ? plan.touchedLevels.join(",") : "";
+  useEffect(() => {
+    touch(touched ? touched.split(",").map(Number) : []);
+    return () => touch([]);
+  }, [touch, touched]);
+  useEffect(() => {
+    if (ready) title.current?.focus();
+  }, [ready]);
+  const close = (saved: boolean) => {
+    command.dismiss();
+    focus.returnTo(saved && target.kind === "class" ? `level:${target.level}:hp` : target.kind);
+    onClose(saved);
+  };
+  const submit = async () => {
+    if (!save || !plan || reason || command.locked || !old || !replacement) return;
+    const result = await command.submit(() => adapter.saveBuild(save), { describe: () => `Changed ${old.name} to ${replacement.name}.` });
+    if (result?.kind === "ok") {
+      report(droppedNames(sheet, result.sheet, plan.drops));
+      close(true);
+    } else if (result?.kind === "invalid") {
+      // A refresh can hide the refused option itself. Keep the name from the submitted preview.
+      const { lines, other } = refusedLines(preview, result.issues);
+      setRefused([
+        ...Object.entries(lines).map(([id, message]) => ({
+          id, message, label: adds.find(view => view.id === id)?.line.label ?? replacement.name,
+        })),
+        ...other.map(message => ({ message, label: replacement.name })),
+      ]);
+      refresh();
+    } else if (result?.kind === "conflict") {
+      setRefused([]);
+    }
+  };
+
+  const pick = (to: PcOrigin) => {
+    if (target.kind !== "class") setChange({ ...target, to });
+  };
+  const chooser = target.kind === "class" ? (
+    <div className={styles.choices}>
+      <p>Move level {level} to another class you have.</p>
+      {build.classes.filter(candidate => candidate.id !== classId).map(candidate => (
+        <Button key={candidate.id} onClick={() => setChange({ ...target, toClassId: candidate.id })}>{candidate.origin.name}</Button>
+      ))}
+    </div>
+  ) : (
+    <PcOptionPicker
+      isOpen
+      presentation={inPlace ? "inline" : "modal"}
+      title={target.kind === "subclass" ? `Choose ${entry?.origin.name} subclass` : `Choose ${target.kind}`}
+      filter={{ kind: target.kind, ...(target.kind === "subclass" ? { parentId: entry?.origin.catalogId } : {}) }}
+      excludeIds={old?.catalogId !== undefined && target.kind !== "background" ? new Set([old.catalogId]) : undefined}
+      onPick={option => pick(pcCatalogOrigin(option))}
+      onCustom={name => pick({ name })}
+      onClose={() => close(false)}
+    />
+  );
+  const adds = preview.nodes.flatMap(node => node.lines.filter(view => view.state === "add" && view.ticked));
+  const lost = refused.filter(issue => !adds.some(view => view.id === issue.id));
+  const workspace = !change ? chooser : !ready ? <p role="status">Reading the Compendium…</p> : (
+    <div className={styles.preview}>
+      <h4 ref={title} tabIndex={-1}>Change preview</h4>
+      <p>{old?.name} → {replacement?.name}</p>
+      <List title="Removes">
+        {plan.removes.map((row, i) => <li key={i}>{row.label}</li>)}
+      </List>
+      <List title="Adds">
+        {[
+          ...adds.map(({ id, line, detail }) => (
+            <li key={id}>
+              {line.label}
+              {detail && <small>{detail}</small>}
+              {refused.filter(issue => issue.id === id).map(issue => <span key={issue.message} role="alert">{issue.message}</span>)}
+            </li>
+          )),
+          ...lost.map(({ label, message }, i) => <li key={i}>{label}<span role="alert">{message}</span></li>),
+        ]}
+      </List>
+      <List title="Keeps">
+        {plan.keeps.map((row, i) => (
+          <li key={i}>{row.label}<small>{keptReason(row, old?.name ?? "the old answer")}</small></li>
+        ))}
+      </List>
+      <Button size="sm" variant="ghost" disabled={command.locked} onClick={() => {
+        setChange(undefined);
+        setRefused([]);
+        command.dismiss();
+      }}>Choose a different {target.kind}</Button>
+    </div>
+  );
+  const unavailable = !old || (change && !replacement) || (change?.kind === "class" && classId === change.toClassId)
+    || (change && change.kind !== "class" && change.kind !== "background" && old.catalogId !== undefined && old.catalogId === replacement?.catalogId);
+  const reason = blocked ?? (unavailable ? "This answer has changed. Cancel and choose again." : error);
+  return (
+    <StopShell
+      label={`Change ${target.kind}`}
+      heading={heading}
+      headingNote={`Changing ${target.kind}`}
+      decisions={rows.map(row => row.key === target.kind
+        ? { ...row, answer: replacement ? `${old?.name} → ${replacement.name}` : row.answer, actions: undefined, workspace, panelHeading: false }
+        : { ...row, actions: undefined, workspace: undefined })}
+      focus={focus}
+      changing={target.kind}
+      onSubmit={() => void submit()}
+      after={<CommandNote command={command} />}
+      hint={reason ?? "Only this change will be saved. You can finish open choices afterwards."}
+      actions={(
+        <>
+          <Button variant="ghost" disabled={command.pending} onClick={() => close(false)}>Cancel change</Button>
+          {change && <Button type="submit" variant="primary" loading={command.pending} disabled={!save || command.locked || Boolean(reason)}>Confirm change</Button>}
+        </>
+      )}
+    />
+  );
+}

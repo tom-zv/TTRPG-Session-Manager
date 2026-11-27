@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, type ReactNode } from "react";
 import { FiCheck } from "react-icons/fi";
 import type { PcSheetLayout } from "../usePcSheetLayout.js";
 import { stopKey, type BuildStop, type StopKey } from "./buildStatus.js";
+import changeStyles from "./ChangePreview.module.css";
 import styles from "./LevelTrack.module.css";
 
 /** A stop that can be open: the next level (`level`), Origin, or a finished one. */
@@ -40,8 +41,9 @@ function marker(stop: BuildStop, isOpen: boolean, originDone: boolean): { state:
  * answered, a finished stop to be read back with what is still open on it (its count beside it). A
  * level nobody can take yet is a dashed last stop.
  */
-export function LevelTrack({ stops, layout, open, originDone = false, locked, openCounts = {}, offCounts = {}, onOpen }: {
+export function LevelTrack({ stops, layout, open, originDone = false, locked, openCounts = {}, offCounts = {}, touched = [], onOpen }: {
   stops: BuildStop[];
+  touched?: readonly number[];
   layout: PcSheetLayout;
   /** The stop shown in the main area; none while a Details section is. */
   open?: OpenStop;
@@ -78,12 +80,15 @@ export function LevelTrack({ stops, layout, open, originDone = false, locked, op
           // Origin without its background, species or scores says so quietly while nothing is counted there yet (O3); once
           // the status is read, its open rows are counted like any stop's (D17).
           const unfinished = stop.kind === "origin" && !originDone && count === 0;
-          const described = [sub ? subId : undefined, count > 0 || unfinished ? countId : undefined, off > 0 ? offId : undefined].filter(Boolean).join(" ");
+          const changed = stop.kind === "recorded" && !isOpen && touched.includes(stop.level);
+          const flagId = `${baseId}-${index}-changed`;
+          const described = [changed ? flagId : undefined, sub ? subId : undefined, count > 0 || unfinished ? countId : undefined, off > 0 ? offId : undefined].filter(Boolean).join(" ");
           const body = (
             <>
               <span className={styles.marker} aria-hidden="true">{glyph}</span>
               <span className={styles.text}>
                 <span className={styles.name}>{name}</span>
+                {changed && <span id={flagId} className={changeStyles.flag}>Changed by this</span>}
                 {sub && <span id={subId} className={styles.sub}>{sub}</span>}
               </span>
               {count > 0 && <span id={countId} className={styles.count}>{count} open</span>}

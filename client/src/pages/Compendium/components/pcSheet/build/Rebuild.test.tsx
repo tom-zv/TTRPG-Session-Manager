@@ -63,7 +63,7 @@ function renderBuild(sheet: PcSheet, saveBuild?: RenderSheetOptions["saveBuild"]
       ...change, build: acquireAsServer(change.build, current.entity, change.acquire ?? [], realOptions(options)),
     })) },
   );
-  return { user: userEvent.setup(), recorder };
+  return { user: userEvent.setup(), recorder, catalog };
 }
 
 type User = ReturnType<typeof userEvent.setup>;
@@ -93,7 +93,8 @@ test("changing the subclass at level 3 shows both levels, keeps edited text, and
   const save = recorder.saves[0];
   expect(save.build.classes[0].subclass?.catalogId).toBe(lore.id);
   expect(save.build.features.filter(entry => entry.category === "subclass").map(entry => entry.name)).toEqual(["Refrain"]);
-  expect(save.acquire).toContainEqual(expect.objectContaining({ optionId: lore.id, classId: bard, keys: [`${lore.id}:feature:9032`] }));
+  const root = realOption("subclassFeature", "College of Lore");
+  expect(save.acquire ?? []).toContainEqual(expect.objectContaining({ optionId: lore.id, classId: bard, keys: [`${lore.id}:feature:${root.id}`] }));
   expect(await screen.findByText(/Lullaby.*Verses/)).toBeVisible();
   expect(track("Level 6")).toHaveAccessibleDescription(/2 open/);
   const counts = within(screen.getByRole("navigation", { name: "Build track" })).getAllByText(/^\d+ open$/);
@@ -111,17 +112,20 @@ test("cancel shows the previous subclass without a save", async () => {
 });
 
 test("a refused addition marks the line and leaves the old subclass and its features intact", async () => {
-  const { user, recorder } = renderBuild(singer(), () => ({
-    kind: "invalid", issues: [{ path: "acquire.0.keys.0", message: "No longer visible" }],
-  }));
+  const { user, recorder, catalog } = renderBuild(singer(), () => {
+    catalog.update(rows => rows.filter(row => row.id !== lore.id));
+    return { kind: "invalid", issues: [{ path: "acquire.0.keys.0", message: "No longer visible" }] };
+  });
   await chooseLore(user);
   await user.click(button("Confirm change"));
   await waitFor(() => expect(group("Adds")).toHaveTextContent(/College of Lore.*No longer visible/));
   expect(group("Removes")).toHaveTextContent("Chorus");
+  expect(button("Confirm change")).toBeDisabled();
   await user.click(button("Cancel change"));
   expect(button("Subclass")).toHaveAccessibleDescription(/College of Song/);
-  await chooseLore(user);
-  expect(group("Removes")).toHaveTextContent("First Verse");
+  const summary = screen.getByText(/^What this level added/);
+  await user.click(summary);
+  expect(summary.closest("details")).toHaveTextContent("First Verse");
   expect(recorder.saves).toHaveLength(1);
 });
 
@@ -171,6 +175,23 @@ test.each(["Entertainer", "Urban Bounty Hunter"])("a customized Entertainer repl
   expect(recorder.saves[0].build.background?.name).toBe(name);
   expect(recorder.saves[0].build.background?.custom).toBeUndefined();
   expect(recorder.saves[0].build.lineage).toBe("Moonshadow");
+});
+
+test("changing to a typed background leaves the unconfirmed language choice for its own save", async () => {
+  const { user, recorder } = renderBuild(realSheet("humanBard"));
+  await user.click(track("Origin"));
+  await user.click(button("Languages"));
+  await user.click(await screen.findByRole("button", { name: /^Dwarvish/ }));
+  await user.click(button("Change background…"));
+  await user.click(button("Custom…"));
+  await user.type(screen.getByRole("textbox", { name: "Custom name" }), "Bell ringer");
+  await user.click(button("Use this name"));
+  await user.click(button("Confirm change"));
+  expect(recorder.saves[0].build.background).toEqual({ name: "Bell ringer" });
+  expect(recorder.saves[0].build.training.languages).not.toContain("Dwarvish");
+  await user.click(button("Confirm Origin"));
+  expect(recorder.saves[1].build.training.languages).toContain("Dwarvish");
+  expect(recorder.saves[1].build.background?.name).toBe("Bell ringer");
 });
 
 function multi() {

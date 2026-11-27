@@ -1,0 +1,74 @@
+.preview,
+.choices {
+  display: grid;
+  min-width: 0;
+  gap: var(--spacing-sm);
+  overflow-wrap: anywhere;
+}
+
+.preview :is(h4, h5, p, ul),
+.choices p {
+  margin: 0;
+}
+
+.preview h4 {
+  font-size: var(--fs-md);
+}
+
+.preview h5 {
+  margin-bottom: var(--spacing-xs);
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
+.preview p,
+.preview small,
+.choices p {
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
+.group ul {
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  list-style: none;
+}
+
+.group li {
+  padding: var(--spacing-xs) var(--spacing-sm);
+  font-size: var(--fs-sm);
+}
+
+.group li + li {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.group small,
+.preview [role="alert"] {
+  display: block;
+  font-size: var(--fs-xs);
+}
+
+.preview [role="alert"] {
+  color: var(--danger-text);
+}
+
+.preview > button {
+  justify-self: start;
+  white-space: normal;
+}
+
+.flag {
+  color: var(--accent-text);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+}
+
+@media (pointer: coarse) {
+  .choices button,
+  .preview > button {
+    min-height: var(--control-h-lg);
+  }
+}

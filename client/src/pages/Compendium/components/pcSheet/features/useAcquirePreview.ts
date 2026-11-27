@@ -12,6 +12,7 @@ export type AcquirePreviewBase = { build: PcBuild; entity: DnD5eEntityDetails; p
  */
 export function useAcquirePreview(
   catalog: PcCatalogAdapter | null, unstableBase: AcquirePreviewBase, unstableItems: readonly AcquireItem[], answers: AcquireAnswers,
+  { takeIncreases = false }: { takeIncreases?: boolean } = {},
 ): { preview: AcquirePreview; refresh: () => void } {
   const base = useStable(unstableBase);
   const items = useStable(unstableItems);
@@ -19,7 +20,16 @@ export function useAcquirePreview(
   const ids = useMemo(() => [...new Set([...items.map(item => item.optionId), ...found])].sort((a, b) => a - b), [items, found]);
   // The adapter stays the same for the life of the tree, so this is always the same hook.
   const details = (catalog?.useDetails ?? noDetails)(ids);
-  const preview = useMemo(() => previewAcquire(base, items, answers, details), [base, items, answers, details]);
+  const preview = useMemo(() => {
+    const first = previewAcquire(base, items, answers, details);
+    if (!takeIncreases) return first;
+    // In a change plan the old option's increases have already come off the scores.
+    const increases = first.nodes.flatMap(node => node.lines.filter(view => view.state === "add"
+      && !view.earlier && view.line.unticked === "abilityIncrease" && answers.ticks[view.id] === undefined));
+    if (!increases.length) return first;
+    const ticks = { ...answers.ticks, ...Object.fromEntries(increases.map(view => [view.id, true])) };
+    return previewAcquire(base, items, { ...answers, ticks }, details);
+  }, [base, items, answers, details, takeIncreases]);
   const missing = preview.needed.filter(id => !ids.includes(id));
   const missingKey = missing.join();
   useEffect(() => {

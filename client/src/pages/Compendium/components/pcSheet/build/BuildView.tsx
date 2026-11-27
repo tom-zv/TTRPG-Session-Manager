@@ -55,6 +55,8 @@ function BuildViewBody({ onClose, leaveGuard, onGuardedChange, onRetryChange, la
   const detailsGuard = useRef<LeaveGuard>(null);
   const [detailsDirty, setDetailsDirty] = useState(false);
   const [detailsGuarded, setDetailsGuarded] = useState(false);
+  const [touched, setTouched] = useState<number[]>([]);
+  const [drops, setDrops] = useState("");
   const [stopPending, setStopPending] = useState(false);
   const stopSaving = useRef(false);
   // The discard question of a leave is drawn beside Back to sheet, and Keep editing returns there.
@@ -209,17 +211,18 @@ function BuildViewBody({ onClose, leaveGuard, onGuardedChange, onRetryChange, la
     : undefined;
   // The starting gear is said where the character starts: Origin and Level 1, not at every stop after.
   const startsHere = open === "origin" || (open === "level" && nextLevel === 1) || (finished?.kind === "recorded" && finished.level === 1);
+  const changes = canEdit ? { touch: setTouched, report: setDrops } : undefined;
   let stop;
   if (open === "level" && nextLevel !== undefined) {
     stop = canEdit
       ? <LevelStop key={sheet.entity.templateId} level={nextLevel} blocked={blocked} onPendingChange={onStopPending} />
       : <p className={styles.note}>Level {nextLevel} is available. Only someone who can edit this build can take it.</p>;
   } else if (finished) {
-    stop = <FinishedStop key={`${sheet.entity.templateId}:${open}`} stop={finished} status={status} blocked={canEdit ? blocked : "Only someone who can edit this build can answer here."} onPendingChange={onStopPending}
+    stop = <FinishedStop changes={changes} key={`${sheet.entity.templateId}:${open}`} stop={finished} status={status} blocked={canEdit ? blocked : "Only someone who can edit this build can answer here."} onPendingChange={onStopPending}
       reopened={reopened} onSettled={() => setReopened(new Set())} />;
   } else {
     stop = canEdit
-      ? <OriginStop key={sheet.entity.templateId} blocked={blocked} open={[...status.decisions, ...status.setAside.filter(decision => reopened.has(decision.key))].filter(decision => decision.stop === "origin")}
+      ? <OriginStop changes={changes} key={sheet.entity.templateId} blocked={blocked} open={[...status.decisions, ...status.setAside.filter(decision => reopened.has(decision.key))].filter(decision => decision.stop === "origin")}
         answered={status.answered.filter(entry => entry.stop === "origin")}
         reopened={reopened} onSettled={() => setReopened(new Set())} onPendingChange={onStopPending}
         onConfirmed={hasClass ? undefined : () => {
@@ -276,7 +279,14 @@ function BuildViewBody({ onClose, leaveGuard, onGuardedChange, onRetryChange, la
               </span>
             </>}
           />
-          <div className={styles.notice}><CommandNote command={grant} /></div>
+          <div className={styles.notice}>
+            <CommandNote command={grant} />
+            {drops && (
+              <p role="status" className={styles.note}>
+                {drops} <Button size="sm" variant="ghost" onClick={() => setDrops("")}>Dismiss</Button>
+              </p>
+            )}
+          </div>
           <ModeBar effects={effects} label={showStop && stopEffects ? "After this stop" : "Now"} />
 
           <div className={styles.panel}>
@@ -285,6 +295,7 @@ function BuildViewBody({ onClose, leaveGuard, onGuardedChange, onRetryChange, la
                 <h3 className={styles.railHeading}>Stops</h3>
                 <LevelTrack
                   stops={trackStops}
+                  touched={showStop ? touched : []}
                   openCounts={openCounts}
                   offCounts={offCounts}
                   layout={layout}

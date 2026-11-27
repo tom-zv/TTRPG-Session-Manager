@@ -1,0 +1,66 @@
+import { useMemo } from "react";
+import type { PcChange, PcChangePlan } from "shared/DTO/pcSheets/changePlan.js";
+import type { PcBuildSave, PcSheet } from "shared/DTO/pcSheets/types.js";
+import { resolveChangePlan } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
+import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
+import { isBound, usePcSheetAdapter } from "../adapter.js";
+import { usePcCatalogAdapter, type PcCatalogDetails } from "../catalogAdapter.js";
+import { changedAcquisitions, NO_ANSWERS, type AcquireItem } from "../features/acquireDraft.js";
+import { useAcquirePreview } from "../features/useAcquirePreview.js";
+import { heldItems } from "./buildStatus.js";
+
+export type Replacement = Exclude<PcChange, { kind: "removeLevels" }>;
+
+const noDetails = (): PcCatalogDetails => ({ options: new Map(), failed: new Set(), loading: false, refresh: () => {} });
+
+/** A moved level acquires only its new class level. A replacement takes the whole option anew, even the same background. */
+function additions(sheet: PcSheet, plan: PcChangePlan, change: Replacement): AcquireItem[] {
+  if (change.kind === "class") return changedAcquisitions(sheet.build, plan.build);
+  if (change.to?.catalogId === undefined) return [];
+  return [{ optionId: change.to.catalogId, ...(change.kind === "subclass" ? { classId: change.classId } : {}) }];
+}
+
+/** Report the old names, after checking which ids really disappeared in the saved sheet. */
+export function droppedNames(before: PcSheet, after: PcSheet, drops: PcChangePlan["drops"]) {
+  const spells = before.build.spellSources.flatMap(source => source.spells)
+    .filter(spell => drops.preparedSpellIds.includes(spell.id) && !after.build.spellSources.some(source => source.spells.some(entry => entry.id === spell.id)));
+  const pools = before.calculated.pools.filter(pool => drops.spentPoolIds.includes(pool.id) && !after.calculated.pools.some(entry => entry.id === pool.id));
+  return [
+    spells.length ? `No longer prepared: ${spells.map(spell => spell.name).join(", ")}.` : "",
+    pools.length ? `Spent uses removed: ${pools.map(pool => pool.label).join(", ")}.` : "",
+  ].filter(Boolean).join(" ");
+}
+
+/** Keep only the intended replacement in state. A new sheet (including a 409) always gets a new plan and revision. */
+export function useChangePlan(change: Replacement | undefined) {
+  const { sheet, context } = usePcSheetAdapter();
+  const catalog = usePcCatalogAdapter();
+  const ids = useMemo(() => [...new Set(heldItems(sheet.build).map(item => item.optionId))], [sheet.build]);
+  const details = (catalog?.useDetails ?? noDetails)(ids);
+  const plan = useMemo(() => change ? resolveChangePlan(sheet, change, details.options) : undefined, [change, sheet, details.options]);
+  const items = change && plan ? additions(sheet, plan, change) : [];
+  const base = {
+    build: plan?.build ?? sheet.build, entity: { ...sheet.entity, ...plan?.entity },
+    previous: change?.kind === "class" ? sheet.build : undefined,
+  };
+  const { preview, refresh } = useAcquirePreview(catalog, base, items, NO_ANSWERS, { takeIncreases: true });
+  const loading = details.loading || preview.loading;
+  const bound = isBound(context);
+  const refusal = plan?.keeps.find(row => row.what === "level")?.label;
+  const unavailable = preview.unavailable.length > 0 || preview.nodes.some(node => node.lines.some(view => view.unavailable));
+  const problem = refusal ?? (bound && plan && plan.entity.hp < sheet.entity.hp ? "The encounter controls hit points. Change this level after the encounter."
+    : unavailable ? "An option is no longer available in this campaign. Choose another." : undefined);
+  let save: PcBuildSave | undefined;
+  let error = problem;
+  if (plan && !loading && !problem) {
+    const entity: NonNullable<PcBuildSave["entity"]> = { ...plan.entity };
+    if (bound) delete entity.hp;
+    const decoded = validatePcBuildSave({
+      expectedRevision: sheet.revisions.build, build: plan.build, entity,
+      ...(preview.requests.length ? { acquire: preview.requests } : {}),
+    });
+    if (decoded.ok) save = decoded.value;
+    else error = decoded.issues.map(issue => issue.message).join(" ");
+  }
+  return { plan, preview, loading, save, error, refresh };
+}

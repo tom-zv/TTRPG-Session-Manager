@@ -19,7 +19,8 @@ import type { ChoiceDraft } from "../features/ChoiceFields.js";
 import { ChoiceChooser } from "../features/choosers/ChoiceChooser.js";
 import { PcOptionPicker } from "../features/PcOptionPicker.js";
 import { useCommand } from "../useCommand.js";
-import { BuildLayoutContext, StopShell, useDecisionFocus, type StopDecision } from "./BuildShell.js";
+import { BuildLayoutContext, type ChangeHost, StopShell, useDecisionFocus, type StopDecision } from "./BuildShell.js";
+import { ChangePreview, type ChangeTarget } from "./ChangePreview.js";
 import { choiceDecisions, describeAnswer, heldByBuild } from "./choiceDecisions.js";
 import { withStandardAnswers } from "./marks.js";
 import { StopSummary, summaryGroups } from "./StopSummary.js";
@@ -32,6 +33,7 @@ import styles from "./FinishedStop.module.css";
 type Finished = Extract<BuildStop, { kind: "recorded" | "untracked" }>;
 
 type FinishedStopProps = {
+  changes?: ChangeHost;
   stop: Finished;
   status: BuildStatus;
   /** Why Save waits (Details holds unsaved changes). */
@@ -114,7 +116,7 @@ export function placingAt(adapter: PcSheetAdapter, level: number): PcSheetAdapte
  * in its row. The levels built before tracking show only their open decisions. Answers are one build
  * save with only their own acquire keys; the level and its record stay as they were.
  */
-export function FinishedStop({ stop, status, blocked, onPendingChange, reopened, onSettled }: FinishedStopProps) {
+export function FinishedStop({ changes, stop, status, blocked, onPendingChange, reopened, onSettled }: FinishedStopProps) {
   const adapter = usePcSheetAdapter();
   const { sheet, context } = adapter;
   const catalog = usePcCatalogAdapter();
@@ -130,6 +132,12 @@ export function FinishedStop({ stop, status, blocked, onPendingChange, reopened,
   const classLevel = status.classLevels[key];
   const bound = isBound(context);
 
+  const [changing, setChanging] = useState<ChangeTarget>();
+  const change = (target: ChangeTarget) => {
+    command.dismiss();
+    focus.set(target.kind);
+    setChanging(target);
+  };
   const [answers, setAnswers] = useState<AcquireAnswers>(NO_ANSWERS);
   // Each class that lacks a subclass here has its own decision (X37): the answers by class.
   const [subclasses, setSubclasses] = useState<Record<string, PcBuildOrigin>>({});
@@ -366,7 +374,10 @@ export function FinishedStop({ stop, status, blocked, onPendingChange, reopened,
       label: "Class for this level",
       state: "done",
       answer: `${entry.origin.name} ${classLevel}`,
-      // The row says it; a panel only when there is a typed answer to show.
+      note: record?.level === 1 ? "The starting class cannot move to another class." : undefined,
+      actions: record && record.level > 1 && previous.classes.length > 1 && changes && (
+        <Button size="sm" onClick={() => change({ kind: "class", level: record.level })}>Change class…</Button>
+      ),
       workspace: typedAnswers.length === 0 ? undefined : (
         <>
           {typedAnswers.map(answer => (
@@ -380,6 +391,9 @@ export function FinishedStop({ stop, status, blocked, onPendingChange, reopened,
       label: "Subclass",
       state: "done",
       answer: entry.subclass.name,
+      actions: catalog && changes && (
+        <Button size="sm" aria-label="Change subclass…" onClick={() => change({ kind: "subclass", classId: entry.id })}>Change…</Button>
+      ),
     });
   }
   for (const open of subclassesOpen) {
@@ -596,6 +610,13 @@ export function FinishedStop({ stop, status, blocked, onPendingChange, reopened,
     setAnswers({ ...answers, ticks: { ...answers.ticks, [lineId]: false } });
     setRefused(current => ({ ...current, lines: Object.fromEntries(Object.entries(current.lines).filter(([key]) => key !== lineId)) }));
   };
+  if (changing && changes) return (
+    <ChangePreview host={changes} target={changing} heading={heading} rows={rows} focus={focus} command={command} blocked={blocked}
+      onClose={saved => {
+        setChanging(undefined);
+        if (saved && changing.kind === "class") setHp({ value: "" });
+      }} />
+  );
   return (
     <StopShell
       label={`Finished ${heading}`}

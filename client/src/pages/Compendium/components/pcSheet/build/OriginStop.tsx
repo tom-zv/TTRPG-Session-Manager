@@ -25,7 +25,8 @@ import {
 import { blankHint } from "./blankHint.js";
 import { LanguagesChooser, languagesAnswer, STANDARD_PICKS } from "./LanguagesChooser.js";
 import { heldOriginLanguages, isTypedOrigin, originLanguageRules, originScoresAnswered } from "./originRows.js";
-import { BuildLayoutContext, StopShell, useDecisionFocus, useStopEffects, type DecisionState, type StopDecision } from "./BuildShell.js";
+import { ChangePreview } from "./ChangePreview.js";
+import { BuildLayoutContext, type ChangeHost, StopShell, useDecisionFocus, useStopEffects, type DecisionState, type StopDecision } from "./BuildShell.js";
 import type { AnsweredChoice, OpenDecision } from "./buildStatus.js";
 import { choiceDecisions, choiceRowLabel } from "./choiceDecisions.js";
 import { hasCustomPart, outsideFeatureId, withCustomParts, withNotes, withStandardAnswers } from "./marks.js";
@@ -72,6 +73,7 @@ const isAbilityChoice = (choice: PcCatalogChoice) => choice.kind === "weightedAb
 const nodesOf = (preview: AcquirePreview, id: string) => preview.nodes.filter(node => node.id === id || node.id.startsWith(`${id}>`));
 
 type OriginStopProps = {
+  changes?: ChangeHost;
   /** Why Confirm waits (Details holds unsaved changes). */
   blocked?: string;
   /** The decisions still open on Origin: choices of the background or species it holds. */
@@ -92,7 +94,7 @@ type OriginStopProps = {
  * holds its chooser only (O9); what the origin adds is the summary under the rows. A background can be
  * customized part by part (O6), or typed with parts of its own (O7). Confirm is one build save.
  */
-export function OriginStop({ blocked, open = [], answered = [], onPendingChange, reopened, onSettled, onConfirmed }: OriginStopProps) {
+export function OriginStop({ changes, blocked, open = [], answered = [], onPendingChange, reopened, onSettled, onConfirmed }: OriginStopProps) {
   const adapter = usePcSheetAdapter();
   const { sheet, context } = adapter;
   const catalog = usePcCatalogAdapter();
@@ -100,6 +102,7 @@ export function OriginStop({ blocked, open = [], answered = [], onPendingChange,
   const entityId = sheet.entity.templateId;
   const blockedId = useId();
   const [state, setState] = useState<OriginState>(() => originAnswers.get(entityId) ?? initialOrigin());
+  const [changing, setChanging] = useState<"background" | "species">();
   const [picker, setPicker] = useState<"background" | "species" | "lineage" | null>(null);
   /** The choice whose "Pick outside this list" chooser is open. */
   const [outsidePick, setOutsidePick] = useState<{ decision: string; label: string } | null>(null);
@@ -582,6 +585,14 @@ export function OriginStop({ blocked, open = [], answered = [], onPendingChange,
     update({ custom: kept ? { ...next, abilities: kept } : next });
   };
 
+  const change = (kind: "background" | "species") => changes && catalog && (
+    <Button size="sm" aria-label={`Change ${kind}…`} onClick={() => {
+      command.dismiss();
+      setPicker(null);
+      focus.set(kind);
+      setChanging(kind);
+    }}>Change…</Button>
+  );
   const customizable = background !== undefined && !typedBackground && partsOf(backgroundOption).length > 0;
   const lineageGroup = species !== undefined && !lineageAsChoice && Boolean(previous.lineage || newLineage || species.catalogId === undefined || hasLineages);
   const decisions: StopDecision[] = [{
@@ -591,7 +602,7 @@ export function OriginStop({ blocked, open = [], answered = [], onPendingChange,
     answer: background ? `${background.name}${typedBackground ? " (typed)" : ""}` : "Not chosen",
     // Its panel's heading would only say "Background" again beside the row (P6-N4).
     panelHeading: false,
-    actions: previous.background ? undefined : newBackground ? (
+    actions: previous.background ? change("background") : newBackground ? (
       <>
         {choose("background", "Change…")}
         <Button size="sm" variant="ghost" onClick={() => update({ background: undefined, custom: undefined })}>Clear</Button>
@@ -617,7 +628,7 @@ export function OriginStop({ blocked, open = [], answered = [], onPendingChange,
     label: "Species",
     state: stateOf(species !== undefined && !sizeOpen),
     answer: species ? [species.name, lineageShown, sizeOpen ? "Choose a size" : newSpecies && sizes.length > 1 && size ? capitalize(size) : undefined].filter(Boolean).join(" · ") : "Not chosen",
-    actions: previous.species ? undefined : newSpecies ? (
+    actions: previous.species ? change("species") : newSpecies ? (
       <>
         {choose("species", "Change…")}
         <Button size="sm" variant="ghost" onClick={() => update({ species: undefined, lineage: undefined, size: undefined })}>Clear</Button>
@@ -709,6 +720,14 @@ export function OriginStop({ blocked, open = [], answered = [], onPendingChange,
     ),
   }];
 
+  if (changing && changes) return (
+    <ChangePreview host={changes} target={{ kind: changing }} heading="Origin" rows={decisions} focus={focus} command={command} blocked={blocked}
+      onClose={saved => {
+        setChanging(undefined);
+        if (saved) update(changing === "background" ? { background: undefined, custom: undefined }
+          : { species: undefined, size: undefined, lineage: undefined });
+      }} />
+  );
   return (
     <StopShell
       label="Origin"

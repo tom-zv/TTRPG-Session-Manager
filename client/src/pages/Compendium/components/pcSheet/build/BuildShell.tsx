@@ -12,6 +12,9 @@ export const BuildLayoutContext = createContext<PcSheetLayout>("medium");
 /** What the view shows under every stop's decisions: the loose ends (D8). */
 export const StopFootnoteContext = createContext<ReactNode>(null);
 
+/** A replacement marks the affected levels until closed, and names any lost preparation or uses after saving. */
+export type ChangeHost = { touch: (levels: number[]) => void; report: (message: string) => void };
+
 /** Where the open stop says what it changes; the view shows the current values without one. */
 export const StopEffectsContext = createContext<((effects: StopEffect[] | undefined) => void) | null>(null);
 
@@ -113,6 +116,8 @@ type StopShellProps = {
   focus: DecisionFocus;
   /** In focus when nothing is chosen and nothing is open. */
   fallback?: string;
+  /** While a change is open, other answers stay visible for reference. */
+  changing?: string;
   /** What the stop adds, read-only, as a disclosure closed by default under the rows (above `after`). */
   summary?: StopSummarySlot;
   /** Alerts and notes under the rows. */
@@ -131,10 +136,10 @@ type StopShellProps = {
  * wide layout (under its row otherwise), and one foot bar with Confirm. Beside the rows the panel has
  * a quiet heading naming its decision, and the focused row points at it.
  */
-export function StopShell({ label, heading, headingNote, decisions, focus, fallback, summary, after, hint, hintId, actions, onSubmit, children }: StopShellProps) {
+export function StopShell({ label, heading, headingNote, decisions, focus, fallback, changing, summary, after, hint, hintId, actions, onSubmit, children }: StopShellProps) {
   const layout = useContext(BuildLayoutContext);
   const footnote = useContext(StopFootnoteContext);
-  const focused = focusedDecision(decisions, focus, fallback);
+  const focused = focusedDecision(decisions, changing ? { ...focus, key: changing } : focus, fallback);
   const workspaceId = `${focus.prefix}-workspace`;
   const beside = layout === "wide";
   const { returning, returned } = focus;
@@ -193,6 +198,7 @@ export function StopShell({ label, heading, headingNote, decisions, focus, fallb
                   className={styles.decisionMain}
                   aria-labelledby={labelId}
                   aria-describedby={decision.answer !== undefined ? `${stateId} ${answerId}` : stateId}
+                  disabled={changing !== undefined && !isFocused}
                   aria-current={isFocused || undefined}
                   aria-controls={isFocused && beside && decision.workspace != null ? workspaceId : undefined}
                   onClick={() => focus.set(decision.key)}
