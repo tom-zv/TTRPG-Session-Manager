@@ -472,6 +472,39 @@ test("a typed choice ending in an ability and a walking speed mark are not incre
   expect(result.removes).toEqual([]);
 });
 
+describe("Expertise when changing a background", () => {
+  const insight = { kind: "skill" as const, value: "insight", label: "Insight" };
+  const expert = { kind: "expertise" as const, key: "expert", label: "Expertise", count: 1, values: [] };
+  const claim: PcFeatureChoice = { key: expert.key, rank: "expertise", selections: [{ key: "insight", label: "Insight" }] };
+  const guard = { ...runeguard, choices: [expert] };
+  const acolyte = option(701, "background", "Acolyte", { metadata: { proficiencies: [insight] }, choices: [expert] });
+  const envoy = option(702, "background", "Envoy", { metadata: { proficiencies: [insight] } });
+  const scribe = option(703, "background", "Scribe");
+  const catalog = new Map([guard, acolyte, envoy, scribe].map(entry => [entry.id, entry]));
+
+  test.each([
+    { to: acolyte, owner: "class", rank: "expertise", removes: [] },
+    { to: envoy, owner: "class", rank: "expertise", removes: [] },
+    { to: scribe, owner: "class", rank: "none", removes: ["Insight Expertise", "Insight"] },
+    { to: acolyte, owner: "background", rank: "proficient", removes: ["Insight Expertise"] },
+  ])("taking $to.name with a $owner claim previews and saves Insight at $rank", ({ to, owner, rank, removes }) => {
+    const origin = { ...pcBuildOrigin(guard), choices: owner === "class" ? [claim] : [] };
+    const build = withClasses([{ id: RG, level: 1, origin, hitDie: 12 }], {
+      levels: [{ level: 1, classId: RG, spells: [] }],
+      background: { ...pcBuildOrigin(acolyte), choices: owner === "background" ? [claim] : [] },
+      skills: { insight: { rank: "expertise" } },
+    });
+    const state = { build, entity: ENTITY, play: initialPcPlayState() };
+    const result = plan(state, { kind: "background", to: pcCatalogOrigin(to) }, catalog);
+    const saved = acquire(to, applyPlan(state, result), {}, catalog);
+    expect(saved.build.skills.insight?.rank).toBe(rank);
+    expect(saved.build.classes[0].origin.choices).toEqual(origin.choices);
+    expect(saved.build.background?.choices).toEqual([]);
+    expect(result.build.skills.insight?.rank).toBe(rank);
+    expect(labels(result.removes, "training")).toEqual(removes);
+  });
+});
+
 test("remaining grants protect skills, tools and languages, and Expertise needs both a proficiency and a claim", () => {
   const skill = { kind: "skill", key: "skills", label: "Skills", count: 3, values: [] } as const;
   const kin = option(700, "species", "Kin", { choices: [
@@ -697,6 +730,15 @@ describe("a feature two classes hold, such as Ability Score Improvement", () => 
     expect(result.build.spellSources[0]).not.toHaveProperty("classId");
     expect(result.build.spellSources.map(source => source.spells.map(spell => spell.id))).toEqual([[manual.id], ["other"]]);
     expect(result.removes.filter(row => row.what === "spell").map(row => row.id)).toEqual([learned.id]);
+    expect(labels(result.keeps, "spell")).toEqual(["Fire Bolt"]);
+  });
+
+  test("a class leaving the build takes its linked copy only once, sparing the same option taken independently", () => {
+    const state = fighterWizard();
+    const own = withoutKey(copy("feature-own", WIZARD, 2, "dex"), "classId");
+    state.build.features.push(own);
+    const result = plan(state, { kind: "removeLevels", fromLevel: 5 }, catalog);
+    expect(result.build.features).toContainEqual(own);
   });
 
   test("a class the build does not hold is refused with the reason and nothing changed", () => {

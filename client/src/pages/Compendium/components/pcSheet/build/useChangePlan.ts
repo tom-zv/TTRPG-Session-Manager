@@ -35,7 +35,12 @@ export function droppedNames(before: PcSheet, after: PcSheet, drops: PcChangePla
 export function useChangePlan(change: Replacement | undefined) {
   const { sheet, context } = usePcSheetAdapter();
   const catalog = usePcCatalogAdapter();
-  const ids = useMemo(() => [...new Set(heldItems(sheet.build).map(item => item.optionId))], [sheet.build]);
+  const replacementId = change?.kind === "class" ? undefined : change?.to?.catalogId;
+  const ids = useMemo(() => {
+    const options = new Set(heldItems(sheet.build).map(item => item.optionId));
+    if (replacementId !== undefined) options.add(replacementId);
+    return [...options];
+  }, [sheet.build, replacementId]);
   const details = (catalog?.useDetails ?? noDetails)(ids);
   const plan = useMemo(() => change ? resolveChangePlan(sheet, change, details.options) : undefined, [change, sheet, details.options]);
   const items = change && plan ? additions(sheet, plan, change) : [];

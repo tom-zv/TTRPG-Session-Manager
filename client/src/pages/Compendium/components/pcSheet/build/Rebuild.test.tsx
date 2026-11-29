@@ -27,7 +27,11 @@ const song: PcCatalogOptionDetail = {
   ...lore, id: 9510, name: "College of Song", choices: [],
   references: [verse, chorus, refrain].map(option => ({ relation: "progression", option, level: option.level })),
 };
-const options = [...realCatalog(), song, verse, chorus, refrain];
+const performer: PcCatalogOptionDetail = {
+  ...realOption("background", "Entertainer"), id: 9514, name: "Performer", choices: [], references: [],
+  metadata: { proficiencies: [{ kind: "skill", value: "performance", label: "Performance" }] },
+};
+const options = [...realCatalog(), song, verse, chorus, refrain, performer];
 const bard = "class-1" as PcClassId;
 const monk = "class-2" as PcClassId;
 const pool = "pool-verse" as PcManualPoolId;
@@ -38,7 +42,7 @@ function singer() {
   const levels: PcLevelRecord[] = [1, 2, 3, 4, 5, 6].map(level => ({ level, classId: bard, hp: { method: "average", value: 5 }, spells: [] }));
   const features = [verse, chorus, refrain].map((option): PcFeature => ({
     id: `feature-${option.id}` as PcFeatureId, classId: bard, source: pcCatalogOrigin(option), name: option.name,
-    category: "subclass", level: option.level, acquiredAtLevel: option.level, choices: [], paragraphs: ["My verse"],
+    category: "subclass", level: option.level, acquiredAtLevel: option === chorus ? undefined : option.level, choices: [], paragraphs: ["My verse"],
     ...(option === refrain ? { sourceParagraphs: ["Original"] } : {}),
   }));
   return reprojectSheet(sheet, {
@@ -175,6 +179,29 @@ test.each(["Entertainer", "Urban Bounty Hunter"])("a customized Entertainer repl
   expect(recorder.saves[0].build.background?.name).toBe(name);
   expect(recorder.saves[0].build.background?.custom).toBeUndefined();
   expect(recorder.saves[0].build.lineage).toBe("Moonshadow");
+});
+
+test("a different background keeps Bard Expertise only for the skill it grants again", async () => {
+  const sheet = singer();
+  const expertise = realOption("classFeature", "Expertise");
+  const { user, recorder } = renderBuild(reprojectSheet(sheet, { build: {
+    ...sheet.build,
+    skills: { ...sheet.build.skills, performance: { rank: "expertise" }, acrobatics: { rank: "expertise" } },
+    features: [...sheet.build.features, {
+      id: "bard-expertise" as PcFeatureId, category: "class", classId: bard, acquiredAtLevel: 2,
+      name: expertise.name, source: pcCatalogOrigin(expertise), paragraphs: [],
+      choices: [{ key: expertise.choices[0].key, rank: "expertise", selections: [
+        { key: "performance", label: "Performance" }, { key: "acrobatics", label: "Acrobatics" },
+      ] }],
+    }],
+  } }));
+  await pick(user, "Origin", "background", performer.name);
+  expect(group("Removes")).not.toHaveTextContent("Performance");
+  expect(group("Adds")).not.toHaveTextContent("Performance");
+  expect(group("Keeps")).toHaveTextContent("Performance");
+  expect(group("Removes")).toHaveTextContent("Acrobatics Expertise");
+  await user.click(button("Confirm change"));
+  expect(recorder.saves[0].build.skills).toMatchObject({ performance: { rank: "expertise" }, acrobatics: { rank: "none" } });
 });
 
 test("changing to a typed background leaves the unconfirmed language choice for its own save", async () => {
