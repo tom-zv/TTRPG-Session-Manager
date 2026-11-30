@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useLocation, useSearchParams } from "react-router-dom";
+import { useLocation, useNavigationType, useSearchParams } from "react-router-dom";
 import {
   activatePane,
   activateTab,
@@ -35,11 +35,12 @@ function withNote(params: URLSearchParams, path: string | null): URLSearchParams
 /**
  * The Notes workspace: panes of tabs, with `?note=` following the active pane's active tab.
  * A plain open replaces the active tab and asks first when that tab has unsaved changes.
- * Switching tabs or panes and moving a tab never ask: the tab stays mounted, so its draft survives.
+ * Switching tabs or panes and moving a tab keep its draft and never ask.
  * Closing a dirty tab or pane asks before the draft is dropped.
  */
 export function useNotesWorkspace(dirtyTabIds: ReadonlySet<string> = new Set()) {
   const location = useLocation();
+  const navigationType = useNavigationType();
   const isActive = location.pathname === "/notes";
   const [searchParams, setSearchParams] = useSearchParams();
   const urlPath = isActive ? searchParams.get("note") || null : null;
@@ -60,17 +61,21 @@ export function useNotesWorkspace(dirtyTabIds: ReadonlySet<string> = new Set()) 
   const activeTab = activePane.tabs.find(tab => tab.id === activePane.activeTabId);
   const activePath = activeTab?.path ?? null;
 
-  // An address change that is not a pick here (Back, a link) acts on the active pane.
-  // It waits only where it would replace a tab that has a draft; a note already open there is just shown.
+  // Back and Forward can focus a note already visible in another pane.
+  // Otherwise an external address acts on the active pane and asks before replacing a draft.
   const external = isActive && urlPath !== null && urlPath !== previousUrlPath && urlPath !== activePath;
   const alreadyOpen = findTabByPath(activePane, urlPath) !== undefined;
+  const matchingPane = external && navigationType === "POP" && !alreadyOpen
+    ? state.panes.find(pane => pane.tabs.some(tab => tab.id === pane.activeTabId && tab.path === urlPath))
+    : undefined;
   const hasDraft = (tab: NoteTab | undefined) => tab && tab.path !== null && dirtyTabIds.has(tab.id);
-  const heldPath = external && !alreadyOpen && hasDraft(activeTab) ? urlPath : null;
+  const heldPath = external && !alreadyOpen && !matchingPane && hasDraft(activeTab) ? urlPath : null;
 
   // Tracked while away too (as null), so coming back to the address last seen is still a change.
   if (heldPath === null && urlPath !== previousUrlPath) {
     setPreviousUrlPath(urlPath);
-    if (external) setState(openNoteInPane(state, activePane.id, urlPath, "replace-active"));
+    if (matchingPane) setState(activatePane(state, matchingPane.id));
+    else if (external) setState(openNoteInPane(state, activePane.id, urlPath, "replace-active"));
   }
 
   useEffect(() => {
@@ -149,7 +154,7 @@ export function useNotesWorkspace(dirtyTabIds: ReadonlySet<string> = new Set()) 
     openBlankTab: (paneId?: string) => commit(s => openBlankTab(s, paneId ?? s.activePaneId)),
     splitWithNote: (targetPaneId: string, side: SplitSide, path: string) =>
       commit(s => splitPaneWithNote(s, targetPaneId, side, path)),
-    activatePane: (paneId: string) => commit(s => activatePane(s, paneId)),
+    activatePane: (paneId: string) => commit(s => activatePane(s, paneId), true),
     activateTab: (paneId: string, tabId: string) => commit(s => activateTab(s, paneId, tabId)),
     closeTab: closeNoteTab,
     closePane: closeNotePane,

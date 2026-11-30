@@ -1,5 +1,5 @@
-import { useCallback, type ComponentProps, type SetStateAction, type SyntheticEvent } from "react";
-import type { NoteEditSession, NoteTabSession } from "../services/noteTabSession.js";
+import { useSyncExternalStore, type ComponentProps, type SyntheticEvent } from "react";
+import type { NoteTabSession } from "../services/noteTabSession.js";
 import type { NotePane as Pane } from "../services/workspaceState.js";
 import { NoteTabBar } from "./NoteTabBar.js";
 import { NoteView } from "./NoteView.js";
@@ -13,7 +13,6 @@ interface NotePaneProps {
   viewProps: PaneViewProps;
   dirtyTabIds: ReadonlySet<string>;
   tabSessions: ReadonlyMap<string, NoteTabSession>;
-  onEditSessionChange: (tabId: string, update: SetStateAction<NoteEditSession | null>) => void;
   isActivePane?: boolean;
   onActivatePane: () => void;
   onSelectTab: (tabId: string) => void;
@@ -28,13 +27,10 @@ interface NoteTabBodyProps extends PaneViewProps {
   path: string | null;
   isVisible: boolean;
   session: NoteTabSession;
-  onEditSessionChange: NotePaneProps["onEditSessionChange"];
 }
 
-function NoteTabBody({ tabId, isVisible, session, onEditSessionChange, ...viewProps }: NoteTabBodyProps) {
-  const updateEdit = useCallback((update: SetStateAction<NoteEditSession | null>) => {
-    onEditSessionChange(tabId, update);
-  }, [onEditSessionChange, tabId]);
+function NoteTabBody({ tabId, isVisible, session, ...viewProps }: NoteTabBodyProps) {
+  const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
   return (
     <div
       role="tabpanel"
@@ -44,13 +40,13 @@ function NoteTabBody({ tabId, isVisible, session, onEditSessionChange, ...viewPr
       hidden={!isVisible}
       tabIndex={0}
     >
-      <NoteView {...viewProps} isVisible={isVisible} tabSession={{ session, updateEdit }} />
+      <NoteView {...viewProps} isVisible={isVisible} tabSession={{ ...session, state }} />
     </div>
   );
 }
 
 export function NotePane({
-  pane, index, viewProps, dirtyTabIds, tabSessions, onEditSessionChange, isActivePane,
+  pane, index, viewProps, dirtyTabIds, tabSessions, isActivePane,
   onActivatePane, onSelectTab, onCloseTab, onNewTab, onSplitRight, onClosePane,
 }: NotePaneProps) {
   const activateFromPane = (event: SyntheticEvent<HTMLElement>) => {
@@ -86,7 +82,6 @@ export function NotePane({
           path={tab.path}
           isVisible={tab.id === pane.activeTabId}
           session={tabSessions.get(tab.id)!}
-          onEditSessionChange={onEditSessionChange}
         />
       ))}
       {pane.activeTabId === null && <NoteView {...viewProps} path={null} />}

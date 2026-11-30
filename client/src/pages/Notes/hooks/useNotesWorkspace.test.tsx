@@ -124,6 +124,42 @@ test("Switching the active pane or tab moves the address with it.", () => {
   expect(url(result)).toBe(noteUrl("A.md"));
 });
 
+test("Pane activation replaces the current entry while an explicit note open still pushes.", () => {
+  const { result, rerender } = renderWorkspace(noteUrl("A.md"));
+  act(() => result.current.workspace.splitWithNote("pane-1", "right", "A.md"));
+  const [first, second] = result.current.workspace.state.panes;
+  act(() => result.current.workspace.openNote("B.md"));
+  dirty.add(activeTabId(result));
+  confirmSpy.mockReturnValue(false);
+  rerender();
+
+  act(() => result.current.workspace.activatePane(first!.id));
+  expect(url(result)).toBe(noteUrl("A.md"));
+  act(() => result.current.workspace.activatePane(second!.id));
+  expect(url(result)).toBe(noteUrl("B.md"));
+  act(() => result.current.workspace.activatePane(first!.id));
+
+  act(() => result.current.navigate(-1));
+  expect(url(result)).toBe(noteUrl("A.md"));
+  act(() => result.current.navigate(1));
+  expect(url(result)).toBe(noteUrl("A.md"));
+  expect(tabs(result, 0)).toEqual(["A.md"]);
+  expect(tabs(result, 1)).toEqual(["B.md"]);
+
+  // Finish on the other pane this time. Back finds A in pane 1 and preserves B's draft.
+  act(() => result.current.workspace.activatePane(second!.id));
+  act(() => result.current.navigate(-1));
+  expect(url(result)).toBe(noteUrl("A.md"));
+  expect(result.current.workspace.state.activePaneId).toBe(first!.id);
+  expect(tabs(result, 1)).toEqual(["B.md"]);
+  expect(confirmSpy).not.toHaveBeenCalled();
+
+  act(() => result.current.navigate(1));
+  expect(url(result)).toBe(noteUrl("B.md"));
+  expect(result.current.workspace.state.activePaneId).toBe(second!.id);
+  expect(tabs(result, 0)).toEqual(["A.md"]);
+});
+
 test("Back and Forward show a note that is already open in the active pane without replacing anything.", () => {
   const { result, rerender } = renderWorkspace(noteUrl("A.md"));
   act(() => result.current.workspace.openNote("B.md", "new-tab"));

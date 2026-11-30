@@ -10,6 +10,7 @@ import { renderWithProviders, testUser } from "src/test/render.js";
 import { currentUrl, go, RouterProbe } from "src/test/routerProbe.js";
 import { NOTE_KEYS } from "../api/query/keys.js";
 import * as notesWorkspace from "../hooks/useNotesWorkspace.js";
+import * as noteMarkdown from "./NoteMarkdown/NoteMarkdown.js";
 import { Notes } from "./Notes.js";
 
 const atlas = "Campaign/Atlas & Coast.md";
@@ -250,10 +251,15 @@ test("New tab shows the welcome screen and picking a note in the explorer fills 
   expect(currentUrl()).toBe("/notes");
   expect(screen.getByRole("tab", { name: "New tab" })).toHaveAttribute("aria-selected", "true");
   expect(screen.getAllByRole("tab")).toHaveLength(2);
+  const welcomeBody = reader().getByRole("heading", { name: "Select a note" }).closest<HTMLElement>("[data-editing]")!;
+  welcomeBody.scrollTop = 120;
+  fireEvent.scroll(welcomeBody);
 
   const explorer = within(screen.getByRole("region", { name: "Vault notes" }));
   await user.click(explorer.getByRole("button", { name: "Atlas Primer" }));
-  expect(await reader().findByText("From the vault.")).toBeVisible();
+  const text = await reader().findByText("From the vault.");
+  expect(text).toBeVisible();
+  expect(text.closest<HTMLElement>("[data-editing]")!.scrollTop).toBe(0);
   expect(currentUrl()).toBe(noteUrl("Atlas Primer.md"));
   expect(screen.getByRole("tab", { name: "Atlas Primer" })).toHaveAttribute("aria-selected", "true");
   expect(screen.queryByRole("tab", { name: "New tab" })).toBeNull();
@@ -289,6 +295,87 @@ test("Each split pane shows its own active note, and activating or closing a pan
   expect(screen.getAllByRole("tablist")).toHaveLength(1);
   expect(screen.queryByRole("separator")).toBeNull();
   expect(currentUrl()).toBe(noteUrl(overview));
+});
+
+test("Back after clicking, focusing and switching panes on a narrow screen keeps both notes open.", async () => {
+  installLayoutApis();
+  installMatchMedia(1280);
+  server.use(
+    treeResponse(),
+    http.get("/api/notes/note", ({ request }) => {
+      const path = new URL(request.url).searchParams.get("path")!;
+      return json(noteDto(path, `Text of ${path}`));
+    }),
+  );
+  renderNotes(noteUrl(overview));
+  fireEvent.click(await screen.findByRole("button", { name: "Split pane right" }));
+  fireEvent.click(vault().getByRole("button", { name: "Atlas Primer" }));
+  expect(await pane(2).findByText("Text of Atlas Primer.md")).toBeVisible();
+  fireEvent.click(pane(1).getByRole("heading", { name: "Overview" }));
+  expect(currentUrl()).toBe(noteUrl(overview));
+  act(() => pane(2).getByRole("tabpanel").focus());
+  expect(currentUrl()).toBe(noteUrl("Atlas Primer.md"));
+  fireEvent.click(pane(1).getByRole("heading", { name: "Overview" }));
+
+  await go(-1);
+  expect(currentUrl()).toBe(noteUrl(overview));
+  expect(pane(1).getByText("Text of Overview.md")).toBeVisible();
+  expect(pane(2).getByText("Text of Atlas Primer.md")).toBeVisible();
+  await go(1);
+  expect(currentUrl()).toBe(noteUrl(overview));
+
+  setViewportWidth(768);
+  const switcher = within(screen.getByRole("group", { name: "Switch note pane" }));
+  fireEvent.click(switcher.getByRole("button", { name: "Pane 2" }));
+  expect(await pane(2).findByText("Text of Atlas Primer.md")).toBeVisible();
+  expect(currentUrl()).toBe(noteUrl("Atlas Primer.md"));
+  await go(-1);
+  expect(currentUrl()).toBe(noteUrl(overview));
+  expect(switcher.getByRole("button", { name: "Pane 1" })).toHaveAttribute("aria-pressed", "true");
+  expect(await pane(1).findByText("Text of Overview.md")).toBeVisible();
+  fireEvent.click(switcher.getByRole("button", { name: "Pane 2" }));
+  expect(await pane(2).findByText("Text of Atlas Primer.md")).toBeVisible();
+});
+
+test("Typing in one pane updates its draft without rendering the other notes on every keystroke.", async () => {
+  installLayoutApis();
+  installMatchMedia(1280);
+  const markdown = vi.spyOn(noteMarkdown, "NoteMarkdown");
+  try {
+    const primer = "Atlas Primer.md";
+    const sidebar = "Vault Atlas/Sidebar.md";
+    server.use(
+      treeResponse(),
+      http.get("/api/notes/note", ({ request }) => {
+        const path = new URL(request.url).searchParams.get("path")!;
+        return json(noteDto(path, `Text of ${path}`));
+      }),
+    );
+    renderNotes(noteUrl(overview));
+    fireEvent.click(await screen.findByRole("button", { name: "Split pane right" }));
+    fireEvent.click(vault().getByRole("button", { name: "Atlas Primer" }));
+    expect(await pane(2).findByText(`Text of ${primer}`)).toBeVisible();
+    fireEvent.click(pane(2).getByRole("button", { name: "Split pane right" }));
+    fireEvent.change(vault().getByRole("searchbox", { name: "Filter notes" }), { target: { value: "Sidebar" } });
+    fireEvent.click(await vault().findByRole("button", { name: "Sidebar, Vault Atlas" }));
+    expect(await pane(3).findByText(`Text of ${sidebar}`)).toBeVisible();
+
+    fireEvent.click(pane(1).getByRole("button", { name: "Edit" }));
+    const field = pane(1).getByRole<HTMLTextAreaElement>("textbox", { name: "Note text" });
+    act(() => {
+      field.focus();
+      field.setSelectionRange(field.value.length, field.value.length);
+    });
+    markdown.mockClear();
+    await userEvent.setup().type(field, "abcde", { skipClick: true });
+
+    expect(field).toHaveValue(`Text of ${overview}abcde`);
+    for (const path of [primer, sidebar]) {
+      expect(markdown.mock.calls.filter(([props]) => props.path === path).length).toBeLessThanOrEqual(1);
+    }
+  } finally {
+    markdown.mockRestore();
+  }
 });
 
 test("Splitting and moving a dirty tab keeps its text, selection and original save hash.", async () => {
@@ -356,6 +443,51 @@ test("Splitting and moving a dirty tab keeps its text, selection and original sa
     fireEvent.keyDown(remaining, { key: "s", ctrlKey: true });
     expect(await screen.findByText("This note changed on disk. Your changes were not saved.")).toBeVisible();
     expect(writes).toEqual([{ path: overview, ifMatch: '"fixture-hash"', body: draft }]);
+  } finally {
+    hook.mockRestore();
+  }
+});
+
+test("Moving a tab keeps an unsaved action marker and its closed outline.", async () => {
+  installLayoutApis();
+  installMatchMedia(1280);
+  const hook = vi.spyOn(notesWorkspace, "useNotesWorkspace");
+  try {
+    server.use(
+      treeResponse(),
+      http.get("/api/notes/note", ({ request }) => {
+        const path = new URL(request.url).searchParams.get("path")!;
+        return json(noteDto(path, path === overview
+          ? "## Inn\n\n%%ttrpg Creak :: sfx:41%%\n\n## Road\n"
+          : "Another note."));
+      }),
+      http.get("/api/audio/files", () => json([{ id: 41, name: "Door Creak", audioType: "sfx", folderId: 2 }])),
+      http.get("/api/audio/collections/playlist", () => json([])),
+      http.put("/api/notes/note", () => apiError(412, "Note changed")),
+    );
+    renderNotes(noteUrl(overview));
+    fireEvent.click(await screen.findByRole("button", { name: "Split pane right" }));
+    fireEvent.click(vault().getByRole("button", { name: "Atlas Primer" }));
+    expect(await pane(2).findByText("Another note.")).toBeVisible();
+    fireEvent.click(pane(1).getByRole("button", { name: "Hide note outline" }));
+    fireEvent.click(pane(1).getByRole("button", { name: "Edit action Creak" }));
+    const dialog = within(screen.getByRole("dialog"));
+    fireEvent.change(dialog.getByRole("textbox", { name: "Label" }), { target: { value: "New creak" } });
+    fireEvent.click(dialog.getByRole("button", { name: "Save" }));
+    const failure = await pane(1).findByRole("alert");
+    expect(failure).toHaveTextContent("%%ttrpg New creak :: sfx:41%%");
+    fireEvent.click(pane(1).getByRole("button", { name: "New tab" }));
+    fireEvent.click(pane(1).getByRole("tab", { name: "Overview" }));
+
+    const result = hook.mock.results.at(-1);
+    if (result?.type !== "return") throw new Error("Expected a workspace");
+    const workspace = result.value;
+    const [from, to] = workspace.state.panes;
+    act(() => workspace.moveTabToPane(from!.id, from!.activeTabId!, to!.id));
+
+    expect(failure).not.toBeInTheDocument();
+    expect(pane(2).getByRole("alert")).toHaveTextContent("%%ttrpg New creak :: sfx:41%%");
+    expect(pane(2).getByRole("button", { name: "Show note outline" })).toBeVisible();
   } finally {
     hook.mockRestore();
   }

@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type FC, type ReactNode, type SetStateAction } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FC, type ReactNode } from "react";
 import { FiAlertCircle, FiBookOpen, FiFolder, FiLock } from "react-icons/fi";
 import { Group, Panel, Separator } from "react-resizable-panels";
 import { useLocation } from "react-router-dom";
@@ -7,9 +7,8 @@ import { Button } from "src/components/Button/Button.js";
 import { EmptyState } from "src/components/EmptyState/EmptyState.js";
 import { useMediaQuery } from "src/hooks/useMediaQuery.js";
 import { useNoteTree, useOpenNote, useRefreshNotes } from "../api/query/useNoteQueries.js";
-import { isNoteDraftDirty } from "../hooks/useNoteDraft.js";
 import { useNotesWorkspace } from "../hooks/useNotesWorkspace.js";
-import { createNoteTabSession, type NoteEditSession, type NoteTabSession } from "../services/noteTabSession.js";
+import { createNoteTabSessions, type NoteTabSession } from "../services/noteTabSession.js";
 import { getActivePane, MAX_NOTE_PANES, type NotePane as Pane } from "../services/workspaceState.js";
 import { NotePane } from "./NotePane.js";
 import { NoteTree } from "./NoteTree.js";
@@ -88,14 +87,9 @@ export const Notes: FC = () => {
   const isActive = useLocation().pathname === "/notes";
   const enabled = isActive && isGm;
   // Pane layout can remount a body. A tab's session follows its id until the tab closes.
+  const [sessionStore] = useState(createNoteTabSessions);
   const [tabSessions, setTabSessions] = useState<ReadonlyMap<string, NoteTabSession>>(() => new Map());
-  const dirtyTabIds = useMemo(() => {
-    const ids = new Set<string>();
-    for (const [tabId, { edit }] of tabSessions) {
-      if (edit && isNoteDraftDirty(edit.draft)) ids.add(tabId);
-    }
-    return ids;
-  }, [tabSessions]);
+  const dirtyTabIds = useSyncExternalStore(sessionStore.subscribeToDirtyTabIds, sessionStore.getDirtyTabIds);
   const hasUnsavedChanges = dirtyTabIds.size > 0;
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [recentPaths, setRecentPaths] = useState<string[]>(readRecentPaths);
@@ -103,17 +97,9 @@ export const Notes: FC = () => {
   const { panes, activePaneId } = workspace.state;
   const openTabIds = useMemo(() => isGm ? panes.flatMap(pane => pane.tabs.map(tab => tab.id)) : [], [isGm, panes]);
   if (openTabIds.length !== tabSessions.size || openTabIds.some(id => !tabSessions.has(id))) {
-    setTabSessions(current => new Map(openTabIds.map(id => [id, current.get(id) ?? createNoteTabSession()])));
+    setTabSessions(new Map(openTabIds.map(id => [id, tabSessions.get(id) ?? sessionStore.create(id)])));
   }
-  const updateTabEdit = useCallback((tabId: string, update: SetStateAction<NoteEditSession | null>) => {
-    setTabSessions(current => {
-      const session = current.get(tabId);
-      if (!session) return current;
-      const edit = typeof update === "function" ? update(session.edit) : update;
-      if (edit === session.edit) return current;
-      return new Map(current).set(tabId, { ...session, edit });
-    });
-  }, []);
+  useLayoutEffect(() => sessionStore.commitSessions(tabSessions), [sessionStore, tabSessions]);
   const pane = getActivePane(workspace.state);
   const selectedPath = workspace.activePath;
   const [trackedPath, setTrackedPath] = useState<string | null>(null);
@@ -233,7 +219,6 @@ export const Notes: FC = () => {
         viewProps={{ ...viewProps, onSelectNote: next => selectNote(next, owner.id) }}
         dirtyTabIds={dirtyTabIds}
         tabSessions={tabSessions}
-        onEditSessionChange={updateTabEdit}
         isActivePane={hasSplit ? owner.id === activePaneId : undefined}
         onActivatePane={() => workspace.activatePane(owner.id)}
         onSelectTab={tabId => workspace.activateTab(owner.id, tabId)}

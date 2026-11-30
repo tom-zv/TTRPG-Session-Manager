@@ -25,7 +25,7 @@ import { NOTE_KEYS } from "../api/query/keys.js";
 import { useNote } from "../api/query/useNoteQueries.js";
 import { isNoteDraftDirty } from "../hooks/useNoteDraft.js";
 import { useNoteEdits, type EditStatus } from "../hooks/useNoteEdits.js";
-import { startNoteEdit, type NoteEditSession, type NoteTabSessionControl } from "../services/noteTabSession.js";
+import { startNoteEdit, type ActionEditFailure, type NoteEditSession, type NoteTabSessionControl } from "../services/noteTabSession.js";
 import { ActionDialog } from "./ActionDialog/ActionDialog.js";
 import { NoteEditor } from "./NoteEditor/NoteEditor.js";
 import styles from "./Notes.module.css";
@@ -51,13 +51,6 @@ type DialogState = { path: string; hash: string } & (
   | { offset: number }
   | { target: FoundAction | MarkerProblem }
 );
-
-interface Failure {
-  path: string;
-  error: NonNullable<EditStatus["error"]>;
-  /** The action the GM wrote and that was not saved, as marker text. */
-  unsaved?: string;
-}
 
 /** A link's own label is optional: its phrase is the label when it has none. */
 function dialogAction(target: FoundAction, content: string): { initial: NoteAction; labelOptional: boolean } {
@@ -98,12 +91,14 @@ export function NoteView({
   const bodyRef = useRef<HTMLDivElement>(null);
   const isActive = useLocation().pathname === "/notes" && isVisible;
   const [localEdit, setLocalEdit] = useState<NoteEditSession | null>(null);
-  const editSession = tabSession ? tabSession.session.edit : localEdit;
+  const editSession = tabSession ? tabSession.state.edit : localEdit;
   const updateEdit = tabSession?.updateEdit ?? setLocalEdit;
   const currentEdit = editSession?.path === path ? editSession : null;
   if (localEdit && !currentEdit) setLocalEdit(null);
   const unsaved = currentEdit !== null && isNoteDraftDirty(currentEdit.draft);
-  const [outlineOpen, setOutlineOpen] = useState(true);
+  const [localOutlineOpen, setLocalOutlineOpen] = useState(true);
+  const outlineOpen = tabSession?.state.outlineOpen ?? localOutlineOpen;
+  const toggleOutline = tabSession?.toggleOutline ?? (() => setLocalOutlineOpen(open => !open));
   const [twoColumns, setTwoColumns] = useState(() => {
     try {
       return localStorage.getItem(READER_COLUMNS_KEY) === "2";
@@ -141,7 +136,9 @@ export function NoteView({
   const queryClient = useQueryClient();
   const editable = useAuth().currentUser?.isGm === true;
   const [dialog, setDialog] = useState<DialogState | null>(null);
-  const [failure, setFailure] = useState<Failure | null>(null);
+  const [localFailure, setLocalFailure] = useState<ActionEditFailure | null>(null);
+  const failure = tabSession ? tabSession.state.failure : localFailure;
+  const setFailure = tabSession?.updateFailure ?? setLocalFailure;
   const edits = useNoteEdits(dialog?.path ?? path, dialog?.hash ?? note.data?.hash);
 
   const editId = currentEdit?.id;
@@ -158,7 +155,7 @@ export function NoteView({
   useLayoutEffect(() => onUnsavedChange?.(unsaved), [onUnsavedChange, unsaved]);
   useLayoutEffect(() => () => onUnsavedChange?.(false), [onUnsavedChange]);
 
-  const readerPosition = tabSession?.session.reader;
+  const readerPosition = tabSession?.reader;
   const hasNote = note.data !== undefined;
   useLayoutEffect(() => {
     const body = bodyRef.current;
@@ -357,7 +354,7 @@ export function NoteView({
                 aria-label={outlineOpen ? "Hide note outline" : "Show note outline"}
                 aria-pressed={outlineOpen}
                 title={outlineOpen ? "Hide outline panel" : "Show outline panel"}
-                onClick={() => setOutlineOpen(value => !value)}
+                onClick={toggleOutline}
               >
                 <FiList aria-hidden="true" />
                 <span>Outline</span>
@@ -389,7 +386,7 @@ export function NoteView({
           key={path}
           data-editing={Boolean(currentEdit)}
           onScroll={event => {
-            if (isActive && !currentEdit) readerPosition?.remember(event.currentTarget);
+            if (isActive && path !== null && !currentEdit) readerPosition?.remember(event.currentTarget);
           }}
         >
           {currentEdit ? (
