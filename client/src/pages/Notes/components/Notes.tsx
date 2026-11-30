@@ -1,15 +1,18 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type FC } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type FC, type ReactNode, type SetStateAction } from "react";
 import { FiAlertCircle, FiBookOpen, FiFolder, FiLock } from "react-icons/fi";
+import { Group, Panel, Separator } from "react-resizable-panels";
 import { useLocation } from "react-router-dom";
 import { useAuth } from "src/app/contexts/AuthContext.js";
 import { Button } from "src/components/Button/Button.js";
 import { EmptyState } from "src/components/EmptyState/EmptyState.js";
+import { useMediaQuery } from "src/hooks/useMediaQuery.js";
 import { useNoteTree, useOpenNote, useRefreshNotes } from "../api/query/useNoteQueries.js";
+import { isNoteDraftDirty } from "../hooks/useNoteDraft.js";
 import { useNotesWorkspace } from "../hooks/useNotesWorkspace.js";
-import { getActivePane } from "../services/workspaceState.js";
-import { NoteTabBar } from "./NoteTabBar.js";
+import { createNoteTabSession, type NoteEditSession, type NoteTabSession } from "../services/noteTabSession.js";
+import { getActivePane, MAX_NOTE_PANES, type NotePane as Pane } from "../services/workspaceState.js";
+import { NotePane } from "./NotePane.js";
 import { NoteTree } from "./NoteTree.js";
-import { NoteView } from "./NoteView.js";
 import styles from "./Notes.module.css";
 
 const RECENT_STORAGE_KEY = "ttrpg:notes:recent";
@@ -34,25 +37,48 @@ function writeRecentPaths(paths: string[]): void {
   }
 }
 
-interface NoteTabBodyProps extends ComponentProps<typeof NoteView> {
-  tabId: string;
-  isVisible: boolean;
-  onTabDirtyChange: (tabId: string, dirty: boolean) => void;
+interface SplitNotePanesProps {
+  panes: Pane[];
+  activePaneId: string;
+  activatePane: (paneId: string) => void;
+  renderPane: (pane: Pane, index: number) => ReactNode;
 }
 
-function NoteTabBody({ tabId, isVisible, onTabDirtyChange, ...viewProps }: NoteTabBodyProps) {
-  const reportDirty = useCallback((dirty: boolean) => onTabDirtyChange(tabId, dirty), [tabId, onTabDirtyChange]);
+function SplitNotePanes({ panes, activePaneId, activatePane, renderPane }: SplitNotePanesProps) {
+  const isNarrow = useMediaQuery("(max-width: 768px)");
+  if (isNarrow) {
+    const activeIndex = panes.findIndex(pane => pane.id === activePaneId);
+    return (
+      <>
+        <div className={styles.paneSwitcher} role="group" aria-label="Switch note pane">
+          {panes.map((pane, index) => (
+            <Button
+              key={pane.id}
+              variant="ghost"
+              size="sm"
+              className={styles.panePill}
+              aria-pressed={index === activeIndex}
+              onClick={() => activatePane(pane.id)}
+            >
+              Pane {index + 1}
+            </Button>
+          ))}
+        </div>
+        {renderPane(panes[activeIndex]!, activeIndex)}
+      </>
+    );
+  }
   return (
-    <div
-      role="tabpanel"
-      id={`notes-panel-${tabId}`}
-      aria-labelledby={`notes-tab-${tabId}`}
-      className={styles.tabBody}
-      hidden={!isVisible}
-      tabIndex={0}
-    >
-      <NoteView {...viewProps} isVisible={isVisible} onUnsavedChange={reportDirty} />
-    </div>
+    <Group orientation="horizontal" className={styles.paneGroup}>
+      {panes.map((pane, index) => (
+        <Fragment key={pane.id}>
+          {index > 0 && <Separator aria-label={`Resize panes ${index} and ${index + 1}`} className={styles.resizeHandle} />}
+          <Panel id={pane.id} minSize="22%">
+            {renderPane(pane, index)}
+          </Panel>
+        </Fragment>
+      ))}
+    </Group>
   );
 }
 
@@ -61,20 +87,33 @@ export const Notes: FC = () => {
   const isGm = currentUser?.isGm === true;
   const isActive = useLocation().pathname === "/notes";
   const enabled = isActive && isGm;
-  const [dirtyTabIds, setDirtyTabIds] = useState<ReadonlySet<string>>(() => new Set());
+  // Pane layout can remount a body. A tab's session follows its id until the tab closes.
+  const [tabSessions, setTabSessions] = useState<ReadonlyMap<string, NoteTabSession>>(() => new Map());
+  const dirtyTabIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const [tabId, { edit }] of tabSessions) {
+      if (edit && isNoteDraftDirty(edit.draft)) ids.add(tabId);
+    }
+    return ids;
+  }, [tabSessions]);
   const hasUnsavedChanges = dirtyTabIds.size > 0;
-  const reportTabDirty = useCallback((tabId: string, dirty: boolean) => {
-    setDirtyTabIds(current => {
-      if (current.has(tabId) === dirty) return current;
-      const next = new Set(current);
-      if (dirty) next.add(tabId);
-      else next.delete(tabId);
-      return next;
-    });
-  }, []);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [recentPaths, setRecentPaths] = useState<string[]>(readRecentPaths);
   const workspace = useNotesWorkspace(dirtyTabIds);
+  const { panes, activePaneId } = workspace.state;
+  const openTabIds = useMemo(() => isGm ? panes.flatMap(pane => pane.tabs.map(tab => tab.id)) : [], [isGm, panes]);
+  if (openTabIds.length !== tabSessions.size || openTabIds.some(id => !tabSessions.has(id))) {
+    setTabSessions(current => new Map(openTabIds.map(id => [id, current.get(id) ?? createNoteTabSession()])));
+  }
+  const updateTabEdit = useCallback((tabId: string, update: SetStateAction<NoteEditSession | null>) => {
+    setTabSessions(current => {
+      const session = current.get(tabId);
+      if (!session) return current;
+      const edit = typeof update === "function" ? update(session.edit) : update;
+      if (edit === session.edit) return current;
+      return new Map(current).set(tabId, { ...session, edit });
+    });
+  }, []);
   const pane = getActivePane(workspace.state);
   const selectedPath = workspace.activePath;
   const [trackedPath, setTrackedPath] = useState<string | null>(null);
@@ -113,9 +152,11 @@ export const Notes: FC = () => {
     return recentPaths.filter(path => set.has(path));
   }, [notePaths, recentPaths]);
 
-  const selectNote = (path: string) => {
-    if (path === selectedPath && pane.activeTabId && !dirtyTabIds.has(pane.activeTabId)) void fetchNote(path);
-    workspace.openNote(path);
+  const selectNote = (path: string, paneId = activePaneId) => {
+    const owner = panes.find(owner => owner.id === paneId);
+    const activeTab = owner?.tabs.find(tab => tab.id === owner.activeTabId);
+    if (activeTab?.path === path && !dirtyTabIds.has(activeTab.id)) void fetchNote(path);
+    workspace.openNote(path, "replace-active", paneId);
   };
 
   if (isLoading) {
@@ -178,9 +219,32 @@ export const Notes: FC = () => {
     notePaths,
     assetPaths: tree.data?.assets ?? [],
     recentPaths: validRecentPaths,
-    onSelectNote: selectNote,
     sidebarCollapsed,
     onToggleSidebar: () => setSidebarCollapsed(value => !value),
+  };
+  const hasSplit = panes.length > 1;
+  const renderPane = (owner: Pane, index: number) => {
+    const path = owner.tabs.find(tab => tab.id === owner.activeTabId)?.path;
+    return (
+      <NotePane
+        key={owner.id}
+        pane={owner}
+        index={index}
+        viewProps={{ ...viewProps, onSelectNote: next => selectNote(next, owner.id) }}
+        dirtyTabIds={dirtyTabIds}
+        tabSessions={tabSessions}
+        onEditSessionChange={updateTabEdit}
+        isActivePane={hasSplit ? owner.id === activePaneId : undefined}
+        onActivatePane={() => workspace.activatePane(owner.id)}
+        onSelectTab={tabId => workspace.activateTab(owner.id, tabId)}
+        onCloseTab={tabId => workspace.closeTab(owner.id, tabId)}
+        onNewTab={() => workspace.openBlankTab(owner.id)}
+        onSplitRight={path && panes.length < MAX_NOTE_PANES
+          ? () => workspace.splitWithNote(owner.id, "right", path)
+          : undefined}
+        onClosePane={hasSplit ? () => workspace.closePane(owner.id) : undefined}
+      />
+    );
   };
 
   return (
@@ -197,25 +261,14 @@ export const Notes: FC = () => {
           isRefreshing={tree.isFetching}
         />
         <div className={styles.tabWorkspace}>
-          <NoteTabBar
-            pane={pane}
-            dirtyTabIds={dirtyTabIds}
-            onSelectTab={tabId => workspace.activateTab(pane.id, tabId)}
-            onCloseTab={tabId => workspace.closeTab(pane.id, tabId)}
-            onNewTab={() => workspace.openBlankTab(pane.id)}
-          />
-          {/* Keep tab bodies as siblings so moving a tab to another pane keeps its editor mounted. */}
-          {workspace.state.panes.flatMap(owner => owner.tabs.map(tab => (
-            <NoteTabBody
-              key={tab.id}
-              {...viewProps}
-              tabId={tab.id}
-              path={tab.path}
-              isVisible={owner.id === pane.id && tab.id === owner.activeTabId}
-              onTabDirtyChange={reportTabDirty}
+          {hasSplit ? (
+            <SplitNotePanes
+              panes={panes}
+              activePaneId={activePaneId}
+              activatePane={workspace.activatePane}
+              renderPane={renderPane}
             />
-          )))}
-          {pane.activeTabId === null && <NoteView {...viewProps} path={null} />}
+          ) : renderPane(pane, 0)}
         </div>
       </div>
     </div>

@@ -1,5 +1,5 @@
 import { useEffect, useRef, type KeyboardEvent } from "react";
-import { FiFileText, FiPlus, FiX } from "react-icons/fi";
+import { FiColumns, FiFileText, FiPlus, FiX } from "react-icons/fi";
 import { Button } from "src/components/Button/Button.js";
 import type { NotePane } from "../services/workspaceState.js";
 import styles from "./Notes.module.css";
@@ -10,9 +10,14 @@ interface NoteTabBarProps {
   onSelectTab: (tabId: string) => void;
   onCloseTab: (tabId: string) => void;
   onNewTab: () => void;
+  isActivePane?: boolean;
+  onSplitRight?: () => void;
+  onClosePane?: () => void;
 }
 
-export function NoteTabBar({ pane, dirtyTabIds, onSelectTab, onCloseTab, onNewTab }: NoteTabBarProps) {
+export function NoteTabBar({
+  pane, dirtyTabIds, onSelectTab, onCloseTab, onNewTab, isActivePane, onSplitRight, onClosePane,
+}: NoteTabBarProps) {
   const activeTab = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     activeTab.current?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
@@ -35,7 +40,7 @@ export function NoteTabBar({ pane, dirtyTabIds, onSelectTab, onCloseTab, onNewTa
   };
 
   return (
-    <div className={styles.tabBar}>
+    <div className={styles.tabBar} data-active-pane={isActivePane}>
       <div className={styles.tabList} role="tablist" aria-label="Open notes">
         {pane.tabs.map((tab, index) => {
           const name = tab.path === null ? "New tab" : tab.path.slice(tab.path.lastIndexOf("/") + 1).replace(/\.md$/, "");
@@ -78,21 +83,46 @@ export function NoteTabBar({ pane, dirtyTabIds, onSelectTab, onCloseTab, onNewTa
                 iconOnly
                 icon={<FiX aria-hidden="true" />}
                 aria-label={`Close ${name}`}
+                data-keep-active-pane
                 onClick={() => onCloseTab(tab.id)}
               />
             </div>
           );
         })}
       </div>
-      <Button
-        variant="ghost"
-        size="sm"
-        iconOnly
-        icon={<FiPlus aria-hidden="true" />}
-        aria-label="New tab"
-        title="New tab"
-        onClick={onNewTab}
-      />
+      <div className={styles.paneActions}>
+        <Button
+          variant="ghost"
+          size="sm"
+          iconOnly
+          icon={<FiPlus aria-hidden="true" />}
+          aria-label="New tab"
+          title="New tab"
+          onClick={onNewTab}
+        />
+        <Button
+          variant="ghost"
+          size="sm"
+          iconOnly
+          icon={<FiColumns aria-hidden="true" />}
+          aria-label="Split pane right"
+          title="Split pane right"
+          disabled={onSplitRight === undefined}
+          onClick={onSplitRight}
+        />
+        {onClosePane && (
+          <Button
+            variant="ghost"
+            size="sm"
+            iconOnly
+            icon={<FiX aria-hidden="true" />}
+            aria-label="Close pane"
+            title="Close pane"
+            data-keep-active-pane
+            onClick={onClosePane}
+          />
+        )}
+      </div>
     </div>
   );
 }

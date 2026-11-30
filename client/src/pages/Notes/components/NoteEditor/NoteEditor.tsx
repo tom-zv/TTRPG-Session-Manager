@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type KeyboardEvent, type SetStateAction } from "react";
 import {
   FiAlertTriangle,
   FiArrowLeft,
@@ -15,15 +15,17 @@ import type { NoteAction, ParseResult } from "shared/domain/notes/types.js";
 import type { NoteDTO } from "shared/DTO/notes/types.js";
 import { Button } from "src/components/Button/Button.js";
 import { isNoteChangedError, useReloadNote, useSaveNote } from "../../api/query/useNoteQueries.js";
-import { applyTextareaEdit, sourceOffset, textareaValue, useNoteDraft } from "../../hooks/useNoteDraft.js";
+import { applyTextareaEdit, sourceOffset, textareaValue, useStoredNoteDraft, type DraftState } from "../../hooks/useNoteDraft.js";
+import type { NoteEditSession } from "../../services/noteTabSession.js";
 import { ActionDialog } from "../ActionDialog/ActionDialog.js";
 import styles from "./NoteEditor.module.css";
 
 interface NoteEditorProps {
-  note: NoteDTO;
+  note: NoteDTO | undefined;
+  session: NoteEditSession;
+  updateSession: Dispatch<SetStateAction<NoteEditSession>>;
   isVisible?: boolean;
   onClose: () => void;
-  onUnsavedChange?: (hasUnsavedChanges: boolean) => void;
 }
 
 /** An open action dialog, with the draft its offsets were read from. */
@@ -47,19 +49,23 @@ function insertAtCursor(text: string, offset: number, action: NoteAction): Parse
 const messageOf = (error: unknown, fallback: string) => (error instanceof Error ? error.message : fallback);
 
 /** A plain text editor for one note. Mount it with the note's path as its key. */
-export function NoteEditor({ note, isVisible = true, onClose, onUnsavedChange }: NoteEditorProps) {
+export function NoteEditor({ note, session, updateSession, isVisible = true, onClose }: NoteEditorProps) {
   const isActive = useLocation().pathname === "/notes" && isVisible;
-  const { draft, baseHash, eol, isDirty, setDraft, reset, markSaved } = useNoteDraft(note);
+  const updateDraft = useCallback((update: SetStateAction<DraftState>) => {
+    updateSession(current => {
+      const draft = typeof update === "function" ? update(current.draft) : update;
+      return draft === current.draft ? current : { ...current, draft };
+    });
+  }, [updateSession]);
+  const { draft, baseHash, eol, isDirty, setDraft, reset, markSaved } = useStoredNoteDraft(note, session.draft, updateDraft);
+  const { path, busy, saved, changedOnDisk, error, copy, textarea: position } = session;
+  const updateStatus = (next: Partial<Pick<NoteEditSession, "busy" | "saved" | "changedOnDisk" | "error" | "copy">>) =>
+    updateSession(current => ({ ...current, ...next }));
   const saveNote = useSaveNote();
   const reloadNote = useReloadNote();
   const textarea = useRef<HTMLTextAreaElement>(null);
-  const [busy, setBusy] = useState<"saving" | "reloading" | null>(null);
   // State lags behind a second call made before the next render.
   const inFlight = useRef(false);
-  const [saved, setSaved] = useState(false);
-  const [changedOnDisk, setChangedOnDisk] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [copy, setCopy] = useState<"copied" | "failed" | null>(null);
   /** The text area's value when text was last selected in it; null with only a cursor. */
   const [selectionIn, setSelectionIn] = useState<string | null>(null);
   const [insertion, setInsertion] = useState<Insertion | null>(null);
@@ -67,14 +73,19 @@ export function NoteEditor({ note, isVisible = true, onClose, onUnsavedChange }:
   // The dialog is rendered in a portal and must close when the editor is hidden.
   if (insertion && !isActive) setInsertion(null);
 
-  useLayoutEffect(() => onUnsavedChange?.(isDirty), [isDirty, onUnsavedChange]);
-  useLayoutEffect(() => () => onUnsavedChange?.(false), [onUnsavedChange]);
+  useLayoutEffect(() => {
+    const field = textarea.current;
+    if (!isActive || !field) return;
+    position.restore(field);
+    return () => position.rememberSelection(field);
+  }, [isActive, position]);
 
   // React's `onSelect` misses some selection changes in a text area, so listen to the browser's own.
   useEffect(() => {
     const field = textarea.current;
     if (!field) return;
     const read = () => setSelectionIn(field.selectionStart === field.selectionEnd ? null : field.value);
+    read();
     document.addEventListener("selectionchange", read);
     field.addEventListener("select", read);
     return () => {
@@ -84,29 +95,26 @@ export function NoteEditor({ note, isVisible = true, onClose, onUnsavedChange }:
   }, []);
 
   const run = async (kind: "saving" | "reloading", task: () => Promise<void>) => {
-    if (inFlight.current) return;
+    if (busy || inFlight.current) return;
     inFlight.current = true;
-    setBusy(kind);
-    setError(null);
+    updateStatus({ busy: kind, error: null });
     try {
       await task();
     } finally {
       inFlight.current = false;
-      setBusy(null);
+      updateStatus({ busy: null });
     }
   };
 
   // A refused save is never retried, and never sent with a newer hash than the draft's.
   const save = (close = false) => run("saving", async () => {
     try {
-      markSaved(await saveNote.mutateAsync({ path: note.path, content: draft, baseHash }));
-      setSaved(true);
+      markSaved(await saveNote.mutateAsync({ path, content: draft, baseHash }));
+      updateStatus({ saved: true, changedOnDisk: false, copy: null });
       if (close) onClose();
-      setChangedOnDisk(false);
-      setCopy(null);
     } catch (failure) {
-      if (isNoteChangedError(failure)) setChangedOnDisk(true);
-      else setError("Your changes were not saved: " + messageOf(failure, "Failed to save the note"));
+      if (isNoteChangedError(failure)) updateStatus({ changedOnDisk: true });
+      else updateStatus({ error: "Your changes were not saved: " + messageOf(failure, "Failed to save the note") });
     }
   });
 
@@ -114,11 +122,10 @@ export function NoteEditor({ note, isVisible = true, onClose, onUnsavedChange }:
     if (isDirty && !confirm("Reload this note? Your unsaved changes will be lost.")) return;
     void run("reloading", async () => {
       try {
-        reset(await reloadNote(note.path));
-        setChangedOnDisk(false);
-        setCopy(null);
+        reset(await reloadNote(path));
+        updateStatus({ changedOnDisk: false, copy: null });
       } catch (failure) {
-        setError("The note could not be reloaded: " + messageOf(failure, "Failed to load the note"));
+        updateStatus({ error: "The note could not be reloaded: " + messageOf(failure, "Failed to load the note") });
       }
     });
   };
@@ -126,16 +133,16 @@ export function NoteEditor({ note, isVisible = true, onClose, onUnsavedChange }:
   const copyDraft = async () => {
     try {
       await navigator.clipboard.writeText(draft);
-      setCopy("copied");
+      updateStatus({ copy: "copied" });
     } catch {
-      setCopy("failed");
+      updateStatus({ copy: "failed" });
     }
   };
 
   const openDialog = (asLink: boolean) => {
     const field = textarea.current;
     if (!field) return;
-    setError(null);
+    updateStatus({ error: null });
     setInsertion({
       source: draft,
       start: sourceOffset(draft, field.selectionStart),
@@ -150,12 +157,12 @@ export function NoteEditor({ note, isVisible = true, onClose, onUnsavedChange }:
     const { source, start, end, asLink } = insertion;
     // An untouched draft can be replaced by a refetch under the open dialog.
     if (source !== draft) {
-      setError("The note changed while the dialog was open. Nothing was inserted.");
+      updateStatus({ error: "The note changed while the dialog was open. Nothing was inserted." });
       return;
     }
     const result = asLink ? wrapAsLink(draft, start, end, action) : insertAtCursor(draft, start, action);
     if (result.ok) setDraft(result.value);
-    else setError(result.error);
+    else updateStatus({ error: result.error });
   };
 
   const handleKeyDown = (event: KeyboardEvent) => {
@@ -212,10 +219,8 @@ export function NoteEditor({ note, isVisible = true, onClose, onUnsavedChange }:
               icon={<FiRotateCcw aria-hidden="true" />}
               disabled={disabled || !isDirty}
               onClick={() => {
-                reset(note);
-                setError(null);
-                setChangedOnDisk(false);
-                setCopy(null);
+                reset(note ?? { path, content: session.draft.saved, hash: baseHash });
+                updateStatus({ error: null, changedOnDisk: false, copy: null });
               }}
             >
               Discard
@@ -303,6 +308,9 @@ export function NoteEditor({ note, isVisible = true, onClose, onUnsavedChange }:
             readOnly={disabled}
             value={displayedText}
             onChange={event => setDraft(applyTextareaEdit(draft, event.target.value, eol))}
+            onScroll={event => {
+              if (isActive) position.rememberScroll(event.currentTarget);
+            }}
           />
           <div className={styles.editorFooter}>
             <span>

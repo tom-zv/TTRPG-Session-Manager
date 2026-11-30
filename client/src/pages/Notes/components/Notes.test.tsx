@@ -1,12 +1,15 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import { expect, test, vi } from "vitest";
 import type { NoteDTO, NoteTreeDTO } from "shared/DTO/notes/types.js";
+import { installLayoutApis, installMatchMedia, setViewportWidth } from "src/test/fakes/matchMedia.js";
 import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testUser } from "src/test/render.js";
 import { currentUrl, go, RouterProbe } from "src/test/routerProbe.js";
+import { NOTE_KEYS } from "../api/query/keys.js";
+import * as notesWorkspace from "../hooks/useNotesWorkspace.js";
 import { Notes } from "./Notes.js";
 
 const atlas = "Campaign/Atlas & Coast.md";
@@ -23,6 +26,8 @@ const noteUrl = (path: string) => "/notes?" + new URLSearchParams({ note: path }
 const noteDto = (path: string, content: string): NoteDTO => ({ path, content, hash: "fixture-hash" });
 const treeResponse = () => http.get("/api/notes/tree", () => json(tree));
 const reader = () => within(screen.getByRole("region", { name: "Selected note" }));
+const pane = (number: number) => within(screen.getByRole("region", { name: `Pane ${number}` }));
+const vault = () => within(screen.getByRole("region", { name: "Vault notes" }));
 
 const renderNotes = (route = "/notes", isGm = true) =>
   renderWithProviders(
@@ -253,4 +258,150 @@ test("New tab shows the welcome screen and picking a note in the explorer fills 
   expect(screen.getByRole("tab", { name: "Atlas Primer" })).toHaveAttribute("aria-selected", "true");
   expect(screen.queryByRole("tab", { name: "New tab" })).toBeNull();
   expect(screen.getAllByRole("tab")).toHaveLength(2);
+});
+
+test("Each split pane shows its own active note, and activating or closing a pane keeps the address in sync.", async () => {
+  installLayoutApis();
+  installMatchMedia(1280);
+  server.use(
+    treeResponse(),
+    http.get("/api/notes/note", ({ request }) => {
+      const path = new URL(request.url).searchParams.get("path")!;
+      return json(noteDto(path, `Text of ${path}`));
+    }),
+  );
+  renderNotes(noteUrl(overview));
+
+  // Resizable panels hit-test pointerdown against jsdom's zero-size rectangles. Click directly.
+  fireEvent.click(await screen.findByRole("button", { name: "Split pane right" }));
+  expect(screen.getAllByRole("tablist")).toHaveLength(2);
+  expect(screen.getByRole("separator")).toBeVisible();
+  fireEvent.click(vault().getByRole("button", { name: "Atlas Primer" }));
+  expect(await pane(2).findByText("Text of Atlas Primer.md")).toBeVisible();
+  expect(pane(1).getByText("Text of Overview.md")).toBeVisible();
+  expect(currentUrl()).toBe(noteUrl("Atlas Primer.md"));
+
+  fireEvent.click(pane(1).getByRole("heading", { name: "Overview" }));
+  expect(currentUrl()).toBe(noteUrl(overview));
+  act(() => pane(2).getByRole("tabpanel").focus());
+  expect(currentUrl()).toBe(noteUrl("Atlas Primer.md"));
+  fireEvent.click(pane(2).getByRole("button", { name: "Close pane" }));
+  expect(screen.getAllByRole("tablist")).toHaveLength(1);
+  expect(screen.queryByRole("separator")).toBeNull();
+  expect(currentUrl()).toBe(noteUrl(overview));
+});
+
+test("Splitting and moving a dirty tab keeps its text, selection and original save hash.", async () => {
+  installLayoutApis();
+  installMatchMedia(1280);
+  // Observe the real hook so we can dispatch the move that the next step will expose through drag.
+  const hook = vi.spyOn(notesWorkspace, "useNotesWorkspace");
+  const original = noteDto(overview, "Original text from disk.");
+  const updated = { ...original, content: "Newer text on disk.", hash: "newer-hash" };
+  const writes: { path: string | null; ifMatch: string | null; body: string }[] = [];
+  try {
+    server.use(
+      treeResponse(),
+      http.get("/api/notes/note", ({ request }) => {
+        const path = new URL(request.url).searchParams.get("path")!;
+        return json(path === overview ? original : noteDto(path, "Another note."));
+      }),
+      http.put("/api/notes/note", async ({ request }) => {
+        writes.push({
+          path: new URL(request.url).searchParams.get("path"),
+          ifMatch: request.headers.get("If-Match"),
+          body: await request.text(),
+        });
+        return apiError(412, "Note changed");
+      }),
+    );
+    const { queryClient } = renderNotes(noteUrl(overview));
+    const edit = await screen.findByRole("button", { name: "Edit" });
+    await waitFor(() => expect(edit).toBeEnabled());
+    fireEvent.click(edit);
+    const draft = "Original text from disk. My unsaved changes.";
+    fireEvent.change(pane(1).getByRole("textbox", { name: "Note text" }), { target: { value: draft } });
+    fireEvent.click(pane(1).getByRole("button", { name: "Split pane right" }));
+    fireEvent.click(vault().getByRole("button", { name: "Atlas Primer" }));
+    expect(await pane(2).findByText("Another note.")).toBeVisible();
+    const field = pane(1).getByRole<HTMLTextAreaElement>("textbox", { name: "Note text" });
+    act(() => field.focus());
+    expect(field).toHaveValue(draft);
+    expect(currentUrl()).toBe(noteUrl(overview));
+
+    fireEvent.click(pane(1).getByRole("button", { name: "New tab" }));
+    fireEvent.click(pane(1).getByRole("tab", { name: "Overview" }));
+    act(() => field.focus());
+    expect(field).toHaveFocus();
+    field.setSelectionRange(2, 8);
+    field.scrollTop = 42;
+    fireEvent.scroll(field);
+    act(() => { queryClient.setQueryData(NOTE_KEYS.note(overview), updated); });
+
+    const result = hook.mock.results.at(-1);
+    if (result?.type !== "return") throw new Error("Expected a workspace");
+    const workspace = result.value;
+    const [from, to] = workspace.state.panes;
+    act(() => workspace.moveTabToPane(from!.id, from!.activeTabId!, to!.id));
+
+    expect(pane(1).queryByRole("tab", { name: "Overview" })).toBeNull();
+    const moved = pane(2).getByRole<HTMLTextAreaElement>("textbox", { name: "Note text" });
+    expect(moved).toHaveValue(draft);
+    expect([moved.selectionStart, moved.selectionEnd, moved.scrollTop]).toEqual([2, 8, 42]);
+    expect(moved).not.toHaveFocus();
+    fireEvent.click(pane(1).getByRole("button", { name: "Close pane" }));
+    expect(screen.getAllByRole("tablist")).toHaveLength(1);
+    const remaining = pane(1).getByRole("textbox", { name: "Note text" });
+    expect(remaining).toHaveValue(draft);
+    fireEvent.keyDown(remaining, { key: "s", ctrlKey: true });
+    expect(await screen.findByText("This note changed on disk. Your changes were not saved.")).toBeVisible();
+    expect(writes).toEqual([{ path: overview, ifMatch: '"fixture-hash"', body: draft }]);
+  } finally {
+    hook.mockRestore();
+  }
+});
+
+test("At 768 pixels panes switch without losing an editor draft or the result of a save in progress.", async () => {
+  installLayoutApis();
+  installMatchMedia(1280);
+  let finishSave!: () => void;
+  const pending = new Promise<void>(resolve => { finishSave = resolve; });
+  server.use(
+    treeResponse(),
+    http.get("/api/notes/note", () => json(noteDto(overview, "Before editing."))),
+    http.put("/api/notes/note", async () => {
+      await pending;
+      return apiError(412, "Note changed");
+    }),
+  );
+  renderNotes(noteUrl(overview));
+  const edit = await screen.findByRole("button", { name: "Edit" });
+  await waitFor(() => expect(edit).toBeEnabled());
+  fireEvent.click(edit);
+  const draft = "A draft on a narrow screen.";
+  fireEvent.change(pane(1).getByRole("textbox", { name: "Note text" }), { target: { value: draft } });
+  fireEvent.click(pane(1).getByRole("button", { name: "Split pane right" }));
+
+  setViewportWidth(768);
+  const switcher = within(screen.getByRole("group", { name: "Switch note pane" }));
+  expect(screen.queryByRole("separator")).toBeNull();
+  expect(screen.getAllByRole("tablist")).toHaveLength(1);
+  expect(switcher.getByRole("button", { name: "Pane 2" })).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(switcher.getByRole("button", { name: "Pane 1" }));
+  const field = pane(1).getByRole("textbox", { name: "Note text" });
+  expect(field).toHaveValue(draft);
+  fireEvent.keyDown(field, { key: "s", ctrlKey: true });
+  expect(pane(1).getByRole("button", { name: "Save and view" })).toBeDisabled();
+  fireEvent.click(switcher.getByRole("button", { name: "Pane 2" }));
+  expect(screen.queryByRole("textbox", { name: "Note text" })).toBeNull();
+  expect(fireEvent(window, new Event("beforeunload", { cancelable: true }))).toBe(false);
+  fireEvent.click(switcher.getByRole("button", { name: "Pane 1" }));
+  expect(pane(1).getByRole("button", { name: "Save and view" })).toBeDisabled();
+  expect(pane(1).getByRole("textbox", { name: "Note text" })).toHaveValue(draft);
+  finishSave();
+  expect(await pane(1).findByText("This note changed on disk. Your changes were not saved.")).toBeVisible();
+  expect(pane(1).getByRole("button", { name: "Save and view" })).toBeEnabled();
+  setViewportWidth(769);
+  expect(screen.getAllByRole("tablist")).toHaveLength(2);
+  expect(pane(1).getByRole("textbox", { name: "Note text" })).toHaveValue(draft);
 });

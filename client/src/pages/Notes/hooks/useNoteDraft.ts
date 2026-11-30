@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useState, type Dispatch, type SetStateAction } from "react";
 import type { NoteDTO } from "shared/DTO/notes/types.js";
 
 const bomLength = (text: string) => Number(text.startsWith("\uFEFF"));
@@ -43,7 +43,7 @@ export function applyTextareaEdit(text: string, value: string, preferredEol?: "\
   return before + after;
 }
 
-interface DraftState {
+export interface DraftState {
   draft: string;
   /** The text last loaded or saved. */
   saved: string;
@@ -55,26 +55,45 @@ interface DraftState {
 const loaded = (note: NoteDTO, seen: NoteDTO | null): DraftState =>
   ({ draft: note.content, saved: note.content, baseHash: note.hash, seen });
 
+export const createNoteDraft = (note: NoteDTO) => loaded(note, note);
+export const isNoteDraftDirty = (state: DraftState) => state.draft !== state.saved;
+
+function reconcileDraft(state: DraftState, note: NoteDTO): DraftState {
+  // A completed save or reload can run before the query prop catches up.
+  if (state.seen === null) return { ...state, seen: note };
+  if (!isNoteDraftDirty(state) && note !== state.seen) return createNoteDraft(note);
+  return state;
+}
+
 /**
  * The editor's text for one open note. An untouched draft follows the fetched note; a changed one
  * keeps its text and the hash it started from, so a save over another writer's change is refused.
  */
 export function useNoteDraft(note: NoteDTO) {
-  const [state, setState] = useState(() => loaded(note, note));
-  const isDirty = state.draft !== state.saved;
+  const [state, update] = useState(() => createNoteDraft(note));
+  return useStoredNoteDraft(note, state, update);
+}
 
-  // `reset` and `markSaved` can run before `note` catches up: the one shown then is not news.
-  if (state.seen === null) setState({ ...state, seen: note });
-  else if (!isDirty && note !== state.seen) setState(loaded(note, note));
+/** A pane may be remounted before its cached note has been fetched again. */
+export function useStoredNoteDraft(
+  note: NoteDTO | undefined,
+  stored: DraftState,
+  update: Dispatch<SetStateAction<DraftState>>,
+) {
+  const state = note ? reconcileDraft(stored, note) : stored;
+
+  useLayoutEffect(() => {
+    if (state !== stored) update(current => current === stored ? state : current);
+  }, [state, stored, update]);
 
   return {
     draft: state.draft,
     baseHash: state.baseHash,
     eol: firstLineEnding(state.saved) ?? firstLineEnding(state.draft) ?? "\n",
-    isDirty,
-    setDraft: (draft: string) => setState(current => ({ ...current, draft })),
-    reset: (next: NoteDTO) => setState(loaded(next, null)),
+    isDirty: isNoteDraftDirty(state),
+    setDraft: (draft: string) => update(current => ({ ...current, draft })),
+    reset: (next: NoteDTO) => update(loaded(next, null)),
     markSaved: (next: NoteDTO) =>
-      setState(current => ({ ...current, saved: next.content, baseHash: next.hash, seen: null })),
+      update(current => ({ ...current, saved: next.content, baseHash: next.hash, seen: null })),
   };
 }
