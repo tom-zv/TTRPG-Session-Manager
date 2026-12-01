@@ -101,8 +101,8 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
       delete fresh.applied;
       requested = { ...requested, background: fresh };
     }
-    const resolved = detachRemovedClasses(locked.row.build, await resolver.build(requested, previous), currentDomain);
     const sent = acquireEntity({ ...currentDomain, ...patch });
+    const resolved = detachRemovedClasses(locked.row.build, await resolver.build(requested, previous, sent), currentDomain);
     let state = await resolver.backgroundCustom(previous, { build: resolved, entity: sent });
     for (const [index, request] of (save.acquire ?? []).entries()) state = await resolver.acquire(state, request, `acquire.${index}`);
     return storeBuild(connection, entityId, viewer, locked, state.build, save.acquire?.length || state.entity !== sent ? { ...patch, ...state.entity } : patch);

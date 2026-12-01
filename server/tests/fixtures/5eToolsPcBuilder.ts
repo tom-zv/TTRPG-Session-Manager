@@ -1,5 +1,5 @@
 // Real 5etools entries for the PC builder fixtures (step 10-r7), copied verbatim from 5etools-src
-// data/ at commit 01b77a4f43acd1de2822250d1046f1a4d83334ec: XPHB Elf (Drow, High Elf, Wood Elf lineages) and Human, XPHB Entertainer, SCAG
+// data/ at commit 01b77a4f43acd1de2822250d1046f1a4d83334ec: XPHB Elf (Drow, High Elf, Wood Elf lineages), Human and Dragonborn (all 10 lineages), XPHB Entertainer, SCAG
 // Urban Bounty Hunter, XPHB Musician, Skilled and Alert, XPHB Bard (class features to level 3, College of Lore)
 // and XPHB Monk (class features to level 3). Only whole entries were filtered; none was edited.
 // Regenerate with the extraction recorded in .agents/plans/compendium/pc-builder/steps/10-r7.report.md.
@@ -465,6 +465,271 @@ export function pcBuilderRealInputs() {
           ],
           "hasFluff": true,
           "hasFluffImages": true
+        },
+        {
+          "name": "Dragonborn",
+          "source": "XPHB",
+          "page": 187,
+          "srd52": true,
+          "basicRules2024": true,
+          "edition": "one",
+          "creatureTypes": [
+            "humanoid"
+          ],
+          "size": [
+            "M"
+          ],
+          "speed": 30,
+          "darkvision": 60,
+          "resist": [
+            {
+              "choose": {
+                "from": [
+                  "acid",
+                  "lightning",
+                  "fire",
+                  "poison",
+                  "cold"
+                ]
+              }
+            }
+          ],
+          "soundClip": {
+            "type": "internal",
+            "path": "races/dragonborn.opus"
+          },
+          "sizeEntry": {
+            "type": "item",
+            "name": "Size:",
+            "entries": [
+              "Medium (about 5-7 feet tall)"
+            ]
+          },
+          "entries": [
+            {
+              "type": "entries",
+              "name": "Draconic Ancestry",
+              "entries": [
+                "Your lineage stems from a dragon progenitor. Choose the kind of dragon from the Draconic Ancestors table. Your choice affects your Breath Weapon and {@variantrule Damage|XPHB} {@variantrule Resistance|XPHB} traits as well as your appearance.",
+                {
+                  "type": "table",
+                  "caption": "Draconic Ancestors",
+                  "colLabels": [
+                    "Dragon",
+                    "Damage Type"
+                  ],
+                  "colStyles": [
+                    "col-6",
+                    "col-6"
+                  ],
+                  "rows": [
+                    [
+                      "Black",
+                      "Acid"
+                    ],
+                    [
+                      "Blue",
+                      "Lightning"
+                    ],
+                    [
+                      "Brass",
+                      "Fire"
+                    ],
+                    [
+                      "Bronze",
+                      "Lightning"
+                    ],
+                    [
+                      "Copper",
+                      "Acid"
+                    ],
+                    [
+                      "Gold",
+                      "Fire"
+                    ],
+                    [
+                      "Green",
+                      "Poison"
+                    ],
+                    [
+                      "Red",
+                      "Fire"
+                    ],
+                    [
+                      "Silver",
+                      "Cold"
+                    ],
+                    [
+                      "White",
+                      "Cold"
+                    ]
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "entries",
+              "name": "Breath Weapon",
+              "entries": [
+                "When you take the {@action Attack|XPHB} action on your turn, you can replace one of your attacks with an exhalation of magical energy in either a 15-foot {@variantrule Cone [Area of Effect]|XPHB|Cone} or a 30-foot {@variantrule Line [Area of Effect]|XPHB|Line} that is 5 feet wide (choose the shape each time). Each creature in that area must make a Dexterity saving throw ({@dc 8} plus your Constitution modifier and {@variantrule Proficiency|XPHB|Proficiency Bonus}). On a failed save, a creature takes {@damage 1d10} damage of the type determined by your Draconic Ancestry trait. On a successful save, a creature takes half as much damage. This damage increases by {@damage 1d10} when you reach character levels 5 ({@damage 2d10}), 11 ({@damage 3d10}), and 17 ({@damage 4d10}).",
+                "You can use this Breath Weapon a number of times equal to your {@variantrule Proficiency|XPHB|Proficiency Bonus}, and you regain all expended uses when you finish a {@variantrule Long Rest|XPHB}."
+              ]
+            },
+            {
+              "type": "entries",
+              "name": "Damage Resistance",
+              "entries": [
+                "You have {@variantrule Resistance|XPHB} to the damage type determined by your Draconic Ancestry trait."
+              ]
+            },
+            {
+              "type": "entries",
+              "name": "Darkvision",
+              "entries": [
+                "You have {@sense Darkvision|XPHB} with a range of 60 feet."
+              ]
+            },
+            {
+              "type": "entries",
+              "name": "Draconic Flight",
+              "entries": [
+                "When you reach character level 5, you can channel draconic magic to give yourself temporary flight. As a {@variantrule Bonus Action|XPHB}, you sprout spectral wings on your back that last for 10 minutes or until you retract the wings (no action required) or have the {@condition Incapacitated|XPHB} condition. During that time, you have a {@variantrule Fly Speed|XPHB} equal to your {@variantrule Speed|XPHB}. Your wings appear to be made of the same energy as your Breath Weapon. Once you use this trait, you can't use it again until you finish a {@variantrule Long Rest|XPHB}."
+              ]
+            }
+          ],
+          "hasFluff": true,
+          "hasFluffImages": true,
+          "_versions": [
+            {
+              "_abstract": {
+                "name": "Dragonborn ({{color}})",
+                "source": "XPHB",
+                "_mod": {
+                  "entries": [
+                    {
+                      "mode": "removeArr",
+                      "names": "Draconic Ancestry"
+                    },
+                    {
+                      "mode": "replaceArr",
+                      "replace": "Breath Weapon",
+                      "items": {
+                        "type": "entries",
+                        "name": "Breath Weapon",
+                        "entries": [
+                          "When you take the {@action Attack|XPHB} action on your turn, you can replace one of your attacks with an exhalation of magical energy in either a 15-foot {@variantrule Cone [Area of Effect]|XPHB|Cone} or a 30-foot {@variantrule Line [Area of Effect]|XPHB|Line} that is 5 feet wide (choose the shape each time). Each creature in that area must make a Dexterity saving throw ({@dc 8} plus your Constitution modifier and {@variantrule Proficiency|XPHB|Proficiency Bonus}). On a failed save, a creature takes {@damage 1d10} {{damageType}} damage. On a successful save, a creature takes half as much damage. This damage increases by {@damage 1d10} when you reach character levels 5 ({@damage 2d10}), 11 ({@damage 3d10}), and 17 ({@damage 4d10}).",
+                          "You can use this Breath Weapon a number of times equal to your {@variantrule Proficiency|XPHB|Proficiency Bonus}, and you regain all expended uses when you finish a {@variantrule Long Rest|XPHB}."
+                        ]
+                      }
+                    },
+                    {
+                      "mode": "replaceArr",
+                      "replace": "Damage Resistance",
+                      "items": {
+                        "type": "entries",
+                        "name": "Damage Resistance",
+                        "entries": [
+                          "You have {@variantrule Resistance|XPHB} to {{damageType}} damage."
+                        ]
+                      }
+                    }
+                  ]
+                }
+              },
+              "_implementations": [
+                {
+                  "_variables": {
+                    "color": "Black",
+                    "damageType": "Acid"
+                  },
+                  "resist": [
+                    "acid"
+                  ]
+                },
+                {
+                  "_variables": {
+                    "color": "Blue",
+                    "damageType": "Lightning"
+                  },
+                  "resist": [
+                    "lightning"
+                  ]
+                },
+                {
+                  "_variables": {
+                    "color": "Brass",
+                    "damageType": "Fire"
+                  },
+                  "resist": [
+                    "fire"
+                  ]
+                },
+                {
+                  "_variables": {
+                    "color": "Bronze",
+                    "damageType": "Lightning"
+                  },
+                  "resist": [
+                    "lightning"
+                  ]
+                },
+                {
+                  "_variables": {
+                    "color": "Copper",
+                    "damageType": "Acid"
+                  },
+                  "resist": [
+                    "acid"
+                  ]
+                },
+                {
+                  "_variables": {
+                    "color": "Gold",
+                    "damageType": "Fire"
+                  },
+                  "resist": [
+                    "fire"
+                  ]
+                },
+                {
+                  "_variables": {
+                    "color": "Green",
+                    "damageType": "Poison"
+                  },
+                  "resist": [
+                    "poison"
+                  ]
+                },
+                {
+                  "_variables": {
+                    "color": "Red",
+                    "damageType": "Fire"
+                  },
+                  "resist": [
+                    "fire"
+                  ]
+                },
+                {
+                  "_variables": {
+                    "color": "Silver",
+                    "damageType": "Cold"
+                  },
+                  "resist": [
+                    "cold"
+                  ]
+                },
+                {
+                  "_variables": {
+                    "color": "White",
+                    "damageType": "Cold"
+                  },
+                  "resist": [
+                    "cold"
+                  ]
+                }
+              ]
+            }
+          ]
         }
       ]
     },
@@ -2546,4 +2811,128 @@ export function pcBuilderRealInputs() {
   };
   const { bard, monk, ...sources } = fixtures;
   return { ...sources, optionalFeatures: { optionalfeature: [] }, classFiles: [{ file: "class/class-bard.json", data: bard }, { file: "class/class-monk.json", data: monk }] };
+}
+
+// Verbatim PHB Halfling and SCAG Ghostwise from the same 5etools-src mirror revision
+// (01b77a4f43acd1de2822250d1046f1a4d83334ec) for cross-source lineage import checks (P8-speed R3).
+export function pcBuilderGhostwiseInputs() {
+  return {
+    classFiles: [],
+    backgrounds: { background: [] },
+    feats: { feat: [] },
+    optionalFeatures: { optionalfeature: [] },
+    races: {
+      race: [
+        {
+          "name": "Halfling",
+          "source": "PHB",
+          "page": 26,
+          "srd": true,
+          "basicRules": true,
+          "reprintedAs": [
+            "Halfling|XPHB"
+          ],
+          "size": [
+            "S"
+          ],
+          "speed": 25,
+          "ability": [
+            {
+              "dex": 2
+            }
+          ],
+          "heightAndWeight": {
+            "baseHeight": 31,
+            "heightMod": "2d4",
+            "baseWeight": 35
+          },
+          "age": {
+            "mature": 20,
+            "max": 250
+          },
+          "languageProficiencies": [
+            {
+              "common": true,
+              "halfling": true
+            }
+          ],
+          "soundClip": {
+            "type": "internal",
+            "path": "races/halfling.opus"
+          },
+          "entries": [
+            {
+              "type": "entries",
+              "name": "Age",
+              "entries": [
+                "A halfling reaches adulthood at the age of 20 and generally lives into the middle of his or her second century."
+              ]
+            },
+            {
+              "type": "entries",
+              "name": "Size",
+              "entries": [
+                "Halflings average about 3 feet tall and weigh about 40 pounds. Your size is Small."
+              ]
+            },
+            {
+              "type": "entries",
+              "name": "Lucky",
+              "entries": [
+                "When you roll a 1 on an attack roll, ability check, or saving throw, you can reroll the die and must use the new roll."
+              ]
+            },
+            {
+              "type": "entries",
+              "name": "Brave",
+              "entries": [
+                "You have advantage on saving throws against being {@condition frightened}."
+              ]
+            },
+            {
+              "type": "entries",
+              "name": "Halfling Nimbleness",
+              "entries": [
+                "You can move through the space of any creature that is of a size larger than yours."
+              ]
+            },
+            {
+              "type": "entries",
+              "name": "Languages",
+              "entries": [
+                "You can speak, read, and write Common and Halfling. The Halfling language isn't secret, but halflings are loath to share it with others. They write very little, so they don't have a rich body of literature. Their oral tradition, however, is very strong. Almost all halflings speak Common to converse with the people in whose lands they dwell or through which they are traveling."
+              ]
+            }
+          ],
+          "hasFluff": true,
+          "hasFluffImages": true
+        }
+      ],
+      subrace: [
+        {
+          "name": "Ghostwise",
+          "source": "SCAG",
+          "raceName": "Halfling",
+          "raceSource": "PHB",
+          "page": 110,
+          "ability": [
+            {
+              "wis": 1
+            }
+          ],
+          "entries": [
+            {
+              "type": "entries",
+              "name": "Silent Speech",
+              "entries": [
+                "You can speak telepathically to any creature within 30 feet of you. The creature understands you only if the two of you share a language. You can speak telepathically in this way to one creature at a time."
+              ]
+            }
+          ],
+          "hasFluff": true,
+          "hasFluffImages": true
+        }
+      ]
+    }
+  };
 }

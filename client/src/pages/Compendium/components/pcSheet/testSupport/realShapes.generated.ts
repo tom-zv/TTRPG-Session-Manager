@@ -1885,12 +1885,562 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
  {
   "id": 9026,
   "kind": "lineage",
+  "name": "Dragonborn (Black)",
+  "source": "XPHB",
+  "origin": "imported",
+  "edition": "2024",
+  "parent": {
+   "id": 9039,
+   "kind": "species",
+   "name": "Dragonborn",
+   "source": "XPHB",
+   "origin": "imported",
+   "edition": "2024"
+  },
+  "page": 187,
+  "sections": [
+   {
+    "title": "Breath Weapon",
+    "text": "When you take the Attack action on your turn, you can replace one of your attacks with an exhalation of magical energy in either a 15-foot Cone or a 30-foot Line that is 5 feet wide (choose the shape each time). Each creature in that area must make a Dexterity saving throw (DC 8 plus your Constitution modifier and Proficiency Bonus). On a failed save, a creature takes 1d10 Acid damage. On a successful save, a creature takes half as much damage. This damage increases by 1d10 when you reach character levels 5 (2d10), 11 (3d10), and 17 (4d10).\nYou can use this Breath Weapon a number of times equal to your Proficiency Bonus, and you regain all expended uses when you finish a Long Rest."
+   },
+   {
+    "title": "Damage Resistance",
+    "text": "You have Resistance to Acid damage."
+   },
+   {
+    "title": "Darkvision",
+    "text": "You have Darkvision with a range of 60 feet."
+   },
+   {
+    "title": "Draconic Flight",
+    "text": "When you reach character level 5, you can channel draconic magic to give yourself temporary flight. As a Bonus Action, you sprout spectral wings on your back that last for 10 minutes or until you retract the wings (no action required) or have the Incapacitated condition. During that time, you have a Fly Speed equal to your Speed. Your wings appear to be made of the same energy as your Breath Weapon. Once you use this trait, you can't use it again until you finish a Long Rest."
+   }
+  ],
+  "metadata": {
+   "sizes": [
+    "medium"
+   ]
+  },
+  "choices": [],
+  "references": [
+   {
+    "relation": "parent",
+    "option": {
+     "id": 9039,
+     "kind": "species",
+     "name": "Dragonborn",
+     "source": "XPHB",
+     "origin": "imported",
+     "edition": "2024"
+    }
+   }
+  ],
+  "revision": 1
+ },
+ {
+  "id": 9027,
+  "kind": "lineage",
+  "name": "Dragonborn (Blue)",
+  "source": "XPHB",
+  "origin": "imported",
+  "edition": "2024",
+  "parent": {
+   "id": 9039,
+   "kind": "species",
+   "name": "Dragonborn",
+   "source": "XPHB",
+   "origin": "imported",
+   "edition": "2024"
+  },
+  "page": 187,
+  "sections": [
+   {
+    "title": "Breath Weapon",
+    "text": "When you take the Attack action on your turn, you can replace one of your attacks with an exhalation of magical energy in either a 15-foot Cone or a 30-foot Line that is 5 feet wide (choose the shape each time). Each creature in that area must make a Dexterity saving throw (DC 8 plus your Constitution modifier and Proficiency Bonus). On a failed save, a creature takes 1d10 Lightning damage. On a successful save, a creature takes half as much damage. This damage increases by 1d10 when you reach character levels 5 (2d10), 11 (3d10), and 17 (4d10).\nYou can use this Breath Weapon a number of times equal to your Proficiency Bonus, and you regain all expended uses when you finish a Long Rest."
+   },
+   {
+    "title": "Damage Resistance",
+    "text": "You have Resistance to Lightning damage."
+   },
+   {
+    "title": "Darkvision",
+    "text": "You have Darkvision with a range of 60 feet."
+   },
+   {
+    "title": "Draconic Flight",
+    "text": "When you reach character level 5, you can channel draconic magic to give yourself temporary flight. As a Bonus Action, you sprout spectral wings on your back that last for 10 minutes or until you retract the wings (no action required) or have the Incapacitated condition. During that time, you have a Fly Speed equal to your Speed. Your wings appear to be made of the same energy as your Breath Weapon. Once you use this trait, you can't use it again until you finish a Long Rest."
+   }
+  ],
+  "metadata": {
+   "sizes": [
+    "medium"
+   ]
+  },
+  "choices": [],
+  "references": [
+   {
+    "relation": "parent",
+    "option": {
+     "id": 9039,
+     "kind": "species",
+     "name": "Dragonborn",
+     "source": "XPHB",
+     "origin": "imported",
+     "edition": "2024"
+    }
+   }
+  ],
+  "revision": 1
+ },
+ {
+  "id": 9028,
+  "kind": "lineage",
+  "name": "Dragonborn (Brass)",
+  "source": "XPHB",
+  "origin": "imported",
+  "edition": "2024",
+  "parent": {
+   "id": 9039,
+   "kind": "species",
+   "name": "Dragonborn",
+   "source": "XPHB",
+   "origin": "imported",
+   "edition": "2024"
+  },
+  "page": 187,
+  "sections": [
+   {
+    "title": "Breath Weapon",
+    "text": "When you take the Attack action on your turn, you can replace one of your attacks with an exhalation of magical energy in either a 15-foot Cone or a 30-foot Line that is 5 feet wide (choose the shape each time). Each creature in that area must make a Dexterity saving throw (DC 8 plus your Constitution modifier and Proficiency Bonus). On a failed save, a creature takes 1d10 Fire damage. On a successful save, a creature takes half as much damage. This damage increases by 1d10 when you reach character levels 5 (2d10), 11 (3d10), and 17 (4d10).\nYou can use this Breath Weapon a number of times equal to your Proficiency Bonus, and you regain all expended uses when you finish a Long Rest."
+   },
+   {
+    "title": "Damage Resistance",
+    "text": "You have Resistance to Fire damage."
+   },
+   {
+    "title": "Darkvision",
+    "text": "You have Darkvision with a range of 60 feet."
+   },
+   {
+    "title": "Draconic Flight",
+    "text": "When you reach character level 5, you can channel draconic magic to give yourself temporary flight. As a Bonus Action, you sprout spectral wings on your back that last for 10 minutes or until you retract the wings (no action required) or have the Incapacitated condition. During that time, you have a Fly Speed equal to your Speed. Your wings appear to be made of the same energy as your Breath Weapon. Once you use this trait, you can't use it again until you finish a Long Rest."
+   }
+  ],
+  "metadata": {
+   "sizes": [
+    "medium"
+   ]
+  },
+  "choices": [],
+  "references": [
+   {
+    "relation": "parent",
+    "option": {
+     "id": 9039,
+     "kind": "species",
+     "name": "Dragonborn",
+     "source": "XPHB",
+     "origin": "imported",
+     "edition": "2024"
+    }
+   }
+  ],
+  "revision": 1
+ },
+ {
+  "id": 9029,
+  "kind": "lineage",
+  "name": "Dragonborn (Bronze)",
+  "source": "XPHB",
+  "origin": "imported",
+  "edition": "2024",
+  "parent": {
+   "id": 9039,
+   "kind": "species",
+   "name": "Dragonborn",
+   "source": "XPHB",
+   "origin": "imported",
+   "edition": "2024"
+  },
+  "page": 187,
+  "sections": [
+   {
+    "title": "Breath Weapon",
+    "text": "When you take the Attack action on your turn, you can replace one of your attacks with an exhalation of magical energy in either a 15-foot Cone or a 30-foot Line that is 5 feet wide (choose the shape each time). Each creature in that area must make a Dexterity saving throw (DC 8 plus your Constitution modifier and Proficiency Bonus). On a failed save, a creature takes 1d10 Lightning damage. On a successful save, a creature takes half as much damage. This damage increases by 1d10 when you reach character levels 5 (2d10), 11 (3d10), and 17 (4d10).\nYou can use this Breath Weapon a number of times equal to your Proficiency Bonus, and you regain all expended uses when you finish a Long Rest."
+   },
+   {
+    "title": "Damage Resistance",
+    "text": "You have Resistance to Lightning damage."
+   },
+   {
+    "title": "Darkvision",
+    "text": "You have Darkvision with a range of 60 feet."
+   },
+   {
+    "title": "Draconic Flight",
+    "text": "When you reach character level 5, you can channel draconic magic to give yourself temporary flight. As a Bonus Action, you sprout spectral wings on your back that last for 10 minutes or until you retract the wings (no action required) or have the Incapacitated condition. During that time, you have a Fly Speed equal to your Speed. Your wings appear to be made of the same energy as your Breath Weapon. Once you use this trait, you can't use it again until you finish a Long Rest."
+   }
+  ],
+  "metadata": {
+   "sizes": [
+    "medium"
+   ]
+  },
+  "choices": [],
+  "references": [
+   {
+    "relation": "parent",
+    "option": {
+     "id": 9039,
+     "kind": "species",
+     "name": "Dragonborn",
+     "source": "XPHB",
+     "origin": "imported",
+     "edition": "2024"
+    }
+   }
+  ],
+  "revision": 1
+ },
+ {
+  "id": 9030,
+  "kind": "lineage",
+  "name": "Dragonborn (Copper)",
+  "source": "XPHB",
+  "origin": "imported",
+  "edition": "2024",
+  "parent": {
+   "id": 9039,
+   "kind": "species",
+   "name": "Dragonborn",
+   "source": "XPHB",
+   "origin": "imported",
+   "edition": "2024"
+  },
+  "page": 187,
+  "sections": [
+   {
+    "title": "Breath Weapon",
+    "text": "When you take the Attack action on your turn, you can replace one of your attacks with an exhalation of magical energy in either a 15-foot Cone or a 30-foot Line that is 5 feet wide (choose the shape each time). Each creature in that area must make a Dexterity saving throw (DC 8 plus your Constitution modifier and Proficiency Bonus). On a failed save, a creature takes 1d10 Acid damage. On a successful save, a creature takes half as much damage. This damage increases by 1d10 when you reach character levels 5 (2d10), 11 (3d10), and 17 (4d10).\nYou can use this Breath Weapon a number of times equal to your Proficiency Bonus, and you regain all expended uses when you finish a Long Rest."
+   },
+   {
+    "title": "Damage Resistance",
+    "text": "You have Resistance to Acid damage."
+   },
+   {
+    "title": "Darkvision",
+    "text": "You have Darkvision with a range of 60 feet."
+   },
+   {
+    "title": "Draconic Flight",
+    "text": "When you reach character level 5, you can channel draconic magic to give yourself temporary flight. As a Bonus Action, you sprout spectral wings on your back that last for 10 minutes or until you retract the wings (no action required) or have the Incapacitated condition. During that time, you have a Fly Speed equal to your Speed. Your wings appear to be made of the same energy as your Breath Weapon. Once you use this trait, you can't use it again until you finish a Long Rest."
+   }
+  ],
+  "metadata": {
+   "sizes": [
+    "medium"
+   ]
+  },
+  "choices": [],
+  "references": [
+   {
+    "relation": "parent",
+    "option": {
+     "id": 9039,
+     "kind": "species",
+     "name": "Dragonborn",
+     "source": "XPHB",
+     "origin": "imported",
+     "edition": "2024"
+    }
+   }
+  ],
+  "revision": 1
+ },
+ {
+  "id": 9031,
+  "kind": "lineage",
+  "name": "Dragonborn (Gold)",
+  "source": "XPHB",
+  "origin": "imported",
+  "edition": "2024",
+  "parent": {
+   "id": 9039,
+   "kind": "species",
+   "name": "Dragonborn",
+   "source": "XPHB",
+   "origin": "imported",
+   "edition": "2024"
+  },
+  "page": 187,
+  "sections": [
+   {
+    "title": "Breath Weapon",
+    "text": "When you take the Attack action on your turn, you can replace one of your attacks with an exhalation of magical energy in either a 15-foot Cone or a 30-foot Line that is 5 feet wide (choose the shape each time). Each creature in that area must make a Dexterity saving throw (DC 8 plus your Constitution modifier and Proficiency Bonus). On a failed save, a creature takes 1d10 Fire damage. On a successful save, a creature takes half as much damage. This damage increases by 1d10 when you reach character levels 5 (2d10), 11 (3d10), and 17 (4d10).\nYou can use this Breath Weapon a number of times equal to your Proficiency Bonus, and you regain all expended uses when you finish a Long Rest."
+   },
+   {
+    "title": "Damage Resistance",
+    "text": "You have Resistance to Fire damage."
+   },
+   {
+    "title": "Darkvision",
+    "text": "You have Darkvision with a range of 60 feet."
+   },
+   {
+    "title": "Draconic Flight",
+    "text": "When you reach character level 5, you can channel draconic magic to give yourself temporary flight. As a Bonus Action, you sprout spectral wings on your back that last for 10 minutes or until you retract the wings (no action required) or have the Incapacitated condition. During that time, you have a Fly Speed equal to your Speed. Your wings appear to be made of the same energy as your Breath Weapon. Once you use this trait, you can't use it again until you finish a Long Rest."
+   }
+  ],
+  "metadata": {
+   "sizes": [
+    "medium"
+   ]
+  },
+  "choices": [],
+  "references": [
+   {
+    "relation": "parent",
+    "option": {
+     "id": 9039,
+     "kind": "species",
+     "name": "Dragonborn",
+     "source": "XPHB",
+     "origin": "imported",
+     "edition": "2024"
+    }
+   }
+  ],
+  "revision": 1
+ },
+ {
+  "id": 9032,
+  "kind": "lineage",
+  "name": "Dragonborn (Green)",
+  "source": "XPHB",
+  "origin": "imported",
+  "edition": "2024",
+  "parent": {
+   "id": 9039,
+   "kind": "species",
+   "name": "Dragonborn",
+   "source": "XPHB",
+   "origin": "imported",
+   "edition": "2024"
+  },
+  "page": 187,
+  "sections": [
+   {
+    "title": "Breath Weapon",
+    "text": "When you take the Attack action on your turn, you can replace one of your attacks with an exhalation of magical energy in either a 15-foot Cone or a 30-foot Line that is 5 feet wide (choose the shape each time). Each creature in that area must make a Dexterity saving throw (DC 8 plus your Constitution modifier and Proficiency Bonus). On a failed save, a creature takes 1d10 Poison damage. On a successful save, a creature takes half as much damage. This damage increases by 1d10 when you reach character levels 5 (2d10), 11 (3d10), and 17 (4d10).\nYou can use this Breath Weapon a number of times equal to your Proficiency Bonus, and you regain all expended uses when you finish a Long Rest."
+   },
+   {
+    "title": "Damage Resistance",
+    "text": "You have Resistance to Poison damage."
+   },
+   {
+    "title": "Darkvision",
+    "text": "You have Darkvision with a range of 60 feet."
+   },
+   {
+    "title": "Draconic Flight",
+    "text": "When you reach character level 5, you can channel draconic magic to give yourself temporary flight. As a Bonus Action, you sprout spectral wings on your back that last for 10 minutes or until you retract the wings (no action required) or have the Incapacitated condition. During that time, you have a Fly Speed equal to your Speed. Your wings appear to be made of the same energy as your Breath Weapon. Once you use this trait, you can't use it again until you finish a Long Rest."
+   }
+  ],
+  "metadata": {
+   "sizes": [
+    "medium"
+   ]
+  },
+  "choices": [],
+  "references": [
+   {
+    "relation": "parent",
+    "option": {
+     "id": 9039,
+     "kind": "species",
+     "name": "Dragonborn",
+     "source": "XPHB",
+     "origin": "imported",
+     "edition": "2024"
+    }
+   }
+  ],
+  "revision": 1
+ },
+ {
+  "id": 9033,
+  "kind": "lineage",
+  "name": "Dragonborn (Red)",
+  "source": "XPHB",
+  "origin": "imported",
+  "edition": "2024",
+  "parent": {
+   "id": 9039,
+   "kind": "species",
+   "name": "Dragonborn",
+   "source": "XPHB",
+   "origin": "imported",
+   "edition": "2024"
+  },
+  "page": 187,
+  "sections": [
+   {
+    "title": "Breath Weapon",
+    "text": "When you take the Attack action on your turn, you can replace one of your attacks with an exhalation of magical energy in either a 15-foot Cone or a 30-foot Line that is 5 feet wide (choose the shape each time). Each creature in that area must make a Dexterity saving throw (DC 8 plus your Constitution modifier and Proficiency Bonus). On a failed save, a creature takes 1d10 Fire damage. On a successful save, a creature takes half as much damage. This damage increases by 1d10 when you reach character levels 5 (2d10), 11 (3d10), and 17 (4d10).\nYou can use this Breath Weapon a number of times equal to your Proficiency Bonus, and you regain all expended uses when you finish a Long Rest."
+   },
+   {
+    "title": "Damage Resistance",
+    "text": "You have Resistance to Fire damage."
+   },
+   {
+    "title": "Darkvision",
+    "text": "You have Darkvision with a range of 60 feet."
+   },
+   {
+    "title": "Draconic Flight",
+    "text": "When you reach character level 5, you can channel draconic magic to give yourself temporary flight. As a Bonus Action, you sprout spectral wings on your back that last for 10 minutes or until you retract the wings (no action required) or have the Incapacitated condition. During that time, you have a Fly Speed equal to your Speed. Your wings appear to be made of the same energy as your Breath Weapon. Once you use this trait, you can't use it again until you finish a Long Rest."
+   }
+  ],
+  "metadata": {
+   "sizes": [
+    "medium"
+   ]
+  },
+  "choices": [],
+  "references": [
+   {
+    "relation": "parent",
+    "option": {
+     "id": 9039,
+     "kind": "species",
+     "name": "Dragonborn",
+     "source": "XPHB",
+     "origin": "imported",
+     "edition": "2024"
+    }
+   }
+  ],
+  "revision": 1
+ },
+ {
+  "id": 9034,
+  "kind": "lineage",
+  "name": "Dragonborn (Silver)",
+  "source": "XPHB",
+  "origin": "imported",
+  "edition": "2024",
+  "parent": {
+   "id": 9039,
+   "kind": "species",
+   "name": "Dragonborn",
+   "source": "XPHB",
+   "origin": "imported",
+   "edition": "2024"
+  },
+  "page": 187,
+  "sections": [
+   {
+    "title": "Breath Weapon",
+    "text": "When you take the Attack action on your turn, you can replace one of your attacks with an exhalation of magical energy in either a 15-foot Cone or a 30-foot Line that is 5 feet wide (choose the shape each time). Each creature in that area must make a Dexterity saving throw (DC 8 plus your Constitution modifier and Proficiency Bonus). On a failed save, a creature takes 1d10 Cold damage. On a successful save, a creature takes half as much damage. This damage increases by 1d10 when you reach character levels 5 (2d10), 11 (3d10), and 17 (4d10).\nYou can use this Breath Weapon a number of times equal to your Proficiency Bonus, and you regain all expended uses when you finish a Long Rest."
+   },
+   {
+    "title": "Damage Resistance",
+    "text": "You have Resistance to Cold damage."
+   },
+   {
+    "title": "Darkvision",
+    "text": "You have Darkvision with a range of 60 feet."
+   },
+   {
+    "title": "Draconic Flight",
+    "text": "When you reach character level 5, you can channel draconic magic to give yourself temporary flight. As a Bonus Action, you sprout spectral wings on your back that last for 10 minutes or until you retract the wings (no action required) or have the Incapacitated condition. During that time, you have a Fly Speed equal to your Speed. Your wings appear to be made of the same energy as your Breath Weapon. Once you use this trait, you can't use it again until you finish a Long Rest."
+   }
+  ],
+  "metadata": {
+   "sizes": [
+    "medium"
+   ]
+  },
+  "choices": [],
+  "references": [
+   {
+    "relation": "parent",
+    "option": {
+     "id": 9039,
+     "kind": "species",
+     "name": "Dragonborn",
+     "source": "XPHB",
+     "origin": "imported",
+     "edition": "2024"
+    }
+   }
+  ],
+  "revision": 1
+ },
+ {
+  "id": 9035,
+  "kind": "lineage",
+  "name": "Dragonborn (White)",
+  "source": "XPHB",
+  "origin": "imported",
+  "edition": "2024",
+  "parent": {
+   "id": 9039,
+   "kind": "species",
+   "name": "Dragonborn",
+   "source": "XPHB",
+   "origin": "imported",
+   "edition": "2024"
+  },
+  "page": 187,
+  "sections": [
+   {
+    "title": "Breath Weapon",
+    "text": "When you take the Attack action on your turn, you can replace one of your attacks with an exhalation of magical energy in either a 15-foot Cone or a 30-foot Line that is 5 feet wide (choose the shape each time). Each creature in that area must make a Dexterity saving throw (DC 8 plus your Constitution modifier and Proficiency Bonus). On a failed save, a creature takes 1d10 Cold damage. On a successful save, a creature takes half as much damage. This damage increases by 1d10 when you reach character levels 5 (2d10), 11 (3d10), and 17 (4d10).\nYou can use this Breath Weapon a number of times equal to your Proficiency Bonus, and you regain all expended uses when you finish a Long Rest."
+   },
+   {
+    "title": "Damage Resistance",
+    "text": "You have Resistance to Cold damage."
+   },
+   {
+    "title": "Darkvision",
+    "text": "You have Darkvision with a range of 60 feet."
+   },
+   {
+    "title": "Draconic Flight",
+    "text": "When you reach character level 5, you can channel draconic magic to give yourself temporary flight. As a Bonus Action, you sprout spectral wings on your back that last for 10 minutes or until you retract the wings (no action required) or have the Incapacitated condition. During that time, you have a Fly Speed equal to your Speed. Your wings appear to be made of the same energy as your Breath Weapon. Once you use this trait, you can't use it again until you finish a Long Rest."
+   }
+  ],
+  "metadata": {
+   "sizes": [
+    "medium"
+   ]
+  },
+  "choices": [],
+  "references": [
+   {
+    "relation": "parent",
+    "option": {
+     "id": 9039,
+     "kind": "species",
+     "name": "Dragonborn",
+     "source": "XPHB",
+     "origin": "imported",
+     "edition": "2024"
+    }
+   }
+  ],
+  "revision": 1
+ },
+ {
+  "id": 9036,
+  "kind": "lineage",
   "name": "Elf – Drow Lineage",
   "source": "XPHB",
   "origin": "imported",
   "edition": "2024",
   "parent": {
-   "id": 9029,
+   "id": 9040,
    "kind": "species",
    "name": "Elf",
    "source": "XPHB",
@@ -1926,9 +2476,6 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
    ],
    "senses": {
     "darkvision": 120
-   },
-   "speeds": {
-    "walk": 30
    },
    "spellSuggestions": [
     {
@@ -1972,33 +2519,13 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
      }
     ],
     "context": "spellcasting"
-   },
-   {
-    "key": "skill-1",
-    "kind": "skill",
-    "count": 1,
-    "label": "Choose skill proficiencies",
-    "values": [
-     {
-      "label": "Insight",
-      "value": "insight"
-     },
-     {
-      "label": "Perception",
-      "value": "perception"
-     },
-     {
-      "label": "Survival",
-      "value": "survival"
-     }
-    ]
    }
   ],
   "references": [
    {
     "relation": "parent",
     "option": {
-     "id": 9029,
+     "id": 9040,
      "kind": "species",
      "name": "Elf",
      "source": "XPHB",
@@ -2010,14 +2537,14 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
   "revision": 1
  },
  {
-  "id": 9027,
+  "id": 9037,
   "kind": "lineage",
   "name": "Elf – High Elf Lineage",
   "source": "XPHB",
   "origin": "imported",
   "edition": "2024",
   "parent": {
-   "id": 9029,
+   "id": 9040,
    "kind": "species",
    "name": "Elf",
    "source": "XPHB",
@@ -2051,12 +2578,6 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
    "sizes": [
     "medium"
    ],
-   "senses": {
-    "darkvision": 60
-   },
-   "speeds": {
-    "walk": 30
-   },
    "spellSuggestions": [
     {
      "mode": "innate",
@@ -2108,33 +2629,13 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
       "Wizard"
      ]
     }
-   },
-   {
-    "key": "skill-1",
-    "kind": "skill",
-    "count": 1,
-    "label": "Choose skill proficiencies",
-    "values": [
-     {
-      "label": "Insight",
-      "value": "insight"
-     },
-     {
-      "label": "Perception",
-      "value": "perception"
-     },
-     {
-      "label": "Survival",
-      "value": "survival"
-     }
-    ]
    }
   ],
   "references": [
    {
     "relation": "parent",
     "option": {
-     "id": 9029,
+     "id": 9040,
      "kind": "species",
      "name": "Elf",
      "source": "XPHB",
@@ -2146,14 +2647,14 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
   "revision": 1
  },
  {
-  "id": 9028,
+  "id": 9038,
   "kind": "lineage",
   "name": "Elf – Wood Elf Lineage",
   "source": "XPHB",
   "origin": "imported",
   "edition": "2024",
   "parent": {
-   "id": 9029,
+   "id": 9040,
    "kind": "species",
    "name": "Elf",
    "source": "XPHB",
@@ -2187,9 +2688,6 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
    "sizes": [
     "medium"
    ],
-   "senses": {
-    "darkvision": 60
-   },
    "speeds": {
     "walk": 35
    },
@@ -2235,33 +2733,13 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
      }
     ],
     "context": "spellcasting"
-   },
-   {
-    "key": "skill-1",
-    "kind": "skill",
-    "count": 1,
-    "label": "Choose skill proficiencies",
-    "values": [
-     {
-      "label": "Insight",
-      "value": "insight"
-     },
-     {
-      "label": "Perception",
-      "value": "perception"
-     },
-     {
-      "label": "Survival",
-      "value": "survival"
-     }
-    ]
    }
   ],
   "references": [
    {
     "relation": "parent",
     "option": {
-     "id": 9029,
+     "id": 9040,
      "kind": "species",
      "name": "Elf",
      "source": "XPHB",
@@ -2273,7 +2751,252 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
   "revision": 1
  },
  {
-  "id": 9029,
+  "id": 9039,
+  "kind": "species",
+  "name": "Dragonborn",
+  "source": "XPHB",
+  "origin": "imported",
+  "edition": "2024",
+  "page": 187,
+  "sections": [
+   {
+    "title": "Draconic Ancestry",
+    "text": "Your lineage stems from a dragon progenitor. Choose the kind of dragon from the Draconic Ancestors table. Your choice affects your Breath Weapon and Damage Resistance traits as well as your appearance.\nBlack | Acid\nBlue | Lightning\nBrass | Fire\nBronze | Lightning\nCopper | Acid\nGold | Fire\nGreen | Poison\nRed | Fire\nSilver | Cold\nWhite | Cold"
+   },
+   {
+    "title": "Breath Weapon",
+    "text": "When you take the Attack action on your turn, you can replace one of your attacks with an exhalation of magical energy in either a 15-foot Cone or a 30-foot Line that is 5 feet wide (choose the shape each time). Each creature in that area must make a Dexterity saving throw (DC 8 plus your Constitution modifier and Proficiency Bonus). On a failed save, a creature takes 1d10 damage of the type determined by your Draconic Ancestry trait. On a successful save, a creature takes half as much damage. This damage increases by 1d10 when you reach character levels 5 (2d10), 11 (3d10), and 17 (4d10).\nYou can use this Breath Weapon a number of times equal to your Proficiency Bonus, and you regain all expended uses when you finish a Long Rest."
+   },
+   {
+    "title": "Damage Resistance",
+    "text": "You have Resistance to the damage type determined by your Draconic Ancestry trait."
+   },
+   {
+    "title": "Darkvision",
+    "text": "You have Darkvision with a range of 60 feet."
+   },
+   {
+    "title": "Draconic Flight",
+    "text": "When you reach character level 5, you can channel draconic magic to give yourself temporary flight. As a Bonus Action, you sprout spectral wings on your back that last for 10 minutes or until you retract the wings (no action required) or have the Incapacitated condition. During that time, you have a Fly Speed equal to your Speed. Your wings appear to be made of the same energy as your Breath Weapon. Once you use this trait, you can't use it again until you finish a Long Rest."
+   }
+  ],
+  "metadata": {
+   "sizes": [
+    "medium"
+   ],
+   "senses": {
+    "darkvision": 60
+   },
+   "speeds": {
+    "walk": 30
+   }
+  },
+  "choices": [
+   {
+    "key": "lineage",
+    "kind": "lineage",
+    "count": 1,
+    "label": "Choose a lineage",
+    "options": [
+     {
+      "id": 9026,
+      "kind": "lineage",
+      "name": "Dragonborn (Black)",
+      "source": "XPHB",
+      "origin": "imported",
+      "edition": "2024"
+     },
+     {
+      "id": 9027,
+      "kind": "lineage",
+      "name": "Dragonborn (Blue)",
+      "source": "XPHB",
+      "origin": "imported",
+      "edition": "2024"
+     },
+     {
+      "id": 9028,
+      "kind": "lineage",
+      "name": "Dragonborn (Brass)",
+      "source": "XPHB",
+      "origin": "imported",
+      "edition": "2024"
+     },
+     {
+      "id": 9029,
+      "kind": "lineage",
+      "name": "Dragonborn (Bronze)",
+      "source": "XPHB",
+      "origin": "imported",
+      "edition": "2024"
+     },
+     {
+      "id": 9030,
+      "kind": "lineage",
+      "name": "Dragonborn (Copper)",
+      "source": "XPHB",
+      "origin": "imported",
+      "edition": "2024"
+     },
+     {
+      "id": 9031,
+      "kind": "lineage",
+      "name": "Dragonborn (Gold)",
+      "source": "XPHB",
+      "origin": "imported",
+      "edition": "2024"
+     },
+     {
+      "id": 9032,
+      "kind": "lineage",
+      "name": "Dragonborn (Green)",
+      "source": "XPHB",
+      "origin": "imported",
+      "edition": "2024"
+     },
+     {
+      "id": 9033,
+      "kind": "lineage",
+      "name": "Dragonborn (Red)",
+      "source": "XPHB",
+      "origin": "imported",
+      "edition": "2024"
+     },
+     {
+      "id": 9034,
+      "kind": "lineage",
+      "name": "Dragonborn (Silver)",
+      "source": "XPHB",
+      "origin": "imported",
+      "edition": "2024"
+     },
+     {
+      "id": 9035,
+      "kind": "lineage",
+      "name": "Dragonborn (White)",
+      "source": "XPHB",
+      "origin": "imported",
+      "edition": "2024"
+     }
+    ]
+   }
+  ],
+  "references": [
+   {
+    "relation": "variant",
+    "option": {
+     "id": 9026,
+     "kind": "lineage",
+     "name": "Dragonborn (Black)",
+     "source": "XPHB",
+     "origin": "imported",
+     "edition": "2024"
+    }
+   },
+   {
+    "relation": "variant",
+    "option": {
+     "id": 9027,
+     "kind": "lineage",
+     "name": "Dragonborn (Blue)",
+     "source": "XPHB",
+     "origin": "imported",
+     "edition": "2024"
+    }
+   },
+   {
+    "relation": "variant",
+    "option": {
+     "id": 9028,
+     "kind": "lineage",
+     "name": "Dragonborn (Brass)",
+     "source": "XPHB",
+     "origin": "imported",
+     "edition": "2024"
+    }
+   },
+   {
+    "relation": "variant",
+    "option": {
+     "id": 9029,
+     "kind": "lineage",
+     "name": "Dragonborn (Bronze)",
+     "source": "XPHB",
+     "origin": "imported",
+     "edition": "2024"
+    }
+   },
+   {
+    "relation": "variant",
+    "option": {
+     "id": 9030,
+     "kind": "lineage",
+     "name": "Dragonborn (Copper)",
+     "source": "XPHB",
+     "origin": "imported",
+     "edition": "2024"
+    }
+   },
+   {
+    "relation": "variant",
+    "option": {
+     "id": 9031,
+     "kind": "lineage",
+     "name": "Dragonborn (Gold)",
+     "source": "XPHB",
+     "origin": "imported",
+     "edition": "2024"
+    }
+   },
+   {
+    "relation": "variant",
+    "option": {
+     "id": 9032,
+     "kind": "lineage",
+     "name": "Dragonborn (Green)",
+     "source": "XPHB",
+     "origin": "imported",
+     "edition": "2024"
+    }
+   },
+   {
+    "relation": "variant",
+    "option": {
+     "id": 9033,
+     "kind": "lineage",
+     "name": "Dragonborn (Red)",
+     "source": "XPHB",
+     "origin": "imported",
+     "edition": "2024"
+    }
+   },
+   {
+    "relation": "variant",
+    "option": {
+     "id": 9034,
+     "kind": "lineage",
+     "name": "Dragonborn (Silver)",
+     "source": "XPHB",
+     "origin": "imported",
+     "edition": "2024"
+    }
+   },
+   {
+    "relation": "variant",
+    "option": {
+     "id": 9035,
+     "kind": "lineage",
+     "name": "Dragonborn (White)",
+     "source": "XPHB",
+     "origin": "imported",
+     "edition": "2024"
+    }
+   }
+  ],
+  "revision": 1
+ },
+ {
+  "id": 9040,
   "kind": "species",
   "name": "Elf",
   "source": "XPHB",
@@ -2321,7 +3044,7 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
     "label": "Choose a lineage",
     "options": [
      {
-      "id": 9026,
+      "id": 9036,
       "kind": "lineage",
       "name": "Elf – Drow Lineage",
       "source": "XPHB",
@@ -2329,7 +3052,7 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
       "edition": "2024"
      },
      {
-      "id": 9027,
+      "id": 9037,
       "kind": "lineage",
       "name": "Elf – High Elf Lineage",
       "source": "XPHB",
@@ -2337,7 +3060,7 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
       "edition": "2024"
      },
      {
-      "id": 9028,
+      "id": 9038,
       "kind": "lineage",
       "name": "Elf – Wood Elf Lineage",
       "source": "XPHB",
@@ -2371,7 +3094,7 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
    {
     "relation": "variant",
     "option": {
-     "id": 9026,
+     "id": 9036,
      "kind": "lineage",
      "name": "Elf – Drow Lineage",
      "source": "XPHB",
@@ -2382,7 +3105,7 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
    {
     "relation": "variant",
     "option": {
-     "id": 9027,
+     "id": 9037,
      "kind": "lineage",
      "name": "Elf – High Elf Lineage",
      "source": "XPHB",
@@ -2393,7 +3116,7 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
    {
     "relation": "variant",
     "option": {
-     "id": 9028,
+     "id": 9038,
      "kind": "lineage",
      "name": "Elf – Wood Elf Lineage",
      "source": "XPHB",
@@ -2405,7 +3128,7 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
   "revision": 1
  },
  {
-  "id": 9030,
+  "id": 9041,
   "kind": "species",
   "name": "Human",
   "source": "XPHB",
@@ -2547,7 +3270,7 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
   "revision": 1
  },
  {
-  "id": 9031,
+  "id": 9042,
   "kind": "subclassFeature",
   "name": "Bonus Proficiencies",
   "source": "XPHB",
@@ -2555,7 +3278,7 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
   "edition": "2024",
   "level": 3,
   "parent": {
-   "id": 9034,
+   "id": 9045,
    "kind": "subclass",
    "name": "College of Lore",
    "source": "XPHB",
@@ -2656,7 +3379,7 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
    {
     "relation": "parent",
     "option": {
-     "id": 9034,
+     "id": 9045,
      "kind": "subclass",
      "name": "College of Lore",
      "source": "XPHB",
@@ -2669,7 +3392,7 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
   "revision": 1
  },
  {
-  "id": 9032,
+  "id": 9043,
   "kind": "subclassFeature",
   "name": "College of Lore",
   "source": "XPHB",
@@ -2677,7 +3400,7 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
   "edition": "2024",
   "level": 3,
   "parent": {
-   "id": 9034,
+   "id": 9045,
    "kind": "subclass",
    "name": "College of Lore",
    "source": "XPHB",
@@ -2700,7 +3423,7 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
    {
     "relation": "parent",
     "option": {
-     "id": 9034,
+     "id": 9045,
      "kind": "subclass",
      "name": "College of Lore",
      "source": "XPHB",
@@ -2712,7 +3435,7 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
    {
     "relation": "feature",
     "option": {
-     "id": 9031,
+     "id": 9042,
      "kind": "subclassFeature",
      "name": "Bonus Proficiencies",
      "source": "XPHB",
@@ -2724,7 +3447,7 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
    {
     "relation": "feature",
     "option": {
-     "id": 9033,
+     "id": 9044,
      "kind": "subclassFeature",
      "name": "Cutting Words",
      "source": "XPHB",
@@ -2737,7 +3460,7 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
   "revision": 1
  },
  {
-  "id": 9033,
+  "id": 9044,
   "kind": "subclassFeature",
   "name": "Cutting Words",
   "source": "XPHB",
@@ -2745,7 +3468,7 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
   "edition": "2024",
   "level": 3,
   "parent": {
-   "id": 9034,
+   "id": 9045,
    "kind": "subclass",
    "name": "College of Lore",
    "source": "XPHB",
@@ -2765,7 +3488,7 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
    {
     "relation": "parent",
     "option": {
-     "id": 9034,
+     "id": 9045,
      "kind": "subclass",
      "name": "College of Lore",
      "source": "XPHB",
@@ -2778,7 +3501,7 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
   "revision": 1
  },
  {
-  "id": 9034,
+  "id": 9045,
   "kind": "subclass",
   "name": "College of Lore",
   "source": "XPHB",
@@ -2855,7 +3578,7 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
    {
     "relation": "progression",
     "option": {
-     "id": 9032,
+     "id": 9043,
      "kind": "subclassFeature",
      "name": "College of Lore",
      "source": "XPHB",
@@ -2870,7 +3593,7 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
  }
 ];
 
-export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" | "bountyHunterMonk", PcRealSheet> = {
+export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" | "bountyHunterMonk" | "dragonbornRed", PcRealSheet> = {
  "highElfHeld": {
   "build": {
    "armor": {
@@ -2963,6 +3686,9 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
     "book": "XPHB",
     "name": "Elf",
     "page": 189,
+    "applied": [
+     "speed.walk.30"
+    ],
     "choices": [
      {
       "key": "lineage",
@@ -2970,7 +3696,7 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
        {
         "key": "pick-1",
         "label": "Elf – High Elf Lineage",
-        "catalogId": 9027,
+        "catalogId": 9037,
         "paragraphs": [
          "Darkvision. You have Darkvision with a range of 60 feet.",
          "Elven Lineage (High Elf). You are part of a lineage that grants you supernatural abilities. You know the Prestidigitation cantrip. Whenever you finish a Long Rest, you can replace that cantrip with a different cantrip from the Wizard spell list.\nWhen you reach character level 3, you learn the Detect Magic spell. When you reach character level 5, you also learn the Misty Step spell. You always have these spells prepared, and you can cast each spell once without a spell slot. Once you cast either of these spells with this trait, you can't cast that spell with it again until you finish a Long Rest. You can also cast the spell using any spell slots you have of the appropriate level.\nIntelligence, Wisdom, or Charisma is your spellcasting ability for the spells you cast with this trait (choose the ability when you select the lineage).",
@@ -2991,7 +3717,7 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
       ]
      }
     ],
-    "catalogId": 9029,
+    "catalogId": 9040,
     "catalogRevision": 1
    },
    "version": 1,
@@ -3007,7 +3733,7 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
       "book": "XPHB",
       "name": "Elf – High Elf Lineage",
       "page": 189,
-      "catalogId": 9027,
+      "catalogId": 9037,
       "catalogRevision": 1
      },
      "choices": [
@@ -3045,7 +3771,7 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
       "book": "XPHB",
       "name": "Elf – High Elf Lineage",
       "page": 189,
-      "catalogId": 9027,
+      "catalogId": 9037,
       "catalogRevision": 1
      },
      "spells": [],
@@ -3125,7 +3851,7 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
    }
   },
   "featureCatalog": {
-   "9027": {
+   "9037": {
     "kind": "lineage",
     "origin": "imported",
     "progression": [
@@ -3135,7 +3861,7 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
      }
     ]
    },
-   "9029": {
+   "9040": {
     "kind": "species",
     "origin": "imported"
    }
@@ -3238,6 +3964,9 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
     "book": "XPHB",
     "name": "Elf",
     "page": 189,
+    "applied": [
+     "speed.walk.30"
+    ],
     "choices": [
      {
       "key": "lineage",
@@ -3265,7 +3994,7 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
       ]
      }
     ],
-    "catalogId": 9029,
+    "catalogId": 9040,
     "catalogRevision": 1
    },
    "version": 1,
@@ -3395,7 +4124,7 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
    }
   },
   "featureCatalog": {
-   "9029": {
+   "9040": {
     "kind": "species",
     "origin": "imported"
    }
@@ -3599,6 +4328,9 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
     "book": "XPHB",
     "name": "Human",
     "page": 194,
+    "applied": [
+     "speed.walk.30"
+    ],
     "choices": [
      {
       "key": "skill-1",
@@ -3625,7 +4357,7 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
       ]
      }
     ],
-    "catalogId": 9030,
+    "catalogId": 9041,
     "catalogRevision": 1
    },
    "version": 1,
@@ -3827,7 +4559,7 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
     "kind": "background",
     "origin": "imported",
     "grantedFeatIds": [
-     32
+     43
     ]
    },
    "9004": {
@@ -3858,7 +4590,7 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
     "origin": "imported",
     "originFeat": true
    },
-   "9030": {
+   "9041": {
     "kind": "species",
     "origin": "imported"
    }
@@ -4175,6 +4907,239 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
    "background": "current",
    "feature:feature-6": "current",
    "feature:feature-7": "current"
+  }
+ },
+ "dragonbornRed": {
+  "build": {
+   "armor": {
+    "options": []
+   },
+   "pools": [],
+   "saves": {
+    "cha": {
+     "totalOverride": null
+    },
+    "con": {
+     "totalOverride": null
+    },
+    "dex": {
+     "totalOverride": null
+    },
+    "int": {
+     "totalOverride": null
+    },
+    "str": {
+     "totalOverride": null
+    },
+    "wis": {
+     "totalOverride": null
+    }
+   },
+   "story": {
+    "alignment": "unaligned"
+   },
+   "skills": {
+    "arcana": {
+     "totalOverride": null
+    },
+    "nature": {
+     "totalOverride": null
+    },
+    "history": {
+     "totalOverride": null
+    },
+    "insight": {
+     "totalOverride": null
+    },
+    "stealth": {
+     "totalOverride": null
+    },
+    "medicine": {
+     "totalOverride": null
+    },
+    "religion": {
+     "totalOverride": null
+    },
+    "survival": {
+     "totalOverride": null
+    },
+    "athletics": {
+     "totalOverride": null
+    },
+    "deception": {
+     "totalOverride": null
+    },
+    "acrobatics": {
+     "totalOverride": null
+    },
+    "perception": {
+     "totalOverride": null
+    },
+    "persuasion": {
+     "totalOverride": null
+    },
+    "performance": {
+     "totalOverride": null
+    },
+    "intimidation": {
+     "totalOverride": null
+    },
+    "investigation": {
+     "totalOverride": null
+    },
+    "animal handling": {
+     "totalOverride": null
+    },
+    "sleight of hand": {
+     "totalOverride": null
+    }
+   },
+   "attacks": [],
+   "classes": [],
+   "species": {
+    "book": "XPHB",
+    "name": "Dragonborn",
+    "page": 187,
+    "applied": [
+     "speed.walk.30"
+    ],
+    "choices": [
+     {
+      "key": "lineage",
+      "selections": [
+       {
+        "key": "pick-1",
+        "label": "Dragonborn (Red)",
+        "catalogId": 9033,
+        "paragraphs": [
+         "Breath Weapon. When you take the Attack action on your turn, you can replace one of your attacks with an exhalation of magical energy in either a 15-foot Cone or a 30-foot Line that is 5 feet wide (choose the shape each time). Each creature in that area must make a Dexterity saving throw (DC 8 plus your Constitution modifier and Proficiency Bonus). On a failed save, a creature takes 1d10 Fire damage. On a successful save, a creature takes half as much damage. This damage increases by 1d10 when you reach character levels 5 (2d10), 11 (3d10), and 17 (4d10).\nYou can use this Breath Weapon a number of times equal to your Proficiency Bonus, and you regain all expended uses when you finish a Long Rest.",
+         "Damage Resistance. You have Resistance to Fire damage.",
+         "Darkvision. You have Darkvision with a range of 60 feet.",
+         "Draconic Flight. When you reach character level 5, you can channel draconic magic to give yourself temporary flight. As a Bonus Action, you sprout spectral wings on your back that last for 10 minutes or until you retract the wings (no action required) or have the Incapacitated condition. During that time, you have a Fly Speed equal to your Speed. Your wings appear to be made of the same energy as your Breath Weapon. Once you use this trait, you can't use it again until you finish a Long Rest."
+        ]
+       }
+      ]
+     }
+    ],
+    "catalogId": 9039,
+    "catalogRevision": 1
+   },
+   "version": 1,
+   "features": [
+    {
+     "id": "feature-8",
+     "from": {
+      "ref": "species",
+      "choice": "lineage"
+     },
+     "name": "Dragonborn (Red)",
+     "source": {
+      "book": "XPHB",
+      "name": "Dragonborn (Red)",
+      "page": 187,
+      "catalogId": 9033,
+      "catalogRevision": 1
+     },
+     "choices": [],
+     "category": "species",
+     "paragraphs": [
+      "Breath Weapon. When you take the Attack action on your turn, you can replace one of your attacks with an exhalation of magical energy in either a 15-foot Cone or a 30-foot Line that is 5 feet wide (choose the shape each time). Each creature in that area must make a Dexterity saving throw (DC 8 plus your Constitution modifier and Proficiency Bonus). On a failed save, a creature takes 1d10 Fire damage. On a successful save, a creature takes half as much damage. This damage increases by 1d10 when you reach character levels 5 (2d10), 11 (3d10), and 17 (4d10).\nYou can use this Breath Weapon a number of times equal to your Proficiency Bonus, and you regain all expended uses when you finish a Long Rest.",
+      "Damage Resistance. You have Resistance to Fire damage.",
+      "Darkvision. You have Darkvision with a range of 60 feet.",
+      "Draconic Flight. When you reach character level 5, you can channel draconic magic to give yourself temporary flight. As a Bonus Action, you sprout spectral wings on your back that last for 10 minutes or until you retract the wings (no action required) or have the Incapacitated condition. During that time, you have a Fly Speed equal to your Speed. Your wings appear to be made of the same energy as your Breath Weapon. Once you use this trait, you can't use it again until you finish a Long Rest."
+     ]
+    }
+   ],
+   "training": {
+    "armor": [],
+    "tools": [],
+    "weapons": [],
+    "languages": []
+   },
+   "advancement": "milestone",
+   "spellSources": [],
+   "passivePerceptionOverride": null
+  },
+  "entity": {
+   "templateId": 1,
+   "name": "Torinn",
+   "imageUrl": null,
+   "createdAt": "2026-12-12T00:00:00.000Z",
+   "controllerUserIds": [
+    1
+   ],
+   "role": "pc",
+   "settings": {},
+   "creatureType": null,
+   "typeTags": null,
+   "cr": null,
+   "ac": 12,
+   "hp": 8,
+   "hpFormula": null,
+   "speeds": {
+    "walk": 30
+   },
+   "size": "medium",
+   "alignment": "unaligned",
+   "abilityScores": {
+    "cha": 15,
+    "con": 12,
+    "dex": 14,
+    "int": 10,
+    "str": 10,
+    "wis": 13
+   },
+   "saves": {},
+   "skills": {},
+   "passivePerception": 11,
+   "senses": [
+    "darkvision 60 ft."
+   ],
+   "languages": [],
+   "legendaryActionCount": 0,
+   "legendaryHeader": null,
+   "source": "homebrew",
+   "imported": false,
+   "locallyEdited": false,
+   "origin": "homebrew",
+   "resistances": [],
+   "immunities": [],
+   "vulnerabilities": [],
+   "conditionImmunities": [],
+   "traits": [],
+   "actions": [],
+   "spellcasting": []
+  },
+  "play": {
+   "version": 1,
+   "xp": 0,
+   "inspired": false,
+   "tempHp": 0,
+   "conditions": [],
+   "exhaustion": 0,
+   "preparedSpellIds": [],
+   "spent": {},
+   "coins": {
+    "cp": 0,
+    "sp": 0,
+    "ep": 0,
+    "gp": 0,
+    "pp": 0
+   }
+  },
+  "featureCatalog": {
+   "9033": {
+    "kind": "lineage",
+    "origin": "imported"
+   },
+   "9039": {
+    "kind": "species",
+    "origin": "imported"
+   }
+  },
+  "catalogStates": {
+   "species": "current",
+   "feature:feature-8": "current"
   }
  }
 };

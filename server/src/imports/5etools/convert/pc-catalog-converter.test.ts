@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import type { PcClass } from "shared/DTO/pcSheets/types.js";
 import { PC_HIT_DICE, spellcastingSlots } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { pcCatalogFixtureInputs } from "../../../../tests/fixtures/5eToolsPcCatalog.js";
+import { pcBuilderGhostwiseInputs, pcBuilderRealInputs } from "../../../../tests/fixtures/5eToolsPcBuilder.js";
 import type { PcCatalogKind } from "shared/DTO/pcCatalog/types.js";
 import { buildPcCatalogImportPlan, type PcCatalogImportRow } from "./pc-catalog-converter.js";
 import { createSourceFilter } from "./source-filter.js";
@@ -43,9 +44,11 @@ describe("PC option import planning", () => {
     expect(drow.content.metadata).toMatchObject({ senses: { darkvision: 120 }, spellSuggestions: [expect.objectContaining({ name: "dancing lights", source: "xphb", level: 1 })] });
     expect(drow.content.sections).toContainEqual({ title: "Darkvision", text: "Darkvision to 120 feet." });
     expect(drow.references[0].target.key).toBe(elf.key);
-    expect(byName(rows, "Moon Elf").content).toMatchObject({
-      metadata: { speeds: { walk: 30 } }, sections: [{ title: "Pale Vision", text: "Vision under moonlight." }],
+    const moonElf = byName(rows, "Moon Elf");
+    expect(moonElf.content).toMatchObject({
+      metadata: { senses: { darkvision: 60 } }, sections: [{ title: "Pale Vision", text: "Vision under moonlight." }],
     });
+    expect(moonElf.content.metadata.speeds).toBeUndefined();
     const acolyte = byName(rows, "Acolyte");
     const magicInitiate = byName(rows, "Magic Initiate – Cleric");
     expect(acolyte.content.metadata).toMatchObject({
@@ -694,5 +697,168 @@ describe("starting equipment (N21)", () => {
       const metadata = { equipmentSuggestions: JSON.parse(JSON.stringify(gear(name, kind))) as unknown };
       expect(validatePcCatalogOption({ kind, name, description: "Gear.", metadata })).toMatchObject({ ok: true });
     }
+  });
+});
+
+describe("lineage rows hold only their difference from their species (P8-speed)", () => {
+  const realPlan = () => buildPcCatalogImportPlan(pcBuilderRealInputs(), createSourceFilter({ only: ["XPHB", "SCAG"] }));
+
+  test("real Dragonborn (Red) and High Elf drop every grant equal to their species while Wood Elf keeps 35 ft. and Drow keeps 120 ft. darkvision", () => {
+    const { rows } = realPlan();
+    const dragonborn = byName(rows, "Dragonborn", "species");
+    const red = byName(rows, "Dragonborn (Red)", "lineage");
+    expect(dragonborn.content.metadata).toMatchObject({ speeds: { walk: 30 }, senses: { darkvision: 60 } });
+    expect(red.content.metadata.speeds).toBeUndefined();
+    expect(red.content.metadata.senses).toBeUndefined();
+    expect(red.content.metadata.proficiencies).toBeUndefined();
+    expect(red.content.choices).toEqual([]);
+    expect(red.content.sections.length).toBeGreaterThan(0);
+
+    const elf = byName(rows, "Elf", "species");
+    const highElf = byName(rows, "Elf – High Elf Lineage", "lineage");
+    const woodElf = byName(rows, "Elf – Wood Elf Lineage", "lineage");
+    const drow = byName(rows, "Elf – Drow Lineage", "lineage");
+    expect(elf.content.choices.map(choice => choice.key)).toContain("skill-1");
+    expect(highElf.content.metadata.speeds).toBeUndefined();
+    expect(highElf.content.metadata.senses).toBeUndefined();
+    expect(highElf.content.choices.map(choice => choice.key)).not.toContain("skill-1");
+    expect(highElf.content.choices.map(choice => choice.key)).toEqual(expect.arrayContaining(["spellcasting-ability", "spells-1-known-1-_-1"]));
+    expect(woodElf.content.metadata.speeds).toEqual({ walk: 35 });
+    expect(woodElf.content.metadata.senses).toBeUndefined();
+    expect(woodElf.content.choices.map(choice => choice.key)).not.toContain("skill-1");
+    expect(drow.content.metadata.speeds).toBeUndefined();
+    expect(drow.content.metadata.senses).toEqual({ darkvision: 120 });
+    expect(drow.content.choices.map(choice => choice.key)).not.toContain("skill-1");
+  });
+
+  test("coverage: no lineage in the real fixture repeats any speed, sense, proficiency, ability increase, spell suggestion, choice or feature reference of its species", () => {
+    const { rows } = realPlan();
+    const byKey = new Map(rows.map(row => [row.key, row]));
+    const eq = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+    let duplicates = 0;
+    for (const row of rows) {
+      if (row.kind !== "lineage") continue;
+      const parentKey = row.references.find(ref => ref.relation === "parent")?.target.key;
+      const species = parentKey ? byKey.get(parentKey) : undefined;
+      expect(species, `missing parent ${parentKey ?? "(none)"} for ${row.key}`).toBeDefined();
+      if (!species) continue;
+      const sm = species.content.metadata;
+      const lm = row.content.metadata;
+      for (const [mode, distance] of Object.entries(lm.speeds ?? {})) if (sm.speeds?.[mode] === distance) duplicates += 1;
+      for (const [sense, distance] of Object.entries(lm.senses ?? {})) if (sm.senses?.[sense] === distance) duplicates += 1;
+      for (const entry of lm.proficiencies ?? []) if ((sm.proficiencies ?? []).some(other => eq(entry, other))) duplicates += 1;
+      for (const entry of lm.abilityIncreases ?? []) if ((sm.abilityIncreases ?? []).some(other => eq(entry, other))) duplicates += 1;
+      for (const entry of lm.spellSuggestions ?? []) if ((sm.spellSuggestions ?? []).some(other => eq(entry, other))) duplicates += 1;
+      for (const choice of row.content.choices) if (species.content.choices.some(other => eq(choice, other))) duplicates += 1;
+      for (const ref of row.references) {
+        if ((ref.relation === "feature" || ref.relation === "grant" || ref.relation === "progression")
+          && species.references.some(other => eq(ref, other))) duplicates += 1;
+      }
+    }
+    expect(duplicates).toBe(0);
+  });
+
+  test("subrace lineages drop equal fixed proficiencies, languages and ability increases while keeping their own additions", () => {
+    const inputs = {
+      classFiles: [],
+      backgrounds: {},
+      feats: {},
+      optionalFeatures: {},
+      races: {
+        race: [{
+          name: "Dwarf", source: "PHB", size: ["M"], speed: 25, darkvision: 60,
+          ability: [{ con: 2 }],
+          languageProficiencies: [{ common: true, dwarvish: true }],
+          weaponProficiencies: [{ "battleaxe|phb": true }],
+          entries: [{ name: "Darkvision", entries: ["60 feet."] }],
+        }],
+        subrace: [{
+          name: "Hill", raceName: "Dwarf", raceSource: "PHB", source: "PHB",
+          ability: [{ wis: 1 }],
+          entries: [{ name: "Dwarven Toughness", entries: ["Hit point maximum increases by 1."] }],
+        }],
+      },
+    };
+    const { rows } = buildPcCatalogImportPlan(inputs, createSourceFilter({ only: ["PHB"], exclude: [] }));
+    const dwarf = byName(rows, "Dwarf", "species");
+    const hill = rows.find(row => row.kind === "lineage")!;
+    expect(hill).toBeDefined();
+    expect(dwarf.content.metadata.abilityIncreases).toEqual([{ ability: "con", amount: 2 }]);
+    expect(dwarf.content.metadata.proficiencies?.map(entry => `${entry.kind}:${entry.value}`)).toEqual(
+      expect.arrayContaining(["language:common", "language:dwarvish", "weapon:battleaxe"]),
+    );
+    expect(hill.content.metadata.speeds).toBeUndefined();
+    expect(hill.content.metadata.senses).toBeUndefined();
+    expect(hill.content.metadata.proficiencies).toBeUndefined();
+    expect(hill.content.metadata.abilityIncreases).toEqual([{ ability: "wis", amount: 1 }]);
+    expect(hill.content.sections.map(section => section.title)).toEqual(["Darkvision", "Dwarven Toughness"]);
+  });
+
+  test("R3: real Ghostwise child-only import produces the exact same delta as a combined PHB+SCAG import without writing excluded PHB Halfling", () => {
+    const inputs = pcBuilderGhostwiseInputs();
+    const combined = buildPcCatalogImportPlan(inputs, createSourceFilter({ only: ["PHB", "SCAG"], exclude: [] }));
+    const childOnly = buildPcCatalogImportPlan(inputs, createSourceFilter({ only: ["SCAG"], exclude: [] }));
+
+    expect(childOnly.invalid).toEqual([]);
+    expect(childOnly.unsupported).toEqual([]);
+    expect(childOnly.rows.some(row => row.source === "PHB")).toBe(false);
+    expect(childOnly.excluded).toContainEqual(expect.objectContaining({ label: "species:halfling|phb" }));
+
+    const combinedGhostwise = byName(combined.rows, "Ghostwise", "lineage");
+    const childOnlyGhostwise = byName(childOnly.rows, "Ghostwise", "lineage");
+    expect(childOnlyGhostwise).toEqual(combinedGhostwise);
+    expect(childOnlyGhostwise.content.metadata.speeds).toBeUndefined();
+    expect(childOnlyGhostwise.content.metadata.proficiencies).toBeUndefined();
+    expect(childOnlyGhostwise.content.metadata.abilityIncreases).toEqual([{ ability: "wis", amount: 1 }]);
+    expect(childOnlyGhostwise.references).toEqual([{ relation: "parent", target: { kind: "species", key: "species:halfling|phb" } }]);
+    expect(childOnlyGhostwise.content.sections.map(section => section.title)).toContain("Silent Speech");
+  });
+
+  test("R3: child-only lineage stripping against an excluded parent preserves distinct grants, choices and references", () => {
+    const inputs = {
+      classFiles: [],
+      backgrounds: { background: [] },
+      optionalFeatures: { optionalfeature: [] },
+      feats: {
+        feat: [
+          { name: "Shared Feat", source: "PHB", entries: ["Inherited feat."] },
+          { name: "Lineage Feat", source: "SCAG", entries: ["Distinct lineage feat."] },
+        ],
+      },
+      races: {
+        race: [{
+          name: "Aetherborn", source: "PHB", size: ["M"], speed: 30, darkvision: 60,
+          ability: [{ dex: 2 }],
+          languageProficiencies: [{ common: true }],
+          skillProficiencies: [{ choose: { from: ["perception", "stealth"], count: 1 } }],
+          feats: [{ "shared feat|phb": true }],
+          entries: [{ name: "Base", entries: ["Base trait."] }],
+        }],
+        subrace: [{
+          name: "Windrunner", raceName: "Aetherborn", raceSource: "PHB", source: "SCAG",
+          speed: 35, darkvision: 120,
+          ability: [{ wis: 1 }],
+          languageProficiencies: [{ sylvan: true }],
+          feats: [{ "shared feat|phb": true, "lineage feat|scag": true }],
+          entries: [{ name: "Gale Step", entries: ["Move like the wind."] }],
+        }],
+      },
+    };
+    const combined = buildPcCatalogImportPlan(inputs, createSourceFilter({ only: ["PHB", "SCAG"], exclude: [] }));
+    const childOnly = buildPcCatalogImportPlan(inputs, createSourceFilter({ only: ["SCAG"], exclude: [] }));
+
+    expect(childOnly.rows.some(row => row.source === "PHB")).toBe(false);
+    const combinedLineage = combined.rows.find(row => row.kind === "lineage")!;
+    const childOnlyLineage = childOnly.rows.find(row => row.kind === "lineage")!;
+    expect(childOnlyLineage).toEqual(combinedLineage);
+    expect(childOnlyLineage.content.metadata.speeds).toEqual({ walk: 35 });
+    expect(childOnlyLineage.content.metadata.senses).toEqual({ darkvision: 120 });
+    expect(childOnlyLineage.content.metadata.abilityIncreases).toEqual([{ ability: "wis", amount: 1 }]);
+    expect(childOnlyLineage.content.metadata.proficiencies?.map(entry => `${entry.kind}:${entry.value}`)).toEqual(["language:sylvan"]);
+    expect(childOnlyLineage.content.choices).toEqual([]);
+    expect(childOnlyLineage.references).toEqual([
+      { relation: "parent", target: { kind: "species", key: "species:aetherborn|phb" } },
+      { relation: "grant", target: { kind: "feat", key: "feat:lineage feat|scag" } },
+    ]);
   });
 });

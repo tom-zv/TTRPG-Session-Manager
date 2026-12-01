@@ -437,3 +437,148 @@ describe('catalog changes after an option was acquired', () => {
     expect((await read()).catalogStates?.[ref]).toBe('current');
   });
 });
+
+describe('P8-speed R1: walking speed marks on first link, lineage creation, manual raise and hidden links', () => {
+  test('first species link at equal speed without acquire marks walk, survives manual raise, and keeps unchanged hidden links intact', async () => {
+    const { save, read, stored, create, hide, owner } = await setup();
+    const dragonborn = await create({
+      kind: 'species', name: 'Dragonborn', description: 'Draconic ancestry.',
+      metadata: { speeds: { walk: 30 }, abilityIncreases: [{ ability: 'str', amount: 2 }] },
+    });
+    const initial = await read();
+    expect(initial.entity.speeds.walk).toBe(30);
+
+    // First species link at equal speed with no acquire request at all.
+    const linked = (await save({
+      expectedRevision: initial.revisions.build,
+      build: { ...initial.build, species: pcBuildOrigin(dragonborn) },
+    }).expect(200)).body as PcSheet;
+    expect(linked.entity.speeds.walk).toBe(30);
+    expect((await stored())?.build.species?.applied).toEqual(['speed.walk.30']);
+
+    // Later manual increase to 40 keeps the mark and offers no walk decision.
+    const raised = (await save({
+      expectedRevision: linked.revisions.build,
+      build: linked.build,
+      entity: { speeds: { ...linked.entity.speeds, walk: 40 } },
+    }).expect(200)).body as PcSheet;
+    expect(raised.entity.speeds.walk).toBe(40);
+    expect((await stored())?.build.species?.applied).toEqual(['speed.walk.30']);
+    const walkAfterRaise = resolveAcquirePlan(dragonborn, { build: raised.build, entity: raised.entity, characterLevel: 1 })
+      .lines.find(line => line.kind === 'speed');
+    expect(walkAfterRaise?.alreadyPresent).toBe(true);
+
+    // Unchanged hidden species link survives a player save without losing its stored link or mark.
+    await hide(dragonborn.id);
+    const seen = await read(owner.token);
+    expect(seen.build.species).not.toHaveProperty('catalogId');
+    expect(seen.build.species).not.toHaveProperty('applied');
+    await save({ expectedRevision: seen.revisions.build, build: seen.build, entity: { speeds: { ...seen.entity.speeds, walk: 45 } } }, owner.token).expect(200);
+    expect((await stored())?.build.species).toMatchObject({ catalogId: dragonborn.id, applied: ['speed.walk.30'] });
+  });
+
+  test('new equal lineage feature records its walk mark both on direct build link and via acquire, and preserves hidden links', async () => {
+    const { save, read, stored, create, hide, owner } = await setup();
+    const woodElf = await create({
+      kind: 'lineage', name: 'Wood Elf', description: 'Fleet of foot.',
+      metadata: { speeds: { walk: 35 } },
+    });
+    const swiftElf = await create({
+      kind: 'lineage', name: 'Swift Elf', description: 'Also fleet of foot.',
+      metadata: { speeds: { walk: 35 } },
+    });
+
+    // Raise walk speed to 35 first, then add Wood Elf directly in build.features without acquire.
+    const start = await read();
+    const at35 = (await save({
+      expectedRevision: start.revisions.build,
+      build: start.build,
+      entity: { speeds: { ...start.entity.speeds, walk: 35 } },
+    }).expect(200)).body as PcSheet;
+
+    const directId = 'feature-wood-elf' as PcSheet['build']['features'][number]['id'];
+    const direct = (await save({
+      expectedRevision: at35.revisions.build,
+      build: {
+        ...at35.build,
+        features: [{ id: directId, name: woodElf.name, source: { name: woodElf.name, catalogId: woodElf.id }, category: 'species', choices: [], paragraphs: [] }],
+      },
+    }).expect(200)).body as PcSheet;
+    expect((await stored())?.build.features.find(feature => feature.id === directId)?.source.applied).toEqual(['speed.walk.35']);
+
+    // Add Swift Elf via acquire with only its feature line (walk 35 is already present).
+    const acquired = (await save({
+      expectedRevision: direct.revisions.build,
+      build: direct.build,
+      acquire: [{ optionId: swiftElf.id, keys: [`${swiftElf.id}:feature:${swiftElf.id}`] }],
+    }).expect(200)).body as PcSheet;
+    const swiftFeature = (await stored())?.build.features.find(feature => feature.source.catalogId === swiftElf.id);
+    expect(swiftFeature?.source.applied).toEqual(['speed.walk.35']);
+
+    // Later manual increase to 45 leaves neither lineage offering walk 35.
+    const raised = (await save({
+      expectedRevision: acquired.revisions.build,
+      build: acquired.build,
+      entity: { speeds: { ...acquired.entity.speeds, walk: 45 } },
+    }).expect(200)).body as PcSheet;
+    expect(resolveAcquirePlan(woodElf, { build: raised.build, entity: raised.entity, featureId: directId, characterLevel: 1 })
+      .lines.find(line => line.kind === 'speed')?.alreadyPresent).toBe(true);
+    expect(resolveAcquirePlan(swiftElf, { build: raised.build, entity: raised.entity, featureId: swiftFeature!.id, characterLevel: 1 })
+      .lines.find(line => line.kind === 'speed')?.alreadyPresent).toBe(true);
+
+    // Unchanged hidden lineage feature survives a player save with its stored link and mark intact.
+    await hide(woodElf.id);
+    const seen = await read(owner.token);
+    expect(seen.build.features.find(feature => feature.id === directId)?.source).not.toHaveProperty('catalogId');
+    await save({ expectedRevision: seen.revisions.build, build: seen.build, entity: { speeds: { ...seen.entity.speeds, walk: 50 } } }, owner.token).expect(200);
+    expect((await stored())?.build.features.find(feature => feature.id === directId)?.source).toMatchObject({ catalogId: woodElf.id, applied: ['speed.walk.35'] });
+  });
+
+  test('differing first species or lineage speed is not marked until acquired, and acquiring sets and marks it', async () => {
+    const { save, read, stored, create } = await setup();
+    const dwarf = await create({ kind: 'species', name: 'Dwarf', description: 'Stout.', metadata: { speeds: { walk: 25 } } });
+    const woodElf = await create({ kind: 'lineage', name: 'Wood Elf', description: 'Fleet.', metadata: { speeds: { walk: 35 } } });
+
+    const start = await read();
+    // Link 25 ft. species on a 30 ft. character without acquire: stays 30 and unmarked.
+    const linked = (await save({
+      expectedRevision: start.revisions.build,
+      build: { ...start.build, species: pcBuildOrigin(dwarf) },
+    }).expect(200)).body as PcSheet;
+    expect(linked.entity.speeds.walk).toBe(30);
+    expect((await stored())?.build.species?.applied).toBeUndefined();
+    expect(resolveAcquirePlan(dwarf, { build: linked.build, entity: linked.entity, characterLevel: 1 })
+      .lines.find(line => line.kind === 'speed')?.alreadyPresent).toBeUndefined();
+
+    // Acquire the species walk speed: sets 25 and marks it.
+    const acquiredSpecies = (await save({
+      expectedRevision: linked.revisions.build,
+      build: linked.build,
+      acquire: [{ optionId: dwarf.id, keys: [`${dwarf.id}:speed:walk`] }],
+    }).expect(200)).body as PcSheet;
+    expect(acquiredSpecies.entity.speeds.walk).toBe(25);
+    expect((await stored())?.build.species?.applied).toEqual(['speed.walk.25']);
+
+    // Add 35 ft. lineage on the 25 ft. character without acquiring walk: stays 25 and unmarked.
+    const lineageLinked = (await save({
+      expectedRevision: acquiredSpecies.revisions.build,
+      build: acquiredSpecies.build,
+      acquire: [{ optionId: woodElf.id, keys: [`${woodElf.id}:feature:${woodElf.id}`] }],
+    }).expect(200)).body as PcSheet;
+    const lineageFeature = (await stored())?.build.features.find(feature => feature.source.catalogId === woodElf.id);
+    expect(lineageLinked.entity.speeds.walk).toBe(25);
+    expect(lineageFeature?.source.applied).toBeUndefined();
+    expect(resolveAcquirePlan(woodElf, { build: lineageLinked.build, entity: lineageLinked.entity, featureId: lineageFeature!.id, characterLevel: 1 })
+      .lines.find(line => line.kind === 'speed')?.alreadyPresent).toBeUndefined();
+
+    // Acquire the lineage walk speed: sets 35 and marks it without disturbing species mark.
+    const acquiredLineage = (await save({
+      expectedRevision: lineageLinked.revisions.build,
+      build: lineageLinked.build,
+      acquire: [{ optionId: woodElf.id, featureId: lineageFeature!.id, keys: [`${woodElf.id}:speed:walk`] }],
+    }).expect(200)).body as PcSheet;
+    expect(acquiredLineage.entity.speeds.walk).toBe(35);
+    expect((await stored())?.build.species?.applied).toEqual(['speed.walk.25']);
+    expect((await stored())?.build.features.find(feature => feature.id === lineageFeature!.id)?.source.applied).toEqual(['speed.walk.35']);
+  });
+});

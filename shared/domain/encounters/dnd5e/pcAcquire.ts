@@ -496,12 +496,16 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
   const custom = backgroundCustomOf(option, build);
   metadata.proficiencies?.filter(({ kind }) => !(kind === "skill" && custom?.skills) && !(kind === "tool" && custom?.tools)).forEach(addProficiency);
 
+  const applied = (owner && pcOriginAt(build, owner)?.applied) ?? [];
   for (const [mode, distance] of Object.entries(metadata.speeds ?? {})) {
-    // A species sets the walking speed, also a slower one. Anything else only raises a speed.
+    // A species or lineage sets the walking speed once and marks it (`speed.walk.<distance>`), so a raised
+    // or typed speed is not lowered on later opens while a Compendium speed change offers the new value once.
     const exact = mode === "walk" && (option.kind === "species" || option.kind === "lineage");
     const current = entity?.speeds[mode];
+    const mark = exact ? `speed.walk.${distance}` : undefined;
     add("speed", mode, `${titleCase(mode)} speed ${distance} ft.`, {
-      apply: { kind: "speed", mode, distance }, present: current !== undefined && (exact ? current === distance : current >= distance),
+      apply: { kind: "speed", mode, distance },
+      present: mark !== undefined ? applied.includes(mark) || current === distance : current !== undefined && current >= distance,
     });
   }
   for (const [sense, distance] of Object.entries(metadata.senses ?? {})) {
@@ -511,7 +515,6 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
     });
   }
 
-  const applied = (owner && pcOriginAt(build, owner)?.applied) ?? [];
   const addIncrease = (ability: PcAbility, amount: number, mark: string, level?: number) => add("abilityIncrease", mark, `${ability.toUpperCase()} ${signed(amount)}`, {
     apply: { kind: "abilityIncrease", ability, amount, mark }, present: applied.includes(mark), unticked: "abilityIncrease", level,
   });
@@ -710,6 +713,13 @@ export function applyAcquireLines(
         break;
       case "speed":
         entity = { ...entity, speeds: { ...entity.speeds, [apply.mode]: apply.distance } };
+        if (owner && apply.mode === "walk" && (option.kind === "species" || option.kind === "lineage")) {
+          const mark = `speed.walk.${apply.distance}`;
+          build = updateOwnerOrigin(build, owner, origin => {
+            const kept = (origin.applied ?? []).filter(entry => !entry.startsWith("speed.walk."));
+            return { ...origin, applied: [...kept, mark] };
+          });
+        }
         break;
       case "sense":
         entity = { ...entity, senses: [
@@ -736,8 +746,12 @@ export function applyAcquireLines(
         const pickPrefix = `${option.id}:feature:choice.`;
         const choice = isPcBuildOriginRef(owner) && key.startsWith(pickPrefix) && key.endsWith(`.${apply.optionId}`)
           ? key.slice(pickPrefix.length, key.length - `.${apply.optionId}`.length) : undefined;
+        const walk = detail.kind === "lineage" ? detail.metadata.speeds?.walk : undefined;
+        const source = walk !== undefined && entity.speeds.walk === walk
+          ? { ...pcCatalogOrigin(detail), applied: [`speed.walk.${walk}`] }
+          : pcCatalogOrigin(detail);
         build = { ...build, features: [...build.features, {
-          id, name: detail.name, source: pcCatalogOrigin(detail), category: PC_KIND_CATEGORY[detail.kind],
+          id, name: detail.name, source, category: PC_KIND_CATEGORY[detail.kind],
           ...(apply.level !== undefined ? { level: apply.level } : {}),
           ...(gainedNow && build.classes.length > 0 ? { acquiredAtLevel: context.characterLevel } : {}),
           ...(featureClassId !== undefined ? { classId: featureClassId } : {}),

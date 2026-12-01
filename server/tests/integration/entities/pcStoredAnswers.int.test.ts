@@ -243,10 +243,11 @@ describe('every key of a stored origin, through each place that copies one', () 
       .map(({ ref, origin }) => [ref, origin]));
     const before = origins(await stored());
     expect(Object.fromEntries(Object.entries(before).map(([ref, origin]) => [ref, keysOf(origin)]))).toEqual({
-      species: ['book', 'catalogId', 'catalogRevision', 'choices', 'name', 'page'],
+      species: ['applied', 'book', 'catalogId', 'catalogRevision', 'choices', 'name', 'page'],
       background: ['applied', 'book', 'catalogId', 'catalogRevision', 'choices', 'custom', 'name', 'page'],
       [`class:${classId}`]: ['book', 'catalogId', 'catalogRevision', 'choices', 'name', 'page'],
     });
+    expect(before.species.applied).toEqual(['speed.walk.30']);
     expect(before.background.choices).toEqual([increase]);
     expect(before[`class:${classId}`].choices).toEqual([bardSkills]);
 

@@ -107,6 +107,15 @@ function withOwnedRules(entry: PcClass, previous: PcClass | undefined): PcClass 
     : next;
 }
 
+/** Records a newly linked species' or lineage's walking speed when the character already has it. */
+function withEqualWalkMark<T extends PcOrigin>(origin: T, detail: PcCatalogOptionDetail, entity: PcAcquireEntity | undefined): T {
+  const walk = detail.metadata.speeds?.walk;
+  if (walk === undefined || entity?.speeds.walk !== walk) return origin;
+  const mark = `speed.walk.${walk}`;
+  const kept = (origin.applied ?? []).filter(entry => !entry.startsWith("speed.walk."));
+  return { ...origin, applied: [...kept, mark] };
+}
+
 /** A catalog pool's scaling comes from its option. A request can drop it, which makes the pool manual. */
 function withOwnedScaling(pool: PcPoolDefinition, previous: PcPoolDefinition | undefined): PcPoolDefinition {
   const next = { ...pool };
@@ -341,14 +350,14 @@ export class BuildResolver {
   }
 
   /** A feature with the choice it was acquired for, which is server-owned: the stored one, never the request's. */
-  async feature(feature: PcFeature, previous: PcFeature | undefined, path: string): Promise<PcFeature> {
-    const resolved = await this.featureLinks(feature, previous, path);
+  async feature(feature: PcFeature, previous: PcFeature | undefined, path: string, entity?: PcAcquireEntity): Promise<PcFeature> {
+    const resolved = await this.featureLinks(feature, previous, path, entity);
     const next = { ...resolved };
     delete next.from;
     return previous?.from ? { ...next, from: previous.from } : next;
   }
 
-  private async featureLinks(feature: PcFeature, previous: PcFeature | undefined, path: string): Promise<PcFeature> {
+  private async featureLinks(feature: PcFeature, previous: PcFeature | undefined, path: string, entity?: PcAcquireEntity): Promise<PcFeature> {
     const source = this.restore(feature.source, previous?.source);
     const choices = this.restoreChoices(feature.choices, previous?.choices);
     const catalogId = source.catalogId;
@@ -367,7 +376,13 @@ export class BuildResolver {
     const resolved = await this.choices(detail, choices, sameSource ? previous.choices : [], `${path}.choices`);
     return sameSource
       ? { ...withFeatureText(feature, previous), source: previous.source, choices: resolved }
-      : { ...withoutSourceText(feature), name: detail.name, source: originOf(detail), paragraphs: sectionParagraphs(detail), choices: resolved };
+      : {
+        ...withoutSourceText(feature),
+        name: detail.name,
+        source: detail.kind === "lineage" ? withEqualWalkMark(originOf(detail), detail, entity) : originOf(detail),
+        paragraphs: sectionParagraphs(detail),
+        choices: resolved,
+      };
   }
 
   /**
@@ -533,7 +548,7 @@ export class BuildResolver {
     return applied;
   }
 
-  async build(build: PcBuild, stored: PcBuild | null): Promise<PcBuild> {
+  async build(build: PcBuild, stored: PcBuild | null, entity?: PcAcquireEntity): Promise<PcBuild> {
     this.scope = await linkScope(this.connection, stored, this.viewer);
     const byId = <T extends { id: string }>(list: readonly T[] | undefined, id: string) => list?.find(entry => entry.id === id);
     const classes = [];
@@ -548,7 +563,7 @@ export class BuildResolver {
     }
     const features = [];
     for (const [index, feature] of build.features.entries()) {
-      features.push(await this.feature(feature, byId(stored?.features, feature.id), `build.features.${index}`));
+      features.push(await this.feature(feature, byId(stored?.features, feature.id), `build.features.${index}`, entity));
     }
     const spellSources = [];
     for (const [index, source] of build.spellSources.entries()) {
@@ -559,10 +574,15 @@ export class BuildResolver {
       const previous = byId(stored?.pools, pool.id);
       pools.push(withOwnedScaling({ ...pool, source: await this.origin(pool.source, previous?.source, `build.pools.${index}.source`) }, previous));
     }
+    let species = build.species ? await this.buildOrigin(build.species, stored?.species, "build.species", ["species"]) : undefined;
+    if (species?.catalogId !== undefined && stored?.species?.catalogId !== species.catalogId) {
+      const detail = await this.option(species.catalogId);
+      if (detail?.kind === "species") species = withEqualWalkMark(species, detail, entity);
+    }
     const resolved: PcBuild = {
       ...build,
       classes,
-      ...(build.species ? { species: await this.buildOrigin(build.species, stored?.species, "build.species", ["species"]) } : {}),
+      ...(species ? { species } : {}),
       ...(build.background ? { background: await this.buildOrigin(build.background, stored?.background, "build.background", ["background"]) } : {}),
       features,
       spellSources: await this.linkSpells(spellSources, stored),

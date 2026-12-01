@@ -1300,6 +1300,130 @@ function normalizeRow(input: InputRow, index: Map<string, InputRow>, variants: I
   return row;
 }
 
+function stripLineageSpeciesGrants(
+  rows: PcCatalogImportRow[],
+  resolveAncestor?: (key: string) => PcCatalogImportRow | undefined,
+) {
+  const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  const GRANT_RELATIONS = new Set<PcCatalogRelationKind>(["feature", "grant", "progression"]);
+  type AncestorSnapshot = { metadata: PcCatalogMetadata; choices: PcCatalogStoredChoice[]; references: PcCatalogImportReference[] };
+  const snapshot = new Map<string, AncestorSnapshot | undefined>(rows.map(row => [row.key, {
+    metadata: row.content.metadata, choices: row.content.choices, references: row.references,
+  }]));
+  const getSnapshot = (key: string): AncestorSnapshot | undefined => {
+    if (snapshot.has(key)) return snapshot.get(key);
+    const resolved = resolveAncestor?.(key);
+    const entry = resolved ? { metadata: resolved.content.metadata, choices: resolved.content.choices, references: resolved.references } : undefined;
+    snapshot.set(key, entry);
+    return entry;
+  };
+  const choiceShape = (choice: PcCatalogStoredChoice, refs: readonly PcCatalogImportReference[]) =>
+    "positions" in choice ? { ...choice, positions: choice.positions.map(index => refs[index]) } : choice;
+  const subtractEqual = <T>(items: readonly T[], inherited: readonly T[]): T[] => {
+    const pool = [...inherited];
+    return items.filter(item => {
+      const at = pool.findIndex(other => sameJson(item, other));
+      if (at < 0) return true;
+      pool.splice(at, 1);
+      return false;
+    });
+  };
+  const ancestorsOf = (key: string) => {
+    const list: AncestorSnapshot[] = [];
+    const seen = new Set<string>([key]);
+    let cursor = getSnapshot(key);
+    while (cursor) {
+      const parentKey = cursor.references.find(ref => ref.relation === "parent")?.target.key;
+      if (!parentKey || seen.has(parentKey)) break;
+      seen.add(parentKey);
+      const parent = getSnapshot(parentKey);
+      if (!parent) break;
+      list.push(parent);
+      cursor = parent;
+    }
+    return list;
+  };
+
+  for (const row of rows) {
+    if (row.kind !== "lineage") continue;
+    const ancestors = ancestorsOf(row.key);
+    if (ancestors.length === 0) continue;
+
+    const metadata: PcCatalogMetadata = { ...row.content.metadata };
+    if (metadata.speeds) {
+      const kept = Object.entries(metadata.speeds).filter(([mode, distance]) => !ancestors.some(ancestor => ancestor.metadata.speeds?.[mode] === distance));
+      if (kept.length > 0) metadata.speeds = Object.fromEntries(kept);
+      else delete metadata.speeds;
+    }
+    if (metadata.senses) {
+      const kept = Object.entries(metadata.senses).filter(([sense, distance]) => !ancestors.some(ancestor => ancestor.metadata.senses?.[sense] === distance));
+      if (kept.length > 0) metadata.senses = Object.fromEntries(kept);
+      else delete metadata.senses;
+    }
+    if (metadata.proficiencies) {
+      const kept = metadata.proficiencies.filter(entry => !ancestors.some(ancestor => (ancestor.metadata.proficiencies ?? []).some(other => sameJson(entry, other))));
+      if (kept.length > 0) metadata.proficiencies = kept;
+      else delete metadata.proficiencies;
+    }
+    if (metadata.abilityIncreases) {
+      const inherited = ancestors.flatMap(ancestor => ancestor.metadata.abilityIncreases ?? []);
+      const kept = subtractEqual(metadata.abilityIncreases, inherited);
+      if (kept.length > 0) metadata.abilityIncreases = kept;
+      else delete metadata.abilityIncreases;
+    }
+    if (metadata.spellSuggestions) {
+      const kept = metadata.spellSuggestions.filter(entry => !ancestors.some(ancestor => (ancestor.metadata.spellSuggestions ?? []).some(other => sameJson(entry, other))));
+      if (kept.length > 0) metadata.spellSuggestions = kept;
+      else delete metadata.spellSuggestions;
+    }
+    if (metadata.resources) {
+      const kept = metadata.resources.filter(entry => !ancestors.some(ancestor => (ancestor.metadata.resources ?? []).some(other => sameJson(entry, other))));
+      if (kept.length > 0) metadata.resources = kept;
+      else delete metadata.resources;
+    }
+    if (metadata.equipmentSuggestions) {
+      const kept = metadata.equipmentSuggestions.filter(entry => !ancestors.some(ancestor => (ancestor.metadata.equipmentSuggestions ?? []).some(other => sameJson(entry, other))));
+      if (kept.length > 0) metadata.equipmentSuggestions = kept;
+      else delete metadata.equipmentSuggestions;
+    }
+
+    const oldRefs = row.references;
+    const indexMap = new Map<number, number>();
+    const keptRefs: PcCatalogImportReference[] = [];
+    for (const [index, ref] of oldRefs.entries()) {
+      if (GRANT_RELATIONS.has(ref.relation) && ancestors.some(ancestor => ancestor.references.some(other => sameJson(ref, other)))) continue;
+      indexMap.set(index, keptRefs.length);
+      keptRefs.push(ref);
+    }
+
+    const keptChoices = row.content.choices.flatMap((choice): PcCatalogStoredChoice[] => {
+      const shape = choiceShape(choice, oldRefs);
+      if (ancestors.some(ancestor => ancestor.choices.some(other => sameJson(shape, choiceShape(other, ancestor.references))))) return [];
+      if ("positions" in choice) {
+        return [{ ...choice, positions: choice.positions.flatMap(index => indexMap.has(index) ? [indexMap.get(index)!] : []) }];
+      }
+      return [choice];
+    });
+    const remapSection = (section: PcCatalogStoredSection): PcCatalogStoredSection => {
+      if (!section.requires) return section;
+      const requires = section.requires.flatMap(index => indexMap.has(index) ? [indexMap.get(index)!] : []);
+      const next = { ...section };
+      if (requires.length > 0) next.requires = requires;
+      else delete next.requires;
+      return next;
+    };
+
+    row.content = {
+      ...row.content,
+      sections: row.content.sections.map(remapSection),
+      ...(row.content.prerequisites ? { prerequisites: row.content.prerequisites.map(remapSection) } : {}),
+      metadata,
+      choices: keptChoices,
+    };
+    row.references = keptRefs;
+  }
+}
+
 export function buildPcCatalogImportPlan(inputs: PcCatalogInputs, filter: SourceFilter = createSourceFilter({})): PcCatalogImportPlan {
   const counts = Object.fromEntries(PC_CATALOG_KINDS.map(kind => [kind, 0])) as Record<PcCatalogKind, number>;
   const plan: PcCatalogImportPlan = { counts, rows: [], invalid: [], excluded: [], unresolved: [], cyclic: [], unsupported: [] };
@@ -1410,6 +1534,18 @@ export function buildPcCatalogImportPlan(inputs: PcCatalogInputs, filter: Source
     }
     plan.rows = nextRows;
   }
+
+  const emptyPlan = (): PcCatalogImportPlan => ({
+    counts: Object.fromEntries(PC_CATALOG_KINDS.map(kind => [kind, 0])) as Record<PcCatalogKind, number>,
+    rows: [], invalid: [], excluded: [], unresolved: [], cyclic: [], unsupported: [],
+  });
+  stripLineageSpeciesGrants(plan.rows, parentKey => {
+    const input = index.get(parentKey);
+    if (!input || firstInvalid.has(parentKey)) return undefined;
+    const scratch = emptyPlan();
+    const row = normalizeRow(input, index, uniqueBy(variants.get(parentKey) ?? [], variant => variant.identity.key), scratch, pools);
+    return scratch.invalid.some(issue => issue.label === parentKey) ? undefined : row;
+  });
 
   const planned = new Map(plan.rows.map(row => [row.key, row]));
   const visiting = new Set<string>();

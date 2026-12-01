@@ -230,4 +230,16 @@ describe("X42: an outside feat deleted while its note stands leaves another feat
     expect(open(view, "level:2", "Bard", "feat-at-2")).toBeDefined();
     countsOnce(view);
   });
+
+  test("P8-speed: a Dragonborn (Red) and a High Elf with walk speed raised to 40 open no walk decision", () => {
+    for (const name of ["dragonbornRed", "highElfHeld"] as const) {
+      const sheet = realSheet(name);
+      expect(sheet.build.species?.applied).toContain("speed.walk.30");
+      const raised = { ...sheet, entity: { ...sheet.entity, speeds: { ...sheet.entity.speeds, walk: 40 } } };
+      const view = read(raised, sheet.build);
+      expect(view.found.decisions.filter(decision => decision.kind === "line" && decision.line.kind === "speed")).toEqual([]);
+      expect(raised.entity.speeds.walk).toBe(40);
+      countsOnce(view);
+    }
+  });
 });

@@ -659,3 +659,180 @@ describe("a background's custom parts (O6, O7)", () => {
     expect(gone.build.training.tools).not.toContain("Lamp oil kit");
   });
 });
+
+describe("species and lineage walking speed marks (P8-speed)", () => {
+  const dragonborn = option(61, "species", "Dragonborn", { metadata: { speeds: { walk: 30 }, senses: { darkvision: 60 } } });
+  const dwarf = option(62, "species", "Dwarf", { metadata: { speeds: { walk: 25 } } });
+  const elf = option(63, "species", "Elf", { metadata: { speeds: { walk: 30 }, senses: { darkvision: 60 } } });
+  const woodElf = option(64, "lineage", "Elf – Wood Elf Lineage", { metadata: { speeds: { walk: 35 } } });
+
+  test("applying a species' walking speed records speed.walk.<distance> and stops re-offering it when walk is raised to 40", () => {
+    const start: PcBuild = { ...initialPcBuild(entity), species: { name: "Dragonborn", catalogId: dragonborn.id, choices: [] } };
+    const first = acquire(dragonborn, start, { entity: { ...entity, speeds: { walk: 25 } }, characterLevel: 1 });
+    expect(first.entity.speeds.walk).toBe(30);
+    expect(first.build.species?.applied).toEqual(["speed.walk.30"]);
+
+    const raised = { ...entity, speeds: { walk: 40 } };
+    expect(fresh(dragonborn, first.build, { entity: raised, characterLevel: 1 }).filter(line => line.kind === "speed")).toEqual([]);
+  });
+
+  test("a held species with its mark and a walking speed raised to 40 offers no walk line", () => {
+    const held: PcBuild = { ...initialPcBuild(entity), species: { name: "Dragonborn", catalogId: dragonborn.id, choices: [], applied: ["speed.walk.30"] } };
+    const raised = { ...entity, speeds: { walk: 40 } };
+    const walkLine = resolveAcquirePlan(dragonborn, { build: held, entity: raised, characterLevel: 1 }).lines.find(line => line.kind === "speed");
+    expect(walkLine?.alreadyPresent).toBe(true);
+  });
+
+  test("a slower species sets the walking speed on the first acquire and marks it so a second plan offers nothing", () => {
+    const start: PcBuild = { ...initialPcBuild(entity), species: { name: "Dwarf", catalogId: dwarf.id, choices: [] } };
+    const first = acquire(dwarf, start, { characterLevel: 1 });
+    expect(first.entity.speeds.walk).toBe(25);
+    expect(first.build.species?.applied).toEqual(["speed.walk.25"]);
+    expect(fresh(dwarf, first.build, { entity: first.entity, characterLevel: 1 })).toEqual([]);
+  });
+
+  test("a Compendium update that changes a species' walking speed offers the new speed once", () => {
+    const held: PcBuild = { ...initialPcBuild(entity), species: { name: "Dragonborn", catalogId: dragonborn.id, choices: [], applied: ["speed.walk.30"] } };
+    const updated = { ...dragonborn, metadata: { ...dragonborn.metadata, speeds: { walk: 35 } } };
+    const plan = fresh(updated, held, { entity: { ...entity, speeds: { walk: 40 } }, characterLevel: 1 });
+    expect(plan.find(line => line.kind === "speed")).toMatchObject({ label: "Walk speed 35 ft.", apply: { kind: "speed", mode: "walk", distance: 35 } });
+    const next = acquire(updated, held, { entity: { ...entity, speeds: { walk: 40 } }, characterLevel: 1 });
+    expect(next.entity.speeds.walk).toBe(35);
+    expect(next.build.species?.applied).toContain("speed.walk.35");
+    expect(fresh(updated, next.build, { entity: { ...entity, speeds: { walk: 45 } }, characterLevel: 1 }).filter(line => line.kind === "speed")).toEqual([]);
+  });
+
+  test("a lineage that changes walking speed marks its own feature source so neither species nor lineage re-offers walk after raising it", () => {
+    const withElf = acquire(elf, { ...initialPcBuild(entity), species: { name: "Elf", catalogId: elf.id, choices: [], applied: ["speed.walk.30"] } }, { characterLevel: 1 });
+    const withWoodElf = acquire(woodElf, withElf.build, { entity: withElf.entity, characterLevel: 1 });
+    expect(withWoodElf.entity.speeds.walk).toBe(35);
+    expect(withWoodElf.build.species?.applied).toEqual(["speed.walk.30"]);
+    const lineageFeature = withWoodElf.build.features.find(feature => feature.source.catalogId === woodElf.id);
+    expect(lineageFeature?.source.applied).toEqual(["speed.walk.35"]);
+
+    const raised = { ...withWoodElf.entity, speeds: { walk: 45 } };
+    expect(fresh(elf, withWoodElf.build, { entity: raised, characterLevel: 1 }).filter(line => line.kind === "speed")).toEqual([]);
+    expect(fresh(woodElf, withWoodElf.build, { entity: raised, characterLevel: 1 }).filter(line => line.kind === "speed")).toEqual([]);
+  });
+
+  test("R2: accepting a changed walking speed replaces only that owner's prior walk mark, so 30 -> 35 -> 30 offers 30 again while keeping other marks and owners", () => {
+    const lineageFeature: PcFeature = {
+      id: "feature-lineage" as PcFeatureId,
+      name: woodElf.name,
+      source: { name: woodElf.name, catalogId: woodElf.id, applied: ["speed.walk.35"] },
+      category: "species",
+      choices: [],
+      paragraphs: [],
+    };
+    const start: PcBuild = {
+      ...initialPcBuild(entity),
+      species: { name: dragonborn.name, catalogId: dragonborn.id, choices: [], applied: ["fixed.str", "choice.lang.draconic", "speed.walk.30"] },
+      features: [lineageFeature],
+    };
+
+    const faster = { ...dragonborn, metadata: { ...dragonborn.metadata, speeds: { walk: 35 } } };
+    const refreshedFast = refreshPcOrigin(start, "species", faster)!;
+    expect(refreshedFast).toBeDefined();
+    expect(fresh(faster, refreshedFast, { entity, characterLevel: 1 }).find(line => line.kind === "speed")).toMatchObject({
+      label: "Walk speed 35 ft.", apply: { kind: "speed", mode: "walk", distance: 35 },
+    });
+    const acceptedFast = acquire(faster, refreshedFast, { entity, characterLevel: 1 });
+    expect(acceptedFast.entity.speeds.walk).toBe(35);
+    expect(acceptedFast.build.species?.applied).toEqual(["fixed.str", "choice.lang.draconic", "speed.walk.35"]);
+    expect(acceptedFast.build.features[0]?.source.applied).toEqual(["speed.walk.35"]);
+
+    const reverted = { ...dragonborn, metadata: { ...dragonborn.metadata, speeds: { walk: 30 } } };
+    const refreshedBack = refreshPcOrigin(acceptedFast.build, "species", reverted)!;
+    expect(refreshedBack).toBeDefined();
+    expect(fresh(reverted, refreshedBack, { entity: acceptedFast.entity, characterLevel: 1 }).find(line => line.kind === "speed")).toMatchObject({
+      label: "Walk speed 30 ft.", apply: { kind: "speed", mode: "walk", distance: 30 },
+    });
+    const acceptedBack = acquire(reverted, refreshedBack, { entity: acceptedFast.entity, characterLevel: 1 });
+    expect(acceptedBack.entity.speeds.walk).toBe(30);
+    expect(acceptedBack.build.species?.applied).toEqual(["fixed.str", "choice.lang.draconic", "speed.walk.30"]);
+    expect(acceptedBack.build.features[0]?.source.applied).toEqual(["speed.walk.35"]);
+  });
+
+  test("R2: declining a refreshed walking speed change keeps the last accepted walk mark intact", () => {
+    const start: PcBuild = {
+      ...initialPcBuild(entity),
+      species: { name: dragonborn.name, catalogId: dragonborn.id, choices: [], applied: ["fixed.str", "speed.walk.30"] },
+    };
+    const faster = { ...dragonborn, metadata: { ...dragonborn.metadata, speeds: { walk: 35 } } };
+    const refreshed = refreshPcOrigin(start, "species", faster)!;
+    expect(refreshed).toBeDefined();
+    const declined = applyAcquireLines(
+      faster,
+      { build: refreshed, entity, characterLevel: 1 },
+      [],
+      { options: new Map(), spells: new Map(), newId: prefix => `${prefix}-1` },
+    );
+    expect(declined.entity.speeds.walk).toBe(30);
+    expect(declined.build.species?.applied).toEqual(["fixed.str", "speed.walk.30"]);
+    expect(fresh(faster, declined.build, { entity: declined.entity, characterLevel: 1 }).find(line => line.kind === "speed")).toMatchObject({
+      apply: { kind: "speed", mode: "walk", distance: 35 },
+    });
+    expect(fresh(dragonborn, declined.build, { entity: declined.entity, characterLevel: 1 }).filter(line => line.kind === "speed")).toEqual([]);
+  });
+
+  test("R2: replacing a lineage's walking speed mark preserves the species' walk mark and the lineage's other marks", () => {
+    const withElf = acquire(elf, { ...initialPcBuild(entity), species: { name: elf.name, catalogId: elf.id, choices: [], applied: ["speed.walk.30"] } }, { characterLevel: 1 });
+    const withWoodElf = acquire(woodElf, withElf.build, { entity: withElf.entity, characterLevel: 1 });
+    const lineageId = withWoodElf.build.features.find(feature => feature.source.catalogId === woodElf.id)!.id;
+    const withExtraMark: PcBuild = {
+      ...withWoodElf.build,
+      features: withWoodElf.build.features.map(feature => feature.id === lineageId
+        ? { ...feature, source: { ...feature.source, applied: ["fixed.wis", ...feature.source.applied ?? []] } }
+        : feature),
+    };
+
+    const fasterLineage = { ...woodElf, metadata: { ...woodElf.metadata, speeds: { walk: 40 } } };
+    const refreshedFast = refreshPcOrigin(withExtraMark, `feature:${lineageId}`, fasterLineage)!;
+    const acceptedFast = acquire(fasterLineage, refreshedFast, { entity: withWoodElf.entity, characterLevel: 1 });
+    expect(acceptedFast.entity.speeds.walk).toBe(40);
+    expect(acceptedFast.build.species?.applied).toEqual(["speed.walk.30"]);
+    expect(acceptedFast.build.features.find(feature => feature.id === lineageId)?.source.applied).toEqual(["fixed.wis", "speed.walk.40"]);
+
+    const refreshedBack = refreshPcOrigin(acceptedFast.build, `feature:${lineageId}`, woodElf)!;
+    expect(fresh(woodElf, refreshedBack, { entity: acceptedFast.entity, characterLevel: 1 }).find(line => line.kind === "speed")).toMatchObject({
+      apply: { kind: "speed", mode: "walk", distance: 35 },
+    });
+  });
+
+  test("R1: an unmarked species or a catalog change matching current walking speed counts as already present", () => {
+    const unmarked: PcBuild = { ...initialPcBuild(entity), species: { name: dragonborn.name, catalogId: dragonborn.id, choices: [] } };
+    const equalLine = resolveAcquirePlan(dragonborn, { build: unmarked, entity, characterLevel: 1 }).lines.find(line => line.kind === "speed");
+    expect(equalLine?.alreadyPresent).toBe(true);
+
+    const held30: PcBuild = { ...initialPcBuild(entity), species: { name: dragonborn.name, catalogId: dragonborn.id, choices: [], applied: ["speed.walk.30"] } };
+    const updated35 = { ...dragonborn, metadata: { ...dragonborn.metadata, speeds: { walk: 35 } } };
+    const raised35 = { ...entity, speeds: { walk: 35 } };
+    const matchingUpdate = resolveAcquirePlan(updated35, { build: held30, entity: raised35, characterLevel: 1 }).lines.find(line => line.kind === "speed");
+    expect(matchingUpdate?.alreadyPresent).toBe(true);
+  });
+
+  test("R1: creating a lineage feature through acquire marks an equal walking speed without a speed line, and leaves a differing speed unmarked", () => {
+    const featureLine = resolveAcquirePlan(woodElf, { build: initialPcBuild(entity), entity: { ...entity, speeds: { walk: 35 } }, characterLevel: 1 })
+      .lines.find(line => line.kind === "feature");
+    expect(featureLine).toBeDefined();
+    const equal = applyAcquireLines(
+      woodElf,
+      { build: initialPcBuild(entity), entity: { ...entity, speeds: { walk: 35 } }, characterLevel: 1 },
+      [featureLine!],
+      { options: new Map([[woodElf.id, woodElf]]), spells: new Map(), newId: prefix => `${prefix}-1` },
+    );
+    expect(equal.build.features[0]?.source.applied).toEqual(["speed.walk.35"]);
+    expect(fresh(woodElf, equal.build, { entity: { ...entity, speeds: { walk: 45 } }, characterLevel: 1 }).filter(line => line.kind === "speed")).toEqual([]);
+
+    const differing = applyAcquireLines(
+      woodElf,
+      { build: initialPcBuild(entity), entity, characterLevel: 1 },
+      [featureLine!],
+      { options: new Map([[woodElf.id, woodElf]]), spells: new Map(), newId: prefix => `${prefix}-2` },
+    );
+    expect(differing.build.features[0]?.source.applied).toBeUndefined();
+    expect(fresh(woodElf, differing.build, { entity, characterLevel: 1 }).find(line => line.kind === "speed")).toMatchObject({
+      apply: { kind: "speed", mode: "walk", distance: 35 },
+    });
+  });
+});

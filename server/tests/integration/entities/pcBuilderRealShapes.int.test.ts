@@ -183,6 +183,14 @@ describe('the PC builder real-shape fixtures', () => {
     const pellOrigin = await originOf(pell, { background: bountyHunter }, [[bountyHunter, [{ key: 'skill-1', selections: [skill('stealth')] }]]]);
     const pellMonk = await levelOne(pellOrigin, monk, 8, [{ key: 'starting-skill-1', selections: [skill('athletics')] }]);
 
+    // A Dragonborn with the Red lineage (P8-speed / X47).
+    const dragonborn = await detail(idOf('species', 'Dragonborn'));
+    const redLineage = await detail(idOf('lineage', 'Dragonborn (Red)'));
+    const torinn = await character('Torinn');
+    const torinnOrigin = await originOf(torinn, { species: dragonborn }, [[
+      dragonborn, [{ key: 'lineage', selections: [{ key: `new-${redLineage.id}`, label: redLineage.name, catalogId: redLineage.id }] }],
+    ]]);
+
     const sheet = (from: PcSheet) => {
       const { build, entity, play, featureCatalog, catalogStates } = normalize(from) as PcSheet;
       return { build, entity: { ...entity, templateId: 1, createdAt: '2026-12-12T00:00:00.000Z', controllerUserIds: [1] }, play, ...(featureCatalog ? { featureCatalog } : {}), ...(catalogStates ? { catalogStates } : {}) };
@@ -190,6 +198,7 @@ describe('the PC builder real-shape fixtures', () => {
     const sheets = {
       highElfHeld: sheet(held), highElfHidden: sheet(hidden),
       humanBard: sheet(await readOf(larkBard.id, player.token)), bountyHunterMonk: sheet(await readOf(pellMonk.id, player.token)),
+      dragonbornRed: sheet(await readOf(torinnOrigin.id, player.token)),
     };
 
     const generated = { options, sheets };
@@ -208,5 +217,44 @@ describe('the PC builder real-shape fixtures', () => {
       ].join('\n'));
     }
     expect(generated).toEqual({ options: REAL_OPTIONS, sheets: REAL_SHEETS });
+  });
+
+  test('P8-speed: a slower species sets walking speed on the first build save, stores speed.walk.<distance>, and offers nothing on a second save', async () => {
+    const { http, gm, player, campaign } = await setup();
+    const dwarf = ((await asToken(http.post('/api/dnd5e/pc-options'), gm.token).send({
+      kind: 'species', name: 'Hillfolk', description: 'Steady walkers.', metadata: { speeds: { walk: 25 } },
+    }).expect(201)).body) as PcCatalogOptionDetail;
+    const { templateId: entityId } = ((await asToken(http.post(`/api/dnd5e/entities/mine?campaignId=${campaign.id}`), player.token).send({
+      name: 'Bram', size: 'medium', ac: 12, hp: 10, speed: 30, imageUrl: null, abilityScores: { str: 14, dex: 10, con: 14, int: 10, wis: 12, cha: 8 },
+    }).expect(201)).body as { entity: DnD5eEntityDetails }).entity;
+    const url = (path = '') => `/api/dnd5e/entities/${entityId}/pc-sheet${path}?campaignId=${campaign.id}`;
+    const first = (await asToken(http.get(url()), gm.token).expect(200)).body as PcSheet;
+    expect(first.entity.speeds.walk).toBe(30);
+
+    const withSpecies: PcBuild = { ...first.build, species: pcBuildOrigin(dwarf) };
+    const keys = resolveAcquirePlan(dwarf, { build: withSpecies, entity: first.entity, characterLevel: 1 })
+      .lines.filter(line => line.apply && !line.alreadyPresent && !line.unticked).map(line => line.key);
+    expect(keys).toEqual([`${dwarf.id}:speed:walk`]);
+
+    const saved = (await asToken(http.put(url('/build')), gm.token).send({
+      expectedRevision: first.revisions.build, build: withSpecies, acquire: [{ optionId: dwarf.id, keys } satisfies PcAcquireRequest],
+    }).expect(200)).body as PcSheet;
+    expect(saved.entity.speeds.walk).toBe(25);
+    expect(saved.build.species?.applied).toEqual(['speed.walk.25']);
+
+    // A second plan and save offer nothing, and the mark persists through an unrelated build save.
+    const secondLines = resolveAcquirePlan(dwarf, { build: saved.build, entity: saved.entity, characterLevel: 1 })
+      .lines.filter(line => !line.alreadyPresent);
+    expect(secondLines).toEqual([]);
+    const resaved = (await asToken(http.put(url('/build')), gm.token).send({
+      expectedRevision: saved.revisions.build, build: saved.build,
+    }).expect(200)).body as PcSheet;
+    expect(resaved.build.species?.applied).toEqual(['speed.walk.25']);
+    expect(resaved.entity.speeds.walk).toBe(25);
+
+    // Raising walk speed by hand still offers no walk line.
+    const raisedLines = resolveAcquirePlan(dwarf, { build: resaved.build, entity: { ...resaved.entity, speeds: { walk: 40 } }, characterLevel: 1 })
+      .lines.filter(line => !line.alreadyPresent);
+    expect(raisedLines).toEqual([]);
   });
 });
