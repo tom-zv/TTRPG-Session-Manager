@@ -16,6 +16,7 @@ import styles from "./Notes.module.css";
 
 const RECENT_STORAGE_KEY = "ttrpg:notes:recent";
 const MAX_RECENT = 6;
+const NARROW_PANES_QUERY = "(max-width: 768px)";
 
 function readRecentPaths(): string[] {
   try {
@@ -44,7 +45,7 @@ interface SplitNotePanesProps {
 }
 
 function SplitNotePanes({ panes, activePaneId, activatePane, renderPane }: SplitNotePanesProps) {
-  const isNarrow = useMediaQuery("(max-width: 768px)");
+  const isNarrow = useMediaQuery(NARROW_PANES_QUERY);
   if (isNarrow) {
     const activeIndex = panes.findIndex(pane => pane.id === activePaneId);
     return (
@@ -224,6 +225,12 @@ export const Notes: FC = () => {
         onSelectTab={tabId => workspace.activateTab(owner.id, tabId)}
         onCloseTab={tabId => workspace.closeTab(owner.id, tabId)}
         onNewTab={() => workspace.openBlankTab(owner.id)}
+        canSplitOnDrop={() => panes.length < MAX_NOTE_PANES && !window.matchMedia(NARROW_PANES_QUERY).matches}
+        onDropOpenNote={(path, toIndex) => workspace.openNote(path, "new-tab", owner.id, toIndex)}
+        onDropSplitNote={(path, side) => workspace.splitWithNote(owner.id, side, path)}
+        onDropMoveTab={(fromPaneId, tabId, toIndex, side) =>
+          workspace.moveTabToPane(fromPaneId, tabId, owner.id, toIndex, side)}
+        onDropReorderTab={(fromIndex, toIndex) => workspace.reorderTab(owner.id, fromIndex, toIndex)}
         onSplitRight={path && panes.length < MAX_NOTE_PANES
           ? () => workspace.splitWithNote(owner.id, "right", path)
           : undefined}

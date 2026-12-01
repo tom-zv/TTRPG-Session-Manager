@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, createEvent, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import { expect, test, vi } from "vitest";
@@ -9,7 +9,6 @@ import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testUser } from "src/test/render.js";
 import { currentUrl, go, RouterProbe } from "src/test/routerProbe.js";
 import { NOTE_KEYS } from "../api/query/keys.js";
-import * as notesWorkspace from "../hooks/useNotesWorkspace.js";
 import * as noteMarkdown from "./NoteMarkdown/NoteMarkdown.js";
 import { Notes } from "./Notes.js";
 
@@ -27,7 +26,8 @@ const noteUrl = (path: string) => "/notes?" + new URLSearchParams({ note: path }
 const noteDto = (path: string, content: string): NoteDTO => ({ path, content, hash: "fixture-hash" });
 const treeResponse = () => http.get("/api/notes/tree", () => json(tree));
 const reader = () => within(screen.getByRole("region", { name: "Selected note" }));
-const pane = (number: number) => within(screen.getByRole("region", { name: `Pane ${number}` }));
+const paneRegion = (number: number) => screen.getByRole("region", { name: `Pane ${number}` });
+const pane = (number: number) => within(paneRegion(number));
 const vault = () => within(screen.getByRole("region", { name: "Vault notes" }));
 
 const renderNotes = (route = "/notes", isGm = true) =>
@@ -38,6 +38,166 @@ const renderNotes = (route = "/notes", isGm = true) =>
     </>,
     { route, user: testUser({ isGm }) },
   );
+
+function startDrag(source: HTMLElement) {
+  const values = new Map<string, string>();
+  const dataTransfer = {
+    get types() { return [...values.keys()]; },
+    setData: (type: string, value: string) => values.set(type, value),
+    getData: (type: string) => values.get(type) ?? "",
+  };
+  expect(source).toHaveAttribute("draggable", "true");
+  fireEvent.dragStart(source, { dataTransfer });
+  return dataTransfer;
+}
+
+function dragAt(
+  type: "dragOver" | "drop",
+  target: HTMLElement,
+  dataTransfer: ReturnType<typeof startDrag>,
+  clientX: number,
+) {
+  // jsdom falls back to Event for drag events, so coordinates need to be set explicitly.
+  const event = createEvent[type](target, { dataTransfer });
+  Object.defineProperty(event, "clientX", { value: clientX });
+  return fireEvent(target, event);
+}
+
+function stubDropRect(target: Element, left: number, width: number) {
+  vi.spyOn(target, "getBoundingClientRect").mockReturnValue(new DOMRect(left, 0, width, 100));
+}
+
+async function renderDragWorkspace(width = 1280) {
+  installLayoutApis();
+  installMatchMedia(width);
+  server.use(
+    treeResponse(),
+    http.get("/api/notes/note", ({ request }) => {
+      const path = new URL(request.url).searchParams.get("path")!;
+      return json(noteDto(path, `Text of ${path}`));
+    }),
+  );
+  renderNotes(noteUrl(overview));
+  await screen.findByText("Text of Overview.md");
+}
+
+test("An Explorer drop on the right edge previews a split and opens the note in the new pane.", async () => {
+  await renderDragWorkspace();
+  const primer = await vault().findByRole("button", { name: "Atlas Primer" });
+  const target = paneRegion(1);
+  stubDropRect(target, 200, 400);
+  const dataTransfer = startDrag(primer);
+  fireEvent.dragEnter(target, { dataTransfer });
+  dragAt("dragOver", target, dataTransfer, 560);
+  expect(target.querySelector('[data-drop-zone="split-right"]')).toBeInTheDocument();
+
+  // Moving from the pane itself onto its reader keeps the preview up.
+  const note = pane(1).getByRole("region", { name: "Selected note" });
+  fireEvent.dragEnter(note, { dataTransfer });
+  fireEvent.dragLeave(target, { dataTransfer });
+  expect(target.querySelector('[data-drop-zone="split-right"]')).toBeInTheDocument();
+  dragAt("drop", note, dataTransfer, 560);
+
+  expect(screen.getAllByRole("tablist")).toHaveLength(2);
+  expect(pane(1).getByRole("tab", { name: "Overview", selected: true })).toBeVisible();
+  expect(await pane(2).findByText("Text of Atlas Primer.md")).toBeVisible();
+  expect(paneRegion(1).querySelector("[data-drop-zone]")).toBeNull();
+  expect(currentUrl()).toBe(noteUrl("Atlas Primer.md"));
+  await go(-1);
+  expect(currentUrl()).toBe(noteUrl(overview));
+  expect(pane(2).getByRole("tab", { name: "Atlas Primer", selected: true })).toBeVisible();
+});
+
+test.each(["narrow screen", "pane limit"])("At the %s, an Explorer edge drop uses the pane center.", async limit => {
+  await renderDragWorkspace(limit === "narrow screen" ? 768 : 1280);
+  const primer = await vault().findByRole("button", { name: "Atlas Primer" });
+  if (limit === "pane limit") {
+    fireEvent.click(pane(1).getByRole("button", { name: "Split pane right" }));
+    fireEvent.click(pane(1).getByRole("button", { name: "Split pane right" }));
+  }
+  const target = paneRegion(1);
+  stubDropRect(target, 200, 400);
+  const dataTransfer = startDrag(primer);
+  dragAt("dragOver", target, dataTransfer, 560);
+  expect(target.querySelector('[data-drop-zone="center"]')).toBeInTheDocument();
+  dragAt("drop", target, dataTransfer, 560);
+  expect(await pane(1).findByText("Text of Atlas Primer.md")).toBeVisible();
+  expect(screen.getAllByRole("tablist")).toHaveLength(limit === "pane limit" ? 3 : 1);
+
+  fireEvent.click(pane(1).getByRole("tab", { name: "Overview" }));
+  dragAt("drop", paneRegion(1), startDrag(primer), 400);
+  expect(pane(1).getAllByRole("tab")).toHaveLength(2);
+  expect(pane(1).getByRole("tab", { name: "Atlas Primer", selected: true })).toBeVisible();
+});
+
+test("An Explorer tab-bar drop inserts at the marked gap and reordering keeps the active tab.", async () => {
+  await renderDragWorkspace();
+  const primer = await vault().findByRole("button", { name: "Atlas Primer" });
+  const list = pane(1).getByRole("tablist");
+  const overviewTab = pane(1).getByRole("tab", { name: "Overview" });
+  stubDropRect(list.children[0]!, 200, 100);
+
+  const noteDrag = startDrag(primer);
+  dragAt("dragOver", list, noteDrag, 225);
+  expect(list.children[0]).toHaveAttribute("data-drop-before");
+  expect(paneRegion(1).querySelector("[data-drop-zone]")).toBeNull();
+  dragAt("drop", list, noteDrag, 225);
+  const primerTab = pane(1).getByRole("tab", { name: "Atlas Primer", selected: true });
+  expect(pane(1).getAllByRole("tab")).toEqual([primerTab, overviewTab]);
+
+  stubDropRect(list.children[0]!, 200, 100);
+  stubDropRect(list.children[1]!, 300, 100);
+  const tabDrag = startDrag(overviewTab);
+  dragAt("dragOver", list, tabDrag, 225);
+  expect(list.children[0]).toHaveAttribute("data-drop-before");
+  dragAt("drop", list, tabDrag, 225);
+  expect(pane(1).getAllByRole("tab")).toEqual([overviewTab, primerTab]);
+  expect(primerTab).toHaveAttribute("aria-selected", "true");
+  expect(currentUrl()).toBe(noteUrl("Atlas Primer.md"));
+
+  fireEvent.click(pane(1).getByRole("button", { name: "New tab" }));
+  const blank = pane(1).getByRole("tab", { name: "New tab", selected: true });
+  stubDropRect(list.children[0]!, 200, 100);
+  stubDropRect(list.children[1]!, 300, 100);
+  stubDropRect(list.children[2]!, 400, 100);
+  dragAt("drop", list, startDrag(overviewTab), 400);
+  expect(pane(1).getAllByRole("tab")).toEqual([primerTab, overviewTab, blank]);
+  expect(blank).toHaveAttribute("aria-selected", "true");
+});
+
+test("A blank tab moves between panes and keeps its identity.", async () => {
+  await renderDragWorkspace();
+  fireEvent.click(await pane(1).findByRole("button", { name: "Split pane right" }));
+  fireEvent.click(pane(1).getByRole("button", { name: "New tab" }));
+  const blank = pane(1).getByRole("tab", { name: "New tab" });
+  const id = blank.id;
+  const destination = pane(2).getByRole("tablist");
+  stubDropRect(destination.children[0]!, 600, 100);
+  dragAt("drop", destination, startDrag(blank), 620);
+  expect(pane(1).queryByRole("tab", { name: "New tab" })).toBeNull();
+  expect(pane(2).getAllByRole("tab")[0]).toHaveAttribute("id", id);
+  expect(pane(2).getByRole("tab", { name: "New tab", selected: true })).toBeVisible();
+  expect(currentUrl()).toBe("/notes");
+});
+
+test("Dragging text or an audio item leaves the Notes drop targets inactive.", async () => {
+  await renderDragWorkspace();
+  const target = paneRegion(1);
+  const list = pane(1).getByRole("tablist");
+  const dataTransfer = {
+    types: ["text/plain", "application/json"],
+    setData: vi.fn(),
+    getData: (type: string) => type === "application/json"
+      ? '{"contentType":"file","items":[{"id":41}],"count":1}'
+      : "Overview.md",
+  };
+  expect(dragAt("dragOver", target, dataTransfer, 560)).toBe(true);
+  expect(dragAt("dragOver", list, dataTransfer, 225)).toBe(true);
+  expect(target.querySelector("[data-drop-zone], [data-drop-before], [data-drop-after]")).toBeNull();
+  expect(dragAt("drop", target, dataTransfer, 560)).toBe(true);
+  expect(screen.getAllByRole("tablist")).toHaveLength(1);
+  expect(pane(1).getAllByRole("tab")).toHaveLength(1);
+});
 
 test("A player sees that notes are GM only and no notes request is made.", async () => {
   const requests: string[] = [];
@@ -378,11 +538,10 @@ test("Typing in one pane updates its draft without rendering the other notes on 
   }
 });
 
-test("Splitting and moving a dirty tab keeps its text, selection and original save hash.", async () => {
+test.each(["tab bar", "pane edge"])("Moving a dirty tab to another pane's %s keeps its draft and original save hash.", async dropTarget => {
   installLayoutApis();
   installMatchMedia(1280);
-  // Observe the real hook so we can dispatch the move that the next step will expose through drag.
-  const hook = vi.spyOn(notesWorkspace, "useNotesWorkspace");
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
   const original = noteDto(overview, "Original text from disk.");
   const updated = { ...original, content: "Newer text on disk.", hash: "newer-hash" };
   const writes: { path: string | null; ifMatch: string | null; body: string }[] = [];
@@ -425,72 +584,71 @@ test("Splitting and moving a dirty tab keeps its text, selection and original sa
     fireEvent.scroll(field);
     act(() => { queryClient.setQueryData(NOTE_KEYS.note(overview), updated); });
 
-    const result = hook.mock.results.at(-1);
-    if (result?.type !== "return") throw new Error("Expected a workspace");
-    const workspace = result.value;
-    const [from, to] = workspace.state.panes;
-    act(() => workspace.moveTabToPane(from!.id, from!.activeTabId!, to!.id));
+    const source = pane(1).getByRole("tab", { name: "Overview" });
+    const tabId = source.id;
+    const dataTransfer = startDrag(source);
+    const splits = dropTarget === "pane edge";
+    const target = splits ? paneRegion(2) : pane(2).getByRole("tablist");
+    stubDropRect(paneRegion(2), 600, 400);
+    dragAt("dragOver", target, dataTransfer, 960);
+    dragAt("drop", target, dataTransfer, 960);
 
+    expect(confirm).not.toHaveBeenCalled();
     expect(pane(1).queryByRole("tab", { name: "Overview" })).toBeNull();
-    const moved = pane(2).getByRole<HTMLTextAreaElement>("textbox", { name: "Note text" });
+    const destination = splits ? 3 : 2;
+    expect(pane(destination).getByRole("tab", { name: "Overview", selected: true })).toHaveAttribute("id", tabId);
+    const moved = pane(destination).getByRole<HTMLTextAreaElement>("textbox", { name: "Note text" });
     expect(moved).toHaveValue(draft);
     expect([moved.selectionStart, moved.selectionEnd, moved.scrollTop]).toEqual([2, 8, 42]);
     expect(moved).not.toHaveFocus();
     fireEvent.click(pane(1).getByRole("button", { name: "Close pane" }));
-    expect(screen.getAllByRole("tablist")).toHaveLength(1);
-    const remaining = pane(1).getByRole("textbox", { name: "Note text" });
+    expect(screen.getAllByRole("tablist")).toHaveLength(destination - 1);
+    const remaining = pane(destination - 1).getByRole("textbox", { name: "Note text" });
     expect(remaining).toHaveValue(draft);
     fireEvent.keyDown(remaining, { key: "s", ctrlKey: true });
     expect(await screen.findByText("This note changed on disk. Your changes were not saved.")).toBeVisible();
     expect(writes).toEqual([{ path: overview, ifMatch: '"fixture-hash"', body: draft }]);
   } finally {
-    hook.mockRestore();
+    confirm.mockRestore();
   }
 });
 
 test("Moving a tab keeps an unsaved action marker and its closed outline.", async () => {
   installLayoutApis();
   installMatchMedia(1280);
-  const hook = vi.spyOn(notesWorkspace, "useNotesWorkspace");
-  try {
-    server.use(
-      treeResponse(),
-      http.get("/api/notes/note", ({ request }) => {
-        const path = new URL(request.url).searchParams.get("path")!;
-        return json(noteDto(path, path === overview
-          ? "## Inn\n\n%%ttrpg Creak :: sfx:41%%\n\n## Road\n"
-          : "Another note."));
-      }),
-      http.get("/api/audio/files", () => json([{ id: 41, name: "Door Creak", audioType: "sfx", folderId: 2 }])),
-      http.get("/api/audio/collections/playlist", () => json([])),
-      http.put("/api/notes/note", () => apiError(412, "Note changed")),
-    );
-    renderNotes(noteUrl(overview));
-    fireEvent.click(await screen.findByRole("button", { name: "Split pane right" }));
-    fireEvent.click(vault().getByRole("button", { name: "Atlas Primer" }));
-    expect(await pane(2).findByText("Another note.")).toBeVisible();
-    fireEvent.click(pane(1).getByRole("button", { name: "Hide note outline" }));
-    fireEvent.click(pane(1).getByRole("button", { name: "Edit action Creak" }));
-    const dialog = within(screen.getByRole("dialog"));
-    fireEvent.change(dialog.getByRole("textbox", { name: "Label" }), { target: { value: "New creak" } });
-    fireEvent.click(dialog.getByRole("button", { name: "Save" }));
-    const failure = await pane(1).findByRole("alert");
-    expect(failure).toHaveTextContent("%%ttrpg New creak :: sfx:41%%");
-    fireEvent.click(pane(1).getByRole("button", { name: "New tab" }));
-    fireEvent.click(pane(1).getByRole("tab", { name: "Overview" }));
+  server.use(
+    treeResponse(),
+    http.get("/api/notes/note", ({ request }) => {
+      const path = new URL(request.url).searchParams.get("path")!;
+      return json(noteDto(path, path === overview
+        ? "## Inn\n\n%%ttrpg Creak :: sfx:41%%\n\n## Road\n"
+        : "Another note."));
+    }),
+    http.get("/api/audio/files", () => json([{ id: 41, name: "Door Creak", audioType: "sfx", folderId: 2 }])),
+    http.get("/api/audio/collections/playlist", () => json([])),
+    http.put("/api/notes/note", () => apiError(412, "Note changed")),
+  );
+  renderNotes(noteUrl(overview));
+  fireEvent.click(await screen.findByRole("button", { name: "Split pane right" }));
+  fireEvent.click(vault().getByRole("button", { name: "Atlas Primer" }));
+  expect(await pane(2).findByText("Another note.")).toBeVisible();
+  fireEvent.click(pane(1).getByRole("button", { name: "Hide note outline" }));
+  fireEvent.click(pane(1).getByRole("button", { name: "Edit action Creak" }));
+  const dialog = within(screen.getByRole("dialog"));
+  fireEvent.change(dialog.getByRole("textbox", { name: "Label" }), { target: { value: "New creak" } });
+  fireEvent.click(dialog.getByRole("button", { name: "Save" }));
+  const failure = await pane(1).findByRole("alert");
+  expect(failure).toHaveTextContent("%%ttrpg New creak :: sfx:41%%");
+  fireEvent.click(pane(1).getByRole("button", { name: "New tab" }));
+  fireEvent.click(pane(1).getByRole("tab", { name: "Overview" }));
 
-    const result = hook.mock.results.at(-1);
-    if (result?.type !== "return") throw new Error("Expected a workspace");
-    const workspace = result.value;
-    const [from, to] = workspace.state.panes;
-    act(() => workspace.moveTabToPane(from!.id, from!.activeTabId!, to!.id));
+  const dataTransfer = startDrag(pane(1).getByRole("tab", { name: "Overview" }));
+  stubDropRect(paneRegion(2), 600, 400);
+  dragAt("drop", paneRegion(2), dataTransfer, 800);
 
-    expect(failure).not.toBeInTheDocument();
-    expect(pane(2).getByRole("alert")).toHaveTextContent("%%ttrpg New creak :: sfx:41%%");
-    expect(pane(2).getByRole("button", { name: "Show note outline" })).toBeVisible();
-  } finally {
-    hook.mockRestore();
-  }
+  expect(failure).not.toBeInTheDocument();
+  expect(pane(2).getByRole("alert")).toHaveTextContent("%%ttrpg New creak :: sfx:41%%");
+  expect(pane(2).getByRole("button", { name: "Show note outline" })).toBeVisible();
 });
 
 test("At 768 pixels panes switch without losing an editor draft or the result of a save in progress.", async () => {

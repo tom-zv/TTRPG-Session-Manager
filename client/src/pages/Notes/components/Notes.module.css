@@ -282,6 +282,7 @@
   font-weight: var(--fw-regular);
   text-align: left;
   overflow-wrap: anywhere;
+  user-select: none;
 }
 
 .noteButton:hover {
@@ -364,9 +365,27 @@
 }
 
 .notePane {
+  position: relative;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
   height: 100%;
+}
+
+.paneDropPreview {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  border: 2px solid var(--accent-primary);
+  background: rgba(var(--accent-primary-rgb), 0.18);
+  pointer-events: none;
+}
+
+.paneDropPreview[data-drop-zone="split-left"] {
+  right: 50%;
+}
+
+.paneDropPreview[data-drop-zone="split-right"] {
+  left: 50%;
 }
 
 .resizeHandle {
@@ -431,6 +450,7 @@
 }
 
 .tabItem {
+  position: relative;
   display: flex;
   flex: 0 0 auto;
   align-items: center;
@@ -457,6 +477,35 @@
   padding-inline: var(--spacing-sm) var(--spacing-xs);
   color: inherit;
   font-size: var(--fs-sm);
+  user-select: none;
+}
+
+.tabList[data-drop-empty] {
+  position: relative;
+  align-self: stretch;
+  min-width: 2px;
+}
+
+.tabList[data-drop-empty]::after,
+.tabItem[data-drop-before]::after,
+.tabItem[data-drop-after]::after {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  inset-block: 2px;
+  width: 2px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-text);
+  pointer-events: none;
+}
+
+.tabList[data-drop-empty]::after,
+.tabItem[data-drop-before]::after {
+  inset-inline-start: 0;
+}
+
+.tabItem[data-drop-after]::after {
+  inset-inline-end: 0;
 }
 
 .tabButton:focus-visible {
