@@ -222,7 +222,7 @@ export const Notes: FC = () => {
         tabSessions={tabSessions}
         isActivePane={hasSplit ? owner.id === activePaneId : undefined}
         onActivatePane={() => workspace.activatePane(owner.id)}
-        onSelectTab={tabId => workspace.activateTab(owner.id, tabId)}
+        onSelectTab={(tabId, replace) => workspace.activateTab(owner.id, tabId, replace)}
         onCloseTab={tabId => workspace.closeTab(owner.id, tabId)}
         onNewTab={() => workspace.openBlankTab(owner.id)}
         canSplitOnDrop={() => panes.length < MAX_NOTE_PANES && !window.matchMedia(NARROW_PANES_QUERY).matches}

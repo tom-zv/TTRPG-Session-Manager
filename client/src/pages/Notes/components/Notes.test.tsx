@@ -395,6 +395,43 @@ test("Ctrl-click opens another tab, and switching tabs preserves the dirty draft
   }
 });
 
+test("Arrow keys switch tabs without adding history, only the selected tab's close button is a Tab stop, and Delete closes a tab.", async () => {
+  const user = userEvent.setup();
+  server.use(
+    treeResponse(),
+    http.get("/api/notes/note", ({ request }) => {
+      const path = new URL(request.url).searchParams.get("path")!;
+      return json(noteDto(path, `Text of ${path}`));
+    }),
+  );
+  renderNotes(noteUrl(overview));
+  await screen.findByText("Text of Overview.md");
+
+  await user.keyboard("{Control>}");
+  await user.click(vault().getByRole("button", { name: "Atlas Primer" }));
+  await user.keyboard("{/Control}");
+  await reader().findByText("Text of Atlas Primer.md");
+  expect(currentUrl()).toBe(noteUrl("Atlas Primer.md"));
+  expect(screen.getByRole("button", { name: "Close Atlas Primer" })).toHaveAttribute("tabindex", "0");
+  expect(screen.getByRole("button", { name: "Close Overview" })).toHaveAttribute("tabindex", "-1");
+
+  screen.getByRole("tab", { name: "Atlas Primer" }).focus();
+  await user.keyboard("{ArrowLeft}");
+  expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByRole("tab", { name: "Overview" })).toHaveFocus();
+  expect(currentUrl()).toBe(noteUrl(overview));
+
+  // The keyboard switch replaced the Atlas Primer entry, so Back leaves the first Overview entry.
+  await go(-1);
+  expect(currentUrl()).toBe(noteUrl(overview));
+  expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
+
+  screen.getByRole("tab", { name: "Atlas Primer" }).focus();
+  await user.keyboard("{Delete}");
+  expect(screen.queryByRole("tab", { name: "Atlas Primer" })).toBeNull();
+  expect(screen.getAllByRole("tab")).toHaveLength(1);
+});
+
 test("New tab shows the welcome screen and picking a note in the explorer fills that tab.", async () => {
   const user = userEvent.setup();
   server.use(

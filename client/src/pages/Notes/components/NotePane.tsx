@@ -19,7 +19,7 @@ interface NotePaneProps {
   tabSessions: ReadonlyMap<string, NoteTabSession>;
   isActivePane?: boolean;
   onActivatePane: () => void;
-  onSelectTab: (tabId: string) => void;
+  onSelectTab: (tabId: string, replace?: boolean) => void;
   onCloseTab: (tabId: string) => void;
   onNewTab: () => void;
   canSplitOnDrop: () => boolean;

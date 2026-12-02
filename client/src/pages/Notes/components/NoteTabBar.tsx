@@ -8,7 +8,8 @@ import styles from "./Notes.module.css";
 interface NoteTabBarProps {
   pane: NotePane;
   dirtyTabIds: ReadonlySet<string>;
-  onSelectTab: (tabId: string) => void;
+  /** `replace` is set for keyboard selection, which should not add a history entry per tab. */
+  onSelectTab: (tabId: string, replace?: boolean) => void;
   onCloseTab: (tabId: string) => void;
   onNewTab: () => void;
   onNoteDrop: (payload: NoteDragPayload, toIndex: number) => void;
@@ -51,12 +52,16 @@ export function NoteTabBar({
       case "ArrowRight": next = (index + 1) % tabs.length; break;
       case "Home": next = 0; break;
       case "End": next = tabs.length - 1; break;
+      case "Delete":
+        event.preventDefault();
+        onCloseTab(tabs[index]!.id);
+        return;
       default: return;
     }
     event.preventDefault();
     const tabId = tabs[next]!.id;
     document.getElementById(`notes-tab-${tabId}`)?.focus();
-    onSelectTab(tabId);
+    onSelectTab(tabId, true);
   };
 
   return (
@@ -128,6 +133,8 @@ export function NoteTabBar({
                 iconOnly
                 icon={<FiX aria-hidden="true" />}
                 aria-label={`Close ${name}`}
+                // One Tab stop per tab list: only the selected tab's close button; Delete closes any focused tab.
+                tabIndex={selected ? 0 : -1}
                 data-keep-active-pane
                 onClick={() => onCloseTab(tab.id)}
               />

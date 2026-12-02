@@ -155,7 +155,8 @@ export function useNotesWorkspace(dirtyTabIds: ReadonlySet<string> = new Set()) 
     splitWithNote: (targetPaneId: string, side: SplitSide, path: string) =>
       commit(s => splitPaneWithNote(s, targetPaneId, side, path)),
     activatePane: (paneId: string) => commit(s => activatePane(s, paneId), true),
-    activateTab: (paneId: string, tabId: string) => commit(s => activateTab(s, paneId, tabId)),
+    /** Select a tab; `replace` keeps keyboard scrubbing through tabs to one history entry. */
+    activateTab: (paneId: string, tabId: string, replace = false) => commit(s => activateTab(s, paneId, tabId), replace),
     closeTab: closeNoteTab,
     closePane: closeNotePane,
     reorderTab: (paneId: string, fromIndex: number, toIndex: number) =>
