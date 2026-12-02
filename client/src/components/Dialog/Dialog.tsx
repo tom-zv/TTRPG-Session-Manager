@@ -22,6 +22,7 @@ export interface DialogProps {
   className?: string;
   style?: React.CSSProperties;
   noOverlay?: boolean;
+  hideHeader?: boolean;
 }
 
 const DRAG_EVENTS = ["dragenter", "dragover", "drop", "dragstart"] as const;
@@ -37,6 +38,7 @@ const Dialog: React.FC<DialogProps> = ({
   className = "",
   style,
   noOverlay = false,
+  hideHeader = false,
 }) => {
   const dialogRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
@@ -218,22 +220,25 @@ const Dialog: React.FC<DialogProps> = ({
         style={style}
         role="dialog"
         aria-modal="true"
-        aria-labelledby={titleId}
+        aria-labelledby={hideHeader ? undefined : titleId}
+        aria-label={hideHeader ? title : undefined}
         tabIndex={-1}
       >
-        <header className="dialog-header">
-          <h2 id={titleId}>{title}</h2>
-          <button
-            className="close-button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onClose();
-            }}
-            aria-label="Close"
-          >
-            ×
-          </button>
-        </header>
+        {!hideHeader && (
+          <header className="dialog-header">
+            <h2 id={titleId}>{title}</h2>
+            <button
+              className="close-button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onClose();
+              }}
+              aria-label="Close"
+            >
+              ×
+            </button>
+          </header>
+        )}
         <div className="dialog-content" ref={externalContentRef}>
           {children}
         </div>
@@ -250,22 +255,25 @@ const Dialog: React.FC<DialogProps> = ({
           style={style}
           role="dialog"
           aria-modal="true"
-          aria-labelledby={titleId}
+          aria-labelledby={hideHeader ? undefined : titleId}
+          aria-label={hideHeader ? title : undefined}
           tabIndex={-1}
         >
-          <header className="dialog-header">
-            <h2 id={titleId}>{title}</h2>
-            <button
-              className="close-button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onClose();
-              }}
-              aria-label="Close"
-            >
-              ×
-            </button>
-          </header>
+          {!hideHeader && (
+            <header className="dialog-header">
+              <h2 id={titleId}>{title}</h2>
+              <button
+                className="close-button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onClose();
+                }}
+                aria-label="Close"
+              >
+                ×
+              </button>
+            </header>
+          )}
           <div className="dialog-content" ref={externalContentRef}>
             {children}
           </div>

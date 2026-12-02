@@ -360,6 +360,8 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
 
       <ActionDialog
         isOpen={insertion !== null}
+        mode={insertion?.asLink ? "link" : "add"}
+        linkText={insertion?.asLink ? insertion.source.slice(insertion.start, insertion.end).trim() : undefined}
         labelOptional={insertion?.asLink}
         anchor={insertion?.anchor}
         returnFocusRef={insertion?.anchor ? textarea : undefined}

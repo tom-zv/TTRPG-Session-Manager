@@ -23,22 +23,26 @@ export interface Target {
   id: number;
   name: string;
   detail?: string;
+  folderPath?: string; // " / "-joined folder names, "" for library root
   ancestors?: number[];
   duplicateInFolder?: boolean;
+  duration?: number; // from AudioFileUI.duration
 }
 
-interface Catalog {
-  targets?: Target[];
-  loading: boolean;
-  error: Error | null;
-  unavailable?: string;
-}
-
-interface FolderEntry {
+export interface FolderEntry {
   id: number;
   name: string;
   parentId: number | null;
   path: number[];
+  fullPath: string; // " / "-joined folder names including self
+  directChildCount: number; // direct non-root subfolders + direct files
+}
+
+export interface Catalog {
+  targets?: Target[];
+  loading: boolean;
+  error: Error | null;
+  unavailable?: string;
 }
 
 const byName = <T extends { name: string }>(a: T, b: T) => a.name.localeCompare(b.name);
@@ -61,26 +65,46 @@ function soundLibrary(folders: Folder[], files: AudioFileUI[]) {
     paths.set(id, path);
     return path;
   };
-  const directory: FolderEntry[] = [...entries.values()].sort(byName).map(folder => ({
-    id: folder.id,
-    name: folder.name,
-    parentId: entries.has(folder.parentId) ? folder.parentId : null,
-    path: pathOf(folder.id),
-  }));
+  const directChildCounts = new Map<number, number>();
+  for (const folder of entries.values()) {
+    const parentId = entries.has(folder.parentId) ? folder.parentId : null;
+    if (parentId !== null) {
+      directChildCounts.set(parentId, (directChildCounts.get(parentId) ?? 0) + 1);
+    }
+  }
+  for (const file of files) {
+    if (entries.has(file.folderId)) {
+      directChildCounts.set(file.folderId, (directChildCounts.get(file.folderId) ?? 0) + 1);
+    }
+  }
+  const directory: FolderEntry[] = [...entries.values()].sort(byName).map(folder => {
+    const path = pathOf(folder.id);
+    return {
+      id: folder.id,
+      name: folder.name,
+      parentId: entries.has(folder.parentId) ? folder.parentId : null,
+      path,
+      fullPath: path.map(id => entries.get(id)?.name ?? "").filter(Boolean).join(" / "),
+      directChildCount: directChildCounts.get(folder.id) ?? 0,
+    };
+  });
   const namesInFolder = new Map<string, number>();
   const fileKey = (file: AudioFileUI) => `${file.folderId}/${file.name}`;
   for (const file of files) {
     const key = fileKey(file);
     namesInFolder.set(key, (namesInFolder.get(key) ?? 0) + 1);
   }
-  const targets = [...files].sort(byName).map(file => {
+  const targets: Target[] = [...files].sort(byName).map(file => {
     const ancestors = pathOf(file.folderId);
+    const folderPath = ancestors.map(id => entries.get(id)?.name ?? "").filter(Boolean).join(" / ");
     return {
       id: file.id,
       name: file.name,
       ancestors,
       duplicateInFolder: (namesInFolder.get(fileKey(file)) ?? 0) > 1,
-      detail: ancestors.map(id => entries.get(id)?.name).join(" / ") || "Library root",
+      folderPath,
+      detail: folderPath || "Library root",
+      duration: file.duration,
     };
   });
   return { directory, targets };
@@ -134,7 +158,7 @@ export function useActionCatalog(types: ReadonlySet<NoteEffectType>) {
       unavailable: ready && campaignId === null ? "Select a campaign to browse its encounters." : undefined,
     },
   };
-  return { catalogs, directory: sounds.directory };
+  return { catalogs, directory: sounds.directory, foldersLoaded: folders.data !== undefined };
 }
 
 export function targetName(

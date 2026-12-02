@@ -65,8 +65,8 @@ async function saveSoundAction(user: UserEvent, label: string) {
   const existing = dialog.queryByRole("button", { name: /Edit effect 1/ });
   if (existing) await user.click(existing);
   else await user.click(dialog.getByRole("option", { name: "Sound effect" }));
-  await user.click(await dialog.findByRole("option", { name: /Doors/ }));
-  await user.click(await dialog.findByRole("option", { name: "Door Creak" }));
+  await user.click(await dialog.findByRole("treeitem", { name: "Doors" }));
+  await user.click(await dialog.findByRole("treeitem", { name: "Door Creak" }));
   await user.clear(dialog.getByRole("textbox", { name: "Label" }));
   await user.type(dialog.getByRole("textbox", { name: "Label" }), label);
   await user.click(dialog.getByRole("button", { name: "Save" }));
@@ -121,8 +121,8 @@ test("Editing and deleting an action save the note without it or with the new te
   expect(screen.getByRole("textbox", { name: "Label" })).toHaveValue("");
   await user.click(screen.getByRole("button", { name: "Add another effect" }));
   await user.click(screen.getByRole("option", { name: "Sound effect" }));
-  await user.click(await screen.findByRole("option", { name: /Doors/ }));
-  await user.click(await screen.findByRole("option", { name: "Door Creak" }));
+  await user.click(await screen.findByRole("treeitem", { name: "Doors" }));
+  await user.click(await screen.findByRole("treeitem", { name: "Door Creak" }));
   await user.click(screen.getByRole("button", { name: "Save" }));
   const relinked = edited.replace("%%ttrpg] :: sfx:7%%", "%%ttrpg] :: sfx:7; sfx:41%%");
   await waitFor(() => expect(state.saves).toHaveLength(2));

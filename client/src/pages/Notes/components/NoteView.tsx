@@ -191,6 +191,14 @@ export function NoteView({
     return { headings, actionCount, minLevel };
   }, [note.data]);
 
+  const dialogHeadingLabel = dialog && "offset" in dialog
+    ? noteMeta.headings.find(heading => heading.insertOffset === dialog.offset)?.label
+    : undefined;
+  const dialogSubtitle = dialogHeadingLabel ? `Under ${dialogHeadingLabel}` : undefined;
+  const dialogLinkText = dialog && "target" in dialog && "form" in dialog.target && dialog.target.wrapped && note.data
+    ? note.data.content.slice(dialog.target.wrapped.start, dialog.target.wrapped.end).trim()
+    : undefined;
+
   const rootNotes = useMemo(
     () => notePaths.filter(notePath => !notePath.includes("/")).slice(0, 6),
     [notePaths],
@@ -447,6 +455,9 @@ export function NoteView({
         isOpen={dialog !== null}
         // An invalid marker has nothing to start from, but is still being edited.
         initial={dialog && "target" in dialog ? editing?.initial ?? { label: "", effects: [] } : undefined}
+        mode={dialog && "target" in dialog ? "edit" : "add"}
+        subtitle={dialogSubtitle}
+        linkText={dialogLinkText}
         labelOptional={editing?.labelOptional}
         onSave={action => void save(action)}
         onClose={() => setDialog(null)}

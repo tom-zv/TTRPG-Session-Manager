@@ -1,4 +1,4 @@
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import { beforeEach, expect, test, vi } from "vitest";
@@ -33,8 +33,8 @@ beforeEach(() => {
     ),
     http.get("/api/audio/files", () =>
       json([
-        { id: 41, name: "Door Creak", audioType: "sfx", folderId: 2 },
-        { id: 42, name: "Door Creak", audioType: "sfx", folderId: 3 },
+        { id: 41, name: "Door Creak", audioType: "sfx", folderId: 2, duration: 4 },
+        { id: 42, name: "Door Creak", audioType: "sfx", folderId: 3, duration: 65 },
         { id: 43, name: "Door Slam", audioType: "sfx", folderId: 2 },
       ]),
     ),
@@ -51,9 +51,10 @@ function renderDialog(initial?: NoteAction) {
 
 const save = () => screen.getByRole("button", { name: "Save" });
 const option = (name: string | RegExp) => screen.findByRole("option", { name });
+const treeitem = (name: string | RegExp) => screen.findByRole("treeitem", { name });
 const search = () => screen.getByRole("combobox", { name: "Search action targets" });
 
-test("A sound can be found by browsing folders with no query, and a simple action suggests its name.", async () => {
+test("A sound can be found by browsing the compact folder tree with keyboard or pointer, and a simple action suggests its name.", async () => {
   const user = userEvent.setup();
   const onSave = renderDialog();
   await waitFor(() => expect(search()).toHaveFocus());
@@ -62,11 +63,37 @@ test("A sound can be found by browsing folders with no query, and a simple actio
     "Sound effect", "Playlist", "Ambience", "Macro", "Encounter",
   ]);
   await user.keyboard("{Enter}");
-  await user.click(await option(/^Doors/));
-  expect(await option(/^Metal/)).toBeVisible();
-  await user.click(await option(/^Wooden/));
-  expect(screen.getByText("Sound effects / Doors / Wooden")).toBeVisible();
-  await user.click(await option("Door Creak"));
+
+  const doors = await treeitem("Doors");
+  expect(doors).toHaveAttribute("aria-expanded", "false");
+  expect(doors).toHaveAttribute("aria-level", "1");
+
+  await user.keyboard("{ArrowRight}");
+  expect(doors).toHaveAttribute("aria-expanded", "true");
+  const metal = await treeitem("Metal");
+  const wooden = await treeitem("Wooden");
+  expect(metal).toHaveAttribute("aria-level", "2");
+  expect(metal).toHaveAttribute("aria-posinset", "1");
+  expect(metal).toHaveAttribute("aria-setsize", "2");
+  expect(wooden).toHaveAttribute("aria-level", "2");
+  expect(wooden).toHaveAttribute("aria-posinset", "2");
+  expect(wooden).toHaveAttribute("aria-setsize", "2");
+
+  // ArrowRight on an expanded folder enters its first child; ArrowDown reaches Wooden; ArrowRight expands & enters it.
+  await user.keyboard("{ArrowRight}{ArrowDown}{ArrowRight}{ArrowRight}");
+  const creak = await treeitem(/^Door Creak/);
+  expect(creak).toHaveAttribute("aria-level", "3");
+  expect(creak).toHaveAttribute("aria-selected", "true");
+
+  // ArrowLeft moves back to parent folder, and a second ArrowLeft collapses it.
+  await user.keyboard("{ArrowLeft}");
+  expect(wooden).toHaveAttribute("aria-selected", "true");
+  await user.keyboard("{ArrowLeft}");
+  expect(wooden).toHaveAttribute("aria-expanded", "false");
+
+  // Clicking expands Wooden again and selects Door Creak.
+  await user.click(wooden);
+  await user.click(await treeitem(/^Door Creak/));
   const label = screen.getByRole("textbox", { name: "Label" });
   expect(label).toHaveFocus();
   expect(label).toHaveValue("Door Creak");
@@ -74,7 +101,32 @@ test("A sound can be found by browsing folders with no query, and a simple actio
   expect(onSave).toHaveBeenCalledWith({ label: "Door Creak", effects: [{ type: "sfx", id: 41 }] });
 });
 
-test("Cross-type search shows paths for conflicting filenames and Back restores the scoped search and highlight.", async () => {
+test("Searching inside Sound effects switches to flat path-labelled matches and clearing restores the tree state.", async () => {
+  const user = userEvent.setup();
+  renderDialog();
+  await waitFor(() => expect(search()).toHaveFocus());
+  await user.click(await option("Sound effect"));
+
+  await user.click(await treeitem("Doors"));
+  await user.click(await treeitem("Wooden"));
+  await user.keyboard("{ArrowDown}{ArrowDown}");
+  const slam = await treeitem("Door Slam");
+  expect(slam).toHaveAttribute("aria-selected", "true");
+
+  // Searching matches folder paths too and replaces the tree with a flat listbox.
+  await user.keyboard("metal");
+  expect(screen.queryByRole("tree")).not.toBeInTheDocument();
+  expect(await option(/Door Creak.*Doors \/ Metal/)).toBeVisible();
+
+  // Clearing keeps the Sound effect scope and restores expanded branches and active row.
+  await user.click(screen.getByRole("button", { name: "Clear search" }));
+  expect(screen.getByRole("tree", { name: "Sound effects" })).toBeVisible();
+  expect(await treeitem("Doors")).toHaveAttribute("aria-expanded", "true");
+  expect(await treeitem("Wooden")).toHaveAttribute("aria-expanded", "true");
+  expect(await treeitem("Door Slam")).toHaveAttribute("aria-selected", "true");
+});
+
+test("Cross-type search ranks prefix matches first, removing a scope chip widens the query, and Back restores prior scope state.", async () => {
   const user = userEvent.setup();
   renderDialog();
   await waitFor(() => expect(search()).toHaveFocus());
@@ -82,12 +134,23 @@ test("Cross-type search shows paths for conflicting filenames and Back restores 
   expect(await option(/Door Creak.*Doors \/ Wooden/)).toBeVisible();
   expect(await option(/Door Creak.*Doors \/ Metal/)).toBeVisible();
   expect(await option(/Door Sequence.*Macro/)).toBeVisible();
-  await user.clear(search());
 
+  // Removing a scope chip preserves the query and searches across every type.
+  await user.clear(search());
+  await user.click(await option("Sound effect"));
+  await user.keyboard("door");
+  expect(screen.queryByRole("option", { name: /Door Sequence/ })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Remove Sound effect scope" }));
+  expect(search()).toHaveValue("door");
+  expect(await option(/Door Sequence.*Macro/)).toBeVisible();
+
+  await user.click(screen.getByRole("button", { name: "Clear search" }));
   await user.click(await option("Playlist"));
   await user.keyboard("t");
+  // Prefix match "Tavern Night" ranks ahead of substring match "Battle Drums".
   await option("Tavern Night");
-  await user.keyboard("{ArrowDown}{Enter}");
+  expect(screen.getAllByRole("option").map(row => row.textContent)).toEqual(["Tavern Night", "Battle Drums"]);
+  await user.keyboard("{Enter}");
   expect(await option(/Last Call.*Track 2/)).toBeVisible();
   await user.keyboard("{Backspace}");
   expect(search()).toHaveFocus();
@@ -96,24 +159,35 @@ test("Cross-type search shows paths for conflicting filenames and Back restores 
   expect(screen.queryByRole("option", { name: /Door/ })).not.toBeInTheDocument();
 });
 
-test("The dialog blocks a second playlist even when both have selected targets.", async () => {
+test("Occupied singleton types are marked Already in cue when adding, blocked by validation, and replaceable when editing.", async () => {
   const user = userEvent.setup();
   renderDialog({ label: "Music", effects: [{ type: "playlist", id: 3 }] });
   expect(save()).toBeEnabled();
+
   await user.click(screen.getByRole("button", { name: "Add another effect" }));
-  await user.click(await option("Playlist"));
-  await user.click(await option("Battle Drums"));
+  await user.click(await option(/Playlist.*Already in cue/));
+  await user.click(await option(/Battle Drums.*Already in cue/));
   await user.click(await option("Usual start"));
   expect(screen.getByText("At most one playlist per action")).toBeVisible();
   expect(save()).toBeDisabled();
   await user.click(screen.getByRole("button", { name: "Remove effect 2" }));
   expect(save()).toBeEnabled();
+
+  // Editing the existing playlist does not mark Playlist as already occupied.
+  await user.click(await screen.findByRole("button", { name: /Edit effect 1.*Tavern Night/i }));
+  await user.click(screen.getByRole("button", { name: "Back" }));
+  await user.click(screen.getByRole("button", { name: "Remove Playlist scope" }));
+  expect(await option("Playlist")).toBeVisible();
 });
 
-test("A deleted target stays visible on reopening and can be replaced.", async () => {
+test("A deleted target shows Unavailable on reopening and can be replaced.", async () => {
   const user = userEvent.setup();
   const onSave = renderDialog({ label: "Door", effects: [{ type: "sfx", id: 99 }] });
-  await user.click(await screen.findByRole("button", { name: /edit effect 1.*#99 \(not found\)/i }));
+  const editButton = await screen.findByRole("button", { name: /edit effect 1.*#99 \(not found\)/i });
+  expect(within(editButton).getByText("Unavailable")).toBeVisible();
+  expect(within(editButton).getByText("Choose replacement")).toBeVisible();
+
+  await user.click(editButton);
   await user.type(search(), "slam");
   await user.click(await option(/Door Slam/));
   await user.click(save());
@@ -121,32 +195,140 @@ test("A deleted target stays visible on reopening and can be replaced.", async (
   expect(onSave).toHaveBeenCalledWith({ label: "Door", effects: [{ type: "sfx", id: 43 }] });
 });
 
-test("An existing mix retains its checks, requires at least one track and saves named members by ID.", async () => {
+test("Ambience custom mix preserves choices across mode switches and filters, retains unavailable tracks, and confirms with Ctrl+Enter.", async () => {
   const user = userEvent.setup();
-  const onSave = renderDialog({ label: "Storm", effects: [{ type: "ambience", id: 5, fileIds: [7] }] });
-  expect(await screen.findByText("Rain")).toBeVisible();
+  const onSave = renderDialog({ label: "Storm", effects: [{ type: "ambience", id: 5, fileIds: [7, 999] }] });
+  expect(await screen.findByText(/Rain/)).toBeVisible();
   await user.click(screen.getByRole("button", { name: /edit effect 1.*Storm/i }));
-  const rain = await screen.findByRole("checkbox", { name: "Rain" });
-  const wind = screen.getByRole("checkbox", { name: "Wind" });
-  const useMix = screen.getByRole("button", { name: "Use this mix" });
-  expect(rain).toBeChecked();
-  expect(screen.getByRole("button", { name: "Use collection defaults" })).toHaveFocus();
-  await user.keyboard("{ArrowDown}");
-  expect(screen.getByRole("button", { name: "Custom mix" })).toHaveFocus();
-  await user.keyboard("{ArrowDown}");
-  expect(rain).toHaveFocus();
+
+  const defaultsRadio = screen.getByRole("radio", { name: "Collection defaults" });
+  const customRadio = screen.getByRole("radio", { name: "Custom mix" });
+  expect(customRadio).toBeChecked();
+  expect(customRadio).toHaveFocus();
+
+  const rain = await option("Rain");
+  const wind = await option("Wind");
+  expect(rain).toHaveAttribute("aria-selected", "true");
+  expect(wind).toHaveAttribute("aria-selected", "false");
+  expect(screen.getByText("Unavailable tracks")).toBeVisible();
+  expect(screen.getByText("Track #999 (unavailable)")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Use mix" })).toBeDisabled();
+
+  // Filtering hides Rain visually while keeping it counted and keeping unavailable tracks visible.
+  const filterInput = screen.getByRole("combobox", { name: "Filter ambience tracks" });
+  await user.type(filterInput, "wind");
+  expect(screen.queryByRole("option", { name: "Rain" })).not.toBeInTheDocument();
+  expect(screen.getByText("2 selected")).toBeVisible();
+  expect(screen.getByText("Track #999 (unavailable)")).toBeVisible();
+  await user.keyboard("{Enter}");
+  expect(screen.getByText("3 selected")).toBeVisible();
+
+  // Switching to defaults and back preserves the custom selection.
+  defaultsRadio.focus();
+  await user.click(defaultsRadio);
+  expect(screen.getByRole("button", { name: "Use defaults" })).toBeVisible();
+  await user.keyboard("{ArrowRight}");
+  expect(customRadio).toBeChecked();
+  expect(screen.getByText("3 selected")).toBeVisible();
+
+  // Explicitly remove the unavailable track and uncheck Rain via listbox Space.
+  await user.clear(screen.getByRole("combobox", { name: "Filter ambience tracks" }));
+  await user.click(screen.getByRole("button", { name: "Remove unavailable track #999" }));
+  expect(screen.queryByText("Unavailable tracks")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Use mix" })).toBeEnabled();
+
+  const trackList = screen.getByRole("listbox", { name: "Ambience tracks" });
+  trackList.focus();
   await user.keyboard(" ");
-  expect(rain).not.toBeChecked();
-  expect(useMix).toBeDisabled();
-  await user.keyboard("{ArrowDown} ");
-  expect(wind).toBeChecked();
-  expect(screen.getByText("Wind", { selector: "p" })).toBeVisible();
+  expect(await option("Rain")).toHaveAttribute("aria-selected", "false");
+  expect(await option("Wind")).toHaveAttribute("aria-selected", "true");
   expect(onSave).not.toHaveBeenCalled();
-  await user.click(useMix);
+
+  await user.keyboard("{Control>}{Enter}{/Control}");
   await user.click(save());
   expect(onSave).toHaveBeenCalledWith({ label: "Storm", effects: [{ type: "ambience", id: 5, fileIds: [8] }] });
 });
 
+test("Effects can be reordered with Alt+Arrow while focus follows the moved effect, and Ctrl+Enter saves.", async () => {
+  const user = userEvent.setup();
+  const onSave = renderDialog({
+    label: "Arrival",
+    effects: [{ type: "playlist", id: 3 }, { type: "sfx", id: 41 }],
+  });
+
+  const secondEffect = await screen.findByRole("button", { name: /Edit effect 2: Sound effect, Door Creak/ });
+  secondEffect.focus();
+  await user.keyboard("{Alt>}{ArrowUp}{/Alt}");
+
+  const movedEffect = screen.getByRole("button", { name: /Edit effect 1: Sound effect, Door Creak/ });
+  expect(movedEffect).toHaveFocus();
+
+  await user.keyboard("{Control>}{Enter}{/Control}");
+  expect(onSave).toHaveBeenCalledWith({
+    label: "Arrival",
+    effects: [{ type: "sfx", id: 41 }, { type: "playlist", id: 3 }],
+  });
+});
+
+test("Reopening a playlist track past the first page keeps it selected, and an unavailable saved track is not overwritten by Enter.", async () => {
+  const user = userEvent.setup();
+  const manyTracks = Array.from({ length: 60 }, (_, index) => ({
+    id: index + 100,
+    name: `Song ${index + 1}`,
+    position: index,
+  }));
+  server.use(
+    http.get("/api/audio/collections/playlist/3", () => json({ id: 3, name: "Tavern Night", items: manyTracks })),
+  );
+
+  const onSave = renderDialog({ label: "Late", effects: [{ type: "playlist", id: 3, trackIndex: 54 }] });
+  await user.click(await screen.findByRole("button", { name: /Edit effect 1.*Tavern Night/i }));
+  const track55 = await option(/Song 55.*Track 55/);
+  expect(track55).toHaveAttribute("aria-selected", "true");
+  expect(await option("Usual start")).toHaveAttribute("aria-selected", "false");
+  await user.click(track55);
+  await user.click(save());
+  expect(onSave).toHaveBeenCalledWith({ label: "Late", effects: [{ type: "playlist", id: 3, trackIndex: 54 }] });
+
+  // Unavailable saved track index: Enter must not silently replace it with Usual start.
+  const onSaveMissing = vi.fn<(action: NoteAction) => void>();
+  renderWithProviders(<ActionDialog isOpen initial={{ label: "Missing", effects: [{ type: "playlist", id: 3, trackIndex: 80 }] }} onSave={onSaveMissing} onClose={() => {}} />, {
+    user: testUser(),
+  });
+  await user.click(await screen.findByRole("button", { name: /Edit effect 1.*Tavern Night/i }));
+  expect(await screen.findByText("Track 81 is unavailable.")).toBeVisible();
+  expect(await option("Usual start")).toHaveAttribute("aria-selected", "false");
+  await user.keyboard("{Enter}");
+  expect(screen.getByRole("combobox", { name: "Search tracks" })).toBeVisible();
+  expect(onSaveMissing).not.toHaveBeenCalled();
+});
+
+test("Reopening a saved sound expands its ancestor folders even when files resolve before folders.", async () => {
+  const user = userEvent.setup();
+  let releaseFolders!: () => void;
+  const folderGate = new Promise<void>(resolve => {
+    releaseFolders = resolve;
+  });
+  server.use(
+    http.get("/api/audio/folders", async () => {
+      await folderGate;
+      return json([
+        { id: 1, name: "Doors", type: "sfx", parentId: null },
+        { id: 2, name: "Wooden", type: "sfx", parentId: 1 },
+      ]);
+    }),
+  );
+
+  renderDialog({ label: "Creak", effects: [{ type: "sfx", id: 41 }] });
+  await user.click(await screen.findByRole("button", { name: /Edit effect 1.*Door Creak/i }));
+  expect(await treeitem("Door Creak 0:04")).toBeVisible();
+
+  releaseFolders();
+  expect(await treeitem("Doors")).toHaveAttribute("aria-expanded", "true");
+  expect(await treeitem("Wooden")).toHaveAttribute("aria-expanded", "true");
+  expect(await treeitem("Door Creak 0:04")).toHaveAttribute("aria-level", "3");
+  expect(await treeitem("Door Creak 0:04")).toHaveAttribute("aria-selected", "true");
+});
 
 test("The picker only offers encounters from the selected campaign.", async () => {
   const user = userEvent.setup();

@@ -354,8 +354,8 @@ test("Make action link wraps the selected words with the sound picked by name an
   await user.click(button("Make action link"));
   await dialogReady();
   const dialog = await browseType(user, "Sound effect");
-  await user.click(await dialog.findByRole("option", { name: /Doors/ }));
-  await user.click(await dialog.findByRole("option", { name: "Door Creak" }));
+  await user.click(await dialog.findByRole("treeitem", { name: "Doors" }));
+  await user.click(await dialog.findByRole("treeitem", { name: "Door Creak" }));
   await user.clear(dialog.getByRole("textbox", { name: "Label" }));
   await user.click(dialog.getByRole("button", { name: "Save" }));
   expect(button("Make action link")).toBeDisabled();
