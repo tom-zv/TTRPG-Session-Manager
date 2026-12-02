@@ -3,12 +3,17 @@ import { userEvent, type UserEvent } from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { NoteDTO } from "shared/DTO/notes/types.js";
+import { liveHowls, loadAll } from "src/test/audio.js";
+import { resetFakeHowls } from "src/test/fakes/howler.js";
+import { ambienceModule, playlistModule } from "src/pages/SoundManager/services/AudioService/playback.js";
 import { installLayoutApis } from "src/test/fakes/matchMedia.js";
 import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testUser } from "src/test/render.js";
 import { NOTE_KEYS } from "../api/query/keys.js";
 import { NoteView } from "./NoteView.js";
+
+vi.mock("howler", async () => (await import("src/test/fakes/howler.js")).howlerModule);
 
 const path = "Session.md";
 
@@ -38,6 +43,7 @@ function vault(content: string) {
       state.file = { path, content: body, hash: `hash-${state.saves.length + 1}` };
       return json(state.file);
     }),
+    http.get("/api/audio/folders", () => json([{ id: 2, name: "Doors", type: "sfx", parentId: null }])),
     http.get("/api/audio/files", () => json([{ id: 41, name: "Door Creak", audioType: "sfx", folderId: 2 }])),
     http.get("/api/audio/collections/playlist", () => json([])),
   );
@@ -53,50 +59,16 @@ const renderView = () =>
     user: testUser(),
   });
 
-test("Two-column reading starts off and remembers the selected layout when the reader reopens.", async () => {
-  const user = userEvent.setup();
-  vault("## Inn\nA room.\n");
-  const view = renderView();
-  const toggle = await screen.findByRole("button", { name: "Toggle two-column reading", pressed: false });
-  const sheet = screen.getByText("A room.").closest("[data-columns]");
-  expect(sheet).toHaveAttribute("data-columns", "1");
-
-  await user.click(toggle);
-  expect(toggle).toHaveAttribute("aria-pressed", "true");
-  expect(sheet).toHaveAttribute("data-columns", "2");
-
-  view.unmount();
-  renderView();
-  expect(await screen.findByRole("button", { name: "Toggle two-column reading" })).toHaveAttribute("aria-pressed", "true");
-  expect(screen.getByText("A room.").closest("[data-columns]")).toHaveAttribute("data-columns", "2");
-});
-
-test("Editing hides the column toggle without losing the reader's selected layout.", async () => {
-  const user = userEvent.setup();
-  vault("## Inn\nA room.\n");
-  renderView();
-  const name = "Toggle two-column reading";
-  await user.click(await screen.findByRole("button", { name }));
-
-  const edit = await screen.findByRole("button", { name: "Edit" });
-  await user.click(edit);
-  expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
-  expect(screen.getByRole("textbox", { name: "Note text" }).closest("[data-columns]")).toBeNull();
-
-  await user.click(screen.getByRole("button", { name: "Back to note" }));
-  expect(screen.getByRole("button", { name })).toHaveAttribute("aria-pressed", "true");
-});
-
 /** Fills the open dialog with one sound effect and saves it. */
 async function saveSoundAction(user: UserEvent, label: string) {
-  // The dialog takes focus a frame after it opens (jsdom has no layout, so the dialog itself).
-  await waitFor(() => expect(screen.getByRole("dialog")).toHaveFocus());
   const dialog = within(screen.getByRole("dialog"));
+  const existing = dialog.queryByRole("button", { name: /Edit effect 1/ });
+  if (existing) await user.click(existing);
+  else await user.click(dialog.getByRole("option", { name: "Sound effect" }));
+  await user.click(await dialog.findByRole("option", { name: /Doors/ }));
+  await user.click(await dialog.findByRole("option", { name: "Door Creak" }));
   await user.clear(dialog.getByRole("textbox", { name: "Label" }));
   await user.type(dialog.getByRole("textbox", { name: "Label" }), label);
-  await user.selectOptions(dialog.getByRole("combobox", { name: "Effect type" }), "Sound");
-  await user.click(dialog.getByRole("combobox", { name: "Search sounds" }));
-  await user.click(await dialog.findByRole("option", { name: "Door Creak" }));
   await user.click(dialog.getByRole("button", { name: "Save" }));
 }
 
@@ -107,7 +79,8 @@ test("Adding an action under a heading saves the note with the marker after that
   const state = vault(content);
   renderView();
 
-  expect(await screen.findByRole("button", { name: "Add action at the top of the note" })).toBeVisible();
+  expect(await screen.findByRole("button", { name: "Add action under The Inn" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Add action at the top of the note" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Add action under Quoted" })).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Add action under The Inn" }));
   await saveSoundAction(user, "Creak");
@@ -146,10 +119,10 @@ test("Editing and deleting an action save the note without it or with the new te
 
   await user.click(screen.getByRole("button", { name: "Edit action the ttrpg-action:gate" }));
   expect(screen.getByRole("textbox", { name: "Label" })).toHaveValue("");
-  await user.click(screen.getByRole("button", { name: "Add effect" }));
-  const added = within(screen.getByRole("group", { name: "Effect 2" }));
-  await user.click(added.getByRole("combobox", { name: "Search sounds" }));
-  await user.click(await added.findByRole("option", { name: "Door Creak" }));
+  await user.click(screen.getByRole("button", { name: "Add another effect" }));
+  await user.click(screen.getByRole("option", { name: "Sound effect" }));
+  await user.click(await screen.findByRole("option", { name: /Doors/ }));
+  await user.click(await screen.findByRole("option", { name: "Door Creak" }));
   await user.click(screen.getByRole("button", { name: "Save" }));
   const relinked = edited.replace("%%ttrpg] :: sfx:7%%", "%%ttrpg] :: sfx:7; sfx:41%%");
   await waitFor(() => expect(state.saves).toHaveLength(2));
@@ -171,6 +144,53 @@ test("Editing and deleting an action save the note without it or with the new te
     { ifMatch: '"hash-3"', body: withoutBroken },
     { ifMatch: '"hash-4"', body: withoutBroken.replace("%%ttrpg Creak :: sfx:41%%\n", "") },
   ]);
+});
+
+test("A compound cue can change its playlist start, reopen with the edited track and play the saved effects.", async () => {
+  const user = userEvent.setup();
+  const content = "Start %%ttrpg Arrival :: playlist:3@0; ambience:5@7%% here.";
+  const state = vault(content);
+  server.use(
+    http.get("/api/audio/collections/playlist", () => json([{ id: 3, name: "Tavern" }])),
+    http.get("/api/audio/collections/ambience", () => json([{ id: 5, name: "Storm" }])),
+    http.get("/api/audio/collections/playlist/3", () => json({
+      id: 3, name: "Tavern", items: [
+        { id: 1, name: "Opening", position: 0, path: "audio/test/opening.mp3", audioType: "music" },
+        { id: 2, name: "Last Call", position: 1, path: "audio/test/last-call.mp3", audioType: "music" },
+      ],
+    })),
+    http.get("/api/audio/collections/ambience/5", () => json({
+      id: 5, name: "Storm", items: [{ id: 7, name: "Rain", path: "audio/test/rain.mp3", audioType: "ambience" }],
+    })),
+  );
+  renderView();
+  const edit = () => screen.findByRole("button", { name: "Edit action Arrival" });
+  try {
+    await user.click(await edit());
+    await user.click(await screen.findByRole("button", { name: /Edit effect 1.*Tavern/ }));
+    await user.click(await screen.findByRole("option", { name: /Last Call.*Track 2/ }));
+    expect(await screen.findByText("Rain")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(state.file.content).toBe(content.replace("playlist:3@0", "playlist:3@1")));
+
+    await waitFor(async () => expect(await edit()).toBeEnabled());
+    await user.click(await edit());
+    expect(await screen.findByText("Track 2 · Last Call")).toBeVisible();
+    expect(screen.getByText("Rain")).toBeVisible();
+    expect(liveHowls()).toHaveLength(0);
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+
+    await user.click(screen.getByRole("button", { name: "Arrival" }));
+    await waitFor(() => {
+      loadAll();
+      expect(liveHowls().filter(sound => sound.playing()).map(sound => sound.src[0]).sort())
+        .toEqual(["/audio/test/last-call.mp3", "/audio/test/rain.mp3"]);
+    });
+  } finally {
+    playlistModule.stopPlaylist();
+    ambienceModule.reset();
+    resetFakeHowls();
+  }
 });
 
 test("When the server says the note changed, the page says so, nothing is lost silently, and Reload shows the file's current text.", async () => {

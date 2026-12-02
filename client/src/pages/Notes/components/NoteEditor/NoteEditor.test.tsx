@@ -243,6 +243,10 @@ test("Navigating the address to another note with unsaved changes asks first, an
 /** The target catalogs of the real action dialog. */
 function catalogs() {
   server.use(
+    http.get("/api/audio/folders", () => json([{ id: 2, name: "Doors", type: "sfx", parentId: null }])),
+    http.get("/api/audio/collections/ambience", () => json([])),
+    http.get("/api/audio/macro", () => json([])),
+    http.get("/api/audio/collections/playlist/3", () => json({ id: 3, name: "Tavern Night", items: [] })),
     http.get("/api/audio/files", () => json([{ id: 41, name: "Door Creak", audioType: "sfx", folderId: 2 }])),
     http.get("/api/audio/collections/playlist", () =>
       json([{ id: 3, name: "Tavern Night" }, { id: 4, name: "Battle" }]),
@@ -250,8 +254,7 @@ function catalogs() {
   );
 }
 
-/** The dialog takes focus a frame after it opens; typing before that would lose the field. */
-const dialogReady = () => waitFor(() => expect(screen.getByRole("dialog")).toHaveFocus());
+const dialogReady = () => waitFor(() => expect(screen.getByRole("combobox", { name: "Search action targets" })).toHaveFocus());
 
 test("Back to another tab closes the editor dialog and keeps the draft and its original save hash.", async () => {
   const user = userEvent.setup();
@@ -293,13 +296,11 @@ test("Back to another tab closes the editor dialog and keeps the draft and its o
   expect(sent(state)).toEqual([{ ifMatch: '"hash-1"', body: bytes("Loaded. My draft.") }]);
 });
 
-/** Searches in the open dialog, picks the result and saves. */
-async function pickTarget(user: UserEvent, type: string, search: string, query: string, option: string) {
+/** Starts the shared picker at a type, with an empty search. */
+async function browseType(user: UserEvent, type: string) {
   const dialog = within(screen.getByRole("dialog"));
-  await user.selectOptions(dialog.getByRole("combobox", { name: "Effect type" }), type);
-  await user.type(dialog.getByRole("combobox", { name: search }), query);
-  await user.click(await dialog.findByRole("option", { name: option }));
-  await user.click(dialog.getByRole("button", { name: "Save" }));
+  await user.click(dialog.getByRole("option", { name: type }));
+  return dialog;
 }
 
 function select(field: HTMLTextAreaElement, start: number, end = start) {
@@ -318,8 +319,13 @@ test("Insert action puts the playlist picked by name in a block marker at a line
   const insert = async (label: string) => {
     await user.click(button("Insert action"));
     await dialogReady();
-    await user.type(screen.getByRole("textbox", { name: "Label" }), label);
-    await pickTarget(user, "Playlist", "Search playlists", "tav", "Tavern Night");
+    const dialog = await browseType(user, "Playlist");
+    await user.click(await dialog.findByRole("option", { name: "Tavern Night" }));
+    await user.click(dialog.getByRole("option", { name: "Usual start" }));
+    const labelField = dialog.getByRole("textbox", { name: "Label" });
+    await user.clear(labelField);
+    await user.type(labelField, label);
+    await user.click(dialog.getByRole("button", { name: "Save" }));
   };
 
   select(text, text.value.indexOf("The room"));
@@ -347,7 +353,11 @@ test("Make action link wraps the selected words with the sound picked by name an
   select(text, start, start + "old door".length);
   await user.click(button("Make action link"));
   await dialogReady();
-  await pickTarget(user, "Sound", "Search sounds", "creak", "Door Creak");
+  const dialog = await browseType(user, "Sound effect");
+  await user.click(await dialog.findByRole("option", { name: /Doors/ }));
+  await user.click(await dialog.findByRole("option", { name: "Door Creak" }));
+  await user.clear(dialog.getByRole("textbox", { name: "Label" }));
+  await user.click(dialog.getByRole("button", { name: "Save" }));
   expect(button("Make action link")).toBeDisabled();
   await user.click(button("Save and view"));
 
@@ -355,6 +365,73 @@ test("Make action link wraps the selected words with the sound picked by name an
   expect(sent(state)[0].body).toEqual(bytes(
     "Intro.\r\nHear the %%ttrpg[%%old door%%ttrpg] :: sfx:41%% open.\r\n",
   ));
+});
+
+test("Typing %% and a filename in prose opens the picker and inserts only the marker, with the caret after it.", async () => {
+  const user = userEvent.setup();
+  const content = "\uFEFF---\r\nname: Inn\n---\r\nHear the hinge swing.\n%%a comment%%\r\n%%ttrpg Bell :: sfx:7%%\r\n";
+  const state = vault(content);
+  catalogs();
+  const { text } = await openEditor(user);
+  const start = text.value.indexOf(" swing");
+  select(text, start);
+  await user.keyboard("%%Door Creak");
+
+  const field = screen.getByRole("combobox", { name: "Search action targets" });
+  expect(field).toHaveValue("Door Creak");
+  expect(await screen.findByRole("option", { name: /Door Creak.*Doors/ })).toBeVisible();
+  await user.keyboard("{Enter}{Enter}");
+
+  const marker = "%%ttrpg Door Creak :: sfx:41%%";
+  await waitFor(() => expect(text).toHaveFocus());
+  expect([text.selectionStart, text.selectionEnd]).toEqual([start + marker.length, start + marker.length]);
+  await user.keyboard("{Control>}s{/Control}");
+  await waitFor(() => expect(state.saves).toHaveLength(1));
+  expect(sent(state)[0].body).toEqual(bytes(content.replace(" swing", marker + " swing")));
+});
+
+test("Escape returns to the literal %% so an Obsidian comment can be finished in place.", async () => {
+  const user = userEvent.setup();
+  const state = vault("Before after.");
+  catalogs();
+  const { text } = await openEditor(user);
+  const start = text.value.indexOf(" after");
+  select(text, start);
+  await user.keyboard("%%");
+  await dialogReady();
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(text).toHaveFocus());
+  expect(text).toHaveValue("Before%% after.");
+  expect([text.selectionStart, text.selectionEnd]).toEqual([start + 2, start + 2]);
+  await user.keyboard("comment%%");
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  await user.click(button("Save and view"));
+  await waitFor(() => expect(state.saves).toHaveLength(1));
+  expect(sent(state)[0].body).toEqual(bytes("Before%%comment%% after."));
+});
+
+test("Typing %% in frontmatter, code, comments and existing actions stays literal.", async () => {
+  const user = userEvent.setup();
+  const content = [
+    "---", "tag: metadata", "---",
+    "Inline `example`.",
+    "```md", "fenced", "```",
+    "%%private text%%",
+    "%%ttrpg Door Bell :: sfx:41%%",
+    "%%ttrpg[%%wrapped phrase%%ttrpg] :: sfx:7%%",
+  ].join("\n");
+  vault(content);
+  const { text } = await openEditor(user);
+
+  for (const word of ["metadata", "example", "fenced", "private", "Bell", "phrase"]) {
+    const before = text.value;
+    const position = before.indexOf(word) + 1;
+    select(text, position);
+    await user.keyboard("%%");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(text.value).toBe(before.slice(0, position) + "%%" + before.slice(position));
+    await user.keyboard("{Backspace}{Backspace}");
+  }
 });
 
 test("A note with Windows line endings is saved with them unchanged when only one word was edited.", async () => {

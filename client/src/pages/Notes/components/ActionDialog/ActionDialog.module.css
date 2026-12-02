@@ -1,15 +1,24 @@
 .dialog {
-  width: min(34rem, calc(100vw - 32px));
+  width: min(34rem, calc(100vw - 24px));
 }
 
-.form {
+.dialog.anchored {
+  position: fixed;
+}
+
+:global(.dialog-overlay):has(> .anchored) {
+  background: transparent;
+}
+
+.form,
+.browser,
+.mix {
   display: grid;
-  gap: var(--spacing-md);
+  gap: var(--spacing-sm);
+  min-width: 0;
 }
 
-.field,
-.type,
-.picker {
+.field {
   display: grid;
   gap: var(--spacing-xs);
   min-width: 0;
@@ -17,47 +26,141 @@
   font-weight: var(--fw-semibold);
 }
 
-.effect {
-  display: grid;
-  gap: var(--spacing-sm);
-  min-width: 0;
-  margin: 0;
-  padding: var(--spacing-sm);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-md);
+.scope,
+.choices,
+.buttons {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  flex-wrap: wrap;
 }
 
-.effect legend {
-  padding: 0 var(--spacing-xs);
+.scope {
   font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+  overflow-wrap: anywhere;
+}
+
+.cancelEffect {
+  margin-inline-start: auto;
+}
+
+.search {
+  width: 100%;
+}
+
+.results,
+.effects {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.results {
+  max-height: min(16rem, 36vh);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.result {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs) var(--spacing-sm);
+  padding: var(--spacing-xs) var(--spacing-sm);
+  min-height: var(--control-h);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  font-size: var(--fs-sm);
+}
+
+.result:is(:hover, [aria-selected="true"]) {
+  background: var(--selected-bg);
+}
+
+.result svg {
+  flex: none;
+  margin-inline-start: auto;
   color: var(--text-secondary);
 }
 
-.effectHeader {
-  display: flex;
-  align-items: flex-end;
-  gap: var(--spacing-xs);
+.detail,
+.status {
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-regular);
 }
 
-.type {
-  flex: 1;
+.result .detail {
+  margin-inline-start: auto;
+  text-align: end;
+  max-width: 55%;
 }
 
-/* In the flow, not floating: an anchored list is clipped by the dialog's scroll area, so it takes
-   room under its field instead. */
-.picker ul[role="listbox"] {
-  position: static;
+.result .detail + svg {
+  margin-inline-start: 0;
 }
 
 .status {
   margin: 0;
-  color: var(--text-secondary);
-  font-size: var(--fs-sm);
-  font-weight: 400;
 }
 
-.status:empty {
-  display: none;
+.mixTracks {
+  display: grid;
+  gap: var(--spacing-xs);
+  max-height: min(16rem, 36vh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  margin: 0;
+  padding: var(--spacing-sm);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  font-size: var(--fs-sm);
+}
+
+.checkbox {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+}
+
+.effects {
+  display: grid;
+  gap: var(--spacing-xs);
+}
+
+.effect {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+}
+
+.effectTarget {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: var(--spacing-xs);
+  border-radius: var(--radius-md);
+  padding: var(--spacing-sm);
+  text-align: start;
+  overflow-wrap: anywhere;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+
+.effectTarget:hover {
+  background: var(--bg-hover);
+}
+
+.effectControls {
+  display: flex;
+  margin-inline-end: var(--spacing-xs);
+}
+
+.buttons {
+  justify-content: flex-end;
 }
 
 .errors {

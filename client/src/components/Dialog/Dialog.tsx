@@ -17,9 +17,10 @@ export interface DialogProps {
   /** if true, use the side-panel cutout style; otherwise full-screen overlay */
   sidePanel?: boolean;
   contentRef?: React.RefObject<HTMLDivElement | null>;
-  initialFocusRef?: React.RefObject<HTMLElement>;
-  returnFocusRef?: React.RefObject<HTMLElement>;
+  initialFocusRef?: React.RefObject<HTMLElement | null>;
+  returnFocusRef?: React.RefObject<HTMLElement | null>;
   className?: string;
+  style?: React.CSSProperties;
   noOverlay?: boolean;
 }
 
@@ -34,6 +35,7 @@ const Dialog: React.FC<DialogProps> = ({
   initialFocusRef,
   returnFocusRef,
   className = "",
+  style,
   noOverlay = false,
 }) => {
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -213,6 +215,7 @@ const Dialog: React.FC<DialogProps> = ({
       <div
         className={`dialog-container standalone ${className}`.trim()}
         ref={dialogRef}
+        style={style}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
@@ -244,6 +247,7 @@ const Dialog: React.FC<DialogProps> = ({
         <div
           className={`dialog-container ${className}`.trim()}
           ref={dialogRef}
+          style={style}
           role="dialog"
           aria-modal="true"
           aria-labelledby={titleId}

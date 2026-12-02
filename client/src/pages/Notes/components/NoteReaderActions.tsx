@@ -1,0 +1,113 @@
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { FiMoreHorizontal } from "react-icons/fi";
+import { Button } from "src/components/Button/Button.js";
+import { Popover } from "src/components/Popover/Popover.js";
+import styles from "./Notes.module.css";
+
+const COMPACT_HEADER_WIDTH = 420;
+
+export interface NoteReaderAction {
+  label: string;
+  ariaLabel?: string;
+  icon: ReactNode;
+  onClick: () => void;
+  title?: string;
+  pressed?: boolean;
+  disabled?: boolean;
+  className?: string;
+}
+
+export function NoteReaderActions({ actions, isActive }: {
+  actions: NoteReaderAction[];
+  isActive: boolean;
+}) {
+  const actionsRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const optionsRef = useRef<HTMLDivElement>(null);
+  const menuId = useId();
+  const [compact, setCompact] = useState(false);
+  const [open, setOpen] = useState(false);
+
+  useLayoutEffect(() => {
+    const header = actionsRef.current?.parentElement;
+    if (!header) return;
+    const measure = () => {
+      const { width } = header.getBoundingClientRect();
+      if (width > 0) setCompact(width <= COMPACT_HEADER_WIDTH);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(header);
+    return () => observer.disconnect();
+  }, []);
+
+  if (open && (!compact || !isActive)) setOpen(false);
+
+  useLayoutEffect(() => {
+    const options = optionsRef.current;
+    if (open && options) {
+      (options.querySelector<HTMLButtonElement>("button:not(:disabled)") ?? options).focus();
+    }
+  }, [open]);
+
+  const buttons = actions.map(action => {
+    const iconOnly = !compact && action.pressed !== undefined;
+    return (
+      <Button
+        key={action.label}
+        variant="ghost"
+        size="sm"
+        iconOnly={iconOnly}
+        aria-label={action.ariaLabel ?? action.label}
+        icon={action.icon}
+        title={action.title ?? action.label}
+        aria-pressed={action.pressed}
+        disabled={action.disabled}
+        className={[styles.readerAction, action.className].filter(Boolean).join(" ")}
+        onClick={() => {
+          if (compact) {
+            setOpen(false);
+            triggerRef.current?.focus();
+          }
+          action.onClick();
+        }}
+      >
+        {action.label}
+      </Button>
+    );
+  });
+
+  return (
+    <div className={styles.readerHeaderActions} ref={actionsRef}>
+      {compact ? (
+        <>
+          <Button
+            ref={triggerRef}
+            variant="ghost"
+            size="sm"
+            iconOnly
+            icon={<FiMoreHorizontal aria-hidden="true" />}
+            aria-label="Note actions"
+            aria-haspopup="dialog"
+            aria-expanded={open}
+            aria-controls={open ? menuId : undefined}
+            title="Note actions"
+            onClick={() => setOpen(value => !value)}
+          />
+          {open && isActive && (
+            <Popover
+              id={menuId}
+              label="Note actions"
+              anchorRef={triggerRef}
+              className={styles.readerActionsPopover}
+              onClose={() => setOpen(false)}
+            >
+              <div ref={optionsRef} className={styles.readerActionsOptions} tabIndex={-1}>{buttons}</div>
+            </Popover>
+          )}
+        </>
+      ) : buttons}
+    </div>
+  );
+}

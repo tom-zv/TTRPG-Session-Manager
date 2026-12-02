@@ -3,17 +3,15 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState, type SetStateA
 import {
   FiAlertTriangle,
   FiBookOpen,
-  FiChevronRight,
   FiClock,
-  FiColumns,
   FiCompass,
   FiEdit3,
   FiFileText,
   FiList,
-  FiPlus,
   FiSidebar,
   FiZap,
 } from "react-icons/fi";
+import { LuNewspaper } from "react-icons/lu";
 import { useLocation } from "react-router-dom";
 import { formatActionMarker, formatLinkCloseMarker } from "shared/domain/notes/actionMarker.js";
 import { listHeadings, scanActions, type FoundAction, type MarkerProblem } from "shared/domain/notes/actionScanner.js";
@@ -28,8 +26,9 @@ import { useNoteEdits, type EditStatus } from "../hooks/useNoteEdits.js";
 import { startNoteEdit, type ActionEditFailure, type NoteEditSession, type NoteTabSessionControl } from "../services/noteTabSession.js";
 import { ActionDialog } from "./ActionDialog/ActionDialog.js";
 import { NoteEditor } from "./NoteEditor/NoteEditor.js";
+import { NoteReaderActions, type NoteReaderAction } from "./NoteReaderActions.js";
 import styles from "./Notes.module.css";
-import { getTopActionOffset, NoteMarkdown } from "./NoteMarkdown/NoteMarkdown.js";
+import { NoteMarkdown } from "./NoteMarkdown/NoteMarkdown.js";
 
 interface NoteViewProps {
   path: string | null;
@@ -39,6 +38,8 @@ interface NoteViewProps {
   onSelectNote?: (path: string) => void;
   sidebarCollapsed?: boolean;
   onToggleSidebar?: () => void;
+  twoColumns?: boolean;
+  onToggleColumns?: () => void;
   /** Whether this tab is visible in its pane. */
   isVisible?: boolean;
   /** Told when the editor starts or stops holding changes that are not saved. */
@@ -71,9 +72,6 @@ function cleanHeadingLabel(raw: string): string {
 
 const noteTitleOf = (notePath: string) => notePath.split("/").at(-1)?.replace(/\.md$/, "") ?? notePath;
 const noteFolderOf = (notePath: string) => (notePath.includes("/") ? notePath.slice(0, notePath.lastIndexOf("/")) : "");
-const READER_COLUMNS_KEY = "ttrpg:notes:readerColumns";
-// Keep this in sync with the note-reader container queries.
-const READER_COLUMNS_MIN_REM = 58;
 
 export function NoteView({
   path,
@@ -83,6 +81,8 @@ export function NoteView({
   onSelectNote,
   sidebarCollapsed = false,
   onToggleSidebar,
+  twoColumns = false,
+  onToggleColumns,
   isVisible = true,
   onUnsavedChange,
   tabSession,
@@ -99,38 +99,6 @@ export function NoteView({
   const [localOutlineOpen, setLocalOutlineOpen] = useState(true);
   const outlineOpen = tabSession?.state.outlineOpen ?? localOutlineOpen;
   const toggleOutline = tabSession?.toggleOutline ?? (() => setLocalOutlineOpen(open => !open));
-  const [twoColumns, setTwoColumns] = useState(() => {
-    try {
-      return localStorage.getItem(READER_COLUMNS_KEY) === "2";
-    } catch {
-      return false;
-    }
-  });
-  const [readerIsWide, setReaderIsWide] = useState(true);
-  const observeBody = useCallback((body: HTMLDivElement | null) => {
-    bodyRef.current = body;
-    if (!body || typeof ResizeObserver === "undefined") return;
-    // The header is outside the query container. Measure the same content box for its toggle.
-    const observer = new ResizeObserver(([entry]) => {
-      const rem = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
-      setReaderIsWide(entry.contentRect.width >= READER_COLUMNS_MIN_REM * rem);
-    });
-    observer.observe(body);
-    return () => {
-      observer.disconnect();
-      bodyRef.current = null;
-    };
-  }, []);
-
-  const toggleColumns = () => {
-    const next = !twoColumns;
-    setTwoColumns(next);
-    try {
-      localStorage.setItem(READER_COLUMNS_KEY, next ? "2" : "1");
-    } catch {
-      // The toggle still works for this reader when storage is unavailable.
-    }
-  };
   // A draft with changes keeps its own text: activating the page or Refresh does not read the note.
   const note = useNote(path, { enabled: isActive && !unsaved });
   const queryClient = useQueryClient();
@@ -147,6 +115,11 @@ export function NoteView({
       ? (typeof update === "function" ? update(current) : update)
       : current);
   }, [editId, updateEdit]);
+  const openEditor = () => {
+    if (!note.data) return;
+    titleRef.current?.focus();
+    updateEdit(startNoteEdit(note.data));
+  };
   const closeEditor = () => {
     updateEdit(current => current?.id === editId ? null : current);
     if (bodyRef.current?.contains(document.activeElement)) titleRef.current?.focus();
@@ -224,19 +197,79 @@ export function NoteView({
   );
 
   const isReading = !currentEdit && Boolean(note.data) && !note.isError;
-  const showColumnsToggle = isReading && readerIsWide;
+  const showEdit = editable && !currentEdit;
+  const showColumnsToggle = isReading && onToggleColumns !== undefined;
   const showOutlineToggle = isReading && noteMeta.headings.length >= 2;
   const showOutline = showOutlineToggle && outlineOpen;
+  const readerActions: NoteReaderAction[] = [
+    ...(showEdit ? [{
+      label: "Edit",
+      icon: <FiEdit3 aria-hidden="true" />,
+      disabled: !note.data || note.isError || edits.pending,
+      onClick: openEditor,
+    }] : []),
+    ...(showColumnsToggle ? [{
+      label: "Columns",
+      ariaLabel: "Toggle two-column reading",
+      icon: <LuNewspaper aria-hidden="true" />,
+      title: "Use two columns when the pane is wide enough",
+      pressed: twoColumns,
+      onClick: onToggleColumns,
+    }] : []),
+    ...(showOutlineToggle ? [{
+      label: "Outline",
+      ariaLabel: outlineOpen ? "Hide note outline" : "Show note outline",
+      icon: <FiList aria-hidden="true" />,
+      title: outlineOpen ? "Hide outline panel" : "Show outline panel",
+      pressed: outlineOpen,
+      onClick: toggleOutline,
+      className: styles.outlineToggle,
+    }] : []),
+  ];
 
   const scrollToHeading = (line: number) => {
     const target = bodyRef.current?.querySelector<HTMLElement>(`[data-heading-line="${line}"]`);
     target?.scrollIntoView?.({ behavior: "smooth", block: "start" });
   };
 
-  const breadcrumbs = path && path.includes("/") ? path.slice(0, path.lastIndexOf("/")).split("/") : [];
+  const documentFolder = path === null ? "" : noteFolderOf(path).replaceAll("/", " › ");
+  const documentFilename = path === null ? "" : noteTitleOf(path);
+  const documentName = documentFolder ? `${documentFolder} › ${documentFilename}` : documentFilename;
 
   return (
     <section className={styles.reader} aria-label="Selected note">
+      <header className={styles.readerHeader} data-blank={(path === null && !sidebarCollapsed) || undefined}>
+        <div className={styles.readerHeaderLead}>
+          {onToggleSidebar && (
+            <Button
+              variant="ghost"
+              size="sm"
+              iconOnly
+              icon={<FiSidebar aria-hidden="true" />}
+              aria-label={sidebarCollapsed ? "Show vault explorer" : "Hide vault explorer"}
+              aria-pressed={sidebarCollapsed}
+              title={sidebarCollapsed ? "Show vault explorer" : "Hide vault explorer"}
+              onClick={onToggleSidebar}
+            />
+          )}
+          {path !== null && (
+            <h2 className={styles.documentName} tabIndex={-1} ref={titleRef} aria-label={documentName} title={documentName}>
+              {documentFolder && <span className={styles.documentFolder}>{documentFolder} ›</span>}
+              <span className={styles.documentFilename}>{documentFilename}</span>
+            </h2>
+          )}
+          {!currentEdit && noteMeta.actionCount > 0 && (
+            <Badge appearance="outline" className={styles.cueBadge}>
+              <FiZap aria-hidden="true" />
+              {noteMeta.actionCount} {noteMeta.actionCount === 1 ? "cue" : "cues"}
+            </Badge>
+          )}
+        </div>
+        {(showEdit || showColumnsToggle || showOutlineToggle) && path !== null && (
+          <NoteReaderActions actions={readerActions} isActive={isActive} />
+        )}
+      </header>
+
       {failure && (
         <div role="alert" className={styles.failureBanner}>
           <FiAlertTriangle className={styles.failureIcon} aria-hidden="true" />
@@ -269,119 +302,9 @@ export function NoteView({
         </div>
       )}
 
-      {path !== null && (
-        <header className={styles.readerHeader}>
-          <div className={styles.readerHeaderLead}>
-            {onToggleSidebar && (
-              <Button
-                variant="ghost"
-                size="sm"
-                iconOnly
-                icon={<FiSidebar aria-hidden="true" />}
-                aria-label={sidebarCollapsed ? "Show vault explorer" : "Hide vault explorer"}
-                aria-pressed={sidebarCollapsed}
-                title={sidebarCollapsed ? "Show vault explorer" : "Hide vault explorer"}
-                onClick={onToggleSidebar}
-              />
-            )}
-            <div className={styles.documentName}>
-              {breadcrumbs.length > 0 && (
-                <div className={styles.breadcrumbs} aria-label="Note folder">
-                  {breadcrumbs.map((segment, index) => (
-                    <span key={`${segment}-${index}`} className={styles.breadcrumbSegment}>
-                      {index > 0 && <FiChevronRight className={styles.breadcrumbSep} aria-hidden="true" />}
-                      <span>{segment}</span>
-                    </span>
-                  ))}
-                </div>
-              )}
-              <div className={styles.titleRow}>
-                <h2 tabIndex={-1} ref={titleRef}>{noteTitleOf(path)}</h2>
-                {!currentEdit && noteMeta.actionCount > 0 && (
-                  <Badge tone="accent" appearance="soft" className={styles.cueBadge}>
-                    <FiZap aria-hidden="true" />
-                    {noteMeta.actionCount} {noteMeta.actionCount === 1 ? "cue" : "cues"}
-                  </Badge>
-                )}
-              </div>
-            </div>
-          </div>
-
-          <div className={styles.readerHeaderActions}>
-            {editable && !currentEdit && (
-              <>
-                <Button
-                  size="sm"
-                  icon={<FiPlus aria-hidden="true" />}
-                  aria-label="Add action at the top of the note"
-                  disabled={!note.data || note.isError || edits.pending}
-                  onClick={() => note.data && open({ offset: getTopActionOffset(note.data.content) })}
-                >
-                  Add action
-                </Button>
-                <Button
-                  variant="primary"
-                  size="sm"
-                  icon={<FiEdit3 aria-hidden="true" />}
-                  disabled={!note.data || note.isError || edits.pending}
-                  onClick={() => note.data && updateEdit(startNoteEdit(note.data))}
-                >
-                  Edit
-                </Button>
-              </>
-            )}
-            {editable && (showColumnsToggle || showOutlineToggle) && (
-              <span className={styles.headerDivider} aria-hidden="true" />
-            )}
-            {showColumnsToggle && (
-              <button
-                type="button"
-                className={styles.readerToggle}
-                data-active={twoColumns}
-                aria-label="Toggle two-column reading"
-                aria-pressed={twoColumns}
-                onClick={toggleColumns}
-              >
-                <FiColumns aria-hidden="true" />
-                <span>Columns</span>
-              </button>
-            )}
-            {showOutlineToggle && (
-              <button
-                type="button"
-                className={`${styles.readerToggle} ${styles.outlineToggle}`}
-                data-active={outlineOpen}
-                aria-label={outlineOpen ? "Hide note outline" : "Show note outline"}
-                aria-pressed={outlineOpen}
-                title={outlineOpen ? "Hide outline panel" : "Show outline panel"}
-                onClick={toggleOutline}
-              >
-                <FiList aria-hidden="true" />
-                <span>Outline</span>
-              </button>
-            )}
-          </div>
-        </header>
-      )}
-
-      {path === null && onToggleSidebar && sidebarCollapsed && (
-        <header className={styles.readerHeader}>
-          <div className={styles.readerHeaderLead}>
-            <Button
-              variant="ghost"
-              size="sm"
-              icon={<FiSidebar aria-hidden="true" />}
-              onClick={onToggleSidebar}
-            >
-              Show vault
-            </Button>
-          </div>
-        </header>
-      )}
-
       <div className={styles.readerStage}>
         <div
-          ref={observeBody}
+          ref={bodyRef}
           className={styles.documentBody}
           key={path}
           data-editing={Boolean(currentEdit)}
@@ -487,7 +410,6 @@ export function NoteView({
                 content={note.data.content}
                 notePaths={notePaths}
                 assetPaths={assetPaths}
-                hideTopAdd
                 editable={editable}
                 editsDisabled={edits.pending}
                 onAddAction={offset => open({ offset })}

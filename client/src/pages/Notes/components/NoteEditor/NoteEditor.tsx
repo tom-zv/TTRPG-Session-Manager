@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type KeyboardEvent, type SetStateAction } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type Dispatch, type KeyboardEvent, type SetStateAction } from "react";
 import {
   FiAlertTriangle,
   FiArrowLeft,
@@ -18,6 +18,7 @@ import { isNoteChangedError, useReloadNote, useSaveNote } from "../../api/query/
 import { applyTextareaEdit, sourceOffset, textareaValue, useStoredNoteDraft, type DraftState } from "../../hooks/useNoteDraft.js";
 import type { NoteEditSession } from "../../services/noteTabSession.js";
 import { ActionDialog } from "../ActionDialog/ActionDialog.js";
+import { actionTrigger, caretAnchor } from "./actionTrigger.js";
 import styles from "./NoteEditor.module.css";
 
 interface NoteEditorProps {
@@ -34,6 +35,7 @@ interface Insertion {
   start: number;
   end: number;
   asLink: boolean;
+  anchor?: ReturnType<typeof caretAnchor>;
 }
 
 /** A block marker when only whitespace precedes the cursor on its line, otherwise an inline one. */
@@ -69,6 +71,14 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
   /** The text area's value when text was last selected in it; null with only a cursor. */
   const [selectionIn, setSelectionIn] = useState<string | null>(null);
   const [insertion, setInsertion] = useState<Insertion | null>(null);
+  const pendingCaret = useRef<number | null>(null);
+
+  useLayoutEffect(() => {
+    const field = textarea.current;
+    if (pendingCaret.current === null || !field) return;
+    field.setSelectionRange(pendingCaret.current, pendingCaret.current);
+    pendingCaret.current = null;
+  }, [draft]);
 
   // The dialog is rendered in a portal and must close when the editor is hidden.
   if (insertion && !isActive) setInsertion(null);
@@ -160,9 +170,34 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
       updateStatus({ error: "The note changed while the dialog was open. Nothing was inserted." });
       return;
     }
-    const result = asLink ? wrapAsLink(draft, start, end, action) : insertAtCursor(draft, start, action);
-    if (result.ok) setDraft(result.value);
-    else updateStatus({ error: result.error });
+    const result = insertion.anchor
+      ? insertInlineAction(source.slice(0, start) + source.slice(end), start, action)
+      : asLink
+        ? wrapAsLink(draft, start, end, action)
+        : insertAtCursor(draft, start, action);
+    if (!result.ok) {
+      updateStatus({ error: result.error });
+      return;
+    }
+    if (insertion.anchor) {
+      const tailLength = source.length - end;
+      pendingCaret.current = textareaValue(result.value.slice(0, result.value.length - tailLength)).length;
+    }
+    setDraft(result.value);
+  };
+
+  const changeText = (event: ChangeEvent<HTMLTextAreaElement>) => {
+    const field = event.currentTarget;
+    const next = applyTextareaEdit(draft, field.value, eol);
+    setDraft(next);
+    const input = event.nativeEvent as InputEvent;
+    const caret = field.selectionStart;
+    if (input.inputType !== "insertText" || input.isComposing || input.data !== "%" || caret !== field.selectionEnd
+      || field.value.slice(0, caret - 1) + field.value.slice(caret) !== displayedText) return;
+    const range = actionTrigger(next, caret);
+    if (!range) return;
+    updateStatus({ error: null });
+    setInsertion({ source: next, ...range, asLink: false, anchor: caretAnchor(field, caret) });
   };
 
   const handleKeyDown = (event: KeyboardEvent) => {
@@ -307,7 +342,7 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
             spellCheck={false}
             readOnly={disabled}
             value={displayedText}
-            onChange={event => setDraft(applyTextareaEdit(draft, event.target.value, eol))}
+            onChange={changeText}
             onScroll={event => {
               if (isActive) position.rememberScroll(event.currentTarget);
             }}
@@ -326,6 +361,8 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
       <ActionDialog
         isOpen={insertion !== null}
         labelOptional={insertion?.asLink}
+        anchor={insertion?.anchor}
+        returnFocusRef={insertion?.anchor ? textarea : undefined}
         onSave={insert}
         onClose={() => setInsertion(null)}
       />

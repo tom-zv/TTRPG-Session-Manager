@@ -98,7 +98,7 @@ describe("opening notes", () => {
 });
 
 describe("blank tabs", () => {
-  test("Open blank adds a welcome tab, and opening blank again activates it and its pane.", () => {
+  test("Each new tab creates a separate welcome tab and activates it in its pane.", () => {
     let state = twoPanes();
     const [first, second] = state.panes;
     state = expectValid(openBlankTab(state, first!.id));
@@ -110,20 +110,22 @@ describe("blank tabs", () => {
     state = activatePane(state, second!.id);
     state = expectValid(openBlankTab(state, first!.id));
     expect(state.activePaneId).toBe(first!.id);
-    expect(state.panes[0]!.activeTabId).toBe(blank);
-    expect(paths(state)).toEqual(["A.md", "B.md", null]);
+    const secondBlank = state.panes[0]!.tabs.at(-1)!;
+    expect(state.panes[0]!.activeTabId).toBe(secondBlank.id);
+    expect(secondBlank.id).not.toBe(blank);
+    expect(paths(state)).toEqual(["A.md", "B.md", null, null]);
   });
 
-  test("A plain open fills the blank tab, whereas opening in a new tab leaves it blank.", () => {
-    const initial = openBlankTab(createInitialWorkspace("A.md"), "pane-1");
-    const blank = tabId(initial, 0, null);
+  test("A plain open fills only the selected blank tab, while a new-tab open leaves both blank.", () => {
+    const initial = openBlankTab(openBlankTab(createInitialWorkspace("A.md"), "pane-1"), "pane-1");
+    const blank = initial.panes[0]!.activeTabId;
     const filled = expectValid(openNoteInPane(initial, "pane-1", "B.md", "replace-active"));
-    expect(paths(filled)).toEqual(["A.md", "B.md"]);
+    expect(paths(filled)).toEqual(["A.md", null, "B.md"]);
     expect(tabId(filled, 0, "B.md")).toBe(blank);
     expect(getActiveNotePath(filled)).toBe("B.md");
 
     const appended = expectValid(openNoteInPane(initial, "pane-1", "B.md", "new-tab"));
-    expect(paths(appended)).toEqual(["A.md", null, "B.md"]);
+    expect(paths(appended)).toEqual(["A.md", null, null, "B.md"]);
     expect(getActiveNotePath(appended)).toBe("B.md");
   });
 

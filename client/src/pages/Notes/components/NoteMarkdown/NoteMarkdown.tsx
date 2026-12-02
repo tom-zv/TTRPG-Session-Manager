@@ -17,7 +17,6 @@ import rehypeSanitize from "rehype-sanitize";
 import remarkGfm from "remark-gfm";
 import {
   listHeadings,
-  scanObsidianSpans,
   type FoundAction,
   type MarkerProblem,
 } from "shared/domain/notes/actionScanner.js";
@@ -37,8 +36,6 @@ interface NoteMarkdownProps {
   assetPaths: string[];
   /** Shows the controls that add, edit and delete actions. */
   editable?: boolean;
-  /** The surrounding document header already offers insertion at the top. */
-  hideTopAdd?: boolean;
   /** A change is being saved. */
   editsDisabled?: boolean;
   /** `offset` is a line start in `content`, as is every target's range. */
@@ -88,12 +85,6 @@ const MarkedAction: FC<MarkedActionProps> = ({ action, children }) => {
     </ActionControl>
   );
 };
-
-/** Where an action added at the top goes: after the frontmatter, which must stay first. */
-export function getTopActionOffset(content: string): number {
-  const first = scanObsidianSpans(content)[0];
-  return first?.kind === "frontmatter" ? first.end : Number(content.startsWith("\uFEFF"));
-}
 
 const ACTION_SCHEME = "ttrpg-action:";
 const NOTE_PREFIX = "/notes?note=";
@@ -184,7 +175,7 @@ function headingText(node: HastChild): string {
   return node.children.map(headingText).join("");
 }
 
-export const NoteMarkdown: FC<NoteMarkdownProps> = ({ path, content, notePaths, assetPaths, hideTopAdd, ...editing }) => {
+export const NoteMarkdown: FC<NoteMarkdownProps> = ({ path, content, notePaths, assetPaths, ...editing }) => {
   const { markdown, actions, actionLinkOffsets } = useMemo(
     () =>
       prepareObsidianMarkdown(content, {
@@ -266,7 +257,6 @@ export const NoteMarkdown: FC<NoteMarkdownProps> = ({ path, content, notePaths, 
   return (
     <EditingContext.Provider value={editing}>
       <div className={styles.markdown}>
-        {!hideTopAdd && <AddActionButton offset={getTopActionOffset(content)} name="Add action at the top of the note" />}
         <ReactMarkdown
           remarkPlugins={[remarkGfm]}
           rehypePlugins={[rehypeRaw, [rehypeSanitize, noteHtmlSchema], rehypeNormalizeNoteHtml]}
