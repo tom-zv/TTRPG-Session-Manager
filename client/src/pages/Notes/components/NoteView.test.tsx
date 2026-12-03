@@ -11,7 +11,7 @@ import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testUser } from "src/test/render.js";
 import { NOTE_KEYS } from "../api/query/keys.js";
-import { NoteView } from "./NoteView.js";
+import { NoteView, type NoteIntent } from "./NoteView.js";
 
 vi.mock("howler", async () => (await import("src/test/fakes/howler.js")).howlerModule);
 
@@ -313,4 +313,101 @@ test("Delete asks for confirmation first.", async () => {
   await user.click(remove);
   await waitFor(() => expect(state.saves).toHaveLength(1));
   expect(state.saves[0].body).toBe("");
+});
+
+const revealSource = [
+  "---",                          // 1  frontmatter is not rendered
+  "title: Session",               // 2
+  "---",                          // 3
+  "Before any heading.",          // 4
+  "",                             // 5
+  "## Notes",                     // 6
+  "",                             // 7
+  "First notes.",                 // 8
+  "",                             // 9
+  "> [!tip] Referee aside",       // 10
+  "> Keep it moving.",            // 11
+  "",                             // 12
+  "## Notes",                     // 13 a second heading with the same text
+  "",                             // 14
+  "- one",                        // 15
+  "- two with the phrase",        // 16
+  "",                             // 17
+  "%% a hidden comment %%",       // 18
+  "",                             // 19
+  "Last line.",                   // 20
+  "",                             // 21
+  "| Round | Foe |",              // 22
+  "| --- | --- |",                // 23
+  "| two | Ogre |",               // 24
+].join("\n");
+
+/** Renders the note and returns a way to send it reveal requests and see what each one scrolled to. */
+async function renderReveals(content: string) {
+  vault(content);
+  const revealed: Element[] = [];
+  const done: number[] = [];
+  const spy = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) {
+    revealed.push(this);
+  });
+  // Stable lists, as the page passes them, so a new request does not re-render the note itself.
+  const notePaths = [path];
+  const assetPaths: string[] = [];
+  const onIntentDone = (token: number) => done.push(token);
+  const view = (intent: NoteIntent | null) => (
+    <NoteView path={path} notePaths={notePaths} assetPaths={assetPaths} intent={intent} onIntentDone={onIntentDone} />
+  );
+  const rendered = renderWithProviders(view(null), { route: "/notes", user: testUser() });
+  await screen.findByText(content.includes("Last line.") ? "Last line." : "Only prose.");
+  const reveal = async (intent: NoteIntent) => {
+    const before = revealed.length;
+    rendered.rerender(view(intent));
+    await waitFor(() => expect(done).toContain(intent.token));
+    return revealed.slice(before);
+  };
+  return { reveal, rerender: (intent: NoteIntent | null) => rendered.rerender(view(intent)), revealed, restore: () => spy.mockRestore() };
+}
+
+test("A revealed line scrolls to the rendered block that holds it, including a repeated heading and lines before any heading.", async () => {
+  const { reveal, restore } = await renderReveals(revealSource);
+  try {
+    const [first, second] = screen.getAllByRole("heading", { level: 2, name: "Notes" });
+    expect((await reveal({ token: 1, path, kind: "reveal", line: 13 }))[0]).toBe(second);
+    expect((await reveal({ token: 2, path, kind: "reveal", line: 6 }))[0]).toBe(first);
+    expect((await reveal({ token: 3, path, kind: "reveal", line: 4 }))[0]).toHaveTextContent("Before any heading.");
+    expect((await reveal({ token: 4, path, kind: "reveal", line: 16 }))[0]).toHaveTextContent(/^two with the phrase$/);
+    expect((await reveal({ token: 5, path, kind: "reveal", line: 11 }))[0]).toHaveTextContent("Keep it moving.");
+    expect((await reveal({ token: 7, path, kind: "reveal", line: 24 }))[0]).toBe(screen.getByRole("row", { name: "two Ogre" }));
+    // The callout's title line reveals the whole callout.
+    expect((await reveal({ token: 6, path, kind: "reveal", line: 10 }))[0]).toBe(screen.getByRole("complementary"));
+  } finally {
+    restore();
+  }
+});
+
+test("A line inside hidden frontmatter or a comment reveals the next visible block.", async () => {
+  const { reveal, restore } = await renderReveals(revealSource);
+  try {
+    expect((await reveal({ token: 1, path, kind: "reveal", line: 2 }))[0]).toHaveTextContent("Before any heading.");
+    expect((await reveal({ token: 2, path, kind: "reveal", line: 18 }))[0]).toHaveTextContent("Last line.");
+  } finally {
+    restore();
+  }
+});
+
+test("Each request reveals once: the same line asked again scrolls again, an unrelated render does not.", async () => {
+  const { reveal, rerender, revealed, restore } = await renderReveals("Only prose.\n\nSecond paragraph.");
+  try {
+    const request: NoteIntent = { token: 1, path, kind: "reveal", line: 3 };
+    expect((await reveal(request))[0]).toHaveTextContent("Second paragraph.");
+    rerender({ ...request });
+    rerender(null);
+    expect(revealed).toHaveLength(1);
+    expect((await reveal({ ...request, token: 2 }))[0]).toHaveTextContent("Second paragraph.");
+    // A request for another note is not this view's.
+    rerender({ token: 3, path: "Other.md", kind: "reveal", line: 1 });
+    expect(revealed).toHaveLength(2);
+  } finally {
+    restore();
+  }
 });

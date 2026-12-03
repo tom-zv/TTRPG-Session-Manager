@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FC, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FC, type ReactNode } from "react";
 import { FiAlertCircle, FiBookOpen, FiFolder, FiLock } from "react-icons/fi";
 import { Group, Panel, Separator } from "react-resizable-panels";
 import { useLocation } from "react-router-dom";
@@ -6,12 +6,14 @@ import { useAuth } from "src/app/contexts/AuthContext.js";
 import { Button } from "src/components/Button/Button.js";
 import { EmptyState } from "src/components/EmptyState/EmptyState.js";
 import { useMediaQuery } from "src/hooks/useMediaQuery.js";
-import { useNoteTree, useOpenNote, useRefreshNotes } from "../api/query/useNoteQueries.js";
+import type { NoteSearchHitDTO } from "shared/DTO/notes/types.js";
+import { useCreateNote, useNoteTree, useOpenNote, useRefreshNotes } from "../api/query/useNoteQueries.js";
 import { useNotesWorkspace } from "../hooks/useNotesWorkspace.js";
 import { createNoteTabSessions, type NoteTabSession } from "../services/noteTabSession.js";
 import { getActivePane, MAX_NOTE_PANES, type NotePane as Pane } from "../services/workspaceState.js";
 import { NotePane } from "./NotePane.js";
 import { NoteTree } from "./NoteTree.js";
+import type { NoteIntent, NoteIntentRequest } from "./NoteView.js";
 import styles from "./Notes.module.css";
 
 const RECENT_STORAGE_KEY = "ttrpg:notes:recent";
@@ -121,6 +123,18 @@ export const Notes: FC = () => {
   }
   const tree = useNoteTree({ enabled });
   const fetchNote = useOpenNote();
+  const createNote = useCreateNote();
+  // A reveal or edit request for the active pane's note, kept until that note's view carries it out.
+  const [intent, setIntent] = useState<NoteIntent | null>(null);
+  const nextIntentToken = useRef(0);
+  const requestIntent = (request: NoteIntentRequest) => {
+    nextIntentToken.current += 1;
+    setIntent({ ...request, token: nextIntentToken.current });
+  };
+  const finishIntent = useCallback(
+    (token: number) => setIntent(current => (current?.token === token ? null : current)),
+    [],
+  );
   const refresh = useRefreshNotes();
   const wasEnabled = useRef(false);
   const notes = tree.data?.notes;
@@ -168,11 +182,22 @@ export const Notes: FC = () => {
     return recentPaths.filter(path => set.has(path));
   }, [notePaths, recentPaths]);
 
+  /** True when the note is now the pane's active tab (the GM did not keep a draft instead). */
   const selectNote = (path: string, paneId = activePaneId) => {
     const owner = panes.find(owner => owner.id === paneId);
     const activeTab = owner?.tabs.find(tab => tab.id === owner.activeTabId);
     if (activeTab?.path === path && !dirtyTabIds.has(activeTab.id)) void fetchNote(path);
-    workspace.openNote(path, "replace-active", paneId);
+    return workspace.openNote(path, "replace-active", paneId);
+  };
+
+  const openSearchHit = ({ path, line }: NoteSearchHitDTO) => {
+    if (selectNote(path)) requestIntent({ kind: "reveal", path, line });
+  };
+
+  /** Creating and the first save are separate, so a repeated create can only be refused, never overwrite. */
+  const createAndOpen = async (path: string) => {
+    const created = await createNote.mutateAsync(path);
+    if (workspace.openNote(created.path)) requestIntent({ kind: "edit", path: created.path });
   };
 
   if (isLoading) {
@@ -248,7 +273,12 @@ export const Notes: FC = () => {
         key={owner.id}
         pane={owner}
         index={index}
-        viewProps={{ ...viewProps, onSelectNote: next => selectNote(next, owner.id) }}
+        viewProps={{
+          ...viewProps,
+          onSelectNote: next => void selectNote(next, owner.id),
+          intent: owner.id === activePaneId ? intent : null,
+          onIntentDone: finishIntent,
+        }}
         dirtyTabIds={dirtyTabIds}
         tabSessions={tabSessions}
         isActivePane={hasSplit ? owner.id === activePaneId : undefined}
@@ -278,11 +308,14 @@ export const Notes: FC = () => {
           notes={tree.data?.notes ?? []}
           truncated={tree.data?.truncated ?? false}
           selectedPath={selectedPath}
-          onSelect={selectNote}
+          onSelect={path => void selectNote(path)}
           onOpenNewTab={path => workspace.openNote(path, "new-tab")}
           collapsed={sidebarCollapsed}
           onRefresh={() => void refresh()}
           isRefreshing={tree.isFetching}
+          onCreateNote={createAndOpen}
+          onOpenSearchHit={openSearchHit}
+          searchEnabled={enabled}
         />
         <div className={styles.tabWorkspace}>
           {hasSplit ? (

@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type SetStateAction } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type SetStateAction } from "react";
 import {
   FiAlertTriangle,
   FiBookOpen,
@@ -30,6 +30,43 @@ import { NoteReaderActions, type NoteReaderAction } from "./NoteReaderActions.js
 import styles from "./Notes.module.css";
 import { NoteMarkdown } from "./NoteMarkdown/NoteMarkdown.js";
 
+/**
+ * A one-time request for the tab that shows `path`: reveal a source line in the rendered note, or
+ * start editing a note that was just created. `token` tells repeated requests apart, so a second
+ * jump within the open note runs again while an unrelated render never repeats one.
+ */
+export type NoteIntent = NoteIntentRequest & { token: number };
+export type NoteIntentRequest = { path: string } & ({ kind: "reveal"; line: number } | { kind: "edit" });
+
+/** How long a revealed passage stays marked. */
+const REVEAL_MARK_MS = 1600;
+
+/**
+ * The rendered block that best shows source `line`: the innermost block covering it, otherwise
+ * the next block after it (a hidden frontmatter or comment line), otherwise the last one before it.
+ */
+export function findSourceBlock(container: HTMLElement, line: number): HTMLElement | null {
+  let covering: { element: HTMLElement; start: number; end: number } | null = null;
+  let after: HTMLElement | null = null;
+  let before: HTMLElement | null = null;
+  for (const element of container.querySelectorAll<HTMLElement>("[data-source-line]")) {
+    const start = Number(element.dataset.sourceLine);
+    const end = Number(element.dataset.sourceEndLine ?? start);
+    if (!Number.isFinite(start)) continue;
+    if (start <= line && line <= end) {
+      // Later starts and shorter spans are deeper; on a tie the later element is the nested one.
+      if (!covering || start > covering.start || (start === covering.start && end <= covering.end)) {
+        covering = { element, start, end };
+      }
+    } else if (start > line) {
+      after ??= element;
+    } else {
+      before = element;
+    }
+  }
+  return covering?.element ?? after ?? before;
+}
+
 interface NoteViewProps {
   path: string | null;
   notePaths: string[];
@@ -45,6 +82,10 @@ interface NoteViewProps {
   /** Told when the editor starts or stops holding changes that are not saved. */
   onUnsavedChange?: (hasUnsavedChanges: boolean) => void;
   tabSession?: NoteTabSessionControl;
+  /** A reveal or edit request for this tab's note; see `NoteIntent`. */
+  intent?: NoteIntent | null;
+  /** Told once a request was carried out or cannot be. */
+  onIntentDone?: (token: number) => void;
 }
 
 type DialogTarget = { offset: number; headingLabel: string } | { target: FoundAction | MarkerProblem };
@@ -120,6 +161,8 @@ export function NoteView({
   isVisible = true,
   onUnsavedChange,
   tabSession,
+  intent,
+  onIntentDone,
 }: NoteViewProps) {
   const titleRef = useRef<HTMLHeadingElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -170,6 +213,68 @@ export function NoteView({
     const body = bodyRef.current;
     if (isActive && hasNote && !editId && body) readerPosition?.restore(body);
   }, [editId, hasNote, isActive, path, readerPosition]);
+
+  // One request per token; see `NoteIntent`.
+  const handledIntent = useRef<number | null>(null);
+  const focusEditorFor = useRef<symbol | null>(null);
+  const revealMark = useRef<{ element: HTMLElement; timer: ReturnType<typeof setTimeout> } | null>(null);
+  const clearRevealMark = () => {
+    if (!revealMark.current) return;
+    clearTimeout(revealMark.current.timer);
+    revealMark.current.element.removeAttribute("data-revealed");
+    revealMark.current = null;
+  };
+  const pendingIntentFor = (kind: NoteIntent["kind"]) =>
+    intent?.kind === kind && intent.path === path && isActive && handledIntent.current !== intent.token
+      ? intent
+      : null;
+  const finishIntent = (token: number) => {
+    handledIntent.current = token;
+    onIntentDone?.(token);
+  };
+
+  // After the reader position is restored, so a reveal wins over the remembered scroll.
+  useLayoutEffect(() => {
+    const pendingIntent = pendingIntentFor("reveal");
+    if (pendingIntent?.kind !== "reveal") return;
+    // The source editor has no rendered blocks; the hit stays a search result.
+    if (currentEdit || note.isError) return finishIntent(pendingIntent.token);
+    // Wait for the current file, since the hit's line comes from the saved text.
+    if (!note.data || note.isFetching || !bodyRef.current) return;
+    const found = findSourceBlock(bodyRef.current, pendingIntent.line);
+    // An empty anchor stands for its callout.
+    const target = found?.hasAttribute("data-source-anchor") ? found.closest<HTMLElement>("aside") ?? found : found;
+    if (target) {
+      target.scrollIntoView({ block: "center" });
+      clearRevealMark();
+      target.setAttribute("data-revealed", "");
+      revealMark.current = { element: target, timer: setTimeout(clearRevealMark, REVEAL_MARK_MS) };
+    }
+    finishIntent(pendingIntent.token);
+  });
+
+  // A passive effect: a new tab's session only accepts changes once the page has committed it.
+  useEffect(() => {
+    const pendingIntent = pendingIntentFor("edit");
+    if (!pendingIntent || (!note.data && !note.isError)) return;
+    if (note.data && !currentEdit) {
+      const started = startNoteEdit(note.data);
+      focusEditorFor.current = started.id;
+      updateEdit(started);
+    }
+    finishIntent(pendingIntent.token);
+  });
+
+  useLayoutEffect(() => {
+    if (!editId || focusEditorFor.current !== editId) return;
+    focusEditorFor.current = null;
+    const field = bodyRef.current?.querySelector("textarea");
+    field?.focus();
+    field?.setSelectionRange(0, 0);
+  }, [editId]);
+
+  // Only the pending timer needs clearing when the view goes away.
+  useEffect(() => clearRevealMark, []);
 
   const updateOutline = useCallback((sheet: HTMLDivElement) => setOutline(readOutline(sheet)), []);
 

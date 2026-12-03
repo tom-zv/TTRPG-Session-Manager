@@ -1,4 +1,4 @@
-import type { NoteDTO, NoteTreeDTO } from "shared/DTO/notes/types.js";
+import type { CreateNoteRequestDTO, NoteDTO, NoteSearchResponseDTO, NoteTreeDTO } from "shared/DTO/notes/types.js";
 import { authenticatedJsonHeaders } from "src/api/requestHeaders.js";
 import { writeFailure } from "src/api/writeFailure.js";
 
@@ -43,5 +43,17 @@ export const NotesApi = {
       },
       body: content,
     });
+  },
+  /** Creates an empty note; 409 when anything already has that name, 404 when its folder does not exist. */
+  createNote(path: string): Promise<NoteDTO> {
+    const body: CreateNoteRequestDTO = { path };
+    return requestJson(BASE + "/note", "Failed to create the note", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  },
+  /** Saved notes whose title or text contains `query` (trimmed, 2–200 characters). */
+  searchNotes(query: string, signal?: AbortSignal): Promise<NoteSearchResponseDTO> {
+    return requestJson(BASE + "/search?q=" + encodeURIComponent(query), "Failed to search the notes", { signal });
   },
 };

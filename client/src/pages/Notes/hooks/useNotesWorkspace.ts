@@ -123,15 +123,19 @@ export function useNotesWorkspace(dirtyTabIds: ReadonlySet<string> = new Set()) 
     }
   };
 
-  /** Open a note in a pane (the active one by default). `replace-active` is the plain click. */
-  const openNote = (path: string, mode: OpenMode = "replace-active", paneId?: string, toIndex?: number) => {
+  /**
+   * Open a note in a pane (the active one by default). `replace-active` is the plain click.
+   * True when the note is now that pane's active tab; false when the GM kept a draft instead.
+   */
+  const openNote = (path: string, mode: OpenMode = "replace-active", paneId?: string, toIndex?: number): boolean => {
     const current = latest.current;
     const pane = current.panes.find(p => p.id === (paneId ?? current.activePaneId));
-    if (!pane) return;
+    if (!pane) return false;
     const replaced = pane.tabs.find(tab => tab.id === pane.activeTabId);
     const replacesDraft = mode === "replace-active" && !findTabByPath(pane, path) && hasDraft(replaced);
-    if (replacesDraft && !confirmDiscard()) return;
+    if (replacesDraft && !confirmDiscard()) return false;
     commit(s => openNoteInPane(s, pane.id, path, mode, toIndex));
+    return true;
   };
 
   const navigateNoteHistory = (paneId: string, direction: NoteHistoryDirection) => {

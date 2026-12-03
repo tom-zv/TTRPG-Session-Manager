@@ -12,6 +12,7 @@ import {
   type ReactElement,
   type ReactNode,
 } from "react";
+import type { Element, Root } from "hast";
 import ReactMarkdown, { type Components, type ExtraProps, type UrlTransform } from "react-markdown";
 import { Link } from "react-router-dom";
 import rehypeRaw from "rehype-raw";
@@ -143,15 +144,46 @@ function splitFirstLine(nodes: ReactNode): { first: ReactNode[]; rest: ReactNode
   return { first: all, rest: [] };
 }
 
+/** Rendered blocks that a source line can be revealed at. */
+const SOURCE_BLOCKS = new Set([
+  "h1", "h2", "h3", "h4", "h5", "h6", "p", "li", "blockquote", "pre", "table", "tr", "hr",
+]);
+
+/**
+ * Marks each rendered block with the source lines it came from (`data-source-line` and
+ * `data-source-end-line`, one-based), so a search hit's line can be found in the rendered note.
+ * The prepared Markdown keeps every original line break, so its lines are the note's lines.
+ */
+function rehypeSourceLines() {
+  function mark(parent: Root | Element): void {
+    for (const child of parent.children) {
+      if (child.type !== "element") continue;
+      const { position } = child;
+      if (position && SOURCE_BLOCKS.has(child.tagName)) {
+        child.properties.dataSourceLine = position.start.line;
+        child.properties.dataSourceEndLine = position.end.line;
+      }
+      mark(child);
+    }
+  }
+  return mark;
+}
+
+type SourceLineProps = { "data-source-line"?: number; "data-source-end-line"?: number };
+
 const CALLOUT_MARKER = /^\[![\w-]+\][+-]?[ \t]*/;
 
-const NoteBlockquote: FC<{ node?: ExtraProps["node"]; children?: ReactNode }> = ({ node, children }) => {
+const NoteBlockquote: FC<{ node?: ExtraProps["node"]; children?: ReactNode } & SourceLineProps> = ({
+  node,
+  children,
+  ...sourceLines
+}) => {
   const firstElement = node?.children.find(child => child.type === "element");
   const callout =
     firstElement?.type === "element" && firstElement.tagName === "p" && firstElement.children[0]?.type === "text"
       ? parseCallout(textOf(firstElement))
       : null;
-  if (!callout) return <blockquote>{children}</blockquote>;
+  if (!callout) return <blockquote {...sourceLines}>{children}</blockquote>;
 
   const blocks = Children.toArray(children);
   const index = blocks.findIndex(block => isValidElement(block));
@@ -163,8 +195,15 @@ const NoteBlockquote: FC<{ node?: ExtraProps["node"]; children?: ReactNode }> = 
     typeof lead === "string" ? [lead.replace(CALLOUT_MARKER, ""), ...others].filter(part => part !== "") : first;
   const body = rest.some(part => part !== "") ? cloneElement(paragraph, undefined, ...rest) : null;
 
+  // An empty anchor marks the title line, so a search hit there reveals the callout.
+  // The callout's other lines are its own blocks.
+  const titleLine = sourceLines["data-source-line"];
+  const titleContent = title.length > 0 ? title : [callout.title];
+  const anchor = titleLine === undefined ? null : (
+    <span key="source-line" data-source-line={titleLine} data-source-end-line={titleLine} data-source-anchor="" />
+  );
   return (
-    <Callout type={callout.type} title={title.length > 0 ? title : callout.title}>
+    <Callout type={callout.type} title={anchor ? [anchor, ...titleContent] : titleContent}>
       {[...blocks.slice(0, index), body, ...blocks.slice(index + 1)]}
     </Callout>
   );
@@ -268,7 +307,7 @@ export const NoteMarkdown: FC<NoteMarkdownProps> = ({ path, content, notePaths, 
       <div ref={markdownRef} className={styles.markdown}>
         <ReactMarkdown
           remarkPlugins={[remarkGfm]}
-          rehypePlugins={[rehypeRaw, [rehypeSanitize, noteHtmlSchema], rehypeNormalizeNoteHtml]}
+          rehypePlugins={[rehypeRaw, [rehypeSanitize, noteHtmlSchema], rehypeNormalizeNoteHtml, rehypeSourceLines]}
           urlTransform={urlTransform}
           components={components}
         >
