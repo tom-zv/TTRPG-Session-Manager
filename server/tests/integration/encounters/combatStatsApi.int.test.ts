@@ -1,9 +1,12 @@
 import { randomUUID } from "node:crypto";
+import type { Response } from "supertest";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import type { CampaignCombatStats, CombatEventRecord, EncounterCombatStats } from "shared/DTO/combatStats.js";
 import type { EncounterPhase } from "shared/domain/encounters/coreEncounter.js";
 import type { DnD5eEntityDetails, DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
 import campaignService from "src/api/campaigns/campaignService.js";
+import type { RowDataPacket } from "mysql2";
+import { dnd5ePool } from "src/db.js";
 import encounterService from "src/api/encounter/encounters/encounterService.js";
 import dnd5eEncounterSnapshotsModel from "src/api/encounter/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
 import combatEventsModel, { type InsertCombatEventRow } from "src/api/encounter/stats/combatEventsModel.js";
@@ -86,6 +89,35 @@ async function insertAndList(rows: InsertCombatEventRow[]) {
   return combatEventsModel.listByEncounterId(rows[0].encounter_id, { includeVoided: true });
 }
 
+/**
+ * Sends `request` while `change` holds the encounter's queue, as an encounter request in progress
+ * would, and lets `change` run only once the request is waiting behind it.
+ */
+async function behindQueuedChange(encounterId: number, change: () => Promise<void>, request: () => PromiseLike<Response>) {
+  const enqueue = vi.spyOn(encounterRequestQueue, "enqueue");
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const held = encounterRequestQueue.enqueue(encounterId, async () => {
+    await gate;
+    await change();
+  });
+  const response = Promise.resolve(request());
+  try {
+    await vi.waitFor(() => expect(enqueue.mock.calls.filter(([id]) => id === encounterId)).toHaveLength(2));
+  } finally {
+    // Never leave the queue held for later tests, which reuse encounter IDs after the reset.
+    release();
+    await held;
+  }
+  return response;
+}
+
+/** The stored row, read without the model's ownership filter. */
+async function storedRow(eventId: number) {
+  const [rows] = await dnd5ePool.query<RowDataPacket[]>("SELECT * FROM dnd5e.combat_events WHERE id = ?", [eventId]);
+  return rows[0];
+}
+
 const statsOf = (agent: Agent, account: Account, encounterId: number) =>
   asToken(agent.get(`/api/dnd5e/encounters/${encounterId}/stats`), account.token);
 
@@ -154,26 +186,47 @@ describe("encounter statistics", () => {
     const { agent, gm, player, campaignId } = await setup();
     const encounterId = await createEncounter(gm, campaignId, "Bridge of bones");
     await setPhase(encounterId, "ended");
-    const enqueue = vi.spyOn(encounterRequestQueue, "enqueue");
 
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => { release = resolve; });
-    // Stands in for an encounter request in progress: a reset and restart that records new events.
-    const restart = encounterRequestQueue.enqueue(encounterId, async () => {
-      await gate;
+    // A reset and restart that records new events, in progress when the read arrives.
+    const read = await behindQueuedChange(encounterId, async () => {
       await setPhase(encounterId, "running", 1);
       await combatEventsModel.insertEvents([hit(encounterId, campaignId)]);
-    });
+    }, () => statsOf(agent, player, encounterId));
+    expect(read.status).toBe(403);
+  });
 
-    const read = statsOf(agent, player, encounterId).then((response) => response);
-    try {
-      await vi.waitFor(() => expect(enqueue.mock.calls.filter(([id]) => id === encounterId)).toHaveLength(2));
-    } finally {
-      // Never leave the queue held for later tests, which reuse encounter IDs after the reset.
-      release();
-      await restart;
+  test("a player removed from the campaign while their read waited is refused", async () => {
+    const { agent, gm, player, campaignId } = await setup();
+    const encounterId = await createEncounter(gm, campaignId, "Bridge of bones");
+    await setPhase(encounterId, "ended");
+    await statsOf(agent, player, encounterId).expect(200);
+
+    const read = await behindQueuedChange(encounterId, () => campaignService.removeMember(campaignId, player.user.id),
+      () => statsOf(agent, player, encounterId));
+    expect(read.status).toBe(404);
+  });
+
+  test("an event whose stored campaign does not own its encounter is in no view and cannot be corrected", async () => {
+    const { agent, gm, campaignId } = await setup();
+    const other = await createCampaign(gm.user);
+    const encounterId = await createEncounter(gm, other.id, "Elsewhere");
+    await setPhase(encounterId, "ended");
+    // The encounter belongs to `other`; the row claims `campaignId`.
+    await combatEventsModel.insertEvents([hit(encounterId, campaignId, { raw_amount: 9, effective_amount: 9 })]);
+    const [{ id: eventId }] = (await dnd5ePool.query<RowDataPacket[]>(
+      "SELECT id FROM dnd5e.combat_events WHERE encounter_id = ?", [encounterId]))[0];
+    const before = await storedRow(eventId as number);
+
+    const stats = (await statsOf(agent, gm, encounterId).expect(200)).body as EncounterCombatStats;
+    expect(stats.events).toEqual([]);
+    expect(stats.combatants).toEqual([]);
+    for (const id of [campaignId, other.id]) {
+      const campaign = (await campaignStatsOf(agent, gm, id).expect(200)).body as CampaignCombatStats;
+      expect(campaign.partyStats).toEqual([]);
+      expect(campaign.attribution.totalDamageEvents).toBe(0);
     }
-    expect((await read).status).toBe(403);
+    await patchEvent(agent, gm, encounterId, eventId as number, { isVoided: true }).expect(404);
+    expect(await storedRow(eventId as number)).toEqual(before);
   });
 });
 
@@ -225,6 +278,16 @@ describe("correcting combat events", () => {
       sourceKind: "environment", sourceInstanceId: null, sourceEntityId: null, sourceName: null, sourceRole: null,
     });
     expect(await ariaDamage(agent, gm, encounterId, aria.name)).toBe(5);
+  });
+
+  test("a correction waiting while the campaign is archived is refused and changes nothing", async () => {
+    const { agent, gm, campaignId, encounterId, unattributed } = await setupFight();
+    const before = await storedRow(unattributed.id);
+
+    const patched = await behindQueuedChange(encounterId, async () => { await campaignService.archiveCampaign(campaignId); },
+      () => patchEvent(agent, gm, encounterId, unattributed.id, { isVoided: true }));
+    expect(patched.status).toBe(404);
+    expect(await storedRow(unattributed.id)).toEqual(before);
   });
 
   test("a player, an absent combatant, another encounter or a bad body change nothing", async () => {
@@ -290,5 +353,45 @@ describe("campaign statistics", () => {
     await campaignService.archiveCampaign(campaignId);
     await campaignStatsOf(agent, player, campaignId).expect(404);
     await campaignStatsOf(agent, gm, campaignId).expect(404);
+  });
+  test("a character whose role changed counts on the side recorded for each contribution", async () => {
+    const { agent, gm, player, campaignId } = await setup();
+    const aria = await createEntity(agent, gm, `Aria ${randomUUID().slice(0, 6)}`, "pc");
+    const asAria = { source_entity_id: aria.templateId, source_name: aria.name };
+    const asNpc = await createEncounter(gm, campaignId, "Before joining");
+    const asPc = await createEncounter(gm, campaignId, "After joining");
+    await combatEventsModel.insertEvents([
+      hit(asNpc, campaignId, { ...asAria, source_role: "npc" }),
+      hit(asPc, campaignId, { ...asAria }),
+    ]);
+    await setPhase(asNpc, "ended");
+    await setPhase(asPc, "ended");
+
+    const stats = (await campaignStatsOf(agent, player, campaignId).expect(200)).body as CampaignCombatStats;
+    expect(stats.partyStats).toMatchObject([{ key: `ent:${aria.templateId}`, role: "pc", damageDealt: 7, encountersParticipated: 1 }]);
+    expect(stats.encounterTimeline.map((row) => row.partyDamageDealt)).toEqual([0, 7]);
+    const partyDamage = stats.partyStats.reduce((sum, row) => sum + row.damageDealt, 0);
+    expect(partyDamage).toBe(stats.encounterTimeline.reduce((sum, row) => sum + row.partyDamageDealt, 0));
+    expect(stats.enemySummary).toMatchObject({ totalDamageDealt: 7, totalDamageTaken: 14 });
+    expect(stats.enemySummary.topThreats).toMatchObject([{ key: `ent:${aria.templateId}`, role: "npc", damageDealt: 7 }]);
+  });
+
+  test("a snapshot from before phases existed counts as running when a round was played", async () => {
+    const { agent, gm, player, campaignId } = await setup();
+    const legacy = await createEncounter(gm, campaignId, "Legacy fight");
+    const untouched = await createEncounter(gm, campaignId, "Legacy prep");
+    await setPhase(legacy, "running", 3);
+    await setPhase(untouched, "setup", 0);
+    await combatEventsModel.insertEvents([hit(legacy, campaignId), hit(untouched, campaignId)]);
+    // saveSnapshot normalizes, so the old shape is written directly.
+    await dnd5ePool.execute("UPDATE dnd5e.encounter_snapshots SET snapshot = JSON_REMOVE(snapshot, '$.phase') WHERE encounter_id IN (?, ?)", [legacy, untouched]);
+
+    expect((await statsOf(agent, gm, legacy).expect(200)).body).toMatchObject({ phase: "running", totalRounds: 3 });
+    await statsOf(agent, player, legacy).expect(403);
+    const withRunning = (await campaignStatsOf(agent, gm, campaignId, "?includeRunning=true").expect(200)).body as CampaignCombatStats;
+    expect(withRunning).toMatchObject({ encountersCompleted: 0, totalRounds: 3 });
+    expect(withRunning.encounterTimeline).toMatchObject([{ encounterId: legacy, totalRounds: 3, partyDamageDealt: 7 }]);
+    const endedOnly = (await campaignStatsOf(agent, player, campaignId).expect(200)).body as CampaignCombatStats;
+    expect(endedOnly).toMatchObject({ encountersCompleted: 0, totalRounds: 0, partyStats: [], encounterTimeline: [] });
   });
 });

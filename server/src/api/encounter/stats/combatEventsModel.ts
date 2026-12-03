@@ -92,6 +92,18 @@ const SELECT_COLUMNS = ["id", ...INSERT_COLUMNS, "is_voided", "created_at"]
   .map((column) => `ce.${column}`)
   .join(", ");
 
+const ROUNDS_SQL = "COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(es.snapshot, '$.currentRound')) AS SIGNED), 0)";
+const STORED_PHASE_SQL = "JSON_UNQUOTE(JSON_EXTRACT(es.snapshot, '$.phase'))";
+/**
+ * The phase as `normalizeDnD5eEncounterState` reads it: a snapshot from before phases existed is
+ * running when its round counter is above 0, otherwise setup.
+ */
+const PHASE_SQL = `CASE WHEN ${STORED_PHASE_SQL} IN ('setup', 'running', 'ended') THEN ${STORED_PHASE_SQL}
+  WHEN ${ROUNDS_SQL} > 0 THEN 'running' ELSE 'setup' END`;
+/** An event counts only while its stored campaign is the one that owns its encounter. */
+const OWNED_BY_ENCOUNTER_CAMPAIGN =
+  "EXISTS (SELECT 1 FROM core.encounters owner WHERE owner.id = ce.encounter_id AND owner.campaign_id = ce.campaign_id)";
+
 const toDbValue = (value: InsertCombatEventRow[(typeof INSERT_COLUMNS)[number]]) =>
   typeof value === "boolean" ? (value ? 1 : 0) : value;
 
@@ -121,7 +133,10 @@ export async function deleteByEncounterId(encounterId: number, executor: SqlExec
   await executor.execute<ResultSetHeader>("DELETE FROM dnd5e.combat_events WHERE encounter_id = ?", [encounterId]);
 }
 
-/** An encounter's events in recorded order. Voided events are left out unless asked for. */
+/**
+ * An encounter's events in recorded order, only those whose stored campaign owns the encounter.
+ * Voided events are left out unless asked for.
+ */
 export async function listByEncounterId(
   encounterId: number,
   options: { includeVoided?: boolean } = {},
@@ -129,7 +144,7 @@ export async function listByEncounterId(
   const [rows] = await dnd5ePool.execute<RowDataPacket[]>(
     `SELECT ${SELECT_COLUMNS}
      FROM dnd5e.combat_events ce
-     WHERE ce.encounter_id = ?${options.includeVoided ? "" : " AND ce.is_voided = 0"}
+     WHERE ce.encounter_id = ? AND ${OWNED_BY_ENCOUNTER_CAMPAIGN}${options.includeVoided ? "" : " AND ce.is_voided = 0"}
      ORDER BY ce.id ASC`,
     [encounterId],
   );
@@ -151,14 +166,14 @@ export async function listByCampaignId(
     `SELECT ${SELECT_COLUMNS},
             e.name AS encounter_name,
             e.created_at AS encounter_created_at,
-            JSON_UNQUOTE(JSON_EXTRACT(es.snapshot, '$.phase')) AS encounter_phase,
-            COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(es.snapshot, '$.currentRound')) AS SIGNED), 0) AS total_rounds
+            ${PHASE_SQL} AS encounter_phase,
+            ${ROUNDS_SQL} AS total_rounds
      FROM dnd5e.combat_events ce
      JOIN core.encounters e ON e.id = ce.encounter_id AND e.campaign_id = ce.campaign_id
      JOIN dnd5e.encounter_snapshots es ON es.encounter_id = ce.encounter_id
      WHERE ce.campaign_id = ?
        AND ce.is_voided = 0
-       AND JSON_UNQUOTE(JSON_EXTRACT(es.snapshot, '$.phase')) IN (${phases.map(() => "?").join(", ")})
+       AND ${PHASE_SQL} IN (${phases.map(() => "?").join(", ")})
      ORDER BY e.created_at ASC, ce.encounter_id ASC, ce.id ASC`,
     [campaignId, ...phases],
   );
@@ -194,12 +209,12 @@ export async function listCampaignStatsEncounters(
     `SELECT e.id AS encounter_id,
             e.name AS encounter_name,
             e.created_at AS encounter_created_at,
-            JSON_UNQUOTE(JSON_EXTRACT(es.snapshot, '$.phase')) AS encounter_phase,
-            COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(es.snapshot, '$.currentRound')) AS SIGNED), 0) AS total_rounds
+            ${PHASE_SQL} AS encounter_phase,
+            ${ROUNDS_SQL} AS total_rounds
      FROM core.encounters e
      JOIN dnd5e.encounter_snapshots es ON es.encounter_id = e.id
      WHERE e.campaign_id = ?
-       AND JSON_UNQUOTE(JSON_EXTRACT(es.snapshot, '$.phase')) IN (${phases.map(() => "?").join(", ")})
+       AND ${PHASE_SQL} IN (${phases.map(() => "?").join(", ")})
      ORDER BY e.created_at ASC, e.id ASC`,
     [campaignId, ...phases],
   );
@@ -230,7 +245,7 @@ export async function withConsistentRead<T>(task: (executor: SqlExecutor) => Pro
   }
 }
 
-/** The event, only when it belongs to this encounter. */
+/** The event, only when it belongs to this encounter and its stored campaign owns that encounter. */
 export async function findByIdInEncounter(
   encounterId: number,
   eventId: number,
@@ -239,7 +254,7 @@ export async function findByIdInEncounter(
   const [rows] = await executor.execute<RowDataPacket[]>(
     `SELECT ${SELECT_COLUMNS}
      FROM dnd5e.combat_events ce
-     WHERE ce.id = ? AND ce.encounter_id = ?`,
+     WHERE ce.id = ? AND ce.encounter_id = ? AND ${OWNED_BY_ENCOUNTER_CAMPAIGN}`,
     [eventId, encounterId],
   );
   return rows[0] ? toCombatEventRow(rows[0]) : null;
@@ -247,7 +262,8 @@ export async function findByIdInEncounter(
 
 /**
  * Applies a GM correction and returns the updated event, or null when the event is not in this
- * encounter (then nothing is written). An empty patch only reads the event.
+ * encounter or its stored campaign does not own the encounter (then nothing is written). An empty
+ * patch only reads the event.
  */
 export async function updateEvent(
   encounterId: number,
@@ -259,16 +275,17 @@ export async function updateEvent(
   const values: (string | number | null)[] = [];
   if (patch.source) {
     const { source_kind, source_instance_id, source_entity_id, source_name, source_role } = patch.source;
-    assignments.push("source_kind = ?", "source_instance_id = ?", "source_entity_id = ?", "source_name = ?", "source_role = ?");
+    assignments.push("ce.source_kind = ?", "ce.source_instance_id = ?", "ce.source_entity_id = ?", "ce.source_name = ?", "ce.source_role = ?");
     values.push(source_kind, source_instance_id, source_entity_id, source_name, source_role);
   }
   if (patch.is_voided !== undefined) {
-    assignments.push("is_voided = ?");
+    assignments.push("ce.is_voided = ?");
     values.push(patch.is_voided ? 1 : 0);
   }
   if (assignments.length > 0) {
     await executor.execute<ResultSetHeader>(
-      `UPDATE dnd5e.combat_events SET ${assignments.join(", ")} WHERE id = ? AND encounter_id = ?`,
+      `UPDATE dnd5e.combat_events ce SET ${assignments.join(", ")}
+       WHERE ce.id = ? AND ce.encounter_id = ? AND ${OWNED_BY_ENCOUNTER_CAMPAIGN}`,
       [...values, eventId, encounterId],
     );
   }

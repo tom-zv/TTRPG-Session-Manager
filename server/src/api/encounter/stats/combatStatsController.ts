@@ -1,10 +1,10 @@
 import type { Request, Response, NextFunction } from "express";
-import type { CombatEventRecord, CombatEventSource, EncounterCombatStats } from "shared/DTO/combatStats.js";
+import type { CombatEventRecord, CombatEventSource, EncounterCombatStats, UpdateCombatEventRequest } from "shared/DTO/combatStats.js";
 import { isSupportedSystem, type SystemType } from "shared/domain/encounters/coreEncounter.js";
 import type { AuthRequest } from "src/middleware/userAuth.js";
 import { parseId } from "src/api/campaigns/campaignController.js";
 import { ValidationError } from "../../HttpErrors.js";
-import combatStatsService, { type CombatEventPatch } from "./combatStatsService.js";
+import combatStatsService from "./combatStatsService.js";
 
 function readSystem(req: Request): SystemType {
   const { system } = req.params as { system?: string };
@@ -35,15 +35,15 @@ function readSource(value: unknown): CombatEventSource {
 }
 
 /** Body: `{ source?: CombatEventSource; isVoided?: boolean }` with at least one field. */
-function readPatch(body: unknown): CombatEventPatch {
+function readPatch(body: unknown): UpdateCombatEventRequest {
   if (!body || typeof body !== "object") throw new ValidationError("Request body is required");
   const { source, isVoided } = body as Record<string, unknown>;
   if (isVoided !== undefined && typeof isVoided !== "boolean") throw new ValidationError("isVoided must be a boolean");
-  if (source === undefined && isVoided === undefined) throw new ValidationError("Provide a source or isVoided");
-  return {
-    ...(source !== undefined && { source: readSource(source) }),
-    ...(isVoided !== undefined && { isVoided }),
-  };
+  if (source !== undefined) {
+    return isVoided === undefined ? { source: readSource(source) } : { source: readSource(source), isVoided };
+  }
+  if (isVoided === undefined) throw new ValidationError("Provide a source or isVoided");
+  return { isVoided };
 }
 
 async function getEncounterStats(req: Request, res: Response, next: NextFunction) {

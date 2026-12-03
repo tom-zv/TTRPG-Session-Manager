@@ -2,8 +2,8 @@ import type {
   CampaignCombatStats,
   CombatantStatsRow,
   CombatEventRecord,
-  CombatEventSource,
   EncounterCombatStats,
+  UpdateCombatEventRequest,
 } from "shared/DTO/combatStats.js";
 import type { SystemType } from "shared/domain/encounters/coreEncounter.js";
 import { aggregateCombatEvents, computeAttributionSummary } from "shared/domain/encounters/dnd5e/combatEvents.js";
@@ -56,8 +56,14 @@ function toCombatEventRecord(row: CombatEventDbRow): CombatEventRecord {
   };
 }
 
-/** Party is the player characters; every other combatant counts on the enemy side. */
-const isParty = (row: CombatantStatsRow) => row.role === "pc";
+/**
+ * Party is the player characters; every other combatant counts on the enemy side. Each contribution
+ * goes to the side of the role recorded with it, so a character whose role changed is split.
+ */
+const isPartyRole = (role: CombatantStatsRow["role"]) => role === "pc";
+const isEnemyRole = (role: CombatantStatsRow["role"]) => !isPartyRole(role);
+const PARTY = { includeRole: isPartyRole };
+const ENEMIES = { includeRole: isEnemyRole };
 
 function sideTotals(rows: CombatantStatsRow[]): EncounterCombatStats["partyTotals"] {
   const totals = { damageDealt: 0, damageTaken: 0, healingDone: 0, timesDowned: 0, deaths: 0 };
@@ -73,7 +79,9 @@ function sideTotals(rows: CombatantStatsRow[]): EncounterCombatStats["partyTotal
 
 /**
  * The encounter of this system that the user's campaign access reaches. A missing encounter, one
- * of another system, and one in a campaign the user cannot reach all answer the same 404.
+ * of another system, and one in a campaign the user cannot reach all answer the same 404. Called
+ * inside the encounter's queued task, so an archive or membership change made while the request
+ * waited applies to it.
  */
 async function requireEncounter(user: StatsUser, system: SystemType, encounterId: number): Promise<EncounterDB> {
   const encounter = await encounterModel.getEncounterDetailsById(encounterId);
@@ -89,14 +97,13 @@ async function requireEncounter(user: StatsUser, system: SystemType, encounterId
 
 /**
  * An encounter's statistics and log. GMs read them in any phase, voided events included so they can
- * be restored. Players read them only once combat has ended, without voided events. The phase check
- * and the event read run in the encounter's request queue, so a reset and restart cannot slip
- * running events past a player's ended check.
+ * be restored. Players read them only once combat has ended, without voided events. The access
+ * check, the phase check and the event read run in the encounter's request queue, so a reset and
+ * restart cannot slip running events past a player's ended check.
  */
 async function getEncounterStats(user: StatsUser, system: SystemType, encounterId: number): Promise<EncounterCombatStats> {
-  const encounter = await requireEncounter(user, system, encounterId);
-
   return encounterRequestQueue.enqueue(encounterId, async () => {
+    const encounter = await requireEncounter(user, system, encounterId);
     const snapshot = await dnd5eEncounterSnapshotsModel.getSnapshot(encounterId);
     if (!snapshot) throw new NotFoundError(ENCOUNTER_NOT_FOUND);
     if (!user.is_gm && snapshot.phase !== "ended") throw new HttpError(403, STATS_AFTER_COMBAT);
@@ -111,8 +118,8 @@ async function getEncounterStats(user: StatsUser, system: SystemType, encounterI
       encounterName: encounter.name,
       phase: snapshot.phase,
       totalRounds: snapshot.currentRound,
-      partyTotals: sideTotals(combatants.filter(isParty)),
-      enemyTotals: sideTotals(combatants.filter((row) => !isParty(row))),
+      partyTotals: sideTotals(aggregateCombatEvents(events, "encounter", PARTY)),
+      enemyTotals: sideTotals(aggregateCombatEvents(events, "encounter", ENEMIES)),
       combatants,
       attribution: computeAttributionSummary(events),
       events,
@@ -120,33 +127,23 @@ async function getEncounterStats(user: StatsUser, system: SystemType, encounterI
   });
 }
 
-/** A GM correction: a new source, a void toggle, or both. */
-export interface CombatEventPatch {
-  source?: CombatEventSource;
-  isVoided?: boolean;
-}
-
 const CLEARED_SOURCE = { source_instance_id: null, source_entity_id: null, source_name: null, source_role: null };
 
 /**
  * Re-attributes, voids or restores one of the encounter's events and returns it. A combatant source
  * must be in the encounter now; its template, name and role are recorded as derivation records them.
- * Runs in the encounter's request queue, so the lookup and the write cannot straddle a reset or
- * another correction.
+ * Runs in the encounter's request queue, so the access check, the lookup and the write cannot
+ * straddle an archive, a reset or another correction.
  */
 async function updateCombatEvent(
   user: StatsUser,
   system: SystemType,
   encounterId: number,
   eventId: number,
-  patch: CombatEventPatch,
+  patch: UpdateCombatEventRequest,
 ): Promise<CombatEventRecord> {
-  if (patch.source === undefined && patch.isVoided === undefined) {
-    throw new ValidationError("Provide a source or isVoided");
-  }
-  await requireEncounter(user, system, encounterId);
-
   return encounterRequestQueue.enqueue(encounterId, async () => {
+    await requireEncounter(user, system, encounterId);
     if (!(await combatEventsModel.findByIdInEncounter(encounterId, eventId))) {
       throw new NotFoundError(COMBAT_EVENT_NOT_FOUND);
     }
@@ -199,8 +196,8 @@ async function getCampaignStats(
   }));
 
   const events = rows.map(toCombatEventRecord);
-  const combatants = aggregateCombatEvents(events, "campaign");
-  const enemies = combatants.filter((row) => !isParty(row));
+  const party = aggregateCombatEvents(events, "campaign", PARTY);
+  const enemies = aggregateCombatEvents(events, "campaign", ENEMIES);
   const enemyTotals = sideTotals(enemies);
 
   const eventsByEncounter = new Map<number, CombatEventRecord[]>();
@@ -216,7 +213,7 @@ async function getCampaignStats(
     encountersCompleted: encounters.filter((encounter) => encounter.encounter_phase === "ended").length,
     totalRounds: encounters.reduce((sum, encounter) => sum + encounter.total_rounds, 0),
     includesRunning: includeRunning,
-    partyStats: combatants.filter(isParty),
+    partyStats: party,
     enemySummary: {
       totalDamageDealt: enemyTotals.damageDealt,
       totalDamageTaken: enemyTotals.damageTaken,
@@ -227,14 +224,14 @@ async function getCampaignStats(
         .slice(0, TOP_THREATS),
     },
     encounterTimeline: encounters.map((encounter) => {
-      const party = sideTotals(aggregateCombatEvents(eventsByEncounter.get(encounter.encounter_id) ?? [], "encounter").filter(isParty));
+      const partyTotals = sideTotals(aggregateCombatEvents(eventsByEncounter.get(encounter.encounter_id) ?? [], "encounter", PARTY));
       return {
         encounterId: encounter.encounter_id,
         encounterName: encounter.encounter_name,
         totalRounds: encounter.total_rounds,
-        partyDamageDealt: party.damageDealt,
-        partyDamageTaken: party.damageTaken,
-        partyDowns: party.timesDowned,
+        partyDamageDealt: partyTotals.damageDealt,
+        partyDamageTaken: partyTotals.damageTaken,
+        partyDowns: partyTotals.timesDowned,
         createdAt: encounter.encounter_created_at.toISOString(),
       };
     }),
