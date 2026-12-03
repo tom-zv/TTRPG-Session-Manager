@@ -19,12 +19,12 @@ export interface DraftRecoveryRecord {
 export type DraftRecoveryInput = Omit<DraftRecoveryRecord, "version">;
 
 export interface DraftRecoveryError {
-  kind: "quota" | "unavailable" | "malformed" | "unknown";
+  kind: "quota" | "unavailable" | "malformed" | "stale" | "unknown";
   message: string;
 }
 
 export type DraftRecoveryResult<T> =
-  | { ok: true; value: T; malformedCount?: number }
+  | { ok: true; value: T; malformedCount?: number; malformedDraftIds?: string[] }
   | { ok: false; error: DraftRecoveryError };
 
 export interface StorageLike {
@@ -189,6 +189,7 @@ export function createDraftRecoveryStore(
         const prefix = scopePrefix(scope);
         const records: DraftRecoveryRecord[] = [];
         let malformedCount = 0;
+        const malformedDraftIds: string[] = [];
         for (let index = 0; index < storage.length; index += 1) {
           const key = storage.key(index);
           if (key === null || !key.startsWith(prefix)) continue;
@@ -197,6 +198,11 @@ export function createDraftRecoveryStore(
           const record = parseRecord(serialized, key, scope);
           if (record === null) {
             malformedCount += 1;
+            try {
+              malformedDraftIds.push(decodeURIComponent(key.slice(prefix.length)));
+            } catch (error) {
+              if (!(error instanceof URIError)) throw error;
+            }
           } else {
             records.push(record);
           }
@@ -204,7 +210,7 @@ export function createDraftRecoveryStore(
         records.sort(compareRecords);
         return malformedCount === 0
           ? { ok: true, value: records }
-          : { ok: true, value: records, malformedCount };
+          : { ok: true, value: records, malformedCount, malformedDraftIds };
       } catch (error) {
         return storageFailure(error);
       }
@@ -250,7 +256,13 @@ export function createDraftRecoveryStore(
         if (serializedExisting !== null) {
           const existing = parseRecord(serializedExisting, key, scope);
           if (existing !== null && existing.revision > input.revision) {
-            return { ok: true, value: cloneRecord(existing) };
+            return {
+              ok: false,
+              error: {
+                kind: "stale",
+                message: `Stored draft revision ${existing.revision} is newer than revision ${input.revision}`,
+              },
+            };
           }
         }
         resolved.value.setItem(key, JSON.stringify(record));

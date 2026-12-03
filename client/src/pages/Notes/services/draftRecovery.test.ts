@@ -145,7 +145,7 @@ describe("draft recovery persistence", () => {
   test("Does not let stale removals or out-of-order checkpoints replace a newer record.", () => {
     const storage = new MemoryStorage();
     const store = createDraftRecoveryStore(() => storage);
-    const newer = valueOf(store.checkpoint(input({
+    valueOf(store.checkpoint(input({
       draftId: "shared",
       draft: "newer",
       revision: 8,
@@ -153,16 +153,30 @@ describe("draft recovery persistence", () => {
     })));
     valueOf(store.checkpoint(input({ draftId: "keep", draft: "separate", revision: 2 })));
 
-    const staleCheckpoint = valueOf(store.checkpoint(input({
+    const staleCheckpoint = store.checkpoint(input({
       draftId: "shared",
       draft: "older",
       revision: 7,
       updatedAt: 400,
-    })));
-    expect(staleCheckpoint).toEqual(newer);
+    }));
+    expect(staleCheckpoint).toEqual({
+      ok: false,
+      error: { kind: "stale", message: expect.any(String) },
+    });
     expect(valueOf(store.read(scope, "shared"))?.draft).toBe("newer");
+    const equal = input({
+      draftId: "shared",
+      draft: "equal revision replacement",
+      revision: 8,
+      updatedAt: 500,
+    });
+    expect(store.checkpoint(equal)).toEqual({
+      ok: true,
+      value: { version: 1, ...equal },
+    });
+    expect(valueOf(store.read(scope, "shared"))).toEqual({ version: 1, ...equal });
     expect(valueOf(store.removeIfRevision(scope, "shared", 7))).toBe(false);
-    expect(valueOf(store.read(scope, "shared"))?.revision).toBe(8);
+    expect(valueOf(store.read(scope, "shared"))?.draft).toBe("equal revision replacement");
     expect(valueOf(store.removeIfRevision(scope, "shared", 8))).toBe(true);
     expect(valueOf(store.read(scope, "keep"))?.draft).toBe("separate");
   });
@@ -198,7 +212,7 @@ describe("draft recovery persistence", () => {
     expect(valueOf(store.read(scope, "newest"))?.draft).toBe("edited text");
   });
 
-  test("Skips malformed scoped records without touching valid, unrelated or malformed entries.", () => {
+  test("Reports malformed scoped draft ids and removes them without touching valid siblings.", () => {
     const storage = new MemoryStorage();
     const store = createDraftRecoveryStore(() => storage);
     valueOf(store.checkpoint(input({ draftId: "valid" })));
@@ -215,6 +229,8 @@ describe("draft recovery persistence", () => {
       revision: Number.POSITIVE_INFINITY,
       updatedAt: 1,
     }));
+    const undecodableKey = `${prefix}%E0%A4%A`;
+    storage.setRaw(undecodableKey, "also corrupt");
     const unrelatedKey = "unrelated-key";
     storage.setRaw(unrelatedKey, "{leave me alone");
 
@@ -222,16 +238,57 @@ describe("draft recovery persistence", () => {
     expect(listed).toEqual({
       ok: true,
       value: [expect.objectContaining({ draftId: "valid" })],
-      malformedCount: 2,
+      malformedCount: 3,
+      malformedDraftIds: ["broken-json", "wrong-schema"],
     });
     expect(store.read(scope, "broken-json")).toEqual({
       ok: false,
       error: { kind: "malformed", message: expect.any(String) },
     });
     expect(valueOf(store.removeIfRevision(scope, "broken-json", 1))).toBe(false);
-    expect(storage.getItem(keyFor("broken-json"))).toBe("{not json");
+    expect(valueOf(store.remove(scope, "broken-json"))).toBe(true);
+    expect(storage.getItem(keyFor("broken-json"))).toBeNull();
+    expect(valueOf(store.read(scope, "valid"))?.draftId).toBe("valid");
     expect(storage.getItem(keyFor("wrong-schema"))).not.toBeNull();
+    expect(storage.getItem(undecodableKey)).toBe("also corrupt");
     expect(storage.getItem(unrelatedKey)).toBe("{leave me alone");
+  });
+
+  test("Replaces an existing malformed record with a valid checkpoint.", () => {
+    const storage = new MemoryStorage();
+    const store = createDraftRecoveryStore(() => storage);
+    storage.setRaw(keyFor("recover"), "{not json");
+
+    const replacement = input({
+      draftId: "recover",
+      draft: "recovered draft",
+      revision: 2,
+    });
+    expect(store.checkpoint(replacement)).toEqual({
+      ok: true,
+      value: { version: 1, ...replacement },
+    });
+    expect(valueOf(createDraftRecoveryStore(() => storage).read(scope, "recover")))
+      .toEqual({ version: 1, ...replacement });
+    expect(createDraftRecoveryStore(() => storage).list(scope)).toEqual({
+      ok: true,
+      value: [{ version: 1, ...replacement }],
+    });
+  });
+
+  test("Reports a missing conditional removal without error or changes to siblings.", () => {
+    const storage = new MemoryStorage();
+    const store = createDraftRecoveryStore(() => storage);
+    valueOf(store.checkpoint(input({ draftId: "sibling" })));
+
+    expect(store.removeIfRevision(scope, "missing", 1)).toEqual({
+      ok: true,
+      value: false,
+    });
+    expect(valueOf(store.read(scope, "sibling"))).toEqual({
+      version: 1,
+      ...input({ draftId: "sibling" }),
+    });
   });
 
   test.each([
@@ -252,6 +309,39 @@ describe("draft recovery persistence", () => {
     });
     expect(callerInput).toEqual(before);
     expect(valueOf(store.read(scope, "quota-draft"))).toBeNull();
+  });
+
+  test("Preserves an existing valid recovery record when a later write exceeds quota.", () => {
+    const storage = new MemoryStorage();
+    const store = createDraftRecoveryStore(() => storage);
+    const initial = input({
+      draftId: "quota-existing",
+      draft: "last good draft",
+      revision: 1,
+    });
+    valueOf(store.checkpoint(initial));
+    storage.writeError = Object.assign(
+      new Error("No room for revision 2"),
+      { name: "QuotaExceededError" },
+    );
+
+    expect(store.checkpoint(input({
+      draftId: "quota-existing",
+      draft: "unsaved newer draft",
+      revision: 2,
+    }))).toEqual({
+      ok: false,
+      error: { kind: "quota", message: "No room for revision 2" },
+    });
+    const freshStore = createDraftRecoveryStore(() => storage);
+    expect(freshStore.read(scope, "quota-existing")).toEqual({
+      ok: true,
+      value: { version: 1, ...initial },
+    });
+    expect(freshStore.list(scope)).toEqual({
+      ok: true,
+      value: [{ version: 1, ...initial }],
+    });
   });
 
   test("Returns unavailable when even accessing window.localStorage throws SecurityError.", () => {
