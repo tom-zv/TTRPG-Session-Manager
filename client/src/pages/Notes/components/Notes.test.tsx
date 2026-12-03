@@ -17,10 +17,11 @@ import {
   createDraftRecoveryStore,
   draftRecoveryStore,
   type DraftRecoveryInput,
+  type DraftRecoveryRecord,
   type DraftRecoveryScope,
   type StorageLike,
 } from "../services/draftRecovery.js";
-import { createNoteTabSessions, startNoteEdit, withDraft } from "../services/noteTabSession.js";
+import { createNoteTabSessions, startNoteEdit, startRestoredNoteEdit, withDraft } from "../services/noteTabSession.js";
 import * as noteMarkdown from "./NoteMarkdown/NoteMarkdown.js";
 import { Notes } from "./Notes.js";
 
@@ -1253,6 +1254,9 @@ describe("Draft recovery", () => {
       files: new Map(Object.entries(files).map(([path, content]) => [path, { content, hash: "hash-1" }])),
       saves: [] as { path: string; ifMatch: string | null; body: string }[],
       hold: null as Promise<void> | null,
+      /** Holds note reads (opening, reloading or checking a note) until it settles. */
+      holdGet: null as Promise<void> | null,
+      vaultId,
       /** Another editor (Obsidian, a co-GM) changes the file. */
       edit(path: string, content: string) {
         state.files.set(path, { content, hash: `hash-${version++}` });
@@ -1260,14 +1264,15 @@ describe("Draft recovery", () => {
     };
     server.use(
       http.get("/api/notes/tree", () => json({
-        configured: vaultId !== null,
-        vaultId,
+        configured: state.vaultId !== null,
+        vaultId: state.vaultId,
         notes: [...state.files.keys()].sort().map(path => ({ path })),
         assets: [],
         truncated: false,
       })),
-      http.get("/api/notes/note", ({ request }) => {
+      http.get("/api/notes/note", async ({ request }) => {
         const path = new URL(request.url).searchParams.get("path")!;
+        if (state.holdGet) await state.holdGet;
         const file = state.files.get(path);
         return file ? json({ path, ...file }) : apiError(404, "Note not found");
       }),
@@ -1491,38 +1496,366 @@ describe("Draft recovery", () => {
     expect(stored()).toEqual([]);
   });
 
-  test("Edits that land while a save is in flight keep their recovery copy when that save completes.", async () => {
-    const user = userEvent.setup();
-    const vaultState = recoveryVault({ [finals]: "Before." });
-    let releaseUpload = () => undefined as void;
+  /** Answers image uploads once `release` is called. */
+  function heldUpload() {
+    const upload = { release: () => undefined as void };
     server.use(http.post("/api/notes/asset", async () => {
-      await new Promise<void>(resolve => { releaseUpload = resolve; });
+      await new Promise<void>(resolve => { upload.release = resolve; });
       return json({ path: "Prep/map.png" }, 201);
     }));
-    let releaseSave = () => undefined as void;
-    vaultState.hold = new Promise<void>(resolve => { releaseSave = resolve; });
-    renderNotes(noteUrl(finals));
-    const text = await startEditing(user);
-    await user.type(text, " Typed.", { initialSelectionStart: 7, initialSelectionEnd: 7 });
-    await waitFor(() => expect(stored()).toMatchObject([{ draft: "Before. Typed." }]));
+    return upload;
+  }
 
+  function pasteImage(field: HTMLTextAreaElement) {
     const file = new File(["png bytes"], "map.png", { type: "image/png" });
     const paste = new Event("paste", { bubbles: true, cancelable: true });
     Object.defineProperty(paste, "clipboardData", {
       value: { files: [file], items: [{ kind: "file", type: file.type, getAsFile: () => file }] },
     });
-    fireEvent(text, paste);
+    fireEvent(field, paste);
+  }
+
+  function held() {
+    let release = () => undefined as void;
+    const promise = new Promise<void>(resolve => { release = resolve; });
+    return { promise, release };
+  }
+
+  test.each(["Save and view", "Ctrl+S"])("An image uploaded while %s is in flight waits to be inserted, and the editor stays open with it.", async trigger => {
+    const user = userEvent.setup();
+    const vaultState = recoveryVault({ [finals]: "Before." });
+    const upload = heldUpload();
+    const save = held();
+    vaultState.hold = save.promise;
+    renderNotes(noteUrl(finals));
+    const text = await startEditing(user);
+    await user.type(text, " Typed.", { initialSelectionStart: 7, initialSelectionEnd: 7 });
+    await waitFor(() => expect(stored()).toMatchObject([{ draft: "Before. Typed." }]));
+
+    pasteImage(text);
+    if (trigger === "Ctrl+S") await user.keyboard("{Control>}s{/Control}");
+    else await user.click(screen.getByRole("button", { name: "Save and view" }));
+    await waitFor(() => expect(vaultState.saves).toHaveLength(1));
+    upload.release();
+    // The read-only text is not changed under the save; the link is offered instead.
+    const insert = await screen.findByRole("button", { name: "Insert at cursor" });
+    expect(insert).toBeDisabled();
+    expect(text).toHaveValue("Before. Typed.");
+
+    save.release();
+    await waitFor(() => expect(insert).toBeEnabled());
+    expect(vaultState.files.get(finals)?.content).toBe("Before. Typed.");
+    expect(noteText()).toBe(text);
+    act(() => text.setSelectionRange(text.value.length, text.value.length));
+    await user.click(insert);
+    expect(text).toHaveValue("Before. Typed.![](map.png)");
+    expect(await screen.findByText("Unsaved changes")).toBeVisible();
+    hidePage();
+    expect(stored()).toMatchObject([{ draft: "Before. Typed.![](map.png)", saved: "Before. Typed." }]);
+  });
+
+  test("An image uploaded while a confirmed Reload is loading is kept for insertion into the reloaded text.", async () => {
+    const user = userEvent.setup();
+    const vaultState = recoveryVault({ [finals]: "Before." });
+    const upload = heldUpload();
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    renderNotes(noteUrl(finals));
+    const text = await startEditing(user);
+    await user.type(text, " Mine.", { initialSelectionStart: 7, initialSelectionEnd: 7 });
+    vaultState.edit(finals, "Theirs.");
+    await user.keyboard("{Control>}s{/Control}");
+    expect(await screen.findByText("This note changed on disk. Your changes were not saved.")).toBeVisible();
+
+    pasteImage(text);
+    const read = held();
+    vaultState.holdGet = read.promise;
+    await user.click(screen.getByRole("button", { name: "Reload" }));
+    expect(await screen.findByText("Reloading…")).toBeVisible();
+    upload.release();
+    const insert = await screen.findByRole("button", { name: "Insert at cursor" });
+    expect(insert).toBeDisabled();
+
+    vaultState.holdGet = null;
+    read.release();
+    await waitFor(() => expect(text).toHaveValue("Theirs."));
+    await waitFor(() => expect(insert).toBeEnabled());
+    act(() => text.setSelectionRange(text.value.length, text.value.length));
+    await user.click(insert);
+    expect(text).toHaveValue("Theirs.![](map.png)");
+    hidePage();
+    expect(stored()).toMatchObject([{ draft: "Theirs.![](map.png)", saved: "Theirs." }]);
+  });
+
+  /** Opens vault A's draft of `finals` in the editor, restored from a record or freshly typed. */
+  const openVaultADraft = {
+    "a restored draft": async (user: ReturnType<typeof userEvent.setup>) => {
+      seedDraft(finals, "Vault A's draft.");
+      renderNotes("/notes");
+      await user.click(within(await recoveryEntry(finals)).getByRole("button", { name: "Restore" }));
+      const text = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Note text" });
+      await waitFor(() => expect(screen.queryByText("Checking note on disk…")).toBeNull());
+      return text;
+    },
+    "a fresh edit": async (user: ReturnType<typeof userEvent.setup>) => {
+      renderNotes(noteUrl(finals));
+      const text = await startEditing(user);
+      await user.clear(text);
+      await user.type(text, "Vault A's draft.");
+      return text;
+    },
+  };
+
+  test.each(["a restored draft", "a fresh edit"] as const)(
+    "After a live switch to another vault with the same note, %s is never saved there and stays recoverable for its vault.",
+    async kind => {
+      const user = userEvent.setup();
+      const vaultB: DraftRecoveryScope = { accountId: "1", vaultId: "vault-b" };
+      // Both vaults hold Prep/Finals.md with the same bytes, so the same hash would pass If-Match.
+      const vaultState = recoveryVault({ [finals]: "Saved text." });
+      const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+      const text = await openVaultADraft[kind](user);
+
+      vaultState.vaultId = "vault-b";
+      await user.click(screen.getByRole("button", { name: "Refresh" }));
+      expect(await screen.findByText(/The notes vault changed since this draft was opened/)).toBeVisible();
+      // Vault A's latest text was stored for vault A before the switch, never for vault B.
+      expect(stored()).toMatchObject([{ path: finals, draft: "Vault A's draft." }]);
+      expect(stored(vaultB)).toEqual([]);
+
+      expect(screen.getByRole("button", { name: "Save and view" })).toBeDisabled();
+      await user.click(text);
+      await user.keyboard("{Control>}s{/Control}");
+      await act(() => new Promise(resolve => setTimeout(resolve, 50)));
+      expect(vaultState.saves).toEqual([]);
+      expect(vaultState.files.get(finals)?.content).toBe("Saved text.");
+
+      const writeText = vi.spyOn(navigator.clipboard, "writeText");
+      await user.click(screen.getByRole("button", { name: "Copy my text" }));
+      expect(writeText).toHaveBeenCalledWith("Vault A's draft.");
+
+      // Reload takes vault B's file; what is typed then is vault B's own draft.
+      await user.click(screen.getByRole("button", { name: "Reload" }));
+      expect(confirm).toHaveBeenLastCalledWith("Reload this note? Your unsaved changes will be lost.");
+      await waitFor(() => expect(text).toHaveValue("Saved text."));
+      expect(screen.queryByText(/The notes vault changed/)).toBeNull();
+      await user.type(text, " For B.");
+      hidePage();
+      expect(stored(vaultB)).toMatchObject([{ draft: "Saved text. For B." }]);
+      expect(stored()).toMatchObject([{ draft: "Vault A's draft." }]);
+      await user.keyboard("{Control>}s{/Control}");
+      await waitFor(() => expect(vaultState.saves).toEqual([{ path: finals, ifMatch: '"hash-1"', body: "Saved text. For B." }]));
+      expect(stored()).toMatchObject([{ draft: "Vault A's draft." }]);
+    },
+  );
+
+  test("Save waits for a restored draft's check on disk, then the changed-file warning comes before any write.", async () => {
+    const user = userEvent.setup();
+    const vaultState = recoveryVault({ [finals]: "Saved text." });
+    seedDraft(finals, "Restored draft.");
+    vaultState.edit(finals, "Changed by the co-GM.");
+    renderNotes("/notes");
+    const entry = await recoveryEntry(finals);
+    const read = held();
+    vaultState.holdGet = read.promise;
+    await user.click(within(entry).getByRole("button", { name: "Restore" }));
+    const text = await screen.findByRole("textbox", { name: "Note text" });
+    expect(await screen.findByText("Checking note on disk…")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Save and view" })).toBeDisabled();
+    await user.click(text);
+    await user.keyboard("{Control>}s{/Control}");
+    fireEvent.click(screen.getByRole("button", { name: "Save and view" }));
+    await act(() => new Promise(resolve => setTimeout(resolve, 50)));
+    expect(vaultState.saves).toEqual([]);
+
+    vaultState.holdGet = null;
+    read.release();
+    expect(await screen.findByText(/changed on disk after this draft was started/)).toBeVisible();
+    expect(vaultState.saves).toEqual([]);
+    expect(screen.getByRole("button", { name: "Save and view" })).toBeEnabled();
+    expect(text).toHaveValue("Restored draft.");
+  });
+
+  test("A save still in flight when signing out unmounts Notes leaves the stored copy, and signing back in works.", async () => {
+    const user = userEvent.setup();
+    const vaultState = recoveryVault({ [finals]: "Before." });
+    // As the router does: Notes exists only for a signed-in account, keyed by it.
+    function SignedInNotes() {
+      const { currentUser } = useAuth();
+      return currentUser ? <Notes key={currentUser.id} /> : null;
+    }
+    renderWithProviders(
+      <><SignedInNotes /><RouterProbe /><AccountControls to={testUser()} /></>,
+      { route: noteUrl(finals), user: testUser() },
+    );
+    const text = await startEditing(user);
+    await user.type(text, " pending", { initialSelectionStart: 7, initialSelectionEnd: 7 });
+    await waitFor(() => expect(stored()).toMatchObject([{ draft: "Before. pending" }]));
+    const save = held();
+    vaultState.hold = save.promise;
     await user.keyboard("{Control>}s{/Control}");
     await waitFor(() => expect(vaultState.saves).toHaveLength(1));
-    releaseUpload();
-    await waitFor(() => expect(text).toHaveValue("Before. Typed.![](map.png)"));
-    await waitFor(() => expect(stored()).toMatchObject([{ draft: "Before. Typed.![](map.png)", saved: "Before." }]));
 
-    releaseSave();
-    expect(await screen.findByText("Unsaved changes")).toBeVisible();
-    // The completed save cleared nothing; the next checkpoint moves the copy onto the new saved text.
-    await waitFor(() => expect(stored()).toMatchObject([{ draft: "Before. Typed.![](map.png)", saved: "Before. Typed." }]));
-    expect(vaultState.saves).toMatchObject([{ body: "Before. Typed." }]);
+    await user.click(screen.getByRole("button", { name: "Sign out" }));
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: "Note text" })).toBeNull());
+    save.release();
+    await waitFor(() => expect(vaultState.files.get(finals)?.content).toBe("Before. pending"));
+    await act(() => new Promise(resolve => setTimeout(resolve, 400)));
+    hidePage();
+    expect(stored()).toMatchObject([{ draft: "Before. pending" }]);
+
+    await user.click(screen.getByRole("button", { name: "Switch account" }));
+    await user.click(within(await recoveryEntry(finals)).getByRole("button", { name: "Restore" }));
+    expect(await screen.findByRole("textbox", { name: "Note text" })).toHaveValue("Before. pending");
+  });
+
+  test("Saving right after a checkpoint, before the next one, leaves no older copy behind.", async () => {
+    const user = userEvent.setup();
+    const vaultState = recoveryVault({ [finals]: "Before." });
+    renderNotes(noteUrl(finals));
+    const text = await startEditing(user);
+    await user.type(text, " earlier", { initialSelectionStart: 7, initialSelectionEnd: 7 });
+    await waitFor(() => expect(stored()).toMatchObject([{ draft: "Before. earlier" }]));
+    fireEvent.change(text, { target: { value: "Before. last" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save and view" }));
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: "Note text" })).toBeNull());
+    expect(vaultState.files.get(finals)?.content).toBe("Before. last");
+    expect(stored()).toEqual([]);
+    hidePage();
+    expect(stored()).toEqual([]);
+    expect(recoveryRegion()).toBeNull();
+  });
+
+  test("Undoing back to the saved text and closing the tab at once leaves no obsolete copy.", async () => {
+    const user = userEvent.setup();
+    recoveryVault({ [finals]: "Before." });
+    const confirm = vi.spyOn(window, "confirm");
+    renderNotes(noteUrl(finals));
+    const text = await startEditing(user);
+    await user.type(text, " obsolete", { initialSelectionStart: 7, initialSelectionEnd: 7 });
+    await waitFor(() => expect(stored()).toMatchObject([{ draft: "Before. obsolete" }]));
+    fireEvent.change(text, { target: { value: "Before." } });
+    fireEvent.click(screen.getByRole("button", { name: "Close Finals" }));
+    expect(confirm).not.toHaveBeenCalled();
+    expect(stored()).toEqual([]);
+    hidePage();
+    expect(stored()).toEqual([]);
+  });
+
+  test("Back to note says the draft and its recovery copy go, removes the copy, and reports a removal that fails.", async () => {
+    const user = userEvent.setup();
+    recoveryVault({ [finals]: "Before." });
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    renderNotes(noteUrl(finals));
+    let text = await startEditing(user);
+    await user.type(text, " explicitly discarded", { initialSelectionStart: 7, initialSelectionEnd: 7 });
+    await waitFor(() => expect(stored()).toMatchObject([{ draft: "Before. explicitly discarded" }]));
+    await user.click(screen.getByRole("button", { name: "Back to note" }));
+    expect(confirm).toHaveBeenLastCalledWith(
+      "Discard your unsaved changes to this note? They will be lost, and any recovery copy kept in this browser will be deleted.",
+    );
+    expect(await screen.findByText("Before.")).toBeVisible();
+    expect(stored()).toEqual([]);
+    hidePage();
+    expect(stored()).toEqual([]);
+
+    text = await startEditing(user);
+    await user.type(text, " kept by a failure", { initialSelectionStart: 7, initialSelectionEnd: 7 });
+    await waitFor(() => expect(stored()).toMatchObject([{ draft: "Before. kept by a failure" }]));
+    const denied = denyRemoval();
+    await user.click(screen.getByRole("button", { name: "Back to note" }));
+    const alert = within(recoveryRegion()!).getByRole("alert");
+    expect(alert).toHaveTextContent(`The recovery copy of ${finals} could not be discarded: browser storage is not available.`);
+    expect(await recoveryEntry(finals)).toBeVisible();
+    denied.mockRestore();
+    await user.click(within(alert).getByRole("button", { name: "Retry cleanup" }));
+    expect(stored()).toEqual([]);
+    await waitFor(() => expect(recoveryRegion()).toBeNull());
+  });
+
+  test("A draft with a timestamp outside the date range is listed with a fallback, and the workspace stays usable.", async () => {
+    const user = userEvent.setup();
+    const vaultState = recoveryVault({ [finals]: "Before.", [overview]: "Overview." });
+    seedDraft(overview, "Damaged time.", { updatedAt: 1e20 });
+    seedDraft(finals, "Healthy draft.", { draftId: "healthy" });
+    renderNotes(noteUrl(finals));
+    const damaged = await recoveryEntry(overview);
+    expect(within(damaged).getByText("Edited at an unknown time")).toBeVisible();
+    expect(damaged.querySelector("time")).toBeNull();
+    const healthy = await recoveryEntry(finals);
+    expect(within(healthy).getByText(/^Edited /).tagName).toBe("TIME");
+
+    const writeText = vi.spyOn(navigator.clipboard, "writeText");
+    await user.click(within(damaged).getByRole("button", { name: "Copy" }));
+    expect(writeText).toHaveBeenCalledWith("Damaged time.");
+    await user.click(within(healthy).getByRole("button", { name: "Restore" }));
+    const text = await screen.findByRole("textbox", { name: "Note text" });
+    expect(text).toHaveValue("Healthy draft.");
+    await waitFor(() => expect(screen.queryByText("Checking note on disk…")).toBeNull());
+    await user.click(screen.getByRole("button", { name: "Save and view" }));
+    await waitFor(() => expect(vaultState.files.get(finals)?.content).toBe("Healthy draft."));
+    expect(await recoveryEntry(overview)).toBeVisible();
+  });
+
+  /** Recovery records can no longer be removed, as in a browser that blocks storage writes. */
+  function denyRemoval() {
+    const removeItem = Storage.prototype.removeItem;
+    return vi.spyOn(Storage.prototype, "removeItem").mockImplementation(function (this: Storage, key: string) {
+      if (key.startsWith("ttrpg:notes:draft:")) throw new DOMException("Storage is blocked", "SecurityError");
+      removeItem.call(this, key);
+    });
+  }
+
+  test("When the copy cannot be removed after Save and view, the save and the failed cleanup are reported apart, and Retry cleanup works.", async () => {
+    const user = userEvent.setup();
+    const vaultState = recoveryVault({ [finals]: "Before." });
+    renderNotes(noteUrl(finals));
+    const text = await startEditing(user);
+    await user.type(text, " Saved.", { initialSelectionStart: 7, initialSelectionEnd: 7 });
+    await waitFor(() => expect(stored()).toMatchObject([{ draft: "Before. Saved." }]));
+    const denied = denyRemoval();
+    await user.click(screen.getByRole("button", { name: "Save and view" }));
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: "Note text" })).toBeNull());
+    expect(vaultState.files.get(finals)?.content).toBe("Before. Saved.");
+
+    const alert = within(recoveryRegion()!).getByRole("alert");
+    expect(alert).toHaveTextContent(
+      `${finals} was saved to the vault. Its recovery copy could not be removed from this browser: browser storage is not available.`,
+    );
+    expect(await recoveryEntry(finals)).toBeVisible();
+    hidePage();
+    expect(within(recoveryRegion()!).getByRole("alert")).toBe(alert);
+
+    await user.click(within(alert).getByRole("button", { name: "Retry cleanup" }));
+    expect(within(recoveryRegion()!).getByRole("alert")).toBeVisible();
+    denied.mockRestore();
+    await user.click(within(alert).getByRole("button", { name: "Retry cleanup" }));
+    expect(stored()).toEqual([]);
+    await waitFor(() => expect(recoveryRegion()).toBeNull());
+  });
+
+  test("When editor Discard cannot remove the copy, the failure stays reported after the editor closes, and list Discard retries it.", async () => {
+    const user = userEvent.setup();
+    recoveryVault({ [finals]: "Before." });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    renderNotes(noteUrl(finals));
+    const text = await startEditing(user);
+    await user.type(text, " Unwanted.", { initialSelectionStart: 7, initialSelectionEnd: 7 });
+    await waitFor(() => expect(stored()).toMatchObject([{ draft: "Before. Unwanted." }]));
+    const denied = denyRemoval();
+    await user.click(screen.getByRole("button", { name: "Discard" }));
+    expect(text).toHaveValue("Before.");
+    const message = `The recovery copy of ${finals} could not be discarded: browser storage is not available. It is still kept in this browser.`;
+    expect(within(recoveryRegion()!).getByRole("alert")).toHaveTextContent(message);
+
+    await user.click(screen.getByRole("button", { name: "Back to note" }));
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: "Note text" })).toBeNull());
+    hidePage();
+    expect(within(recoveryRegion()!).getByRole("alert")).toHaveTextContent(message);
+    const entry = await recoveryEntry(finals);
+    denied.mockRestore();
+    await user.click(within(entry).getByRole("button", { name: "Discard" }));
+    expect(stored()).toEqual([]);
+    await waitFor(() => expect(recoveryRegion()).toBeNull());
   });
 
   test("When browser storage is full the editor and the workspace say so, the draft stays, and Save still works.", async () => {
@@ -1693,7 +2026,7 @@ describe("Draft recovery", () => {
       vi.advanceTimersByTime(300);
       finishSave(savedRevision);
       expect(stored()).toMatchObject([{ draft: "Saved. R+1.", revision: savedRevision + 1 }]);
-      expect(edit().checkpoint).toEqual({ stored: savedRevision + 1, failure: null });
+      expect(edit().checkpoint).toMatchObject({ stored: savedRevision + 1, failure: null });
 
       // Account two happens to hold a record under the same id; a save account one started must not touch it.
       seedDraft(finals, "Account two's draft.", { ...scopeTwo, draftId: edit().draftId, revision: savedRevision + 1 });
@@ -1702,6 +2035,119 @@ describe("Draft recovery", () => {
       lateSave(savedRevision + 1);
       expect(stored()).toMatchObject([{ revision: savedRevision + 1 }]);
       expect(stored(scopeTwo)).toMatchObject([{ draft: "Account two's draft." }]);
+    });
+
+    test("A save started before a scope round trip or teardown removes nothing; a reactivated controller still works.", () => {
+      vi.useFakeTimers();
+      const { controller, type, edit } = harness();
+      controller.setScope(scopeOne);
+      type("Saved. Stored.");
+      vi.advanceTimersByTime(300);
+      const revision = edit().revision;
+
+      const beforeRoundTrip = controller.beginSave(edit().draftId);
+      controller.setScope(null);
+      controller.setScope(scopeOne);
+      beforeRoundTrip(revision);
+      expect(stored()).toMatchObject([{ revision }]);
+
+      const beforeTeardown = controller.beginSave(edit().draftId);
+      controller.dispose();
+      beforeTeardown(revision);
+      expect(stored()).toMatchObject([{ revision }]);
+
+      controller.activate();
+      const afterRemount = controller.beginSave(edit().draftId);
+      afterRemount(revision);
+      expect(stored()).toEqual([]);
+    });
+
+    /** Another browser window: its own tabs and controller over the same storage, editing a restored draft. */
+    function restoredWindow(record: DraftRecoveryRecord) {
+      const sessions = createNoteTabSessions();
+      const tab = sessions.create("tab-1");
+      const open = new Map([["tab-1", tab]]);
+      sessions.commitSessions(open);
+      const controller = createDraftRecoveryController(draftRecoveryStore, 300);
+      controller.setSessions(open);
+      controller.setScope(scopeOne);
+      tab.updateEdit(startRestoredNoteEdit(record));
+      const edit = () => tab.getSnapshot().edit!;
+      const type = (draft: string) => tab.updateEdit(current => current && withDraft(current, { ...current.draft, draft }));
+      /** A save of the current text, as the editor completes one. */
+      const save = () => {
+        const finish = controller.beginSave(edit().draftId);
+        const sent = edit();
+        tab.updateEdit(current => current && withDraft(current, { ...current.draft, saved: sent.draft.draft, baseHash: "hash-2" }));
+        finish(sent.revision);
+      };
+      return { controller, edit, type, save, close: () => controller.setSessions(new Map()) };
+    }
+
+    test("Two windows editing one restored draft keep both texts, verify what they leave, and only remove their own copy.", () => {
+      vi.useFakeTimers();
+      seedDraft(finals, "Restored.", { saved: "Saved.", draftId: "shared", revision: 4 });
+      const record = stored()[0]!;
+      const one = restoredWindow(record);
+      const two = restoredWindow(record);
+
+      one.type("Window one.");
+      two.type("Window two.");
+      vi.advanceTimersByTime(300);
+      expect(stored().map(entry => entry.draft).sort()).toEqual(["Window one.", "Window two."]);
+      expect(one.edit()).toMatchObject({ draftId: "shared", revision: 5 });
+      expect(two.edit().draftId).not.toBe("shared");
+      expect(two.edit().revision).toBe(1);
+      expect(one.controller.describeLeave(["tab-1"])).toBe("recoverable");
+      expect(two.controller.describeLeave(["tab-1"])).toBe("recoverable");
+
+      // A third writer replaces window one's copy at the same revision: the leave check notices and keeps both.
+      seedDraft(finals, "Someone else.", { saved: "Saved.", draftId: "shared", revision: 5 });
+      expect(one.controller.describeLeave(["tab-1"])).toBe("recoverable");
+      expect(stored().map(entry => entry.draft).sort()).toEqual(["Someone else.", "Window one.", "Window two."]);
+      const oneId = one.edit().draftId;
+      expect(oneId).not.toBe("shared");
+
+      // Window one's Save and editor Discard leave the other copies alone.
+      one.save();
+      expect(stored().map(entry => entry.draft).sort()).toEqual(["Someone else.", "Window two."]);
+      expect(one.controller.discardEdit("shared")).toBeNull();
+      expect(stored().map(entry => entry.draft).sort()).toEqual(["Someone else.", "Window two."]);
+
+      // Window two closes its tab (the copy stays), then another window's Discard of it is its own choice.
+      expect(two.controller.describeLeave(["tab-1"])).toBe("recoverable");
+      two.close();
+      expect(two.controller.getSnapshot().records.map(entry => entry.draft).sort()).toEqual(["Someone else.", "Window two."]);
+      expect(one.controller.discardEdit(two.edit().draftId)).toBeNull();
+      expect(stored().map(entry => entry.draft).sort()).toEqual(["Someone else.", "Window two."]);
+    });
+
+    test("When stored copies cannot be read back, leaving is not called recoverable.", () => {
+      vi.useFakeTimers();
+      const { controller, type } = harness();
+      controller.setScope(scopeOne);
+      type("Saved. Stored.");
+      vi.advanceTimersByTime(300);
+      expect(controller.describeLeave(["tab-1"])).toBe("recoverable");
+      const getItem = Storage.prototype.getItem;
+      vi.spyOn(Storage.prototype, "getItem").mockImplementation(function (this: Storage, key: string) {
+        if (key.startsWith("ttrpg:notes:draft:")) throw new DOMException("Storage is blocked", "SecurityError");
+        return getItem.call(this, key);
+      });
+      expect(controller.describeLeave(["tab-1"])).toBe("unprotected");
+    });
+
+    test("A save completion removes an older copy of its own and keeps a newer one.", () => {
+      vi.useFakeTimers();
+      const { controller, type, edit } = harness();
+      controller.setScope(scopeOne);
+      type("Saved. One.");
+      vi.advanceTimersByTime(300);
+      expect(stored()).toMatchObject([{ revision: 1 }]);
+      type("Saved. Two.");
+      // Saved ahead of the next checkpoint: revision 1 is older than the saved revision 2.
+      controller.beginSave(edit().draftId)(edit().revision);
+      expect(stored()).toEqual([]);
     });
 
     test("A quota failure is reported on the session and the workspace without touching the draft.", () => {
@@ -1718,7 +2164,7 @@ describe("Draft recovery", () => {
       type("Saved. Mine.");
       vi.advanceTimersByTime(300);
       expect(edit().draft.draft).toBe("Saved. Mine.");
-      expect(edit().checkpoint).toEqual({ stored: null, failure: { revision: edit().revision, kind: "quota" } });
+      expect(edit().checkpoint).toMatchObject({ stored: null, failure: { revision: edit().revision, kind: "quota" } });
       expect(controller.getSnapshot().problem).toEqual({ kind: "quota", action: "checkpoint" });
       expect(controller.describeLeave(["tab-1"])).toBe("unprotected");
     });

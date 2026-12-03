@@ -22,6 +22,7 @@ import { Button } from "src/components/Button/Button.js";
 import { NotesApiError } from "../api/notesApi.js";
 import { NOTE_KEYS } from "../api/query/keys.js";
 import { useNote, useReloadNote } from "../api/query/useNoteQueries.js";
+import { useDraftRecoveryContext } from "../hooks/useDraftRecovery.js";
 import { isNoteDraftDirty } from "../hooks/useNoteDraft.js";
 import { useNoteEdits, type EditStatus } from "../hooks/useNoteEdits.js";
 import type { DraftRecoveryRecord } from "../services/draftRecovery.js";
@@ -195,6 +196,8 @@ export function NoteView({
   const isReading = !currentEdit && Boolean(note.data) && !note.isError;
   const queryClient = useQueryClient();
   const reloadNote = useReloadNote();
+  // A new edit belongs to the vault the workspace shows now.
+  const vaultId = useDraftRecoveryContext()?.currentVaultId ?? null;
   const editable = useAuth().currentUser?.isGm === true;
   const [dialog, setDialog] = useState<DialogState | null>(null);
   const [localFailure, setLocalFailure] = useState<ActionEditFailure | null>(null);
@@ -211,7 +214,7 @@ export function NoteView({
   const openEditor = () => {
     if (!note.data) return;
     titleRef.current?.focus();
-    updateEdit(startNoteEdit(note.data));
+    updateEdit(startNoteEdit(note.data, vaultId));
   };
   const closeEditor = () => {
     updateEdit(current => current?.id === editId ? null : current);
@@ -272,33 +275,36 @@ export function NoteView({
     const pendingIntent = pendingIntentFor("edit");
     if (!pendingIntent || (!note.data && !note.isError)) return;
     if (note.data && !currentEdit) {
-      const started = startNoteEdit(note.data);
+      const started = startNoteEdit(note.data, vaultId);
       focusEditorFor.current = started.id;
       updateEdit(started);
     }
     finishIntent(pendingIntent.token);
   });
 
-  /** Before any save, tells the GM whether the file moved on from the draft's base or is gone. */
+  /**
+   * Before any save, tells the GM whether the file moved on from the draft's base or is gone. The
+   * editor refuses to save until this settles.
+   */
   const checkRestoredDraft = async (restored: NoteEditSession) => {
-    let warning: NoteEditSession["restoreWarning"];
+    let found: Partial<Pick<NoteEditSession, "restoreWarning" | "error">>;
     try {
       const current = await reloadNote(restored.path);
-      warning = current.hash === restored.draft.baseHash ? null : "changed";
+      found = { restoreWarning: current.hash === restored.draft.baseHash ? null : "changed" };
     } catch (failure) {
-      if (!(failure instanceof NotesApiError && failure.status === 404)) {
+      if (failure instanceof NotesApiError && failure.status === 404) {
+        found = { restoreWarning: "missing" };
+      } else {
         const reason = failure instanceof Error ? failure.message : "Failed to load the note";
-        updateEdit(current => current?.id === restored.id
-          ? { ...current, error: "Could not check this note on disk: " + reason }
-          : current);
-        return;
+        found = { error: "Could not check this note on disk: " + reason };
       }
-      warning = "missing";
     }
-    // Only while the draft still starts from the same base: a save or reload in the meantime decides.
-    updateEdit(current => current?.id === restored.id && current.draft.baseHash === restored.draft.baseHash
-      ? { ...current, restoreWarning: warning }
-      : current);
+    // A warning only while the draft still starts from the same base: a reload in the meantime decides.
+    updateEdit(current => {
+      if (current?.id !== restored.id) return current;
+      const sameBase = current.draft.baseHash === restored.draft.baseHash;
+      return { ...current, ...(sameBase || found.error ? found : {}), restoreChecking: false };
+    });
   };
 
   // A recovered draft replaces whatever this tab holds (Notes picks a tab without other changes or

@@ -4,12 +4,26 @@ import { createNoteDraft, isNoteDraftDirty, restoredNoteDraft, type DraftState }
 import type { EditStatus } from "../hooks/useNoteEdits.js";
 import type { DraftRecoveryError, DraftRecoveryRecord } from "./draftRecovery.js";
 
+/** The exact copy this window last wrote to, or restored from, the recovery store. */
+export interface StoredDraft {
+  draftId: string;
+  revision: number;
+  draft: string;
+  saved: string;
+  baseHash: string;
+}
+
 /** What the browser's recovery store holds for one edit session. */
 export interface DraftCheckpoint {
   /** The revision last written to the recovery store, or null when it holds none. */
   stored: number | null;
   /** The latest write that failed, and why. */
   failure: { revision: number; kind: DraftRecoveryError["kind"] } | null;
+  /**
+   * What this window last stored for the draft. A stored record that differs was written by
+   * another window, so this one neither overwrites nor removes it.
+   */
+  lastStored: StoredDraft | null;
 }
 
 export interface NoteEditSession {
@@ -18,6 +32,8 @@ export interface NoteEditSession {
   path: string;
   /** Names the draft in the recovery store. Kept through saves, moves, remounts and restores. */
   draftId: string;
+  /** The vault the draft was loaded from; a save never goes to another one. Null when unknown. */
+  vaultId: string | null;
   /** Grows with every change to the draft's text, saved text or base hash, never reused for `draftId`. */
   revision: number;
   draft: DraftState;
@@ -27,6 +43,8 @@ export interface NoteEditSession {
   changedOnDisk: boolean;
   /** Found when a recovered draft was opened: the file changed since the draft's base, or is gone. */
   restoreWarning: "changed" | "missing" | null;
+  /** True while a recovered draft's note is being checked on disk; it cannot be saved until then. */
+  restoreChecking: boolean;
   error: string | null;
   copy: "copied" | "failed" | null;
   textarea: ReturnType<typeof createTextareaPosition>;
@@ -152,13 +170,21 @@ export function newDraftId(): string {
   return Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
-const NO_CHECKPOINT: DraftCheckpoint = { stored: null, failure: null };
+export const NO_CHECKPOINT: DraftCheckpoint = { stored: null, failure: null, lastStored: null };
 
-function editSession(path: string, draftId: string, revision: number, draft: DraftState, checkpoint: DraftCheckpoint): NoteEditSession {
+function editSession(
+  path: string,
+  vaultId: string | null,
+  draftId: string,
+  revision: number,
+  draft: DraftState,
+  checkpoint: DraftCheckpoint,
+): NoteEditSession {
   return {
     id: Symbol(),
     path,
     draftId,
+    vaultId,
     revision,
     draft,
     checkpoint,
@@ -166,14 +192,15 @@ function editSession(path: string, draftId: string, revision: number, draft: Dra
     saved: false,
     changedOnDisk: false,
     restoreWarning: null,
+    restoreChecking: false,
     error: null,
     copy: null,
     textarea: createTextareaPosition(),
   };
 }
 
-export function startNoteEdit(note: NoteDTO): NoteEditSession {
-  return editSession(note.path, newDraftId(), 0, createNoteDraft(note), NO_CHECKPOINT);
+export function startNoteEdit(note: NoteDTO, vaultId: string | null = null): NoteEditSession {
+  return editSession(note.path, vaultId, newDraftId(), 0, createNoteDraft(note), NO_CHECKPOINT);
 }
 
 /**
@@ -181,13 +208,26 @@ export function startNoteEdit(note: NoteDTO): NoteEditSession {
  * `record.revision + 1`, and the record's base hash, so a save over a newer file is refused.
  */
 export function startRestoredNoteEdit(record: DraftRecoveryRecord): NoteEditSession {
-  return editSession(
-    record.path,
-    record.draftId,
-    record.revision,
-    restoredNoteDraft(record),
-    { stored: record.revision, failure: null },
-  );
+  const { draftId, revision, draft, saved, baseHash } = record;
+  return {
+    ...editSession(
+      record.path,
+      record.vaultId,
+      draftId,
+      revision,
+      restoredNoteDraft(record),
+      { stored: revision, failure: null, lastStored: { draftId, revision, draft, saved, baseHash } },
+    ),
+    restoreChecking: true,
+  };
+}
+
+/**
+ * The session as a new draft of `vaultId`, after the note was reloaded from that vault: the old
+ * draft id stays with the vault it was stored for.
+ */
+export function rebindToVault(session: NoteEditSession, vaultId: string): NoteEditSession {
+  return { ...session, vaultId, draftId: newDraftId(), revision: 0, checkpoint: NO_CHECKPOINT };
 }
 
 /** `session` with `draft`; a change to the text, saved text or base hash is a new revision. */

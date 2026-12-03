@@ -18,7 +18,7 @@ import {
 } from "../hooks/useDraftRecovery.js";
 import { textareaValue } from "../hooks/useNoteDraft.js";
 import { useNotesWorkspace } from "../hooks/useNotesWorkspace.js";
-import type { DraftRecoveryError, DraftRecoveryRecord, DraftRecoveryScope } from "../services/draftRecovery.js";
+import type { DraftRecoveryRecord, DraftRecoveryScope } from "../services/draftRecovery.js";
 import { createNoteTabSessions, type NoteTabSession } from "../services/noteTabSession.js";
 import { findTabByPath, getActivePane, MAX_NOTE_PANES, type NotePane as Pane } from "../services/workspaceState.js";
 import { NotePane } from "./NotePane.js";
@@ -96,6 +96,21 @@ function SplitNotePanes({ panes, activePaneId, activatePane, renderPane }: Split
 }
 
 const draftTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+/** The largest time a `Date` can hold, in milliseconds either side of 1970. */
+const MAX_DATE_MS = 8_640_000_000_000_000;
+
+/** When a draft was last stored; a damaged timestamp gets a label instead of breaking the list. */
+function DraftTime({ updatedAt }: { updatedAt: number }) {
+  const date = Number.isFinite(updatedAt) && Math.abs(updatedAt) <= MAX_DATE_MS ? new Date(updatedAt) : null;
+  if (!date || Number.isNaN(date.getTime())) {
+    return <span className={styles.recoveryTime}>Edited at an unknown time</span>;
+  }
+  return (
+    <time className={styles.recoveryTime} dateTime={date.toISOString()}>
+      Edited {draftTime.format(date)}
+    </time>
+  );
+}
 const noteTitle = (notePath: string) => notePath.split("/").at(-1)?.replace(/\.md$/, "") ?? notePath;
 const noteFolder = (notePath: string) => (notePath.includes("/") ? notePath.slice(0, notePath.lastIndexOf("/")) : "");
 
@@ -104,7 +119,9 @@ interface RecoveryPanelProps {
   /** Note paths in the vault, or null when the listing is cut short and absence proves nothing. */
   notePaths: ReadonlySet<string> | null;
   onRestore: (record: DraftRecoveryRecord) => void;
-  onDiscard: (draftId: string) => DraftRecoveryError | null;
+  /** Removes a listed or damaged copy; a failure shows in `snapshot.removal`. */
+  onDiscard: (draftId: string) => void;
+  onRetryRemoval: () => void;
 }
 
 const problemMessage = ({ kind, action }: NonNullable<DraftRecoverySnapshot["problem"]>) => {
@@ -114,15 +131,24 @@ const problemMessage = ({ kind, action }: NonNullable<DraftRecoverySnapshot["pro
   return `A recovery copy could not be removed: ${reason}.`;
 };
 
+const removalMessage = ({ kind, path, reason }: NonNullable<DraftRecoverySnapshot["removal"]>) => {
+  const problem = recoveryProblemText(kind);
+  const copy = path === null ? "A damaged recovery copy" : `The recovery copy of ${path}`;
+  if (reason === "save" && path !== null) {
+    return `${path} was saved to the vault. Its recovery copy could not be removed from this browser: ${problem}.`;
+  }
+  if (reason === "discard") return `${copy} could not be discarded: ${problem}. It is still kept in this browser.`;
+  return `${copy} is no longer needed but could not be removed: ${problem}.`;
+};
+
 /**
  * Drafts kept in this browser that no tab is editing: from a reload, a crash, a closed tab or an
  * earlier visit. Restore opens one in the editor; nothing is written to the vault until it is saved.
  */
-function RecoveryPanel({ snapshot, notePaths, onRestore, onDiscard }: RecoveryPanelProps) {
+function RecoveryPanel({ snapshot, notePaths, onRestore, onDiscard, onRetryRemoval }: RecoveryPanelProps) {
   const [copies, setCopies] = useState<ReadonlyMap<string, "copied" | "failed">>(() => new Map());
-  const [discardFailure, setDiscardFailure] = useState<string | null>(null);
-  const { records, problem, malformedCount, malformedDraftIds } = snapshot;
-  if (records.length === 0 && !problem && malformedCount === 0 && !discardFailure) return null;
+  const { records, problem, removal, malformedCount, malformedDraftIds } = snapshot;
+  if (records.length === 0 && !problem && !removal && malformedCount === 0) return null;
 
   const copy = async (record: DraftRecoveryRecord) => {
     let result: "copied" | "failed" = "copied";
@@ -136,14 +162,11 @@ function RecoveryPanel({ snapshot, notePaths, onRestore, onDiscard }: RecoveryPa
 
   const discard = (record: DraftRecoveryRecord, label: string) => {
     if (!confirm(`Discard the recovered draft of ${label}? Its text will be deleted from this browser and cannot be restored.`)) return;
-    const failure = onDiscard(record.draftId);
-    setDiscardFailure(failure ? `The draft could not be discarded: ${recoveryProblemText(failure.kind)}.` : null);
+    onDiscard(record.draftId);
   };
 
   const removeDamaged = () => {
-    let failure: DraftRecoveryError | null = null;
-    for (const draftId of malformedDraftIds) failure = onDiscard(draftId) ?? failure;
-    setDiscardFailure(failure ? `Damaged copies could not be removed: ${recoveryProblemText(failure.kind)}.` : null);
+    for (const draftId of malformedDraftIds) onDiscard(draftId);
   };
 
   const byPath = new Map<string, DraftRecoveryRecord[]>();
@@ -158,18 +181,21 @@ function RecoveryPanel({ snapshot, notePaths, onRestore, onDiscard }: RecoveryPa
           Unsaved changes kept in this browser. Restore one to keep editing it; the vault changes only when you save.
         </p>
       </div>
-      {(problem || discardFailure || malformedCount > 0) && (
+      {removal && (
+        <div className={styles.recoveryProblems} role="alert">
+          <p className={styles.recoveryProblem}>
+            <FiAlertTriangle aria-hidden="true" />
+            {removalMessage(removal)}
+            <Button size="sm" variant="ghost" onClick={onRetryRemoval}>Retry cleanup</Button>
+          </p>
+        </div>
+      )}
+      {(problem || malformedCount > 0) && (
         <div className={styles.recoveryProblems} role="status">
           {problem && (
             <p className={styles.recoveryProblem}>
               <FiAlertTriangle aria-hidden="true" />
               {problemMessage(problem)}
-            </p>
-          )}
-          {discardFailure && (
-            <p className={styles.recoveryProblem}>
-              <FiAlertTriangle aria-hidden="true" />
-              {discardFailure}
             </p>
           )}
           {malformedCount > 0 && (
@@ -201,9 +227,7 @@ function RecoveryPanel({ snapshot, notePaths, onRestore, onDiscard }: RecoveryPa
                     <Badge appearance="outline">Draft {position} of {siblings.length}</Badge>
                   )}
                   {missing && <Badge tone="warning">Not in the vault</Badge>}
-                  <time className={styles.recoveryTime} dateTime={new Date(record.updatedAt).toISOString()}>
-                    Edited {draftTime.format(record.updatedAt)}
-                  </time>
+                  <DraftTime updatedAt={record.updatedAt} />
                 </div>
                 <div className={styles.recoveryActions}>
                   <Button size="sm" variant="primary" onClick={() => onRestore(record)}>Restore</Button>
@@ -511,6 +535,7 @@ export const Notes: FC = () => {
             notePaths={vaultNotePaths}
             onRestore={restoreDraft}
             onDiscard={recoveryController.discard}
+            onRetryRemoval={recoveryController.retryRemoval}
           />
         )}
         <div className={styles.columns} data-sidebar-collapsed={sidebarCollapsed}>
