@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { userEvent, type UserEvent } from "@testing-library/user-event";
 import { http } from "msw";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { NoteDTO, NoteTreeDTO } from "shared/DTO/notes/types.js";
 import { installLayoutApis } from "src/test/fakes/matchMedia.js";
@@ -11,7 +11,8 @@ import { renderWithProviders, testUser } from "src/test/render.js";
 import { currentUrl, go, RouterProbe } from "src/test/routerProbe.js";
 import { NotesApi } from "../../api/notesApi.js";
 import { NOTE_KEYS } from "../../api/query/keys.js";
-import { startNoteEdit } from "../../services/noteTabSession.js";
+import { DraftRecoveryContext, type DraftRecoveryEditorControl } from "../../hooks/useDraftRecovery.js";
+import { startNoteEdit, type NoteEditSession } from "../../services/noteTabSession.js";
 import { Notes } from "../Notes.js";
 import { NoteView } from "../NoteView.js";
 import { NoteEditor } from "./NoteEditor.js";
@@ -859,4 +860,51 @@ test("Duplicate events and rapid repeat triggers cause one upload and one insert
   await act(async () => response.resolve());
   await waitFor(() => expect(text.value.match(/!\[\]\(/g)).toHaveLength(1));
   expect(uploads).toBe(1);
+});
+
+test("Each draft change is a new revision of one draft id through remounts; Save clears the revision it sent and Discard drops the draft.", async () => {
+  const user = userEvent.setup();
+  vault("One.");
+  const note: NoteDTO = { path, content: "One.", hash: "hash-1" };
+  const finishSave = vi.fn();
+  const control: DraftRecoveryEditorControl = {
+    available: true,
+    beginSave: vi.fn(() => finishSave),
+    discard: vi.fn(),
+  };
+  let latest: NoteEditSession | undefined;
+  function Harness({ mountKey }: { mountKey: number }) {
+    const [session, setSession] = useState(() => startNoteEdit(note));
+    useEffect(() => { latest = session; }, [session]);
+    return (
+      <DraftRecoveryContext.Provider value={control}>
+        <NoteEditor key={mountKey} note={note} session={session} updateSession={setSession} onClose={() => undefined} />
+      </DraftRecoveryContext.Provider>
+    );
+  }
+  const view = renderWithProviders(<Harness mountKey={1} />, { route: "/notes", user: testUser() });
+  const field = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Note text" });
+  const draftId = latest!.draftId;
+  expect(latest!.revision).toBe(0);
+
+  await user.type(field(), " Two.");
+  expect(latest!.revision).toBe(5);
+  view.rerender(<Harness mountKey={2} />);
+  expect(field()).toHaveValue("One. Two.");
+  expect(latest).toMatchObject({ draftId, revision: 5 });
+
+  await user.click(field());
+  await user.keyboard("{Control>}s{/Control}");
+  await waitFor(() => expect(finishSave).toHaveBeenCalledWith(5));
+  expect(control.beginSave).toHaveBeenCalledWith(draftId);
+  // The saved text and hash are part of the draft, so taking them is a revision too.
+  expect(latest).toMatchObject({ draftId, revision: 6 });
+
+  await user.type(field(), " Three.");
+  await user.click(button("Discard"));
+  expect(control.discard).toHaveBeenCalledWith(draftId);
+  // Discard shows the note it was given, which this harness never refreshes.
+  expect(field()).toHaveValue("One.");
+  expect(latest!.draftId).toBe(draftId);
+  expect(latest!.revision).toBeGreaterThan(6);
 });

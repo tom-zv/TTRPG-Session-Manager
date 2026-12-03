@@ -3,15 +3,18 @@ import { BrowserRouter, useLocation, useNavigate } from "react-router-dom";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { renderHookWithProviders } from "src/test/render.js";
 import { getActiveNotePath } from "../services/workspaceState.js";
+import type { LeaveProtection } from "./useDraftRecovery.js";
 import { useNotesWorkspace } from "./useNotesWorkspace.js";
 
 const noteUrl = (path: string) => "/notes?" + new URLSearchParams({ note: path }).toString();
 
 let dirty = new Set<string>();
+let describeLeave: ((tabIds: string[]) => LeaveProtection) | undefined;
 const confirmSpy = vi.spyOn(window, "confirm");
 
 beforeEach(() => {
   dirty = new Set();
+  describeLeave = undefined;
   confirmSpy.mockReset().mockReturnValue(true);
 });
 
@@ -20,7 +23,7 @@ afterEach(() => confirmSpy.mockReset());
 function renderWorkspace(route = "/notes") {
   return renderHookWithProviders(
     () => {
-      const workspace = useNotesWorkspace(dirty);
+      const workspace = useNotesWorkspace(dirty, describeLeave);
       const location = useLocation();
       return { workspace, location, navigate: useNavigate() };
     },
@@ -313,4 +316,49 @@ test("An open and a pane activation in one event both apply.", () => {
   expect(result.current.workspace.state.activePaneId).toBe(first!.id);
   expect(result.current.workspace.activePath).toBe("C.md");
   expect(url(result)).toBe(noteUrl("C.md"));
+});
+
+test("Leaving drafts says whether they stay recoverable, for exactly the tabs being left.", () => {
+  const leave = vi.fn<(tabIds: string[]) => LeaveProtection>().mockReturnValue("recoverable");
+  describeLeave = leave;
+  const { result, rerender } = renderWorkspace(noteUrl("A.md"));
+  act(() => result.current.workspace.openNote("B.md", "new-tab"));
+  const [a, b] = result.current.workspace.state.panes[0]!.tabs;
+  dirty = new Set([a!.id, b!.id]);
+  rerender();
+
+  confirmSpy.mockReturnValue(false);
+  act(() => result.current.workspace.closeTab("pane-1", a!.id));
+  expect(leave).toHaveBeenLastCalledWith([a!.id]);
+  expect(confirmSpy).toHaveBeenLastCalledWith(
+    "Leave this note with unsaved changes? The draft stays recoverable in this browser until you restore or discard it.",
+  );
+
+  // A failed checkpoint means leaving loses the changes, and the question says that instead.
+  leave.mockReturnValue("unprotected");
+  act(() => result.current.workspace.openNote("C.md"));
+  expect(leave).toHaveBeenLastCalledWith([b!.id]);
+  expect(confirmSpy).toHaveBeenLastCalledWith(
+    "Discard your unsaved changes to this note? A recovery copy could not be kept in this browser, so the changes will be lost.",
+  );
+  expect(tabs(result)).toEqual(["A.md", "B.md"]);
+
+  act(() => result.current.navigate(noteUrl("D.md")));
+  expect(leave).toHaveBeenLastCalledWith([b!.id]);
+  expect(confirmSpy).toHaveBeenCalledTimes(3);
+  expect(url(result)).toBe(noteUrl("B.md"));
+
+  leave.mockReturnValue("recoverable");
+  act(() => result.current.workspace.splitWithNote("pane-1", "right", "E.md"));
+  act(() => result.current.workspace.closePane("pane-1"));
+  expect(leave).toHaveBeenLastCalledWith([a!.id, b!.id]);
+  expect(confirmSpy).toHaveBeenLastCalledWith(
+    "Leave 2 notes with unsaved changes? Their drafts stay recoverable in this browser until you restore or discard them.",
+  );
+  expect(result.current.workspace.state.panes).toHaveLength(2);
+
+  // Clean tabs never ask, so recovery is not consulted for them.
+  leave.mockClear();
+  act(() => result.current.workspace.closeTab(result.current.workspace.state.panes[1]!.id, activeTabId(result)));
+  expect(leave).not.toHaveBeenCalled();
 });

@@ -1,15 +1,32 @@
 import type { Dispatch, SetStateAction } from "react";
 import type { NoteDTO } from "shared/DTO/notes/types.js";
-import { createNoteDraft, isNoteDraftDirty, type DraftState } from "../hooks/useNoteDraft.js";
+import { createNoteDraft, isNoteDraftDirty, restoredNoteDraft, type DraftState } from "../hooks/useNoteDraft.js";
 import type { EditStatus } from "../hooks/useNoteEdits.js";
+import type { DraftRecoveryError, DraftRecoveryRecord } from "./draftRecovery.js";
+
+/** What the browser's recovery store holds for one edit session. */
+export interface DraftCheckpoint {
+  /** The revision last written to the recovery store, or null when it holds none. */
+  stored: number | null;
+  /** The latest write that failed, and why. */
+  failure: { revision: number; kind: DraftRecoveryError["kind"] } | null;
+}
 
 export interface NoteEditSession {
+  /** This edit, as opposed to an earlier or later one of the same tab. */
   id: symbol;
   path: string;
+  /** Names the draft in the recovery store. Kept through saves, moves, remounts and restores. */
+  draftId: string;
+  /** Grows with every change to the draft's text, saved text or base hash, never reused for `draftId`. */
+  revision: number;
   draft: DraftState;
+  checkpoint: DraftCheckpoint;
   busy: "saving" | "reloading" | null;
   saved: boolean;
   changedOnDisk: boolean;
+  /** Found when a recovered draft was opened: the file changed since the draft's base, or is gone. */
+  restoreWarning: "changed" | "missing" | null;
   error: string | null;
   copy: "copied" | "failed" | null;
   textarea: ReturnType<typeof createTextareaPosition>;
@@ -42,7 +59,7 @@ export interface NoteTabSession {
 
 export type NoteTabSessionControl = NoteTabSession & { state: NoteTabState };
 
-function isDirty(edit: NoteEditSession | null) {
+export function isEditDirty(edit: NoteEditSession | null) {
   return edit !== null && isNoteDraftDirty(edit.draft);
 }
 
@@ -62,7 +79,7 @@ export function createNoteTabSessions() {
       const value = typeof change === "function" ? change(state[field]) : change;
       if (value === state[field]) return;
       state = { ...state, [field]: value };
-      const dirty = isDirty(state.edit);
+      const dirty = isEditDirty(state.edit);
       if (dirty !== dirtyTabIds.has(tabId)) {
         const next = new Set(dirtyTabIds);
         if (dirty) next.add(tabId);
@@ -94,7 +111,8 @@ export function createNoteTabSessions() {
     create,
     commitSessions(sessions: ReadonlyMap<string, NoteTabSession>) {
       openSessions = sessions;
-      const stillDirty = [...dirtyTabIds].filter(id => sessions.has(id));
+      // A tab id can get a new session (another account signed in): only a dirty session counts.
+      const stillDirty = [...dirtyTabIds].filter(id => isEditDirty(sessions.get(id)?.getSnapshot().edit ?? null));
       if (stillDirty.length === dirtyTabIds.size) return;
       dirtyTabIds = new Set(stillDirty);
       dirtyListeners.forEach(listener => listener());
@@ -127,16 +145,60 @@ function createTextareaPosition() {
   };
 }
 
-export function startNoteEdit(note: NoteDTO): NoteEditSession {
+/** A random id; `randomUUID` needs a secure context, which a LAN address is not. */
+export function newDraftId(): string {
+  if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+const NO_CHECKPOINT: DraftCheckpoint = { stored: null, failure: null };
+
+function editSession(path: string, draftId: string, revision: number, draft: DraftState, checkpoint: DraftCheckpoint): NoteEditSession {
   return {
     id: Symbol(),
-    path: note.path,
-    draft: createNoteDraft(note),
+    path,
+    draftId,
+    revision,
+    draft,
+    checkpoint,
     busy: null,
     saved: false,
     changedOnDisk: false,
+    restoreWarning: null,
     error: null,
     copy: null,
     textarea: createTextareaPosition(),
   };
 }
+
+export function startNoteEdit(note: NoteDTO): NoteEditSession {
+  return editSession(note.path, newDraftId(), 0, createNoteDraft(note), NO_CHECKPOINT);
+}
+
+/**
+ * An edit that continues a recovered draft: same id and revision, so its next change is stored as
+ * `record.revision + 1`, and the record's base hash, so a save over a newer file is refused.
+ */
+export function startRestoredNoteEdit(record: DraftRecoveryRecord): NoteEditSession {
+  return editSession(
+    record.path,
+    record.draftId,
+    record.revision,
+    restoredNoteDraft(record),
+    { stored: record.revision, failure: null },
+  );
+}
+
+/** `session` with `draft`; a change to the text, saved text or base hash is a new revision. */
+export function withDraft(session: NoteEditSession, draft: DraftState): NoteEditSession {
+  if (draft === session.draft) return session;
+  const changed = draft.draft !== session.draft.draft
+    || draft.saved !== session.draft.saved
+    || draft.baseHash !== session.draft.baseHash;
+  return { ...session, draft, revision: changed ? session.revision + 1 : session.revision };
+}
+
+/** True when the recovery store holds this dirty draft's latest revision. */
+export const hasCurrentCheckpoint = (edit: NoteEditSession) => edit.checkpoint.stored === edit.revision;
+

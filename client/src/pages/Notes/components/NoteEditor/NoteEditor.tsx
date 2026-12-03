@@ -31,8 +31,9 @@ import { Button } from "src/components/Button/Button.js";
 import { uploadNoteImage, type NoteImageContentType } from "../../api/uploadNoteImage.js";
 import { NOTE_KEYS } from "../../api/query/keys.js";
 import { isNoteChangedError, useReloadNote, useSaveNote } from "../../api/query/useNoteQueries.js";
+import { recoveryProblemText, useDraftRecoveryContext } from "../../hooks/useDraftRecovery.js";
 import { applyTextareaEdit, sourceOffset, textareaValue, useStoredNoteDraft, type DraftState } from "../../hooks/useNoteDraft.js";
-import type { NoteEditSession } from "../../services/noteTabSession.js";
+import { withDraft, type NoteEditSession } from "../../services/noteTabSession.js";
 import { ActionDialog } from "../ActionDialog/ActionDialog.js";
 import { actionTrigger, caretAnchor } from "./actionTrigger.js";
 import styles from "./NoteEditor.module.css";
@@ -193,13 +194,14 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
       const draft = typeof update === "function" ? update(current.draft) : update;
       if (draft === current.draft) return current;
       draftRevisionRef.current += 1;
-      return { ...current, draft };
+      return withDraft(current, draft);
     });
   }, [updateSession]);
   const { draft, baseHash, eol, isDirty, setDraft, reset, markSaved } = useStoredNoteDraft(note, session.draft, updateDraft);
-  const { path, busy, saved, changedOnDisk, error, copy, textarea: position } = session;
-  const updateStatus = (next: Partial<Pick<NoteEditSession, "busy" | "saved" | "changedOnDisk" | "error" | "copy">>) =>
-    updateSession(current => ({ ...current, ...next }));
+  const { path, busy, saved, changedOnDisk, restoreWarning, error, copy, textarea: position } = session;
+  type Status = Pick<NoteEditSession, "busy" | "saved" | "changedOnDisk" | "restoreWarning" | "error" | "copy">;
+  const updateStatus = (next: Partial<Status>) => updateSession(current => ({ ...current, ...next }));
+  const recovery = useDraftRecoveryContext();
   const saveNote = useSaveNote();
   const reloadNote = useReloadNote();
   const textarea = useRef<HTMLTextAreaElement>(null);
@@ -280,9 +282,13 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
 
   // A refused save is never retried, and never sent with a newer hash than the draft's.
   const save = (close = false) => run("saving", async () => {
+    // Typing during the save makes a newer revision, whose recovery copy must outlive this save.
+    const savingRevision = session.revision;
+    const clearRecoveryCopy = recovery?.beginSave(session.draftId);
     try {
       markSaved(await saveNote.mutateAsync({ path, content: draft, baseHash }));
-      updateStatus({ saved: true, changedOnDisk: false, copy: null });
+      clearRecoveryCopy?.(savingRevision);
+      updateStatus({ saved: true, changedOnDisk: false, restoreWarning: null, copy: null });
       if (close) {
         clearPasteSession(session.id);
         onClose();
@@ -298,7 +304,7 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
     void run("reloading", async () => {
       try {
         reset(await reloadNote(path));
-        updateStatus({ changedOnDisk: false, copy: null });
+        updateStatus({ changedOnDisk: false, restoreWarning: null, copy: null });
       } catch (failure) {
         updateStatus({ error: "The note could not be reloaded: " + messageOf(failure, "Failed to load the note") });
       }
@@ -494,6 +500,7 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
 
   const disabled = busy !== null;
   const displayedText = textareaValue(draft);
+  const recoveryFailure = session.checkpoint.stored === session.revision ? null : session.checkpoint.failure;
 
   const stats = useMemo(() => {
     const lines = displayedText ? displayedText.split("\n").length : 0;
@@ -541,7 +548,9 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
               disabled={disabled || !isDirty}
               onClick={() => {
                 reset(note ?? { path, content: session.draft.saved, hash: baseHash });
-                updateStatus({ error: null, changedOnDisk: false, copy: null });
+                updateStatus({ error: null, changedOnDisk: false, restoreWarning: null, copy: null });
+                // Discard is final: the local recovery copy goes too, so it cannot come back on reload.
+                recovery?.discard(session.draftId);
               }}
             >
               Discard
@@ -590,16 +599,24 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
           </div>
         </div>
 
-        {changedOnDisk && (
+        {(changedOnDisk || restoreWarning) && (
           <div role="alert" className={styles.problemCard}>
             <div className={styles.problemHeader}>
               <FiAlertTriangle className={styles.problemIcon} aria-hidden="true" />
-              <p>This note changed on disk. Your changes were not saved.</p>
+              <p>
+                {changedOnDisk
+                  ? "This note changed on disk. Your changes were not saved."
+                  : restoreWarning === "changed"
+                    ? "This note changed on disk after this draft was started. Saving it will be refused, so the other version stays. Reload the note or copy your text."
+                    : "This note is no longer in the vault. Saving cannot recreate it, so copy your text to keep it."}
+              </p>
             </div>
             <div className={styles.problemActions}>
-              <Button size="sm" icon={<FiRefreshCw aria-hidden="true" />} disabled={disabled} onClick={reload}>
-                Reload
-              </Button>
+              {(changedOnDisk || restoreWarning === "changed") && (
+                <Button size="sm" icon={<FiRefreshCw aria-hidden="true" />} disabled={disabled} onClick={reload}>
+                  Reload
+                </Button>
+              )}
               <Button size="sm" icon={<FiCopy aria-hidden="true" />} onClick={() => void copyDraft()}>
                 Copy my text
               </Button>
@@ -620,6 +637,13 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
               <FiAlertTriangle className={styles.problemIcon} aria-hidden="true" />
               <p>{error}</p>
             </div>
+          </div>
+        )}
+
+        {recovery?.available && isDirty && recoveryFailure && (
+          <div className={styles.pasteCard} role="status">
+            No recovery copy of these changes could be kept: {recoveryProblemText(recoveryFailure.kind)}.
+            Your text is still here; save it to keep it.
           </div>
         )}
 
@@ -692,6 +716,11 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
           <div className={styles.editorFooter}>
             <span>
               {stats.lines} {stats.lines === 1 ? "line" : "lines"} · {stats.words} {stats.words === 1 ? "word" : "words"}
+            </span>
+            <span role="status">
+              {recovery?.available && isDirty && !recoveryFailure && session.checkpoint.stored !== null
+                ? "Recovery copy kept in this browser"
+                : ""}
             </span>
             <span className={styles.shortcutHint}>
               <kbd>Ctrl</kbd>+<kbd>S</kbd> to save in place

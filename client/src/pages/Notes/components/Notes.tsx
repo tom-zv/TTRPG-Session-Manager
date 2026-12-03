@@ -1,16 +1,26 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FC, type ReactNode } from "react";
-import { FiAlertCircle, FiBookOpen, FiFolder, FiLock } from "react-icons/fi";
+import { FiAlertCircle, FiAlertTriangle, FiBookOpen, FiFolder, FiLifeBuoy, FiLock } from "react-icons/fi";
 import { Group, Panel, Separator } from "react-resizable-panels";
 import { useLocation } from "react-router-dom";
 import { useAuth } from "src/app/contexts/AuthContext.js";
+import { Badge } from "src/components/Badge/Badge.js";
 import { Button } from "src/components/Button/Button.js";
 import { EmptyState } from "src/components/EmptyState/EmptyState.js";
 import { useMediaQuery } from "src/hooks/useMediaQuery.js";
 import type { NoteSearchHitDTO } from "shared/DTO/notes/types.js";
 import { useCreateNote, useNoteTree, useOpenNote, useRefreshNotes } from "../api/query/useNoteQueries.js";
+import {
+  createDraftRecoveryController,
+  DraftRecoveryContext,
+  recoveryProblemText,
+  useDraftRecovery,
+  type DraftRecoverySnapshot,
+} from "../hooks/useDraftRecovery.js";
+import { textareaValue } from "../hooks/useNoteDraft.js";
 import { useNotesWorkspace } from "../hooks/useNotesWorkspace.js";
+import type { DraftRecoveryError, DraftRecoveryRecord, DraftRecoveryScope } from "../services/draftRecovery.js";
 import { createNoteTabSessions, type NoteTabSession } from "../services/noteTabSession.js";
-import { getActivePane, MAX_NOTE_PANES, type NotePane as Pane } from "../services/workspaceState.js";
+import { findTabByPath, getActivePane, MAX_NOTE_PANES, type NotePane as Pane } from "../services/workspaceState.js";
 import { NotePane } from "./NotePane.js";
 import { NoteTree } from "./NoteTree.js";
 import type { NoteIntent, NoteIntentRequest } from "./NoteView.js";
@@ -85,14 +95,148 @@ function SplitNotePanes({ panes, activePaneId, activatePane, renderPane }: Split
   );
 }
 
+const draftTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+const noteTitle = (notePath: string) => notePath.split("/").at(-1)?.replace(/\.md$/, "") ?? notePath;
+const noteFolder = (notePath: string) => (notePath.includes("/") ? notePath.slice(0, notePath.lastIndexOf("/")) : "");
+
+interface RecoveryPanelProps {
+  snapshot: DraftRecoverySnapshot;
+  /** Note paths in the vault, or null when the listing is cut short and absence proves nothing. */
+  notePaths: ReadonlySet<string> | null;
+  onRestore: (record: DraftRecoveryRecord) => void;
+  onDiscard: (draftId: string) => DraftRecoveryError | null;
+}
+
+const problemMessage = ({ kind, action }: NonNullable<DraftRecoverySnapshot["problem"]>) => {
+  const reason = recoveryProblemText(kind);
+  if (action === "checkpoint") return `Unsaved changes could not be kept for recovery: ${reason}. Save them to keep them.`;
+  if (action === "list") return `Recoverable drafts could not be read: ${reason}.`;
+  return `A recovery copy could not be removed: ${reason}.`;
+};
+
+/**
+ * Drafts kept in this browser that no tab is editing: from a reload, a crash, a closed tab or an
+ * earlier visit. Restore opens one in the editor; nothing is written to the vault until it is saved.
+ */
+function RecoveryPanel({ snapshot, notePaths, onRestore, onDiscard }: RecoveryPanelProps) {
+  const [copies, setCopies] = useState<ReadonlyMap<string, "copied" | "failed">>(() => new Map());
+  const [discardFailure, setDiscardFailure] = useState<string | null>(null);
+  const { records, problem, malformedCount, malformedDraftIds } = snapshot;
+  if (records.length === 0 && !problem && malformedCount === 0 && !discardFailure) return null;
+
+  const copy = async (record: DraftRecoveryRecord) => {
+    let result: "copied" | "failed" = "copied";
+    try {
+      await navigator.clipboard.writeText(record.draft);
+    } catch {
+      result = "failed";
+    }
+    setCopies(current => new Map(current).set(record.draftId, result));
+  };
+
+  const discard = (record: DraftRecoveryRecord, label: string) => {
+    if (!confirm(`Discard the recovered draft of ${label}? Its text will be deleted from this browser and cannot be restored.`)) return;
+    const failure = onDiscard(record.draftId);
+    setDiscardFailure(failure ? `The draft could not be discarded: ${recoveryProblemText(failure.kind)}.` : null);
+  };
+
+  const removeDamaged = () => {
+    let failure: DraftRecoveryError | null = null;
+    for (const draftId of malformedDraftIds) failure = onDiscard(draftId) ?? failure;
+    setDiscardFailure(failure ? `Damaged copies could not be removed: ${recoveryProblemText(failure.kind)}.` : null);
+  };
+
+  const byPath = new Map<string, DraftRecoveryRecord[]>();
+  for (const record of records) byPath.set(record.path, [...(byPath.get(record.path) ?? []), record]);
+
+  return (
+    <section className={styles.recoveryPanel} aria-labelledby="notes-recovery-title">
+      <div className={styles.recoveryHeader}>
+        <FiLifeBuoy className={styles.recoveryIcon} aria-hidden="true" />
+        <h2 id="notes-recovery-title" className={styles.recoveryTitle}>Recoverable drafts</h2>
+        <p className={styles.recoveryHint}>
+          Unsaved changes kept in this browser. Restore one to keep editing it; the vault changes only when you save.
+        </p>
+      </div>
+      {(problem || discardFailure || malformedCount > 0) && (
+        <div className={styles.recoveryProblems} role="status">
+          {problem && (
+            <p className={styles.recoveryProblem}>
+              <FiAlertTriangle aria-hidden="true" />
+              {problemMessage(problem)}
+            </p>
+          )}
+          {discardFailure && (
+            <p className={styles.recoveryProblem}>
+              <FiAlertTriangle aria-hidden="true" />
+              {discardFailure}
+            </p>
+          )}
+          {malformedCount > 0 && (
+            <p className={styles.recoveryProblem}>
+              <FiAlertTriangle aria-hidden="true" />
+              {malformedCount === 1 ? "1 damaged recovery copy" : `${malformedCount} damaged recovery copies`} could not be read.
+              {malformedDraftIds.length > 0 && (
+                <Button size="sm" variant="ghost" onClick={removeDamaged}>Remove damaged copies</Button>
+              )}
+            </p>
+          )}
+        </div>
+      )}
+      {records.length > 0 && (
+        <ul className={styles.recoveryList}>
+          {records.map(record => {
+            const siblings = byPath.get(record.path) ?? [record];
+            const position = siblings.indexOf(record) + 1;
+            const label = siblings.length > 1 ? `${record.path} (draft ${position} of ${siblings.length})` : record.path;
+            const folder = noteFolder(record.path);
+            const missing = notePaths !== null && !notePaths.has(record.path);
+            const copied = copies.get(record.draftId);
+            return (
+              <li key={record.draftId} className={styles.recoveryItem} aria-label={label}>
+                <div className={styles.recoveryInfo}>
+                  <span className={styles.recoveryName}>{noteTitle(record.path)}</span>
+                  {folder && <span className={styles.recoveryFolder}>{folder}</span>}
+                  {siblings.length > 1 && (
+                    <Badge appearance="outline">Draft {position} of {siblings.length}</Badge>
+                  )}
+                  {missing && <Badge tone="warning">Not in the vault</Badge>}
+                  <time className={styles.recoveryTime} dateTime={new Date(record.updatedAt).toISOString()}>
+                    Edited {draftTime.format(record.updatedAt)}
+                  </time>
+                </div>
+                <div className={styles.recoveryActions}>
+                  <Button size="sm" variant="primary" onClick={() => onRestore(record)}>Restore</Button>
+                  <Button size="sm" onClick={() => void copy(record)}>Copy</Button>
+                  <Button size="sm" variant="danger-ghost" onClick={() => discard(record, label)}>Discard</Button>
+                  {copied === "copied" && <span className={styles.recoveryCopied} role="status">Copied.</span>}
+                </div>
+                {copied === "failed" && (
+                  <label className={styles.recoveryFallback}>
+                    Copying failed. Select the text here and copy it.
+                    <textarea readOnly rows={6} value={textareaValue(record.draft)} />
+                  </label>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 export const Notes: FC = () => {
   const { currentUser, isLoading } = useAuth();
   const isGm = currentUser?.isGm === true;
   const isActive = useLocation().pathname === "/notes";
   const enabled = isActive && isGm;
+  const accountId = currentUser ? String(currentUser.id) : null;
   // Pane layout can remount a body. A tab's session follows its id until the tab closes.
   const [sessionStore] = useState(createNoteTabSessions);
   const [tabSessions, setTabSessions] = useState<ReadonlyMap<string, NoteTabSession>>(() => new Map());
+  const [sessionAccount, setSessionAccount] = useState(accountId);
+  const [recoveryController] = useState(createDraftRecoveryController);
   const dirtyTabIds = useSyncExternalStore(sessionStore.subscribeToDirtyTabIds, sessionStore.getDirtyTabIds);
   const hasUnsavedChanges = dirtyTabIds.size > 0;
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -104,12 +248,15 @@ export const Notes: FC = () => {
     }
   });
   const [recentPaths, setRecentPaths] = useState<string[]>(readRecentPaths);
-  const workspace = useNotesWorkspace(dirtyTabIds);
+  const workspace = useNotesWorkspace(dirtyTabIds, recoveryController.describeLeave);
   const { navigateNoteHistory } = workspace;
   const { panes, activePaneId } = workspace.state;
   const openTabIds = useMemo(() => isGm ? panes.flatMap(pane => pane.tabs.map(tab => tab.id)) : [], [isGm, panes]);
-  if (openTabIds.length !== tabSessions.size || openTabIds.some(id => !tabSessions.has(id))) {
-    setTabSessions(new Map(openTabIds.map(id => [id, tabSessions.get(id) ?? sessionStore.create(id)])));
+  // Another account never inherits this one's open drafts.
+  const accountChanged = sessionAccount !== accountId;
+  if (accountChanged) setSessionAccount(accountId);
+  if (accountChanged || openTabIds.length !== tabSessions.size || openTabIds.some(id => !tabSessions.has(id))) {
+    setTabSessions(new Map(openTabIds.map(id => [id, (!accountChanged && tabSessions.get(id)) || sessionStore.create(id)])));
   }
   useLayoutEffect(() => sessionStore.commitSessions(tabSessions), [sessionStore, tabSessions]);
   const pane = getActivePane(workspace.state);
@@ -122,6 +269,13 @@ export const Notes: FC = () => {
     }
   }
   const tree = useNoteTree({ enabled });
+  // Records belong to one account and vault; without a readable vault id they stay untouched.
+  const vaultId = tree.isError ? null : tree.data?.vaultId ?? null;
+  const recoveryScope = useMemo<DraftRecoveryScope | null>(
+    () => (isGm && accountId !== null && vaultId ? { accountId, vaultId } : null),
+    [accountId, isGm, vaultId],
+  );
+  const recovery = useDraftRecovery(recoveryController, { scope: recoveryScope, tabSessions });
   const fetchNote = useOpenNote();
   const createNote = useCreateNote();
   // A reveal or edit request for the active pane's note, kept until that note's view carries it out.
@@ -139,6 +293,10 @@ export const Notes: FC = () => {
   const wasEnabled = useRef(false);
   const notes = tree.data?.notes;
   const notePaths = useMemo(() => notes?.map(note => note.path) ?? [], [notes]);
+  const vaultNotePaths = useMemo(
+    () => (tree.data && !tree.data.truncated ? new Set(notePaths) : null),
+    [notePaths, tree.data],
+  );
 
   useEffect(() => {
     if (!enabled) return;
@@ -192,6 +350,42 @@ export const Notes: FC = () => {
 
   const openSearchHit = ({ path, line }: NoteSearchHitDTO) => {
     if (selectNote(path)) requestIntent({ kind: "reveal", path, line });
+  };
+
+  /**
+   * Opens a recovered draft in the editor of a tab that holds no other changes to that note: one
+   * already showing it, a new tab in a pane without it, or a new pane. Only when every pane holds
+   * another draft of it does the active pane's one make way, after the GM agrees.
+   */
+  const restoreDraft = (record: DraftRecoveryRecord) => {
+    recoveryController.flush();
+    const ordered = [...panes.filter(owner => owner.id === activePaneId), ...panes.filter(owner => owner.id !== activePaneId)];
+    const request = () => requestIntent({ kind: "restore", path: record.path, record });
+    for (const owner of ordered) {
+      const tab = findTabByPath(owner, record.path);
+      if (tab && !dirtyTabIds.has(tab.id)) {
+        workspace.activateTab(owner.id, tab.id);
+        return request();
+      }
+    }
+    for (const owner of ordered) {
+      if (findTabByPath(owner, record.path)) continue;
+      const shown = owner.tabs.find(tab => tab.id === owner.activeTabId);
+      if (workspace.openNote(record.path, shown?.path === null ? "replace-active" : "new-tab", owner.id)) request();
+      return;
+    }
+    if (panes.length < MAX_NOTE_PANES) {
+      workspace.splitWithNote(activePaneId, "right", record.path);
+      return request();
+    }
+    const owner = ordered[0]!;
+    const tab = findTabByPath(owner, record.path)!;
+    const keepsCopy = recoveryController.describeLeave([tab.id]) === "recoverable";
+    if (!confirm(keepsCopy
+      ? `Replace the draft of ${record.path} open in this pane? It stays recoverable in this browser.`
+      : `Replace the draft of ${record.path} open in this pane? Its unsaved changes will be lost.`)) return;
+    workspace.activateTab(owner.id, tab.id);
+    request();
   };
 
   /** Creating and the first save are separate, so a repeated create can only be refused, never overwrite. */
@@ -301,33 +495,50 @@ export const Notes: FC = () => {
     );
   };
 
+  // The draft being restored is no longer offered, even before its tab takes it.
+  const restoringDraftId = intent?.kind === "restore" ? intent.record.draftId : null;
+  const recoverySnapshot = restoringDraftId === null
+    ? recovery.snapshot
+    : { ...recovery.snapshot, records: recovery.snapshot.records.filter(record => record.draftId !== restoringDraftId) };
+
   return (
-    <div className={styles.workspace}>
-      <div className={styles.columns} data-sidebar-collapsed={sidebarCollapsed}>
-        <NoteTree
-          notes={tree.data?.notes ?? []}
-          truncated={tree.data?.truncated ?? false}
-          selectedPath={selectedPath}
-          onSelect={path => void selectNote(path)}
-          onOpenNewTab={path => workspace.openNote(path, "new-tab")}
-          collapsed={sidebarCollapsed}
-          onRefresh={() => void refresh()}
-          isRefreshing={tree.isFetching}
-          onCreateNote={createAndOpen}
-          onOpenSearchHit={openSearchHit}
-          searchEnabled={enabled}
-        />
-        <div className={styles.tabWorkspace}>
-          {hasSplit ? (
-            <SplitNotePanes
-              panes={panes}
-              activePaneId={activePaneId}
-              activatePane={workspace.activatePane}
-              renderPane={renderPane}
-            />
-          ) : renderPane(pane, 0)}
+    <DraftRecoveryContext.Provider value={recovery.editorControl}>
+      <div className={styles.workspace}>
+        {recovery.snapshot.available && (
+          <RecoveryPanel
+            key={recoveryScope ? `${recoveryScope.accountId}:${recoveryScope.vaultId}` : ""}
+            snapshot={recoverySnapshot}
+            notePaths={vaultNotePaths}
+            onRestore={restoreDraft}
+            onDiscard={recoveryController.discard}
+          />
+        )}
+        <div className={styles.columns} data-sidebar-collapsed={sidebarCollapsed}>
+          <NoteTree
+            notes={tree.data?.notes ?? []}
+            truncated={tree.data?.truncated ?? false}
+            selectedPath={selectedPath}
+            onSelect={path => void selectNote(path)}
+            onOpenNewTab={path => workspace.openNote(path, "new-tab")}
+            collapsed={sidebarCollapsed}
+            onRefresh={() => void refresh()}
+            isRefreshing={tree.isFetching}
+            onCreateNote={createAndOpen}
+            onOpenSearchHit={openSearchHit}
+            searchEnabled={enabled}
+          />
+          <div className={styles.tabWorkspace}>
+            {hasSplit ? (
+              <SplitNotePanes
+                panes={panes}
+                activePaneId={activePaneId}
+                activatePane={workspace.activatePane}
+                renderPane={renderPane}
+              />
+            ) : renderPane(pane, 0)}
+          </div>
         </div>
       </div>
-    </div>
+    </DraftRecoveryContext.Provider>
   );
 };

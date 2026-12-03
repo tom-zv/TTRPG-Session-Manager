@@ -21,11 +21,27 @@ import {
   type OpenMode,
   type SplitSide,
 } from "../services/workspaceState.js";
+import type { LeaveProtection } from "./useDraftRecovery.js";
 
-const confirmDiscard = (count = 1) =>
-  confirm(
-    count > 1 ? `Discard your unsaved changes to ${count} notes?` : "Discard your unsaved changes to this note?",
-  );
+/**
+ * Asks before tabs with unsaved changes close or show another note. Leaving keeps a draft that has
+ * a local recovery copy, unlike Discard in the editor; without one the changes are lost.
+ */
+function confirmLeave(count: number, protection: LeaveProtection) {
+  const many = count > 1;
+  switch (protection) {
+    case "recoverable":
+      return confirm(many
+        ? `Leave ${count} notes with unsaved changes? Their drafts stay recoverable in this browser until you restore or discard them.`
+        : "Leave this note with unsaved changes? The draft stays recoverable in this browser until you restore or discard it.");
+    case "unprotected":
+      return confirm(many
+        ? `Discard your unsaved changes to ${count} notes? Recovery copies could not be kept in this browser, so the changes will be lost.`
+        : "Discard your unsaved changes to this note? A recovery copy could not be kept in this browser, so the changes will be lost.");
+    default:
+      return confirm(many ? `Discard your unsaved changes to ${count} notes?` : "Discard your unsaved changes to this note?");
+  }
+}
 
 function withNote(params: URLSearchParams, path: string | null): URLSearchParams {
   const next = new URLSearchParams(params);
@@ -38,9 +54,13 @@ function withNote(params: URLSearchParams, path: string | null): URLSearchParams
  * The Notes workspace: panes of tabs, with `?note=` following the active pane's active tab.
  * A plain open replaces the active tab and asks first when that tab has unsaved changes.
  * Switching tabs or panes and moving a tab keep its draft and never ask.
- * Closing a dirty tab or pane asks before the draft is dropped.
+ * Closing a dirty tab or pane asks before the draft is dropped. `describeLeave` says whether those
+ * drafts stay recoverable, which the question then tells the GM.
  */
-export function useNotesWorkspace(dirtyTabIds: ReadonlySet<string> = new Set()) {
+export function useNotesWorkspace(
+  dirtyTabIds: ReadonlySet<string> = new Set(),
+  describeLeave?: (tabIds: string[]) => LeaveProtection,
+) {
   const location = useLocation();
   const navigationType = useNavigationType();
   const isActive = location.pathname === "/notes";
@@ -51,6 +71,10 @@ export function useNotesWorkspace(dirtyTabIds: ReadonlySet<string> = new Set()) 
   // Actions in one event all start from the latest state, not the one this render saw.
   const latest = useRef(state);
   const latestUrl = useRef(urlPath);
+  const describeLeaveRef = useRef(describeLeave);
+  useLayoutEffect(() => {
+    describeLeaveRef.current = describeLeave;
+  }, [describeLeave]);
   useLayoutEffect(() => {
     latest.current = state;
   }, [state]);
@@ -70,7 +94,9 @@ export function useNotesWorkspace(dirtyTabIds: ReadonlySet<string> = new Set()) 
   const matchingPane = external && navigationType === "POP" && !alreadyOpen
     ? state.panes.find(pane => pane.tabs.some(tab => tab.id === pane.activeTabId && tab.path === urlPath))
     : undefined;
-  const hasDraft = (tab: NoteTab | undefined) => tab && tab.path !== null && dirtyTabIds.has(tab.id);
+  const hasDraft = (tab: NoteTab | undefined): tab is NoteTab => tab !== undefined && tab.path !== null && dirtyTabIds.has(tab.id);
+  const confirmDiscard = (tabs: NoteTab[]) =>
+    confirmLeave(tabs.length, describeLeaveRef.current?.(tabs.map(tab => tab.id)) ?? "unavailable");
   const heldPath = external && !alreadyOpen && !matchingPane && hasDraft(activeTab) ? urlPath : null;
 
   // Tracked while away too (as null), so coming back to the address last seen is still a change.
@@ -102,12 +128,14 @@ export function useNotesWorkspace(dirtyTabIds: ReadonlySet<string> = new Set()) 
     }
   }, [isActive, urlPath, activePath, setSearchParams]);
 
+  const heldTabId = heldPath === null ? null : activeTab?.id ?? null;
   useEffect(() => {
-    if (heldPath === null) return;
+    if (heldPath === null || heldTabId === null) return;
     // The GM's answer is outside input, which only an effect can ask for here.
-    if (confirmDiscard()) setState(current => openNoteInPane(current, current.activePaneId, heldPath, "replace-active"));
+    const protection = describeLeaveRef.current?.([heldTabId]) ?? "unavailable";
+    if (confirmLeave(1, protection)) setState(current => openNoteInPane(current, current.activePaneId, heldPath, "replace-active"));
     else setSearchParams(params => withNote(params, activePath), { replace: true });
-  }, [heldPath, activePath, setSearchParams]);
+  }, [heldPath, heldTabId, activePath, setSearchParams]);
 
   /** Apply `update` to the latest state and point the address at the result's active note (a new history entry unless `replace`, as when a close picks the next note). */
   const commit = (update: (current: NotesWorkspaceState) => NotesWorkspaceState, replace = false) => {
@@ -132,8 +160,9 @@ export function useNotesWorkspace(dirtyTabIds: ReadonlySet<string> = new Set()) 
     const pane = current.panes.find(p => p.id === (paneId ?? current.activePaneId));
     if (!pane) return false;
     const replaced = pane.tabs.find(tab => tab.id === pane.activeTabId);
-    const replacesDraft = mode === "replace-active" && !findTabByPath(pane, path) && hasDraft(replaced);
-    if (replacesDraft && !confirmDiscard()) return false;
+    if (mode === "replace-active" && !findTabByPath(pane, path) && hasDraft(replaced) && !confirmDiscard([replaced])) {
+      return false;
+    }
     commit(s => openNoteInPane(s, pane.id, path, mode, toIndex));
     return true;
   };
@@ -142,21 +171,21 @@ export function useNotesWorkspace(dirtyTabIds: ReadonlySet<string> = new Set()) 
     const current = latest.current;
     const pane = current.panes.find(p => p.id === paneId);
     const tab = pane?.tabs.find(t => t.id === pane.activeTabId);
-    if (!tab?.[direction].length || (hasDraft(tab) && !confirmDiscard())) return;
+    if (!tab?.[direction].length || (hasDraft(tab) && !confirmDiscard([tab]))) return;
     commit(s => stepNoteHistory(s, paneId, direction), true);
   };
 
   const closeNoteTab = (paneId: string, tabId: string) => {
     const tab = latest.current.panes.find(pane => pane.id === paneId)?.tabs.find(tab => tab.id === tabId);
-    if (hasDraft(tab) && !confirmDiscard()) return;
+    if (hasDraft(tab) && !confirmDiscard([tab])) return;
     commit(s => closeTab(s, paneId, tabId), true);
   };
 
   const closeNotePane = (paneId: string) => {
     const pane = latest.current.panes.find(p => p.id === paneId);
     if (!pane) return;
-    const drafts = pane.tabs.filter(hasDraft).length;
-    if (drafts > 0 && !confirmDiscard(drafts)) return;
+    const drafts = pane.tabs.filter(hasDraft);
+    if (drafts.length > 0 && !confirmDiscard(drafts)) return;
     commit(s => closePane(s, paneId), true);
   };
 

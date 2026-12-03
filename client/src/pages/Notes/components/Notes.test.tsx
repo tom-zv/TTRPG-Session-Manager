@@ -1,14 +1,26 @@
 import { act, createEvent, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
-import { expect, test, vi } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import type { NoteDTO, NoteTreeDTO } from "shared/DTO/notes/types.js";
+import { useAuth } from "src/app/contexts/AuthContext.js";
+import type { User } from "src/api/types.js";
 import { installLayoutApis, installMatchMedia, setViewportWidth } from "src/test/fakes/matchMedia.js";
 import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testUser } from "src/test/render.js";
 import { currentUrl, go, RouterProbe } from "src/test/routerProbe.js";
 import { NOTE_KEYS } from "../api/query/keys.js";
+import { createDraftRecoveryController } from "../hooks/useDraftRecovery.js";
+import { textareaValue } from "../hooks/useNoteDraft.js";
+import {
+  createDraftRecoveryStore,
+  draftRecoveryStore,
+  type DraftRecoveryInput,
+  type DraftRecoveryScope,
+  type StorageLike,
+} from "../services/draftRecovery.js";
+import { createNoteTabSessions, startNoteEdit, withDraft } from "../services/noteTabSession.js";
 import * as noteMarkdown from "./NoteMarkdown/NoteMarkdown.js";
 import { Notes } from "./Notes.js";
 
@@ -23,6 +35,7 @@ const tree: NoteTreeDTO = {
   truncated: false,
 };
 
+const KEEPS_RECOVERY_COPY = "Leave this note with unsaved changes? The draft stays recoverable in this browser until you restore or discard it.";
 const noteUrl = (path: string) => "/notes?" + new URLSearchParams({ note: path }).toString();
 const noteDto = (path: string, content: string): NoteDTO => ({ path, content, hash: "fixture-hash" });
 const treeResponse = () => http.get("/api/notes/tree", () => json(tree));
@@ -383,15 +396,19 @@ test("Ctrl-click opens another tab, and switching tabs preserves the dirty draft
 
     const close = screen.getByRole("button", { name: "Close Overview" });
     await user.click(close);
-    expect(confirm).toHaveBeenCalledWith("Discard your unsaved changes to this note?");
+    // Closing keeps a local recovery copy, unlike Discard, and the question says so.
+    expect(confirm).toHaveBeenCalledWith(KEEPS_RECOVERY_COPY);
     expect(overviewTab).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("textbox", { name: "Note text" })).toHaveValue("Original. My draft.");
+    expect(screen.queryByRole("region", { name: "Recoverable drafts" })).toBeNull();
 
     confirm.mockReturnValue(true);
     await user.click(close);
     expect(screen.queryByRole("tab", { name: "Overview" })).toBeNull();
     expect(screen.getByRole("tab", { name: "Atlas Primer" })).toHaveAttribute("aria-selected", "true");
     expect(fireEvent(window, new Event("beforeunload", { cancelable: true }))).toBe(true);
+    const kept = within(screen.getByRole("region", { name: "Recoverable drafts" })).getByRole("listitem", { name: overview });
+    expect(within(kept).getByRole("button", { name: "Restore" })).toBeVisible();
   } finally {
     confirm.mockRestore();
   }
@@ -986,7 +1003,8 @@ test("A refused name stays in the field to correct, the corrected note opens in 
   await user.click(newNoteForm().getByRole("button", { name: "Create" }));
   expect(await screen.findByRole("textbox", { name: "Note text" })).toHaveValue("");
   expect(vaultState.created).toEqual(["Overview 2.md"]);
-  expect(currentUrl()).toBe(noteUrl("Overview 2.md"));
+  // React Router applies the address in a transition, which can land a tick after the editor renders.
+  await waitFor(() => expect(currentUrl()).toBe(noteUrl("Overview 2.md")));
   expect(pane(1).getAllByRole("tab")).toHaveLength(1);
 
   await user.click(pane(1).getByRole("button", { name: "Back" }));
@@ -1012,7 +1030,7 @@ test("Declining to replace a dirty tab after creating keeps the draft and still 
     await user.click(newNoteForm().getByRole("button", { name: "Create" }));
 
     expect(await vault().findByRole("button", { name: "Later" })).toBeVisible();
-    expect(confirm).toHaveBeenCalledWith("Discard your unsaved changes to this note?");
+    expect(confirm).toHaveBeenCalledWith(KEEPS_RECOVERY_COPY);
     expect(vaultState.created).toEqual(["Later.md"]);
     expect(currentUrl()).toBe(noteUrl(overview));
     expect(screen.getByRole("textbox", { name: "Note text" })).toHaveValue("Original. My draft.");
@@ -1206,7 +1224,7 @@ test("Declining to replace a dirty tab for a search hit stays in that tab with i
     await findPanel().findByRole("option", { name: /Finals/ });
     await user.keyboard("{Enter}");
 
-    expect(confirm).toHaveBeenCalledWith("Discard your unsaved changes to this note?");
+    expect(confirm).toHaveBeenCalledWith(KEEPS_RECOVERY_COPY);
     expect(currentUrl()).toBe(noteUrl(overview));
     expect(screen.getByRole("textbox", { name: "Note text" })).toHaveValue("Original. My draft.");
     expect(pane(1).getAllByRole("tab")).toHaveLength(1);
@@ -1215,4 +1233,494 @@ test("Declining to replace a dirty tab for a search hit stays in that tab with i
     restore();
     confirm.mockRestore();
   }
+});
+
+describe("Draft recovery", () => {
+  const finals = "Prep/Finals.md";
+  const scopeOne: DraftRecoveryScope = { accountId: "1", vaultId: "fixture-vault" };
+  const scopeTwo: DraftRecoveryScope = { accountId: "2", vaultId: "fixture-vault" };
+  const gmTwo = testUser({ id: 2, username: "second-gm" });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  /** A vault that versions its files: each save or outside edit gets a new hash, and a stale If-Match gets 412. */
+  function recoveryVault(files: Record<string, string>, vaultId: string | null = "fixture-vault") {
+    let version = 2;
+    const state = {
+      files: new Map(Object.entries(files).map(([path, content]) => [path, { content, hash: "hash-1" }])),
+      saves: [] as { path: string; ifMatch: string | null; body: string }[],
+      hold: null as Promise<void> | null,
+      /** Another editor (Obsidian, a co-GM) changes the file. */
+      edit(path: string, content: string) {
+        state.files.set(path, { content, hash: `hash-${version++}` });
+      },
+    };
+    server.use(
+      http.get("/api/notes/tree", () => json({
+        configured: vaultId !== null,
+        vaultId,
+        notes: [...state.files.keys()].sort().map(path => ({ path })),
+        assets: [],
+        truncated: false,
+      })),
+      http.get("/api/notes/note", ({ request }) => {
+        const path = new URL(request.url).searchParams.get("path")!;
+        const file = state.files.get(path);
+        return file ? json({ path, ...file }) : apiError(404, "Note not found");
+      }),
+      http.put("/api/notes/note", async ({ request }) => {
+        const path = new URL(request.url).searchParams.get("path")!;
+        const body = new TextDecoder("utf-8", { ignoreBOM: true }).decode(await request.arrayBuffer());
+        const ifMatch = request.headers.get("If-Match");
+        state.saves.push({ path, ifMatch, body });
+        if (state.hold) await state.hold;
+        const file = state.files.get(path);
+        if (!file) return apiError(404, "Note not found");
+        if (ifMatch !== `"${file.hash}"`) return apiError(412, "The note changed on disk");
+        const saved = { content: body, hash: `hash-${version++}` };
+        state.files.set(path, saved);
+        return json({ path, ...saved });
+      }),
+    );
+    return state;
+  }
+
+  const stored = (scope = scopeOne) => {
+    const result = draftRecoveryStore.list(scope);
+    if (!result.ok) throw new Error(result.error.message);
+    return result.value;
+  };
+
+  function seedDraft(path: string, draft: string, overrides: Partial<DraftRecoveryInput> = {}) {
+    const result = draftRecoveryStore.checkpoint({
+      ...scopeOne,
+      draftId: `seeded-${path}`,
+      path,
+      saved: "Saved text.",
+      baseHash: "hash-1",
+      draft,
+      revision: 4,
+      updatedAt: Date.UTC(2026, 11, 1, 18, 30),
+      ...overrides,
+    });
+    expect(result.ok).toBe(true);
+  }
+
+  const recoveryRegion = () => screen.queryByRole("region", { name: "Recoverable drafts" });
+  const recoveryEntry = async (name: string) =>
+    within(await screen.findByRole("region", { name: "Recoverable drafts" })).findByRole("listitem", { name });
+  const noteText = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Note text" });
+  /** What a reload or a closed browser tab does first. */
+  const hidePage = () => act(() => { window.dispatchEvent(new Event("pagehide")); });
+
+  async function startEditing(user: ReturnType<typeof userEvent.setup>, paneNumber?: number) {
+    const scope = paneNumber === undefined ? screen : pane(paneNumber);
+    const edit = await scope.findByRole("button", { name: "Edit" });
+    await waitFor(() => expect(edit).toBeEnabled());
+    await user.click(edit);
+    return scope.getByRole<HTMLTextAreaElement>("textbox", { name: "Note text" });
+  }
+
+  test.each([
+    ["a BOM and mixed line endings", "\uFEFF# Finals\r\nRound one\nRound two\r\n", "\uFEFF# Finals\r\nRound one\nRound two, revised\r\n"],
+    ["an emptied draft", "Round one\r\nRound two\r\n", ""],
+  ])("A draft with %s comes back after a reload, saves with Ctrl+S and then leaves no recovery copy.", async (_case, content, expected) => {
+    const user = userEvent.setup();
+    const vaultState = recoveryVault({ [finals]: content });
+    const first = renderNotes(noteUrl(finals));
+    const text = await startEditing(user);
+    if (expected) {
+      const end = text.value.indexOf("Round two") + "Round two".length;
+      await user.type(text, ", revised", { initialSelectionStart: end, initialSelectionEnd: end });
+    } else {
+      await user.clear(text);
+    }
+    hidePage();
+    expect(stored()).toMatchObject([{ path: finals, draft: expected, saved: content, baseHash: "hash-1" }]);
+    first.unmount();
+
+    renderNotes("/notes");
+    const entry = await recoveryEntry(finals);
+    expect(within(entry).getByText(/^Edited /)).toBeVisible();
+    expect(within(entry).queryByText("Not in the vault")).toBeNull();
+    await user.click(within(entry).getByRole("button", { name: "Restore" }));
+
+    const restored = await screen.findByRole("textbox", { name: "Note text" });
+    expect(restored).toHaveValue(textareaValue(expected));
+    await waitFor(() => expect(restored).toHaveFocus());
+    expect(recoveryRegion()).toBeNull();
+    expect(screen.getByRole("tab", { name: "Finals" })).toHaveAttribute("data-dirty", "true");
+    expect(currentUrl()).toBe(noteUrl(finals));
+    expect(vaultState.saves).toEqual([]);
+
+    await user.keyboard("{Control>}s{/Control}");
+    await waitFor(() => expect(vaultState.saves).toHaveLength(1));
+    expect(vaultState.saves[0]).toEqual({ path: finals, ifMatch: '"hash-1"', body: expected });
+    expect(await screen.findByText("Saved")).toBeVisible();
+    expect(stored()).toEqual([]);
+    // Nothing is written back afterwards, so the saved draft cannot come back on the next reload.
+    await act(() => new Promise(resolve => setTimeout(resolve, 400)));
+    expect(stored()).toEqual([]);
+    expect(recoveryRegion()).toBeNull();
+  });
+
+  test("A draft restored after another writer changed the note warns before any write; Save keeps the old base and gets 412.", async () => {
+    const user = userEvent.setup();
+    const vaultState = recoveryVault({ [finals]: "Round one\nRound two\n" });
+    const first = renderNotes(noteUrl(finals));
+    const text = await startEditing(user);
+    const end = text.value.indexOf("Round two") + "Round two".length;
+    await user.type(text, " (mine)", { initialSelectionStart: end, initialSelectionEnd: end });
+    hidePage();
+    first.unmount();
+    vaultState.edit(finals, "Round one\nRound two, as the co-GM wrote it\n");
+
+    renderNotes("/notes");
+    await user.click(within(await recoveryEntry(finals)).getByRole("button", { name: "Restore" }));
+    expect(await screen.findByText(/changed on disk after this draft was started/)).toBeVisible();
+    expect(noteText()).toHaveValue("Round one\nRound two (mine)\n");
+    expect(vaultState.saves).toEqual([]);
+
+    await user.keyboard("{Control>}s{/Control}");
+    expect(await screen.findByText("This note changed on disk. Your changes were not saved.")).toBeVisible();
+    expect(vaultState.saves).toEqual([{ path: finals, ifMatch: '"hash-1"', body: "Round one\nRound two (mine)\n" }]);
+    expect(vaultState.files.get(finals)?.content).toBe("Round one\nRound two, as the co-GM wrote it\n");
+
+    const writeText = vi.spyOn(navigator.clipboard, "writeText");
+    await user.click(screen.getByRole("button", { name: "Copy my text" }));
+    expect(writeText).toHaveBeenCalledWith("Round one\nRound two (mine)\n");
+    expect(await screen.findByText("Copied.")).toBeVisible();
+    // Unresolved, the draft stays recoverable.
+    expect(stored()).toMatchObject([{ draft: "Round one\nRound two (mine)\n", baseHash: "hash-1" }]);
+
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    await user.click(screen.getByRole("button", { name: "Reload" }));
+    await waitFor(() => expect(noteText()).toHaveValue("Round one\nRound two, as the co-GM wrote it\n"));
+    await waitFor(() => expect(stored()).toEqual([]));
+    expect(vaultState.saves).toHaveLength(1);
+  });
+
+  test("A draft whose note is gone stays listed; Copy, Restore and Discard work, and discarding it keeps an unrelated draft.", async () => {
+    const user = userEvent.setup();
+    const vaultState = recoveryVault({ [overview]: "Overview." });
+    seedDraft(finals, "Finals, never saved.", { updatedAt: Date.UTC(2026, 11, 2) });
+    seedDraft(overview, "Overview, kept for later.", { saved: "Overview.", updatedAt: Date.UTC(2026, 11, 1) });
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    renderNotes("/notes");
+
+    const gone = await recoveryEntry(finals);
+    expect(within(gone).getByText("Not in the vault")).toBeVisible();
+    expect(within(await recoveryEntry(overview)).queryByText("Not in the vault")).toBeNull();
+
+    vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("Clipboard blocked"));
+    await user.click(within(gone).getByRole("button", { name: "Copy" }));
+    expect(await within(gone).findByRole("textbox", { name: /Copying failed/ })).toHaveValue("Finals, never saved.");
+
+    await user.click(within(gone).getByRole("button", { name: "Restore" }));
+    expect(await screen.findByText(/no longer in the vault/)).toBeVisible();
+    expect(noteText()).toHaveValue("Finals, never saved.");
+    expect(screen.queryByRole("button", { name: "Reload" })).toBeNull();
+
+    // Closing the tab keeps the draft, which the question says; Discard is the destructive choice.
+    await user.click(screen.getByRole("button", { name: "Close Finals" }));
+    expect(confirm).toHaveBeenLastCalledWith(KEEPS_RECOVERY_COPY);
+    const listedAgain = await recoveryEntry(finals);
+    await user.click(within(listedAgain).getByRole("button", { name: "Discard" }));
+    expect(confirm).toHaveBeenLastCalledWith(
+      `Discard the recovered draft of ${finals}? Its text will be deleted from this browser and cannot be restored.`,
+    );
+    await waitFor(() => expect(within(recoveryRegion()!).queryByRole("listitem", { name: finals })).toBeNull());
+    expect(stored()).toMatchObject([{ path: overview, draft: "Overview, kept for later." }]);
+    expect(within(await recoveryEntry(overview)).getByRole("button", { name: "Restore" })).toBeVisible();
+    expect(vaultState.saves).toEqual([]);
+  });
+
+  test("Two drafts of one note are listed apart, restore into separate panes, and are discarded and saved independently.", async () => {
+    installLayoutApis();
+    installMatchMedia(1280);
+    const user = userEvent.setup();
+    // Resizable panels hit-test pointerdown against jsdom's zero-size rectangles: click and type directly.
+    const typeAtEnd = async (field: HTMLTextAreaElement, typed: string) => {
+      act(() => {
+        field.focus();
+        field.setSelectionRange(field.value.length, field.value.length);
+      });
+      await user.type(field, typed, { skipClick: true });
+    };
+    const edit = async (paneNumber: number) => {
+      await screen.findByRole("region", { name: `Pane ${paneNumber}` });
+      const button = await pane(paneNumber).findByRole("button", { name: "Edit" });
+      await waitFor(() => expect(button).toBeEnabled());
+      fireEvent.click(button);
+      return pane(paneNumber).getByRole<HTMLTextAreaElement>("textbox", { name: "Note text" });
+    };
+    const vaultState = recoveryVault({ [overview]: "Shared start." });
+    const first = renderNotes(noteUrl(overview));
+    await typeAtEnd(await edit(1), " First GM idea.");
+    fireEvent.click(pane(1).getByRole("button", { name: "Split pane right" }));
+    await typeAtEnd(await edit(2), " Second GM idea.");
+    hidePage();
+    expect(stored().map(record => record.draft).sort()).toEqual(["Shared start. First GM idea.", "Shared start. Second GM idea."]);
+    first.unmount();
+
+    renderNotes("/notes");
+    const drafts = stored();
+    const one = await recoveryEntry(`${overview} (draft 1 of 2)`);
+    expect(await recoveryEntry(`${overview} (draft 2 of 2)`)).toBeVisible();
+
+    await user.click(within(one).getByRole("button", { name: "Restore" }));
+    await waitFor(() => expect(pane(1).getByRole("textbox", { name: "Note text" })).toHaveValue(drafts[0]!.draft));
+    // The other draft is now the only one listed; it gets a pane of its own, beside the first.
+    await user.click(within(await recoveryEntry(overview)).getByRole("button", { name: "Restore" }));
+    await waitFor(() => expect(pane(2).getByRole("textbox", { name: "Note text" })).toHaveValue(drafts[1]!.draft));
+    expect(pane(1).getByRole("textbox", { name: "Note text" })).toHaveValue(drafts[0]!.draft);
+    expect(recoveryRegion()).toBeNull();
+
+    // Discarding one draft in its editor removes only its record, for good.
+    fireEvent.click(pane(1).getByRole("button", { name: "Discard" }));
+    expect(pane(1).getByRole("textbox", { name: "Note text" })).toHaveValue("Shared start.");
+    expect(stored().map(record => record.draftId)).toEqual([drafts[1]!.draftId]);
+
+    act(() => pane(2).getByRole("textbox", { name: "Note text" }).focus());
+    await user.keyboard("{Control>}s{/Control}");
+    expect(await pane(2).findByText("Saved")).toBeVisible();
+    expect(vaultState.saves).toEqual([{ path: overview, ifMatch: '"hash-1"', body: drafts[1]!.draft }]);
+    expect(stored()).toEqual([]);
+  });
+
+  test("Edits that land while a save is in flight keep their recovery copy when that save completes.", async () => {
+    const user = userEvent.setup();
+    const vaultState = recoveryVault({ [finals]: "Before." });
+    let releaseUpload = () => undefined as void;
+    server.use(http.post("/api/notes/asset", async () => {
+      await new Promise<void>(resolve => { releaseUpload = resolve; });
+      return json({ path: "Prep/map.png" }, 201);
+    }));
+    let releaseSave = () => undefined as void;
+    vaultState.hold = new Promise<void>(resolve => { releaseSave = resolve; });
+    renderNotes(noteUrl(finals));
+    const text = await startEditing(user);
+    await user.type(text, " Typed.", { initialSelectionStart: 7, initialSelectionEnd: 7 });
+    await waitFor(() => expect(stored()).toMatchObject([{ draft: "Before. Typed." }]));
+
+    const file = new File(["png bytes"], "map.png", { type: "image/png" });
+    const paste = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(paste, "clipboardData", {
+      value: { files: [file], items: [{ kind: "file", type: file.type, getAsFile: () => file }] },
+    });
+    fireEvent(text, paste);
+    await user.keyboard("{Control>}s{/Control}");
+    await waitFor(() => expect(vaultState.saves).toHaveLength(1));
+    releaseUpload();
+    await waitFor(() => expect(text).toHaveValue("Before. Typed.![](map.png)"));
+    await waitFor(() => expect(stored()).toMatchObject([{ draft: "Before. Typed.![](map.png)", saved: "Before." }]));
+
+    releaseSave();
+    expect(await screen.findByText("Unsaved changes")).toBeVisible();
+    // The completed save cleared nothing; the next checkpoint moves the copy onto the new saved text.
+    await waitFor(() => expect(stored()).toMatchObject([{ draft: "Before. Typed.![](map.png)", saved: "Before. Typed." }]));
+    expect(vaultState.saves).toMatchObject([{ body: "Before. Typed." }]);
+  });
+
+  test("When browser storage is full the editor and the workspace say so, the draft stays, and Save still works.", async () => {
+    const user = userEvent.setup();
+    const vaultState = recoveryVault({ [finals]: "Before." });
+    const setItem = Storage.prototype.setItem;
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key: string, value: string) {
+      if (key.startsWith("ttrpg:notes:draft:")) throw new DOMException("Storage is full", "QuotaExceededError");
+      setItem.call(this, key, value);
+    });
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    renderNotes(noteUrl(finals));
+    const text = await startEditing(user);
+    await user.type(text, " Mine.", { initialSelectionStart: 7, initialSelectionEnd: 7 });
+
+    expect(await screen.findByText(/No recovery copy of these changes could be kept: browser storage is full/)).toBeVisible();
+    expect(within(recoveryRegion()!).getByText(/could not be kept for recovery: browser storage is full/)).toBeVisible();
+    expect(text).toHaveValue("Before. Mine.");
+    await user.click(screen.getByRole("button", { name: "Close Finals" }));
+    expect(confirm).toHaveBeenLastCalledWith(
+      "Discard your unsaved changes to this note? A recovery copy could not be kept in this browser, so the changes will be lost.",
+    );
+    expect(text).toHaveValue("Before. Mine.");
+
+    await user.click(text);
+    await user.keyboard("{Control>}s{/Control}");
+    expect(await screen.findByText("Saved")).toBeVisible();
+    expect(vaultState.files.get(finals)?.content).toBe("Before. Mine.");
+    await waitFor(() => expect(recoveryRegion()).toBeNull());
+  });
+
+  // Signs another account in while the page stays mounted, as the login form does.
+  const AccountControls = ({ to }: { to: User }) => {
+    const { login, logout } = useAuth();
+    const session = { token: `token-${to.id}`, createdAt: to.createdAt, expiresAt: "2999-01-01T00:00:00.000Z" };
+    return (
+      <>
+        <button
+          type="button"
+          onClick={() => {
+            server.use(
+              http.post("/api/auth/login", () => json({ user: to, session })),
+              http.get("/api/auth/user-session", () => json({ user: to, session })),
+            );
+            void login({ username: to.username, password: "secret" });
+          }}
+        >
+          Switch account
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            server.use(http.post("/api/auth/logout", () => json({ ok: true })));
+            void logout();
+          }}
+        >
+          Sign out
+        </button>
+      </>
+    );
+  };
+
+  test("Each account sees only its own drafts; switching or signing out hides them, drops open drafts and leaves storage alone.", async () => {
+    const user = userEvent.setup();
+    recoveryVault({ [finals]: "Finals.", [overview]: "Overview." });
+    seedDraft(finals, "Account one's draft.");
+    seedDraft(overview, "Account two's draft.", { accountId: "2" });
+    renderWithProviders(<><Notes /><RouterProbe /><AccountControls to={gmTwo} /></>, { route: noteUrl(overview), user: testUser() });
+
+    expect(await recoveryEntry(finals)).toBeVisible();
+    expect(within(recoveryRegion()!).queryByRole("listitem", { name: overview })).toBeNull();
+    const text = await startEditing(user);
+    await user.type(text, " Typed by account one.");
+    await waitFor(() => expect(stored()).toHaveLength(2));
+
+    await user.click(screen.getByRole("button", { name: "Switch account" }));
+    expect(await recoveryEntry(overview)).toBeVisible();
+    expect(within(recoveryRegion()!).queryByRole("listitem", { name: finals })).toBeNull();
+    // Account two does not inherit account one's open editor.
+    expect(screen.queryByRole("textbox", { name: "Note text" })).toBeNull();
+    expect(await screen.findByText("Overview.")).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Sign out" }));
+    await waitFor(() => expect(recoveryRegion()).toBeNull());
+    expect(stored().map(record => record.draft).sort()).toEqual(["Account one's draft.", "Overview. Typed by account one."]);
+    expect(stored(scopeTwo).map(record => record.draft)).toEqual(["Account two's draft."]);
+  });
+
+  test.each([
+    ["another vault", () => recoveryVault({ [finals]: "Finals." }, "another-vault")],
+    ["an unconfigured vault", () => recoveryVault({}, null)],
+    ["a tree that failed to load", () => server.use(http.get("/api/notes/tree", () => apiError(503, "Vault offline")))],
+  ])("With %s, stored drafts stay untouched and are not offered.", async (_case, serve) => {
+    seedDraft(finals, "Draft for the fixture vault.");
+    const before = JSON.stringify(stored());
+    serve();
+    renderNotes("/notes");
+    await waitFor(() => expect(screen.queryByText("Loading notes…")).toBeNull());
+    await act(() => new Promise(resolve => setTimeout(resolve, 400)));
+    expect(recoveryRegion()).toBeNull();
+    expect(JSON.stringify(stored())).toBe(before);
+  });
+
+  test("While a tree refresh fails, an open draft's stored copy stays as it was and no drafts are offered.", async () => {
+    const user = userEvent.setup();
+    recoveryVault({ [finals]: "Before.", [overview]: "Overview." });
+    seedDraft(overview, "An older draft.");
+    renderNotes(noteUrl(finals));
+    expect(await recoveryEntry(overview)).toBeVisible();
+    const text = await startEditing(user);
+    await user.type(text, " One.", { initialSelectionStart: 7, initialSelectionEnd: 7 });
+    await waitFor(() => expect(stored().find(record => record.path === finals)?.draft).toBe("Before. One."));
+    const before = JSON.stringify(stored());
+
+    server.use(http.get("/api/notes/tree", () => apiError(503, "Vault offline")));
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(recoveryRegion()).toBeNull());
+    await user.type(text, " Two.", { initialSelectionStart: 12, initialSelectionEnd: 12 });
+    hidePage();
+    await act(() => new Promise(resolve => setTimeout(resolve, 400)));
+    expect(text).toHaveValue("Before. One. Two.");
+    expect(JSON.stringify(stored())).toBe(before);
+  });
+
+  describe("checkpoint timing", () => {
+    /** One tab editing `finals`, wired to a controller the way the Notes page wires them. */
+    function harness(store = draftRecoveryStore) {
+      const sessions = createNoteTabSessions();
+      const tab = sessions.create("tab-1");
+      const open = new Map([["tab-1", tab]]);
+      sessions.commitSessions(open);
+      const controller = createDraftRecoveryController(store, 300);
+      controller.setSessions(open);
+      tab.updateEdit(startNoteEdit({ path: finals, content: "Saved.", hash: "hash-1" }));
+      const type = (draft: string) => tab.updateEdit(current => current && withDraft(current, { ...current.draft, draft }));
+      const edit = () => tab.getSnapshot().edit!;
+      return { controller, type, edit };
+    }
+
+    test("A pending checkpoint never runs after an account switch or sign-out, for either account.", () => {
+      vi.useFakeTimers();
+      for (const next of [scopeTwo, null]) {
+        localStorage.clear();
+        const { controller, type } = harness();
+        controller.setScope(scopeOne);
+        type("Saved. Typed.");
+        vi.advanceTimersByTime(299);
+        controller.setScope(next);
+        vi.advanceTimersByTime(1000);
+        controller.flush();
+        expect(stored(scopeOne)).toEqual([]);
+        expect(stored(scopeTwo)).toEqual([]);
+        expect(controller.getSnapshot().records).toEqual([]);
+      }
+    });
+
+    test("A save completion for revision R leaves a stored R+1, and one that outlives an account switch removes nothing.", () => {
+      vi.useFakeTimers();
+      const { controller, type, edit } = harness();
+      controller.setScope(scopeOne);
+      type("Saved. R.");
+      vi.advanceTimersByTime(300);
+      const savedRevision = edit().revision;
+      expect(stored()).toMatchObject([{ revision: savedRevision }]);
+
+      const finishSave = controller.beginSave(edit().draftId);
+      type("Saved. R+1.");
+      vi.advanceTimersByTime(300);
+      finishSave(savedRevision);
+      expect(stored()).toMatchObject([{ draft: "Saved. R+1.", revision: savedRevision + 1 }]);
+      expect(edit().checkpoint).toEqual({ stored: savedRevision + 1, failure: null });
+
+      // Account two happens to hold a record under the same id; a save account one started must not touch it.
+      seedDraft(finals, "Account two's draft.", { ...scopeTwo, draftId: edit().draftId, revision: savedRevision + 1 });
+      const lateSave = controller.beginSave(edit().draftId);
+      controller.setScope(scopeTwo);
+      lateSave(savedRevision + 1);
+      expect(stored()).toMatchObject([{ revision: savedRevision + 1 }]);
+      expect(stored(scopeTwo)).toMatchObject([{ draft: "Account two's draft." }]);
+    });
+
+    test("A quota failure is reported on the session and the workspace without touching the draft.", () => {
+      vi.useFakeTimers();
+      const full: StorageLike = {
+        length: 0,
+        key: () => null,
+        getItem: () => null,
+        setItem: () => { throw new DOMException("Storage is full", "QuotaExceededError"); },
+        removeItem: () => undefined,
+      };
+      const { controller, type, edit } = harness(createDraftRecoveryStore(() => full));
+      controller.setScope(scopeOne);
+      type("Saved. Mine.");
+      vi.advanceTimersByTime(300);
+      expect(edit().draft.draft).toBe("Saved. Mine.");
+      expect(edit().checkpoint).toEqual({ stored: null, failure: { revision: edit().revision, kind: "quota" } });
+      expect(controller.getSnapshot().problem).toEqual({ kind: "quota", action: "checkpoint" });
+      expect(controller.describeLeave(["tab-1"])).toBe("unprotected");
+    });
+  });
 });
