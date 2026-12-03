@@ -362,6 +362,9 @@ test("a paste with an unsupported type is a 415, bad bytes a 400, over 8 MiB a 4
     const response = await post().set("Content-Type", type).send(TINY_PNG).expect(415);
     expect(response.body).toEqual({ message: expect.any(String) });
   }
+  // Sent without setting a Content-Type: superagent declares none for a Buffer body.
+  const untyped = await post().send(TINY_PNG).expect(415);
+  expect(untyped.body).toEqual({ message: expect.any(String) });
   await post().set("Content-Type", "image/gif").send(Buffer.alloc(9 * 1024 * 1024)).expect(415);
   await post().set("Content-Type", "image/jpeg").send(TINY_PNG).expect(400);
   await post().set("Content-Type", "image/png").send(TINY_JPEG).expect(400);
