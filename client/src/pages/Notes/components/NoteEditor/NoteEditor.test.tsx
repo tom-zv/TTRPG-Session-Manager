@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { userEvent, type UserEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -18,9 +18,9 @@ const other = "Other.md";
 const noteUrl = (notePath: string) => "/notes?" + new URLSearchParams({ note: notePath }).toString();
 
 /** The vault's side: serves `file`, records each PUT and refuses one made against another hash. */
-function vault(content: string) {
+function vault(content: string, notePath = path) {
   const state = {
-    file: { path, content, hash: "hash-1" } as NoteDTO,
+    file: { path: notePath, content, hash: "hash-1" } as NoteDTO,
     saves: [] as { ifMatch: string | null; body: ArrayBuffer }[],
     refuse: undefined as undefined | (() => Response),
   };
@@ -38,7 +38,7 @@ function vault(content: string) {
       if (ifMatch !== `"${state.file.hash}"`) return apiError(412, "The note changed");
       // Keeps a BOM, as the server does.
       const text = new TextDecoder("utf-8", { ignoreBOM: true }).decode(body);
-      state.file = { path, content: text, hash: `hash-${state.saves.length + 1}` };
+      state.file = { path: notePath, content: text, hash: `hash-${state.saves.length + 1}` };
       return json(state.file);
     }),
   );
@@ -50,11 +50,14 @@ const sent = (state: ReturnType<typeof vault>) =>
   state.saves.map(save => ({ ifMatch: save.ifMatch, body: [...new Uint8Array(save.body)] }));
 
 beforeEach(() => installLayoutApis());
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 /** Renders the note pane and presses Edit. */
-async function openEditor(user: UserEvent) {
-  const view = renderWithProviders(<NoteView path={path} notePaths={[path]} assetPaths={[]} />, {
+async function openEditor(user: UserEvent, notePath = path) {
+  const view = renderWithProviders(<NoteView path={notePath} notePaths={[notePath]} assetPaths={[]} />, {
     route: "/notes",
     user: testUser(),
   });
@@ -78,7 +81,7 @@ test("Edit shows the note's exact text in a text area, and Save sends it back wi
   const state = vault(content);
   const { text } = await openEditor(user);
 
-  expect(text).toHaveValue(content.slice(1));
+    expect(text).toHaveValue(content.slice(1).replace(/\r\n?/g, "\n"));
   await user.click(button("Save and view"));
 
   await waitFor(() => expect(state.saves).toHaveLength(1));
@@ -472,4 +475,300 @@ test("A failed save (server error) shows the server's message and keeps the draf
   expect(text).toHaveValue("Loaded. Mine.");
   expect(screen.getByText("Unsaved changes")).toBeVisible();
   expect(state.saves).toHaveLength(1);
+});
+
+function image(type: "image/png" | "image/jpeg" = "image/png", content = "raw image bytes") {
+  return new File([content], type === "image/png" ? "map.png" : "map.jpg", { type });
+}
+
+function clipboardEvent(file: File) {
+  const event = new Event("paste", { bubbles: true, cancelable: true });
+  Object.defineProperty(event, "clipboardData", {
+    value: {
+      files: [file],
+      items: [{ kind: "file", type: file.type, getAsFile: () => file }],
+    },
+  });
+  return event;
+}
+
+function paste(field: HTMLTextAreaElement, file: File) {
+  const event = clipboardEvent(file);
+  fireEvent(field, event);
+  return event;
+}
+
+function deferred() {
+  let resolve: () => void = () => undefined;
+  const promise = new Promise<void>(done => { resolve = done; });
+  return { promise, resolve };
+}
+
+const insertedLink = "![](pasted%20image%20%281%29.png)";
+
+test.each([
+  ["PNG", "image/png", "Prep/pasted image (1).png"],
+  ["JPEG", "image/jpeg", "Prep/pasted image (1).jpg"],
+] as const)(
+  "Pasting %s into a CRLF and Unicode selection preserves source bytes and updates the tree",
+  async (_label, contentType, uploadedPath) => {
+    const user = userEvent.setup();
+    const notePath = "Prep/Session.md";
+    const content = "\uFEFF# R\u00e9union\r\n\u03a9 first\nReplace me\r\nLast";
+    const state = vault(content, notePath);
+    const upload = image(contentType, "raw bytes");
+    const requests: {
+      note: string | null;
+      authorization: string | null;
+      contentType: string | null;
+    }[] = [];
+    server.use(http.post("/api/notes/asset", ({ request }) => {
+      requests.push({
+        note: new URL(request.url).searchParams.get("note"),
+        authorization: request.headers.get("Authorization"),
+        contentType: request.headers.get("Content-Type"),
+      });
+      return json({ path: uploadedPath }, 201);
+    }));
+    const { text, queryClient } = await openEditor(user, notePath);
+    const tree: NoteTreeDTO = {
+      configured: true,
+      vaultId: "fixture-vault",
+      notes: [{ path: notePath }],
+      assets: ["Prep/z.png", "Alpha.png"],
+      truncated: false,
+    };
+    queryClient.setQueryData(NOTE_KEYS.tree(), tree);
+    const realFetch = globalThis.fetch;
+    let uploadInit: RequestInit | undefined;
+    vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      uploadInit = init;
+      return realFetch(input, init);
+    });
+    const start = text.value.indexOf("Replace");
+    select(text, start, start + "Replace me".length);
+
+    paste(text, upload);
+
+    const link = contentType === "image/png" ? insertedLink : insertedLink.replace(".png", ".jpg");
+    await waitFor(() => expect(text.value).toContain(link));
+    const expectedText = content.replace("Replace me", link);
+    expect(text).toHaveValue(expectedText.slice(1).replace(/\r\n?/g, "\n"));
+    expect(queryClient.getQueryData<NoteTreeDTO>(NOTE_KEYS.tree())?.assets).toEqual(
+      ["Alpha.png", uploadedPath, "Prep/z.png"].sort((a, b) =>
+        a.toLowerCase().localeCompare(b.toLowerCase()) || a.localeCompare(b)),
+    );
+    expect(queryClient.getQueryState(NOTE_KEYS.tree())?.isInvalidated).toBe(true);
+    expect(requests).toEqual([{
+      note: notePath,
+      authorization: "Bearer test-session-token",
+      contentType,
+    }]);
+    expect(uploadInit).toMatchObject({ method: "POST", credentials: "include" });
+    expect(uploadInit?.body).toBe(upload);
+
+    await user.click(button("Save and view"));
+    await waitFor(() => expect(state.saves).toHaveLength(1));
+    expect(sent(state)[0].body).toEqual(bytes(expectedText));
+  },
+);
+
+test("A delayed paste never overwrites typing; Insert at cursor inserts the image once in the latest draft", async () => {
+  const user = userEvent.setup();
+  vault("Before after.");
+  const response = deferred();
+  let uploads = 0;
+  server.use(http.post("/api/notes/asset", async () => {
+    uploads += 1;
+    await response.promise;
+    return json({ path: "pasted image (1).png" }, 201);
+  }));
+  const { text } = await openEditor(user);
+  select(text, 7, 12);
+  paste(text, image());
+  expect(await screen.findByText("Uploading pasted image…")).toBeVisible();
+
+  await typeOver(user, text, 7, 12, " typed");
+  expect(text).toHaveValue("Before  typed.");
+  await act(async () => response.resolve());
+
+  const offer = await screen.findByText(/draft or cursor changed/);
+  expect(offer).toBeVisible();
+  expect(text).toHaveValue("Before  typed.");
+  const insert = button("Insert at cursor");
+  fireEvent.click(insert);
+  fireEvent.click(insert);
+  expect(text).toHaveValue("Before  typed" + insertedLink + ".");
+  expect(text.value.match(/!\[\]\(/g)).toHaveLength(1);
+  expect(screen.queryByRole("button", { name: "Insert at cursor" })).not.toBeInTheDocument();
+  await waitFor(() => expect(uploads).toBe(1));
+});
+
+test("A delayed paste with a moved selection offers current-caret insertion instead of using stale offsets", async () => {
+  const user = userEvent.setup();
+  vault("Alpha beta gamma.");
+  const response = deferred();
+  server.use(http.post("/api/notes/asset", async () => {
+    await response.promise;
+    return json({ path: "pasted image (1).png" }, 201);
+  }));
+  const { text } = await openEditor(user);
+  select(text, 6, 10);
+  paste(text, image());
+  select(text, text.value.length);
+  select(text, 6, 10);
+  await act(async () => response.resolve());
+  await screen.findByRole("button", { name: "Insert at cursor" });
+
+  expect(text).toHaveValue("Alpha beta gamma.");
+  select(text, text.value.length);
+  await user.click(button("Insert at cursor"));
+  expect(text).toHaveValue("Alpha beta gamma." + insertedLink);
+});
+
+test("A hidden editor offers manual insertion after a delayed paste rather than inserting in a switched pane", async () => {
+  const user = userEvent.setup();
+  vault("Pane text.");
+  const response = deferred();
+  server.use(http.post("/api/notes/asset", async () => {
+    await response.promise;
+    return json({ path: "pasted image (1).png" }, 201);
+  }));
+  const view = await openEditor(user);
+  paste(view.text, image());
+  view.rerender(<NoteView path={path} notePaths={[path]} assetPaths={[]} isVisible={false} />);
+  view.rerender(<NoteView path={path} notePaths={[path]} assetPaths={[]} isVisible />);
+  await act(async () => response.resolve());
+
+  await screen.findByRole("button", { name: "Insert at cursor" });
+  expect(view.text).toHaveValue("Pane text.");
+  await user.click(button("Insert at cursor"));
+  expect(view.text).toHaveValue(insertedLink + "Pane text.");
+});
+
+test("Closing an edit while an upload is delayed leaves the draft and uploaded asset untouched", async () => {
+  const user = userEvent.setup();
+  vault("Close safely.");
+  const response = deferred();
+  server.use(http.post("/api/notes/asset", async () => {
+    await response.promise;
+    return json({ path: "pasted image (1).png" }, 201);
+  }));
+  const { text, queryClient } = await openEditor(user);
+  queryClient.setQueryData(NOTE_KEYS.tree(), {
+    configured: true,
+    vaultId: "fixture-vault",
+    notes: [{ path }],
+    assets: [],
+    truncated: false,
+  } satisfies NoteTreeDTO);
+  paste(text, image());
+  await user.click(button("Back to note"));
+  expect(screen.queryByRole("textbox", { name: "Note text" })).not.toBeInTheDocument();
+  await act(async () => response.resolve());
+  await waitFor(() => expect(
+    queryClient.getQueryData<NoteTreeDTO>(NOTE_KEYS.tree())?.assets,
+  ).toContain("pasted image (1).png"));
+
+  await user.click(button("Edit"));
+  expect(screen.getByRole("textbox", { name: "Note text" })).toHaveValue("Close safely.");
+  expect(screen.queryByRole("button", { name: "Insert at cursor" })).not.toBeInTheDocument();
+});
+
+test("Switching or unmounting the note during an upload cannot insert into the next editor", async () => {
+  const user = userEvent.setup();
+  vault("Original draft.");
+  const response = deferred();
+  server.use(http.post("/api/notes/asset", async () => {
+    await response.promise;
+    return json({ path: "pasted image (1).png" }, 201);
+  }));
+  const view = await openEditor(user);
+  paste(view.text, image());
+  view.rerender(<NoteView path={other} notePaths={[path, other]} assetPaths={[]} />);
+  await act(async () => response.resolve());
+
+  expect(await screen.findByText("The other note.")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Insert at cursor" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("textbox", { name: "Note text" })).not.toBeInTheDocument();
+});
+
+test.each([400, 404, 413, 415, 500, 503])(
+  "A %i upload failure is accessible and leaves the exact draft recoverable",
+  async status => {
+    const user = userEvent.setup();
+    const content = "\uFEFFExact\r\nunchanged\ntext.";
+    vault(content);
+    server.use(http.post("/api/notes/asset", () => apiError(status, `Upload rejected ${status}`)));
+    const { text } = await openEditor(user);
+    paste(text, image());
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(`Upload rejected ${status}`);
+    expect(text).toHaveValue(content.slice(1).replace(/\r\n?/g, "\n"));
+  },
+);
+
+test("An image larger than 8 MiB is rejected before upload without changing the draft", async () => {
+  const user = userEvent.setup();
+  vault("Keep every byte.");
+  let uploads = 0;
+  server.use(http.post("/api/notes/asset", () => {
+    uploads += 1;
+    return json({ path: "too-large.png" }, 201);
+  }));
+  const { text } = await openEditor(user);
+  const large = image("image/png", "x".repeat(8 * 1024 * 1024 + 1));
+  paste(text, large);
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("larger than 8 MiB");
+  expect(text).toHaveValue("Keep every byte.");
+  expect(uploads).toBe(0);
+});
+
+test("Ordinary text paste is not intercepted and keeps native textarea insertion", async () => {
+  const user = userEvent.setup();
+  vault("Native ");
+  let uploads = 0;
+  server.use(http.post("/api/notes/asset", () => {
+    uploads += 1;
+    return json({ path: "unexpected.png" }, 201);
+  }));
+  const { text } = await openEditor(user);
+  text.focus();
+  select(text, text.value.length);
+  const plain = new Event("paste", { bubbles: true, cancelable: true });
+  Object.defineProperty(plain, "clipboardData", {
+    value: {
+      files: [],
+      items: [{ kind: "string", type: "text/plain", getAsFile: () => null }],
+    },
+  });
+  expect(fireEvent(text, plain)).toBe(true);
+  expect(plain.defaultPrevented).toBe(false);
+  await user.paste("text");
+  expect(text).toHaveValue("Native text");
+  expect(uploads).toBe(0);
+});
+
+test("Duplicate events and rapid repeat triggers cause one upload and one insertion", async () => {
+  const user = userEvent.setup();
+  vault("No duplicate.");
+  const response = deferred();
+  let uploads = 0;
+  server.use(http.post("/api/notes/asset", async () => {
+    uploads += 1;
+    await response.promise;
+    return json({ path: "pasted image (1).png" }, 201);
+  }));
+  const { text } = await openEditor(user);
+  const file = image();
+  const duplicate = clipboardEvent(file);
+  fireEvent(text, duplicate);
+  fireEvent(text, duplicate);
+  paste(text, image());
+
+  await waitFor(() => expect(uploads).toBe(1));
+  await act(async () => response.resolve());
+  await waitFor(() => expect(text.value.match(/!\[\]\(/g)).toHaveLength(1));
+  expect(uploads).toBe(1);
 });

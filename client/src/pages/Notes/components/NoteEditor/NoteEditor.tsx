@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type Dispatch, type KeyboardEvent, type SetStateAction } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type ClipboardEvent, type Dispatch, type KeyboardEvent, type SetStateAction } from "react";
 import {
   FiAlertTriangle,
   FiArrowLeft,
@@ -12,8 +13,10 @@ import {
 import { useLocation } from "react-router-dom";
 import { insertBlockAction, insertInlineAction, wrapAsLink } from "shared/domain/notes/actionEdit.js";
 import type { NoteAction, ParseResult } from "shared/domain/notes/types.js";
-import type { NoteDTO } from "shared/DTO/notes/types.js";
+import type { NoteDTO, NoteTreeDTO } from "shared/DTO/notes/types.js";
 import { Button } from "src/components/Button/Button.js";
+import { uploadNoteImage, type NoteImageContentType } from "../../api/uploadNoteImage.js";
+import { NOTE_KEYS } from "../../api/query/keys.js";
 import { isNoteChangedError, useReloadNote, useSaveNote } from "../../api/query/useNoteQueries.js";
 import { applyTextareaEdit, sourceOffset, textareaValue, useStoredNoteDraft, type DraftState } from "../../hooks/useNoteDraft.js";
 import type { NoteEditSession } from "../../services/noteTabSession.js";
@@ -38,6 +41,50 @@ interface Insertion {
   anchor?: ReturnType<typeof caretAnchor>;
 }
 
+type PasteState =
+  | { kind: "uploading" }
+  | { kind: "pending"; link: string; sessionId: symbol }
+  | { kind: "error"; message: string }
+  | null;
+
+const MAX_PASTED_IMAGE_BYTES = 8 * 1024 * 1024;
+
+const isImageType = (type: string): type is NoteImageContentType =>
+  type === "image/png" || type === "image/jpeg";
+
+const comparePaths = (a: string, b: string) => {
+  const lowerA = a.toLowerCase();
+  const lowerB = b.toLowerCase();
+  return lowerA < lowerB ? -1 : lowerA > lowerB ? 1 : a < b ? -1 : a > b ? 1 : 0;
+};
+
+const encodePathSegment = (segment: string) =>
+  encodeURIComponent(segment).replace(/\(/g, "%28").replace(/\)/g, "%29");
+
+function imageLink(notePath: string, assetPath: string): string {
+  const noteSegments = notePath.split("/");
+  const assetSegments = assetPath.split("/");
+  noteSegments.pop();
+  let shared = 0;
+  while (shared < noteSegments.length && shared < assetSegments.length
+    && noteSegments[shared] === assetSegments[shared]) shared += 1;
+  const relative = [
+    ...Array<string>(noteSegments.length - shared).fill(".."),
+    ...assetSegments.slice(shared),
+  ];
+  return "![](" + relative.map(encodePathSegment).join("/") + ")";
+}
+
+function pastedImage(data: DataTransfer): { file: File; contentType: NoteImageContentType } | null {
+  for (const item of Array.from(data.items)) {
+    if (item.kind !== "file" || !isImageType(item.type)) continue;
+    const file = item.getAsFile();
+    if (file) return { file, contentType: item.type };
+  }
+  const file = Array.from(data.files).find(candidate => isImageType(candidate.type));
+  return file ? { file, contentType: file.type as NoteImageContentType } : null;
+}
+
 /** A block marker when only whitespace precedes the cursor on its line, otherwise an inline one. */
 function insertAtCursor(text: string, offset: number, action: NoteAction): ParseResult<string> {
   const textStart = sourceOffset(text, 0);
@@ -53,10 +100,14 @@ const messageOf = (error: unknown, fallback: string) => (error instanceof Error 
 /** A plain text editor for one note. Mount it with the note's path as its key. */
 export function NoteEditor({ note, session, updateSession, isVisible = true, onClose }: NoteEditorProps) {
   const isActive = useLocation().pathname === "/notes" && isVisible;
+  const queryClient = useQueryClient();
+  const draftRevisionRef = useRef(0);
   const updateDraft = useCallback((update: SetStateAction<DraftState>) => {
     updateSession(current => {
       const draft = typeof update === "function" ? update(current.draft) : update;
-      return draft === current.draft ? current : { ...current, draft };
+      if (draft === current.draft) return current;
+      draftRevisionRef.current += 1;
+      return { ...current, draft };
     });
   }, [updateSession]);
   const { draft, baseHash, eol, isDirty, setDraft, reset, markSaved } = useStoredNoteDraft(note, session.draft, updateDraft);
@@ -72,6 +123,21 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
   const [selectionIn, setSelectionIn] = useState<string | null>(null);
   const [insertion, setInsertion] = useState<Insertion | null>(null);
   const pendingCaret = useRef<number | null>(null);
+  const [pasteState, setPasteState] = useState<PasteState>(null);
+  const uploadInFlight = useRef(false);
+  const handledPasteEvents = useRef(new WeakSet<object>());
+  const pendingInsertion = useRef<Extract<PasteState, { kind: "pending" }> | null>(null);
+  const mountedRef = useRef(true);
+  const latestSessionIdRef = useRef(session.id);
+  const latestDraftRef = useRef(draft);
+  const latestActiveRef = useRef(isActive);
+  const activeRevisionRef = useRef(0);
+  const selectionRevisionRef = useRef(0);
+  const lastSelectionRef = useRef<[number, number] | null>(null);
+  if (latestActiveRef.current && !isActive) activeRevisionRef.current += 1;
+  latestSessionIdRef.current = session.id;
+  latestDraftRef.current = draft;
+  latestActiveRef.current = isActive;
 
   useLayoutEffect(() => {
     const field = textarea.current;
@@ -79,6 +145,11 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
     field.setSelectionRange(pendingCaret.current, pendingCaret.current);
     pendingCaret.current = null;
   }, [draft]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   // The dialog is rendered in a portal and must close when the editor is hidden.
   if (insertion && !isActive) setInsertion(null);
@@ -94,7 +165,15 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
   useEffect(() => {
     const field = textarea.current;
     if (!field) return;
-    const read = () => setSelectionIn(field.selectionStart === field.selectionEnd ? null : field.value);
+    const read = () => {
+      const selection: [number, number] = [field.selectionStart, field.selectionEnd];
+      const previous = lastSelectionRef.current;
+      if (previous && (previous[0] !== selection[0] || previous[1] !== selection[1])) {
+        selectionRevisionRef.current += 1;
+      }
+      lastSelectionRef.current = selection;
+      setSelectionIn(field.selectionStart === field.selectionEnd ? null : field.value);
+    };
     read();
     document.addEventListener("selectionchange", read);
     field.addEventListener("select", read);
@@ -189,6 +268,7 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
   const changeText = (event: ChangeEvent<HTMLTextAreaElement>) => {
     const field = event.currentTarget;
     const next = applyTextareaEdit(draft, field.value, eol);
+    latestDraftRef.current = next;
     setDraft(next);
     const input = event.nativeEvent as InputEvent;
     const caret = field.selectionStart;
@@ -198,6 +278,93 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
     if (!range) return;
     updateStatus({ error: null });
     setInsertion({ source: next, ...range, asLink: false, anchor: caretAnchor(field, caret) });
+  };
+
+  const insertLink = (source: string, start: number, end: number, link: string) => {
+    const next = source.slice(0, start) + link + source.slice(end);
+    latestDraftRef.current = next;
+    setDraft(next);
+    pendingCaret.current = textareaValue(source.slice(0, start) + link).length;
+  };
+
+  const insertPendingImage = () => {
+    const pending = pendingInsertion.current;
+    if (!pending || latestSessionIdRef.current !== pending.sessionId) return;
+    pendingInsertion.current = null;
+    setPasteState(null);
+    const field = textarea.current;
+    if (!mountedRef.current || !field || !latestActiveRef.current) return;
+    const source = latestDraftRef.current;
+    insertLink(
+      source,
+      sourceOffset(source, field.selectionStart),
+      sourceOffset(source, field.selectionEnd),
+      pending.link,
+    );
+  };
+
+  const pasteImage = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    const pasted = pastedImage(event.clipboardData);
+    if (!pasted) return;
+    event.preventDefault();
+    if (handledPasteEvents.current.has(event.nativeEvent) || uploadInFlight.current || pendingInsertion.current) return;
+    handledPasteEvents.current.add(event.nativeEvent);
+    if (pasted.file.size > MAX_PASTED_IMAGE_BYTES) {
+      setPasteState({ kind: "error", message: "The pasted image is larger than 8 MiB. Your draft was not changed." });
+      return;
+    }
+    const field = event.currentTarget;
+    const editSessionId = session.id;
+    const capturedDraft = draft;
+    const selectionStart = field.selectionStart;
+    const selectionEnd = field.selectionEnd;
+    const start = sourceOffset(capturedDraft, selectionStart);
+    const end = sourceOffset(capturedDraft, selectionEnd);
+    const draftRevision = draftRevisionRef.current;
+    const selectionRevision = selectionRevisionRef.current;
+    const activeRevision = activeRevisionRef.current;
+    uploadInFlight.current = true;
+    setPasteState({ kind: "uploading" });
+
+    void (async () => {
+      try {
+        const uploaded = await uploadNoteImage(path, pasted.file, pasted.contentType);
+        queryClient.setQueryData<NoteTreeDTO>(NOTE_KEYS.tree(), tree => {
+          if (!tree || tree.assets.includes(uploaded.path)) return tree;
+          return { ...tree, assets: [...tree.assets, uploaded.path].sort(comparePaths) };
+        });
+        await queryClient.invalidateQueries({ queryKey: NOTE_KEYS.tree(), exact: true }, { cancelRefetch: false });
+        if (!mountedRef.current || latestSessionIdRef.current !== editSessionId) return;
+
+        const link = imageLink(path, uploaded.path);
+        const currentField = textarea.current;
+        if (
+          latestDraftRef.current === capturedDraft
+          && draftRevisionRef.current === draftRevision
+          && selectionRevisionRef.current === selectionRevision
+          && activeRevisionRef.current === activeRevision
+          && latestActiveRef.current
+          && currentField === field
+          && currentField.selectionStart === selectionStart
+          && currentField.selectionEnd === selectionEnd
+        ) {
+          insertLink(capturedDraft, start, end, link);
+          setPasteState(null);
+        } else {
+          const pending = { kind: "pending" as const, link, sessionId: editSessionId };
+          pendingInsertion.current = pending;
+          setPasteState(pending);
+        }
+      } catch (failure) {
+        if (!mountedRef.current || latestSessionIdRef.current !== editSessionId) return;
+        setPasteState({
+          kind: "error",
+          message: "The image could not be pasted: " + messageOf(failure, "Failed to upload the image"),
+        });
+      } finally {
+        uploadInFlight.current = false;
+      }
+    })();
   };
 
   const handleKeyDown = (event: KeyboardEvent) => {
@@ -334,6 +501,40 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
           </div>
         )}
 
+        {pasteState?.kind === "uploading" && (
+          <div className={styles.pasteCard} role="status">
+            Uploading pasted image…
+          </div>
+        )}
+
+        {pasteState?.kind === "pending" && (
+          <div className={styles.pasteCard} role="status">
+            <p>The image was uploaded, but the draft or cursor changed. Insert it at the current cursor?</p>
+            <div className={styles.pasteActions}>
+              <Button size="sm" onClick={insertPendingImage}>Insert at cursor</Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  pendingInsertion.current = null;
+                  setPasteState(null);
+                }}
+              >
+                Dismiss
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {pasteState?.kind === "error" && (
+          <div role="alert" className={styles.problemCard}>
+            <div className={styles.problemHeader}>
+              <FiAlertTriangle className={styles.problemIcon} aria-hidden="true" />
+              <p>{pasteState.message}</p>
+            </div>
+          </div>
+        )}
+
         <div className={styles.canvas}>
           <textarea
             ref={textarea}
@@ -343,6 +544,7 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
             readOnly={disabled}
             value={displayedText}
             onChange={changeText}
+            onPaste={pasteImage}
             onScroll={event => {
               if (isActive) position.rememberScroll(event.currentTarget);
             }}

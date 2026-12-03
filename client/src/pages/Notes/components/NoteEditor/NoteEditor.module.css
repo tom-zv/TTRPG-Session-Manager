@@ -104,6 +104,30 @@
   gap: var(--spacing-sm);
 }
 
+.pasteCard {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-md);
+  padding: var(--spacing-sm) var(--spacing-md);
+  border: 1px solid rgba(var(--accent-primary-rgb), 0.35);
+  border-radius: var(--radius-lg);
+  background: rgba(var(--accent-primary-rgb), 0.1);
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
+.pasteCard p {
+  margin: 0;
+}
+
+.pasteActions {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: var(--spacing-xs);
+}
+
 .copiedNote {
   color: var(--success);
   font-size: var(--fs-xs);
