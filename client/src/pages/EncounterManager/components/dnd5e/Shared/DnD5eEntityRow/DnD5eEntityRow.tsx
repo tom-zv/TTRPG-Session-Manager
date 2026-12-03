@@ -1,3 +1,4 @@
+import type { CombatEventSource } from "shared/DTO/combatStats.js";
 import React, { useCallback, useRef, useState } from "react";
 import { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { DnD5eEncounterActions } from "src/pages/EncounterManager/services/dnd5e/DnD5eEncounterActions.js";
@@ -32,7 +33,8 @@ type DnD5eEntityRowProps = {
   hpDisplay?: HpDisplay;
   /** A board that only follows the fight: no HP actions, not even disabled ones. */
   readOnly?: boolean;
-  sourceId?: number;
+  actionSource: CombatEventSource;
+  guardSelfDamage: boolean;
   onSelect?: (entityId: number) => void;
   isPinned?: boolean;
   onTogglePin?: () => void;
@@ -50,7 +52,8 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
   canAdjustHp = canControl,
   hpDisplay = "exact",
   readOnly = false,
-  sourceId,
+  actionSource,
+  guardSelfDamage,
   onSelect,
   isPinned,
   onTogglePin,
@@ -97,8 +100,8 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
   }, [actions.hp, entity.instanceId]);
 
   const handleTempHpChange = useCallback((value: number) => {
-    if (sourceId !== undefined) actions.hp.setTempHp(sourceId, entity.instanceId, value);
-  }, [actions.hp, entity.instanceId, sourceId]);
+    actions.hp.setTempHp(actionSource, entity.instanceId, value);
+  }, [actions.hp, entity.instanceId, actionSource]);
 
   const handleDeathSavesChange = useCallback((successes: number, failures: number) => {
     actions.combat.setDeathSaves(entity.instanceId, successes, failures);
@@ -223,7 +226,7 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
           hpDisplay={hpDisplay}
           onMaxHpChange={handleMaxHpChange}
           onCurrentHpChange={handleCurrentHpChange}
-          onTempHpChange={sourceId === undefined ? undefined : handleTempHpChange}
+          onTempHpChange={handleTempHpChange}
         />
 
         {hasConditions && (
@@ -238,7 +241,8 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
             canMutate={canMutate}
             canAdjustHp={canAdjustHp}
             hpDisplay={hpDisplay}
-            sourceId={sourceId}
+            actionSource={actionSource}
+            guardSelfDamage={guardSelfDamage}
             actions={actions}
             offerBurial={offerBurial}
           />

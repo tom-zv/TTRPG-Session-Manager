@@ -1,0 +1,109 @@
+.modal {
+  width: min(68rem, 100%);
+}
+
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+  margin-bottom: var(--spacing-md);
+}
+
+.header p {
+  margin: 0;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.tabs {
+  display: inline-flex;
+  gap: var(--spacing-xs);
+  padding: var(--spacing-xs);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--bg-primary);
+}
+
+.tabs button {
+  padding: 0.35rem 0.7rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+
+.tabs button[aria-selected="true"] {
+  border-color: var(--border-color);
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+}
+
+.filter {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  margin-bottom: var(--spacing-md);
+  font-size: var(--fs-sm);
+}
+
+.tableScroll {
+  overflow: auto;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: start;
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.table :is(th, td) {
+  padding: var(--spacing-sm);
+  border-bottom: 1px solid var(--border-color);
+  text-align: start;
+}
+
+.table thead th {
+  background: var(--bg-tertiary);
+}
+
+.table tbody tr:last-child :is(th, td) {
+  border-bottom: 0;
+}
+
+.table td:first-child {
+  white-space: nowrap;
+}
+
+.table small {
+  display: block;
+  font-size: var(--fs-xs);
+}
+
+.source {
+  width: 100%;
+  min-width: 8rem;
+  max-width: 17rem;
+  font-size: var(--fs-sm);
+  text-overflow: ellipsis;
+}
+
+.voided {
+  color: var(--text-secondary);
+}
+
+.voided th span,
+.voided td:nth-child(5) {
+  text-decoration: line-through;
+}
+
+.error {
+  color: var(--danger);
+}

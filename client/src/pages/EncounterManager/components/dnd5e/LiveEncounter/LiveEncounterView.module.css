@@ -121,3 +121,11 @@
   white-space: nowrap;
   border: 0;
 }
+
+.endedBanner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem 1rem;
+}

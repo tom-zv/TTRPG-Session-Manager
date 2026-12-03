@@ -19,11 +19,11 @@ export const LiveHpActionControl: React.FC<LiveHpActionControlProps> = ({
 
   const parsedAmount = useMemo(() => {
     const value = Number(amountValue);
-    if (!Number.isFinite(value) || value <= 0) {
+    if (!Number.isInteger(value) || value <= 0 || value > 2_147_483_647) {
       return null;
     }
 
-    return Math.floor(value);
+    return value;
   }, [amountValue]);
 
   const isActionDisabled = disabled || parsedAmount === null;
@@ -53,11 +53,14 @@ export const LiveHpActionControl: React.FC<LiveHpActionControlProps> = ({
           className={styles.hpAmountInput}
           type="number"
           min={1}
+          max={2_147_483_647}
           step={1}
           value={amountValue}
           onClick={(e) => e.stopPropagation()}
           onChange={(e) => setAmountValue(e.target.value)}
           aria-label="HP amount"
+          aria-invalid={parsedAmount === null || undefined}
+          title={parsedAmount === null ? "Enter a positive whole HP amount" : undefined}
         />
         <span className={styles.hpAmountHint}>HP</span>
       </div>

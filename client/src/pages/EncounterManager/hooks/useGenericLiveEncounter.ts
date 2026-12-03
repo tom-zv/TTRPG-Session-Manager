@@ -17,7 +17,8 @@ import { EncounterError } from "shared/sockets/encounters/errors.js";
 import { EncounterActions } from "../services/EncounterActions.js";
 import type { QueryKeyProvider } from "../services/LocalStateManager.js";
 import { LiveOperationQueue } from "../services/LiveOperationQueue.js";
-import { isEncounterHistoryKey } from "src/api/query/keys.js";
+import { isCampaignStatsKey, isEncounterHistoryKey } from "src/api/query/keys.js";
+import { useAuth } from "src/app/contexts/AuthContext.js";
 
 const COMMAND_ERROR_DISPLAY_MS = 6000;
 
@@ -31,7 +32,7 @@ export interface LiveEncounterConfig<
   system: T;
   /** Bring the cached entity templates of this state up to date; all of them, or just one. */
   refreshTemplates?: (queryClient: QueryClient, encounterState: TState, templateId?: number) => Promise<void>;
-  queryKeys: QueryKeyProvider;
+  queryKeys: QueryKeyProvider & { stats?: (encounterId: number) => readonly unknown[] };
   /**
    * `details`: the encounter's metadata when the caller already has it (the player board gets it
    * with the current encounter); otherwise it is read from the campaign's encounter list.
@@ -67,6 +68,7 @@ export function useGenericLiveEncounter<
   details?: EncounterDetailsbySystem<T>
 ) {
   const queryClient = useQueryClient();
+  const isGm = useAuth().currentUser?.isGm ?? false;
   const {
     createActions,
     queryKeys,
@@ -152,6 +154,19 @@ export function useGenericLiveEncounter<
     const isCurrentSession = () => lifecycleSessionRef.current === sessionId;
     const stateKey = queryKeys.state(encounterId);
     const getState = () => queryClient.getQueryData<{ encounterState: TState }>(stateKey)?.encounterState;
+    const statsKey = queryKeys.stats?.(encounterId);
+    const invalidateStats = (phase: TState["phase"], runningOnly?: true) => {
+      if (!statsKey) return;
+      if (phase === "setup") {
+        // Reset discarded these events. A later fight must start with an empty cache.
+        queryClient.removeQueries({ queryKey: statsKey });
+      } else {
+        // Cancel an in-flight read too, including a first load with no cached answer yet.
+        void queryClient.cancelQueries({ queryKey: statsKey });
+        void queryClient.invalidateQueries({ queryKey: statsKey, refetchType: phase === "ended" || isGm ? "active" : "none" });
+      }
+      void queryClient.invalidateQueries({ predicate: ({ queryKey }) => isCampaignStatsKey(queryKey, campaignId, runningOnly) });
+    };
 
     /** Join (or re-join) the encounter's room; the acknowledgement carries the current state. */
     const joinEncounter = async (): Promise<TState | undefined> => {
@@ -171,6 +186,8 @@ export function useGenericLiveEncounter<
      */
     const commitServerState = (encounterState: TState): void => {
       queryClient.setQueryData<{ encounterState: TState }>(stateKey, { encounterState });
+      // A join or resync may skip operations that changed the combat log.
+      invalidateStats(encounterState.phase);
     };
 
     const syncFromServer = async (): Promise<void> => {
@@ -186,10 +203,15 @@ export function useGenericLiveEncounter<
         actionsRef.current?.applyOperation(operation.appliedEvents, operation.version);
         setLastOperation(operation);
         // The encounter list shows a status derived from the phase.
-        if (getState()?.phase !== phaseBefore) {
+        const phaseAfter = getState()?.phase;
+        if (phaseAfter !== phaseBefore) {
           void queryClient.invalidateQueries({ queryKey: queryKeys.summaries() });
           // An End adds the fight to the campaign's history, a reset takes it out.
           void queryClient.invalidateQueries({ predicate: ({ queryKey }) => isEncounterHistoryKey(queryKey, campaignId) });
+        }
+        // Running operations can change the log, or advance the round without adding a row.
+        if (phaseAfter !== undefined && (phaseBefore === "running" || phaseAfter !== phaseBefore)) {
+          invalidateStats(phaseAfter, phaseBefore === phaseAfter ? true : undefined);
         }
       },
       resync: syncFromServer,
@@ -298,7 +320,7 @@ export function useGenericLiveEncounter<
       // Without a session nothing keeps the cached state current, so it must not be shown again.
       queryClient.removeQueries({ queryKey: stateKey, exact: true });
     };
-  }, [encounterId, campaignId, queryClient, queryKeys, refreshTemplates]);
+  }, [encounterId, campaignId, isGm, queryClient, queryKeys, refreshTemplates]);
 
   const currentActions = actionsEncounterIdRef.current === encounterId
     ? actions

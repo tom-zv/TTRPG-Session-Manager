@@ -58,11 +58,13 @@ export const EntityHpStats: React.FC<EntityHpStatsProps> = ({
           // Changing the maximum also restores current HP to it.
           <div className={styles.hpLiveDisplay}>
             <EditableField
+              aria-label="Current HP"
               type="number"
+              wholeNumber
               value={entity.currentHp}
               onChange={onCurrentHpChange}
               min={0}
-              max={entity.maxHp}
+              max={Math.floor(entity.maxHp)}
               className={`${styles.statValue} ${styles.hpCurrent}`}
               displayClassName={styles.inlineNumberDisplay}
               inputClassName={styles.inlineNumberInput}
@@ -70,7 +72,9 @@ export const EntityHpStats: React.FC<EntityHpStatsProps> = ({
             />
             <span className={styles.hpSeparator}>/ </span>
             <EditableField
+              aria-label="Maximum HP"
               type="number"
+              wholeNumber
               value={entity.maxHp}
               onChange={onMaxHpChange}
               min={1}
@@ -84,11 +88,13 @@ export const EntityHpStats: React.FC<EntityHpStatsProps> = ({
         ) : canControl ? (
           <div className={styles.hpLiveDisplay}>
             <EditableField
+              aria-label="Current HP"
               type="number"
+              wholeNumber
               value={entity.currentHp}
               onChange={onCurrentHpChange}
               min={0}
-              max={canMutate ? 9999 : entity.maxHp}
+              max={canMutate ? 9999 : Math.floor(entity.maxHp)}
               className={`${styles.statValue} ${styles.hpCurrent}`}
               displayClassName={styles.inlineNumberDisplay}
               inputClassName={styles.inlineNumberInput}
@@ -113,9 +119,11 @@ export const EntityHpStats: React.FC<EntityHpStatsProps> = ({
             <EditableField
               aria-label="Temporary HP"
               type="number"
+              wholeNumber
               value={entity.tempHp}
               onChange={editTempHp}
               min={0}
+              max={2_147_483_647}
               activateOn="click"
               className={styles.statValue}
               displayClassName={styles.inlineNumberDisplay}
