@@ -1,7 +1,8 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient, type QueryFilters } from "@tanstack/react-query";
 import type { DnD5eEncounterDetails } from 'shared/domain/encounters/dnd5e/encounter.js';
 import type { CreatePayload, UpdatePayload } from 'src/pages/EncounterManager/types.js';
 import DnD5eEncounterApi from '../dnd5eEncounterApi.js';
+import { isCampaignStatsKey } from "src/api/query/keys.js";
 import { ENCOUNTER_KEYS } from "./keys.js";
 
 export function useCreateDnD5eEncounter() {
@@ -37,11 +38,14 @@ export function useDeleteDnD5eEncounter() {
   const queryClient = useQueryClient();
   
   return useMutation({
-    mutationFn: (id: number) => DnD5eEncounterApi.deleteEncounter(id),
-    onSuccess: () => {
-      queryClient.invalidateQueries({
-        queryKey: ENCOUNTER_KEYS.summaries(),
-      });
+    mutationFn: ({ id }: { id: number; campaignId: number }) => DnD5eEncounterApi.deleteEncounter(id),
+    onSuccess: async (_, { campaignId }) => {
+      const stats: QueryFilters = { predicate: ({ queryKey }) => isCampaignStatsKey(queryKey, campaignId) };
+      await queryClient.cancelQueries(stats);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ENCOUNTER_KEYS.summaries() }),
+        queryClient.invalidateQueries(stats),
+      ]);
     },
   });
 }

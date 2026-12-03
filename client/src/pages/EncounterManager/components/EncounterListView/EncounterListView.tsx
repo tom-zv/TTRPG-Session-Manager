@@ -76,7 +76,7 @@ export const EncounterListView: React.FC<EncounterListViewProps> = ({ system, ca
     switch (system) {
       case 'dnd5e':
         if (confirm('Delete this encounter? This cannot be undone.')) {
-          deleteMutation.mutate(id);
+          deleteMutation.mutate({ id, campaignId: campaign.id });
         }
         break;
       default:
