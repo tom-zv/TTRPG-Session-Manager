@@ -1,0 +1,224 @@
+import type { ResultSetHeader, RowDataPacket } from "mysql2";
+import { dnd5ePool, type SqlExecutor } from "src/db.js";
+import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
+
+// Every statement names `dnd5e.combat_events` in full, so an executor from a transaction opened on
+// another schema's pool (the engine's `withTransaction(corePool, ...)`) writes the same table.
+
+export type CombatEventDbType = "damage" | "heal" | "temp_hp" | "downed" | "killed" | "revived" | "death_save";
+export type CombatEventDbRole = DnD5eEntityDetails["role"];
+export type CombatEventDbSourceKind = "combatant" | "environment" | "unknown";
+export type CombatEventDbDeathSaveOutcome = "success" | "failure";
+
+/** The source columns, written together: a re-attribution replaces all of them. */
+export interface CombatEventSourceColumns {
+  source_kind: CombatEventDbSourceKind;
+  source_instance_id: number | null;
+  source_entity_id: number | null;
+  source_name: string | null;
+  source_role: CombatEventDbRole | null;
+}
+
+/** One event to record. `id`, `is_voided` and `created_at` come from the table. */
+export interface InsertCombatEventRow extends CombatEventSourceColumns {
+  encounter_id: number;
+  campaign_id: number;
+  operation_version: number;
+  round_num: number;
+  turn_index: number;
+  event_type: CombatEventDbType;
+  target_instance_id: number;
+  target_entity_id: number | null;
+  target_name: string;
+  target_role: CombatEventDbRole;
+  recorded_by_user_id: number | null;
+  raw_amount: number;
+  effective_amount: number;
+  temp_hp_absorbed: number;
+  overkill_amount: number;
+  caused_down: boolean;
+  caused_kill: boolean;
+  death_save_outcome: CombatEventDbDeathSaveOutcome | null;
+}
+
+export interface CombatEventDbRow extends InsertCombatEventRow {
+  id: number;
+  is_voided: boolean;
+  created_at: Date;
+}
+
+/** A campaign event with the metadata of its encounter, read from the encounter row and snapshot. */
+export interface CampaignCombatEventDbRow extends CombatEventDbRow {
+  encounter_name: string;
+  encounter_created_at: Date;
+  encounter_phase: "running" | "ended";
+  total_rounds: number;
+}
+
+/** A GM correction: a new source, a void toggle, or both. */
+export interface UpdateCombatEventDbPatch {
+  source?: CombatEventSourceColumns;
+  is_voided?: boolean;
+}
+
+const INSERT_COLUMNS = [
+  "encounter_id",
+  "campaign_id",
+  "operation_version",
+  "round_num",
+  "turn_index",
+  "event_type",
+  "target_instance_id",
+  "target_entity_id",
+  "target_name",
+  "target_role",
+  "source_kind",
+  "source_instance_id",
+  "source_entity_id",
+  "source_name",
+  "source_role",
+  "recorded_by_user_id",
+  "raw_amount",
+  "effective_amount",
+  "temp_hp_absorbed",
+  "overkill_amount",
+  "caused_down",
+  "caused_kill",
+  "death_save_outcome",
+] as const satisfies readonly (keyof InsertCombatEventRow)[];
+
+const SELECT_COLUMNS = ["id", ...INSERT_COLUMNS, "is_voided", "created_at"]
+  .map((column) => `ce.${column}`)
+  .join(", ");
+
+const toDbValue = (value: InsertCombatEventRow[(typeof INSERT_COLUMNS)[number]]) =>
+  typeof value === "boolean" ? (value ? 1 : 0) : value;
+
+function toCombatEventRow(row: RowDataPacket): CombatEventDbRow {
+  return {
+    ...(row as CombatEventDbRow),
+    id: Number(row.id),
+    caused_down: Boolean(row.caused_down),
+    caused_kill: Boolean(row.caused_kill),
+    is_voided: Boolean(row.is_voided),
+  };
+}
+
+/** Records events in one statement, in array order; nothing happens for an empty list. */
+export async function insertEvents(events: InsertCombatEventRow[], executor: SqlExecutor = dnd5ePool): Promise<void> {
+  if (events.length === 0) return;
+  const rowPlaceholder = `(${INSERT_COLUMNS.map(() => "?").join(", ")})`;
+  await executor.execute<ResultSetHeader>(
+    `INSERT INTO dnd5e.combat_events (${INSERT_COLUMNS.join(", ")})
+     VALUES ${events.map(() => rowPlaceholder).join(", ")}`,
+    events.flatMap((event) => INSERT_COLUMNS.map((column) => toDbValue(event[column]))),
+  );
+}
+
+/** Clears an encounter's log, for a reset back to setup. */
+export async function deleteByEncounterId(encounterId: number, executor: SqlExecutor = dnd5ePool): Promise<void> {
+  await executor.execute<ResultSetHeader>("DELETE FROM dnd5e.combat_events WHERE encounter_id = ?", [encounterId]);
+}
+
+/** An encounter's events in recorded order. Voided events are left out unless asked for. */
+export async function listByEncounterId(
+  encounterId: number,
+  options: { includeVoided?: boolean } = {},
+): Promise<CombatEventDbRow[]> {
+  const [rows] = await dnd5ePool.execute<RowDataPacket[]>(
+    `SELECT ${SELECT_COLUMNS}
+     FROM dnd5e.combat_events ce
+     WHERE ce.encounter_id = ?${options.includeVoided ? "" : " AND ce.is_voided = 0"}
+     ORDER BY ce.id ASC`,
+    [encounterId],
+  );
+  return rows.map(toCombatEventRow);
+}
+
+/**
+ * A campaign's events that are not voided, from encounters whose stored phase is `ended` (also
+ * `running` when asked for). Setup encounters never contribute. Ordered by encounter creation, then
+ * recorded order.
+ */
+export async function listByCampaignId(
+  campaignId: number,
+  options: { includeRunning?: boolean } = {},
+): Promise<CampaignCombatEventDbRow[]> {
+  const phases = options.includeRunning ? ["ended", "running"] : ["ended"];
+  const [rows] = await dnd5ePool.execute<RowDataPacket[]>(
+    `SELECT ${SELECT_COLUMNS},
+            e.name AS encounter_name,
+            e.created_at AS encounter_created_at,
+            JSON_UNQUOTE(JSON_EXTRACT(es.snapshot, '$.phase')) AS encounter_phase,
+            COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(es.snapshot, '$.currentRound')) AS SIGNED), 0) AS total_rounds
+     FROM dnd5e.combat_events ce
+     JOIN core.encounters e ON e.id = ce.encounter_id
+     JOIN dnd5e.encounter_snapshots es ON es.encounter_id = ce.encounter_id
+     WHERE ce.campaign_id = ?
+       AND ce.is_voided = 0
+       AND JSON_UNQUOTE(JSON_EXTRACT(es.snapshot, '$.phase')) IN (${phases.map(() => "?").join(", ")})
+     ORDER BY e.created_at ASC, ce.encounter_id ASC, ce.id ASC`,
+    [campaignId, ...phases],
+  );
+  return rows.map((row) => ({
+    ...toCombatEventRow(row),
+    encounter_name: row.encounter_name as string,
+    encounter_created_at: row.encounter_created_at as Date,
+    encounter_phase: row.encounter_phase as CampaignCombatEventDbRow["encounter_phase"],
+    total_rounds: Number(row.total_rounds),
+  }));
+}
+
+/** The event, only when it belongs to this encounter. */
+export async function findByIdInEncounter(
+  encounterId: number,
+  eventId: number,
+  executor: SqlExecutor = dnd5ePool,
+): Promise<CombatEventDbRow | null> {
+  const [rows] = await executor.execute<RowDataPacket[]>(
+    `SELECT ${SELECT_COLUMNS}
+     FROM dnd5e.combat_events ce
+     WHERE ce.id = ? AND ce.encounter_id = ?`,
+    [eventId, encounterId],
+  );
+  return rows[0] ? toCombatEventRow(rows[0]) : null;
+}
+
+/**
+ * Applies a GM correction and returns the updated event, or null when the event is not in this
+ * encounter (then nothing is written). An empty patch only reads the event.
+ */
+export async function updateEvent(
+  encounterId: number,
+  eventId: number,
+  patch: UpdateCombatEventDbPatch,
+  executor: SqlExecutor = dnd5ePool,
+): Promise<CombatEventDbRow | null> {
+  const assignments: string[] = [];
+  const values: (string | number | null)[] = [];
+  if (patch.source) {
+    const { source_kind, source_instance_id, source_entity_id, source_name, source_role } = patch.source;
+    assignments.push("source_kind = ?", "source_instance_id = ?", "source_entity_id = ?", "source_name = ?", "source_role = ?");
+    values.push(source_kind, source_instance_id, source_entity_id, source_name, source_role);
+  }
+  if (patch.is_voided !== undefined) {
+    assignments.push("is_voided = ?");
+    values.push(patch.is_voided ? 1 : 0);
+  }
+  if (assignments.length > 0) {
+    await executor.execute<ResultSetHeader>(
+      `UPDATE dnd5e.combat_events SET ${assignments.join(", ")} WHERE id = ? AND encounter_id = ?`,
+      [...values, eventId, encounterId],
+    );
+  }
+  return findByIdInEncounter(encounterId, eventId, executor);
+}
+
+export default {
+  insertEvents,
+  deleteByEncounterId,
+  listByEncounterId,
+  listByCampaignId,
+  findByIdInEncounter,
+  updateEvent,
+};
