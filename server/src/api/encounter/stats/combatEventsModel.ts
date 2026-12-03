@@ -1,5 +1,6 @@
 import type { ResultSetHeader, RowDataPacket } from "mysql2";
 import { dnd5ePool, type SqlExecutor } from "src/db.js";
+import type { PoolConnection } from "mysql2/promise";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 
 // Every statement names `dnd5e.combat_events` in full, so an executor from a transaction opened on
@@ -143,9 +144,10 @@ export async function listByEncounterId(
 export async function listByCampaignId(
   campaignId: number,
   options: { includeRunning?: boolean } = {},
+  executor: SqlExecutor = dnd5ePool,
 ): Promise<CampaignCombatEventDbRow[]> {
   const phases = options.includeRunning ? ["ended", "running"] : ["ended"];
-  const [rows] = await dnd5ePool.execute<RowDataPacket[]>(
+  const [rows] = await executor.execute<RowDataPacket[]>(
     `SELECT ${SELECT_COLUMNS},
             e.name AS encounter_name,
             e.created_at AS encounter_created_at,
@@ -167,6 +169,65 @@ export async function listByCampaignId(
     encounter_phase: row.encounter_phase as CampaignCombatEventDbRow["encounter_phase"],
     total_rounds: Number(row.total_rounds),
   }));
+}
+
+/** A campaign encounter counted by its statistics, with or without recorded events. */
+export interface CampaignStatsEncounterDbRow {
+  encounter_id: number;
+  encounter_name: string;
+  encounter_created_at: Date;
+  encounter_phase: "running" | "ended";
+  total_rounds: number;
+}
+
+/**
+ * The campaign's encounters whose stored phase is `ended` (also `running` when asked for), including
+ * those without events, in the order `listByCampaignId` uses.
+ */
+export async function listCampaignStatsEncounters(
+  campaignId: number,
+  options: { includeRunning?: boolean } = {},
+  executor: SqlExecutor = dnd5ePool,
+): Promise<CampaignStatsEncounterDbRow[]> {
+  const phases = options.includeRunning ? ["ended", "running"] : ["ended"];
+  const [rows] = await executor.execute<RowDataPacket[]>(
+    `SELECT e.id AS encounter_id,
+            e.name AS encounter_name,
+            e.created_at AS encounter_created_at,
+            JSON_UNQUOTE(JSON_EXTRACT(es.snapshot, '$.phase')) AS encounter_phase,
+            COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(es.snapshot, '$.currentRound')) AS SIGNED), 0) AS total_rounds
+     FROM core.encounters e
+     JOIN dnd5e.encounter_snapshots es ON es.encounter_id = e.id
+     WHERE e.campaign_id = ?
+       AND JSON_UNQUOTE(JSON_EXTRACT(es.snapshot, '$.phase')) IN (${phases.map(() => "?").join(", ")})
+     ORDER BY e.created_at ASC, e.id ASC`,
+    [campaignId, ...phases],
+  );
+  return rows.map((row) => ({
+    encounter_id: Number(row.encounter_id),
+    encounter_name: row.encounter_name as string,
+    encounter_created_at: row.encounter_created_at as Date,
+    encounter_phase: row.encounter_phase as CampaignStatsEncounterDbRow["encounter_phase"],
+    total_rounds: Number(row.total_rounds),
+  }));
+}
+
+/**
+ * Runs reads on one connection that all see the same committed state, so a phase and the events
+ * read beside it cannot come from either side of a concurrent reset, restart or correction.
+ */
+export async function withConsistentRead<T>(task: (executor: SqlExecutor) => Promise<T>): Promise<T> {
+  const connection: PoolConnection = await dnd5ePool.getConnection();
+  try {
+    await connection.query("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY");
+    try {
+      return await task(connection);
+    } finally {
+      await connection.query("COMMIT");
+    }
+  } finally {
+    connection.release();
+  }
 }
 
 /** The event, only when it belongs to this encounter. */
@@ -219,6 +280,8 @@ export default {
   deleteByEncounterId,
   listByEncounterId,
   listByCampaignId,
+  listCampaignStatsEncounters,
+  withConsistentRead,
   findByIdInEncounter,
   updateEvent,
 };

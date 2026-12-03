@@ -1,0 +1,249 @@
+import type {
+  CampaignCombatStats,
+  CombatantStatsRow,
+  CombatEventRecord,
+  CombatEventSource,
+  EncounterCombatStats,
+} from "shared/DTO/combatStats.js";
+import type { SystemType } from "shared/domain/encounters/coreEncounter.js";
+import { aggregateCombatEvents, computeAttributionSummary } from "shared/domain/encounters/dnd5e/combatEvents.js";
+import { HttpError, NotFoundError, ValidationError } from "src/api/HttpErrors.js";
+import campaignModel from "src/api/campaigns/campaignModel.js";
+import campaignService from "src/api/campaigns/campaignService.js";
+import encounterModel from "src/api/encounter/encounters/encounterModel.js";
+import { ENCOUNTER_NOT_FOUND } from "src/api/encounter/encounters/encounterService.js";
+import dnd5eEncounterSnapshotsModel from "src/api/encounter/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
+import { getCombatProfiles } from "src/api/encounter/entities/dnd5e/dnd5eEntityModel.js";
+import type { EncounterDB } from "src/api/encounter/encounters/types.js";
+import type { UserDB } from "src/api/users/types.js";
+import encounterRequestQueue from "src/services/encounters/encounterRequestQueue.js";
+import combatEventsModel, { type CombatEventDbRow, type CombatEventSourceColumns } from "./combatEventsModel.js";
+
+type StatsUser = Pick<UserDB, "id" | "is_gm">;
+
+export const STATS_AFTER_COMBAT = "Encounter statistics are available after combat ends";
+const COMBAT_EVENT_NOT_FOUND = "Combat event not found";
+const TOP_THREATS = 5;
+
+function toCombatEventRecord(row: CombatEventDbRow): CombatEventRecord {
+  return {
+    id: row.id,
+    encounterId: row.encounter_id,
+    campaignId: row.campaign_id,
+    operationVersion: row.operation_version,
+    roundNum: row.round_num,
+    turnIndex: row.turn_index,
+    eventType: row.event_type,
+    targetInstanceId: row.target_instance_id,
+    targetEntityId: row.target_entity_id,
+    targetName: row.target_name,
+    targetRole: row.target_role,
+    sourceKind: row.source_kind,
+    sourceInstanceId: row.source_instance_id,
+    sourceEntityId: row.source_entity_id,
+    sourceName: row.source_name,
+    sourceRole: row.source_role,
+    recordedByUserId: row.recorded_by_user_id,
+    rawAmount: row.raw_amount,
+    effectiveAmount: row.effective_amount,
+    tempHpAbsorbed: row.temp_hp_absorbed,
+    overkillAmount: row.overkill_amount,
+    causedDown: row.caused_down,
+    causedKill: row.caused_kill,
+    deathSaveOutcome: row.death_save_outcome,
+    isVoided: row.is_voided,
+    createdAt: row.created_at.toISOString(),
+  };
+}
+
+/** Party is the player characters; every other combatant counts on the enemy side. */
+const isParty = (row: CombatantStatsRow) => row.role === "pc";
+
+function sideTotals(rows: CombatantStatsRow[]): EncounterCombatStats["partyTotals"] {
+  const totals = { damageDealt: 0, damageTaken: 0, healingDone: 0, timesDowned: 0, deaths: 0 };
+  for (const row of rows) {
+    totals.damageDealt += row.damageDealt;
+    totals.damageTaken += row.damageTaken;
+    totals.healingDone += row.healingDone;
+    totals.timesDowned += row.timesDowned;
+    totals.deaths += row.deaths;
+  }
+  return totals;
+}
+
+/**
+ * The encounter of this system that the user's campaign access reaches. A missing encounter, one
+ * of another system, and one in a campaign the user cannot reach all answer the same 404.
+ */
+async function requireEncounter(user: StatsUser, system: SystemType, encounterId: number): Promise<EncounterDB> {
+  const encounter = await encounterModel.getEncounterDetailsById(encounterId);
+  if (!encounter || encounter.system !== system) throw new NotFoundError(ENCOUNTER_NOT_FOUND);
+  try {
+    await campaignService.assertCampaignAccess(user, encounter.campaign_id);
+  } catch (error) {
+    if (error instanceof NotFoundError) throw new NotFoundError(ENCOUNTER_NOT_FOUND);
+    throw error;
+  }
+  return encounter;
+}
+
+/**
+ * An encounter's statistics and log. GMs read them in any phase, voided events included so they can
+ * be restored. Players read them only once combat has ended, without voided events. The phase check
+ * and the event read run in the encounter's request queue, so a reset and restart cannot slip
+ * running events past a player's ended check.
+ */
+async function getEncounterStats(user: StatsUser, system: SystemType, encounterId: number): Promise<EncounterCombatStats> {
+  const encounter = await requireEncounter(user, system, encounterId);
+
+  return encounterRequestQueue.enqueue(encounterId, async () => {
+    const snapshot = await dnd5eEncounterSnapshotsModel.getSnapshot(encounterId);
+    if (!snapshot) throw new NotFoundError(ENCOUNTER_NOT_FOUND);
+    if (!user.is_gm && snapshot.phase !== "ended") throw new HttpError(403, STATS_AFTER_COMBAT);
+
+    const events = (await combatEventsModel.listByEncounterId(encounterId, { includeVoided: Boolean(user.is_gm) }))
+      .map(toCombatEventRecord);
+    const combatants = aggregateCombatEvents(events, "encounter");
+
+    return {
+      encounterId,
+      campaignId: encounter.campaign_id,
+      encounterName: encounter.name,
+      phase: snapshot.phase,
+      totalRounds: snapshot.currentRound,
+      partyTotals: sideTotals(combatants.filter(isParty)),
+      enemyTotals: sideTotals(combatants.filter((row) => !isParty(row))),
+      combatants,
+      attribution: computeAttributionSummary(events),
+      events,
+    };
+  });
+}
+
+/** A GM correction: a new source, a void toggle, or both. */
+export interface CombatEventPatch {
+  source?: CombatEventSource;
+  isVoided?: boolean;
+}
+
+const CLEARED_SOURCE = { source_instance_id: null, source_entity_id: null, source_name: null, source_role: null };
+
+/**
+ * Re-attributes, voids or restores one of the encounter's events and returns it. A combatant source
+ * must be in the encounter now; its template, name and role are recorded as derivation records them.
+ * Runs in the encounter's request queue, so the lookup and the write cannot straddle a reset or
+ * another correction.
+ */
+async function updateCombatEvent(
+  user: StatsUser,
+  system: SystemType,
+  encounterId: number,
+  eventId: number,
+  patch: CombatEventPatch,
+): Promise<CombatEventRecord> {
+  if (patch.source === undefined && patch.isVoided === undefined) {
+    throw new ValidationError("Provide a source or isVoided");
+  }
+  await requireEncounter(user, system, encounterId);
+
+  return encounterRequestQueue.enqueue(encounterId, async () => {
+    if (!(await combatEventsModel.findByIdInEncounter(encounterId, eventId))) {
+      throw new NotFoundError(COMBAT_EVENT_NOT_FOUND);
+    }
+
+    let source: CombatEventSourceColumns | undefined;
+    if (patch.source?.kind === "combatant") {
+      const { instanceId } = patch.source;
+      const snapshot = await dnd5eEncounterSnapshotsModel.getSnapshot(encounterId);
+      const entity = snapshot?.entityStates.find((state) => state.instanceId === instanceId);
+      if (!entity) throw new ValidationError("The source is not a combatant in this encounter");
+      const [profile] = await getCombatProfiles([entity.templateId]);
+      if (!profile) throw new ValidationError("The source combatant's entity no longer exists");
+      source = {
+        source_kind: "combatant",
+        source_instance_id: entity.instanceId,
+        source_entity_id: entity.templateId,
+        source_name: entity.displayName ?? profile.name,
+        source_role: profile.role,
+      };
+    } else if (patch.source) {
+      source = { source_kind: patch.source.kind, ...CLEARED_SOURCE };
+    }
+
+    const updated = await combatEventsModel.updateEvent(encounterId, eventId, { source, is_voided: patch.isVoided });
+    if (!updated) throw new NotFoundError(COMBAT_EVENT_NOT_FOUND);
+    return toCombatEventRecord(updated);
+  });
+}
+
+/**
+ * Campaign-wide statistics from encounters whose combat has ended. A GM may add running encounters;
+ * a player asking for them is refused. Encounters and events are read from one consistent view.
+ */
+async function getCampaignStats(
+  user: StatsUser,
+  campaignId: number,
+  options: { includeRunning?: boolean } = {},
+): Promise<CampaignCombatStats> {
+  await campaignService.assertCampaignAccess(user, campaignId);
+  if (options.includeRunning && !user.is_gm) {
+    throw new HttpError(403, "Only a GM can include running encounters");
+  }
+  const includeRunning = Boolean(options.includeRunning);
+  const campaign = await campaignModel.getCampaignById(campaignId);
+  if (!campaign) throw new NotFoundError("Campaign not found");
+
+  const { encounters, rows } = await combatEventsModel.withConsistentRead(async (executor) => ({
+    encounters: await combatEventsModel.listCampaignStatsEncounters(campaignId, { includeRunning }, executor),
+    rows: await combatEventsModel.listByCampaignId(campaignId, { includeRunning }, executor),
+  }));
+
+  const events = rows.map(toCombatEventRecord);
+  const combatants = aggregateCombatEvents(events, "campaign");
+  const enemies = combatants.filter((row) => !isParty(row));
+  const enemyTotals = sideTotals(enemies);
+
+  const eventsByEncounter = new Map<number, CombatEventRecord[]>();
+  for (const event of events) {
+    const list = eventsByEncounter.get(event.encounterId) ?? [];
+    list.push(event);
+    eventsByEncounter.set(event.encounterId, list);
+  }
+
+  return {
+    campaignId,
+    campaignName: campaign.name,
+    encountersCompleted: encounters.filter((encounter) => encounter.encounter_phase === "ended").length,
+    totalRounds: encounters.reduce((sum, encounter) => sum + encounter.total_rounds, 0),
+    includesRunning: includeRunning,
+    partyStats: combatants.filter(isParty),
+    enemySummary: {
+      totalDamageDealt: enemyTotals.damageDealt,
+      totalDamageTaken: enemyTotals.damageTaken,
+      totalKilled: enemyTotals.deaths,
+      topThreats: enemies
+        .filter((row) => row.damageDealt > 0)
+        .sort((a, b) => b.damageDealt - a.damageDealt)
+        .slice(0, TOP_THREATS),
+    },
+    encounterTimeline: encounters.map((encounter) => {
+      const party = sideTotals(aggregateCombatEvents(eventsByEncounter.get(encounter.encounter_id) ?? [], "encounter").filter(isParty));
+      return {
+        encounterId: encounter.encounter_id,
+        encounterName: encounter.encounter_name,
+        totalRounds: encounter.total_rounds,
+        partyDamageDealt: party.damageDealt,
+        partyDamageTaken: party.damageTaken,
+        partyDowns: party.timesDowned,
+        createdAt: encounter.encounter_created_at.toISOString(),
+      };
+    }),
+    attribution: computeAttributionSummary(events),
+  };
+}
+
+export default {
+  getEncounterStats,
+  updateCombatEvent,
+  getCampaignStats,
+};
