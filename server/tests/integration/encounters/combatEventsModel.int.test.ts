@@ -159,6 +159,7 @@ describe("reading a campaign's events", () => {
       damageEvent(running, campaignId, { raw_amount: 6 }),
       damageEvent(setupEncounter, campaignId, { raw_amount: 7 }),
       damageEvent(otherCampaign, other.campaignId, { raw_amount: 8 }),
+      damageEvent(otherCampaign, campaignId, { raw_amount: 9 }),
     ]);
     const [, typo] = await combatEventsModel.listByEncounterId(ended);
     await combatEventsModel.updateEvent(ended, typo.id, { is_voided: true });

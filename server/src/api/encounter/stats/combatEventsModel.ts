@@ -152,7 +152,7 @@ export async function listByCampaignId(
             JSON_UNQUOTE(JSON_EXTRACT(es.snapshot, '$.phase')) AS encounter_phase,
             COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(es.snapshot, '$.currentRound')) AS SIGNED), 0) AS total_rounds
      FROM dnd5e.combat_events ce
-     JOIN core.encounters e ON e.id = ce.encounter_id
+     JOIN core.encounters e ON e.id = ce.encounter_id AND e.campaign_id = ce.campaign_id
      JOIN dnd5e.encounter_snapshots es ON es.encounter_id = ce.encounter_id
      WHERE ce.campaign_id = ?
        AND ce.is_voided = 0
