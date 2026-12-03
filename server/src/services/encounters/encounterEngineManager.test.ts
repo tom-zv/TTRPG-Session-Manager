@@ -52,7 +52,7 @@ function modelStorage() {
 }
 
 const setTempHp = (engine: IEncounterEngine, tempHp: number) =>
-  engine.dispatch(encounterRequest([{ type: "setTempHp", values: { targetId: 0, sourceId: 1, tempHp } }], {
+  engine.dispatch(encounterRequest([{ type: "setTempHp", values: { targetId: 0, tempHp } }], {
     encounterId,
   }), gm);
 

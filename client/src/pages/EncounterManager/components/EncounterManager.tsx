@@ -15,7 +15,7 @@ import { useDnD5eEncounterDetails } from "../api/dnd5e/encounters/query/useDnD5e
 import { LiveEncounter } from "./dnd5e/LiveEncounter/LiveEncounterView.js";
 import { EncounterApiError } from "../api/encounterApi.js";
 
-type OpenView = { campaignId: number; encounterId: number | null };
+type OpenView = { campaignId: number; encounterId: number | null; showStats?: boolean };
 
 /**
  * GM prep for the selected campaign. `/encounter-manager/:campaignId` lists its encounters and
@@ -24,7 +24,7 @@ type OpenView = { campaignId: number; encounterId: number | null };
  * back there, unless another campaign was selected meanwhile.
  */
 export const EncounterManager: React.FC = () => {
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const route = parseEncounterPath(pathname);
   const { selected, urlUnavailable } = useCampaignSelection();
   const [system, setSystem] = useState<SystemType>(supportedSystems[0]);
@@ -32,16 +32,22 @@ export const EncounterManager: React.FC = () => {
 
   // While this section is shown, a valid URL is what is open.
   const fromUrl: OpenView | null = route && route.campaignId !== null && !urlUnavailable && selected?.id === route.campaignId
-    ? { campaignId: route.campaignId, encounterId: route.encounterId }
+    ? {
+        campaignId: route.campaignId,
+        encounterId: route.encounterId,
+        showStats: route.encounterId === null && new URLSearchParams(search).get("tab") === "stats",
+      }
     : null;
-  if (fromUrl && (remembered?.campaignId !== fromUrl.campaignId || remembered.encounterId !== fromUrl.encounterId)) {
+  if (fromUrl && (remembered?.campaignId !== fromUrl.campaignId || remembered.encounterId !== fromUrl.encounterId
+    || remembered.showStats !== fromUrl.showStats)) {
     setRemembered(fromUrl);
   }
 
   if (route?.campaignId === null) {
     if (!selected) return <div className="page-container"><CampaignChooser isGm /></div>;
     const back = remembered?.campaignId === selected.id ? remembered : { campaignId: selected.id, encounterId: null };
-    return <Navigate replace to={back.encounterId === null ? encounterPaths.campaign(back.campaignId) : encounterPaths.encounter(back.campaignId, back.encounterId)} />;
+    const campaignPath = back.showStats ? encounterPaths.campaignStats(back.campaignId) : encounterPaths.campaign(back.campaignId);
+    return <Navigate replace to={back.encounterId === null ? campaignPath : encounterPaths.encounter(back.campaignId, back.encounterId)} />;
   }
   if (route && urlUnavailable) return <div className="page-container"><CampaignUnavailable /></div>;
   if (!selected) return <div className="page-container"><CampaignChooser isGm /></div>;
@@ -54,6 +60,7 @@ export const EncounterManager: React.FC = () => {
       key={selected.id}
       campaign={selected}
       encounterId={view.encounterId}
+      showStats={view.showStats ?? false}
       system={system}
       setSystem={setSystem}
     />
@@ -63,9 +70,10 @@ export const EncounterManager: React.FC = () => {
 const CampaignPrep: React.FC<{
   campaign: CampaignDTO;
   encounterId: number | null;
+  showStats: boolean;
   system: SystemType;
   setSystem: (system: SystemType) => void;
-}> = ({ campaign, encounterId, system, setSystem }) => {
+}> = ({ campaign, encounterId, showStats, system, setSystem }) => {
   const navigate = useNavigate();
   const isGm = Boolean(useAuth().currentUser?.isGm);
   const { encounterSummaries } = useDataSummaries(system, campaign.id);
@@ -91,6 +99,7 @@ const CampaignPrep: React.FC<{
       onOpen={(id) => navigate(encounterPaths.encounter(campaign.id, id))}
       encounterSummaries={encounterSummaries}
       isGm={isGm}
+      showStats={showStats}
     />
   );
 };

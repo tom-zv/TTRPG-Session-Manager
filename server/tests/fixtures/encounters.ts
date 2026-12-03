@@ -79,7 +79,7 @@ export function encounterRequest(
 }
 
 export function damage(targetId: number, amount: number): DnD5eEncounterEvent {
-  return { type: "damage", values: { targetId, amount, sourceId: 1 } };
+  return { type: "damage", values: { targetId, amount } };
 }
 
 export function addEntity(templateId: number): DnD5eEncounterEvent {

@@ -165,7 +165,10 @@ export function useGenericLiveEncounter<
         void queryClient.cancelQueries({ queryKey: statsKey });
         void queryClient.invalidateQueries({ queryKey: statsKey, refetchType: phase === "ended" || isGm ? "active" : "none" });
       }
-      void queryClient.invalidateQueries({ predicate: ({ queryKey }) => isCampaignStatsKey(queryKey, campaignId, runningOnly) });
+      const campaignFilter = { predicate: ({ queryKey }: { queryKey: readonly unknown[] }) =>
+        isCampaignStatsKey(queryKey, campaignId, runningOnly) };
+      void queryClient.cancelQueries(campaignFilter);
+      void queryClient.invalidateQueries(campaignFilter);
     };
 
     /** Join (or re-join) the encounter's room; the acknowledgement carries the current state. */

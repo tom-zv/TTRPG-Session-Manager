@@ -23,11 +23,11 @@ export type DnD5eEncounterEvent =
   | GlobalEventBase<'endCombat', Record<string, never>>
   | GlobalEventBase<'nextTurn', Record<string, never>>
   | GlobalEventBase<'resetEncounter', Record<string, never>>
-  | TargetedEventBase<'damage', { source?: CombatEventSource; sourceId?: number; amount: number }>
-  | TargetedEventBase<'heal', { source?: CombatEventSource; sourceId?: number; amount: number }>
+  | TargetedEventBase<'damage', { source?: CombatEventSource; amount: number }>
+  | TargetedEventBase<'heal', { source?: CombatEventSource; amount: number }>
   | TargetedEventBase<'setHp', { hp: number }>
   | TargetedEventBase<'setCurrentHp', { hp: number }>
-  | TargetedEventBase<'setTempHp', { source?: CombatEventSource; sourceId?: number; tempHp: number }>
+  | TargetedEventBase<'setTempHp', { source?: CombatEventSource; tempHp: number }>
   | TargetedEventBase<'setInitiative', { initiative: number }>;
 
 export type EntityEvent = Extract<DnD5eEncounterEvent, { values: { targetId: number } }>;

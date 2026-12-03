@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import styles from './EncounterListView.module.css';
 import { useDeleteDnD5eEncounter} from '../../api/dnd5e/encounters/query/useDnD5eEncounterMutations.js';
 import 
@@ -11,6 +12,8 @@ import { EmptyState } from 'src/components/EmptyState/EmptyState.js';
 import { PageHeader } from 'src/components/PageHeader/PageHeader.js';
 import CreateEncounterForm from '../dnd5e/EncounterEditor/CreateEncounter/CreateEncounterForm.js';
 import type { CampaignDTO } from 'shared/DTO/campaigns/types.js';
+import { encounterPaths } from 'src/app/campaignSelection.js';
+import { CampaignStatsView } from '../Stats/CampaignStatsView.js';
 
 // const systemOptions = supportedSystems.map((value) => ({
 //   value,
@@ -44,9 +47,10 @@ interface EncounterListViewProps {
   onOpen: (encounterId: number) => void;
   encounterSummaries: AnySystemEncounterSummary[];
   isGm: boolean;
+  showStats: boolean;
 }
 
-export const EncounterListView: React.FC<EncounterListViewProps> = ({ system, campaign, setSystem, onOpen, encounterSummaries, isGm }) => {
+export const EncounterListView: React.FC<EncounterListViewProps> = ({ system, campaign, setSystem, onOpen, encounterSummaries, isGm, showStats }) => {
   
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState<string>('');
@@ -83,17 +87,38 @@ export const EncounterListView: React.FC<EncounterListViewProps> = ({ system, ca
   const hasEncounters = encounterSummaries.length > 0;
   const filtering = query.trim() !== '' || status !== '' || difficulty !== '';
 
-  return (
-    <div className="page-container page-container--narrow">
+  const header = (
+    <>
       <PageHeader
-        eyebrow="Encounters"
+        eyebrow={showStats ? "Campaign statistics" : "Encounters"}
         title={campaign.name}
-        actions={isGm && (
+        actions={isGm && !showStats && (
           <CreateButton onClick={() => setIsCreateEncounterDialogOpen(true)}>
             New Encounter
           </CreateButton>
         )}
       />
+      {isGm && (
+        <nav className={styles.modeSwitch} aria-label="Campaign encounter views">
+          <Link to={encounterPaths.campaign(campaign.id)} aria-current={!showStats ? "page" : undefined}>Encounters</Link>
+          <Link to={encounterPaths.campaignStats(campaign.id)} aria-current={showStats ? "page" : undefined}>Statistics</Link>
+        </nav>
+      )}
+    </>
+  );
+
+  if (showStats) {
+    return (
+      <div className="page-container page-container--narrow">
+        {header}
+        <CampaignStatsView campaignId={campaign.id} isGm={isGm} />
+      </div>
+    );
+  }
+
+  return (
+    <div className="page-container page-container--narrow">
+      {header}
       <div className={styles.encounterToolbar} role="search" aria-label="Filter encounters">
         <input
           type="search"

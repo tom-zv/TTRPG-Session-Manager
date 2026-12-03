@@ -23,7 +23,7 @@ test("Damage consumes temporary HP before current HP and stops current HP at zer
 test("Healing stops at maximum HP without consuming temporary HP.", () => {
   for (const [amount, hp] of [[2, 6], [6, 10], [100, 10]]) {
     const s = state(1); Object.assign(s.entityStates[0], { currentHp: 4, tempHp: 3 });
-    apply(s, { type: 'heal', values: { sourceId: 0, targetId: 0, amount } });
+    apply(s, { type: 'heal', values: { targetId: 0, amount } });
     expect(s.entityStates[0]).toMatchObject({ currentHp: hp, maxHp: 10, tempHp: 3 });
   }
 });
@@ -40,7 +40,7 @@ test("Recovering from zero HP clears both death-save counters through every HP a
     for (const [before, after, saves] of [[0, 1, 0], [0, 0, 2], [1, 3, 2]]) {
       const s = state(1); Object.assign(s.entityStates[0], { currentHp: before, deathSaveSuccesses: 2, deathSaveFailures: 2 });
       const event: DnD5eEncounterEvent = type === 'heal'
-        ? { type, values: { sourceId: 0, targetId: 0, amount: after - before } }
+        ? { type, values: { targetId: 0, amount: after - before } }
         : { type, values: { targetId: 0, hp: after } };
       apply(s, event);
       expect(s.entityStates[0]).toMatchObject({ currentHp: after, deathSaveSuccesses: saves, deathSaveFailures: saves });
@@ -59,7 +59,7 @@ test("Damage preserves death-save counters when it reaches zero or hits an entit
 test("Setting temporary HP replaces the previous value, even with a smaller value or zero.", () => {
   const s = state(1);
   for (const tempHp of [10, 4, 0]) {
-    apply(s, { type: 'setTempHp', values: { targetId: 0, sourceId: 0, tempHp } });
+    apply(s, { type: 'setTempHp', values: { targetId: 0, tempHp } });
     expect(s.entityStates[0].tempHp).toBe(tempHp);
   }
 });
@@ -98,7 +98,7 @@ test("Restoring above zero clears death saves and raises maximum HP when the cho
 
 test("Healing a buried entity restores HP without restoring initiative membership.", () => {
   const s = state(); apply(s, bury(0)); s.entityStates[0].currentHp = 0;
-  apply(s, { type: 'heal', values: { targetId: 0, sourceId: 1, amount: 5 } });
+  apply(s, { type: 'heal', values: { targetId: 0, amount: 5 } });
   expect(s.entityStates[0]).toMatchObject({ currentHp: 5, inGrave: true });
   expect(s.initiativeOrder).toEqual([1, 2]);
 });
@@ -243,11 +243,11 @@ test("Reset from every phase returns everyone at full HP to setup and clears com
 
 test("An event targeting a missing entity throws before changing the encounter.", () => {
   const events: { [K in EntityEvent['type']]: Extract<EntityEvent, { type: K }> } = {
-    damage: { type: 'damage', values: { targetId: 99, sourceId: 0, amount: 1 } },
-    heal: { type: 'heal', values: { targetId: 99, sourceId: 0, amount: 1 } },
+    damage: { type: 'damage', values: { targetId: 99, amount: 1 } },
+    heal: { type: 'heal', values: { targetId: 99, amount: 1 } },
     setHp: { type: 'setHp', values: { targetId: 99, hp: 1 } },
     setCurrentHp: { type: 'setCurrentHp', values: { targetId: 99, hp: 1 } },
-    setTempHp: { type: 'setTempHp', values: { targetId: 99, sourceId: 0, tempHp: 1 } },
+    setTempHp: { type: 'setTempHp', values: { targetId: 99, tempHp: 1 } },
     setInitiative: { type: 'setInitiative', values: { targetId: 99, initiative: 1 } },
     setHidden: { type: 'setHidden', values: { targetId: 99, hidden: true } },
     setDeathSaves: { type: 'setDeathSaves', values: { targetId: 99, successes: 1, failures: 1 } },
@@ -287,9 +287,9 @@ test("Valid event sequences preserve HP bounds, initiative membership, unique in
           case 'bury': members.set(id, true); event = bury(id); break;
           case 'restore': members.set(id, false); event = { type: 'restoreFromGrave', values: { targetId: id, hp: c.amount } }; break;
           case 'damage': event = damage(id, c.amount); break;
-          case 'heal': event = { type: 'heal', values: { sourceId: id, targetId: id, amount: c.amount } }; break;
+          case 'heal': event = { type: 'heal', values: { targetId: id, amount: c.amount } }; break;
           case 'setHp': case 'setCurrentHp': event = { type: c.kind, values: { targetId: id, hp: c.amount } }; break;
-          case 'temp': event = { type: 'setTempHp', values: { targetId: id, sourceId: id, tempHp: c.amount } }; break;
+          case 'temp': event = { type: 'setTempHp', values: { targetId: id, tempHp: c.amount } }; break;
           case 'saves': event = { type: 'setDeathSaves', values: { targetId: id, successes: c.amount % 4, failures: c.target % 4 } }; break;
           case 'initiative': event = { type: 'setInitiative', values: { targetId: id, initiative: c.initiative } }; break;
           case 'hidden': event = { type: 'setHidden', values: { targetId: id, hidden: c.flag } }; break;

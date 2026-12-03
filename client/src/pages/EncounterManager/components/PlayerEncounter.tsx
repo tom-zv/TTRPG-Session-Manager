@@ -5,7 +5,9 @@ import { useCampaignSelection } from "src/app/contexts/CampaignSelectionContext.
 import { encounterPaths, parseEncounterPath } from "src/app/campaignSelection.js";
 import { CampaignChooser, CampaignUnavailable } from "src/components/CampaignChooser/CampaignChooser.js";
 import { useCurrentEncounter, useEncounterHistory } from "src/api/query/useCampaignQueries.js";
+import Dialog from "src/components/Dialog/Dialog.js";
 import { LiveEncounter } from "./dnd5e/LiveEncounter/LiveEncounterView.js";
+import { CampaignStatsView } from "./Stats/CampaignStatsView.js";
 import styles from "./PlayerEncounter.module.css";
 
 /**
@@ -27,17 +29,29 @@ export const PlayerEncounter: React.FC = () => {
   if (!selected) return <div className="page-container"><CampaignChooser isGm={false} /></div>;
 
   // Keyed by campaign: nothing of another campaign's answer or board survives a switch.
-  return <CampaignBoard key={selected.id} campaign={selected} pastEncounterId={route?.encounterId ?? null} />;
+  return <CampaignBoard key={selected.id} campaign={selected} pastEncounterId={route?.encounterId ?? null} active={route !== null} />;
 };
 
-const CampaignBoard: React.FC<{ campaign: CampaignDTO; pastEncounterId: number | null }> = ({ campaign, pastEncounterId }) => (
-  <>
-    <PastFightsMenu campaign={campaign} viewingId={pastEncounterId} />
-    {pastEncounterId === null
-      ? <CurrentBoard campaign={campaign} />
-      : <PastBoard key={pastEncounterId} campaign={campaign} encounterId={pastEncounterId} />}
-  </>
-);
+const CampaignBoard: React.FC<{ campaign: CampaignDTO; pastEncounterId: number | null; active: boolean }> = ({
+  campaign, pastEncounterId, active,
+}) => {
+  const [statsOpen, setStatsOpen] = useState(false);
+  if (!active && statsOpen) setStatsOpen(false);
+
+  return (
+    <>
+      <PastFightsMenu campaign={campaign} viewingId={pastEncounterId} onOpenStats={() => setStatsOpen(true)} />
+      {pastEncounterId === null
+        ? <CurrentBoard campaign={campaign} />
+        : <PastBoard key={pastEncounterId} campaign={campaign} encounterId={pastEncounterId} />}
+      {active && statsOpen && (
+        <Dialog isOpen title={`Campaign Statistics · ${campaign.name}`} onClose={() => setStatsOpen(false)} className={styles.statsDialog}>
+          <CampaignStatsView campaignId={campaign.id} isGm={false} />
+        </Dialog>
+      )}
+    </>
+  );
+};
 
 const CurrentBoard: React.FC<{ campaign: CampaignDTO }> = ({ campaign }) => {
   const current = useCurrentEncounter(campaign.id);
@@ -111,7 +125,9 @@ const PastBoard: React.FC<{ campaign: CampaignDTO; encounterId: number }> = ({ c
  * The list is read again each time it is opened, since a fight that was not on this player's board
  * may have ended meanwhile.
  */
-const PastFightsMenu: React.FC<{ campaign: CampaignDTO; viewingId: number | null }> = ({ campaign, viewingId }) => {
+const PastFightsMenu: React.FC<{ campaign: CampaignDTO; viewingId: number | null; onOpenStats: () => void }> = ({
+  campaign, viewingId, onOpenStats,
+}) => {
   const history = useEncounterHistory(campaign.id);
   const [open, setOpen] = useState(false);
   const listId = `past-fights-${campaign.id}`;
@@ -123,6 +139,9 @@ const PastFightsMenu: React.FC<{ campaign: CampaignDTO; viewingId: number | null
           ← Current encounter
         </Link>
       )}
+      <button type="button" className={`btn btn-secondary btn-sm ${styles.toggle}`} onClick={onOpenStats}>
+        Campaign Stats
+      </button>
       <button
         type="button"
         className={`btn btn-secondary btn-sm ${styles.toggle}`}

@@ -172,7 +172,7 @@ describe("campaign selection", () => {
     renderShell("/encounter-manager", player);
 
     expect(await (await encounterPage()).findByRole("status")).toHaveTextContent("Waiting for your GM to create one.");
-    await user.click(within(screen.getByRole("navigation")).getByRole("link", { name: "Compendium" }));
+    await user.click(within(screen.getByRole("navigation", { name: "Main" })).getByRole("link", { name: "Compendium" }));
     expect(currentUrl()).toBe("/compendium");
     expect(screen.getByText("Compendium section")).toBeInTheDocument();
   });
@@ -195,7 +195,7 @@ describe("campaign menu", () => {
     const user = userEvent.setup();
     renderShell(`/encounter-manager/${ashes.id}`, gm);
     await waitFor(() => expect(switcher()).toHaveAccessibleName("Campaign Ashes"));
-    expect(within(screen.getByRole("navigation")).queryByRole("link", { name: "Campaigns" })).not.toBeInTheDocument();
+    expect(within(screen.getByRole("navigation", { name: "Main" })).queryByRole("link", { name: "Campaigns" })).not.toBeInTheDocument();
 
     await user.click(switcher());
     await user.click(screen.getByRole("menuitem", { name: "Manage campaigns" }));
@@ -371,7 +371,7 @@ describe("campaign-scoped prep", () => {
     renderShell(`/encounter-manager/${ashes.id}/101`, gm);
     expect(await screen.findByText(`Live encounter 101 of campaign ${ashes.id}`)).toBeInTheDocument();
 
-    const nav = within(screen.getByRole("navigation"));
+    const nav = within(screen.getByRole("navigation", { name: "Main" }));
     await user.click(nav.getByRole("link", { name: "Compendium" }));
     expect(screen.getByText(`Live encounter 101 of campaign ${ashes.id}`)).toBeInTheDocument();
     await user.click(nav.getByRole("link", { name: "Encounter Manager" }));
@@ -403,7 +403,7 @@ describe("campaign-scoped prep", () => {
     await user.type(screen.getByLabelText("Password"), "secret{Enter}");
 
     // Login returns to the app root; the Encounter tab resolves this account's own last choice.
-    await user.click(within(await screen.findByRole("navigation")).getByRole("link", { name: "Encounter Manager" }));
+    await user.click(within(await screen.findByRole("navigation", { name: "Main" })).getByRole("link", { name: "Encounter Manager" }));
     expect(await (await encounterPage()).findByText("Wreck of the Gull")).toBeInTheDocument();
     expect(currentUrl()).toBe(`/encounter-manager/${brine.id}`);
     expect((await encounterPage()).queryByText("Ambush at the ford")).not.toBeInTheDocument();

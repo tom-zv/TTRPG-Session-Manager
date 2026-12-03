@@ -4,6 +4,7 @@ import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { CampaignDTO, CurrentEncounterDTO } from "shared/DTO/campaigns/types.js";
+import type { CampaignCombatStats } from "shared/DTO/combatStats.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import type { EncounterOperation } from "shared/sockets/encounters/types.js";
@@ -114,10 +115,49 @@ const row = (name: string) => {
 const navBar = () => within(screen.getByRole("navigation", { name: "Main" }));
 const damage = (encounterId: number, version: number, targetId: number, amount: number): EncounterOperation => ({
   encounterId, operationId: `op-${encounterId}-${version}`, version, createdAt: "2026-11-26T00:00:00.000Z",
-  appliedEvents: [{ type: "damage", values: { targetId, sourceId: 0, amount } }],
+  appliedEvents: [{ type: "damage", values: { targetId, amount } }],
 });
 
 describe("player board", () => {
+  test("campaign statistics stay read-only and refresh while open when the current fight ends or resets", async () => {
+    const user = userEvent.setup();
+    current[ashes.id] = ambush;
+    let timeline: CampaignCombatStats["encounterTimeline"] = [];
+    server.use(http.get(`/api/campaigns/${ashes.id}/stats`, ({ request }) => {
+      if (new URL(request.url).searchParams.has("includeRunning")) return apiError(403, "Only GMs can include running fights");
+      return json({
+        campaignId: ashes.id, campaignName: ashes.name, encountersCompleted: timeline.length,
+        totalRounds: timeline.length, includesRunning: false, partyStats: [],
+        enemySummary: { totalDamageDealt: 0, totalDamageTaken: 5, totalKilled: 0, topThreats: [] },
+        encounterTimeline: timeline,
+        attribution: { totalDamageEvents: 1, attributedDamageEvents: 1, environmentDamageEvents: 0, unattributedDamageEvents: 0, coveragePercent: 100 },
+      } satisfies CampaignCombatStats);
+    }));
+
+    renderShell(`/encounter-manager/${ashes.id}`);
+    await screen.findByRole("heading", { name: ambush.name });
+    await user.click(screen.getByRole("button", { name: "Campaign Stats" }));
+    const stats = within(screen.getByRole("dialog", { name: /Campaign Statistics/ }));
+    expect(await stats.findByText("No completed encounters yet")).toBeInTheDocument();
+    expect(stats.queryByRole("checkbox")).not.toBeInTheDocument();
+
+    timeline = [{
+      encounterId: ambush.id, encounterName: ambush.name, totalRounds: 1,
+      partyDamageDealt: 5, partyDamageTaken: 0, partyDowns: 0, createdAt: ambush.createdAt,
+    }];
+    const operation = (version: number, type: "endCombat" | "resetEncounter") =>
+      act(() => fakeSocket("/encounter").serverEmit("encounter:operation", {
+        ...damage(ambush.id, version, 0, 0), appliedEvents: [{ type, values: {} }],
+      }));
+    operation(5, "endCombat");
+    expect(await stats.findByRole("rowheader", { name: ambush.name })).toBeInTheDocument();
+    expect(stats.queryByRole("link", { name: ambush.name })).not.toBeInTheDocument();
+
+    timeline = [];
+    operation(6, "resetEncounter");
+    expect(await stats.findByText("No completed encounters yet")).toBeInTheDocument();
+  });
+
   test("a start switches a player following Encounter from waiting to the board, with player visibility and the table's controls", async () => {
     renderShell(`/encounter-manager/${ashes.id}`);
     await waitFor(() => expect(document.getElementById("encounter-manager-page")).not.toBeNull());

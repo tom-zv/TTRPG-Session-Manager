@@ -53,7 +53,7 @@ function request(events: DnD5eEncounterEvent[], requestId = crypto.randomUUID())
   return { encounterId: 12, requestId, requestedEvents: events };
 }
 const bury = (targetId: number): DnD5eEncounterEvent => ({ type: "moveToGrave", values: { targetId } });
-const damage = (targetId: number, amount = 10): DnD5eEncounterEvent => ({ type: "damage", values: { sourceId: 1, targetId, amount } });
+const damage = (targetId: number, amount = 10): DnD5eEncounterEvent => ({ type: "damage", values: { targetId, amount } });
 
 test("malformed socket payloads are rejected through the acknowledgement, not by throwing", async () => {
   const socket = Object.assign(new EventEmitter(), { id: "socket-1", data: { user: player } });
