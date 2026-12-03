@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, vi, test } from "vitest";
-import { DnD5eEncounterEngine } from "../../../src/services/encounters/dnd5e/dnd5eEncounterEngine.js";
+import { RecordingEncounterEngine } from "../../support/encounterEngine.js";
 import type { CombatProfileLoader } from "../../../src/services/encounters/dnd5e/dnd5eRequestHandler.js";
 import type { EntityCombatProfile } from "../../../src/api/encounter/entities/dnd5e/dnd5eEntityModel.js";
 import { registerEncounterLifecycleHandlers } from "../../../src/socket/namespaces/encounters/encounterLifecycleHandlers.js";
@@ -47,15 +47,6 @@ function state(count = 3, auto = false): DnD5eEncounterState {
     nextInstanceId: count,
     entityStates: Array.from({ length: count }, (_, index) => ({ ...makeEntityStateful(index + 100, index, 10), initiative: 20 - index })),
   };
-}
-
-class Engine extends DnD5eEncounterEngine {
-  saved: DnD5eEncounterState[] = [];
-  protected async persistStatus(): Promise<void> {}
-  protected async persistMembership(): Promise<void> {}
-  protected async persistSnapshot(snapshot: DnD5eEncounterState): Promise<void> {
-    this.saved.push(structuredClone(snapshot));
-  }
 }
 
 function request(events: DnD5eEncounterEvent[], requestId = crypto.randomUUID()) {
@@ -136,7 +127,7 @@ test("personal preference PATCH preserves other preference namespaces in a trans
 });
 
 test("three clients replay burial/restoration, dedupe delivery and reconnect from snapshots", async () => {
-  const engine = new Engine(state(2), defaultProfiles);
+  const engine = new RecordingEncounterEngine(state(2), defaultProfiles);
   const clients = Array.from({ length: 3 }, () => {
     let snapshot = engine.snapshot();
     let notifications = 0;
@@ -160,7 +151,7 @@ test("three clients replay burial/restoration, dedupe delivery and reconnect fro
   });
   const restored = await engine.dispatch(request([{ type: "restoreFromGrave", values: { targetId: 1, hp: 2 } }]), gm);
   clients.forEach((client) => client.queue.receive(restored));
-  const reconnect = new Engine(engine.saved.at(-1)!);
+  const reconnect = new RecordingEncounterEngine(engine.snapshots.at(-1)!);
   clients.forEach((client) => { assert.deepEqual(client.snapshot(), reconnect.snapshot()); client.queue.dispose(); });
 });
 
@@ -219,7 +210,7 @@ test("assigning a character checks that the users and the entity exist", async (
 });
 
 test("joining loads the engine on demand and returns the current state; a missing encounter is refused", async () => {
-  const engine = new Engine(state(2), defaultProfiles);
+  const engine = new RecordingEncounterEngine(state(2), defaultProfiles);
   await engine.dispatch(request([damage(0, 4)]), gm);
   const load = vi.spyOn(encounterEngineManager, "getOrLoadEngine").mockImplementation(async (id: number) => {
     if (id !== 12) throw new EncounterNotFoundError(id);

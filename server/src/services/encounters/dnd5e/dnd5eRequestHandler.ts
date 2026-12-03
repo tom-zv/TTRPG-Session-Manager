@@ -13,6 +13,12 @@ import { getEncounterPartyIds } from "src/api/campaigns/campaignModel.js";
 export type CombatProfileLoader = (ids: number[]) => Promise<EntityCombatProfile[]>;
 const hpEvents = new Set<DnD5eEncounterEvent["type"]>(["damage", "heal", "setHp", "setCurrentHp"]);
 
+export function isCombatRecordingEvent(event: DnD5eEncounterEvent) {
+    return event.type === "damage" || event.type === "heal" || event.type === "setHp" ||
+        event.type === "setCurrentHp" || event.type === "setTempHp" ||
+        event.type === "setDeathSaves" || event.type === "restoreFromGrave";
+}
+
 function addEntityFromProfile(profile: EntityCombatProfile, hidden?: boolean): DnD5eEncounterEvent {
     return {
         type: "addEntity",
@@ -35,6 +41,10 @@ export class DnD5eRequestHandler extends BaseRequestHandler<DnD5eEncounterState>
         super(state);
     }
 
+    get combatProfiles(): ReadonlyMap<number, EntityCombatProfile> {
+        return this.profiles;
+    }
+
     /** Load the template facts this request depends on: rules for HP changes, ownership for players. */
     protected async prepareEvents(events: DnD5eEncounterEvent[], user: UserDB): Promise<void> {
         this.isGm = Boolean(user.is_gm);
@@ -43,16 +53,19 @@ export class DnD5eRequestHandler extends BaseRequestHandler<DnD5eEncounterState>
         const templateIds = new Set(this.partyIds);
         for (const event of events) {
             if (event.type === "addEntity") templateIds.add(event.values.templateId);
-            const needsProfile = hpEvents.has(event.type) || event.type === "setDeathSaves";
-            if (needsProfile && isEntityEvent(event)) instanceIds.add(event.values.targetId);
+            if (isCombatRecordingEvent(event)) instanceIds.add(event.values.targetId);
+            if (event.type === "damage" || event.type === "heal" || event.type === "setTempHp") {
+                const { source } = event.values;
+                if (source?.kind === "combatant") instanceIds.add(source.instanceId);
+            }
         }
         for (const entity of this.state.entityStates) {
             // A player's request is checked against who controls every entity and its role: damage
             // and healing depend on having a combatant of one's own in play.
             if (!this.isGm || instanceIds.has(entity.instanceId)) templateIds.add(entity.templateId);
         }
-        if (!templateIds.size) return;
-        this.profiles = new Map((await this.loadProfiles([...templateIds])).map((profile) => [profile.id, profile]));
+        const profiles = templateIds.size ? await this.loadProfiles([...templateIds]) : [];
+        this.profiles = new Map(profiles.map((profile) => [profile.id, profile]));
     }
 
     protected authorizeEvent(event: DnD5eEncounterEvent, user: UserDB): void {
