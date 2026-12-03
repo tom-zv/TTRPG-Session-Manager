@@ -12,6 +12,10 @@
   margin: 0;
 }
 
+.editor:has(> .commands) {
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+
 /* A rule beside the text column marks where typing goes, without a box around the page. */
 .editor:focus-within::before {
   position: absolute;

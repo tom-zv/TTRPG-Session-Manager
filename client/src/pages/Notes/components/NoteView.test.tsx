@@ -581,6 +581,61 @@ test("Back to note shows the passage the editor showed: the caret's line while i
   expect(screen.getByText("Round two, part 3.").getBoundingClientRect().top).toBe(VIEW_TOP + 60);
 });
 
+test("Closing the editor from a header command returns focus to the note heading.", async () => {
+  const user = userEvent.setup();
+  fakeNoteLayout();
+  await renderLongNote();
+  await editFromKeyboard(user);
+
+  const back = screen.getByRole("button", { name: "Back to note" });
+  back.focus();
+  await user.keyboard("{Enter}");
+
+  expect(screen.getByRole("heading", { level: 2, name: "Session" })).toHaveFocus();
+});
+
+test("Closing a restored missing note does not carry its editor passage onto the next note.", async () => {
+  const user = userEvent.setup();
+  const layout = fakeNoteLayout();
+  const nextPath = "Other.md";
+  server.use(http.get("/api/notes/note", ({ request }) => {
+    const requested = new URL(request.url).searchParams.get("path");
+    return requested === path
+      ? apiError(404, "Note not found")
+      : json({ path: nextPath, content: longNote, hash: "other-hash" });
+  }));
+  const record = {
+    version: 1 as const,
+    accountId: "1",
+    vaultId: "fixture-vault",
+    draftId: "draft-missing",
+    path,
+    saved: longNote,
+    baseHash: "missing-hash",
+    draft: longNote,
+    revision: 1,
+    updatedAt: 0,
+  };
+  const intent: NoteIntent = { token: 1, path, kind: "restore", record };
+  const view = (notePath: string) => (
+    <NoteView
+      path={notePath}
+      notePaths={[path, nextPath]}
+      assetPaths={[]}
+      intent={notePath === path ? intent : null}
+    />
+  );
+  const rendered = renderWithProviders(view(path), { route: "/notes", user: testUser() });
+  const text = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Note text" });
+  text.scrollTop = 36 * ROW;
+
+  await user.click(screen.getByRole("button", { name: "Back to note" }));
+  rendered.rerender(view(nextPath));
+  await screen.findByRole("heading", { name: "Round two" });
+
+  expect(layout.body().scrollTop).toBe(0);
+});
+
 test("Text the GM selected in the rendered note picks the passage, as long as it is in view.", async () => {
   const user = userEvent.setup();
   const layout = fakeNoteLayout();

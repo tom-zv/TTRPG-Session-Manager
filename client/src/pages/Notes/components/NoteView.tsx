@@ -295,7 +295,7 @@ export function NoteView({
   const editorField = () => bodyRef.current?.querySelector<HTMLTextAreaElement>('textarea[aria-label="Note text"]') ?? null;
   // The passage handed from one view to the other when the editor opens or closes.
   const focusEditorFor = useRef<{ id: symbol; passage: Passage | null } | null>(null);
-  const returnPassage = useRef<Passage | null>(null);
+  const returnPassage = useRef<{ path: string | null; passage: Passage | null } | null>(null);
   const openEditor = () => {
     if (!note.data) return;
     const passage = bodyRef.current ? readerPassage(bodyRef.current) : null;
@@ -307,9 +307,11 @@ export function NoteView({
   };
   const closeEditor = () => {
     const field = editorField();
-    returnPassage.current = field ? textareaPassage(field) : null;
+    returnPassage.current = { path, passage: field ? textareaPassage(field) : null };
     updateEdit(current => current?.id === editId ? null : current);
-    if (bodyRef.current?.contains(document.activeElement)) titleRef.current?.focus();
+    if (bodyRef.current?.contains(document.activeElement) || commandsSlot?.contains(document.activeElement)) {
+      titleRef.current?.focus();
+    }
   };
 
   useLayoutEffect(() => onUnsavedChange?.(unsaved), [onUnsavedChange, unsaved]);
@@ -325,11 +327,16 @@ export function NoteView({
   // Back from the editor, the passage it showed wins over the remembered reader position.
   useLayoutEffect(() => {
     const body = bodyRef.current;
-    const passage = returnPassage.current;
-    if (!passage || editId || !hasNote || !body) return;
+    const pending = returnPassage.current;
+    if (!pending) return;
+    if (pending.path !== path) {
+      returnPassage.current = null;
+      return;
+    }
+    if (editId || !hasNote || !body) return;
     returnPassage.current = null;
-    if (showReaderPassage(body, passage)) readerPosition?.remember(body);
-  }, [editId, hasNote, readerPosition]);
+    if (pending.passage && showReaderPassage(body, pending.passage)) readerPosition?.remember(body);
+  }, [editId, hasNote, path, readerPosition]);
 
   // One request per token; see `NoteIntent`.
   const handledIntent = useRef<number | null>(null);
