@@ -1,4 +1,4 @@
-import fs, { mkdir, mkdtemp, realpath, rm, symlink, unlink, writeFile } from "node:fs/promises";
+import fs, { chmod, mkdir, mkdtemp, realpath, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -19,6 +19,7 @@ async function canCreateSymlinks(): Promise<boolean> {
 }
 
 const symlinksUnavailable = !(await canCreateSymlinks());
+const canDenyReads = typeof process.getuid === "function" && process.getuid() !== 0;
 
 describe("vault store", () => {
   let base: string;
@@ -307,6 +308,53 @@ describe("vault store", () => {
       expect(hit.excerpt.startsWith("…")).toBe(true);
       expect(hit.excerpt.endsWith("…")).toBe(true);
       expect(hit.excerpt.length).toBeLessThanOrEqual(142);
+    });
+
+    test("a match after characters that lowercase to more than one character is still in the excerpt", async () => {
+      // "İ" lowercases to two code units, so indexes in the lowered line run ahead of the source.
+      await put("dotted.md", `${"İ".repeat(100)} the Referee waits ${"x".repeat(300)}\n`);
+
+      const [hit] = (await searchNotes("referee")).hits;
+
+      expect(hit.line).toBe(1);
+      expect(hit.excerpt).toContain("the Referee waits");
+    });
+
+    test.skipIf(!canDenyReads)("a folder that cannot be read is left out, readable matches are kept and the result says it was cut", async () => {
+      await put("Readable/found.md", "the dragon sleeps\n");
+      await put("Locked/hidden dragon.md", "dragon\n");
+      const locked = path.join(vault, "Locked");
+      await chmod(locked, 0o000);
+      try {
+        const result = await searchNotes("dragon");
+
+        expect(result).toEqual({
+          hits: [{ path: "Readable/found.md", line: 1, excerpt: "the dragon sleeps" }],
+          truncated: true,
+          skipped: 0,
+        });
+      } finally {
+        await chmod(locked, 0o755);
+      }
+    });
+
+    test("a folder that vanishes while the vault is listed is left out and the result says it was cut", async () => {
+      await put("Readable/found.md", "the dragon sleeps\n");
+      await put("Gone/dragon.md", "dragon\n");
+      const gone = path.join(vault, "Gone");
+      const readdirOf = fs.readdir;
+      vi.spyOn(fs, "readdir").mockImplementation((async (target: string, options: { withFileTypes: true }) => {
+        if (String(target) === gone) await rm(gone, { recursive: true, force: true });
+        return readdirOf(target, options);
+      }) as typeof fs.readdir);
+
+      const result = await searchNotes("dragon");
+
+      expect(result).toEqual({
+        hits: [{ path: "Readable/found.md", line: 1, excerpt: "the dragon sleeps" }],
+        truncated: true,
+        skipped: 0,
+      });
     });
 
     test("oversized and vanished notes are skipped and counted instead of failing the search", async () => {

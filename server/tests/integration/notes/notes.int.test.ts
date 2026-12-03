@@ -261,12 +261,15 @@ test("a save over 1 MB is refused with 413 and the note is unchanged", async () 
   await expect(readIndex()).resolves.toBe("# Index\n");
 });
 
-// A complete 1x1 PNG and the opening bytes of a JPEG (SOI and an APP0 marker).
+// Complete, decodable 1x1 images.
 const TINY_PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
   "base64",
 );
-const TINY_JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0xff, 0xd9]);
+const TINY_JPEG = Buffer.from(
+  "/9j/4AAQSkZJRgABAgAAAQABAAD/2wBDAAgEBAQEBAUFBQUFBQYGBgYGBgYGBgYGBgYHBwcICAgHBwcGBgcHCAgICAkJCQgICAgJCQoKCgwMCwsODg4RERT/xABMAAEBAAAAAAAAAAAAAAAAAAAABgEBAQAAAAAAAAAAAAAAAAAABgcQAQAAAAAAAAAAAAAAAAAAAAARAQAAAAAAAAAAAAAAAAAAAAD/wAARCAABAAEDASIAAhEAAxEA/9oADAMBAAIRAxEAPwCLAE1/f//Z",
+  "base64",
+);
 
 const vaultEntries = async () => (await fs.readdir(vault, { recursive: true })).sort();
 
@@ -369,6 +372,8 @@ test("a paste with an unsupported type is a 415, bad bytes a 400, over 8 MiB a 4
   await post().set("Content-Type", "image/jpeg").send(TINY_PNG).expect(400);
   await post().set("Content-Type", "image/png").send(TINY_JPEG).expect(400);
   await post().set("Content-Type", "image/png").send(Buffer.alloc(0)).expect(400);
+  await post().set("Content-Type", "image/png").send(TINY_PNG.subarray(0, 33)).expect(400);
+  await post().set("Content-Type", "image/jpeg").send(TINY_JPEG.subarray(0, TINY_JPEG.length - 2)).expect(400);
   const tooLarge = await post()
     .set("Content-Type", "image/png")
     .send(Buffer.concat([TINY_PNG, Buffer.alloc(8 * 1024 * 1024)]))
@@ -445,3 +450,53 @@ test("players get 403 and anonymous callers 401 on create, paste and search, and
   await expect(vaultEntries()).resolves.toEqual(before);
 });
 
+test("an oversized JSON or form body sent to the paste route is refused by sign-in, role, then type, and nothing is written", async () => {
+  const agent = createHttpAgent();
+  const gm = await createGm();
+  const player = await createPlayer();
+  const before = await vaultEntries();
+  const nineMiB = 9 * 1024 * 1024;
+  const bodies = [
+    { type: "application/json", body: `{"pad":"${"x".repeat(nineMiB)}"}` },
+    { type: "application/x-www-form-urlencoded", body: `pad=${"x".repeat(nineMiB)}` },
+  ];
+
+  for (const { type, body } of bodies) {
+    const post = () => agent.post("/api/notes/asset").query({ note: "Index.md" }).set("Content-Type", type);
+    const anonymous = await post().send(body).expect(401);
+    expect(anonymous.body).toEqual({ message: expect.any(String) });
+    const denied = await asToken(post(), player.token).send(body).expect(403);
+    expect(denied.body).toEqual({ message: expect.any(String) });
+    const unsupported = await asToken(post(), gm.token).send(body).expect(415);
+    expect(unsupported.body).toEqual({ message: expect.any(String) });
+  }
+
+  await expect(vaultEntries()).resolves.toEqual(before);
+});
+
+test("creating a note needs a JSON body: malformed JSON, a form or plain text is a 400, an oversized body a 413", async () => {
+  const agent = createHttpAgent();
+  const gm = await createGm();
+  const player = await createPlayer();
+  const before = await vaultEntries();
+  const post = () => agent.post("/api/notes/note");
+
+  const malformed = await asToken(post(), gm.token).set("Content-Type", "application/json").send('{"path": "New.md"').expect(400);
+  expect(malformed.body).toEqual({ message: expect.any(String) });
+  await asToken(post(), gm.token).type("form").send({ path: "Campaign/Form.md" }).expect(400);
+  await asToken(post(), gm.token).set("Content-Type", "text/plain").send("Campaign/Text.md").expect(400);
+  await asToken(post(), gm.token).expect(400);
+  const tooLarge = await asToken(post(), gm.token)
+    .set("Content-Type", "application/json")
+    .send(JSON.stringify({ path: "New.md", pad: "x".repeat(64 * 1024) }))
+    .expect(413);
+  expect(tooLarge.body).toEqual({ message: expect.any(String) });
+
+  // Sign-in and role are checked before the body is read.
+  await post().set("Content-Type", "application/json").send('{"path": ').expect(401);
+  await asToken(post(), player.token).set("Content-Type", "application/json").send('{"path": ').expect(403);
+  await post().type("form").send({ path: "Campaign/Form.md" }).expect(401);
+  await asToken(post(), player.token).type("form").send({ path: "Campaign/Form.md" }).expect(403);
+
+  await expect(vaultEntries()).resolves.toEqual(before);
+});

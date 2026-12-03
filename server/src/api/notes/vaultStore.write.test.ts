@@ -23,12 +23,17 @@ const symlinksUnavailable = !(await canCreateSymlinks());
 
 const sha256 = (text: string) => createHash("sha256").update(text, "utf8").digest("hex");
 
-// A complete 1x1 PNG and the opening bytes of a JPEG (SOI and an APP0 marker).
+// Complete, decodable 1x1 images.
 const PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
   "base64",
 );
-const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0xff, 0xd9]);
+const JPEG = Buffer.from(
+  "/9j/4AAQSkZJRgABAgAAAQABAAD/2wBDAAgEBAQEBAUFBQUFBQYGBgYGBgYGBgYGBgYHBwcICAgHBwcGBgcHCAgICAkJCQgICAgJCQoKCgwMCwsODg4RERT/xABMAAEBAAAAAAAAAAAAAAAAAAAABgEBAQAAAAAAAAAAAAAAAAAABgcQAQAAAAAAAAAAAAAAAAAAAAARAQAAAAAAAAAAAAAAAAAAAAD/wAARCAABAAEDASIAAhEAAxEA/9oADAMBAAIRAxEAPwCLAE1/f//Z",
+  "base64",
+);
+/** The offset just past the JPEG's SOS segment header, where its entropy-coded data starts. */
+const JPEG_SCAN_DATA = JPEG.indexOf(Buffer.from([0xff, 0xda])) + 2 + JPEG.readUInt16BE(JPEG.indexOf(Buffer.from([0xff, 0xda])) + 2);
 const pastedName = /^pasted-image-\d{8}-\d{6}-[a-f0-9]{8}\.(png|jpg)$/;
 const canDenyReads = typeof process.getuid === "function" && process.getuid() !== 0;
 
@@ -257,6 +262,64 @@ describe("vault store writes", () => {
       await expect(entries(outside)).resolves.toEqual([]);
     });
 
+    test.skipIf(symlinksUnavailable)("a folder reached through a directory symlink deeper in the path is a 404, even when it leads back inside", async () => {
+      const finals = await put("Prep/Finals.md", "# Finals\n");
+      await put(".trash/Sub/Old.md", "# Old\n");
+      // Out of the vault and back in: Out -> outside, outside/Back -> vault/Prep.
+      await symlink(outside, path.join(vault, "Out"));
+      await symlink(path.join(vault, "Prep"), path.join(outside, "Back"));
+      // A visible alias of a visible folder, which the tree never walks.
+      await symlink(path.join(vault, "Prep"), path.join(vault, "Alias"));
+      // A hidden folder reached from inside a visible one.
+      await symlink(path.join(vault, ".trash"), path.join(vault, "Prep", "Deep"));
+      const before = await entries();
+      const outsideBefore = await entries(outside);
+
+      for (const notePath of ["Out/Back/New.md", "Alias/New.md", "Prep/Deep/Sub/New.md"]) {
+        await expect(createNote(notePath)).rejects.toMatchObject({ statusCode: 404 });
+        await expect(createNoteAsset(notePath.replace("New.md", "Finals.md"), "image/png", PNG)).rejects.toMatchObject({
+          statusCode: 404,
+        });
+      }
+      await expect(entries()).resolves.toEqual(before);
+      await expect(entries(outside)).resolves.toEqual(outsideBefore);
+      await expect(readFile(finals, "utf8")).resolves.toBe("# Finals\n");
+      expect((await listVault()).notes.map(note => note.path)).toEqual(["Prep/Finals.md"]);
+    });
+
+    test.skipIf(symlinksUnavailable)("a configured vault root that is itself a symlink still accepts new notes", async () => {
+      await mkdir(path.join(vault, "Prep"));
+      process.env.NOTES_VAULT_DIR = path.join(base, "vault-link");
+      await symlink(vault, process.env.NOTES_VAULT_DIR);
+
+      await expect(createNote("Prep/New.md")).resolves.toMatchObject({ path: "Prep/New.md" });
+      await expect(readFile(path.join(vault, "Prep/New.md"))).resolves.toEqual(Buffer.alloc(0));
+    });
+
+    test.skipIf(symlinksUnavailable)("a folder replaced by a symlink while its path is being checked is a 404 and nothing is written", async () => {
+      const finals = await put("Prep/Deep/Finals.md", "# Finals\n");
+      await mkdir(path.join(outside, "Deep"));
+      const lstatOf = fs.lstat;
+      let swapped = false;
+      vi.spyOn(fs, "lstat").mockImplementation(async (target, options) => {
+        // Once Prep has been checked, replace it with a symlink to a look-alike outside the vault.
+        if (!swapped && String(target) === path.join(vault, "Prep", "Deep")) {
+          swapped = true;
+          await fs.rename(path.join(vault, "Prep"), path.join(vault, "Prep-old"));
+          await symlink(outside, path.join(vault, "Prep"));
+        }
+        return lstatOf(target, options);
+      });
+
+      await expect(createNote("Prep/Deep/New.md")).rejects.toMatchObject({ statusCode: 404 });
+
+      expect(swapped).toBe(true);
+      await expect(entries(outside)).resolves.toEqual(["Deep"]);
+      await expect(readdir(path.join(vault, "Prep-old", "Deep"))).resolves.toEqual(["Finals.md"]);
+      await expect(readFile(path.join(vault, "Prep-old", "Deep", "Finals.md"), "utf8")).resolves.toBe("# Finals\n");
+      expect(finals).toBe(path.join(vault, "Prep", "Deep", "Finals.md"));
+    });
+
     test("a path that is not a note path, or under a dot folder, is a 400 and creates nothing", async () => {
       await put(".obsidian/app.json", "{}");
       const before = await entries();
@@ -304,11 +367,39 @@ describe("vault store writes", () => {
         { type: "image/jpeg", bytes: PNG, status: 400 },
         { type: "image/png", bytes: PNG.subarray(0, 16), status: 400 },
         { type: "image/jpeg", bytes: JPEG.subarray(0, 3), status: 400 },
+        { type: "image/jpeg", bytes: Buffer.from([0xff, 0xd8, 0xff, 0xe0]), status: 400 },
         { type: "image/png", bytes: oversized, status: 413 },
       ];
 
       for (const { type, bytes, status } of cases) {
         await expect(createNoteAsset("Prep/Finals.md", type, bytes)).rejects.toMatchObject({ statusCode: status });
+      }
+      await expect(entries()).resolves.toEqual(before);
+    });
+
+    test("a real PNG or JPEG cut off after its header or part way through is a 400 and leaves the folder unchanged", async () => {
+      await put("Prep/Finals.md", "# Finals\n");
+      const before = await entries();
+      const pngHeader = 8 + 25; // signature and the whole IHDR chunk
+      const cases: { type: string; bytes: Buffer }[] = [
+        { type: "image/png", bytes: PNG.subarray(0, pngHeader) },
+        { type: "image/png", bytes: PNG.subarray(0, pngHeader + 10) },
+        { type: "image/png", bytes: PNG.subarray(0, PNG.length - 6) },
+        { type: "image/png", bytes: PNG.subarray(0, PNG.length - 12) },
+        { type: "image/png", bytes: Buffer.concat([PNG, Buffer.from("trailing")]) },
+        { type: "image/jpeg", bytes: JPEG.subarray(0, 20) },
+        { type: "image/jpeg", bytes: JPEG.subarray(0, JPEG_SCAN_DATA) },
+        { type: "image/jpeg", bytes: JPEG.subarray(0, JPEG_SCAN_DATA + 3) },
+        { type: "image/jpeg", bytes: JPEG.subarray(0, JPEG.length - 2) },
+        { type: "image/jpeg", bytes: JPEG.subarray(0, JPEG.length - 1) },
+      ];
+      // A flipped byte in the IHDR data no longer matches its CRC.
+      const corrupt = Buffer.from(PNG);
+      corrupt[20] ^= 0xff;
+      cases.push({ type: "image/png", bytes: corrupt });
+
+      for (const { type, bytes } of cases) {
+        await expect(createNoteAsset("Prep/Finals.md", type, bytes)).rejects.toMatchObject({ statusCode: 400 });
       }
       await expect(entries()).resolves.toEqual(before);
     });
@@ -395,6 +486,101 @@ describe("vault store writes", () => {
       await expect(readFile(secret, "utf8")).resolves.toBe("outside");
       expect((await lstat(planted ?? "")).isSymbolicLink()).toBe(true);
       await expect(readFile(path.join(vault, asset.path))).resolves.toEqual(PNG);
+    });
+
+    test("a temp name that is already taken keeps its bytes and the upload uses a fresh temp name", async () => {
+      await put("Index.md", "# Index\n");
+      const open = fs.open;
+      let occupied: string | undefined;
+      vi.spyOn(fs, "open").mockImplementation(async (target, flags, mode) => {
+        if (occupied === undefined && path.basename(String(target)).startsWith(".pasted-image.")) {
+          occupied = String(target);
+          await writeFile(occupied, "another upload's bytes");
+        }
+        return open(target, flags, mode);
+      });
+
+      const asset = await createNoteAsset("Index.md", "image/png", PNG);
+
+      expect(occupied).toBeDefined();
+      await expect(readFile(occupied ?? "", "utf8")).resolves.toBe("another upload's bytes");
+      await expect(readFile(path.join(vault, asset.path))).resolves.toEqual(PNG);
+      expect((await entries()).filter(name => name.endsWith(".tmp"))).toEqual([path.basename(occupied ?? "")]);
+    });
+
+    test("a write that fails part way removes only this upload's temp file", async () => {
+      await put("Index.md", "# Index\n");
+      const before = await entries();
+      const open = fs.open;
+      const failure = new Error("disk full");
+      vi.spyOn(fs, "open").mockImplementationOnce(async (target, flags, mode) => {
+        const handle = await open(target, flags, mode);
+        const writeFileOf = handle.writeFile.bind(handle);
+        vi.spyOn(handle, "writeFile").mockImplementationOnce(async () => {
+          await writeFileOf(PNG.subarray(0, 10));
+          throw failure;
+        });
+        return handle;
+      });
+
+      await expect(createNoteAsset("Index.md", "image/png", PNG)).rejects.toBe(failure);
+      await expect(entries()).resolves.toEqual(before);
+    });
+
+    test("two uploads beside the same note at once both succeed with their own bytes", async () => {
+      await put("Prep/Finals.md", "# Finals\n");
+
+      const [png, jpeg] = await Promise.all([
+        createNoteAsset("Prep/Finals.md", "image/png", PNG),
+        createNoteAsset("Prep/Finals.md", "image/jpeg", JPEG),
+      ]);
+
+      expect(png.path).not.toBe(jpeg.path);
+      await expect(readFile(path.join(vault, png.path))).resolves.toEqual(PNG);
+      await expect(readFile(path.join(vault, jpeg.path))).resolves.toEqual(JPEG);
+      expect((await entries()).filter(name => name.endsWith(".tmp"))).toEqual([]);
+    });
+
+    test.skipIf(symlinksUnavailable)("a folder replaced while the image is written is a 404: nothing is published there or outside", async () => {
+      const finals = await put("Prep/Finals.md", "# Finals\n");
+      const keep = await put("keep.md", "outside\n", outside);
+      const open = fs.open;
+      vi.spyOn(fs, "open").mockImplementationOnce(async (target, flags, mode) => {
+        const handle = await open(target, flags, mode);
+        await fs.rename(path.join(vault, "Prep"), path.join(vault, "Prep-old"));
+        await symlink(outside, path.join(vault, "Prep"));
+        return handle;
+      });
+
+      await expect(createNoteAsset("Prep/Finals.md", "image/png", PNG)).rejects.toMatchObject({ statusCode: 404 });
+
+      await expect(entries(outside)).resolves.toEqual(["keep.md"]);
+      await expect(readFile(keep, "utf8")).resolves.toBe("outside\n");
+      // The moved folder keeps its note; only the hidden temp, no longer provably ours, stays there.
+      const moved = await readdir(path.join(vault, "Prep-old"));
+      expect(moved.filter(name => !name.endsWith(".tmp"))).toEqual(["Finals.md"]);
+      expect(moved.filter(name => name.endsWith(".tmp")).length).toBeLessThanOrEqual(1);
+      await expect(readFile(path.join(vault, "Prep-old", "Finals.md"), "utf8")).resolves.toBe("# Finals\n");
+      expect(finals).toBe(path.join(vault, "Prep", "Finals.md"));
+      expect((await listVault()).assets).toEqual([]);
+    });
+
+    test("a folder replaced by another real folder while the image is written is a 404 and the new folder stays empty", async () => {
+      await put("Prep/Finals.md", "# Finals\n");
+      const open = fs.open;
+      vi.spyOn(fs, "open").mockImplementationOnce(async (target, flags, mode) => {
+        const handle = await open(target, flags, mode);
+        await fs.rename(path.join(vault, "Prep"), path.join(vault, "Prep-old"));
+        await mkdir(path.join(vault, "Prep"));
+        return handle;
+      });
+
+      await expect(createNoteAsset("Prep/Finals.md", "image/png", PNG)).rejects.toMatchObject({ statusCode: 404 });
+
+      await expect(readdir(path.join(vault, "Prep"))).resolves.toEqual([]);
+      const moved = await readdir(path.join(vault, "Prep-old"));
+      expect(moved.filter(name => !name.endsWith(".tmp"))).toEqual(["Finals.md"]);
+      await expect(readFile(path.join(vault, "Prep-old", "Finals.md"), "utf8")).resolves.toBe("# Finals\n");
     });
   });
 });

@@ -1,27 +1,53 @@
+import { STATUS_CODES } from "node:http";
 import express from "express";
-import { HttpError } from "src/api/HttpErrors.js";
+import { HttpError, ValidationError } from "src/api/HttpErrors.js";
 import { requireGm, userAuth } from "src/middleware/userAuth.js";
 import notesController from "./notesController.js";
 import { MAX_PASTED_IMAGE_BYTES } from "./vaultStore.js";
 
-/** A raw-bytes body parser whose size error becomes a 413 with `tooLarge` as its message. */
+/**
+ * Turns a body-parser failure into an HttpError: too large is a 413 with `tooLarge`, malformed
+ * JSON a 400, and any other client error (an unsupported charset, say) keeps its 4xx status.
+ */
+function parserError(error: unknown, tooLarge: string): unknown {
+  if (typeof error !== "object" || error === null) return error;
+  if ("type" in error && error.type === "entity.too.large") return new HttpError(413, tooLarge);
+  if ("type" in error && error.type === "entity.parse.failed") {
+    return new ValidationError("The request body is not valid JSON");
+  }
+  if ("status" in error && typeof error.status === "number" && error.status >= 400 && error.status < 500) {
+    return new HttpError(error.status, STATUS_CODES[error.status] ?? "Bad request");
+  }
+  return error;
+}
+
+/** A raw-bytes body parser whose failures become HttpErrors (see parserError). */
 function rawBody(type: string | string[], limit: number | string, tooLarge: string): express.RequestHandler {
   const parse = express.raw({ type, limit });
   return (req, res, next) => {
-    parse(req, res, (error?: unknown) => {
-      if (error && typeof error === "object" && "type" in error && error.type === "entity.too.large") {
-        next(new HttpError(413, tooLarge));
-        return;
-      }
-      next(error);
-    });
+    parse(req, res, (error?: unknown) => next(parserError(error, tooLarge)));
+  };
+}
+
+/** A JSON-only body parser: any other Content-Type, or no body, is a 400 before anything is read. */
+function jsonBody(limit: number | string, tooLarge: string): express.RequestHandler {
+  const parse = express.json({ limit });
+  return (req, res, next) => {
+    if (!req.is("application/json")) {
+      next(new ValidationError("Send the request as application/json"));
+      return;
+    }
+    parse(req, res, (error?: unknown) => next(parserError(error, tooLarge)));
   };
 }
 
 // Raw bytes, not express.text: that drops a leading BOM, and a note is stored byte-exact (D5).
 // No trimBodyStrings: a note's whitespace is content, and a note path names a file exactly.
+// This router is mounted ahead of the app-wide parsers, so each route reads only its own body
+// type, and only after the GM check below.
 const noteBody = rawBody("text/markdown", "1mb", "Note is larger than 1 MB");
 const imageBody = rawBody(["image/png", "image/jpeg"], MAX_PASTED_IMAGE_BYTES, "Image is larger than 8 MiB");
+const createNoteBody = jsonBody("16kb", "Request body is too large");
 
 // Base route - api/notes (GM only)
 const router = express.Router();
@@ -29,7 +55,7 @@ router.use(userAuth(), requireGm);
 router.get("/tree", notesController.getTree);
 router.get("/search", notesController.search);
 router.get("/note", notesController.getNote);
-router.post("/note", notesController.createNote);
+router.post("/note", createNoteBody, notesController.createNote);
 router.put("/note", noteBody, notesController.putNote);
 router.get("/asset", notesController.getAsset);
 router.post("/asset", imageBody, notesController.createAsset);

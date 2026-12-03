@@ -67,6 +67,8 @@ export function createApp() {
   // as six bytes (\uXXXX), plus room for the keys, numbers and link of each row.
   const inventoryBodyLimit = INVENTORY_LIMITS.items * ((INVENTORY_LIMITS.name + INVENTORY_LIMITS.notes) * 6 + 256) + 1024;
   app.put('/api/dnd5e/entities/:id/inventory', boundedJson(inventoryBodyLimit, 'Inventory request body is too large.'));
+  // Notes parse their own bodies after the GM check, so they come before the app-wide parsers.
+  app.use('/api/notes', notesRoutes);
   app.use(express.json());
   app.use(express.urlencoded({ extended: true }));
 
@@ -86,7 +88,6 @@ export function createApp() {
   app.use('/api/dnd5e/items', itemRoutes);
   app.use('/api/:system/entities', entityRoutes);
   app.use('/api/:system/encounters', encounterRoutes);
-  app.use('/api/notes', notesRoutes);
 
   // Production Configuration
   // ----------------------
