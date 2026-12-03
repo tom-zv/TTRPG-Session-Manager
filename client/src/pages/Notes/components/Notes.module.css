@@ -842,6 +842,17 @@
   padding-inline: var(--spacing-sm);
 }
 
+.editorCommands {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  min-width: 0;
+}
+
+.editorCommands[hidden] {
+  display: none;
+}
+
 .readerActionsPopover {
   width: min(11rem, calc(100vw - 1rem));
   padding: var(--spacing-xs);
@@ -973,8 +984,11 @@
   padding-inline: clamp(var(--spacing-md), 5%, var(--spacing-2xl));
 }
 
+/* The editor keeps the reader's side margins, so its text starts where the rendered note starts;
+   the text area scrolls itself and carries the top margin. */
 .documentBody[data-editing="true"] {
-  padding: var(--spacing-md) var(--spacing-lg);
+  padding-block: 0;
+  overflow: hidden;
 }
 
 .documentSheet {

@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type SetStateAction } from "react";
+import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type SetStateAction } from "react";
 import {
   FiAlertTriangle,
   FiBookOpen,
@@ -14,7 +14,7 @@ import {
 import { LuNewspaper } from "react-icons/lu";
 import { useLocation } from "react-router-dom";
 import { formatActionMarker, formatLinkCloseMarker } from "shared/domain/notes/actionMarker.js";
-import { scanActions, type FoundAction, type MarkerProblem } from "shared/domain/notes/actionScanner.js";
+import { listHeadings, scanActions, type FoundAction, type MarkerProblem } from "shared/domain/notes/actionScanner.js";
 import type { NoteAction } from "shared/domain/notes/types.js";
 import { useAuth } from "src/app/contexts/AuthContext.js";
 import { Badge } from "src/components/Badge/Badge.js";
@@ -34,7 +34,7 @@ import {
   type NoteTabSessionControl,
 } from "../services/noteTabSession.js";
 import { ActionDialog } from "./ActionDialog/ActionDialog.js";
-import { NoteEditor } from "./NoteEditor/NoteEditor.js";
+import { NoteEditor, placeCaretAtLine, textareaPassage, type Passage } from "./NoteEditor/NoteEditor.js";
 import { NoteReaderActions, type NoteReaderAction } from "./NoteReaderActions.js";
 import styles from "./Notes.module.css";
 import { NoteMarkdown } from "./NoteMarkdown/NoteMarkdown.js";
@@ -81,6 +81,75 @@ export function findSourceBlock(container: HTMLElement, line: number): HTMLEleme
   return covering?.element ?? after ?? before;
 }
 
+/**
+ * Puts the editor's caret on `line` and remembers that position for the tab at once: a pane that
+ * becomes active right after restores the remembered position, not the one before this move.
+ */
+function placeCaret(position: NoteEditSession["textarea"], field: HTMLTextAreaElement, line: number, top = 0) {
+  placeCaretAtLine(field, line, top);
+  position.rememberScroll(field);
+  position.rememberSelection(field);
+}
+
+/** A revealed or shown block; an empty anchor stands for its callout. */
+const shownBlock = (block: HTMLElement) =>
+  block.hasAttribute("data-source-anchor") ? block.closest<HTMLElement>("aside") ?? block : block;
+
+/**
+ * The passage the GM is reading in `body`, to start the editor there. A block holding the reader's
+ * own text selection or caret wins. Otherwise it is the first block in view in source order; with
+ * two columns side by side the first heading in view comes first, since the left column's top is
+ * usually the end of the previous section. A block that starts above the view gives the line at
+ * the view's top. Null when no rendered block is in view.
+ */
+export function readerPassage(body: HTMLElement): Passage | null {
+  const view = body.getBoundingClientRect();
+  const seen: { element: HTMLElement; start: number; end: number; rect: DOMRect }[] = [];
+  for (const element of body.querySelectorAll<HTMLElement>("[data-source-line]")) {
+    if (element.hasAttribute("data-source-anchor")) continue;
+    const start = Number(element.dataset.sourceLine);
+    const end = Number(element.dataset.sourceEndLine ?? start);
+    if (!Number.isFinite(start)) continue;
+    const rect = element.getBoundingClientRect();
+    if (rect.height <= 0 || rect.bottom <= view.top || rect.top >= view.bottom) continue;
+    seen.push({ element, start, end: Number.isFinite(end) ? Math.max(end, start) : start, rect });
+  }
+  if (seen.length === 0) return null;
+  // Earlier first; for one start line the shorter (inner) block.
+  const bySource = (a: typeof seen[number], b: typeof seen[number]) => a.start - b.start || a.end - b.end;
+
+  const focus = document.getSelection()?.focusNode;
+  const selected = focus && body.contains(focus)
+    ? seen.filter(({ element }) => element.contains(focus)).sort((a, b) => b.start - a.start || a.end - b.end)[0]
+    : undefined;
+  const lefts = seen.map(({ rect }) => rect.left);
+  const sideBySide = body.querySelector('[data-columns="2"]') !== null
+    && Math.max(...lefts) - Math.min(...lefts) > view.width / 3;
+  const heading = sideBySide
+    ? seen.filter(({ element }) => /^H[1-6]$/.test(element.tagName)).sort(bySource)[0]
+    : undefined;
+  const pick = selected ?? heading ?? seen.sort(bySource)[0];
+
+  if (pick.rect.top < view.top && pick.end > pick.start) {
+    const share = (view.top - pick.rect.top) / pick.rect.height;
+    return { line: Math.min(pick.end, pick.start + Math.floor(share * (pick.end - pick.start + 1))), top: view.top };
+  }
+  return { line: pick.start, top: Math.max(view.top, pick.rect.top) };
+}
+
+/**
+ * Scrolls `body` so the rendered block for `passage.line` sits where the passage was on screen,
+ * kept within the upper half of the view. False when the note has no rendered block.
+ */
+export function showReaderPassage(body: HTMLElement, passage: Passage): boolean {
+  const block = findSourceBlock(body, passage.line);
+  if (!block) return false;
+  const view = body.getBoundingClientRect();
+  const at = Math.min(Math.max(passage.top, view.top), view.top + view.height / 2);
+  body.scrollTop += shownBlock(block).getBoundingClientRect().top - at;
+  return true;
+}
+
 interface NoteViewProps {
   path: string | null;
   notePaths: string[];
@@ -122,15 +191,12 @@ function dialogAction(target: FoundAction, content: string): { initial: NoteActi
   return { initial: { ...target.action, label }, labelOptional: true };
 }
 
-function readOutline(container: HTMLElement) {
+/** Nests each heading under the nearest earlier one with fewer `#`. */
+function nestOutline(headings: Iterable<{ line: string; label: string; level: number }>) {
   const sections: OutlineHeading[] = [];
   const parents: OutlineHeading[] = [];
-  const headings = container.querySelectorAll<HTMLHeadingElement>("[data-heading-label]");
   let count = 0;
-  for (const target of headings) {
-    const { headingLabel: label, headingLine: line } = target.dataset;
-    if (!label || !line) continue;
-    const level = Number(target.tagName.slice(1));
+  for (const { line, label, level } of headings) {
     const heading: OutlineHeading = { line, label, level, children: [] };
     while (parents.length && parents[parents.length - 1].level >= level) parents.pop();
     (parents.at(-1)?.children ?? sections).push(heading);
@@ -139,6 +205,19 @@ function readOutline(container: HTMLElement) {
   }
   return { sections, count };
 }
+
+function readOutline(container: HTMLElement) {
+  const headings = [...container.querySelectorAll<HTMLHeadingElement>("[data-heading-label]")].flatMap(target => {
+    const { headingLabel: label, headingLine: line } = target.dataset;
+    return label && line ? [{ line, label, level: Number(target.tagName.slice(1)) }] : [];
+  });
+  return nestOutline(headings);
+}
+
+/** The outline of a draft being edited, from its source headings, so it follows the text as typed. */
+const sourceOutline = (text: string) =>
+  nestOutline(listHeadings(text).flatMap(({ level, text: label, line }) =>
+    label ? [{ line: String(line), label, level }] : []));
 
 function OutlineList({ headings, onSelect }: { headings: OutlineHeading[]; onSelect: (line: string) => void }) {
   return (
@@ -200,6 +279,7 @@ export function NoteView({
   const vaultId = useDraftRecoveryContext()?.currentVaultId ?? null;
   const editable = useAuth().currentUser?.isGm === true;
   const [dialog, setDialog] = useState<DialogState | null>(null);
+  const [commandsSlot, setCommandsSlot] = useState<HTMLDivElement | null>(null);
   const [localFailure, setLocalFailure] = useState<ActionEditFailure | null>(null);
   const failure = tabSession ? tabSession.state.failure : localFailure;
   const setFailure = tabSession?.updateFailure ?? setLocalFailure;
@@ -211,12 +291,23 @@ export function NoteView({
       ? (typeof update === "function" ? update(current) : update)
       : current);
   }, [editId, updateEdit]);
+  /** The editor's text area; a copy fallback inside a notice is another text area. */
+  const editorField = () => bodyRef.current?.querySelector<HTMLTextAreaElement>('textarea[aria-label="Note text"]') ?? null;
+  // The passage handed from one view to the other when the editor opens or closes.
+  const focusEditorFor = useRef<{ id: symbol; passage: Passage | null } | null>(null);
+  const returnPassage = useRef<Passage | null>(null);
   const openEditor = () => {
     if (!note.data) return;
+    const passage = bodyRef.current ? readerPassage(bodyRef.current) : null;
+    // The button goes away; the text area takes focus once it is there.
     titleRef.current?.focus();
-    updateEdit(startNoteEdit(note.data, vaultId));
+    const started = startNoteEdit(note.data, vaultId);
+    focusEditorFor.current = { id: started.id, passage };
+    updateEdit(started);
   };
   const closeEditor = () => {
+    const field = editorField();
+    returnPassage.current = field ? textareaPassage(field) : null;
     updateEdit(current => current?.id === editId ? null : current);
     if (bodyRef.current?.contains(document.activeElement)) titleRef.current?.focus();
   };
@@ -231,9 +322,17 @@ export function NoteView({
     if (isActive && hasNote && !editId && body) readerPosition?.restore(body);
   }, [editId, hasNote, isActive, path, readerPosition]);
 
+  // Back from the editor, the passage it showed wins over the remembered reader position.
+  useLayoutEffect(() => {
+    const body = bodyRef.current;
+    const passage = returnPassage.current;
+    if (!passage || editId || !hasNote || !body) return;
+    returnPassage.current = null;
+    if (showReaderPassage(body, passage)) readerPosition?.remember(body);
+  }, [editId, hasNote, readerPosition]);
+
   // One request per token; see `NoteIntent`.
   const handledIntent = useRef<number | null>(null);
-  const focusEditorFor = useRef<symbol | null>(null);
   const revealMark = useRef<{ element: HTMLElement; timer: ReturnType<typeof setTimeout> } | null>(null);
   const clearRevealMark = () => {
     if (!revealMark.current) return;
@@ -259,8 +358,7 @@ export function NoteView({
     // Wait for the current file, since the hit's line comes from the saved text.
     if (!note.data || note.isFetching || !bodyRef.current) return;
     const found = findSourceBlock(bodyRef.current, pendingIntent.line);
-    // An empty anchor stands for its callout.
-    const target = found?.hasAttribute("data-source-anchor") ? found.closest<HTMLElement>("aside") ?? found : found;
+    const target = found && shownBlock(found);
     if (target) {
       target.scrollIntoView({ block: "center" });
       clearRevealMark();
@@ -276,7 +374,7 @@ export function NoteView({
     if (!pendingIntent || (!note.data && !note.isError)) return;
     if (note.data && !currentEdit) {
       const started = startNoteEdit(note.data, vaultId);
-      focusEditorFor.current = started.id;
+      focusEditorFor.current = { id: started.id, passage: null };
       updateEdit(started);
     }
     finishIntent(pendingIntent.token);
@@ -313,19 +411,25 @@ export function NoteView({
     const pendingIntent = pendingIntentFor("restore");
     if (pendingIntent?.kind !== "restore") return;
     const restored = startRestoredNoteEdit(pendingIntent.record);
-    focusEditorFor.current = restored.id;
+    focusEditorFor.current = { id: restored.id, passage: null };
     updateEdit(restored);
     finishIntent(pendingIntent.token);
     void checkRestoredDraft(restored);
   });
 
+  const editPosition = currentEdit?.textarea;
+  // A new edit starts at the passage the reader showed, or at the top. An edit that already had a
+  // position (another tab, a pane move) keeps its own caret, selection and scroll.
   useLayoutEffect(() => {
-    if (!editId || focusEditorFor.current !== editId) return;
+    const pending = focusEditorFor.current;
+    if (!editId || pending?.id !== editId) return;
     focusEditorFor.current = null;
-    const field = bodyRef.current?.querySelector("textarea");
-    field?.focus();
-    field?.setSelectionRange(0, 0);
-  }, [editId]);
+    const field = editorField();
+    if (!field || !editPosition) return;
+    const { passage } = pending;
+    const edge = field.getBoundingClientRect().top + field.clientTop;
+    placeCaret(editPosition, field, passage?.line ?? 1, passage ? passage.top - edge : 0);
+  }, [editId, editPosition]);
 
   // Only the pending timer needs clearing when the view goes away.
   useEffect(() => clearRevealMark, []);
@@ -333,6 +437,8 @@ export function NoteView({
   const updateOutline = useCallback((sheet: HTMLDivElement) => setOutline(readOutline(sheet)), []);
 
   const scrollToHeading = (line: string) => {
+    const field = currentEdit ? editorField() : null;
+    if (field && currentEdit) return placeCaret(currentEdit.textarea, field, Number(line));
     const target = bodyRef.current?.querySelector(`[data-heading-line="${line}"]`);
     target?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
@@ -399,7 +505,15 @@ export function NoteView({
   const showEdit = editable && !currentEdit;
   const showColumnsToggle = isReading && onToggleColumns !== undefined;
   const showOutlineToggle = isReading && outline.count >= 2;
-  const showOutline = showOutlineToggle && outlineOpen;
+  // While editing, the outline follows the draft and the rail keeps the sheet's width.
+  // Typing updates it in the background; the first edit render has it at once, so the rail, and with
+  // it the text's width, does not change after the editor has placed its passage.
+  const draftText = currentEdit?.draft.draft ?? null;
+  const deferredText = useDeferredValue(draftText);
+  const editedText = deferredText ?? draftText;
+  const editOutline = useMemo(() => editedText === null ? null : sourceOutline(editedText), [editedText]);
+  const shownOutline = currentEdit ? editOutline : outline;
+  const showOutline = outlineOpen && (currentEdit ? editOutline !== null : isReading) && (shownOutline?.count ?? 0) >= 2;
   const readerActions: NoteReaderAction[] = [
     ...(showEdit ? [{
       label: "Edit",
@@ -462,6 +576,8 @@ export function NoteView({
         {(showEdit || showColumnsToggle || showOutlineToggle) && path !== null && (
           <NoteReaderActions actions={readerActions} isActive={isActive} />
         )}
+        {/* The editor puts its commands here, where Edit was. */}
+        <div ref={setCommandsSlot} className={styles.editorCommands} hidden={!currentEdit} />
       </header>
 
       {failure && (
@@ -507,17 +623,16 @@ export function NoteView({
           }}
         >
           {currentEdit ? (
-            <>
-              {note.isError && <p className={styles.error} role="alert">{note.error.message}</p>}
-              <NoteEditor
-                key={currentEdit.path}
-                note={note.data}
-                session={currentEdit}
-                updateSession={updateCurrentEdit}
-                isVisible={isVisible}
-                onClose={closeEditor}
-              />
-            </>
+            <NoteEditor
+              key={currentEdit.path}
+              note={note.data}
+              session={currentEdit}
+              updateSession={updateCurrentEdit}
+              isVisible={isVisible}
+              onClose={closeEditor}
+              commandsSlot={commandsSlot}
+              loadError={note.isError ? note.error.message : null}
+            />
           ) : path === null ? (
             <div className={styles.emptyWelcome}>
               <div className={styles.welcomeHero}>
@@ -618,7 +733,7 @@ export function NoteView({
         {showOutline && (
           <nav className={styles.outlineRail} aria-label="On this page">
             <p className={styles.outlineTitle}>On this page</p>
-            <OutlineList headings={outline.sections} onSelect={scrollToHeading} />
+            <OutlineList headings={shownOutline?.sections ?? []} onSelect={scrollToHeading} />
           </nav>
         )}
       </div>

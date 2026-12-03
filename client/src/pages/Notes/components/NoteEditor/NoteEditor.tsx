@@ -23,6 +23,7 @@ import {
   FiRotateCcw,
   FiZap,
 } from "react-icons/fi";
+import { createPortal } from "react-dom";
 import { useLocation } from "react-router-dom";
 import { insertBlockAction, insertInlineAction, wrapAsLink } from "shared/domain/notes/actionEdit.js";
 import type { NoteAction, ParseResult } from "shared/domain/notes/types.js";
@@ -44,6 +45,10 @@ interface NoteEditorProps {
   updateSession: Dispatch<SetStateAction<NoteEditSession>>;
   isVisible?: boolean;
   onClose: () => void;
+  /** Where the editing commands go, such as the note's header; they stay above the text without it. */
+  commandsSlot?: HTMLElement | null;
+  /** Why the note could not be read, shown with the editor's other notices. */
+  loadError?: string | null;
 }
 
 /** An open action dialog, with the draft its offsets were read from. */
@@ -183,8 +188,104 @@ function insertAtCursor(text: string, offset: number, action: NoteAction): Parse
 
 const messageOf = (error: unknown, fallback: string) => (error instanceof Error ? error.message : fallback);
 
+/**
+ * A passage handed between the rendered note and the source editor: a one-based source line, and
+ * the screen position (client y) of its top, so the other view can show it at the same height.
+ */
+export interface Passage {
+  line: number;
+  top: number;
+}
+
+const MIRRORED_TEXT_STYLES = [
+  "direction", "font-family", "font-size", "font-style", "font-weight", "font-variant", "line-height",
+  "letter-spacing", "word-spacing", "tab-size", "text-align", "text-indent", "text-transform",
+  "white-space", "overflow-wrap", "word-break", "padding-top", "padding-left", "padding-right",
+];
+
+/**
+ * The top of each line of `field`'s text in its scroll coordinates. A hidden copy with one block
+ * per line wraps like the text area, so a long wrapped paragraph takes its real height.
+ */
+function lineTops(field: HTMLTextAreaElement): number[] {
+  const computed = getComputedStyle(field);
+  const mirror = document.createElement("div");
+  for (const property of MIRRORED_TEXT_STYLES) mirror.style.setProperty(property, computed.getPropertyValue(property));
+  Object.assign(mirror.style, {
+    position: "fixed",
+    top: "0",
+    left: "0",
+    visibility: "hidden",
+    pointerEvents: "none",
+    boxSizing: "border-box",
+    border: "0",
+    width: `${field.clientWidth}px`,
+  });
+  const rows = field.value.split("\n").map(text => {
+    const row = document.createElement("div");
+    // An empty line still takes one line's height.
+    row.textContent = text || "​";
+    return row;
+  });
+  mirror.append(...rows);
+  document.body.append(mirror);
+  const tops = rows.map(row => row.offsetTop);
+  mirror.remove();
+  return tops;
+}
+
+/** The offset in a text area's value where one-based `line` starts. */
+function lineStartOffset(value: string, line: number): number {
+  let offset = 0;
+  for (let current = 1; current < line; current++) {
+    const next = value.indexOf("\n", offset);
+    if (next < 0) break;
+    offset = next + 1;
+  }
+  return offset;
+}
+
+const clampOffset = (field: HTMLTextAreaElement, top: number) => Math.min(Math.max(top, 0), field.clientHeight / 2);
+
+/** Scrolls `field` so line `line` (one-based) starts `top` pixels below the field's top edge. */
+export function showTextareaLine(field: HTMLTextAreaElement, line: number, top = 0) {
+  const tops = lineTops(field);
+  const index = Math.min(Math.max(line - 1, 0), tops.length - 1);
+  field.scrollTop = Math.max(0, tops[index] - clampOffset(field, top));
+}
+
+/**
+ * Focuses `field` with the caret at the start of `line`, shown `top` pixels below the field's top
+ * edge. The page itself does not scroll.
+ */
+export function placeCaretAtLine(field: HTMLTextAreaElement, line: number, top = 0) {
+  const offset = lineStartOffset(field.value, line);
+  field.focus({ preventScroll: true });
+  field.setSelectionRange(offset, offset);
+  showTextareaLine(field, line, top);
+}
+
+/** The passage shown in `field`: the caret's line while it is in view, otherwise the first line in view. */
+export function textareaPassage(field: HTMLTextAreaElement): Passage {
+  const tops = lineTops(field);
+  const computed = getComputedStyle(field);
+  const lineHeight = parseFloat(computed.lineHeight) || parseFloat(computed.fontSize) * 1.2 || 0;
+  const viewTop = field.scrollTop;
+  const viewBottom = viewTop + field.clientHeight;
+  const caret = field.value.slice(0, field.selectionStart).split("\n").length - 1;
+  const bottomOf = (index: number) => tops[index + 1] ?? tops[index] + lineHeight;
+  let index = caret;
+  if (!(tops[caret] >= viewTop && bottomOf(caret) <= viewBottom)) {
+    // The first line mostly in view, so a heading scrolled a pixel past the top still counts.
+    index = tops.findIndex((_top, line) => bottomOf(line) > viewTop + lineHeight / 2);
+    if (index < 0) index = tops.length - 1;
+  }
+  const edge = field.getBoundingClientRect().top + field.clientTop;
+  return { line: index + 1, top: edge + tops[index] - viewTop };
+}
+
 /** A plain text editor for one note. Mount it with the note's path as its key. */
-export function NoteEditor({ note, session, updateSession, isVisible = true, onClose }: NoteEditorProps) {
+export function NoteEditor({ note, session, updateSession, isVisible = true, onClose, commandsSlot, loadError }: NoteEditorProps) {
   const isActive = useLocation().pathname === "/notes" && isVisible;
   const queryClient = useQueryClient();
   const pasteSnapshot = usePasteSession(session.id);
@@ -576,211 +677,108 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
         ? "saved"
         : undefined;
 
+  const discard = () => {
+    // Discard is final: the local recovery copy goes too, so it cannot come back on reload.
+    // A failure to remove it is reported by the workspace.
+    recovery?.discard(session.draftId);
+    reset(note ?? { path, content: session.draft.saved, hash: baseHash });
+    updateStatus({ error: null, changedOnDisk: false, restoreWarning: null, copy: null });
+  };
+
+  const backToNote = () => {
+    if (isDirty && !confirm(
+      "Discard your unsaved changes to this note? They will be lost, and any recovery copy kept in this browser will be deleted.",
+    )) return;
+    if (isDirty) recovery?.discard(session.draftId);
+    clearPasteSession(session.id);
+    onClose();
+  };
+
+  const dismissPaste = () => {
+    const entry = pasteEntries.get(session.id);
+    if (entry) publishPasteSnapshot(entry, null);
+  };
+
+  /** A command's label; it gives way to the icon alone when the pane is narrow. */
+  const label = (text: string) => <span className={styles.commandLabel}>{text}</span>;
+
+  const copyFallback = copy === "failed" && (
+    <label className={styles.fallback}>
+      Copying failed. Select your text here and copy it.
+      <textarea className={styles.text} readOnly rows={8} value={displayedText} />
+    </label>
+  );
+
+  const commands = (
+    <div className={styles.commands} role="group" aria-label="Editing commands">
+      <p className={styles.status} data-tone={statusTone} role="status">
+        {statusText && <span className={styles.statusText}>{statusText}</span>}
+      </p>
+      <div className={styles.commandGroup}>
+        <Button
+          size="sm"
+          variant="ghost"
+          icon={<FiZap aria-hidden="true" />}
+          title="Insert action"
+          disabled={disabled}
+          onClick={() => openDialog(false)}
+        >
+          {label("Insert action")}
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          icon={<FiLink aria-hidden="true" />}
+          title="Make action link"
+          disabled={disabled || selectionIn !== displayedText}
+          onClick={() => openDialog(true)}
+        >
+          {label("Make action link")}
+        </Button>
+      </div>
+      <span className={styles.commandDivider} aria-hidden="true" />
+      <div className={styles.commandGroup}>
+        <Button
+          size="sm"
+          variant="ghost"
+          icon={<FiRotateCcw aria-hidden="true" />}
+          title="Discard"
+          disabled={disabled || !isDirty}
+          onClick={discard}
+        >
+          {label("Discard")}
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          icon={<FiArrowLeft aria-hidden="true" />}
+          title="Back to note"
+          disabled={disabled}
+          onClick={backToNote}
+        >
+          {label("Back to note")}
+        </Button>
+        <Button
+          variant="primary"
+          size="sm"
+          icon={<FiCheck aria-hidden="true" />}
+          title="Save and view"
+          disabled={disabled || checking || vaultBlocked}
+          onClick={() => void save(true)}
+        >
+          {label("Save and view")}
+        </Button>
+      </div>
+    </div>
+  );
+
   return (
     <>
       {/* The listener watches the keys of the controls inside; the div itself is not a control. */}
       {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions */}
       <div className={styles.editor} onKeyDown={handleKeyDown}>
-        <div className={styles.toolbar}>
-          <div className={styles.toolbarGroup}>
-            <Button
-              variant="primary"
-              size="sm"
-              icon={<FiCheck aria-hidden="true" />}
-              disabled={disabled || checking || vaultBlocked}
-              onClick={() => void save(true)}
-            >
-              Save and view
-            </Button>
-            <Button
-              size="sm"
-              icon={<FiRotateCcw aria-hidden="true" />}
-              disabled={disabled || !isDirty}
-              onClick={() => {
-                // Discard is final: the local recovery copy goes too, so it cannot come back on reload.
-                // A failure to remove it is reported by the workspace.
-                recovery?.discard(session.draftId);
-                reset(note ?? { path, content: session.draft.saved, hash: baseHash });
-                updateStatus({ error: null, changedOnDisk: false, restoreWarning: null, copy: null });
-              }}
-            >
-              Discard
-            </Button>
-          </div>
-
-          <span className={styles.toolbarDivider} aria-hidden="true" />
-
-          <div className={styles.toolbarGroup}>
-            <Button
-              size="sm"
-              icon={<FiZap aria-hidden="true" />}
-              disabled={disabled}
-              onClick={() => openDialog(false)}
-            >
-              Insert action
-            </Button>
-            <Button
-              size="sm"
-              icon={<FiLink aria-hidden="true" />}
-              disabled={disabled || selectionIn !== displayedText}
-              onClick={() => openDialog(true)}
-            >
-              Make action link
-            </Button>
-          </div>
-
-          <div className={styles.toolbarTrail}>
-            <p className={styles.status} data-tone={statusTone} role="status">
-              {statusText}
-            </p>
-            <Button
-              size="sm"
-              variant="ghost"
-              icon={<FiArrowLeft aria-hidden="true" />}
-              disabled={disabled}
-              onClick={() => {
-                if (isDirty && !confirm(
-                  "Discard your unsaved changes to this note? They will be lost, and any recovery copy kept in this browser will be deleted.",
-                )) return;
-                if (isDirty) recovery?.discard(session.draftId);
-                clearPasteSession(session.id);
-                onClose();
-              }}
-            >
-              Back to note
-            </Button>
-          </div>
-        </div>
-
-        {vaultBlocked && (
-          <div role="alert" className={styles.problemCard}>
-            <div className={styles.problemHeader}>
-              <FiAlertTriangle className={styles.problemIcon} aria-hidden="true" />
-              <p>
-                {vaultChanged
-                  ? "The notes vault changed since this draft was opened, so it cannot be saved here. Copy your text, or reload the note from the current vault. The draft stays recoverable for its own vault."
-                  : "The connected notes vault could not be verified right now, so saving is paused to protect your files. Refresh the vault or copy your text."}
-              </p>
-            </div>
-            <div className={styles.problemActions}>
-              {vaultChanged && (
-                <Button size="sm" icon={<FiRefreshCw aria-hidden="true" />} disabled={disabled} onClick={reload}>
-                  Reload
-                </Button>
-              )}
-              <Button size="sm" icon={<FiCopy aria-hidden="true" />} onClick={() => void copyDraft()}>
-                Copy my text
-              </Button>
-              {copy === "copied" && <span className={styles.copiedNote}>Copied.</span>}
-            </div>
-            {copy === "failed" && (
-              <label className={styles.fallback}>
-                Copying failed. Select your text here and copy it.
-                <textarea className={styles.text} readOnly rows={8} value={displayedText} />
-              </label>
-            )}
-          </div>
-        )}
-
-        {!vaultBlocked && (changedOnDisk || restoreWarning) && (
-          <div role="alert" className={styles.problemCard}>
-            <div className={styles.problemHeader}>
-              <FiAlertTriangle className={styles.problemIcon} aria-hidden="true" />
-              <p>
-                {changedOnDisk
-                  ? "This note changed on disk. Your changes were not saved."
-                  : restoreWarning === "changed"
-                    ? "This note changed on disk after this draft was started. Saving it will be refused, so the other version stays. Reload the note or copy your text."
-                    : "This note is no longer in the vault. Saving cannot recreate it, so copy your text to keep it."}
-              </p>
-            </div>
-            <div className={styles.problemActions}>
-              {(changedOnDisk || restoreWarning === "changed") && (
-                <Button size="sm" icon={<FiRefreshCw aria-hidden="true" />} disabled={disabled} onClick={reload}>
-                  Reload
-                </Button>
-              )}
-              <Button size="sm" icon={<FiCopy aria-hidden="true" />} onClick={() => void copyDraft()}>
-                Copy my text
-              </Button>
-              {copy === "copied" && <span className={styles.copiedNote}>Copied.</span>}
-            </div>
-            {copy === "failed" && (
-              <label className={styles.fallback}>
-                Copying failed. Select your text here and copy it.
-                <textarea className={styles.text} readOnly rows={8} value={displayedText} />
-              </label>
-            )}
-          </div>
-        )}
-
-        {error && (
-          <div role="alert" className={styles.problemCard}>
-            <div className={styles.problemHeader}>
-              <FiAlertTriangle className={styles.problemIcon} aria-hidden="true" />
-              <p>{error}</p>
-            </div>
-          </div>
-        )}
-
-        {recovery?.available && isDirty && recoveryFailure && (
-          <div className={styles.pasteCard} role="status">
-            No recovery copy of these changes could be kept: {recoveryProblemText(recoveryFailure.kind)}.
-            Your text is still here; save it to keep it.
-          </div>
-        )}
-
-        {pasteSnapshot.state?.kind === "uploading" && (
-          <div className={styles.pasteCard} role="status">
-            Uploading pasted image…
-          </div>
-        )}
-
-        {pasteSnapshot.state?.kind === "pending" && (
-          <div className={styles.pasteCard} role="status">
-            <p>The image was uploaded, but the draft or cursor changed. Insert it at the current cursor?</p>
-            <div className={styles.pasteActions}>
-              <Button size="sm" disabled={disabled} onClick={insertPendingImage}>Insert at cursor</Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => {
-                  const entry = pasteEntries.get(session.id);
-                  if (entry) publishPasteSnapshot(entry, null);
-                }}
-              >
-                Dismiss
-              </Button>
-            </div>
-          </div>
-        )}
-
-        {pasteSnapshot.state?.kind === "error" && (
-          <div role="alert" className={styles.problemCard}>
-            <div className={styles.problemHeader}>
-              <FiAlertTriangle className={styles.problemIcon} aria-hidden="true" />
-              <p>{pasteSnapshot.state.message}</p>
-            </div>
-            <div className={styles.problemActions}>
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => {
-                  const entry = pasteEntries.get(session.id);
-                  if (entry) publishPasteSnapshot(entry, null);
-                }}
-              >
-                Dismiss
-              </Button>
-            </div>
-          </div>
-        )}
-
-        {pasteSnapshot.notice && (
-          <div className={styles.pasteCard} role="status">
-            {pasteSnapshot.notice}
-          </div>
-        )}
+        {/* Rendered in the note's header; React still delivers its keys to the listener above. */}
+        {commandsSlot ? createPortal(commands, commandsSlot) : commands}
 
         <div className={styles.canvas}>
           <textarea
@@ -796,22 +794,140 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
               if (isActive) position.rememberScroll(event.currentTarget);
             }}
           />
-          <div className={styles.editorFooter}>
-            <span>
-              {stats.lines} {stats.lines === 1 ? "line" : "lines"} · {stats.words} {stats.words === 1 ? "word" : "words"}
-            </span>
-            <span role="status">
-              {recovery?.available && isDirty && !recoveryFailure && session.checkpoint.stored !== null
-                ? "Recovery copy kept in this browser"
-                : ""}
-            </span>
-            <span className={styles.shortcutHint}>
-              <kbd>Ctrl</kbd>+<kbd>S</kbd> to save in place
-            </span>
+
+          {/* Notices float over the bottom of the text, so the text never moves when one comes or goes. */}
+          <div className={styles.notices}>
+            {loadError && (
+              <div role="alert" className={styles.problemCard}>
+                <div className={styles.problemHeader}>
+                  <FiAlertTriangle className={styles.problemIcon} aria-hidden="true" />
+                  <p>{loadError}</p>
+                </div>
+              </div>
+            )}
+
+            {vaultBlocked && (
+              <div role="alert" className={styles.problemCard}>
+                <div className={styles.problemHeader}>
+                  <FiAlertTriangle className={styles.problemIcon} aria-hidden="true" />
+                  <p>
+                    {vaultChanged
+                      ? "The notes vault changed since this draft was opened, so it cannot be saved here. Copy your text, or reload the note from the current vault. The draft stays recoverable for its own vault."
+                      : "The connected notes vault could not be verified right now, so saving is paused to protect your files. Refresh the vault or copy your text."}
+                  </p>
+                </div>
+                <div className={styles.problemActions}>
+                  {vaultChanged && (
+                    <Button size="sm" icon={<FiRefreshCw aria-hidden="true" />} disabled={disabled} onClick={reload}>
+                      Reload
+                    </Button>
+                  )}
+                  <Button size="sm" icon={<FiCopy aria-hidden="true" />} onClick={() => void copyDraft()}>
+                    Copy my text
+                  </Button>
+                  {copy === "copied" && <span className={styles.copiedNote}>Copied.</span>}
+                </div>
+                {copyFallback}
+              </div>
+            )}
+
+            {!vaultBlocked && (changedOnDisk || restoreWarning) && (
+              <div role="alert" className={styles.problemCard}>
+                <div className={styles.problemHeader}>
+                  <FiAlertTriangle className={styles.problemIcon} aria-hidden="true" />
+                  <p>
+                    {changedOnDisk
+                      ? "This note changed on disk. Your changes were not saved."
+                      : restoreWarning === "changed"
+                        ? "This note changed on disk after this draft was started. Saving it will be refused, so the other version stays. Reload the note or copy your text."
+                        : "This note is no longer in the vault. Saving cannot recreate it, so copy your text to keep it."}
+                  </p>
+                </div>
+                <div className={styles.problemActions}>
+                  {(changedOnDisk || restoreWarning === "changed") && (
+                    <Button size="sm" icon={<FiRefreshCw aria-hidden="true" />} disabled={disabled} onClick={reload}>
+                      Reload
+                    </Button>
+                  )}
+                  <Button size="sm" icon={<FiCopy aria-hidden="true" />} onClick={() => void copyDraft()}>
+                    Copy my text
+                  </Button>
+                  {copy === "copied" && <span className={styles.copiedNote}>Copied.</span>}
+                </div>
+                {copyFallback}
+              </div>
+            )}
+
+            {error && (
+              <div role="alert" className={styles.problemCard}>
+                <div className={styles.problemHeader}>
+                  <FiAlertTriangle className={styles.problemIcon} aria-hidden="true" />
+                  <p>{error}</p>
+                </div>
+              </div>
+            )}
+
+            {recovery?.available && isDirty && recoveryFailure && (
+              <div className={styles.pasteCard} role="status">
+                No recovery copy of these changes could be kept: {recoveryProblemText(recoveryFailure.kind)}.
+                Your text is still here; save it to keep it.
+              </div>
+            )}
+
+            {pasteSnapshot.state?.kind === "uploading" && (
+              <div className={styles.pasteCard} role="status">
+                Uploading pasted image…
+              </div>
+            )}
+
+            {pasteSnapshot.state?.kind === "pending" && (
+              <div className={styles.pasteCard} role="status">
+                <p>The image was uploaded, but the draft or cursor changed. Insert it at the current cursor?</p>
+                <div className={styles.pasteActions}>
+                  <Button size="sm" disabled={disabled} onClick={insertPendingImage}>Insert at cursor</Button>
+                  <Button size="sm" variant="ghost" onClick={dismissPaste}>
+                    Dismiss
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            {pasteSnapshot.state?.kind === "error" && (
+              <div role="alert" className={styles.problemCard}>
+                <div className={styles.problemHeader}>
+                  <FiAlertTriangle className={styles.problemIcon} aria-hidden="true" />
+                  <p>{pasteSnapshot.state.message}</p>
+                </div>
+                <div className={styles.problemActions}>
+                  <Button size="sm" variant="ghost" onClick={dismissPaste}>
+                    Dismiss
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            {pasteSnapshot.notice && (
+              <div className={styles.pasteCard} role="status">
+                {pasteSnapshot.notice}
+              </div>
+            )}
           </div>
         </div>
-      </div>
 
+        <div className={styles.editorFooter}>
+          <span>
+            {stats.lines} {stats.lines === 1 ? "line" : "lines"} · {stats.words} {stats.words === 1 ? "word" : "words"}
+          </span>
+          <span role="status">
+            {recovery?.available && isDirty && !recoveryFailure && session.checkpoint.stored !== null
+              ? "Recovery copy kept in this browser"
+              : ""}
+          </span>
+          <span className={styles.shortcutHint}>
+            <kbd>Ctrl</kbd>+<kbd>S</kbd> to save in place
+          </span>
+        </div>
+      </div>
       <ActionDialog
         isOpen={insertion !== null}
         mode={insertion?.asLink ? "link" : "add"}

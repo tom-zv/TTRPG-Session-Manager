@@ -1,51 +1,59 @@
+/*
+ * The editor takes the place of the rendered sheet: same column origin, the reader's 52rem measure
+ * (keep in sync with .documentSheet in Notes.module.css), the same background and body type. Its
+ * commands live in the note header, so the text starts where the rendered note starts.
+ */
 .editor {
-  display: flex;
-  flex-direction: column;
+  position: relative;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
   height: 100%;
-  max-width: 60rem;
-  margin: 0 auto;
-  gap: var(--spacing-sm);
+  max-width: 52rem;
+  margin: 0;
 }
 
-.toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--spacing-sm);
-  padding: var(--spacing-xs) var(--spacing-sm);
-  border: 1px solid var(--border-color-dark);
-  border-radius: var(--radius-lg);
-  background: var(--bg-secondary);
+/* A rule beside the text column marks where typing goes, without a box around the page. */
+.editor:focus-within::before {
+  position: absolute;
+  top: var(--spacing-xl);
+  bottom: var(--spacing-lg);
+  left: calc(-1 * var(--spacing-sm));
+  width: 2px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-primary);
+  content: "";
 }
 
-.toolbarGroup {
+.commands {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
-  flex-wrap: wrap;
   gap: var(--spacing-xs);
+  min-width: 0;
 }
 
-.toolbarDivider {
+.commandGroup {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.commandDivider {
   width: 1px;
   height: 1.25rem;
+  margin-inline: var(--spacing-xs);
   background: var(--border-color-dark);
 }
 
-.toolbarTrail {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-sm);
-  margin-left: auto;
-}
-
 .status {
-  margin-bottom: 0;
+  margin: 0 var(--spacing-xs) 0 0;
   padding: 0.15rem 0.55rem;
   border-radius: var(--radius-pill);
   font-size: var(--fs-xs);
   font-weight: var(--fw-medium);
   color: var(--text-secondary);
   background: var(--bg-tertiary);
+  white-space: nowrap;
 }
 
 .status[data-tone="dirty"] {
@@ -65,6 +73,42 @@
 
 .status:empty {
   display: none;
+}
+
+/* Narrow panes keep every command, as icons named by their hidden labels. */
+@container note-pane (max-width: 760px) {
+  .commandLabel {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .commandDivider {
+    margin-inline: 0;
+  }
+}
+
+/* The smallest panes show the status as a coloured dot; its text stays for screen readers. */
+@container note-pane (max-width: 480px) {
+  .status {
+    position: relative;
+    width: 0.6rem;
+    height: 0.6rem;
+    padding: 0;
+    background: currentcolor;
+  }
+
+  .statusText {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 }
 
 .problemCard {
@@ -142,22 +186,34 @@
 }
 
 .canvas {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 10rem;
-  overflow: hidden;
-  border: 1px solid var(--border-color-dark);
-  border-radius: var(--radius-lg);
-  background: var(--bg-deep);
-  transition:
-    border-color var(--transition-fast) ease,
-    box-shadow var(--transition-fast) ease;
+  position: relative;
+  min-height: 0;
 }
 
-.canvas:focus-within {
-  border-color: var(--accent-primary);
-  box-shadow: 0 0 0 3px rgba(var(--accent-primary-rgb), 0.2);
+/* Floats over the bottom of the text, so a notice never pushes the passage being edited. */
+.notices {
+  position: absolute;
+  right: 0;
+  bottom: var(--spacing-sm);
+  left: 0;
+  display: grid;
+  gap: var(--spacing-xs);
+  max-height: 50%;
+  overflow-y: auto;
+  pointer-events: none;
+}
+
+.notices > * {
+  box-shadow: var(--shadow-sm);
+  pointer-events: auto;
+}
+
+.notices > .problemCard {
+  background: color-mix(in srgb, var(--danger) 12%, var(--bg-secondary));
+}
+
+.notices > .pasteCard {
+  background: color-mix(in srgb, var(--accent-primary) 10%, var(--bg-secondary));
 }
 
 .text {
@@ -168,31 +224,35 @@
   resize: vertical;
 }
 
+/* The source fills the sheet in the reader's type; room below the end lets it scroll clear of notices. */
 .main {
-  flex: 1;
-  min-height: 8rem;
-  padding: var(--spacing-md) var(--spacing-lg);
+  display: block;
+  height: 100%;
+  padding: var(--spacing-xl) 0 max(var(--spacing-2xl), 40cqb);
   border: none;
   border-radius: 0;
   background: transparent;
   color: var(--text-primary);
+  font-family: inherit;
+  font-size: var(--fs-md);
+  line-height: 1.7;
   resize: none;
-  line-height: 1.65;
 }
 
 .main:focus {
   border: none;
+  outline: none;
   box-shadow: none;
 }
 
 .editorFooter {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--spacing-sm);
-  padding: var(--spacing-xs) var(--spacing-md);
+  gap: 0 var(--spacing-sm);
+  padding: var(--spacing-xs) 0;
   border-top: 1px solid var(--border-subtle);
-  background: color-mix(in srgb, var(--bg-secondary) 60%, var(--bg-deep));
   color: var(--text-tertiary);
   font-size: var(--fs-xs);
   font-variant-numeric: tabular-nums;
