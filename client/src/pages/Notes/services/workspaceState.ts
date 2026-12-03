@@ -3,6 +3,8 @@
 export interface NoteTab {
   id: string;
   path: string | null;
+  back: readonly string[];
+  forward: readonly string[];
 }
 
 export interface NotePane {
@@ -22,9 +24,12 @@ export const MAX_NOTE_PANES = 3;
 
 export type OpenMode = "replace-active" | "new-tab";
 export type SplitSide = "left" | "right";
+export type NoteHistoryDirection = "back" | "forward";
+
+const newTab = (id: string, path: string | null): NoteTab => ({ id, path, back: [], forward: [] });
 
 export function createInitialWorkspace(initialPath: string | null): NotesWorkspaceState {
-  const tabs = initialPath === null ? [] : [{ id: "tab-2", path: initialPath }];
+  const tabs = initialPath === null ? [] : [newTab("tab-2", initialPath)];
   return {
     panes: [{ id: "pane-1", tabs, activeTabId: tabs[0]?.id ?? null }],
     activePaneId: "pane-1",
@@ -51,8 +56,12 @@ export function getActiveNotePath(state: NotesWorkspaceState): string | null {
 }
 
 /** The pane's tab that shows `path`, if any. */
-export const findTabByPath = (pane: NotePane, path: string | null) =>
-  path === null ? undefined : pane.tabs.find(tab => tab.path === path);
+export const findTabByPath = (pane: NotePane, path: string | null) => {
+  if (path === null) return undefined;
+  // History can return to a note now open in a sibling tab.
+  return pane.tabs.find(tab => tab.id === pane.activeTabId && tab.path === path)
+    ?? pane.tabs.find(tab => tab.path === path);
+};
 
 /** The pane that stays when `index` is removed from `panes`: the one before it, else the one after. */
 const neighbourPaneId = (panes: NotePane[], index: number) => (panes[index - 1] ?? panes[index + 1])?.id;
@@ -88,7 +97,8 @@ export function openNoteInPane(
   const replaced = mode === "replace-active" ? pane.tabs.find(tab => tab.id === pane.activeTabId) : undefined;
   // Filling a blank keeps its id. Replacing a note gets a fresh editor.
   const fillsBlank = replaced?.path === null;
-  const tab: NoteTab = { id: fillsBlank ? replaced.id : `tab-${state.nextId}`, path };
+  const tab = newTab(fillsBlank ? replaced.id : `tab-${state.nextId}`, path);
+  if (replaced && replaced.path !== null) tab.back = [...replaced.back, replaced.path];
   const index = clamp(toIndex ?? pane.tabs.length, 0, pane.tabs.length);
   const tabs = replaced
     ? pane.tabs.map(t => (t.id === replaced.id ? tab : t))
@@ -101,10 +111,41 @@ export function openNoteInPane(
   };
 }
 
+export function stepNoteHistory(
+  state: NotesWorkspaceState,
+  paneId: string,
+  direction: NoteHistoryDirection,
+): NotesWorkspaceState {
+  const pane = findPane(state, paneId);
+  const current = pane?.tabs.find(tab => tab.id === pane.activeTabId);
+  const path = current?.[direction].at(-1);
+  if (!pane || !current || current.path === null || path === undefined) return state;
+
+  const opposite = direction === "back" ? "forward" : "back";
+  // Keep the tab's history and position, but give the destination its own editor session.
+  const tab = {
+    ...current,
+    id: `tab-${state.nextId}`,
+    path,
+    [direction]: current[direction].slice(0, -1),
+    [opposite]: [...current[opposite], current.path],
+  };
+  return {
+    ...state,
+    activePaneId: paneId,
+    nextId: state.nextId + 1,
+    panes: mapPane(state, paneId, p => ({
+      ...p,
+      tabs: p.tabs.map(t => t.id === current.id ? tab : t),
+      activeTabId: tab.id,
+    })),
+  };
+}
+
 export function openBlankTab(state: NotesWorkspaceState, paneId: string): NotesWorkspaceState {
   if (!findPane(state, paneId)) return state;
 
-  const tab: NoteTab = { id: `tab-${state.nextId}`, path: null };
+  const tab = newTab(`tab-${state.nextId}`, null);
   return {
     ...state,
     activePaneId: paneId,
@@ -127,7 +168,7 @@ export function splitPaneWithNote(
 ): NotesWorkspaceState {
   if (!findPane(state, targetPaneId)) return state;
   if (state.panes.length >= MAX_NOTE_PANES) return openNoteInPane(state, targetPaneId, path, "new-tab");
-  const tab: NoteTab = { id: `tab-${state.nextId}`, path };
+  const tab = newTab(`tab-${state.nextId}`, path);
   const pane: NotePane = { id: `pane-${state.nextId + 1}`, tabs: [tab], activeTabId: tab.id };
   return {
     panes: insertPane(state, targetPaneId, side, pane),

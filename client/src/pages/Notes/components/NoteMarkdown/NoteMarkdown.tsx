@@ -4,7 +4,9 @@ import {
   createContext,
   isValidElement,
   useContext,
+  useLayoutEffect,
   useMemo,
+  useRef,
   type FC,
   type JSX,
   type ReactElement,
@@ -38,8 +40,9 @@ interface NoteMarkdownProps {
   editable?: boolean;
   /** A change is being saved. */
   editsDisabled?: boolean;
+  onRendered?: (container: HTMLDivElement) => void;
   /** `offset` is a line start in `content`, as is every target's range. */
-  onAddAction?: (offset: number) => void;
+  onAddAction?: (offset: number, headingLabel: string) => void;
   onEditAction?: (target: FoundAction | MarkerProblem) => void;
   onDeleteAction?: (target: FoundAction | MarkerProblem) => void;
 }
@@ -49,7 +52,7 @@ type Editing = Pick<NoteMarkdownProps, "editable" | "editsDisabled" | "onAddActi
 // A context, so a change of handlers does not remount the actions and lose their run state.
 const EditingContext = createContext<Editing>({});
 
-const AddActionButton: FC<{ offset: number; name: string }> = ({ offset, name }) => {
+const AddActionButton: FC<{ offset: number; headingLabel: string }> = ({ offset, headingLabel }) => {
   const { editable, editsDisabled, onAddAction } = useContext(EditingContext);
   if (!editable) return null;
   return (
@@ -57,9 +60,9 @@ const AddActionButton: FC<{ offset: number; name: string }> = ({ offset, name })
       variant="ghost"
       size="sm"
       className={styles.sectionAddButton}
-      aria-label={name}
+      aria-label={`Add action under ${headingLabel}`}
       disabled={editsDisabled}
-      onClick={() => onAddAction?.(offset)}
+      onClick={() => onAddAction?.(offset, headingLabel)}
     >
       + Add action
     </Button>
@@ -170,12 +173,14 @@ const NoteBlockquote: FC<{ node?: ExtraProps["node"]; children?: ReactNode }> = 
 /** Visible text of a heading, without the labels of the actions in it. */
 function headingText(node: HastChild): string {
   if (node.type !== "element") return textOf(node);
+  if (node.tagName === "br") return " ";
   const href = node.properties.href;
   if (typeof href === "string" && href.startsWith(ACTION_SCHEME)) return "";
   return node.children.map(headingText).join("");
 }
 
-export const NoteMarkdown: FC<NoteMarkdownProps> = ({ path, content, notePaths, assetPaths, ...editing }) => {
+export const NoteMarkdown: FC<NoteMarkdownProps> = ({ path, content, notePaths, assetPaths, onRendered, ...editing }) => {
+  const markdownRef = useRef<HTMLDivElement>(null);
   const { markdown, actions, actionLinkOffsets } = useMemo(
     () =>
       prepareObsidianMarkdown(content, {
@@ -214,12 +219,12 @@ export const NoteMarkdown: FC<NoteMarkdownProps> = ({ path, content, notePaths, 
       const Tag = node?.tagName as "h1" | "h2" | "h3" | "h4" | "h5" | "h6";
       const line = node?.position?.start.line;
       const offset = headings.get(line ?? 0);
-      const title = <Tag {...props}>{children}</Tag>;
-      if (!node || offset === undefined) return title;
+      if (!node || offset === undefined) return <Tag {...props}>{children}</Tag>;
+      const label = headingText(node).replace(/\s+/g, " ").trim();
       return (
-        <div className={styles.sectionHeading} data-heading-line={line}>
-          {title}
-          <AddActionButton offset={offset} name={`Add action under ${headingText(node).trim()}`} />
+        <div className={styles.sectionHeading}>
+          <Tag {...props} data-heading-line={line} data-heading-label={label}>{children}</Tag>
+          <AddActionButton offset={offset} headingLabel={label} />
         </div>
       );
     };
@@ -254,9 +259,13 @@ export const NoteMarkdown: FC<NoteMarkdownProps> = ({ path, content, notePaths, 
     };
   }, [actions, headings]);
 
+  useLayoutEffect(() => {
+    if (markdownRef.current) onRendered?.(markdownRef.current);
+  }, [components, markdown, onRendered]);
+
   return (
     <EditingContext.Provider value={editing}>
-      <div className={styles.markdown}>
+      <div ref={markdownRef} className={styles.markdown}>
         <ReactMarkdown
           remarkPlugins={[remarkGfm]}
           rehypePlugins={[rehypeRaw, [rehypeSanitize, noteHtmlSchema], rehypeNormalizeNoteHtml]}

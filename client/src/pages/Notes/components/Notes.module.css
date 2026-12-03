@@ -460,6 +460,11 @@
   margin-inline-start: auto;
 }
 
+.tabHistory {
+  display: flex;
+  flex-shrink: 0;
+}
+
 .tabList {
   display: flex;
   align-self: stretch;
@@ -790,7 +795,7 @@
 }
 
 .documentBody {
-  container-type: inline-size;
+  container-type: size;
   container-name: note-reader;
   flex: 1;
   min-width: 0;
@@ -849,16 +854,8 @@
   border-left: 1px solid var(--border-subtle);
 }
 
-.outlineList li[data-depth="1"] {
-  padding-left: var(--spacing-sm);
-}
-
-.outlineList li[data-depth="2"] {
-  padding-left: var(--spacing-md);
-}
-
-.outlineList li[data-depth="3"] {
-  padding-left: var(--spacing-lg);
+.outlineList .outlineList {
+  margin-inline-start: var(--spacing-sm);
 }
 
 .outlineItem {

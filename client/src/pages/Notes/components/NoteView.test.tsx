@@ -72,6 +72,43 @@ async function saveSoundAction(user: UserEvent, label: string) {
   await user.click(dialog.getByRole("button", { name: "Save" }));
 }
 
+test("The outline shows readable heading text, nests subsections, and jumps to the selected heading.", async () => {
+  const user = userEvent.setup();
+  vault([
+    "#### Legend",
+    "# <font color=\"#4f81bd\">Weapons &amp; Armor</font>",
+    "##### The **Blade** ^e514b3",
+    "###### History",
+    "# Wondrous Items",
+    "##### The **Blade**",
+  ].join("\r\n"));
+  renderView();
+
+  const outline = within(await screen.findByRole("navigation", { name: "On this page" }));
+  const roots = outline.getAllByRole("list")[0].querySelectorAll<HTMLLIElement>(":scope > li");
+  expect(roots).toHaveLength(3);
+  expect(within(roots[0]).getByRole("button", { name: "Legend" })).toBeVisible();
+  const weapons = within(roots[1]);
+  expect(weapons.getByRole("button", { name: "Weapons & Armor" })).toBeVisible();
+  const weaponEntry = weapons.getByRole("button", { name: "The Blade" });
+  expect(within(weaponEntry.closest("li")!).getByRole("button", { name: "History" })).toBeVisible();
+  const wonders = within(roots[2]);
+  expect(wonders.getByRole("button", { name: "Wondrous Items" })).toBeVisible();
+  const wondrousEntry = within(wonders.getByRole("list")).getByRole("button", { name: "The Blade" });
+
+  const [weaponHeading, wondrousHeading] = screen.getAllByRole("heading", { level: 5, name: "The Blade" });
+  const weaponScroll = vi.spyOn(weaponHeading, "scrollIntoView");
+  const wondrousScroll = vi.spyOn(wondrousHeading, "scrollIntoView");
+  try {
+    await user.click(wondrousEntry);
+    expect(wondrousScroll).toHaveBeenCalledWith({ behavior: "smooth", block: "start" });
+    expect(weaponScroll).not.toHaveBeenCalled();
+  } finally {
+    weaponScroll.mockRestore();
+    wondrousScroll.mockRestore();
+  }
+});
+
 test("Adding an action under a heading saves the note with the marker after that heading.", async () => {
   const user = userEvent.setup();
   // The quoted and the underlined heading are rendered too, and must not shift the later ones.

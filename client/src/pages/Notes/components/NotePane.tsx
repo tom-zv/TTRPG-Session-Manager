@@ -4,7 +4,7 @@ import {
   type NoteDragPayload, type PaneDropZone,
 } from "../services/noteDrag.js";
 import type { NoteTabSession } from "../services/noteTabSession.js";
-import type { NotePane as Pane, SplitSide } from "../services/workspaceState.js";
+import type { NoteHistoryDirection, NotePane as Pane, SplitSide } from "../services/workspaceState.js";
 import { NoteTabBar } from "./NoteTabBar.js";
 import { NoteView } from "./NoteView.js";
 import styles from "./Notes.module.css";
@@ -20,6 +20,7 @@ interface NotePaneProps {
   isActivePane?: boolean;
   onActivatePane: () => void;
   onSelectTab: (tabId: string, replace?: boolean) => void;
+  onNavigateHistory: (direction: NoteHistoryDirection) => void;
   onCloseTab: (tabId: string) => void;
   onNewTab: () => void;
   canSplitOnDrop: () => boolean;
@@ -57,6 +58,7 @@ function NoteTabBody({ tabId, isVisible, session, ...viewProps }: NoteTabBodyPro
 export function NotePane({
   pane, index, viewProps, dirtyTabIds, tabSessions, isActivePane,
   onActivatePane, onSelectTab, onCloseTab, onNewTab, onSplitRight, onClosePane,
+  onNavigateHistory,
   canSplitOnDrop, onDropOpenNote, onDropSplitNote, onDropMoveTab, onDropReorderTab,
 }: NotePaneProps) {
   const dragDepth = useRef(0);
@@ -137,6 +139,7 @@ export function NotePane({
         pane={pane}
         dirtyTabIds={dirtyTabIds}
         onSelectTab={onSelectTab}
+        onNavigateHistory={onNavigateHistory}
         onCloseTab={onCloseTab}
         onNewTab={onNewTab}
         onNoteDrop={dropOnTabBar}

@@ -396,6 +396,83 @@ test("Ctrl-click opens another tab, and switching tabs preserves the dirty draft
   }
 });
 
+test("Back and Forward follow the selected tab, and opening another note clears only its Forward history.", async () => {
+  await renderDragWorkspace();
+  const back = pane(1).getByRole("button", { name: "Back" });
+  const forward = pane(1).getByRole("button", { name: "Forward" });
+  expect(back).toBeDisabled();
+  expect(forward).toBeDisabled();
+
+  fireEvent.click(vault().getByRole("button", { name: "Atlas Primer" }));
+  fireEvent.click(pane(1).getByRole("button", { name: "New tab" }));
+  fireEvent.click(vault().getByRole("button", { name: "Overview" }));
+  expect(back).toBeDisabled();
+
+  fireEvent.click(pane(1).getByRole("tab", { name: "Atlas Primer" }));
+  fireEvent.click(back);
+  // The destination is also open in the second tab. Back still acts on the first.
+  const [first, second] = pane(1).getAllByRole("tab", { name: "Overview" });
+  expect(first).toHaveAttribute("aria-selected", "true");
+  expect(second).toHaveAttribute("aria-selected", "false");
+  expect(currentUrl()).toBe(noteUrl(overview));
+  expect(back).toBeDisabled();
+  expect(forward).toBeEnabled();
+
+  fireEvent.click(second!);
+  expect(forward).toBeDisabled();
+  fireEvent.click(first!);
+  fireEvent.click(forward);
+  expect(currentUrl()).toBe(noteUrl("Atlas Primer.md"));
+  fireEvent.click(back);
+  fireEvent.click(vault().getByRole("button", { name: "Session One" }));
+  expect(currentUrl()).toBe(noteUrl(session));
+  expect(forward).toBeDisabled();
+});
+
+test("Mouse Back and Forward use tab history only while Notes is active.", async () => {
+  await renderDragWorkspace();
+  fireEvent.click(vault().getByRole("button", { name: "Atlas Primer" }));
+  const target = paneRegion(1);
+  expect(fireEvent.mouseUp(target, { button: 3 })).toBe(false);
+  expect(currentUrl()).toBe(noteUrl(overview));
+  expect(fireEvent.mouseUp(target, { button: 3 })).toBe(false);
+  expect(currentUrl()).toBe(noteUrl(overview));
+  expect(fireEvent.mouseUp(target, { button: 1 })).toBe(true);
+  expect(fireEvent.mouseUp(target, { button: 4 })).toBe(false);
+  expect(currentUrl()).toBe(noteUrl("Atlas Primer.md"));
+
+  await go("/sound-manager");
+  expect(fireEvent.mouseUp(document.body, { button: 3 })).toBe(true);
+  expect(currentUrl()).toBe("/sound-manager");
+});
+
+test("Cancelling Back keeps the unsaved draft and leaves the tab history available.", async () => {
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  try {
+    await renderDragWorkspace();
+    fireEvent.click(vault().getByRole("button", { name: "Atlas Primer" }));
+    const edit = pane(1).getByRole("button", { name: "Edit" });
+    await waitFor(() => expect(edit).toBeEnabled());
+    fireEvent.click(edit);
+    fireEvent.change(pane(1).getByRole("textbox", { name: "Note text" }), { target: { value: "Unsaved draft" } });
+
+    const back = pane(1).getByRole("button", { name: "Back" });
+    fireEvent.click(back);
+    expect(currentUrl()).toBe(noteUrl("Atlas Primer.md"));
+    expect(pane(1).getByRole("textbox", { name: "Note text" })).toHaveValue("Unsaved draft");
+    expect(back).toBeEnabled();
+    expect(pane(1).getByRole("button", { name: "Forward" })).toBeDisabled();
+
+    confirm.mockReturnValue(true);
+    fireEvent.click(back);
+    expect(currentUrl()).toBe(noteUrl(overview));
+    expect(await pane(1).findByText("Text of Overview.md")).toBeVisible();
+    expect(pane(1).getByRole("button", { name: "Forward" })).toBeEnabled();
+  } finally {
+    confirm.mockRestore();
+  }
+});
+
 test("The Columns preference applies to already-open tabs and survives reopening Notes.", async () => {
   const view = await renderDragWorkspace();
   const name = "Toggle two-column reading";
