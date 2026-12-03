@@ -1648,6 +1648,62 @@ describe("Draft recovery", () => {
     },
   );
 
+  test("Across V1 → tree error → V2, a vault-bound draft never saves during the error or into V2, and Discard in V2 keeps V1's record.", async () => {
+    const user = userEvent.setup();
+    const vaultState = recoveryVault({ [finals]: "Saved text." });
+    renderNotes(noteUrl(finals));
+    const text = await startEditing(user);
+    await user.clear(text);
+    await user.type(text, "Vault A unsaved.");
+    await waitFor(() => expect(stored()).toMatchObject([{ path: finals, draft: "Vault A unsaved." }]));
+
+    // Simulate V1 -> tree error: saving must pause with 0 PUTs while currentVaultId is unavailable.
+    let treeOffline = true;
+    server.use(http.get("/api/notes/tree", () => (treeOffline
+      ? apiError(503, "Vault offline")
+      : json({
+        configured: vaultState.vaultId !== null,
+        vaultId: vaultState.vaultId,
+        notes: [...vaultState.files.keys()].sort().map(path => ({ path })),
+        assets: [],
+        truncated: false,
+      }))));
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(await screen.findByText(/The connected notes vault could not be verified right now/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Save and view" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Save and view" }));
+    await user.click(text);
+    await user.keyboard("{Control>}s{/Control}");
+    await act(() => new Promise(resolve => setTimeout(resolve, 50)));
+    expect(vaultState.saves).toEqual([]);
+    const writeText = vi.spyOn(navigator.clipboard, "writeText");
+    await user.click(screen.getByRole("button", { name: "Copy my text" }));
+    expect(writeText).toHaveBeenCalledWith("Vault A unsaved.");
+
+    // Recover into V2: saving stays blocked, V2's file stays untouched, and Discard in V2 keeps V1's stored record.
+    treeOffline = false;
+    vaultState.vaultId = "vault-b";
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(await screen.findByText(/The notes vault changed since this draft was opened/)).toBeVisible();
+    await user.click(text);
+    await user.keyboard("{Control>}s{/Control}");
+    expect(vaultState.saves).toEqual([]);
+    expect(vaultState.files.get(finals)?.content).toBe("Saved text.");
+
+    await user.click(screen.getByRole("button", { name: "Discard" }));
+    expect(stored()).toMatchObject([{ path: finals, draft: "Vault A unsaved." }]);
+
+    // Returning to V1 re-enables saving for V1's session.
+    vaultState.vaultId = "fixture-vault";
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(screen.queryByText(/The notes vault changed/)).toBeNull());
+    await user.type(text, " Back in V1.");
+    await user.click(screen.getByRole("button", { name: "Save and view" }));
+    await waitFor(() => expect(vaultState.saves).toEqual([
+      { path: finals, ifMatch: '"hash-1"', body: "Saved text. Back in V1." },
+    ]));
+  });
+
   test("Save waits for a restored draft's check on disk, then the changed-file warning comes before any write.", async () => {
     const user = userEvent.setup();
     const vaultState = recoveryVault({ [finals]: "Saved text." });

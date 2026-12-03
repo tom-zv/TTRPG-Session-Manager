@@ -273,8 +273,10 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
   }, []);
 
   const currentVaultId = recovery?.currentVaultId ?? null;
-  // The workspace now shows another vault than the one this draft was loaded from.
+  // A draft loaded from a vault can only be saved while the workspace confirms that exact vault.
   const vaultChanged = session.vaultId !== null && currentVaultId !== null && currentVaultId !== session.vaultId;
+  const vaultUnverified = recovery !== null && session.vaultId !== null && currentVaultId === null;
+  const vaultBlocked = vaultChanged || vaultUnverified;
   const checking = session.restoreChecking;
   /** True while a save or reload is under way, including one started earlier in this render. */
   const isBusy = () => inFlight.current || latestBusyRef.current !== null;
@@ -301,7 +303,7 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
   // A refused save is never retried, and never sent with a newer hash than the draft's. A restored
   // draft waits for its check on disk, and a draft of another vault is never sent to this one.
   const save = (close = false) => {
-    if (checking || vaultChanged) return;
+    if (checking || vaultBlocked) return;
     return run("saving", async () => {
       // A change during the save makes a newer revision, whose recovery copy must outlive this save.
       const started = draftMark();
@@ -585,7 +587,7 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
               variant="primary"
               size="sm"
               icon={<FiCheck aria-hidden="true" />}
-              disabled={disabled || checking || vaultChanged}
+              disabled={disabled || checking || vaultBlocked}
               onClick={() => void save(true)}
             >
               Save and view
@@ -650,19 +652,22 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
           </div>
         </div>
 
-        {vaultChanged && (
+        {vaultBlocked && (
           <div role="alert" className={styles.problemCard}>
             <div className={styles.problemHeader}>
               <FiAlertTriangle className={styles.problemIcon} aria-hidden="true" />
               <p>
-                The notes vault changed since this draft was opened, so it cannot be saved here. Copy your text,
-                or reload the note from the current vault. The draft stays recoverable for its own vault.
+                {vaultChanged
+                  ? "The notes vault changed since this draft was opened, so it cannot be saved here. Copy your text, or reload the note from the current vault. The draft stays recoverable for its own vault."
+                  : "The connected notes vault could not be verified right now, so saving is paused to protect your files. Refresh the vault or copy your text."}
               </p>
             </div>
             <div className={styles.problemActions}>
-              <Button size="sm" icon={<FiRefreshCw aria-hidden="true" />} disabled={disabled} onClick={reload}>
-                Reload
-              </Button>
+              {vaultChanged && (
+                <Button size="sm" icon={<FiRefreshCw aria-hidden="true" />} disabled={disabled} onClick={reload}>
+                  Reload
+                </Button>
+              )}
               <Button size="sm" icon={<FiCopy aria-hidden="true" />} onClick={() => void copyDraft()}>
                 Copy my text
               </Button>
@@ -677,7 +682,7 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
           </div>
         )}
 
-        {!vaultChanged && (changedOnDisk || restoreWarning) && (
+        {!vaultBlocked && (changedOnDisk || restoreWarning) && (
           <div role="alert" className={styles.problemCard}>
             <div className={styles.problemHeader}>
               <FiAlertTriangle className={styles.problemIcon} aria-hidden="true" />
