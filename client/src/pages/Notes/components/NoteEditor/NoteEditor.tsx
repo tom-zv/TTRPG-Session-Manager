@@ -1,5 +1,18 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type ClipboardEvent, type Dispatch, type KeyboardEvent, type SetStateAction } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ChangeEvent,
+  type ClipboardEvent,
+  type Dispatch,
+  type KeyboardEvent,
+  type SetStateAction,
+} from "react";
 import {
   FiAlertTriangle,
   FiArrowLeft,
@@ -43,11 +56,83 @@ interface Insertion {
 
 type PasteState =
   | { kind: "uploading" }
-  | { kind: "pending"; link: string; sessionId: symbol }
+  | { kind: "pending"; link: string }
   | { kind: "error"; message: string }
   | null;
 
+interface PasteSnapshot {
+  state: PasteState;
+  notice: string | null;
+}
+
+interface PasteEntry {
+  subscribers: number;
+  mountGeneration: number;
+  inFlight: boolean;
+  snapshot: PasteSnapshot;
+  listeners: Set<() => void>;
+}
+
 const MAX_PASTED_IMAGE_BYTES = 8 * 1024 * 1024;
+const IDLE_PASTE_SNAPSHOT: PasteSnapshot = { state: null, notice: null };
+const pasteEntries = new Map<symbol, PasteEntry>();
+
+function pasteEntry(sessionId: symbol): PasteEntry {
+  let entry = pasteEntries.get(sessionId);
+  if (!entry) {
+    entry = {
+      subscribers: 0,
+      mountGeneration: 0,
+      inFlight: false,
+      snapshot: IDLE_PASTE_SNAPSHOT,
+      listeners: new Set(),
+    };
+    pasteEntries.set(sessionId, entry);
+  }
+  return entry;
+}
+
+function publishPasteSnapshot(entry: PasteEntry, state: PasteState, notice: string | null = null) {
+  entry.snapshot = { state, notice };
+  entry.listeners.forEach(listener => listener());
+}
+
+function subscribeToPasteSession(sessionId: symbol, listener: () => void) {
+  const entry = pasteEntry(sessionId);
+  entry.listeners.add(listener);
+  entry.subscribers += 1;
+  entry.mountGeneration += 1;
+  return () => {
+    entry.listeners.delete(listener);
+    entry.subscribers = Math.max(0, entry.subscribers - 1);
+    if (entry.subscribers !== 0 || entry.inFlight) return;
+    queueMicrotask(() => {
+      if (pasteEntries.get(sessionId) === entry && entry.subscribers === 0 && !entry.inFlight) {
+        pasteEntries.delete(sessionId);
+      }
+    });
+  };
+}
+
+function clearPasteSession(sessionId: symbol) {
+  const entry = pasteEntries.get(sessionId);
+  if (!entry) return;
+  pasteEntries.delete(sessionId);
+  entry.snapshot = IDLE_PASTE_SNAPSHOT;
+  entry.listeners.forEach(listener => listener());
+}
+
+function usePasteSession(sessionId: symbol) {
+  const subscribe = useCallback(
+    (listener: () => void) => subscribeToPasteSession(sessionId, listener),
+    [sessionId],
+  );
+  const getSnapshot = useCallback(
+    () => pasteEntries.get(sessionId)?.snapshot ?? IDLE_PASTE_SNAPSHOT,
+    [sessionId],
+  );
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
 
 const isImageType = (type: string): type is NoteImageContentType =>
   type === "image/png" || type === "image/jpeg";
@@ -101,6 +186,7 @@ const messageOf = (error: unknown, fallback: string) => (error instanceof Error 
 export function NoteEditor({ note, session, updateSession, isVisible = true, onClose }: NoteEditorProps) {
   const isActive = useLocation().pathname === "/notes" && isVisible;
   const queryClient = useQueryClient();
+  const pasteSnapshot = usePasteSession(session.id);
   const draftRevisionRef = useRef(0);
   const updateDraft = useCallback((update: SetStateAction<DraftState>) => {
     updateSession(current => {
@@ -123,10 +209,7 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
   const [selectionIn, setSelectionIn] = useState<string | null>(null);
   const [insertion, setInsertion] = useState<Insertion | null>(null);
   const pendingCaret = useRef<number | null>(null);
-  const [pasteState, setPasteState] = useState<PasteState>(null);
-  const uploadInFlight = useRef(false);
   const handledPasteEvents = useRef(new WeakSet<object>());
-  const pendingInsertion = useRef<Extract<PasteState, { kind: "pending" }> | null>(null);
   const mountedRef = useRef(true);
   const latestSessionIdRef = useRef(session.id);
   const latestDraftRef = useRef(draft);
@@ -200,7 +283,10 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
     try {
       markSaved(await saveNote.mutateAsync({ path, content: draft, baseHash }));
       updateStatus({ saved: true, changedOnDisk: false, copy: null });
-      if (close) onClose();
+      if (close) {
+        clearPasteSession(session.id);
+        onClose();
+      }
     } catch (failure) {
       if (isNoteChangedError(failure)) updateStatus({ changedOnDisk: true });
       else updateStatus({ error: "Your changes were not saved: " + messageOf(failure, "Failed to save the note") });
@@ -288,10 +374,10 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
   };
 
   const insertPendingImage = () => {
-    const pending = pendingInsertion.current;
-    if (!pending || latestSessionIdRef.current !== pending.sessionId) return;
-    pendingInsertion.current = null;
-    setPasteState(null);
+    const entry = pasteEntries.get(session.id);
+    const pending = entry?.snapshot.state;
+    if (!entry || pending?.kind !== "pending") return;
+    publishPasteSnapshot(entry, null);
     const field = textarea.current;
     if (!mountedRef.current || !field || !latestActiveRef.current) return;
     const source = latestDraftRef.current;
@@ -307,10 +393,30 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
     const pasted = pastedImage(event.clipboardData);
     if (!pasted) return;
     event.preventDefault();
-    if (handledPasteEvents.current.has(event.nativeEvent) || uploadInFlight.current || pendingInsertion.current) return;
+    if (handledPasteEvents.current.has(event.nativeEvent)) return;
+    const entry = pasteEntry(session.id);
+    if (entry.inFlight) {
+      publishPasteSnapshot(
+        entry,
+        entry.snapshot.state,
+        "An image paste is already uploading. Wait for it to finish before pasting another image.",
+      );
+      return;
+    }
+    if (entry.snapshot.state?.kind === "pending") {
+      publishPasteSnapshot(
+        entry,
+        entry.snapshot.state,
+        "An uploaded image is waiting to be inserted. Choose Insert at cursor or Dismiss before pasting another image.",
+      );
+      return;
+    }
     handledPasteEvents.current.add(event.nativeEvent);
     if (pasted.file.size > MAX_PASTED_IMAGE_BYTES) {
-      setPasteState({ kind: "error", message: "The pasted image is larger than 8 MiB. Your draft was not changed." });
+      publishPasteSnapshot(entry, {
+        kind: "error",
+        message: "The pasted image is larger than 8 MiB. Your draft was not changed.",
+      });
       return;
     }
     const field = event.currentTarget;
@@ -323,8 +429,9 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
     const draftRevision = draftRevisionRef.current;
     const selectionRevision = selectionRevisionRef.current;
     const activeRevision = activeRevisionRef.current;
-    uploadInFlight.current = true;
-    setPasteState({ kind: "uploading" });
+    const mountGeneration = entry.mountGeneration;
+    entry.inFlight = true;
+    publishPasteSnapshot(entry, { kind: "uploading" });
 
     void (async () => {
       try {
@@ -334,9 +441,17 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
           return { ...tree, assets: [...tree.assets, uploaded.path].sort(comparePaths) };
         });
         await queryClient.invalidateQueries({ queryKey: NOTE_KEYS.tree(), exact: true }, { cancelRefetch: false });
-        if (!mountedRef.current || latestSessionIdRef.current !== editSessionId) return;
+        if (pasteEntries.get(editSessionId) !== entry || entry.subscribers === 0) {
+          if (pasteEntries.get(editSessionId) === entry) pasteEntries.delete(editSessionId);
+          return;
+        }
 
         const link = imageLink(path, uploaded.path);
+        if (entry.mountGeneration !== mountGeneration) {
+          publishPasteSnapshot(entry, { kind: "pending", link });
+          return;
+        }
+        if (!mountedRef.current || latestSessionIdRef.current !== editSessionId) return;
         const currentField = textarea.current;
         if (
           latestDraftRef.current === capturedDraft
@@ -349,20 +464,24 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
           && currentField.selectionEnd === selectionEnd
         ) {
           insertLink(capturedDraft, start, end, link);
-          setPasteState(null);
+          publishPasteSnapshot(entry, null);
         } else {
-          const pending = { kind: "pending" as const, link, sessionId: editSessionId };
-          pendingInsertion.current = pending;
-          setPasteState(pending);
+          publishPasteSnapshot(entry, { kind: "pending", link });
         }
       } catch (failure) {
-        if (!mountedRef.current || latestSessionIdRef.current !== editSessionId) return;
-        setPasteState({
+        if (pasteEntries.get(editSessionId) !== entry || entry.subscribers === 0) {
+          if (pasteEntries.get(editSessionId) === entry) pasteEntries.delete(editSessionId);
+          return;
+        }
+        publishPasteSnapshot(entry, {
           kind: "error",
           message: "The image could not be pasted: " + messageOf(failure, "Failed to upload the image"),
         });
       } finally {
-        uploadInFlight.current = false;
+        entry.inFlight = false;
+        if (pasteEntries.get(editSessionId) === entry && entry.subscribers === 0) {
+          pasteEntries.delete(editSessionId);
+        }
       }
     })();
   };
@@ -460,7 +579,10 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
               icon={<FiArrowLeft aria-hidden="true" />}
               disabled={disabled}
               onClick={() => {
-                if (!isDirty || confirm("Discard your unsaved changes to this note?")) onClose();
+                if (!isDirty || confirm("Discard your unsaved changes to this note?")) {
+                  clearPasteSession(session.id);
+                  onClose();
+                }
               }}
             >
               Back to note
@@ -501,13 +623,13 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
           </div>
         )}
 
-        {pasteState?.kind === "uploading" && (
+        {pasteSnapshot.state?.kind === "uploading" && (
           <div className={styles.pasteCard} role="status">
             Uploading pasted image…
           </div>
         )}
 
-        {pasteState?.kind === "pending" && (
+        {pasteSnapshot.state?.kind === "pending" && (
           <div className={styles.pasteCard} role="status">
             <p>The image was uploaded, but the draft or cursor changed. Insert it at the current cursor?</p>
             <div className={styles.pasteActions}>
@@ -516,8 +638,8 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
                 size="sm"
                 variant="ghost"
                 onClick={() => {
-                  pendingInsertion.current = null;
-                  setPasteState(null);
+                  const entry = pasteEntries.get(session.id);
+                  if (entry) publishPasteSnapshot(entry, null);
                 }}
               >
                 Dismiss
@@ -526,12 +648,30 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
           </div>
         )}
 
-        {pasteState?.kind === "error" && (
+        {pasteSnapshot.state?.kind === "error" && (
           <div role="alert" className={styles.problemCard}>
             <div className={styles.problemHeader}>
               <FiAlertTriangle className={styles.problemIcon} aria-hidden="true" />
-              <p>{pasteState.message}</p>
+              <p>{pasteSnapshot.state.message}</p>
             </div>
+            <div className={styles.problemActions}>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  const entry = pasteEntries.get(session.id);
+                  if (entry) publishPasteSnapshot(entry, null);
+                }}
+              >
+                Dismiss
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {pasteSnapshot.notice && (
+          <div className={styles.pasteCard} role="status">
+            {pasteSnapshot.notice}
           </div>
         )}
 

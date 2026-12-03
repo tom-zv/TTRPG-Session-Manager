@@ -1,6 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { userEvent, type UserEvent } from "@testing-library/user-event";
 import { http } from "msw";
+import { useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { NoteDTO, NoteTreeDTO } from "shared/DTO/notes/types.js";
 import { installLayoutApis } from "src/test/fakes/matchMedia.js";
@@ -10,8 +11,10 @@ import { renderWithProviders, testUser } from "src/test/render.js";
 import { currentUrl, go, RouterProbe } from "src/test/routerProbe.js";
 import { NotesApi } from "../../api/notesApi.js";
 import { NOTE_KEYS } from "../../api/query/keys.js";
+import { startNoteEdit } from "../../services/noteTabSession.js";
 import { Notes } from "../Notes.js";
 import { NoteView } from "../NoteView.js";
+import { NoteEditor } from "./NoteEditor.js";
 
 const path = "Session.md";
 const other = "Other.md";
@@ -65,6 +68,19 @@ async function openEditor(user: UserEvent, notePath = path) {
   await waitFor(() => expect(edit).toBeEnabled());
   await user.click(edit);
   return { ...view, text: screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Note text" }) };
+}
+
+function RemountingEditor({ note, mountKey }: { note: NoteDTO; mountKey: number }) {
+  const [session, setSession] = useState(() => startNoteEdit(note));
+  return (
+    <NoteEditor
+      key={mountKey}
+      note={note}
+      session={session}
+      updateSession={setSession}
+      onClose={() => undefined}
+    />
+  );
 }
 
 const button = (name: string) => screen.getByRole("button", { name });
@@ -604,6 +620,44 @@ test("A delayed paste never overwrites typing; Insert at cursor inserts the imag
   await waitFor(() => expect(uploads).toBe(1));
 });
 
+test("A pane move remount preserves upload state and offers one clean insertion for the same edit session", async () => {
+  const note: NoteDTO = { path, content: "Move this draft.", hash: "hash-1" };
+  const response = deferred();
+  let uploads = 0;
+  server.use(http.post("/api/notes/asset", async () => {
+    uploads += 1;
+    await response.promise;
+    return json({ path: "pasted image (1).png" }, 201);
+  }));
+  const view = renderWithProviders(<RemountingEditor note={note} mountKey={1} />, {
+    route: "/notes",
+    user: testUser(),
+  });
+  const firstEditor = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Note text" });
+  select(firstEditor, 5);
+  paste(firstEditor, image());
+  expect(await screen.findByText("Uploading pasted image…")).toBeVisible();
+
+  view.rerender(<RemountingEditor note={note} mountKey={2} />);
+  const remountedEditor = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Note text" });
+  expect(remountedEditor).not.toBe(firstEditor);
+  expect(screen.getByText("Uploading pasted image…")).toBeVisible();
+
+  await act(async () => response.resolve());
+  const insert = await screen.findByRole("button", { name: "Insert at cursor" });
+  expect(remountedEditor).toHaveValue("Move this draft.");
+  paste(remountedEditor, image());
+  expect(await screen.findByText(/An uploaded image is waiting to be inserted/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Insert at cursor" })).toBeVisible();
+
+  fireEvent.click(insert);
+  fireEvent.click(insert);
+  expect(remountedEditor).toHaveValue("Move " + insertedLink + "this draft.");
+  expect(remountedEditor.value.match(/!\[\]\(/g)).toHaveLength(1);
+  expect(screen.queryByRole("button", { name: "Insert at cursor" })).not.toBeInTheDocument();
+  expect(uploads).toBe(1);
+});
+
 test("A delayed paste with a moved selection offers current-caret insertion instead of using stale offsets", async () => {
   const user = userEvent.setup();
   vault("Alpha beta gamma.");
@@ -624,6 +678,36 @@ test("A delayed paste with a moved selection offers current-caret insertion inst
   select(text, text.value.length);
   await user.click(button("Insert at cursor"));
   expect(text).toHaveValue("Alpha beta gamma." + insertedLink);
+});
+
+test("A refreshed same-length draft with an unchanged caret offers insertion without reverting its text", async () => {
+  const user = userEvent.setup();
+  vault("Before after.");
+  const response = deferred();
+  server.use(http.post("/api/notes/asset", async () => {
+    await response.promise;
+    return json({ path: "pasted image (1).png" }, 201);
+  }));
+  const { text, queryClient } = await openEditor(user);
+  select(text, 7, 12);
+  paste(text, image());
+  expect(await screen.findByText("Uploading pasted image…")).toBeVisible();
+
+  act(() => {
+    queryClient.setQueryData(NOTE_KEYS.note(path), {
+      path,
+      content: "Newest after.",
+      hash: "hash-newer",
+    } satisfies NoteDTO);
+  });
+  await waitFor(() => expect(text).toHaveValue("Newest after."));
+  // jsdom resets a controlled textarea's range on value changes; restore it without a selection event.
+  text.setSelectionRange(7, 12);
+  expect([text.selectionStart, text.selectionEnd]).toEqual([7, 12]);
+
+  await act(async () => response.resolve());
+  expect(await screen.findByRole("button", { name: "Insert at cursor" })).toBeVisible();
+  expect(text).toHaveValue("Newest after.");
 });
 
 test("A hidden editor offers manual insertion after a delayed paste rather than inserting in a switched pane", async () => {
@@ -703,8 +787,11 @@ test.each([400, 404, 413, 415, 500, 503])(
     const { text } = await openEditor(user);
     paste(text, image());
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(`Upload rejected ${status}`);
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(`Upload rejected ${status}`);
     expect(text).toHaveValue(content.slice(1).replace(/\r\n?/g, "\n"));
+    await user.click(within(alert).getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   },
 );
 
@@ -768,6 +855,7 @@ test("Duplicate events and rapid repeat triggers cause one upload and one insert
   paste(text, image());
 
   await waitFor(() => expect(uploads).toBe(1));
+  expect(await screen.findByText(/image paste is already uploading/i)).toBeVisible();
   await act(async () => response.resolve());
   await waitFor(() => expect(text.value.match(/!\[\]\(/g)).toHaveLength(1));
   expect(uploads).toBe(1);
