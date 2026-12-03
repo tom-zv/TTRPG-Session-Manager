@@ -1,3 +1,4 @@
+import type { CombatEventSource } from "shared/DTO/combatStats.js";
 import { DnD5eEntityState } from "../entity.js";
 import { DnD5eEncounterState } from "../encounter.js";
 import type { EncounterSettingsPatch } from "../settings.js";
@@ -22,11 +23,11 @@ export type DnD5eEncounterEvent =
   | GlobalEventBase<'endCombat', Record<string, never>>
   | GlobalEventBase<'nextTurn', Record<string, never>>
   | GlobalEventBase<'resetEncounter', Record<string, never>>
-  | TargetedEventBase<'damage', { sourceId: number; amount: number }>
-  | TargetedEventBase<'heal', { sourceId: number; amount: number }>
+  | TargetedEventBase<'damage', { source?: CombatEventSource; sourceId?: number; amount: number }>
+  | TargetedEventBase<'heal', { source?: CombatEventSource; sourceId?: number; amount: number }>
   | TargetedEventBase<'setHp', { hp: number }>
   | TargetedEventBase<'setCurrentHp', { hp: number }>
-  | TargetedEventBase<'setTempHp', { sourceId: number; tempHp: number }>
+  | TargetedEventBase<'setTempHp', { source?: CombatEventSource; sourceId?: number; tempHp: number }>
   | TargetedEventBase<'setInitiative', { initiative: number }>;
 
 export type EntityEvent = Extract<DnD5eEncounterEvent, { values: { targetId: number } }>;
