@@ -1,13 +1,29 @@
 import { STATUS_CODES } from "node:http";
 import type { NextFunction, Request, Response } from "express";
+import { validateNotePath } from "shared/domain/notes/vaultPath.js";
 import { HttpError, ValidationError } from "src/api/HttpErrors.js";
 import notesService from "./notesService.js";
+import { isPastedImageType } from "./vaultStore.js";
 
 /** The `path` query value as a single string; a missing, repeated or nested value is a 400. */
 function readPathQuery(req: Request): string {
   const value: unknown = req.query.path;
   if (typeof value !== "string") throw new ValidationError("path is required");
   return value;
+}
+
+/** A note path from the `note` query value; it must be a single valid note path (400 otherwise). */
+function readNoteQuery(req: Request): string {
+  const value: unknown = req.query.note;
+  if (typeof value !== "string") throw new ValidationError("note is required");
+  const problem = validateNotePath(value);
+  if (problem) throw new ValidationError(problem);
+  return value;
+}
+
+/** The request's media type without parameters, lower-cased; "" when there is no Content-Type. */
+function mediaTypeOf(req: Request): string {
+  return (req.header("Content-Type") ?? "").split(";")[0].trim().toLowerCase();
 }
 
 /** The content hash from `If-Match: "<hash>"` (quotes optional); a save without it is a 428. */
@@ -82,4 +98,41 @@ async function putNote(req: Request, res: Response, next: NextFunction) {
   }
 }
 
-export default { getTree, getNote, getAsset, putNote };
+async function createNote(req: Request, res: Response, next: NextFunction) {
+  try {
+    const body: unknown = req.body;
+    // Not trimmed: the path names a file exactly.
+    const notePath: unknown = typeof body === "object" && body !== null && "path" in body ? body.path : undefined;
+    const problem = validateNotePath(notePath);
+    if (problem || typeof notePath !== "string") throw new ValidationError(problem ?? "path is required");
+    res.status(201).json(await notesService.createNote(notePath));
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function createAsset(req: Request, res: Response, next: NextFunction) {
+  try {
+    const notePath = readNoteQuery(req);
+    // The body parser only reads the supported types, so the type decides before the body does.
+    const mediaType = mediaTypeOf(req);
+    if (!isPastedImageType(mediaType)) throw new HttpError(415, "Paste a PNG or JPEG image");
+    const body: unknown = req.body;
+    if (!Buffer.isBuffer(body)) throw new ValidationError("Send the image bytes");
+    res.status(201).json(await notesService.createAsset(notePath, mediaType, body));
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function search(req: Request, res: Response, next: NextFunction) {
+  try {
+    const query: unknown = req.query.q;
+    if (typeof query !== "string") throw new ValidationError("q is required");
+    res.status(200).json(await notesService.search(query));
+  } catch (err) {
+    next(err);
+  }
+}
+
+export default { getTree, getNote, getAsset, putNote, createNote, createAsset, search };

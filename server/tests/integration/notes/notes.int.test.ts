@@ -45,6 +45,7 @@ test("a GM gets the tree with the vault's notes and images and without dot folde
 
   expect(response.body).toEqual({
     configured: true,
+    vaultId: expect.stringMatching(/^[a-f0-9]{64}$/),
     notes: [{ path: "Campaign/Session 1.md" }, { path: "Index.md" }],
     assets: ["maps/town.png"],
     truncated: false,
@@ -114,7 +115,7 @@ test("with no vault configured the tree says so and a note request fails with 50
   const gm = await createGm();
 
   const tree = await asToken(agent.get("/api/notes/tree"), gm.token).expect(200);
-  expect(tree.body).toEqual({ configured: false, notes: [], assets: [], truncated: false });
+  expect(tree.body).toEqual({ configured: false, vaultId: null, notes: [], assets: [], truncated: false });
 
   const note = await asToken(agent.get("/api/notes/note"), gm.token)
     .query({ path: "Index.md" })
@@ -259,3 +260,185 @@ test("a save over 1 MB is refused with 413 and the note is unchanged", async () 
 
   await expect(readIndex()).resolves.toBe("# Index\n");
 });
+
+// A complete 1x1 PNG and the opening bytes of a JPEG (SOI and an APP0 marker).
+const TINY_PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+  "base64",
+);
+const TINY_JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0xff, 0xd9]);
+
+const vaultEntries = async () => (await fs.readdir(vault, { recursive: true })).sort();
+
+test("the vault id stays the same across app instances and differs for another vault", async () => {
+  const gm = await createGm();
+  const first = await asToken(createHttpAgent().get("/api/notes/tree"), gm.token).expect(200);
+  const restarted = await asToken(createHttpAgent().get("/api/notes/tree"), gm.token).expect(200);
+  expect(restarted.body.vaultId).toBe(first.body.vaultId);
+  expect(JSON.stringify(first.body)).not.toContain(path.basename(vault));
+
+  const other = await fs.mkdtemp(path.join(os.tmpdir(), "vault-other-"));
+  try {
+    process.env.NOTES_VAULT_DIR = other;
+    const otherTree = await asToken(createHttpAgent().get("/api/notes/tree"), gm.token).expect(200);
+    expect(otherTree.body.vaultId).toMatch(/^[a-f0-9]{64}$/);
+    expect(otherTree.body.vaultId).not.toBe(first.body.vaultId);
+  } finally {
+    await fs.rm(other, { recursive: true, force: true });
+  }
+});
+
+test("a GM creates an empty note in an existing folder and reads it back", async () => {
+  const agent = createHttpAgent();
+  const gm = await createGm();
+
+  const created = await asToken(agent.post("/api/notes/note"), gm.token)
+    .send({ path: "Campaign/Finals.md" })
+    .expect(201);
+  expect(created.body).toEqual({ path: "Campaign/Finals.md", content: "", hash: hashOf("") });
+
+  const read = await asToken(agent.get("/api/notes/note"), gm.token)
+    .query({ path: "Campaign/Finals.md" })
+    .expect(200);
+  expect(read.body).toEqual(created.body);
+
+  // The path is used exactly as sent: a leading space names a different file.
+  const spaced = await asToken(agent.post("/api/notes/note"), gm.token).send({ path: " Index.md" }).expect(201);
+  expect(spaced.body.path).toBe(" Index.md");
+  await expect(readIndex()).resolves.toBe("# Index\n");
+});
+
+test("creating an existing note is a 409, a missing folder a 404, a bad path a 400, and nothing changes", async () => {
+  const agent = createHttpAgent();
+  const gm = await createGm();
+  const before = await vaultEntries();
+
+  const existing = await asToken(agent.post("/api/notes/note"), gm.token).send({ path: "Index.md" }).expect(409);
+  expect(existing.body).toEqual({ message: expect.any(String) });
+  await asToken(agent.post("/api/notes/note"), gm.token).send({ path: "Missing/New.md" }).expect(404);
+  for (const body of [{}, { path: 5 }, { path: "Campaign/../New.md" }, { path: ".obsidian/New.md" }, { path: "New.txt" }]) {
+    await asToken(agent.post("/api/notes/note"), gm.token).send(body).expect(400);
+  }
+
+  await expect(vaultEntries()).resolves.toEqual(before);
+  await expect(readIndex()).resolves.toBe("# Index\n");
+});
+
+test("a GM pastes a PNG and a JPEG beside a note and the PNG is served back byte for byte", async () => {
+  const agent = createHttpAgent();
+  const gm = await createGm();
+
+  const png = await asToken(agent.post("/api/notes/asset"), gm.token)
+    .query({ note: "Campaign/Session 1.md" })
+    .set("Content-Type", "image/png")
+    .send(TINY_PNG)
+    .expect(201);
+  expect(png.body).toEqual({ path: expect.stringMatching(/^Campaign\/pasted-image-[\w-]+\.png$/) });
+
+  const served = await asToken(agent.get("/api/notes/asset"), gm.token)
+    .query({ path: png.body.path })
+    .expect(200)
+    .expect("Content-Type", "image/png");
+  expect(Buffer.compare(served.body as Buffer, TINY_PNG)).toBe(0);
+
+  const jpeg = await asToken(agent.post("/api/notes/asset"), gm.token)
+    .query({ note: "Index.md" })
+    .set("Content-Type", "image/jpeg; charset=binary")
+    .send(TINY_JPEG)
+    .expect(201);
+  expect(jpeg.body).toEqual({ path: expect.stringMatching(/^pasted-image-[\w-]+\.jpg$/) });
+
+  const tree = await asToken(agent.get("/api/notes/tree"), gm.token).expect(200);
+  expect(tree.body.assets).toEqual(expect.arrayContaining([png.body.path, jpeg.body.path]));
+});
+
+test("a paste with an unsupported type is a 415, bad bytes a 400, over 8 MiB a 413, and leaves no file", async () => {
+  const agent = createHttpAgent();
+  const gm = await createGm();
+  const before = await vaultEntries();
+  const post = () => asToken(agent.post("/api/notes/asset"), gm.token).query({ note: "Index.md" });
+
+  for (const type of ["image/gif", "image/svg+xml", "text/plain", "application/octet-stream"]) {
+    const response = await post().set("Content-Type", type).send(TINY_PNG).expect(415);
+    expect(response.body).toEqual({ message: expect.any(String) });
+  }
+  await post().set("Content-Type", "image/gif").send(Buffer.alloc(9 * 1024 * 1024)).expect(415);
+  await post().set("Content-Type", "image/jpeg").send(TINY_PNG).expect(400);
+  await post().set("Content-Type", "image/png").send(TINY_JPEG).expect(400);
+  await post().set("Content-Type", "image/png").send(Buffer.alloc(0)).expect(400);
+  const tooLarge = await post()
+    .set("Content-Type", "image/png")
+    .send(Buffer.concat([TINY_PNG, Buffer.alloc(8 * 1024 * 1024)]))
+    .expect(413);
+  expect(tooLarge.body).toEqual({ message: expect.any(String) });
+
+  await asToken(agent.post("/api/notes/asset"), gm.token)
+    .query({ note: "Missing.md" })
+    .set("Content-Type", "image/png")
+    .send(TINY_PNG)
+    .expect(404);
+  for (const note of [".obsidian/workspace.md", "maps/town.png", ["Index.md", "Index.md"]]) {
+    await asToken(agent.post("/api/notes/asset"), gm.token)
+      .query({ note })
+      .set("Content-Type", "image/png")
+      .send(TINY_PNG)
+      .expect(400);
+  }
+
+  await expect(vaultEntries()).resolves.toEqual(before);
+});
+
+test("a GM searches titles and text; hidden copies are not searched and oversized notes are counted as skipped", async () => {
+  const agent = createHttpAgent();
+  const gm = await createGm();
+  await writeVaultFile("Campaign/Session 1.md", "# Session 1\r\nThe referee calls a halt.\r\n");
+  await writeVaultFile("Referee.md", "# Rules\n");
+  await writeVaultFile(".obsidian/referee copy.md", "The referee calls a halt.\n");
+  await writeVaultFile("Huge.md", Buffer.concat([Buffer.from("referee\n"), Buffer.alloc(1024 * 1024, 0x61)]));
+
+  const response = await asToken(agent.get("/api/notes/search"), gm.token).query({ q: " REFEREE " }).expect(200);
+
+  expect(response.body).toEqual({
+    hits: [
+      { path: "Referee.md", line: 1, excerpt: "# Rules" },
+      { path: "Campaign/Session 1.md", line: 2, excerpt: "The referee calls a halt." },
+    ],
+    truncated: false,
+    skipped: 1,
+  });
+});
+
+test("a search with a short, long or repeated query is a 400, and without a vault a 503", async () => {
+  const agent = createHttpAgent();
+  const gm = await createGm();
+
+  for (const q of ["", " a ", "x".repeat(201), ["Index", "Session"], undefined]) {
+    const response = await asToken(agent.get("/api/notes/search"), gm.token).query({ q }).expect(400);
+    expect(response.body).toEqual({ message: expect.any(String) });
+  }
+
+  delete process.env.NOTES_VAULT_DIR;
+  const unavailable = await asToken(agent.get("/api/notes/search"), gm.token).query({ q: "Index" }).expect(503);
+  expect(unavailable.body).toEqual({ message: expect.any(String) });
+});
+
+test("players get 403 and anonymous callers 401 on create, paste and search, and nothing is written", async () => {
+  const agent = createHttpAgent();
+  const player = await createPlayer();
+  const before = await vaultEntries();
+  const requests = [
+    () => agent.post("/api/notes/note").send({ path: "Campaign/Player.md" }),
+    () => agent.post("/api/notes/asset").query({ note: "Index.md" }).set("Content-Type", "image/png").send(TINY_PNG),
+    () => agent.get("/api/notes/search").query({ q: "Index" }),
+  ];
+
+  for (const request of requests) {
+    const denied = await asToken(request(), player.token).expect(403);
+    expect(denied.body).toEqual({ message: expect.any(String) });
+    const anonymous = await request().expect(401);
+    expect(anonymous.body).toEqual({ message: expect.any(String) });
+  }
+
+  await expect(vaultEntries()).resolves.toEqual(before);
+});
+
