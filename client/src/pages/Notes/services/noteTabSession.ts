@@ -201,4 +201,3 @@ export function withDraft(session: NoteEditSession, draft: DraftState): NoteEdit
 
 /** True when the recovery store holds this dirty draft's latest revision. */
 export const hasCurrentCheckpoint = (edit: NoteEditSession) => edit.checkpoint.stored === edit.revision;
-
