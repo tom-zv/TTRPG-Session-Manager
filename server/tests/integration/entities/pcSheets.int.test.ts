@@ -497,6 +497,39 @@ describe('acquired catalog and spell links follow the viewer\'s campaign scope',
     await saveBuild(gm.token, { expectedRevision: 2, build: gmView.build }).expect(200);
     expect(await storedBuild(id)).toEqual(full);
   });
+
+  test('only the unchanged redacted selection keeps its stored link; a changed one without a link is refused and nothing is written', async () => {
+    const { gm, owner, id, read, saveBuild } = await setup();
+    const tough = await catalogOption('feat', 'Tough', { text: 'Hit point maximum increases.' });
+    const origin = await catalogOption('feat', 'Magic Origin', {
+      choices: [{ key: 'bonus', label: 'Bonus feat', kind: 'feat', count: 1, filter: { families: [] } }],
+    });
+    const base = (await read()).build;
+    await saveBuild(owner.token, {
+      expectedRevision: 0,
+      build: { ...base, features: [grant('origin-1', origin, [{ key: 'bonus', selections: [{ key: 'new', label: 'x', catalogId: tough }] }])] },
+    }).expect(200);
+    const full = await storedBuild(id);
+    await dnd5ePool.execute('UPDATE dnd5e.pc_catalog_options SET is_hidden = 1 WHERE id = ?', [tough]);
+
+    const changedLabel = (sheet: PcSheet): PcBuild => ({
+      ...sheet.build,
+      features: [{ ...sheet.build.features[0], choices: [{ key: 'bonus', selections: [{ key: 'pick-1', label: 'Tougher', paragraphs: ['Hit point maximum increases.'] }] }] }],
+    });
+    // The player's view has no link; the GM's keeps the hidden link. Either way, a changed pick
+    // without a link is a new pick that names no option.
+    const player = await read();
+    expect(player.build.features[0].choices[0].selections).toEqual([{ key: 'pick-1', label: 'Tough', paragraphs: ['Hit point maximum increases.'] }]);
+    for (const [token, sheet] of [[owner.token, player], [gm.token, await read(gm.token)]] as const) {
+      const refused = await saveBuild(token, { expectedRevision: 1, build: changedLabel(sheet) }).expect(400);
+      expect(refused.body.details).toEqual([expect.objectContaining({ path: 'build.features.0.choices.0.selections.0.catalogId' })]);
+      expect(await storedBuild(id)).toEqual(full);
+      expect((await read()).revisions.build).toBe(1);
+    }
+
+    await saveBuild(owner.token, { expectedRevision: 1, build: player.build }).expect(200);
+    expect(await storedBuild(id)).toEqual(full);
+  });
 });
 
 describe('legacy template writes and the build revision', () => {
@@ -617,6 +650,19 @@ describe('catalog choices are typed and validated on the server', () => {
       { key: 'note', selections: [{ key: 'patron', label: 'The Lantern Saint' }] },
     ]);
     expect(campaign.id).toBeGreaterThan(0);
+
+    // A changed pick under the held key, without a spell, is not the stored Holy Spark.
+    const held = await storedBuild(id);
+    const replaced = await saveBuild(owner.token, {
+      expectedRevision: 1,
+      build: { ...saved.build, features: [{ ...saved.build.features[0], choices: [
+        { key: 'cantrip', selections: [{ key: 'pick-1', label: 'Invented replacement' }] },
+        saved.build.features[0].choices[1],
+      ] }] },
+    }).expect(400);
+    expect(replaced.body.details).toEqual([expect.objectContaining({ path: 'build.features.0.choices.0.selections.0.spellId' })]);
+    expect(await storedBuild(id)).toEqual(held);
+    expect((await read()).revisions.build).toBe(1);
   });
 
   test('a weighted ability choice stores its distribution and weights, refuses illegal allocations and keeps answers through a reimport', async () => {

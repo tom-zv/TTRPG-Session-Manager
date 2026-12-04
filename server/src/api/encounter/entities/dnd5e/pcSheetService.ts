@@ -399,7 +399,12 @@ class BuildResolver {
       && sameOriginText(origin, previous) ? previous : origin;
   }
 
-  /** Stored linked selections the request repeats under their key without a link (redacted). */
+  /**
+   * A stored linked selection, only where the request repeats exactly the redacted form this viewer
+   * reads (same key, label, paragraphs and weight; the out-of-scope link removed). Any other
+   * selection is a new or changed pick and is validated as one: a changed label without a link is
+   * refused, never replaced by the stored pick.
+   */
   private restoreChoices(choices: PcFeatureChoice[], previous: PcFeatureChoice[] | undefined): PcFeatureChoice[] {
     return choices.map(choice => {
       const stored = previous?.find(entry => entry.key === choice.key);
@@ -408,7 +413,8 @@ class BuildResolver {
         ...choice,
         selections: choice.selections.map(selection => linked(selection)
           ? selection
-          : stored.selections.find(entry => entry.key === selection.key && linked(entry)) ?? selection),
+          : stored.selections.find(entry => entry.key === selection.key && linked(entry)
+            && samePcJson(redactSelection(entry, this.scope), selection)) ?? selection),
       };
     });
   }
