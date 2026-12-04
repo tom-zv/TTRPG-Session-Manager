@@ -47,7 +47,7 @@ import { PARTY_CHARACTER_WHERE, HAS_INVENTORY_SQL, isPartyCharacter } from "./dn
 // GMs write any eligible inventory. A player writes only their characters in the campaign's party,
 // and may link only items they can see there. A player's read leaves out links they cannot see, so
 // their save keeps those: a row that names its stored rowId keeps its unseen link, and an unlinked
-// row without an ID named like a stored row with such a link gets it back.
+// row without an ID named like a stored row with such a link gets it back (before any other match).
 
 
 type CatalogLink = { id: number; name: string; source: string; concrete: boolean; hidden: boolean; deleted: boolean; inScope: boolean };
@@ -121,8 +121,11 @@ function visibleKey(row: DnD5eInventoryItem, hiddenLink: boolean): string {
 type Reconciled =
   | { status: "ok"; items: DnD5eIdentifiedInventoryItem[] }
   | { status: "invalidRowId"; row: number; reason: "foreign" | "duplicate" }
-  /** A row carrying copy state would be dropped, relinked, restacked or cannot be identified. */
-  | { status: "copyConflict" };
+  /**
+   * A row carrying copy state would be dropped, relinked, restacked or cannot be identified, or
+   * several ID-less rows show what a coin-transfer row showed and the write cannot say which is it.
+   */
+  | { status: "trackedConflict" };
 
 /**
  * Matches a whole-list write to the locked stored rows, giving each incoming row its identity and the
@@ -131,10 +134,14 @@ type Reconciled =
  * 2. A stored row with copy state or a coin-transfer marker, not named by ID, continues the one
  *    ID-less incoming row that shows exactly the same visible fields, when neither side has another
  *    row with those fields. A copy that is not continued this way, or is continued with another link
- *    or a quantity other than one, is a conflict; a coin row that is not just loses its marker.
- * 3. Remaining ID-less rows keep the ID of an unchanged plain row, then (players) of a stored row of
- *    the same name whose link their read left out, then of any plain row of the same name. These
- *    matches never carry metadata.
+ *    or a quantity other than one, is a conflict. So is a coin row that some ID-less row still shows
+ *    unchanged but not uniquely (unchanged twins, or one twin edited): the write cannot say which row
+ *    keeps the marker. A coin row that no incoming row shows unchanged was edited or removed by an
+ *    editor without IDs, and is not continued: its marker goes.
+ * 3. Remaining ID-less rows (players first, as before row IDs): an unlinked row takes back the link
+ *    of a stored row of the same name whose link their read left out, preferring one it shows
+ *    unchanged, then in list order. Then rows keep the ID of an unchanged plain row, then of any
+ *    plain row of the same name. These matches never carry metadata.
  * 4. Anything else is a new row with a new ID.
  * A player's row continuing a stored row whose link they cannot see keeps that link unless it sets one.
  */
@@ -169,8 +176,8 @@ function reconcileRows(
     if (candidates.length === 1 && peers === 1) {
       continues[candidates[0]] = s;
       taken.add(s);
-    } else if (row.copy !== undefined) {
-      return { status: "copyConflict" };
+    } else if (row.copy !== undefined || candidates.length > 0) {
+      return { status: "trackedConflict" };
     }
   }
 
@@ -184,14 +191,19 @@ function reconcileRows(
   for (const [i, row] of incoming.entries()) {
     const s = continues[i];
     if (s === undefined || stored[s].copy === undefined) continue;
-    if (row.quantity !== 1 || effectiveLink(i) !== stored[s].itemId) return { status: "copyConflict" };
+    if (row.quantity !== 1 || effectiveLink(i) !== stored[s].itemId) return { status: "trackedConflict" };
   }
 
   const plain = (s: number) => freeStored(s) && stored[s].copy === undefined && stored[s].coinTransfer === undefined;
+  const hidden = (s: number) => unseenLink(stored[s], storedLinks, writer) !== undefined;
+  const reclaims = (i: number, s: number) => hidden(s) && incoming[i].itemId === undefined && stored[s].name === incoming[i].name;
   const passes: Array<(i: number, s: number) => boolean> = [
+    // Unseen links first, so an unchanged plain row of the same name cannot take the place of a row
+    // whose link the player's read left out (that link would be lost).
+    (i, s) => reclaims(i, s) && storedKey[s] === incomingKey[i],
+    reclaims,
     (i, s) => storedKey[s] === incomingKey[i],
-    (i, s) => incoming[i].itemId === undefined && unseenLink(stored[s], storedLinks, writer) !== undefined && stored[s].name === incoming[i].name,
-    (i, s) => stored[s].name === incoming[i].name && unseenLink(stored[s], storedLinks, writer) === undefined,
+    (i, s) => stored[s].name === incoming[i].name && !hidden(s),
   ];
   for (const matches of passes) {
     for (const i of incoming.keys()) {
@@ -340,22 +352,35 @@ async function writeInventory(connection: PoolConnection, entityId: number, item
 
 /**
  * Each link must name a concrete catalog item that is not deleted (and, for a player, that they can
- * see), except a link the stored list already has (at most as many times as it does), so an editor
- * round trip keeps its history: rows can be edited, moved or detached, but no new row may link it.
+ * see), except a link the stored list already has, so an editor round trip keeps its history: rows
+ * can be edited, moved or detached, but no new row may link it. A row that continues a stored row by
+ * identity (`continued[i]`: the row its ID names, or a split copy's source stack) may keep only that
+ * row's own link. Other rows (an older editor's, or new ones) share the links of the stored rows no
+ * identity continues, each at most as many times as they have it.
  */
 function checkLinks(
-  stored: DnD5eInventoryItem[], items: DnD5eInventoryItem[], links: Map<number, CatalogLink>, writer: InventoryViewer
+  stored: DnD5eIdentifiedInventoryItem[],
+  items: DnD5eInventoryItem[],
+  continued: (DnD5eInventoryItem | undefined)[],
+  links: Map<number, CatalogLink>,
+  writer: InventoryViewer
 ): InvalidLink | null {
+  const named = new Set(continued);
   const historical = new Map<number, number>();
-  for (const id of linkedIds(stored)) historical.set(id, (historical.get(id) ?? 0) + 1);
+  for (const id of linkedIds(stored.filter(row => !named.has(row)))) historical.set(id, (historical.get(id) ?? 0) + 1);
   for (const [index, item] of items.entries()) {
     if (item.itemId === undefined) continue;
     const link = links.get(item.itemId);
     if (!link) return { status: "invalidLink", row: index + 1, reason: "unavailable" };
     if (link.deleted || (!writer.isGm && !playerSees(link))) {
-      const remaining = historical.get(item.itemId) ?? 0;
-      if (remaining === 0) return { status: "invalidLink", row: index + 1, reason: "unavailable" };
-      historical.set(item.itemId, remaining - 1);
+      const own = continued[index];
+      if (own !== undefined) {
+        if (own.itemId !== item.itemId) return { status: "invalidLink", row: index + 1, reason: "unavailable" };
+      } else {
+        const remaining = historical.get(item.itemId) ?? 0;
+        if (remaining === 0) return { status: "invalidLink", row: index + 1, reason: "unavailable" };
+        historical.set(item.itemId, remaining - 1);
+      }
     }
     if (!link.concrete) return { status: "invalidLink", row: index + 1, reason: "notConcrete" };
   }
@@ -368,31 +393,76 @@ export type StoreLockedInventoryResult =
   | InvalidLink;
 
 /**
+ * One physical copy split out of a locked stack: `rowId` is the copy's new ID (from
+ * newInventoryRowId, e.g. the ID a sheet command planned the split with), `sourceRowId` the stack's.
+ */
+export type InventorySplit = { sourceRowId: DnD5eInventoryRowId; rowId: DnD5eInventoryRowId };
+
+/**
+ * Checks a server-built list's row IDs and declared splits against the locked list and returns, per
+ * row, the locked row it continues by identity: the row its ID names, or a split copy's source stack
+ * (undefined for a row without an ID, which is new). An ID must be a locked row's or a declared split
+ * copy's, once. Each split copy must be a quantity-one row with a new `r-` ID and its source's link;
+ * the source stack must stay in the list, and its quantity plus its copies must equal its locked
+ * quantity. Throws an Error otherwise (a programming error in the command).
+ */
+function continuedRows(
+  locked: DnD5eIdentifiedInventoryItem[], items: DnD5eStoredInventoryItem[], splits: InventorySplit[]
+): (DnD5eIdentifiedInventoryItem | undefined)[] {
+  const lockedById = new Map(locked.map(row => [row.rowId, row]));
+  const sources = new Map(splits.map(split => [split.rowId, split.sourceRowId]));
+  if (sources.size !== splits.length) throw new Error("A split copy is declared more than once");
+  const used = new Set<string>();
+  const copiesOf = new Map<DnD5eInventoryRowId, number>();
+  const continued = items.map((row, index) => {
+    if (row.rowId === undefined) return undefined;
+    if (used.has(row.rowId)) throw new Error(`Item ${index + 1}: rowId appears more than once`);
+    used.add(row.rowId);
+    const own = lockedById.get(row.rowId);
+    if (own !== undefined) return own;
+    const sourceRowId = sources.get(row.rowId);
+    const source = sourceRowId === undefined ? undefined : lockedById.get(sourceRowId);
+    if (!source || !row.rowId.startsWith("r-")) throw new Error(`Item ${index + 1}: rowId is not a row of this inventory`);
+    if (row.quantity !== 1 || row.itemId !== source.itemId) {
+      throw new Error(`Item ${index + 1}: a split copy is one item with its stack's link`);
+    }
+    copiesOf.set(source.rowId, (copiesOf.get(source.rowId) ?? 0) + 1);
+    return source;
+  });
+  if ([...sources.keys()].some(rowId => !used.has(rowId))) throw new Error("A declared split copy is missing from the list");
+  for (const [sourceRowId, copies] of copiesOf) {
+    const stack = items.find(row => row.rowId === sourceRowId);
+    if (!stack || stack.quantity + copies !== lockedById.get(sourceRowId)?.quantity) {
+      throw new Error(`Split copies of ${sourceRowId} do not match its stored quantity`);
+    }
+  }
+  return continued;
+}
+
+/**
  * Replaces a locked inventory (from lockInventoryForWrite on the same connection) with `items`, a
  * server-built list such as a sheet command's result: advances inventory_revision and returns the
- * stored rows and their projection for the writer. Rows keep the `rowId` they name, which must be one
- * of the locked rows' IDs and appear once; a row without one is new and gets a fresh ID. Server-owned
- * `copy` and `coinTransfer` are stored as given, after validation. Links follow the replacement rules
- * (no new link to a deleted or, for a player, unseen item). Returns "full" over the row limit and
- * writes nothing on any failure. Throws an Error for a malformed list or an unknown or repeated ID.
+ * stored rows (with every persisted ID) and their projection for the writer. Rows keep the `rowId`
+ * they name, which must be one of the locked rows' IDs or a declared split copy's, and appear once;
+ * a row without one is new and gets a fresh ID. A split copy continues its source stack (see
+ * continuedRows), so it may keep a link the writer could not add now, as the stack does. Server-owned
+ * `copy` and `coinTransfer` are stored as given, after validation. Links follow checkLinks. Returns
+ * "full" over the row limit and writes nothing on any failure. Throws an Error for a malformed list,
+ * an unknown or repeated ID, or a split that does not match the locked stack.
  */
 export async function storeLockedInventory(
   connection: PoolConnection,
   locked: LockedInventory,
   items: DnD5eStoredInventoryItem[],
-  writer: InventoryViewer
+  writer: InventoryViewer,
+  { splits = [] }: { splits?: InventorySplit[] } = {}
 ): Promise<StoreLockedInventoryResult> {
   if (items.length > INVENTORY_LIMITS.items) return { status: "full" };
-  const known = new Set(locked.items.map(row => row.rowId));
-  const used = new Set<string>();
-  const identified = validateStoredInventory(items).map((row, index): DnD5eIdentifiedInventoryItem => {
-    if (row.rowId === undefined) return { ...row, rowId: newInventoryRowId() };
-    if (!known.has(row.rowId) || used.has(row.rowId)) throw new Error(`Item ${index + 1}: rowId is not a row of this inventory`);
-    used.add(row.rowId);
-    return { ...row, rowId: row.rowId };
-  });
+  const validated = validateStoredInventory(items);
+  const continued = continuedRows(locked.items, validated, splits);
+  const identified = validated.map((row): DnD5eIdentifiedInventoryItem => ({ ...row, rowId: row.rowId ?? newInventoryRowId() }));
   const links = await fetchCatalogLinks(connection, linkedIds(identified), true, campaignOf(writer));
-  const invalid = checkLinks(locked.items, identified, links, writer);
+  const invalid = checkLinks(locked.items, identified, continued, links, writer);
   if (invalid) return invalid;
   const revision = await writeInventory(connection, locked.entityId, identified);
   return { status: "saved", items: identified, inventory: { items: toEntries(identified, links, writer), revision } };
@@ -403,8 +473,8 @@ export async function storeLockedInventory(
  * revision matches; otherwise nothing is written and the result carries the stored list as the
  * writer reads it. Rows are matched to stored rows by reconcileRows: a foreign or repeated `rowId`
  * is a 400, and a write that would drop, relink or restack a copy carrying state (or whose ID-less
- * rows cannot identify it) is the same conflict as a stale revision, so the client reloads. Links
- * follow checkLinks. Returns null, writing nothing, for a missing or ineligible entity.
+ * rows cannot identify it or a coin-transfer row) is the same conflict as a stale revision, so the
+ * client reloads. Links follow checkLinks. Returns null, writing nothing, for a missing or ineligible entity.
  */
 export async function replaceInventory(
   entityId: number,
@@ -427,11 +497,13 @@ export async function replaceInventory(
         ? `Item ${reconciled.row}: rowId appears more than once`
         : `Item ${reconciled.row}: rowId is not a row of this inventory`);
     }
-    if (reconciled.status === "copyConflict") return conflict();
+    if (reconciled.status === "trackedConflict") return conflict();
 
     const items = reconciled.items;
+    const storedById = new Map(stored.items.map(row => [row.rowId, row]));
+    const named = replacement.map(row => (row.rowId === undefined ? undefined : storedById.get(row.rowId)));
     const links = await fetchCatalogLinks(connection, linkedIds(items), true, campaignId);
-    const invalid = checkLinks(stored.items, items, links, writer);
+    const invalid = checkLinks(stored.items, items, named, links, writer);
     if (invalid) return invalid;
 
     const revision = await writeInventory(connection, entityId, items);

@@ -11,12 +11,15 @@ import type {
 import type { Item, ItemInput } from 'shared/domain/dnd5e/item.js';
 import { dnd5ePool } from 'src/db.js';
 import encounterService from 'src/api/encounter/encounters/encounterService.js';
+import type { InventoryViewer } from 'src/api/encounter/entities/entityModel.js';
 import {
   lockInventoryForWrite,
+  newInventoryRowId,
   storeLockedInventory,
+  type InventorySplit,
   type StoreLockedInventoryResult,
 } from 'src/api/encounter/entities/dnd5e/dnd5eInventoryModel.js';
-import { createCampaign, createGm } from '../../support/factories.js';
+import { createCampaign, createGm, createPlayer } from '../../support/factories.js';
 import { asToken, createHttpAgent } from '../../support/http.js';
 
 type NewEntity = Omit<DnD5eEntityDetails, 'templateId' | 'createdAt' | EntityProvenanceField>;
@@ -43,7 +46,7 @@ const homebrew = (name: string): ItemInput & { placement: { campaignIds: null; h
   details: { description: `${name} hums.` },
 });
 
-const GM_WRITER = { isGm: true, campaignId: null } as const;
+const GM_WRITER: InventoryViewer = { isGm: true, campaignId: null };
 
 async function setup() {
   const http = createHttpAgent();
@@ -58,13 +61,16 @@ async function setup() {
   const replace = (body: unknown) => asToken(http.put(url), gm.token).send(body as object);
 
   // A sheet command's shape: lock the list, build the next one from the locked rows, store it.
-  const command = async (next: (rows: DnD5eIdentifiedInventoryItem[]) => DnD5eStoredInventoryItem[]): Promise<StoreLockedInventoryResult> => {
+  const command = async (
+    next: (rows: DnD5eIdentifiedInventoryItem[]) => DnD5eStoredInventoryItem[],
+    { writer = GM_WRITER, splits }: { writer?: InventoryViewer; splits?: InventorySplit[] } = {},
+  ): Promise<StoreLockedInventoryResult> => {
     const connection = await dnd5ePool.getConnection();
     try {
       await connection.beginTransaction();
-      const locked = await lockInventoryForWrite(connection, lin.templateId, GM_WRITER);
+      const locked = await lockInventoryForWrite(connection, lin.templateId, writer);
       if (!locked) throw new Error('Lin has no inventory');
-      const result = await storeLockedInventory(connection, locked, next(locked.items), GM_WRITER);
+      const result = await storeLockedInventory(connection, locked, next(locked.items), writer, { splits });
       await connection.commit();
       return result;
     } catch (error) {
@@ -75,7 +81,21 @@ async function setup() {
     }
   };
 
-  return { http, gm, lin, createItem, read, replace, command };
+  // Lin as a player's character in a campaign's party, read and written as that player.
+  const asPlayerCharacter = async () => {
+    const player = await createPlayer();
+    const campaign = await createCampaign(gm.user, { members: [player.user] });
+    await asToken(http.put(`/api/dnd5e/entities/${lin.templateId}/controllers`), gm.token).send({ userIds: [player.user.id] }).expect(200);
+    await asToken(http.put(`/api/campaigns/${campaign.id}/party/${lin.templateId}`), gm.token).expect(200);
+    const writer: InventoryViewer = { isGm: false, party: { userId: player.user.id, campaignId: campaign.id } };
+    const readAsPlayer = async () =>
+      (await asToken(http.get(`${url}?campaignId=${campaign.id}`), player.token).expect(200)).body as DnD5eIdentifiedInventory;
+    return { writer, readAsPlayer };
+  };
+  const hide = (id: number) =>
+    asToken(http.put(`/api/dnd5e/items/${id}/visibility`), gm.token).send({ scope: 'library', hidden: true }).expect(200);
+
+  return { http, gm, lin, createItem, read, replace, command, asPlayerCharacter, hide };
 }
 
 async function sheetRow(entityId: number) {
@@ -167,6 +187,51 @@ describe('the locked inventory seam for sheet commands', () => {
     const full = Array.from({ length: 501 }, (_, index) => ({ name: `Pebble ${index}`, quantity: 1 }));
     expect(await command(() => full)).toEqual({ status: 'full' });
     expect(await read()).toEqual(before);
+  });
+
+  // 03-R3
+  test("a player's split of a stack whose link they cannot see keeps that link on both rows, redacted for them", async () => {
+    const { createItem, hide, read, replace, command, asPlayerCharacter } = await setup();
+    const { writer, readAsPlayer } = await asPlayerCharacter();
+    const lantern = await createItem('Whispering Lantern');
+    const rod = await createItem('Rod of Embers');
+    await replace({ items: [{ name: 'Lamps', quantity: 2, itemId: lantern.id }] }).expect(200);
+    await hide(lantern.id);
+    await hide(rod.id);
+    const before = await read();
+    const [stack] = before.items;
+    const copyId = newInventoryRowId();
+    const splits = [{ sourceRowId: stack.rowId, rowId: copyId }];
+    const copy = (itemId: number) => ({ name: 'Lamps', quantity: 1, itemId, rowId: copyId, copy: { equipped: true as const } });
+
+    // A new row may not link an item the player cannot see, not even the stack's; a split copy must
+    // keep its stack's link, and the stack must give up the copy.
+    expect(await command(rows => [...rows, { name: 'Lamps', quantity: 1, itemId: lantern.id }], { writer })).toEqual(
+      { status: 'invalidLink', row: 2, reason: 'unavailable' },
+    );
+    expect(await command(rows => [...rows, { name: 'Rod', quantity: 1, itemId: rod.id }], { writer })).toEqual(
+      { status: 'invalidLink', row: 2, reason: 'unavailable' },
+    );
+    await expect(command(([row]) => [{ ...row, quantity: 1 }, copy(rod.id)], { writer, splits })).rejects.toThrow(/split copy/);
+    await expect(command(([row]) => [row, copy(lantern.id)], { writer, splits })).rejects.toThrow(/stored quantity/);
+    await expect(command(([row]) => [{ ...row, quantity: 1 }, copy(lantern.id)], { writer })).rejects.toThrow(/rowId/);
+    expect(await read()).toEqual(before);
+
+    const result = await command(([row]) => [{ ...row, quantity: 1 }, copy(lantern.id)], { writer, splits });
+    if (result.status !== 'saved') throw new Error(`split was ${result.status}`);
+    expect(result.items.map(row => row.rowId)).toEqual([stack.rowId, copyId]);
+    expect(JSON.stringify(result.inventory)).not.toMatch(/Whispering|itemId/);
+
+    const after = await read();
+    expect(after.revision).toBe(before.revision + 1);
+    expect(after.items.map(({ rowId, quantity, itemId, copy: state }) => ({ rowId, quantity, itemId, copy: state }))).toEqual([
+      { rowId: stack.rowId, quantity: 1, itemId: lantern.id, copy: undefined },
+      { rowId: copyId, quantity: 1, itemId: lantern.id, copy: { equipped: true } },
+    ]);
+    expect(await readAsPlayer()).toEqual({
+      items: [{ name: 'Lamps', quantity: 1, rowId: stack.rowId }, { name: 'Lamps', quantity: 1, rowId: copyId, copy: { equipped: true } }],
+      revision: after.revision,
+    });
   });
 });
 
@@ -260,5 +325,36 @@ describe('coin transfer eligibility', () => {
       expectedRevision: saved.revision,
     }).expect(200)).body as DnD5eIdentifiedInventory;
     expect(unproven.items.map(row => row.coinTransfer)).toEqual([undefined, undefined]);
+  });
+
+  // 03-R2
+  test('when an editor without row IDs sends rows the marked row could be, the save is a 409 until it names the rows', async () => {
+    const { read, replace, command } = await setup();
+    await replace({ items: [{ name: 'Token', quantity: 4 }, { name: 'Token', quantity: 4 }, { name: 'Rope', quantity: 1 }] }).expect(200);
+    await command(([marked, ...rest]) => [{ ...marked, coinTransfer: { denomination: 'gp' } }, ...rest]);
+    const twins = await read();
+    const [markedRow, twinRow, rope] = twins.items;
+    expect(markedRow.coinTransfer).toEqual({ denomination: 'gp' });
+
+    const idless = (rows: { name: string; quantity: number }[]) => rows.map(({ name, quantity }) => ({ name, quantity }));
+    for (const items of [
+      idless(twins.items),
+      idless([markedRow, { ...twinRow, quantity: 3 }, rope]),
+      idless([{ ...markedRow, quantity: 3 }, twinRow, rope]),
+    ]) {
+      const response = await replace({ items, expectedRevision: twins.revision }).expect(409);
+      expect((response.body as DnD5eInventoryConflict).items).toEqual(twins.items);
+    }
+    expect(await read()).toEqual(twins);
+
+    const saved = (await replace({
+      items: [{ ...twinRow, quantity: 3 }, markedRow, rope],
+      expectedRevision: twins.revision,
+    }).expect(200)).body as DnD5eIdentifiedInventory;
+    expect(saved.items.map(({ rowId, quantity, coinTransfer }) => ({ rowId, quantity, coinTransfer }))).toEqual([
+      { rowId: twinRow.rowId, quantity: 3, coinTransfer: undefined },
+      { rowId: markedRow.rowId, quantity: 4, coinTransfer: { denomination: 'gp' } },
+      { rowId: rope.rowId, quantity: 1, coinTransfer: undefined },
+    ]);
   });
 });

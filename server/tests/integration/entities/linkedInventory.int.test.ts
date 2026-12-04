@@ -2,7 +2,7 @@ import type { PoolConnection, RowDataPacket } from 'mysql2/promise';
 import { describe, expect, test, vi } from 'vitest';
 import type { DnD5eEntityDetails } from 'shared/domain/encounters/dnd5e/entity.js';
 import type { EntityProvenanceField } from 'shared/domain/encounters/dnd5e/entityValidation.js';
-import type { DnD5eIdentifiedInventory, DnD5eInventory, DnD5eInventoryConflict } from 'shared/domain/encounters/dnd5e/inventory.js';
+import { INVENTORY_LIMITS, type DnD5eIdentifiedInventory, type DnD5eInventory, type DnD5eInventoryConflict } from 'shared/domain/encounters/dnd5e/inventory.js';
 import type { Item, ItemInput, ItemListResult } from 'shared/domain/dnd5e/item.js';
 import { dnd5ePool } from '../../../src/db.js';
 import { import5eToolsItems } from '../../../src/services/5etools/5eToolsItemImportService.js';
@@ -232,6 +232,30 @@ describe('hidden and deleted catalog items', () => {
     expect(relink.body).toEqual({ message: 'Item 3: the linked catalog item is not available' });
     expect((await readBody(gm.token)).revision).toBe(3);
   });
+
+  // 03-R4
+  test('a row named by its ID keeps only its own deleted link: handing it to another named row is a 400', async () => {
+    const { gm, createItem, removeItem, readIdentified, replace } = await setup();
+    const lamp = await createItem('Old Lamp');
+    await replace({ items: [{ name: 'Lamp', quantity: 1, itemId: lamp.id }, { name: 'Rope', quantity: 1 }] }).expect(200);
+    await removeItem(lamp.id);
+    const before = await readIdentified(gm.token);
+    const [lampRow, ropeRow] = before.items;
+    expect(lampRow.itemId).toBe(lamp.id);
+
+    const handedOver = await replace({
+      items: [{ ...lampRow, itemId: undefined }, { ...ropeRow, itemId: lamp.id }],
+      expectedRevision: before.revision,
+    }).expect(400);
+    expect(handedOver.body).toEqual({ message: 'Item 2: the linked catalog item is not available' });
+    expect(await readIdentified(gm.token)).toEqual(before);
+
+    // The row itself may still move and then detach.
+    const moved = (await replace({ items: [ropeRow, lampRow], expectedRevision: before.revision }).expect(200)).body as DnD5eIdentifiedInventory;
+    expect(moved.items).toEqual([ropeRow, lampRow]);
+    await replace({ items: [ropeRow, { ...lampRow, itemId: undefined }], expectedRevision: moved.revision }).expect(200);
+    expect((await readIdentified(gm.token)).items).toEqual([ropeRow, { name: 'Lamp', quantity: 1, rowId: lampRow.rowId }]);
+  });
 });
 
 describe('appending a catalog item', () => {
@@ -311,12 +335,15 @@ describe('appending a catalog item', () => {
 
 describe('revision-checked replacement', () => {
   // 06-F002. A client may send any text escaped as \uXXXX, which is the largest encoding of a valid row.
-  const escaped = (body: unknown) => JSON.stringify(body).replace(/[\u0080-\uffff]/g, char => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
+  const escapeChar = (char: string) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`;
+  const escaped = (body: unknown) => JSON.stringify(body).replace(/[\u0080-\uffff]/g, escapeChar)
+    // 03-R5. Row IDs are plain ASCII, but a client may escape them, and their key, all the same.
+    .replace(/"rowId":"([A-Za-z0-9_-]+)"/g, (_, id: string) => `"${'rowId'.replace(/./g, escapeChar)}":"${id.replace(/./g, escapeChar)}"`);
   const sendRaw = (request: ReturnType<ReturnType<typeof createHttpAgent>['put']>, body: string) =>
     request.set('Content-Type', 'application/json').send(body);
 
   test('a full inventory grown through appends round-trips through a revision-checked replacement; a larger body is a 413', async () => {
-    const { http, gm, bram, createItem, readBody, append } = await setup();
+    const { http, gm, bram, createItem, readBody, readIdentified, append } = await setup();
     const lantern = await createItem('Whispering Lantern');
     const url = `/api/dnd5e/entities/${bram.templateId}/inventory`;
     const row = (index: number) => ({ name: `${index}`.padEnd(255, 'é'), quantity: 1, notes: 'é'.repeat(2000) });
@@ -326,16 +353,19 @@ describe('revision-checked replacement', () => {
     await append({ itemId: lantern.id, quantity: 1, notes: 'é'.repeat(2000) }).expect(201);
     await append({ itemId: lantern.id, quantity: 2 }).expect(201);
 
-    const grown = await readBody(gm.token);
+    const grown = await readIdentified(gm.token);
     expect(grown.items).toHaveLength(500);
     expect(grown.revision).toBe(3);
-    // The editor sends every row back, links included, under the revision it read.
-    const writeShaped = grown.items.map(({ item: _item, ...entry }) => entry);
+    // The editor sends every row back at the name and notes limits, links and row IDs included,
+    // under the revision it read. With the IDs, that is more than rows without them could need.
+    const writeShaped = grown.items.map(({ item: _item, ...entry }, index) => ({ ...entry, name: row(index + 1).name, notes: row(index + 1).notes }));
     const body = escaped({ items: writeShaped, expectedRevision: 3 });
-    expect(body.length).toBeGreaterThan(6_000_000);
+    expect(body).not.toContain('"rowId"');
+    expect(body.length).toBeGreaterThan(INVENTORY_LIMITS.items * ((INVENTORY_LIMITS.name + INVENTORY_LIMITS.notes) * 6 + 256) + 1024);
     const saved = (await sendRaw(asToken(http.put(url), gm.token), body).expect(200)).body as DnD5eInventory;
     expect(saved.revision).toBe(4);
     expect(saved.items.slice(-2).map(entry => entry.itemId)).toEqual([lantern.id, lantern.id]);
+    expect(saved.items.map(entry => entry.rowId)).toEqual(grown.items.map(entry => entry.rowId));
 
     const tooLarge = await sendRaw(asToken(http.put(url), gm.token), body + ' '.repeat(1_000_000)).expect(413);
     expect(tooLarge.body).toEqual({ message: 'Inventory request body is too large.' });

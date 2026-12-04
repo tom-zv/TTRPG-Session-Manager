@@ -176,6 +176,31 @@ describe("a player's inventory", () => {
     ]);
   });
 
+  // 03-R1
+  test('an editor without row IDs gives a hidden link back to a same-name row before an unchanged plain row takes it', async () => {
+    const { player, gm, created, createItem, hideItem, readInventory, replaceInventory } = await setup();
+    const thalia = await created(player.token, 'Thalia');
+    const lantern = await createItem('Whispering Lantern');
+    await hideItem(lantern.id);
+    await replaceInventory(gm.token, thalia.templateId, {
+      items: [{ name: 'Lamp', quantity: 1, itemId: lantern.id }, { name: 'Lamp', quantity: 2 }],
+    }).expect(200);
+
+    const seen = await readInventory(player.token, thalia.templateId);
+    expect(withoutIds(seen.items)).toEqual([{ name: 'Lamp', quantity: 1 }, { name: 'Lamp', quantity: 2 }]);
+    const saved = (await replaceInventory(player.token, thalia.templateId, {
+      items: [{ name: 'Lamp', quantity: 2 }],
+      expectedRevision: seen.revision,
+    }).expect(200)).body as DnD5eIdentifiedInventory;
+    expect(JSON.stringify(saved)).not.toMatch(/Whispering|itemId/);
+
+    // As before row IDs: the first unlinked Lamp keeps the first Lamp's hidden link, and its identity.
+    expect((await readInventory(gm.token, thalia.templateId)).items).toEqual([
+      { name: 'Lamp', quantity: 2, itemId: lantern.id, item: { name: 'Whispering Lantern', source: 'HB', hidden: true }, rowId: seen.items[0].rowId },
+    ]);
+    expect((await readInventory(player.token, thalia.templateId)).items).toEqual([{ name: 'Lamp', quantity: 2, rowId: seen.items[0].rowId }]);
+  });
+
   test('a hidden link stays on the row the player names by ID through renames and reorders, and they see only its label', async () => {
     const { player, gm, created, createItem, hideItem, readInventory, replaceInventory } = await setup();
     const thalia = await created(player.token, 'Thalia');
