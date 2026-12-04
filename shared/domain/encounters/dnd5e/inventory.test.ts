@@ -1,5 +1,11 @@
 import { describe, expect, test } from 'vitest';
-import { validateExpectedRevision, validateInventory, validateInventoryAppend } from './inventory.js';
+import {
+  resolveInventoryRowIds,
+  validateExpectedRevision,
+  validateInventory,
+  validateInventoryAppend,
+  validateStoredInventory,
+} from './inventory.js';
 
 describe('inventory rows', () => {
   test('a legacy free-text list validates to the same rows, with no link added', () => {
@@ -30,6 +36,90 @@ describe('inventory rows', () => {
       expect(() => validateInventory([{ name: 'Rope', quantity: 1 }, { name: 'Sword', quantity: 1, itemId }]))
         .toThrow(/^Item 2: itemId/);
     }
+  });
+});
+
+describe('row identity in a write', () => {
+  test('rows may name their row ID; rows that omit it, as older clients do, stay valid', () => {
+    expect(validateInventory([
+      { name: 'Rope', quantity: 1, rowId: 'r-3f2a' },
+      { name: 'Torch', quantity: 2 },
+      { name: 'Key', quantity: 1, rowId: null },
+    ])).toEqual([
+      { name: 'Rope', quantity: 1, rowId: 'r-3f2a' },
+      { name: 'Torch', quantity: 2 },
+      { name: 'Key', quantity: 1 },
+    ]);
+  });
+
+  test('a malformed or repeated row ID rejects the whole list and names the row', () => {
+    for (const rowId of ['', 7, 'has space', 'x'.repeat(65), {}, true]) {
+      expect(() => validateInventory([{ name: 'Rope', quantity: 1 }, { name: 'Torch', quantity: 1, rowId }])).toThrow(/^Item 2: rowId/);
+    }
+    expect(() => validateInventory([{ name: 'Rope', quantity: 1, rowId: 'r-1' }, { name: 'Rope', quantity: 1, rowId: 'r-1' }]))
+      .toThrow(/^Item 2: rowId appears more than once/);
+  });
+
+  test('server-owned copy state and coin markers echoed by a client are dropped from a write', () => {
+    const [row] = validateInventory([{
+      name: 'Wand', quantity: 1, rowId: 'r-9', copy: { attuned: true, charges: { current: 0, max: 7 } },
+      coinTransfer: { denomination: 'gp' }, item: { name: 'Wand of Webs', source: 'XDMG' },
+    }]);
+    expect(row).toEqual({ name: 'Wand', quantity: 1, rowId: 'r-9' });
+  });
+
+  test('a quantity must be a whole number from 1 to the largest safe integer', () => {
+    expect(validateInventory([{ name: 'Arrows', quantity: Number.MAX_SAFE_INTEGER }])[0].quantity).toBe(Number.MAX_SAFE_INTEGER);
+    for (const quantity of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, '2', null, Number.POSITIVE_INFINITY]) {
+      expect(() => validateInventory([{ name: 'Arrows', quantity }])).toThrow(/^Item 1: quantity/);
+    }
+  });
+});
+
+describe('stored rows', () => {
+  test('a stored copy keeps its server-owned state and coin marker; false flags and empty state drop out', () => {
+    expect(validateStoredInventory([
+      { name: 'Wand', quantity: 1, rowId: 'r-1', copy: { equipped: false, attuned: true, charges: { current: 2, max: 7 } } },
+      { name: 'Gold coins', quantity: 40, coinTransfer: { denomination: 'gp' } },
+      { name: 'Shield', quantity: 1, copy: { equipped: false } },
+    ])).toEqual([
+      { name: 'Wand', quantity: 1, rowId: 'r-1', copy: { attuned: true, charges: { current: 2, max: 7 } } },
+      { name: 'Gold coins', quantity: 40, coinTransfer: { denomination: 'gp' } },
+      { name: 'Shield', quantity: 1 },
+    ]);
+  });
+
+  test('copy state belongs to one copy, and charges stay within their bounds', () => {
+    const bad = [
+      { name: 'Wand', quantity: 2, copy: { equipped: true } },
+      { name: 'Wand', quantity: 1, copy: { charges: { current: 8, max: 7 } } },
+      { name: 'Wand', quantity: 1, copy: { charges: { current: -1, max: 7 } } },
+      { name: 'Wand', quantity: 1, copy: { charges: { current: 0, max: 0 } } },
+      { name: 'Wand', quantity: 1, copy: { charges: { current: 1, max: 1000 } } },
+      { name: 'Wand', quantity: 1, copy: { equipped: 'yes' } },
+      { name: 'Coins', quantity: 3, coinTransfer: { denomination: 'copper' } },
+    ];
+    for (const row of bad) expect(() => validateStoredInventory([row])).toThrow(/^Item 1:/);
+  });
+
+  test('rows stored before IDs read with IDs that repeat across reads and differ by entity, revision and position', () => {
+    const legacy = validateStoredInventory([{ name: 'Rope', quantity: 1 }, { name: 'Rope', quantity: 1 }]);
+    const first = resolveInventoryRowIds(12, 3, legacy).map(row => row.rowId);
+    expect(resolveInventoryRowIds(12, 3, legacy).map(row => row.rowId)).toEqual(first);
+    expect(new Set(first).size).toBe(2);
+    expect(resolveInventoryRowIds(13, 3, legacy).map(row => row.rowId)).not.toContain(first[0]);
+    expect(resolveInventoryRowIds(12, 4, legacy).map(row => row.rowId)).not.toContain(first[0]);
+  });
+
+  test('persisted IDs are kept, and a repeated stored ID still yields unique identities', () => {
+    const stored = validateStoredInventory([
+      { name: 'Rope', quantity: 1, rowId: 'r-a' },
+      { name: 'Torch', quantity: 1 },
+      { name: 'Key', quantity: 1, rowId: 'r-a' },
+    ]);
+    const ids = resolveInventoryRowIds(5, 9, stored).map(row => row.rowId);
+    expect(ids[0]).toBe('r-a');
+    expect(new Set(ids).size).toBe(3);
   });
 });
 

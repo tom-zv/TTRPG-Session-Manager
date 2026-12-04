@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import type { DnD5eEntityDetails, DnD5eEntitySummary } from 'shared/domain/encounters/dnd5e/entity.js';
-import type { DnD5eInventory } from 'shared/domain/encounters/dnd5e/inventory.js';
+import type { DnD5eIdentifiedInventory, DnD5eInventory } from 'shared/domain/encounters/dnd5e/inventory.js';
 import type { Item, ItemInput } from 'shared/domain/dnd5e/item.js';
 import type { PlayerCharacterInput } from 'shared/domain/encounters/dnd5e/playerCharacter.js';
 import { createCampaign, createGm, createPlayer } from '../../support/factories.js';
@@ -16,6 +16,9 @@ const input = (name: string, patch: Partial<PlayerCharacterInput> = {}): PlayerC
   imageUrl: null,
   ...patch,
 });
+
+// Row IDs have their own cases below; the other inventory cases compare rows without them.
+const withoutIds = <T extends { rowId?: string }>(rows: T[]) => rows.map(({ rowId: _rowId, ...row }) => row);
 
 const homebrew = (name: string): ItemInput & { placement: { campaignIds: null; hidden: boolean } } => ({
   placement: { campaignIds: null, hidden: false },
@@ -47,7 +50,7 @@ async function setup() {
 
   const inventoryUrl = (id: number) => `/api/dnd5e/entities/${id}/inventory?campaignId=${ashes.id}`;
   const readInventory = async (token: string, id: number) =>
-    (await asToken(http.get(inventoryUrl(id)), token).expect(200)).body as DnD5eInventory;
+    (await asToken(http.get(inventoryUrl(id)), token).expect(200)).body as DnD5eIdentifiedInventory;
   const replaceInventory = (token: string, id: number, body: unknown) =>
     asToken(http.put(inventoryUrl(id)), token).send(body as object);
   const appendInventory = (token: string, id: number, body: unknown) =>
@@ -137,7 +140,7 @@ describe("a player's inventory", () => {
 
     await replaceInventory(player.token, thalia.templateId, { items: [{ name: 'Bedroll', quantity: 1 }], expectedRevision: 0 }).expect(200);
     const appended = (await appendInventory(player.token, thalia.templateId, { itemId: rope.id, quantity: 2 }).expect(201)).body as DnD5eInventory;
-    expect(appended.items).toEqual([
+    expect(withoutIds(appended.items)).toEqual([
       { name: 'Bedroll', quantity: 1 },
       { name: 'Elven Rope', quantity: 2, itemId: rope.id, item: { name: 'Elven Rope', source: 'HB' } },
     ]);
@@ -161,15 +164,43 @@ describe("a player's inventory", () => {
 
     // The player's read has the row without its link; they edit it and add another.
     const seen = await readInventory(player.token, thalia.templateId);
-    expect(seen.items).toEqual([{ name: 'Strange lamp', quantity: 1 }]);
+    expect(withoutIds(seen.items)).toEqual([{ name: 'Strange lamp', quantity: 1 }]);
     const saved = (await replaceInventory(player.token, thalia.templateId, {
       items: [{ name: 'Torch', quantity: 3 }, { name: 'Strange lamp', quantity: 2, notes: 'Warm' }],
       expectedRevision: seen.revision,
     }).expect(200)).body as DnD5eInventory;
     expect(JSON.stringify(saved)).not.toContain('Whispering');
-    expect((await readInventory(gm.token, thalia.templateId)).items).toEqual([
+    expect(withoutIds((await readInventory(gm.token, thalia.templateId)).items)).toEqual([
       { name: 'Torch', quantity: 3 },
       { name: 'Strange lamp', quantity: 2, notes: 'Warm', itemId: lantern.id, item: { name: 'Whispering Lantern', source: 'HB', hidden: true } },
+    ]);
+  });
+
+  test('a hidden link stays on the row the player names by ID through renames and reorders, and they see only its label', async () => {
+    const { player, gm, created, createItem, hideItem, readInventory, replaceInventory } = await setup();
+    const thalia = await created(player.token, 'Thalia');
+    const lantern = await createItem('Whispering Lantern');
+    await hideItem(lantern.id);
+    await replaceInventory(gm.token, thalia.templateId, {
+      items: [{ name: 'Strange lamp', quantity: 1, itemId: lantern.id }, { name: 'Strange lamp', quantity: 1 }],
+    }).expect(200);
+
+    const seen = await readInventory(player.token, thalia.templateId);
+    const [hiddenRow, plainRow] = seen.items;
+    expect(withoutIds(seen.items)).toEqual([{ name: 'Strange lamp', quantity: 1 }, { name: 'Strange lamp', quantity: 1 }]);
+
+    // Renamed and moved: matching by name would give the link to the wrong lamp; the ID does not.
+    const saved = (await replaceInventory(player.token, thalia.templateId, {
+      items: [plainRow, { ...hiddenRow, name: 'Humming lamp', notes: 'Found in the vault' }],
+      expectedRevision: seen.revision,
+    }).expect(200)).body as DnD5eIdentifiedInventory;
+    expect(saved.items).toEqual([plainRow, { ...hiddenRow, name: 'Humming lamp', notes: 'Found in the vault' }]);
+    expect(JSON.stringify(saved)).not.toMatch(/Whispering|itemId/);
+
+    const gmView = await readInventory(gm.token, thalia.templateId);
+    expect(gmView.items.map(({ rowId, name, itemId }) => ({ rowId, name, itemId }))).toEqual([
+      { rowId: plainRow.rowId, name: 'Strange lamp', itemId: undefined },
+      { rowId: hiddenRow.rowId, name: 'Humming lamp', itemId: lantern.id },
     ]);
   });
 });

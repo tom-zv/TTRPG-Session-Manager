@@ -1,12 +1,18 @@
+import { randomUUID } from "node:crypto";
 import type { PoolConnection, RowDataPacket } from "mysql2/promise";
 import { dnd5ePool } from "src/db.js";
+import { ValidationError } from "src/api/HttpErrors.js";
 import {
   INVENTORY_LIMITS,
-  validateInventory,
-  type DnD5eInventory,
+  resolveInventoryRowIds,
+  validateStoredInventory,
+  type DnD5eIdentifiedInventory,
+  type DnD5eIdentifiedInventoryEntry,
+  type DnD5eIdentifiedInventoryItem,
   type DnD5eInventoryAppend,
-  type DnD5eInventoryEntry,
   type DnD5eInventoryItem,
+  type DnD5eInventoryRowId,
+  type DnD5eStoredInventoryItem,
 } from "shared/domain/encounters/dnd5e/inventory.js";
 import type {
   InventoryAppendResult as EntityInventoryAppendResult,
@@ -27,23 +33,37 @@ import { PARTY_CHARACTER_WHERE, HAS_INVENTORY_SQL, isPartyCharacter } from "./dn
 // - a GM always gets `itemId`. Out-of-campaign and deleted links read as the saved name and stay
 //   editable. Links available in this scope show its effective hidden flag.
 //
-// Writes lock the entity row FOR UPDATE, then share-lock the linked catalog rows. Item writers lock
-// only catalog rows, so the order cannot deadlock, and appends and replacements on one entity serialize.
+// Row identity (see DnD5eInventoryRowId): every read gives each row a `rowId`, derived for rows stored
+// before IDs existed. Every write persists the IDs of all rows it keeps and mints `r-` IDs for new
+// ones. Stored rows may also carry server-owned `copy` state and a `coinTransfer` marker; only
+// lockInventoryForWrite/storeLockedInventory callers (sheet commands) change those.
+//
+// Lock order: a caller that also locks core.entities (template saves) locks it first; then the
+// dnd5e.entities row FOR UPDATE (lockInventoryForWrite), then any per-PC rows keyed by it
+// (dnd5e.pc_sheets), then the catalog rows FOR SHARE (done here). Item writers lock only catalog
+// rows, so the order cannot deadlock, and appends, replacements and sheet commands on one entity
+// serialize on the entity row. Several entities: lock them in ascending ID order.
 //
 // GMs write any eligible inventory. A player writes only their characters in the campaign's party,
 // and may link only items they can see there. A player's read leaves out links they cannot see, so
-// their save keeps those: an unlinked row named like a stored row with such a link gets it back.
+// their save keeps those: a row that names its stored rowId keeps its unseen link, and an unlinked
+// row without an ID named like a stored row with such a link gets it back.
 
 
 type CatalogLink = { id: number; name: string; source: string; concrete: boolean; hidden: boolean; deleted: boolean; inScope: boolean };
 
 type InventoryReplaceResult = EntityInventoryReplaceResult<"dnd5e">;
 type InventoryAppendResult = EntityInventoryAppendResult<"dnd5e">;
+type InvalidLink = { status: "invalidLink"; row: number; reason: "unavailable" | "notConcrete" };
 
-function readInventoryColumn(value: unknown): DnD5eInventoryItem[] {
+/** A new server-owned row ID, in the namespace legacy derived IDs (`l-`) never use. */
+export const newInventoryRowId = (): DnD5eInventoryRowId => `r-${randomUUID().replaceAll("-", "")}`;
+
+function readInventoryColumn(entityId: number, revision: number, value: unknown): DnD5eIdentifiedInventoryItem[] {
   const parsed: unknown = typeof value === "string" ? JSON.parse(value) : value;
   // Stored lists were validated on write; re-validating keeps a hand-edited row from reaching clients malformed.
-  return parsed === null || parsed === undefined ? [] : validateInventory(parsed);
+  const items = parsed === null || parsed === undefined ? [] : validateStoredInventory(parsed);
+  return resolveInventoryRowIds(entityId, revision, items);
 }
 
 // The linked catalog rows, keyed by ID, as `campaignId` sees them (null: the library defaults).
@@ -88,23 +108,121 @@ const campaignOf = (viewer: InventoryViewer) => (viewer.isGm ? viewer.campaignId
 /** Whether a player's read shows this link (see toEntries). */
 const playerSees = (link: CatalogLink | undefined) => link !== undefined && !link.deleted && link.inScope && !link.hidden;
 
-/**
- * A player's replacement with the stored links they could not see put back: each unlinked incoming
- * row takes the link of the first unused stored row of the same name whose link the player's read
- * left out.
- */
-function keepUnseenLinks(stored: DnD5eInventoryItem[], storedLinks: Map<number, CatalogLink>, items: DnD5eInventoryItem[]): DnD5eInventoryItem[] {
-  const unseen = stored.filter(row => row.itemId !== undefined && !playerSees(storedLinks.get(row.itemId)));
-  return items.map(row => {
-    if (row.itemId !== undefined) return row;
-    const index = unseen.findIndex(candidate => candidate.name === row.name);
-    if (index === -1) return row;
-    const [match] = unseen.splice(index, 1);
-    return { ...row, itemId: match.itemId };
-  });
+/** The link of a stored row that the writer's read left out (a player's unseen link), if any. */
+const unseenLink = (row: DnD5eInventoryItem, links: Map<number, CatalogLink>, writer: InventoryViewer): number | undefined =>
+  !writer.isGm && row.itemId !== undefined && !playerSees(links.get(row.itemId)) ? row.itemId : undefined;
+
+// What the writer's read showed of a row (stored) or what its write sent (incoming): label, quantity,
+// notes and visible link. Used to recognise a row an older client sent back without its ID.
+function visibleKey(row: DnD5eInventoryItem, hiddenLink: boolean): string {
+  return JSON.stringify([row.name, row.quantity, row.notes ?? "", hiddenLink ? null : row.itemId ?? null]);
 }
 
-function toEntries(items: DnD5eInventoryItem[], links: Map<number, CatalogLink>, viewer: InventoryViewer): DnD5eInventoryEntry[] {
+type Reconciled =
+  | { status: "ok"; items: DnD5eIdentifiedInventoryItem[] }
+  | { status: "invalidRowId"; row: number; reason: "foreign" | "duplicate" }
+  /** A row carrying copy state would be dropped, relinked, restacked or cannot be identified. */
+  | { status: "copyConflict" };
+
+/**
+ * Matches a whole-list write to the locked stored rows, giving each incoming row its identity and the
+ * server-owned metadata of the row it continues. In order:
+ * 1. A row naming a `rowId` continues that stored row (a foreign or repeated ID is invalid).
+ * 2. A stored row with copy state or a coin-transfer marker, not named by ID, continues the one
+ *    ID-less incoming row that shows exactly the same visible fields, when neither side has another
+ *    row with those fields. A copy that is not continued this way, or is continued with another link
+ *    or a quantity other than one, is a conflict; a coin row that is not just loses its marker.
+ * 3. Remaining ID-less rows keep the ID of an unchanged plain row, then (players) of a stored row of
+ *    the same name whose link their read left out, then of any plain row of the same name. These
+ *    matches never carry metadata.
+ * 4. Anything else is a new row with a new ID.
+ * A player's row continuing a stored row whose link they cannot see keeps that link unless it sets one.
+ */
+function reconcileRows(
+  stored: DnD5eIdentifiedInventoryItem[],
+  incoming: DnD5eInventoryItem[],
+  storedLinks: Map<number, CatalogLink>,
+  writer: InventoryViewer
+): Reconciled {
+  const storedIndex = new Map(stored.map((row, index) => [row.rowId, index]));
+  const continues: (number | undefined)[] = incoming.map(() => undefined);
+  const taken = new Set<number>();
+
+  for (const [i, row] of incoming.entries()) {
+    if (row.rowId === undefined) continue;
+    const s = storedIndex.get(row.rowId);
+    if (s === undefined) return { status: "invalidRowId", row: i + 1, reason: "foreign" };
+    if (taken.has(s)) return { status: "invalidRowId", row: i + 1, reason: "duplicate" };
+    continues[i] = s;
+    taken.add(s);
+  }
+
+  const storedKey = stored.map(row => visibleKey(row, unseenLink(row, storedLinks, writer) !== undefined));
+  const incomingKey = incoming.map(row => visibleKey(row, false));
+  const freeIncoming = (i: number) => continues[i] === undefined && incoming[i].rowId === undefined;
+  const freeStored = (s: number) => !taken.has(s);
+
+  for (const [s, row] of stored.entries()) {
+    if (!freeStored(s) || (row.copy === undefined && row.coinTransfer === undefined)) continue;
+    const candidates = incoming.flatMap((_, i) => (freeIncoming(i) && incomingKey[i] === storedKey[s] ? [i] : []));
+    const peers = stored.filter((_, other) => freeStored(other) && storedKey[other] === storedKey[s]).length;
+    if (candidates.length === 1 && peers === 1) {
+      continues[candidates[0]] = s;
+      taken.add(s);
+    } else if (row.copy !== undefined) {
+      return { status: "copyConflict" };
+    }
+  }
+
+  const effectiveLink = (i: number): number | undefined => {
+    const s = continues[i];
+    const row = incoming[i];
+    if (row.itemId !== undefined || s === undefined) return row.itemId;
+    return unseenLink(stored[s], storedLinks, writer);
+  };
+
+  for (const [i, row] of incoming.entries()) {
+    const s = continues[i];
+    if (s === undefined || stored[s].copy === undefined) continue;
+    if (row.quantity !== 1 || effectiveLink(i) !== stored[s].itemId) return { status: "copyConflict" };
+  }
+
+  const plain = (s: number) => freeStored(s) && stored[s].copy === undefined && stored[s].coinTransfer === undefined;
+  const passes: Array<(i: number, s: number) => boolean> = [
+    (i, s) => storedKey[s] === incomingKey[i],
+    (i, s) => incoming[i].itemId === undefined && unseenLink(stored[s], storedLinks, writer) !== undefined && stored[s].name === incoming[i].name,
+    (i, s) => stored[s].name === incoming[i].name && unseenLink(stored[s], storedLinks, writer) === undefined,
+  ];
+  for (const matches of passes) {
+    for (const i of incoming.keys()) {
+      if (!freeIncoming(i)) continue;
+      const s = stored.findIndex((_, candidate) => plain(candidate) && matches(i, candidate));
+      if (s === -1) continue;
+      continues[i] = s;
+      taken.add(s);
+    }
+  }
+
+  return {
+    status: "ok",
+    items: incoming.map((row, i) => {
+      const s = continues[i];
+      const previous = s === undefined ? undefined : stored[s];
+      const itemId = effectiveLink(i);
+      return {
+        name: row.name,
+        quantity: row.quantity,
+        ...(row.notes !== undefined ? { notes: row.notes } : {}),
+        ...(itemId !== undefined ? { itemId } : {}),
+        rowId: previous?.rowId ?? newInventoryRowId(),
+        ...(previous?.copy ? { copy: previous.copy } : {}),
+        ...(previous?.coinTransfer ? { coinTransfer: previous.coinTransfer } : {}),
+      };
+    }),
+  };
+}
+
+function toEntries(items: DnD5eIdentifiedInventoryItem[], links: Map<number, CatalogLink>, viewer: InventoryViewer): DnD5eIdentifiedInventoryEntry[] {
   return items.map(({ itemId, ...row }) => {
     if (itemId === undefined) return row;
     const link = links.get(itemId);
@@ -118,8 +236,18 @@ function toEntries(items: DnD5eInventoryItem[], links: Map<number, CatalogLink>,
   });
 }
 
-async function project(db: PoolConnection, items: DnD5eInventoryItem[], revision: number, viewer: InventoryViewer, lock: boolean): Promise<DnD5eInventory> {
-  const links = await fetchCatalogLinks(db, linkedIds(items), lock, campaignOf(viewer));
+/**
+ * Projects stored rows (with their resolved IDs) for the viewer, adding what they may know of each
+ * link in the viewer's campaign. `lock` share-locks the linked catalog rows (inside a write).
+ */
+export async function projectInventory(
+  connection: PoolConnection,
+  items: DnD5eIdentifiedInventoryItem[],
+  revision: number,
+  viewer: InventoryViewer,
+  lock = false
+): Promise<DnD5eIdentifiedInventory> {
+  const links = await fetchCatalogLinks(connection, linkedIds(items), lock, campaignOf(viewer));
   return { items: toEntries(items, links, viewer), revision };
 }
 
@@ -145,32 +273,47 @@ async function withConnection<T>(work: (connection: PoolConnection) => Promise<T
 }
 
 /**
- * The inventory of an entity that has one, as the viewer may see it, or null when it is missing
- * or ineligible. A player qualifies only for one of their characters in the campaign's party.
+ * The inventory of an entity that has one, as the viewer may see it, read on the caller's connection
+ * (for one consistent read of a sheet and its gear), or null when it is missing or ineligible. A
+ * player qualifies only for one of their characters in the campaign's party. Writes nothing.
  */
-export async function getInventory(entityId: number, viewer: InventoryViewer): Promise<DnD5eInventory | null> {
+export async function readInventory(connection: PoolConnection, entityId: number, viewer: InventoryViewer): Promise<DnD5eIdentifiedInventory | null> {
   const where = viewer.isGm
     ? `c.id = ? AND ${HAS_INVENTORY_SQL}`
     : `c.id = ? AND ${PARTY_CHARACTER_WHERE}`;
   const params = viewer.isGm ? [entityId] : [entityId, viewer.party.userId, viewer.party.campaignId];
-  return withConnection(async connection => {
-    const [rows] = await connection.execute<RowDataPacket[]>(
-      `SELECT e.inventory, COALESCE(e.inventory_revision, 0) AS revision
-       FROM core.entities c JOIN dnd5e.entities e ON c.id = e.id WHERE ${where}`,
-      params
-    );
-    if (!rows[0]) return null;
-    return project(connection, readInventoryColumn(rows[0].inventory), Number(rows[0].revision), viewer, false);
-  }, true);
+  const [rows] = await connection.execute<RowDataPacket[]>(
+    `SELECT e.inventory, COALESCE(e.inventory_revision, 0) AS revision
+     FROM core.entities c JOIN dnd5e.entities e ON c.id = e.id WHERE ${where}`,
+    params
+  );
+  if (!rows[0]) return null;
+  const revision = Number(rows[0].revision);
+  return projectInventory(connection, readInventoryColumn(entityId, revision, rows[0].inventory), revision, viewer);
 }
 
-// Locks an eligible entity's row and returns its stored list, or null when it is missing or ineligible
-// (for a player: not one of their characters in the campaign's party).
-async function lockInventory(
+/**
+ * The inventory of an entity that has one, as the viewer may see it, or null when it is missing
+ * or ineligible. A player qualifies only for one of their characters in the campaign's party.
+ */
+export async function getInventory(entityId: number, viewer: InventoryViewer): Promise<DnD5eIdentifiedInventory | null> {
+  return withConnection(connection => readInventory(connection, entityId, viewer), true);
+}
+
+/** A locked stored list (see lockInventoryForWrite): rows with their resolved IDs and the stored revision. */
+export type LockedInventory = { entityId: number; items: DnD5eIdentifiedInventoryItem[]; revision: number };
+
+/**
+ * Locks an eligible entity's row FOR UPDATE on the caller's transaction and returns its stored list
+ * with resolved row IDs, or null when it is missing or ineligible (for a player: not one of their
+ * characters in the campaign's party). See the lock order at the top of this file. The caller checks
+ * its expected revision against `revision` before writing.
+ */
+export async function lockInventoryForWrite(
   connection: PoolConnection,
   entityId: number,
   writer: InventoryViewer
-): Promise<{ items: DnD5eInventoryItem[]; revision: number } | null> {
+): Promise<LockedInventory | null> {
   // The lock also keeps a concurrent role or Featured change from slipping between the check and the write.
   const [rows] = await connection.execute<RowDataPacket[]>(
     `SELECT e.inventory, COALESCE(e.inventory_revision, 0) AS revision
@@ -179,10 +322,11 @@ async function lockInventory(
   );
   if (!rows[0]) return null;
   if (!writer.isGm && !await isPartyCharacter(connection, writer.party, entityId)) return null;
-  return { items: readInventoryColumn(rows[0].inventory), revision: Number(rows[0].revision) };
+  const revision = Number(rows[0].revision);
+  return { entityId, items: readInventoryColumn(entityId, revision, rows[0].inventory), revision };
 }
 
-async function writeInventory(connection: PoolConnection, entityId: number, items: DnD5eInventoryItem[]): Promise<number> {
+async function writeInventory(connection: PoolConnection, entityId: number, items: DnD5eIdentifiedInventoryItem[]): Promise<number> {
   await connection.execute(
     "UPDATE dnd5e.entities SET inventory = ?, inventory_revision = COALESCE(inventory_revision, 0) + 1 WHERE id = ?",
     [JSON.stringify(items), entityId]
@@ -195,12 +339,72 @@ async function writeInventory(connection: PoolConnection, entityId: number, item
 }
 
 /**
+ * Each link must name a concrete catalog item that is not deleted (and, for a player, that they can
+ * see), except a link the stored list already has (at most as many times as it does), so an editor
+ * round trip keeps its history: rows can be edited, moved or detached, but no new row may link it.
+ */
+function checkLinks(
+  stored: DnD5eInventoryItem[], items: DnD5eInventoryItem[], links: Map<number, CatalogLink>, writer: InventoryViewer
+): InvalidLink | null {
+  const historical = new Map<number, number>();
+  for (const id of linkedIds(stored)) historical.set(id, (historical.get(id) ?? 0) + 1);
+  for (const [index, item] of items.entries()) {
+    if (item.itemId === undefined) continue;
+    const link = links.get(item.itemId);
+    if (!link) return { status: "invalidLink", row: index + 1, reason: "unavailable" };
+    if (link.deleted || (!writer.isGm && !playerSees(link))) {
+      const remaining = historical.get(item.itemId) ?? 0;
+      if (remaining === 0) return { status: "invalidLink", row: index + 1, reason: "unavailable" };
+      historical.set(item.itemId, remaining - 1);
+    }
+    if (!link.concrete) return { status: "invalidLink", row: index + 1, reason: "notConcrete" };
+  }
+  return null;
+}
+
+export type StoreLockedInventoryResult =
+  | { status: "saved"; items: DnD5eIdentifiedInventoryItem[]; inventory: DnD5eIdentifiedInventory }
+  | { status: "full" }
+  | InvalidLink;
+
+/**
+ * Replaces a locked inventory (from lockInventoryForWrite on the same connection) with `items`, a
+ * server-built list such as a sheet command's result: advances inventory_revision and returns the
+ * stored rows and their projection for the writer. Rows keep the `rowId` they name, which must be one
+ * of the locked rows' IDs and appear once; a row without one is new and gets a fresh ID. Server-owned
+ * `copy` and `coinTransfer` are stored as given, after validation. Links follow the replacement rules
+ * (no new link to a deleted or, for a player, unseen item). Returns "full" over the row limit and
+ * writes nothing on any failure. Throws an Error for a malformed list or an unknown or repeated ID.
+ */
+export async function storeLockedInventory(
+  connection: PoolConnection,
+  locked: LockedInventory,
+  items: DnD5eStoredInventoryItem[],
+  writer: InventoryViewer
+): Promise<StoreLockedInventoryResult> {
+  if (items.length > INVENTORY_LIMITS.items) return { status: "full" };
+  const known = new Set(locked.items.map(row => row.rowId));
+  const used = new Set<string>();
+  const identified = validateStoredInventory(items).map((row, index): DnD5eIdentifiedInventoryItem => {
+    if (row.rowId === undefined) return { ...row, rowId: newInventoryRowId() };
+    if (!known.has(row.rowId) || used.has(row.rowId)) throw new Error(`Item ${index + 1}: rowId is not a row of this inventory`);
+    used.add(row.rowId);
+    return { ...row, rowId: row.rowId };
+  });
+  const links = await fetchCatalogLinks(connection, linkedIds(identified), true, campaignOf(writer));
+  const invalid = checkLinks(locked.items, identified, links, writer);
+  if (invalid) return invalid;
+  const revision = await writeInventory(connection, locked.entityId, identified);
+  return { status: "saved", items: identified, inventory: { items: toEntries(identified, links, writer), revision } };
+}
+
+/**
  * Replace a whole inventory (see the writers above). With `expectedRevision`, only while the stored
  * revision matches; otherwise nothing is written and the result carries the stored list as the
- * writer reads it. Each link must name a concrete catalog item that is not deleted (and, for a
- * player, that they can see), except a link the stored list already has (at most as many times as
- * it does), so an editor round trip keeps its history. Returns null, writing nothing, for a missing
- * or ineligible entity.
+ * writer reads it. Rows are matched to stored rows by reconcileRows: a foreign or repeated `rowId`
+ * is a 400, and a write that would drop, relink or restack a copy carrying state (or whose ID-less
+ * rows cannot identify it) is the same conflict as a stale revision, so the client reloads. Links
+ * follow checkLinks. Returns null, writing nothing, for a missing or ineligible entity.
  */
 export async function replaceInventory(
   entityId: number,
@@ -210,32 +414,25 @@ export async function replaceInventory(
 ): Promise<InventoryReplaceResult | null> {
   return withConnection(async connection => {
     const campaignId = campaignOf(writer);
-    const stored = await lockInventory(connection, entityId, writer);
+    const stored = await lockInventoryForWrite(connection, entityId, writer);
     if (!stored) return null;
-    if (expectedRevision !== undefined && expectedRevision !== stored.revision) {
-      return { status: "conflict", inventory: await project(connection, stored.items, stored.revision, writer, false) };
-    }
+    const conflict = async () =>
+      ({ status: "conflict" as const, inventory: await projectInventory(connection, stored.items, stored.revision, writer) });
+    if (expectedRevision !== undefined && expectedRevision !== stored.revision) return conflict();
 
-    const items = writer.isGm
-      ? replacement
-      : keepUnseenLinks(stored.items, await fetchCatalogLinks(connection, linkedIds(stored.items), true, campaignId), replacement);
-    const links = await fetchCatalogLinks(connection, linkedIds(items), true, campaignId);
-    // A link the writer could not add now (deleted, or for a player one they cannot see) may stay
-    // only as often as the stored list already has it: rows can be edited, moved or detached, but no
-    // new row may link it.
-    const historical = new Map<number, number>();
-    for (const id of linkedIds(stored.items)) historical.set(id, (historical.get(id) ?? 0) + 1);
-    for (const [index, item] of items.entries()) {
-      if (item.itemId === undefined) continue;
-      const link = links.get(item.itemId);
-      if (!link) return { status: "invalidLink", row: index + 1, reason: "unavailable" };
-      if (link.deleted || (!writer.isGm && !playerSees(link))) {
-        const remaining = historical.get(item.itemId) ?? 0;
-        if (remaining === 0) return { status: "invalidLink", row: index + 1, reason: "unavailable" };
-        historical.set(item.itemId, remaining - 1);
-      }
-      if (!link.concrete) return { status: "invalidLink", row: index + 1, reason: "notConcrete" };
+    const storedLinks = await fetchCatalogLinks(connection, linkedIds(stored.items), true, campaignId);
+    const reconciled = reconcileRows(stored.items, replacement, storedLinks, writer);
+    if (reconciled.status === "invalidRowId") {
+      throw new ValidationError(reconciled.reason === "duplicate"
+        ? `Item ${reconciled.row}: rowId appears more than once`
+        : `Item ${reconciled.row}: rowId is not a row of this inventory`);
     }
+    if (reconciled.status === "copyConflict") return conflict();
+
+    const items = reconciled.items;
+    const links = await fetchCatalogLinks(connection, linkedIds(items), true, campaignId);
+    const invalid = checkLinks(stored.items, items, links, writer);
+    if (invalid) return invalid;
 
     const revision = await writeInventory(connection, entityId, items);
     return { status: "saved", inventory: { items: toEntries(items, links, writer), revision } };
@@ -251,19 +448,22 @@ export async function appendInventoryItem(
   entityId: number, append: DnD5eInventoryAppend, writer: InventoryViewer
 ): Promise<InventoryAppendResult | null> {
   return withConnection(async connection => {
-    const stored = await lockInventory(connection, entityId, writer);
+    const stored = await lockInventoryForWrite(connection, entityId, writer);
     if (!stored) return null;
 
     const [item] = (await fetchCatalogLinks(connection, [append.itemId], true, campaignOf(writer))).values();
     if (!item || item.deleted || !item.concrete || (!writer.isGm && !playerSees(item))) return { status: "itemUnavailable" };
     if (stored.items.length >= INVENTORY_LIMITS.items) return { status: "full" };
 
-    const items: DnD5eInventoryItem[] = [
+    const items: DnD5eIdentifiedInventoryItem[] = [
       ...stored.items,
-      { name: item.name, quantity: append.quantity, ...(append.notes !== undefined ? { notes: append.notes } : {}), itemId: item.id },
+      {
+        name: item.name, quantity: append.quantity, ...(append.notes !== undefined ? { notes: append.notes } : {}),
+        itemId: item.id, rowId: newInventoryRowId(),
+      },
     ];
     const revision = await writeInventory(connection, entityId, items);
-    return { status: "saved", inventory: await project(connection, items, revision, writer, true) };
+    return { status: "saved", inventory: await projectInventory(connection, items, revision, writer, true) };
   });
 }
 

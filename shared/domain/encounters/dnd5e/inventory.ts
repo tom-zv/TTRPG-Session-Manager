@@ -8,13 +8,61 @@ import { isFeaturedNpc, type EntitySettings } from "./settings.js";
  * `itemId` optionally links the row to a dnd5e.items catalog item. `name` stays the saved label:
  * it is what a viewer sees when the item is hidden from them or deleted, so a link never replaces
  * it and a row is never linked by matching names. Rows without `itemId` are plain free text.
+ *
+ * `rowId` is the carried row's opaque, server-owned identity (see DnD5eInventoryRowId). A write
+ * names it to keep a row's identity through reorders and edits; a write that omits it (an older
+ * client) is matched by the server's compatibility rules, and a new row gets a fresh ID.
  */
 export type DnD5eInventoryItem = {
   name: string;
   quantity: number;
   notes?: string;
   itemId?: number;
+  rowId?: DnD5eInventoryRowId;
 };
+
+/**
+ * Opaque carried-row identity, unique within one entity's inventory. Every read supplies one, even
+ * for a list stored before IDs existed: such a row's ID derives from the entity, the stored revision
+ * and the row position (`l-` namespace), so repeated reads agree without a rewrite. The next write
+ * persists the IDs of the rows it keeps; new rows get server-generated IDs (`r-` namespace). Clients
+ * never mint IDs: a write may only name IDs the stored list has.
+ */
+export type DnD5eInventoryRowId = string;
+
+export const COIN_DENOMINATIONS = ["cp", "sp", "ep", "gp", "pp"] as const;
+export type DnD5eCoinDenomination = typeof COIN_DENOMINATIONS[number];
+
+/**
+ * Server-owned state of one physical copy, kept on a quantity-one row: worn or wielded, attuned,
+ * and its bounded charges. Only explicit sheet commands set it (splitting the copy out of a stack
+ * first); a whole-list replacement never changes it, and cannot drop, relink or restack a row that
+ * carries it (409). Charges are numbers only, never rule text or catalog identity.
+ */
+export type DnD5eInventoryCopyState = {
+  equipped?: true;
+  attuned?: true;
+  charges?: { current: number; max: number };
+};
+
+/**
+ * Server-owned marker that a row may be deliberately transferred into the purse. It comes from a
+ * deliberately saved classification (or approved linked currency data), never from the row's label.
+ * `denomination` is present when the classification names one.
+ */
+export type DnD5eInventoryCoinTransfer = { denomination?: DnD5eCoinDenomination };
+
+/**
+ * A row as dnd5e.entities.inventory stores it: the write fields plus server-owned metadata.
+ * `rowId` is absent only on rows stored before IDs existed. Only the server writes this shape.
+ */
+export type DnD5eStoredInventoryItem = DnD5eInventoryItem & {
+  copy?: DnD5eInventoryCopyState;
+  coinTransfer?: DnD5eInventoryCoinTransfer;
+};
+
+/** A stored row with its resolved identity: what the server's locked-list seam hands to commands. */
+export type DnD5eIdentifiedInventoryItem = DnD5eStoredInventoryItem & { rowId: DnD5eInventoryRowId };
 
 /**
  * What a reader may know of a row's linked catalog item, added by the server to each read.
@@ -24,18 +72,31 @@ export type DnD5eInventoryItem = {
  */
 export type DnD5eInventoryItemLink = { name: string; source: string; hidden?: true };
 
-/** Read-only catalog fields added by the server. */
+/**
+ * Read-only fields added by the server. Server reads always set `rowId`; it stays optional in this
+ * general transport type so callers and fixtures that omit it still compile (the PC sheet uses
+ * DnD5eIdentifiedInventoryEntry). `copy` and `coinTransfer` are server-owned: a write may echo
+ * them, and they are ignored.
+ */
 export type DnD5eInventoryEntry = DnD5eInventoryItem & {
   item?: DnD5eInventoryItemLink;
   /** GM only. The stored link belongs to another campaign. */
   catalogOutOfScope?: true;
+  copy?: DnD5eInventoryCopyState;
+  coinTransfer?: DnD5eInventoryCoinTransfer;
 };
+
+/** A projected row whose identity is guaranteed (every server read). */
+export type DnD5eIdentifiedInventoryEntry = DnD5eInventoryEntry & { rowId: DnD5eInventoryRowId };
 
 /**
  * GET, PUT and POST .../items under /api/dnd5e/entities/:id/inventory answer with this body.
  * `revision` counts the writes to the list (an inventory never written is revision 0).
  */
 export type DnD5eInventory = { items: DnD5eInventoryEntry[]; revision: number };
+
+/** An inventory read whose rows all carry their identity (every server read). */
+export type DnD5eIdentifiedInventory = { items: DnD5eIdentifiedInventoryEntry[]; revision: number };
 
 /**
  * PUT /api/dnd5e/entities/:id/inventory body. With `expectedRevision`, the list replaces the
@@ -53,7 +114,10 @@ export type DnD5eInventoryAppend = { itemId: number; quantity: number; notes?: s
 export type DnD5eInventoryConflict = { message: string; revision: number; items: DnD5eInventoryEntry[] };
 
 // A saved name holds a whole catalog item name (ITEM_LIMITS.name), since an append copies it.
-export const INVENTORY_LIMITS = { items: 500, name: 255, notes: 2000, revision: 4_294_967_295 } as const;
+export const INVENTORY_LIMITS = { items: 500, name: 255, notes: 2000, revision: 4_294_967_295, rowId: 64, charges: 999 } as const;
+
+/** Row IDs are short opaque tokens; the server's namespaces use letters, digits and dashes. */
+const ROW_ID_PATTERN = /^[A-Za-z0-9_-]+$/;
 
 /** Only player characters and featured NPCs keep an inventory. Other templates retain stored items but show none. */
 export function hasInventory(entity: { role: string; settings?: EntitySettings }): boolean {
@@ -87,31 +151,138 @@ function validateRowFields(row: string, fields: Record<string, unknown>): Pick<D
   };
 }
 
-/**
- * Validates an inventory list, from a PUT body or the stored column, and returns it normalized.
- * Old `{ name, quantity, notes? }` rows stay valid; `itemId` is optional. Whether a linked item
- * exists is the server's check. Throws an Error naming the row on a bad list.
- */
-export function validateInventory(value: unknown): DnD5eInventoryItem[] {
+function validateRowId(row: string, rowId: unknown): DnD5eInventoryRowId | undefined {
+  if (rowId === undefined || rowId === null) return undefined;
+  if (typeof rowId !== "string" || rowId.length === 0 || rowId.length > INVENTORY_LIMITS.rowId || !ROW_ID_PATTERN.test(rowId)) {
+    throw new Error(`${row}: rowId must be an inventory row ID`);
+  }
+  return rowId;
+}
+
+// The fields every row has, in the order a stored row keeps them. Throws an Error starting with `row`.
+function validateWriteRow(row: string, raw: unknown): DnD5eInventoryItem {
+  if (!isRecord(raw)) throw new Error(`${row} must be an object`);
+  const { name } = raw;
+
+  if (typeof name !== "string" || name.trim() === "") throw new Error(`${row} needs a name`);
+  const trimmedName = name.trim();
+  if (trimmedName.length > INVENTORY_LIMITS.name) throw new Error(`${row}: name is longer than ${INVENTORY_LIMITS.name} characters`);
+
+  const { quantity, notes, itemId } = validateRowFields(row, raw);
+  const rowId = validateRowId(row, raw.rowId);
+  return {
+    name: trimmedName,
+    quantity,
+    ...(notes !== undefined ? { notes } : {}),
+    ...(itemId !== undefined ? { itemId } : {}),
+    ...(rowId !== undefined ? { rowId } : {}),
+  };
+}
+
+function validateList(value: unknown): unknown[] {
   if (!Array.isArray(value)) throw new Error("items must be an array");
   if (value.length > INVENTORY_LIMITS.items) throw new Error(`An inventory holds at most ${INVENTORY_LIMITS.items} items`);
+  return value;
+}
 
-  return value.map((raw: unknown, index) => {
+/**
+ * Validates an inventory list from a write body (PUT) and returns it normalized. Old
+ * `{ name, quantity, notes? }` rows stay valid; `itemId` and `rowId` are optional, and one list may
+ * name a row ID only once. Server-owned fields a client echoes from its read (`item`, `copy`,
+ * `coinTransfer`, ...) are dropped. Whether a linked item exists, and whether a named row ID belongs
+ * to the stored list, are the server's checks. Throws an Error naming the row on a bad list.
+ */
+export function validateInventory(value: unknown): DnD5eInventoryItem[] {
+  const seen = new Set<string>();
+  return validateList(value).map((raw: unknown, index) => {
     const row = `Item ${index + 1}`;
-    if (!isRecord(raw)) throw new Error(`${row} must be an object`);
-    const { name } = raw;
+    const item = validateWriteRow(row, raw);
+    if (item.rowId !== undefined) {
+      if (seen.has(item.rowId)) throw new Error(`${row}: rowId appears more than once`);
+      seen.add(item.rowId);
+    }
+    return item;
+  });
+}
 
-    if (typeof name !== "string" || name.trim() === "") throw new Error(`${row} needs a name`);
-    const trimmedName = name.trim();
-    if (trimmedName.length > INVENTORY_LIMITS.name) throw new Error(`${row}: name is longer than ${INVENTORY_LIMITS.name} characters`);
+function validateCopyState(row: string, raw: unknown, quantity: number): DnD5eInventoryCopyState | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (!isRecord(raw)) throw new Error(`${row}: copy state must be an object`);
+  const { equipped, attuned, charges } = raw;
+  for (const [field, flag] of [["equipped", equipped], ["attuned", attuned]] as const) {
+    if (flag !== undefined && typeof flag !== "boolean") throw new Error(`${row}: ${field} must be true or false`);
+  }
+  let validCharges: DnD5eInventoryCopyState["charges"];
+  if (charges !== undefined && charges !== null) {
+    if (!isRecord(charges)) throw new Error(`${row}: charges must be an object`);
+    const { current, max } = charges;
+    const whole = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n);
+    if (!whole(max) || max < 1 || max > INVENTORY_LIMITS.charges) {
+      throw new Error(`${row}: charges.max must be a whole number from 1 to ${INVENTORY_LIMITS.charges}`);
+    }
+    if (!whole(current) || current < 0 || current > max) throw new Error(`${row}: charges.current must be a whole number from 0 to charges.max`);
+    validCharges = { current, max };
+  }
+  const state: DnD5eInventoryCopyState = {
+    ...(equipped === true ? { equipped: true as const } : {}),
+    ...(attuned === true ? { attuned: true as const } : {}),
+    ...(validCharges ? { charges: validCharges } : {}),
+  };
+  if (Object.keys(state).length === 0) return undefined;
+  if (quantity !== 1) throw new Error(`${row}: only a single copy (quantity 1) can carry copy state`);
+  return state;
+}
 
-    const { quantity, notes, itemId } = validateRowFields(row, raw);
-    return {
-      name: trimmedName,
-      quantity,
-      ...(notes !== undefined ? { notes } : {}),
-      ...(itemId !== undefined ? { itemId } : {}),
-    };
+function validateCoinTransfer(row: string, raw: unknown): DnD5eInventoryCoinTransfer | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (!isRecord(raw)) throw new Error(`${row}: coinTransfer must be an object`);
+  const { denomination } = raw;
+  if (denomination === undefined || denomination === null) return {};
+  if (!(COIN_DENOMINATIONS as readonly unknown[]).includes(denomination)) {
+    throw new Error(`${row}: coinTransfer.denomination must be one of ${COIN_DENOMINATIONS.join(", ")}`);
+  }
+  return { denomination: denomination as DnD5eCoinDenomination };
+}
+
+/**
+ * Validates a stored list (the dnd5e.entities.inventory column, or the server's own replacement for
+ * it) and returns it normalized with its server-owned metadata. Unlike a write body, a stored list
+ * keeps `copy` (only on a quantity-one row) and `coinTransfer`. Duplicate stored IDs are not an
+ * error here; resolveInventoryRowIds gives each row a unique identity. Throws an Error naming the row.
+ */
+export function validateStoredInventory(value: unknown): DnD5eStoredInventoryItem[] {
+  return validateList(value).map((raw: unknown, index) => {
+    const row = `Item ${index + 1}`;
+    const item = validateWriteRow(row, raw);
+    const record = raw as Record<string, unknown>;
+    const copy = validateCopyState(row, record.copy, item.quantity);
+    const coinTransfer = validateCoinTransfer(row, record.coinTransfer);
+    return { ...item, ...(copy ? { copy } : {}), ...(coinTransfer ? { coinTransfer } : {}) };
+  });
+}
+
+/**
+ * The derived ID of a row stored before row IDs existed: entity, stored revision and position, in
+ * the `l-` namespace that server-generated IDs (`r-`) never use.
+ */
+export function legacyInventoryRowId(entityId: number, revision: number, index: number): DnD5eInventoryRowId {
+  return `l-${entityId}-${revision}-${index}`;
+}
+
+/**
+ * Every stored row with its identity: its persisted `rowId`, or the derived legacy ID when it has
+ * none (or repeats an earlier row's ID). Pure, so repeated reads of the same stored list agree.
+ */
+export function resolveInventoryRowIds(
+  entityId: number, revision: number, items: DnD5eStoredInventoryItem[]
+): DnD5eIdentifiedInventoryItem[] {
+  const used = new Set<string>();
+  return items.map((item, index) => {
+    let rowId = item.rowId !== undefined && !used.has(item.rowId) ? item.rowId : legacyInventoryRowId(entityId, revision, index);
+    // A hand-edited list could already use the derived ID; fall back to a suffixed one.
+    for (let n = 1; used.has(rowId); n++) rowId = `${legacyInventoryRowId(entityId, revision, index)}-${n}`;
+    used.add(rowId);
+    return { ...item, rowId };
   });
 }
 
