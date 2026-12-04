@@ -1,0 +1,268 @@
+import { act, screen, waitFor } from "@testing-library/react";
+import { http } from "msw";
+import { describe, expect, test } from "vitest";
+import type { PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
+import { boundNeris, nerisVoss, NERIS_IDS, reprojectSheet } from "../../components/pcSheet/testSupport/fixtures.js";
+import { apiError, json } from "src/test/msw/handlers.js";
+import { server } from "src/test/msw/server.js";
+import { renderHookWithProviders, renderWithProviders } from "src/test/render.js";
+import { INVENTORY_KEYS } from "./inventoryKeys.js";
+import { PC_SHEET_KEYS } from "./pcSheetKeys.js";
+import { refreshPcSheet, usePcSheet } from "./usePcSheet.js";
+
+const viewer = { userId: 2, isGm: false, campaignId: 1 };
+const entityId = nerisVoss.entity.templateId;
+const poolId = NERIS_IDS.initiatePool;
+const key = PC_SHEET_KEYS.detail(viewer, entityId);
+const command: PcSheetCommand = {
+  kind: "spendPool", poolId, amount: 1, expected: { build: 3, play: 12 },
+};
+
+function deferred() {
+  let release = () => {};
+  const promise = new Promise<void>(resolve => { release = resolve; });
+  return { promise, release };
+}
+
+function spent(sheet: PcSheet) {
+  return sheet.calculated.pools.find(pool => pool.id === poolId)?.current;
+}
+
+function serverSheet(initial = nerisVoss) {
+  let sheet = structuredClone(initial);
+  let revoked = false;
+  let reads = 0;
+  let writes = 0;
+  const pendingReads: Promise<void>[] = [];
+  const pendingWrites: Promise<void>[] = [];
+  server.use(
+    http.get("/api/dnd5e/entities/:id/pc-sheet", async () => {
+      reads += 1;
+      const answer = structuredClone(sheet);
+      const denied = revoked;
+      await pendingReads.shift();
+      return denied ? apiError(404, "Character not found") : json(answer);
+    }),
+    http.post("/api/dnd5e/entities/:id/pc-sheet/commands", async ({ request }) => {
+      writes += 1;
+      const submitted = await request.json() as PcSheetCommand;
+      const conflict = "play" in submitted.expected && submitted.expected.play !== sheet.revisions.play;
+      if (!conflict) {
+        sheet = reprojectSheet(sheet, {
+          play: { ...sheet.play, spent: { ...sheet.play.spent, [poolId]: 1 } },
+          revisions: { ...sheet.revisions, play: sheet.revisions.play + 1 },
+        });
+      }
+      const answer = structuredClone(sheet);
+      await pendingWrites.shift();
+      return conflict
+        ? json({ message: "Already spent elsewhere.", reason: "stale", domain: "play", sheet: answer }, 409)
+        : json(answer);
+    }),
+  );
+  return {
+    get reads() { return reads; },
+    get writes() { return writes; },
+    holdRead: (promise: Promise<void>) => pendingReads.push(promise),
+    holdWrite: (promise: Promise<void>) => pendingWrites.push(promise),
+    revoke: () => { revoked = true; },
+    replace: (value: PcSheet) => { sheet = structuredClone(value); },
+  };
+}
+
+describe("PC sheet scoped data", () => {
+  test("two tabs spending the last use receive a conflict with the current amount", async () => {
+    const api = serverSheet();
+    const first = renderHookWithProviders(() => usePcSheet(viewer, entityId));
+    const second = renderHookWithProviders(() => usePcSheet(viewer, entityId));
+    await waitFor(() => expect(spent(first.result.current.data!)).toBe(1));
+    await waitFor(() => expect(spent(second.result.current.data!)).toBe(1));
+
+    let firstOutcome;
+    await act(async () => { firstOutcome = await first.result.current.run(command); });
+    expect(firstOutcome).toMatchObject({ kind: "ok" });
+    await waitFor(() => expect(spent(first.result.current.data!)).toBe(0));
+    let secondOutcome;
+    await act(async () => { secondOutcome = await second.result.current.run(command); });
+    expect(secondOutcome).toMatchObject({ kind: "conflict", reason: "Already spent elsewhere." });
+    await waitFor(() => expect(spent(second.result.current.data!)).toBe(0));
+    expect(api.writes).toBe(2);
+  });
+
+  test("a slow read cannot restore a use after a successful command", async () => {
+    const api = serverSheet();
+    const { result } = renderHookWithProviders(() => usePcSheet(viewer, entityId));
+    await waitFor(() => expect(spent(result.current.data!)).toBe(1));
+    const held = deferred();
+    api.holdRead(held.promise);
+    act(() => { void result.current.refetch(); });
+    await waitFor(() => expect(api.reads).toBe(2));
+    await act(async () => { await result.current.run(command); });
+    held.release();
+    await waitFor(() => expect(spent(result.current.data!)).toBe(0));
+    expect(result.current.data?.build.story).toEqual(nerisVoss.build.story);
+  });
+
+  test("a revoked sheet loses its private projection and inventory on refresh", async () => {
+    const api = serverSheet();
+    const { result, queryClient } = renderHookWithProviders(() => usePcSheet(viewer, entityId));
+    await waitFor(() => expect(result.current.data?.entity.name).toBe("Neris Voss"));
+    expect(queryClient.getQueryData(INVENTORY_KEYS.projection(viewer, entityId))).toBeDefined();
+    api.revoke();
+    await act(async () => { await refreshPcSheet(queryClient, viewer, entityId); });
+    await waitFor(() => expect(result.current.data).toBeNull());
+    expect(queryClient.getQueryData(INVENTORY_KEYS.projection(viewer, entityId))).toBeUndefined();
+  });
+
+  test("an answer after a campaign switch cannot repopulate the previous private scope", async () => {
+    const api = serverSheet();
+    const { result, queryClient, rerender } = renderHookWithProviders(
+      ({ campaignId }: { campaignId: number | null }) => usePcSheet({ ...viewer, campaignId }, entityId),
+      { initialProps: { campaignId: 1 as number | null } },
+    );
+    await waitFor(() => expect(result.current.data?.entity.name).toBe("Neris Voss"));
+    const held = deferred();
+    api.holdWrite(held.promise);
+    let outcome: Awaited<ReturnType<typeof result.current.run>> | undefined;
+    act(() => { void result.current.run(command).then(value => { outcome = value; }); });
+    await waitFor(() => expect(api.writes).toBe(1));
+    rerender({ campaignId: null });
+    held.release();
+    await waitFor(() => expect(outcome).toEqual({ kind: "unavailable" }));
+    expect(queryClient.getQueryData(key)).toBeUndefined();
+    expect(queryClient.getQueryData(INVENTORY_KEYS.projection(viewer, entityId))).toBeUndefined();
+  });
+
+  test("an ineligible reader makes no private request", async () => {
+    const api = serverSheet();
+    const { result } = renderHookWithProviders(() => usePcSheet(viewer, entityId, { enabled: false }));
+    expect(result.current.fetchStatus).toBe("idle");
+    expect(api.reads).toBe(0);
+  });
+
+  test("closing one sheet does not remove another observer of the same scoped sheet", async () => {
+    const api = serverSheet();
+    const Probe = ({ label }: { label: string }) => {
+      const sheet = usePcSheet(viewer, entityId);
+      return <div>{label}: {sheet.data?.entity.name ?? "loading"}</div>;
+    };
+    const rendered = renderWithProviders(<><Probe key="first" label="first" /><Probe key="second" label="second" /></>);
+    await screen.findByText("first: Neris Voss");
+    await screen.findByText("second: Neris Voss");
+    rendered.rerender(<><Probe key="second" label="second" /></>);
+    await act(async () => { await refreshPcSheet(rendered.queryClient, viewer, entityId); });
+    expect(screen.getByText("second: Neris Voss")).toBeInTheDocument();
+    expect(api.reads).toBe(2);
+  });
+
+  test("a later live binding and independent build and inventory changes win over a late command", async () => {
+    const api = serverSheet();
+    const { result, queryClient } = renderHookWithProviders(() => usePcSheet(viewer, entityId));
+    await waitFor(() => expect(result.current.data?.entity.name).toBe("Neris Voss"));
+    const held = deferred();
+    api.holdWrite(held.promise);
+    let outcome: Awaited<ReturnType<typeof result.current.run>> | undefined;
+    act(() => { void result.current.run(command).then(value => { outcome = value; }); });
+    await waitFor(() => expect(api.writes).toBe(1));
+    const updated = reprojectSheet(boundNeris, {
+      build: { ...boundNeris.build, story: { ...boundNeris.build.story, notes: "New story" } },
+      play: { ...boundNeris.play, spent: { ...boundNeris.play.spent, [poolId]: 1 } },
+      inventory: [{ rowId: "rope", name: "Rope", quantity: 1 }],
+      revisions: { build: 4, play: 13, inventory: 3 },
+    });
+    api.replace(updated);
+    await act(async () => { await refreshPcSheet(queryClient, viewer, entityId); });
+    held.release();
+    await waitFor(() => expect(outcome?.kind).toBe("ok"));
+    await waitFor(() => expect(result.current.data?.context.authority.kind).toBe("live"));
+    expect(result.current.data?.context.capabilities.commands).not.toContain("rest");
+    expect(result.current.data?.build.story.notes).toBe("New story");
+    expect(result.current.data?.inventory.items.map(item => item.name)).toEqual(["Rope"]);
+    expect(spent(result.current.data!)).toBe(0);
+    expect(queryClient.getQueryData(INVENTORY_KEYS.projection(viewer, entityId))).toEqual(updated.inventory);
+  });
+
+  test("an ambiguous failed write is not automatically sent again during refresh", async () => {
+    serverSheet();
+    let writes = 0;
+    server.use(http.post("/api/dnd5e/entities/:id/pc-sheet/commands", () => {
+      writes += 1;
+      return apiError(503, "Connection lost");
+    }));
+    const { result } = renderHookWithProviders(() => usePcSheet(viewer, entityId));
+    await waitFor(() => expect(result.current.data?.entity.name).toBe("Neris Voss"));
+    let outcome;
+    await act(async () => { outcome = await result.current.run(command); });
+    expect(outcome).toMatchObject({ kind: "failed", retryable: true });
+    await act(async () => { await result.current.refresh(); });
+    expect(writes).toBe(1);
+    expect(spent(result.current.data!)).toBe(1);
+  });
+
+  test("reconnect refresh blocks writes until live authority has been reread", async () => {
+    const api = serverSheet(boundNeris);
+    const { result, queryClient } = renderHookWithProviders(() => usePcSheet(viewer, entityId));
+    await waitFor(() => expect(result.current.data?.context.authority.kind).toBe("live"));
+    const held = deferred();
+    api.holdRead(held.promise);
+    let refresh: Promise<void> = Promise.resolve();
+    act(() => { refresh = refreshPcSheet(queryClient, viewer, entityId); });
+    await waitFor(() => expect(api.reads).toBe(2));
+    let blocked;
+    await act(async () => { blocked = await result.current.run(command); });
+    expect(blocked).toMatchObject({ kind: "failed", retryable: true });
+    expect(api.writes).toBe(0);
+    held.release();
+    await act(async () => { await refresh; });
+    await act(async () => { await result.current.run(command); });
+    expect(api.writes).toBe(1);
+  });
+
+  test("a failed reconnect keeps writes blocked until a successful refresh", async () => {
+    let fail = false;
+    let writes = 0;
+    server.use(
+      http.get("/api/dnd5e/entities/:id/pc-sheet", () => fail ? apiError(503, "Offline") : json(boundNeris)),
+      http.post("/api/dnd5e/entities/:id/pc-sheet/commands", () => {
+        writes += 1;
+        return json(boundNeris);
+      }),
+    );
+    const { result } = renderHookWithProviders(() => usePcSheet(viewer, entityId));
+    await waitFor(() => expect(result.current.data?.context.authority.kind).toBe("live"));
+    fail = true;
+    await act(async () => { await expect(result.current.refresh()).rejects.toThrow("Offline"); });
+    let blocked;
+    await act(async () => { blocked = await result.current.run(command); });
+    expect(blocked).toMatchObject({ kind: "failed", retryable: true });
+    expect(writes).toBe(0);
+    fail = false;
+    await act(async () => { await result.current.refresh(); });
+    await act(async () => { await result.current.run(command); });
+    expect(writes).toBe(1);
+  });
+
+  test("a compound coin transfer updates the shared inventory without dropping other rows", async () => {
+    const initial = reprojectSheet(nerisVoss, {
+      inventory: [{ rowId: "coins", name: "Gold pouch", quantity: 5 }, { rowId: "rope", name: "Rope", quantity: 1 }],
+    });
+    const changed = reprojectSheet(initial, {
+      play: { ...initial.play, coins: { ...initial.play.coins, gp: initial.play.coins.gp + 2 } },
+      inventory: [{ rowId: "coins", name: "Gold pouch", quantity: 3 }, { rowId: "rope", name: "Rope", quantity: 1 }],
+      revisions: { ...initial.revisions, play: 13, inventory: 3 },
+    });
+    server.use(
+      http.get("/api/dnd5e/entities/:id/pc-sheet", () => json(initial)),
+      http.post("/api/dnd5e/entities/:id/pc-sheet/commands", () => json(changed)),
+    );
+    const { result, queryClient } = renderHookWithProviders(() => usePcSheet(viewer, entityId));
+    await waitFor(() => expect(result.current.data?.inventory.items).toHaveLength(2));
+    await act(async () => {
+      await result.current.run({ kind: "transferCoin", coin: "gp", amount: 2, rowId: "coins", expected: { play: 12, inventory: 2 } });
+    });
+    await waitFor(() => expect(result.current.data?.play.coins.gp).toBe(50));
+    expect(result.current.data?.inventory.items.map(item => [item.name, item.quantity])).toEqual([["Gold pouch", 3], ["Rope", 1]]);
+    expect(queryClient.getQueryData(INVENTORY_KEYS.projection(viewer, entityId))).toEqual(changed.inventory);
+    expect(result.current.data?.build.story).toEqual(initial.build.story);
+  });
+});

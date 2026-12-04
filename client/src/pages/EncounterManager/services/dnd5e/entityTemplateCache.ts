@@ -3,6 +3,7 @@ import type { DnD5eEntityDetails, DnD5eEntitySummary } from "shared/domain/encou
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import { isFeaturedNpc, type EntitySettings } from "shared/domain/encounters/dnd5e/settings.js";
 import { MY_CHARACTER_KEYS } from "src/pages/Compendium/api/query/myCharacterKeys.js";
+import { invalidatePcSheetsForEntity } from "src/pages/Compendium/api/query/usePcSheet.js";
 import { isCampaignPartyKey } from "src/api/query/keys.js";
 import { ENTITY_KEYS } from "../../api/dnd5e/entities/query/keys.js";
 import type { ItemViewer } from "src/pages/Compendium/api/query/itemKeys.js";
@@ -116,6 +117,7 @@ export function updateEntityControllersCache(queryClient: QueryClient, templateI
 }
 
 export function updateTemplateCache(queryClient: QueryClient, template: DnD5eEntityDetails): void {
+  invalidatePcSheetsForEntity(queryClient, template.templateId);
   // Cancellation takes effect synchronously, before any response can publish older data.
   void queryClient.cancelQueries({ queryKey: ENTITY_KEYS.template(template.templateId) });
   const maps: QueryFilters = {
@@ -133,6 +135,7 @@ export function updateTemplateCache(queryClient: QueryClient, template: DnD5eEnt
 }
 
 export function removeTemplateCache(queryClient: QueryClient, id: number): void {
+  invalidatePcSheetsForEntity(queryClient, id);
   void queryClient.cancelQueries({ queryKey: ENTITY_KEYS.summaryLists() });
   queryClient.removeQueries({ queryKey: ENTITY_KEYS.template(id) });
   queryClient.setQueriesData<DnD5eEntitySummary[]>({ queryKey: ENTITY_KEYS.summaryLists() }, current =>

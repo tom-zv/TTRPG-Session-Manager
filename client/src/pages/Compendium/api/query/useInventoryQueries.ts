@@ -4,6 +4,7 @@ import { InventoryApi, InventoryConflictError } from "../inventoryApi.js";
 import type { ItemMutationScope } from "./itemCache.js";
 import { INVENTORY_KEYS } from "./inventoryKeys.js";
 import type { ItemViewer } from "./itemKeys.js";
+import { invalidatePcSheetsForEntity } from "./usePcSheet.js";
 
 type CachedInventory = DnD5eInventory | null;
 
@@ -51,6 +52,7 @@ async function storeAnswer(queryClient: QueryClient, scope: ItemMutationScope, e
     queryClient.setQueryData<CachedInventory>(INVENTORY_KEYS.projection(viewer, entityId), cached => newer(cached, answer));
   }
   void queryClient.invalidateQueries(otherProjections);
+  invalidatePcSheetsForEntity(queryClient, entityId);
 }
 
 /**
