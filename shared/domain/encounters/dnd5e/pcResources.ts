@@ -1,0 +1,436 @@
+import type {
+  PcCastingPayment, PcCoin, PcCommandIssue, PcConflictReason, PcInventoryRow, PcInventoryRowId,
+  PcItemCopyState, PcItemRules, PcPlayState, PcPoolId, PcPoolView, PcRest, PcRestKind,
+  PcRevisions, PcSheet, PcSheetCommand, PcSheetCommandKind, PcSpellGrantId, PcSpellSourceId,
+} from "shared/DTO/pcSheets/types.js";
+import { INVENTORY_LIMITS } from "./inventory.js";
+import { calculatePcSheet, hasPcConditionExpired, isPcInteger, pcConditionExpiry, PC_COIN_VALUES, PC_LIMITS } from "./pcSheet.js";
+
+type Domain = keyof PcRevisions;
+type ExpectedDomains = readonly Domain[];
+
+const EXPECTED_DOMAINS: Readonly<Record<PcSheetCommandKind, ExpectedDomains>> = {
+  setHp: ["build", "play"], setPrepared: ["build", "play"], spendPool: ["build", "play"],
+  restorePool: ["build", "play"], correctPool: ["build", "play"], cast: ["build", "play"], rest: ["build", "play"],
+  setTempHp: ["play"], setConditions: ["play"], setExhaustion: ["play"], setInspiration: ["play"],
+  setXp: ["play"], addCoin: ["play"], spendCoin: ["play"], transferCoin: ["play", "inventory"],
+  consumeItem: ["inventory"], spendCharge: ["inventory"], equip: ["inventory"], endAttunement: ["inventory"],
+  attune: ["build", "inventory"],
+};
+
+const PERSISTENT_VITALS_COMMANDS: ReadonlySet<PcSheetCommandKind> = new Set([
+  "setHp", "setTempHp", "setConditions", "setExhaustion", "rest",
+]);
+
+export function expectedPcCommandDomains(kind: PcSheetCommandKind): ExpectedDomains {
+  return EXPECTED_DOMAINS[kind];
+}
+
+export interface PcCommandOptions {
+  /** Rules for the locked rows, keyed by carried ID, regardless of link visibility. */
+  itemRules?: ReadonlyMap<PcInventoryRowId, PcItemRules>;
+  /** Candidate allocated by the caller. Required only when creating an individual copy. */
+  splitRowId?: PcInventoryRowId;
+  /** Server time in epoch milliseconds for expiration of timed effects. */
+  asOf?: number;
+}
+
+interface PcCommandChange {
+  play?: PcPlayState;
+  currentHp?: number;
+  items?: PcInventoryRow[];
+}
+
+export interface PcCastOutcome {
+  sourceId: PcSpellSourceId;
+  spellId: PcSpellGrantId;
+  payment: PcCastingPayment;
+  castLevel: number;
+  attack?: number;
+  dc?: number;
+}
+
+export interface PcRestOutcome {
+  completed: PcRestKind | null;
+  healed: number;
+  expires: PcPlayState["conditions"];
+}
+
+export type PcCommandResult =
+  | { ok: false; issue: PcCommandIssue }
+  | {
+    ok: true;
+    change: PcCommandChange;
+    revisions: PcRevisions;
+    rest?: PcRestOutcome;
+    cast?: PcCastOutcome;
+  };
+
+type Success = Extract<PcCommandResult, { ok: true }>;
+type Failure = Extract<PcCommandResult, { ok: false }>;
+type Plan = Omit<Success, "ok" | "revisions"> | Failure;
+
+function invalid(field: string, message: string): Failure {
+  return { ok: false, issue: { kind: "invalid", issues: [{ field, message }] } };
+}
+
+function conflict(reason: PcConflictReason, message: string, domain?: Domain): Failure {
+  return { ok: false, issue: { kind: "conflict", reason, message, domain } };
+}
+
+function spend(spent: PcPlayState["spent"], poolId: PcPoolId, count: number): void {
+  if (count > 0) spent[poolId] = count;
+  else delete spent[poolId];
+}
+
+function planPool(sheet: PcSheet, command: Extract<PcSheetCommand, { poolId: PcPoolId }>): Plan {
+  const { poolId, amount, kind } = command;
+  if (!isPcInteger(amount, kind === "correctPool" ? 0 : 1)) return invalid("amount", "Expected a bounded whole number.");
+  const pool = sheet.calculated.pools.find(entry => entry.id === poolId);
+  if (!pool) return conflict("resource", "The pool is unavailable.", "play");
+  let count: number;
+  switch (kind) {
+    case "spendPool":
+      if (amount > pool.current) return conflict("resource", "The pool has too few uses remaining.", "play");
+      count = pool.spent + amount;
+      break;
+    case "restorePool":
+      if (amount > pool.spent) return conflict("resource", "The pool has too few expended uses.", "play");
+      count = pool.spent - amount;
+      break;
+    case "correctPool":
+      if (amount > pool.capacity) return invalid("amount", "Current uses must fit the pool capacity.");
+      count = pool.capacity - amount;
+      break;
+  }
+  if (count === pool.spent) return { change: {} };
+  const spent = { ...sheet.play.spent };
+  spend(spent, pool.id, count);
+  return { change: { play: { ...sheet.play, spent } } };
+}
+
+type SpellCommand = Extract<PcSheetCommand, { kind: "cast" | "setPrepared" }>;
+
+function planSpell(sheet: PcSheet, command: SpellCommand): Plan {
+  const source = sheet.build.spellSources.find(entry => entry.id === command.sourceId);
+  const spell = sheet.calculated.spells.find(entry => entry.id === command.spellId && entry.sourceId === command.sourceId);
+  if (!source || !spell) return conflict("eligibility", "The spell grant is unavailable.", "build");
+
+  if (command.kind === "setPrepared") {
+    if (typeof command.prepared !== "boolean") return invalid("prepared", "Expected a boolean.");
+    if (!spell.canPrepare) return conflict("eligibility", "This grant cannot be prepared or unprepared.", "build");
+    if (spell.prepared === command.prepared) return { change: {} };
+    const preparation = sheet.calculated.spellPreparation.find(entry => entry.sourceId === source.id);
+    if (command.prepared && preparation?.limit !== undefined && preparation.count >= preparation.limit) {
+      return conflict("eligibility", "The source's preparation limit has been reached.", "play");
+    }
+    const ids = sheet.play.preparedSpellIds;
+    const preparedSpellIds = command.prepared ? [...ids, spell.id] : ids.filter(id => id !== spell.id);
+    return { change: { play: { ...sheet.play, preparedSpellIds } } };
+  }
+
+  const { payment } = command;
+  if (!spell.eligible) return conflict("eligibility", "The granting source cannot cast this spell level.", "build");
+  const cast = {
+    sourceId: source.id, spellId: spell.id, payment, castLevel: spell.level, attack: spell.attack, dc: spell.dc,
+  };
+  switch (payment.kind) {
+    case "atWill":
+      return spell.atWill || spell.level === 0
+        ? { change: {}, cast } : conflict("eligibility", "This spell cannot be cast at will.", "build");
+    case "ritual":
+      return spell.ritual && (spell.prepared || (spell.inSpellbook && source.ritualFromSpellbook))
+        ? { change: {}, cast } : conflict("eligibility", "This source cannot cast the spell as a ritual.", "build");
+    case "freeUse":
+      if (spell.freeUsePoolId !== payment.poolId) return conflict("eligibility", "The pool does not pay for this grant.", "build");
+      break;
+    case "slot": {
+      const pool = sheet.calculated.pools.find(entry => entry.id === payment.poolId);
+      if (spell.level === 0 || !spell.prepared || !(spell.withSlot ?? source.classId !== undefined)
+        || pool?.slotLevel === undefined || pool.slotLevel < spell.level) {
+        return conflict("eligibility", "This grant cannot use the selected slot.", "build");
+      }
+      cast.castLevel = pool.slotLevel;
+      break;
+    }
+  }
+
+  const result = planPool(sheet, { kind: "spendPool", poolId: payment.poolId, amount: 1, expected: command.expected });
+  return "ok" in result ? result : { ...result, cast };
+}
+
+function applyArcaneRecovery(
+  pools: PcPoolView[], spent: PcPlayState["spent"], selection: NonNullable<Extract<PcRest, { kind: "short"; completed: true }>["arcaneRecovery"]>,
+): Failure | undefined {
+  const tracker = pools.find(pool => pool.kind === "arcaneRecovery" && pool.classId === selection.classId);
+  const hitDice = pools.find(pool => pool.kind === "hitDie" && pool.classId === selection.classId);
+  if (!tracker || !hitDice || (spent[tracker.id] ?? 0) >= tracker.capacity) {
+    return conflict("resource", "Arcane Recovery is unavailable.", "play");
+  }
+  const seen = new Set<PcPoolId>();
+  let budget = Math.ceil(hitDice.capacity / 2);
+  if (selection.slots.length === 0) return invalid("rest.arcaneRecovery.slots", "Choose at least one slot.");
+  for (const { poolId, amount } of selection.slots) {
+    if (!isPcInteger(amount, 1) || seen.has(poolId)) return invalid("rest.arcaneRecovery.slots", "Choose a positive amount for each distinct slot level.");
+    const slot = pools.find(pool => pool.id === poolId && pool.kind === "slot" && (pool.slotLevel ?? 0) < 6);
+    if (!slot?.slotLevel || amount > (spent[poolId] ?? 0)) {
+      return conflict("resource", "Choose expended Spellcasting slots of levels 1–5.", "play");
+    }
+    budget -= amount * slot.slotLevel;
+    if (budget < 0) return conflict("resource", "The selection exceeds the Arcane Recovery level budget.", "play");
+    seen.add(poolId);
+    spend(spent, poolId, (spent[poolId] ?? 0) - amount);
+  }
+  spend(spent, tracker.id, (spent[tracker.id] ?? 0) + 1);
+}
+
+function restBenefits(rest: PcRest): Extract<PcRest, { completed: true }> | undefined {
+  if (rest.completed) return rest;
+  if (rest.kind === "long" && rest.completedShortRest) {
+    return { ...rest.completedShortRest, kind: "short", completed: true };
+  }
+}
+
+function planRest(sheet: PcSheet, rest: PcRest, asOf?: number): Plan {
+  const benefits = restBenefits(rest);
+  if (!benefits) return { change: {}, rest: { completed: null, healed: 0, expires: [] } };
+  const { vitals, play, build } = sheet;
+  if (vitals.currentHp < 1) return conflict("eligibility", "A rest requires at least 1 HP.", "play");
+
+  const { pools, abilities } = sheet.calculated;
+  const spent = { ...play.spent };
+  let hp = vitals.currentHp;
+  if (benefits.kind === "short") {
+    for (const { poolId, roll } of benefits.hitDice ?? []) {
+      const pool = pools.find(entry => entry.id === poolId && entry.kind === "hitDie");
+      if (pool?.die === undefined) return conflict("resource", "The Hit Die pool is unavailable.", "play");
+      if (!isPcInteger(roll, 1, pool.die)) return invalid("rest.hitDice.roll", "The roll is outside this die's range.");
+      const count = spent[poolId] ?? 0;
+      if (count >= pool.capacity || hp >= vitals.maxHp) {
+        return conflict("resource", "No Hit Die or missing HP remains for this roll.", "play");
+      }
+      hp = Math.min(vitals.maxHp, hp + Math.max(1, roll + abilities.con.modifier));
+      spend(spent, pool.id, count + 1);
+    }
+  } else {
+    hp = vitals.maxHp;
+  }
+
+  const choices = new Map<PcPoolId, NonNullable<typeof benefits.recoveries>[number]>();
+  for (const selection of benefits.recoveries ?? []) {
+    if (!isPcInteger(selection.amount, 1) || choices.has(selection.poolId)) {
+      return invalid("rest.recoveries", "Choose a positive amount for each distinct pool.");
+    }
+    choices.set(selection.poolId, selection);
+  }
+  for (const pool of pools) {
+    const rules = pool.recovery.filter(rule => rule.on === benefits.kind);
+    const choice = choices.get(pool.id);
+    const count = spent[pool.id] ?? 0;
+    const full = rules.some(rule => rule.kind === "all");
+    const fixed = rules.find(rule => rule.kind === "fixed" && !rule.condition);
+    let regain = full ? count : fixed?.kind === "fixed" ? Math.min(fixed.amount, count) : 0;
+    if (choice) {
+      const eligible = !full && rules.some(rule => {
+        if (rule.kind !== "choice" && !(rule.kind === "fixed" && rule.condition)) return false;
+        if (rule.condition && choice.conditionMet !== true) return false;
+        const limit = Math.min(rule.amount, count);
+        return rule.kind === "fixed" ? choice.amount === limit : choice.amount <= limit;
+      });
+      if (!eligible) return conflict("resource", "The selected recovery is unavailable.", "play");
+      regain = Math.max(regain, choice.amount);
+      choices.delete(pool.id);
+    }
+    if (regain > 0) spend(spent, pool.id, count - regain);
+  }
+  if (choices.size > 0) return conflict("resource", "A recovery refers to an unavailable pool.", "play");
+
+  if (benefits.kind === "short" && benefits.arcaneRecovery) {
+    const error = applyArcaneRecovery(pools, spent, benefits.arcaneRecovery);
+    if (error) return error;
+  }
+  const long = benefits.kind === "long";
+  const expires = play.conditions.filter(condition => {
+    if (condition.expiresOn === "short" || (long && condition.expiresOn === "long")) return true;
+    return hasPcConditionExpired(condition, asOf);
+  });
+  const expiredIds = new Set(expires.map(condition => condition.id));
+  return {
+    change: {
+      ...(hp !== vitals.currentHp ? { currentHp: hp } : {}),
+      play: {
+        ...play, spent,
+        tempHp: long && !build.rest?.keepTempHp ? 0 : play.tempHp,
+        exhaustion: long && !build.rest?.keepExhaustion ? Math.max(0, play.exhaustion - 1) : play.exhaustion,
+        conditions: play.conditions.filter(condition => !expiredIds.has(condition.id)),
+      },
+    },
+    rest: { completed: benefits.kind, healed: hp - vitals.currentHp, expires },
+  };
+}
+
+function adjustCoins(play: PcPlayState, coin: PcCoin, delta: number): PcPlayState | Failure {
+  if (!Object.hasOwn(PC_COIN_VALUES, coin)) return invalid("coin", "Unknown denomination.");
+  const balance = play.coins[coin] + delta;
+  if (balance < 0) return conflict("stock", "The purse has too few coins of this denomination.", "play");
+  if (!isPcInteger(balance)) return invalid("amount", "The resulting balance exceeds the purse limit.");
+  return { ...play, coins: { ...play.coins, [coin]: balance } };
+}
+
+function setCopyState(
+  items: PcInventoryRow[], row: PcInventoryRow, state: PcItemCopyState, splitRowId?: PcInventoryRowId,
+): PcInventoryRow[] | Failure {
+  if (row.quantity === 1) {
+    const updated: PcInventoryRow = { ...row, copy: state };
+    if (Object.keys(state).length === 0) delete updated.copy;
+    return items.map(item => item.rowId === row.rowId ? updated : item);
+  }
+  if (items.length >= INVENTORY_LIMITS.items) return conflict("stock", "The inventory has no space to split this copy.", "inventory");
+  if (!splitRowId || items.some(item => item.rowId === splitRowId)) return invalid("splitRowId", "An unused copy ID is required.");
+  return items.flatMap(item => item.rowId === row.rowId
+    ? [{ ...row, quantity: row.quantity - 1 }, { ...row, rowId: splitRowId, quantity: 1, copy: state }]
+    : [item]);
+}
+
+type GearCommand = Extract<PcSheetCommand, { rowId: PcInventoryRowId }>;
+
+function planGear(sheet: PcSheet, command: GearCommand, options: PcCommandOptions): Plan {
+  const items = sheet.inventory.items;
+  const row = items.find(entry => entry.rowId === command.rowId);
+  if (!row) return conflict("stock", "The carried row is unavailable.", "inventory");
+  if (command.kind === "consumeItem" || command.kind === "transferCoin") {
+    const amount = command.amount;
+    if (!isPcInteger(amount, 1)) return invalid("amount", "Expected a positive bounded whole number.");
+    if (amount > row.quantity) return conflict("stock", "The carried row has insufficient quantity.", "inventory");
+    const remaining = items.flatMap(item => item.rowId !== row.rowId
+      ? [item] : amount === row.quantity ? [] : [{ ...item, quantity: item.quantity - amount }]);
+    if (command.kind === "consumeItem") return { change: { items: remaining } };
+    if (!row.coinTransfer || (row.coinTransfer.denomination !== undefined && row.coinTransfer.denomination !== command.coin)) return conflict("eligibility", "This row cannot transfer the selected denomination.", "inventory");
+    const play = adjustCoins(sheet.play, command.coin, amount);
+    return "ok" in play ? play : { change: { play, items: remaining } };
+  }
+
+  const rules = options.itemRules?.get(row.rowId);
+  const current = row.copy ?? {};
+  const state: PcItemCopyState = { ...current };
+  switch (command.kind) {
+    case "equip":
+      if (typeof command.equipped !== "boolean") return invalid("equipped", "Expected a boolean.");
+      if (Boolean(current.equipped) === command.equipped) return { change: {} };
+      if (command.equipped) state.equipped = true;
+      else delete state.equipped;
+      break;
+    case "attune": {
+      if (command.completedRest !== true) return invalid("completedRest", "Confirm the qualifying rest.");
+      if (current.attuned) return { change: {} };
+      const attunement = rules?.attunement;
+      if (!attunement?.identity || (attunement.prerequisite && command.prerequisiteMet !== true)) {
+        return conflict("eligibility", "The attunement requirements are unmet.", "inventory");
+      }
+      const { used, limit } = sheet.calculated.attunement;
+      if (used >= limit || items.some(item =>
+        item.copy?.attuned && options.itemRules?.get(item.rowId)?.attunement?.identity === attunement.identity)) {
+        return conflict("eligibility", "The attunement limit or duplicate-item rule prevents this attunement.", "inventory");
+      }
+      state.attuned = true;
+      break;
+    }
+    case "endAttunement":
+      if (command.completedRest !== true) return invalid("completedRest", "Confirm the qualifying rest.");
+      if (!current.attuned) return { change: {} };
+      if (rules?.attunement?.cursed) return conflict("eligibility", "The item prevents voluntary removal.", "inventory");
+      delete state.attuned;
+      break;
+    case "spendCharge": {
+      if (!isPcInteger(command.amount, 1)) return invalid("amount", "Expected a positive bounded whole number.");
+      const max = current.charges?.max ?? rules?.chargeCapacity;
+      const available = current.charges?.current ?? max;
+      if (!isPcInteger(max, 1, PC_LIMITS.charges) || available === undefined || command.amount > available) {
+        return conflict("resource", "The copy has too few charges remaining.", "inventory");
+      }
+      state.charges = { max, current: available - command.amount };
+      break;
+    }
+  }
+  const updated = setCopyState(items, row, state, options.splitRowId);
+  return "ok" in updated ? updated : { change: { items: updated } };
+}
+
+function planCommand(sheet: PcSheet, command: PcSheetCommand, options: PcCommandOptions): Plan {
+  const play = sheet.play;
+  switch (command.kind) {
+    case "setHp":
+      if (!isPcInteger(command.hp, 0, sheet.vitals.maxHp)) return invalid("hp", "HP must fit the current maximum.");
+      return { change: command.hp === sheet.vitals.currentHp ? {} : { currentHp: command.hp } };
+    case "setTempHp":
+      if (!isPcInteger(command.hp)) return invalid("hp", "Expected bounded temporary HP.");
+      return { change: { play: { ...play, tempHp: command.hp } } };
+    case "setConditions": {
+      const ids = new Set(command.conditions.map(condition => condition.id));
+      if (ids.size !== command.conditions.length || command.conditions.some(entry =>
+        !entry.id.trim() || !entry.name.trim() || (entry.expiresAt !== undefined && !Number.isFinite(pcConditionExpiry(entry.expiresAt))))) {
+        return invalid("conditions", "Conditions require unique IDs, names, and valid expiration times when supplied.");
+      }
+      return { change: { play: { ...play, conditions: [...command.conditions] } } };
+    }
+    case "setExhaustion":
+      if (!isPcInteger(command.level, 0, PC_LIMITS.exhaustion)) return invalid("level", "Exhaustion must be between 0 and 6.");
+      return { change: { play: { ...play, exhaustion: command.level } } };
+    case "setInspiration":
+      if (typeof command.inspired !== "boolean") return invalid("inspired", "Expected a boolean.");
+      return { change: { play: { ...play, inspired: command.inspired } } };
+    case "setXp":
+      if (!isPcInteger(command.xp)) return invalid("xp", "Expected bounded XP.");
+      return { change: { play: { ...play, xp: command.xp } } };
+    case "spendPool":
+    case "restorePool":
+    case "correctPool":
+      return planPool(sheet, command);
+    case "setPrepared":
+    case "cast":
+      return planSpell(sheet, command);
+    case "rest":
+      return planRest(sheet, command.rest, options.asOf);
+    case "addCoin":
+    case "spendCoin": {
+      if (!isPcInteger(command.amount, 1)) return invalid("amount", "Expected a positive bounded whole number.");
+      const updated = adjustCoins(play, command.coin, command.kind === "addCoin" ? command.amount : -command.amount);
+      return "ok" in updated ? updated : { change: { play: updated } };
+    }
+    case "transferCoin":
+    case "consumeItem":
+    case "spendCharge":
+    case "equip":
+    case "attune":
+    case "endAttunement":
+      return planGear(sheet, command, options);
+  }
+}
+
+/** Calculate and validate a snapshot-bound write. The caller persists only a successful change. */
+export function applyPcSheetCommand(sheet: PcSheet, command: PcSheetCommand, options: PcCommandOptions = {}): PcCommandResult {
+  if (sheet.context.authority.kind !== "persistent" && PERSISTENT_VITALS_COMMANDS.has(command.kind)) {
+    return conflict("liveAuthority", "The encounter controls the character's vitals.", "play");
+  }
+  if (!sheet.context.capabilities.commands.includes(command.kind)) return conflict("capability", "This command is unavailable.");
+  for (const domain of expectedPcCommandDomains(command.kind)) {
+    const expected = (command.expected as Partial<PcRevisions>)[domain];
+    if (!isPcInteger(expected, 0, PC_LIMITS.revision)) return invalid(`expected.${domain}`, "A valid revision is required.");
+    if (expected !== sheet.revisions[domain]) return conflict("stale", "The character has changed.", domain);
+  }
+
+  // Derive the authoritative counters from build and play. A caller-supplied view cannot refill a pool.
+  const calculated = calculatePcSheet(sheet.entity, sheet.build, sheet.play, sheet.inventory.items);
+  const result = planCommand({ ...sheet, calculated }, command, options);
+  if ("ok" in result) return result;
+  const { change } = result;
+  const revisions = {
+    ...sheet.revisions,
+    play: sheet.revisions.play + Number(change.play !== undefined || change.currentHp !== undefined),
+    inventory: sheet.revisions.inventory + Number(change.items !== undefined),
+  };
+  for (const domain of expectedPcCommandDomains(command.kind)) {
+    if (!isPcInteger(revisions[domain], 0, PC_LIMITS.revision)) return conflict("resource", "The revision limit has been reached.", domain);
+  }
+  return { ok: true, ...result, revisions };
+}

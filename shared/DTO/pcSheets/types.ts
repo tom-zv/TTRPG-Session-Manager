@@ -1,0 +1,421 @@
+import type { CoreEncounter } from "../../domain/encounters/coreEncounter.js";
+import type { DnD5eEntityDetails, DnD5eEntityState, SpellEntry } from "../../domain/encounters/dnd5e/entity.js";
+import type { DnD5eInventoryEntry } from "../../domain/encounters/dnd5e/inventory.js";
+
+type LocalId<Kind extends string> = string & { readonly pcIdKind: Kind };
+
+export type PcClassId = LocalId<"class">;
+export type PcGrantId = LocalId<"grant">;
+export type PcSpellSourceId = LocalId<"spell-source">;
+export type PcSpellGrantId = LocalId<"spell-grant">;
+export type PcManualPoolId = LocalId<"pool">;
+export type PcArmorId = LocalId<"armor">;
+export type PcConditionId = LocalId<"condition">;
+export type PcCatalogOptionId = number;
+export type PcInventoryRowId = string;
+export type PcEncounterId = CoreEncounter["id"];
+export type PcEncounterInstanceId = DnD5eEntityState["instanceId"];
+
+export type PcAbility = keyof DnD5eEntityDetails["abilityScores"];
+export type PcSkill =
+  | "acrobatics" | "animal handling" | "arcana" | "athletics" | "deception" | "history"
+  | "insight" | "intimidation" | "investigation" | "medicine" | "nature" | "perception"
+  | "performance" | "persuasion" | "religion" | "sleight of hand" | "stealth" | "survival";
+export type PcRank = "none" | "half" | "proficient" | "expertise";
+export type PcTiming = "action" | "bonus action" | "reaction" | "other";
+
+export interface PcOrigin {
+  name: string;
+  book?: string;
+  page?: number;
+  catalogId?: PcCatalogOptionId;
+}
+
+export type PcRulesClass = "bard" | "cleric" | "druid" | "fighter" | "paladin" | "ranger" | "rogue" | "sorcerer" | "warlock" | "wizard" | "custom";
+
+export interface PcClass {
+  id: PcClassId;
+  origin: PcOrigin;
+  subclass?: PcOrigin;
+  level: number;
+  hitDie: 6 | 8 | 10 | 12;
+  rulesClass?: PcRulesClass;
+  /** Class/subclass table, indexed by level minus one. */
+  preparedByLevel?: number[];
+  spellcasting?: "full" | "half" | "third" | "pact" | "none";
+}
+
+export interface PcConditionalBonus {
+  amount: number;
+  condition: string;
+  source: string;
+}
+
+export interface PcModifierInput {
+  rank?: PcRank;
+  adjustment?: number;
+  conditional?: PcConditionalBonus[];
+  /** null opts into deriving the total in place of an explicit legacy value. */
+  totalOverride?: number | string | null;
+}
+
+export interface PcCalculatedModifier {
+  ability: PcAbility;
+  abilityModifier: number;
+  rank: PcRank;
+  proficiency: number;
+  adjustment: number;
+  conditional: PcConditionalBonus[];
+  derived: number;
+  total: number | string;
+  override?: number | string;
+  overrideText?: string;
+}
+
+export interface PcFeatureGrant {
+  id: PcGrantId;
+  name: string;
+  source: PcOrigin;
+  category: "class" | "subclass" | "species" | "background" | "feat" | "item" | "other";
+  level?: number;
+  choices: { key: string; selections: { key: string; label: string; paragraphs?: string[] }[] }[];
+  timing?: PcTiming;
+  actionLabel?: string;
+  paragraphs: string[];
+  poolIds?: PcPoolId[];
+  pinned?: boolean;
+}
+
+export interface PcSpellSource {
+  id: PcSpellSourceId;
+  origin: PcOrigin;
+  classId?: PcClassId;
+  grantId?: PcGrantId;
+  ability?: PcAbility;
+  attackOverride?: number;
+  dcOverride?: number;
+  /** Optional source-specific limit, excluding cantrips and always-prepared grants. */
+  preparedLimit?: number;
+  ritualFromSpellbook?: boolean;
+  spells: PcSpellGrant[];
+}
+
+export interface PcSpellGrant extends SpellEntry {
+  id: PcSpellGrantId;
+  level: number;
+  availability: "learned" | "preparable" | "alwaysPrepared";
+  inSpellbook?: boolean;
+  ritual?: boolean;
+  withSlot?: boolean;
+  atWill?: boolean;
+  freeUsePoolId?: PcPoolId;
+  ability?: PcAbility;
+  attackOverride?: number;
+  dcOverride?: number;
+  details?: {
+    castingTime: string;
+    range: string;
+    duration: string;
+    concentration?: boolean;
+    components: string;
+    materialCost?: string;
+    paragraphs: string[];
+    higherLevels?: string[];
+  };
+}
+
+export interface PcArmorOption {
+  id: PcArmorId;
+  label: string;
+  base: number;
+  ability?: PcAbility;
+  maximumAbilityBonus?: number;
+  shieldBonus?: number;
+  adjustment?: number;
+  condition?: string;
+}
+
+type PcAttackRoll =
+  | { kind: "attack"; ability: PcAbility; proficient: boolean; adjustment?: number; override?: number }
+  | { kind: "save"; ability: PcAbility; adjustment?: number; override?: number }
+  | { kind: "spell"; sourceId: PcSpellSourceId; spellId: PcSpellGrantId; roll: "attack" | "save" }
+  | { kind: "manual"; text: string };
+
+export interface PcAttack {
+  id: PcGrantId;
+  name: string;
+  timing: PcTiming;
+  roll: PcAttackRoll;
+  damage: {
+    type: string;
+    dice?: { count: number; sides: number; cantripScaling?: "dice" | "beams" };
+    flat?: number;
+    ability?: PcAbility;
+    expression?: string;
+  }[];
+  range?: string;
+  mastery?: string;
+  properties?: string[];
+  ammunition?: string;
+  notes?: string;
+}
+
+export interface PcStory {
+  appearance?: string;
+  alignment?: string;
+  personality?: string;
+  ideals?: string;
+  bonds?: string;
+  flaws?: string;
+  allies?: string;
+  backstory?: string;
+  notes?: string;
+}
+
+export type PcPoolId = PcManualPoolId | `hd:${PcClassId}` | `slot:${number}` | `pact:${PcClassId}` | `arcane-recovery:${PcClassId}`;
+export type PcRestKind = "short" | "long";
+export type PcRecoveryRule =
+  | { on: PcRestKind; kind: "all" }
+  | { on: PcRestKind; kind: "fixed" | "choice"; amount: number; condition?: string }
+  | { on: "dawn" | "manual"; kind: "manual"; description?: string };
+
+export interface PcPoolDefinition {
+  id: PcManualPoolId;
+  label: string;
+  capacity: number;
+  source: PcOrigin;
+  recovery: PcRecoveryRule[];
+  pinned?: boolean;
+}
+
+export interface PcBuild {
+  version: 1;
+  startingClassId?: PcClassId;
+  classes: PcClass[];
+  species?: PcOrigin;
+  lineage?: string;
+  background?: PcOrigin;
+  advancement: "xp" | "milestone";
+  progressionNotes?: string;
+  training: { armor: string[]; weapons: string[]; tools: string[]; languages: string[] };
+  story: PcStory;
+  features: PcFeatureGrant[];
+  spellSources: PcSpellSource[];
+  pools: PcPoolDefinition[];
+  attacks: PcAttack[];
+  skills: Partial<Record<PcSkill, PcModifierInput>>;
+  saves: Partial<Record<PcAbility, PcModifierInput>>;
+  jackOfAllTrades?: boolean;
+  proficiencyOverride?: number;
+  initiative?: PcModifierInput;
+  passivePerceptionOverride?: number | null;
+  armor: { options: PcArmorOption[]; selectedId?: PcArmorId; manual?: number };
+  attunementLimit?: number;
+  /** Defaults to reducing exhaustion and clearing ordinary temporary HP on a long rest. */
+  rest?: { keepExhaustion?: boolean; keepTempHp?: boolean };
+}
+
+export interface PcCondition {
+  id: PcConditionId;
+  name: string;
+  source?: string;
+  expiresOn?: PcRestKind;
+  expiresAt?: string;
+}
+
+export type PcCoin = "cp" | "sp" | "ep" | "gp" | "pp";
+export type PcPurse = Record<PcCoin, number>;
+
+export interface PcPlayState {
+  version: 1;
+  xp: number;
+  inspired: boolean;
+  tempHp: number;
+  conditions: PcCondition[];
+  exhaustion: number;
+  preparedSpellIds: PcSpellGrantId[];
+  /** Expended counts by stable ID, including counts above a reduced capacity. */
+  spent: Partial<Record<PcPoolId, number>>;
+  coins: PcPurse;
+}
+
+export interface PcPoolView {
+  id: PcPoolId;
+  label: string;
+  source: PcOrigin;
+  capacity: number;
+  current: number;
+  spent: number;
+  recovery: PcRecoveryRule[];
+  pinned?: boolean;
+  kind: "manual" | "hitDie" | "slot" | "pact" | "arcaneRecovery";
+  classId?: PcClassId;
+  die?: PcClass["hitDie"];
+  slotLevel?: number;
+}
+
+export interface PcSpellView extends PcSpellGrant {
+  sourceId: PcSpellSourceId;
+  eligible: boolean;
+  prepared: boolean;
+  canPrepare: boolean;
+  attack?: number;
+  dc?: number;
+  abilityModifier?: number;
+  proficiency: number;
+}
+
+export interface PcCalculatedSheet {
+  level: number;
+  proficiency: number;
+  derivedProficiency: number;
+  abilities: Record<PcAbility, { score: number; modifier: number }>;
+  skills: Record<PcSkill, PcCalculatedModifier>;
+  saves: Record<PcAbility, PcCalculatedModifier>;
+  customSkills: Record<string, string>;
+  customSaves: Record<string, string>;
+  passivePerception: { total: number; derived: number; override?: number };
+  initiative: PcCalculatedModifier;
+  ac: { total: number; unarmored: number; manual?: number; selectedId?: PcArmorId; options: (PcArmorOption & { total: number })[] };
+  attacks: (PcAttack & { rollValue: number | string | undefined; damageValues: { expression: string; type: string; beams?: number }[] })[];
+  cantripMultiplier: number;
+  spells: PcSpellView[];
+  spellPreparation: { sourceId: PcSpellSourceId; maxLevel: number; limit?: number; count: number }[];
+  effectiveCasterLevel: number;
+  pools: PcPoolView[];
+  copperValue: number;
+  attunement: { limit: number; used: number; available: number };
+}
+
+export interface PcInventoryRow extends DnD5eInventoryEntry {
+  rowId: PcInventoryRowId;
+  /** Server-owned transfer marker. A missing denomination permits an explicit choice. */
+  coinTransfer?: { denomination?: PcCoin };
+  copy?: PcItemCopyState;
+}
+
+export interface PcItemCopyState {
+  equipped?: true;
+  attuned?: true;
+  charges?: { current: number; max: number };
+}
+
+/** Trusted item properties for rule evaluation. Projected gear can redact the catalog link. */
+export interface PcItemRules {
+  attunement?: { identity: string; prerequisite?: string; cursed?: boolean };
+  chargeCapacity?: number;
+}
+
+export interface PcRevisions {
+  build: number;
+  play: number;
+  inventory: number;
+}
+
+export interface PcVitals {
+  currentHp: number;
+  maxHp: number;
+  tempHp: number;
+  conditions: PcPlayState["conditions"];
+  exhaustion: number;
+}
+
+export type PcSheetAuthority =
+  | { kind: "persistent" }
+  | { kind: "other-scope" }
+  | {
+      kind: "live";
+      encounterId: PcEncounterId;
+      instanceId: PcEncounterInstanceId;
+      operationVersion: number;
+      vitals: PcVitals;
+      combat: Pick<DnD5eEntityState, "conditions" | "deathSaveSuccesses" | "deathSaveFailures" | "reactionUsed" | "isConcentrating">;
+    };
+
+export interface PcSheetContext {
+  campaignId: number;
+  authority: PcSheetAuthority;
+  capabilities: { editBuild: boolean; commands: PcSheetCommandKind[]; liveActions: boolean };
+}
+
+export interface PcSheet {
+  entity: DnD5eEntityDetails;
+  build: PcBuild;
+  play: PcPlayState;
+  inventory: { items: PcInventoryRow[]; revision: number };
+  revisions: PcRevisions;
+  context: PcSheetContext;
+  vitals: PcVitals;
+  calculated: PcCalculatedSheet;
+  legacyFeatures: PcFeatureGrant[];
+}
+
+export interface PcBuildSave {
+  expectedRevision: number;
+  build: PcBuild;
+  entity?: Partial<Pick<DnD5eEntityDetails,
+    "name" | "imageUrl" | "abilityScores" | "hp" | "ac" | "speeds" | "size" | "alignment" | "passivePerception"
+    | "saves" | "skills" | "senses" | "languages" | "resistances" | "immunities" | "vulnerabilities" | "conditionImmunities"
+    | "traits" | "actions" | "spellcasting">>;
+}
+
+interface PcRestSelection {
+  hitDice?: { poolId: PcPoolId; roll: number }[];
+  recoveries?: { poolId: PcPoolId; amount: number; conditionMet?: true }[];
+  arcaneRecovery?: { classId: PcClassId; slots: { poolId: PcPoolId; amount: number }[] };
+}
+
+export type PcRest =
+  | ({ kind: "short"; completed: true } & PcRestSelection)
+  | { kind: "long"; completed: true; recoveries?: PcRestSelection["recoveries"] }
+  | { kind: "short"; completed: false }
+  | { kind: "long"; completed: false; completedShortRest?: PcRestSelection };
+
+type PcExpected<K extends keyof PcRevisions> = { expected: Pick<PcRevisions, K> };
+export type PcCastingPayment =
+  | { kind: "slot"; poolId: PcPoolId }
+  | { kind: "freeUse"; poolId: PcPoolId }
+  | { kind: "atWill" }
+  | { kind: "ritual" };
+
+export type PcSheetCommand =
+  | (PcExpected<"build" | "play"> & (
+    | { kind: "setHp"; hp: number }
+    | { kind: "setPrepared"; sourceId: PcSpellSourceId; spellId: PcSpellGrantId; prepared: boolean }
+    | { kind: "spendPool" | "restorePool" | "correctPool"; poolId: PcPoolId; amount: number }
+    | { kind: "cast"; sourceId: PcSpellSourceId; spellId: PcSpellGrantId; payment: PcCastingPayment }
+    | { kind: "rest"; rest: PcRest }
+  ))
+  | (PcExpected<"play"> & (
+    | { kind: "setTempHp"; hp: number }
+    | { kind: "setConditions"; conditions: PcCondition[] }
+    | { kind: "setExhaustion"; level: number }
+    | { kind: "setInspiration"; inspired: boolean }
+    | { kind: "setXp"; xp: number }
+    | { kind: "addCoin" | "spendCoin"; coin: PcCoin; amount: number }
+  ))
+  | (PcExpected<"play" | "inventory"> & { kind: "transferCoin"; coin: PcCoin; amount: number; rowId: PcInventoryRowId })
+  | (PcExpected<"inventory"> & (
+    | { kind: "consumeItem"; rowId: PcInventoryRowId; amount: number }
+    | { kind: "spendCharge"; rowId: PcInventoryRowId; amount: number }
+    | { kind: "equip"; rowId: PcInventoryRowId; equipped: boolean }
+    | { kind: "endAttunement"; rowId: PcInventoryRowId; completedRest: true }
+  ))
+  | (PcExpected<"build" | "inventory"> & {
+    kind: "attune"; rowId: PcInventoryRowId; completedRest: true; prerequisiteMet?: true;
+  });
+
+export type PcSheetCommandKind = PcSheetCommand["kind"];
+
+export type PcConflictReason = "stale" | "capability" | "liveAuthority" | "resource" | "stock" | "eligibility";
+export interface PcFieldIssue { field: string; message: string }
+export type PcCommandIssue =
+  | { kind: "invalid"; issues: PcFieldIssue[] }
+  | { kind: "conflict"; reason: PcConflictReason; message: string; domain?: keyof PcRevisions };
+
+export interface PcSheetConflict {
+  message: string;
+  reason: PcConflictReason;
+  domain?: keyof PcRevisions;
+  sheet: PcSheet;
+}
