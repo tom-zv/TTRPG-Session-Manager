@@ -1,7 +1,7 @@
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcAcquireLine, PcBuild, PcClassId, PcFeature, PcFeatureChoice, PcLevelRecord, PcOrigin, PcPlayState } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
-import { isPcOriginKind, pcAcquireOwner, pcFeatureChoiceAnswered, pcOriginAt } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { isPcOriginKind, pcAcquireOwner, pcFeatureChoiceAnswered, pcManualClassPool, pcOriginAt } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { asiFeatId, pcAvailableLevel, pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { subclassLevel } from "../../options/editor/classTableModel.js";
 import { isOutsideFeature, customMarks, outsideFeatureId, type DetachedCounter, type MarkSource, type CustomMark } from "./marks.js";
@@ -147,7 +147,7 @@ export function buildStatus(build: PcBuild, play: PcPlayState, found?: OpenFound
   // Class levels are known from the records alone, so the typed marks show before the catalog is read.
   const classLevels = counted?.classLevels ?? recordClassLevels(build, records);
   const marks = customMarks({ build, ...source }, {
-    classLevels, detached: counted?.detached,
+    classLevels, subclassAt: counted?.subclassAt, detached: counted?.detached,
     feats: new Set((counted?.setAside ?? []).flatMap(decision => decision.kind === "line" && decision.asiFeat ? [decision.key] : [])),
   });
   return {
@@ -492,16 +492,12 @@ export function openDecisions(build: PcBuild, entity: DnD5eEntityDetails, catalo
       const { line } = view;
       if (line.alreadyPresent || view.state === "held" || view.state === "fixed" || view.unavailable) continue;
       if (NOT_DECISIONS.has(line.kind)) continue;
-      if (typedTwin(build, line)) {
-        // A class's pool the player made by hand is a mark: the build follows its own counter, not the class (design §5).
-        const applied = line.apply;
-        if (byClass && applied?.kind === "pool" && (option.kind === "class" || option.kind === "subclass")
-          && build.pools.some(pool => pool.resourceKey === undefined && !pool.scaling && same(pool.label, applied.resource.label))) {
-          const stop = stopOf(line);
-          detached.push({ key: `${stop}:line:${line.key}`, stop, label: line.label });
-        }
+      if (byClass && line.apply?.kind === "pool" && pcManualClassPool(build, option, line.apply.resource)) {
+        const stop = stopOf(line);
+        detached.push({ key: `${stop}:line:${line.key}`, stop, label: line.label });
         continue;
       }
+      if (typedTwin(build, line)) continue;
       // A package of spells is one choice: its spells are not decisions of their own.
       if (line.unticked === "choice" && line.apply?.kind === "spell") continue;
       // A held feature's spells wait on its spellcasting ability, asked below: they come with its answer, not as a row of their own (P6-N1b).

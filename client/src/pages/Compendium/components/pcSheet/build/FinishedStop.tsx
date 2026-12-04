@@ -142,7 +142,7 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
   // Each class that lacks a subclass here has its own decision (X37): the answers by class.
   const [subclasses, setSubclasses] = useState<Record<string, PcBuildOrigin>>({});
   // Unanswered until the player picks Average or Roll, so a save of another answer here adds no hit points (08-R3).
-  const [hp, setHp] = useState<{ method?: "average" | "manual"; value: string }>({ value: "" });
+  const [hp, setHp] = useState<{ method?: "average" | "roll"; value: string }>({ value: "" });
   // The decision key whose subclass chooser is open.
   const [picker, setPicker] = useState<string | null>(null);
   // The Ability Score Improvement lines (by decision key) answered with a feat taken at their level (work item 6).
@@ -218,8 +218,9 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
   const submit = async () => {
     if (!changed() || preview.loading || command.locked || blocked) return;
     const problems = preview.invalid ? ["Finish or clear the half-answered choices."] : [];
-    const levels = hpAnswered && record && roll !== undefined
-      ? previous.levels?.map(entry => entry.level === record.level ? { ...entry, hp: { method: hp.method === "average" ? "average" as const : "manual" as const, value: roll } } : entry)
+    const method = hp.method;
+    const levels = hpAnswered && record && roll !== undefined && method
+      ? previous.levels?.map(entry => entry.level === record.level ? { ...entry, hp: { method, value: roll } } : entry)
       : undefined;
     // A reopened decision answered here loses its note, and its outside feature, in the same save (design §5).
     const change: PcBuildSave = {
@@ -484,10 +485,10 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
             <span>Average{faces ? ` (${average(faces)})` : ""}</span>
           </label>
           <label className={styles.check}>
-            <input type="radio" name={`${hintId}-hp`} checked={hp.method === "manual"} onChange={() => setHp({ method: "manual", value: hp.value })} />
+            <input type="radio" name={`${hintId}-hp`} checked={hp.method === "roll"} onChange={() => setHp({ method: "roll", value: hp.value })} />
             <span>Roll</span>
           </label>
-          {hp.method === "manual" && (
+          {hp.method === "roll" && (
             <input
               className={styles.number}
               type="number"
@@ -496,7 +497,7 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
               max={faces}
               aria-label={faces ? `Hit points rolled on a d${faces}` : "Hit points rolled"}
               value={hp.value}
-              onChange={event => setHp({ method: "manual", value: event.target.value })}
+              onChange={event => setHp({ method: "roll", value: event.target.value })}
             />
           )}
         </div>

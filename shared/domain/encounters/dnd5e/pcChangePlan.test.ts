@@ -133,6 +133,41 @@ function shape({ build, entity }: State) {
 // ─── A subclass ───────────────────────────────────────────────────────────────
 
 describe("replacing a subclass", () => {
+  test("changing Champion removes its nested grants and undoing Battle Master takes the saved maneuvers with it", () => {
+    const classId = "fighter" as PcClassId;
+    const fighter = option(730, "class", "Fighter", { metadata: { subclassEntryLevel: 3 } });
+    const critical = feature(731, "Improved Critical", 3, "subclassFeature");
+    const athlete = feature(732, "Remarkable Athlete", 3, "subclassFeature");
+    const maneuvers = feature(733, "Maneuver Options", 3, "subclassFeature");
+    const combat = feature(734, "Combat Superiority", 3, "subclassFeature");
+    const student = feature(735, "Student of War", 3, "subclassFeature");
+    // The XPHB progression points at a heading feature which in turn grants the actual features.
+    const heading = (id: number, name: string, children: PcCatalogOptionDetail[]) => option(id, "subclassFeature", name, {
+      level: 3, references: children.map(child => ({ relation: "feature", option: identity(child) })),
+    });
+    const old = heading(736, "Champion", [critical, athlete]);
+    const next = heading(737, "Battle Master", [combat, student, maneuvers]);
+    const champion = option(738, "subclass", old.name, { parent: identity(fighter), references: [gains(3, old)] });
+    const master = option(739, "subclass", next.name, { parent: identity(fighter), references: [gains(3, next)] });
+    const catalog = new Map([fighter, champion, master, old, next, critical, athlete, combat, student, maneuvers].map(row => [row.id, row]));
+    const build = withClasses([{ id: classId, origin: pcBuildOrigin(fighter), subclass: pcBuildOrigin(champion), level: 3, hitDie: 10 }]);
+    const take = (state: State, subclass: PcCatalogOptionDetail, group: PcCatalogOptionDetail) =>
+      acquire(group, acquire(subclass, state, { classId }, catalog), { classId }, catalog);
+    const before = take({ build, entity: ENTITY, play: initialPcPlayState() }, champion, old);
+    const change = plan(before, { kind: "subclass", classId, to: pcCatalogOrigin(master) }, catalog);
+    expect(labels(change.removes, "feature")).toEqual(["Champion", "Improved Critical", "Remarkable Athlete"]);
+    const after = take(applyPlan(before, change), master, next);
+    expect(featureNames(after.build)).toEqual(["Battle Master", "Combat Superiority", "Student of War", "Maneuver Options"]);
+    expect(after.build.features.every(row => row.classId === classId)).toBe(true);
+    const picks = ["Ambush", "Parry", "Rally"].map(label => ({ key: label, label }));
+    after.build.features.at(-1)!.choices = [{ key: "maneuvers", selections: picks }];
+    const undo = plan(after, { kind: "removeLevels", fromLevel: 3 }, catalog);
+    expect(labels(undo.removes, "feature")).toEqual(featureNames(after.build));
+    expect(undo.build.features).toEqual([]);
+    expect(undo.build.classes[0].subclass).toBeUndefined();
+    expect(validatePcBuild(undo.build)).toEqual([]);
+  });
+
   test("its features, uses and the spell it added to the class list go; the class and its own features stay", () => {
     const tamsin = stoneboundTamsin();
     expect(featureNames(tamsin.build)).toEqual(["Rune Sight", "Rune Ward", "Stone Charge"]);
@@ -205,6 +240,14 @@ describe("replacing a subclass", () => {
     expect(labels(result.removes, "feature")).toEqual([]);
   });
 
+  test("a single feature granted by both the class and its subclass stays in Keeps on a subclass change", () => {
+    const shared = { ...stonebound, references: [...stonebound.references, gains(3, runeWard)] };
+    const state = stoneboundTamsin();
+    const result = plan(state, { kind: "subclass", classId: RG }, new Map([...CATALOG, [shared.id, shared]]));
+    expect(featureNames(result.build)).toEqual(["Rune Sight", "Rune Ward"]);
+    expect(labels(result.keeps, "feature")).toEqual(["Rune Ward"]);
+  });
+
   test("a feature the subclass shares with another class goes only for the class that changes", () => {
     const keen = feature(240, "Keen Eye", 3);
     const sharing = { ...stonebound, references: [...stonebound.references, gains(3, keen)] };
@@ -235,6 +278,47 @@ describe("replacing a subclass", () => {
       build: state.build, entity: { abilityScores: ENTITY.abilityScores, speeds: ENTITY.speeds, hp: ENTITY.hp },
       removes: [], keeps: [], touchedLevels: [], drops: { preparedSpellIds: [], spentPoolIds: [] },
     });
+  });
+});
+
+describe("custom choices of a replaced answer", () => {
+  const aside = (decision: string) => ({ decision, kind: "ruleAside" as const, label: "Left out" });
+
+  test("replacing Human takes its outside feat and note, while replacing the background leaves them alone", () => {
+    const human = option(81, "species", "Human", { choices: [{ kind: "feat", key: "gift", label: "Gift", count: 1, filter: { families: ["O"] } }] });
+    const roads = option(810, "background", "Roadborn");
+    const feat = option(82, "feat", "Grappler");
+    const catalog = new Map([human, roads, feat].map(row => [row.id, row]));
+    const decision = "origin:line:81:feature:choice.gift";
+    const outside = { decision, kind: "outsideList" as const, label: "Gift: Grappler" };
+    const background = aside("origin:line:810:feature:choice.roads");
+    const build = withClasses([], {
+      species: pcBuildOrigin(human), background: pcBuildOrigin(roads), customNotes: [outside, background],
+      features: [{ id: `feature-outside-${decision}` as PcFeatureId, category: "feat", name: feat.name, source: pcCatalogOrigin(feat), choices: [], paragraphs: [] }],
+    });
+    const state = { build, entity: ENTITY, play: initialPcPlayState() };
+    const changed = plan(state, { kind: "species", to: { name: "Elf" } }, catalog);
+    expect(changed.build.customNotes).toEqual([background]);
+    expect(changed.build.features).toEqual([]);
+    expect(labels(changed.removes, "feature")).toEqual(["Grappler"]);
+    const other = plan(state, { kind: "background", to: { name: "Scribe" } }, catalog);
+    expect(other.build.customNotes).toEqual([outside]);
+    expect(other.build.features).toEqual(build.features);
+  });
+
+  test("a subclass change drops only its notes, a moved level drops its old class and subclass notes", () => {
+    const state = stoneboundTamsin();
+    const other = "bard" as PcClassId;
+    const classes = [...state.build.classes, { id: other, level: 1, hitDie: 8 as const, origin: { name: "Bard" } }];
+    const earlier = aside("level:1:line:201:skill:choice.first");
+    const own = aside("level:3:line:201:feature:213");
+    const subclass = aside("level:3:choice:202:stone");
+    const separate = aside("level:3:line:2010:feature:choice.other");
+    state.build = { ...state.build, classes, levels: classRecords(...classes), customNotes: [earlier, own, subclass, separate] };
+    const changed = plan(state, { kind: "subclass", classId: RG, to: pcCatalogOrigin(skyward) });
+    expect(changed.build.customNotes).toEqual([earlier, own, separate]);
+    const moved = plan(state, { kind: "class", level: 3, toClassId: other });
+    expect(moved.build.customNotes).toEqual([earlier, separate]);
   });
 });
 

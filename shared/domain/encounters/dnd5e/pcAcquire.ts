@@ -243,8 +243,12 @@ function owningClass(option: PcCatalogOptionDetail, { build, classId }: Pick<PcA
     : build.classes.find(entry => entry.origin.catalogId === parent || entry.subclass?.catalogId === parent);
 }
 
-/** A class or subclass plan links the features it adds to its class. */
-const linksFeaturesToClass = (option: PcCatalogOptionDetail) => option.kind === "class" || option.kind === "subclass";
+/** A progression heading (e.g. Champion) passes its class on to the class features it grants in turn. */
+export function pcGrantClassId(owner: PcCatalogKind, target: PcCatalogKind, classId: PcClassId | undefined) {
+  if (owner === "class" || owner === "subclass") return classId;
+  if ((owner === "classFeature" || owner === "subclassFeature") && (target === "classFeature" || target === "subclassFeature")) return classId;
+  return undefined;
+}
 
 const abilityOf = (value: string | undefined): PcAbility | undefined => ABILITY_KEYS.find(key => key === value?.trim().toLowerCase().slice(0, 3));
 const signed = (amount: number) => amount >= 0 ? `+${amount}` : String(amount);
@@ -429,8 +433,7 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
 
   // A class or subclass plan counts its own class's copies, so another class's copy of a shared option
   // does not stand in for this one's. A copy without a class link counts for every class.
-  const planClass = linksFeaturesToClass(option) ? entry?.id : undefined;
-  const heldCount = (id: number) => build.features.filter(feature => feature.source.catalogId === id
+  const heldCount = (id: number, planClass: PcClassId | undefined) => build.features.filter(feature => feature.source.catalogId === id
     && (planClass === undefined || feature.classId === undefined || feature.classId === planClass)).length;
   const seen = new Map<number, number>();
   const addFeature = (target: { id: number; name: string; kind: PcCatalogKind }, level: number | undefined, detail?: string) => {
@@ -438,7 +441,7 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
     seen.set(target.id, nth);
     add("feature", detail ?? (nth > 1 ? `${target.id}.${nth}` : String(target.id)), target.name, {
       apply: { kind: "feature", optionId: target.id, name: target.name, optionKind: target.kind, ...(level !== undefined ? { level } : {}) },
-      present: heldCount(target.id) >= nth, level,
+      present: heldCount(target.id, pcGrantClassId(option.kind, target.kind, held?.classId ?? entry?.id)) >= nth, level,
     });
   };
   if (!isPcOriginKind(option.kind)) {
@@ -628,11 +631,20 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
       const level = byClass ? classLevel : context.characterLevel;
       if (level !== undefined && capacity.table[Math.min(Math.max(level, 1), capacity.table.length) - 1] === 0) continue;
     }
-    const present = build.pools.some(pool => isPoolOf(pool, option, resource, entry?.id));
+    const manual = pcManualClassPool(build, option, resource);
+    const present = build.pools.some(pool => pool !== manual && isPoolOf(pool, option, resource, entry?.id));
     if (byClass && !entry) add("pool", resource.key, resource.label, { present, unticked: "class" });
-    else add("pool", resource.key, resource.label, { present, apply: { kind: "pool", resource } });
+    // Restoring scaling is an explicit choice. A later level must not restore it by default.
+    else add("pool", resource.key, resource.label, { present, apply: { kind: "pool", resource }, unticked: manual ? "choice" : undefined });
   }
   return { lines: [...lines.values()] };
+}
+
+/** Make manual keeps the resource identity. A hand-made replacement has only its name. */
+export function pcManualClassPool(build: PcBuild, option: PcCatalogOptionDetail, resource: PcCatalogResource) {
+  if (option.kind !== "class" && option.kind !== "subclass") return undefined;
+  return build.pools.find(pool => !pool.scaling && pool.source.catalogId === option.id && pool.resourceKey === resource.key)
+    ?? build.pools.find(pool => !pool.scaling && pool.resourceKey === undefined && same(pool.label, resource.label));
 }
 
 /** The pool tracking this resource, also one the player made manual. */
@@ -657,7 +669,6 @@ export function applyAcquireLines(
 ): { build: PcBuild; entity: PcAcquireEntity } {
   let { build, entity } = context;
   const classId = owningClass(option, context)?.id;
-  const featureClassId = linksFeaturesToClass(option) ? classId : undefined;
   const classEntry = () => build.classes.find(entry => entry.id === classId);
   const editClass = (update: (entry: PcClass) => PcClass) => {
     build = { ...build, classes: replaceWhere(build.classes, entry => entry.id === classId, update) };
@@ -742,6 +753,7 @@ export function applyAcquireLines(
           || (entry !== undefined && apply.level === entry.level && (context.classLevel ?? entry.level) === entry.level);
         const id = data.newId("feature") as PcFeatureId;
         const isOwner = apply.optionId === option.id;
+        const featureClassId = isOwner ? undefined : pcGrantClassId(option.kind, detail.kind, ownerFeature(build, owner)?.classId ?? classId);
         // A pick of a class's, subclass's, species' or background's choice names that choice (10-r7).
         const pickPrefix = `${option.id}:feature:choice.`;
         const choice = isPcBuildOriginRef(owner) && key.startsWith(pickPrefix) && key.endsWith(`.${apply.optionId}`)
@@ -780,17 +792,20 @@ export function applyAcquireLines(
       }
       case "pool": {
         const { resource } = apply;
-        const id = data.newId("pool") as PcManualPoolId;
-        build = { ...build, pools: [...build.pools, {
+        // Reuse the manual pool's id so every feature and spell still points to the restored counter.
+        const manual = pcManualClassPool(build, option, resource);
+        const id = manual?.id ?? data.newId("pool") as PcManualPoolId;
+        const restored: PcPoolDefinition = {
           id, label: resource.label, capacity: 0, scaling: { ...resource.capacity, ...(classId ? { classId } : {}) },
           source: pcCatalogOrigin(option), resourceKey: resource.key, recovery: resource.recovery,
-        }] };
+        };
+        build = { ...build, pools: manual ? build.pools.map(pool => pool === manual ? restored : pool) : [...build.pools, restored] };
         // A class resource belongs to the feature it is named after: Rages to Rage.
         const granted = new Set(option.references.map(reference => reference.option.id));
         const feature = ownerFeature(build, owner) ?? build.features.find(candidate => candidate.source.catalogId !== undefined
           && granted.has(candidate.source.catalogId)
           && (same(candidate.source.name, resource.label) || same(`${candidate.source.name}s`, resource.label)));
-        build = { ...build, features: replaceWhere(build.features, candidate => candidate === feature,
+        build = { ...build, features: replaceWhere(build.features, candidate => candidate === feature && !candidate.poolIds?.includes(id),
           candidate => ({ ...candidate, poolIds: [...candidate.poolIds ?? [], id] })) };
       }
     }

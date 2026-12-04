@@ -11,6 +11,7 @@ import { CATALOG_IDS, catalogOptions, createFakeCatalog } from "../testSupport/c
 import { reprojectSheet, withFinishedOrigin, withGrantedLevel } from "../testSupport/fixtures.js";
 import { renderSheet, saveLocally, type RenderSheetOptions } from "../testSupport/renderSheet.js";
 import { acquireAsServer } from "../testSupport/realShapes.js";
+import { reconfigurePool } from "../features/buildChanges.js";
 import { openDecisions } from "./buildStatus.js";
 import { BuildChip } from "./BuildChip.js";
 import { BuildView } from "./BuildView.js";
@@ -56,6 +57,43 @@ async function openStop(user: User, level = 4) {
   return within(await screen.findByRole("form", { name: `Level ${level}` }));
 }
 const runicSurgeKey = `${RUNE_IDS.runeguard}:feature:${RUNE_IDS.runicSurge}`;
+
+test.each([
+  ["Fighter", "Second Wind", "second-wind", false],
+  ["Fighter", "Second Wind", "second-wind", true],
+  ["Monk", "Focus Points", "focus-points", true],
+] as const)("%s can follow %s again with every feature link intact (resource %s, keyed %s)", async (name, label, key, keyed) => {
+  const user = userEvent.setup();
+  const { build } = ready();
+  const resource = { ...runeguard.metadata.resources![0], label, key };
+  const option = { ...runeguard, name, metadata: { ...runeguard.metadata, resources: [resource] } };
+  const origin = { ...build.classes[0].origin, name };
+  const scaled = { ...build.pools[0], label, source: origin, resourceKey: key };
+  const pool = reconfigurePool(scaled, { capacity: 7, recovery: "long" });
+  if (!keyed) delete pool.resourceKey;
+  const feature = { ...runeWard, name: label };
+  const options = [option, runeSight, feature, runicSurge];
+  const sheet = reprojectSheet(ready(), { build: {
+    ...build, classes: [{ ...build.classes[0], origin }], pools: [pool],
+    features: [{ ...build.features[0], poolIds: [pool.id] }, { ...build.features[1], name: label, source: { ...build.features[1].source, name: label } }],
+  } });
+  let saved: PcSheet | undefined;
+  const save = serverSave(options);
+  renderBuild(sheet, options, (change, current) => {
+    const outcome = save(change, current);
+    if (outcome.kind === "ok") saved = outcome.sheet;
+    return outcome;
+  });
+  await user.click(screen.getByRole("button", { name: /1 custom/ }));
+  const list = within(screen.getByRole("region", { name: "Custom choices" }));
+  expect(list.getByText(`${label}: a counter of your own`)).toBeVisible();
+  await user.click(list.getByRole("button", { name: /^Follow the class again/ }));
+  await user.click(within(screen.getByRole("dialog", { name: "Follow the class again" })).getByRole("button", { name: "Confirm" }));
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(saved?.build.pools).toMatchObject([{ resourceKey: key, scaling: scaled.scaling }]);
+  expect(saved?.build.features.map(row => row.poolIds)).toEqual([[saved?.build.pools[0].id], [saved?.build.pools[0].id]]);
+  expect(screen.queryByRole("region", { name: "Custom choices" })).not.toBeInTheDocument();
+});
 
 describe("a rule set aside at a stop", () => {
   /** Tamsin with levels 1–4 recorded and a stored `ruleAside` note on Level 4's Runic Surge line (nothing writes one any more). */

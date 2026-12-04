@@ -203,18 +203,13 @@ function useLineRequest(decision: string) {
   return { request, loading: preview.loading, label: node?.lines.find(view => view.line.key === lineKey)?.line.label };
 }
 
-/** Reset to standard for a set-aside line, or a class counter made manual: acquire the line, drop the note (or the manual counter). */
+/** A confirmed pool line restores the class rule in place, keeping the manual counter's links valid. */
 function AcquireAgain({ mark, follow, onClose }: { mark: CustomMark; follow: boolean; onClose: () => void }) {
   const { adapter, command, issues, save } = useMarkSave(onClose);
   const { sheet } = adapter;
   const found = useLineRequest(mark.decision);
   const level = /^level:(\d+):/.exec(mark.decision);
   const label = found.label ?? mark.label;
-  const without = (build: PcBuild): PcBuild => {
-    const rest = withoutNote(build, mark.decision);
-    // The manual counter of the same name goes in the same save, so the class's own takes its place.
-    return follow ? { ...rest, pools: rest.pools.filter(pool => !(pool.resourceKey === undefined && !pool.scaling && pool.label.trim().toLowerCase() === label.trim().toLowerCase())) } : rest;
-  };
   const gone = found.request === undefined && !found.loading;
   return (
     <MarkDialog
@@ -232,7 +227,7 @@ function AcquireAgain({ mark, follow, onClose }: { mark: CustomMark; follow: boo
       onConfirm={() => {
         if (!found.request || found.loading) return;
         const placed = level ? placingAt(adapter, Number(level[1])) : adapter;
-        void save({ expectedRevision: sheet.revisions.build, build: without(sheet.build), acquire: [found.request] }, placed);
+        void save({ expectedRevision: sheet.revisions.build, build: withoutNote(sheet.build, mark.decision), acquire: [found.request] }, placed);
       }}
       onCancel={onClose}
     />

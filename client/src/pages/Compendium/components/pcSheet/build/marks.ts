@@ -1,8 +1,10 @@
-import type { PcBuild, PcBuildOrigin, PcCatalogState, PcClassId, PcFeature, PcFeatureId, PcCustomNote, PcOrigin, PcOriginCustom, PcOriginRef } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcBuildOrigin, PcCatalogState, PcClassId, PcCustomNote, PcOrigin, PcOriginCustom, PcOriginRef } from "shared/DTO/pcSheets/types.js";
 import { pcTotalLevel, recordedHitPoints } from "shared/domain/encounters/dnd5e/pcLevels.js";
-import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { outsideFeatureId } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { removeFeature } from "../features/buildChanges.js";
 import type { StopKey } from "./buildStatus.js";
+
+export { isOutsideFeature, outsideFeatureId } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 
 /**
  * Custom marks (design §5, D14): what a stop decided away from the standard. Some are stored notes
@@ -79,6 +81,7 @@ export type MarkSource = {
 export type MarkContext = {
   /** The class level of each recorded level, by stop key (`BuildStatus.classLevels`). */
   classLevels: Partial<Record<StopKey, number>>;
+  subclassAt?: Partial<Record<PcClassId, number>>;
   /** Counters the plan would give but the build holds by hand (`openDecisions`). */
   detached?: readonly DetachedCounter[];
   /** Set-aside decisions that are an Ability Score Improvement line: they are answered by a feat, never by adding the line. */
@@ -129,8 +132,7 @@ export function customMarks(source: MarkSource, context: MarkContext): CustomMar
       });
     }
     if (isCustomOrigin(entry.subclass)) {
-      // A typed subclass sits where the class says it arrives; the first level it could be taken is not known here.
-      const stop = atClassLevel(entry.id, entry.level);
+      const stop = atClassLevel(entry.id, context.subclassAt?.[entry.id] ?? entry.level);
       marks.push({
         decision: `${stop}:subclass`, kind: "custom", stop,
         label: `Subclass: ${entry.subclass.name} (typed)`, back: { kind: "link", part: "subclass", classId: entry.id },
@@ -170,11 +172,11 @@ export function customMarks(source: MarkSource, context: MarkContext): CustomMar
   for (const [ref, state] of Object.entries(source.catalogStates ?? {}) as [PcOriginRef, PcCatalogState][]) {
     if (state === "current" || !/^(class|subclass):|^(species|background)$/.test(ref)) continue;
     const classId = ref.includes(":") ? ref.slice(ref.indexOf(":") + 1) as PcClassId : undefined;
+    const entry = build.classes.find(candidate => candidate.id === classId);
     const name = ref === "species" || ref === "background" ? build[ref]?.name
-      : ref.startsWith("class:") ? build.classes.find(entry => entry.id === classId)?.origin.name
-        : build.classes.find(entry => entry.id === classId)?.subclass?.name;
+      : ref.startsWith("class:") ? entry?.origin.name : entry?.subclass?.name;
     if (name === undefined) continue;
-    const stop = classId === undefined ? "origin" : atClassLevel(classId, ref.startsWith("class:") ? 1 : build.classes.find(entry => entry.id === classId)?.level ?? 1);
+    const stop = !entry ? "origin" : atClassLevel(entry.id, ref.startsWith("class:") ? 1 : context.subclassAt?.[entry.id] ?? entry.level);
     marks.push({ decision: ref, kind: "moved", stop, label: name, back: { kind: "review", ref, state } });
   }
   return marks;
@@ -206,23 +208,6 @@ function backOf(note: PcCustomNote, source: MarkSource, feat: boolean): MarkBack
   // A choice (`…:choice.<key>` or a typed `…:choice:<option>:<key>`) has no plan line to add: it is simply open again.
   return feat || /:choice[.:]/.test(note.decision) ? { kind: "drop" } : { kind: "clear" };
 }
-
-const OUTSIDE_PREFIX = "feature-outside-";
-
-/**
- * The id of the feature an option picked outside a choice's list becomes (design §5). It is named after the
- * choice's decision key, so the `outsideList` note finds its feature without a field of its own: a standard
- * answer removes it, and no choice counts it as an answer. A key too long for an id is hashed.
- */
-export function outsideFeatureId(decision: string): PcFeatureId {
-  if (OUTSIDE_PREFIX.length + decision.length <= PC_LIMITS.localId) return `${OUTSIDE_PREFIX}${decision}` as PcFeatureId;
-  let hash = 0x811c9dc5;
-  for (const char of decision) hash = Math.imul(hash ^ char.charCodeAt(0), 0x01000193) >>> 0;
-  return `${OUTSIDE_PREFIX}${decision.slice(0, PC_LIMITS.localId - OUTSIDE_PREFIX.length - 9)}#${hash.toString(36)}` as PcFeatureId;
-}
-
-/** Whether a feature is an option picked outside a choice's list. One saved before such features were named is not recognised. */
-export const isOutsideFeature = (feature: Pick<PcFeature, "id">) => feature.id.startsWith(OUTSIDE_PREFIX);
 
 /**
  * The save that takes the standard answers to these decisions: their notes go, and so does each feature an

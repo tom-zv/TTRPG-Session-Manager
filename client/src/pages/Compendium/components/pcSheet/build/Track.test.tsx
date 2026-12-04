@@ -147,6 +147,42 @@ async function openBuild(user: User) {
 const row = (stop: HTMLElement, name: string) => within(stop).getByRole("button", { name });
 
 describe("a finished stop reads its level back", () => {
+  test.each(["typed", "changed"])("a %s Open Hand mark opens Monk 3 with its subclass row on a level 6 Monk", async kind => {
+    const user = userEvent.setup();
+    const base = tracked();
+    const monk = { ...runeguardD10, name: "Monk" };
+    const hand = { ...stonebound, name: "Open Hand", parent: identity(monk) };
+    const entry = base.build.classes[0];
+    const subclass = kind === "typed" ? { name: hand.name } : { ...stoneOrigin, name: hand.name };
+    const sheet = reprojectSheet(base, { build: {
+      ...base.build, classes: [{ ...entry, origin: { ...entry.origin, name: monk.name }, level: 6, subclass }],
+      levels: Array.from({ length: 6 }, (_, index) => record(index + 1, { method: "average", value: 6 })),
+    } });
+    const catalogStates = kind === "changed" ? { [`subclass:${classId}`]: "changed" as const } : {};
+    renderTrack({ ...sheet, catalogStates }, createFakeCatalog({ options: [monk, hand, runeSight, runeWard, runicSurge, stoneSkin] }).adapter);
+    await openBuild(user);
+    const list = within(screen.getByRole("region", { name: "Custom choices" }));
+    await user.click(list.getByRole("button", { name: kind === "typed" ? /^Show Subclass: Open Hand/ : "Review update for Open Hand" }));
+    const stop = screen.getByRole("form", { name: "Finished Level 3" });
+    expect(row(stop, "Subclass")).toHaveAccessibleDescription("Done Open Hand");
+    if (kind === "changed") expect(stop).toHaveTextContent(/Open Hand changed in the Compendium/);
+  });
+
+  test("rolling 7 on a finished d10 level saves the roll and reads it back as rolled", async () => {
+    const user = userEvent.setup();
+    const { stored } = renderTrack(tracked([record(1, { method: "max", value: 10 }), record(2), record(3, { method: "average", value: 6 })]));
+    await openBuild(user);
+    await user.click(track().getByRole("button", { name: "Level 2" }));
+    const form = screen.getByRole("form", { name: "Finished Level 2" });
+    const stop = within(form);
+    await user.click(row(form, "Hit points"));
+    await user.click(stop.getByRole("radio", { name: "Roll" }));
+    await user.type(stop.getByRole("spinbutton", { name: "Hit points rolled on a d10" }), "7");
+    await user.click(stop.getByRole("button", { name: "Save answers" }));
+    expect(stored.sheet?.build.levels?.[1]?.hp).toEqual({ method: "roll", value: 7 });
+    expect(row(form, "Hit points")).toHaveAccessibleDescription("Done d10: 7 (rolled)");
+  });
+
   test("Level 3 lists its class, subclass, hit points and the features acquired at 3", async () => {
     const user = userEvent.setup();
     renderTrack(tracked());
