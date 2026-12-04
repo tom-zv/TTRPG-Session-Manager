@@ -1,0 +1,295 @@
+import { useId, useState, type RefObject } from "react";
+import { FiX } from "react-icons/fi";
+import type { PcPoolId, PcPoolView, PcRest, PcRestKind, PcSheet } from "shared/DTO/pcSheets/types.js";
+import { calculatePcSheet } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { applyPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResources.js";
+import { Button } from "src/components/Button/Button.js";
+import Dialog from "src/components/Dialog/Dialog.js";
+import { usePcSheetAdapter } from "../adapter.js";
+import { CommandNote } from "../CommandNote.js";
+import { useCommand } from "../useCommand.js";
+import { formatModifier } from "../play/AbilitiesAndSkills.js";
+import styles from "./RestDialog.module.css";
+
+type HitDieRoll = { poolId: PcPoolId; roll: number };
+type RecoveryChoice = { amount: number; conditionMet: boolean };
+
+type Draft = {
+  rolls: HitDieRoll[];
+  recoveries: Partial<Record<PcPoolId, RecoveryChoice>>;
+  arcane: Partial<Record<PcPoolId, number>>;
+};
+
+const EMPTY: Draft = { rolls: [], recoveries: {}, arcane: {} };
+
+/** The rest selection exactly as it will be sent. */
+export function restSelection(kind: PcRestKind, draft: Draft, sheet: PcSheet): PcRest {
+  const recoveries = Object.entries(draft.recoveries)
+    .filter((entry): entry is [PcPoolId, RecoveryChoice] => !!entry[1] && entry[1].amount > 0)
+    .map(([poolId, choice]) => ({ poolId, amount: choice.amount, ...(choice.conditionMet ? { conditionMet: true as const } : {}) }));
+  if (kind === "long") return { kind: "long", completed: true, ...(recoveries.length ? { recoveries } : {}) };
+  const tracker = sheet.calculated.pools.find(pool => pool.kind === "arcaneRecovery" && pool.current > 0);
+  const slots = Object.entries(draft.arcane)
+    .filter((entry): entry is [PcPoolId, number] => (entry[1] ?? 0) > 0)
+    .map(([poolId, amount]) => ({ poolId, amount }));
+  return {
+    kind: "short", completed: true,
+    ...(draft.rolls.length ? { hitDice: draft.rolls } : {}),
+    ...(recoveries.length ? { recoveries } : {}),
+    ...(tracker?.classId && slots.length ? { arcaneRecovery: { classId: tracker.classId, slots } } : {}),
+  };
+}
+
+type Preview =
+  | { ok: true; lines: string[]; healed: number; hpAfter: number }
+  | { ok: false; message: string };
+
+/** Uses step 01's planner on the canonical sheet; the component never applies rest rules itself. */
+function previewRest(sheet: PcSheet, rest: PcRest): Preview {
+  const result = applyPcSheetCommand(sheet, {
+    kind: "rest", rest, expected: { build: sheet.revisions.build, play: sheet.revisions.play },
+  });
+  if (!result.ok) {
+    return { ok: false, message: result.issue.kind === "invalid" ? result.issue.issues.map(issue => issue.message).join(" ") : result.issue.message };
+  }
+  const { change } = result;
+  const play = change.play ?? sheet.play;
+  const after = calculatePcSheet(sheet.entity, sheet.build, play, sheet.inventory.items);
+  const lines: string[] = [];
+  const hpAfter = change.currentHp ?? sheet.vitals.currentHp;
+  if (hpAfter !== sheet.vitals.currentHp) lines.push(`Hit points: ${sheet.vitals.currentHp} → ${hpAfter} of ${sheet.vitals.maxHp}`);
+  if (play.tempHp !== sheet.play.tempHp) lines.push(`Temporary HP: ${sheet.play.tempHp} → ${play.tempHp}`);
+  if (play.exhaustion !== sheet.play.exhaustion) lines.push(`Exhaustion: ${sheet.play.exhaustion} → ${play.exhaustion}`);
+  for (const pool of sheet.calculated.pools) {
+    const next = after.pools.find(entry => entry.id === pool.id);
+    if (next && next.current !== pool.current) lines.push(`${pool.label}: ${pool.current} → ${next.current} of ${pool.capacity}`);
+  }
+  for (const condition of result.rest?.expires ?? []) lines.push(`Ends: ${condition.name}`);
+  return { ok: true, lines, healed: result.rest?.healed ?? 0, hpAfter };
+}
+
+/** Pools where the player chooses how much to recover on this rest (choice or conditional rules). */
+function choicePools(sheet: PcSheet, kind: PcRestKind): { pool: PcPoolView; max: number; condition?: string }[] {
+  return sheet.calculated.pools.flatMap(pool => {
+    const rule = pool.recovery.find(entry => entry.on === kind && (entry.kind === "choice" || (entry.kind === "fixed" && entry.condition)));
+    if (!rule || rule.kind === "all" || rule.kind === "manual" || pool.spent === 0) return [];
+    return [{ pool, max: Math.min(rule.amount, pool.spent), condition: rule.condition }];
+  });
+}
+
+function HitDiceSection({ draft, setDraft, preview }: { draft: Draft; setDraft: (draft: Draft) => void; preview: Preview }) {
+  const { sheet, rollDie } = usePcSheetAdapter();
+  const [entries, setEntries] = useState<Partial<Record<PcPoolId, string>>>({});
+  const hitDice = sheet.calculated.pools.filter(pool => pool.kind === "hitDie");
+  const atMax = preview.ok ? preview.hpAfter >= sheet.vitals.maxHp : sheet.vitals.currentHp >= sheet.vitals.maxHp;
+  const con = sheet.calculated.abilities.con.modifier;
+
+  const add = (pool: PcPoolView, roll: number) => {
+    setDraft({ ...draft, rolls: [...draft.rolls, { poolId: pool.id, roll }] });
+    setEntries({ ...entries, [pool.id]: "" });
+  };
+
+  return (
+    <fieldset className={styles.fieldset}>
+      <legend>Spend Hit Dice</legend>
+      <p className={styles.muted}>
+        Each die heals its roll {formatModifier(con)} (Constitution), minimum 1 per die, up to your maximum HP.
+      </p>
+      {atMax && <p className={styles.muted}>At maximum HP. No more Hit Dice can be spent.</p>}
+      {hitDice.map(pool => {
+        const selected = draft.rolls.filter(roll => roll.poolId === pool.id).length;
+        const left = pool.current - selected;
+        const text = entries[pool.id] ?? "";
+        const value = Number(text);
+        const valid = text.trim() !== "" && Number.isInteger(value) && value >= 1 && value <= (pool.die ?? 0);
+        const disabled = left <= 0 || atMax;
+        const inputId = `${pool.id}-roll`;
+        return (
+          <div key={pool.id} className={styles.poolRow}>
+            <span className={styles.poolLabel}>
+              {pool.label} <span className={styles.muted}>{left} of {pool.capacity} left</span>
+            </span>
+            <label className="visually-hidden" htmlFor={inputId}>Result for {pool.label}</label>
+            <input
+              id={inputId}
+              className={styles.rollInput}
+              type="number"
+              inputMode="numeric"
+              min={1}
+              max={pool.die}
+              step={1}
+              value={text}
+              disabled={disabled}
+              onChange={event => setEntries({ ...entries, [pool.id]: event.target.value })}
+            />
+            <Button size="sm" disabled={disabled || !valid} onClick={() => add(pool, value)}>
+              Add {pool.label} result
+            </Button>
+            {rollDie && pool.die && (
+              <Button size="sm" variant="ghost" disabled={disabled} onClick={() => add(pool, rollDie(pool.die ?? 6))}>
+                Roll d{pool.die}
+              </Button>
+            )}
+          </div>
+        );
+      })}
+      {draft.rolls.length > 0 && (
+        <ol className={styles.rollList} aria-label="Hit Dice results">
+          {draft.rolls.map((roll, index) => {
+            const pool = hitDice.find(entry => entry.id === roll.poolId);
+            return (
+              <li key={index}>
+                d{pool?.die}: {roll.roll}
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  iconOnly
+                  icon={<FiX aria-hidden="true" />}
+                  aria-label={`Remove d${pool?.die} result ${roll.roll}`}
+                  onClick={() => setDraft({ ...draft, rolls: draft.rolls.filter((_, other) => other !== index) })}
+                />
+              </li>
+            );
+          })}
+        </ol>
+      )}
+    </fieldset>
+  );
+}
+
+function RecoveryChoices({ kind, draft, setDraft }: { kind: PcRestKind; draft: Draft; setDraft: (draft: Draft) => void }) {
+  const { sheet } = usePcSheetAdapter();
+  const pools = choicePools(sheet, kind);
+  if (pools.length === 0) return null;
+  return (
+    <fieldset className={styles.fieldset}>
+      <legend>Choose recoveries</legend>
+      {pools.map(({ pool, max, condition }) => {
+        const choice = draft.recoveries[pool.id] ?? { amount: 0, conditionMet: false };
+        const inputId = `${pool.id}-recover`;
+        return (
+          <div key={pool.id} className={styles.poolRow}>
+            <label htmlFor={inputId} className={styles.poolLabel}>
+              {pool.label} <span className={styles.muted}>recover up to {max}</span>
+            </label>
+            <input
+              id={inputId}
+              className={styles.rollInput}
+              type="number"
+              min={0}
+              max={max}
+              step={1}
+              value={choice.amount}
+              onChange={event => setDraft({ ...draft, recoveries: { ...draft.recoveries, [pool.id]: { ...choice, amount: Math.max(0, Math.trunc(Number(event.target.value) || 0)) } } })}
+            />
+            {condition && (
+              <label className={styles.check}>
+                <input
+                  type="checkbox"
+                  checked={choice.conditionMet}
+                  onChange={event => setDraft({ ...draft, recoveries: { ...draft.recoveries, [pool.id]: { ...choice, conditionMet: event.target.checked } } })}
+                />
+                {condition}
+              </label>
+            )}
+          </div>
+        );
+      })}
+    </fieldset>
+  );
+}
+
+function ArcaneRecoveryChoice({ draft, setDraft }: { draft: Draft; setDraft: (draft: Draft) => void }) {
+  const { sheet } = usePcSheetAdapter();
+  const tracker = sheet.calculated.pools.find(pool => pool.kind === "arcaneRecovery" && pool.current > 0);
+  const expended = sheet.calculated.pools.filter(pool => pool.kind === "slot" && (pool.slotLevel ?? 9) <= 5 && pool.spent > 0);
+  if (!tracker || expended.length === 0) return null;
+  return (
+    <fieldset className={styles.fieldset}>
+      <legend>Arcane Recovery (once per long rest)</legend>
+      {expended.map(pool => {
+        const inputId = `${pool.id}-arcane`;
+        return (
+          <div key={pool.id} className={styles.poolRow}>
+            <label htmlFor={inputId} className={styles.poolLabel}>
+              {pool.label} <span className={styles.muted}>{pool.spent} expended</span>
+            </label>
+            <input
+              id={inputId}
+              className={styles.rollInput}
+              type="number"
+              min={0}
+              max={pool.spent}
+              step={1}
+              value={draft.arcane[pool.id] ?? 0}
+              onChange={event => setDraft({ ...draft, arcane: { ...draft.arcane, [pool.id]: Math.max(0, Math.trunc(Number(event.target.value) || 0)) } })}
+            />
+          </div>
+        );
+      })}
+    </fieldset>
+  );
+}
+
+type RestDialogProps = {
+  kind: PcRestKind | null;
+  onClose: () => void;
+  returnFocusRef?: RefObject<HTMLElement | null>;
+};
+
+/** Preview, then confirm one rest command (design §4 Rest). */
+export function RestDialog({ kind, onClose, returnFocusRef }: RestDialogProps) {
+  const { sheet } = usePcSheetAdapter();
+  const command = useCommand();
+  const listId = useId();
+  const [draft, setDraft] = useState<Draft>(EMPTY);
+
+  const close = () => {
+    setDraft(EMPTY);
+    command.dismiss();
+    onClose();
+  };
+
+  if (!kind) return null;
+  const rest = restSelection(kind, draft, sheet);
+  const preview = previewRest(sheet, rest);
+  const title = kind === "short" ? "Short rest" : "Long rest";
+
+  return (
+    <Dialog isOpen onClose={close} title={title} returnFocusRef={returnFocusRef}>
+      <form
+        className={styles.form}
+        onSubmit={async event => {
+          event.preventDefault();
+          if (!preview.ok) return;
+          const outcome = await command.submit(
+            { kind: "rest", rest, expected: { build: sheet.revisions.build, play: sheet.revisions.play } },
+            { describe: next => `${title} complete. Hit points ${next.vitals.currentHp} of ${next.vitals.maxHp}.` },
+          );
+          if (outcome?.kind === "ok") close();
+        }}
+      >
+        {kind === "short" && <HitDiceSection draft={draft} setDraft={setDraft} preview={preview} />}
+        <RecoveryChoices kind={kind} draft={draft} setDraft={setDraft} />
+        {kind === "short" && <ArcaneRecoveryChoice draft={draft} setDraft={setDraft} />}
+        <section className={styles.preview} aria-labelledby={listId}>
+          <h3 id={listId} className={styles.previewHeading}>Changes</h3>
+          {preview.ok ? (
+            preview.lines.length > 0 ? (
+              <ul className={styles.changes}>
+                {preview.lines.map(line => <li key={line}>{line}</li>)}
+              </ul>
+            ) : <p className={styles.muted}>Nothing to recover.</p>
+          ) : <p className={styles.issue} role="alert">{preview.message}</p>}
+        </section>
+        <CommandNote command={command} />
+        <div className={styles.actions}>
+          <Button variant="primary" type="submit" disabled={!preview.ok} loading={command.pending}>
+            Finish {title.toLowerCase()}
+          </Button>
+          <Button onClick={close}>Cancel</Button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}

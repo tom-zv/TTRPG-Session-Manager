@@ -1,0 +1,475 @@
+/* Play tab and the controls shared by every sheet tab (counters, notes, previews, dialogs). */
+
+.columns {
+  display: grid;
+  gap: var(--spacing-lg);
+  align-items: start;
+}
+
+.wide {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) minmax(0, 1fr);
+}
+
+.medium {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+}
+
+.column,
+.compact {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-lg);
+  min-width: 0;
+}
+
+.section {
+  min-width: 0;
+}
+
+.sectionHeading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--spacing-xs) var(--spacing-sm);
+  margin: 0 0 var(--spacing-sm);
+  font-size: var(--fs-md);
+  font-weight: var(--fw-semibold);
+}
+
+.headingNote,
+.muted {
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-regular);
+}
+
+.subheading {
+  margin: var(--spacing-sm) 0 var(--spacing-xs);
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.count {
+  display: inline-block;
+  min-width: 1.4em;
+  padding: 0 0.35em;
+  border-radius: var(--radius-pill);
+  background: var(--bg-tertiary);
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-medium);
+  text-align: center;
+  text-transform: none;
+}
+
+.plainList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Abilities */
+.abilityGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--spacing-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.abilityTile {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: baseline;
+  gap: 0 var(--spacing-xs);
+  min-width: 0;
+  padding: var(--spacing-xs) var(--spacing-sm);
+  border-radius: var(--radius-sm);
+  background: var(--bg-primary);
+}
+
+.abilityName {
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  text-decoration: none;
+}
+
+.abilityScore {
+  justify-self: end;
+  font-variant-numeric: tabular-nums;
+}
+
+.abilityScore strong {
+  color: var(--accent-text);
+}
+
+.abilitySave {
+  grid-column: 1 / -1;
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Skills */
+.skillList {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: var(--spacing-md);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.compact .skillList {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.skillRow {
+  min-width: 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+/* The shared preview trigger, laid out as a full-width row. */
+.skillRow > button {
+  display: grid;
+  grid-template-columns: 1.1em minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: var(--spacing-xs);
+  width: 100%;
+  min-height: 1.9rem;
+  color: var(--text-primary);
+  font-size: var(--fs-sm);
+  text-decoration: none;
+}
+
+.skillName {
+  overflow-wrap: anywhere;
+}
+
+.skillTotal {
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--fw-semibold);
+}
+
+.mark,
+.markInline {
+  color: var(--accent-text);
+}
+
+.summaryLine {
+  margin: 0;
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+
+.disclosure {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  min-height: var(--control-h);
+  padding: 0 var(--spacing-xs);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  font: inherit;
+  font-weight: var(--fw-semibold);
+}
+
+.disclosure:hover {
+  background: var(--bg-hover);
+}
+
+.disclosureIcon {
+  transition: transform var(--transition-fast);
+}
+
+.disclosure[aria-expanded="true"] .disclosureIcon {
+  transform: rotate(90deg);
+}
+
+/* Actions */
+.actionGroup + .actionGroup {
+  margin-top: var(--spacing-xs);
+}
+
+.actionRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-xs) var(--spacing-sm);
+  padding: var(--spacing-xs) 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.actionMain {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.actionName {
+  font-weight: var(--fw-semibold);
+  overflow-wrap: anywhere;
+}
+
+.actionSide {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-xs) var(--spacing-sm);
+  margin-left: auto;
+}
+
+.actionValue {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Counters */
+.counterRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-xs) var(--spacing-sm);
+  padding: var(--spacing-xs) 0;
+}
+
+.plainList > li + li .counterRow {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.counterLabel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.counter {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  flex-shrink: 0;
+}
+
+.counterButton {
+  display: grid;
+  place-items: center;
+  width: var(--control-h-sm);
+  height: var(--control-h-sm);
+  padding: 0;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  line-height: 0;
+}
+
+.counterButton:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+
+.counterButton:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.counterValue {
+  min-width: 3.2em;
+  color: var(--accent-text);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--fw-semibold);
+  text-align: center;
+}
+
+.counter[aria-busy="true"] .counterValue {
+  opacity: 0.6;
+}
+
+.slotSummary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-xs) var(--spacing-sm);
+  margin-top: var(--spacing-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Inline outcome note */
+.note {
+  display: flex;
+  flex-basis: 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-xs);
+  margin-top: var(--spacing-xs);
+  padding: var(--spacing-xs) var(--spacing-sm);
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-sm);
+}
+
+.noteConflict {
+  background: rgba(var(--warning-rgb), 0.14);
+}
+
+.noteError {
+  background: rgba(var(--danger-rgb), 0.12);
+  color: var(--danger-text);
+}
+
+/* Features & traits */
+.acquired {
+  display: flex;
+  flex-direction: column;
+}
+
+.nameList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-xs) var(--spacing-md);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.nameChip {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.nameChip > button,
+.actionName > button {
+  min-height: 1.6rem;
+  text-align: start;
+}
+
+/* Previews */
+.grantPreview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+  max-width: min(26rem, calc(100vw - 2rem));
+}
+
+.grantPreview header {
+  display: flex;
+  flex-direction: column;
+}
+
+.grantPreview p,
+.grantDetail p {
+  margin: 0;
+}
+
+.grantDetail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+}
+
+.grantChoice ul {
+  margin: 0;
+  padding-left: 1.1rem;
+}
+
+.breakdown {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px var(--spacing-md);
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.breakdown dd {
+  margin: 0;
+  text-align: right;
+}
+
+/* Defenses and training */
+.facts {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+}
+
+.fact {
+  display: grid;
+  grid-template-columns: minmax(6rem, auto) minmax(0, 1fr);
+  gap: var(--spacing-sm);
+  padding: 3px 0;
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: var(--fs-sm);
+}
+
+.fact dt {
+  color: var(--text-secondary);
+}
+
+.fact dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Dialog forms (cast, rest) */
+.dialogForm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-md);
+  min-width: min(24rem, calc(100vw - 3rem));
+}
+
+.dialogForm p {
+  margin: 0;
+}
+
+.castSource {
+  font-variant-numeric: tabular-nums;
+}
+
+.choiceList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.choiceList legend {
+  margin-bottom: var(--spacing-xs);
+  font-weight: var(--fw-semibold);
+}
+
+.choice {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  min-height: var(--control-h-sm);
+}
+
+.dialogActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-sm);
+}
+
+@media (pointer: coarse) {
+  .counterButton {
+    width: var(--control-h-lg);
+    height: var(--control-h-lg);
+  }
+
+  .skillRow > button,
+  .nameChip > button,
+  .actionName > button,
+  .disclosure,
+  .choice {
+    min-height: var(--control-h-lg);
+  }
+}

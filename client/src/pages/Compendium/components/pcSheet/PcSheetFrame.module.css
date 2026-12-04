@@ -1,0 +1,286 @@
+.sheet {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+  background: var(--bg-secondary);
+  overflow: hidden;
+}
+
+.header {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-lg) var(--spacing-lg) var(--spacing-md);
+  background: linear-gradient(112deg, color-mix(in srgb, var(--accent-primary) 14%, var(--bg-secondary)), var(--bg-secondary) 80%);
+}
+
+.titleRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+}
+
+.name {
+  margin: 0;
+  font-size: var(--fs-2xl);
+  line-height: var(--lh-tight);
+  overflow-wrap: anywhere;
+}
+
+.name:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.identity {
+  margin: 0;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.vitals {
+  display: grid;
+  grid-template-columns: 1.6fr repeat(4, minmax(0, 1fr));
+  gap: var(--spacing-sm);
+  margin: 0;
+}
+
+.vital {
+  min-width: 0;
+  padding: var(--spacing-xs) var(--spacing-sm);
+  border-radius: var(--radius-sm);
+  background: var(--bg-primary);
+}
+
+.vital dt {
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+}
+
+.vital dd {
+  margin: 0;
+}
+
+.vitalValue {
+  font-size: var(--fs-lg);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--fw-semibold);
+}
+
+.vitalNote {
+  display: block;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+}
+
+.vitalButton {
+  padding: 0;
+  border: 0;
+  border-bottom: 1px dotted var(--text-secondary);
+  background: none;
+  color: var(--text-primary);
+  font-size: var(--fs-lg);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--fw-semibold);
+  cursor: pointer;
+}
+
+.vitalButton:hover,
+.vitalButton[aria-expanded="true"] {
+  border-bottom-style: solid;
+  color: var(--accent-text);
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chip {
+  padding: 2px var(--spacing-sm);
+  border-radius: var(--radius-pill);
+  background: rgba(var(--warning-rgb), 0.14);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+
+.statusRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-sm);
+}
+
+.control {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-xs);
+}
+
+.reason {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
+.inlineForm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-xs) var(--spacing-sm);
+}
+
+.inlineForm input {
+  width: 8rem;
+}
+
+.notice {
+  padding: 0 var(--spacing-lg) var(--spacing-sm);
+}
+
+/* The tablist never wraps; on narrow sheets it scrolls. */
+.tablist {
+  display: flex;
+  gap: 2px;
+  padding: 0 var(--spacing-md);
+  border-top: 1px solid var(--border-color);
+  border-bottom: 1px solid var(--border-color);
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.tab {
+  flex: none;
+  min-height: 2.5rem;
+  padding: 0 var(--spacing-md);
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.tab:hover {
+  color: var(--text-primary);
+}
+
+.tab[aria-selected="true"] {
+  border-bottom-color: var(--accent-text);
+  color: var(--accent-text);
+}
+
+.tab:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -3px;
+}
+
+.panel {
+  min-width: 0;
+  padding: var(--spacing-md) var(--spacing-lg) var(--spacing-lg);
+}
+
+.unavailablePanel {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+/* Vitals editor */
+.vitalsForm {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: var(--spacing-sm);
+  padding: var(--spacing-sm);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--bg-primary);
+}
+
+.vitalsField {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-xs) var(--spacing-sm);
+  min-width: 0;
+  margin: 0;
+  padding: var(--spacing-xs) var(--spacing-sm) var(--spacing-sm);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+}
+
+.vitalsField legend {
+  font-weight: var(--fw-semibold);
+}
+
+.vitalsField input[type="number"] {
+  width: 6rem;
+}
+
+.vitalsField input:not([type]) {
+  min-width: 0;
+  flex: 1 1 8rem;
+}
+
+.inlineActions,
+.inlineFields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-xs) var(--spacing-sm);
+}
+
+.chipList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-xs);
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.muted {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
+/* The quick header shows only HP and AC. */
+.sheet[data-layout="compact"] .vitals {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.sheet[data-layout="compact"] .hpVital {
+  grid-column: 1 / -1;
+}
+
+.sheet[data-layout="compact"] .header,
+.sheet[data-layout="compact"] .panel,
+.sheet[data-layout="compact"] .notice {
+  padding-inline: var(--spacing-md);
+}
+
+@container (max-width: 360px) {
+  .vitals {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (pointer: coarse) {
+  .tab,
+  .vitalButton {
+    min-height: var(--control-h-lg);
+  }
+}
