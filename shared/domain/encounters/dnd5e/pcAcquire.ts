@@ -433,6 +433,7 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
 
   // A class or subclass plan counts its own class's copies, so another class's copy of a shared option
   // does not stand in for this one's. A copy without a class link counts for every class.
+  const grantClass = isPcOriginKind(option.kind) ? entry?.id : held?.classId;
   const heldCount = (id: number, planClass: PcClassId | undefined) => build.features.filter(feature => feature.source.catalogId === id
     && (planClass === undefined || feature.classId === undefined || feature.classId === planClass)).length;
   const seen = new Map<number, number>();
@@ -441,7 +442,7 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
     seen.set(target.id, nth);
     add("feature", detail ?? (nth > 1 ? `${target.id}.${nth}` : String(target.id)), target.name, {
       apply: { kind: "feature", optionId: target.id, name: target.name, optionKind: target.kind, ...(level !== undefined ? { level } : {}) },
-      present: heldCount(target.id, pcGrantClassId(option.kind, target.kind, held?.classId ?? entry?.id)) >= nth, level,
+      present: heldCount(target.id, pcGrantClassId(option.kind, target.kind, grantClass)) >= nth, level,
     });
   };
   if (!isPcOriginKind(option.kind)) {
@@ -753,7 +754,8 @@ export function applyAcquireLines(
           || (entry !== undefined && apply.level === entry.level && (context.classLevel ?? entry.level) === entry.level);
         const id = data.newId("feature") as PcFeatureId;
         const isOwner = apply.optionId === option.id;
-        const featureClassId = isOwner ? undefined : pcGrantClassId(option.kind, detail.kind, ownerFeature(build, owner)?.classId ?? classId);
+        const grantClass = isPcOriginKind(option.kind) ? classId : ownerFeature(build, owner)?.classId;
+        const featureClassId = isOwner ? undefined : pcGrantClassId(option.kind, detail.kind, grantClass);
         // A pick of a class's, subclass's, species' or background's choice names that choice (10-r7).
         const pickPrefix = `${option.id}:feature:choice.`;
         const choice = isPcBuildOriginRef(owner) && key.startsWith(pickPrefix) && key.endsWith(`.${apply.optionId}`)

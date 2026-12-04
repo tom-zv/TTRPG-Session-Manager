@@ -2,6 +2,7 @@ import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalo
 import type { PcAcquireLine, PcBuild, PcClassId, PcFeature, PcFeatureChoice, PcLevelRecord, PcOrigin, PcPlayState } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import { isPcOriginKind, pcAcquireOwner, pcFeatureChoiceAnswered, pcManualClassPool, pcOriginAt } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { pcFeatureDecisionLevel } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { asiFeatId, pcAvailableLevel, pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { subclassLevel } from "../../options/editor/classTableModel.js";
 import { isOutsideFeature, customMarks, outsideFeatureId, type DetachedCounter, type MarkSource, type CustomMark } from "./marks.js";
@@ -462,23 +463,11 @@ export function openDecisions(build: PcBuild, entity: DnD5eEntityDetails, catalo
       : option.kind === "subclass" ? (item.classId && subclassAt[item.classId]) ?? option.level ?? 1
         : feature?.acquiredAtLevel ?? (byClass ? option.level : undefined);
     const fromOrigin = feature !== undefined && isOriginFeature(build, feature, catalog.options);
-    // A hand placement can outlive its stop. Resolve a shared feature through its own
-    // class progression, since the catalog option has only one default level.
-    const featureStop = (taken: PcFeature): StopKey => {
-      if (fromOrigin) return "origin";
-      const placed = atCharacterLevel(taken.acquiredAtLevel);
-      if (placed) return placed;
-      const entry = build.classes.find(candidate => candidate.id === item.classId);
-      if (!entry) return "origin";
-      const progression = [entry.origin, entry.subclass].flatMap(origin =>
-        origin?.catalogId === undefined ? [] : catalog.options.get(origin.catalogId)?.references ?? [])
-        .filter(ref => ref.relation === "progression" && ref.option.id === option.id);
-      const rule = progression.find(ref => ref.level === taken.level)?.level ?? progression[0]?.level ?? taken.level ?? option.level;
-      return atClassLevel(entry.id, rule !== undefined && rule <= entry.level ? rule : entry.level);
-    };
+    const featureStop = (taken: PcFeature, lineLevel?: number): StopKey =>
+      fromOrigin ? "origin" : atCharacterLevel(pcFeatureDecisionLevel(build, taken, catalog.options, lineLevel)) ?? "origin";
     const stopOf = (line: PcAcquireLine): StopKey => {
       if (option.kind === "species" || option.kind === "background" || fromOrigin) return "origin";
-      if (feature && line.level === undefined) return featureStop(feature);
+      if (feature) return featureStop(feature, line.level);
       const level = line.level ?? ownLevel;
       return byClass && level !== undefined ? atClassLevel(item.classId, level) : atCharacterLevel(level) ?? "origin";
     };

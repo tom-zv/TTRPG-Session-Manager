@@ -2,7 +2,8 @@ import { useState } from "react";
 import { screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import type { PcBuildSave, PcFeature, PcFeatureId, PcSheet } from "shared/DTO/pcSheets/types.js";
+import { resolveChangePlan } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
+import type { PcBuildSave, PcClassId, PcFeature, PcFeatureId, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { PcCatalogAdapterContext } from "../catalogAdapter.js";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
@@ -15,7 +16,7 @@ import { reconfigurePool } from "../features/buildChanges.js";
 import { openDecisions } from "./buildStatus.js";
 import { BuildChip } from "./BuildChip.js";
 import { BuildView } from "./BuildView.js";
-import { outsideFeatureId } from "./marks.js";
+import { outsideFeatureId, withStandardAnswers } from "./marks.js";
 
 beforeEach(() => {
   installLayoutApis();
@@ -848,6 +849,69 @@ describe("the way back from a class's own feat choice answered outside its list 
     await user.click((await finished.findAllByRole("button", { name: /Class talent/ }))[0]);
     return finished;
   }
+
+  test.each([undefined, 3])("Rune Ward's outside pick follows its rendered stop through a move and Undo (choice level %s)", level => {
+    const sheet = ready();
+    const { build } = sheet;
+    const ward = { ...runeWard, choices: [{ ...classTalent.choices[0], level }] };
+    const options = new Map([runeguard, runeSight, ward, runicSurge, lucky].map(row => [row.id, row]));
+    const bard = "bard" as PcClassId;
+    const decision = `level:4:line:${ward.id}:feature:choice.talent`;
+    const pick: PcFeature = { id: outsideFeatureId(decision), name: lucky.name, source: { name: lucky.name, catalogId: LUCKY },
+      category: "feat", choices: [], paragraphs: [], acquiredAtLevel: 4 };
+    const before = {
+      ...build, classes: [...build.classes, { id: bard, origin: { name: "Bard" }, level: 1, hitDie: 8 as const }],
+      levels: [RUNE_IDS.classId, bard, RUNE_IDS.classId, RUNE_IDS.classId].map((classId, i) => ({ classId, level: i + 1, spells: [] })),
+      features: [build.features[0], { ...build.features[1], classId: RUNE_IDS.classId, acquiredAtLevel: 4 }, pick],
+      customNotes: [{ decision, kind: "outsideList" as const, label: "Class talent: Lucky (outside the list)" }],
+    };
+    const moved = resolveChangePlan({ ...sheet, build: before }, { kind: "class", level: 2, toClassId: RUNE_IDS.classId }, options);
+    const undo = resolveChangePlan({ ...sheet, build: moved.build }, { kind: "removeLevels", fromLevel: 4 }, options);
+    // An unlevelled choice stays at the feature's acquisition stop until Undo removes that stop.
+    for (const [plan, stop] of [[moved, level ? "level:3" : "level:4"], [undo, "level:3"]] as const) {
+      const found = openDecisions(plan.build, sheet.entity, { options, failed: new Set() });
+      expect(found.setAside).toMatchObject([{ stop, label: "Class talent" }]);
+      expect(found.decisions.some(row => row.label === "Class talent")).toBe(false);
+      expect(plan.removes.some(row => row.label === "Lucky")).toBe(false);
+      expect(plan.build.features.some(row => row.source.catalogId === LUCKY)).toBe(true);
+      const reset = withStandardAnswers(plan.build, new Set([found.setAside[0].key]));
+      expect(reset.customNotes).toBeUndefined();
+      expect(reset.features.some(row => row.source.catalogId === LUCKY)).toBe(false);
+    }
+  });
+
+  test("after moving the earlier Runeguard level, Reset on Level 4 replaces the still-earned level-two outside pick", async () => {
+    const user = userEvent.setup();
+    const option = { ...runeguard, choices: [{ ...classTalent.choices[0], level: 2 }] };
+    const options = [option, runeSight, runeWard, runicSurge, lucky, knack];
+    const catalog = { options: new Map(options.map(row => [row.id, row])), failed: new Set<number>() };
+    const sheet = ready();
+    const { build } = sheet;
+    const bard = "bard" as PcClassId;
+    const decision = `level:2:line:${option.id}:feature:choice.talent`;
+    const pick: PcFeature = { id: outsideFeatureId(decision), name: lucky.name, source: { name: lucky.name, catalogId: LUCKY },
+      category: "feat", choices: [], paragraphs: [], acquiredAtLevel: 2 };
+    const before = {
+      ...build, classes: [...build.classes, { id: bard, origin: { name: "Bard", book: "IRONVALE" }, level: 1, hitDie: 8 as const }],
+      levels: [RUNE_IDS.classId, RUNE_IDS.classId, bard, RUNE_IDS.classId].map((classId, i) => ({ classId, level: i + 1, spells: [] })),
+      features: [{ ...build.features[0], classId: RUNE_IDS.classId }, { ...build.features[1], classId: RUNE_IDS.classId }, pick],
+      customNotes: [{ decision, kind: "outsideList" as const, label: "Class talent: Lucky (outside the list)" }],
+    };
+    const moved = resolveChangePlan({ ...sheet, build: before }, { kind: "class", level: 2, toClassId: bard }, catalog.options);
+    const found = openDecisions(moved.build, sheet.entity, catalog);
+    expect(found.decisions.some(row => row.label === "Class talent")).toBe(false);
+    expect(found.setAside).toMatchObject([{ stop: "level:4", label: "Class talent" }]);
+    const { recorder } = renderBuild(reprojectSheet(sheet, { build: moved.build }), options);
+    await user.click(screen.getByRole("button", { name: /1 custom/ }));
+    const finished = await backToPath(user);
+    await user.click(await finished.findByRole("checkbox", { name: "Rune Knack" }));
+    await user.click(finished.getByRole("button", { name: "Save answers" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    const [standard] = recorder.saves;
+    expect(standard.acquire?.[0].selections).toMatchObject([{ key: "talent", selections: [{ catalogId: KNACK }] }]);
+    expect(standard.build.customNotes).toBeUndefined();
+    expect(standard.build.features.some(row => row.source.catalogId === LUCKY)).toBe(false);
+  });
 
   test("after the real pick and save, Reset to standard shows the standard feat picker; one save holds the standard feat and drops the note and the outside feat", async () => {
     const user = userEvent.setup();

@@ -8,7 +8,7 @@ import type {
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
 import { applyAcquireLines, pcBuildOrigin, pcCatalogOrigin, pcWithOriginAnswers, resolveAcquirePlan, type PcAcquireContext } from "./pcAcquire.js";
-import { resolveChangePlan } from "./pcChangePlan.js";
+import { outsideFeatureId, resolveChangePlan } from "./pcChangePlan.js";
 import { pcTotalLevel } from "./pcLevels.js";
 import { initialPcBuild, initialPcPlayState, validatePcBuild } from "./pcSheet.js";
 
@@ -246,6 +246,10 @@ describe("replacing a subclass", () => {
     const result = plan(state, { kind: "subclass", classId: RG }, new Map([...CATALOG, [shared.id, shared]]));
     expect(featureNames(result.build)).toEqual(["Rune Sight", "Rune Ward"]);
     expect(labels(result.keeps, "feature")).toEqual(["Rune Ward"]);
+    const alsoSight = { ...shared, references: [...shared.references, gains(3, runeSight)] };
+    const undo = plan(state, { kind: "removeLevels", fromLevel: 3 }, new Map([...CATALOG, [shared.id, alsoSight]]));
+    expect(featureNames(undo.build)).toEqual(["Rune Sight"]);
+    expect(labels(undo.keeps, "feature")).toEqual(["Rune Sight"]);
   });
 
   test("a feature the subclass shares with another class goes only for the class that changes", () => {
@@ -283,6 +287,90 @@ describe("replacing a subclass", () => {
 
 describe("custom choices of a replaced answer", () => {
   const aside = (decision: string) => ({ decision, kind: "ruleAside" as const, label: "Left out" });
+
+  const outside = (decision: string, name: string, acquiredAtLevel?: number) => ({
+    note: { decision, kind: "outsideList" as const, label: name },
+    pick: {
+      id: outsideFeatureId(decision), name, source: { name, catalogId: 900 }, category: "feat", choices: [], paragraphs: [], acquiredAtLevel,
+    } satisfies PcFeature,
+  });
+  const bard = "bard" as PcClassId;
+  const otherClass = { id: bard, level: 1, hitDie: 8 as const, origin: { name: "Bard" } };
+
+  test("changing Stonebound removes Stone Charge's outside pick even without its detail, leaving an independent copy", () => {
+    const state = stoneboundTamsin();
+    const { note, pick } = outside("level:3:line:221:feature:choice.pick", "Lucky", 3);
+    const independent = { ...pick, id: "feature-lucky" as PcFeatureId };
+    const ward = aside("level:3:line:213:feature:choice.pick");
+    state.build = { ...state.build, features: [...state.build.features, pick, independent], customNotes: [note, ward] };
+    const catalog = new Map(CATALOG);
+    catalog.delete(stoneCharge.id);
+    const result = plan(state, { kind: "subclass", classId: RG, to: pcCatalogOrigin(skyward) }, catalog);
+    expect(result.build.customNotes).toEqual([ward]);
+    expect(result.build.features.filter(row => row.name === "Lucky")).toEqual([independent]);
+    expect(labels(result.removes, "feature")).toEqual(["Stone Charge", "Lucky"]);
+  });
+
+  test("a granted origin feat loses its outside answer with the background, but customized text stays in Keeps", () => {
+    const gift = option(88, "feat", "Gift", {
+      choices: [{ kind: "feat", key: "pick", label: "Gift", count: 1, level: 1, filter: { families: ["O"] } }],
+    });
+    const roads = option(89, "background", "Roadborn", { references: [{ relation: "grant", option: identity(gift) }] });
+    const catalog = new Map([gift, roads].map(row => [row.id, row]));
+    const state = acquire(roads, { build: withClasses([otherClass], { background: pcBuildOrigin(roads) }), entity: ENTITY, play: initialPcPlayState() }, {}, catalog);
+    const { note, pick } = outside("origin:line:88:feature:choice.pick", "Lucky");
+    state.build = { ...state.build, features: [...state.build.features, pick], customNotes: [note] };
+    const change = { kind: "background" as const, to: { name: "Scribe" } };
+    const result = plan(state, change, catalog);
+    expect(result.build.customNotes).toBeUndefined();
+    expect(labels(result.removes, "feature")).toEqual(["Gift", "Lucky"]);
+    const custom = { ...pick, sourceParagraphs: ["Original"], paragraphs: ["My words"] };
+    const kept = plan({ ...state, build: { ...state.build, features: [state.build.features[0], custom] } }, change, catalog);
+    expect(kept.build.customNotes).toBeUndefined();
+    expect(kept.build.features).toEqual([custom]);
+    expect(labels(kept.keeps, "feature")).toEqual(["Lucky"]);
+  });
+
+  test.each(["class", "subclass"] as const)("moving an earlier record keeps the %s level-two pick with its links and removes both lost decisions", kind => {
+    const style = (level: number) => ({ kind: "feat" as const, level, key: `style.${level}`, label: "Style", count: 1, filter: { families: ["T"] } });
+    const owner = kind === "class" ? runeguard : stonebound;
+    const catalog = new Map(CATALOG);
+    catalog.set(runeguard.id, { ...runeguard, metadata: { subclassEntryLevel: 2 } });
+    catalog.set(owner.id, { ...catalog.get(owner.id)!, choices: [style(2), style(3)] });
+    const state = stoneboundTamsin();
+    const decision = (at: number, rank: number) => `level:${at}:line:${owner.id}:feature:choice.style.${rank}`;
+    const kept = outside(decision(2, 2), "Defense", 2);
+    const lost = outside(decision(4, 3), "Dueling", 4);
+    const nested = outside("level:4:line:221:feature:choice.pick", "Lucky", 4);
+    const unrelated = aside("origin:line:81:feature:choice.gift");
+    state.build = {
+      ...state.build, classes: [...state.build.classes, otherClass],
+      levels: [RG, RG, bard, RG].map((classId, i) => ({ classId, level: i + 1, spells: [] })),
+      customNotes: [kept.note, lost.note, nested.note, unrelated],
+      features: [...state.build.features.map(row => row.level === 3 ? { ...row, acquiredAtLevel: 4 } : row), kept.pick, lost.pick, nested.pick],
+      attacks: [{ id: "attack-style" as PcAttackId, name: "Strike", timing: "action", roll: { kind: "manual", text: "Strike" }, damage: [], featureId: kept.pick.id }],
+      spellSources: [{ id: "source-style" as PcSpellSourceId, origin: kept.pick.source, featureId: kept.pick.id, spells: [] }],
+    };
+    const result = plan(state, { kind: "class", level: 2, toClassId: bard }, catalog);
+    const moved = decision(4, 2);
+    expect(result.build.customNotes).toEqual([{ ...kept.note, decision: moved }, unrelated]);
+    expect(labels(result.removes, "feature")).toEqual(["Rune Ward", "Stone Charge", "Dueling", "Lucky"]);
+    expect(result.build.features.find(row => row.name === "Defense")?.id).toBe(outsideFeatureId(moved));
+    expect(result.build.attacks[0].featureId).toBe(outsideFeatureId(moved));
+    expect(result.build.spellSources[0].featureId).toBe(outsideFeatureId(moved));
+    expect(validatePcBuild(result.build)).toEqual([]);
+  });
+
+  test("a move cannot overwrite another customized copy at the destination id", () => {
+    const state = stoneboundTamsin();
+    const { note, pick } = outside("level:2:line:201:feature:choice.style", "Defense", 2);
+    const occupied = { ...pick, name: "My style", id: outsideFeatureId("level:3:line:201:feature:choice.style"), sourceParagraphs: ["Original"] };
+    const classes = [...state.build.classes, otherClass];
+    state.build = { ...state.build, classes, levels: classRecords(...classes), customNotes: [note], features: [...state.build.features, pick, occupied] };
+    const result = plan(state, { kind: "class", level: 2, toClassId: bard });
+    expect(result.build).toEqual(state.build);
+    expect(result.keeps).toMatchObject([{ what: "level", label: expect.stringMatching(/custom choices/) }]);
+  });
 
   test("replacing Human takes its outside feat and note, while replacing the background leaves them alone", () => {
     const human = option(81, "species", "Human", { choices: [{ kind: "feat", key: "gift", label: "Gift", count: 1, filter: { families: ["O"] } }] });
@@ -691,6 +779,27 @@ describe("removing levels", () => {
     }
     return { ...state, build: { ...state.build, levels: classRecords(...state.build.classes).map(row => levels.find(record => record.level === row.level) ?? row) } };
   }
+
+  test("undo after a move keeps nested maneuvers still earned through the Battle Master progression", () => {
+    const fighter = option(740, "class", "Fighter", { metadata: { subclassEntryLevel: 3 } });
+    const maneuvers = feature(741, "Maneuver Options", 3, "subclassFeature");
+    const heading = option(742, "subclassFeature", "Battle Master", { level: 3, references: [{ relation: "feature", option: identity(maneuvers) }] });
+    const master = option(743, "subclass", heading.name, { references: [gains(3, heading)] });
+    const catalog = new Map([fighter, master, heading, maneuvers].map(row => [row.id, row]));
+    const classId = "fighter" as PcClassId;
+    const other = "wizard" as PcClassId;
+    const build = withClasses([
+      { id: classId, origin: pcBuildOrigin(fighter), subclass: pcBuildOrigin(master), level: 3, hitDie: 10 },
+      { id: other, origin: { name: "Wizard" }, level: 1, hitDie: 6 },
+    ], { levels: [classId, other, classId, classId].map((id, i) => ({ level: i + 1, classId: id, spells: [] })) });
+    const start = acquire(master, { build, entity: ENTITY, play: initialPcPlayState() }, { classId }, catalog);
+    const before = acquire(heading, start, { classId }, catalog);
+    before.build.features[1].choices = [{ key: "maneuvers", selections: [{ key: "parry", label: "Parry" }] }];
+    expect(before.build.features[1]).toMatchObject({ classId, acquiredAtLevel: 4 });
+    const move = plan(before, { kind: "class", level: 2, toClassId: classId }, catalog);
+    const undo = plan(applyPlan(before, move), { kind: "removeLevels", fromLevel: 4 }, catalog);
+    expect(undo.build.features).toEqual(before.build.features);
+  });
 
   test("moving Wizard 1 to Fighter before Fighter 2 then undoing Fighter 3 keeps the level-two class and subclass grants", () => {
     const surge = feature(711, "Action Surge", 2);

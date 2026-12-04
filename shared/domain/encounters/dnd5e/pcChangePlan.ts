@@ -131,14 +131,13 @@ export function resolveChangePlan(
         draft.lastRemoves.push({ what: "level", id: String(record.level), label: `Level ${record.level}` });
       }
       for (let level = change.fromLevel; level <= draft.total; level++) draft.touched.add(level);
-      dropNotes(draft, decision => gone.some(row => decision.startsWith(`level:${row.level}:`)));
       const lost = new Map<PcClassId, number>();
       gone.forEach(record => lost.set(record.classId, (lost.get(record.classId) ?? 0) + 1));
       for (const [classId, count] of lost) lowerClass(draft, classId, count);
       for (const feature of build.features) {
         const record = gone.find(row => feature.acquiredAtLevel === row.level);
         if (gone.some(row => feature.id === asiFeatId(row.level))) dropOrHold(draft, feature);
-        else if (record && !feature.classId && !feature.from) hold(draft, feature, "unattributed");
+        else if (record && !feature.classId && !feature.from && !isOutsideFeature(feature)) hold(draft, feature, "unattributed");
       }
       draft.build = { ...draft.build, levels: records.filter(record => record.level < change.fromLevel) };
       break;
@@ -150,9 +149,6 @@ export function resolveChangePlan(
       if (!build.classes.some(entry => entry.id === change.toClassId)) return refused(input, "The character has no such class.");
       if (record.classId === change.toClassId) return refused(input);
       if (change.level === 1) return refused(input, "The first level's class is the starting class; it cannot move to another class.");
-      const old = build.classes.find(entry => entry.id === record.classId);
-      dropNotes(draft, decision => decision.startsWith(`level:${record.level}:`)
-        && (namesOption(decision, old?.origin) || namesOption(decision, old?.subclass)));
       lowerClass(draft, record.classId, 1);
       draft.classes = draft.classes.map(entry => entry.id === change.toClassId ? { ...entry, level: entry.level + 1 } : entry);
       // The hit points were rolled on the old class's die: the stop asks for them again.
@@ -220,6 +216,14 @@ function lowerClass(draft: Draft, classId: PcClassId, count: number) {
   const subclass = entry.subclass?.catalogId !== undefined ? draft.options.get(entry.subclass.catalogId) : undefined;
   const removed = draft.input.build.levels?.filter(record => record.classId === classId).slice(level) ?? [];
   const progression = [option, subclass].flatMap(owner => owner?.references ?? []).filter(ref => ref.relation === "progression");
+  // A nested feature follows its heading. Removing the heading already removes its grants through dropCopies.
+  const nested = new Set<number>();
+  for (const feature of draft.input.build.features) {
+    if (feature.classId !== classId || feature.source.catalogId === undefined) continue;
+    const parent = draft.options.get(feature.source.catalogId);
+    if (!parent || (parent.kind !== "classFeature" && parent.kind !== "subclassFeature")) continue;
+    for (const id of grantedCopies(draft, parent, classId).keys()) nested.add(id);
+  }
   for (const feature of draft.input.build.features) {
     const ref = feature.from?.ref;
     const linked = ref === `class:${classId}` || ref === `subclass:${classId}`;
@@ -230,7 +234,8 @@ function lowerClass(draft: Draft, classId: PcClassId, count: number) {
     const grants = feature.from ? [] : progression.filter(grant => grant.option.id === feature.source.catalogId);
     const grant = grants.find(candidate => candidate.level === feature.level) ?? grants[0];
     const rule = linked ? owner?.choices.find(choice => choice.key === feature.from?.choice) : grant;
-    const lostRecord = !rule && removed.some(record => record.level === feature.acquiredAtLevel);
+    const nestedGrant = !feature.from && feature.source.catalogId !== undefined && nested.has(feature.source.catalogId);
+    const lostRecord = !rule && !nestedGrant && removed.some(record => record.level === feature.acquiredAtLevel);
     if (level <= 0 || (rule?.level ?? feature.level ?? 0) > level || lostRecord) {
       dropOrHold(draft, feature);
     }
@@ -336,25 +341,126 @@ function dropBackgroundCustom(draft: Draft, old: PcOrigin) {
   if (feat) dropOrHold(draft, feat);
 }
 
-function namesOption(decision: string, origin: PcOrigin | undefined) {
-  const owner = /^(?:origin|level:\d+):(?:line|choice):(\d+):/.exec(decision);
-  return origin?.catalogId !== undefined && owner?.[1] === String(origin.catalogId);
+function atClassLevel(build: PcBuild, classId: PcClassId, level: number) {
+  return build.levels?.filter(record => record.classId === classId)[level - 1]?.level;
+}
+
+/** The stop of a feature's own decision, shared with the finished stop. An explicit line level
+ * takes precedence. Otherwise use the historical placement while it exists, then the owning
+ * class's progression (a shared option can have a different default level). */
+export function pcFeatureDecisionLevel(
+  build: PcBuild, feature: PcFeature, options: ReadonlyMap<number, PcCatalogOptionDetail>, lineLevel?: number,
+): number | undefined {
+  const id = feature.source.catalogId;
+  const option = id === undefined ? undefined : options.get(id);
+  const entry = build.classes.find(candidate => candidate.id === feature.classId);
+  if (lineLevel !== undefined) {
+    return entry && option && CLASS_KINDS.has(option.kind) ? atClassLevel(build, entry.id, lineLevel)
+      : build.levels?.find(record => record.level === lineLevel)?.level;
+  }
+  if (build.levels?.some(record => record.level === feature.acquiredAtLevel)) return feature.acquiredAtLevel;
+  if (!entry) return undefined;
+  const progression = [entry.origin, entry.subclass].flatMap(origin =>
+    origin?.catalogId === undefined ? [] : options.get(origin.catalogId)?.references ?? [])
+    .filter(ref => ref.relation === "progression" && ref.option.id === id);
+  const rule = progression.find(ref => ref.level === feature.level)?.level ?? progression[0]?.level ?? feature.level ?? option?.level;
+  return atClassLevel(build, entry.id, rule !== undefined && rule <= entry.level ? rule : entry.level);
+}
+
+/** Match the old decision before changing its stop. Missing catalog details alone never remove a note. */
+function resultingDecision(draft: Draft, after: PcBuild, decision: string): string | undefined {
+  const before = draft.input.build;
+  const level = /^level:(\d+):/.exec(decision);
+  const at = level ? Number(level[1]) : undefined;
+  const fallback = at === undefined || after.levels?.some(row => row.level === at) ? decision : undefined;
+  const match = /^(origin|level:\d+):(line|choice):(\d+):(.+)$/.exec(decision);
+  if (!match) return fallback;
+  const [, stop, kind, rawId, detail] = match;
+  const id = Number(rawId);
+  const key = kind === "choice" ? detail : /^[^:]+:choice\.(.+)$/.exec(detail)?.[1];
+  const choice = draft.options.get(id)?.choices.find(row => row.key === key);
+  const placed = (next: number | undefined) => (next === undefined ? "origin" : `level:${next}`) + decision.slice(stop.length);
+
+  if (at === undefined) {
+    if ([before.species, before.background].some(origin => origin?.catalogId === id && draft.goneOrigins.has(origin))) return undefined;
+  } else {
+    const entry = before.classes.find(row => row.origin.catalogId === id || row.subclass?.catalogId === id);
+    if (entry) {
+      const origin = entry.origin.catalogId === id ? entry.origin : entry.subclass!;
+      if (draft.goneOrigins.has(origin)) return undefined;
+      // The removed class level is the highest one. Earlier records of either class can change ordinal.
+      const rank = choice?.level ?? classLevelOf(before, entry, at);
+      if (rank === undefined) return fallback;
+      const next = atClassLevel(after, entry.id, rank);
+      return next === undefined ? undefined : placed(next);
+    }
+  }
+
+  // An origin grant's choices stay at Origin even when the choice itself has a level.
+  const owners = before.features.filter(feature => {
+    if (feature.source.catalogId !== id) return false;
+    if (at === undefined) return feature.classId === undefined && (feature.acquiredAtLevel === undefined
+      || feature.from?.ref === "species" || feature.from?.ref === "background" || feature.id === before.background?.custom?.feat);
+    return pcFeatureDecisionLevel(before, feature, draft.options, choice?.level) === at;
+  });
+  if (!owners.length) return fallback;
+  const kept = owners.find(feature => !draft.goneFeatures.has(feature.id));
+  if (!kept) return undefined;
+  if (at === undefined) return decision;
+  const next = pcFeatureDecisionLevel(after, kept, draft.options, choice?.level);
+  return choice?.level !== undefined && next === undefined ? undefined : placed(next);
 }
 
 /** A pick outside the list belongs to the noted decision. Its stable id distinguishes it from an independent feat. */
-function dropNotes(draft: Draft, removed: (decision: string) => boolean) {
+function settleNotes(draft: Draft): Map<PcFeatureId, PcFeatureId> {
+  const moves = new Map<PcFeatureId, PcFeatureId>();
   const notes = draft.build.customNotes;
-  if (!notes) return;
-  const kept = notes.filter(note => !removed(note.decision));
-  if (kept.length === notes.length) return;
-  draft.build = { ...draft.build, customNotes: kept };
-  if (!kept.length) delete draft.build.customNotes;
-  for (const note of notes) {
-    if (note.kind !== "outsideList" || kept.includes(note)) continue;
-    const id = outsideFeatureId(note.decision);
-    const pick = draft.input.build.features.find(feature => feature.id === id);
-    if (pick) dropOrHold(draft, pick);
-  }
+  if (!notes?.length) return moves;
+  const after = { ...draft.build, classes: draft.classes };
+  // An outside pick can itself own another decision. Finish all removals before assigning new ids.
+  let count: number;
+  do {
+    count = draft.goneFeatures.size;
+    for (const note of notes) {
+      if (note.kind !== "outsideList" || resultingDecision(draft, after, note.decision) !== undefined) continue;
+      const id = outsideFeatureId(note.decision);
+      const pick = after.features.find(feature => feature.id === id);
+      if (pick) dropOrHold(draft, pick);
+    }
+  } while (draft.goneFeatures.size > count);
+
+  const customNotes = notes.flatMap(note => {
+    const decision = resultingDecision(draft, after, note.decision);
+    if (decision === undefined) return [];
+    if (decision === note.decision) return [note];
+    if (note.kind === "outsideList") moves.set(outsideFeatureId(note.decision), outsideFeatureId(decision));
+    return [{ ...note, decision }];
+  });
+  draft.build = { ...draft.build, customNotes };
+  if (!customNotes.length) delete draft.build.customNotes;
+  return moves;
+}
+
+/** Rename simultaneously, after previewing removals under the original ids. Never overwrite a held copy. */
+function moveOutsidePicks(build: PcBuild, moves: ReadonlyMap<PcFeatureId, PcFeatureId>): PcBuild | undefined {
+  const notes = build.customNotes ?? [];
+  if (new Set(notes.map(note => note.decision)).size !== notes.length) return undefined;
+  if (!moves.size) return build;
+  const features = build.features.map(feature => {
+    const id = moves.get(feature.id);
+    return id ? { ...feature, id } : feature;
+  });
+  if (new Set(features.map(row => row.id)).size !== features.length) return undefined;
+  const relink = <T extends { featureId?: PcFeatureId }>(row: T): T => {
+    const featureId = row.featureId && moves.get(row.featureId);
+    return featureId ? { ...row, featureId } : row;
+  };
+  const background = build.background;
+  const feat = background?.custom?.feat && moves.get(background.custom.feat);
+  return {
+    ...build, features, attacks: build.attacks.map(relink), spellSources: build.spellSources.map(relink),
+    ...(background && feat ? { background: { ...background, custom: { ...background.custom, feat } } } : {}),
+  };
 }
 
 /**
@@ -363,8 +469,6 @@ function dropNotes(draft: Draft, removed: (decision: string) => boolean) {
  */
 function dropOrigin(draft: Draft, origin: PcOrigin, ref: PcOriginRef, scope?: Scope) {
   draft.goneOrigins.add(origin);
-  dropNotes(draft, decision => namesOption(decision, origin) && (scope === undefined ? decision.startsWith("origin:")
-    : draft.input.build.levels?.some(record => record.classId === scope && decision.startsWith(`level:${record.level}:`)) === true));
   for (const feature of draft.input.build.features) {
     if (feature.from?.ref === ref) dropOrHold(draft, feature);
   }
@@ -393,6 +497,11 @@ function dropOrigin(draft: Draft, origin: PcOrigin, ref: PcOriginRef, scope?: Sc
  * and no picks, so a copy taken at a level never goes in its place.
  */
 function dropCopies(draft: Draft, owner: PcCatalogOptionDetail, copies: ReadonlyMap<number, number>, classId: Scope, depth: number) {
+  // A subclass may have counted a feature already granted by the class as present.
+  const holder = draft.input.build.classes.find(entry => entry.id === classId);
+  const retained = holder?.subclass && draft.goneOrigins.has(holder.subclass) && !draft.goneOrigins.has(holder.origin)
+    && holder.origin.catalogId !== undefined ? draft.options.get(holder.origin.catalogId) : undefined;
+  const classGrants = retained && grantedCopies(draft, retained, classId);
   const rank = ({ feature, index }: { feature: PcFeature; index: number }) =>
     [Number(feature.classId === undefined && feature.choices.length === 0), index];
   for (const [id, count] of copies) {
@@ -400,17 +509,13 @@ function dropCopies(draft: Draft, owner: PcCatalogOptionDetail, copies: Readonly
     const scope = pcGrantClassId(owner.kind, target.kind, classId);
     const candidates = draft.input.build.features
       .map((feature, index) => ({ feature, index }))
-      .filter(({ feature }) => !feature.from && feature.source.catalogId === id && feature.classId === scope
+      .filter(({ feature }) => !feature.from && !isOutsideFeature(feature) && feature.source.catalogId === id && feature.classId === scope
         && (scope !== undefined || feature.acquiredAtLevel === undefined))
       .sort((a, b) => {
         const [first, second] = [rank(a), rank(b)];
         return second[0] - first[0] || second[1] - first[1];
       });
-    // A subclass may have counted a feature already granted by the class as present.
-    const classOption = scope !== undefined && draft.replaced?.kind === "subclass"
-      ? draft.input.build.classes.find(entry => entry.id === scope)?.origin.catalogId : undefined;
-    const retained = classOption === undefined ? undefined : draft.options.get(classOption);
-    const reserved = retained ? grantedCopies(draft, retained, scope).get(id) ?? 0 : 0;
+    const reserved = scope !== undefined ? classGrants?.get(id) ?? 0 : 0;
     const removable = Math.max(0, candidates.length - reserved);
     candidates.slice(0, count).forEach(({ feature }, index) => {
       if (index < removable) dropOrHold(draft, feature, depth);
@@ -441,7 +546,7 @@ function holdFilteredPicks(draft: Draft, origin: PcOrigin, option: PcCatalogOpti
   };
   for (const feature of build.features) {
     const { catalogId } = feature.source;
-    if (feature.from || catalogId === undefined || feature.classId !== undefined || feature.acquiredAtLevel !== undefined
+    if (feature.from || isOutsideFeature(feature) || catalogId === undefined || feature.classId !== undefined || feature.acquiredAtLevel !== undefined
       || draft.goneFeatures.has(feature.id) || isHeld(draft, feature) || !matches(feature, catalogId)) continue;
     const granted = others.get(catalogId) ?? 0;
     if (granted > 0) others.set(catalogId, granted - 1);
@@ -744,6 +849,7 @@ function subtractMarks(
 function settle(draft: Draft): PcChangePlan {
   const { input } = draft;
   const before = input.build;
+  const moves = settleNotes(draft);
   const features = draft.build.features.filter(feature => !draft.goneFeatures.has(feature.id));
   const stillHeld = (gone: GoneOption, linked: Scope) => gone.heldAsFeature && features.some(feature =>
     feature.source.catalogId === gone.id && (linked === undefined || inScope(feature, linked)));
@@ -803,7 +909,9 @@ function settle(draft: Draft): PcChangePlan {
     preparedSpellIds: input.play.preparedSpellIds.filter((id: PcSpellId) => spellsBefore.has(id) && !spellIds.has(id)),
     spentPoolIds: (Object.keys(input.play.spent) as PcPoolId[]).filter(id => (input.play.spent[id] ?? 0) > 0 && poolsBefore.has(id) && !poolsAfter.has(id)),
   };
-  return { build, entity, removes, keeps: draft.keeps, touchedLevels: [...draft.touched].sort((a, b) => a - b), drops };
+  const moved = moveOutsidePicks(build, moves);
+  if (!moved) return refused(input, "Two custom choices would overlap. Reset one to standard before changing levels.");
+  return { build: moved, entity, removes, keeps: draft.keeps, touchedLevels: [...draft.touched].sort((a, b) => a - b), drops };
 }
 
 /**

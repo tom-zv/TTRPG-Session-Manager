@@ -2,7 +2,7 @@ import {
   useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject,
 } from "react";
 import {
-  PC_CATALOG_KINDS, type PcCatalogEdition, type PcCatalogKind, type PcCatalogOptionDetail, type PcCatalogOptionIdentity,
+  PC_CATALOG_KINDS, type PcCatalogEdition, type PcCatalogKind, type PcCatalogOptionDetail, type PcCatalogOptionIdentity, type PcCatalogOptionSummary,
 } from "shared/DTO/pcCatalog/types.js";
 import { ENTITY_LIMITS } from "shared/domain/encounters/dnd5e/entityValidation.js";
 import { Button } from "src/components/Button/Button.js";
@@ -167,6 +167,38 @@ function FloatingPicker({
   );
 }
 
+/** The GM list includes hidden parents. Only offer descendants once the campaign can see the whole chain. */
+function usePickerRows(catalog: PcCatalogAdapter, matches: PcCatalogOptionSummary[]) {
+  const [ancestors, setAncestors] = useState<number[]>([]);
+  const parents = catalog.canAuthor ? matches.flatMap(row => row.parent ? [row.parent.id] : []) : [];
+  const details = catalog.useDetails([...new Set([...parents, ...ancestors])]);
+  const needed = new Set<number>();
+  let loading = false;
+  const rows = matches.filter(row => {
+    if (!catalog.canAuthor) return true;
+    const seen = new Set([row.id]);
+    let parent = row.parent;
+    while (parent) {
+      if (!parents.includes(parent.id)) needed.add(parent.id);
+      if (seen.has(parent.id) || details.failed.has(parent.id)) return false;
+      seen.add(parent.id);
+      const detail = details.options.get(parent.id);
+      if (!detail) {
+        loading = true;
+        return false;
+      }
+      if (detail.placement?.hidden) return false;
+      parent = detail.parent;
+    }
+    return true;
+  });
+  const next = [...needed].join();
+  useEffect(() => {
+    if (next !== ancestors.join()) setAncestors(next ? next.split(",").map(Number) : []);
+  }, [ancestors, next]);
+  return { rows, loading };
+}
+
 /**
  * Search, results and the chosen result's detail. The detail sits beside the list when the picker is
  * wide enough (a container query) and replaces it otherwise, with Back. Keyboard, from the search
@@ -226,7 +258,8 @@ function PickerContent({ catalog, filter, searchRef, onPick, pickLabel, onCustom
     query.parentId = filter.parentId;
   }
   const page = catalog.useSearch(query);
-  const rows = (page.status === "ready" ? page.data?.rows ?? [] : []).filter(row => !excludeIds?.has(row.id));
+  const matches = (page.status === "ready" ? page.data?.rows ?? [] : []).filter(row => !excludeIds?.has(row.id));
+  const { rows, loading } = usePickerRows(catalog, matches);
   const activeIndex = rows.findIndex(row => row.id === activeId);
   const active = rows[activeIndex];
   const linked = trail.at(-1);
@@ -403,14 +436,14 @@ function PickerContent({ catalog, filter, searchRef, onPick, pickLabel, onCustom
       )}
       <div className={styles.results} data-open={(open && active !== undefined) || undefined}>
         <div className={styles.matches}>
-          {page.status === "loading" && <p className={styles.status} role="status">Loading options…</p>}
+          {(page.status === "loading" || loading) && <p className={styles.status} role="status">Loading options…</p>}
           {page.status === "error" && (
             <div role="alert">
               <p>{page.error ?? "Could not load options."}</p>
               <Button size="sm" onClick={page.retry}>Retry</Button>
             </div>
           )}
-          {page.status === "ready" && rows.length === 0 && <p className={styles.status} role="status">No options match.</p>}
+          {page.status === "ready" && !loading && rows.length === 0 && <p className={styles.status} role="status">No options match.</p>}
           {rows.length > 0 && (
             <ul id={listId} role="listbox" aria-label="Options" className={styles.list}>
               {rows.map(row => (

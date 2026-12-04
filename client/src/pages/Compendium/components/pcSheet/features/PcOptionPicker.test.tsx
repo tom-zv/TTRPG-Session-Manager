@@ -6,7 +6,7 @@ import { installLayoutApis } from "src/test/fakes/matchMedia.js";
 import { renderWithProviders } from "src/test/render.js";
 import Dialog from "src/components/Dialog/Dialog.js";
 import { PcCatalogAdapterContext, type PcCatalogAdapter } from "../catalogAdapter.js";
-import { CATALOG_IDS, createFakeCatalog } from "../testSupport/catalogFixtures.js";
+import { CATALOG_IDS, catalogOptions, createFakeCatalog } from "../testSupport/catalogFixtures.js";
 import type { PcOptionFilter } from "./OptionLibrary.js";
 import { PcOptionPicker } from "./PcOptionPicker.js";
 
@@ -127,6 +127,35 @@ describe("Choosing a PC catalog option", () => {
     expect(onPick).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: CATALOG_IDS.acolyte, choices: expect.any(Array) }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     await waitFor(() => expect(trigger).toHaveFocus());
+  });
+
+  test("a GM cannot choose Silent Path under hidden Cloud Sage, but can choose a visible class's subclass", async () => {
+    const user = userEvent.setup();
+    const options = catalogOptions().map(row => row.id === CATALOG_IDS.fighter
+      ? { ...row, name: "Cloud Sage", placement: { campaignId: 1, hidden: true } }
+      : row.id === CATALOG_IDS.champion ? { ...row, name: "Silent Path", placement: { campaignId: 1, hidden: false } } : row);
+    const { adapter } = createFakeCatalog({ gm: true, options });
+    const { onPick } = renderPicker({ kind: "subclass" }, { adapter });
+    await user.click(screen.getByRole("button", { name: "Open picker" }));
+    expect(palette().queryByRole("option", { name: /^Silent Path/ })).not.toBeInTheDocument();
+    await user.click(await palette().findByRole("option", { name: /^Evoker/ }));
+    await user.click(palette().getByRole("button", { name: "Select Evoker" }));
+    expect(onPick).toHaveBeenCalledWith(expect.objectContaining({ id: CATALOG_IDS.evoker }));
+  });
+
+  test("a GM's catalog picker follows hidden ancestors through a subclass feature's parent", async () => {
+    const user = userEvent.setup();
+    const options = catalogOptions();
+    const fighter = options.find(row => row.id === CATALOG_IDS.fighter)!;
+    const champion = options.find(row => row.id === CATALOG_IDS.champion)!;
+    const critical = { ...champion, id: 101, name: "Improved Critical", kind: "subclassFeature" as const, parent: champion };
+    const { adapter } = createFakeCatalog({ gm: true, options: [
+      { ...fighter, placement: { campaignId: 1, hidden: true } }, champion, critical,
+    ] });
+    renderPicker({ kind: "subclassFeature" }, { adapter });
+    await user.click(screen.getByRole("button", { name: "Open picker" }));
+    expect(await palette().findByText("No options match.")).toBeVisible();
+    expect(palette().queryByRole("option", { name: /^Improved Critical/ })).not.toBeInTheDocument();
   });
 
   test("a GM sees an option hidden from players marked and read, but cannot pick it for a character (P5-U6)", async () => {
