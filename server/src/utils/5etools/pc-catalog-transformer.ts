@@ -1,0 +1,918 @@
+import {
+  PC_CATALOG_KINDS,
+  type PcCatalogChoice, type PcCatalogEdition, type PcCatalogKind, type PcCatalogMetadata,
+  type PcCatalogProficiency, type PcCatalogRelationKind, type PcCatalogSection, type PcCatalogSpellFilter,
+  type PcCatalogSuggestion, type PcCatalogValue,
+} from "shared/DTO/pcCatalog/types.js";
+import { ABILITY_NAMES, SIZE_NAMES } from "./constants.js";
+import { ITEM_COPY_PROFILE, resolveCopies, type UpstreamRecord } from "./copy.js";
+import { asArray, isRecord, titleCase, uniqueBy } from "./primitives.js";
+import { createSourceFilter, type SourceFilter } from "./source-filter.js";
+import { render5eToolsText, renderEntry } from "./text-renderer.js";
+
+export interface PcCatalogInputs {
+  classFiles: Array<{ file: string; data: unknown }>;
+  races: unknown;
+  backgrounds: unknown;
+  feats: unknown;
+  optionalFeatures: unknown;
+}
+
+export interface PcCatalogImportReference {
+  relation: PcCatalogRelationKind;
+  target: { kind: PcCatalogKind; key: string };
+  level?: number;
+  grantsSubclass?: boolean;
+}
+
+export interface PcCatalogStoredSection extends PcCatalogSection {
+  /** Positions of the references which must be visible for this section to be returned. */
+  requires?: number[];
+}
+
+export type PcCatalogStoredChoice =
+  | Exclude<PcCatalogChoice, { kind: "lineage" | "variant" | "catalog" }>
+  | (Omit<Extract<PcCatalogChoice, { kind: "lineage" | "variant" | "catalog" }>, "options"> & { positions: number[] });
+
+export interface PcCatalogContent {
+  sections: PcCatalogStoredSection[];
+  prerequisites?: PcCatalogStoredSection[];
+  metadata: PcCatalogMetadata;
+  choices: PcCatalogStoredChoice[];
+}
+
+export interface PcCatalogImportRow {
+  key: string;
+  kind: PcCatalogKind;
+  name: string;
+  source: string;
+  edition?: PcCatalogEdition;
+  page?: number;
+  level?: number;
+  families: string[];
+  content: PcCatalogContent;
+  references: PcCatalogImportReference[];
+  upstream: UpstreamRecord;
+}
+
+interface Diagnostic {
+  label: string;
+  message: string;
+}
+
+export interface PcCatalogImportPlan {
+  rows: PcCatalogImportRow[];
+  counts: Record<PcCatalogKind, number>;
+  invalid: Diagnostic[];
+  excluded: Diagnostic[];
+  unresolved: Diagnostic[];
+  cyclic: Diagnostic[];
+  unsupported: Diagnostic[];
+}
+
+interface Identity {
+  kind: PcCatalogKind;
+  key: string;
+  source: string;
+  name: string;
+  level?: number;
+}
+
+interface InputRow {
+  identity: Identity;
+  raw: UpstreamRecord;
+  parent?: Identity;
+  base?: InputRow;
+  normalized: UpstreamRecord;
+}
+
+const CLASS_KINDS = ["class", "subclass", "classFeature", "subclassFeature"] as const;
+const KIND_BY_TAG: ReadonlyMap<string, PcCatalogKind> = new Map([
+  ...PC_CATALOG_KINDS.map(kind => [kind.toLowerCase(), kind] as const),
+  ["race", "species"], ["subrace", "lineage"], ["optfeature", "optionalFeature"],
+]);
+const skills = [
+  "acrobatics", "animal handling", "arcana", "athletics", "deception", "history", "insight", "intimidation",
+  "investigation", "medicine", "nature", "perception", "performance", "persuasion", "religion",
+  "sleight of hand", "stealth", "survival",
+];
+
+const text = (value: unknown): string | undefined => typeof value === "string" ? value.trim() || undefined : undefined;
+const strings = (value: unknown): string[] => asArray(value).flatMap(value => text(value) ?? []);
+const records = (value: unknown): UpstreamRecord[] => asArray(value).filter(isRecord);
+const integer = (value: unknown, min = 1, max = 255): number | undefined =>
+  typeof value === "number" && Number.isInteger(value) && value >= min && value <= max ? value : undefined;
+const compact = (value: string): string => value.trim().replace(/\s+/g, " ").toLowerCase();
+const keyOf = (kind: PcCatalogKind, ...parts: Array<string | number>): string =>
+  `${kind}:${parts.map(part => compact(String(part)).replace(/%/g, "%25").replace(/\|/g, "%7C")).join("|")}`;
+const displayName = (value: string): string => value.replace(/;\s*/g, " – ");
+const titleLabel = (value: string): string => titleCase(value).replace(/(['’])S\b/g, "$1s");
+const editionOf = (record: UpstreamRecord, source: string): PcCatalogEdition | undefined => {
+  const edition = text(record.edition)?.toLowerCase();
+  if (edition === "one" || edition === "2024") return "2024";
+  if (edition === "classic" || edition === "2014") return "2014";
+  switch (source.toUpperCase()) {
+    case "XPHB": case "XDMG": case "XMM": return "2024";
+    case "PHB": case "DMG": case "MM": return "2014";
+    default: return undefined;
+  }
+};
+
+function identityOf(kind: PcCatalogKind, row: UpstreamRecord, parent?: Identity): Identity | undefined {
+  const source = text(row.source);
+  const name = text(row.name) ?? (kind === "lineage" ? text(row.raceName) : undefined);
+  if (!source || !name || name.length > 255 || source.length > 32) return undefined;
+  const shortName = text(row.shortName);
+  const className = text(row.className);
+  const classSource = text(row.classSource);
+  const subclassName = text(row.subclassShortName);
+  const subclassSource = text(row.subclassSource);
+  const level = integer(row.level, 1, 20);
+  let key: string | undefined;
+  switch (kind) {
+    case "subclass":
+      if (shortName && className && classSource) key = keyOf(kind, shortName, className, classSource, source);
+      break;
+    case "classFeature":
+      if (className && classSource && level) key = keyOf(kind, name, className, classSource, level, source);
+      break;
+    case "subclassFeature":
+      if (className && classSource && subclassName && subclassSource && level) {
+        key = keyOf(kind, name, className, classSource, subclassName, subclassSource, level, source);
+      }
+      break;
+    case "lineage":
+      if (parent) key = keyOf(kind, name, parent.name, parent.source, source);
+      break;
+    default:
+      // Feat variants use their own upstream name and source, and separately retain their parent.
+      key = keyOf(kind, name, source);
+  }
+  return key && key.length <= 512 ? { kind, key, source, name, level } : undefined;
+}
+
+/** Mirrors the pinned 5etools UID field order, including the compound omitted-source defaults. */
+function decodeUid(kind: PcCatalogKind, uid: string): Identity | undefined {
+  const parts = uid.split("|").map(part => part.trim());
+  const [name, className, classSource = ""] = parts;
+  switch (kind) {
+    case "subclass":
+      return identityOf(kind, { name, shortName: name, className, classSource: classSource || "PHB", source: parts[3] || "PHB" });
+    case "classFeature":
+      return identityOf(kind, { name, className, classSource: classSource || "PHB", level: Number(parts[3]), source: parts[4] || classSource || "PHB" });
+    case "subclassFeature":
+      return identityOf(kind, {
+        name, className, classSource: classSource || "PHB", subclassShortName: parts[3],
+        subclassSource: parts[4] || "PHB", level: Number(parts[5]), source: parts[6] || parts[4] || "PHB",
+      });
+    default:
+      return identityOf(kind, { name, source: parts[1] || "PHB" });
+  }
+}
+
+function parentOf(kind: PcCatalogKind, row: UpstreamRecord): Identity | undefined {
+  switch (kind) {
+    case "subclass":
+    case "classFeature":
+      return identityOf("class", { name: row.className, source: row.classSource });
+    case "subclassFeature":
+      return identityOf("subclass", {
+        name: row.subclassShortName, shortName: row.subclassShortName,
+        className: row.className, classSource: row.classSource, source: row.subclassSource,
+      });
+    case "lineage":
+      return identityOf("species", {
+        name: row.raceName ?? (isRecord(row._copy) ? row._copy.raceName : undefined),
+        source: row.raceSource ?? (isRecord(row._copy) ? row._copy.raceSource : undefined),
+      });
+    default:
+      return undefined;
+  }
+}
+
+function reprintProjection(row: InputRow): UpstreamRecord {
+  const reprintedAs = asArray(row.raw.reprintedAs).flatMap(value => {
+    const uid = text(isRecord(value) ? value.uid : value);
+    const tag = text(isRecord(value) ? value.tag : undefined)?.toLowerCase();
+    if (uid && (tag === "item" || tag === "spell")) {
+      const [name, source] = uid.split("|").map(part => part.trim());
+      return name ? [`${name}|${source || (tag === "item" ? "DMG" : "PHB")}`] : [];
+    }
+    const kind = tag ? KIND_BY_TAG.get(tag.toLowerCase()) : row.identity.kind === "lineage" ? "species" : row.identity.kind;
+    const target = uid && kind ? decodeUid(kind, uid) : undefined;
+    return target ? [`${target.name}|${target.source}`] : [];
+  });
+  return { source: row.identity.source, reprintedAs };
+}
+
+function readRows(inputs: PcCatalogInputs, plan: PcCatalogImportPlan): InputRow[] {
+  const rows: InputRow[] = [];
+  const read = (data: unknown, file: string, fields: ReadonlyArray<readonly [PcCatalogKind, string]>, required?: string) => {
+    if (!isRecord(data)) {
+      plan.invalid.push({ label: file, message: "Expected a JSON object." });
+      return;
+    }
+    for (const [kind, field] of fields) {
+      const list = data[field];
+      if (list === undefined && field !== required) continue;
+      if (!Array.isArray(list)) {
+        plan.invalid.push({ label: file, message: `Expected "${field}" to be an array.` });
+        continue;
+      }
+      list.forEach((raw: unknown, index: number) => {
+        const parent = isRecord(raw) ? parentOf(kind, raw) : undefined;
+        const identity = isRecord(raw) ? identityOf(kind, raw, parent) : undefined;
+        if (!identity || !isRecord(raw)) {
+          plan.invalid.push({ label: `${file} ${field}[${index}]`, message: "Missing or invalid option identity." });
+          return;
+        }
+        rows.push({ identity, raw, parent, normalized: raw });
+      });
+    }
+  };
+  for (const { file, data } of inputs.classFiles) {
+    if (isRecord(data) && !CLASS_KINDS.some(kind => Object.hasOwn(data, kind))) {
+      plan.invalid.push({ label: file, message: "Expected class, subclass, or feature rows." });
+      continue;
+    }
+    read(data, file, CLASS_KINDS.map(kind => [kind, kind]));
+  }
+  read(inputs.races, "races.json", [["species", "race"], ["lineage", "subrace"]], "race");
+  read(inputs.backgrounds, "backgrounds.json", [["background", "background"]], "background");
+  read(inputs.feats, "feats.json", [["feat", "feat"]], "feat");
+  read(inputs.optionalFeatures, "optionalfeatures.json", [["optionalFeature", "optionalfeature"]], "optionalfeature");
+  return rows;
+}
+
+function resolveRows(rows: InputRow[], filter: SourceFilter, plan: PcCatalogImportPlan): void {
+  for (const kind of PC_CATALOG_KINDS) {
+    const group = rows.filter(row => row.identity.kind === kind);
+    const result = resolveCopies(group.map(row => row.raw), row => identityOf(kind, row, parentOf(kind, row))?.key ?? "");
+    result.records.forEach((data, index) => {
+      if (data) group[index].normalized = data;
+    });
+    for (const { index, kind, error } of result.failures) {
+      const row = group[index];
+      if (!filter.reject(reprintProjection(row))) plan[kind].push({ label: row.identity.key, message: error });
+    }
+  }
+
+  const species = new Map(rows.filter(row => row.identity.kind === "species").map(row => [row.identity.key, row]));
+  for (const row of rows) {
+    if (row.identity.kind !== "lineage" || !row.parent) continue;
+    const base = species.get(row.parent.key);
+    if (base) row.normalized = mergeLineage(base.normalized, row.normalized);
+  }
+}
+
+function mergeLineage(base: UpstreamRecord, lineage: UpstreamRecord): UpstreamRecord {
+  const merged = { ...base, ...lineage };
+  const entries = [...asArray(base.entries)];
+  for (const entry of asArray(lineage.entries)) {
+    const override = isRecord(entry) && isRecord(entry.data) ? text(entry.data.overwrite) : undefined;
+    const index = override ? entries.findIndex(candidate => isRecord(candidate) && compact(text(candidate.name) ?? "") === compact(override)) : -1;
+    if (index < 0) entries.push(entry);
+    else entries[index] = entry;
+  }
+  merged.entries = entries;
+  const overwrite = isRecord(lineage.overwrite) ? lineage.overwrite : {};
+  for (const field of ["skillProficiencies", "languageProficiencies", "traitTags"]) {
+    if (!overwrite[field] && base[field] && lineage[field]) {
+      merged[field] = field === "traitTags" ? [...asArray(base[field]), ...asArray(lineage[field])] : [{
+        ...Object.assign({}, ...records(base[field])),
+        ...Object.assign({}, ...records(lineage[field])),
+      }];
+    }
+  }
+  if (lineage.ability && base.ability && !overwrite.ability && records(base.ability).length === records(lineage.ability).length) {
+    merged.ability = records(base.ability).map((entry, index) => ({ ...entry, ...records(lineage.ability)[index] }));
+  }
+  delete merged._versions;
+  if (lineage._versions) merged._versions = lineage._versions;
+  if (!lineage.edition && compact(text(base.source) ?? "") !== compact(text(lineage.source) ?? "")) delete merged.edition;
+  return merged;
+}
+
+function substituteVariables(value: unknown, variables: UpstreamRecord): unknown {
+  if (typeof value === "string") return value.replace(/\{\{([^}]+)\}\}/g, (match: string, key: string) => text(variables[key]) ?? match);
+  if (Array.isArray(value)) return value.map(entry => substituteVariables(entry, variables));
+  if (isRecord(value)) return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, substituteVariables(entry, variables)]));
+  return value;
+}
+
+function expandVersions(row: InputRow, plan: PcCatalogImportPlan, filter: SourceFilter): InputRow[] {
+  const { _versions, ...base } = row.normalized;
+  const variants: InputRow[] = [];
+  for (const version of asArray(_versions)) {
+    const template = isRecord(version) && isRecord(version._abstract) ? version._abstract : undefined;
+    const overrides = template && isRecord(version) ? asArray(version._implementations) : [version];
+    for (const implementation of overrides) {
+      const variables = isRecord(implementation) && isRecord(implementation._variables) ? implementation._variables : {};
+      const expanded = substituteVariables(template, variables);
+      const data = isRecord(expanded) && isRecord(implementation) ? { ...expanded, ...implementation } : implementation;
+      if (!isRecord(data)) {
+        if (filter.keepsSource(row.identity.source)) plan.invalid.push({ label: row.identity.key, message: "Malformed version." });
+        continue;
+      }
+      const versionKind = row.identity.kind === "species" ? "lineage" : row.identity.kind;
+      const parent = row.identity.kind === "lineage" ? row.parent : row.identity;
+      const versionSource = text(data.source) ?? row.identity.source;
+      const overridesWithSource = { ...data, source: versionSource };
+      const identity = identityOf(versionKind, { ...base, ...overridesWithSource, name: data.name }, parent);
+      if (!identity || identity.key === row.identity.key) {
+        if (filter.keepsSource(versionSource)) plan.invalid.push({ label: row.identity.key, message: "Invalid version identity." });
+        continue;
+      }
+      const { _mod, _preserve, _templates, ...overridesToCopy } = overridesWithSource as UpstreamRecord;
+      const copy = { ...overridesToCopy, _copy: { name: base.name, _mod, _templates, _preserve: _preserve ?? { "*": true } } };
+      const resolved = resolveCopies([base, copy], candidate => candidate === copy ? "version" : "base", ITEM_COPY_PROFILE);
+      const failure = resolved.failures[0];
+      if (failure && filter.keepsSource(versionSource)) plan[failure.kind].push({ label: identity.key, message: failure.error });
+      variants.push({
+        identity, raw: { base: row.raw, version, implementation: template ? implementation : undefined },
+        parent: row.identity, base: row,
+        normalized: resolved.records[1] ?? { ...base, ...overridesToCopy },
+      });
+    }
+  }
+  return variants;
+}
+
+type NormalizeContext = {
+  row: PcCatalogImportRow;
+  inferSpellChoices: boolean;
+  unsupported: (message: string) => void;
+  invalid: (message: string) => void;
+  reference: (relation: PcCatalogRelationKind, kind: PcCatalogKind, uid: unknown, options?: { progression?: boolean; grantsSubclass?: boolean }) => number | undefined;
+};
+
+function valuesOf(list: string[], names?: Readonly<Record<string, string>>): PcCatalogValue[] {
+  return uniqueBy(list.map(value => ({ value, label: names?.[value] ?? titleLabel(value) })), option => option.value);
+}
+
+function abilityChoices(raw: UpstreamRecord, context: NormalizeContext): void {
+  const { row } = context;
+  const weighted = new Map<string, Extract<PcCatalogChoice, { kind: "weightedAbility" }>>();
+  const fixed: NonNullable<PcCatalogMetadata["abilityIncreases"]> = [];
+  records(raw.ability).forEach((entry, index) => {
+    const choice = isRecord(entry.choose) ? entry.choose : undefined;
+    const key = `ability-${index + 1}`;
+    if (choice) {
+      const distribution = isRecord(choice.weighted) ? choice.weighted : undefined;
+      const from = strings((distribution ?? choice).from).filter(value => Object.hasOwn(ABILITY_NAMES, value));
+      if (distribution) {
+        const weights = asArray(distribution.weights).map(value => integer(value, 1, 30));
+        if (!weights.length || !weights.every(weight => weight !== undefined) || weights.length > from.length) {
+          context.unsupported("Unsupported weighted ability distribution.");
+          return;
+        }
+        const group = [...from].sort().join(",");
+        const existing = weighted.get(group);
+        if (existing) existing.distributions.push(weights);
+        else {
+          const definition: Extract<PcCatalogChoice, { kind: "weightedAbility" }> = {
+            kind: "weightedAbility", key, label: "Ability score increases", values: valuesOf(from, ABILITY_NAMES), distributions: [weights],
+          };
+          weighted.set(group, definition);
+          row.content.choices.push(definition);
+        }
+      } else {
+        const count = integer(choice.count) ?? 1;
+        if (from.length < count) context.unsupported("Unsupported ability choice.");
+        else row.content.choices.push({ kind: "ability", key, label: "Ability score increase", count, values: valuesOf(from, ABILITY_NAMES), amount: integer(choice.amount, 1, 30) ?? 1 });
+      }
+    }
+    for (const [ability, amount] of Object.entries(entry)) {
+      if (Object.hasOwn(ABILITY_NAMES, ability) && typeof amount === "number" && Number.isInteger(amount)) fixed.push({ ability, amount });
+    }
+  });
+  if (fixed.length) row.content.metadata.abilityIncreases = fixed;
+}
+
+const PROFICIENCY_FIELDS = [
+  ["skill", "skillProficiencies", "skills"], ["tool", "toolProficiencies", "tools"],
+  ["weapon", "weaponProficiencies", "weapons"], ["armor", "armorProficiencies", "armor"],
+  ["language", "languageProficiencies", "languages"], ["save", "savingThrowProficiencies", "savingThrows"],
+] as const;
+
+function normalizeProficiencies(raw: UpstreamRecord, context: NormalizeContext, phase?: "starting" | "multiclass"): PcCatalogProficiency[] {
+  const proficiencies: PcCatalogProficiency[] = [];
+  for (const [kind, field, alternate] of PROFICIENCY_FIELDS) {
+    asArray(raw[field] ?? raw[alternate]).forEach((entry, index) => {
+      const add = (uid: string) => {
+        const [value, source] = uid.split("|");
+        const label = kind === "save" ? ABILITY_NAMES[value] ?? titleLabel(value) : titleLabel(value);
+        proficiencies.push({ kind, value, source, label });
+      };
+      if (typeof entry === "string") {
+        add(entry);
+        return;
+      }
+      if (!isRecord(entry)) return;
+      const prefix = [phase, kind, index + 1].filter(Boolean).join("-");
+      for (const [value, enabled] of Object.entries(entry)) {
+        if (enabled === true) {
+          add(value);
+        } else if (value === "choose" && isRecord(enabled) || value === "any" && kind === "skill") {
+          const count = isRecord(enabled) ? integer(enabled.count) ?? 1 : integer(enabled);
+          const values = valuesOf(isRecord(enabled) ? strings(enabled.from) : skills);
+          if (count && values.length >= count) {
+            context.row.content.choices.push({ kind: kind === "skill" ? "skill" : "proficiency", key: prefix, label: `Choose ${kind} proficiencies`, context: phase, count, values });
+          } else context.unsupported(`Unsupported ${kind} proficiency choice.`);
+        } else if (enabled) {
+          const label = titleCase(value);
+          context.row.content.choices.push({ kind: "manual", key: `${prefix}-${value}`, label, text: `Choose ${typeof enabled === "number" ? `${enabled} ` : ""}${label.toLowerCase()} (${kind}).` });
+          context.unsupported(`Manual ${kind} proficiency choice "${value}".`);
+        }
+      }
+    });
+  }
+  return uniqueBy(proficiencies, ({ kind, value, source }) => `${kind}|${value}|${source ?? ""}`);
+}
+
+function normalizeMovement(raw: UpstreamRecord, metadata: PcCatalogMetadata): void {
+  const sizes = strings(raw.size).map(code => SIZE_NAMES[code]).filter(Boolean);
+  if (sizes.length) metadata.sizes = sizes;
+  const speeds: Record<string, number> = {};
+  if (typeof raw.speed === "number") speeds.walk = raw.speed;
+  if (isRecord(raw.speed)) {
+    for (const mode of ["walk", "climb", "swim", "fly", "burrow"]) {
+      const speed = raw.speed[mode];
+      const distance = isRecord(speed) ? integer(speed.number, 0, 999) : integer(speed, 0, 999);
+      if (distance !== undefined) speeds[mode] = distance;
+      if (speed === true && speeds.walk !== undefined) speeds[mode] = speeds.walk;
+    }
+  }
+  if (Object.keys(speeds).length) metadata.speeds = speeds;
+  const senses: Record<string, number> = {};
+  for (const mode of ["darkvision", "blindsight", "tremorsense", "truesight"]) {
+    const range = integer(raw[mode], 0, 999);
+    if (range !== undefined) senses[mode] = range;
+  }
+  if (Object.keys(senses).length) metadata.senses = senses;
+}
+
+function spellFilter(expression: string): PcCatalogSpellFilter | undefined {
+  const filter: PcCatalogSpellFilter = {};
+  for (const clause of expression.split("|")) {
+    const [key, value] = clause.split("=");
+    if (!value || clause.split("=").length !== 2) return undefined;
+    const values = value.split(";").map(part => part.trim()).filter(Boolean);
+    if (!values.length || values.some(part => /^[!~]/.test(part))) return undefined;
+    switch (key.toLowerCase().trim()) {
+      case "level": {
+        const levels = values.map(value => /^\d$/.test(value) ? Number(value) : undefined);
+        if (!levels.every(level => level !== undefined)) return undefined;
+        filter.levels = levels;
+        break;
+      }
+      case "class": filter.classes = values; break;
+      case "source": filter.sources = values; break;
+      case "damage type": filter.damageTypes = values; break;
+      default: return undefined;
+    }
+  }
+  return filter;
+}
+
+function suggestion(uid: string, defaultSource: "PHB" | "DMG"): PcCatalogSuggestion | undefined {
+  const [name, source, label] = uid.split("#")[0].split("|").map(part => part.trim());
+  return name ? { name, source: source || defaultSource, label } : undefined;
+}
+
+function normalizeSpells(raw: UpstreamRecord, context: NormalizeContext): void {
+  const { row } = context;
+  const suggestions: PcCatalogSuggestion[] = [];
+  const groups = records(raw.additionalSpells);
+  if (groups.length > 1) {
+    context.unsupported("Alternative spell packages require their own variant or a manual selection.");
+    row.content.choices.push({ kind: "manual", key: "spell-package", label: "Spell package", text: "Choose a spell package from the option's rules." });
+  }
+  groups.forEach((group, index) => {
+    const groupName = text(group.name);
+    const ability = text(group.ability);
+    if (ability && groups.length === 1 && Object.hasOwn(ABILITY_NAMES, ability)) row.content.metadata.spellcastingAbility = ability;
+    if (isRecord(group.ability) && groups.length === 1) {
+      const values = valuesOf(strings(group.ability.choose).filter(value => Object.hasOwn(ABILITY_NAMES, value)), ABILITY_NAMES);
+      if (values.length) row.content.choices.push({ kind: "ability", key: "spellcasting-ability", label: "Spellcasting ability", count: 1, values, context: "spellcasting" });
+      else context.unsupported("Unsupported spellcasting ability choice.");
+    }
+    for (const mode of ["known", "innate", "prepared", "expanded"] as const) {
+      const levels = group[mode];
+      if (!isRecord(levels)) continue;
+      for (const [atLevel, entry] of Object.entries(levels)) {
+        const level = /^\d+$/.test(atLevel) ? integer(Number(atLevel), 1, 20) : undefined;
+        const visit = (value: unknown, path: string) => {
+          if (typeof value === "string") {
+            const spell = suggestion(value, "PHB");
+            if (spell) suggestions.push({ ...spell, group: groupName, level, mode });
+          } else if (Array.isArray(value)) {
+            value.forEach((child, position) => visit(child, `${path}-${position + 1}`));
+          } else if (isRecord(value)) {
+            if (value.choose !== undefined || value.all !== undefined) {
+              if (groups.length > 1) return;
+              const expression = text(value.choose);
+              const filter = expression ? spellFilter(expression) : undefined;
+              const key = `spells-${index + 1}-${mode}-${atLevel}${path}`;
+              if (filter) row.content.choices.push({ kind: "spell", key, label: "Choose spells", count: integer(value.count) ?? 1, filter, level });
+              else {
+                row.content.choices.push({ kind: "manual", key, label: "Choose spells", text: "Use the spell selection rules in this option.", level });
+                context.unsupported("Unsupported spell grant or filter.");
+              }
+              return;
+            }
+            for (const [childKey, child] of Object.entries(value)) visit(child, `${path}-${childKey}`);
+          }
+        };
+        if (atLevel !== "_" && level === undefined) context.unsupported("Spell grant uses a slot-level or special unlock.");
+        visit(entry, "");
+      }
+    }
+  });
+  if (suggestions.length) row.content.metadata.spellSuggestions = uniqueBy(suggestions, value => JSON.stringify(value));
+}
+
+function normalizeEquipment(raw: UpstreamRecord): PcCatalogSuggestion[] {
+  const data = isRecord(raw.startingEquipment) ? raw.startingEquipment.defaultData : raw.startingEquipment;
+  const suggestions: PcCatalogSuggestion[] = [];
+  for (const pack of records(data)) {
+    for (const [group, entries] of Object.entries(pack)) {
+      for (const value of asArray(entries)) {
+        const uid = text(isRecord(value) ? value.item : value);
+        const item = uid && suggestion(uid, "DMG");
+        if (!item) continue;
+        suggestions.push({ ...item, group: group === "_" ? undefined : group, quantity: isRecord(value) ? integer(value.quantity, 1, 999) : undefined });
+      }
+    }
+  }
+  return suggestions;
+}
+
+function normalizeGroups(raw: UpstreamRecord, context: NormalizeContext): void {
+  const { row } = context;
+  for (const [kind, field, familyField] of [
+    ["feat", "featProgression", "category"], ["optionalFeature", "optionalfeatureProgression", "featureType"],
+  ] as const) {
+    records(raw[field]).forEach((group, index) => {
+      const families = strings(group[familyField]);
+      const label = text(group.name) ?? (kind === "feat" ? "Choose feats" : "Choose optional features");
+      const entries = Array.isArray(group.progression)
+        ? group.progression.map((count: unknown, offset: number) => [String(offset + 1), count] as const)
+        : isRecord(group.progression) ? Object.entries(group.progression) : [];
+      let previous = 0;
+      for (const [atLevel, count] of entries) {
+        const level = integer(Number(atLevel), 1, 20);
+        const total = integer(count, 0);
+        if (!families.length || total === undefined || level === undefined && atLevel !== "*") {
+          context.unsupported(`Unsupported progression for "${label}".`);
+          continue;
+        }
+        const gained = atLevel === "*" ? total : total - previous;
+        if (atLevel !== "*") previous = total;
+        if (gained > 0) row.content.choices.push({ kind, key: `${field}-${index + 1}-${atLevel}`, label, count: gained, filter: { families }, level });
+      }
+    });
+  }
+  records(raw.feats).forEach((grants, index) => {
+    for (const [key, value] of Object.entries(grants)) {
+      if (key === "anyFromCategory" && isRecord(value)) {
+        const families = strings(value.category);
+        if (families.length) row.content.choices.push({ kind: "feat", key: `feats-${index + 1}`, label: "Choose feats", count: integer(value.count) ?? 1, filter: { families } });
+      } else if (key === "any" || key === "anyFromCategory") {
+        row.content.choices.push({ kind: "manual", key: `feats-${index + 1}-${key}`, label: "Choose feats", text: "Choose feats using the option's rules." });
+        context.unsupported("Unrestricted or unsupported feat choice.");
+      } else if (value === true) {
+        context.reference("grant", "feat", key);
+      }
+    }
+  });
+}
+
+const RENDERED_TAGS = new Set([
+  "5etools", "action", "actresponse", "actsave", "actsavefail", "actsavesuccess", "acttrigger", "adventure", "atk", "atkr",
+  "b", "book", "chance", "class", "classfeature", "condition", "creature", "damage", "dc", "deity", "dice",
+  "filter", "h", "hit", "i", "item", "language", "quickref", "recharge", "scaledamage", "scaledice", "sense",
+  "skill", "spell", "status", "subclass", "subclassfeature", "table", "u", "variantrule",
+]);
+
+function processText(value: string, context: NormalizeContext, requires: number[], key: string): void {
+  const { row } = context;
+  let spellChoices = 0;
+  for (const match of value.matchAll(/\{@([a-zA-Z0-9]+)(?: ([^{}]*?))?\}/g)) {
+    const tag = match[1].toLowerCase();
+    const uid = match[2] ?? "";
+    const kind = KIND_BY_TAG.get(tag);
+    if (kind && kind !== "lineage") {
+      const target = decodeUid(kind, uid);
+      if (target?.key === row.key) continue;
+      const position = context.reference("mention", kind, uid);
+      if (position !== undefined) requires.push(position);
+    } else if (tag === "filter" && context.inferSpellChoices && /^\s*choose\b/i.test(value)) {
+      const [label, page, ...expression] = uid.split("|");
+      if (page !== "spells") continue;
+      const filter = spellFilter(expression.join("|"));
+      const choiceKey = `spell-rule-${key}-${++spellChoices}`;
+      if (filter) {
+        const count = Number(/\bchoose\s+(\d+)\b/i.exec(value)?.[1] ?? 1);
+        const known = /\byour known\b/i.test(value) || undefined;
+        row.content.choices.push({ kind: "spell", key: choiceKey, label: `Choose ${label}`, count, filter: { ...filter, known } });
+      } else {
+        row.content.choices.push({ kind: "manual", key: choiceKey, label: `Choose ${label}`, text: render5eToolsText(value) });
+        context.unsupported("Unsupported spell filter in rules text.");
+      }
+    } else if (!RENDERED_TAGS.has(tag)) {
+      context.unsupported(`Text uses "@${tag}"; its readable label was kept.`);
+    }
+  }
+}
+
+const ENTRY_REFERENCE_FIELDS = [
+  ["refClassFeature", "classFeature", "classFeature"], ["refSubclassFeature", "subclassFeature", "subclassFeature"],
+  ["refOptionalfeature", "optionalFeature", "optionalfeature"], ["refFeat", "feat", "feat"],
+] as const;
+
+function normalizeSections(entries: unknown, context: NormalizeContext): PcCatalogStoredSection[] {
+  const visit = (entry: unknown, requires: number[], key: string): unknown => {
+    if (typeof entry === "string") {
+      processText(entry, context, requires, key);
+      return entry;
+    }
+    if (Array.isArray(entry)) return entry.map((child, index) => visit(child, requires, `${key}-${index + 1}`)).filter(child => child !== undefined);
+    if (!isRecord(entry)) return entry;
+    const reference = ENTRY_REFERENCE_FIELDS.find(([type]) => entry.type === type);
+    if (reference) {
+      context.reference("feature", reference[1], entry[reference[2]]);
+      return undefined;
+    }
+    const start = context.row.references.length;
+    const data = { ...entry };
+    for (const field of ["name", "entry", "entries", "items", "rows", "caption"]) {
+      if (data[field] !== undefined) data[field] = visit(data[field], requires, `${key}-${field}`);
+    }
+    if (entry.type === "options") {
+      const count = integer(entry.count);
+      const positions = context.row.references.slice(start).flatMap((ref, offset) => ref.relation === "feature" ? [start + offset] : []);
+      const label = text(entry.name) ?? "Choose features";
+      if (count && positions.length && positions.length === asArray(entry.entries).length) {
+        context.row.content.choices.push({ kind: "catalog", key: `options-${key}`, label, count, positions });
+      } else {
+        const readable = renderEntry(data);
+        context.row.content.choices.push({ kind: "manual", key: `options-${key}`, label, text: requires.length ? "Choose using the option's rules." : readable || "Choose using the option's rules." });
+        context.unsupported("Mixed or unsupported entry options.");
+      }
+    }
+    if (typeof entry.type === "string" && entry.type.startsWith("ref")) context.unsupported(`Unsupported nested reference "${entry.type}".`);
+    return data;
+  };
+  const parts = asArray(entries).flatMap(value => {
+    // Backgrounds use a hanging list of independent fields, including the fixed feat grant.
+    if (isRecord(value) && value.type === "list" && asArray(value.items).every(item => isRecord(item) && text(item.name))) return asArray(value.items);
+    return [value];
+  });
+  return parts.flatMap((entry, index) => {
+    const requires: number[] = [];
+    const processed = visit(entry, requires, String(index + 1));
+    const name = isRecord(processed) ? text(processed.name) : undefined;
+    const title = name ? render5eToolsText(name).replace(/:$/, "") : undefined;
+    if (title === "Feat") {
+      context.row.references.forEach((reference, position) => {
+        if (reference.relation === "grant") requires.push(position);
+      });
+    }
+    const rendered = renderEntry(name && isRecord(processed) ? { ...processed, name: undefined } : processed);
+    return rendered ? [{ title, text: rendered, requires: requires.length ? [...new Set(requires)] : undefined }] : [];
+  });
+}
+
+function prerequisiteLevel(value: unknown): number | undefined {
+  return integer(isRecord(value) ? value.level : value, 1, 20);
+}
+
+function normalizePrerequisites(raw: unknown, context: NormalizeContext): PcCatalogStoredSection[] {
+  return records(raw).flatMap((branch, index) => {
+    const requires: number[] = [];
+    const addText = (value: string) => {
+      processText(value, context, requires, `prerequisite-${index + 1}`);
+      return render5eToolsText(value);
+    };
+    const parts: string[] = [];
+    for (const [key, value] of Object.entries(branch)) {
+      const kind = KIND_BY_TAG.get(key.toLowerCase());
+      if (key === "level") {
+        const level = prerequisiteLevel(value);
+        const classInfo = isRecord(value) && isRecord(value.class) ? value.class : undefined;
+        const className = text(classInfo?.name);
+        const subclassInfo = isRecord(value) && isRecord(value.subclass) ? value.subclass : undefined;
+        const subclassName = text(subclassInfo?.name);
+        const classSource = text(classInfo?.source) ?? "PHB";
+        if (className) {
+          const position = context.reference("mention", "class", `${className}|${classSource}`);
+          if (position !== undefined) requires.push(position);
+        }
+        if (subclassName && className) {
+          const position = context.reference("mention", "subclass", `${subclassName}|${className}|${classSource}|${text(subclassInfo?.source) ?? "PHB"}`);
+          if (position !== undefined) requires.push(position);
+        }
+        if (level) parts.push(`${[subclassName, className].filter(Boolean).join(" ") || "Character"} level ${level}+`);
+      } else if (key === "ability") {
+        const groups = records(value).map(group => Object.entries(group).map(([ability, score]) => `${ABILITY_NAMES[ability] ?? ability} ${String(score)}+`).join(" and "));
+        if (groups.length) parts.push(groups.join(" or "));
+      } else if (key.toLowerCase().startsWith("spellcasting") || key === "pact") {
+        if (value) parts.push(key === "pact" ? `Pact of the ${titleCase(String(value))}` : "Spellcasting");
+      } else if (kind && kind !== "lineage") {
+        const names = strings(value).flatMap(uid => {
+          const target = decodeUid(kind, uid);
+          const position = context.reference("mention", kind, uid);
+          if (target && position !== undefined) requires.push(position);
+          return target ? [displayName(titleCase(target.name))] : [];
+        });
+        if (names.length) parts.push(names.join(" or "));
+      } else if (key === "spell") {
+        const labels = asArray(value).flatMap(entry => {
+          const label = isRecord(entry) ? text(entry.entry) ?? text(entry.entrySummary) : text(entry)?.split(/[|#]/)[0];
+          return label ? [addText(label)] : [];
+        });
+        if (labels.length) parts.push(labels.join(" or "));
+      } else if (key === "proficiency") {
+        const labels = records(value).flatMap(group => Object.entries(group).map(([type, name]) => `${String(name)} ${type} proficiency`));
+        if (labels.length) parts.push(labels.join(" or "));
+      } else {
+        const labels = asArray(value).flatMap(entry => {
+          const readable = isRecord(entry) ? text(entry.entry) ?? text(entry.entrySummary) ?? text(entry.name) : text(entry);
+          return readable ? [addText(readable)] : [];
+        });
+        if (labels.length) parts.push(labels.join(" or "));
+        else if (value) {
+          parts.push(titleCase(key));
+          context.unsupported(`Unsupported prerequisite "${key}".`);
+        }
+      }
+    }
+    return parts.length ? [{ text: parts.join(" and "), requires: requires.length ? [...new Set(requires)] : undefined }] : [];
+  });
+}
+
+function normalizeRow(input: InputRow, index: Map<string, InputRow>, variants: InputRow[], plan: PcCatalogImportPlan): PcCatalogImportRow {
+  const { identity, normalized: raw } = input;
+  const prerequisiteLevels = records(raw.prerequisite).map(branch => prerequisiteLevel(branch.level));
+  const row: PcCatalogImportRow = {
+    key: identity.key, kind: identity.kind, name: displayName(identity.name), source: identity.source,
+    edition: editionOf(raw, identity.source), page: integer(raw.page, 1, 65535), level: identity.level,
+    families: strings(raw.category ?? raw.featureType),
+    content: { sections: [], metadata: {}, choices: [] }, references: [], upstream: input.raw,
+  };
+  if (row.level === undefined && prerequisiteLevels.length && prerequisiteLevels.every(level => level !== undefined)) {
+    row.level = Math.min(...prerequisiteLevels);
+  }
+  const unsupportedMessages = new Set<string>();
+  const context: NormalizeContext = {
+    row,
+    inferSpellChoices: raw.additionalSpells === undefined,
+    unsupported: message => unsupportedMessages.add(message),
+    invalid: message => plan.invalid.push({ label: identity.key, message }),
+    reference(relation, kind, uid, options) {
+      const target = typeof uid === "string" ? decodeUid(kind, uid) : undefined;
+      if (!target) {
+        context.invalid(`Malformed ${kind} reference.`);
+        return undefined;
+      }
+      if (relation === "mention") {
+        const existing = row.references.findIndex(reference => reference.target.key === target.key);
+        if (existing >= 0) return existing;
+      }
+      row.references.push({
+        relation, target: { kind, key: target.key },
+        level: options?.progression ? target.level : undefined, grantsSubclass: options?.grantsSubclass,
+      });
+      return row.references.length - 1;
+    },
+  };
+
+  if (input.parent) row.references.push({ relation: "parent", target: { kind: input.parent.kind, key: input.parent.key } });
+  const progressionKind = row.kind === "class" ? "classFeature" : row.kind === "subclass" ? "subclassFeature" : undefined;
+  if (progressionKind) {
+    for (const entry of asArray(raw[`${progressionKind}s`])) {
+      const uid = isRecord(entry) ? entry[progressionKind] : entry;
+      context.reference("progression", progressionKind, uid, { progression: true, grantsSubclass: isRecord(entry) && entry.gainSubclassFeature === true });
+    }
+  }
+  const variantPositions: number[] = [];
+  for (const variant of variants) {
+    variantPositions.push(row.references.length);
+    row.references.push({ relation: "variant", target: { kind: variant.identity.kind, key: variant.identity.key } });
+  }
+  if (variantPositions.length) {
+    const lineage = row.kind === "species" || row.kind === "lineage";
+    row.content.choices.push({
+      kind: lineage ? "lineage" : "variant", key: lineage ? "lineage" : "variant",
+      label: lineage ? "Choose a lineage" : "Choose a variant", count: 1, positions: variantPositions,
+    });
+  }
+
+  const { metadata } = row.content;
+  if (!variantPositions.length || records(raw.additionalSpells).length <= 1) normalizeSpells(raw, context);
+  if (isRecord(raw.hd)) {
+    const count = integer(raw.hd.number);
+    const faces = integer(raw.hd.faces);
+    if (count && faces) metadata.hitDie = { count, faces };
+  }
+  const savingThrows = strings(raw.proficiency).filter(ability => Object.hasOwn(ABILITY_NAMES, ability));
+  if (savingThrows.length) metadata.savingThrows = savingThrows;
+  const spellcastingAbility = text(raw.spellcastingAbility);
+  if (spellcastingAbility && Object.hasOwn(ABILITY_NAMES, spellcastingAbility)) metadata.spellcastingAbility = spellcastingAbility;
+  if (isRecord(raw.startingProficiencies)) metadata.startingProficiencies = normalizeProficiencies(raw.startingProficiencies, context, "starting");
+  if (isRecord(raw.multiclassing) && isRecord(raw.multiclassing.proficienciesGained)) {
+    metadata.multiclassProficiencies = normalizeProficiencies(raw.multiclassing.proficienciesGained, context, "multiclass");
+  }
+  if (row.kind === "subclass") {
+    const levels = row.references.flatMap(ref => ref.relation === "progression" && ref.level ? [ref.level] : []);
+    if (levels.length) {
+      row.level = Math.min(...levels);
+      metadata.subclassEntryLevel = row.level;
+    }
+  }
+  const proficiencies = normalizeProficiencies(raw, context);
+  if (proficiencies.length) metadata.proficiencies = proficiencies;
+  const equipment = normalizeEquipment(raw);
+  if (equipment.length) metadata.equipmentSuggestions = equipment;
+  normalizeMovement(raw, metadata);
+  abilityChoices(raw, context);
+  normalizeGroups(raw, context);
+  const entries = [
+    ...asArray(raw.entries),
+    ...(isRecord(raw.startingEquipment) && raw.startingEquipment.entries
+      ? [{ name: "Starting equipment", entries: raw.startingEquipment.entries }]
+      : []),
+  ];
+  row.content.sections = normalizeSections(entries, context);
+  row.content.prerequisites = normalizePrerequisites(raw.prerequisite, context);
+  if (raw.consumes) context.unsupported("Resource consumption is described by the rules and is a manual mechanic.");
+  for (const reference of row.references) {
+    const target = index.get(reference.target.key);
+    if (!target) plan.unresolved.push({ label: row.key, message: `Missing ${reference.relation} "${reference.target.key}".` });
+  }
+  for (const message of unsupportedMessages) plan.unsupported.push({ label: row.key, message });
+  return row;
+}
+
+export function buildPcCatalogImportPlan(inputs: PcCatalogInputs, filter: SourceFilter = createSourceFilter({})): PcCatalogImportPlan {
+  const counts = Object.fromEntries(PC_CATALOG_KINDS.map(kind => [kind, 0])) as Record<PcCatalogKind, number>;
+  const plan: PcCatalogImportPlan = { counts, rows: [], invalid: [], excluded: [], unresolved: [], cyclic: [], unsupported: [] };
+  const raw = readRows(inputs, plan);
+  resolveRows(raw, filter, plan);
+  const expanded = raw.flatMap(row => [row, ...expandVersions(row, plan, filter)]);
+  const index = new Map<string, InputRow>();
+  const kept = new Set<string>();
+  const variants = new Map<string, InputRow[]>();
+  for (const input of expanded) {
+    const { identity, base } = input;
+    const reason = filter.reject(reprintProjection(input));
+    if (reason) plan.excluded.push({ label: identity.key, message: reason });
+    else if (kept.has(identity.key)) {
+      plan.invalid.push({ label: identity.key, message: "Duplicate option identity." });
+      continue;
+    } else kept.add(identity.key);
+    if (!index.has(identity.key) || reason === undefined) index.set(identity.key, input);
+    // Standalone subraces and materialized versions are both choices under their recorded parent.
+    const parent = base?.identity ?? (identity.kind === "lineage" ? input.parent : undefined);
+    if (parent) {
+      const siblings = variants.get(parent.key) ?? [];
+      if (!siblings.length) variants.set(parent.key, siblings);
+      if (identity.key !== parent.key && (reason === undefined || !siblings.some(sibling => sibling.identity.key === identity.key))) siblings.push(input);
+    }
+  }
+  const firstInvalid = new Set(plan.invalid.map(issue => issue.label));
+  for (const key of kept) {
+    const input = index.get(key);
+    if (!input || firstInvalid.has(key)) continue;
+    const row = normalizeRow(input, index, uniqueBy(variants.get(key) ?? [], variant => variant.identity.key), plan);
+    plan.rows.push(row);
+  }
+  const invalid = new Set(plan.invalid.map(issue => issue.label));
+  plan.rows = plan.rows.filter(row => !invalid.has(row.key));
+  const planned = new Map(plan.rows.map(row => [row.key, row]));
+  const visiting = new Set<string>();
+  const visited = new Set<string>();
+  const visit = (row: PcCatalogImportRow) => {
+    if (visited.has(row.key)) return;
+    visiting.add(row.key);
+    for (const ref of row.references) {
+      const key = ref.target.key;
+      if (!index.has(key)) continue;
+      const target = planned.get(key);
+      if (!target) {
+        plan.unresolved.push({ label: row.key, message: `${invalid.has(key) ? "Invalid" : "Excluded"} ${ref.relation} "${key}".` });
+      } else if (ref.relation === "feature") {
+        if (visiting.has(key)) plan.cyclic.push({ label: row.key, message: `Cyclic nested feature "${key}".` });
+        else visit(target);
+      }
+    }
+    visiting.delete(row.key);
+    visited.add(row.key);
+  };
+  for (const row of plan.rows) {
+    counts[row.kind] += 1;
+    visit(row);
+  }
+  return plan;
+}

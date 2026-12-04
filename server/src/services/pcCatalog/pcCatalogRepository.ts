@@ -1,0 +1,127 @@
+import type { RowDataPacket } from "mysql2/promise";
+import { dnd5ePool, type SqlExecutor } from "src/db.js";
+import type {
+  PcCatalogAssignmentQuery, PcCatalogChoice, PcCatalogEdition, PcCatalogKind, PcCatalogOptionDetail, PcCatalogOptionIdentity,
+  PcCatalogRelationKind, PcCatalogSection,
+} from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogContent, PcCatalogStoredSection } from "src/utils/5etools/pc-catalog-transformer.js";
+
+export interface PcCatalogVisibility {
+  /** Null represents the GM's global library context. */
+  campaignId: number | null;
+  includeHidden?: boolean;
+}
+
+/** Apply to both root and joined target aliases. The caller still checks the actor's campaign access. */
+export function pcCatalogOptionVisibility(alias: string, scope: PcCatalogVisibility): { sql: string; params: number[] } {
+  if (!/^[a-z_]\w*$/i.test(alias)) throw new Error("Invalid catalog SQL alias.");
+  const placement = scope.campaignId === null
+    ? { sql: `${alias}.campaign_id IS NULL`, params: [] }
+    : {
+        sql: `(${alias}.campaign_id IS NULL OR ${alias}.campaign_id = ?)
+          AND EXISTS (SELECT 1 FROM core.campaigns WHERE id = ? AND archived_at IS NULL)`,
+        params: [scope.campaignId, scope.campaignId],
+      };
+  return {
+    sql: scope.includeHidden ? placement.sql : `${placement.sql} AND ${alias}.is_hidden = 0`,
+    params: placement.params,
+  };
+}
+
+export interface PcCatalogIdentityRow {
+  id: number;
+  kind: PcCatalogKind;
+  name: string;
+  source: string;
+  imported: number;
+  edition: PcCatalogEdition | null;
+  level: number | null;
+  families: string[];
+}
+
+interface DetailRow extends PcCatalogIdentityRow, RowDataPacket {
+  campaign_id: number | null;
+  is_hidden: number;
+  page: number | null;
+  content: PcCatalogContent;
+  position: number | null;
+  relation: PcCatalogRelationKind | null;
+  relation_level: number | null;
+  grants_subclass: number | null;
+  target: PcCatalogIdentityRow | null;
+}
+
+export function projectPcCatalogIdentity(row: PcCatalogIdentityRow): PcCatalogOptionIdentity {
+  return {
+    id: row.id,
+    kind: row.kind,
+    name: row.name,
+    source: row.source,
+    origin: row.imported ? "imported" : "homebrew",
+    edition: row.edition ?? undefined,
+    level: row.level ?? undefined,
+    families: row.families.length ? row.families : undefined,
+  };
+}
+
+function visibleSections(sections: PcCatalogStoredSection[], targets: Map<number, PcCatalogOptionIdentity>): PcCatalogSection[] {
+  return sections.flatMap(({ text, title, requires }) => requires?.some(position => !targets.has(position)) ? [] : [{ title, text }]);
+}
+
+export async function readPcCatalogOption(
+  query: PcCatalogVisibility & { optionId: number },
+  executor: SqlExecutor = dnd5ePool,
+): Promise<PcCatalogOptionDetail | null> {
+  const root = pcCatalogOptionVisibility("o", query);
+  const target = pcCatalogOptionVisibility("t", query);
+  const [rows] = await executor.execute<DetailRow[]>(
+    `SELECT o.id, o.kind, o.name, o.source, o.import_key IS NOT NULL AS imported, o.edition, o.level, o.families,
+          o.campaign_id, o.is_hidden, o.page, o.content, r.position, r.relation, r.level AS relation_level, r.grants_subclass,
+          CASE WHEN t.id IS NOT NULL THEN JSON_OBJECT(
+            'id', t.id, 'kind', t.kind, 'name', t.name, 'source', t.source, 'imported', t.import_key IS NOT NULL,
+            'edition', t.edition, 'level', t.level, 'families', t.families
+          ) END AS target
+     FROM dnd5e.pc_catalog_options o
+     LEFT JOIN dnd5e.pc_catalog_relations r ON r.option_id = o.id
+     LEFT JOIN dnd5e.pc_catalog_options t ON t.id = r.target_id AND t.kind = r.target_kind AND ${target.sql}
+     WHERE o.id = ? AND ${root.sql}
+     ORDER BY r.position`,
+    [...target.params, query.optionId, ...root.params],
+  );
+  const row = rows[0];
+  if (!row) return null;
+  const targets = new Map<number, PcCatalogOptionIdentity>();
+  const references = rows.flatMap(row => {
+    if (!row.target || row.position === null || !row.relation) return [];
+    const option = projectPcCatalogIdentity(row.target);
+    targets.set(row.position, option);
+    return [{
+      relation: row.relation, option, level: row.relation_level ?? undefined, grantsSubclass: Boolean(row.grants_subclass) || undefined,
+    }];
+  });
+  const { sections, prerequisites, metadata, choices } = row.content;
+  return {
+    ...projectPcCatalogIdentity(row),
+    parent: references.find(ref => ref.relation === "parent")?.option,
+    placement: query.includeHidden ? { campaignId: row.campaign_id, hidden: Boolean(row.is_hidden) } : undefined,
+    page: row.page ?? undefined,
+    sections: visibleSections(sections, targets),
+    prerequisiteText: visibleSections(prerequisites ?? [], targets).map(section => section.text).join(" or ") || undefined,
+    metadata,
+    choices: choices.flatMap<PcCatalogChoice>(choice => {
+      if (!("positions" in choice)) return [choice];
+      const { positions, ...definition } = choice;
+      const options = positions.flatMap(position => targets.get(position) ?? []);
+      return options.length >= definition.count ? [{ ...definition, options }] : [];
+    }),
+    references,
+  };
+}
+
+export function findAssignablePcOption(
+  query: PcCatalogAssignmentQuery,
+  executor: SqlExecutor = dnd5ePool,
+): Promise<PcCatalogOptionDetail | null> {
+  if (!Number.isSafeInteger(query.campaignId) || query.campaignId < 1) return Promise.resolve(null);
+  return readPcCatalogOption({ campaignId: query.campaignId, optionId: query.optionId }, executor);
+}
