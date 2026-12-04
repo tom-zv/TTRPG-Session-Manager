@@ -1,6 +1,6 @@
 import type { PoolConnection, RowDataPacket } from "mysql2/promise";
 import type { SqlExecutor } from "src/db.js";
-import { ValidationError } from "src/api/HttpErrors.js";
+import { ConflictError, ValidationError } from "src/api/HttpErrors.js";
 import type {
   PcAbility, PcBuild, PcCalculatedModifier, PcCalculatedSheet, PcItemRules, PcModifierInput, PcPlayState, PcSkill,
 } from "shared/DTO/pcSheets/types.js";
@@ -8,6 +8,7 @@ import { OPTIONAL_ITEM_ATTUNEMENT } from "shared/domain/dnd5e/item.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import type { UpdateEntityRequest } from "shared/domain/encounters/dnd5e/entityValidation.js";
 import { ABILITY_KEYS } from "shared/domain/encounters/dnd5e/playerCharacter.js";
+import { PC_BUILD_ENTITY_FIELDS } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import {
   calculatePcSheet, initialPcPlayState, validatePcBuild, PC_LIMITS, PC_SKILL_ABILITIES,
 } from "shared/domain/encounters/dnd5e/pcSheet.js";
@@ -256,69 +257,131 @@ function sameTotal(text: string, modifier: PcCalculatedModifier): boolean {
   return /^[+-]?\d+$/.test(trimmed) ? modifier.total === Number(trimmed) : trimmed === statText(modifier).trim();
 }
 
-/** A legacy total that differs from the build's current total becomes that key's manual override. */
+/**
+ * A legacy total that differs from the build's current total becomes that key's manual override. A
+ * key the build lists on the stat block that the sent object leaves out or blanks is cleared: the
+ * build stops training, adjusting or overriding it (conditional bonuses stay).
+ */
 function adoptLegacyTotals<K extends string>(
   inputs: Partial<Record<K, PcModifierInput>>, legacy: Record<string, string> | null,
   totals: Record<K, PcCalculatedModifier>, keys: readonly K[],
 ): void {
-  for (const [key, text] of Object.entries(legacy ?? {})) {
-    const standard = normalizedKey(key) as K;
-    if (!keys.includes(standard) || sameTotal(text, totals[standard])) continue;
-    inputs[standard] = { ...inputs[standard], totalOverride: text };
+  const sent = standardTotals(legacy, keys);
+  for (const key of keys) {
+    const text = sent.get(key);
+    if (text === undefined || text.trim() === "") {
+      if (!notable(totals[key])) continue;
+      const conditional = inputs[key]?.conditional;
+      inputs[key] = { ...(conditional ? { conditional } : {}), totalOverride: null };
+    } else if (!sameTotal(text, totals[key])) {
+      inputs[key] = { ...inputs[key], totalOverride: text };
+    }
   }
 }
 
+/** Store only a new build revision: a legacy PC without a build had a build-owned template field changed. */
+async function storePcBuildRevision(connection: PoolConnection, entityId: number, revision: number): Promise<void> {
+  await connection.execute(
+    `INSERT INTO dnd5e.pc_sheets (entity_id, build_revision) VALUES (?, ?)
+     ON DUPLICATE KEY UPDATE build_revision = VALUES(build_revision)`,
+    [entityId, revision]
+  );
+}
+
+/** Stored current HP under a new maximum: lowered to it, never raised (null stays full). */
+export const clampPcCurrentHp = (currentHp: number | null, maxHp: number): number | null =>
+  currentHp !== null && currentHp > maxHp ? maxHp : currentHp;
+
+const revisionLimit = () => new ConflictError("The revision limit has been reached.");
+
+export interface PcTemplateWrite {
+  /** The template write to store, with the build's stat-block fields written through. */
+  data: DnD5eEntityUpdateDB;
+  /** After storing `data`, in the same transaction: advance the sheet's revisions for what changed. */
+  finish(): Promise<void>;
+}
+
 /**
- * A legacy template save (GM entity editor or PUT /mine/:id) of a PC with a build, inside that
- * save's transaction after the template claim locked the core and D&D rows: overlapping fields it
- * changes update the build (advancing its revision), and the build's fields are written through to
- * the same save. Characters without a build, and NPCs, keep the legacy behaviour unchanged.
+ * A legacy template save (GM entity editor or PUT /mine/:id) of a PC, inside that save's
+ * transaction after the template claim locked the core and D&D rows.
+ * - With a build, overlapping fields it changes update the build, and the build's fields are
+ *   written through to the same save (see adoptLegacyTotals for skills and saves).
+ * - With or without a build, a change to any template field a build save may replace
+ *   (PC_BUILD_ENTITY_FIELDS) advances the build revision once, so an older build save is stale.
+ * - A changed maximum HP clamps stored current HP and advances the play and carry revisions.
+ * NPCs and role changes keep the legacy behaviour unchanged.
  */
 export async function syncPcBuildWithTemplateWrite(
   connection: PoolConnection, entityId: number, data: DnD5eEntityUpdateDB,
-): Promise<DnD5eEntityUpdateDB> {
+): Promise<PcTemplateWrite> {
   const row = await lockPcSheetRow(connection, entityId);
-  if (!row.build) return data;
   const stored = await readEntity(connection, entityId);
-  if (!stored || stored.role !== "pc" || (data.role !== undefined && data.role !== "pc")) return data;
+  if (!stored || stored.role !== "pc" || (data.role !== undefined && data.role !== "pc")) {
+    return { data, finish: () => Promise.resolve() };
+  }
 
   const before = dnd5eEntityDbToDomain(stored);
-  const play = row.play ?? initialPcPlayState();
-  const calculated = calculatePcSheet(before, row.build, play);
-  const build = structuredClone(row.build);
-  if (data.languages !== undefined) build.training.languages = [...(data.languages ?? [])];
-  if (data.alignment !== undefined) build.story.alignment = data.alignment;
-  if (data.skills !== undefined) adoptLegacyTotals(build.skills, data.skills, calculated.skills, SKILLS);
-  if (data.saves !== undefined) adoptLegacyTotals<PcAbility>(build.saves, data.saves, calculated.saves, ABILITY_KEYS);
-  if (data.ac !== undefined && data.ac !== calculated.ac.total) build.armor = { ...build.armor, manual: data.ac };
-  if (data.passive_perception !== undefined && data.passive_perception !== calculated.passivePerception.total) {
-    build.passivePerceptionOverride = data.passive_perception;
+  let build = row.build;
+  let synced = data;
+  if (row.build) {
+    const play = row.play ?? initialPcPlayState();
+    const calculated = calculatePcSheet(before, row.build, play);
+    const edited = structuredClone(row.build);
+    if (data.languages !== undefined) edited.training.languages = [...(data.languages ?? [])];
+    if (data.alignment !== undefined) edited.story.alignment = data.alignment;
+    if (data.skills !== undefined) adoptLegacyTotals(edited.skills, data.skills, calculated.skills, SKILLS);
+    if (data.saves !== undefined) adoptLegacyTotals<PcAbility>(edited.saves, data.saves, calculated.saves, ABILITY_KEYS);
+    if (data.ac !== undefined && data.ac !== calculated.ac.total) edited.armor = { ...edited.armor, manual: data.ac };
+    if (data.passive_perception !== undefined && data.passive_perception !== calculated.passivePerception.total) {
+      edited.passivePerceptionOverride = data.passive_perception;
+    }
+
+    const next: DnD5eEntityDetails = {
+      ...before,
+      abilityScores: data.ability_scores ?? before.abilityScores,
+      ac: data.ac ?? before.ac,
+      skills: data.skills === undefined ? before.skills : data.skills ?? undefined,
+      saves: data.saves === undefined ? before.saves : data.saves ?? undefined,
+      passivePerception: data.passive_perception === undefined ? before.passivePerception : data.passive_perception ?? undefined,
+    };
+    const normalized = normalizePcBuildOverrides(edited, next, row.build);
+    const issues = validatePcBuild(normalized);
+    if (issues.length > 0) {
+      throw new ValidationError("Invalid entity data.", issues.map(issue => ({ path: issue.field, message: issue.message })));
+    }
+    if (!samePcJson(normalized, row.build)) build = normalized;
+    const fields = pcStatBlockFields(normalized, calculatePcSheet(next, normalized, play));
+    synced = {
+      ...data,
+      languages: fields.languages,
+      ...(fields.alignment !== undefined ? { alignment: fields.alignment } : {}),
+      skills: fields.skills,
+      saves: fields.saves,
+      ac: fields.ac,
+      passive_perception: fields.passivePerception,
+    };
   }
 
-  const next: DnD5eEntityDetails = {
-    ...before,
-    abilityScores: data.ability_scores ?? before.abilityScores,
-    ac: data.ac ?? before.ac,
-    skills: data.skills === undefined ? before.skills : data.skills ?? undefined,
-    saves: data.saves === undefined ? before.saves : data.saves ?? undefined,
-    passivePerception: data.passive_perception === undefined ? before.passivePerception : data.passive_perception ?? undefined,
-  };
-  const normalized = normalizePcBuildOverrides(build, next, row.build);
-  const issues = validatePcBuild(normalized);
-  if (issues.length > 0) {
-    throw new ValidationError("Invalid entity data.", issues.map(issue => ({ path: issue.field, message: issue.message })));
-  }
-  if (!samePcJson(normalized, row.build)) {
-    await storePcBuild(connection, entityId, normalized, row.buildRevision + 1);
-  }
-  const fields = pcStatBlockFields(normalized, calculatePcSheet(next, normalized, play));
   return {
-    ...data,
-    languages: fields.languages,
-    ...(fields.alignment !== undefined ? { alignment: fields.alignment } : {}),
-    skills: fields.skills,
-    saves: fields.saves,
-    ac: fields.ac,
-    passive_perception: fields.passivePerception,
+    data: synced,
+    finish: async () => {
+      const saved = await readEntity(connection, entityId);
+      if (!saved) return;
+      const after = dnd5eEntityDbToDomain(saved);
+      const owned = (Object.keys(PC_BUILD_ENTITY_FIELDS) as (keyof typeof PC_BUILD_ENTITY_FIELDS)[])
+        .some(key => !samePcJson(before[key] ?? null, after[key] ?? null));
+      if (owned || build !== row.build) {
+        if (row.buildRevision >= PC_LIMITS.revision) throw revisionLimit();
+        if (build && build !== row.build) await storePcBuild(connection, entityId, build, row.buildRevision + 1);
+        else await storePcBuildRevision(connection, entityId, row.buildRevision + 1);
+      }
+      if (after.hp !== before.hp) {
+        if (row.playRevision >= PC_LIMITS.revision || row.carryRevision >= PC_LIMITS.revision) throw revisionLimit();
+        const currentHp = await readPcCurrentHp(connection, entityId);
+        const clamped = clampPcCurrentHp(currentHp, after.hp);
+        if (clamped !== currentHp) await storePcCurrentHp(connection, entityId, clamped);
+        await storePcPlay(connection, entityId, null, { play: row.playRevision + 1, carry: row.carryRevision + 1 });
+      }
+    },
   };
 }

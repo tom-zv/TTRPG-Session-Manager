@@ -4,10 +4,11 @@ import { ConflictError, NotFoundError, ValidationError } from "src/api/HttpError
 import campaignService from "src/api/campaigns/campaignService.js";
 import type { UserDB } from "src/api/users/types.js";
 import type {
-  PcBuild, PcBuildSave, PcConflictReason, PcFeatureGrant, PcInventoryRow, PcOrigin, PcRevisions, PcSheet,
+  PcBuild, PcBuildSave, PcConflictReason, PcFeatureChoice, PcFeatureChoiceSelection, PcFeatureGrant, PcInventoryRow, PcOrigin,
+  PcRevisions, PcSheet,
   PcSheetAuthority, PcSheetCommand, PcSheetCommandKind, PcSheetContext,
 } from "shared/DTO/pcSheets/types.js";
-import type { PcCatalogKind, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogChoice, PcCatalogKind, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import type { DnD5eIdentifiedInventory, DnD5eIdentifiedInventoryItem, DnD5eStoredInventoryItem } from "shared/domain/encounters/dnd5e/inventory.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
@@ -15,7 +16,8 @@ import {
   calculatePcSheet, initialPcPlayState, projectPcSheet, reconcilePcPlayState, validatePcBuild, PC_LIMITS,
 } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { applyPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResources.js";
-import { findAssignablePcOption } from "src/services/pcCatalog/pcCatalogRepository.js";
+import { findAssignablePcOption, pcCatalogOptionVisibility } from "src/services/pcCatalog/pcCatalogRepository.js";
+import { fetchSpellById, type SpellWithTags } from "src/api/encounter/spells/spellModel.js";
 import { dnd5eEntityDbToDomain, dnd5eEntityToWriteDb } from "src/utils/format-transformers/encounter-transformers/dnd5e/entity-transformer.js";
 import { updateCoreEntity, type InventoryViewer } from "../entityModel.js";
 import { isInScope, lockEntityScope } from "../entityScope.js";
@@ -25,8 +27,8 @@ import {
   lockInventoryForWrite, newInventoryRowId, projectInventory, readInventory, storeLockedInventory, type LockedInventory,
 } from "./dnd5eInventoryModel.js";
 import {
-  lockPcSheetRow, normalizePcBuildOverrides, pcStatBlockFields, samePcJson, readPcCurrentHp, readPcItemRules, readPcSheetRow,
-  storePcBuild, storePcCurrentHp, storePcPlay, type PcSheetRow,
+  clampPcCurrentHp, lockPcSheetRow, normalizePcBuildOverrides, pcStatBlockFields, samePcJson, readPcCurrentHp, readPcItemRules,
+  readPcSheetRow, storePcBuild, storePcCurrentHp, storePcPlay, type PcSheetRow,
 } from "./pcSheetModel.js";
 
 // ─── Character sheet service ──────────────────────────────────────────────────
@@ -34,7 +36,8 @@ import {
 // reach their characters in the campaign's party (PARTY_CHARACTER_WHERE); GMs any PC available in
 // the campaign, whoever runs it. Anything else, including an NPC, is the same 404. Writes lock the
 // core row (and a GM's campaign rows), the dnd5e.entities row, then the pc_sheets row, on one
-// connection, and recheck access under those locks. Successes and 409s project through `project`.
+// connection, and recheck access under those locks. Successes and 409s project through `project`,
+// which leaves out catalog and spell links outside the viewer's campaign scope.
 
 /** Who asks, in which campaign. */
 export interface PcSheetViewer {
@@ -132,13 +135,95 @@ async function contextFor(connection: PoolConnection, entityId: number, viewer: 
   return { campaignId: viewer.campaignId, authority, capabilities: { editBuild: true, commands: [...COMMANDS], liveActions } };
 }
 
+// ─── Catalog links in responses ───────────────────────────────────────────────
+// A build's acquired catalog options (classes, subclasses, species, background, features, spell
+// sources, pools and linked choice selections) and spell picks keep their character-owned
+// snapshot. Their live link reaches a viewer only while the target is in the viewer's campaign
+// scope (players: shown; GMs: hidden ones too), the same visibility as the catalog and spell
+// reads. A hidden, out-of-campaign or deleted target loses the link, and saving the redacted value
+// back keeps the stored link (BuildResolver).
+
+interface LinkScope {
+  options: ReadonlySet<number>;
+  spells: ReadonlySet<number>;
+}
+
+function buildOrigins(build: PcBuild): PcOrigin[] {
+  return [
+    ...build.classes.flatMap(entry => entry.subclass ? [entry.origin, entry.subclass] : [entry.origin]),
+    ...(build.species ? [build.species] : []),
+    ...(build.background ? [build.background] : []),
+    ...build.features.map(grant => grant.source),
+    ...build.spellSources.map(source => source.origin),
+    ...build.pools.map(pool => pool.source),
+  ];
+}
+
+const buildSelections = (build: PcBuild): PcFeatureChoiceSelection[] =>
+  build.features.flatMap(grant => grant.choices.flatMap(choice => choice.selections));
+
+async function linkScope(connection: PoolConnection, build: PcBuild | null, viewer: PcSheetViewer): Promise<LinkScope> {
+  if (!build) return { options: new Set(), spells: new Set() };
+  const optionIds = [...new Set([
+    ...buildOrigins(build).flatMap(origin => origin.catalogId ?? []),
+    ...buildSelections(build).flatMap(selection => selection.catalogId ?? []),
+  ])];
+  const spellIds = [...new Set(buildSelections(build).flatMap(selection => selection.spellId ?? []))];
+  const options = new Set<number>();
+  if (optionIds.length > 0) {
+    const visible = pcCatalogOptionVisibility("o", { campaignId: viewer.campaignId, includeHidden: viewer.isGm });
+    const [rows] = await connection.execute<RowDataPacket[]>(
+      `SELECT o.id FROM dnd5e.pc_catalog_options o WHERE o.id IN (${optionIds.map(() => "?").join(", ")}) AND ${visible.sql}`,
+      [...optionIds, ...visible.params]
+    );
+    for (const row of rows) options.add(row.id as number);
+  }
+  const spells = new Set<number>();
+  for (const spellId of spellIds) {
+    if (await fetchSpellById(connection, spellId, { isGm: viewer.isGm, campaignId: viewer.campaignId })) spells.add(spellId);
+  }
+  return { options, spells };
+}
+
+function redactOrigin(origin: PcOrigin, scope: LinkScope): PcOrigin {
+  if (origin.catalogId === undefined || scope.options.has(origin.catalogId)) return origin;
+  const redacted = { ...origin };
+  delete redacted.catalogId;
+  return redacted;
+}
+
+function redactSelection(selection: PcFeatureChoiceSelection, scope: LinkScope): PcFeatureChoiceSelection {
+  const redacted = { ...selection };
+  if (redacted.catalogId !== undefined && !scope.options.has(redacted.catalogId)) delete redacted.catalogId;
+  if (redacted.spellId !== undefined && !scope.spells.has(redacted.spellId)) delete redacted.spellId;
+  return redacted;
+}
+
+function redactBuild(build: PcBuild, scope: LinkScope): PcBuild {
+  return {
+    ...build,
+    classes: build.classes.map(entry => ({
+      ...entry, origin: redactOrigin(entry.origin, scope), ...(entry.subclass ? { subclass: redactOrigin(entry.subclass, scope) } : {}),
+    })),
+    ...(build.species ? { species: redactOrigin(build.species, scope) } : {}),
+    ...(build.background ? { background: redactOrigin(build.background, scope) } : {}),
+    features: build.features.map(grant => ({
+      ...grant, source: redactOrigin(grant.source, scope),
+      choices: grant.choices.map(choice => ({ ...choice, selections: choice.selections.map(selection => redactSelection(selection, scope)) })),
+    })),
+    spellSources: build.spellSources.map(source => ({ ...source, origin: redactOrigin(source.origin, scope) })),
+    pools: build.pools.map(pool => ({ ...pool, source: redactOrigin(pool.source, scope) })),
+  };
+}
+
 /** The one scoped projection for reads, successful writes and conflicts. */
-function project(
+async function project(
+  connection: PoolConnection, viewer: PcSheetViewer,
   entity: DnD5eEntityDB, row: PcSheetRow, currentHp: number | null, inventory: DnD5eIdentifiedInventory, context: PcSheetContext,
-): PcSheet {
+): Promise<PcSheet> {
   return projectPcSheet({
     entity: dnd5eEntityDbToDomain(entity),
-    build: row.build,
+    build: row.build && redactBuild(row.build, await linkScope(connection, row.build, viewer)),
     play: row.play,
     currentHp,
     inventory: inventory.items as PcInventoryRow[],
@@ -166,7 +251,7 @@ async function getPcSheet(user: SheetUser, campaignId: number, entityId: number)
     if (!entity || entity.role !== "pc" || !inventory) throw notFound();
     const row = await readPcSheetRow(connection, entityId);
     const currentHp = await readPcCurrentHp(connection, entityId);
-    return project(entity, row, currentHp, inventory, await contextFor(connection, entityId, viewer, row));
+    return project(connection, viewer, entity, row, currentHp, inventory, await contextFor(connection, entityId, viewer, row));
   });
 }
 
@@ -181,9 +266,31 @@ interface LockedSheet {
 }
 
 /**
+ * Campaign access, read again on the write's connection once the character is locked: the
+ * campaign is active and, for a player, they are still a member and the character is still theirs
+ * in its party. Locking reads see the latest committed rows whatever the transaction's snapshot.
+ * Revoking access does not lock the character, so a revocation committed while this check runs
+ * can still race one in-flight write; anything committed before it is a 404 that writes nothing.
+ */
+async function assertWriteAccess(connection: PoolConnection, entityId: number, viewer: PcSheetViewer): Promise<void> {
+  const [rows] = viewer.isGm
+    ? await connection.execute<RowDataPacket[]>(
+      "SELECT c.id FROM core.campaigns c WHERE c.id = ? AND c.archived_at IS NULL FOR SHARE", [viewer.campaignId])
+    : await connection.execute<RowDataPacket[]>(
+      `SELECT c.id FROM core.campaigns c
+       JOIN core.campaign_members m ON m.campaign_id = c.id AND m.user_id = ?
+       JOIN core.campaign_party cp ON cp.campaign_id = c.id AND cp.entity_id = ?
+       JOIN core.user_entities ue ON ue.entity_id = cp.entity_id AND ue.user_id = ?
+       WHERE c.id = ? AND c.archived_at IS NULL FOR SHARE`,
+      [viewer.userId, entityId, viewer.userId, viewer.campaignId]);
+  if (rows.length === 0) throw notFound();
+}
+
+/**
  * Lock order: core.entities (a GM's campaign rows with it), dnd5e.entities FOR UPDATE (which also
  * rechecks a player's party placement and control), the template claim for build saves, then
  * pc_sheets. A missing, out-of-campaign or unassigned character, or an NPC, is the same 404.
+ * Campaign access is checked again last, after everything the write reads (assertWriteAccess).
  */
 async function lockSheet(connection: PoolConnection, entityId: number, viewer: PcSheetViewer, templateEdit: boolean): Promise<LockedSheet> {
   if (viewer.isGm) {
@@ -200,7 +307,9 @@ async function lockSheet(connection: PoolConnection, entityId: number, viewer: P
   if (templateEdit) await dnd5eModel.claimTemplateEdit(connection, entityId, true);
   const row = await lockPcSheetRow(connection, entityId);
   const currentHp = await readPcCurrentHp(connection, entityId);
-  return { entity, currentHp, inventory, row, context: await contextFor(connection, entityId, viewer, row) };
+  const context = await contextFor(connection, entityId, viewer, row);
+  await assertWriteAccess(connection, entityId, viewer);
+  return { entity, currentHp, inventory, row, context };
 }
 
 /** A 409 carrying the latest scoped sheet, projected from the locked (unchanged) state. */
@@ -209,7 +318,7 @@ async function conflict(
   reason: PcConflictReason, message: string, domain?: keyof PcRevisions,
 ): Promise<ConflictError> {
   const inventory = await projectInventory(connection, locked.inventory.items, locked.inventory.revision, inventoryViewer(viewer));
-  const sheet = project(locked.entity, locked.row, locked.currentHp, inventory, locked.context);
+  const sheet = await project(connection, viewer, locked.entity, locked.row, locked.currentHp, inventory, locked.context);
   return new ConflictError(message, { reason, ...(domain ? { domain } : {}), sheet });
 }
 
@@ -224,21 +333,55 @@ const originOf = (detail: PcCatalogOptionDetail): PcOrigin => ({
   name: detail.name, book: detail.source, ...(detail.page !== undefined ? { page: detail.page } : {}), catalogId: detail.id,
 });
 
+const LINKED_CHOICES: readonly PcCatalogChoice["kind"][] = ["lineage", "variant", "catalog", "feat", "optionalFeature"];
+const linked = (selection: PcFeatureChoiceSelection) => selection.catalogId !== undefined || selection.spellId !== undefined;
+const sameOriginText = (a: PcOrigin, b: PcOrigin) => a.name === b.name && a.book === b.book && a.page === b.page;
+
+/** A compendium spell against a catalog spell filter (levels, classes, sources, damage types). */
+function spellFits(filter: Extract<PcCatalogChoice, { kind: "spell" }>["filter"], found: SpellWithTags): boolean {
+  const lower = (value: string) => value.split("|")[0].trim().toLowerCase();
+  const tagged = (type: string) => new Set(found.tags.filter(tag => tag.tag_type === type).map(tag => lower(tag.tag)));
+  const { spell } = found;
+  if (filter.levels?.length && !filter.levels.includes(spell.level)) return false;
+  if (filter.classes?.length && !filter.classes.some(name => tagged("class").has(lower(name)))) return false;
+  if (filter.sources?.length && !filter.sources.some(source => lower(source) === lower(spell.source))) return false;
+  if (filter.damageTypes?.length && !filter.damageTypes.some(type => tagged("damage").has(lower(type)))) return false;
+  return true;
+}
+
+const spellParagraphs = (spell: SpellWithTags["spell"]): string[] =>
+  spell.description.split(/\n\s*\n/).map(text => text.trim()).filter(text => text.length > 0);
+
+/** Linked picks get server-owned keys (`pick-<n>`), so a redacted pick never shows its target's ID. */
+function withPickKeys(selections: PcFeatureChoiceSelection[]): PcFeatureChoiceSelection[] {
+  const used = new Set(selections.map(selection => selection.key).filter(key => key !== ""));
+  let next = 0;
+  return selections.map(selection => {
+    if (selection.key !== "") return selection;
+    do next += 1; while (used.has(`pick-${next}`));
+    used.add(`pick-${next}`);
+    return { ...selection, key: `pick-${next}` };
+  });
+}
+
 /**
  * Resolves new or changed catalog references in the requested campaign with player visibility
- * (also for GMs), saving the approved catalog text. An unchanged reference keeps the snapshot
- * stored with the character, so catalog edits and reimports never rewrite acquired choices or text.
- * An unassignable option (hidden, out of campaign, wrong kind or missing) is a 400 on its path.
+ * (also for GMs), saving the approved catalog text. An unchanged reference, choice or selection
+ * keeps the snapshot stored with the character, so catalog edits and reimports never rewrite
+ * acquired choices or text. A redacted stored link sent back unchanged keeps its stored link. An
+ * unassignable option or spell (hidden, out of campaign, wrong kind, filtered out or missing) is a
+ * 400 on its path.
  */
 class BuildResolver {
   private readonly cache = new Map<number, Promise<PcCatalogOptionDetail | null>>();
+  private scope: LinkScope = { options: new Set(), spells: new Set() };
 
-  constructor(private readonly connection: PoolConnection, private readonly campaignId: number) {}
+  constructor(private readonly connection: PoolConnection, private readonly viewer: PcSheetViewer) {}
 
   option(optionId: number): Promise<PcCatalogOptionDetail | null> {
     let found = this.cache.get(optionId);
     if (!found) {
-      found = findAssignablePcOption({ campaignId: this.campaignId, optionId }, this.connection);
+      found = findAssignablePcOption({ campaignId: this.viewer.campaignId, optionId }, this.connection);
       this.cache.set(optionId, found);
     }
     return found;
@@ -250,88 +393,161 @@ class BuildResolver {
     return detail;
   }
 
-  async origin(origin: PcOrigin, previous: PcOrigin | undefined, path: string, kinds?: readonly PcCatalogKind[]): Promise<PcOrigin> {
-    if (origin.catalogId === undefined) return origin;
-    if (previous?.catalogId === origin.catalogId) return previous;
-    return originOf(await this.require(origin.catalogId, `${path}.catalogId`, kinds));
+  /** The stored origin when the request repeats its redacted form (same text, link out of scope). */
+  private restore(origin: PcOrigin, previous: PcOrigin | undefined): PcOrigin {
+    return origin.catalogId === undefined && previous?.catalogId !== undefined && !this.scope.options.has(previous.catalogId)
+      && sameOriginText(origin, previous) ? previous : origin;
   }
 
-  private async choices(detail: PcCatalogOptionDetail, choices: PcFeatureGrant["choices"], path: string): Promise<PcFeatureGrant["choices"]> {
-    const resolved: PcFeatureGrant["choices"] = [];
+  /** Stored linked selections the request repeats under their key without a link (redacted). */
+  private restoreChoices(choices: PcFeatureChoice[], previous: PcFeatureChoice[] | undefined): PcFeatureChoice[] {
+    return choices.map(choice => {
+      const stored = previous?.find(entry => entry.key === choice.key);
+      if (!stored) return choice;
+      return {
+        ...choice,
+        selections: choice.selections.map(selection => linked(selection)
+          ? selection
+          : stored.selections.find(entry => entry.key === selection.key && linked(entry)) ?? selection),
+      };
+    });
+  }
+
+  async origin(origin: PcOrigin, previous: PcOrigin | undefined, path: string, kinds?: readonly PcCatalogKind[]): Promise<PcOrigin> {
+    const requested = this.restore(origin, previous);
+    if (requested.catalogId === undefined) return requested;
+    if (previous?.catalogId === requested.catalogId) return previous;
+    return originOf(await this.require(requested.catalogId, `${path}.catalogId`, kinds));
+  }
+
+  /** One new or changed answer against the option's current choice definition. */
+  private async choice(
+    definition: PcCatalogChoice, choice: PcFeatureChoice, stored: PcFeatureChoice | undefined, at: string,
+  ): Promise<PcFeatureChoice> {
+    const issue = (path: string, message: string) => buildIssue(`${at}.${path}`, message);
+    // A selection the character already holds keeps its acquired snapshot.
+    const kept = (selection: PcFeatureChoiceSelection) => stored?.selections.find(entry => samePcJson(entry, selection));
+    if (definition.kind !== "weightedAbility" && choice.distribution !== undefined) {
+      throw issue("distribution", "Only a weighted ability choice takes a distribution.");
+    }
+    const count = definition.kind === "manual" ? PC_LIMITS.entries
+      : definition.kind === "weightedAbility" ? choice.distribution?.length ?? 0 : definition.count;
+    if (definition.kind === "weightedAbility" ? choice.selections.length !== count : choice.selections.length > count) {
+      throw issue("selections", definition.kind === "weightedAbility" ? `Choose ${count} different abilities.` : `Choose at most ${count}.`);
+    }
+
+    switch (definition.kind) {
+      case "ability":
+      case "skill":
+      case "proficiency":
+      case "weightedAbility": {
+        const weights = definition.kind === "weightedAbility" ? choice.distribution : undefined;
+        if (weights && definition.kind === "weightedAbility" && !definition.distributions.some(entry => samePcJson(entry, weights))) {
+          throw issue("distribution", "Not one of this choice's distributions.");
+        }
+        const selections = choice.selections.map((selection, s): PcFeatureChoiceSelection => {
+          const value = definition.values.find(entry => entry.value === selection.key);
+          if (!value || linked(selection)) throw issue(`selections.${s}.key`, "Not one of this choice's values.");
+          const weight = weights?.[s];
+          if (selection.weight !== weight) {
+            throw issue(`selections.${s}.weight`, weight === undefined ? "Only a weighted ability choice takes weights." : `Expected the weight ${weight}.`);
+          }
+          return kept(selection) ?? { key: value.value, label: value.label, ...(weight !== undefined ? { weight } : {}) };
+        });
+        return { key: choice.key, ...(weights ? { distribution: [...weights] } : {}), selections };
+      }
+      case "spell": {
+        const selections: PcFeatureChoiceSelection[] = [];
+        for (const [s, selection] of choice.selections.entries()) {
+          const held = kept(selection);
+          if (held) {
+            selections.push(held);
+            continue;
+          }
+          const found = selection.spellId === undefined || selection.catalogId !== undefined || selection.weight !== undefined ? null
+            : await fetchSpellById(this.connection, selection.spellId, { isGm: false, campaignId: this.viewer.campaignId });
+          if (!found || !spellFits(definition.filter, found)) throw issue(`selections.${s}.spellId`, "The spell is not available.");
+          selections.push({ key: "", label: found.spell.name, paragraphs: spellParagraphs(found.spell), spellId: found.spell.id });
+        }
+        if (new Set(selections.map(selection => selection.spellId)).size !== selections.length) throw issue("selections", "A selection is repeated.");
+        return { key: choice.key, selections: withPickKeys(selections) };
+      }
+      case "manual": {
+        const at = choice.selections.findIndex(selection => linked(selection) || selection.weight !== undefined);
+        if (at >= 0) throw issue(`selections.${at}`, "A manual choice takes text only.");
+        return { key: choice.key, selections: choice.selections };
+      }
+      default: {
+        if (!LINKED_CHOICES.includes(definition.kind)) throw issue("key", "Unsupported choice.");
+        const selections: PcFeatureChoiceSelection[] = [];
+        for (const [s, selection] of choice.selections.entries()) {
+          const held = kept(selection);
+          if (held) {
+            selections.push(held);
+            continue;
+          }
+          const picked = selection.catalogId === undefined || selection.spellId !== undefined || selection.weight !== undefined ? null
+            : await this.option(selection.catalogId);
+          const fits = picked !== null && ("options" in definition
+            ? definition.options.some(option => option.id === picked.id)
+            : picked.kind === definition.kind
+              && (definition.filter.families.length === 0 || (picked.families ?? []).some(family => definition.filter.families.includes(family)))
+              && (!definition.filter.sources?.length || definition.filter.sources.includes(picked.source)));
+          if (!picked || !fits) throw issue(`selections.${s}.catalogId`, "The option is not available.");
+          selections.push({ key: "", label: picked.name, paragraphs: sectionParagraphs(picked), catalogId: picked.id });
+        }
+        if (new Set(selections.map(selection => selection.catalogId)).size !== selections.length) throw issue("selections", "A selection is repeated.");
+        return { key: choice.key, selections: withPickKeys(selections) };
+      }
+    }
+  }
+
+  private async choices(
+    detail: PcCatalogOptionDetail, choices: PcFeatureChoice[], stored: PcFeatureChoice[], path: string,
+  ): Promise<PcFeatureChoice[]> {
+    const resolved: PcFeatureChoice[] = [];
     for (const [index, choice] of choices.entries()) {
       const at = `${path}.${index}`;
+      if (resolved.some(entry => entry.key === choice.key)) throw buildIssue(`${at}.key`, "Unknown or repeated choice.");
+      const previous = stored.find(entry => entry.key === choice.key);
+      // An unchanged answer stays as acquired, even if a reimport changed or removed its definition.
+      if (previous && samePcJson(previous, choice)) {
+        resolved.push(previous);
+        continue;
+      }
       const definition = detail.choices.find(entry => entry.key === choice.key);
-      if (!definition || resolved.some(entry => entry.key === choice.key)) throw buildIssue(`${at}.key`, "Unknown or repeated choice.");
+      if (!definition) throw buildIssue(`${at}.key`, "Unknown or repeated choice.");
       const keys = choice.selections.map(selection => selection.key);
       if (new Set(keys).size !== keys.length) throw buildIssue(`${at}.selections`, "A selection is repeated.");
-      const selections: PcFeatureGrant["choices"][number]["selections"] = [];
-      let count: number;
-      switch (definition.kind) {
-        case "ability":
-        case "skill":
-        case "proficiency":
-        case "weightedAbility": {
-          count = definition.kind === "weightedAbility"
-            ? Math.max(0, ...definition.distributions.map(weights => weights.length))
-            : definition.count;
-          for (const [s, selection] of choice.selections.entries()) {
-            const value = definition.values.find(entry => entry.value === selection.key);
-            if (!value) throw buildIssue(`${at}.selections.${s}.key`, "Not one of this choice's values.");
-            selections.push({ key: value.value, label: value.label });
-          }
-          break;
-        }
-        case "lineage":
-        case "variant":
-        case "catalog":
-        case "feat":
-        case "optionalFeature": {
-          count = definition.count;
-          for (const [s, selection] of choice.selections.entries()) {
-            const optionId = /^\d+$/.test(selection.key) ? Number(selection.key) : NaN;
-            const listed = "options" in definition ? definition.options.some(option => option.id === optionId) : true;
-            const picked = listed && Number.isSafeInteger(optionId) ? await this.option(optionId) : null;
-            const fits = picked !== null && ("filter" in definition
-              ? picked.kind === definition.kind
-                && (definition.filter.families.length === 0 || (picked.families ?? []).some(family => definition.filter.families.includes(family)))
-                && (!definition.filter.sources?.length || definition.filter.sources.includes(picked.source))
-              : true);
-            if (!picked || !fits) throw buildIssue(`${at}.selections.${s}.key`, "The option is not available.");
-            selections.push({ key: String(picked.id), label: picked.name, paragraphs: sectionParagraphs(picked) });
-          }
-          break;
-        }
-        case "spell":
-          count = definition.count;
-          selections.push(...choice.selections);
-          break;
-        case "manual":
-          count = PC_LIMITS.entries;
-          selections.push(...choice.selections);
-          break;
-      }
-      if (selections.length > count) throw buildIssue(`${at}.selections`, `Choose at most ${count}.`);
-      resolved.push({ key: choice.key, selections });
+      resolved.push(await this.choice(definition, choice, previous, at));
     }
     return resolved;
   }
 
   async feature(grant: PcFeatureGrant, previous: PcFeatureGrant | undefined, path: string): Promise<PcFeatureGrant> {
-    const catalogId = grant.source.catalogId;
-    if (catalogId === undefined) return grant;
+    const source = this.restore(grant.source, previous?.source);
+    const choices = this.restoreChoices(grant.choices, previous?.choices);
+    const catalogId = source.catalogId;
+    if (catalogId === undefined) {
+      const at = choices.findIndex(choice => choice.distribution !== undefined
+        || choice.selections.some(selection => linked(selection) || selection.weight !== undefined));
+      if (at >= 0) throw buildIssue(`${path}.choices.${at}`, "Only a catalog feature's choices link or weigh selections.");
+      return { ...grant, source, choices };
+    }
     const sameSource = previous?.source.catalogId === catalogId;
-    if (sameSource && samePcJson(previous.choices, grant.choices)) {
+    if (sameSource && samePcJson(previous.choices, choices)) {
       return { ...grant, source: previous.source, paragraphs: previous.paragraphs, choices: previous.choices };
     }
     // A new reference, or new choices on an existing one, needs the option to be assignable now.
     const detail = await this.require(catalogId, `${path}.source.catalogId`);
-    const choices = await this.choices(detail, grant.choices, `${path}.choices`);
+    const resolved = await this.choices(detail, choices, sameSource ? previous.choices : [], `${path}.choices`);
     return sameSource
-      ? { ...grant, source: previous.source, paragraphs: previous.paragraphs, choices }
-      : { ...grant, name: detail.name, source: originOf(detail), paragraphs: sectionParagraphs(detail), choices };
+      ? { ...grant, source: previous.source, paragraphs: previous.paragraphs, choices: resolved }
+      : { ...grant, name: detail.name, source: originOf(detail), paragraphs: sectionParagraphs(detail), choices: resolved };
   }
 
   async build(build: PcBuild, stored: PcBuild | null): Promise<PcBuild> {
+    this.scope = await linkScope(this.connection, stored, this.viewer);
     const byId = <T extends { id: string }>(list: readonly T[] | undefined, id: string) => list?.find(entry => entry.id === id);
     const classes = [];
     for (const [index, entry] of build.classes.entries()) {
@@ -385,7 +601,7 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
     if (locked.row.buildRevision >= PC_LIMITS.revision) {
       throw await conflict(connection, locked, viewer, "resource", "The revision limit has been reached.", "build");
     }
-    const resolved = await new BuildResolver(connection, campaignId).build(save.build, locked.row.build);
+    const resolved = await new BuildResolver(connection, viewer).build(save.build, locked.row.build);
     const patch = save.entity ?? {};
     const entity: DnD5eEntityDetails = { ...dnd5eEntityDbToDomain(locked.entity), ...patch };
     const build = normalizePcBuildOverrides(resolved, entity, locked.row.build);
@@ -400,27 +616,27 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
     const data = dnd5eEntityToWriteDb({ ...patch, ...pcStatBlockFields(build, calculated) });
     await updateCoreEntity(connection, entityId, data);
     await dnd5eModel.updateEntity(connection, entityId, data);
-    // Structural changes to maximum HP keep stored current HP up to the new maximum (null stays full).
-    let currentHp = locked.currentHp;
-    if (patch.hp !== undefined && currentHp !== null && currentHp > patch.hp) {
-      currentHp = patch.hp;
-      await storePcCurrentHp(connection, entityId, currentHp);
-    }
+    // A new maximum HP is a vitals change: stored current HP is lowered to it (null stays full),
+    // and the play and carry revisions advance with it.
+    const maxHpChanged = patch.hp !== undefined && patch.hp !== locked.entity.hp;
+    const currentHp = patch.hp !== undefined ? clampPcCurrentHp(locked.currentHp, patch.hp) : locked.currentHp;
+    if (currentHp !== locked.currentHp) await storePcCurrentHp(connection, entityId, currentHp);
 
     const row: PcSheetRow = { ...locked.row, build, buildRevision: locked.row.buildRevision + 1 };
     await storePcBuild(connection, entityId, build, row.buildRevision);
-    if (play !== lockedPlay) {
-      if (row.playRevision >= PC_LIMITS.revision) {
+    if (play !== lockedPlay || maxHpChanged) {
+      if (row.playRevision >= PC_LIMITS.revision || (maxHpChanged && row.carryRevision >= PC_LIMITS.revision)) {
         throw await conflict(connection, locked, viewer, "resource", "The revision limit has been reached.", "play");
       }
       row.play = play;
       row.playRevision += 1;
-      await storePcPlay(connection, entityId, play, { play: row.playRevision, carry: row.carryRevision });
+      row.carryRevision += Number(maxHpChanged);
+      await storePcPlay(connection, entityId, play !== lockedPlay ? play : null, { play: row.playRevision, carry: row.carryRevision });
     }
 
     const saved = await dnd5eModel.readEntity(connection, entityId);
     const inventory = await projectInventory(connection, locked.inventory.items, locked.inventory.revision, inventoryViewer(viewer));
-    return project(saved ?? locked.entity, row, currentHp, inventory, locked.context);
+    return project(connection, viewer, saved ?? locked.entity, row, currentHp, inventory, locked.context);
   });
   runtime.changed({ entityId, reason: "sheet" });
   return sheet;
@@ -527,7 +743,7 @@ async function runPcSheetCommand(user: SheetUser, campaignId: number, entityId: 
     }
     inventory ??= await projectInventory(connection, locked.inventory.items, locked.inventory.revision, inventoryViewer(viewer));
     const anyChange = change.items !== undefined || change.play !== undefined || change.currentHp !== undefined;
-    return { sheet: project(locked.entity, row, currentHp, inventory, locked.context), changed: anyChange };
+    return { sheet: await project(connection, viewer, locked.entity, row, currentHp, inventory, locked.context), changed: anyChange };
   });
   if (changed) runtime.changed({ entityId, reason: "sheet" });
   return sheet;

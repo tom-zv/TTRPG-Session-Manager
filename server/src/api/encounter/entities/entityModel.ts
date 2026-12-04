@@ -348,10 +348,12 @@ async function updateEntity<T extends SystemType>(
           return "imported";
         }
         {
-          // A PC with a sheet build: overlapping fields update the build, which writes its own through.
-          const synced = await syncPcBuildWithTemplateWrite(connection, id, data);
-          await updateCoreEntity(connection, id, synced);
-          await dnd5eModel.updateEntity(connection, id, synced);
+          // A PC: overlapping fields update its build, which writes its own through, and the
+          // sheet's revisions advance for what changed.
+          const pc = await syncPcBuildWithTemplateWrite(connection, id, data);
+          await updateCoreEntity(connection, id, pc.data);
+          await dnd5eModel.updateEntity(connection, id, pc.data);
+          await pc.finish();
         }
         break;
       default:
@@ -423,9 +425,10 @@ async function updatePartyCharacter<T extends SystemType>(
       case "dnd5e":
         if (locked.length > 0 && await dnd5eModel.isPartyCharacter(connection, scope, entityId)) {
           await dnd5eModel.claimTemplateEdit(connection, entityId, true);
-          const synced = await syncPcBuildWithTemplateWrite(connection, entityId, data);
-          await updateCoreEntity(connection, entityId, synced);
-          await dnd5eModel.updateEntity(connection, entityId, synced);
+          const pc = await syncPcBuildWithTemplateWrite(connection, entityId, data);
+          await updateCoreEntity(connection, entityId, pc.data);
+          await dnd5eModel.updateEntity(connection, entityId, pc.data);
+          await pc.finish();
           updated = true;
         }
         break;
