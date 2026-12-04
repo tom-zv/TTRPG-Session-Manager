@@ -1,8 +1,8 @@
 import type { PcFeatureGrant, PcGrantId } from "shared/DTO/pcSheets/types.js";
 import { Button } from "src/components/Button/Button.js";
-import { useClosePreview } from "../../RichText/ReferencePreview.js";
 import { usePcSheetAdapter } from "../adapter.js";
 import { poolCounter, ResourceCounter } from "./ResourceCounter.js";
+import { useCloseSheetPreview } from "./SheetPreview.js";
 import styles from "./PlayTab.module.css";
 
 export const GRANT_CATEGORY_LABELS: Record<PcFeatureGrant["category"], string> = {
@@ -60,7 +60,7 @@ type GrantPreviewProps = {
 
 /** Preview content for an acquired grant (surfaces U5). Previews never change the character. */
 export function GrantPreview({ grant, onOpenInFeatures }: GrantPreviewProps) {
-  const close = useClosePreview();
+  const close = useCloseSheetPreview();
   return (
     <article className={styles.grantPreview}>
       <header>

@@ -96,3 +96,22 @@ describe("Long rest", () => {
     expect(recorder.runs).toEqual([{ kind: "rest", rest: { kind: "long", completed: true }, expected: { build: 3, play: 12 } }]);
   });
 });
+
+describe("Rest conflicts (06-R2)", () => {
+  test("a rejected rest says it was not applied and shows the reason and current hit points", async () => {
+    const user = userEvent.setup();
+    const elsewhere = reprojectSheet(nerisVoss, { currentHp: 33, revisions: { ...nerisVoss.revisions, play: 13 } });
+    renderSheet(<PcSheetFrame layout="wide" tab="play" onTabChange={() => {}} />, {
+      sheet: nerisVoss,
+      run: () => ({ kind: "conflict", sheet: elsewhere, reason: "The character has changed." }),
+    });
+    await user.click(screen.getByRole("button", { name: "Long rest" }));
+    const dialog = screen.getByRole("dialog", { name: "Long rest" });
+    await user.click(within(dialog).getByRole("button", { name: "Finish long rest" }));
+    const note = await within(dialog).findByText(/changed elsewhere/i);
+    expect(note).toHaveTextContent("not applied");
+    expect(note).toHaveTextContent("The character has changed.");
+    expect(note).toHaveTextContent("Hit points 33 of 40.");
+    expect(note).not.toHaveTextContent(/complete/i);
+  });
+});

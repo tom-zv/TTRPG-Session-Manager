@@ -264,7 +264,10 @@ export function RestDialog({ kind, onClose, returnFocusRef }: RestDialogProps) {
           if (!preview.ok) return;
           const outcome = await command.submit(
             { kind: "rest", rest, expected: { build: sheet.revisions.build, play: sheet.revisions.play } },
-            { describe: next => `${title} complete. Hit points ${next.vitals.currentHp} of ${next.vitals.maxHp}.` },
+            {
+              describe: next => `${title} complete. Hit points ${next.vitals.currentHp} of ${next.vitals.maxHp}.`,
+              current: next => `Hit points ${next.vitals.currentHp} of ${next.vitals.maxHp}. The preview now shows the current sheet.`,
+            },
           );
           if (outcome?.kind === "ok") close();
         }}
@@ -284,7 +287,7 @@ export function RestDialog({ kind, onClose, returnFocusRef }: RestDialogProps) {
         </section>
         <CommandNote command={command} />
         <div className={styles.actions}>
-          <Button variant="primary" type="submit" disabled={!preview.ok} loading={command.pending}>
+          <Button variant="primary" type="submit" disabled={!preview.ok || command.locked} loading={command.pending}>
             Finish {title.toLowerCase()}
           </Button>
           <Button onClick={close}>Cancel</Button>

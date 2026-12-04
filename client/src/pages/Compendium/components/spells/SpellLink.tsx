@@ -56,7 +56,8 @@ type SpellPreviewProps = {
   note?: string;
 };
 
-const SpellPreview: React.FC<SpellPreviewProps> = ({ summary, note }) => {
+/** The catalog spell card a SpellLink opens; the PC sheet reuses it for spell actions. */
+export const SpellPreview: React.FC<SpellPreviewProps> = ({ summary, note }) => {
   const { data: spell, error, refetch, isFetching } = useSpell(summary.id);
   const onNavigate = useClosePreview();
 

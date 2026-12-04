@@ -96,7 +96,15 @@ export function CastPoolDialog({ open, sourceId, spellId, onClose, returnFocusRe
           if (!chosen) return;
           const outcome = await command.submit(
             { kind: "cast", sourceId, spellId, payment: chosen.payment, expected: { build: sheet.revisions.build, play: sheet.revisions.play } },
-            { describe: () => `Cast ${spell.name} using ${chosen.label}.` },
+            {
+              describe: () => `Cast ${spell.name} using ${chosen.label}.`,
+              current: next => {
+                if (!("poolId" in chosen.payment)) return undefined;
+                const { poolId } = chosen.payment;
+                const pool = next.calculated.pools.find(entry => entry.id === poolId);
+                return pool ? `${pool.label}: ${pool.current} of ${pool.capacity} left.` : undefined;
+              },
+            },
           );
           if (outcome?.kind === "ok") close();
         }}

@@ -1,6 +1,6 @@
 import type { PcAbility, PcCalculatedModifier, PcRank, PcSkill } from "shared/DTO/pcSheets/types.js";
 import { PC_SKILL_ABILITIES } from "shared/domain/encounters/dnd5e/pcSheet.js";
-import { ReferencePreview } from "../../RichText/ReferencePreview.js";
+import { SheetPreview } from "./SheetPreview.js";
 import { usePcSheetAdapter } from "../adapter.js";
 import styles from "./PlayTab.module.css";
 
@@ -114,16 +114,15 @@ export function SkillList() {
           const name = skillName(skill);
           return (
             <li key={skill} className={styles.skillRow}>
-              <ReferencePreview
+              <SheetPreview
                 label={`${name} ${formatModifier(value.total)}`}
                 closeLabel={`Close ${name}`}
-                prefetch={() => {}}
                 preview={<ModifierExplanation title={name} value={value} />}
               >
                 <RankMark rank={value.rank} />
                 <span className={styles.skillName}>{name}</span>
                 <span className={styles.skillTotal}>{formatModifier(value.total)}</span>
-              </ReferencePreview>
+              </SheetPreview>
             </li>
           );
         })}

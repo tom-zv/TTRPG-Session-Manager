@@ -1,12 +1,13 @@
 import { useRef, useState } from "react";
-import type { PcCalculatedSheet, PcFeatureGrant, PcGrantId, PcSpellGrantId, PcSpellSourceId, PcTiming } from "shared/DTO/pcSheets/types.js";
+import type { PcCalculatedSheet, PcFeatureGrant, PcGrantId, PcSpellGrantId, PcSpellSourceId, PcSpellView, PcTiming } from "shared/DTO/pcSheets/types.js";
 import { Button } from "src/components/Button/Button.js";
-import { ReferencePreview } from "../../RichText/ReferencePreview.js";
+import { SheetPreview } from "./SheetPreview.js";
 import { canRun, usePcSheetAdapter } from "../adapter.js";
 import { formatModifier, ABILITY_NAMES } from "./AbilitiesAndSkills.js";
-import { CastPoolDialog } from "./CastPoolDialog.js";
+import { CastPoolDialog, pcCastChoices } from "./CastPoolDialog.js";
 import { GrantPreview } from "./GrantPreview.js";
 import { poolCounter, ResourceCounter } from "./ResourceCounter.js";
+import { SpellActionName } from "./SpellActionPreview.js";
 import styles from "./PlayTab.module.css";
 
 const TIMINGS: { timing: PcTiming; label: string }[] = [
@@ -40,6 +41,29 @@ function damageText(attack: Attack): string {
     .join(" + ");
 }
 
+/**
+ * Every pool that could pay for this spell now, with its remaining uses (surfaces U4: an action's
+ * slot cost shows its counter inline). The player still picks the payment in the cast dialog.
+ */
+function SpellSlotState({ spell, name }: { spell: PcSpellView; name: string }) {
+  const { sheet } = usePcSheetAdapter();
+  const choices = pcCastChoices(sheet, spell.sourceId, spell.id);
+  if (choices.length === 0) return <span className={styles.muted}>No slot left</span>;
+  return (
+    <ul className={styles.slotState} aria-label={`${name} slots`}>
+      {choices.map(choice => {
+        const poolId = "poolId" in choice.payment ? choice.payment.poolId : undefined;
+        const pool = poolId ? sheet.calculated.pools.find(entry => entry.id === poolId) : undefined;
+        return (
+          <li key={poolId ?? choice.payment.kind}>
+            <span>{choice.label}</span>{pool && <> <span className={styles.slotCount}>{pool.current} / {pool.capacity}</span></>}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 type CastTarget = { sourceId: PcSpellSourceId; spellId: PcSpellGrantId };
 
 function AttackRow({ attack, onCast }: { attack: Attack; onCast: (target: CastTarget, trigger: HTMLButtonElement) => void }) {
@@ -60,12 +84,15 @@ function AttackRow({ attack, onCast }: { attack: Attack; onCast: (target: CastTa
   return (
     <li className={styles.actionRow}>
       <div className={styles.actionMain}>
-        <strong className={styles.actionName}>{attack.name}</strong>
+        <strong className={styles.actionName}>
+          {spell ? <SpellActionName spell={spell}>{attack.name}</SpellActionName> : attack.name}
+        </strong>
         {meta && <span className={styles.muted}>{meta}</span>}
         {attack.notes && <span className={styles.muted}>{attack.notes}</span>}
       </div>
       <div className={styles.actionSide}>
         <span className={styles.actionValue}>{value}</span>
+        {castable && <SpellSlotState spell={spell} name={attack.name} />}
         {castable && (
           <Button
             size="sm"
@@ -88,14 +115,13 @@ function FeatureActionRow({ grant, onOpenInFeatures }: { grant: PcFeatureGrant; 
     <li className={styles.actionRow}>
       <div className={styles.actionMain}>
         <span className={styles.actionName}>
-          <ReferencePreview
+          <SheetPreview
             label={grant.name}
             closeLabel={`Close ${grant.name}`}
-            prefetch={() => {}}
             preview={<GrantPreview grant={grant} onOpenInFeatures={onOpenInFeatures} />}
           >
             {grant.name}
-          </ReferencePreview>
+          </SheetPreview>
         </span>
         {grant.actionLabel && grant.actionLabel !== grant.timing && <span className={styles.muted}>{grant.actionLabel}</span>}
       </div>

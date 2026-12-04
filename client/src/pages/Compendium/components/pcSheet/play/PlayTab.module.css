@@ -473,3 +473,35 @@
     min-height: var(--control-h-lg);
   }
 }
+
+/* A preview in a sheet narrower than the popover: a panel along the sheet's visible bottom (U5). */
+.previewPanel {
+  position: fixed;
+  z-index: var(--z-dropdown);
+  overflow-y: auto;
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  background: var(--surface-popover);
+  box-shadow: var(--shadow-popover);
+  color: var(--text-primary);
+  text-align: left;
+  white-space: normal;
+}
+
+/* Remaining uses of each pool that could pay for a spell action. */
+.slotState {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--spacing-sm);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
+.slotCount {
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}

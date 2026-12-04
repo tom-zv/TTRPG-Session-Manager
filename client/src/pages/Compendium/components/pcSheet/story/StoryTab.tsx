@@ -69,7 +69,7 @@ function StorySection({ field, label, short, canEdit }: { field: StoryField; lab
                 expectedRevision: sheet.revisions.build,
                 build: { ...sheet.build, story: { ...sheet.build.story, [field]: draft } },
               }),
-              { describe: () => `${label} saved.` },
+              { describe: () => `${label} saved.`, current: () => "Your text is still in the editor." },
             );
             if (outcome?.kind === "ok") {
               setDraft(null);
@@ -104,7 +104,7 @@ function StorySection({ field, label, short, canEdit }: { field: StoryField; lab
           )}
           {command.note?.kind !== "invalid" && <CommandNote command={command} />}
           <div className={styles.actions}>
-            <Button type="submit" variant="primary" size="sm" loading={command.pending}>Save</Button>
+            <Button type="submit" variant="primary" size="sm" disabled={command.locked} loading={command.pending}>Save</Button>
             <Button size="sm" onClick={cancel}>Cancel</Button>
           </div>
         </form>

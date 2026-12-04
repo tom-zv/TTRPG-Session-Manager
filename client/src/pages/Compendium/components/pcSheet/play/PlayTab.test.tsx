@@ -5,7 +5,13 @@ import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.
 import type { PcCommandOutcome } from "../adapter.js";
 import { NERIS_IDS, nerisVoss, reprojectSheet } from "../testSupport/fixtures.js";
 import { deferred, renderSheet } from "../testSupport/renderSheet.js";
+import { http } from "msw";
+import type { SpellSummary } from "shared/domain/dnd5e/spell.js";
+import { json } from "src/test/msw/handlers.js";
+import { server } from "src/test/msw/server.js";
+import { testCampaign, testUser } from "src/test/render.js";
 import { PlayTab } from "./PlayTab.js";
+import { CatalogSpellPreviews } from "./SpellActionPreview.js";
 
 beforeEach(() => {
   installMatchMedia(1280);
@@ -138,7 +144,9 @@ describe("Counters without optimism", () => {
     });
     await act(async () => pending.resolve({ kind: "conflict", sheet: spentElsewhere, reason: "The pool has too few uses remaining." }));
     expect(pact()).toHaveTextContent("0 / 2");
-    expect(screen.getByText(/Changed elsewhere\. Pact Magic \(level 1\): 0 of 2 left\./)).toBeInTheDocument();
+    expect(screen.getByText(
+      "Changed elsewhere, so this was not applied. The pool has too few uses remaining. Pact Magic (level 1): 0 of 2 left.",
+    )).toBeInTheDocument();
     expect(recorder.runs).toEqual([{ kind: "spendPool", poolId: pactId, amount: 1, expected: { build: 3, play: 12 } }]);
     expect(spend()).toBeDisabled();
     expect(restore()).toBeEnabled();
@@ -198,5 +206,74 @@ describe("Quick cast choice", () => {
       payment: { kind: "slot", poolId: `pact:${NERIS_IDS.warlock}` }, expected: { build: 3, play: 12 },
     }]);
     expect(screen.getByRole("status", { name: "Pact Magic (level 1) remaining" })).toHaveTextContent("0 / 2");
+  });
+});
+
+describe("Spell actions (06-R2, 06-R3, 06-R4)", () => {
+  const actionRow = (castName: string) => screen.getByRole("button", { name: castName }).closest("li") as HTMLElement;
+
+  test("a rejected cast does not claim the spell was cast", async () => {
+    const user = userEvent.setup();
+    renderSheet(<PlayTab layout="wide" />, {
+      sheet: nerisVoss,
+      run: (_command, current) => ({ kind: "conflict", sheet: current, reason: "The pool has too few uses remaining." }),
+    });
+    await user.click(screen.getByRole("button", { name: "Cast Burning Hands" }));
+    const dialog = screen.getByRole("dialog", { name: "Cast Burning Hands" });
+    await user.click(within(dialog).getByRole("radio", { name: /Pact Magic/ }));
+    await user.click(within(dialog).getByRole("button", { name: "Cast" }));
+    const note = await within(dialog).findByText(/changed elsewhere/i);
+    expect(note).toHaveTextContent("not applied");
+    expect(note).toHaveTextContent("The pool has too few uses remaining.");
+    expect(note).toHaveTextContent("Pact Magic (level 1): 1 of 2 left.");
+    expect(note).not.toHaveTextContent(/cast burning hands/i);
+  });
+
+  test("a leveled spell action shows every eligible pool's state inline without choosing one", () => {
+    const { recorder } = renderSheet(<PlayTab layout="wide" />, { sheet: nerisVoss });
+    const slots = within(actionRow("Cast Burning Hands")).getByRole("list", { name: "Burning Hands slots" });
+    expect(within(slots).getAllByRole("listitem").map(item => item.textContent)).toEqual([
+      "Level 1 spell slots 3 / 4",
+      "Level 2 spell slots 1 / 3",
+      "Pact Magic (level 1) 1 / 2",
+    ]);
+    expect(recorder.runs).toEqual([]);
+  });
+
+  test("a spell action name previews the sheet's own spell text from the keyboard and returns focus", async () => {
+    const user = userEvent.setup();
+    renderSheet(<PlayTab layout="wide" />, { sheet: nerisVoss });
+    const actions = region("Actions");
+    const name = within(actions).getByRole("button", { name: "Fire Bolt" });
+    await user.click(name);
+    const preview = screen.getByRole("dialog", { name: "Fire Bolt" });
+    expect(preview).toHaveTextContent("Cantrip · Wizard");
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Fire Bolt" })).not.toBeInTheDocument();
+    expect(name).toHaveFocus();
+  });
+
+  test("inside CatalogSpellPreviews a catalog spell action previews the catalog spell", async () => {
+    const fireBolt: SpellSummary = {
+      id: 31, name: "Fire Bolt", source: "XPHB", level: 0, school: "evocation", ritual: false, concentration: false,
+      castingTime: "1 action", castingUnit: "action", components: { v: true, s: true, m: false },
+      classes: ["wizard"], damageTypes: ["fire"], saves: [], aliases: [],
+    };
+    server.use(
+      http.get("/api/dnd5e/spells", () => json({ spells: [fireBolt] })),
+      http.get("/api/dnd5e/spells/:id", () => json({ spell: {
+        ...fireBolt, range: "120 feet", materialConsumed: false, duration: "Instantaneous", conditions: [], locallyEdited: false,
+        description: "You hurl a mote of fire at a creature or an object within range.",
+      } })),
+    );
+    const user = userEvent.setup();
+    renderSheet(<CatalogSpellPreviews><PlayTab layout="wide" /></CatalogSpellPreviews>, {
+      sheet: nerisVoss,
+      providers: { user: testUser(), campaigns: [testCampaign()] },
+    });
+    await user.click(await within(region("Actions")).findByRole("button", { name: "Fire Bolt" }));
+    const preview = screen.getByRole("dialog", { name: "Fire Bolt" });
+    expect(await within(preview).findByText(/You hurl a mote of fire/)).toBeInTheDocument();
+    expect(within(preview).getByRole("link", { name: "Open in Compendium" })).toHaveAttribute("href", "/compendium?spell=31");
   });
 });

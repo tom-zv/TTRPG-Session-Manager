@@ -22,12 +22,12 @@ function HitPointsField() {
   const [amount, setAmount] = useState("");
   const value = wholeNumber(amount, PC_LIMITS.amount);
   const { currentHp, maxHp, tempHp } = sheet.vitals;
-  const canHp = canRun(context, "setHp") && !command.pending;
+  const canHp = canRun(context, "setHp") && !command.locked;
 
   const setHp = async (hp: number) => {
     const outcome = await command.submit(
       { kind: "setHp", hp, expected: { build: sheet.revisions.build, play: sheet.revisions.play } },
-      { describe: hpText },
+      { describe: hpText, current: hpText },
     );
     if (outcome?.kind === "ok") setAmount("");
   };
@@ -49,7 +49,7 @@ function HitPointsField() {
         kind: "setHp", hp: Math.max(0, current.vitals.currentHp - remaining),
         expected: { build: current.revisions.build, play: current.revisions.play },
       });
-    }, { describe: hpText });
+    }, { describe: hpText, current: hpText });
     if (outcome?.kind === "ok") setAmount("");
   };
 
@@ -74,29 +74,46 @@ function HitPointsField() {
   );
 }
 
-function NumberCommandField({ label, legend, initial, max, kind }: {
-  label: string; legend: string; initial: number; max: number; kind: "setTempHp" | "setExhaustion";
+const fieldValue = {
+  setTempHp: (sheet: PcSheet) => sheet.vitals.tempHp,
+  setExhaustion: (sheet: PcSheet) => sheet.vitals.exhaustion,
+};
+
+const fieldSummary = {
+  setTempHp: (sheet: PcSheet) => `Temporary HP: ${sheet.vitals.tempHp}.`,
+  setExhaustion: (sheet: PcSheet) => `Exhaustion level ${sheet.vitals.exhaustion}.`,
+};
+
+/**
+ * Until the user types, the field shows the canonical value, so a change from another control or
+ * from elsewhere (damage absorbed by temporary HP, a conflict) never leaves a stale number to send
+ * back. A typed value is kept until it is saved (06-R5).
+ */
+function NumberCommandField({ label, legend, max, kind }: {
+  label: string; legend: string; max: number; kind: "setTempHp" | "setExhaustion";
 }) {
   const { sheet, context } = usePcSheetAdapter();
   const command = useCommand();
   const id = useId();
-  const [text, setText] = useState(String(initial));
+  const [draft, setDraft] = useState<string | null>(null);
+  const text = draft ?? String(fieldValue[kind](sheet));
   const value = wholeNumber(text, max);
   return (
     <fieldset className={styles.vitalsField}>
       <legend>{legend}</legend>
       <label htmlFor={id}>{label}</label>
-      <input id={id} type="number" inputMode="numeric" min={0} max={max} step={1} value={text} onChange={event => setText(event.target.value)} />
+      <input id={id} type="number" inputMode="numeric" min={0} max={max} step={1} value={text} onChange={event => setDraft(event.target.value)} />
       <Button
         size="sm"
-        disabled={!canRun(context, kind) || command.pending || value === undefined}
-        onClick={() => {
+        disabled={!canRun(context, kind) || command.locked || value === undefined}
+        onClick={async () => {
           if (value === undefined) return;
           const expected = { play: sheet.revisions.play };
-          void command.submit(
+          const outcome = await command.submit(
             kind === "setTempHp" ? { kind, hp: value, expected } : { kind, level: value, expected },
-            { describe: next => kind === "setTempHp" ? `Temporary HP: ${next.vitals.tempHp}.` : `Exhaustion level ${next.vitals.exhaustion}.` },
+            { describe: fieldSummary[kind], current: fieldSummary[kind] },
           );
+          if (outcome?.kind === "ok") setDraft(null);
         }}
       >
         Set {legend.toLowerCase()}
@@ -105,6 +122,10 @@ function NumberCommandField({ label, legend, initial, max, kind }: {
     </fieldset>
   );
 }
+
+const conditionSummary = (sheet: PcSheet) => sheet.vitals.conditions.length === 0
+  ? "No lasting conditions."
+  : `Conditions: ${sheet.vitals.conditions.map(entry => entry.name).join(", ")}.`;
 
 const newConditionId = () => (globalThis.crypto?.randomUUID?.() ?? `condition-${Date.now()}`) as PcConditionId;
 
@@ -116,11 +137,11 @@ function ConditionsField() {
   const [name, setName] = useState("");
   const [ends, setEnds] = useState<"" | PcRestKind>("");
   const conditions = sheet.vitals.conditions;
-  const allowed = canRun(context, "setConditions") && !command.pending;
+  const allowed = canRun(context, "setConditions") && !command.locked;
 
   const save = (next: PcCondition[]) => command.submit(
     { kind: "setConditions", conditions: next, expected: { play: sheet.revisions.play } },
-    { describe: updated => updated.vitals.conditions.length === 0 ? "No lasting conditions." : `Conditions: ${updated.vitals.conditions.map(entry => entry.name).join(", ")}.` },
+    { describe: conditionSummary, current: conditionSummary },
   );
 
   return (
@@ -175,12 +196,11 @@ function ConditionsField() {
 
 /** Persistent vitals editor, available only outside an encounter binding (surfaces U3). */
 export function VitalsForm({ onClose }: { onClose: () => void }) {
-  const { sheet } = usePcSheetAdapter();
   return (
     <section className={styles.vitalsForm} aria-label="Edit vitals">
       <HitPointsField />
-      <NumberCommandField legend="Temporary HP" label="Temporary HP" initial={sheet.vitals.tempHp} max={PC_LIMITS.amount} kind="setTempHp" />
-      <NumberCommandField legend="Exhaustion" label="Exhaustion level" initial={sheet.vitals.exhaustion} max={PC_LIMITS.exhaustion} kind="setExhaustion" />
+      <NumberCommandField legend="Temporary HP" label="Temporary HP" max={PC_LIMITS.amount} kind="setTempHp" />
+      <NumberCommandField legend="Exhaustion" label="Exhaustion level" max={PC_LIMITS.exhaustion} kind="setExhaustion" />
       <ConditionsField />
       <div className={styles.inlineActions}>
         <Button size="sm" onClick={onClose}>Done</Button>

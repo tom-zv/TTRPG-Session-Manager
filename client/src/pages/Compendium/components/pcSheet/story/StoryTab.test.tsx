@@ -69,3 +69,21 @@ describe("StoryTab", () => {
     expect(within(section("Backstory")).getByText("Apprenticed to the archive at Lirendel.")).toBeInTheDocument();
   });
 });
+
+describe("StoryTab conflicts (06-R2)", () => {
+  test("a rejected save does not claim the section was saved", async () => {
+    const user = userEvent.setup();
+    renderSheet(<StoryTab />, {
+      sheet: nerisVoss,
+      saveBuild: (_change, current) => ({ kind: "conflict", sheet: current, reason: "The character has changed." }),
+    });
+    await user.click(within(section("Backstory")).getByRole("button", { name: "Edit Backstory" }));
+    await user.type(within(section("Backstory")).getByLabelText("Backstory"), " More.");
+    await user.click(within(section("Backstory")).getByRole("button", { name: "Save" }));
+    const note = await within(section("Backstory")).findByText(/changed elsewhere/i);
+    expect(note).toHaveTextContent("not applied");
+    expect(note).toHaveTextContent("The character has changed.");
+    expect(note).not.toHaveTextContent(/saved/i);
+    expect(within(section("Backstory")).getByLabelText("Backstory")).toHaveValue(`${nerisVoss.build.story.backstory} More.`);
+  });
+});

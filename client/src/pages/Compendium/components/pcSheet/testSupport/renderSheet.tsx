@@ -1,8 +1,9 @@
 import { useMemo, useState, type ReactElement, type ReactNode } from "react";
 import type { PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import { applyPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResources.js";
-import { renderWithProviders } from "src/test/render.js";
+import { renderWithProviders, type ProviderOptions } from "src/test/render.js";
 import { PcSheetAdapterContext, type PcBuildChange, type PcCommandOutcome, type PcSheetAdapter } from "../adapter.js";
+import { PcCommandScope } from "../useCommand.js";
 import { reprojectSheet } from "./fixtures.js";
 
 /** Applies a command the way the server would, with step 01's planner, and reprojects the result. */
@@ -38,6 +39,8 @@ export type RenderSheetOptions = {
   saveBuild?: (change: PcBuildChange, current: PcSheet) => Promise<PcCommandOutcome> | PcCommandOutcome;
   refresh?: () => Promise<void>;
   rollDie?: (sides: number) => number;
+  /** App providers, e.g. a signed-in `user` and `campaigns` for catalog lookups. */
+  providers?: ProviderOptions;
 };
 
 type Recorder = {
@@ -83,12 +86,13 @@ export function renderSheet(ui: ReactNode | ((adapter: PcSheetAdapter) => ReactN
 
     return (
       <PcSheetAdapterContext.Provider value={adapter}>
-        {typeof ui === "function" ? ui(adapter) : ui}
+        {/* Like the frame, one command gate for everything on the sheet. */}
+        <PcCommandScope>{typeof ui === "function" ? ui(adapter) : ui}</PcCommandScope>
       </PcSheetAdapterContext.Provider>
     );
   };
 
-  const result = renderWithProviders(<Harness />);
+  const result = renderWithProviders(<Harness />, options.providers);
   return { ...result, recorder };
 }
 

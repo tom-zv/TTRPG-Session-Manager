@@ -11,7 +11,8 @@ import { PlayTab, type PlayDisclosures } from "./play/PlayTab.js";
 import { VitalsForm } from "./play/VitalsForm.js";
 import { RestDialog } from "./rest/RestDialog.js";
 import { StoryTab } from "./story/StoryTab.js";
-import { PcSheetStatusContext, useCommand, type PcSheetStatus } from "./useCommand.js";
+import { PcCommandScope, PcSheetStatusContext, useCommand, usePcCommandGate, type PcSheetStatus } from "./useCommand.js";
+import { PcSheetContainerContext, usePcSheetContainer } from "./play/SheetPreview.js";
 import { usePcSheetLayout, type PcSheetLayout } from "./usePcSheetLayout.js";
 import styles from "./PcSheetFrame.module.css";
 
@@ -143,11 +144,14 @@ function InspirationToggle() {
         size="sm"
         variant={inspired ? "primary" : "secondary"}
         aria-pressed={inspired}
-        disabled={!canRun(context, "setInspiration")}
+        disabled={!canRun(context, "setInspiration") || command.locked}
         loading={command.pending}
         onClick={() => void command.submit(
           { kind: "setInspiration", inspired: !inspired, expected: { play: sheet.revisions.play } },
-          { describe: next => next.play.inspired ? "Heroic Inspiration gained." : "Heroic Inspiration spent." },
+          {
+            describe: next => next.play.inspired ? "Heroic Inspiration gained." : "Heroic Inspiration spent.",
+            current: next => next.play.inspired ? "You have Heroic Inspiration." : "You do not have Heroic Inspiration.",
+          },
         )}
       >
         ★ Heroic Inspiration
@@ -176,14 +180,14 @@ function XpControl() {
         if (!valid) return;
         const outcome = await command.submit(
           { kind: "setXp", xp: value, expected: { play: sheet.revisions.play } },
-          { describe: next => `Experience: ${next.play.xp.toLocaleString("en-US")} XP.` },
+          { describe: next => `Experience: ${next.play.xp.toLocaleString("en-US")} XP.`, current: next => `Experience: ${next.play.xp.toLocaleString("en-US")} XP.` },
         );
         if (outcome?.kind === "ok") setDraft(null);
       }}
     >
       <label htmlFor={inputId}>Experience points</label>
       <input id={inputId} type="number" inputMode="numeric" min={0} step={1} value={draft} onChange={event => setDraft(event.target.value)} />
-      <Button size="sm" type="submit" variant="primary" disabled={!valid} loading={command.pending}>Save XP</Button>
+      <Button size="sm" type="submit" variant="primary" disabled={!valid || command.locked} loading={command.pending}>Save XP</Button>
       <Button size="sm" onClick={() => { command.dismiss(); setDraft(null); }}>Cancel</Button>
       <CommandNote command={command} />
     </form>
@@ -307,12 +311,35 @@ function QuickHeader({ quickVitals }: { quickVitals?: PcQuickVitals }) {
   );
 }
 
+/**
+ * Shown while a command on this sheet may or may not have been applied (a failed transport). Every
+ * write stays disabled until the refresh succeeds, wherever the failing control was (06-R1).
+ */
+function ReconcileNotice() {
+  const adapter = usePcSheetAdapter();
+  const [gate, state] = usePcCommandGate();
+  if (!state.unconfirmed) return null;
+  return (
+    <div className={styles.reconcile} role="alert">
+      <p>
+        {state.refreshFailed
+          ? "Still unable to reach the server. Refresh before making another change."
+          : "A change could not be confirmed. Refresh the sheet before making another change."}
+      </p>
+      <Button size="sm" variant="secondary" loading={state.refreshing} onClick={() => void gate.reconcile(adapter.refresh)}>
+        Refresh sheet
+      </Button>
+    </div>
+  );
+}
+
 /** Header, vitals, inspiration, rests, tablist and tab panels for every sheet host (surfaces U3). */
 export function PcSheetFrame({
   layout: layoutOverride, tab, onTabChange, panels = {}, headerAction, notice, variant = "full", quickVitals, liveEncounterName, unavailable,
 }: PcSheetFrameProps) {
   const rootRef = useRef<HTMLElement>(null);
   const layout = usePcSheetLayout(rootRef, variant === "quick" ? layoutOverride ?? "compact" : layoutOverride);
+  const container = usePcSheetContainer(rootRef);
   const { sheet } = usePcSheetAdapter();
   const baseId = useId();
   const tabRefs = useRef<Partial<Record<PcSheetTab, HTMLButtonElement | null>>>({});
@@ -369,48 +396,53 @@ export function PcSheetFrame({
 
   return (
     <PcSheetStatusContext.Provider value={status}>
-      <PcSheetFrameStateContext.Provider value={frameState}>
-        <article ref={rootRef} className={styles.sheet} data-layout={layout} aria-label={`${sheet.entity.name} character sheet`}>
-          {quick ? <QuickHeader quickVitals={quickVitals} /> : <FullHeader headerAction={headerAction} liveEncounterName={liveEncounterName} />}
-          {notice && <div className={styles.notice}>{notice}</div>}
-          {quick ? (
-            <div className={styles.panel}>{panelFor("play")}</div>
-          ) : (
-            <>
-              <div className={styles.tablist} role="tablist" aria-label="Character sheet sections">
-                {PC_SHEET_TABS.map(current => (
-                  <button
-                    key={current}
-                    ref={element => {
-                      tabRefs.current[current] = element;
-                    }}
-                    id={`${baseId}-tab-${current}`}
-                    type="button"
-                    role="tab"
-                    className={styles.tab}
-                    aria-selected={tab === current}
-                    aria-controls={`${baseId}-panel-${current}`}
-                    tabIndex={tab === current ? 0 : -1}
-                    onClick={() => onTabChange(current)}
-                    onKeyDown={onTabKeyDown}
+      <PcCommandScope>
+        <PcSheetContainerContext.Provider value={container}>
+          <PcSheetFrameStateContext.Provider value={frameState}>
+            <article ref={rootRef} className={styles.sheet} data-layout={layout} aria-label={`${sheet.entity.name} character sheet`}>
+              {quick ? <QuickHeader quickVitals={quickVitals} /> : <FullHeader headerAction={headerAction} liveEncounterName={liveEncounterName} />}
+              {notice && <div className={styles.notice}>{notice}</div>}
+              <ReconcileNotice />
+              {quick ? (
+                <div className={styles.panel}>{panelFor("play")}</div>
+              ) : (
+                <>
+                  <div className={styles.tablist} role="tablist" aria-label="Character sheet sections">
+                    {PC_SHEET_TABS.map(current => (
+                      <button
+                        key={current}
+                        ref={element => {
+                          tabRefs.current[current] = element;
+                        }}
+                        id={`${baseId}-tab-${current}`}
+                        type="button"
+                        role="tab"
+                        className={styles.tab}
+                        aria-selected={tab === current}
+                        aria-controls={`${baseId}-panel-${current}`}
+                        tabIndex={tab === current ? 0 : -1}
+                        onClick={() => onTabChange(current)}
+                        onKeyDown={onTabKeyDown}
+                      >
+                        {TAB_LABELS[current]}
+                      </button>
+                    ))}
+                  </div>
+                  <div
+                    id={`${baseId}-panel-${tab}`}
+                    role="tabpanel"
+                    aria-labelledby={`${baseId}-tab-${tab}`}
+                    className={styles.panel}
                   >
-                    {TAB_LABELS[current]}
-                  </button>
-                ))}
-              </div>
-              <div
-                id={`${baseId}-panel-${tab}`}
-                role="tabpanel"
-                aria-labelledby={`${baseId}-tab-${tab}`}
-                className={styles.panel}
-              >
-                {panelFor(tab)}
-              </div>
-            </>
-          )}
-          <div role="status" aria-live="polite" className="visually-hidden">{announcement}</div>
-        </article>
-      </PcSheetFrameStateContext.Provider>
+                    {panelFor(tab)}
+                  </div>
+                </>
+              )}
+              <div role="status" aria-live="polite" className="visually-hidden">{announcement}</div>
+            </article>
+          </PcSheetFrameStateContext.Provider>
+        </PcSheetContainerContext.Provider>
+      </PcCommandScope>
     </PcSheetStatusContext.Provider>
   );
 }

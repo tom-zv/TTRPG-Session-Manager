@@ -284,3 +284,21 @@
     min-height: var(--control-h-lg);
   }
 }
+
+/* A command may or may not have been applied: every write waits for a refresh (06-R1). */
+.reconcile {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-xs) var(--spacing-sm);
+  margin: 0 var(--spacing-lg) var(--spacing-sm);
+  padding: var(--spacing-xs) var(--spacing-sm);
+  border-radius: var(--radius-sm);
+  background: rgba(var(--danger-rgb), 0.12);
+  color: var(--danger-text);
+}
+
+.reconcile p {
+  margin: 0;
+}

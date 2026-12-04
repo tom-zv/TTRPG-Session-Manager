@@ -86,7 +86,8 @@ export function ResourceCounter({ label, detail, hideLabel, read, spend, restore
   const send = (which: "spend" | "restore", request: PcSheetCommand | undefined) => {
     if (!request) return;
     intended.current = which;
-    void command.submit(request, { describe: next => describeCounter(label, read(next)) });
+    const summary = (next: PcSheet) => describeCounter(label, read(next));
+    void command.submit(request, { describe: summary, current: summary });
   };
 
   return (

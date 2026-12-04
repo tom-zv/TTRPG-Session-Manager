@@ -1,5 +1,5 @@
 import type { PcFeatureGrant, PcGrantId } from "shared/DTO/pcSheets/types.js";
-import { ReferencePreview } from "../../RichText/ReferencePreview.js";
+import { SheetPreview } from "./SheetPreview.js";
 import { GrantPreview } from "./GrantPreview.js";
 import styles from "./PlayTab.module.css";
 
@@ -38,14 +38,13 @@ export function AcquiredNames({ grants, onOpenInFeatures }: AcquiredNamesProps) 
             <ul className={styles.nameList}>
               {entries.map(grant => (
                 <li key={grant.id} className={styles.nameChip}>
-                  <ReferencePreview
+                  <SheetPreview
                     label={grant.name}
                     closeLabel={`Close ${grant.name}`}
-                    prefetch={() => {}}
                     preview={<GrantPreview grant={grant} onOpenInFeatures={onOpenInFeatures} />}
                   >
                     {grant.name}
-                  </ReferencePreview>
+                  </SheetPreview>
                 </li>
               ))}
             </ul>
