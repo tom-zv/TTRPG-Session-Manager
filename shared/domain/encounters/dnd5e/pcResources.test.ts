@@ -251,6 +251,117 @@ describe("PC sheet commands", () => {
     expect(consumed.inventory.items).toEqual([{ rowId: "bundle", name: "Talisman", quantity: 1 }]);
   });
 
+  test("sets only the selected copy's current charges within its maximum and checks revisions", () => {
+    const sheet = projection(["setCharges"], { inventory: [
+      { rowId: "wand", name: "Wand", quantity: 1, copy: { equipped: true, charges: { current: 0, max: 3 } } },
+      { rowId: "spare", name: "Wand", quantity: 1, copy: { charges: { current: 1, max: 3 } } },
+      { rowId: "stone", name: "Stone", quantity: 1 },
+    ] });
+    const before = structuredClone(sheet);
+    const command = { kind: "setCharges", rowId: "wand", current: 3, expected: { inventory: 0 } } as const;
+    expect(applyPcSheetCommand(sheet, { ...command, current: 4 })).toMatchObject({ ok: false, issue: { kind: "invalid" } });
+    expect(applyPcSheetCommand(sheet, { ...command, current: -1 })).toMatchObject({ ok: false, issue: { kind: "invalid" } });
+    expect(applyPcSheetCommand(sheet, { ...command, rowId: "stone" })).toMatchObject({ ok: false, issue: { reason: "resource" } });
+    expect(sheet).toEqual(before);
+    const result = applyPcSheetCommand(sheet, command);
+    expect(result.ok).toBe(true);
+    const updated = commit(sheet, result);
+    expect(updated.inventory.items[0].copy).toEqual({ equipped: true, charges: { current: 3, max: 3 } });
+    expect(updated.inventory.items.slice(1)).toEqual(sheet.inventory.items.slice(1));
+    expect(updated.revisions).toEqual({ build: 0, play: 0, inventory: 1 });
+    expect(applyPcSheetCommand(updated, command)).toMatchObject({ ok: false, issue: { reason: "stale" } });
+    const cleared = commit(updated, applyPcSheetCommand(updated, { ...command, current: 0, expected: { inventory: 1 } }));
+    expect(cleared.inventory.items).toEqual(sheet.inventory.items);
+    expect(sheet).toEqual(before);
+  });
+
+  test("a marked custom item can attune and only one copy of its identity can be attuned", () => {
+    const marker = { customAttunement: { identity: "moonstone" } };
+    const inventory = [
+      { rowId: "first", name: "Moonstone", quantity: 1, copy: marker },
+      { rowId: "second", name: "Renamed Moonstone", quantity: 1, copy: marker },
+      { rowId: "plain", name: "Moonstone", quantity: 1 },
+    ];
+    const sheet = projection(["attune", "endAttunement"], { inventory });
+    const command = { kind: "attune", rowId: "first", completedRest: true, expected: { build: 0, inventory: 0 } } as const;
+    expect(applyPcSheetCommand(sheet, { ...command, rowId: "plain" })).toMatchObject({ ok: false, issue: { reason: "eligibility" } });
+    const result = applyPcSheetCommand(sheet, command);
+    expect(result.ok).toBe(true);
+    const updated = commit(sheet, result);
+    expect(updated.inventory.items[0].copy).toEqual({ ...marker, attuned: true });
+    expect(applyPcSheetCommand(updated, { ...command, rowId: "second", expected: { build: 0, inventory: 1 } }))
+      .toMatchObject({ ok: false, issue: { reason: "eligibility" } });
+    const ended = commit(updated, applyPcSheetCommand(updated, {
+      kind: "endAttunement", rowId: "first", completedRest: true, expected: { inventory: 1 },
+    }));
+    expect(ended.inventory.items).toEqual(inventory);
+
+    const full = projection(["attune"], { inventory: [...inventory, ...[1, 2, 3].map(n => ({
+      rowId: `occupied-${n}`, name: "Other item", quantity: 1, copy: { attuned: true as const },
+    }))] });
+    expect(applyPcSheetCommand(full, command)).toMatchObject({ ok: false, issue: { reason: "eligibility" } });
+  });
+
+  test("a sheet without permission cannot change inspiration", () => {
+    const sheet = projection([]);
+    expect(applyPcSheetCommand(sheet, {
+      kind: "setInspiration", expected: { play: 0 }, inspired: true,
+    })).toMatchObject({ ok: false, issue: { reason: "capability" } });
+  });
+
+  test("a rest cannot heal from zero HP or spend an extra die after reaching full HP", () => {
+    const expected = { build: 0, play: 0 };
+    expect(applyPcSheetCommand(projection(["rest"], { currentHp: 0 }), {
+      kind: "rest", expected, rest: { kind: "long", completed: true },
+    })).toMatchObject({ ok: false, issue: { reason: "eligibility" } });
+    const sheet = projection(["rest"], { currentHp: 19 });
+    const hitDice = [{ poolId: `hd:${wizard.id}`, roll: 3 }, { poolId: `hd:${wizard.id}`, roll: 2 }] as const;
+    const before = structuredClone(sheet);
+    expect(applyPcSheetCommand(sheet, {
+      kind: "rest", expected, rest: { kind: "short", completed: true, hitDice: [...hitDice] },
+    })).toMatchObject({ ok: false, issue: { reason: "resource" } });
+    expect(sheet).toEqual(before);
+  });
+
+  test("Arcane Recovery rounds an odd Wizard level up and caps eligible slots at level five", () => {
+    const sheet = projection(["rest"], {
+      build: { ...build, classes: [{ ...wizard, level: 11 }] },
+      play: { ...initialPcPlayState(), spent: { "slot:1": 1, "slot:5": 1, "slot:6": 1 } },
+    });
+    const recover = (slots: { poolId: `slot:${number}`; amount: number }[]) => applyPcSheetCommand(sheet, {
+      kind: "rest", expected: { build: 0, play: 0 },
+      rest: { kind: "short", completed: true, arcaneRecovery: { classId: wizard.id, slots } },
+    });
+    expect(recover([{ poolId: "slot:6", amount: 1 }])).toMatchObject({ ok: false, issue: { reason: "resource" } });
+    const result = recover([{ poolId: "slot:5", amount: 1 }, { poolId: "slot:1", amount: 1 }]);
+    expect(result.ok).toBe(true);
+    const updated = commit(sheet, result);
+    expect(updated.play.spent).toEqual({ "slot:6": 1, [`arcane-recovery:${wizard.id}`]: 1 });
+  });
+
+  test("a short rest keeps temporary HP and effects that last until a long rest", () => {
+    const long = { id: "long" as PcConditionId, name: "Long effect", expiresOn: "long" } as const;
+    const short = { id: "short" as PcConditionId, name: "Short effect", expiresOn: "short" } as const;
+    const sheet = projection(["rest"], {
+      play: { ...initialPcPlayState(), tempHp: 4, conditions: [short, long] },
+    });
+    const result = applyPcSheetCommand(sheet, {
+      kind: "rest", expected: { build: 0, play: 0 }, rest: { kind: "short", completed: true },
+    });
+    expect(commit(sheet, result).vitals).toMatchObject({ tempHp: 4, conditions: [long] });
+    expect(result).toMatchObject({ rest: { expires: [short] } });
+  });
+
+  test("a cursed copy cannot end attunement voluntarily", () => {
+    const sheet = projection(["endAttunement"], {
+      inventory: [{ rowId: "ring", name: "Cursed Ring", quantity: 1, copy: { attuned: true } }],
+    });
+    expect(applyPcSheetCommand(sheet, {
+      kind: "endAttunement", expected: { inventory: 0 }, rowId: "ring", completedRest: true,
+    }, { itemRules: new Map([["ring", { attunement: { identity: "cursed-ring", cursed: true } }]]) }))
+      .toMatchObject({ ok: false, issue: { reason: "eligibility" } });
+  });
+
   test("live projection uses encounter vitals and blocks a rest while allowing a durable pool spend", () => {
     const sheet = projection([], { context: {
       campaignId: 3, capabilities: { editBuild: true, commands: ["rest", "spendPool"], liveActions: true },

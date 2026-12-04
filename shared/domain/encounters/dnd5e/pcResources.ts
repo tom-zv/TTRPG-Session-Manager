@@ -4,7 +4,7 @@ import type {
   PcRevisions, PcSheet, PcSheetCommand, PcSheetCommandKind, PcSpellGrantId, PcSpellSourceId,
 } from "shared/DTO/pcSheets/types.js";
 import { INVENTORY_LIMITS } from "./inventory.js";
-import { calculatePcSheet, hasPcConditionExpired, isPcInteger, pcConditionExpiry, PC_COIN_VALUES, PC_LIMITS } from "./pcSheet.js";
+import { calculatePcSheet, hasPcConditionExpired, isPcInteger, pcConditionExpiry, pcPoolSpent, PC_COIN_VALUES, PC_LIMITS } from "./pcSheet.js";
 
 type Domain = keyof PcRevisions;
 type ExpectedDomains = readonly Domain[];
@@ -14,7 +14,7 @@ const EXPECTED_DOMAINS: Readonly<Record<PcSheetCommandKind, ExpectedDomains>> = 
   restorePool: ["build", "play"], correctPool: ["build", "play"], cast: ["build", "play"], rest: ["build", "play"],
   setTempHp: ["play"], setConditions: ["play"], setExhaustion: ["play"], setInspiration: ["play"],
   setXp: ["play"], addCoin: ["play"], spendCoin: ["play"], transferCoin: ["play", "inventory"],
-  consumeItem: ["inventory"], spendCharge: ["inventory"], equip: ["inventory"], endAttunement: ["inventory"],
+  consumeItem: ["inventory"], spendCharge: ["inventory"], setCharges: ["inventory"], equip: ["inventory"], endAttunement: ["inventory"],
   attune: ["build", "inventory"],
 };
 
@@ -164,7 +164,7 @@ function applyArcaneRecovery(
 ): Failure | undefined {
   const tracker = pools.find(pool => pool.kind === "arcaneRecovery" && pool.classId === selection.classId);
   const hitDice = pools.find(pool => pool.kind === "hitDie" && pool.classId === selection.classId);
-  if (!tracker || !hitDice || (spent[tracker.id] ?? 0) >= tracker.capacity) {
+  if (!tracker || !hitDice || pcPoolSpent(spent, tracker.id) >= tracker.capacity) {
     return conflict("resource", "Arcane Recovery is unavailable.", "play");
   }
   const seen = new Set<PcPoolId>();
@@ -173,15 +173,15 @@ function applyArcaneRecovery(
   for (const { poolId, amount } of selection.slots) {
     if (!isPcInteger(amount, 1) || seen.has(poolId)) return invalid("rest.arcaneRecovery.slots", "Choose a positive amount for each distinct slot level.");
     const slot = pools.find(pool => pool.id === poolId && pool.kind === "slot" && (pool.slotLevel ?? 0) < 6);
-    if (!slot?.slotLevel || amount > (spent[poolId] ?? 0)) {
+    if (!slot?.slotLevel || amount > pcPoolSpent(spent, poolId)) {
       return conflict("resource", "Choose expended Spellcasting slots of levels 1–5.", "play");
     }
     budget -= amount * slot.slotLevel;
     if (budget < 0) return conflict("resource", "The selection exceeds the Arcane Recovery level budget.", "play");
     seen.add(poolId);
-    spend(spent, poolId, (spent[poolId] ?? 0) - amount);
+    spend(spent, poolId, pcPoolSpent(spent, poolId) - amount);
   }
-  spend(spent, tracker.id, (spent[tracker.id] ?? 0) + 1);
+  spend(spent, tracker.id, pcPoolSpent(spent, tracker.id) + 1);
 }
 
 function restBenefits(rest: PcRest): Extract<PcRest, { completed: true }> | undefined {
@@ -205,7 +205,7 @@ function planRest(sheet: PcSheet, rest: PcRest, asOf?: number): Plan {
       const pool = pools.find(entry => entry.id === poolId && entry.kind === "hitDie");
       if (pool?.die === undefined) return conflict("resource", "The Hit Die pool is unavailable.", "play");
       if (!isPcInteger(roll, 1, pool.die)) return invalid("rest.hitDice.roll", "The roll is outside this die's range.");
-      const count = spent[poolId] ?? 0;
+      const count = pcPoolSpent(spent, poolId);
       if (count >= pool.capacity || hp >= vitals.maxHp) {
         return conflict("resource", "No Hit Die or missing HP remains for this roll.", "play");
       }
@@ -226,7 +226,7 @@ function planRest(sheet: PcSheet, rest: PcRest, asOf?: number): Plan {
   for (const pool of pools) {
     const rules = pool.recovery.filter(rule => rule.on === benefits.kind);
     const choice = choices.get(pool.id);
-    const count = spent[pool.id] ?? 0;
+    const count = pcPoolSpent(spent, pool.id);
     const full = rules.some(rule => rule.kind === "all");
     const fixed = rules.find(rule => rule.kind === "fixed" && !rule.condition);
     let regain = full ? count : fixed?.kind === "fixed" ? Math.min(fixed.amount, count) : 0;
@@ -294,6 +294,14 @@ function setCopyState(
 
 type GearCommand = Extract<PcSheetCommand, { rowId: PcInventoryRowId }>;
 
+function itemAttunement(row: PcInventoryRow, rules?: PcItemRules): PcItemRules["attunement"] {
+  if (rules?.attunement?.identity) {
+    return { ...rules.attunement, identity: `catalog:${rules.attunement.identity}` };
+  }
+  const custom = row.copy?.customAttunement;
+  if (row.itemId === undefined && custom?.identity) return { identity: `custom:${custom.identity}` };
+}
+
 function planGear(sheet: PcSheet, command: GearCommand, options: PcCommandOptions): Plan {
   const items = sheet.inventory.items;
   const row = items.find(entry => entry.rowId === command.rowId);
@@ -323,13 +331,13 @@ function planGear(sheet: PcSheet, command: GearCommand, options: PcCommandOption
     case "attune": {
       if (command.completedRest !== true) return invalid("completedRest", "Confirm the qualifying rest.");
       if (current.attuned) return { change: {} };
-      const attunement = rules?.attunement;
+      const attunement = itemAttunement(row, rules);
       if (!attunement?.identity || (attunement.prerequisite && command.prerequisiteMet !== true)) {
         return conflict("eligibility", "The attunement requirements are unmet.", "inventory");
       }
       const { used, limit } = sheet.calculated.attunement;
       if (used >= limit || items.some(item =>
-        item.copy?.attuned && options.itemRules?.get(item.rowId)?.attunement?.identity === attunement.identity)) {
+        item.copy?.attuned && itemAttunement(item, options.itemRules?.get(item.rowId))?.identity === attunement.identity)) {
         return conflict("eligibility", "The attunement limit or duplicate-item rule prevents this attunement.", "inventory");
       }
       state.attuned = true;
@@ -341,6 +349,16 @@ function planGear(sheet: PcSheet, command: GearCommand, options: PcCommandOption
       if (rules?.attunement?.cursed) return conflict("eligibility", "The item prevents voluntary removal.", "inventory");
       delete state.attuned;
       break;
+    case "setCharges": {
+      const max = current.charges?.max ?? rules?.chargeCapacity;
+      if (!isPcInteger(max, 1, PC_LIMITS.charges)) {
+        return conflict("resource", "The copy has no charge capacity.", "inventory");
+      }
+      if (!isPcInteger(command.current, 0, max)) return invalid("current", "Current charges must fit the copy's capacity.");
+      if (command.current === (current.charges?.current ?? max)) return { change: {} };
+      state.charges = { max, current: command.current };
+      break;
+    }
     case "spendCharge": {
       if (!isPcInteger(command.amount, 1)) return invalid("amount", "Expected a positive bounded whole number.");
       const max = current.charges?.max ?? rules?.chargeCapacity;
@@ -400,6 +418,7 @@ function planCommand(sheet: PcSheet, command: PcSheetCommand, options: PcCommand
     case "transferCoin":
     case "consumeItem":
     case "spendCharge":
+    case "setCharges":
     case "equip":
     case "attune":
     case "endAttunement":

@@ -297,6 +297,8 @@ export interface PcInventoryRow extends DnD5eInventoryEntry {
 export interface PcItemCopyState {
   equipped?: true;
   attuned?: true;
+  /** Server-owned marker and shared item identity for copies of a custom item. */
+  customAttunement?: { identity: string };
   charges?: { current: number; max: number };
 }
 
@@ -398,6 +400,7 @@ export type PcSheetCommand =
   | (PcExpected<"inventory"> & (
     | { kind: "consumeItem"; rowId: PcInventoryRowId; amount: number }
     | { kind: "spendCharge"; rowId: PcInventoryRowId; amount: number }
+    | { kind: "setCharges"; rowId: PcInventoryRowId; current: number }
     | { kind: "equip"; rowId: PcInventoryRowId; equipped: boolean }
     | { kind: "endAttunement"; rowId: PcInventoryRowId; completedRest: true }
   ))

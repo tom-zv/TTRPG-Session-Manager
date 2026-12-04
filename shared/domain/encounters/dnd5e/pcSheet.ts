@@ -1,7 +1,7 @@
 import type {
   PcAbility, PcAttack, PcBuild, PcCalculatedModifier, PcCalculatedSheet, PcClass, PcCoin, PcCondition,
   PcFeatureGrant, PcFieldIssue, PcInventoryRow, PcModifierInput, PcPlayState,
-  PcPoolView, PcRank, PcRevisions, PcRulesClass, PcSheet, PcSheetContext, PcSkill, PcSpellSource, PcSpellView,
+  PcPoolId, PcPoolView, PcRank, PcRevisions, PcRulesClass, PcSheet, PcSheetContext, PcSkill, PcSpellSource, PcSpellView,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
 import { ABILITY_KEYS } from "./playerCharacter.js";
@@ -14,6 +14,13 @@ export const PC_LIMITS = {
   exhaustion: 6,
   attunement: 3,
   charges: 999,
+  rowId: 64,
+  localId: 128,
+  proficiency: 12,
+  combatBonus: 100,
+  label: 512,
+  text: 65_535,
+  entries: 500,
 } as const;
 export const PC_COIN_VALUES: Readonly<Record<PcCoin, number>> = { cp: 1, sp: 10, ep: 50, gp: 100, pp: 1000 };
 
@@ -102,6 +109,19 @@ export function initialPcPlayState(): PcPlayState {
 
 export function isPcInteger(value: unknown, min = 0, max: number = PC_LIMITS.amount): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= min && value <= max;
+}
+
+/** Generated pool keys and object prototype members are reserved. */
+export function isPcManualPoolId(id: string): boolean {
+  return !/^(hd|slot|pact|arcane-recovery):/.test(id) && !Object.hasOwn(Object.prototype, id);
+}
+
+export function isPcStructuredGrantId(id: string): boolean {
+  return !id.startsWith("legacy:");
+}
+
+export function pcPoolSpent(spent: PcPlayState["spent"], id: PcPoolId): number {
+  return Object.hasOwn(spent, id) ? spent[id] ?? 0 : 0;
 }
 
 function modifier(score: number): number {
@@ -338,7 +358,7 @@ export function calculatePcSheet(
     attacks: deriveAttacks(build.attacks, modifiers, proficiency, spells, cantripMultiplier),
     cantripMultiplier, spells, spellPreparation, effectiveCasterLevel,
     pools: pools.map(pool => {
-      const spent = Object.hasOwn(play.spent, pool.id) ? play.spent[pool.id] ?? 0 : 0;
+      const spent = pcPoolSpent(play.spent, pool.id);
       return { ...pool, spent, current: Math.max(0, pool.capacity - spent) };
     }),
     copperValue: (Object.keys(PC_COIN_VALUES) as PcCoin[])
@@ -413,8 +433,10 @@ export function validatePcBuild(build: PcBuild): PcFieldIssue[] {
   }
   const classes = checkIds("classes", build.classes);
   const grants = checkIds("features", build.features);
+  if (build.features.some(grant => !isPcStructuredGrantId(grant.id))) issue("features", "The legacy feature namespace is reserved.");
   const armor = checkIds("armor.options", build.armor.options);
   checkIds("attacks", build.attacks);
+  if (build.attacks.some(attack => !isPcStructuredGrantId(attack.id))) issue("attacks", "The legacy feature namespace is reserved.");
   checkIds("spellSources", build.spellSources);
   checkIds("spellSources.spells", build.spellSources.flatMap(source => source.spells));
   checkIds("pools", build.pools);
@@ -424,13 +446,20 @@ export function validatePcBuild(build: PcBuild): PcFieldIssue[] {
     || build.classes.reduce((sum, entry) => sum + entry.level, 0) > PC_LIMITS.level) {
     issue("classes", "Class levels must be positive and sum to at most 20.");
   }
-  if (build.attunementLimit !== undefined && !isPcInteger(build.attunementLimit)) issue("attunementLimit", "Invalid attunement limit.");
+  if (build.attunementLimit !== undefined && !isPcInteger(build.attunementLimit, 0, PC_LIMITS.combatBonus)) issue("attunementLimit", "Invalid attunement limit.");
+  if (build.proficiencyOverride !== undefined && !isPcInteger(build.proficiencyOverride, 0, PC_LIMITS.proficiency)) {
+    issue("proficiencyOverride", "Invalid proficiency bonus.");
+  }
+  if (build.armor.manual !== undefined && !isPcInteger(build.armor.manual, 0, PC_LIMITS.combatBonus)) {
+    issue("armor.manual", "Invalid manual armor class.");
+  }
 
   for (const entry of build.classes) {
+    if (![6, 8, 10, 12].includes(entry.hitDie)) issue("classes.hitDie", "Expected a d6, d8, d10 or d12.");
     if (entry.preparedByLevel?.some(limit => !isPcInteger(limit))) issue("classes.preparedByLevel", "Invalid preparation table.");
   }
   for (const pool of build.pools) {
-    if (!isPcInteger(pool.capacity) || /^(hd|slot|pact|arcane-recovery):/.test(pool.id) || pool.id === "__proto__") issue("pools", "Invalid manual pool ID or capacity.");
+    if (!isPcInteger(pool.capacity) || !isPcManualPoolId(pool.id)) issue("pools", "Invalid manual pool ID or capacity.");
     if (pool.recovery.some(rule => (rule.kind === "fixed" || rule.kind === "choice") && !isPcInteger(rule.amount, 1))) {
       issue("pools.recovery", "Recovery amounts must be positive bounded integers.");
     }
@@ -444,6 +473,7 @@ export function validatePcBuild(build: PcBuild): PcFieldIssue[] {
     if (source.grantId !== undefined && !grants.has(source.grantId)) issue("spellSources.grantId", "Unknown feature.");
     if (source.preparedLimit !== undefined && !isPcInteger(source.preparedLimit)) issue("spellSources.preparedLimit", "Invalid preparation limit.");
     for (const spell of source.spells) {
+      if (!isPcStructuredGrantId(spell.id)) issue("spellSources.spells", "The legacy feature namespace is reserved.");
       if (!isPcInteger(spell.level, 0, 9)) issue("spellSources.spells.level", "Spell level must be between 0 and 9.");
       if (spell.freeUsePoolId !== undefined && !poolIds.has(spell.freeUsePoolId)) {
         issue("spellSources.spells.freeUsePoolId", "A spell refers to an unavailable pool.");

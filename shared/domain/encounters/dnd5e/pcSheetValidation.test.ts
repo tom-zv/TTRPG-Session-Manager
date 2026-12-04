@@ -1,0 +1,72 @@
+import { describe, expect, test } from "vitest";
+import type { DnD5eEntityDetails } from "./entity.js";
+import { initialPcBuild, PC_LIMITS } from "./pcSheet.js";
+import { validatePcBuildSave, validatePcSheetCommand } from "./pcSheetValidation.js";
+
+const entity: DnD5eEntityDetails = {
+  templateId: 7, name: "Aster", createdAt: "", role: "pc", size: "medium", alignment: "", hp: 20, ac: 13,
+  abilityScores: { str: 8, dex: 14, con: 12, int: 18, wis: 12, cha: 12 },
+  speeds: { walk: 30 }, source: "homebrew", imported: false, locallyEdited: false,
+};
+const wizard = { id: "wizard", origin: { name: "Wizard", catalogId: 12 }, level: 1, hitDie: 6, spellcasting: "full" };
+const build = { ...initialPcBuild(entity), classes: [wizard] };
+const save = { expectedRevision: 0, build };
+const expected = { build: 0, play: 0, inventory: 0 };
+
+describe("PC sheet write decoding", () => {
+  test("accepts a structured build and validates the editable legacy fields using the entity write contract", () => {
+    const body = { ...save, entity: { name: " Aster ", hp: 0, skills: { " Sleight Of Hand ": "+0" } } };
+    expect(validatePcBuildSave(body)).toEqual({
+      ok: true, value: { ...save, entity: { name: "Aster", hp: 0, skills: { "sleight of hand": "+0" } } },
+    });
+    expect(validatePcBuildSave({ ...save, entity: { role: "npc" } }))
+      .toMatchObject({ ok: false, issues: [{ path: "entity.role" }] });
+  });
+
+  test.each([
+    ["expectedRevision", { ...save, expectedRevision: undefined }],
+    ["build.classes.0.hitDie", { ...save, build: { ...build, classes: [{ ...wizard, hitDie: 7 }] } }],
+    ["build.classes.0.id", { ...save, build: { ...build, classes: [{ ...wizard, id: 17 }] } }],
+    ["build.proficiencyOverride", { ...save, build: { ...build, proficiencyOverride: -500 } }],
+    ["build.armor.manual", { ...save, build: { ...build, armor: { options: [], manual: -1_000_000_000 } } }],
+    ["build.story.notes", { ...save, build: { ...build, story: { notes: "x".repeat(PC_LIMITS.text + 1) } } }],
+    ["build.training.tools", { ...save, build: {
+      ...build, training: { ...build.training, tools: Array<string>(PC_LIMITS.entries + 1).fill("Thieves' Tools") },
+    } }],
+    ["build.skills.arcana.rank", { ...save, build: { ...build, skills: { arcana: { rank: "double" } } } }],
+    ["build.pools.0.recovery.0.on", { ...save, build: {
+      ...build, pools: [{ id: "ward", label: "Ward", source: { name: "Ward" }, capacity: 1, recovery: [{ kind: "all", on: "dawn" }] }],
+    } }],
+  ] as const)("reports malformed build data at %s", (path, body) => {
+    expect(validatePcBuildSave(body)).toMatchObject({ ok: false, issues: [{ path }] });
+  });
+
+  test.each([
+    { kind: "rest", expected, rest: { kind: "long", completed: false, completedShortRest: {
+      hitDice: [{ poolId: "hd:wizard", roll: 6 }], recoveries: [{ poolId: "ward", amount: 1, conditionMet: true }],
+    } } },
+    { kind: "cast", expected, sourceId: "book", spellId: "spell", payment: { kind: "slot", poolId: "slot:2" } },
+    { kind: "setCharges", expected: { inventory: 5 }, rowId: "r-copy", current: 0 },
+  ])("accepts a complete $kind command with its revisions", body => {
+    expect(validatePcSheetCommand(body)).toEqual({ ok: true, value: body });
+  });
+
+  test.each([
+    ["kind", { kind: "constructor", expected }],
+    ["expected", { kind: "setHp", hp: 1 }],
+    ["expected.build", { kind: "setHp", hp: 1, expected: { play: 0 } }],
+    ["expected.inventory", { kind: "setCharges", rowId: "r-copy", current: 1, expected: { inventory: "1" } }],
+    ["rest.kind", { kind: "rest", expected, rest: { kind: "nap", completed: true } }],
+    ["rest.hitDice.0.roll", { kind: "rest", expected, rest: {
+      kind: "short", completed: true, hitDice: [{ poolId: "hd:wizard", roll: 13 }],
+    } }],
+    ["conditions.0.id", { kind: "setConditions", expected, conditions: [{ id: 7, name: "Mage Armor" }] }],
+    ["conditions.0.expiresOn", { kind: "setConditions", expected, conditions: [{ id: "x", name: "Mage Armor", expiresOn: "nap" }] }],
+    ["payment.kind", { kind: "cast", expected, sourceId: "book", spellId: "spell", payment: { kind: "barter" } }],
+    ["poolId", { kind: "spendPool", expected, poolId: "slot:10", amount: 1 }],
+    ["rowId", { kind: "setCharges", expected, rowId: 7, current: 0 }],
+    ["coin", { kind: "transferCoin", expected, rowId: "r-coin", coin: "silver", amount: 1 }],
+  ] as const)("reports malformed commands at %s", (path, body) => {
+    expect(validatePcSheetCommand(body)).toMatchObject({ ok: false, issues: [{ path }] });
+  });
+});

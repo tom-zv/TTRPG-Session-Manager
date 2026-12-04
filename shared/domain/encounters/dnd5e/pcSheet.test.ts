@@ -123,6 +123,34 @@ describe("PC sheet projection", () => {
     expect(restored.calculated.pools[0].current).toBe(1);
   });
 
+  test("a structured feature cannot reuse a legacy feature ID or a pool use a prototype key", () => {
+    const legacy = project(undefined, { ...entity, traits: [{ name: "Rune", description: "A legacy feature" }] });
+    const grant = legacy.legacyFeatures[0];
+    const build: PcBuild = {
+      ...legacy.build, features: [grant], pools: [
+        { id: "constructor" as PcManualPoolId, label: "Ward", capacity: 1, source: grant.source, recovery: [] },
+      ],
+    };
+    expect(validatePcBuild(build)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ field: "features" }), expect.objectContaining({ field: "pools" }),
+    ]));
+  });
+
+  test("a class-level reduction drops ineligible preparations and keeps eligible spells", () => {
+    const wizard = pcClass("Wizard", 1, "full");
+    const shield = "shield" as PcSpellGrantId;
+    const mistyStep = "misty-step" as PcSpellGrantId;
+    const build: PcBuild = {
+      ...initialPcBuild(entity), classes: [wizard],
+      spellSources: [{ id: "book" as PcSpellSourceId, origin: wizard.origin, classId: wizard.id, spells: [
+        { id: shield, name: "Shield", level: 1, availability: "preparable" },
+        { id: mistyStep, name: "Misty Step", level: 2, availability: "preparable" },
+      ] }],
+    };
+    const play = { ...initialPcPlayState(), preparedSpellIds: [shield, mistyStep] };
+    expect(reconcilePcPlayState(build, play).preparedSpellIds).toEqual([shield]);
+  });
+
   test("derives scaled attack dice and chosen armor while exposing the alternatives", () => {
     const armorId = "leather" as PcArmorId;
     const sheet = project({
