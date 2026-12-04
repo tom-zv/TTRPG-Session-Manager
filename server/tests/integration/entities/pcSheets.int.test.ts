@@ -154,6 +154,18 @@ describe('the build owns the stat-block fields it shares with the entity', () =>
     expect(sheet.build.armor.manual).toBe(17);
     expect(sheet.calculated.ac.total).toBe(17);
     expect((await legacy()).languages).toEqual(['Common', 'Elvish']);
+
+    const derived = (await saveBuild(gm.token, {
+      expectedRevision: 3, build: { ...sheet.build, skills: { ...sheet.build.skills, arcana: { rank: 'expertise', totalOverride: null } } },
+    }).expect(200)).body as PcSheet;
+    expect(derived.calculated.skills.arcana.total).toBe(7);
+    // A client that leaves overrides out keeps the stored choices: the written-through +7 is not pinned.
+    const raised = (await saveBuild(gm.token, {
+      expectedRevision: 4, build: { ...derived.build, skills: { arcana: { rank: 'expertise' } } },
+      entity: { abilityScores: { ...derived.entity.abilityScores, int: 18 } },
+    }).expect(200)).body as PcSheet;
+    expect(raised.calculated.skills.arcana.total).toBe(8);
+    expect(raised.calculated.skills.stealth.total).toBe(7);
   });
 });
 

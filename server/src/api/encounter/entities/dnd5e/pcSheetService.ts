@@ -388,7 +388,7 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
     const resolved = await new BuildResolver(connection, campaignId).build(save.build, locked.row.build);
     const patch = save.entity ?? {};
     const entity: DnD5eEntityDetails = { ...dnd5eEntityDbToDomain(locked.entity), ...patch };
-    const build = normalizePcBuildOverrides(resolved, entity);
+    const build = normalizePcBuildOverrides(resolved, entity, locked.row.build);
     const issues = validatePcBuild(build);
     if (issues.length > 0) {
       throw new ValidationError("Invalid character build.", issues.map((issue): WriteIssue => ({ path: `build.${issue.field}`, message: issue.message })));

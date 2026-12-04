@@ -199,28 +199,32 @@ function standardTotals(legacy: Record<string, string> | null | undefined, keys:
 }
 
 function explicitTotals<K extends string>(
-  inputs: Partial<Record<K, PcModifierInput>>, keys: readonly K[], legacy: Map<string, string>,
+  inputs: Partial<Record<K, PcModifierInput>>, keys: readonly K[], fallback: (key: K) => PcModifierInput["totalOverride"],
 ): Partial<Record<K, PcModifierInput>> {
   return Object.fromEntries(keys.map(key => {
     const input = inputs[key] ?? {};
-    return [key, input.totalOverride !== undefined ? input : { ...input, totalOverride: legacy.get(key) ?? null }];
+    return [key, input.totalOverride !== undefined ? input : { ...input, totalOverride: fallback(key) ?? null }];
   })) as Partial<Record<K, PcModifierInput>>;
 }
 
 /**
- * A legacy total the build has not addressed stays a manual override until a human derives it, so
- * every standard skill/save and passive Perception gets an explicit override or null (derive).
+ * Every standard skill/save and passive Perception gets an explicit override or null (derive). A
+ * total the request leaves out keeps the stored build's choice; before the first build, a legacy
+ * stat-block total stays a manual override until a human derives it. (After write-through the stat
+ * block holds derived values, which must never be taken for overrides.)
  */
 export function normalizePcBuildOverrides(
-  build: PcBuild, entity: Pick<DnD5eEntityDetails, "skills" | "saves" | "passivePerception">,
+  build: PcBuild, entity: Pick<DnD5eEntityDetails, "skills" | "saves" | "passivePerception">, stored: PcBuild | null,
 ): PcBuild {
+  const legacySkills = standardTotals(entity.skills, SKILLS);
+  const legacySaves = standardTotals(entity.saves, ABILITY_KEYS);
   return {
     ...build,
-    skills: explicitTotals(build.skills, SKILLS, standardTotals(entity.skills, SKILLS)),
-    saves: explicitTotals(build.saves, ABILITY_KEYS, standardTotals(entity.saves, ABILITY_KEYS)),
+    skills: explicitTotals(build.skills, SKILLS, key => stored ? stored.skills[key]?.totalOverride : legacySkills.get(key)),
+    saves: explicitTotals(build.saves, ABILITY_KEYS, key => stored ? stored.saves[key]?.totalOverride : legacySaves.get(key)),
     passivePerceptionOverride: build.passivePerceptionOverride !== undefined
       ? build.passivePerceptionOverride
-      : entity.passivePerception ?? null,
+      : (stored ? stored.passivePerceptionOverride : entity.passivePerception) ?? null,
   };
 }
 
@@ -299,7 +303,7 @@ export async function syncPcBuildWithTemplateWrite(
     saves: data.saves === undefined ? before.saves : data.saves ?? undefined,
     passivePerception: data.passive_perception === undefined ? before.passivePerception : data.passive_perception ?? undefined,
   };
-  const normalized = normalizePcBuildOverrides(build, next);
+  const normalized = normalizePcBuildOverrides(build, next, row.build);
   const issues = validatePcBuild(normalized);
   if (issues.length > 0) {
     throw new ValidationError("Invalid entity data.", issues.map(issue => ({ path: issue.field, message: issue.message })));
