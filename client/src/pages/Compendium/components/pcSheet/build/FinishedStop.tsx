@@ -368,6 +368,7 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
   const hinted = new Set(decisions.flatMap(decision => (decision.kind === "line" || decision.kind === "manual") && decision.choice
     && entry && decision.item.classId === entry.id && decision.item.optionId === entry.origin.catalogId ? [decision.choice.key] : []));
   if (entry && classLevel !== undefined) {
+    const canMove = record && record.level > 1 && previous.classes.length > 1;
     const typedAnswers = classLevel === 1 ? typedAnswersOf(entry.origin).filter(answer => !hinted.has(answer.key)) : [];
     const last = record && record.level === status.total;
     rows.push({
@@ -377,9 +378,9 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
       answer: `${entry.origin.name} ${classLevel}`,
       note: last && bound ? "Undo this level after the encounter. The encounter controls hit points."
         : record?.level === 1 ? "The starting class cannot move to another class." : undefined,
-      actions: record && changes && (last || (record.level > 1 && previous.classes.length > 1)) && (
+      actions: record && changes && (last || canMove) && (
         <>
-          {record.level > 1 && previous.classes.length > 1 && (
+          {canMove && (
             <Button size="sm" onClick={() => change({ kind: "class", level: record.level })}>Change class…</Button>
           )}
           {last && (

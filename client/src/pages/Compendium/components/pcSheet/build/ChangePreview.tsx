@@ -12,7 +12,11 @@ import { BuildLayoutContext, type ChangeHost, StopShell, type DecisionFocus, typ
 import { droppedNames, useChangePlan } from "./useChangePlan.js";
 import styles from "./ChangePreview.module.css";
 
-export type ChangeTarget = Extract<PcChange, { kind: "removeLevels" }> | { kind: "class"; level: number } | { kind: "subclass"; classId: PcClassId } | { kind: "background" | "species" };
+export type ChangeTarget =
+  | Extract<PcChange, { kind: "removeLevels" }>
+  | { kind: "class"; level: number }
+  | { kind: "subclass"; classId: PcClassId }
+  | { kind: "background" | "species" };
 
 type Props = {
   host: ChangeHost;

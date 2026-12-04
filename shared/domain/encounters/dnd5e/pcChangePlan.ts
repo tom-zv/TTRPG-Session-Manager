@@ -202,13 +202,19 @@ function lowerClass(draft: Draft, classId: PcClassId, count: number) {
   const option = entry.origin.catalogId !== undefined ? draft.options.get(entry.origin.catalogId) : undefined;
   const subclass = entry.subclass?.catalogId !== undefined ? draft.options.get(entry.subclass.catalogId) : undefined;
   const removed = draft.input.build.levels?.filter(record => record.classId === classId).slice(level) ?? [];
+  const progression = [option, subclass].flatMap(owner => owner?.references ?? []).filter(ref => ref.relation === "progression");
   for (const feature of draft.input.build.features) {
     const ref = feature.from?.ref;
     const linked = ref === `class:${classId}` || ref === `subclass:${classId}`;
     if (feature.classId !== classId && !linked) continue;
     const owner = ref === `subclass:${classId}` ? subclass : option;
-    const rule = linked ? owner?.choices.find(choice => choice.key === feature.from?.choice)?.level : undefined;
-    if (level <= 0 || (rule ?? feature.level ?? 0) > level || removed.some(record => record.level === feature.acquiredAtLevel)) {
+    // Moving an earlier record can leave a still-earned grant or pick stamped on the last level.
+    // Use that record only when neither a progression grant nor an owning choice identifies the feature.
+    const grants = feature.from ? [] : progression.filter(grant => grant.option.id === feature.source.catalogId);
+    const grant = grants.find(candidate => candidate.level === feature.level) ?? grants[0];
+    const rule = linked ? owner?.choices.find(choice => choice.key === feature.from?.choice) : grant;
+    const lostRecord = !rule && removed.some(record => record.level === feature.acquiredAtLevel);
+    if (level <= 0 || (rule?.level ?? feature.level ?? 0) > level || lostRecord) {
       dropOrHold(draft, feature);
     }
   }
@@ -343,20 +349,16 @@ function dropOrigin(draft: Draft, origin: PcOrigin, ref: PcOriginRef, scope?: Sc
 }
 
 /**
- * Takes the copies an answer granted. For a class's answer, those linked to the class first, then the
- * latest. Another answer grants its copies with no level and no picks, so a copy the player took at a
- * level never goes in its place; the copy without picks goes first, then the latest.
+ * A class grants only class-linked copies. Another answer grants copies with no level
+ * and no picks, so a copy taken at a level never goes in its place.
  */
 function dropCopies(draft: Draft, copies: ReadonlyMap<number, number>, scope: Scope, depth: number) {
-  const rank = ({ feature, index }: { feature: PcFeature; index: number }) => scope !== undefined
-    ? [Number(feature.classId === scope), index]
-    : [Number(feature.choices.length === 0), index];
+  const rank = ({ feature, index }: { feature: PcFeature; index: number }) =>
+    [Number(scope === undefined && feature.choices.length === 0), index];
   for (const [id, count] of copies) {
     const candidates = draft.input.build.features
       .map((feature, index) => ({ feature, index }))
-      // A class-linked copy already handled by lowerClass still satisfies this grant.
-      // Skipping it here would take a second, unrelated copy in its place.
-      .filter(({ feature }) => !feature.from && feature.source.catalogId === id && inScope(feature, scope)
+      .filter(({ feature }) => !feature.from && feature.source.catalogId === id && feature.classId === scope
         && (scope !== undefined || feature.acquiredAtLevel === undefined))
       .sort((a, b) => {
         const [first, second] = [rank(a), rank(b)];
@@ -427,7 +429,7 @@ function dropOrHold(draft: Draft, feature: PcFeature, depth = 0) {
   if (!option) return;
   draft.goneDetails.push(option);
   if (feature.classId !== undefined) dropSuggestedSpells(draft, feature.classId, option);
-  if (depth < DEPTH) dropCopies(draft, grantedCopies(draft, option, feature.classId), feature.classId, depth + 1);
+  if (depth < DEPTH) dropCopies(draft, grantedCopies(draft, option, feature.classId), undefined, depth + 1);
 }
 
 /**
@@ -476,12 +478,14 @@ function trainingGrants(build: PcBuild, draft: Draft, removed: boolean) {
   others?.tools.forEach(tool => add("tools", tool));
   let incomplete = false;
   // Read the same fixed grants and stored picks as acquisition. An offered but unanswered choice gives nothing.
-  const read = (origin: PcOrigin, classId?: PcClassId, feature?: PcFeature) => {
+  const read = (origin: PcOrigin, classId?: PcClassId, feature?: PcFeature, aboveLevel?: number) => {
     origin.custom?.skills?.forEach(skill => skills.add(skill));
     origin.custom?.tools?.forEach(tool => add("tools", tool));
     const selections = feature?.choices ?? origin.choices ?? [];
+    const option = origin.catalogId === undefined ? undefined : draft.options.get(origin.catalogId);
     for (const answer of selections) {
       if (answer.rank !== "expertise") continue;
+      if (aboveLevel !== undefined && (option?.choices.find(choice => choice.key === answer.key)?.level ?? 0) <= aboveLevel) continue;
       for (const pick of answer.selections) {
         const skill = (Object.keys(PC_SKILL_ABILITIES) as PcSkill[]).find(key => same(key, pick.key));
         if (skill) expertise.add(skill);
@@ -492,13 +496,13 @@ function trainingGrants(build: PcBuild, draft: Draft, removed: boolean) {
       if (origin.choices !== undefined) incomplete = true;
       return;
     }
-    const option = draft.options.get(origin.catalogId);
     if (!option) {
       incomplete = true;
       return;
     }
     const plan = resolveAcquirePlan(option, { build, characterLevel: pcTotalLevel(build), classId, featureId: feature?.id, selections });
-    for (const { apply, key } of plan.lines) {
+    for (const { apply, key, level } of plan.lines) {
+      if (aboveLevel !== undefined && (level ?? 0) <= aboveLevel) continue;
       if (others && option.kind !== "background" && !key.includes(":choice.") &&
         (apply?.kind === "skill" || (apply?.kind === "training" && apply.list === "tools"))) continue;
       if (apply?.kind === "skill" && !apply.rank) skills.add(apply.skill);
@@ -506,9 +510,12 @@ function trainingGrants(build: PcBuild, draft: Draft, removed: boolean) {
     }
   };
   for (const entry of build.classes) {
-    const lowered = removed && draft.classes.some(next => next.id === entry.id && next.level < entry.level);
-    if (lowered || draft.goneOrigins.has(entry.origin) === removed) read(entry.origin, entry.id);
-    if (entry.subclass && (lowered || draft.goneOrigins.has(entry.subclass) === removed)) read(entry.subclass, entry.id);
+    const lowered = removed ? draft.classes.find(next => next.id === entry.id && next.level < entry.level) : undefined;
+    for (const origin of [entry.origin, entry.subclass]) {
+      if (!origin) continue;
+      if (draft.goneOrigins.has(origin) === removed) read(origin, entry.id);
+      else if (lowered) read(origin, entry.id, undefined, lowered.level);
+    }
   }
   for (const origin of [build.species, build.background]) {
     if (origin && draft.goneOrigins.has(origin) === removed) read(origin);

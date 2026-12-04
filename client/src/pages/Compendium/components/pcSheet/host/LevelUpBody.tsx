@@ -1,4 +1,3 @@
-import { ClassRulesFields } from "./ClassRulesFields.js";
 import { useContext, useEffect, useId, useState, type ReactNode } from "react";
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcAbility, PcBuild, PcBuildOrigin, PcBuildSave, PcClass, PcClassId, PcFeature, PcFeatureId, PcLevelRecord, PcCustomNote } from "shared/DTO/pcSheets/types.js";
@@ -24,7 +23,7 @@ import { PcOptionPicker } from "../features/PcOptionPicker.js";
 import { useAcquirePreview } from "../features/useAcquirePreview.js";
 import { useCommand } from "../useCommand.js";
 import { asiFeatId, asiFeatOf, choiceNoted, heldItems, isOriginFeature, originChoiceAnswered, withHeldAnswers } from "../build/buildStatus.js";
-import { liveNotes, outsideFeatureId, withNotes } from "../build/marks.js";
+import { isCustomOrigin, liveNotes, outsideFeatureId, withNotes } from "../build/marks.js";
 import { BuildLayoutContext, StopShell, useDecisionFocus, useStopEffects, type StopDecision } from "../build/BuildShell.js";
 import { choiceDecisions, describeAnswer } from "../build/choiceDecisions.js";
 import { StartingClassContext } from "../build/LooseEnds.js";
@@ -36,6 +35,7 @@ import {
 import {
   packageSpellsTaken, RefusedLines, summaryGist, tickRow, twinRows, typedTwins, useStandardPreview, withoutReplacedTwins, withPackageChoices,
 } from "../build/stopLines.js";
+import { ClassRulesFields } from "./ClassRulesFields.js";
 import styles from "./LevelUp.module.css";
 
 /** Every decision of one level-up, in one object, so a host can keep it across a conflict or a step change. */
@@ -619,8 +619,8 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
             ))}
           </ul>
         )}
-        {nextEntry && nextEntry.origin.book === undefined && (
-          <ClassRulesFields className={nextEntry.origin.name} rules={nextEntry.rules}
+        {nextEntry && isCustomOrigin(nextEntry.origin) && (
+          <ClassRulesFields className={nextEntry.origin.name} rules={nextEntry.rules} disabled={command.locked}
             onChange={rules => set({ classRules: { ...state.classRules, [nextEntry.id]: rules } })} />
         )}
         <GivenFeatureInput onAdd={name => set({ given: [...(state.given ?? []), name] })} />

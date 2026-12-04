@@ -81,6 +81,35 @@ async function setup() {
 }
 
 describe('acquiring catalog options with a build save', () => {
+  test('undo after moving an earlier level saves the Fighter 2 grant and removes only the Fighter 3 grant', async () => {
+    const { save, read, create, detail, owner } = await setup();
+    const surge = await create({ kind: 'classFeature', name: 'Action Surge', description: 'Surge.', level: 2 });
+    const critical = await create({ kind: 'classFeature', name: 'Improved Critical', description: 'Critical.', level: 3 });
+    const fighter = await detail((await create({ kind: 'class', name: 'Fighter', description: 'Fights.', references: [
+      { relation: 'progression', optionId: surge.id, level: 2 }, { relation: 'progression', optionId: critical.id, level: 3 },
+    ] })).id);
+    const catalog = new Map([fighter, surge, critical].map(option => [option.id, option]));
+    const wizard = 'wizard' as PcClassId;
+    const build: PcBuild = { ...(await read()).build, startingClassId: ID, classes: [
+      { id: ID, origin: pcBuildOrigin(fighter), hitDie: 10, level: 2 },
+      { id: wizard, origin: { name: 'Wizard', choices: [] }, hitDie: 6, level: 1 },
+    ], levels: [ID, wizard, ID].map((classId, i) => ({ level: i + 1, classId, spells: [] })) };
+    const acquire = (id: number) => [{ optionId: fighter.id, classId: ID, keys: [`${fighter.id}:feature:${id}`] }];
+    await save({ expectedRevision: 0, build, acquire: acquire(surge.id) }).expect(200);
+    const start = await read();
+    const move = resolveChangePlan(start, { kind: 'class', level: 2, toClassId: ID }, catalog);
+    await save({ expectedRevision: start.revisions.build, build: move.build, entity: move.entity, acquire: acquire(critical.id) }, owner.token).expect(200);
+    const moved = await read();
+    expect(moved.build.features).toMatchObject([{ name: 'Action Surge', acquiredAtLevel: 3 }, { name: 'Improved Critical', acquiredAtLevel: 2 }]);
+
+    const undo = resolveChangePlan(moved, { kind: 'removeLevels', fromLevel: 3 }, catalog);
+    expect(undo.removes.filter(row => row.what === 'feature').map(row => row.label)).toEqual(['Improved Critical']);
+    await save({ expectedRevision: moved.revisions.build, build: undo.build, entity: undo.entity }, owner.token).expect(200);
+    const saved = await read();
+    expect(saved.build.classes).toMatchObject([{ id: ID, level: 2 }]);
+    expect(saved.build.features).toEqual(start.build.features);
+  });
+
   test('moving level 3 of 4 stamps the new feature at 3, undo keeps it at 3 and drops only answers above the lowered level', async () => {
     const { save, read, create, detail } = await setup();
     const gift = await create({ kind: 'classFeature', name: 'Verse', description: 'A verse.', level: 3 });

@@ -966,12 +966,36 @@ test.each([
   const { build } = runeguardTamsin;
   const features = build.features.map(row => row.source.catalogId === ward.id
     ? { ...row, classId: RUNE_IDS.classId, level: undefined, acquiredAtLevel } : row);
-  const sheet = own(reprojectSheet(runeguardTamsin, { build: { ...build, features } }));
-  renderBuild({ sheet }, [owner, runeSight, ward, runicSurge]);
+  const other = { ...owner, id: 215, name: "Keeper", metadata: {}, references: [{ relation: "progression" as const, level: 1, option: ward }] };
+  const otherId = NERIS_IDS.wizard;
+  const sheet = own(reprojectSheet(runeguardTamsin, { build: {
+    ...build, features,
+    classes: [...build.classes, { id: otherId, origin: { catalogId: other.id, name: other.name, choices: [] }, level: 1, hitDie: 8 }],
+    levels: [...build.levels!, { level: 4, classId: otherId, hp: { method: "average", value: 5 }, spells: [] }],
+  } }));
+  renderBuild({ sheet }, [other, owner, runeSight, ward, runicSurge]);
   await user.click(screen.getByRole("button", { name: "Build" }));
   const track = within(await screen.findByRole("navigation", { name: "Build track" }));
   const level = rule > 3 ? 3 : rule;
   expect(track.getByRole("button", { name: `Level ${level}` })).toHaveAccessibleDescription(/1 open/);
+  expect(track.getByRole("button", { name: "Level 4" })).toHaveAccessibleDescription(/1 open/);
+  const drawn = track.getAllByText(/^\d+ open$/).reduce((sum, node) => sum + parseInt(node.textContent), 0);
+  expect(drawn).toBe(2);
+  expect(screen.getByText(`${drawn} open`)).toBeVisible();
+  expect(screen.getByRole("button", { name: /Choose rune/ })).toBeVisible();
+});
+
+test("a feature without a surviving placement or class has its open choice counted and drawn at Origin", async () => {
+  const user = userEvent.setup();
+  const ward = { ...runeWard, choices: [{ key: "rune", kind: "manual" as const, label: "Choose rune", text: "Name" }] };
+  const { build } = runeguardTamsin;
+  const features = build.features.map(row => row.source.catalogId === ward.id
+    ? { ...row, classId: undefined, level: undefined, acquiredAtLevel: 8 } : row);
+  const sheet = own(reprojectSheet(runeguardTamsin, { build: { ...build, features } }));
+  renderBuild({ sheet }, [runeguard, runeSight, ward, runicSurge]);
+  await user.click(screen.getByRole("button", { name: "Build" }));
+  const track = within(await screen.findByRole("navigation", { name: "Build track" }));
+  expect(track.getByRole("button", { name: "Origin" })).toHaveAccessibleDescription(/1 open/);
   expect(track.getAllByText(/^\d+ open$/)).toHaveLength(1);
   expect(screen.getAllByText("1 open").some(label => !label.closest("nav"))).toBe(true);
   expect(screen.getByRole("button", { name: /Choose rune/ })).toBeVisible();

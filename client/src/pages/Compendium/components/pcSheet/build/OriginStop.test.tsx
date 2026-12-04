@@ -160,6 +160,30 @@ describe("Confirm Origin is one build save", () => {
   });
 });
 
+test.each([false, true])("failed species details block score editing only with an increase (increase: %s)", async raised => {
+  const user = userEvent.setup();
+  const base = fresh();
+  const applied = raised ? ["speed.walk.30", "fixed.dex"] : ["speed.walk.30"];
+  const sheet = reprojectSheet(base, { build: {
+    ...base.build, species: { name: "Gnomeling", catalogId: GNOMELING, choices: [], applied },
+  } });
+  const { stop, recorder } = renderOrigin({ sheet }, adapter => ({
+    ...adapter, useDetails: () => ({ options: new Map(), failed: new Set([GNOMELING]), loading: false, refresh: () => {} }),
+  }));
+  await focusOn(user, stop, "Ability scores");
+  const con = decision(stop, "Ability scores").getByRole("spinbutton", { name: "Constitution base" });
+  if (raised) {
+    expect(con).toBeDisabled();
+    expect(stop.getByText(/increases this character already has cannot be read/)).toBeVisible();
+    return;
+  }
+  await user.clear(con);
+  await user.type(con, "14");
+  await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+  await waitFor(() => expect(recorder.saves).toHaveLength(1));
+  expect(recorder.saves[0].entity?.abilityScores).toEqual({ ...sheet.entity.abilityScores, con: 14 });
+});
+
 describe("hit points follow Constitution", () => {
   test("raising Constitution's modifier on a level-3 character raises its maximum by 3", async () => {
     const user = userEvent.setup();

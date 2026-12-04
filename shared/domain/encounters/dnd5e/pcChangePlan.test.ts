@@ -7,7 +7,7 @@ import type {
   PcPoolId, PcSpellId, PcSpellSource, PcSpellSourceId,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
-import { applyAcquireLines, pcBuildOrigin, pcCatalogOrigin, resolveAcquirePlan, type PcAcquireContext } from "./pcAcquire.js";
+import { applyAcquireLines, pcBuildOrigin, pcCatalogOrigin, pcWithOriginAnswers, resolveAcquirePlan, type PcAcquireContext } from "./pcAcquire.js";
 import { resolveChangePlan } from "./pcChangePlan.js";
 import { pcTotalLevel } from "./pcLevels.js";
 import { initialPcBuild, initialPcPlayState, validatePcBuild } from "./pcSheet.js";
@@ -608,6 +608,72 @@ describe("removing levels", () => {
     return { ...state, build: { ...state.build, levels: classRecords(...state.build.classes).map(row => levels.find(record => record.level === row.level) ?? row) } };
   }
 
+  test("moving Wizard 1 to Fighter before Fighter 2 then undoing Fighter 3 keeps the level-two class and subclass grants", () => {
+    const surge = feature(711, "Action Surge", 2);
+    const guard = feature(712, "Champion's Guard", 2, "subclassFeature");
+    const critical = feature(713, "Improved Critical", 3, "subclassFeature");
+    const fighter = option(714, "class", "Fighter", { metadata: { subclassEntryLevel: 2 }, references: [gains(2, surge)] });
+    const champion = option(715, "subclass", "Champion", { parent: identity(fighter), references: [gains(2, guard), gains(3, critical)] });
+    const wizard = option(716, "class", "Wizard");
+    const options = new Map([fighter, champion, wizard, surge, guard, critical].map(detail => [detail.id, detail]));
+    const classId = "fighter" as PcClassId;
+    const other = "wizard" as PcClassId;
+    const build = withClasses([
+      { id: classId, origin: pcBuildOrigin(fighter), subclass: pcBuildOrigin(champion), level: 2, hitDie: 10 },
+      { id: other, origin: pcBuildOrigin(wizard), level: 1, hitDie: 6 },
+    ], { levels: [classId, other, classId].map((id, i) => ({ level: i + 1, classId: id, spells: [] })) });
+    const start = acquire(fighter, { build, entity: ENTITY, play: initialPcPlayState() }, { classId }, options);
+    const before = acquire(champion, start, { classId }, options);
+    const move = plan(before, { kind: "class", level: 2, toClassId: classId }, options);
+    const moved = acquire(champion, applyPlan(before, move), { classId, characterLevel: 2 }, options);
+    expect(moved.build.features.map(row => [row.name, row.acquiredAtLevel])).toEqual([
+      ["Action Surge", 3], ["Champion's Guard", 3], ["Improved Critical", 2],
+    ]);
+
+    const undo = plan(moved, { kind: "removeLevels", fromLevel: 3 }, options);
+    expect(labels(undo.removes, "feature")).toEqual(["Improved Critical"]);
+    expect(undo.build.features).toEqual(before.build.features);
+    expect(validatePcBuild(undo.build)).toEqual([]);
+  });
+
+  test.each(["class", "subclass"] as const)("undo after a move keeps the level-two %s pick and answer and removes the other owner's level-three pair", kept => {
+    const style = (level: number) => ({ kind: "feat" as const, key: "style", label: "Style", level, count: 1, filter: { families: [] } });
+    const fighter = option(721, "class", "Fighter", { metadata: { subclassEntryLevel: 2 }, choices: [style(kept === "class" ? 2 : 3)] });
+    const champion = option(722, "subclass", "Champion", { parent: identity(fighter), choices: [style(kept === "subclass" ? 2 : 3)] });
+    const wizard = option(723, "class", "Wizard");
+    const defense = option(724, "feat", "Defense");
+    const dueling = option(725, "feat", "Dueling");
+    const options = new Map([fighter, champion, wizard, defense, dueling].map(detail => [detail.id, detail]));
+    const classId = "fighter" as PcClassId;
+    const other = "wizard" as PcClassId;
+    const build = withClasses([
+      { id: classId, origin: pcBuildOrigin(fighter), subclass: pcBuildOrigin(champion), level: 2, hitDie: 10 },
+      { id: other, origin: pcBuildOrigin(wizard), level: 1, hitDie: 6 },
+    ], { levels: [classId, other, classId].map((id, i) => ({ level: i + 1, classId: id, spells: [] })) });
+    function pick(state: State, owner: "class" | "subclass", feat: PcCatalogOptionDetail, characterLevel: number) {
+      const selections = [{ key: "style", selections: [{ key: feat.name.toLowerCase(), label: feat.name, catalogId: feat.id }] }];
+      const taken = acquire(owner === "class" ? fighter : champion, state, { classId, characterLevel, selections }, options);
+      return { ...taken, build: pcWithOriginAnswers(taken.build, `${owner}:${classId}`, selections) };
+    }
+    const before = pick({ build, entity: ENTITY, play: initialPcPlayState() }, kept, defense, 3);
+    const move = plan(before, { kind: "class", level: 2, toClassId: classId }, options);
+    const lost = kept === "class" ? "subclass" : "class";
+    const moved = pick(applyPlan(before, move), lost, dueling, 2);
+    expect(moved.build.classes[0].origin.choices).toHaveLength(1);
+    expect(moved.build.classes[0].subclass?.choices).toHaveLength(1);
+    expect(moved.build.features).toMatchObject([
+      { name: "Defense", acquiredAtLevel: 3, from: { ref: `${kept}:${classId}`, choice: "style" } },
+      { name: "Dueling", acquiredAtLevel: 2, from: { ref: `${lost}:${classId}`, choice: "style" } },
+    ]);
+
+    const undo = plan(moved, { kind: "removeLevels", fromLevel: 3 }, options);
+    expect(labels(undo.removes, "feature")).toEqual(["Dueling"]);
+    expect(undo.build.features).toEqual(before.build.features);
+    expect(undo.build.classes[0].origin.choices).toEqual(before.build.classes[0].origin.choices);
+    expect(undo.build.classes[0].subclass?.choices).toEqual(before.build.classes[0].subclass?.choices);
+    expect(validatePcBuild(undo.build)).toEqual([]);
+  });
+
   test("undo removes the level feat, class picks and notes, preserving an unrelated boon and earlier answers", () => {
     const state = monkSix([]);
     const gift = option(701, "feat", "Gift");
@@ -617,6 +683,8 @@ describe("removing levels", () => {
     const boon: PcFeature = { id: "feature-boon" as PcFeatureId, category: "feat", name: "Boon", source: pcCatalogOrigin(gift),
       acquiredAtLevel: 6, choices: [], paragraphs: [] };
     state.build.features.push(boon, { ...boon, id: "feature-feat-at-level-6" as PcFeatureId },
+      { ...boon, id: "feature-follows" as PcFeatureId, classId: MONK, level: 1 },
+      { ...boon, id: "feature-unresolved" as PcFeatureId, from: { ref: `class:${MONK}`, choice: "missing" } },
       { ...boon, id: "feature-linked" as PcFeatureId, acquiredAtLevel: undefined, from: { ref: `class:${MONK}`, choice: "gift-6" } },
       { ...boon, id: "feature-background" as PcFeatureId, from: { ref: "background", choice: "gift" } });
     state.build.customNotes = [5, 6].map(level => ({ decision: `level:${level}:line:gift`, kind: "ruleAside", label: "Gift" }));
@@ -733,6 +801,15 @@ describe("a feature two classes hold, such as Ability Score Improvement", () => 
     expect(labels(result.removes)).toEqual(["Ability Score Improvement", "Ability Score Improvement: INT +2", "Level 8"]);
   });
 
+  test("a shared improvement still earned by the Wizard's progression keeps its increase despite a different stored level", () => {
+    const state = fighterWizard();
+    const earlier = { ...wizard, references: [gains(3, improvement)] };
+    const undo = plan(state, { kind: "removeLevels", fromLevel: 8 }, new Map([...catalog, [wizard.id, earlier]]));
+    expect(labels(undo.removes, "feature")).toEqual([]);
+    expect(undo.build.features).toEqual(state.build.features);
+    expect(undo.entity.abilityScores).toEqual(state.entity.abilityScores);
+  });
+
   test("moving level 8 to the Fighter takes the Wizard's 4th level, keeps the record without its hit points, and flags the level", () => {
     const result = plan(fighterWizard(), { kind: "class", level: 8, toClassId: FIGHTER }, catalog);
     expect(result.build.classes.map(entry => [entry.id, entry.level])).toEqual([[FIGHTER, 5], [WIZARD, 3]]);
@@ -762,6 +839,27 @@ describe("a feature two classes hold, such as Ability Score Improvement", () => 
     expect(result.build.spellSources.map(source => source.spells.map(spell => spell.id))).toEqual([[manual.id], ["other"]]);
     expect(result.removes.filter(row => row.what === "spell").map(row => row.id)).toEqual([learned.id]);
     expect(labels(result.keeps, "spell")).toEqual(["Fire Bolt"]);
+  });
+
+  test("lowering a class keeps an unrelated expertise on its earlier proficiency", () => {
+    const state = fighterWizard();
+    const detail = { ...wizard, choices: [{ kind: "skill" as const, key: "study", label: "Study", level: 1, count: 1,
+      values: [{ value: "arcana", label: "Arcana" }] }] };
+    state.build.classes[1].origin.choices = [{ key: "study", selections: [{ key: "arcana", label: "Arcana" }] }];
+    state.build.skills.arcana = { rank: "expertise" };
+    const result = plan(state, { kind: "removeLevels", fromLevel: 8 }, new Map([...catalog, [detail.id, detail]]));
+    expect(result.build.skills.arcana).toEqual({ rank: "expertise" });
+    expect(labels(result.removes)).not.toContain("Arcana Expertise");
+  });
+
+  test("a missing class copy cannot take an independent grant in its place", () => {
+    const state = fighterWizard();
+    const own = withoutKey(copy("feature-own", WIZARD, 8, "dex"), "classId");
+    state.build.features = [state.build.features[0], own];
+    const result = plan(state, { kind: "removeLevels", fromLevel: 5 }, catalog);
+    expect(result.build.features).toContainEqual(own);
+    expect(result.keeps).toContainEqual(expect.objectContaining({ id: own.id, kept: "unattributed" }));
+    expect(result.entity.abilityScores).toEqual(state.entity.abilityScores);
   });
 
   test("a class leaving the build takes its linked copy only once, sparing the same option taken independently", () => {

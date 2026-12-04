@@ -225,9 +225,7 @@ function mergeConflict(base: BuildFields, local: BuildFields, latest: BuildField
 
 /** The build as stored with Details' fields over it, so what Details does not edit is sent unchanged. */
 function buildChange(base: PcSheet, fields: BuildFields): PcBuildSave {
-  const { basics, training } = fields;
-  const { advancement, progressionNotes, skills, saves } = fields;
-  const build = { advancement, progressionNotes, skills, saves };
+  const { basics, training, ...build } = fields;
   const { entity, armor } = basicsPatch(base, basics);
   // A maximum typed here is a custom answer (design §5): a note on `hp` says so. Notes of levels
   // that no longer exist are dropped by this save.
@@ -576,9 +574,9 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
   useEffect(() => () => onGuardedChange?.(false), [onGuardedChange]);
   const onDirtyChange = details.onDirtyChange;
   useEffect(() => {
-    onDirtyChange?.(dirty);
+    onDirtyChange(dirty);
   }, [onDirtyChange, dirty]);
-  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
+  useEffect(() => () => onDirtyChange(false), [onDirtyChange]);
   const retryOffered = message?.failed === true;
   const onRetryChange = details.onRetryChange;
   useEffect(() => {
