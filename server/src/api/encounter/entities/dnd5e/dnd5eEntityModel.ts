@@ -436,6 +436,15 @@ export async function getEntityById(entityId: number): Promise<DnD5eEntityDB> {
   return entity;
 }
 
+/** The full template read on the caller's connection (a sheet's consistent read or locked write), or null. */
+export async function readEntity(db: PoolConnection, entityId: number): Promise<DnD5eEntityDB | null> {
+  const [rows] = await db.execute<RowDataPacket[]>(`${ENTITY_SELECT} WHERE c.id = ?`, [entityId]);
+  if (rows.length === 0) return null;
+  const entity = rows[0] as DnD5eEntityDB;
+  await hydrateEntity(db, entity);
+  return entity;
+}
+
 export async function getEntitiesByIds(entityIds: number[]): Promise<DnD5eEntityDB[]> {
   if (!entityIds || entityIds.length === 0) return [];
 
@@ -655,6 +664,7 @@ export default {
   patchSettings,
   getAllEntities,
   getEntityById,
+  readEntity,
   getEntitiesByIds,
   getEntitySummaries,
   getBrowsableEntityById,

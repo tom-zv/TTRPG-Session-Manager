@@ -20,6 +20,7 @@ import {
   type PlayerCharacterResponse,
 } from "shared/domain/encounters/dnd5e/playerCharacter.js";
 import { notifyEntityTemplateUpdated } from "src/socket/namespaces/encounters/entityTemplateUpdates.js";
+import { notifyPcSheetChanged } from "./dnd5e/pcSheetService.js";
 import {
   dnd5eEntityToWriteDb,
   dnd5eEntitySummaryDbToDomain,
@@ -224,6 +225,7 @@ async function updateMyEntity(req: Request, res: Response, next: NextFunction) {
     const campaignId = parseId(req.query.campaignId, "campaign ID");
     const entity = await entityService.updatePartyCharacter(system, user, campaignId, entityId, dnd5eEntityToWriteDb(result.value));
     notifyEntityTemplateUpdated(entityId);
+    notifyPcSheetChanged(entityId);
     const answer: PlayerCharacterResponse = { entity: dnd5eEntityDbToDomain(entity) };
     res.status(200).json(answer);
   } catch (error) {
@@ -231,7 +233,7 @@ async function updateMyEntity(req: Request, res: Response, next: NextFunction) {
   }
 }
 
-function parseEntityId(id: string | undefined): number {
+export function parseEntityId(id: string | undefined): number {
   const entityId = Number(id);
   if (!Number.isSafeInteger(entityId) || entityId <= 0) {
     throw new ValidationError("Entity ID must be a positive integer");
@@ -376,6 +378,7 @@ async function updateEntity(req: Request, res: Response, next: NextFunction) {
       overwriteImported: overwriteImported === true,
     });
     notifyEntityTemplateUpdated(entityId);
+    notifyPcSheetChanged(entityId);
     res.status(200).json({ entity: dnd5eEntityDbToDomain(entity) });
   } catch (error) {
     next(error);

@@ -1,5 +1,6 @@
 import express from "express";
 import entityController from "./entityController.js";
+import pcSheetController from "./dnd5e/pcSheetController.js";
 import { patchEntitySettings } from "./entitySettingsController.js";
 import { userAuth, requireGm } from "src/middleware/userAuth.js";
 import { trimBodyStrings } from "src/middleware/trimBodyStrings.js";
@@ -64,6 +65,16 @@ router.put("/:id/campaigns", requireGm, entityController.setEntityCampaigns);
 router.get("/:id/inventory", entityController.getEntityInventory);
 router.put("/:id/inventory", entityController.replaceEntityInventory);
 router.post("/:id/inventory/items", entityController.appendEntityInventoryItem);
+
+// PC character sheets (D&D 5e), always in a campaign: owners for their characters in its party,
+// GMs for any PC available there. Others, NPCs included, get the same 404. Body shapes and the 409
+// body (PcSheetConflict: message, reason, domain?, latest scoped sheet) are in shared/DTO/pcSheets.
+// GET /entities/:id/pc-sheet?campaignId= - The PcSheet; a PC without a sheet projects its defaults.
+// PUT /entities/:id/pc-sheet/build?campaignId= - Body: PcBuildSave. Stale expectedRevision: 409.
+// POST /entities/:id/pc-sheet/commands?campaignId= - Body: PcSheetCommand with its expected revisions.
+router.get("/:id/pc-sheet", pcSheetController.getPcSheet);
+router.put("/:id/pc-sheet/build", trimBodyStrings, pcSheetController.savePcBuild);
+router.post("/:id/pc-sheet/commands", trimBodyStrings, pcSheetController.runPcSheetCommand);
 
 // PUT /entities/:id/controllers - Assign the users who may run this entity
 // Body: { userIds: number[] }
