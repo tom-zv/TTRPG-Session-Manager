@@ -29,6 +29,7 @@ import { BrowserLayout, useBrowserDetail } from "../browser/BrowserLayout.js";
 import { EntityFilters } from "./EntityFilters.js";
 import { EntityList } from "./EntityList.js";
 import { EntitySheet } from "./EntitySheet.js";
+import { DetailsDraftContext, useDetailsDraft } from "../pcSheet/host/PcBuildEditor.js";
 import { PcSheetHost, type PcSheetNavigation } from "../pcSheet/host/PcSheetHost.js";
 import {
   EntityEditor,
@@ -153,6 +154,7 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
   const characterFormOpen = creatingCharacter === `${campaignId}`;
   const createCharacter = useCreateDnD5eEntity();
   const buildOpen = building === `${campaignId}:${selectedId}`;
+  const details = useDetailsDraft(buildOpen ? `${viewer.userId}:${campaignId}:${selectedId}` : undefined);
   const mayLeaveBuild = leaveThrough(sheetNavigation.leaveGuard);
   const campaign = useSelectedCampaign();
   const campaignList = useCampaignList();
@@ -495,7 +497,7 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
       }
       detail={showsRecord && <>
         <RenameNotice repaired={repaired} onDismiss={() => setRepaired(null)} />
-        {detail}
+        <DetailsDraftContext value={details}>{detail}</DetailsDraftContext>
       </>}
       detailLabel="Entity details"
       dialogTitle={characterFormOpen ? "New character" : slot?.edit.target === "new" ? "New entity" : selectedSummary?.name ?? openEntity?.name ?? "Entity"}

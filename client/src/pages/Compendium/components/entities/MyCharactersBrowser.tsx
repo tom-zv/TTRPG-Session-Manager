@@ -22,6 +22,7 @@ import { BrowserLayout, useBrowserDetail } from "../browser/BrowserLayout.js";
 import { EntityList } from "./EntityList.js";
 import { ActionMenu } from "../ActionMenu/ActionMenu.js";
 import { openOnClassPicker } from "../pcSheet/build/LevelStop.js";
+import { DetailsDraftContext, useDetailsDraft } from "../pcSheet/host/PcBuildEditor.js";
 import { PcSheetHost, PcSheetUnavailable, type PcSheetNavigation } from "../pcSheet/host/PcSheetHost.js";
 import { PlayerCharacterForm } from "./PlayerCharacterForm.js";
 import { sortEntities } from "./entityFilters.js";
@@ -62,6 +63,7 @@ export const MyCharactersBrowser: React.FC<MyCharactersBrowserProps> = ({ viewer
   const [creatingAnother, setCreatingAnother] = useState(false);
   const [buildId, setBuildId] = useState<number>();
   const buildOpen = buildId !== undefined && selectedId === buildId;
+  const details = useDetailsDraft(buildOpen ? `${viewer.userId}:${campaignId}:${selectedId}` : undefined);
   const mayLeaveBuild = leaveThrough(sheetNavigation.leaveGuard);
   const detailState = useBrowserDetail({ selectedId, keepOpen: buildOpen });
 
@@ -222,7 +224,7 @@ export const MyCharactersBrowser: React.FC<MyCharactersBrowserProps> = ({ viewer
         }),
       }}
       list={<div className={styles.column}>{column}</div>}
-      detail={detail}
+      detail={<DetailsDraftContext value={details}>{detail}</DetailsDraftContext>}
       detailLabel="Character details"
       dialogTitle={selectedName ?? "Character"}
       // A direct link to a character not in the list still opens, to show that it is unavailable.

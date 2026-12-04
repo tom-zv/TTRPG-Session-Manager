@@ -162,7 +162,10 @@ describe("a rule set aside at a stop", () => {
 
   test("Derive is not offered while a level has no recorded hit points", async () => {
     const user = userEvent.setup();
-    const { recorder } = renderBuild();
+    const sheet = ready();
+    const { recorder } = renderBuild(reprojectSheet(sheet, { build: {
+      ...sheet.build, levels: sheet.build.levels!.map(row => row.level === 1 ? { ...row, hp: undefined } : row),
+    } }));
     const stop = await openStop(user);
     await user.click(stop.getByRole("button", { name: "Hit points" }));
     await user.click(stop.getByRole("radio", { name: "Type a total" }));
@@ -171,7 +174,7 @@ describe("a rule set aside at a stop", () => {
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
     const list = await screen.findByRole("region", { name: "Custom choices" });
     expect(within(list).queryByRole("button", { name: /^Derive\b/ })).not.toBeInTheDocument();
-    expect(within(list).getByText("Re-walk levels to derive it.")).toBeVisible();
+    expect(within(list).getByText(/record hit points/i)).toBeVisible();
   });
 });
 
@@ -276,6 +279,8 @@ describe("a typed class takes a level by hand", () => {
     const stop = await openStop(user);
     await user.click(stop.getByRole("button", { name: "What this level gives" }));
     expect(stop.getByText(/not in the Compendium, so nothing is added for you/)).toBeVisible();
+    await user.selectOptions(stop.getByRole("combobox", { name: "Spellcasting" }), "full");
+    await user.selectOptions(stop.getByRole("combobox", { name: "Ability" }), "int");
     await user.type(stop.getByRole("textbox", { name: "Feature this level gives" }), "Extra Attack");
     await user.click(stop.getByRole("button", { name: "Add what this level gives you" }));
     await user.click(stop.getByRole("button", { name: "Hit points" }));
@@ -284,6 +289,7 @@ describe("a typed class takes a level by hand", () => {
     await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
     const [save] = recorder.saves;
+    expect(save.build.classes[0].rules?.spellcasting).toMatchObject({ ability: "int", progression: "full" });
     expect(save.build.features).toEqual([expect.objectContaining({ name: "Extra Attack", acquiredAtLevel: 4, category: "class" })]);
     expect(save.build.levels?.at(-1)).toMatchObject({ level: 4, hp: { method: "manual", value: 7 } });
     expect(save.acquire).toBeUndefined();
@@ -294,33 +300,36 @@ describe("a decision left open at a finished stop", () => {
   test("O2: a blank decision of a finished stop reads Not chosen and offers no way to set it aside", async () => {
     const user = userEvent.setup();
     const { build } = runeguardTamsin;
-    // Tamsin never took Rune Ward (level 3), so it is an open decision of her levels built before tracking.
+    // Tamsin never took Rune Ward (level 3), so it is an open decision of Level 3.
     const missing = reprojectSheet(runeguardTamsin, {
       entity: { ...runeguardTamsin.entity, templateId: ++nextId },
       build: { ...build, features: build.features.filter(feature => feature.source.catalogId !== RUNE_IDS.runeWard) },
     });
     renderBuild(missing);
     await user.click(screen.getByRole("button", { name: /open/ }));
-    const stop = within(await screen.findByRole("form", { name: /^Finished Levels 1–3/ }));
+    const stop = within(await screen.findByRole("form", { name: /^Finished Level 3/ }));
     expect(stop.queryByRole("button", { name: /aside|Set this rule aside/ })).not.toBeInTheDocument();
     expect(stop.getAllByText("Not chosen").length).toBeGreaterThan(0);
   });
 });
 
-describe("two classes that each lack a subclass on the untracked stop (X37)", () => {
+describe("two classes that each lack a subclass on different stops (X37)", () => {
   test("each class gets its own subclass row", async () => {
     const user = userEvent.setup();
     const { build } = runeguardTamsin;
     const second = { ...build.classes[0], id: "runeguard-two" as typeof RUNE_IDS.classId };
     const sheet = reprojectSheet(runeguardTamsin, {
       entity: { ...runeguardTamsin.entity, templateId: ++nextId },
-      build: { ...build, classes: [build.classes[0], second] },
+      build: { ...build, classes: [build.classes[0], second], levels: [...build.levels!, ...build.levels!.map(row => ({ ...row, level: row.level + 3, classId: second.id }))] },
     });
     const withEntry = { ...runeguard, metadata: { ...runeguard.metadata, subclassEntryLevel: 3 } };
     renderBuild(sheet, [withEntry, runeSight, runeWard, runicSurge]);
     await user.click(screen.getByRole("button", { name: /open/ }));
-    const stop = within(await screen.findByRole("form", { name: /^Finished Levels 1–6/ }));
-    expect(stop.getAllByRole("listitem", { name: /^Subclass/ })).toHaveLength(2);
+    for (const level of [3, 6]) {
+      await user.click(screen.getByRole("button", { name: `Level ${level}` }));
+      const stop = within(await screen.findByRole("form", { name: `Finished Level ${level}` }));
+      expect(stop.getAllByRole("listitem", { name: /^Subclass/ })).toHaveLength(1);
+    }
   });
 });
 
@@ -763,7 +772,7 @@ describe("a class's typed choice", () => {
     const user = userEvent.setup();
     const { recorder } = renderBuild(holder(), [toolClass, runeSight, runeWard, runicSurge]);
     await user.click(screen.getByRole("button", { name: /open/ }));
-    const stop = within(await screen.findByRole("form", { name: /^Finished Levels 1–3/ }));
+    const stop = within(await screen.findByRole("form", { name: /^Finished Level 1/ }));
     const row = stop.getAllByRole("button", { name: /Artisan's tool/ })[0];
     await user.click(row);
     await user.type(await stop.findByRole("textbox"), "Smith's tools");
@@ -1093,7 +1102,7 @@ describe("an entry the Compendium changed since it was taken (owner's look, 2026
     expect(row.getAllByText(/changed in the Compendium/i)).toHaveLength(1);
     expect(row.getAllByRole("button")).toHaveLength(1);
     await user.click(row.getByRole("button", { name: `Review update for ${sheet.build.classes[0].origin.name}` }));
-    expect(await screen.findByRole("form", { name: "Finished Levels 1–3" })).toBeInTheDocument();
+    expect(await screen.findByRole("form", { name: "Finished Level 1" })).toBeInTheDocument();
   });
 
   test("a removed entry says so and is only shown: there is nothing to update to", async () => {

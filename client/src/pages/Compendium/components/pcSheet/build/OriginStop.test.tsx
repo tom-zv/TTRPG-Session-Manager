@@ -630,7 +630,7 @@ describe("Ability scores say when they are chosen (F2)", () => {
   /** A new character whose scores were never set: every score the default 10, and no class yet. */
   const unset = () => own(reprojectSheet(fresh(), {
     entity: { ...fresh().entity, abilityScores: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 } },
-    build: { ...fresh().build, classes: [], startingClassId: undefined, features: [], pools: [], spellSources: [] },
+    build: { ...fresh().build, classes: [], levels: [], startingClassId: undefined, features: [], pools: [], spellSources: [] },
   }));
 
   test("D17: a character with class levels from before origin scores keeps its scores: the row is done with them, and nothing is saved for it", async () => {

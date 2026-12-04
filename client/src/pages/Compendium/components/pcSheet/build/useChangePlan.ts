@@ -9,14 +9,12 @@ import { changedAcquisitions, NO_ANSWERS, type AcquireItem } from "../features/a
 import { useAcquirePreview } from "../features/useAcquirePreview.js";
 import { heldItems } from "./buildStatus.js";
 
-export type Replacement = Exclude<PcChange, { kind: "removeLevels" }>;
-
 const noDetails = (): PcCatalogDetails => ({ options: new Map(), failed: new Set(), loading: false, refresh: () => {} });
 
 /** A moved level acquires only its new class level. A replacement takes the whole option anew, even the same background. */
-function additions(sheet: PcSheet, plan: PcChangePlan, change: Replacement): AcquireItem[] {
+function additions(sheet: PcSheet, plan: PcChangePlan, change: PcChange): AcquireItem[] {
   if (change.kind === "class") return changedAcquisitions(sheet.build, plan.build);
-  if (change.to?.catalogId === undefined) return [];
+  if (change.kind === "removeLevels" || change.to?.catalogId === undefined) return [];
   return [{ optionId: change.to.catalogId, ...(change.kind === "subclass" ? { classId: change.classId } : {}) }];
 }
 
@@ -32,10 +30,10 @@ export function droppedNames(before: PcSheet, after: PcSheet, drops: PcChangePla
 }
 
 /** Keep only the intended replacement in state. A new sheet (including a 409) always gets a new plan and revision. */
-export function useChangePlan(change: Replacement | undefined) {
+export function useChangePlan(change: PcChange | undefined) {
   const { sheet, context } = usePcSheetAdapter();
   const catalog = usePcCatalogAdapter();
-  const replacementId = change?.kind === "class" ? undefined : change?.to?.catalogId;
+  const replacementId = change?.kind === "class" || change?.kind === "removeLevels" ? undefined : change?.to?.catalogId;
   const ids = useMemo(() => {
     const options = new Set(heldItems(sheet.build).map(item => item.optionId));
     if (replacementId !== undefined) options.add(replacementId);
@@ -53,7 +51,9 @@ export function useChangePlan(change: Replacement | undefined) {
   const bound = isBound(context);
   const refusal = plan?.keeps.find(row => row.what === "level")?.label;
   const unavailable = preview.unavailable.length > 0 || preview.nodes.some(node => node.lines.some(view => view.unavailable));
-  const problem = refusal ?? (bound && plan && plan.entity.hp < sheet.entity.hp ? "The encounter controls hit points. Change this level after the encounter."
+  const undo = change?.kind === "removeLevels";
+  const problem = refusal ?? (undo && change.fromLevel !== sheet.build.levels?.at(-1)?.level ? "The last level changed. Cancel and choose again."
+    : bound && (undo || (plan && plan.entity.hp < sheet.entity.hp)) ? "The encounter controls hit points. Change this level after the encounter."
     : unavailable ? "An option is no longer available in this campaign. Choose another." : undefined);
   let save: PcBuildSave | undefined;
   let error = problem;

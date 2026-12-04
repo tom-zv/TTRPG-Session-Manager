@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { PC_XP_THRESHOLDS } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { Badge } from "src/components/Badge/Badge.js";
@@ -6,7 +6,7 @@ import { Button } from "src/components/Button/Button.js";
 import type { LeaveGuard } from "../../../hooks/useCompendiumUrl.js";
 import { canRun, usePcSheetAdapter, type PcSheetTab } from "../adapter.js";
 import { CommandNote } from "../CommandNote.js";
-import { DETAILS_SECTIONS, PcBuildEditor, type BuildLeaveGuard, type DetailsSectionKey } from "../host/PcBuildEditor.js";
+import { DETAILS_SECTIONS, DetailsDraftContext, PcBuildEditor, useDetailsDraft, type BuildLeaveGuard, type DetailsSectionKey } from "../host/PcBuildEditor.js";
 import { SheetHeaderBar } from "../PcSheetFrame.js";
 import { PcCommandScope, useCommand } from "../useCommand.js";
 import type { PcSheetLayout } from "../usePcSheetLayout.js";
@@ -67,7 +67,9 @@ function BuildViewBody({ onClose, leaveGuard, onGuardedChange, onRetryChange, la
   const [chosen, setChosen] = useState<OpenStop | null>(null);
   const [landing, setLanding] = useState<OpenStop | null>(null);
   // A Details section shown in the main area in place of the stop.
-  const [section, setSection] = useState<DetailsSectionKey | null>(null);
+  const localDraft = useDetailsDraft();
+  const session = useContext(DetailsDraftContext) ?? localDraft;
+  const { section, setSection } = session;
   const [marked, setMarked] = useState<Partial<Record<DetailsSectionKey, boolean>>>({});
   const railRef = useRef<HTMLDivElement>(null);
   // The leave (Back to sheet, or one from outside) waiting on Details' question; a newer one replaces it.
@@ -207,7 +209,7 @@ function BuildViewBody({ onClose, leaveGuard, onGuardedChange, onRetryChange, la
   ];
 
   const finished = open !== "level" && open !== "origin"
-    ? status.stops.find((candidate): candidate is Extract<typeof candidate, { kind: "recorded" | "untracked" }> => stopKey(candidate) === open)
+    ? status.stops.find((candidate): candidate is Extract<typeof candidate, { kind: "recorded" }> => stopKey(candidate) === open)
     : undefined;
   // The starting gear is said where the character starts: Origin and Level 1, not at every stop after.
   const startsHere = open === "origin" || (open === "level" && nextLevel === 1) || (finished?.kind === "recorded" && finished.level === 1);
@@ -331,7 +333,7 @@ function BuildViewBody({ onClose, leaveGuard, onGuardedChange, onRetryChange, la
                   onRetryChange,
                   saveLocked: stopPending,
                   leavePrompt: { slot: promptSlot, focus: backRef },
-                  section,
+                  session,
                   onMarksChange: setMarked,
                 }}
               />

@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, expect, test } from "vitest";
@@ -10,6 +11,7 @@ import { createFakeCatalog } from "../testSupport/catalogFixtures.js";
 import { boundNeris, reprojectSheet } from "../testSupport/fixtures.js";
 import { acquireAsServer, realCatalog, realOption, realOptions, realSheet } from "../testSupport/realShapes.js";
 import { renderSheet, saveLocally, type RenderSheetOptions } from "../testSupport/renderSheet.js";
+import { BuildChip } from "./BuildChip.js";
 import { BuildView } from "./BuildView.js";
 
 beforeEach(() => {
@@ -59,10 +61,15 @@ function singer() {
   });
 }
 
+function BuildHost() {
+  const [open, setOpen] = useState(true);
+  return open ? <BuildView onClose={() => setOpen(false)} layout="wide" /> : <BuildChip onOpen={() => setOpen(true)} />;
+}
+
 function renderBuild(sheet: PcSheet, saveBuild?: RenderSheetOptions["saveBuild"]) {
   const catalog = createFakeCatalog({ options });
   const { recorder } = renderSheet(
-    <PcCatalogAdapterContext.Provider value={catalog.adapter}><BuildView onClose={() => {}} layout="wide" /></PcCatalogAdapterContext.Provider>,
+    <PcCatalogAdapterContext.Provider value={catalog.adapter}><BuildHost /></PcCatalogAdapterContext.Provider>,
     { sheet, saveBuild: saveBuild ?? ((change, current) => saveLocally(current, {
       ...change, build: acquireAsServer(change.build, current.entity, change.acquire ?? [], realOptions(options)),
     })) },
@@ -262,4 +269,103 @@ test("in an encounter a move that lowers hit points is blocked but a subclass ca
   await chooseLore(user);
   await user.click(button("Confirm change"));
   expect(recorder.saves[0].entity).not.toHaveProperty("hp");
+});
+
+function monkSix() {
+  const sheet = realSheet("bountyHunterMonk");
+  const entry = sheet.build.classes[0];
+  const boon: PcFeature = {
+    id: "feature-boon" as PcFeatureId, name: "GM boon", category: "feat", source: pcCatalogOrigin(verse),
+    choices: [], acquiredAtLevel: 6, paragraphs: [],
+  };
+  return reprojectSheet(sheet, {
+    entity: { ...sheet.entity, hp: 45, abilityScores: { ...sheet.entity.abilityScores, con: 14 } },
+    play: { ...sheet.play, grantedLevel: 6 },
+    build: {
+      ...sheet.build, classes: [{ ...entry, level: 6 }],
+      levels: [1, 2, 3, 4, 5, 6].map(level => ({
+        level, classId: entry.id, hp: { method: "average", value: 5 }, spells: level === 6 ? [42, 43] : [],
+      })),
+      features: [...sheet.build.features, boon, { ...boon, id: "feature-strike" as PcFeatureId, name: "Strike", classId: entry.id }],
+      spellSources: [{
+        id: "source-monk" as PcSpellSourceId, origin: entry.origin, classId: entry.id, spells: [
+          { id: spell, name: "Lullaby", spellId: 42, level: 1, availability: "learned" },
+          { id: "spell-swap" as PcSpellId, name: "Replacement", spellId: 44, level: 1, availability: "learned" },
+        ],
+      }],
+    },
+  });
+}
+
+test("undo only the last Monk level, keeping an independent boon, a swapped spell, scores and the grant", async () => {
+  const sheet = monkSix();
+  const { user, recorder } = renderBuild(sheet);
+  await user.click(track("Level 5"));
+  expect(screen.queryByRole("button", { name: "Undo this level" })).toBeNull();
+  await user.click(track("Level 6"));
+  await user.click(button("Undo this level"));
+  expect(group("Removes")).toHaveTextContent("Strike");
+  expect(group("Removes")).toHaveTextContent("Lullaby");
+  expect(group("Keeps")).toHaveTextContent("GM boon");
+  await user.click(button("Cancel change"));
+  expect(recorder.saves).toEqual([]);
+  await user.click(button("Undo this level"));
+  await user.click(button("Confirm change"));
+  expect(recorder.saves).toHaveLength(1);
+  const [save] = recorder.saves;
+  expect(save.expectedRevision).toBe(sheet.revisions.build);
+  expect(save.acquire).toBeUndefined();
+  expect(save.entity).toMatchObject({ hp: 38, abilityScores: sheet.entity.abilityScores });
+  expect(save.build.classes).toEqual([{ ...sheet.build.classes[0], level: 5 }]);
+  expect(save.build.levels).toEqual(sheet.build.levels?.slice(0, 5));
+  expect(save.build.features.map(row => row.name)).toContain("GM boon");
+  expect(save.build.features.map(row => row.name)).not.toContain("Strike");
+  expect(save.build.spellSources[0].spells.map(row => row.name)).toEqual(["Replacement"]);
+  const counts = within(screen.getByRole("navigation", { name: "Build track" })).getAllByText(/^\d+ open$/);
+  const total = counts.reduce((sum, el) => sum + parseInt(el.textContent), 0);
+  expect(screen.getByText(`${total} open`)).toBeVisible();
+  await user.click(button("Back to sheet"));
+  expect(screen.getByRole("button", { name: /^Level up/ })).toBeVisible();
+});
+
+test("a bound character cannot undo even a level without hit points", async () => {
+  const sheet = monkSix();
+  const { user, recorder } = renderBuild(reprojectSheet(sheet, {
+    context: boundNeris.context, build: { ...sheet.build, levels: sheet.build.levels?.map(row => ({ ...row, hp: undefined })) },
+  }));
+  await user.click(track("Level 6"));
+  expect(button("Undo this level")).toBeDisabled();
+  expect(screen.getByText(/Undo this level after the encounter/)).toBeVisible();
+  expect(recorder.saves).toEqual([]);
+});
+
+test("a conflict recalculates the loss and waits for confirmation on the new revision", async () => {
+  const sheet = monkSix();
+  const newer = reprojectSheet(sheet, { entity: { ...sheet.entity, hp: 54 }, revisions: { ...sheet.revisions, build: 7 } });
+  const { user, recorder } = renderBuild(sheet, change => change.expectedRevision === 7
+    ? saveLocally(newer, change) : { kind: "conflict", reason: "Changed", sheet: newer });
+  await user.click(track("Level 6"));
+  await user.click(button("Undo this level"));
+  expect(screen.getByText(/Max HP 45 → 38/)).toBeVisible();
+  await user.click(button("Confirm change"));
+  expect(await screen.findByText(/Max HP 54 → 47/)).toBeVisible();
+  expect(recorder.saves).toHaveLength(1);
+  await user.click(button("Confirm change"));
+  expect(recorder.saves[1]).toMatchObject({ expectedRevision: 7, entity: { hp: 47 } });
+});
+
+test("a newer last level cannot turn one undo into two", async () => {
+  const sheet = monkSix();
+  const entry = sheet.build.classes[0];
+  const newer = reprojectSheet(sheet, {
+    revisions: { ...sheet.revisions, build: 7 },
+    build: { ...sheet.build, classes: [{ ...entry, level: 7 }], levels: [...sheet.build.levels ?? [], { level: 7, classId: entry.id, spells: [] }] },
+  });
+  const { user, recorder } = renderBuild(sheet, () => ({ kind: "conflict", reason: "Changed", sheet: newer }));
+  await user.click(track("Level 6"));
+  await user.click(button("Undo this level"));
+  await user.click(button("Confirm change"));
+  expect(await screen.findByText(/The last level changed/)).toBeVisible();
+  expect(button("Confirm change")).toBeDisabled();
+  expect(recorder.saves).toHaveLength(1);
 });

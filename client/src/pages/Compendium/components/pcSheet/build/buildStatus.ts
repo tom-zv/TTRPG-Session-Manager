@@ -2,7 +2,7 @@ import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalo
 import type { PcAcquireLine, PcBuild, PcClassId, PcFeature, PcFeatureChoice, PcLevelRecord, PcOrigin, PcPlayState } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import { isPcOriginKind, pcAcquireOwner, pcFeatureChoiceAnswered, pcOriginAt } from "shared/domain/encounters/dnd5e/pcAcquire.js";
-import { pcAvailableLevel, pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
+import { asiFeatId, pcAvailableLevel, pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { subclassLevel } from "../../options/editor/classTableModel.js";
 import { isOutsideFeature, customMarks, outsideFeatureId, type DetachedCounter, type MarkSource, type CustomMark } from "./marks.js";
 import { NO_ANSWERS, isCastingAbilityChoice, previewAcquire, type AcquireCatalog, type AcquireItem, type AcquireNode } from "../features/acquireDraft.js";
@@ -14,8 +14,6 @@ import { scoresProgress } from "./scores.js";
 export type BuildStop =
   /** Background, species, languages and ability scores; first on the track. */
   | { kind: "origin"; label: string }
-  /** Levels below the first record: built before level tracking (D2). */
-  | { kind: "untracked"; from: 1; to: number; label: string }
   /** A level taken with a record. */
   | { kind: "recorded"; level: number; classId: PcClassId; label: string }
   /** The next level, when one is available. */
@@ -24,8 +22,8 @@ export type BuildStop =
 /** A choice answered without a plan line: typed words, or the ability a feature's spells are cast with. */
 export type LinelessChoice = Extract<PcCatalogChoice, { kind: "manual" }> | Extract<PcCatalogChoice, { kind: "ability" | "skill" | "proficiency" | "expertise" }>;
 
-/** A stop that holds decisions: Origin, the levels built before tracking, or one recorded level. */
-export type StopKey = "origin" | "untracked" | `level:${number}`;
+/** A stop that holds decisions: Origin or one recorded level. */
+export type StopKey = "origin" | `level:${number}`;
 
 /** The key of a stop that holds decisions; the next level holds none yet. */
 export function stopKey(stop: BuildStop): StopKey | undefined {
@@ -109,8 +107,6 @@ export type BuildStatus = {
   classLevels: Partial<Record<StopKey, number>>;
 };
 
-const levelsLabel = (to: number) => `${to === 1 ? "Level 1" : `Levels 1–${to}`} (built before level tracking)`;
-
 /** The records that describe levels the character holds. */
 const heldRecords = (build: PcBuild) => {
   const total = pcTotalLevel(build);
@@ -123,7 +119,7 @@ function recordClassLevels(build: PcBuild, records: readonly PcLevelRecord[]): P
   for (const entry of build.classes) {
     const own = records.filter(record => record.classId === entry.id);
     own.forEach((record, index) => {
-      levels[`level:${record.level}`] = entry.level - (own.length - 1 - index);
+      levels[`level:${record.level}`] = index + 1;
     });
   }
   return levels;
@@ -136,10 +132,8 @@ function recordClassLevels(build: PcBuild, records: readonly PcLevelRecord[]): P
 export function buildStatus(build: PcBuild, play: PcPlayState, found?: OpenFound, source?: Omit<MarkSource, "build">): BuildStatus {
   const total = pcTotalLevel(build);
   const records = heldRecords(build);
-  const firstRecorded = records[0]?.level ?? total + 1;
   const names = new Map(build.classes.map(entry => [entry.id, entry.origin.name]));
   const stops: BuildStop[] = [];
-  if (firstRecorded > 1) stops.push({ kind: "untracked", from: 1, to: firstRecorded - 1, label: levelsLabel(firstRecorded - 1) });
   for (const record of records) {
     const name = names.get(record.classId);
     stops.push({ kind: "recorded", level: record.level, classId: record.classId, label: `Level ${record.level}${name ? ` · ${name}` : ""}` });
@@ -353,7 +347,7 @@ export function withHeldAnswers<T extends AcquireItem>(items: readonly T[], buil
 
 /** A choice's open line is `<option>:<kind>:choice.<key>`; a pick's line has one more part. */
 /** The id of the feat a Level stop takes in place of its Ability Score Improvement line (work item 6). */
-export const asiFeatId = (level: number) => `feature-feat-at-level-${level}`;
+export { asiFeatId };
 const isAsiFeat = (feature: { id: string }) => feature.id.startsWith("feature-feat-at-level-");
 
 /**
@@ -391,8 +385,7 @@ const typedTwin = (build: PcBuild, { apply }: PcAcquireLine) =>
  * The open decisions of a build (design §4.1): Origin's own unfinished rows (D17), and the preview run over every option it holds, each line
  * that is not `alreadyPresent` (and has no `ruleAside` note) placed on its stop. A class or subclass
  * line goes to the record whose class level matches the line's level, a species or background line to
- * Origin, any other to the record at the line's character level; without such a record it goes to the
- * levels built before tracking. A missing subclass sits where the class says it arrives, and a record
+ * Origin. Features fall back to their class progression, current class level or Origin. A missing subclass sits where the class says it arrives, and a record
  * saved without hit points keeps "Hit points" open.
  */
 export function openDecisions(build: PcBuild, entity: DnD5eEntityDetails, catalog: AcquireCatalog): OpenFound {
@@ -408,11 +401,10 @@ export function openDecisions(build: PcBuild, entity: DnD5eEntityDetails, catalo
   const setAside: OpenDecision[] = [];
   const atClassLevel = (classId: PcClassId | undefined, level: number): StopKey => {
     const record = records.find(candidate => candidate.classId === classId && classLevels[`level:${candidate.level}`] === level);
-    return record ? `level:${record.level}` : "untracked";
+    return record ? `level:${record.level}` : "origin";
   };
-  const atCharacterLevel = (level: number | undefined): StopKey =>
-    level !== undefined && records.some(record => record.level === level) ? `level:${level}` : "untracked";
-  const keyOn = (stop: StopKey, rest: string) => stop === "untracked" ? `untracked:${rest}` : `${stop}:${rest}`;
+  const atCharacterLevel = (level: number | undefined): StopKey | undefined =>
+    level !== undefined && records.some(record => record.level === level) ? `level:${level}` : undefined;
   // A decision answered outside the standard (set aside, or picked outside its list) is a mark, never open (§8, 4).
   const ruleAside = new Set((build.customNotes ?? []).filter(note => note.kind === "ruleAside" || note.kind === "outsideList").map(note => note.decision));
 
@@ -434,7 +426,7 @@ export function openDecisions(build: PcBuild, entity: DnD5eEntityDetails, catalo
     if (!entry.subclass && entry.level >= arrives) {
       const stop = atClassLevel(entry.id, arrives);
       decisions.push({
-        kind: "subclass", key: keyOn(stop, stop === "untracked" ? `subclass:${entry.id}` : "subclass"), stop,
+        kind: "subclass", key: `${stop}:subclass`, stop,
         label: `${entry.origin.name} subclass`, classId: entry.id, level: arrives,
       });
     }
@@ -470,27 +462,30 @@ export function openDecisions(build: PcBuild, entity: DnD5eEntityDetails, catalo
       : option.kind === "subclass" ? (item.classId && subclassAt[item.classId]) ?? option.level ?? 1
         : feature?.acquiredAtLevel ?? (byClass ? option.level : undefined);
     const fromOrigin = feature !== undefined && isOriginFeature(build, feature, catalog.options);
-    // A held feature's own decisions sit where it was taken. One taken with no level, before any class or kept from an
-    // origin it no longer answers, was gained before Level 1: Origin, a stop the track always draws (D17, 10r7-R3). A class
-    // feature added after a later level was taken has no level of its own either (10r7-R6): its rule level's stop, or the
-    // class's current level's when the rule level has no record.
+    // A hand placement can outlive its stop. Resolve a shared feature through its own
+    // class progression, since the catalog option has only one default level.
     const featureStop = (taken: PcFeature): StopKey => {
-      if (fromOrigin || (taken.acquiredAtLevel === undefined && !byClass)) return "origin";
-      if (taken.acquiredAtLevel !== undefined) return atCharacterLevel(taken.acquiredAtLevel);
-      const atRule = option.level === undefined ? "untracked" : atClassLevel(item.classId, option.level);
-      const current = build.classes.find(entry => entry.id === item.classId)?.level;
-      return atRule !== "untracked" || current === undefined ? atRule : atClassLevel(item.classId, current);
+      if (fromOrigin) return "origin";
+      const placed = atCharacterLevel(taken.acquiredAtLevel);
+      if (placed) return placed;
+      const entry = build.classes.find(candidate => candidate.id === item.classId);
+      if (!entry) return "origin";
+      const progression = [entry.origin, entry.subclass].flatMap(origin =>
+        origin?.catalogId === undefined ? [] : catalog.options.get(origin.catalogId)?.references ?? [])
+        .filter(ref => ref.relation === "progression" && ref.option.id === option.id);
+      const rule = progression.find(ref => ref.level === taken.level)?.level ?? progression[0]?.level ?? taken.level ?? option.level;
+      return atClassLevel(entry.id, rule !== undefined && rule <= entry.level ? rule : entry.level);
     };
     const stopOf = (line: PcAcquireLine): StopKey => {
       if (option.kind === "species" || option.kind === "background" || fromOrigin) return "origin";
       if (feature && line.level === undefined) return featureStop(feature);
       const level = line.level ?? ownLevel;
-      return byClass ? (level === undefined ? "untracked" : atClassLevel(item.classId, level)) : atCharacterLevel(level);
+      return byClass && level !== undefined ? atClassLevel(item.classId, level) : atCharacterLevel(level) ?? "origin";
     };
     if (option.kind === "class" || option.kind === "subclass") {
       for (const view of node.lines) {
         const stop = stopOf(view.line);
-        if (stop !== "untracked" && stop !== "origin") linesAt.add(stop);
+        if (stop !== "origin") linesAt.add(stop);
       }
     }
     for (const view of node.lines) {
@@ -503,7 +498,7 @@ export function openDecisions(build: PcBuild, entity: DnD5eEntityDetails, catalo
         if (byClass && applied?.kind === "pool" && (option.kind === "class" || option.kind === "subclass")
           && build.pools.some(pool => pool.resourceKey === undefined && !pool.scaling && same(pool.label, applied.resource.label))) {
           const stop = stopOf(line);
-          detached.push({ key: keyOn(stop, `line:${line.key}`), stop, label: line.label });
+          detached.push({ key: `${stop}:line:${line.key}`, stop, label: line.label });
         }
         continue;
       }
@@ -522,7 +517,7 @@ export function openDecisions(build: PcBuild, entity: DnD5eEntityDetails, catalo
       const choiceKey = choiceKeyOf(line);
       const choice = choiceKey === undefined ? undefined : option.choices.find(entry => entry.key === choiceKey);
       const stop = stopOf(line);
-      const key = keyOn(stop, `line:${line.key}`);
+      const key = `${stop}:line:${line.key}`;
       // A choice answered from outside its list is not answered (`originChoiceAnswered`): it is kept below as
       // set aside, so "Reset to standard" can reopen its standard chooser (design §5).
       if (choice && isPcOriginKind(option.kind) && isAnswered(option, choice)) continue;
@@ -536,8 +531,8 @@ export function openDecisions(build: PcBuild, entity: DnD5eEntityDetails, catalo
       for (const choice of [...node.choices, ...node.earlierChoices]) {
         if (choice.kind !== "manual" || isAnswered(option, choice)) continue;
         const stop = option.kind === "species" || option.kind === "background" ? "origin"
-          : item.classId !== undefined ? atClassLevel(item.classId, choice.level ?? (option.kind === "class" ? 1 : ownLevel ?? 1)) : "untracked";
-        const key = keyOn(stop, `choice:${option.id}:${choice.key}`);
+          : item.classId !== undefined ? atClassLevel(item.classId, choice.level ?? (option.kind === "class" ? 1 : ownLevel ?? 1)) : "origin";
+        const key = `${stop}:choice:${option.id}:${choice.key}`;
         const found: OpenDecision = { kind: "manual", key, stop, label: choice.label, source: option.name, item, choice };
         if (ruleAside.has(key)) setAside.push(found);
         else decisions.push(found);
@@ -555,9 +550,9 @@ export function openDecisions(build: PcBuild, entity: DnD5eEntityDetails, catalo
         // no level lists them. A stored answer says which choice took them.
         if (choice.kind === "spell" && !(option.kind === "species" || option.kind === "background") && !stored.some(entry => entry.key === choice.key)) continue;
         const stop = option.kind === "species" || option.kind === "background" ? "origin"
-          : item.classId !== undefined ? atClassLevel(item.classId, choice.level ?? (option.kind === "class" ? 1 : ownLevel ?? 1)) : "untracked";
+          : item.classId !== undefined ? atClassLevel(item.classId, choice.level ?? (option.kind === "class" ? 1 : ownLevel ?? 1)) : "origin";
         answered.push({
-          key: keyOn(stop, `answered:${option.id}:${choice.key}`), stop, label: choice.label, source: option.name, values: originChoiceValues(option, choice, build),
+          key: `${stop}:answered:${option.id}:${choice.key}`, stop, label: choice.label, source: option.name, values: originChoiceValues(option, choice, build),
           optionId: option.id, choice,
         });
       }
@@ -579,7 +574,7 @@ export function openDecisions(build: PcBuild, entity: DnD5eEntityDetails, catalo
       for (const choice of node.choices) {
         if (!(choice.kind === "manual" || isCastingAbilityChoice(choice)) || pcFeatureChoiceAnswered(build, option, feature, choice)) continue;
         const stop = featureStop(feature);
-        decisions.push({ kind: "manual", key: keyOn(stop, `choice:${feature.id}:${choice.key}`), stop, label: choice.label, source: option.name, item, choice });
+        decisions.push({ kind: "manual", key: `${stop}:choice:${feature.id}:${choice.key}`, stop, label: choice.label, source: option.name, item, choice });
       }
     }
   }

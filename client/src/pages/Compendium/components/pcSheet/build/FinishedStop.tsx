@@ -27,10 +27,10 @@ import { StopSummary, summaryGroups } from "./StopSummary.js";
 import {
   packageDecision, packageSpellsTaken, RefusedLines, summaryGist, twinRows, typedTwins, useStandardPreview, withoutReplacedTwins, withPackageChoices,
 } from "./stopLines.js";
-import { asiFeatId, decisionsOn, stopKey, type AnsweredChoice, type BuildStatus, type BuildStop, type OpenDecision } from "./buildStatus.js";
+import { asiFeatId, decisionsOn, type AnsweredChoice, type BuildStatus, type BuildStop, type OpenDecision } from "./buildStatus.js";
 import styles from "./FinishedStop.module.css";
 
-type Finished = Extract<BuildStop, { kind: "recorded" | "untracked" }>;
+type Finished = Extract<BuildStop, { kind: "recorded" }>;
 
 type FinishedStopProps = {
   changes?: ChangeHost;
@@ -113,7 +113,7 @@ export function placingAt(adapter: PcSheetAdapter, level: number): PcSheetAdapte
  * A finished stop read back (design §4.1, the mock's "Finished stop"): a recorded level's answers (its
  * class, the subclass it brought, its hit points) as rows, what was acquired at that level in the
  * workspace with "Add something taken at this level", and the decisions still open there, each answered
- * in its row. The levels built before tracking show only their open decisions. Answers are one build
+ * in its row. Answers are one build
  * save with only their own acquire keys; the level and its record stay as they were.
  */
 export function FinishedStop({ changes, stop, status, blocked, onPendingChange, reopened, onSettled }: FinishedStopProps) {
@@ -124,10 +124,10 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
   const focus = useDecisionFocus();
   const hintId = useId();
   const inPlace = useContext(BuildLayoutContext) === "wide";
-  const key = stopKey(stop) ?? "untracked";
+  const key = `level:${stop.level}` as const;
   const reopenedHere = status.setAside.filter(decision => decision.stop === key && reopened?.has(decision.key));
   const decisions = [...decisionsOn(status, key), ...reopenedHere];
-  const record = stop.kind === "recorded" ? sheet.build.levels?.find(entry => entry.level === stop.level) : undefined;
+  const record = sheet.build.levels?.find(entry => entry.level === stop.level);
   const entry = record && sheet.build.classes.find(candidate => candidate.id === record.classId);
   const classLevel = status.classLevels[key];
   const bound = isBound(context);
@@ -135,7 +135,7 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
   const [changing, setChanging] = useState<ChangeTarget>();
   const change = (target: ChangeTarget) => {
     command.dismiss();
-    focus.set(target.kind);
+    focus.set(target.kind === "removeLevels" ? "class" : target.kind);
     setChanging(target);
   };
   const [answers, setAnswers] = useState<AcquireAnswers>(NO_ANSWERS);
@@ -234,7 +234,7 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
     setRefused({ lines: {}, other: [] });
     if (problems.length > 0 || invalid.length > 0 || !decoded.ok) return;
     const outcome = await command.submit(() => adapter.saveBuild(decoded.value), {
-      describe: () => `Answers saved for ${stop.kind === "recorded" ? `level ${stop.level}` : "the levels built before tracking"}.`,
+      describe: () => `Answers saved for level ${stop.level}.`,
     });
     if (outcome?.kind === "ok") reset();
     else if (outcome?.kind === "invalid" && outcome.issues.some(issue => issue.path.startsWith("acquire."))) {
@@ -369,14 +369,23 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
     && entry && decision.item.classId === entry.id && decision.item.optionId === entry.origin.catalogId ? [decision.choice.key] : []));
   if (entry && classLevel !== undefined) {
     const typedAnswers = classLevel === 1 ? typedAnswersOf(entry.origin).filter(answer => !hinted.has(answer.key)) : [];
+    const last = record && record.level === status.total;
     rows.push({
       key: "class",
       label: "Class for this level",
       state: "done",
       answer: `${entry.origin.name} ${classLevel}`,
-      note: record?.level === 1 ? "The starting class cannot move to another class." : undefined,
-      actions: record && record.level > 1 && previous.classes.length > 1 && changes && (
-        <Button size="sm" onClick={() => change({ kind: "class", level: record.level })}>Change class…</Button>
+      note: last && bound ? "Undo this level after the encounter. The encounter controls hit points."
+        : record?.level === 1 ? "The starting class cannot move to another class." : undefined,
+      actions: record && changes && (last || (record.level > 1 && previous.classes.length > 1)) && (
+        <>
+          {record.level > 1 && previous.classes.length > 1 && (
+            <Button size="sm" onClick={() => change({ kind: "class", level: record.level })}>Change class…</Button>
+          )}
+          {last && (
+            <Button size="sm" disabled={bound} onClick={() => change({ kind: "removeLevels", fromLevel: record.level })}>Undo this level</Button>
+          )}
+        </>
       ),
       workspace: typedAnswers.length === 0 ? undefined : (
         <>
@@ -510,14 +519,11 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
   }
 
   // What was taken at this level, and anything else taken there by hand.
-  const level = stop.kind === "recorded" ? stop.level : undefined;
-  const untrackedTo = stop.kind === "untracked" ? stop.to : 0;
-  const acquired = sheet.build.features.filter(feature => level !== undefined
-    ? feature.acquiredAtLevel === level
-    : feature.acquiredAtLevel === undefined || feature.acquiredAtLevel <= untrackedTo);
+  const level = stop.level;
+  const acquired = sheet.build.features.filter(feature => feature.acquiredAtLevel === level);
   const hole = status.holes.includes(key);
-  const placing = useMemo(() => level === undefined ? undefined : placingAt(adapter, level), [adapter, level]);
-  const addMenu = placing && context.capabilities.editBuild && (
+  const placing = useMemo(() => placingAt(adapter, level), [adapter, level]);
+  const addMenu = context.capabilities.editBuild && (
     <PcSheetAdapterContext.Provider value={placing}>
       <AddMenu
         label="Add something taken at this level"
@@ -551,7 +557,7 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
   const addingGist = summaryGist(adding);
   const summary = acquired.length === 0 && adding.length === 0 && answeredHere.length === 0 && spellsHere.length === 0 ? undefined : {
     label: [
-      level !== undefined ? "What this level added" : "What these levels added",
+      "What this level added",
       ...(acquired.length > 0 ? [`${acquired.length} ${acquired.length === 1 ? "feature" : "features"}`] : []),
       ...(answeredHere.length > 0 ? [`${answeredHere.length} ${answeredHere.length === 1 ? "choice" : "choices"}`] : []),
       ...(spellsHere.length > 0 ? [`${spellsHere.length} ${spellsHere.length === 1 ? "spell" : "spells"}`] : []),
@@ -594,14 +600,13 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
     ),
   };
 
-  const drifted = driftedOrigins(sheet).filter(({ ref, origin }) => level !== undefined && (
+  const drifted = driftedOrigins(sheet).filter(({ ref, origin }) => (
     (ref.startsWith("feature:") && acquired.some(feature => `feature:${feature.id}` === ref))
     || (entry !== undefined && ref === `subclass:${entry.id}` && status.subclassAt[entry.id] === classLevel)
     || (entry !== undefined && ref === `class:${entry.id}` && classLevel === 1 && origin.catalogId !== undefined)));
 
-  const heading = stop.kind === "recorded" ? `Level ${stop.level}` : stop.to === 1 ? "Level 1" : `Levels 1–${stop.to}`;
-  const headingNote = stop.kind === "untracked" ? "Built before level tracking"
-    : entry && classLevel !== undefined ? `${entry.origin.name} ${classLevel} · finished` : "Finished";
+  const heading = `Level ${stop.level}`;
+  const headingNote = entry && classLevel !== undefined ? `${entry.origin.name} ${classLevel} · finished` : "Finished";
   const hasOpen = decisions.length > 0;
   // A refused line drawn in its own row says so there; the others are listed with a way to leave them out (L4).
   const inRows = new Set(decisions.flatMap(decision => decision.kind === "line" ? nodeOf(decision.item)?.lines.filter(view => view.line.key === decision.line.key).map(view => view.id) ?? [] : []));

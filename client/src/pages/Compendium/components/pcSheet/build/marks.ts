@@ -22,10 +22,8 @@ export type MarkBack =
   | { kind: "clear" }
   /** Remove the note only: the set-aside decision is a choice, which is open again on its stop. */
   | { kind: "drop" }
-  /** Replace the typed maximum with the sum of the records. `total` is that sum. */
-  | { kind: "derive"; total: number }
-  /** Hit points cannot be derived: some level has no record with hit points. */
-  | { kind: "rewalk" }
+  /** The maximum can be derived once every level has a hit point answer. */
+  | { kind: "derive"; total: number | undefined }
   /** Acquire the class's counter again; the manual one goes in the same save. */
   | { kind: "follow"; line: string }
   /** Review the changed entry (the catalog drift flow). A removed entry has nothing to update to. */
@@ -95,7 +93,6 @@ export const isCustomOrigin = (origin: PcOrigin | undefined): origin is PcOrigin
 function stopOfDecision(decision: string, held: ReadonlySet<number>, build: PcBuild): StopKey | undefined {
   const level = /^level:(\d+):/.exec(decision);
   if (level) return held.has(Number(level[1])) ? `level:${Number(level[1])}` : undefined;
-  if (decision.startsWith("untracked:")) return "untracked";
   if (decision === "hp") {
     const records = (build.levels ?? []).filter(record => held.has(record.level));
     const last = records.at(-1);
@@ -121,15 +118,13 @@ export function customMarks(source: MarkSource, context: MarkContext): CustomMar
   /** The stop where a class reaches the given class level. */
   const atClassLevel = (classId: PcClassId, level: number): StopKey => {
     const record = records.find(candidate => candidate.classId === classId && context.classLevels[`level:${candidate.level}`] === level);
-    return record ? `level:${record.level}` : "untracked";
+    return record ? `level:${record.level}` : "origin";
   };
-  const keyOn = (stop: StopKey, rest: string) => stop === "untracked" ? `untracked:${rest}` : `${stop}:${rest}`;
-
   for (const entry of build.classes) {
     if (isCustomOrigin(entry.origin)) {
       const stop = atClassLevel(entry.id, 1);
       marks.push({
-        decision: keyOn(stop, stop === "untracked" ? `class:${entry.id}` : "class"), kind: "custom", stop,
+        decision: `${stop}:class`, kind: "custom", stop,
         label: `Class: ${entry.origin.name} (typed)`, back: { kind: "link", part: "class", classId: entry.id },
       });
     }
@@ -137,7 +132,7 @@ export function customMarks(source: MarkSource, context: MarkContext): CustomMar
       // A typed subclass sits where the class says it arrives; the first level it could be taken is not known here.
       const stop = atClassLevel(entry.id, entry.level);
       marks.push({
-        decision: keyOn(stop, stop === "untracked" ? `subclass:${entry.id}` : "subclass"), kind: "custom", stop,
+        decision: `${stop}:subclass`, kind: "custom", stop,
         label: `Subclass: ${entry.subclass.name} (typed)`, back: { kind: "link", part: "subclass", classId: entry.id },
       });
     }
@@ -205,7 +200,7 @@ function customPartLabel(build: PcBuild, background: PcOrigin, part: BackgroundP
 function backOf(note: PcCustomNote, source: MarkSource, feat: boolean): MarkBack {
   if (note.kind === "typedValue") {
     const sum = source.conModifier === undefined ? undefined : recordedHitPoints(source.build, source.conModifier);
-    return sum === undefined ? { kind: "rewalk" } : { kind: "derive", total: sum };
+    return { kind: "derive", total: sum };
   }
   if (note.kind === "outsideList") return { kind: "reopen" };
   // A choice (`…:choice.<key>` or a typed `…:choice:<option>:<key>`) has no plan line to add: it is simply open again.

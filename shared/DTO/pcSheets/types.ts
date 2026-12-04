@@ -408,10 +408,7 @@ export interface PcBuild {
   playChoices?: PcPlayChoices;
   /** Overrides for reader rows, including stat-block entries and choices projected from a feature. */
   featurePlacements?: { key: string; hidden?: boolean; level?: number }[];
-  /**
-   * Levels as they were taken, sorted, valid only as a run ending at the total level
-   * (`reconcilePcLevels`). Levels below the first record were built before level tracking.
-   */
+  /** One record per class level, in character level order. May be omitted at level zero. */
   levels?: PcLevelRecord[];
   originScores?: PcOriginScores;
   customNotes?: PcCustomNote[];

@@ -13,14 +13,14 @@ const build = withFinishedOrigin(runeguardTamsin.build);
 const runeguard = build.classes[0].id;
 const play = (patch: Partial<PcPlayState> = {}): PcPlayState => ({ ...initialPcPlayState(), ...patch });
 const atLevel = (level: number, patch: Partial<PcBuild> = {}): PcBuild =>
-  ({ ...build, classes: [{ ...build.classes[0], level }], ...patch });
+  ({ ...build, levels: Array.from({ length: level }, (_, i) => ({ level: i + 1, classId: runeguard, spells: [] })), classes: [{ ...build.classes[0], level }], ...patch });
 
 describe("which level a character may take", () => {
   test("a milestone character without a grant has nothing available", () => {
     const status = buildStatus(build, play());
     expect(status).toMatchObject({ total: 3, available: false, open: 0, custom: 0 });
     expect(status.nextLevel).toBeUndefined();
-    expect(status.stops.map(stop => stop.kind)).toEqual(["untracked"]);
+    expect(status.stops.map(stop => stop.kind)).toEqual(["recorded", "recorded", "recorded"]);
   });
 
   test("a GM's grant above the total makes the next level available as a stop", () => {
@@ -47,40 +47,15 @@ describe("which level a character may take", () => {
 });
 
 describe("the stops of the track", () => {
-  test("a build without records is one untracked stop for all its levels", () => {
-    expect(buildStatus(build, play()).stops).toEqual([
-      { kind: "untracked", from: 1, to: 3, label: "Levels 1–3 (built before level tracking)" },
+  test("one stop per level followed by the next available level", () => {
+    expect(buildStatus(build, play({ grantedLevel: 4 })).stops).toEqual([
+      ...[1, 2, 3].map(level => ({ kind: "recorded", level, classId: runeguard, label: `Level ${level} · Runeguard` })),
+      { kind: "next", level: 4, label: "Level 4" },
     ]);
-  });
-
-  test("records from level 4 leave levels 1–3 untracked, then one stop per recorded level", () => {
-    const levels = [
-      { level: 4, classId: runeguard, hp: { method: "average" as const, value: 7 }, spells: [] },
-      { level: 5, classId: runeguard, spells: [] },
-    ];
-    const status = buildStatus(atLevel(5, { levels }), play({ grantedLevel: 6 }));
-    expect(status.stops).toEqual([
-      { kind: "untracked", from: 1, to: 3, label: "Levels 1–3 (built before level tracking)" },
-      { kind: "recorded", level: 4, classId: runeguard, label: "Level 4 · Runeguard" },
-      { kind: "recorded", level: 5, classId: runeguard, label: "Level 5 · Runeguard" },
-      { kind: "next", level: 6, label: "Level 6" },
-    ]);
-  });
-
-  test("records from level 2 leave level 1 alone untracked", () => {
-    const levels = [2, 3].map(level => ({ level, classId: runeguard, spells: [] }));
-    expect(buildStatus(atLevel(3, { levels }), play()).stops[0]).toEqual(
-      { kind: "untracked", from: 1, to: 1, label: "Level 1 (built before level tracking)" },
-    );
-  });
-
-  test("records from level 1 leave nothing untracked", () => {
-    const levels = [1, 2, 3].map(level => ({ level, classId: runeguard, spells: [] }));
-    expect(buildStatus(atLevel(3, { levels }), play()).stops.map(stop => stop.kind)).toEqual(["recorded", "recorded", "recorded"]);
   });
 
   test("a build without classes may take level 1 without a grant", () => {
-    const status = buildStatus({ ...build, classes: [], startingClassId: undefined as PcClassId | undefined }, play());
+    const status = buildStatus({ ...build, classes: [], levels: [], startingClassId: undefined as PcClassId | undefined }, play());
     expect(status).toMatchObject({ total: 0, available: true, nextLevel: 1 });
     expect(status.stops).toEqual([{ kind: "next", level: 1, label: "Level 1" }]);
   });
@@ -115,30 +90,13 @@ describe("open decisions and the stop each belongs to", () => {
     expect(buildStatus({ ...build, levels: records([1, 2, 3]) }, play(), found).open).toBe(2);
   });
 
-  test("without records both are on the levels built before tracking", () => {
-    expect(where(open(build)).map(([stop]) => stop)).toEqual(["untracked", "untracked"]);
-  });
-
-  test("records from level 3 leave the level-1 choice untracked and put the subclass on Level 3", () => {
-    expect(where(open({ ...build, levels: records([3]) }))).toEqual([
-      ["level:3", "level:3:subclass"],
-      ["untracked", `untracked:line:${RUNE_IDS.runeguard}:skill:choice.skills`],
-    ]);
-  });
-
-  test("a multiclass character without records gets every open line on the untracked stop", () => {
-    const second = { ...build.classes[0], id: "runeguard-2" as PcClassId, level: 1 };
-    const multiclass = { ...build, classes: [{ ...build.classes[0], level: 2 }, second] };
-    expect(open(multiclass).decisions.every(decision => decision.stop === "untracked")).toBe(true);
-  });
-
   test("an answered class choice is not open: the class stores its answer (X35)", () => {
     const answers = [{ key: "skills", selections: [{ key: "athletics", label: "Athletics" }, { key: "religion", label: "Religion" }] }];
     const skills = { ...build.skills, athletics: { rank: "proficient" as const }, religion: { rank: "proficient" as const } };
     const answered = { ...build, skills, classes: build.classes.map(entry => ({ ...entry, origin: { ...entry.origin, catalogId: RUNE_IDS.runeguard, choices: answers } })) };
-    expect(where(open(answered)).map(([, key]) => key)).toEqual(["untracked:subclass:" + runeguardClass]);
+    expect(where(open(answered)).map(([, key]) => key)).toEqual(["level:3:subclass"]);
     // The skills alone, without the stored answer, answer nothing.
-    expect(where(open({ ...build, skills })).map(([, key]) => key)).toContain(`untracked:line:${RUNE_IDS.runeguard}:skill:choice.skills`);
+    expect(where(open({ ...build, skills })).map(([, key]) => key)).toContain(`level:1:line:${RUNE_IDS.runeguard}:skill:choice.skills`);
   });
 
   test("a record saved without hit points keeps Hit points open on its level", () => {
@@ -354,7 +312,7 @@ describe("every unfinished Origin row is counted once (D17, P5-U12)", () => {
     expect(scoresOpen(confirmedElf(leveled), { ...untouched, int: 16 })).toBe(false);
     expect(scoresOpen(confirmedElf({ ...leveled, originScores: { method: "manual", base: untouched } }), untouched)).toBe(false);
     // Before any class level, scores nobody chose are open too.
-    expect(scoresOpen(confirmedElf({ ...leveled, classes: [], startingClassId: undefined }), untouched)).toBe(true);
+    expect(scoresOpen(confirmedElf({ ...leveled, classes: [], levels: [], startingClassId: undefined }), untouched)).toBe(true);
   });
 
   test("a new character's Background and Species are open until chosen, and a typed background asks each of its parts until it holds them", () => {

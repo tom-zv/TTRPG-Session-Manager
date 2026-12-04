@@ -21,7 +21,8 @@ const pcInput = (name: string) => ({
 });
 
 const wizard = (build: PcBuild, level = 3): PcBuild => ({
-  ...build, startingClassId: WIZARD, classes: [{ id: WIZARD, origin: { name: 'Wizard' }, level, hitDie: 6 }],
+  ...build, startingClassId: WIZARD, levels: Array.from({ length: level }, (_, i) => ({ level: i + 1, classId: WIZARD, spells: [] })),
+  classes: [{ id: WIZARD, origin: { name: 'Wizard' }, level, hitDie: 6 }],
 });
 
 async function listOption(id: number, campaignId: number, hidden = false) {
@@ -246,7 +247,7 @@ describe('build and play revisions are independent', () => {
 });
 
 describe('level records, scores and grants', () => {
-  test('levels, origin scores and custom notes read back equal, and lowering a class drops the records above it', async () => {
+  test('levels, origin scores and custom notes read back equal, and only a matching history can lower the class', async () => {
     const { owner, read, saveBuild, allowLevels } = await setup();
     await allowLevels();
     const base = wizard((await read()).build);
@@ -260,7 +261,18 @@ describe('level records, scores and grants', () => {
     expect(saved.build).toMatchObject({ levels: rich.levels, originScores: rich.originScores, customNotes: rich.customNotes });
     expect((await read()).build).toMatchObject({ levels: rich.levels, originScores: rich.originScores, customNotes: rich.customNotes });
 
-    const lowered = (await saveBuild(owner.token, { expectedRevision: saved.revisions.build, build: wizard(saved.build, 2) }).expect(200)).body as PcSheet;
+    for (const levels of [undefined, rich.levels?.slice(0, 2), [...rich.levels!, rich.levels![2]]]) {
+      const refused = await saveBuild(owner.token, {
+        expectedRevision: saved.revisions.build, build: { ...saved.build, levels }, entity: { hp: 12 },
+      }).expect(400);
+      expect(refused.body.details).toContainEqual(expect.objectContaining({ path: 'build.levels' }));
+      expect(await read()).toMatchObject({ revisions: saved.revisions, build: saved.build, entity: { hp: saved.entity.hp } });
+    }
+
+    const plan = resolveChangePlan(saved, { kind: 'removeLevels', fromLevel: 3 }, new Map());
+    const lowered = (await saveBuild(owner.token, { expectedRevision: saved.revisions.build, build: plan.build, entity: plan.entity }).expect(200)).body as PcSheet;
+    expect(lowered.entity.hp).toBe(15);
+    expect(lowered.play.grantedLevel).toBe(20);
     expect(lowered.build.levels?.map(entry => entry.level)).toEqual([1, 2]);
     expect(lowered.build.originScores).toEqual(rich.originScores);
   });
@@ -510,7 +522,7 @@ describe('acquired catalog and spell links follow the viewer\'s campaign scope',
 
     const base = (await read()).build;
     const acquired: PcBuild = {
-      ...base, startingClassId: WIZARD,
+      ...wizard(base),
       classes: [{ id: WIZARD, origin: { name: 'x', catalogId: classOption, choices: [] }, level: 3, hitDie: 6 }],
       background: { name: 'x', catalogId: background, choices: [] },
       features: [feature('origin-1', origin, [
@@ -948,7 +960,7 @@ describe("a background's custom parts (O5, O6, O7)", () => {
     const criminal = await catalogOption('background', 'Criminal', { metadata: { proficiencies: [{ kind: 'skill', value: 'stealth', label: 'Stealth' }, thieves] } });
     const base = (await read()).build;
     const held: PcBuild = {
-      ...base, startingClassId: WIZARD, classes: [{ id: WIZARD, origin: { name: 'Rogue', catalogId: rogue, choices: [] }, level: 1, hitDie: 8 }],
+      ...wizard(base, 1), classes: [{ id: WIZARD, origin: { name: 'Rogue', catalogId: rogue, choices: [] }, level: 1, hitDie: 8 }],
       background: { name: 'Criminal', catalogId: criminal, choices: [] }, skills: { stealth: { rank: 'proficient' } }, training: { ...base.training, tools: ["Thieves' Tools"] },
     };
     const first = (await saveBuild(owner.token, { expectedRevision: 0, build: held }).expect(200)).body as PcSheet;

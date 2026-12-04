@@ -534,7 +534,7 @@ describe("Origin counts every unfinished row once, on the track, in its foot and
   const confirmedElf = (patch: Partial<PcSheet["build"]> = {}): PcSheet => reprojectSheet(runeguardTamsin, {
     entity: { ...runeguardTamsin.entity, templateId: ++nextId },
     build: {
-      ...runeguardTamsin.build, classes: [], startingClassId: undefined, features: [], pools: [], spellSources: [], skills: {}, saves: {},
+      ...runeguardTamsin.build, classes: [], levels: [], startingClassId: undefined, features: [], pools: [], spellSources: [], skills: {}, saves: {},
       background: { name: "Sage", book: "XPHB" }, species: { name: "Elf", catalogId: ELF, catalogRevision: 1, choices: [] },
       training: { ...runeguardTamsin.build.training, languages: ["Common"] }, ...patch,
     },

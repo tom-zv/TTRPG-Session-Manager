@@ -170,7 +170,7 @@ export function heldIncreases(build: PcBuild, options: ReadonlyMap<number, PcCat
   for (const { ability, amount } of build.background?.custom?.abilities ?? []) increases[ability] += amount;
   const needed: number[] = [];
   for (const origin of origins) {
-    if (!origin?.applied?.length || origin.catalogId === undefined) continue;
+    if (!origin?.applied?.some(mark => !mark.startsWith("speed.walk.")) || origin.catalogId === undefined) continue;
     needed.push(origin.catalogId);
     addMarkedIncreases(increases, origin, options.get(origin.catalogId));
   }

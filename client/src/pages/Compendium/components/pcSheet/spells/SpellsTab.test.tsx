@@ -714,6 +714,7 @@ describe("Class spell lists (design §6, §7)", () => {
     const sourceId = "source-cleric" as PcBuild["spellSources"][number]["id"];
     const sheet = reprojectSheet(emptyCaster, { build: {
       ...emptyCaster.build, startingClassId: cleric,
+      levels: [{ level: 1, classId: cleric, spells: [] }],
       classes: [{ id: cleric, origin: { name: "Cleric" }, level: 1, hitDie: 8, rulesClass: "cleric" }],
       spellSources: [{ id: sourceId, origin: { name: "Cleric" }, classId: cleric, spells: [] }],
     } });

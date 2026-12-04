@@ -9,6 +9,7 @@ import {
   itemAbilityScore, itemArmorClass, itemBonuses, itemBonusTotal, itemDefenses, itemSpeeds, itemSpellPools, itemSpellSources,
   overruleItemArmorClass, projectItemEffects, suggestedAttacks,
 } from "./pcItemEffects.js";
+import { reconcilePcLevels } from "./pcLevels.js";
 import { ABILITY_KEYS } from "./playerCharacter.js";
 
 export const PC_SHEET_VERSION = 1;
@@ -418,8 +419,8 @@ export function validatePcBuild(build: PcBuild): PcFieldIssue[] {
     || build.classes.reduce((sum, entry) => sum + entry.level, 0) > PC_LIMITS.level) {
     issue("classes", "Class levels must be positive and sum to at most 20.");
   }
-  if (build.levels?.some((record, index) => !classes.has(record.classId) || (index > 0 && record.level <= (build.levels?.[index - 1]?.level ?? 0)))) {
-    issue("levels", "Level records must be sorted, one per level, and name a class of the build.");
+  if (!reconcilePcLevels(build)) {
+    issue("levels", "Each class level needs one record in character level order.");
   }
   const customOn = [...build.classes.flatMap(entry => [entry.origin, entry.subclass]), build.species,
     ...build.features.map(feature => feature.source), ...build.spellSources.map(source => source.origin), ...build.pools.map(pool => pool.source)];

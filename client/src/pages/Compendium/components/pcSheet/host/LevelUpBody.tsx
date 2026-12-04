@@ -1,3 +1,4 @@
+import { ClassRulesFields } from "./ClassRulesFields.js";
 import { useContext, useEffect, useId, useState, type ReactNode } from "react";
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcAbility, PcBuild, PcBuildOrigin, PcBuildSave, PcClass, PcClassId, PcFeature, PcFeatureId, PcLevelRecord, PcCustomNote } from "shared/DTO/pcSheets/types.js";
@@ -39,6 +40,8 @@ import styles from "./LevelUp.module.css";
 
 /** Every decision of one level-up, in one object, so a host can keep it across a conflict or a step change. */
 export type LevelUpState = {
+  /** Custom casting rules belong to the class being levelled. */
+  classRules?: Record<PcClassId, PcClass["rules"]>;
   /** The class that gains the level. */
   classId?: PcClassId;
   /** A class added at level 1: from the catalog, or typed by the player. */
@@ -115,7 +118,7 @@ const earlierPlace = (node: AcquireNode, choice: PcCatalogChoice, fromOrigin: bo
 export function levelledBuild(build: PcBuild, state: LevelUpState): PcBuild {
   if (state.newClass) {
     const { id, origin, hitDie } = state.newClass;
-    const added: PcClass = { id, origin, level: 1, hitDie: hitDie ?? 8, ...(origin.catalogId === undefined ? { rules: {} } : {}) };
+    const added: PcClass = { id, origin, level: 1, hitDie: hitDie ?? 8, ...(origin.catalogId === undefined ? { rules: state.classRules?.[id] ?? {} } : {}) };
     // The first class is the starting class (a stale id on a build without classes is replaced).
     const startingClassId = build.classes.length === 0 ? id : build.startingClassId ?? build.classes[0].id;
     return { ...build, classes: [...build.classes, added], startingClassId };
@@ -123,7 +126,9 @@ export function levelledBuild(build: PcBuild, state: LevelUpState): PcBuild {
   return {
     ...build,
     classes: build.classes.map(entry => entry.id !== state.classId ? entry : {
-      ...entry, level: entry.level + 1, ...(state.subclass && !entry.subclass ? { subclass: state.subclass } : {}),
+      ...entry, level: entry.level + 1,
+      ...(entry.origin.catalogId === undefined && state.classRules?.[entry.id] ? { rules: state.classRules[entry.id] } : {}),
+      ...(state.subclass && !entry.subclass ? { subclass: state.subclass } : {}),
     }),
   };
 }
@@ -225,7 +230,7 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
   const twins = ready ? typedTwins(preview.nodes, previous) : [];
   // The held options, for the features taken with the origin (below).
   const held = useAcquirePreview(catalog, { build: next, entity: sheet.entity }, ready ? heldItems(next).filter(item => item.featureId === undefined) : [], NO_ANSWERS).preview;
-  const lost = items.length > 0 ? lostRules(sheet.entity, previous, preview.build) : [];
+  const lost = items.length > 0 || (manualClassId && state.classRules?.[manualClassId]) ? lostRules(sheet.entity, previous, preview.build) : [];
   const kept = lost.filter(rule => state.answers.ticks[`keep:${rule.label}`]);
 
   // A subclass is offered once the class reaches the level its subclasses start at: the class says so
@@ -613,6 +618,10 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
               </li>
             ))}
           </ul>
+        )}
+        {nextEntry && nextEntry.origin.book === undefined && (
+          <ClassRulesFields className={nextEntry.origin.name} rules={nextEntry.rules}
+            onChange={rules => set({ classRules: { ...state.classRules, [nextEntry.id]: rules } })} />
         )}
         <GivenFeatureInput onAdd={name => set({ given: [...(state.given ?? []), name] })} />
       </>

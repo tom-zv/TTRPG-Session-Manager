@@ -11,13 +11,9 @@ import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
 import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testCampaign, testUser } from "src/test/render.js";
-import type { PcSheet } from "shared/DTO/pcSheets/types.js";
-import { PcCatalogAdapterContext } from "../catalogAdapter.js";
-import { createFakeCatalog } from "../testSupport/catalogFixtures.js";
-import { NERIS_IDS, boundNeris, newPc, nerisVoss, reprojectSheet } from "../testSupport/fixtures.js";
-import { deferred, renderSheet } from "../testSupport/renderSheet.js";
+import { newPc, nerisVoss, reprojectSheet } from "../testSupport/fixtures.js";
+import { deferred } from "../testSupport/renderSheet.js";
 import type { LeaveGuard } from "../../../hooks/useCompendiumUrl.js";
-import { PcBuildEditor } from "./PcBuildEditor.js";
 import { PcSheetHost } from "./PcSheetHost.js";
 
 vi.mock("src/services/SocketService/socket.js", async () => (await import("src/test/fakes/socket.js")).socketModule);
@@ -90,21 +86,6 @@ function overrides(form: ReturnType<typeof within>, title: string): HTMLElement 
 }
 
 /**
- * The stand-alone build editor (no `details`), the only place its Classes section shows until plan
- * step 10 moves it onto the stops.
- */
-function openEditor(sheet: PcSheet) {
-  const catalog = createFakeCatalog({ gm: true, campaignId: campaign.id, options: catalogEntries });
-  const result = renderSheet(
-    <PcCatalogAdapterContext.Provider value={catalog.adapter}>
-      <PcBuildEditor onClose={() => {}} />
-    </PcCatalogAdapterContext.Provider>,
-    { sheet, providers: { user: gm, campaigns: [campaign] } },
-  );
-  return { ...result, form: within(screen.getByRole("form", { name: "Build" })) };
-}
-
-/**
  * The Build view's Details: its sections are entries under the track and one shows at a time in
  * place of the stop, all in one form with one draft. These cases open the section they edit first.
  */
@@ -120,6 +101,7 @@ beforeEach(() => {
   resetFakeSockets();
   fakeSocket("/encounter").autoAck(PcSheetSocketEvents.WATCH, () => ({ success: true }));
   server.use(
+    http.get("/api/dnd5e/items", () => json({ items: [] })),
     http.get("/api/dnd5e/pc-options", ({ request }) => {
       const url = new URL(request.url);
       const kind = url.searchParams.get("kind");
@@ -135,52 +117,6 @@ beforeEach(() => {
       return found ? json(found) : json({ message: "Not found" }, 404);
     }),
   );
-});
-
-test("single-class hides multiclass clutter, and multiclass previews proficiency and Pact Magic (stand-alone editor)", async () => {
-  const user = userEvent.setup();
-  const initial = reprojectSheet(nerisVoss, { build: {
-    ...nerisVoss.build,
-    classes: [nerisVoss.build.classes[0]],
-    spellSources: nerisVoss.build.spellSources.filter(source => source.classId !== NERIS_IDS.warlock),
-    attacks: nerisVoss.build.attacks.filter(attack => attack.roll.kind !== "spell" || attack.roll.sourceId !== NERIS_IDS.warlockSource),
-  } });
-  const { form, recorder } = openEditor(initial);
-
-  // Single-class view hides starting-class and reorder clutter.
-  expect(form.queryByRole("button", { name: /Starting class/i })).not.toBeInTheDocument();
-  expect(form.queryByRole("button", { name: /^Move Wizard/ })).not.toBeInTheDocument();
-
-  await user.click(form.getByRole("button", { name: "Add class" }));
-  const picker = within(screen.getByRole("dialog", { name: "Add class" }));
-  await user.click(await picker.findByRole("option", { name: /^Warlock\b/ }));
-  await user.click(await picker.findByRole("button", { name: "Select Warlock" }));
-
-  // Multiclass view exposes starting-class toggle and reorder icon controls.
-  expect(form.getByRole("button", { name: "Starting class, Wizard" })).toHaveAttribute("aria-pressed", "true");
-  expect(form.getByRole("button", { name: "Starting class, Warlock" })).toHaveAttribute("aria-pressed", "false");
-  expect(form.getByRole("button", { name: "Move Warlock up" })).toBeEnabled();
-  expect(form.getByRole("button", { name: "Move Wizard down" })).toBeEnabled();
-
-  const level = form.getByRole("textbox", { name: "Warlock level" });
-  await user.clear(level);
-  await user.type(level, "2");
-  const summary = form.getByRole("region", { name: "Build summary" });
-  expect(summary).toHaveTextContent("Level 6");
-  expect(summary).toHaveTextContent("Prof +3");
-  expect(summary).toHaveTextContent(/Pact.*2 slots/);
-  expect(summary).toHaveTextContent("Max HP 40");
-
-  await user.click(form.getByRole("button", { name: "Save" }));
-  await waitFor(() => expect(recorder.saves).toHaveLength(1));
-  expect(recorder.saves[0]).toMatchObject({
-    build: {
-      classes: [
-        { origin: { name: "Wizard" }, level: 4 },
-        { origin: { name: "Warlock", catalogId: warlock.id }, level: 2 },
-      ],
-    },
-  });
 });
 
 test("Details keeps a stale draft on a watch notice, keeps local edits on conflict and adopts the remote ones; it sends the classes as stored", async () => {
@@ -224,6 +160,8 @@ test("Details keeps a stale draft on a watch notice, keeps local edits on confli
       build: { progressionNotes: "Local plan.", story: initial.build.story, armor: initial.build.armor },
     });
     expect(saves[0].build.classes).toEqual(initial.build.classes);
+    expect(saves[0].build.startingClassId).toBe(initial.build.startingClassId);
+    expect(saves[0].acquire).toBeUndefined();
     expect(saves[0].build.startingClassId).toBe(initial.build.startingClassId);
     expect(saves[0].build.features).toEqual(initial.build.features);
     expect(saves[0].build.spellSources).toEqual(initial.build.spellSources);
@@ -768,34 +706,6 @@ test("tabbing through untouched skill and save adjustment steppers keeps the bui
   confirm.mockRestore();
 });
 
-test("changed class levels say that maximum HP stays as saved, unless it was edited or the sheet is in an encounter (stand-alone editor)", async () => {
-  const user = userEvent.setup();
-  const hint = "Max HP stays 40. Change it under Basics.";
-  const { unmount, form } = openEditor(nerisVoss);
-  expect(form.queryByText(hint)).not.toBeInTheDocument();
-  const level = form.getByRole("textbox", { name: "Warlock level" });
-  await user.clear(level);
-  await user.type(level, "3");
-  expect(form.getByText(hint)).toBeVisible();
-  await user.clear(level);
-  await user.type(level, "2");
-  expect(form.queryByText(hint)).not.toBeInTheDocument();
-  await user.clear(level);
-  await user.type(level, "3");
-  const maxHp = form.getByLabelText("Maximum HP");
-  await user.clear(maxHp);
-  await user.type(maxHp, "46");
-  expect(form.getByRole("textbox", { name: "Warlock level" })).toHaveValue("3");
-  expect(form.queryByText(hint)).not.toBeInTheDocument();
-  unmount();
-
-  const bound = openEditor(boundNeris).form;
-  const boundLevel = bound.getByRole("textbox", { name: "Warlock level" });
-  await user.clear(boundLevel);
-  await user.type(boundLevel, "3");
-  expect(bound.queryByText(hint)).not.toBeInTheDocument();
-});
-
 test("Basics and defenses save as stat-block fields, and only the edited ones are sent", async () => {
   const user = userEvent.setup();
   const path = `/api/dnd5e/entities/${nerisVoss.entity.templateId}/pc-sheet`;
@@ -830,31 +740,6 @@ test("Basics and defenses save as stat-block fields, and only the edited ones ar
   expect(saves[0].build.armor).toEqual({ ...nerisVoss.build.armor, manual: 17 });
   // A maximum typed in Details is an custom answer: a note on `hp` says so (design §5).
   expect(saves[0].build.customNotes).toEqual([{ decision: "hp", kind: "typedValue", label: "Maximum HP typed: 46" }]);
-});
-
-test("a catalog class whose stored Hit Die differs from its option can be corrected, and a class known by name gets no rules fields (stand-alone editor)", async () => {
-  const sheet = reprojectSheet(nerisVoss, { build: {
-    ...nerisVoss.build,
-    classes: nerisVoss.build.classes.map(entry => entry.id === NERIS_IDS.warlock
-      ? { ...entry, origin: { name: "Warlock", book: "XPHB", catalogId: warlock.id, choices: [] }, hitDie: 10 } : entry),
-  } });
-  const { form } = openEditor(sheet);
-
-  // The option says d8; the stored d10 (an old fallback or a hand pick) stays editable.
-  expect(await form.findByRole("combobox", { name: "Warlock hit die" })).toHaveValue("10");
-  // Wizard casts by its name: typed rules would replace that, so none are offered.
-  expect(form.queryByRole("group", { name: "Wizard rules" })).not.toBeInTheDocument();
-});
-
-test("a catalog class whose Hit Die matches its option shows it read-only (stand-alone editor)", async () => {
-  const sheet = reprojectSheet(nerisVoss, { build: {
-    ...nerisVoss.build,
-    classes: nerisVoss.build.classes.map(entry => entry.id === NERIS_IDS.warlock
-      ? { ...entry, origin: { name: "Warlock", book: "XPHB", catalogId: warlock.id, choices: [] }, hitDie: 8 } : entry),
-  } });
-  const { form } = openEditor(sheet);
-  expect(await form.findByLabelText("Warlock hit die")).toHaveTextContent("d8");
-  expect(form.queryByRole("combobox", { name: "Warlock hit die" })).not.toBeInTheDocument();
 });
 
 test("clearing the Armor Class override sends a cleared override, so the sheet uses its calculated Armor Class again", async () => {

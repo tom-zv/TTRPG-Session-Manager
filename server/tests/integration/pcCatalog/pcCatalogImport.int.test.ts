@@ -1,3 +1,4 @@
+import { classRecords } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -455,7 +456,7 @@ describe("Ability Score Improvement as one option per source", () => {
     const character = async (name: string, classes: PcBuild["classes"], features: PcFeature[]) => {
       const [{ insertId }] = await corePool.execute<ResultSetHeader>("INSERT INTO core.entities (name) VALUES (?)", [name]);
       await dnd5ePool.execute("INSERT INTO dnd5e.entities (id, role, ability_scores) VALUES (?, 'pc', '{}')", [insertId]);
-      const build: PcBuild = { ...initialPcBuild(sheetEntity), classes, features };
+      const build: PcBuild = { ...initialPcBuild(sheetEntity), classes, levels: classRecords(...classes), features };
       await dnd5ePool.execute("INSERT INTO dnd5e.pc_sheets (entity_id, build, build_revision) VALUES (?, ?, 3)", [insertId, JSON.stringify(build)]);
       return insertId;
     };

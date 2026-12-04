@@ -4,6 +4,7 @@ import type { DnD5eEntityDetails } from 'shared/domain/encounters/dnd5e/entity.j
 import type { SpellCreateRequest, Spell } from 'shared/domain/dnd5e/spell.js';
 import type { PcCatalogCreateInput, PcCatalogOptionDetail } from 'shared/DTO/pcCatalog/types.js';
 import type { PcAcquireRequest, PcBuild, PcClass, PcClassId, PcSheet, PcSheetConflict } from 'shared/DTO/pcSheets/types.js';
+import { resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
 import { pcBuildOrigin, resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire.js';
 import { dnd5ePool } from 'src/db.js';
 import { createCampaign, createGm, createPlayer } from '../../support/factories.js';
@@ -66,7 +67,8 @@ async function setup() {
   const levelTo = (sheet: PcSheet, option: PcCatalogOptionDetail, level: number) => {
     const held = sheet.build.classes.find(entry => entry.id === ID);
     const entry: PcClass = held ? { ...held, level } : { id: ID, origin: { name: option.name, catalogId: option.id, choices: [] }, level, hitDie: 8 };
-    const build = { ...sheet.build, startingClassId: ID, classes: [entry] };
+    const build = { ...sheet.build, startingClassId: ID, classes: [entry],
+      levels: Array.from({ length: level }, (_, i) => ({ level: i + 1, classId: ID, spells: [] })) };
     const keys = resolveAcquirePlan(option, { build, entity: sheet.entity, classId: ID, characterLevel: level }).lines
       .filter(line => !line.alreadyPresent && !line.unticked).map(line => line.key);
     return { expectedRevision: sheet.revisions.build, build, acquire: [{ optionId: option.id, classId: ID, classLevel: level, keys }] };
@@ -79,6 +81,40 @@ async function setup() {
 }
 
 describe('acquiring catalog options with a build save', () => {
+  test('moving level 3 of 4 stamps the new feature at 3, undo keeps it at 3 and drops only answers above the lowered level', async () => {
+    const { save, read, create, detail } = await setup();
+    const gift = await create({ kind: 'classFeature', name: 'Verse', description: 'A verse.', level: 3 });
+    const bard = await detail((await create({ kind: 'class', name: 'Singer', description: 'Sings.',
+      references: [{ relation: 'progression', optionId: gift.id, level: 3 }] })).id);
+    const monk = await detail((await create({ kind: 'class', name: 'Dancer', description: 'Dances.',
+      choices: [1, 2].map(level => ({ key: `dance-${level}`, level, label: 'Dance', kind: 'skill' as const, count: 1,
+        values: [{ value: level === 1 ? 'performance' : 'acrobatics', label: level === 1 ? 'Performance' : 'Acrobatics' }] })) })).id);
+    const second = 'dancer' as PcClassId;
+    const build: PcBuild = { ...(await read()).build, startingClassId: ID, classes: [
+      { id: ID, origin: pcBuildOrigin(bard), hitDie: 8, level: 2 },
+      { id: second, origin: pcBuildOrigin(monk), hitDie: 8, level: 2 },
+    ], levels: [1, 2, 3, 4].map(level => ({ level, classId: level <= 2 ? ID : second, spells: [] })) };
+    const selections = ['performance', 'acrobatics'].map((key, i) => ({ key: `dance-${i + 1}`, selections: [{ key, label: key }] }));
+    const keys = selections.map(choice => `${monk.id}:skill:choice.${choice.key}.${choice.selections[0].key}`);
+    const start = (await save({ expectedRevision: 0, build, acquire: [{ optionId: monk.id, classId: second, keys, selections }] }).expect(200)).body as PcSheet;
+    expect(start.build.classes[1].origin.choices).toHaveLength(2);
+    const catalog = new Map([bard, monk, gift].map(option => [option.id, option]));
+    const move = resolveChangePlan(start, { kind: 'class', level: 3, toClassId: ID }, catalog);
+    const moved = (await save({ expectedRevision: start.revisions.build, build: move.build, entity: move.entity,
+      acquire: [{ optionId: bard.id, classId: ID, keys: [`${bard.id}:feature:${gift.id}`] }] }).expect(200)).body as PcSheet;
+    expect(moved.build.features).toMatchObject([{ acquiredAtLevel: 3, classId: ID }]);
+    const persisted = await read();
+    expect(persisted.build.classes[1].origin.choices?.map(answer => answer.key)).toEqual(['dance-1']);
+    expect(persisted.build.skills.performance?.rank).toBe('proficient');
+    expect(persisted.build.skills.acrobatics?.rank).toBe('none');
+    const undo = resolveChangePlan(moved, { kind: 'removeLevels', fromLevel: 4 }, catalog);
+    expect(undo.build.features).toEqual(moved.build.features);
+    const last = (await save({ expectedRevision: moved.revisions.build, build: undo.build, entity: undo.entity }).expect(200)).body as PcSheet;
+    const next = resolveChangePlan(last, { kind: 'removeLevels', fromLevel: 3 }, catalog);
+    expect(next.touchedLevels).toEqual([3]);
+    expect(next.build.features).toEqual([]);
+  });
+
   test('a class gives slots, DC and scaled uses, its prepared spell is cast with a slot, and levelling up adds only the new feature', async () => {
     const { save, command, read, createSpell, acquired, levelTo, stored } = await setup();
     const { option, sheet, charge, strike } = await acquired();
@@ -153,6 +189,7 @@ describe('acquiring catalog options with a build save', () => {
     const custom: PcClass = { id: 'hedge' as PcClassId, origin: { name: 'Wizard', catalogRevision: 9 }, subclass: { name: 'Hedge' }, level: 1, hitDie: 4, rules: typed };
     const saved = (await save({ expectedRevision: 1, build: {
       ...sheet.build, species: { name: 'Stoneborn' }, background: { name: 'Quarrier' },
+      levels: [...sheet.build.levels!, { level: 4, classId: custom.id, spells: [] }],
       classes: [{ ...sheet.build.classes[0], origin: { ...sheet.build.classes[0].origin, catalogRevision: 99 }, rules: typed }, custom],
       pools: sheet.build.pools.map(pool => ({ ...pool, scaling: { kind: 'fixed', amount: 99 } })),
     } }).expect(200)).body as PcSheet;
@@ -162,7 +199,7 @@ describe('acquiring catalog options with a build save', () => {
     expect(saved.build).toMatchObject({ species: { name: 'Stoneborn' }, background: { name: 'Quarrier' } });
 
     // Removing the class takes its uses along instead of making the save invalid.
-    const removed = (await save({ expectedRevision: 2, build: { ...saved.build, startingClassId: undefined, classes: [saved.build.classes[1]] } }).expect(200)).body as PcSheet;
+    const removed = (await save({ expectedRevision: 2, build: { ...saved.build, startingClassId: undefined, levels: [{ level: 1, classId: custom.id, spells: [] }], classes: [saved.build.classes[1]] } }).expect(200)).body as PcSheet;
     expect(removed.build.pools).toEqual([]);
   });
 
@@ -346,7 +383,7 @@ describe('a class\'s answers live on the class (10cut-A2)', () => {
 
     // The class taken with its boon answered and its own spell source left unticked, as a review of an update may leave it.
     const first = await read();
-    const build: PcBuild = { ...first.build, startingClassId: ID, classes: [{ id: ID, origin: { name: option.name, catalogId: option.id, choices: [] }, level: 1, hitDie: 12 }] };
+    const build: PcBuild = { ...first.build, startingClassId: ID, levels: [{ level: 1, classId: ID, spells: [] }], classes: [{ id: ID, origin: { name: option.name, catalogId: option.id, choices: [] }, level: 1, hitDie: 12 }] };
     const selections = [{ key: 'boon', selections: [{ key: `new-${boon.id}`, label: boon.name, catalogId: boon.id }] }];
     const classKeys = ticked(resolveAcquirePlan(option, { build, entity: first.entity, classId: ID, characterLevel: 1, selections }).lines)
       .filter(key => key !== `${option.id}:spellSource:class`);

@@ -1,3 +1,4 @@
+import { classRecords } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { describe, expect, test } from "vitest";
 import type { PcCatalogSpellcasting } from "shared/DTO/pcCatalog/types.js";
 import type {
@@ -22,7 +23,7 @@ const pcClass = (name: string, level: number, spellcasting?: PcCatalogSpellcasti
 /** A character whose first class has a spell source holding a cantrip and one spell of each level. */
 function calculate(classes: PcClass[], extra: Partial<PcBuild> = {}, spent: PcPlayState["spent"] = {}): PcCalculatedSheet {
   const build: PcBuild = {
-    ...initialPcBuild(entity), classes,
+    ...initialPcBuild(entity), classes, levels: classRecords(...classes),
     spellSources: [{
       id: "list" as PcSpellSourceId, origin: classes[0].origin, classId: classes[0].id,
       spells: Array.from({ length: 10 }, (_, level) => ({ id: `level-${level}` as PcSpellId, name: `Spell ${level}`, level, availability: "preparable" })),
@@ -149,7 +150,7 @@ describe("PC class rules", () => {
 
   test("a build cannot scale a pool with the level of a class it does not have", () => {
     const build = (classId?: string): PcBuild => ({
-      ...initialPcBuild(entity), classes: [pcClass("Runeguard", 3)],
+      ...initialPcBuild(entity), classes: [pcClass("Runeguard", 3)], levels: classRecords(pcClass("Runeguard", 3)),
       pools: [{
         id: "runes" as PcManualPoolId, label: "Rune Charges", capacity: 0, source: { name: "Runeguard" }, recovery: [],
         scaling: { kind: "formula", by: "classLevel", factor: 2, classId: classId as PcClass["id"] | undefined },

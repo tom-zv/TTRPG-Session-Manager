@@ -1,8 +1,8 @@
 import { describe, expect, test } from "vitest";
 import type { PcBuild, PcClass, PcClassId, PcLevelRecord } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
-import { pcAvailableLevel, pcLevelForXp, pcTotalLevel, pointBuyCost, pointBuyTotal, recordedHitPoints, reconcilePcLevels } from "./pcLevels.js";
-import { initialPcBuild, initialPcPlayState } from "./pcSheet.js";
+import { pcAvailableLevel, pcLevelForXp, pcTotalLevel, pointBuyCost, pointBuyTotal, recordedHitPoints } from "./pcLevels.js";
+import { initialPcBuild, initialPcPlayState, validatePcBuild } from "./pcSheet.js";
 
 const entity: DnD5eEntityDetails = {
   templateId: 7, name: "Sorrel", createdAt: "", role: "pc", size: "medium", alignment: "", hp: 20, ac: 12,
@@ -47,35 +47,26 @@ describe("which level a character may take", () => {
 });
 
 describe("level records follow the levels", () => {
-  test("a run that ends at the total level stays, also when it starts later", () => {
-    const build = make([entry(fighter, 5)], { levels: [record(4), record(5)] });
-    expect(reconcilePcLevels(build)).toBe(build);
+  const issues = (build: PcBuild) => validatePcBuild(build).filter(issue => issue.field === "levels");
+
+  test("a classless character and a complete multiclass history are valid", () => {
+    expect(issues(make([]))).toEqual([]);
+    expect(issues(make([entry(fighter, 2), entry(rogue, 1)], { levels: [record(1), record(2, rogue), record(3)] }))).toEqual([]);
   });
 
-  test("a gap keeps only the run that reaches the total level", () => {
-    const build = make([entry(fighter, 5)], { levels: [record(3), record(5)] });
-    expect(reconcilePcLevels(build).levels).toEqual([record(5)]);
+  test.each([
+    ["missing", undefined], ["short", [record(1)]], ["gap", [record(1), record(3)]],
+    ["duplicate", [record(1), record(1)]], ["extra", [record(1), record(2), record(3)]],
+    ["unknown class", [record(1), record(2, rogue)]], ["out of order", [record(2), record(1)]],
+  ] as const)("refuses %s records without trimming them", (_, levels) => {
+    const build = make([entry(fighter, 2)], levels ? { levels: [...levels] } : {});
+    expect(issues(build)).toHaveLength(1);
+    expect(build.levels).toEqual(levels);
   });
 
-  test("lowering a class drops the records above the new total", () => {
-    const build = make([entry(fighter, 3)], { levels: [record(1), record(2), record(3), record(4)] });
-    expect(reconcilePcLevels(build).levels).toEqual([record(1), record(2), record(3)]);
-    expect(reconcilePcLevels(make([entry(fighter, 1)], { levels: [record(2), record(3)] })).levels).toBeUndefined();
-  });
-
-  test("a record for a removed class ends the run there", () => {
-    const build = make([entry(fighter, 4)], { levels: [record(1), record(2, rogue), record(3), record(4)] });
-    expect(reconcilePcLevels(build).levels).toEqual([record(3), record(4)]);
-  });
-
-  test("a class cannot have more records than levels", () => {
-    const build = make([entry(fighter, 1), entry(rogue, 2)], { levels: [record(1, rogue), record(2, fighter), record(3, fighter)] });
-    expect(reconcilePcLevels(build).levels).toEqual([record(3, fighter)]);
-  });
-
-  test("a build without levels is returned as it is", () => {
-    const build = make([entry(fighter, 3)]);
-    expect(reconcilePcLevels(build)).toBe(build);
+  test("the right total with the wrong level counts per class is refused", () => {
+    const build = make([entry(fighter, 1), entry(rogue, 2)], { levels: [record(1), record(2, rogue), record(3)] });
+    expect(issues(build)).toHaveLength(1);
   });
 });
 

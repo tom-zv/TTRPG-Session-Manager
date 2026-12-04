@@ -1,12 +1,12 @@
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcChange, PcChangeEntity, PcChangeInput, PcChangePlan, PcChangeRemoval } from "shared/DTO/pcSheets/changePlan.js";
 import type {
-  PcAbility, PcBuild, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcOrigin, PcOriginRef, PcPoolId, PcSkill, PcSpellId,
+  PcAbility, PcBuild, PcBuildOrigin, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcOrigin, PcOriginRef, PcPoolId, PcSkill, PcSpellId,
 } from "shared/DTO/pcSheets/types.js";
 import {
   detachRemovedClasses, isPcOriginKind, pcNewBuildOrigin, pcOtherGrants, resolveAcquirePlan, sensePattern, withoutLostPoolLinks, withoutPcBackgroundCustom, withoutPoolLinks, type PcAcquireContext,
 } from "./pcAcquire.js";
-import { pcTotalLevel } from "./pcLevels.js";
+import { asiFeatId, pcTotalLevel } from "./pcLevels.js";
 import { calculatePcSheet, PC_SKILL_ABILITIES } from "./pcSheet.js";
 import { ABILITY_KEYS, PLAYER_CHARACTER_LIMITS } from "./playerCharacter.js";
 
@@ -107,10 +107,7 @@ export function resolveChangePlan(
     }
     case "removeLevels": {
       const records = build.levels ?? [];
-      const first = records[0]?.level;
-      if (first === undefined) return refused(input, "No level of this character was recorded, so none can be taken back.");
-      if (change.fromLevel < first) return refused(input, `Levels below ${first} were built before level tracking.`);
-      if (change.fromLevel > draft.total) return refused(input, `The character is level ${draft.total}.`);
+      if (!records.some(record => record.level === change.fromLevel)) return refused(input, `Level ${change.fromLevel} has no record.`);
       const gone = records.filter(record => record.level >= change.fromLevel);
       for (const record of gone) {
         loseHitPoints(draft, record.hp);
@@ -119,13 +116,17 @@ export function resolveChangePlan(
       for (let level = change.fromLevel; level <= draft.total; level++) draft.touched.add(level);
       const lost = new Map<PcClassId, number>();
       gone.forEach(record => lost.set(record.classId, (lost.get(record.classId) ?? 0) + 1));
-      // A feature taken at a removed level goes, whichever answer of that level added it.
-      for (const feature of build.features) {
-        if (feature.acquiredAtLevel !== undefined && feature.acquiredAtLevel >= change.fromLevel
-          && (feature.classId === undefined || lost.has(feature.classId))) dropOrHold(draft, feature);
-      }
       for (const [classId, count] of lost) lowerClass(draft, classId, count);
+      for (const feature of build.features) {
+        const record = gone.find(row => feature.acquiredAtLevel === row.level);
+        if (gone.some(row => feature.id === asiFeatId(row.level))) dropOrHold(draft, feature);
+        else if (record && !feature.classId && !feature.from) hold(draft, feature, "unattributed");
+      }
       draft.build = { ...draft.build, levels: records.filter(record => record.level < change.fromLevel) };
+      if (build.customNotes) {
+        draft.build.customNotes = build.customNotes.filter(note => !gone.some(row => note.decision.startsWith(`level:${row.level}:`)));
+        if (!draft.build.customNotes.length) delete draft.build.customNotes;
+      }
       break;
     }
     case "class": {
@@ -179,7 +180,18 @@ function subclassLevel(option: PcCatalogOptionDetail | undefined): number | unde
 function classLevelOf(build: PcBuild, entry: PcClass, level: number): number | undefined {
   const records = (build.levels ?? []).filter(record => record.classId === entry.id);
   const at = records.findIndex(record => record.level === level);
-  return at < 0 ? undefined : entry.level - (records.length - 1 - at);
+  return at < 0 ? undefined : at + 1;
+}
+
+/** Lowering a class invalidates only answers the catalog places above its new level.
+ * The server uses this on its own stored answers, even if the client sent none. */
+export function answersThroughLevel(origin: PcBuildOrigin, option: PcCatalogOptionDetail | undefined, level: number): PcBuildOrigin {
+  if (!option || origin.catalogId === undefined) return origin;
+  const above = option.choices.filter(choice => choice.level !== undefined && choice.level > level);
+  if (!above.length) return origin;
+  const choices = origin.choices.filter(answer => !above.some(choice => choice.key === answer.key));
+  const applied = origin.applied?.filter(mark => !above.some(choice => mark.startsWith(`choice.${choice.key}.`)));
+  return withApplied({ ...origin, choices }, applied ?? []);
 }
 
 /** A class loses its top `count` levels: what arrived at them goes, and its subclass when it arrived above them. */
@@ -188,9 +200,17 @@ function lowerClass(draft: Draft, classId: PcClassId, count: number) {
   if (!entry) return;
   const level = entry.level - count;
   const option = entry.origin.catalogId !== undefined ? draft.options.get(entry.origin.catalogId) : undefined;
-  // All class-linked features leave with the class, even one without a level.
+  const subclass = entry.subclass?.catalogId !== undefined ? draft.options.get(entry.subclass.catalogId) : undefined;
+  const removed = draft.input.build.levels?.filter(record => record.classId === classId).slice(level) ?? [];
   for (const feature of draft.input.build.features) {
-    if (feature.classId === classId && (level <= 0 || (feature.level !== undefined && feature.level > level))) dropOrHold(draft, feature);
+    const ref = feature.from?.ref;
+    const linked = ref === `class:${classId}` || ref === `subclass:${classId}`;
+    if (feature.classId !== classId && !linked) continue;
+    const owner = ref === `subclass:${classId}` ? subclass : option;
+    const rule = linked ? owner?.choices.find(choice => choice.key === feature.from?.choice)?.level : undefined;
+    if (level <= 0 || (rule ?? feature.level ?? 0) > level || removed.some(record => record.level === feature.acquiredAtLevel)) {
+      dropOrHold(draft, feature);
+    }
   }
   if (level <= 0) {
     dropOrigin(draft, entry.origin, `class:${classId}`, classId);
@@ -201,15 +221,14 @@ function lowerClass(draft: Draft, classId: PcClassId, count: number) {
 
   let lowered: PcClass = { ...entry, level };
   const left = subtractMarks(draft, entry.origin, option, contextOf(draft, classId), level);
-  if (left) lowered = { ...lowered, origin: withApplied(entry.origin, left) };
+  lowered.origin = answersThroughLevel(left ? withApplied(entry.origin, left) : entry.origin, option, level);
   const arrives = subclassLevel(option);
   if (entry.subclass && arrives !== undefined && level < arrives) {
     dropSubclass(draft, entry);
     lowered = withoutSubclass(lowered);
   } else if (entry.subclass) {
-    const subclass = entry.subclass.catalogId !== undefined ? draft.options.get(entry.subclass.catalogId) : undefined;
     const kept = subtractMarks(draft, entry.subclass, subclass, contextOf(draft, classId), level);
-    if (kept) lowered = { ...lowered, subclass: withApplied(entry.subclass, kept) };
+    lowered.subclass = answersThroughLevel(kept ? withApplied(entry.subclass, kept) : entry.subclass, subclass, level);
     if (subclass) dropSuggestedSpells(draft, classId, subclass, level);
   }
   if (option) dropSuggestedSpells(draft, classId, option, level);
@@ -487,8 +506,9 @@ function trainingGrants(build: PcBuild, draft: Draft, removed: boolean) {
     }
   };
   for (const entry of build.classes) {
-    if (draft.goneOrigins.has(entry.origin) === removed) read(entry.origin, entry.id);
-    if (entry.subclass && draft.goneOrigins.has(entry.subclass) === removed) read(entry.subclass, entry.id);
+    const lowered = removed && draft.classes.some(next => next.id === entry.id && next.level < entry.level);
+    if (lowered || draft.goneOrigins.has(entry.origin) === removed) read(entry.origin, entry.id);
+    if (entry.subclass && (lowered || draft.goneOrigins.has(entry.subclass) === removed)) read(entry.subclass, entry.id);
   }
   for (const origin of [build.species, build.background]) {
     if (origin && draft.goneOrigins.has(origin) === removed) read(origin);
@@ -502,7 +522,10 @@ function trainingGrants(build: PcBuild, draft: Draft, removed: boolean) {
 function settledTraining(draft: Draft, build: PcBuild): PcBuild {
   const before = draft.input.build;
   const gone = trainingGrants(before, draft, true);
-  const stays = trainingGrants(before, draft, false);
+  const stays = trainingGrants({ ...before, classes: before.classes.map(entry => {
+    const next = build.classes.find(candidate => candidate.id === entry.id);
+    return next && next.level < entry.level ? next : entry;
+  }) }, draft, false);
   // Confirm acquires the replacement in the same save. Its fixed skills can keep an existing
   // rank, but the old answer's choices and custom parts no longer apply, even on a retake.
   const replacementId = draft.replaced?.to?.catalogId;
@@ -664,9 +687,10 @@ function settle(draft: Draft): PcChangePlan {
   const { input } = draft;
   const before = input.build;
   const features = draft.build.features.filter(feature => !draft.goneFeatures.has(feature.id));
-  const stillHeld = (gone: GoneOption) => gone.heldAsFeature && features.some(feature => feature.source.catalogId === gone.id && inScope(feature, gone.scope));
+  const stillHeld = (gone: GoneOption, linked: Scope) => gone.heldAsFeature && features.some(feature =>
+    feature.source.catalogId === gone.id && (linked === undefined || inScope(feature, linked)));
   const goneWith = (catalogId: number | undefined, linked: PcClassId | undefined) => draft.goneOptions
-    .some(gone => gone.id === catalogId && (linked === undefined || gone.scope === undefined || linked === gone.scope) && !stillHeld(gone));
+    .some(gone => gone.id === catalogId && (linked === undefined || gone.scope === undefined || linked === gone.scope) && !stillHeld(gone, linked));
 
   const pools = draft.build.pools.filter(pool => {
     if (draft.gonePools.has(pool.id)) return false;

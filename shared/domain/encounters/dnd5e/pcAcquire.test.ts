@@ -1,3 +1,4 @@
+import { classRecords } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { describe, expect, test } from "vitest";
 import type { PcCatalogMetadata, PcCatalogOptionDetail, PcCatalogReference } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild, PcClass, PcClassId, PcFeature, PcFeatureId, PcManualPoolId, PcSpellId, PcSpellSource, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
@@ -38,7 +39,7 @@ const runeguard = option(10, "class", "Runeguard", {
 
 const ID = "rune" as PcClassId;
 const classOf = (patch: Partial<PcClass> = {}): PcClass => ({ id: ID, origin: { name: "Runeguard", catalogId: 10, choices: [] }, level: 3, hitDie: 8, ...patch });
-const withClass = (entry = classOf(), patch: Partial<PcBuild> = {}): PcBuild => ({ ...initialPcBuild(entity), classes: [entry], ...patch });
+const withClass = (entry = classOf(), patch: Partial<PcBuild> = {}): PcBuild => ({ ...initialPcBuild(entity), classes: [entry], levels: classRecords(entry), ...patch });
 
 function acquire(detail: PcCatalogOptionDetail, build: PcBuild, context: Partial<PcAcquireContext> = {}, include: (key: string) => boolean = () => true) {
   const input = { build, entity, characterLevel: build.classes.reduce((sum, entry) => sum + entry.level, 0), ...context };
@@ -156,7 +157,7 @@ describe("a feature one option gives at several class levels, such as Ability Sc
   const fighter = option(21, "class", "Fighter", { references: [4, 6, 8].map(level => gains(level, improvement)) });
   const FIGHTER = "fighter" as PcClassId;
   const atLevel = (level: number, build = withClass()): PcBuild =>
-    ({ ...build, classes: [classOf({ id: FIGHTER, origin: { name: "Fighter", catalogId: 21, choices: [] }, level })] });
+    ({ ...build, levels: classRecords({ id: FIGHTER, level }), classes: [classOf({ id: FIGHTER, origin: { name: "Fighter", catalogId: 21, choices: [] }, level })] });
   const levelUp = (build: PcBuild) => {
     const input = { build, entity, classId: FIGHTER, characterLevel: build.classes[0].level };
     const lines = resolveAcquirePlan(fighter, input).lines.filter(line => line.kind === "feature");
@@ -180,7 +181,7 @@ describe("a feature one option gives at several class levels, such as Ability Sc
     const wizard = option(22, "class", "Wizard", { references: [4, 8].map(level => gains(level, improvement)) });
     const WIZARD = "wizard" as PcClassId;
     const multiclass = (fighterLevel: number, wizardLevel: number, features: PcFeature[] = []): PcBuild => ({
-      ...initialPcBuild(entity), features,
+      ...initialPcBuild(entity), features, levels: classRecords({ id: FIGHTER, level: fighterLevel }, { id: WIZARD, level: wizardLevel }),
       classes: [
         classOf({ id: FIGHTER, origin: { name: "Fighter", catalogId: 21, choices: [] }, level: fighterLevel }),
         classOf({ id: WIZARD, origin: { name: "Wizard", catalogId: 22, choices: [] }, level: wizardLevel }),
@@ -233,7 +234,7 @@ describe("a feature one option gives at several class levels, such as Ability Sc
 
     test("removing a class leaves its copies without the link, and the remaining class keeps its own", () => {
       const both = plan(wizard, WIZARD, plan(fighter, FIGHTER, multiclass(4, 4)).build).build;
-      const after = detachRemovedClasses(both, { ...both, classes: both.classes.filter(entry => entry.id !== WIZARD) }, entity);
+      const after = detachRemovedClasses(both, { ...both, levels: classRecords(both.classes[0]), classes: both.classes.filter(entry => entry.id !== WIZARD) }, entity);
       expect(held(after)).toEqual([[20, 4, FIGHTER], [20, 4, undefined]]);
       expect(after.features[1]).not.toHaveProperty("classId");
       expect(validatePcBuild(after)).toEqual([]);
@@ -491,7 +492,7 @@ test("removing a class removes its acquired uses, keeps the player's own at thei
   const own = { id: "own" as PcManualPoolId, label: "Own", capacity: 1, source: { name: "House rule" }, recovery: [],
     scaling: { kind: "formula" as const, by: "classLevel" as const, factor: 1, ability: "wis" as const, classId: ID } };
   const before = { ...acquired, pools: [...acquired.pools, own] };
-  const after = detachRemovedClasses(before, { ...before, classes: [] }, entity);
+  const after = detachRemovedClasses(before, { ...before, classes: [], levels: [] }, entity);
   expect(validatePcBuild(after)).toEqual([]);
   expect(after.pools).toEqual([{ id: "own", label: "Own", capacity: 6, source: { name: "House rule" }, recovery: [] }]);
   expect(after.spellSources).toHaveLength(1);
@@ -511,9 +512,9 @@ describe("a feature and a spell that use a built-in pool the change takes away",
   });
 
   test.each<[string, (before: PcBuild) => PcBuild, string[]]>([
-    ["levelling up with the class's rules", before => acquire(wizard, { ...before, classes: [{ ...before.classes[0], level: 4 }] }, { classId: ID }).build, ["slot:1", "own"]],
+    ["levelling up with the class's rules", before => acquire(wizard, { ...before, classes: [{ ...before.classes[0], level: 4 }], levels: classRecords({ id: ID, level: 4 }) }, { classId: ID }).build, ["slot:1", "own"]],
     ["refreshing the class", before => refreshPcOrigin(before, `class:${ID}`, wizard)!, ["slot:1", "own"]],
-    ["removing the class", before => detachRemovedClasses(before, { ...before, classes: [] }, entity), ["own"]],
+    ["removing the class", before => detachRemovedClasses(before, { ...before, classes: [], levels: [] }, entity), ["own"]],
   ])("%s leaves a valid build with the links that still work", (_, change, links) => {
     expect(validatePcBuild(build)).toEqual([]);
     const after = change(build);

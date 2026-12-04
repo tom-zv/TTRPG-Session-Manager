@@ -712,7 +712,8 @@ describe("Adding a feature", () => {
     const runeguardClass = atLevel2(runeguard);
     const stonebound = atLevel2({ ...runeguard, id: RUNE_IDS.stonebound, name: "Stonebound", metadata: {}, references: [] });
     const STONEBOUND = "stonebound" as PcClassId;
-    const twoClasses = reprojectSheet(runeguardTamsin, { build: { ...runeguardTamsin.build, classes: [
+    const twoClasses = reprojectSheet(runeguardTamsin, { build: { ...runeguardTamsin.build,
+      levels: [...runeguardTamsin.build.levels!, ...[4, 5].map(level => ({ level, classId: STONEBOUND, spells: [] }))], classes: [
       ...runeguardTamsin.build.classes, { id: STONEBOUND, origin: { name: "Stonebound", book: "IRONVALE", catalogId: RUNE_IDS.stonebound, catalogRevision: 1, choices: [] }, level: 2, hitDie: 12 },
     ] } });
 

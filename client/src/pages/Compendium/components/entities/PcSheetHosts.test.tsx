@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, test, vi, type MockInstance } 
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import { PcSheetSocketEvents } from "shared/sockets/encounters/socketEvents.js";
-import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
+import { installLayoutApis, installMatchMedia, setViewportWidth } from "src/test/fakes/matchMedia.js";
 import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
 import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
@@ -44,6 +44,7 @@ function serveCharacters(read: (id: number) => PcSheet | undefined = id => id ==
       const sheet = read(id);
       return sheet ? json(sheet) : json({ message: "Not found" }, 404);
     }),
+    http.get("/api/dnd5e/items", () => json({ items: [] })),
     http.get("/api/dnd5e/spells", () => json({ spells: [] })),
   );
   return requests;
@@ -421,6 +422,32 @@ describe("leaving a build editor with unsaved changes", () => {
     await user.click(sectionTab("Entities"));
     expect(await sheet()).toBeVisible();
     expect(editor()).not.toBeInTheDocument();
+  });
+
+  test.each([true, false])("Details keeps a draft and its revision through pane → dialog → pane (GM %s)", async isGm => {
+    const user = userEvent.setup();
+    const saves: unknown[] = [];
+    serveCharacters();
+    server.use(http.put(`/api/dnd5e/entities/${pcId}/pc-sheet/build`, async ({ request }) => {
+      saves.push(await request.json());
+      return json(nerisVoss);
+    }));
+    renderCompendium(isGm ? url : `${url}&view=mine`, isGm);
+    await sheet();
+    await openBuild(user);
+    act(() => setViewportWidth(800));
+    const dialog = await screen.findByRole("dialog", { name: nerisVoss.entity.name });
+    const box = await within(dialog).findByRole("textbox", { name: "Progression notes" });
+    expect(box).toHaveValue("Training soon.");
+    await user.type(box, " More.");
+    act(() => setViewportWidth(801));
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+    expect(await screen.findByRole("textbox", { name: "Progression notes" })).toHaveValue("Training soon. More.");
+    expect(saves).toEqual([]);
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(saves).toMatchObject([{
+      expectedRevision: nerisVoss.revisions.build, build: { progressionNotes: "Training soon. More.", classes: nerisVoss.build.classes },
+    }]));
   });
 
   test("closing the narrow reader: keep leaves it open on the draft; discard closes it", async () => {

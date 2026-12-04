@@ -116,7 +116,7 @@ describe("the Level stop takes a level as the dialog did", () => {
     const [save] = recorder.saves;
     expect(save.expectedRevision).toBe(5);
     expect(save.build.classes).toMatchObject([{ id: RUNE_IDS.classId, level: 4, hitDie: 12 }]);
-    expect(save.build.levels).toEqual([record(4, { method: "average", value: 7 })]);
+    expect(save.build.levels).toEqual([...runeguardTamsin.build.levels!, record(4, { method: "average", value: 7 })]);
     expect(save.entity).toEqual({ hp: 15 });
     expect(save.acquire).toEqual([
       { optionId: RUNE_IDS.runeguard, classId: RUNE_IDS.classId, keys: [`${RUNE_IDS.runeguard}:feature:${RUNE_IDS.runicSurge}`] },
@@ -136,7 +136,7 @@ describe("the Level stop takes a level as the dialog did", () => {
     await user.click(confirm);
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
     expect(recorder.saves[0].build.classes[0].level).toBe(4);
-    expect(recorder.saves[0].build.levels).toEqual([record(4, { method: "average", value: 7 })]);
+    expect(recorder.saves[0].build.levels).toEqual([...runeguardTamsin.build.levels!, record(4, { method: "average", value: 7 })]);
     expect(recorder.saves[0].acquire).toBeUndefined();
   });
 
@@ -189,7 +189,7 @@ describe("the Level stop takes a level as the dialog did", () => {
     await waitFor(() => expect(recorder.saves).toHaveLength(2));
     expect(recorder.saves[1]).toMatchObject({ expectedRevision: 6, entity: { hp: 19 } });
     expect(recorder.saves[1].build.classes[0].subclass).toMatchObject({ name: "Stonebound", catalogId: RUNE_IDS.stonebound });
-    expect(recorder.saves[1].build.levels).toEqual([record(4, { method: "manual", value: 11 })]);
+    expect(recorder.saves[1].build.levels).toEqual([...runeguardTamsin.build.levels!, record(4, { method: "manual", value: 11 })]);
   });
 
   test("a custom class with a d20 Hit Die is added at level 1 with that die, and the record names it", async () => {
@@ -207,7 +207,7 @@ describe("the Level stop takes a level as the dialog did", () => {
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
     const { build, entity } = recorder.saves[0];
     expect(build.classes[1]).toMatchObject({ origin: { name: "Gloomblade" }, level: 1, hitDie: 20, rules: {} });
-    expect(build.levels).toEqual([{ level: 4, classId: build.classes[1].id, hp: { method: "average", value: 11 }, spells: [] }]);
+    expect(build.levels).toEqual([...runeguardTamsin.build.levels!, { level: 4, classId: build.classes[1].id, hp: { method: "average", value: 11 }, spells: [] }]);
     // d20 average 11 + CON 1.
     expect(entity).toEqual({ hp: 19 });
   });
@@ -285,8 +285,7 @@ describe("who may take a level, and when", () => {
     expect(screen.queryByRole("button", { name: /Level up/ })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Build" }));
     const track = await screen.findByRole("navigation", { name: "Build track" });
-    expect(track).toHaveTextContent("Levels 1–3");
-    expect(track).toHaveTextContent("Built before level tracking");
+    for (const level of [1, 2, 3]) expect(within(track).getByRole("button", { name: `Level ${level}` })).toBeVisible();
     expect(screen.queryByRole("form", { name: /^Level / })).not.toBeInTheDocument();
     // The next level waits at the end of the track, with what it waits for, and cannot be opened.
     const last = within(track).getAllByRole("listitem").at(-1)!;
@@ -339,7 +338,7 @@ describe("who may take a level, and when", () => {
     await user.click(stop.getByRole("button", { name: "Confirm Level 7" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
     expect(recorder.saves[0].entity).toBeUndefined();
-    expect(recorder.saves[0].build.levels).toEqual([{ level: 7, classId: NERIS_IDS.wizard, spells: [] }]);
+    expect(recorder.saves[0].build.levels).toEqual([...boundNeris.build.levels!, { level: 7, classId: NERIS_IDS.wizard, spells: [] }]);
   });
 });
 
@@ -415,7 +414,7 @@ describe("Build's two save models", () => {
 
   test("a Details save on a build with level records, origin scores and custom notes sends them unchanged", async () => {
     const user = userEvent.setup();
-    const levels = [record(2, { method: "average", value: 7 }), record(3)];
+    const levels = [record(1, { method: "max", value: 12 }), record(2, { method: "average", value: 7 }), record(3)];
     const originScores = { method: "pointBuy" as const, base: { str: 8, dex: 12, con: 13, int: 15, wis: 10, cha: 10 } };
     const customNotes = [{ decision: "level:3:hp", kind: "typedValue" as const, label: "Typed hit points" }];
     const sheet = own(reprojectSheet(runeguardTamsin, { build: { ...runeguardTamsin.build, levels, originScores, customNotes } }));
@@ -427,6 +426,7 @@ describe("Build's two save models", () => {
     await user.click(details.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
     expect(recorder.saves[0].build).toMatchObject({ levels, originScores, customNotes });
+    expect(recorder.saves[0].build.classes).toEqual(sheet.build.classes);
   });
 });
 
@@ -953,4 +953,26 @@ describe("cleanup from earlier steps", () => {
     expect(details.getByRole("button", { name: "Save" })).toBeDisabled();
     await act(async () => held.resolve({ kind: "conflict", sheet: ready(), reason: "Held for the test." }));
   });
+});
+
+test.each([
+  ["a shared feature follows its class progression instead of the option level", undefined, 2],
+  ["a future placement falls back to the class rule level", 8, 2],
+  ["an unreached rule falls back to the current class level", 8, 7],
+] as const)("%s and the header counts exactly the drawn stops", async (_, acquiredAtLevel, rule) => {
+  const user = userEvent.setup();
+  const ward = { ...runeWard, level: 1, choices: [{ key: "rune", kind: "manual" as const, label: "Choose rune", text: "Name" }] };
+  const owner = { ...runeguard, references: runeguard.references.map(ref => ref.option.id === ward.id ? { ...ref, level: rule } : ref) };
+  const { build } = runeguardTamsin;
+  const features = build.features.map(row => row.source.catalogId === ward.id
+    ? { ...row, classId: RUNE_IDS.classId, level: undefined, acquiredAtLevel } : row);
+  const sheet = own(reprojectSheet(runeguardTamsin, { build: { ...build, features } }));
+  renderBuild({ sheet }, [owner, runeSight, ward, runicSurge]);
+  await user.click(screen.getByRole("button", { name: "Build" }));
+  const track = within(await screen.findByRole("navigation", { name: "Build track" }));
+  const level = rule > 3 ? 3 : rule;
+  expect(track.getByRole("button", { name: `Level ${level}` })).toHaveAccessibleDescription(/1 open/);
+  expect(track.getAllByText(/^\d+ open$/)).toHaveLength(1);
+  expect(screen.getAllByText("1 open").some(label => !label.closest("nav"))).toBe(true);
+  expect(screen.getByRole("button", { name: /Choose rune/ })).toBeVisible();
 });

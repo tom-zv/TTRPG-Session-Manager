@@ -16,8 +16,6 @@ const openable = (stop: BuildStop): OpenStop => stop.kind === "next" ? "level" :
 /** The stop's name and the line under it. */
 function names(stop: BuildStop): { name: string; sub?: string } {
   switch (stop.kind) {
-    case "untracked":
-      return { name: stop.to === 1 ? "Level 1" : `Levels 1–${stop.to}`, sub: "Built before level tracking" };
     case "next":
       return { name: stop.label, sub: "Available" };
     default: {
@@ -30,7 +28,6 @@ function names(stop: BuildStop): { name: string; sub?: string } {
 /** Finished (a check), open (filled), or neither (Origin not answered yet, the next level). */
 function marker(stop: BuildStop, isOpen: boolean, originDone: boolean): { state: string; glyph?: ReactNode } {
   if (isOpen) return { state: "open" };
-  if (stop.kind === "untracked") return { state: "done", glyph: "…" };
   if (stop.kind === "recorded" || (stop.kind === "origin" && originDone)) return { state: "done", glyph: <FiCheck /> };
   return { state: "todo" };
 }
@@ -98,7 +95,7 @@ export function LevelTrack({ stops, layout, open, originDone = false, locked, op
           );
           return (
             <li
-              key={stop.kind === "untracked" || stop.kind === "origin" ? stop.kind : `${stop.kind}:${stop.level}`}
+              key={stop.kind === "origin" ? stop.kind : `${stop.kind}:${stop.level}`}
               ref={isOpen ? current : undefined}
               className={styles.item}
             >

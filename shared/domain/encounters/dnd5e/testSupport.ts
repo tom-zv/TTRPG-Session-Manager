@@ -1,3 +1,4 @@
+import type { PcClass, PcLevelRecord } from 'shared/DTO/pcSheets/types.js';
 import type { DnD5eEncounterState } from './encounter.js';
 import type { DnD5eEntityState } from './entity.js';
 import type { DnD5eEncounterEvent } from './events/types.js';
@@ -24,3 +25,8 @@ export const bury = (targetId: number): DnD5eEncounterEvent =>
   ({ type: 'moveToGrave', values: { targetId } });
 export const add = (overrides: Partial<Extract<DnD5eEncounterEvent, { type: 'addEntity' }>['values']> = {}): DnD5eEncounterEvent =>
   ({ type: 'addEntity', values: { templateId: 7, name: 'Goblin', hp: 10, ...overrides } });
+
+/** A fixture that took each class in order, with no spell or HP answers. */
+export const classRecords = (...classes: Pick<PcClass, "id" | "level">[]): PcLevelRecord[] =>
+  classes.flatMap(entry => Array.from({ length: entry.level }, () => entry.id))
+    .map((classId, index) => ({ level: index + 1, classId, spells: [] }));

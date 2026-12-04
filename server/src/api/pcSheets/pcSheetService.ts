@@ -5,7 +5,7 @@ import type { PoolConnection } from "mysql2/promise";
 import { dnd5ePool, withReadSnapshot, withTransaction } from "src/db.js";
 import { ValidationError } from "src/api/HttpErrors.js";
 import type {
-  PcAcquireEntity, PcBuild, PcBuildSave, PcClassId, PcFeatureId, PcInventoryRow, PcPartyLevelGrant, PcPartyLevels, PcSheet, PcSheetCommand,
+  PcAcquireEntity, PcBuild, PcBuildOrigin, PcBuildSave, PcClassId, PcFeatureId, PcInventoryRow, PcPartyLevelGrant, PcPartyLevels, PcSheet, PcSheetCommand,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import type { DnD5eIdentifiedInventory, DnD5eIdentifiedInventoryItem, DnD5eStoredInventoryItem } from "shared/domain/encounters/dnd5e/inventory.js";
@@ -14,8 +14,9 @@ import {
   calculatePcSheet, initialPcBuild, initialPcPlayState, projectPcSheet, reconcilePcPlayState, validatePcBuild, PC_LIMITS,
 } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { detachRemovedClasses, parsePcOriginRef, pcOriginAt } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { answersThroughLevel } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { applyPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResources.js";
-import { pcAvailableLevel, pcTotalLevel, reconcilePcLevels } from "shared/domain/encounters/dnd5e/pcLevels.js";
+import { pcAvailableLevel, pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { dnd5eEntityDbToDomain, dnd5eEntityToWriteDb } from "src/api/compendium/entities/dnd5e/dnd5eEntityTransformer.js";
 import { updateCoreEntity } from "../compendium/entities/entityModel.js";
 import campaignModel from "src/api/campaigns/campaignModel.js";
@@ -81,6 +82,9 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
       throw await conflict(connection, locked, viewer, "resource", "The revision limit has been reached.", "build");
     }
     refuseUnavailableLevel(viewer, locked, save.build);
+    if (locked.context.authority.kind !== "persistent" && locked.row.build && pcTotalLevel(save.build) < pcTotalLevel(locked.row.build)) {
+      throw await conflict(connection, locked, viewer, "liveAuthority", "Undo this level after the encounter.", "play");
+    }
     const patch = save.entity ?? {};
     if (patch.hp !== undefined && patch.hp !== locked.entity.hp && locked.context.authority.kind !== "persistent") {
       throw await conflict(connection, locked, viewer, "liveAuthority", "Change maximum HP on the live encounter board.", "play");
@@ -103,8 +107,21 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
     }
     const sent = acquireEntity({ ...currentDomain, ...patch });
     const resolved = detachRemovedClasses(locked.row.build, await resolver.build(requested, previous, sent), currentDomain);
+    // Held answers are server-owned. A lower class must not regain its old higher-level picks.
+    for (const entry of resolved.classes) {
+      const held = previous?.classes.find(candidate => candidate.id === entry.id);
+      if (!held || held.level <= entry.level) continue;
+      const retained = async (origin: PcBuildOrigin) => origin.catalogId === undefined ? origin
+        : answersThroughLevel(origin, await resolver.option(origin.catalogId) ?? undefined, entry.level);
+      entry.origin = await retained(entry.origin);
+      if (entry.subclass) entry.subclass = await retained(entry.subclass);
+    }
     let state = await resolver.backgroundCustom(previous, { build: resolved, entity: sent });
-    for (const [index, request] of (save.acquire ?? []).entries()) state = await resolver.acquire(state, request, `acquire.${index}`);
+    for (const [index, request] of (save.acquire ?? []).entries()) {
+      const moved = requested.levels?.find(record => record.classId === request.classId
+        && previous?.levels?.some(old => old.level === record.level && old.classId !== record.classId));
+      state = await resolver.acquire(state, request, `acquire.${index}`, moved?.level);
+    }
     return storeBuild(connection, entityId, viewer, locked, state.build, save.acquire?.length || state.entity !== sent ? { ...patch, ...state.entity } : patch);
   }, "READ COMMITTED");
   if (changed) notifyPcSheetChanged(entityId);
@@ -133,7 +150,7 @@ async function storeBuild(
   const currentDomain = dnd5eEntityDbToDomain(locked.entity);
   const maxHpChanged = patch.hp !== undefined && patch.hp !== locked.entity.hp;
   const entity: DnD5eEntityDetails = { ...currentDomain, ...patch };
-  const build = reconcilePcLevels(normalizePcBuildOverrides(resolved, entity, locked.row.build));
+  const build = normalizePcBuildOverrides(resolved, entity, locked.row.build);
   const issues = validatePcBuild(build);
   if (issues.length > 0) {
     throw new ValidationError("Invalid character build.", issues.map((issue): WriteIssue => ({ path: `build.${issue.field}`, message: issue.message })));

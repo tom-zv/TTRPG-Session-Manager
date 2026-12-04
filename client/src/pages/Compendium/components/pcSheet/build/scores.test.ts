@@ -84,6 +84,13 @@ describe("reading a character", () => {
     expect(readScores(build(), scores, { ...NO_INCREASES, int: 2, con: 1 })).toEqual({ method: "manual", base: six(8, 13, 14, 15, 12, 10) });
   });
 
+  test("a failed read blocks score edits only if there may be an increase besides the walk mark", () => {
+    const species = { name: "Elf", catalogId: 15, applied: ["speed.walk.30"], choices: [] };
+    expect(heldIncreases(build({ species }), new Map())).toEqual({ increases: NO_INCREASES, needed: [] });
+    const raised = { ...species, applied: [...species.applied, "fixed.dex"] };
+    expect(heldIncreases(build({ species: raised }), new Map())).toEqual({ increases: NO_INCREASES, needed: [15] });
+  });
+
   test("the increases a build applied come from its origins' marks: fixed amounts, and a split in the order it was chosen", () => {
     const acolyte = background({
       metadata: { abilityIncreases: [{ ability: "Wisdom", amount: 1 }] },

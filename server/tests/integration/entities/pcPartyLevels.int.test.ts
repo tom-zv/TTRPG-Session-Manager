@@ -17,7 +17,9 @@ const pcInput = (name: string) => ({
 });
 
 const atLevel = (build: PcBuild, level: number, advancement: PcBuild['advancement'] = build.advancement): PcBuild => ({
-  ...build, advancement, startingClassId: WIZARD, classes: [{ id: WIZARD, origin: { name: 'Wizard' }, level, hitDie: 6 }],
+  ...build, advancement, startingClassId: WIZARD,
+  levels: Array.from({ length: level }, (_, i) => ({ level: i + 1, classId: WIZARD, spells: [] })),
+  classes: [{ id: WIZARD, origin: { name: 'Wizard' }, level, hitDie: 6 }],
 });
 
 async function setup() {

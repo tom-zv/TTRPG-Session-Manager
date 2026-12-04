@@ -139,12 +139,29 @@ test("legacy authority reads and recovers the earliest current running copy and 
   expect((await f.read()).vitals.currentHp).toBe(10);
 });
 
+test("an encounter binding refuses undo even if that level had no recorded HP gain", async () => {
+  const f = await fixture();
+  const initial = await f.read();
+  const wizard = "wizard" as PcClassId;
+  const save = () => asToken(f.http.put(f.path(f.home.id, "/build")), f.gm.token);
+  await save().send({ expectedRevision: initial.revisions.build, build: {
+    ...initial.build, startingClassId: wizard, levels: [{ level: 1, classId: wizard, spells: [] }],
+    classes: [{ id: wizard, origin: { name: "Wizard" }, level: 1, hitDie: 6 }],
+  } }).expect(200);
+  const board = await f.board("Bridge");
+  await board.apply(addEntity(f.entityId), start);
+  const active = await f.read();
+  await save().send({ expectedRevision: active.revisions.build, build: initial.build }).expect(409);
+  expect(await f.read()).toMatchObject({ build: active.build, revisions: active.revisions });
+});
+
 test("rest refreshes staged carry in the applied events, then damage and slot spending commit on independent versions", async () => {
   const f = await fixture();
   const initial = await f.read();
   const wizard = "wizard" as PcClassId;
   await asToken(f.http.put(f.path(f.home.id, "/build")), f.gm.token)
     .send({ expectedRevision: 0, build: { ...initial.build, startingClassId: wizard,
+      levels: [1, 2, 3].map(level => ({ level, classId: wizard, spells: [] })),
       classes: [{ id: wizard, origin: { name: "Wizard" }, level: 3, hitDie: 6 }] } }).expect(200);
   await f.command({ kind: "setHp", hp: 12, expected: (await f.read()).revisions }).expect(200);
   await f.command({ kind: "setTempHp", hp: 4, expected: (await f.read()).revisions }).expect(200);

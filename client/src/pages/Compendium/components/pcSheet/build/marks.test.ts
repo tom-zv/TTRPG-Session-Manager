@@ -51,7 +51,7 @@ describe("what is a mark", () => {
     const note = { decision: "hp", kind: "typedValue" as const, label: "Maximum HP typed" };
     expect(marks(recorded({ customNotes: [note] }))[0].back).toEqual({ kind: "derive", total: 21 });
     const missing = recorded({ customNotes: [note], levels: [{ level: 1, classId, spells: [] }, { level: 2, classId, spells: [] }, { level: 3, classId, spells: [] }] });
-    expect(marks(missing)[0].back).toEqual({ kind: "rewalk" });
+    expect(marks(missing)[0].back).toEqual({ kind: "derive", total: undefined });
   });
 
   test("changed or removed catalog state is changed in the Compendium, with a way to review it", () => {

@@ -107,6 +107,7 @@ const N = NERIS_IDS;
 const nerisBuild: PcBuild = {
   version: 1,
   startingClassId: N.wizard,
+  levels: [1, 2, 3, 4, 5, 6].map(level => ({ level, classId: level <= 4 ? N.wizard : N.warlock, spells: [], hp: { method: "average", value: level <= 4 ? 4 : 5 } })),
   classes: [
     { id: N.wizard, origin: { name: "Wizard" }, subclass: { name: "Evoker" }, level: 4, hitDie: 6, rulesClass: "wizard" },
     { id: N.warlock, origin: { name: "Warlock" }, level: 2, hitDie: 8, rulesClass: "warlock" },
@@ -316,6 +317,7 @@ export const emptyCaster: PcSheet = projectPcSheet({
   },
   build: {
     version: 1,
+    levels: [{ level: 1, classId: classId("wizard"), spells: [], hp: { method: "max", value: 6 } }],
     classes: [{ id: classId("wizard"), origin: { name: "Wizard" }, level: 1, hitDie: 6, rulesClass: "wizard" }],
     advancement: "milestone",
     training: { armor: [], weapons: [], tools: [], languages: [] },

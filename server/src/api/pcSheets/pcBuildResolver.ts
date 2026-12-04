@@ -470,7 +470,7 @@ export class BuildResolver {
    * key, option or owner is a 400 on its path.
    */
   async acquire(
-    state: { build: PcBuild; entity: PcAcquireEntity }, request: PcAcquireRequest, path: string,
+    state: { build: PcBuild; entity: PcAcquireEntity }, request: PcAcquireRequest, path: string, movedLevel?: number,
   ): Promise<{ build: PcBuild; entity: PcAcquireEntity }> {
     const issue = (field: string, message: string) => buildIssue(path ? `${path}.${field}` : field, message);
     const { classId, featureId, keys } = request;
@@ -541,7 +541,8 @@ export class BuildResolver {
         spells.set(key, acquiredSpell(found));
       }
     }
-    const applied = applyAcquireLines(option, context, added, { options, spells, newId: prefix => `${prefix}-${randomUUID()}` });
+    // A move can grant a feature on an earlier record. Eligibility still uses the full character level.
+    const applied = applyAcquireLines(option, movedLevel ? { ...context, characterLevel: movedLevel } : context, added, { options, spells, newId: prefix => `${prefix}-${randomUUID()}` });
     // Expertise in a skill whose proficiency line was left out is refused, not dropped.
     const raised = added.find(({ apply }) => apply?.kind === "skill" && apply.rank === "expertise" && applied.build.skills[apply.skill]?.rank !== "expertise");
     if (raised) throw issue(confirmed.get(raised.key)!, "Choose a skill the character is proficient in.");

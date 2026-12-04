@@ -39,7 +39,7 @@ test('usage lists the characters, linking options and texts, but not the feature
   const id = 'guard' as PcClassId;
   await send('put', `${sheetPath}/build?campaignId=${campaign.id}`, {
     expectedRevision: sheet.revisions.build,
-    build: { ...sheet.build, startingClassId: id, classes: [{ id, origin: { name: 'Runeguard', catalogId: guard.id, choices: [] }, level: 1, hitDie: 10 }] },
+    build: { ...sheet.build, startingClassId: id, levels: [{ level: 1, classId: id, spells: [] }], classes: [{ id, origin: { name: 'Runeguard', catalogId: guard.id, choices: [] }, level: 1, hitDie: 10 }] },
   }).expect(200);
 
   expect((await send('get', `/pc-options/${guard.id}/usage?campaignId=${campaign.id}`).expect(200)).body as RecordUsage).toEqual({

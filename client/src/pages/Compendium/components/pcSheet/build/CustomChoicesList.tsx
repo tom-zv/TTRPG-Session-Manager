@@ -72,8 +72,8 @@ export function CustomChoicesList({ status, onShow, onReopen, blocked }: CustomC
               )}
               <BackButton mark={mark} blocked={blocked} onAsk={() => setAsking(mark)} onReopen={onReopen} onShow={onShow} />
             </span>
-            {mark.back.kind === "rewalk" && <p className={styles.muted}>Re-walk levels to derive it.</p>}
-            {blocked && mark.back.kind !== "rewalk" && <p className={styles.muted}>{blocked}</p>}
+            {mark.back.kind === "derive" && mark.back.total === undefined && <p className={styles.muted}>Record hit points at each level to derive the total.</p>}
+            {blocked && <p className={styles.muted}>{blocked}</p>}
           </li>
         ))}
       </ul>
@@ -106,7 +106,7 @@ function BackButton({ mark, blocked, onAsk, onReopen, onShow }: {
 }) {
   const { back } = mark;
   const label = `${back.kind === "link" ? "Link to a Compendium entry" : back.kind === "derive" ? "Derive" : back.kind === "follow" ? "Follow the class again" : "Reset to standard"} for ${mark.label}`;
-  if (back.kind === "rewalk") return null;
+  if (back.kind === "derive" && back.total === undefined) return null;
   if (back.kind === "review") {
     if (back.state === "removed") return null;
     return <Button size="sm" variant="secondary" aria-label={`Review update for ${mark.label}`} onClick={() => onShow(mark.stop)}>Review update</Button>;
@@ -123,7 +123,7 @@ function ResetDialog({ mark, onClose }: { mark: CustomMark; onClose: () => void 
   const { back } = mark;
   if (back.kind === "link") return <LinkToCompendium part={back.part} classId={back.classId} onClose={onClose} />;
   if (back.kind === "standard") return <StandardPart part={back.part} onClose={onClose} />;
-  if (back.kind === "derive") return <DeriveHitPoints mark={mark} total={back.total} onClose={onClose} />;
+  if (back.kind === "derive" && back.total !== undefined) return <DeriveHitPoints mark={mark} total={back.total} onClose={onClose} />;
   if (back.kind === "drop") return <DropNote mark={mark} onClose={onClose} />;
   if (back.kind === "clear" || back.kind === "follow") return <AcquireAgain mark={mark} follow={back.kind === "follow"} onClose={onClose} />;
   return null;

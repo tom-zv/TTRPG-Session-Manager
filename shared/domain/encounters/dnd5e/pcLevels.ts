@@ -1,5 +1,4 @@
-import type { PcAbility, PcBuild, PcLevelRecord, PcPlayState } from "shared/DTO/pcSheets/types.js";
-import { PC_LIMITS } from "./pcSheet.js";
+import type { PcAbility, PcBuild, PcPlayState } from "shared/DTO/pcSheets/types.js";
 
 /** 2024 rules: the XP a character needs for each level, index = level - 1. */
 export const PC_XP_THRESHOLDS: readonly number[] = [
@@ -14,6 +13,9 @@ export function pcLevelForXp(xp: number): number {
   return level;
 }
 
+/** A level's chosen feat is its own feature, even when the same option is held elsewhere. */
+export const asiFeatId = (level: number) => `feature-feat-at-level-${level}`;
+
 /** The sum of the class levels; 0 for a build without classes. */
 export const pcTotalLevel = (build: PcBuild): number => build.classes.reduce((sum, entry) => sum + entry.level, 0);
 
@@ -23,32 +25,20 @@ export const pcTotalLevel = (build: PcBuild): number => build.classes.reduce((su
  */
 export function pcAvailableLevel(build: PcBuild, play: PcPlayState): number {
   const byXp = build.advancement === "xp" ? pcLevelForXp(play.xp) : 0;
-  return Math.min(PC_LIMITS.level, Math.max(1, pcTotalLevel(build), play.grantedLevel ?? 0, byXp));
+  return Math.min(PC_XP_THRESHOLDS.length, Math.max(1, pcTotalLevel(build), play.grantedLevel ?? 0, byXp));
 }
 
-/**
- * The longest valid run of level records: it ends at the total level, each level once, each class a
- * class of the build with no more records than levels. Returns the same build when nothing changes.
- */
-export function reconcilePcLevels(build: PcBuild): PcBuild {
-  if (!build.levels) return build;
-  const total = pcTotalLevel(build);
-  const levelsOf = new Map(build.classes.map(entry => [entry.id, entry.level]));
-  const counts = new Map<string, number>();
-  const run: PcLevelRecord[] = [];
-  // Walk down from the total level; the run ends at the first level without a usable record.
-  for (let level = total; level >= 1; level--) {
-    const record = build.levels.find(entry => entry.level === level);
-    if (!record) break;
-    const have = counts.get(record.classId) ?? 0;
-    if (have >= (levelsOf.get(record.classId) ?? 0)) break;
-    counts.set(record.classId, have + 1);
-    run.unshift(record);
-  }
-  if (run.length === build.levels.length && run.every((record, index) => record === build.levels?.[index])) return build;
-  const rest = { ...build };
-  delete rest.levels;
-  return run.length > 0 ? { ...rest, levels: run } : rest;
+/** Every class level must have exactly one record in character-level order. */
+export function reconcilePcLevels(build: PcBuild): boolean {
+  const records = build.levels ?? [];
+  if (records.length !== pcTotalLevel(build)) return false;
+  const remaining = new Map(build.classes.map(entry => [entry.id, entry.level]));
+  return records.every(({ level, classId }, index) => {
+    const left = remaining.get(classId) ?? 0;
+    if (level !== index + 1 || left <= 0) return false;
+    remaining.set(classId, left - 1);
+    return true;
+  });
 }
 
 /** The Constitution-free hit points of every level, or undefined when a level has no record or no `hp`. */

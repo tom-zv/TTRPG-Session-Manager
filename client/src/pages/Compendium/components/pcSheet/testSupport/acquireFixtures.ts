@@ -56,6 +56,7 @@ export const runeguardTamsin: PcSheet = reprojectSheet(emptyCaster, {
   build: {
     ...emptyCaster.build,
     startingClassId: RUNE_IDS.classId,
+    levels: [1, 2, 3].map(level => ({ level, classId: RUNE_IDS.classId, spells: [], hp: { method: "average", value: 7 } })),
     classes: [{ id: RUNE_IDS.classId, origin, level: 3, hitDie: 12, rules: { spellcasting: RUNEGUARD_CASTING } }],
     saves: { con: { rank: "proficient" }, wis: { rank: "proficient" } },
     features: [
