@@ -189,6 +189,38 @@ describe("PC catalog import CLI", () => {
 });
 
 describe("PC option assignment lookup", () => {
+  test("keeps pending reference text and offers only resolved, visible choices", async () => {
+    const fixture = pcCatalogFixtures();
+    const [fighter] = fixture.fighter.class;
+    const [early, , , late] = fighter.classFeatures;
+    const mention = `{@classFeature ${late}||Later Action Surge}`;
+    const fighterWithPendingMention = {
+      ...fighter,
+      entries: [
+        `See ${mention}.`,
+        {
+          type: "options", name: "Choose an Action Surge", count: 1,
+          entries: [early, late].map(classFeature => ({ type: "refClassFeature", classFeature })),
+        },
+      ],
+      prerequisite: [{ other: mention }],
+    };
+    await cli([], {
+      ...fixture,
+      fighter: { ...fixture.fighter, class: [fighterWithPendingMention] },
+    });
+    const { id } = await option("class:fighter|xphb");
+    const surge = await option("classFeature:action surge|fighter|xphb|2|xphb");
+    const { home } = await campaigns();
+    const detail = await findAssignablePcOption({ optionId: id, campaignId: home.id });
+    expect(detail).toMatchObject({
+      sections: [{ text: "See Later Action Surge." }],
+      prerequisiteText: "Later Action Surge",
+    });
+    expect(detail?.choices.find(choice => choice.kind === "catalog")).toMatchObject({ options: [{ id: surge.id }] });
+    expect(detail?.references).not.toContainEqual(expect.objectContaining({ option: expect.objectContaining({ level: 19 }) }));
+  }, 30_000);
+
   test("applies active campaign scope and visibility to options, reference text, and available choices", async () => {
     await cli();
     const { home, away } = await campaigns();

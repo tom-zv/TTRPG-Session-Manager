@@ -48,6 +48,7 @@ interface DetailRow extends PcCatalogIdentityRow, RowDataPacket {
   relation: PcCatalogRelationKind | null;
   relation_level: number | null;
   grants_subclass: number | null;
+  target_unavailable: number;
   target: PcCatalogIdentityRow | null;
 }
 
@@ -64,8 +65,8 @@ export function projectPcCatalogIdentity(row: PcCatalogIdentityRow): PcCatalogOp
   };
 }
 
-function visibleSections(sections: PcCatalogStoredSection[], targets: Map<number, PcCatalogOptionIdentity>): PcCatalogSection[] {
-  return sections.flatMap(({ text, title, requires }) => requires?.some(position => !targets.has(position)) ? [] : [{ title, text }]);
+function visibleSections(sections: PcCatalogStoredSection[], unavailablePositions: ReadonlySet<number>): PcCatalogSection[] {
+  return sections.flatMap(({ text, title, requires }) => requires?.some(position => unavailablePositions.has(position)) ? [] : [{ title, text }]);
 }
 
 export async function readPcCatalogOption(
@@ -77,6 +78,7 @@ export async function readPcCatalogOption(
   const [rows] = await executor.execute<DetailRow[]>(
     `SELECT o.id, o.kind, o.name, o.source, o.import_key IS NOT NULL AS imported, o.edition, o.level, o.families,
           o.campaign_id, o.is_hidden, o.page, o.content, r.position, r.relation, r.level AS relation_level, r.grants_subclass,
+          r.target_id IS NOT NULL AND t.id IS NULL AS target_unavailable,
           CASE WHEN t.id IS NOT NULL THEN JSON_OBJECT(
             'id', t.id, 'kind', t.kind, 'name', t.name, 'source', t.source, 'imported', t.import_key IS NOT NULL,
             'edition', t.edition, 'level', t.level, 'families', t.families
@@ -91,8 +93,11 @@ export async function readPcCatalogOption(
   const row = rows[0];
   if (!row) return null;
   const targets = new Map<number, PcCatalogOptionIdentity>();
+  const unavailablePositions = new Set<number>();
   const references = rows.flatMap(row => {
-    if (!row.target || row.position === null || !row.relation) return [];
+    if (row.position === null || !row.relation) return [];
+    if (row.target_unavailable) unavailablePositions.add(row.position);
+    if (!row.target) return [];
     const option = projectPcCatalogIdentity(row.target);
     targets.set(row.position, option);
     return [{
@@ -105,8 +110,8 @@ export async function readPcCatalogOption(
     parent: references.find(ref => ref.relation === "parent")?.option,
     placement: query.includeHidden ? { campaignId: row.campaign_id, hidden: Boolean(row.is_hidden) } : undefined,
     page: row.page ?? undefined,
-    sections: visibleSections(sections, targets),
-    prerequisiteText: visibleSections(prerequisites ?? [], targets).map(section => section.text).join(" or ") || undefined,
+    sections: visibleSections(sections, unavailablePositions),
+    prerequisiteText: visibleSections(prerequisites ?? [], unavailablePositions).map(section => section.text).join(" or ") || undefined,
     metadata,
     choices: choices.flatMap<PcCatalogChoice>(choice => {
       if (!("positions" in choice)) return [choice];

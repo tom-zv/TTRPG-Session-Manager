@@ -69,6 +69,31 @@ describe("PC option import planning", () => {
     expect(unsupported).toContainEqual(expect.objectContaining({ label: blast.key, message: expect.stringContaining("@fancytag") }));
   });
 
+  test("keeps class and subclass prerequisite text when the source is unspecified", () => {
+    const inputs = pcCatalogFixtureInputs();
+    const inputsWithPrerequisites = {
+      ...inputs,
+      optionalFeatures: {
+        optionalfeature: [{
+          name: "Combat Training", source: "XPHB",
+          prerequisite: [
+            { level: { level: 5, class: { name: "Warlock" } } },
+            { level: { level: 7, class: { name: "Fighter", source: "XPHB" }, subclass: { name: "Champion" } } },
+            { level: { level: 9, class: { name: "Fighter", source: "XPHB" }, subclass: { name: "Champion", source: "XPHB" } } },
+          ],
+        }],
+      },
+    };
+    const { rows } = buildPcCatalogImportPlan(inputsWithPrerequisites);
+    const training = byName(rows, "Combat Training");
+    expect(training.content.prerequisites?.map(({ text }) => text)).toEqual([
+      "Warlock level 5+", "Champion Fighter level 7+", "Champion Fighter level 9+",
+    ]);
+    expect(training.references.map(({ target }) => target.key)).toEqual([
+      "class:fighter|xphb", "subclass:champion|fighter|xphb|xphb",
+    ]);
+  });
+
   test("filters reprints by the compound target's source and honors tagged cross-kind reprints", () => {
     const withSources = (...only: string[]) => buildPcCatalogImportPlan(pcCatalogFixtureInputs(), createSourceFilter({ only, exclude: [] }));
     expect(withSources("SCAG", "XPHB").rows.some(row => row.name === "Purple Dragon Knight")).toBe(true);

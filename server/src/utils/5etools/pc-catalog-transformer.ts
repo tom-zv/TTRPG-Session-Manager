@@ -704,14 +704,16 @@ function normalizePrerequisites(raw: unknown, context: NormalizeContext): PcCata
         const className = text(classInfo?.name);
         const subclassInfo = isRecord(value) && isRecord(value.subclass) ? value.subclass : undefined;
         const subclassName = text(subclassInfo?.name);
-        const classSource = text(classInfo?.source) ?? "PHB";
-        if (className) {
+        const classSource = text(classInfo?.source);
+        const subclassSource = text(subclassInfo?.source);
+        // Structured prerequisites can describe a class or subclass without identifying its printing.
+        if (className && classSource) {
           const position = context.reference("mention", "class", `${className}|${classSource}`);
           if (position !== undefined) requires.push(position);
-        }
-        if (subclassName && className) {
-          const position = context.reference("mention", "subclass", `${subclassName}|${className}|${classSource}|${text(subclassInfo?.source) ?? "PHB"}`);
-          if (position !== undefined) requires.push(position);
+          if (subclassName && subclassSource) {
+            const position = context.reference("mention", "subclass", `${subclassName}|${className}|${classSource}|${subclassSource}`);
+            if (position !== undefined) requires.push(position);
+          }
         }
         if (level) parts.push(`${[subclassName, className].filter(Boolean).join(" ") || "Character"} level ${level}+`);
       } else if (key === "ability") {
