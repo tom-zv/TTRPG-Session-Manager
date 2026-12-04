@@ -126,6 +126,11 @@ export interface PcCatalogOptionDetail extends PcCatalogOptionSummary {
   metadata: PcCatalogMetadata;
   choices: PcCatalogChoice[];
   references: PcCatalogReference[];
+  /**
+   * GM-only, homebrew-only authoring copy. Send it unchanged as the `PUT /:id` body to keep every
+   * guard, prerequisite branch, link and choice target. Player responses never include it.
+   */
+  authoring?: PcCatalogOptionAuthoring;
 }
 
 export type PcCatalogSnapshot = Pick<PcCatalogOptionDetail,
@@ -193,6 +198,14 @@ export interface PcCatalogOptionInput {
   parentId?: number;
   references?: PcCatalogReferenceInput[];
 }
+
+/**
+ * The stored option in its write shape. The description is the first entry of `sections`, and each
+ * prerequisite branch keeps its own guards. `references` lists every non-parent link in stored
+ * order, including the mentions created for guards and choices, so a replacement keeps link order.
+ */
+export type PcCatalogOptionAuthoring = Omit<PcCatalogOptionInput, "description" | "prerequisiteText">
+  & Required<Pick<PcCatalogOptionInput, "sections" | "source" | "metadata" | "choices" | "references">>;
 
 export interface PcCatalogCreateInput extends PcCatalogOptionInput {
   /** Defaults to the current campaign if supplied, otherwise global. */

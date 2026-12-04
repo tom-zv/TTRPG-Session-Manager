@@ -239,6 +239,76 @@ describe("PC option discovery and administration", () => {
     expect(await lookup(critical)).toBeNull();
   });
 
+  test("a GM can replace homebrew from its own detail without losing the guards that keep linked text redacted", async () => {
+    const { gm, member, home, create, detail, replace, visibility, list } = await setup();
+    const [alpha, beta, gamma] = await Promise.all(["Alpha Rite", "Beta Rite", "Gamma Rite"]
+      .map(name => create({ ...globalOption, name })));
+    const guarded = await create({
+      kind: "feat", name: "Layered Secrets", description: "Open lore.",
+      sections: [
+        { title: "Alpha", text: "Alpha secret.", requiresOptionIds: [alpha.id] },
+        { text: "Beta and gamma secret.", requiresOptionIds: [beta.id, gamma.id] },
+      ],
+      prerequisites: [
+        { text: "Alpha path", requiresOptionIds: [alpha.id] },
+        { text: "Beta path", requiresOptionIds: [beta.id] },
+        { text: "Common path" },
+      ],
+      choices: [{ kind: "catalog", key: "rite", label: "Rite", count: 1, optionIds: [alpha.id, beta.id] }],
+      references: [{ relation: "mention", optionId: gamma.id }],
+    }, home.id);
+
+    const authored = await detail(gm, guarded.id, home.id);
+    expect(authored.authoring).toEqual({
+      kind: "feat", name: "Layered Secrets", source: "homebrew", metadata: {},
+      sections: [
+        { text: "Open lore." },
+        { title: "Alpha", text: "Alpha secret.", requiresOptionIds: [alpha.id] },
+        { text: "Beta and gamma secret.", requiresOptionIds: [beta.id, gamma.id] },
+      ],
+      prerequisites: [
+        { text: "Alpha path", requiresOptionIds: [alpha.id] },
+        { text: "Beta path", requiresOptionIds: [beta.id] },
+        { text: "Common path" },
+      ],
+      choices: [{ kind: "catalog", key: "rite", label: "Rite", count: 1, optionIds: [alpha.id, beta.id] }],
+      references: [
+        { relation: "mention", optionId: gamma.id },
+        { relation: "mention", optionId: alpha.id },
+        { relation: "mention", optionId: beta.id },
+      ],
+    });
+    const replaced = (await replace(gm, guarded.id, authored.authoring!, home.id).expect(200)).body as PcCatalogOptionDetail;
+    expect(replaced).toEqual(authored);
+
+    const find = async (q: string) => (await list(member, { campaignId: home.id, q })).rows.map(row => row.id);
+    const playerView = async () => {
+      const view = await detail(member, guarded.id, home.id);
+      expect(JSON.stringify(view)).not.toMatch(/authoring|requires|optionIds|positions|placement/i);
+      return view;
+    };
+    expect(await playerView()).toMatchObject({
+      sections: [{ text: "Open lore." }, { title: "Alpha", text: "Alpha secret." }, { text: "Beta and gamma secret." }],
+      prerequisiteText: "Alpha path or Beta path or Common path",
+    });
+
+    await visibility(gm, alpha.id, true, home.id).expect(200);
+    expect(await playerView()).toMatchObject({
+      sections: [{ text: "Open lore." }, { text: "Beta and gamma secret." }],
+      prerequisiteText: "Beta path or Common path",
+      choices: [{ key: "rite", options: [{ id: beta.id }] }],
+    });
+    expect(await find("Alpha secret")).toEqual([]);
+    expect(await find("Alpha path")).toEqual([]);
+    expect(await find("Beta and gamma secret")).toEqual([guarded.id]);
+
+    await visibility(gm, gamma.id, true, home.id).expect(200);
+    expect((await playerView()).sections).toEqual([{ text: "Open lore." }]);
+    expect(await find("Beta and gamma secret")).toEqual([]);
+    expect(await find("Beta path")).toEqual([guarded.id]);
+    expect((await detail(gm, guarded.id, home.id)).authoring).toEqual(authored.authoring);
+  });
+
   test("a guest, non-member, or player attempting a write receives the scoped failure", async () => {
     const { http, gm, member, outsider, home, listRequest, create, createRequest, detailRequest, replace, visibility } = await setup();
     const option = await create(basic, home.id);

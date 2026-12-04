@@ -1,8 +1,8 @@
 import type { RowDataPacket } from "mysql2/promise";
 import { dnd5ePool, type SqlExecutor } from "src/db.js";
 import type {
-  PcCatalogAssignmentQuery, PcCatalogChoice, PcCatalogEdition, PcCatalogKind, PcCatalogOptionDetail, PcCatalogOptionIdentity,
-  PcCatalogRelationKind, PcCatalogSection,
+  PcCatalogAssignmentQuery, PcCatalogChoice, PcCatalogChoiceInput, PcCatalogEdition, PcCatalogKind, PcCatalogOptionAuthoring,
+  PcCatalogOptionDetail, PcCatalogOptionIdentity, PcCatalogReferenceInput, PcCatalogRelationKind, PcCatalogSection, PcCatalogSectionInput,
 } from "shared/DTO/pcCatalog/types.js";
 import type { PcCatalogContent, PcCatalogStoredSection } from "src/utils/5etools/pc-catalog-transformer.js";
 
@@ -68,6 +68,7 @@ interface DetailRow extends PcCatalogIdentityRow, RowDataPacket {
   content: PcCatalogContent;
   position: number | null;
   relation: PcCatalogRelationKind | null;
+  target_id: number | null;
   relation_level: number | null;
   grants_subclass: number | null;
   target_unavailable: number;
@@ -87,6 +88,40 @@ export function projectPcCatalogIdentity(row: PcCatalogIdentityRow): PcCatalogOp
   };
 }
 
+/**
+ * Rebuild the GM's write input from storage, mapping each stored position to its target ID whether
+ * or not the target is visible. A link whose target was deleted has no ID; its guard no longer
+ * applies on read either, so it is dropped here too.
+ */
+function authoringInput(row: DetailRow, rows: DetailRow[]): PcCatalogOptionAuthoring {
+  const targetIds = new Map<number, number>();
+  for (const link of rows) if (link.position !== null && link.target_id !== null) targetIds.set(link.position, link.target_id);
+  const idsAt = (positions: number[] = []) => [...new Set(positions.flatMap(position => targetIds.get(position) ?? []))];
+  const section = ({ title, text, requires }: PcCatalogStoredSection): PcCatalogSectionInput => {
+    const requiresOptionIds = idsAt(requires);
+    return { title, text, requiresOptionIds: requiresOptionIds.length ? requiresOptionIds : undefined };
+  };
+  const references = rows.flatMap<PcCatalogReferenceInput>(({ relation, target_id: optionId, relation_level, grants_subclass }) =>
+    relation && relation !== "parent" && optionId !== null
+      ? [{ relation, optionId, level: relation_level ?? undefined, grantsSubclass: Boolean(grants_subclass) || undefined }]
+      : []);
+  const { sections, prerequisites = [], metadata, choices } = row.content;
+  return {
+    kind: row.kind, name: row.name, source: row.source, edition: row.edition ?? undefined, level: row.level ?? undefined,
+    families: row.families.length ? row.families : undefined,
+    sections: sections.map(section),
+    prerequisites: prerequisites.length ? prerequisites.map(section) : undefined,
+    metadata,
+    choices: choices.map<PcCatalogChoiceInput>(choice => {
+      if (!("positions" in choice)) return choice;
+      const { positions, ...definition } = choice;
+      return { ...definition, optionIds: idsAt(positions) };
+    }),
+    parentId: rows.find(link => link.relation === "parent")?.target_id ?? undefined,
+    references,
+  };
+}
+
 function visibleSections(sections: PcCatalogStoredSection[], unavailablePositions: ReadonlySet<number>): PcCatalogSection[] {
   return sections.flatMap(({ text, title, requires }) => requires?.some(position => unavailablePositions.has(position)) ? [] : [{ title, text }]);
 }
@@ -99,7 +134,7 @@ export async function readPcCatalogOption(
   const target = pcCatalogOptionVisibility("t", query);
   const [rows] = await executor.execute<DetailRow[]>(
     `SELECT o.id, o.kind, o.name, o.source, o.import_key IS NOT NULL AS imported, o.edition, o.level, o.families,
-          o.campaign_id, o.is_hidden, o.page, o.content, r.position, r.relation, r.level AS relation_level, r.grants_subclass,
+          o.campaign_id, o.is_hidden, o.page, o.content, r.position, r.relation, r.target_id, r.level AS relation_level, r.grants_subclass,
           r.target_id IS NOT NULL AND t.id IS NULL AS target_unavailable,
           CASE WHEN t.id IS NOT NULL THEN JSON_OBJECT(
             'id', t.id, 'kind', t.kind, 'name', t.name, 'source', t.source, 'imported', t.import_key IS NOT NULL,
@@ -142,6 +177,8 @@ export async function readPcCatalogOption(
       return options.length >= definition.count ? [{ ...definition, options }] : [];
     }),
     references,
+    // Imported rules are edited through the importer, and their pending links have no ID to send.
+    authoring: query.includeHidden && !row.imported ? authoringInput(row, rows) : undefined,
   };
 }
 
