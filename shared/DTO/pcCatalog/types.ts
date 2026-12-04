@@ -157,3 +157,48 @@ export interface PcCatalogPage {
   offset: number;
   limit: number;
 }
+
+type LinkedChoice = Extract<PcCatalogChoice, { options: PcCatalogOptionIdentity[] }>;
+
+export type PcCatalogChoiceInput =
+  | Exclude<PcCatalogChoice, LinkedChoice>
+  | (Omit<LinkedChoice, "options"> & { optionIds: number[] });
+
+export interface PcCatalogSectionInput extends PcCatalogSection {
+  /** Hide this text when a linked option is outside the reader's visibility. */
+  requiresOptionIds?: number[];
+}
+
+export interface PcCatalogReferenceInput {
+  relation: Exclude<PcCatalogRelationKind, "parent">;
+  optionId: number;
+  level?: number;
+  grantsSubclass?: boolean;
+}
+
+export interface PcCatalogOptionInput {
+  kind: PcCatalogKind;
+  name: string;
+  /** Supply a description, at least one section, or both. */
+  description?: string;
+  sections?: PcCatalogSectionInput[];
+  source?: string;
+  edition?: PcCatalogEdition;
+  level?: number;
+  families?: string[];
+  prerequisiteText?: string;
+  prerequisites?: PcCatalogSectionInput[];
+  metadata?: PcCatalogMetadata;
+  choices?: PcCatalogChoiceInput[];
+  parentId?: number;
+  references?: PcCatalogReferenceInput[];
+}
+
+export interface PcCatalogCreateInput extends PcCatalogOptionInput {
+  /** Defaults to the current campaign if supplied, otherwise global. */
+  placement?: "global" | "campaign";
+}
+
+export interface PcCatalogVisibilityInput {
+  hidden: boolean;
+}

@@ -22,9 +22,31 @@ export function pcCatalogOptionVisibility(alias: string, scope: PcCatalogVisibil
           AND EXISTS (SELECT 1 FROM core.campaigns WHERE id = ? AND archived_at IS NULL)`,
         params: [scope.campaignId, scope.campaignId],
       };
+  if (scope.includeHidden) return placement;
+
+  // A hidden or out-of-scope option also blocks its descendants through resolved parent edges
+  // (subclasses, nested features, lineages and variants), as does a parent edge whose stored kind
+  // no longer matches its target. Unresolved edges have no target ID, so they keep their readable
+  // text and do not block the child. The set is uncorrelated so MySQL builds it once per
+  // statement; a per-row ancestor walk cost seconds on a full catalog.
+  const outOfScope = scope.campaignId === null ? "b.campaign_id IS NOT NULL" : "b.campaign_id <> ?";
   return {
-    sql: scope.includeHidden ? placement.sql : `${placement.sql} AND ${alias}.is_hidden = 0`,
-    params: placement.params,
+    sql: `${placement.sql} AND ${alias}.is_hidden = 0 AND ${alias}.id NOT IN (
+      WITH RECURSIVE blocked(id) AS (
+        SELECT b.id FROM dnd5e.pc_catalog_options b WHERE b.is_hidden = 1 OR ${outOfScope}
+        UNION DISTINCT
+        SELECT r.option_id
+        FROM dnd5e.pc_catalog_relations r
+        JOIN dnd5e.pc_catalog_options p ON p.id = r.target_id
+        WHERE r.relation = 'parent' AND p.kind <> r.target_kind
+        UNION DISTINCT
+        SELECT r.option_id
+        FROM blocked b
+        JOIN dnd5e.pc_catalog_relations r ON r.target_id = b.id AND r.relation = 'parent'
+      )
+      SELECT id FROM blocked
+    )`,
+    params: scope.campaignId === null ? [] : [...placement.params, scope.campaignId],
   };
 }
 

@@ -1,0 +1,190 @@
+import { ABILITY_KEYS } from "shared/domain/encounters/dnd5e/playerCharacter.js";
+import { PC_SKILL_ABILITIES } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import type { WriteIssue, WriteValidation } from "shared/domain/writeValidation.js";
+import {
+  PC_CATALOG_KINDS, type PcCatalogChoiceInput, type PcCatalogCreateInput, type PcCatalogMetadata,
+  type PcCatalogOptionInput, type PcCatalogProficiency, type PcCatalogReferenceInput,
+  type PcCatalogSectionInput, type PcCatalogSpellFilter, type PcCatalogSuggestion, type PcCatalogVisibilityInput,
+} from "./types.js";
+
+export const PC_CATALOG_LIMITS = {
+  id: 2_147_483_647, name: 255, source: 32, text: 16_000, level: 20, entries: 100,
+  query: 128, pageSize: 100, defaultPageSize: 25, offset: 1_000_000,
+} as const;
+
+type Check = (value: unknown, path: string) => WriteIssue | undefined;
+const issue = (path: string, message: string): WriteIssue => ({ path, message });
+const matches = (test: (value: unknown) => boolean, message: string): Check =>
+  (value, path) => test(value) ? undefined : issue(path, message);
+const optional = (check: Check): Check => (value, path) => value === undefined ? undefined : check(value, path);
+const oneOf = (...values: (string | boolean)[]): Check =>
+  matches(value => values.some(allowed => allowed === value), `Expected one of: ${values.join(", ")}.`);
+const integer = (min: number, max: number): Check =>
+  matches(value => typeof value === "number" && Number.isInteger(value) && value >= min && value <= max,
+    `Expected a whole number from ${min} to ${max}.`);
+const text = (max: number): Check =>
+  matches(value => typeof value === "string" && value.length <= max && value.trim().length > 0,
+    `Expected nonempty text of at most ${max} characters.`);
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== "object") return false;
+  const prototype: unknown = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
+const object = <T extends object>(shape: { [K in keyof T]-?: Check }): Check => (value, path) => {
+  if (!isRecord(value)) return issue(path, "Expected an object.");
+  for (const key of Object.keys(value)) {
+    if (!Object.hasOwn(shape, key)) return issue(path ? `${path}.${key}` : key, "Unknown field.");
+  }
+  for (const [key, check] of Object.entries<Check>(shape)) {
+    const error = check(Object.hasOwn(value, key) ? value[key] : undefined, path ? `${path}.${key}` : key);
+    if (error) return error;
+  }
+};
+
+const list = (check: Check, min = 0): Check => (value, path) => {
+  if (!Array.isArray(value) || value.length < min || value.length > PC_CATALOG_LIMITS.entries) {
+    return issue(path, `Expected ${min} to ${PC_CATALOG_LIMITS.entries} entries.`);
+  }
+  for (const [index, entry] of value.entries()) {
+    const error = check(entry, `${path}.${index}`);
+    if (error) return error;
+  }
+};
+
+const optionId = integer(1, PC_CATALOG_LIMITS.id);
+const level = integer(1, PC_CATALOG_LIMITS.level);
+const label = text(PC_CATALOG_LIMITS.name);
+const source = text(PC_CATALOG_LIMITS.source);
+const paragraph = text(PC_CATALOG_LIMITS.text);
+const ability = oneOf(...ABILITY_KEYS);
+const skill = oneOf(...Object.keys(PC_SKILL_ABILITIES));
+const flag = oneOf(true, false);
+const count = integer(1, PC_CATALOG_LIMITS.entries);
+const distance = integer(0, 999);
+
+const proficiency = object<PcCatalogProficiency>({
+  kind: oneOf("skill", "tool", "language", "weapon", "armor", "save"),
+  value: label, label, source: optional(source),
+});
+const suggestion = object<PcCatalogSuggestion>({
+  name: label, source, label: optional(label), level: optional(integer(0, 9)), quantity: optional(integer(1, 999)),
+  group: optional(label), mode: optional(oneOf("innate", "known", "prepared", "expanded")),
+});
+const metadata = object<PcCatalogMetadata>({
+  hitDie: optional(object({ count: integer(1, 20), faces: integer(2, 100) })),
+  savingThrows: optional(list(ability)),
+  startingProficiencies: optional(list(proficiency)),
+  multiclassProficiencies: optional(list(proficiency)),
+  proficiencies: optional(list(proficiency)),
+  abilityIncreases: optional(list(object({ ability, amount: integer(-30, 30) }))),
+  subclassEntryLevel: optional(level),
+  sizes: optional(list(label)),
+  speeds: optional(object({ walk: optional(distance), climb: optional(distance), swim: optional(distance),
+    fly: optional(distance), burrow: optional(distance) })),
+  senses: optional(object({ darkvision: optional(distance), blindsight: optional(distance),
+    tremorsense: optional(distance), truesight: optional(distance) })),
+  spellSuggestions: optional(list(suggestion)),
+  equipmentSuggestions: optional(list(suggestion)),
+  spellcastingAbility: optional(ability),
+});
+
+const choiceBase = { key: label, label, level: optional(level) };
+const finite = (kind: "ability" | "skill" | "proficiency", value: Check) =>
+  object({ ...choiceBase, kind: oneOf(kind), count, values: list(object({ value, label }), 1),
+    amount: optional(integer(1, 30)), context: optional(oneOf("starting", "multiclass", "spellcasting")) });
+const linked = (kind: "lineage" | "variant" | "catalog") =>
+  object({ ...choiceBase, kind: oneOf(kind), count, optionIds: list(optionId, 1) });
+const group = (kind: "feat" | "optionalFeature") => object({
+  ...choiceBase, kind: oneOf(kind), count, filter: object({ families: list(label), sources: optional(list(source, 1)) }),
+});
+const choiceShapes: Record<PcCatalogChoiceInput["kind"], Check> = {
+  ability: finite("ability", ability),
+  skill: finite("skill", skill),
+  proficiency: finite("proficiency", label),
+  weightedAbility: object({
+    ...choiceBase, kind: oneOf("weightedAbility"), values: list(object({ value: ability, label }), 1),
+    distributions: list(list(integer(1, 30), 1), 1),
+  }),
+  lineage: linked("lineage"),
+  variant: linked("variant"),
+  catalog: linked("catalog"),
+  feat: group("feat"),
+  optionalFeature: group("optionalFeature"),
+  spell: object({
+    ...choiceBase, kind: oneOf("spell"), count, filter: object<PcCatalogSpellFilter>({
+      levels: optional(list(integer(0, 9), 1)), classes: optional(list(label, 1)), sources: optional(list(source, 1)),
+      damageTypes: optional(list(label, 1)), known: optional(flag),
+    }),
+  }),
+  manual: object({ ...choiceBase, kind: oneOf("manual"), text: paragraph }),
+};
+const choice: Check = (value, path) => {
+  if (!isRecord(value) || typeof value.kind !== "string" || !Object.hasOwn(choiceShapes, value.kind)) {
+    return issue(`${path}.kind`, "Unknown choice kind.");
+  }
+  return choiceShapes[value.kind as PcCatalogChoiceInput["kind"]](value, path);
+};
+
+const section = object<PcCatalogSectionInput>({ title: optional(label), text: paragraph, requiresOptionIds: optional(list(optionId, 1)) });
+const reference = object<PcCatalogReferenceInput>({
+  relation: oneOf("progression", "feature", "variant", "grant", "mention"),
+  optionId, level: optional(level), grantsSubclass: optional(flag),
+});
+const optionFields = {
+  kind: oneOf(...PC_CATALOG_KINDS), name: label, description: optional(paragraph), sections: optional(list(section, 1)),
+  source: optional(source), edition: optional(oneOf("2014", "2024")), level: optional(level), families: optional(list(label)),
+  prerequisiteText: optional(paragraph), prerequisites: optional(list(section, 1)), metadata: optional(metadata),
+  choices: optional(list(choice)), parentId: optional(optionId), references: optional(list(reference)),
+};
+const optionShape = object<PcCatalogOptionInput>(optionFields);
+const createShape = object<PcCatalogCreateInput>({ ...optionFields, placement: optional(oneOf("global", "campaign")) });
+const visibilityShape = object<PcCatalogVisibilityInput>({ hidden: flag });
+
+function unique(values: readonly (string | number)[]): boolean {
+  return new Set(values).size === values.length;
+}
+
+function checkChoices(choices: PcCatalogChoiceInput[]): WriteIssue | undefined {
+  if (!unique(choices.map(choice => choice.key))) return issue("choices", "Choice keys must be unique.");
+  for (const [index, choice] of choices.entries()) {
+    const path = `choices.${index}`;
+    if ("values" in choice && !unique(choice.values.map(value => value.value))) {
+      return issue(`${path}.values`, "Choice values must be unique.");
+    }
+    if ("optionIds" in choice && (!unique(choice.optionIds) || choice.count > choice.optionIds.length)) {
+      return issue(`${path}.optionIds`, "Supply enough distinct options for the choice count.");
+    }
+    if ("values" in choice && "count" in choice && choice.count > choice.values.length) {
+      return issue(`${path}.count`, "The choice count exceeds the number of values.");
+    }
+    if (choice.kind === "weightedAbility" && choice.distributions.some(weights => weights.length > choice.values.length)) {
+      return issue(`${path}.distributions`, "A distribution needs one distinct ability for each weight.");
+    }
+  }
+}
+
+function validateOption<T extends PcCatalogOptionInput>(value: unknown, shape: Check): WriteValidation<T> {
+  const shapeIssue = shape(value, "");
+  if (shapeIssue) return { ok: false, issues: [shapeIssue] };
+  const input = value as T;
+  if (!input.description && !input.sections?.length) {
+    return { ok: false, issues: [issue("description", "Supply a description or a section.")] };
+  }
+  const sectionLength = [...input.sections ?? [], ...input.prerequisites ?? []]
+    .reduce((length, section) => length + (section.title?.length ?? 0) + section.text.length, 0);
+  if (sectionLength + (input.description?.length ?? 0) + (input.prerequisiteText?.length ?? 0) > PC_CATALOG_LIMITS.text) {
+    return { ok: false, issues: [issue("description", `Use at most ${PC_CATALOG_LIMITS.text} characters across the description and sections.`)] };
+  }
+  const choiceIssue = checkChoices(input.choices ?? []);
+  return choiceIssue ? { ok: false, issues: [choiceIssue] } : { ok: true, value: input };
+}
+
+export const validatePcCatalogCreate = (value: unknown): WriteValidation<PcCatalogCreateInput> => validateOption(value, createShape);
+export const validatePcCatalogOption = (value: unknown): WriteValidation<PcCatalogOptionInput> => validateOption(value, optionShape);
+
+export function validatePcCatalogVisibility(value: unknown): WriteValidation<PcCatalogVisibilityInput> {
+  const error = visibilityShape(value, "");
+  return error ? { ok: false, issues: [error] } : { ok: true, value: value as PcCatalogVisibilityInput };
+}
