@@ -42,6 +42,8 @@ export type DnD5eCoinDenomination = typeof COIN_DENOMINATIONS[number];
 export type DnD5eInventoryCopyState = {
   equipped?: true;
   attuned?: true;
+  /** Shared identity that lets copies of a custom (unlinked) item be attuned; see PcItemCopyState. */
+  customAttunement?: { identity: string };
   charges?: { current: number; max: number };
 };
 
@@ -208,7 +210,7 @@ export function validateInventory(value: unknown): DnD5eInventoryItem[] {
 function validateCopyState(row: string, raw: unknown, quantity: number): DnD5eInventoryCopyState | undefined {
   if (raw === undefined || raw === null) return undefined;
   if (!isRecord(raw)) throw new Error(`${row}: copy state must be an object`);
-  const { equipped, attuned, charges } = raw;
+  const { equipped, attuned, charges, customAttunement } = raw;
   for (const [field, flag] of [["equipped", equipped], ["attuned", attuned]] as const) {
     if (flag !== undefined && typeof flag !== "boolean") throw new Error(`${row}: ${field} must be true or false`);
   }
@@ -223,9 +225,18 @@ function validateCopyState(row: string, raw: unknown, quantity: number): DnD5eIn
     if (!whole(current) || current < 0 || current > max) throw new Error(`${row}: charges.current must be a whole number from 0 to charges.max`);
     validCharges = { current, max };
   }
+  let validCustom: DnD5eInventoryCopyState["customAttunement"];
+  if (customAttunement !== undefined && customAttunement !== null) {
+    const identity = isRecord(customAttunement) ? customAttunement.identity : undefined;
+    if (typeof identity !== "string" || identity.length === 0 || identity.length > INVENTORY_LIMITS.name) {
+      throw new Error(`${row}: customAttunement.identity must be a non-empty string of at most ${INVENTORY_LIMITS.name} characters`);
+    }
+    validCustom = { identity };
+  }
   const state: DnD5eInventoryCopyState = {
     ...(equipped === true ? { equipped: true as const } : {}),
     ...(attuned === true ? { attuned: true as const } : {}),
+    ...(validCustom ? { customAttunement: validCustom } : {}),
     ...(validCharges ? { charges: validCharges } : {}),
   };
   if (Object.keys(state).length === 0) return undefined;

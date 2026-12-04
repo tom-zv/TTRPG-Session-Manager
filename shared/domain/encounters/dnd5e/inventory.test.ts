@@ -62,7 +62,7 @@ describe('row identity in a write', () => {
 
   test('server-owned copy state and coin markers echoed by a client are dropped from a write', () => {
     const [row] = validateInventory([{
-      name: 'Wand', quantity: 1, rowId: 'r-9', copy: { attuned: true, charges: { current: 0, max: 7 } },
+      name: 'Wand', quantity: 1, rowId: 'r-9', copy: { attuned: true, customAttunement: { identity: 'x' }, charges: { current: 0, max: 7 } },
       coinTransfer: { denomination: 'gp' }, item: { name: 'Wand of Webs', source: 'XDMG' },
     }]);
     expect(row).toEqual({ name: 'Wand', quantity: 1, rowId: 'r-9' });
@@ -82,10 +82,12 @@ describe('stored rows', () => {
       { name: 'Wand', quantity: 1, rowId: 'r-1', copy: { equipped: false, attuned: true, charges: { current: 2, max: 7 } } },
       { name: 'Gold coins', quantity: 40, coinTransfer: { denomination: 'gp' } },
       { name: 'Shield', quantity: 1, copy: { equipped: false } },
+      { name: 'Charm', quantity: 1, rowId: 'r-2', copy: { attuned: true, customAttunement: { identity: 'charm-1' } } },
     ])).toEqual([
       { name: 'Wand', quantity: 1, rowId: 'r-1', copy: { attuned: true, charges: { current: 2, max: 7 } } },
       { name: 'Gold coins', quantity: 40, coinTransfer: { denomination: 'gp' } },
       { name: 'Shield', quantity: 1 },
+      { name: 'Charm', quantity: 1, rowId: 'r-2', copy: { attuned: true, customAttunement: { identity: 'charm-1' } } },
     ]);
   });
 
@@ -97,6 +99,8 @@ describe('stored rows', () => {
       { name: 'Wand', quantity: 1, copy: { charges: { current: 0, max: 0 } } },
       { name: 'Wand', quantity: 1, copy: { charges: { current: 1, max: 1000 } } },
       { name: 'Wand', quantity: 1, copy: { equipped: 'yes' } },
+      { name: 'Charm', quantity: 1, copy: { customAttunement: { identity: '' } } },
+      { name: 'Charm', quantity: 1, copy: { customAttunement: 'charm-1' } },
       { name: 'Coins', quantity: 3, coinTransfer: { denomination: 'copper' } },
     ];
     for (const row of bad) expect(() => validateStoredInventory([row])).toThrow(/^Item 1:/);
