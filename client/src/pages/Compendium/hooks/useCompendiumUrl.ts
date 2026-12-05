@@ -24,6 +24,8 @@ type CompendiumState = {
   selection: Record<CompendiumSection, number | null>;
   /** Each section's record in edit mode, kept like a selection. A new one keeps the previous selection for Cancel. */
   edits: Record<CompendiumSection, EditLocation | null>;
+  /** A followed URL held back until the leave guard answers; see useCompendiumUrl. */
+  held: CompendiumLocation | null;
 };
 
 const SECTION_PARAM = "section";
@@ -40,6 +42,7 @@ const INITIAL_STATE: CompendiumState = {
   playerView: "mine",
   selection: { spells: null, entities: null, items: null, options: null },
   edits: { entities: null, items: null, spells: null, options: null },
+  held: null,
 };
 
 const parseId = (value: string | null): number | null => {
@@ -186,29 +189,27 @@ export function useCompendiumUrl(isActive: boolean, guard?: CompendiumLeaveGuard
   // The URL last adopted. Adopt only when the URL changes, never by comparing it with state: a
   // selection updates state at once, and the effect below writes it to the URL afterwards.
   const [seenKey, setSeenKey] = useState<string | null>(urlKey);
-  // A URL change held back until the leave guard answers (in the effect below, not during render).
-  const [held, setHeld] = useState<CompendiumLocation | null>(null);
-
   if (urlKey !== null && urlKey !== seenKey) {
     setSeenKey(urlKey);
     const location = readLocation(searchParams);
-    if (location && guard?.guarded && leavesEntitySheet(state, location)) setHeld(location);
-    else {
-      setHeld(null);
-      if (location) setState(previous => adopt(previous, location));
-    }
+    // Leaving unsaved work waits for the guard, which asks the user: in the effect, never in render.
+    const hold = location !== null && guard?.guarded === true && leavesEntitySheet(state, location);
+    if (hold) setState(previous => ({ ...previous, held: location }));
+    else if (location) setState(previous => ({ ...adopt(previous, location), held: null }));
+    else if (state.held) setState(previous => ({ ...previous, held: null }));
   }
 
   const mayLeave = guard?.mayLeave;
+  const { held } = state;
   useEffect(() => {
     if (!isActive) return;
     if (held) {
-      setHeld(null);
-      if (mayLeave?.() !== false) {
-        setState(previous => adopt(previous, held));
-        return;
-      }
-      // Declined: the draft stays, and the canonical URL below replaces the one that was followed.
+      const leave = mayLeave?.() !== false;
+      // The user's answer to the prompt above. Declined: the state stays, and the next run writes
+      // its canonical URL over the one that was followed.
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- applies a confirm() answer, which cannot run during render
+      setState(previous => ({ ...(leave ? adopt(previous, held) : previous), held: null }));
+      return;
     }
     const canonical = writeLocation(searchParams, currentLocation(state));
     if (ownedParamsKey(canonical) !== ownedParamsKey(searchParams)) {
