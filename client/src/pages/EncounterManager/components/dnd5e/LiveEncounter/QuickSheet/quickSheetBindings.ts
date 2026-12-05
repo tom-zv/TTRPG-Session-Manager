@@ -83,6 +83,9 @@ function idle(client: QueryClient, key: QueryKey): Promise<void> {
   });
 }
 
+/** What a command gets when the watch is not ready: the same pause the panel shows, never retried. */
+const PAUSED: PcCommandOutcome = { kind: "failed", message: "Reconnecting… changes are paused.", retryable: false };
+
 type WatchState = { scope: string; admitted: boolean; ready: boolean; unavailable: boolean; error?: string };
 
 export type QuickSheetBinding = {
@@ -126,6 +129,8 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, boa
   // Refreshes this watch has started and not yet settled. 08 refuses a command while a refresh of the
   // scope runs, so a command waits for them rather than being refused (review 11-R2).
   const refreshes = useRef(new Set<Promise<void>>());
+  // Whether this scope's watch is ready right now, for a command that waited (review 11-R4).
+  const live = useRef(false);
 
   const sheet = usePcSheet(viewer, templateId, { enabled: current.admitted });
   const key = PC_SHEET_KEYS.detail(viewer, templateId);
@@ -133,7 +138,9 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, boa
   useEffect(() => {
     let disposed = false;
     const update = (patch: Partial<WatchState>) => {
-      if (!disposed) setWatch(previous => ({ ...(previous.scope === scope ? previous : { scope, admitted: false, ready: false, unavailable: false }), ...patch }));
+      if (disposed) return;
+      if (patch.ready !== undefined) live.current = patch.ready;
+      setWatch(previous => ({ ...(previous.scope === scope ? previous : { scope, admitted: false, ready: false, unavailable: false }), ...patch }));
     };
     const sheetKey = PC_SHEET_KEYS.detail(viewer, templateId);
     const reread = async (reason: PcSheetRefreshReason) => {
@@ -178,6 +185,7 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, boa
     });
     return () => {
       disposed = true;
+      live.current = false;
       dispose();
     };
   }, [client, viewer, userId, isGm, campaignId, templateId, scope]);
@@ -200,6 +208,8 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, boa
         // Sent once, after any refresh in flight (a refresh can start another one behind it).
         while (refreshes.current.size > 0) await Promise.all(refreshes.current);
         await idle(client, key);
+        // The watch may have dropped or been lost while waiting: the panel is paused, so don't send.
+        if (!live.current) return PAUSED;
         return runSheet(command);
       },
       saveBuild: async () => ({ kind: "failed", message: "Edit the character in the full sheet.", retryable: false }),
