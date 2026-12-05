@@ -23,6 +23,7 @@ export const CATALOG_IDS = {
   agonizingBlast: 31,
   cinderWard: 41,
   sealedRite: 51,
+  arcaneStudies: 61,
 } as const;
 const C = CATALOG_IDS;
 
@@ -94,6 +95,19 @@ export function catalogOptions(): PcCatalogOptionDetail[] {
     }),
   ];
 }
+
+/**
+ * A feat with two multi-pick linked choices (two Magic Initiate variants, two level 0–1 spells). Not
+ * part of `catalogOptions()`; tests that edit held picks add it.
+ */
+export const arcaneStudies: PcCatalogOptionDetail = option({
+  id: C.arcaneStudies, kind: "feat", name: "Arcane Studies", source: "XPHB", origin: "imported", edition: "2024",
+  sections: [{ text: "Study two traditions and two spells." }],
+  choices: [
+    { kind: "catalog", key: "traditions", label: "Traditions", count: 2, options: [identity(initiateCleric), identity(initiateDruid), identity(initiateWizard)] },
+    { kind: "spell", key: "spells", label: "Studied spells", count: 2, filter: { levels: [0, 1] } },
+  ],
+});
 
 const spellSummary = (id: number, name: string, level: number, classes: string[], extra: Partial<SpellSummary> = {}): SpellSummary => ({
   id, name, source: "XPHB", level, school: "evocation", ritual: false, concentration: false, castingTime: "1 action",
@@ -214,7 +228,8 @@ export function createFakeCatalog({ gm = false, campaignId = 1, options = catalo
         spell.name.toLowerCase().includes(needle)
         && (!query.levels?.length || query.levels.includes(spell.level))
         && (!query.classes?.length || query.classes.some(entry => spell.classes.some(name => name.toLowerCase() === entry.toLowerCase())))
-        && (!query.sources?.length || query.sources.includes(spell.source)));
+        && (!query.sources?.length || query.sources.includes(spell.source))
+        && (!query.damageTypes?.length || query.damageTypes.some(entry => spell.damageTypes.includes(entry.toLowerCase()))));
       return ready(found.slice(0, query.limit ?? 25));
     },
     useSpellDetail: id => {

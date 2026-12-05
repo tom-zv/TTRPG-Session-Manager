@@ -387,6 +387,7 @@ export const attunementFullNeris: PcSheet = reprojectSheet(gearHeavyNeris, {
 export const CATALOG_GRANT_IDS = {
   acolyte: grantId("acolyte-feature"),
   shadowPact: grantId("shadow-pact"),
+  arcaneStudies: grantId("arcane-studies"),
 } as const;
 
 /**
@@ -412,6 +413,32 @@ export const catalogNeris: PcSheet = reprojectSheet(nerisVoss, {
         source: { name: "Shadow Pact", book: "homebrew" },
         choices: [],
         paragraphs: ["Once per long rest, step into dim light and reappear in another within 30 feet."],
+      },
+    ],
+  },
+});
+
+/**
+ * Neris holding catalog option 61 (Arcane Studies) with server-keyed picks, as step 05 stores them:
+ * one tradition, two spells, and an answer whose definition the catalog no longer has.
+ */
+export const heldPicksNeris: PcSheet = reprojectSheet(nerisVoss, {
+  build: {
+    ...nerisBuild,
+    features: [
+      ...nerisBuild.features,
+      {
+        id: CATALOG_GRANT_IDS.arcaneStudies, name: "Arcane Studies", category: "feat",
+        source: { name: "Arcane Studies", book: "XPHB", catalogId: 61 },
+        choices: [
+          { key: "traditions", selections: [{ key: "pick-1", label: "Magic Initiate (Cleric)", paragraphs: ["Acquired Cleric text."], catalogId: 22 }] },
+          { key: "spells", selections: [
+            { key: "pick-1", label: "Fire Bolt", paragraphs: ["Acquired Fire Bolt text."], spellId: 102 },
+            { key: "pick-2", label: "Eldritch Blast", paragraphs: ["Acquired Eldritch Blast text."], spellId: 101 },
+          ] },
+          { key: "retired", selections: [{ key: "manual", label: "An answer to a choice the catalog dropped" }] },
+        ],
+        paragraphs: ["Study two traditions and two spells."],
       },
     ],
   },

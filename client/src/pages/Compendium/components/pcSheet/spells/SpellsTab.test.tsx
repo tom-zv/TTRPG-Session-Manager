@@ -1,10 +1,10 @@
 import { screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { beforeEach, describe, expect, test } from "vitest";
-import type { PcSheet } from "shared/DTO/pcSheets/types.js";
+import { useState } from "react";
+import { beforeEach, describe, expect, test, vi } from "vitest";
+import type { PcBuild, PcGrantId, PcSheet, PcSpellGrant, PcSpellGrantId } from "shared/DTO/pcSheets/types.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { testCampaign, testUser } from "src/test/render.js";
-import type { PcCommandOutcome } from "../adapter.js";
 import { PcCatalogAdapterContext } from "../catalogAdapter.js";
 import { createFakeCatalog } from "../testSupport/catalogFixtures.js";
 import { NERIS_IDS, nerisVoss, reprojectSheet, SPELL_HEAVY_IDS, spellHeavyNeris } from "../testSupport/fixtures.js";
@@ -65,6 +65,45 @@ describe("Spellcasting sources", () => {
   });
 });
 
+describe("Focus and deep links", () => {
+  test("a deep link to a row hidden by the filter scrolls to it once it is shown", async () => {
+    const user = userEvent.setup();
+    const scrolled: Element[] = [];
+    const scroll = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) {
+      scrolled.push(this);
+    });
+    function DeepLink() {
+      const [focus, setFocus] = useState<{ spellKey: string }>();
+      return (
+        <>
+          <button type="button" onClick={() => setFocus({ spellKey: `${NERIS_IDS.wizardSource}:${NERIS_IDS.shield}` })}>Go to Shield</button>
+          <SpellsTab layout="wide" focus={focus} />
+        </>
+      );
+    }
+    const catalog = createFakeCatalog();
+    renderSheet(<PcCatalogAdapterContext.Provider value={catalog.adapter}><DeepLink /></PcCatalogAdapterContext.Provider>, {
+      sheet: nerisVoss, providers: { user: testUser(), campaigns: [testCampaign()] },
+    });
+    await user.selectOptions(screen.getByRole("combobox", { name: "Show" }), "Rituals");
+    expect(within(block("Wizard")).queryByRole("button", { name: "Shield" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Go to Shield" }));
+    const shield = within(block("Wizard")).getByRole("button", { name: "Shield" });
+    expect(shield).toHaveAttribute("aria-expanded", "true");
+    expect(scrolled).toEqual([shield.closest("li")]);
+    scroll.mockRestore();
+  });
+
+  test("closing the spell list editor returns focus to Edit spell list", async () => {
+    const user = userEvent.setup();
+    renderSpells();
+    await user.click(screen.getByRole("button", { name: "Edit spell list" }));
+    await user.click(screen.getByRole("button", { name: "Close editor" }));
+    expect(screen.getByRole("button", { name: "Edit spell list" })).toHaveFocus();
+  });
+});
+
 describe("Casting", () => {
   test("Misty Step offers only the level 2 slot with one left: no level 1, level 3 or Pact", async () => {
     const user = userEvent.setup();
@@ -95,6 +134,19 @@ describe("Casting", () => {
       expected: { build: nerisVoss.revisions.build, play: nerisVoss.revisions.play },
     }]);
     expect(await screen.findByRole("status", { name: "Pact Magic (level 1) remaining" })).toHaveTextContent("0 / 2");
+  });
+
+  test("a cantrip offers Cast at will, as the shared planner allows", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderSpells();
+    await user.click(within(block("Wizard")).getByRole("button", { name: "Cast Fire Bolt" }));
+    const dialog = screen.getByRole("dialog", { name: "Cast Fire Bolt" });
+    expect(within(dialog).getAllByRole("radio").map(radio => radio.closest("label")?.textContent)).toEqual(["At will"]);
+    await user.click(within(dialog).getByRole("button", { name: "Cast" }));
+    expect(recorder.runs).toEqual([{
+      kind: "cast", sourceId: NERIS_IDS.wizardSource, spellId: NERIS_IDS.fireBolt, payment: { kind: "atWill" },
+      expected: { build: nerisVoss.revisions.build, play: nerisVoss.revisions.play },
+    }]);
   });
 
   test("concentration and material cost show before confirming", async () => {
@@ -172,24 +224,100 @@ describe("Editing the spell list", () => {
     expect(within(block("Warlock")).getByRole("button", { name: "Ink Lash" })).toBeInTheDocument();
   });
 
-  test("a conflict shows the returned state and keeps the draft", async () => {
+  /** Neris after another editor's save: `edit` changes the build, and the revision moves on. */
+  const savedElsewhere = (edit: (build: PcBuild) => PcBuild) =>
+    reprojectSheet(nerisVoss, { build: edit(nerisVoss.build), revisions: { ...nerisVoss.revisions, build: nerisVoss.revisions.build + 1 } });
+  const wizardSpells = (build: PcBuild, edit: (spells: PcSpellGrant[]) => PcSpellGrant[]): PcBuild => ({
+    ...build,
+    spellSources: build.spellSources.map(source => (source.id === NERIS_IDS.wizardSource ? { ...source, spells: edit(source.spells) } : source)),
+  });
+  const fogCloudId = "spell-fog-cloud" as PcSpellGrantId;
+  /** The first save conflicts with `elsewhere`; later saves apply against whatever the sheet is then. */
+  const conflictOnce = (elsewhere: PcSheet): RenderSheetOptions["saveBuild"] => {
+    let first = true;
+    return (change, current) => {
+      if (!first) return saveLocally(current, change);
+      first = false;
+      return { kind: "conflict", sheet: elsewhere, reason: "The character has changed." };
+    };
+  };
+
+  test("after a conflict the draft is reapplied to the returned list, keeping the other editor's spell and its attack", async () => {
     const user = userEvent.setup();
-    const elsewhere = reprojectSheet(nerisVoss, { revisions: { ...nerisVoss.revisions, build: nerisVoss.revisions.build + 1 } });
-    const { recorder } = renderSpells(nerisVoss, {
-      saveBuild: (): PcCommandOutcome => ({ kind: "conflict", sheet: elsewhere, reason: "The character has changed." }),
-    });
+    const elsewhere = savedElsewhere(build => ({
+      ...wizardSpells(build, spells => [...spells, { id: fogCloudId, name: "Fog Cloud", level: 1, availability: "preparable", inSpellbook: true }]),
+      attacks: [...build.attacks, { id: "attack-fog" as PcGrantId, name: "Fog Cloud", timing: "action", roll: { kind: "spell", sourceId: NERIS_IDS.wizardSource, spellId: fogCloudId, roll: "save" }, damage: [] }],
+    }));
+    const { recorder } = renderSpells(nerisVoss, { saveBuild: conflictOnce(elsewhere) });
     const editor = await addSpells(user);
     await user.click(within(editor).getByRole("button", { name: "Save spell list" }));
     expect(await within(editor).findByText(/Changed elsewhere, so this was not applied/)).toBeInTheDocument();
+    expect(within(editor).getByText(/Your edits now apply to the latest list/)).toBeInTheDocument();
     expect(within(editor).getByText("Chromatic Orb")).toBeInTheDocument();
     expect(within(editor).getByText("Ink Lash")).toBeInTheDocument();
-    expect(within(block("Wizard")).queryByRole("button", { name: "Chromatic Orb" })).not.toBeInTheDocument();
+    expect(within(editor).getByText("Fog Cloud")).toBeInTheDocument();
     expect(recorder.saves).toHaveLength(1);
 
-    // Saving again sends the kept draft against the returned revision.
     await user.click(within(editor).getByRole("button", { name: "Save spell list" }));
     expect(recorder.saves).toHaveLength(2);
-    expect(recorder.saves[1].expectedRevision).toBe(elsewhere.revisions.build);
+    const { build, expectedRevision } = recorder.saves[1];
+    expect(expectedRevision).toBe(elsewhere.revisions.build);
+    const names = (id: string) => build.spellSources.find(source => source.id === id)?.spells.map(spell => spell.name);
+    expect(names(NERIS_IDS.wizardSource)).toEqual(["Fire Bolt", "Shield", "Burning Hands", "Detect Magic", "Misty Step", "Fog Cloud", "Chromatic Orb"]);
+    expect(names(NERIS_IDS.warlockSource)).toEqual(["Eldritch Blast", "Hex", "Ink Lash"]);
+    expect(build.attacks.map(attack => attack.name)).toContain("Fog Cloud");
+  });
+
+  test("an entry both editors changed waits for an explicit choice before anything is saved", async () => {
+    const user = userEvent.setup();
+    // The other editor removed Shield while this draft edits it.
+    const elsewhere = savedElsewhere(build => wizardSpells(build, spells => spells.filter(spell => spell.id !== NERIS_IDS.shield)));
+    const { recorder } = renderSpells(nerisVoss, { saveBuild: conflictOnce(elsewhere) });
+    const editor = await addSpells(user);
+    await user.click(within(editor).getByRole("button", { name: "Edit Shield" }));
+    await user.click(within(editor).getAllByRole("checkbox", { name: "Ritual" })[0]);
+    await user.click(within(editor).getByRole("button", { name: "Apply" }));
+    await user.click(within(editor).getByRole("button", { name: "Save spell list" }));
+
+    const overlap = await within(editor).findByRole("radiogroup", { name: "Shield (Wizard)" });
+    expect(overlap).toHaveTextContent("Keep my version (you changed it)");
+    expect(overlap).toHaveTextContent("Keep the sheet's version (it removed it)");
+    const saveButton = within(editor).getByRole("button", { name: "Save spell list" });
+    expect(saveButton).toBeDisabled();
+    expect(within(editor).getByRole("button", { name: "Apply these choices" })).toBeDisabled();
+    expect(recorder.saves).toHaveLength(1);
+
+    await user.click(within(overlap).getByRole("radio", { name: /Keep the sheet's version/ }));
+    await user.click(within(editor).getByRole("button", { name: "Apply these choices" }));
+    expect(saveButton).toBeEnabled();
+    expect(saveButton).toHaveFocus();
+    await user.click(saveButton);
+    expect(recorder.saves).toHaveLength(2);
+    const wizard = recorder.saves[1].build.spellSources.find(source => source.id === NERIS_IDS.wizardSource);
+    expect(wizard?.spells.map(spell => spell.name)).toEqual(["Fire Bolt", "Burning Hands", "Detect Magic", "Misty Step", "Chromatic Orb"]);
+  });
+
+  test("a catalog spell keeps its casting details, and editing a spell keeps the details the form does not show", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderSpells(spellHeavyNeris);
+    await user.click(screen.getByRole("button", { name: "Edit spell list" }));
+    const editor = screen.getByRole("region", { name: "Edit spell list" });
+    await user.selectOptions(within(editor).getByRole("combobox", { name: "Granted by" }), "Wizard");
+    await user.type(within(editor).getByRole("searchbox", { name: "Find a catalog spell" }), "chromatic");
+    await user.click(within(editor).getByRole("button", { name: /Use Chromatic Orb/ }));
+    await user.click(within(editor).getByRole("button", { name: "Add to list" }));
+    await user.click(within(editor).getByRole("button", { name: "Edit Sleep" }));
+    await user.click(within(editor).getAllByRole("checkbox", { name: "Ritual" })[0]);
+    await user.click(within(editor).getByRole("button", { name: "Apply" }));
+    await user.click(within(editor).getByRole("button", { name: "Save spell list" }));
+
+    const wizard = recorder.saves[0].build.spellSources.find(source => source.id === NERIS_IDS.wizardSource);
+    expect(wizard?.spells.find(spell => spell.name === "Chromatic Orb")?.details).toEqual({
+      castingTime: "1 action", range: "120 feet", duration: "Instantaneous", components: "V, S",
+      paragraphs: ["Chromatic Orb: the catalog's rules text."],
+    });
+    const sleep = (sheet: PcSheet["build"]) => sheet.spellSources.flatMap(source => source.spells).find(spell => spell.id === SPELL_HEAVY_IDS.sleep);
+    expect(sleep(recorder.saves[0].build)).toEqual({ ...sleep(spellHeavyNeris.build), ritual: true });
   });
 
   test("a stale save made against the old revision is a conflict and sends nothing more", async () => {

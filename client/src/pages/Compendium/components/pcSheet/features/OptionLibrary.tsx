@@ -1,6 +1,7 @@
-import { useContext, useId, useState } from "react";
+import { useContext, useId, useLayoutEffect, useRef, useState } from "react";
 import {
-  PC_CATALOG_KINDS, type PcCatalogChoice, type PcCatalogKind, type PcCatalogOptionDetail, type PcCatalogOptionSummary, type PcCatalogQuery,
+  PC_CATALOG_KINDS, type PcCatalogChoice, type PcCatalogKind, type PcCatalogOptionDetail, type PcCatalogOptionIdentity,
+  type PcCatalogOptionSummary, type PcCatalogQuery,
 } from "shared/DTO/pcCatalog/types.js";
 import type { PcGrantId, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { Badge } from "src/components/Badge/Badge.js";
@@ -11,10 +12,12 @@ import { usePcCatalogAdapter, type PcCatalogAdapter } from "../catalogAdapter.js
 import type { PcSheetLayout } from "../usePcSheetLayout.js";
 import { AcquireOptionForm } from "./AcquireOptionForm.js";
 import { CATALOG_KIND_LABELS } from "./buildChanges.js";
-import { OptionAuthoringForm, type OptionAuthoringMode } from "./OptionAuthoringForm.js";
+import { OptionAuthoringForm, OptionPicker, type OptionAuthoringMode } from "./OptionAuthoringForm.js";
 import styles from "./FeaturesTab.module.css";
 
 const PAGE_SIZE = 25;
+/** Options Browse can narrow to the children of (class and species parents, catalog.md). */
+const PARENT_FILTER_KINDS: readonly PcCatalogKind[] = ["class", "subclass", "species"];
 
 /** Filters a picker fixes, e.g. `{ kind: "subclass", parentId }` for step 10's build editor. */
 export type PcOptionFilter = Partial<Pick<PcCatalogQuery, "kind" | "parentId" | "family" | "source" | "level" | "edition">>;
@@ -208,6 +211,7 @@ export function OptionLibrary({ mode, layout = "medium", filter = {}, onPick, pi
   const [source, setSource] = useState("");
   const [level, setLevel] = useState("");
   const [family, setFamily] = useState("");
+  const [parent, setParent] = useState<PcCatalogOptionIdentity>();
   const [offset, setOffset] = useState(0);
   const [unassignedOnly, setUnassignedOnly] = useState(false);
   const [selected, setSelected] = useState<number | null>(null);
@@ -220,12 +224,29 @@ export function OptionLibrary({ mode, layout = "medium", filter = {}, onPick, pi
     source: filter.source ?? (source.trim() || undefined),
     level: filter.level ?? (level ? Number(level) : undefined),
     family: filter.family ?? (family.trim() || undefined),
-    parentId: filter.parentId,
+    parentId: filter.parentId ?? parent?.id,
     edition: filter.edition,
     limit: PAGE_SIZE,
     offset,
   };
   const page = catalog?.useSearch(query, { enabled: !!catalog });
+  const libraryRef = useRef<HTMLDivElement>(null);
+  /**
+   * Compact layout swaps the list for the detail and back, removing the focused control. Focus then
+   * moves to the detail, or back to the row (or "New option") it came from, else the search box.
+   */
+  const pendingFocus = useRef<{ to: "detail" } | { to: "list"; from: number | "new" } | null>(null);
+  useLayoutEffect(() => {
+    const target = pendingFocus.current;
+    const root = libraryRef.current;
+    if (!target || !root) return;
+    pendingFocus.current = null;
+    const found = target.to === "detail"
+      ? root.querySelector<HTMLElement>("[data-option-detail]")
+      : root.querySelector<HTMLElement>(target.from === "new" ? "[data-new-option]" : `[data-option-row="${target.from}"]`)
+        ?? root.querySelector<HTMLElement>("input[type=search]");
+    found?.focus();
+  });
 
   if (!catalog || !page) return <p className={styles.muted}>Option lookup is not available here.</p>;
 
@@ -242,6 +263,14 @@ export function OptionLibrary({ mode, layout = "medium", filter = {}, onPick, pi
   };
   const compact = layout === "compact";
   const showingDetail = selected !== null || creating;
+  const open = () => {
+    if (compact) pendingFocus.current = { to: "detail" };
+  };
+  const back = () => {
+    pendingFocus.current = { to: "list", from: creating ? "new" : selected ?? "new" };
+    setSelected(null);
+    setCreating(false);
+  };
 
   const list = (
     <div className={styles.listPane}>
@@ -249,11 +278,11 @@ export function OptionLibrary({ mode, layout = "medium", filter = {}, onPick, pi
         label="Find options"
         search={{ value: q, onChange: resetPage(setQ), placeholder: "Search options", label: "Search options by name or text", maxLength: 128 }}
         resultLabel={page.status === "ready" ? `${total} option${total === 1 ? "" : "s"}` : "Searching…"}
-        onClear={q || kind || source || level || family ? () => {
-          setQ(""); setKind(""); setSource(""); setLevel(""); setFamily(""); setOffset(0);
+        onClear={q || kind || source || level || family || parent ? () => {
+          setQ(""); setKind(""); setSource(""); setLevel(""); setFamily(""); setParent(undefined); setOffset(0);
         } : undefined}
         actions={catalog.canAuthor && !onPick ? (
-          <Button size="sm" onClick={() => { setCreating(true); setSelected(null); }}>New option</Button>
+          <Button size="sm" data-new-option="" onClick={() => { open(); setCreating(true); setSelected(null); }}>New option</Button>
         ) : undefined}
       >
         <div className={styles.fieldRow}>
@@ -287,6 +316,11 @@ export function OptionLibrary({ mode, layout = "medium", filter = {}, onPick, pi
               <input id={`${baseId}-family`} value={family} onChange={event => resetPage(setFamily)(event.target.value)} />
             </div>
           )}
+          {filter.parentId === undefined && (
+            <div className={styles.field}>
+              <OptionPicker label="Parent" kinds={PARENT_FILTER_KINDS} value={parent} onChange={resetPage(setParent)} />
+            </div>
+          )}
           {sheet && (
             <label className={styles.checkRow}>
               <input type="checkbox" checked={unassignedOnly} onChange={event => setUnassignedOnly(event.target.checked)} />
@@ -316,8 +350,9 @@ export function OptionLibrary({ mode, layout = "medium", filter = {}, onPick, pi
                   <button
                     type="button"
                     className={styles.row}
+                    data-option-row={row.id}
                     aria-current={selected === row.id ? "true" : undefined}
-                    onClick={() => { setSelected(row.id); setCreating(false); setPane({ kind: "preview" }); }}
+                    onClick={() => { open(); setSelected(row.id); setCreating(false); setPane({ kind: "preview" }); }}
                   >
                     <span className={styles.rowName}>{row.name}</span>{" "}
                     <span className={styles.muted}>{summaryLine(row)}</span>
@@ -350,7 +385,7 @@ export function OptionLibrary({ mode, layout = "medium", filter = {}, onPick, pi
       row={rows.find(row => row.id === selected)}
       pane={pane}
       setPane={setPane}
-      onOpen={id => { setSelected(id); setPane({ kind: "preview" }); }}
+      onOpen={id => { open(); setSelected(id); setPane({ kind: "preview" }); }}
       onPick={onPick}
       pickLabel={pickLabel}
       canAcquire={canAcquire}
@@ -360,18 +395,18 @@ export function OptionLibrary({ mode, layout = "medium", filter = {}, onPick, pi
 
   if (compact) {
     return (
-      <div className={styles.library} data-layout="compact">
+      <div ref={libraryRef} className={styles.library} data-layout="compact">
         {showingDetail ? (
           <>
-            <Button size="sm" variant="ghost" onClick={() => { setSelected(null); setCreating(false); }}>Back to options</Button>
-            {detail}
+            <Button size="sm" variant="ghost" onClick={back}>Back to options</Button>
+            <div data-option-detail="" tabIndex={-1} role="region" aria-label="Option detail">{detail}</div>
           </>
         ) : list}
       </div>
     );
   }
   return (
-    <div className={`${styles.library} ${styles.split}`}>
+    <div ref={libraryRef} className={`${styles.library} ${styles.split}`}>
       {list}
       <div className={styles.detailPane}>{detail}</div>
     </div>

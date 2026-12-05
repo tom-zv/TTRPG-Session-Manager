@@ -1,12 +1,13 @@
 import { useId, useState } from "react";
-import type { PcFeatureGrant, PcManualPoolId } from "shared/DTO/pcSheets/types.js";
+import type { PcFeatureGrant, PcManualPoolId, PcPoolDefinition } from "shared/DTO/pcSheets/types.js";
 import { isPcManualPoolId } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { Button } from "src/components/Button/Button.js";
 import { usePcSheetAdapter } from "../adapter.js";
 import { usePcCatalogAdapter } from "../catalogAdapter.js";
 import { CommandNote } from "../CommandNote.js";
+import { recoveryLabel } from "../play/PlayTab.js";
 import {
-  configFromPool, namesUnavailableLink, newLocalId, poolFromConfig, removeGrant, replaceGrant, useBuildSave, type BuildSave,
+  configFromPool, namesUnavailableLink, newLocalId, poolFromConfig, reconfigurePool, removeGrant, replaceGrant, useBuildSave, type BuildSave,
 } from "./buildChanges.js";
 import { ChoiceFields, choicesFromDrafts, draftsFromChoices, type ChoiceDrafts } from "./ChoiceFields.js";
 import { draftFromConfig, ResourceConfigFields, resourceFromDraft, type ResourceDraft } from "./ResourceConfigFields.js";
@@ -93,12 +94,38 @@ function ChoicesForm({ grant, onClose }: { grant: PcFeatureGrant; onClose: () =>
   );
 }
 
+/** Which of a grant's tracked uses to configure, when it has more than one. */
 function UsesForm({ grant, onClose }: { grant: PcFeatureGrant; onClose: () => void }) {
   const { sheet } = usePcSheetAdapter();
+  const manual = (grant.poolIds ?? []).flatMap(id => sheet.build.pools.filter(pool => pool.id === id));
+  const [poolId, setPoolId] = useState(manual[0]?.id);
+  const selectId = useId();
+  const pool = manual.find(entry => entry.id === poolId);
+  return (
+    <div className={styles.form}>
+      {manual.length > 1 && (
+        <div className={styles.field}>
+          <label htmlFor={selectId}>Which uses</label>
+          <select id={selectId} value={poolId} onChange={event => setPoolId(event.target.value as PcManualPoolId)}>
+            {manual.map(entry => <option key={entry.id} value={entry.id}>{entry.label}</option>)}
+          </select>
+        </div>
+      )}
+      <PoolForm key={pool?.id ?? "new"} grant={grant} pool={pool} onClose={onClose} />
+    </div>
+  );
+}
+
+function PoolForm({ grant, pool, onClose }: { grant: PcFeatureGrant; pool: PcPoolDefinition | undefined; onClose: () => void }) {
+  const { sheet } = usePcSheetAdapter();
   const save = useBuildSave();
-  const pool = sheet.build.pools.find(entry => grant.poolIds?.includes(entry.id));
   const [draft, setDraft] = useState<ResourceDraft>(draftFromConfig(pool ? configFromPool(pool) : undefined));
   const [error, setError] = useState<string>();
+  const sharedWith = pool ? [
+    ...sheet.build.features.filter(entry => entry.id !== grant.id && entry.poolIds?.includes(pool.id)).map(entry => entry.name),
+    ...sheet.build.spellSources.flatMap(source => source.spells.filter(spell => spell.freeUsePoolId === pool.id).map(spell => spell.name)),
+  ] : [];
+  const detailedRecovery = pool && (pool.recovery.length > 1 || pool.recovery.some(rule => rule.kind === "fixed" || rule.kind === "choice"));
   return (
     <form
       noValidate
@@ -114,7 +141,7 @@ function UsesForm({ grant, onClose }: { grant: PcFeatureGrant; onClose: () => vo
         setError(undefined);
         const outcome = await save.save(build => {
           if (pool && config) {
-            return { ...build, pools: build.pools.map(entry => (entry.id === pool.id ? { ...poolFromConfig(pool.id, pool.label, pool.source, config) } : entry)) };
+            return { ...build, pools: build.pools.map(entry => (entry.id === pool.id ? reconfigurePool(entry, config) : entry)) };
           }
           if (pool && !config) {
             // Stop tracking: drop the link; the pool goes only if nothing else refers to it.
@@ -133,6 +160,12 @@ function UsesForm({ grant, onClose }: { grant: PcFeatureGrant; onClose: () => vo
         if (outcome?.kind === "ok") onClose();
       }}
     >
+      {detailedRecovery && (
+        <p className={styles.muted}>Recovers: {recoveryLabel(pool.recovery)}. Kept unless you change when it recovers.</p>
+      )}
+      {sharedWith.length > 0 && (
+        <p className={styles.muted}>Shared with {sharedWith.join(", ")}: changes apply to all of them, and it stays theirs if you stop tracking it here.</p>
+      )}
       <ResourceConfigFields value={draft} onChange={setDraft} error={error} />
       <SaveFeedback save={save} />
       <div className={styles.actions}>

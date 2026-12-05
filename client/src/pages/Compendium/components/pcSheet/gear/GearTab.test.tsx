@@ -94,6 +94,8 @@ describe("Carried rows", () => {
     const { recorder } = renderGear(attunementFullNeris);
     expect(screen.getByRole("region", { name: "Attunement" })).toHaveTextContent("3 / 3 slots");
     await user.click(screen.getByRole("button", { name: "Attune Bracers of Archery" }));
+    expect(screen.getByRole("button", { name: "Confirm attunement" })).toBeDisabled();
+    await user.click(screen.getByRole("checkbox", { name: "Finished a short rest focused on the item" }));
     await user.click(screen.getByRole("button", { name: "Confirm attunement" }));
     expect(recorder.runs).toEqual([{
       kind: "attune", rowId: GEAR_IDS.bracers, completedRest: true,
@@ -103,6 +105,20 @@ describe("Carried rows", () => {
     expect(await within(bracers).findByText(/attunement limit/)).toBeInTheDocument();
     expect(within(bracers).getByText(/3 of 3 attunement slots used/)).toBeInTheDocument();
     expect(within(bracers).queryByText("Attuned")).not.toBeInTheDocument();
+  });
+
+  test("ending attunement asks for the qualifying rest before sending anything", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderGear();
+    await user.click(screen.getByRole("button", { name: "End attunement to Ring of Warmth" }));
+    expect(recorder.runs).toHaveLength(0);
+    const form = screen.getByRole("form", { name: "End attunement to Ring of Warmth" });
+    const confirm = within(form).getByRole("button", { name: "Confirm ending attunement" });
+    expect(confirm).toBeDisabled();
+    await user.click(within(form).getByRole("checkbox", { name: "Finished a short rest to end this attunement" }));
+    await user.click(confirm);
+    expect(recorder.runs).toEqual([{ kind: "endAttunement", rowId: GEAR_IDS.ring, completedRest: true, expected: { inventory: gearHeavyNeris.inventory.revision } }]);
+    expect(await within(row("Ring of Warmth")).findByRole("button", { name: "Attune Ring of Warmth" })).toBeInTheDocument();
   });
 
   test("charges use the shared counter for the carried copy", () => {

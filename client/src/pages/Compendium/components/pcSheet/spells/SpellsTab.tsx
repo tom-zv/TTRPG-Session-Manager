@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { PcSpellSource, PcSpellView } from "shared/DTO/pcSheets/types.js";
 import { Button } from "src/components/Button/Button.js";
 import { SpellCard } from "../../spells/SpellCard.js";
@@ -12,7 +12,7 @@ import { poolCounter, ResourceCounter } from "../play/ResourceCounter.js";
 import { SheetSpellText } from "../play/SpellActionPreview.js";
 import { useCommand } from "../useCommand.js";
 import type { PcSheetLayout } from "../usePcSheetLayout.js";
-import { CastDialog } from "./CastDialog.js";
+import { CastDialog, pcCastChoices } from "./CastDialog.js";
 import { SpellListEditor } from "./SpellListEditor.js";
 import styles from "./SpellsTab.module.css";
 
@@ -78,13 +78,15 @@ function PrepareToggle({ spell, full, limitText }: { spell: PcSpellView; full: b
 function SpellRow({ spell, open, onToggle, full, limitText }: {
   spell: PcSpellView; open: boolean; onToggle: () => void; full: boolean; limitText: string;
 }) {
-  const { context } = usePcSheetAdapter();
+  const { sheet, context } = usePcSheetAdapter();
   const castRef = useRef<HTMLButtonElement>(null);
   const [casting, setCasting] = useState(false);
   const detailId = useId();
-  // Step 01's planner pays slots only for prepared spells; rituals and free casts have their own payment.
-  const canCast = spell.level > 0 && spell.eligible && canRun(context, "cast")
-    && (spell.prepared || spell.ritual === true || spell.freeUsePoolId !== undefined);
+  // Offered when step 01's planner accepts some payment now (slot, Pact, free use, ritual or at will).
+  const canCast = useMemo(
+    () => canRun(context, "cast") && pcCastChoices(sheet, spell.sourceId, spell.id).length > 0,
+    [context, sheet, spell.sourceId, spell.id],
+  );
   const markers = [
     spell.ritual ? "Ritual" : undefined,
     spell.details?.concentration ? "Concentration" : undefined,
@@ -178,6 +180,11 @@ export function SpellsTab({ layout, focus }: SpellsTabProps) {
   const [filter, setFilter] = usePcSheetFrameState<SpellFilter>("spells.filter", "all");
   const [openKey, setOpenKey] = usePcSheetFrameState<string | null>("spells.open", null);
   const [editing, setEditing] = useState(false);
+  const editRef = useRef<HTMLButtonElement>(null);
+  /** A requested spell to scroll to once its row is rendered (after the filter is reset). */
+  const pendingScroll = useRef<string | null>(null);
+  /** Return focus to Edit spell list after the editor closes. */
+  const restoreEditFocus = useRef(false);
   const slots = sheet.calculated.pools.filter(pool => pool.kind === "slot" || pool.kind === "pact");
   const levels = [...new Set(sheet.calculated.spells.map(spell => spell.level))].sort((a, b) => a - b);
 
@@ -185,9 +192,29 @@ export function SpellsTab({ layout, focus }: SpellsTabProps) {
     if (!focus?.spellKey) return;
     setFilter("all");
     setOpenKey(focus.spellKey);
-    rootRef.current?.querySelector(`[data-spell="${CSS.escape(focus.spellKey)}"]`)?.scrollIntoView?.({ block: "nearest" });
+    pendingScroll.current = focus.spellKey;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per requested spell
   }, [focus?.spellKey]);
+
+  // Runs after every render: the row may mount only once the filter change has rendered.
+  useLayoutEffect(() => {
+    if (pendingScroll.current) {
+      const row = rootRef.current?.querySelector(`[data-spell="${CSS.escape(pendingScroll.current)}"]`);
+      if (row) {
+        pendingScroll.current = null;
+        row.scrollIntoView?.({ block: "nearest" });
+      }
+    }
+    if (restoreEditFocus.current && !editing) {
+      restoreEditFocus.current = false;
+      editRef.current?.focus();
+    }
+  });
+
+  const closeEditor = () => {
+    restoreEditFocus.current = true;
+    setEditing(false);
+  };
 
   return (
     <div ref={rootRef} className={styles.spells} data-layout={layout}>
@@ -212,10 +239,10 @@ export function SpellsTab({ layout, focus }: SpellsTabProps) {
           {levels.map(level => <option key={level} value={String(level)}>{level === 0 ? "Cantrips" : `Level ${level}`}</option>)}
         </select>
         {context.capabilities.editBuild && !editing && (
-          <Button size="sm" onClick={() => setEditing(true)}>Edit spell list</Button>
+          <Button ref={editRef} size="sm" onClick={() => setEditing(true)}>Edit spell list</Button>
         )}
       </div>
-      {editing && <SpellListEditor onClose={() => setEditing(false)} />}
+      {editing && <SpellListEditor onClose={closeEditor} />}
       {sheet.build.spellSources.length === 0 && !editing && <p className={styles.muted}>No spellcasting recorded.</p>}
       <div className={styles.sources}>
         {sheet.build.spellSources.map(source => (

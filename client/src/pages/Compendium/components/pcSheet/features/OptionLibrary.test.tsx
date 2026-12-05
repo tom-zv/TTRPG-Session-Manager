@@ -5,7 +5,7 @@ import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.
 import { renderWithProviders } from "src/test/render.js";
 import type { PcCommandOutcome } from "../adapter.js";
 import { PcCatalogAdapterContext } from "../catalogAdapter.js";
-import { CATALOG_IDS, createFakeCatalog, type FakeCatalogOptions } from "../testSupport/catalogFixtures.js";
+import { CATALOG_IDS, catalogOptions, createFakeCatalog, type FakeCatalogOptions } from "../testSupport/catalogFixtures.js";
 import { nerisVoss } from "../testSupport/fixtures.js";
 import { renderSheet, saveLocally } from "../testSupport/renderSheet.js";
 import { OptionLibrary, type OptionLibraryProps } from "./OptionLibrary.js";
@@ -83,6 +83,25 @@ describe("Browsing options", () => {
     await user.click(screen.getByRole("button", { name: "Next page" }));
     expect(optionRow(/Zz Unknown/)).toBeInTheDocument();
     expect(screen.getByText("1 already acquired on this page.")).toBeInTheDocument();
+  });
+
+  test("Browse narrows to a class or species parent", async () => {
+    const user = userEvent.setup();
+    renderLibrary();
+    await user.type(screen.getByRole("searchbox", { name: "Find parent" }), "wiz");
+    await user.click(screen.getByRole("button", { name: "Parent: Wizard" }));
+    expect(within(options()).getAllByRole("button").map(button => within(button).getByText(/./, { selector: "span:first-child" }).textContent)).toEqual(["Evoker"]);
+    await user.click(screen.getByRole("button", { name: "Clear parent" }));
+    expect(optionRow(/Champion/)).toBeInTheDocument();
+  });
+
+  test("at compact width a result's detail takes focus, and Back returns it to that row", async () => {
+    const user = userEvent.setup();
+    renderLibrary({ props: { layout: "compact" } });
+    await user.click(optionRow(/Cinder Ward/));
+    expect(screen.getByRole("region", { name: "Option detail" })).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "Back to options" }));
+    expect(optionRow(/Cinder Ward/)).toHaveFocus();
   });
 
   test("a picker selects one filtered result and saves nothing to the sheet", async () => {
@@ -171,6 +190,43 @@ describe("Adding an option to the character", () => {
     }]);
   });
 
+  test("family and spell choices reach every allowed family and match the server's damage type predicate", async () => {
+    const user = userEvent.setup();
+    const archery = {
+      id: 71, kind: "optionalFeature" as const, name: "Archery Style", source: "XPHB", origin: "imported" as const, families: ["FS"],
+      metadata: {}, choices: [], references: [], sections: [{ text: "+2 to ranged attack rolls." }],
+    };
+    const eclectic = {
+      id: 72, kind: "feat" as const, name: "Eclectic Training", source: "XPHB", origin: "imported" as const,
+      metadata: {}, references: [], sections: [{ text: "An invocation or a fighting style, and a fire spell." }],
+      choices: [
+        { kind: "optionalFeature" as const, key: "option", label: "Invocation or style", count: 1, filter: { families: ["EI", "FS"] } },
+        { kind: "spell" as const, key: "spell", label: "Fire spell", count: 1, filter: { levels: [0, 1], damageTypes: ["fire"] } },
+      ],
+    };
+    const { recorder } = renderLibrary({ catalog: { options: [...catalogOptions(), archery, eclectic] } });
+    await search(user, "eclectic");
+    await user.click(optionRow(/Eclectic Training/));
+    await user.click(screen.getByRole("button", { name: "Add to character" }));
+    const form = screen.getByRole("form", { name: "Add Eclectic Training" });
+
+    expect(within(form).getByRole("radio", { name: "Agonizing Blast" })).toBeInTheDocument();
+    await user.selectOptions(within(form).getByRole("combobox", { name: "Option family" }), "FS");
+    await user.click(within(form).getByRole("radio", { name: "Archery Style" }));
+
+    const spells = within(form).getByRole("list", { name: "Fire spell" });
+    expect(within(spells).getAllByRole("radio").map(radio => radio.closest("label")?.textContent)).toEqual(["Fire Bolt", "Chromatic Orb"]);
+    await user.click(within(spells).getByRole("radio", { name: "Fire Bolt" }));
+    await user.click(within(form).getByRole("button", { name: "Add to character" }));
+
+    expect(recorder.saves).toHaveLength(1);
+    const added = recorder.saves[0].build.features.find(grant => grant.source.catalogId === 72);
+    expect(added?.choices).toEqual([
+      { key: "option", selections: [{ key: "new-71", label: "Archery Style", catalogId: 71 }] },
+      { key: "spell", selections: [{ key: "new-spell-102", label: "Fire Bolt", spellId: 102 }] },
+    ]);
+  });
+
   test("a stale revision shows the conflict and does not resend", async () => {
     const user = userEvent.setup();
     const { recorder } = renderLibrary({ saveBuild: (change, current) => saveLocally(current, { ...change, expectedRevision: change.expectedRevision - 1 }) });
@@ -233,6 +289,85 @@ describe("GM authoring and visibility", () => {
     expect(await screen.findByRole("button", { name: "Show Cinder Ward" })).toBeInTheDocument();
     expect(within(optionRow(/Cinder Ward/)).getByText("Hidden")).toBeInTheDocument();
     expect(catalog.calls.visibility).toHaveLength(1);
+  });
+
+  test("a copy leaves out the original's variant links, so its create body is valid", async () => {
+    const user = userEvent.setup();
+    const { catalog } = renderLibrary({ catalog: { gm: true } });
+    await search(user, "magic initiate");
+    await user.click(optionRow(/^Magic Initiate Feat/));
+    await user.click(screen.getByRole("button", { name: "Copy Magic Initiate" }));
+    const copy = screen.getByRole("form", { name: "Copy Magic Initiate" });
+    expect(copy).toHaveTextContent("Variants of Magic Initiate stay with the original");
+    await user.click(within(copy).getByRole("button", { name: "Create option" }));
+
+    expect(catalog.calls.creates).toHaveLength(1);
+    const [created] = catalog.calls.creates;
+    expect(created).toMatchObject({ kind: "feat", name: "Magic Initiate (copy)", source: "homebrew", placement: "campaign" });
+    expect(created.references?.filter(reference => reference.relation === "variant")).toEqual([]);
+    // The variant choice still offers the three lists.
+    expect(created.choices?.[0]).toMatchObject({ kind: "variant", optionIds: [CATALOG_IDS.initiateCleric, CATALOG_IDS.initiateDruid, CATALOG_IDS.initiateWizard] });
+  });
+
+  test("a GM sets a parent and features by level from scoped option search", async () => {
+    const user = userEvent.setup();
+    const recovery = {
+      id: 81, kind: "classFeature" as const, name: "Arcane Recovery", source: "XPHB", origin: "imported" as const,
+      metadata: {}, choices: [], references: [], sections: [{ text: "Recover slots on a short rest." }],
+    };
+    const { catalog } = renderLibrary({ catalog: { gm: true, options: [...catalogOptions(), recovery] } });
+    await user.click(screen.getByRole("button", { name: "New option" }));
+    let form = screen.getByRole("form", { name: "New option" });
+    await user.selectOptions(within(form).getByRole("combobox", { name: "Kind" }), "Subclass");
+    await user.type(within(form).getByRole("textbox", { name: "Name" }), "Inkwright");
+    await user.type(within(form).getByRole("textbox", { name: "Section 1" }), "Ink becomes spellwork.");
+    await user.type(within(form).getByRole("searchbox", { name: "Find parent" }), "wiz");
+    await user.click(within(form).getByRole("button", { name: "Parent: Wizard" }));
+    expect(within(form).getByText("Wizard", { selector: "strong" })).toBeInTheDocument();
+    await user.click(within(form).getByRole("button", { name: "Create option" }));
+    expect(catalog.calls.creates[0]).toMatchObject({ kind: "subclass", name: "Inkwright", parentId: CATALOG_IDS.wizard });
+
+    await user.click(screen.getByRole("button", { name: "New option" }));
+    form = screen.getByRole("form", { name: "New option" });
+    await user.selectOptions(within(form).getByRole("combobox", { name: "Kind" }), "Class");
+    await user.type(within(form).getByRole("textbox", { name: "Name" }), "Scrivener");
+    await user.type(within(form).getByRole("textbox", { name: "Section 1" }), "A caster of written spells.");
+    const levels = within(form).getByRole("group", { name: "Features by level" });
+    await user.type(within(levels).getByRole("searchbox", { name: "Find feature" }), "arcane");
+    await user.click(within(levels).getByRole("button", { name: "Feature: Arcane Recovery" }));
+    const level = within(levels).getByRole("spinbutton", { name: "Feature level" });
+    await user.clear(level);
+    await user.type(level, "2");
+    await user.click(within(levels).getByRole("button", { name: "Add feature" }));
+    expect(levels).toHaveTextContent("Level 2: Arcane Recovery");
+    await user.click(within(form).getByRole("button", { name: "Create option" }));
+    expect(catalog.calls.creates[1]).toMatchObject({ kind: "class", references: [{ relation: "progression", optionId: 81, level: 2 }] });
+  });
+
+  test("an edit sends the authoring body back unchanged and refuses to start without one", async () => {
+    const user = userEvent.setup();
+    const guarded = {
+      kind: "feat" as const, name: "Guarded Rite", source: "homebrew", edition: "2024" as const, metadata: {},
+      sections: [{ text: "Open text." }, { text: "Only while Fighter is visible.", requiresOptionIds: [CATALOG_IDS.fighter] }],
+      prerequisites: [{ text: "Fighter training", requiresOptionIds: [CATALOG_IDS.fighter] }],
+      choices: [], references: [{ relation: "mention" as const, optionId: CATALOG_IDS.fighter }],
+    };
+    const rows = [
+      ...catalogOptions(),
+      { id: 91, kind: "feat" as const, name: "Guarded Rite", source: "homebrew", origin: "homebrew" as const, edition: "2024" as const, placement: { campaignId: 1, hidden: false }, metadata: {}, choices: [], references: [], sections: [{ text: "Open text." }], authoring: guarded },
+      { id: 92, kind: "feat" as const, name: "Unauthored Rite", source: "homebrew", origin: "homebrew" as const, placement: { campaignId: 1, hidden: false }, metadata: {}, choices: [], references: [], sections: [{ text: "No authoring copy." }] },
+    ];
+    const { catalog } = renderLibrary({ catalog: { gm: true, options: rows } });
+    await user.click(optionRow(/Guarded Rite/));
+    await user.click(screen.getByRole("button", { name: "Edit Guarded Rite" }));
+    await user.click(within(screen.getByRole("form", { name: "Edit Guarded Rite" })).getByRole("button", { name: "Save option" }));
+    expect(catalog.calls.updates).toEqual([{ id: 91, input: guarded }]);
+
+    await user.click(optionRow(/Unauthored Rite/));
+    await user.click(screen.getByRole("button", { name: "Edit Unauthored Rite" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("authoring copy is not available");
+    expect(screen.queryByRole("form", { name: "Edit Unauthored Rite" })).not.toBeInTheDocument();
+    expect(catalog.calls.updates).toHaveLength(1);
   });
 
   test("library mode works without a character sheet", async () => {

@@ -1,7 +1,7 @@
 import { useId, useState } from "react";
 import {
   PC_CATALOG_KINDS, type PcCatalogChoiceInput, type PcCatalogCreateInput, type PcCatalogKind, type PcCatalogOptionDetail,
-  type PcCatalogOptionInput, type PcCatalogReferenceInput, type PcCatalogSectionInput,
+  type PcCatalogOptionIdentity, type PcCatalogOptionInput, type PcCatalogReferenceInput, type PcCatalogSectionInput,
 } from "shared/DTO/pcCatalog/types.js";
 import { validatePcCatalogCreate, validatePcCatalogOption } from "shared/DTO/pcCatalog/validation.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
@@ -12,6 +12,18 @@ import styles from "./FeaturesTab.module.css";
 
 export type OptionAuthoringMode = { kind: "create" } | { kind: "copy"; detail: PcCatalogOptionDetail } | { kind: "edit"; detail: PcCatalogOptionDetail };
 
+/** Parent kinds per option kind, as step 04 accepts them. */
+export const PARENT_KINDS: Partial<Record<PcCatalogKind, readonly PcCatalogKind[]>> = {
+  subclass: ["class"],
+  classFeature: ["class", "classFeature"],
+  subclassFeature: ["subclass", "subclassFeature"],
+  lineage: ["species", "lineage"],
+  feat: ["feat"],
+};
+
+/** The feature kind a class or subclass lists by level (step 04's progression links). */
+export const PROGRESSION_KINDS: Partial<Record<PcCatalogKind, PcCatalogKind>> = { class: "classFeature", subclass: "subclassFeature" };
+
 type Draft = {
   kind: PcCatalogKind;
   name: string;
@@ -21,13 +33,25 @@ type Draft = {
   sections: PcCatalogSectionInput[];
   prerequisites: PcCatalogSectionInput[];
   choices: PcCatalogChoiceInput[];
-  /** Kept from the source option, never edited here. */
-  base: Pick<PcCatalogOptionInput, "edition" | "metadata" | "parentId" | "references">;
+  parent?: PcCatalogOptionIdentity;
+  /** Every non-parent link in stored order; progression rows are edited here, the rest kept. */
+  references: PcCatalogReferenceInput[];
+  /** Names of linked options, for display. */
+  names: Record<number, string>;
+  /** The starting write body: fields this form does not edit (edition, metadata, …) go back unchanged. */
+  base: Partial<PcCatalogOptionInput>;
 };
 
 /** The public (redacted) fields of an option as an editable input, for a copy without `authoring`. */
-function publicInput(detail: PcCatalogOptionDetail): Required<Pick<PcCatalogOptionInput, "sections" | "prerequisites" | "choices" | "references">> {
+function publicInput(detail: PcCatalogOptionDetail): PcCatalogOptionInput {
   return {
+    kind: detail.kind,
+    name: detail.name,
+    source: detail.source,
+    ...(detail.edition ? { edition: detail.edition } : {}),
+    ...(detail.level !== undefined ? { level: detail.level } : {}),
+    ...(detail.families ? { families: detail.families } : {}),
+    metadata: detail.metadata,
     sections: detail.sections.map(section => ({ ...section })),
     prerequisites: detail.prerequisiteText ? [{ text: detail.prerequisiteText }] : [],
     choices: detail.choices.map((choice): PcCatalogChoiceInput => {
@@ -37,6 +61,7 @@ function publicInput(detail: PcCatalogOptionDetail): Required<Pick<PcCatalogOpti
       }
       return choice;
     }),
+    ...(detail.parent ? { parentId: detail.parent.id } : {}),
     references: detail.references.filter(reference => reference.relation !== "parent").map((reference): PcCatalogReferenceInput => ({
       relation: reference.relation as PcCatalogReferenceInput["relation"],
       optionId: reference.option.id,
@@ -46,46 +71,179 @@ function publicInput(detail: PcCatalogOptionDetail): Required<Pick<PcCatalogOpti
   };
 }
 
-function initialDraft(mode: OptionAuthoringMode): Draft {
+/** The draft an authoring mode starts from, or why it cannot start. */
+function initialDraft(mode: OptionAuthoringMode): Draft | { error: string } {
   if (mode.kind === "create") {
     return {
       kind: "feat", name: "", source: "homebrew", level: "", families: "", sections: [{ text: "" }], prerequisites: [], choices: [],
-      base: { metadata: {} },
+      references: [], names: {}, base: { metadata: {} },
     };
   }
   const { detail } = mode;
-  // GM authoring input keeps every guard and link (step 04); the public fields are the fallback for imported rows.
-  const input = detail.authoring ?? { ...publicInput(detail), source: detail.source, metadata: detail.metadata, parentId: detail.parent?.id };
+  // An edit is a whole replacement, so it must start from the GM authoring body (step 04): it keeps
+  // every guard, prerequisite branch, link and choice target that the public fields leave out.
+  if (mode.kind === "edit" && !detail.authoring) return { error: "This option's authoring copy is not available. Reload it and try again." };
+  const input: PcCatalogOptionInput = detail.authoring ?? publicInput(detail);
+  // A variant link says the target names this option as its parent. Those are the original's
+  // children, so a copy cannot carry them (step 04 refuses the create).
+  const references = (input.references ?? []).filter(reference => mode.kind === "edit" || reference.relation !== "variant");
+  const names = Object.fromEntries(detail.references.map(reference => [reference.option.id, reference.option.name]));
   return {
-    kind: detail.kind,
-    name: mode.kind === "copy" ? `${detail.name} (copy)` : detail.name,
+    kind: input.kind,
+    name: mode.kind === "copy" ? `${input.name} (copy)` : input.name,
     source: mode.kind === "copy" && detail.origin === "imported" ? "homebrew" : input.source ?? detail.source,
-    level: detail.level !== undefined ? String(detail.level) : "",
-    families: (detail.families ?? []).join(", "),
+    level: input.level !== undefined ? String(input.level) : "",
+    families: (input.families ?? []).join(", "),
     sections: input.sections ?? [],
     prerequisites: input.prerequisites ?? [],
     choices: input.choices ?? [],
-    base: { edition: detail.edition, metadata: input.metadata ?? {}, parentId: input.parentId, references: input.references },
+    parent: input.parentId !== undefined && detail.parent?.id === input.parentId ? detail.parent : undefined,
+    references,
+    names,
+    base: input,
   };
 }
 
 function toInput(draft: Draft): PcCatalogOptionInput {
   const level = draft.level.trim() === "" ? undefined : Number(draft.level);
   const families = draft.families.split(",").map(entry => entry.trim()).filter(Boolean);
-  return {
+  const prerequisites = draft.prerequisites.filter(entry => entry.text.trim());
+  const input: PcCatalogOptionInput = {
+    ...draft.base,
     kind: draft.kind,
     name: draft.name.trim(),
     source: draft.source.trim() || "homebrew",
     sections: draft.sections.filter(section => section.text.trim() !== ""),
-    ...(draft.prerequisites.some(entry => entry.text.trim()) ? { prerequisites: draft.prerequisites.filter(entry => entry.text.trim()) } : {}),
-    ...(level !== undefined ? { level } : {}),
-    ...(families.length > 0 ? { families } : {}),
+    prerequisites,
+    level,
+    families,
     choices: draft.choices,
-    ...(draft.base.edition ? { edition: draft.base.edition } : {}),
     metadata: draft.base.metadata ?? {},
-    ...(draft.base.parentId !== undefined ? { parentId: draft.base.parentId } : {}),
-    references: draft.base.references ?? [],
+    parentId: draft.parent?.id,
+    references: draft.references,
   };
+  // Empty optional fields are left out rather than sent empty.
+  for (const key of ["description", "prerequisiteText", "level", "parentId"] as const) if (input[key] === undefined) delete input[key];
+  if (families.length === 0) delete input.families;
+  if (prerequisites.length === 0) delete input.prerequisites;
+  return input;
+}
+
+/**
+ * Chooses one visible catalog option of the given kinds by name, through the catalog seam. Used for
+ * a parent, a progression feature and the Browse parent filter.
+ */
+export function OptionPicker({ label, kinds, value, onChange }: {
+  label: string; kinds: readonly PcCatalogKind[]; value: PcCatalogOptionIdentity | undefined;
+  onChange: (option: PcCatalogOptionIdentity | undefined) => void;
+}) {
+  const catalog = usePcCatalogAdapter();
+  const [kind, setKind] = useState<PcCatalogKind>(kinds[0]);
+  const [q, setQ] = useState("");
+  const ids = { kind: useId(), search: useId() };
+  const searchKind = kinds.includes(kind) ? kind : kinds[0];
+  const page = catalog?.useSearch({ q: q.trim() || undefined, kind: searchKind, limit: 10 }, { enabled: !!catalog && !value });
+  if (value) {
+    return (
+      <div className={styles.inlineRow}>
+        <span>{label}: <strong>{value.name}</strong> <span className={styles.muted}>({CATALOG_KIND_LABELS[value.kind]})</span></span>
+        <Button size="sm" onClick={() => onChange(undefined)}>Clear {label.toLowerCase()}</Button>
+      </div>
+    );
+  }
+  if (!catalog || !page) return null;
+  return (
+    <div className={styles.field} role="group" aria-label={label}>
+      <div className={styles.fieldRow}>
+        {kinds.length > 1 && (
+          <div className={styles.field}>
+            <label htmlFor={ids.kind}>{label} kind</label>
+            <select id={ids.kind} value={searchKind} onChange={event => setKind(event.target.value as PcCatalogKind)}>
+              {kinds.map(entry => <option key={entry} value={entry}>{CATALOG_KIND_LABELS[entry]}</option>)}
+            </select>
+          </div>
+        )}
+        <div className={styles.field}>
+          <label htmlFor={ids.search}>Find {label.toLowerCase()}</label>
+          <input id={ids.search} type="search" value={q} onChange={event => setQ(event.target.value)} />
+        </div>
+      </div>
+      {page.status === "error" && <p className={styles.error}>Could not load options. <button type="button" className={styles.linkButton} onClick={page.retry}>Retry</button></p>}
+      {page.status === "ready" && (
+        <ul className={styles.inlineList} aria-label={`${label} matches`}>
+          {(page.data?.rows ?? []).map(row => (
+            <li key={row.id}>
+              <button type="button" className={styles.linkButton} onClick={() => { onChange(row); setQ(""); }}>
+                {label}: {row.name}
+              </button>
+            </li>
+          ))}
+          {(page.data?.rows ?? []).length === 0 && <li className={styles.muted}>No visible match.</li>}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/** A class's or subclass's features by level: progression links, edited in place among the other links. */
+function ProgressionFields({ draft, featureKind, onChange }: {
+  draft: Draft; featureKind: PcCatalogKind; onChange: (patch: Partial<Draft>) => void;
+}) {
+  const [feature, setFeature] = useState<PcCatalogOptionIdentity>();
+  const [level, setLevel] = useState("1");
+  const [grantsSubclass, setGrantsSubclass] = useState(false);
+  const ids = { level: useId() };
+  const levelNumber = Number(level);
+  const validLevel = Number.isInteger(levelNumber) && levelNumber >= 1 && levelNumber <= 20;
+  const rows = draft.references.flatMap((reference, index) => (reference.relation === "progression" ? [{ reference, index }] : []));
+  return (
+    <fieldset className={styles.fieldset}>
+      <legend>Features by level</legend>
+      {rows.length === 0 ? <p className={styles.muted}>No features listed.</p> : (
+        <ul className={styles.plainList}>
+          {rows.map(({ reference, index }) => {
+            const name = draft.names[reference.optionId] ?? `Option ${reference.optionId}`;
+            return (
+              <li key={`${reference.optionId}-${index}`} className={styles.inlineRow}>
+                <span>Level {reference.level}: {name}{reference.grantsSubclass ? <span className={styles.muted}> · grants the subclass</span> : null}</span>
+                <Button size="sm" variant="danger-ghost" onClick={() => onChange({ references: draft.references.filter((_, position) => position !== index) })}>
+                  Remove {name}
+                </Button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <OptionPicker label="Feature" kinds={[featureKind]} value={feature} onChange={setFeature} />
+      <div className={styles.fieldRow}>
+        <div className={styles.field}>
+          <label htmlFor={ids.level}>Feature level</label>
+          <input id={ids.level} type="number" min={1} max={20} step={1} value={level} onChange={event => setLevel(event.target.value)} />
+        </div>
+        {draft.kind === "class" && (
+          <label className={styles.checkRow}>
+            <input type="checkbox" checked={grantsSubclass} onChange={event => setGrantsSubclass(event.target.checked)} />
+            Grants the subclass
+          </label>
+        )}
+      </div>
+      <Button
+        size="sm"
+        disabled={!feature || !validLevel}
+        onClick={() => {
+          if (!feature || !validLevel) return;
+          onChange({
+            references: [...draft.references, { relation: "progression", optionId: feature.id, level: levelNumber, ...(draft.kind === "class" && grantsSubclass ? { grantsSubclass: true } : {}) }],
+            names: { ...draft.names, [feature.id]: feature.name },
+          });
+          setFeature(undefined);
+          setGrantsSubclass(false);
+        }}
+      >
+        Add feature
+      </Button>
+    </fieldset>
+  );
 }
 
 const choiceKey = (label: string, taken: PcCatalogChoiceInput[]) => {
@@ -171,9 +329,22 @@ type OptionAuthoringFormProps = {
  * GM homebrew authoring in the catalog's curated shape (surfaces U9, step 04). Placement appears on
  * create only; an edit sends the GM authoring input with this form's changes, keeping every guard.
  */
-export function OptionAuthoringForm({ mode, onDone, onCancel }: OptionAuthoringFormProps) {
+export function OptionAuthoringForm(props: OptionAuthoringFormProps) {
+  const [start] = useState(() => initialDraft(props.mode));
+  if ("error" in start) {
+    return (
+      <div role="alert" className={styles.form}>
+        <p>{start.error}</p>
+        <Button onClick={props.onCancel}>Back</Button>
+      </div>
+    );
+  }
+  return <AuthoringForm {...props} start={start} />;
+}
+
+function AuthoringForm({ mode, onDone, onCancel, start }: OptionAuthoringFormProps & { start: Draft }) {
   const catalog = usePcCatalogAdapter() as PcCatalogAdapter;
-  const [draft, setDraft] = useState(() => initialDraft(mode));
+  const [draft, setDraft] = useState(start);
   const [placement, setPlacement] = useState<"global" | "campaign">(catalog.campaignId === null ? "global" : "campaign");
   const [issues, setIssues] = useState<WriteIssue[]>([]);
   const [failure, setFailure] = useState<string>();
@@ -181,6 +352,17 @@ export function OptionAuthoringForm({ mode, onDone, onCancel }: OptionAuthoringF
   const ids = { kind: useId(), name: useId(), source: useId(), level: useId(), families: useId(), placement: useId() };
   const creating = mode.kind !== "edit";
   const set = (patch: Partial<Draft>) => setDraft(current => ({ ...current, ...patch }));
+  const setKind = (kind: PcCatalogKind) => setDraft(current => ({
+    ...current,
+    kind,
+    // A parent or progression of the wrong kind for the new kind would be refused; drop it.
+    parent: current.parent && PARENT_KINDS[kind]?.includes(current.parent.kind) ? current.parent : undefined,
+    references: PROGRESSION_KINDS[kind] === PROGRESSION_KINDS[current.kind] ? current.references
+      : current.references.filter(reference => reference.relation !== "progression"),
+  }));
+  const parentKinds = PARENT_KINDS[draft.kind];
+  const progressionKind = PROGRESSION_KINDS[draft.kind];
+  const droppedVariants = mode.kind === "copy" && (mode.detail.authoring ?? publicInput(mode.detail)).references?.some(reference => reference.relation === "variant");
 
   const submit = async () => {
     const input = toInput(draft);
@@ -216,7 +398,7 @@ export function OptionAuthoringForm({ mode, onDone, onCancel }: OptionAuthoringF
       <div className={styles.fieldRow}>
         <div className={styles.field}>
           <label htmlFor={ids.kind}>Kind</label>
-          <select id={ids.kind} value={draft.kind} onChange={event => set({ kind: event.target.value as PcCatalogKind })}>
+          <select id={ids.kind} value={draft.kind} onChange={event => setKind(event.target.value as PcCatalogKind)}>
             {PC_CATALOG_KINDS.map(kind => <option key={kind} value={kind}>{CATALOG_KIND_LABELS[kind]}</option>)}
           </select>
         </div>
@@ -237,6 +419,16 @@ export function OptionAuthoringForm({ mode, onDone, onCancel }: OptionAuthoringF
           <input id={ids.families} value={draft.families} onChange={event => set({ families: event.target.value })} />
         </div>
       </div>
+      {parentKinds && (
+        <fieldset className={styles.fieldset}>
+          <legend>Parent</legend>
+          <OptionPicker label="Parent" kinds={parentKinds} value={draft.parent} onChange={parent => set({ parent })} />
+        </fieldset>
+      )}
+      {progressionKind && <ProgressionFields draft={draft} featureKind={progressionKind} onChange={set} />}
+      {droppedVariants && (
+        <p className={styles.muted}>Variants of {mode.detail.name} stay with the original; the copy starts without variants.</p>
+      )}
       <TextList
         legend="Rules text"
         itemLabel="Section"

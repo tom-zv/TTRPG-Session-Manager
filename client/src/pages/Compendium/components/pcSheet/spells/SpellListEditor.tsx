@@ -1,11 +1,12 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { PcAbility, PcSpellGrant, PcSpellGrantId, PcSpellSource, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
-import type { SpellSummary } from "shared/domain/dnd5e/spell.js";
+import type { Spell, SpellSummary } from "shared/domain/dnd5e/spell.js";
+import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { Button } from "src/components/Button/Button.js";
 import { usePcSheetAdapter } from "../adapter.js";
 import { usePcCatalogAdapter } from "../catalogAdapter.js";
 import { CommandNote } from "../CommandNote.js";
-import { newLocalId, useBuildSave } from "../features/buildChanges.js";
+import { newLocalId, sameJson, useBuildSave } from "../features/buildChanges.js";
 import { textParagraphs } from "../features/LocalFeatureForm.js";
 import styles from "./SpellsTab.module.css";
 
@@ -16,6 +17,8 @@ const AVAILABILITY_LABELS: Record<PcSpellGrant["availability"], string> = {
   alwaysPrepared: "Always prepared",
 };
 
+type SpellDetails = NonNullable<PcSpellGrant["details"]>;
+
 type SpellDraft = {
   name: string;
   source: string;
@@ -25,11 +28,15 @@ type SpellDraft = {
   ritual: boolean;
   freeUsePoolId: string;
   text: string;
+  /** The visible catalog spell this entry starts from; its casting details are copied when added. */
+  catalogSpellId?: number;
 };
 
 const emptyDraft = (): SpellDraft => ({
   name: "", source: "", level: "1", availability: "learned", inSpellbook: false, ritual: false, freeUsePoolId: "", text: "",
 });
+
+const textOf = (spell: PcSpellGrant | undefined) => spell?.details?.paragraphs.join("\n\n") ?? "";
 
 const draftFromSpell = (spell: PcSpellGrant): SpellDraft => ({
   name: spell.name,
@@ -39,17 +46,49 @@ const draftFromSpell = (spell: PcSpellGrant): SpellDraft => ({
   inSpellbook: spell.inSpellbook === true,
   ritual: spell.ritual === true,
   freeUsePoolId: spell.freeUsePoolId ?? "",
-  text: spell.details?.paragraphs.join("\n\n") ?? "",
+  text: textOf(spell),
 });
 
-function spellFromDraft(draft: SpellDraft, base?: PcSpellGrant): PcSpellGrant | { error: string } {
+const clip = (text: string) => text.slice(0, PC_LIMITS.label);
+const richParagraphs = (text: string) => text.split(/\n\s*\n/).map(entry => entry.trim()).filter(entry => entry.length > 0);
+
+/**
+ * The sheet's own copy of a catalog spell's casting information and rules text, so casting shows
+ * concentration and a costly material, and the sheet text works without the index.
+ */
+export function detailsFromCatalogSpell(spell: Spell): SpellDetails {
+  const { v, s, m } = spell.components;
+  const components = [v ? "V" : undefined, s ? "S" : undefined, m ? (spell.material ? `M (${spell.material})` : "M") : undefined]
+    .filter(Boolean).join(", ");
+  const costly = spell.material && (spell.materialCostCp !== undefined || spell.materialConsumed);
+  return {
+    castingTime: clip(spell.castingTime),
+    range: clip(spell.range),
+    duration: clip(spell.duration),
+    ...(spell.concentration ? { concentration: true } : {}),
+    components: clip(components),
+    ...(costly ? { materialCost: clip(spell.material ?? "") } : {}),
+    paragraphs: richParagraphs(spell.description),
+    ...(spell.higherLevels ? { higherLevels: richParagraphs(spell.higherLevels) } : {}),
+  };
+}
+
+/**
+ * The entry for a draft. Fields this form does not edit (ability, overrides, note, casting details,
+ * material cost, higher-level text) are kept from `base`; the rules text replaces only the
+ * paragraphs, and only when it was changed.
+ */
+function spellFromDraft(draft: SpellDraft, base?: PcSpellGrant, catalog?: SpellDetails): PcSpellGrant | { error: string } {
   const level = Number(draft.level);
   if (!draft.name.trim()) return { error: "Enter the spell's name." };
   if (!Number.isInteger(level) || level < 0 || level > 9) return { error: "Spell level must be 0 to 9." };
-  const paragraphs = textParagraphs(draft.text);
-  // Fields this form owns are rebuilt from the draft; others (ability, overrides, note) are kept.
   const kept: Partial<PcSpellGrant> = { ...base };
   for (const key of ["source", "inSpellbook", "ritual", "freeUsePoolId", "details"] as const) delete kept[key];
+  const start = base?.details ?? catalog;
+  const paragraphs = textParagraphs(draft.text);
+  const details = draft.text === textOf(base) ? start
+    : start ? { ...start, paragraphs }
+      : paragraphs.length > 0 ? { castingTime: "", range: "", duration: "", components: "", paragraphs } : undefined;
   return {
     ...kept,
     id: base?.id ?? (newLocalId("spell") as PcSpellGrantId),
@@ -60,11 +99,83 @@ function spellFromDraft(draft: SpellDraft, base?: PcSpellGrant): PcSpellGrant | 
     ...(draft.inSpellbook ? { inSpellbook: true } : {}),
     ...(draft.ritual ? { ritual: true } : {}),
     ...(draft.freeUsePoolId ? { freeUsePoolId: draft.freeUsePoolId as PcSpellGrant["freeUsePoolId"] } : {}),
-    // Manual rules text is the sheet's own copy; catalog spells read their card from the index.
-    ...(paragraphs.length > 0
-      ? { details: { castingTime: base?.details?.castingTime ?? "", range: base?.details?.range ?? "", duration: base?.details?.duration ?? "", components: base?.details?.components ?? "", ...(base?.details?.concentration ? { concentration: true } : {}), paragraphs } }
-      : {}),
+    ...(details ? { details } : {}),
   };
+}
+
+// ─── Rebasing the draft onto the latest sheet ─────────────────────────────────
+
+type Resolution = "mine" | "theirs";
+
+/** An entry or source both this draft and another save changed differently. */
+export type SpellListConflict = { id: string; label: string; mine: string; theirs: string };
+
+const changeOf = (base: unknown, side: unknown) => (side === undefined ? "removed it" : base === undefined ? "added it" : "changed it");
+const sourceMeta = (source: PcSpellSource) => ({ ...source, spells: undefined });
+
+/**
+ * A three-way merge of the spell lists: `base` is the list the draft was made from, `mine` the draft
+ * and `theirs` the latest sheet's. Each side's edits apply per source and per spell entry; where both
+ * changed the same one differently, `resolutions` (by conflict id) decides, or it is reported.
+ */
+export function rebaseSpellSources(
+  base: PcSpellSource[], mine: PcSpellSource[], theirs: PcSpellSource[], resolutions: Record<string, Resolution> = {},
+): { merged: PcSpellSource[]; conflicts: SpellListConflict[] } {
+  const conflicts: SpellListConflict[] = [];
+  const pick = <T,>(id: string, label: string, b: T | undefined, m: T | undefined, t: T | undefined): T | undefined => {
+    if (sameJson(m, b)) return t;
+    if (sameJson(t, b) || sameJson(m, t)) return m;
+    if (resolutions[id]) return resolutions[id] === "mine" ? m : t;
+    conflicts.push({ id, label, mine: changeOf(b, m), theirs: changeOf(b, t) });
+    return m;
+  };
+  const byId = <T extends { id: string }>(list: T[], id: string) => list.find(entry => entry.id === id);
+  const order = <T extends { id: string }>(first: T[], second: T[]) =>
+    [...first.map(entry => entry.id), ...second.map(entry => entry.id).filter(id => !first.some(entry => entry.id === id))];
+
+  const merged = order(theirs, mine).flatMap((id): PcSpellSource[] => {
+    const b = byId(base, id);
+    const m = byId(mine, id);
+    const t = byId(theirs, id);
+    const name = (m ?? t ?? b)!.origin.name;
+    if (!m || !t || !b) return [pick(`source:${id}`, name, b, m, t)].filter((entry): entry is PcSpellSource => entry !== undefined);
+    const meta = pick(`source:${id}`, name, sourceMeta(b), sourceMeta(m), sourceMeta(t))!;
+    const spells = order(t.spells, m.spells).flatMap(spellId => {
+      const entry = (list: PcSpellGrant[]) => list.find(spell => spell.id === spellId);
+      const label = `${(entry(m.spells) ?? entry(t.spells) ?? entry(b.spells))!.name} (${name})`;
+      const kept = pick(`spell:${id}:${spellId}`, label, entry(b.spells), entry(m.spells), entry(t.spells));
+      return kept ? [kept] : [];
+    });
+    return [{ ...meta, spells }];
+  });
+  return { merged, conflicts };
+}
+
+/** Explicit choices for entries both sides changed: nothing is applied until each one has an answer. */
+function ConflictResolver({ conflicts, onResolve }: { conflicts: SpellListConflict[]; onResolve: (choices: Record<string, Resolution>) => void }) {
+  const [choices, setChoices] = useState<Record<string, Resolution>>({});
+  const baseId = useId();
+  const decided = conflicts.every(conflict => choices[conflict.id]);
+  return (
+    <fieldset className={styles.fieldset}>
+      <legend>Changed elsewhere too</legend>
+      <p className={styles.muted}>Another save changed these entries after you started. Choose which version to keep; your other edits are kept.</p>
+      {conflicts.map((conflict, index) => (
+        <div key={conflict.id} role="radiogroup" aria-label={conflict.label} className={styles.field}>
+          <strong>{conflict.label}</strong>
+          <label className={styles.checkRow}>
+            <input type="radio" name={`${baseId}-${index}`} checked={choices[conflict.id] === "mine"} onChange={() => setChoices({ ...choices, [conflict.id]: "mine" })} />
+            Keep my version (you {conflict.mine})
+          </label>
+          <label className={styles.checkRow}>
+            <input type="radio" name={`${baseId}-${index}`} checked={choices[conflict.id] === "theirs"} onChange={() => setChoices({ ...choices, [conflict.id]: "theirs" })} />
+            Keep the sheet&apos;s version (it {conflict.theirs})
+          </label>
+        </div>
+      ))}
+      <Button size="sm" variant="primary" disabled={!decided} onClick={() => onResolve(choices)}>Apply these choices</Button>
+    </fieldset>
+  );
 }
 
 /** Visible catalog spells by name, through the catalog seam. */
@@ -151,14 +262,21 @@ const CUSTOM_SOURCE = "__custom__";
 
 /**
  * Adds, edits and removes spell entries per granting source, or under a new custom source with its
- * casting ability (surfaces U10). The whole list is saved as one revisioned build change; the draft
- * stays after a rejection or conflict so nothing typed is lost.
+ * casting ability (surfaces U10), saved as one revisioned build change. The draft is never lost:
+ * when the sheet changes underneath it (another save, or a conflict answer), only the draft's own
+ * edits are reapplied to the latest list, and an entry both sides changed waits for an explicit
+ * choice before anything can be saved.
  */
 export function SpellListEditor({ onClose }: { onClose: () => void }) {
   const { sheet } = usePcSheetAdapter();
+  const catalog = usePcCatalogAdapter();
   const save = useBuildSave();
   const ids = { source: useId(), customName: useId(), customAbility: useId() };
+  const saveRef = useRef<HTMLButtonElement>(null);
+  const [base, setBase] = useState(() => ({ revision: sheet.revisions.build, sources: sheet.build.spellSources }));
   const [sources, setSources] = useState<PcSpellSource[]>(() => sheet.build.spellSources);
+  const [resolutions, setResolutions] = useState<Record<string, Resolution>>({});
+  const [rebased, setRebased] = useState(false);
   const [target, setTarget] = useState<string>(() => sheet.build.spellSources[0]?.id ?? CUSTOM_SOURCE);
   const [customName, setCustomName] = useState("");
   const [customAbility, setCustomAbility] = useState<PcAbility>("int");
@@ -166,9 +284,32 @@ export function SpellListEditor({ onClose }: { onClose: () => void }) {
   const [editing, setEditing] = useState<{ sourceId: PcSpellSourceId; spellId: PcSpellGrantId; draft: SpellDraft } | null>(null);
   const [error, setError] = useState<string>();
   const pools = sheet.build.pools.map(pool => ({ id: pool.id, label: pool.label }));
+  const picked = catalog?.useSpellDetail(adding.catalogSpellId ?? null);
+
+  // The sheet moved on: carry the draft's edits over to the latest list once every overlap is decided.
+  const stale = sheet.revisions.build !== base.revision;
+  const rebase = stale ? rebaseSpellSources(base.sources, sources, sheet.build.spellSources, resolutions) : null;
+  if (rebase && rebase.conflicts.length === 0) {
+    setBase({ revision: sheet.revisions.build, sources: sheet.build.spellSources });
+    setSources(rebase.merged);
+    setResolutions({});
+    setRebased(rebased || !sameJson(base.sources, sheet.build.spellSources));
+  }
+  const conflicts = rebase?.conflicts ?? [];
+  // After the overlaps are decided, focus moves to Save once the rebased draft can be saved.
+  const focusSave = useRef(false);
+  useEffect(() => {
+    if (!focusSave.current || stale) return;
+    focusSave.current = false;
+    saveRef.current?.focus();
+  });
 
   const addSpell = () => {
-    const spell = spellFromDraft(adding);
+    if (adding.catalogSpellId !== undefined && picked?.status !== "ready") {
+      setError(picked?.status === "error" ? "Could not load the catalog spell's details." : "Still loading the catalog spell's details.");
+      return;
+    }
+    const spell = spellFromDraft(adding, undefined, picked?.data ? detailsFromCatalogSpell(picked.data) : undefined);
     if ("error" in spell) {
       setError(spell.error);
       return;
@@ -191,8 +332,8 @@ export function SpellListEditor({ onClose }: { onClose: () => void }) {
 
   const saveEdit = () => {
     if (!editing) return;
-    const base = sources.find(source => source.id === editing.sourceId)?.spells.find(spell => spell.id === editing.spellId);
-    const spell = spellFromDraft(editing.draft, base);
+    const original = sources.find(source => source.id === editing.sourceId)?.spells.find(spell => spell.id === editing.spellId);
+    const spell = spellFromDraft(editing.draft, original);
     if ("error" in spell) {
       setError(spell.error);
       return;
@@ -208,6 +349,8 @@ export function SpellListEditor({ onClose }: { onClose: () => void }) {
     setSources(sources.map(source => (source.id === sourceId ? { ...source, spells: source.spells.filter(spell => spell.id !== spellId) } : source)));
 
   const submit = async () => {
+    // Only a draft rebased onto the sheet being saved against is sent.
+    if (stale) return;
     const kept = new Set(sources.flatMap(source => source.spells.map(spell => `${source.id}:${spell.id}`)));
     const outcome = await save.save(build => ({
       ...build,
@@ -276,18 +419,34 @@ export function SpellListEditor({ onClose }: { onClose: () => void }) {
           )}
         </div>
         <CatalogSpellLookup
-          onChoose={spell => setAdding({ ...adding, name: spell.name, source: spell.source, level: String(spell.level), ritual: spell.ritual })}
+          onChoose={spell => setAdding({ ...adding, name: spell.name, source: spell.source, level: String(spell.level), ritual: spell.ritual, catalogSpellId: spell.id })}
         />
-        <SpellFields draft={adding} onChange={setAdding} pools={pools} />
+        <SpellFields draft={adding} onChange={draft => setAdding(draft.name === adding.name ? draft : { ...draft, catalogSpellId: undefined })} pools={pools} />
+        {adding.catalogSpellId !== undefined && picked?.status === "error" && (
+          <p className={styles.error}>Could not load the catalog spell&apos;s details. <button type="button" className={styles.linkButton} onClick={picked.retry}>Retry</button></p>
+        )}
         <Button size="sm" onClick={addSpell}>Add to list</Button>
       </fieldset>
       {error && <p className={styles.error} role="alert">{error}</p>}
+      {conflicts.length > 0 && (
+        <ConflictResolver
+          key={conflicts.map(conflict => conflict.id).join(" ")}
+          conflicts={conflicts}
+          onResolve={choices => {
+            setResolutions({ ...resolutions, ...choices });
+            focusSave.current = true;
+          }}
+        />
+      )}
+      {rebased && conflicts.length === 0 && (
+        <p className={styles.muted} role="status">The spell list changed elsewhere. Your edits now apply to the latest list.</p>
+      )}
       <CommandNote command={save.command} />
       {save.localIssues.length > 0 && (
         <ul className={styles.error} role="alert">{save.localIssues.map((issue, index) => <li key={index}>{issue.message}</li>)}</ul>
       )}
       <div className={styles.actions}>
-        <Button variant="primary" disabled={save.command.locked} loading={save.command.pending} onClick={() => void submit()}>Save spell list</Button>
+        <Button ref={saveRef} variant="primary" disabled={save.command.locked || stale} loading={save.command.pending} onClick={() => void submit()}>Save spell list</Button>
         <Button onClick={onClose}>Close editor</Button>
       </div>
     </section>

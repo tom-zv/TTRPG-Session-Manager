@@ -30,6 +30,8 @@ export type PcSpellSearch = {
   classes?: string[];
   /** Source books. */
   sources?: string[];
+  /** Damage types, case-insensitive: a spell dealing any of them matches. */
+  damageTypes?: string[];
   /** At most this many results (default 25). */
   limit?: number;
 };

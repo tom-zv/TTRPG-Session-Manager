@@ -71,36 +71,53 @@ function TransferForm({ row, command, onClose }: { row: PcInventoryRow; command:
   );
 }
 
-/** Attunement needs the qualifying rest; a prerequisite is adjudicated by the player or GM. */
-function AttuneForm({ row, command, onClose }: { row: PcInventoryRow; command: CommandState; onClose: () => void }) {
+/**
+ * Attuning and ending attunement each record a qualifying rest (step 01 refuses either without
+ * one), so the user confirms that the rest happened before anything is sent. A prerequisite is
+ * adjudicated by the player or GM.
+ */
+function AttunementForm({ row, command, ending, onClose }: { row: PcInventoryRow; command: CommandState; ending: boolean; onClose: () => void }) {
   const { sheet } = usePcSheetAdapter();
+  const [rested, setRested] = useState(false);
   const [prerequisiteMet, setPrerequisiteMet] = useState(false);
+  const label = ending ? `End attunement to ${row.name}` : `Attune to ${row.name}`;
   return (
     <form
       noValidate
       className={styles.inlineForm}
-      aria-label={`Attune to ${row.name}`}
+      aria-label={label}
       onSubmit={async event => {
         event.preventDefault();
+        if (!rested) return;
         const outcome = await command.submit(
+          ending
+            ? { kind: "endAttunement", rowId: row.rowId, completedRest: true, expected: { inventory: sheet.inventory.revision } }
+            : {
+              kind: "attune", rowId: row.rowId, completedRest: true, ...(prerequisiteMet ? { prerequisiteMet: true as const } : {}),
+              expected: { build: sheet.revisions.build, inventory: sheet.inventory.revision },
+            },
           {
-            kind: "attune", rowId: row.rowId, completedRest: true, ...(prerequisiteMet ? { prerequisiteMet: true as const } : {}),
-            expected: { build: sheet.revisions.build, inventory: sheet.inventory.revision },
-          },
-          {
-            describe: () => `Attuned to ${row.name}.`,
+            describe: next => (ending ? `Ended attunement to ${row.name}.` : `Attuned to ${row.name}.`)
+              + ` ${next.calculated.attunement.used} of ${next.calculated.attunement.limit} attunement slots used.`,
             current: next => `${next.calculated.attunement.used} of ${next.calculated.attunement.limit} attunement slots used.`,
           },
         );
         if (outcome?.kind === "ok") onClose();
       }}
     >
-      <p className={styles.muted}>Attune after a short rest spent focusing on the item.</p>
       <label className={styles.checkRow}>
-        <input type="checkbox" checked={prerequisiteMet} onChange={event => setPrerequisiteMet(event.target.checked)} />
-        Meets the item&apos;s prerequisite, if any
+        <input type="checkbox" checked={rested} onChange={event => setRested(event.target.checked)} />
+        {ending ? "Finished a short rest to end this attunement" : "Finished a short rest focused on the item"}
       </label>
-      <Button size="sm" type="submit" variant="primary" disabled={command.locked} loading={command.pending}>Confirm attunement</Button>
+      {!ending && (
+        <label className={styles.checkRow}>
+          <input type="checkbox" checked={prerequisiteMet} onChange={event => setPrerequisiteMet(event.target.checked)} />
+          Meets the item&apos;s prerequisite, if any
+        </label>
+      )}
+      <Button size="sm" type="submit" variant="primary" disabled={!rested || command.locked} loading={command.pending}>
+        {ending ? "Confirm ending attunement" : "Confirm attunement"}
+      </Button>
       <Button size="sm" variant="ghost" onClick={onClose}>Cancel</Button>
     </form>
   );
@@ -109,7 +126,7 @@ function AttuneForm({ row, command, onClose }: { row: PcInventoryRow; command: C
 function CarriedRow({ row }: { row: PcInventoryRow }) {
   const { sheet, context } = usePcSheetAdapter();
   const command = useCommand();
-  const [form, setForm] = useState<"transfer" | "attune" | null>(null);
+  const [form, setForm] = useState<"transfer" | "attune" | "endAttunement" | null>(null);
   const copy = row.copy ?? {};
   const expectedInventory = { inventory: sheet.inventory.revision };
   const summary = (next: PcSheet) => {
@@ -153,8 +170,9 @@ function CarriedRow({ row }: { row: PcInventoryRow }) {
           <Button
             size="sm"
             aria-label={`End attunement to ${row.name}`}
+            aria-expanded={form === "endAttunement"}
             disabled={command.locked}
-            onClick={() => void command.submit({ kind: "endAttunement", rowId: row.rowId, completedRest: true, expected: expectedInventory }, { describe: summary, current: summary })}
+            onClick={() => setForm(form === "endAttunement" ? null : "endAttunement")}
           >
             End attunement
           </Button>
@@ -170,7 +188,9 @@ function CarriedRow({ row }: { row: PcInventoryRow }) {
         )}
       </div>
       {form === "transfer" && <TransferForm row={row} command={command} onClose={() => setForm(null)} />}
-      {form === "attune" && <AttuneForm row={row} command={command} onClose={() => setForm(null)} />}
+      {(form === "attune" || form === "endAttunement") && (
+        <AttunementForm key={form} row={row} command={command} ending={form === "endAttunement"} onClose={() => setForm(null)} />
+      )}
       <CommandNote command={command} />
     </li>
   );

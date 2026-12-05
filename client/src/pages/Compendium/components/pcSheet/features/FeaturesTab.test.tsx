@@ -1,11 +1,13 @@
 import { screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, test } from "vitest";
-import type { PcBuild } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcManualPoolId, PcPoolDefinition } from "shared/DTO/pcSheets/types.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { PcCatalogAdapterContext } from "../catalogAdapter.js";
-import { createFakeCatalog } from "../testSupport/catalogFixtures.js";
-import { catalogNeris, NERIS_IDS, nerisVoss, readOnlyContext, reprojectSheet } from "../testSupport/fixtures.js";
+import { arcaneStudies, catalogOptions, createFakeCatalog, type FakeCatalogOptions } from "../testSupport/catalogFixtures.js";
+import {
+  CATALOG_GRANT_IDS, catalogNeris, heldPicksNeris, NERIS_IDS, nerisVoss, readOnlyContext, reprojectSheet,
+} from "../testSupport/fixtures.js";
 import { renderSheet } from "../testSupport/renderSheet.js";
 import type { PcSheetLayout } from "../usePcSheetLayout.js";
 import { FeaturesTab, type FeaturesTabProps } from "./FeaturesTab.js";
@@ -15,8 +17,10 @@ beforeEach(() => {
   installLayoutApis();
 });
 
-function renderFeatures(props: Partial<FeaturesTabProps> & { layout?: PcSheetLayout } = {}, sheet = nerisVoss) {
-  const catalog = createFakeCatalog();
+function renderFeatures(
+  props: Partial<FeaturesTabProps> & { layout?: PcSheetLayout } = {}, sheet = nerisVoss, catalogSetup: FakeCatalogOptions = {},
+) {
+  const catalog = createFakeCatalog(catalogSetup);
   const result = renderSheet(
     <PcCatalogAdapterContext.Provider value={catalog.adapter}>
       <FeaturesTab layout="wide" {...props} />
@@ -108,6 +112,80 @@ describe("Acquired reader", () => {
     renderFeatures({ layout: "compact" });
     const training = screen.getByRole("region", { name: "Training & proficiencies" });
     expect(training).toHaveTextContent("Calligrapher's Supplies");
+  });
+});
+
+describe("Editing held choices", () => {
+  const held = heldPicksNeris.build.features.find(grant => grant.id === CATALOG_GRANT_IDS.arcaneStudies)!;
+  const answer = (key: string) => held.choices.find(choice => choice.key === key);
+
+  test("server-keyed picks read as checked and go back exactly as stored, beside new picks and dropped definitions", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderFeatures(
+      { focus: { grantId: CATALOG_GRANT_IDS.arcaneStudies } }, heldPicksNeris, { options: [...catalogOptions(), arcaneStudies] },
+    );
+    await user.click(screen.getByRole("button", { name: "Edit choices" }));
+    const form = screen.getByRole("form", { name: "Edit choices for Arcane Studies" });
+
+    const traditions = within(form).getByRole("list", { name: "Traditions" });
+    expect(within(traditions).getAllByRole("checkbox")).toHaveLength(3);
+    expect(within(traditions).getByRole("checkbox", { name: "Magic Initiate (Cleric)" })).toBeChecked();
+    const spells = within(form).getByRole("list", { name: "Studied spells" });
+    expect(within(spells).getByRole("checkbox", { name: "Fire Bolt" })).toBeChecked();
+    expect(within(spells).getByRole("checkbox", { name: "Eldritch Blast" })).toBeChecked();
+    // Two of two held: the rest are full, and no held target is listed twice.
+    expect(within(spells).getByRole("checkbox", { name: "Magic Missile" })).toBeDisabled();
+    expect(within(spells).getAllByRole("checkbox", { name: "Fire Bolt" })).toHaveLength(1);
+
+    // Narrowing the search keeps the held pick that no longer matches, unduplicated.
+    await user.type(within(form).getByRole("searchbox", { name: "Search spells" }), "fire");
+    expect(within(spells).getAllByRole("checkbox").map(box => box.closest("label")?.textContent)).toEqual(["Eldritch Blast", "Fire Bolt"]);
+
+    await user.click(within(traditions).getByRole("checkbox", { name: "Magic Initiate (Wizard)" }));
+    await user.click(within(form).getByRole("button", { name: "Save choices" }));
+
+    expect(recorder.saves).toHaveLength(1);
+    const saved = recorder.saves[0].build.features.find(grant => grant.id === CATALOG_GRANT_IDS.arcaneStudies)!;
+    expect(saved.choices.map(choice => choice.key)).toEqual(["traditions", "spells", "retired"]);
+    expect(saved.choices[0].selections).toEqual([
+      answer("traditions")!.selections[0],
+      { key: "new-24", label: "Magic Initiate (Wizard)", catalogId: 24 },
+    ]);
+    expect(saved.choices[1]).toEqual(answer("spells"));
+    expect(saved.choices[2]).toEqual(answer("retired"));
+  });
+});
+
+describe("Configure uses", () => {
+  test("the chosen pool changes only its capacity, keeping partial recovery and the grant that shares it", async () => {
+    const user = userEvent.setup();
+    const wardPool = "pool-ward" as PcManualPoolId;
+    const ward: PcPoolDefinition = {
+      id: wardPool, label: "Ward charges", capacity: 3, source: { name: "Warlock" },
+      recovery: [{ on: "short", kind: "fixed", amount: 1 }, { on: "long", kind: "all" }],
+    };
+    const sheet = reprojectSheet(nerisVoss, { build: {
+      ...nerisVoss.build,
+      features: nerisVoss.build.features.map(grant => (grant.id === NERIS_IDS.magicalCunning
+        ? { ...grant, poolIds: [NERIS_IDS.magicalCunningPool, wardPool] }
+        : grant.name === "Fey Ancestry" ? { ...grant, poolIds: [wardPool] } : grant)),
+      pools: [...nerisVoss.build.pools, ward],
+    } });
+    const { recorder } = renderFeatures({ focus: { grantId: NERIS_IDS.magicalCunning } }, sheet);
+    await user.click(screen.getByRole("button", { name: "Configure uses" }));
+    await user.selectOptions(screen.getByRole("combobox", { name: "Which uses" }), "Ward charges");
+    const form = screen.getByRole("form", { name: "Configure uses for Magical Cunning" });
+    expect(form).toHaveTextContent("Recovers: 1 on short rest · All on long rest");
+    expect(form).toHaveTextContent("Shared with Fey Ancestry");
+    const uses = within(form).getByRole("spinbutton", { name: "Uses" });
+    await user.clear(uses);
+    await user.type(uses, "4");
+    await user.click(within(form).getByRole("button", { name: "Save uses" }));
+
+    expect(recorder.saves).toHaveLength(1);
+    const { build } = recorder.saves[0];
+    expect(build.pools).toEqual([...nerisVoss.build.pools, { ...ward, capacity: 4 }]);
+    expect(build.features).toEqual(sheet.build.features);
   });
 });
 

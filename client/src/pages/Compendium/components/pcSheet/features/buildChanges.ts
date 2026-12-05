@@ -15,6 +15,17 @@ export function newLocalId(prefix: "grant" | "pool" | "source" | "spell"): strin
   return `${prefix}-${random}`;
 }
 
+/** Structural equality of JSON values, ignoring key order and undefined members (as step 05 compares). */
+export function sameJson(a: unknown, b: unknown): boolean {
+  const canonical = (value: unknown): unknown => Array.isArray(value)
+    ? value.map(canonical)
+    : value !== null && typeof value === "object"
+      ? Object.fromEntries(Object.entries(value).filter(([, entry]) => entry !== undefined)
+        .sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0)).map(([key, entry]) => [key, canonical(entry)]))
+      : value;
+  return JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
+}
+
 /** The grant category a catalog kind is filed under on the sheet. Optional features are class options. */
 export const CATALOG_KIND_CATEGORY: Record<PcCatalogKind, PcFeatureGrant["category"]> = {
   class: "class",
@@ -77,6 +88,18 @@ export function poolFromConfig(id: PcManualPoolId, label: string, source: PcOrig
 export function configFromPool(pool: PcPoolDefinition): ResourceConfig {
   const rule = pool.recovery[0];
   return { capacity: pool.capacity, recovery: rule?.on ?? "manual", pinned: pool.pinned === true };
+}
+
+/**
+ * An existing pool after Configure uses. Only what the user changed is rewritten: its recovery rules
+ * (partial or several rules included) stay unless the recovery choice itself changed, and the label,
+ * source and other fields are kept.
+ */
+export function reconfigurePool(pool: PcPoolDefinition, config: ResourceConfig): PcPoolDefinition {
+  const recovery = config.recovery === configFromPool(pool).recovery ? pool.recovery : recoveryRules(config);
+  const next: PcPoolDefinition = { ...pool, capacity: config.capacity, recovery, pinned: true };
+  if (!config.pinned) delete next.pinned;
+  return next;
 }
 
 /** Adds a grant, and its new pool when it tracks uses. */

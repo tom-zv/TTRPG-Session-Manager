@@ -1,6 +1,8 @@
 import { useId, useState } from "react";
-import type { PcCatalogChoice } from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogChoice, PcCatalogSpellFilter } from "shared/DTO/pcCatalog/types.js";
 import type { PcFeatureChoice, PcFeatureChoiceSelection } from "shared/DTO/pcSheets/types.js";
+import type { SpellSummary } from "shared/domain/dnd5e/spell.js";
+import { Button } from "src/components/Button/Button.js";
 import { usePcCatalogAdapter } from "../catalogAdapter.js";
 import styles from "./FeaturesTab.module.css";
 
@@ -20,6 +22,21 @@ export type ChoiceDraft = {
 };
 
 export type ChoiceDrafts = Record<string, ChoiceDraft>;
+
+const lower = (value: string) => value.split("|")[0].trim().toLowerCase();
+
+/**
+ * Whether a visible spell fits a catalog spell choice, with the predicates step 05 applies on save
+ * (levels, class list, source book, damage type; case-insensitive).
+ */
+export function spellFitsFilter(filter: PcCatalogSpellFilter, spell: SpellSummary): boolean {
+  const has = (values: string[], wanted: string[] | undefined) =>
+    !wanted?.length || wanted.some(entry => values.some(value => lower(value) === lower(entry)));
+  return (!filter.levels?.length || filter.levels.includes(spell.level))
+    && has(spell.classes, filter.classes)
+    && has([spell.source], filter.sources)
+    && has(spell.damageTypes, filter.damageTypes);
+}
 
 const sameWeights = (a: number[], b: number[] | undefined) => !!b && a.length === b.length && a.every((weight, index) => weight === b[index]);
 
@@ -52,24 +69,24 @@ export type ChoiceResult = { choices: PcFeatureChoice[]; errors: Record<string, 
  * including selections whose link the viewer cannot see (step 05 keeps the stored pick).
  */
 export function choicesFromDrafts(definitions: PcCatalogChoice[], drafts: ChoiceDrafts, original: PcFeatureChoice[] = []): ChoiceResult {
-  const choices: PcFeatureChoice[] = [];
+  const answered = new Map<string, PcFeatureChoice | null>();
   const errors: Record<string, string> = {};
   for (const definition of definitions) {
     const draft = drafts[definition.key];
-    const kept = original.find(entry => entry.key === definition.key);
-    if (!draft?.dirty) {
-      if (kept) choices.push(kept);
-      continue;
-    }
+    if (!draft?.dirty) continue;
+    const answer = (choice: PcFeatureChoice | null) => answered.set(definition.key, choice);
     switch (definition.kind) {
       case "manual": {
         const text = draft.text?.trim() ?? "";
-        if (text) choices.push({ key: definition.key, selections: [{ key: "manual", label: text }] });
+        answer(text ? { key: definition.key, selections: [{ key: "manual", label: text }] } : null);
         break;
       }
       case "weightedAbility": {
         const weights = draft.distribution === undefined ? undefined : definition.distributions[draft.distribution];
-        if (!weights) break;
+        if (!weights) {
+          answer(null);
+          break;
+        }
         const chosen = weights.flatMap((weight, index) => {
           const value = definition.values.find(entry => entry.value === draft.weighted?.[index]);
           return value ? [{ key: value.value, label: value.label, weight }] : [];
@@ -79,27 +96,53 @@ export function choicesFromDrafts(definitions: PcCatalogChoice[], drafts: Choice
         } else if (new Set(chosen.map(pick => pick.key)).size !== chosen.length) {
           errors[definition.key] = "Each increase must go to a different ability.";
         } else {
-          choices.push({ key: definition.key, distribution: [...weights], selections: chosen });
+          answer({ key: definition.key, distribution: [...weights], selections: chosen });
         }
         break;
       }
       default: {
-        if (draft.picks.length > definition.count) {
-          errors[definition.key] = `Choose at most ${definition.count}.`;
-        } else if (draft.picks.length > 0) {
-          choices.push({ key: definition.key, selections: draft.picks });
-        }
+        if (draft.picks.length > definition.count) errors[definition.key] = `Choose at most ${definition.count}.`;
+        else answer(draft.picks.length > 0 ? { key: definition.key, selections: draft.picks } : null);
       }
     }
+  }
+  // Stored answers keep their order. Untouched ones (and any whose definition this viewer does not
+  // get: removed by a reimport, or left out because too few linked targets are visible) go back
+  // exactly as stored; a cleared answer is dropped. New answers follow in definition order.
+  const choices = original.flatMap(answer => {
+    if (!answered.has(answer.key)) return [answer];
+    const next = answered.get(answer.key);
+    return next ? [next] : [];
+  });
+  for (const definition of definitions) {
+    const next = answered.get(definition.key);
+    if (next && !original.some(answer => answer.key === definition.key)) choices.push(next);
   }
   return { choices, errors };
 }
 
 const toggle = (picks: Pick[], pick: Pick, on: boolean) => (on ? [...picks, pick] : picks.filter(entry => entry.key !== pick.key));
 
+const sameTarget = (a: Pick, b: Pick) =>
+  (a.catalogId !== undefined && a.catalogId === b.catalogId) || (a.spellId !== undefined && a.spellId === b.spellId);
+
+/**
+ * The rows a linked picker lists. A pick the character already holds stands in for the candidate
+ * with the same target, so it reads as checked and is sent back exactly as stored (keeping its
+ * server key and acquired snapshot). Held picks the current candidates do not include, such as a
+ * redacted link or one outside this search, stay listed first.
+ */
+export function linkedOptions(candidates: Pick[], picks: Pick[]): Pick[] {
+  return [
+    ...picks.filter(pick => !candidates.some(candidate => sameTarget(candidate, pick))),
+    ...candidates.map(candidate => picks.find(pick => sameTarget(pick, candidate)) ?? candidate),
+  ];
+}
+
 function CheckList({ name, count, picks, options, onChange }: {
   name: string; count: number; picks: Pick[]; options: Pick[]; onChange: (picks: Pick[]) => void;
 }) {
+  const groupName = useId();
   const full = picks.length >= count;
   return (
     <ul className={styles.checkList} aria-label={name}>
@@ -110,7 +153,7 @@ function CheckList({ name, count, picks, options, onChange }: {
             <label className={styles.checkRow}>
               <input
                 type={count === 1 ? "radio" : "checkbox"}
-                name={name}
+                name={groupName}
                 checked={checked}
                 disabled={!checked && full && count !== 1}
                 onChange={event => onChange(count === 1 ? [option] : toggle(picks, option, event.target.checked))}
@@ -124,54 +167,96 @@ function CheckList({ name, count, picks, options, onChange }: {
   );
 }
 
-/** Feats or optional features filtered by family, from the visible catalog. */
+const PICKER_PAGE = 25;
+
+/**
+ * Feats or optional features from the visible catalog, matching the server's predicates (kind, one
+ * of the allowed families, one of the allowed sources). Each allowed family and source can be
+ * searched, and every page is reachable.
+ */
 function FamilyPicker({ definition, draft, onChange }: {
   definition: Extract<PcCatalogChoice, { kind: "feat" | "optionalFeature" }>; draft: ChoiceDraft; onChange: (picks: Pick[]) => void;
 }) {
   const catalog = usePcCatalogAdapter();
+  const { families } = definition.filter;
+  const sources = definition.filter.sources ?? [];
   const [q, setQ] = useState("");
-  const searchId = useId();
+  const [family, setFamily] = useState(families[0] ?? "");
+  const [source, setSource] = useState(sources[0] ?? "");
+  const [offset, setOffset] = useState(0);
+  const ids = { search: useId(), family: useId(), source: useId() };
   const page = catalog?.useSearch(
-    { q: q.trim() || undefined, kind: definition.kind, family: definition.filter.families[0], limit: 25 },
+    { q: q.trim() || undefined, kind: definition.kind, family: family || undefined, source: source || undefined, limit: PICKER_PAGE, offset },
     { enabled: !!catalog },
   );
   if (!catalog || !page) return <p className={styles.muted}>Option lookup is not available here. Record the pick as a custom feature.</p>;
-  const sources = definition.filter.sources;
-  const rows = (page.data?.rows ?? []).filter(row => !sources?.length || sources.includes(row.source));
-  const options = rows.map(row => ({ key: `new-${row.id}`, label: row.name, catalogId: row.id }));
-  // Keep chosen picks listed even when the search no longer returns them.
-  const listed = [...draft.picks.filter(pick => !options.some(option => option.catalogId === pick.catalogId)), ...options];
+  const reset = <T,>(set: (value: T) => void) => (value: T) => {
+    set(value);
+    setOffset(0);
+  };
+  const total = page.data?.total ?? 0;
+  const candidates = (page.data?.rows ?? []).map(row => ({ key: `new-${row.id}`, label: row.name, catalogId: row.id }));
   return (
     <>
-      <label htmlFor={searchId} className={styles.muted}>Search {definition.label}</label>
-      <input id={searchId} type="search" value={q} onChange={event => setQ(event.target.value)} />
+      <div className={styles.fieldRow}>
+        <div className={styles.field}>
+          <label htmlFor={ids.search} className={styles.muted}>Search {definition.label}</label>
+          <input id={ids.search} type="search" value={q} onChange={event => reset(setQ)(event.target.value)} />
+        </div>
+        {families.length > 1 && (
+          <div className={styles.field}>
+            <label htmlFor={ids.family} className={styles.muted}>Option family</label>
+            <select id={ids.family} value={family} onChange={event => reset(setFamily)(event.target.value)}>
+              {families.map(entry => <option key={entry} value={entry}>{entry}</option>)}
+            </select>
+          </div>
+        )}
+        {sources.length > 1 && (
+          <div className={styles.field}>
+            <label htmlFor={ids.source} className={styles.muted}>Source</label>
+            <select id={ids.source} value={source} onChange={event => reset(setSource)(event.target.value)}>
+              {sources.map(entry => <option key={entry} value={entry}>{entry}</option>)}
+            </select>
+          </div>
+        )}
+      </div>
       {page.status === "error" && <p className={styles.error}>Could not load options. <button type="button" className={styles.linkButton} onClick={page.retry}>Retry</button></p>}
-      <CheckList name={definition.label} count={definition.count} picks={draft.picks} options={listed} onChange={onChange} />
+      <CheckList name={definition.label} count={definition.count} picks={draft.picks} options={linkedOptions(candidates, draft.picks)} onChange={onChange} />
+      {total > PICKER_PAGE && (
+        <nav className={styles.pager} aria-label={`${definition.label} pages`}>
+          <Button size="sm" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PICKER_PAGE))}>Previous page</Button>
+          <span className={styles.muted}>{offset + 1}–{Math.min(offset + PICKER_PAGE, total)} of {total}</span>
+          <Button size="sm" disabled={offset + PICKER_PAGE >= total} onClick={() => setOffset(offset + PICKER_PAGE)}>Next page</Button>
+        </nav>
+      )}
     </>
   );
 }
 
-/** Spells matching the choice's filter, from the visible spell index. */
+/** Spells matching the choice's filter (levels, classes, sources and damage types), from the visible spell index. */
 function SpellPicker({ definition, draft, onChange }: {
   definition: Extract<PcCatalogChoice, { kind: "spell" }>; draft: ChoiceDraft; onChange: (picks: Pick[]) => void;
 }) {
   const catalog = usePcCatalogAdapter();
   const [q, setQ] = useState("");
+  const [limit, setLimit] = useState(PICKER_PAGE);
   const searchId = useId();
   const { filter } = definition;
   const result = catalog?.useSpellSearch(
-    { q: q.trim(), levels: filter.levels, classes: filter.classes, sources: filter.sources, limit: 25 },
+    { q: q.trim(), levels: filter.levels, classes: filter.classes, sources: filter.sources, damageTypes: filter.damageTypes, limit },
     { enabled: !!catalog },
   );
   if (!catalog || !result) return <p className={styles.muted}>Spell lookup is not available here.</p>;
-  const options = (result.data ?? []).map(spell => ({ key: `new-spell-${spell.id}`, label: spell.name, spellId: spell.id }));
-  const listed = [...draft.picks.filter(pick => !options.some(option => option.spellId === pick.spellId)), ...options];
+  const found = result.data ?? [];
+  const candidates = found.filter(spell => spellFitsFilter(filter, spell))
+    .map(spell => ({ key: `new-spell-${spell.id}`, label: spell.name, spellId: spell.id }));
   return (
     <>
       <label htmlFor={searchId} className={styles.muted}>Search spells</label>
-      <input id={searchId} type="search" value={q} onChange={event => setQ(event.target.value)} />
+      <input id={searchId} type="search" value={q} onChange={event => { setQ(event.target.value); setLimit(PICKER_PAGE); }} />
       {result.status === "error" && <p className={styles.error}>Could not load spells. <button type="button" className={styles.linkButton} onClick={result.retry}>Retry</button></p>}
-      <CheckList name={definition.label} count={definition.count} picks={draft.picks} options={listed} onChange={onChange} />
+      <CheckList name={definition.label} count={definition.count} picks={draft.picks} options={linkedOptions(candidates, draft.picks)} onChange={onChange} />
+      {found.length >= limit && <Button size="sm" onClick={() => setLimit(limit + PICKER_PAGE)}>Show more spells</Button>}
     </>
   );
 }
@@ -268,10 +353,7 @@ export function ChoiceFields({ definitions, value, onChange, errors = {} }: Choi
                 name={definition.label}
                 count={definition.count}
                 picks={draft.picks}
-                options={[
-                  ...draft.picks.filter(pick => !definition.options.some(option => option.id === pick.catalogId)),
-                  ...definition.options.map(option => ({ key: `new-${option.id}`, label: option.name, catalogId: option.id })),
-                ]}
+                options={linkedOptions(definition.options.map(option => ({ key: `new-${option.id}`, label: option.name, catalogId: option.id })), draft.picks)}
                 onChange={setPicks}
               />
             )}
