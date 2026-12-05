@@ -14,10 +14,10 @@ import currentEncounterModel from "src/api/campaigns/currentEncounterModel.js";
 import snapshotModel from "src/api/encounter/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
 import encounterService from "src/api/encounter/encounters/encounterService.js";
 import { setPcSheetRuntime } from "src/api/encounter/entities/dnd5e/pcSheetService.js";
-import { projectPcAuthority } from "src/services/encounters/dnd5e/pcEncounterAuthority.js";
-import { readPcSheetRow } from "src/api/encounter/entities/dnd5e/pcSheetModel.js";
+import { projectPcAuthority, type PcSheetChange } from "src/services/encounters/dnd5e/pcEncounterAuthority.js";
+import { readPcCurrentHp, readPcSheetRow } from "src/api/encounter/entities/dnd5e/pcSheetModel.js";
 import combatEventsModel from "src/api/encounter/stats/combatEventsModel.js";
-import { dnd5ePool, withTransaction } from "src/db.js";
+import { corePool, dnd5ePool, withTransaction } from "src/db.js";
 import encounterEngineManager from "src/services/encounters/encounterEngineManager.js";
 import { addEntity, damage, encounterEntity, encounterRequest, encounterState, removeEntity } from "../../fixtures/encounters.js";
 import { createCampaign, createGm, createPlayer } from "../../support/factories.js";
@@ -247,17 +247,60 @@ test("replacement, removal, deletion and archive finalize only the bound instanc
   expect((await f.read(f.away.id)).context.authority).toEqual({ kind: "persistent" });
 
   await replacement.apply(addEntity(f.entityId), hp(9, 1));
-  await encounterService.deleteEncounter(replacement.id);
-  expect((await f.read()).vitals.currentHp).toBe(9);
-  expect((await f.persistent()).binding).toBeNull();
+  const observer = await dnd5ePool.getConnection();
+  await observer.query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
+  const notifications: PcSheetChange[] = [];
+  const committed: Promise<{ change: PcSheetChange; currentHp: number | null; binding: Awaited<ReturnType<typeof readPcSheetRow>>["binding"] }>[] = [];
+  const changed = vi.fn((change: PcSheetChange) => {
+    notifications.push(change);
+    committed.push(Promise.all([
+      readPcCurrentHp(observer, f.entityId),
+      readPcSheetRow(observer, f.entityId),
+    ]).then(([currentHp, sheet]) => ({ change, currentHp, binding: sheet.binding })));
+  });
+  const restore = setPcSheetRuntime({ changed });
+  try {
+    await corePool.query(`CREATE TRIGGER fail_bound_encounter_delete BEFORE DELETE ON core.encounters
+      FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Test encounter delete failure'`);
+    try {
+      await expect(encounterService.deleteEncounter(replacement.id)).rejects.toThrow("Test encounter delete failure");
+    } finally {
+      await corePool.query("DROP TRIGGER IF EXISTS core.fail_bound_encounter_delete");
+    }
+    expect(changed).not.toHaveBeenCalled();
+    expect(committed).toEqual([]);
+    expect((await f.persistent()).binding).toEqual({ encounterId: replacement.id, instanceId: 1 });
 
-  await secondary.apply(reset, start, hp(6, 1));
-  await campaignService.archiveCampaign(f.away.id);
-  expect((await f.read()).vitals.currentHp).toBe(6);
-  expect(await currentEncounterModel.getCurrentEncounterId(f.away.id)).toBeNull();
-  expect((await f.persistent()).binding).toBeNull();
-  await secondary.apply(hp(1, 1), end);
-  expect((await f.read()).vitals.currentHp).toBe(6);
+    await encounterService.deleteEncounter(replacement.id);
+    expect(notifications).toEqual([{ entityId: f.entityId, reason: "sheet" }]);
+    expect(changed).toHaveBeenCalledTimes(1);
+    expect(await committed[0]).toEqual({
+      change: { entityId: f.entityId, reason: "sheet" }, currentHp: 9,
+      binding: null,
+    });
+    expect((await f.read()).vitals.currentHp).toBe(9);
+
+    await secondary.apply(reset, start, hp(6, 1));
+    await Promise.all(committed);
+    changed.mockClear();
+    notifications.length = 0;
+    committed.length = 0;
+    await campaignService.archiveCampaign(f.away.id);
+    expect(notifications).toEqual([{ entityId: f.entityId, reason: "sheet" }]);
+    expect(changed).toHaveBeenCalledTimes(1);
+    expect(await committed[0]).toEqual({
+      change: { entityId: f.entityId, reason: "sheet" }, currentHp: 6,
+      binding: null,
+    });
+    expect((await f.read()).vitals.currentHp).toBe(6);
+    expect(await currentEncounterModel.getCurrentEncounterId(f.away.id)).toBeNull();
+    expect((await f.persistent()).binding).toBeNull();
+    await secondary.apply(hp(1, 1), end);
+    expect((await f.read()).vitals.currentHp).toBe(6);
+  } finally {
+    observer.release();
+    restore();
+  }
 
   const last = await f.board("Last");
   await last.apply(addEntity(f.entityId), hp(3), start);
