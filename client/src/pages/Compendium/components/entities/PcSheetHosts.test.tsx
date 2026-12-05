@@ -231,3 +231,39 @@ test("10-R3: a player's return to Options reads the catalog again and never show
   expect(screen.queryByText("Study two traditions and two spells.")).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /Arcane Studies/i })).not.toBeInTheDocument();
 });
+
+test("10-R1: Back or a link that leaves a dirty build asks first; declining keeps the draft and the URL", async () => {
+  const user = userEvent.setup();
+  serveCharacters();
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  renderCompendium("/compendium?section=entities", true);
+  await go(url);
+  expect(await sheet()).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Actions for Neris Voss" }));
+  await user.click(screen.getByRole("menuitem", { name: "Edit build" }));
+  const notes = await screen.findByRole("textbox", { name: "Progression notes" });
+  // The split pane cancels the press that would focus it; focus it directly.
+  act(() => notes.focus());
+  await user.type(notes, "Training soon.", { skipClick: true });
+
+  // Back to the bare section: declined, so the draft stays and the URL returns to it.
+  await go(-1);
+  await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(currentUrl()).toBe(url));
+  expect(screen.getByRole("textbox", { name: "Progression notes" })).toHaveValue("Training soon.");
+
+  // A link to another entity: declined the same way.
+  await go(`/compendium?entity=${legacyPc.entity.templateId}`);
+  await waitFor(() => expect(confirm).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(currentUrl()).toBe(url));
+  expect(screen.getByRole("textbox", { name: "Progression notes" })).toHaveValue("Training soon.");
+
+  // Accepted: the link is followed.
+  confirm.mockReturnValue(true);
+  await go(`/compendium?entity=${legacyPc.entity.templateId}`);
+  expect(await sheet("Old Bram")).toBeVisible();
+  expect(confirm).toHaveBeenCalledTimes(3);
+  expect(currentUrl()).toBe(`/compendium?entity=${legacyPc.entity.templateId}`);
+  expect(screen.queryByRole("form", { name: "Edit build" })).not.toBeInTheDocument();
+  confirm.mockRestore();
+});

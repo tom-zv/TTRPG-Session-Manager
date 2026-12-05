@@ -29,6 +29,8 @@ export type PcSheetNavigation = {
   grant?: PcGrantId;
   onTabChange: PcSheetTabChange;
   leaveGuard?: RefObject<(() => boolean) | null>;
+  /** The open build editor reports whether leaving it needs `leaveGuard`, for URL changes. */
+  onBuildGuardedChange?: (guarded: boolean) => void;
 };
 
 type PcSheetHostProps = PcSheetNavigation & {
@@ -99,7 +101,7 @@ function useSheetWatch({ scope, entityId, viewerRole, eligible = true }: Pick<Pc
 export function PcSheetHost(props: PcSheetHostProps) {
   const {
     scope, entityId, viewerRole, tab, grant, onTabChange, headerAction, notice, inParty, leaveGuard,
-    eligible = true, onBuildClose, onBuildSetup,
+    onBuildGuardedChange, eligible = true, onBuildClose, onBuildSetup,
   } = props;
   const query = usePcSheet(scope.viewer, entityId, { enabled: eligible });
   const watch = useSheetWatch(props);
@@ -141,7 +143,7 @@ export function PcSheetHost(props: PcSheetHostProps) {
         <div hidden={!visible}>
           <PcCatalogAdapterContext.Provider value={catalog}>
             <PcSheetAdapterContext.Provider value={adapter}>
-              {onBuildClose ? <>{watchNotice}<PcBuildEditor onClose={onBuildClose} leaveGuard={leaveGuard} /></> : (
+              {onBuildClose ? <>{watchNotice}<PcBuildEditor onClose={onBuildClose} leaveGuard={leaveGuard} onGuardedChange={onBuildGuardedChange} /></> : (
                 <CatalogSpellPreviews>
                   <PcSheetFrame
                     layout={layout}

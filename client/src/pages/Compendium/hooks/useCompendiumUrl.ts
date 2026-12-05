@@ -151,12 +151,32 @@ const adopt = (state: CompendiumState, location: CompendiumLocation): Compendium
   };
 };
 
+const sameEdit = (a: EditLocation | null, b: EditLocation | null) =>
+  a === b || (a !== null && b !== null && a.target === b.target && a.from === b.from);
+
+// Whether adopting `location` changes what the Entities reader shows: another section, entity, edit or view.
+const leavesEntitySheet = (state: CompendiumState, location: CompendiumLocation) => {
+  const next = adopt(state, location);
+  return (state.section === "entities" && next.section !== "entities")
+    || next.selection.entities !== state.selection.entities
+    || !sameEdit(next.edits.entities, state.edits.entities)
+    || next.playerView !== state.playerView;
+};
+
+/**
+ * Asked before a URL change leaves unsaved work in the Entities reader (an open build editor).
+ * `guarded` says there is such work now; `mayLeave` asks the user and answers whether to go on.
+ */
+export type CompendiumLeaveGuard = { guarded: boolean; mayLeave: () => boolean };
+
 /**
  * The Compendium's section and selections, mirrored in the URL. Only this hook reads or writes the
  * Compendium's parameters, and only while the page is shown: a hidden page or tab never touches the URL.
  * Links and Back/Forward take precedence over remembered state; a bare /compendium restores it.
+ * While `guard.guarded`, a URL change that would leave the Entities reader waits for `guard.mayLeave`;
+ * if it declines, the state stays and the URL is put back to it.
  */
-export function useCompendiumUrl(isActive: boolean) {
+export function useCompendiumUrl(isActive: boolean, guard?: CompendiumLeaveGuard) {
   const [searchParams, setSearchParams] = useSearchParams();
   const urlKey = isActive ? ownedParamsKey(searchParams) : null;
   const [state, setState] = useState<CompendiumState>(() => {
@@ -166,20 +186,35 @@ export function useCompendiumUrl(isActive: boolean) {
   // The URL last adopted. Adopt only when the URL changes, never by comparing it with state: a
   // selection updates state at once, and the effect below writes it to the URL afterwards.
   const [seenKey, setSeenKey] = useState<string | null>(urlKey);
+  // A URL change held back until the leave guard answers (in the effect below, not during render).
+  const [held, setHeld] = useState<CompendiumLocation | null>(null);
 
   if (urlKey !== null && urlKey !== seenKey) {
     setSeenKey(urlKey);
     const location = readLocation(searchParams);
-    if (location) setState(previous => adopt(previous, location));
+    if (location && guard?.guarded && leavesEntitySheet(state, location)) setHeld(location);
+    else {
+      setHeld(null);
+      if (location) setState(previous => adopt(previous, location));
+    }
   }
 
+  const mayLeave = guard?.mayLeave;
   useEffect(() => {
     if (!isActive) return;
+    if (held) {
+      setHeld(null);
+      if (mayLeave?.() !== false) {
+        setState(previous => adopt(previous, held));
+        return;
+      }
+      // Declined: the draft stays, and the canonical URL below replaces the one that was followed.
+    }
     const canonical = writeLocation(searchParams, currentLocation(state));
     if (ownedParamsKey(canonical) !== ownedParamsKey(searchParams)) {
       setSearchParams(canonical, { replace: true });
     }
-  }, [isActive, searchParams, setSearchParams, state]);
+  }, [isActive, searchParams, setSearchParams, state, held, mayLeave]);
 
   /** Moves to `next` as a new history entry, so Back returns to where this was. */
   const push = (next: CompendiumState) => {
