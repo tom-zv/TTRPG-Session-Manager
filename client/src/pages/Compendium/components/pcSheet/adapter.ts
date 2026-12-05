@@ -1,5 +1,5 @@
 import { createContext, useContext } from "react";
-import type { PcBuildSave, PcSheet, PcSheetCommand, PcSheetCommandKind, PcSheetContext, PcGrantId } from "shared/DTO/pcSheets/types.js";
+import type { PcBuildSave, PcConflictReason, PcSheet, PcSheetCommand, PcSheetCommandKind, PcSheetContext, PcGrantId } from "shared/DTO/pcSheets/types.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
 
 /** The build/Story save input: step 01's revisioned build save. */
@@ -8,7 +8,7 @@ export type PcBuildChange = PcBuildSave;
 export type PcCommandOutcome =
   | { kind: "ok"; sheet: PcSheet }
   /** 409 with the current scoped state. */
-  | { kind: "conflict"; sheet: PcSheet; reason: string }
+  | { kind: "conflict"; sheet: PcSheet; reason: string; code?: PcConflictReason }
   /** 404 or loss of permission. */
   | { kind: "unavailable" }
   /** 400 field issues. */

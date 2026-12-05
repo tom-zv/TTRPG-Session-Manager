@@ -19,7 +19,7 @@ const EXPECTED_DOMAINS: Readonly<Record<PcSheetCommandKind, ExpectedDomains>> = 
   attune: ["build", "inventory"],
 };
 
-const PERSISTENT_VITALS_COMMANDS: ReadonlySet<PcSheetCommandKind> = new Set([
+export const PERSISTENT_VITALS_COMMANDS: ReadonlySet<PcSheetCommandKind> = new Set([
   "setHp", "damage", "setTempHp", "setConditions", "setExhaustion", "rest",
 ]);
 

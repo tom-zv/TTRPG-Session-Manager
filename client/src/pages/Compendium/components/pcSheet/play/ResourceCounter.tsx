@@ -62,7 +62,7 @@ export function ResourceCounter({ label, detail, hideLabel, read, spend, restore
   const command = useCommand();
   const spendRef = useRef<HTMLButtonElement>(null);
   const restoreRef = useRef<HTMLButtonElement>(null);
-  const intended = useRef<"spend" | "restore" | null>(null);
+  const intended = useRef<{ which: "spend" | "restore"; playRevision: number } | null>(null);
   const value = read(sheet);
 
   const spendCommand = spend?.(sheet);
@@ -71,6 +71,8 @@ export function ResourceCounter({ label, detail, hideLabel, read, spend, restore
   const canRestore = !!value && !!restoreCommand && canRun(context, restoreCommand.kind) && value.current < value.capacity && !command.locked;
 
   // Keep focus on the counter when the pressed button becomes disabled (prototype behaviour).
+  // Retain intent until the canonical play revision (or an error note) actually arrives in render,
+  // so a button that disables one tick after `pending` clears still hands focus to its sibling.
   useEffect(() => {
     if (command.pending || !intended.current) return;
     const active = document.activeElement;
@@ -78,14 +80,16 @@ export function ResourceCounter({ label, detail, hideLabel, read, spend, restore
       intended.current = null;
       return;
     }
-    const order = intended.current === "spend" ? [spendRef, restoreRef] : [restoreRef, spendRef];
+    const order = intended.current.which === "spend" ? [spendRef, restoreRef] : [restoreRef, spendRef];
     order.find(ref => ref.current && !ref.current.disabled)?.current?.focus();
-    intended.current = null;
-  }, [command.pending, canSpend, canRestore]);
+    if (sheet.revisions.play !== intended.current.playRevision || command.note !== null) {
+      intended.current = null;
+    }
+  }, [command.pending, command.note, canSpend, canRestore, sheet.revisions.play]);
 
   const send = (which: "spend" | "restore", request: PcSheetCommand | undefined) => {
     if (!request) return;
-    intended.current = which;
+    intended.current = { which, playRevision: sheet.revisions.play };
     const summary = (next: PcSheet) => describeCounter(label, read(next));
     void command.submit(request, { describe: summary, current: summary });
   };

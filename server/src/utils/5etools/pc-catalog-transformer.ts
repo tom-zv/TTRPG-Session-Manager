@@ -884,6 +884,36 @@ export function buildPcCatalogImportPlan(inputs: PcCatalogInputs, filter: Source
     }
   }
   const firstInvalid = new Set(plan.invalid.map(issue => issue.label));
+
+  // When a 2014 base class is excluded (e.g. PHB) and 5etools provides a 2024-compatible twin
+  // subclass on a kept class (same shortName, className, source), drop the orphaned 2014 copy.
+  const keptSubclassSignatures = new Map<string, string>();
+  const subclassSignature = (input: InputRow): string | undefined => {
+    if (input.identity.kind !== "subclass") return undefined;
+    const shortName = text(input.normalized.shortName);
+    const className = text(input.normalized.className);
+    if (!shortName || !className) return undefined;
+    return `${compact(shortName)}|${compact(className)}|${compact(input.identity.source)}`;
+  };
+  for (const key of kept) {
+    const input = index.get(key);
+    if (!input || input.identity.kind !== "subclass") continue;
+    if (input.parent && index.has(input.parent.key) && !kept.has(input.parent.key)) continue;
+    const sig = subclassSignature(input);
+    if (sig) keptSubclassSignatures.set(sig, key);
+  }
+  for (const key of [...kept]) {
+    const input = index.get(key);
+    if (!input || input.identity.kind !== "subclass") continue;
+    if (!input.parent || !index.has(input.parent.key) || kept.has(input.parent.key)) continue;
+    const sig = subclassSignature(input);
+    const twin = sig ? keptSubclassSignatures.get(sig) : undefined;
+    if (twin && twin !== key) {
+      kept.delete(key);
+      plan.excluded.push({ label: key, message: `superseded by ${twin}` });
+    }
+  }
+
   for (const key of kept) {
     const input = index.get(key);
     if (!input || firstInvalid.has(key)) continue;
@@ -892,6 +922,39 @@ export function buildPcCatalogImportPlan(inputs: PcCatalogInputs, filter: Source
   }
   const invalid = new Set(plan.invalid.map(issue => issue.label));
   plan.rows = plan.rows.filter(row => !invalid.has(row.key));
+
+  // Prune structural class/subclass features whose parent was excluded, unless a kept option
+  // (such as a 2024 subclass twin that reuses 2014 feature entries) still references them.
+  const PRUNABLE_CHILDREN = new Set<PcCatalogKind>(["classFeature", "subclassFeature"]);
+  let pruned = true;
+  while (pruned) {
+    pruned = false;
+    const active = new Set(plan.rows.map(row => row.key));
+    const referenced = new Set<string>();
+    for (const row of plan.rows) {
+      for (const ref of row.references) {
+        if (ref.relation !== "parent") referenced.add(ref.target.key);
+      }
+    }
+    const nextRows: PcCatalogImportRow[] = [];
+    for (const row of plan.rows) {
+      const parentRef = row.references.find(ref => ref.relation === "parent");
+      if (
+        PRUNABLE_CHILDREN.has(row.kind)
+        && parentRef
+        && index.has(parentRef.target.key)
+        && !active.has(parentRef.target.key)
+        && !referenced.has(row.key)
+      ) {
+        plan.excluded.push({ label: row.key, message: `excluded parent ${parentRef.target.key}` });
+        pruned = true;
+        continue;
+      }
+      nextRows.push(row);
+    }
+    plan.rows = nextRows;
+  }
+
   const planned = new Map(plan.rows.map(row => [row.key, row]));
   const visiting = new Set<string>();
   const visited = new Set<string>();

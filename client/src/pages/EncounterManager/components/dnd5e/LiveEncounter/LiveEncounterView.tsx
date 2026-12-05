@@ -212,14 +212,24 @@ export const LiveEncounter: React.FC<LiveEncounterProps> = ({
     ? undefined
     : quickSheet.openable.find((entity) => entity.instanceId === sheetRoute.requestedId);
   const { foreign: foreignSheet, requestedId: requestedSheetId, close: closeSheet, discard: discardSheet } = sheetRoute;
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const focusHeadingAfterSwitch = useRef(false);
   // Close on loss (removed, hidden, control or eligibility lost, ended, history) and drop a value this
   // viewer may not open, once the board and eligibility are known. Neither reads the private sheet.
   useEffect(() => {
-    if (foreignSheet) discardSheet();
-    else if (requestedSheetId !== undefined && !quickSheetEntity && eligibilityResolved) closeSheet();
+    if (foreignSheet) {
+      focusHeadingAfterSwitch.current = true;
+      discardSheet();
+    } else if (requestedSheetId !== undefined && !quickSheetEntity && eligibilityResolved) closeSheet();
   }, [foreignSheet, requestedSheetId, quickSheetEntity, eligibilityResolved, closeSheet, discardSheet]);
 
-  const headingRef = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (!focusHeadingAfterSwitch.current || !headingRef.current || !sheetRoute.boardActive) return;
+    focusHeadingAfterSwitch.current = false;
+    const active = document.activeElement;
+    if (!active || active === document.body) headingRef.current.focus();
+  });
+
   const mySheetRef = useRef<HTMLButtonElement>(null);
   const sheetTriggerRef = useRef<HTMLElement | null>(null);
   // While the board reloads (a template change, a reconnect) the open panel keeps its last instance

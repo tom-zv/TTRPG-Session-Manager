@@ -1,5 +1,5 @@
 import { createContext, createElement, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import type { PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
+import type { PcConflictReason, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
 import { usePcSheetAdapter, type PcCommandOutcome } from "./adapter.js";
 
@@ -101,9 +101,10 @@ export type SubmitOptions = {
   current?: (sheet: PcSheet) => string | undefined;
 };
 
-/** "Changed elsewhere, so this was not applied. <reason> <current value>" */
-export function conflictMessage(reason: string, current?: string): string {
-  return ["Changed elsewhere, so this was not applied.", reason, current].filter(Boolean).join(" ");
+/** Eligibility rejections lead with their real rule reason; other conflicts note the concurrent change. */
+export function conflictMessage(reason: string, current?: string, code?: PcConflictReason): string {
+  const prefix = code === "eligibility" ? undefined : "Changed elsewhere, so this was not applied.";
+  return [prefix, reason, current].filter(Boolean).join(" ");
 }
 
 type Request = PcSheetCommand | (() => Promise<PcCommandOutcome>);
@@ -164,7 +165,7 @@ export function useCommand(run?: (command: PcSheetCommand) => Promise<PcCommandO
       const summary = options.describe?.(outcome.sheet);
       if (summary) status.announce(summary);
     } else if (outcome.kind === "conflict") {
-      status.announce(conflictMessage(outcome.reason, options.current?.(outcome.sheet)));
+      status.announce(conflictMessage(outcome.reason, options.current?.(outcome.sheet), outcome.code));
     } else if (outcome.kind === "unavailable") {
       status.unavailable();
     }
@@ -172,7 +173,7 @@ export function useCommand(run?: (command: PcSheetCommand) => Promise<PcCommandO
     setPending(false);
     switch (outcome.kind) {
       case "conflict":
-        setNote({ kind: "conflict", message: conflictMessage(outcome.reason, options.current?.(outcome.sheet)) });
+        setNote({ kind: "conflict", message: conflictMessage(outcome.reason, options.current?.(outcome.sheet), outcome.code) });
         break;
       case "invalid":
         setNote({ kind: "invalid", message: outcome.issues.map(issue => issue.message).join(" "), issues: outcome.issues });
