@@ -910,6 +910,37 @@ describe("inventory", () => {
     expect(inventoryRows(region)).toEqual([["Potion of healing", "2", ""]]);
   });
 
+  test("10-R4: a saved list keeps each kept row's ID through edits, removals and a detach, and a new row has none", async () => {
+    const user = userEvent.setup();
+    serveCompendiumApi({});
+    const inventory = serveInventory(() => TEMPLATES);
+    inventory.catalog.set(51, { name: "Wand of sparks", source: "HB" });
+    inventory.stored.set(bram.templateId, [
+      { rowId: "r-rope", name: "Rope", quantity: 1 },
+      { rowId: "r-wand", name: "Wand of sparks", quantity: 1, notes: "Spent once", itemId: 51 },
+      { rowId: "r-key", name: "Iron key", quantity: 1 },
+    ]);
+    renderAs(gm, `/compendium?entity=${bram.templateId}`);
+
+    const region = await openInventory(user, await screen.findByLabelText("Entity details"));
+    await user.click(await within(region).findByRole("button", { name: "Add item" }));
+    const editor = within(within(region).getByRole("form", { name: "Edit inventory" }));
+    await user.click(editor.getByRole("button", { name: "Remove item 1" }));
+    await user.clear(editor.getByLabelText("Item 1 notes"));
+    await typeInSplitPane(user, editor.getByLabelText("Item 1 notes"), "2 charges left");
+    await user.click(editor.getByRole("button", { name: "Detach item 1 from its catalog item" }));
+    await typeInSplitPane(user, editor.getByLabelText("Item 2 notes"), "Opens the crypt");
+    await typeInSplitPane(user, editor.getByLabelText("Item 3 name"), "Torch");
+    await user.click(editor.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(within(region).queryByRole("form")).not.toBeInTheDocument());
+    expect(inventory.writes).toEqual([{ id: bram.templateId, expectedRevision: 0, items: [
+      { rowId: "r-wand", name: "Wand of sparks", quantity: 1, notes: "2 charges left" },
+      { rowId: "r-key", name: "Iron key", quantity: 1, notes: "Opens the crypt" },
+      { name: "Torch", quantity: 1 },
+    ] }]);
+  });
+
   test("an ordinary NPC has no inventory; un-featuring hides it and featuring again brings the same items back", async () => {
     const user = userEvent.setup();
     serveEditableCatalog([mara, goblin]);
@@ -1045,7 +1076,7 @@ describe("linked inventory", () => {
     await user.click(editor.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(within(region).queryByRole("form")).not.toBeInTheDocument());
     expect(inventory.writes).toEqual([
-      { id: bram.templateId, expectedRevision: 0, items: [{ name: "Old sword", quantity: 1, itemId: plusOneXphb.id }] },
+      { id: bram.templateId, expectedRevision: 0, items: [{ rowId: "row-0", name: "Old sword", quantity: 1, itemId: plusOneXphb.id }] },
     ]);
 
     const itemLink = within(region).getByRole("link", { name: "+1 Longsword" });
@@ -1086,8 +1117,9 @@ describe("linked inventory", () => {
     await user.click(editor.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(inventory.writes).toHaveLength(1));
     expect(inventory.writes[0].items).toEqual([
-      { name: "Old sword", quantity: 1 },
-      { name: "Lost ring", quantity: 1, itemId: 99 },
+      // Kept rows continue the IDs the sheet read gave them; the new row has none.
+      { rowId: "row-0", name: "Old sword", quantity: 1 },
+      { rowId: "row-1", name: "Lost ring", quantity: 1, itemId: 99 },
       { name: "Whispering Lantern", quantity: 1, itemId: lantern.id },
     ]);
   });
@@ -1344,6 +1376,6 @@ describe("linked inventory", () => {
 
     await user.click(editor.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(within(region).queryByRole("form")).not.toBeInTheDocument());
-    expect(inventory.writes[0].items).toEqual([{ name: "Warm ring", quantity: 1, itemId: 220 }]);
+    expect(inventory.writes[0].items).toEqual([{ rowId: "row-0", name: "Warm ring", quantity: 1, itemId: 220 }]);
   });
 });
