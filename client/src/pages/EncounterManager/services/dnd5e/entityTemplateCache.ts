@@ -68,6 +68,8 @@ export function reconcileScopeWrite(
   summary: DnD5eEntitySummary | null,
   overlapped: boolean
 ): void {
+  // Visibility and campaigns decide who may read the entity's sheet.
+  invalidatePcSheetsForEntity(queryClient, id);
   const origin = ENTITY_KEYS.summaries(viewer);
   void queryClient.cancelQueries({ queryKey: ENTITY_KEYS.summaryLists() });
   if (!overlapped) {
@@ -113,7 +115,10 @@ export function updateEntitySettingsCache(queryClient: QueryClient, templateId: 
 export function updateEntityControllersCache(queryClient: QueryClient, templateId: number, controllerUserIds: number[]): void {
   const existing = cachedTemplate(queryClient, templateId);
   if (existing) updateTemplateCache(queryClient, { ...existing, controllerUserIds });
-  else invalidateAssignedPcs(queryClient);
+  else {
+    invalidatePcSheetsForEntity(queryClient, templateId);
+    invalidateAssignedPcs(queryClient);
+  }
 }
 
 export function updateTemplateCache(queryClient: QueryClient, template: DnD5eEntityDetails): void {
