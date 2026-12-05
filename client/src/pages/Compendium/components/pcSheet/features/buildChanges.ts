@@ -91,14 +91,19 @@ export function configFromPool(pool: PcPoolDefinition): ResourceConfig {
 }
 
 /**
- * An existing pool after Configure uses. Only what the user changed is rewritten: its recovery rules
- * (partial or several rules included) stay unless the recovery choice itself changed, and the label,
+ * An existing pool after Configure uses. Only the fields the user changed from `opening` (the form's
+ * starting values) are written onto `pool`, the latest copy: a capacity-only edit keeps recovery rules
+ * (partial or several rules included) that changed elsewhere since the form opened, and the label,
  * source and other fields are kept.
  */
-export function reconfigurePool(pool: PcPoolDefinition, config: ResourceConfig): PcPoolDefinition {
-  const recovery = config.recovery === configFromPool(pool).recovery ? pool.recovery : recoveryRules(config);
-  const next: PcPoolDefinition = { ...pool, capacity: config.capacity, recovery, pinned: true };
-  if (!config.pinned) delete next.pinned;
+export function reconfigurePool(pool: PcPoolDefinition, config: ResourceConfig, opening: ResourceConfig = configFromPool(pool)): PcPoolDefinition {
+  const next: PcPoolDefinition = { ...pool };
+  if (config.capacity !== opening.capacity) next.capacity = config.capacity;
+  if (config.recovery !== opening.recovery) next.recovery = recoveryRules(config);
+  if (config.pinned !== opening.pinned) {
+    if (config.pinned) next.pinned = true;
+    else delete next.pinned;
+  }
   return next;
 }
 

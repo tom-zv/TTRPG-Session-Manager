@@ -1,7 +1,7 @@
 import { useId, useState } from "react";
 import {
   PC_CATALOG_KINDS, type PcCatalogChoiceInput, type PcCatalogCreateInput, type PcCatalogKind, type PcCatalogOptionDetail,
-  type PcCatalogOptionIdentity, type PcCatalogOptionInput, type PcCatalogReferenceInput, type PcCatalogSectionInput,
+  type PcCatalogOptionIdentity, type PcCatalogOptionInput, type PcCatalogOptionSummary, type PcCatalogReferenceInput, type PcCatalogSectionInput,
 } from "shared/DTO/pcCatalog/types.js";
 import { validatePcCatalogCreate, validatePcCatalogOption } from "shared/DTO/pcCatalog/validation.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
@@ -33,7 +33,15 @@ type Draft = {
   sections: PcCatalogSectionInput[];
   prerequisites: PcCatalogSectionInput[];
   choices: PcCatalogChoiceInput[];
+  /**
+   * The stored parent link. It is kept as stored, even when this view cannot show its target, until
+   * the user clears or replaces it (or picks a kind that takes no parent).
+   */
+  parentId?: number;
+  /** The parent's identity when it is visible here, for display. */
   parent?: PcCatalogOptionIdentity;
+  /** Links picked in this form that exist only in this campaign; a global option cannot keep them. */
+  campaignOnly: number[];
   /** Every non-parent link in stored order; progression rows are edited here, the rest kept. */
   references: PcCatalogReferenceInput[];
   /** Names of linked options, for display. */
@@ -76,7 +84,7 @@ function initialDraft(mode: OptionAuthoringMode): Draft | { error: string } {
   if (mode.kind === "create") {
     return {
       kind: "feat", name: "", source: "homebrew", level: "", families: "", sections: [{ text: "" }], prerequisites: [], choices: [],
-      references: [], names: {}, base: { metadata: {} },
+      references: [], names: {}, base: { metadata: {} }, campaignOnly: [],
     };
   }
   const { detail } = mode;
@@ -97,7 +105,9 @@ function initialDraft(mode: OptionAuthoringMode): Draft | { error: string } {
     sections: input.sections ?? [],
     prerequisites: input.prerequisites ?? [],
     choices: input.choices ?? [],
+    parentId: input.parentId,
     parent: input.parentId !== undefined && detail.parent?.id === input.parentId ? detail.parent : undefined,
+    campaignOnly: [],
     references,
     names,
     base: input,
@@ -119,7 +129,7 @@ function toInput(draft: Draft): PcCatalogOptionInput {
     families,
     choices: draft.choices,
     metadata: draft.base.metadata ?? {},
-    parentId: draft.parent?.id,
+    parentId: draft.parentId,
     references: draft.references,
   };
   // Empty optional fields are left out rather than sent empty.
@@ -129,20 +139,29 @@ function toInput(draft: Draft): PcCatalogOptionInput {
   return input;
 }
 
+const PICKER_PAGE = 10;
+
+/** Whether a search row exists in every campaign. GM rows carry their placement; imported rows are global. */
+export const isGlobalRow = (row: PcCatalogOptionSummary) => (row.placement?.campaignId ?? null) === null;
+
 /**
  * Chooses one visible catalog option of the given kinds by name, through the catalog seam. Used for
- * a parent, a progression feature and the Browse parent filter.
+ * a parent, a progression feature and the Browse parent filter. `globalOnly` limits the matches to
+ * options in every campaign, the only links a global option can keep (step 04 checks the destination's
+ * scope); the search runs in the viewing scope, so the matches are filtered here and paged by limit.
  */
-export function OptionPicker({ label, kinds, value, onChange }: {
+export function OptionPicker({ label, kinds, value, onChange, globalOnly = false }: {
   label: string; kinds: readonly PcCatalogKind[]; value: PcCatalogOptionIdentity | undefined;
-  onChange: (option: PcCatalogOptionIdentity | undefined) => void;
+  onChange: (option: PcCatalogOptionSummary | undefined) => void;
+  globalOnly?: boolean;
 }) {
   const catalog = usePcCatalogAdapter();
   const [kind, setKind] = useState<PcCatalogKind>(kinds[0]);
   const [q, setQ] = useState("");
+  const [limit, setLimit] = useState(PICKER_PAGE);
   const ids = { kind: useId(), search: useId() };
   const searchKind = kinds.includes(kind) ? kind : kinds[0];
-  const page = catalog?.useSearch({ q: q.trim() || undefined, kind: searchKind, limit: 10 }, { enabled: !!catalog && !value });
+  const page = catalog?.useSearch({ q: q.trim() || undefined, kind: searchKind, limit }, { enabled: !!catalog && !value });
   if (value) {
     return (
       <div className={styles.inlineRow}>
@@ -158,38 +177,47 @@ export function OptionPicker({ label, kinds, value, onChange }: {
         {kinds.length > 1 && (
           <div className={styles.field}>
             <label htmlFor={ids.kind}>{label} kind</label>
-            <select id={ids.kind} value={searchKind} onChange={event => setKind(event.target.value as PcCatalogKind)}>
+            <select id={ids.kind} value={searchKind} onChange={event => { setKind(event.target.value as PcCatalogKind); setLimit(PICKER_PAGE); }}>
               {kinds.map(entry => <option key={entry} value={entry}>{CATALOG_KIND_LABELS[entry]}</option>)}
             </select>
           </div>
         )}
         <div className={styles.field}>
           <label htmlFor={ids.search}>Find {label.toLowerCase()}</label>
-          <input id={ids.search} type="search" value={q} onChange={event => setQ(event.target.value)} />
+          <input id={ids.search} type="search" value={q} onChange={event => { setQ(event.target.value); setLimit(PICKER_PAGE); }} />
         </div>
       </div>
+      {globalOnly && <p className={styles.muted}>Only options in every campaign can be linked from a global option.</p>}
       {page.status === "error" && <p className={styles.error}>Could not load options. <button type="button" className={styles.linkButton} onClick={page.retry}>Retry</button></p>}
-      {page.status === "ready" && (
-        <ul className={styles.inlineList} aria-label={`${label} matches`}>
-          {(page.data?.rows ?? []).map(row => (
-            <li key={row.id}>
-              <button type="button" className={styles.linkButton} onClick={() => { onChange(row); setQ(""); }}>
-                {label}: {row.name}
-              </button>
-            </li>
-          ))}
-          {(page.data?.rows ?? []).length === 0 && <li className={styles.muted}>No visible match.</li>}
-        </ul>
-      )}
+      {page.status === "ready" && page.data && (() => {
+        const rows = page.data.rows.filter(row => !globalOnly || isGlobalRow(row));
+        return (
+          <>
+            <ul className={styles.inlineList} aria-label={`${label} matches`}>
+              {rows.map(row => (
+                <li key={row.id}>
+                  <button type="button" className={styles.linkButton} onClick={() => { onChange(row); setQ(""); setLimit(PICKER_PAGE); }}>
+                    {label}: {row.name}
+                  </button>
+                </li>
+              ))}
+              {rows.length === 0 && <li className={styles.muted}>No visible match.</li>}
+            </ul>
+            {page.data.total > page.data.offset + page.data.rows.length && (
+              <Button size="sm" onClick={() => setLimit(limit + PICKER_PAGE)}>Show more {label.toLowerCase()} matches</Button>
+            )}
+          </>
+        );
+      })()}
     </div>
   );
 }
 
 /** A class's or subclass's features by level: progression links, edited in place among the other links. */
-function ProgressionFields({ draft, featureKind, onChange }: {
-  draft: Draft; featureKind: PcCatalogKind; onChange: (patch: Partial<Draft>) => void;
+function ProgressionFields({ draft, featureKind, globalOnly, onChange }: {
+  draft: Draft; featureKind: PcCatalogKind; globalOnly: boolean; onChange: (patch: Partial<Draft>) => void;
 }) {
-  const [feature, setFeature] = useState<PcCatalogOptionIdentity>();
+  const [feature, setFeature] = useState<PcCatalogOptionSummary>();
   const [level, setLevel] = useState("1");
   const [grantsSubclass, setGrantsSubclass] = useState(false);
   const ids = { level: useId() };
@@ -214,7 +242,7 @@ function ProgressionFields({ draft, featureKind, onChange }: {
           })}
         </ul>
       )}
-      <OptionPicker label="Feature" kinds={[featureKind]} value={feature} onChange={setFeature} />
+      <OptionPicker label="Feature" kinds={[featureKind]} value={feature} onChange={setFeature} globalOnly={globalOnly} />
       <div className={styles.fieldRow}>
         <div className={styles.field}>
           <label htmlFor={ids.level}>Feature level</label>
@@ -235,6 +263,7 @@ function ProgressionFields({ draft, featureKind, onChange }: {
           onChange({
             references: [...draft.references, { relation: "progression", optionId: feature.id, level: levelNumber, ...(draft.kind === "class" && grantsSubclass ? { grantsSubclass: true } : {}) }],
             names: { ...draft.names, [feature.id]: feature.name },
+            ...(isGlobalRow(feature) ? {} : { campaignOnly: [...draft.campaignOnly, feature.id] }),
           });
           setFeature(undefined);
           setGrantsSubclass(false);
@@ -355,16 +384,29 @@ function AuthoringForm({ mode, onDone, onCancel, start }: OptionAuthoringFormPro
   const setKind = (kind: PcCatalogKind) => setDraft(current => ({
     ...current,
     kind,
-    // A parent or progression of the wrong kind for the new kind would be refused; drop it.
-    parent: current.parent && PARENT_KINDS[kind]?.includes(current.parent.kind) ? current.parent : undefined,
+    // A parent or progression of the wrong kind for the new kind would be refused; drop it. A stored
+    // parent this view cannot show stays while the new kind takes a parent (step 04 checks its kind).
+    ...(!PARENT_KINDS[kind] || (current.parent && !PARENT_KINDS[kind]?.includes(current.parent.kind))
+      ? { parent: undefined, parentId: undefined } : {}),
     references: PROGRESSION_KINDS[kind] === PROGRESSION_KINDS[current.kind] ? current.references
       : current.references.filter(reference => reference.relation !== "progression"),
   }));
   const parentKinds = PARENT_KINDS[draft.kind];
   const progressionKind = PROGRESSION_KINDS[draft.kind];
   const droppedVariants = mode.kind === "copy" && (mode.detail.authoring ?? publicInput(mode.detail)).references?.some(reference => reference.relation === "variant");
+  // Links must exist where the option will: a global option can link only to global options.
+  const targetGlobal = mode.kind === "edit"
+    ? (mode.detail.placement ? mode.detail.placement.campaignId === null : catalog.campaignId === null)
+    : placement === "global";
+  const unplaceable = targetGlobal
+    ? [draft.parentId, ...draft.references.map(reference => reference.optionId)].filter((id): id is number => id !== undefined && draft.campaignOnly.includes(id))
+    : [];
 
   const submit = async () => {
+    if (unplaceable.length > 0) {
+      setIssues([{ path: "references", message: `${unplaceable.map(id => (id === draft.parentId ? draft.parent?.name : draft.names[id]) ?? `Option ${id}`).join(", ")} exists only in this campaign. Remove it or place the option in this campaign.` }]);
+      return;
+    }
     const input = toInput(draft);
     const body: PcCatalogOptionInput | PcCatalogCreateInput = creating ? { ...input, placement } : input;
     const checked = creating ? validatePcCatalogCreate(body) : validatePcCatalogOption(body);
@@ -422,10 +464,28 @@ function AuthoringForm({ mode, onDone, onCancel, start }: OptionAuthoringFormPro
       {parentKinds && (
         <fieldset className={styles.fieldset}>
           <legend>Parent</legend>
-          <OptionPicker label="Parent" kinds={parentKinds} value={draft.parent} onChange={parent => set({ parent })} />
+          {draft.parentId !== undefined && !draft.parent ? (
+            <div className={styles.inlineRow}>
+              <span>Parent: option {draft.parentId} <span className={styles.muted}>(stored link, not shown in this view)</span></span>
+              <Button size="sm" onClick={() => set({ parentId: undefined })}>Clear parent</Button>
+            </div>
+          ) : (
+            <OptionPicker
+              label="Parent"
+              kinds={parentKinds}
+              value={draft.parent}
+              globalOnly={targetGlobal}
+              onChange={parent => setDraft(current => ({
+                ...current,
+                parent,
+                parentId: parent?.id,
+                campaignOnly: parent && !isGlobalRow(parent) ? [...current.campaignOnly, parent.id] : current.campaignOnly,
+              }))}
+            />
+          )}
         </fieldset>
       )}
-      {progressionKind && <ProgressionFields draft={draft} featureKind={progressionKind} onChange={set} />}
+      {progressionKind && <ProgressionFields draft={draft} featureKind={progressionKind} globalOnly={targetGlobal} onChange={set} />}
       {droppedVariants && (
         <p className={styles.muted}>Variants of {mode.detail.name} stay with the original; the copy starts without variants.</p>
       )}

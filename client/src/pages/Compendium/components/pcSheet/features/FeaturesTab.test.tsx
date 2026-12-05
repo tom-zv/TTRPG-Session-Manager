@@ -8,7 +8,7 @@ import { arcaneStudies, catalogOptions, createFakeCatalog, type FakeCatalogOptio
 import {
   CATALOG_GRANT_IDS, catalogNeris, heldPicksNeris, NERIS_IDS, nerisVoss, readOnlyContext, reprojectSheet,
 } from "../testSupport/fixtures.js";
-import { renderSheet } from "../testSupport/renderSheet.js";
+import { renderSheet, saveLocally } from "../testSupport/renderSheet.js";
 import type { PcSheetLayout } from "../usePcSheetLayout.js";
 import { FeaturesTab, type FeaturesTabProps } from "./FeaturesTab.js";
 
@@ -186,6 +186,53 @@ describe("Configure uses", () => {
     const { build } = recorder.saves[0];
     expect(build.pools).toEqual([...nerisVoss.build.pools, { ...ward, capacity: 4 }]);
     expect(build.features).toEqual(sheet.build.features);
+  });
+});
+
+describe("Configure uses after a refresh", () => {
+  test("a capacity-only edit keeps a recovery rule another save changed while the form was open", async () => {
+    const user = userEvent.setup();
+    const wardPool = "pool-ward" as PcManualPoolId;
+    const ward: PcPoolDefinition = { id: wardPool, label: "Ward charges", capacity: 3, source: { name: "Warlock" }, recovery: [{ on: "short", kind: "all" }] };
+    const sheet = reprojectSheet(nerisVoss, { build: {
+      ...nerisVoss.build,
+      features: nerisVoss.build.features.map(grant => (grant.id === NERIS_IDS.magicalCunning ? { ...grant, poolIds: [NERIS_IDS.magicalCunningPool, wardPool] } : grant)),
+      pools: [...nerisVoss.build.pools, ward],
+    } });
+    // Another save turns the shared pool into a partial long-rest recovery.
+    const partial: PcPoolDefinition = { ...ward, recovery: [{ on: "long", kind: "fixed", amount: 1 }] };
+    const elsewhere = reprojectSheet(sheet, {
+      build: { ...sheet.build, pools: sheet.build.pools.map(pool => (pool.id === wardPool ? partial : pool)) },
+      revisions: { ...sheet.revisions, build: sheet.revisions.build + 1 },
+    });
+    let first = true;
+    const catalog = createFakeCatalog();
+    const { recorder } = renderSheet(
+      <PcCatalogAdapterContext.Provider value={catalog.adapter}>
+        <FeaturesTab layout="wide" focus={{ grantId: NERIS_IDS.magicalCunning }} />
+      </PcCatalogAdapterContext.Provider>,
+      {
+        sheet,
+        saveBuild: (change, current) => {
+          if (!first) return saveLocally(current, change);
+          first = false;
+          return { kind: "conflict", sheet: elsewhere, reason: "The character has changed." };
+        },
+      },
+    );
+    await user.click(screen.getByRole("button", { name: "Configure uses" }));
+    await user.selectOptions(screen.getByRole("combobox", { name: "Which uses" }), "Ward charges");
+    const form = screen.getByRole("form", { name: "Configure uses for Magical Cunning" });
+    const uses = within(form).getByRole("spinbutton", { name: "Uses" });
+    await user.clear(uses);
+    await user.type(uses, "4");
+    await user.click(within(form).getByRole("button", { name: "Save uses" }));
+    expect(await within(form).findByText(/Changed elsewhere, so this was not applied/)).toBeInTheDocument();
+    await user.click(within(form).getByRole("button", { name: "Save uses" }));
+
+    expect(recorder.saves).toHaveLength(2);
+    expect(recorder.saves[1].expectedRevision).toBe(elsewhere.revisions.build);
+    expect(recorder.saves[1].build.pools.find(pool => pool.id === wardPool)).toEqual({ ...partial, capacity: 4 });
   });
 });
 

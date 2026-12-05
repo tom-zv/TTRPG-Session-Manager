@@ -104,6 +104,16 @@ describe("Browsing options", () => {
     expect(optionRow(/Cinder Ward/)).toHaveFocus();
   });
 
+  test("at compact width Back returns focus to the row that opened the detail, after following a reference", async () => {
+    const user = userEvent.setup();
+    renderLibrary({ props: { layout: "compact" } });
+    await user.click(optionRow(/^Magic Initiate Feat/));
+    await user.click(screen.getByRole("button", { name: "Magic Initiate (Cleric)" }));
+    expect(screen.getByRole("article", { name: "Magic Initiate (Cleric)" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Back to options" }));
+    expect(optionRow(/^Magic Initiate Feat/)).toHaveFocus();
+  });
+
   test("a picker selects one filtered result and saves nothing to the sheet", async () => {
     const user = userEvent.setup();
     const onPick = vi.fn();
@@ -227,6 +237,26 @@ describe("Adding an option to the character", () => {
     ]);
   });
 
+  test("a family choice offers only rows the save accepts, though the search matches sources case-insensitively", async () => {
+    const user = userEvent.setup();
+    const lowercase = {
+      id: 73, kind: "optionalFeature" as const, name: "Lowercase Blast", source: "xphb", origin: "imported" as const, families: ["EI"],
+      metadata: {}, choices: [], references: [], sections: [{ text: "Same family, differently cased source." }],
+    };
+    const strict = {
+      id: 74, kind: "feat" as const, name: "Strict Invoker", source: "XPHB", origin: "imported" as const,
+      metadata: {}, references: [], sections: [{ text: "One XPHB invocation." }],
+      choices: [{ kind: "optionalFeature" as const, key: "invocation", label: "XPHB invocation", count: 1, filter: { families: ["EI"], sources: ["XPHB"] } }],
+    };
+    renderLibrary({ catalog: { options: [...catalogOptions(), lowercase, strict] } });
+    await search(user, "strict");
+    await user.click(optionRow(/Strict Invoker/));
+    await user.click(screen.getByRole("button", { name: "Add to character" }));
+    const form = screen.getByRole("form", { name: "Add Strict Invoker" });
+    expect(within(form).getByRole("radio", { name: "Agonizing Blast" })).toBeInTheDocument();
+    expect(within(form).queryByRole("radio", { name: "Lowercase Blast" })).not.toBeInTheDocument();
+  });
+
   test("a stale revision shows the conflict and does not resend", async () => {
     const user = userEvent.setup();
     const { recorder } = renderLibrary({ saveBuild: (change, current) => saveLocally(current, { ...change, expectedRevision: change.expectedRevision - 1 }) });
@@ -342,6 +372,52 @@ describe("GM authoring and visibility", () => {
     expect(levels).toHaveTextContent("Level 2: Arcane Recovery");
     await user.click(within(form).getByRole("button", { name: "Create option" }));
     expect(catalog.calls.creates[1]).toMatchObject({ kind: "class", references: [{ relation: "progression", optionId: 81, level: 2 }] });
+  });
+
+  test("a global option's parent and features search offers only options in every campaign", async () => {
+    const user = userEvent.setup();
+    const homebrewClass = (id: number, name: string, campaignId: number | null) => ({
+      id, kind: "class" as const, name, source: "homebrew", origin: "homebrew" as const, placement: { campaignId, hidden: false },
+      metadata: {}, choices: [], references: [], sections: [{ text: `${name} class.` }],
+    });
+    const { catalog } = renderLibrary({ catalog: { gm: true, options: [...catalogOptions(), homebrewClass(95, "Hearthguard", 1), homebrewClass(96, "Wanderer", null)] } });
+    await user.click(screen.getByRole("button", { name: "New option" }));
+    const form = screen.getByRole("form", { name: "New option" });
+    await user.selectOptions(within(form).getByRole("combobox", { name: "Kind" }), "Subclass");
+    await user.type(within(form).getByRole("textbox", { name: "Name" }), "Roadwarden");
+    await user.type(within(form).getByRole("textbox", { name: "Section 1" }), "Guards the roads.");
+    const parents = () => within(within(form).getByRole("list", { name: "Parent matches" })).getAllByRole("button").map(button => button.textContent);
+    expect(parents()).toEqual(["Parent: Fighter", "Parent: Hearthguard", "Parent: Wanderer", "Parent: Wizard"]);
+
+    await user.click(within(form).getByRole("radio", { name: "Every campaign (global)" }));
+    expect(parents()).toEqual(["Parent: Fighter", "Parent: Wanderer", "Parent: Wizard"]);
+
+    // A campaign-only parent picked first is refused locally once the option goes global.
+    await user.click(within(form).getByRole("radio", { name: "This campaign" }));
+    await user.click(within(form).getByRole("button", { name: "Parent: Hearthguard" }));
+    await user.click(within(form).getByRole("radio", { name: "Every campaign (global)" }));
+    await user.click(within(form).getByRole("button", { name: "Create option" }));
+    expect(within(form).getByRole("alert")).toHaveTextContent("Hearthguard exists only in this campaign");
+    expect(catalog.calls.creates).toHaveLength(0);
+  });
+
+  test("an untouched edit keeps a stored parent that this view cannot show", async () => {
+    const user = userEvent.setup();
+    const authoring = {
+      kind: "subclass" as const, name: "Orphan Path", source: "homebrew", metadata: {}, parentId: 1234,
+      sections: [{ text: "Its class is out of scope here." }], choices: [], references: [],
+    };
+    const orphan = {
+      id: 93, kind: "subclass" as const, name: "Orphan Path", source: "homebrew", origin: "homebrew" as const, placement: { campaignId: 1, hidden: false },
+      metadata: {}, choices: [], references: [], sections: [{ text: "Its class is out of scope here." }], authoring,
+    };
+    const { catalog } = renderLibrary({ catalog: { gm: true, options: [...catalogOptions(), orphan] } });
+    await user.click(optionRow(/Orphan Path/));
+    await user.click(screen.getByRole("button", { name: "Edit Orphan Path" }));
+    const form = screen.getByRole("form", { name: "Edit Orphan Path" });
+    expect(within(form).getByRole("group", { name: "Parent" })).toHaveTextContent("Parent: option 1234");
+    await user.click(within(form).getByRole("button", { name: "Save option" }));
+    expect(catalog.calls.updates).toEqual([{ id: 93, input: authoring }]);
   });
 
   test("an edit sends the authoring body back unchanged and refuses to start without one", async () => {

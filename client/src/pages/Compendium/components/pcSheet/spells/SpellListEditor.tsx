@@ -52,6 +52,24 @@ const draftFromSpell = (spell: PcSpellGrant): SpellDraft => ({
 const clip = (text: string) => text.slice(0, PC_LIMITS.label);
 const richParagraphs = (text: string) => text.split(/\n\s*\n/).map(entry => entry.trim()).filter(entry => entry.length > 0);
 
+/** A catalog price in its largest whole coin: 30000 → "300 GP", 50 → "5 SP". */
+const coinPrice = (copper: number) =>
+  copper % 100 === 0 ? `${copper / 100} GP` : copper % 10 === 0 ? `${copper / 10} SP` : `${copper} CP`;
+
+/**
+ * The material cost a sheet entry shows when casting: the description, the structured price (kept
+ * even when the description is blank or names no amount) and whether it is consumed.
+ */
+function materialCostOf(spell: Spell): string | undefined {
+  const costly = spell.materialCostCp !== undefined || (!!spell.material && spell.materialConsumed);
+  if (!costly) return undefined;
+  return [
+    spell.material?.trim() || undefined,
+    spell.materialCostCp !== undefined ? `worth ${coinPrice(spell.materialCostCp)}` : undefined,
+    spell.materialConsumed ? "consumed" : undefined,
+  ].filter(Boolean).join(", ");
+}
+
 /**
  * The sheet's own copy of a catalog spell's casting information and rules text, so casting shows
  * concentration and a costly material, and the sheet text works without the index.
@@ -60,14 +78,14 @@ export function detailsFromCatalogSpell(spell: Spell): SpellDetails {
   const { v, s, m } = spell.components;
   const components = [v ? "V" : undefined, s ? "S" : undefined, m ? (spell.material ? `M (${spell.material})` : "M") : undefined]
     .filter(Boolean).join(", ");
-  const costly = spell.material && (spell.materialCostCp !== undefined || spell.materialConsumed);
+  const materialCost = materialCostOf(spell);
   return {
     castingTime: clip(spell.castingTime),
     range: clip(spell.range),
     duration: clip(spell.duration),
     ...(spell.concentration ? { concentration: true } : {}),
     components: clip(components),
-    ...(costly ? { materialCost: clip(spell.material ?? "") } : {}),
+    ...(materialCost ? { materialCost: clip(materialCost) } : {}),
     paragraphs: richParagraphs(spell.description),
     ...(spell.higherLevels ? { higherLevels: richParagraphs(spell.higherLevels) } : {}),
   };
@@ -261,6 +279,21 @@ function SpellFields({ draft, onChange, pools }: { draft: SpellDraft; onChange: 
 const CUSTOM_SOURCE = "__custom__";
 
 /**
+ * The inline form for one entry. `original` is the entry it was opened from (its comparison base when
+ * the list changes underneath it) and `sourceMeta` that entry's source, so a kept draft can be put
+ * back if another save removed it.
+ */
+type InlineEdit = {
+  sourceId: PcSpellSourceId;
+  spellId: PcSpellGrantId;
+  draft: SpellDraft;
+  original: PcSpellGrant;
+  sourceMeta: Omit<PcSpellSource, "spells">;
+};
+
+const INLINE_CONFLICT = "inline-edit";
+
+/**
  * Adds, edits and removes spell entries per granting source, or under a new custom source with its
  * casting ability (surfaces U10), saved as one revisioned build change. The draft is never lost:
  * when the sheet changes underneath it (another save, or a conflict answer), only the draft's own
@@ -281,7 +314,7 @@ export function SpellListEditor({ onClose }: { onClose: () => void }) {
   const [customName, setCustomName] = useState("");
   const [customAbility, setCustomAbility] = useState<PcAbility>("int");
   const [adding, setAdding] = useState<SpellDraft>(emptyDraft);
-  const [editing, setEditing] = useState<{ sourceId: PcSpellSourceId; spellId: PcSpellGrantId; draft: SpellDraft } | null>(null);
+  const [editing, setEditing] = useState<InlineEdit | null>(null);
   const [error, setError] = useState<string>();
   const pools = sheet.build.pools.map(pool => ({ id: pool.id, label: pool.label }));
   const picked = catalog?.useSpellDetail(adding.catalogSpellId ?? null);
@@ -295,7 +328,36 @@ export function SpellListEditor({ onClose }: { onClose: () => void }) {
     setResolutions({});
     setRebased(rebased || !sameJson(base.sources, sheet.build.spellSources));
   }
-  const conflicts = rebase?.conflicts ?? [];
+  // The still-open inline form is part of the draft too: once the list is rebased, its entry is
+  // compared with the one the form opened from. An untouched form follows the latest entry; an edited
+  // one that another save also changed (or removed) waits for an explicit choice.
+  const inlineEntry = editing ? sources.find(source => source.id === editing.sourceId)?.spells.find(spell => spell.id === editing.spellId) : undefined;
+  const inlineMoved = !!editing && !stale && !sameJson(inlineEntry, editing.original);
+  const inlineTouched = !!editing && !sameJson(editing.draft, draftFromSpell(editing.original));
+  if (editing && inlineMoved && !inlineTouched) {
+    setEditing(inlineEntry ? { ...editing, original: inlineEntry, draft: draftFromSpell(inlineEntry) } : null);
+  }
+  const inlineConflict: SpellListConflict | null = editing && inlineMoved && inlineTouched
+    ? { id: INLINE_CONFLICT, label: `${editing.original.name} (${editing.sourceMeta.origin.name})`, mine: "changed it", theirs: inlineEntry ? "changed it" : "removed it" }
+    : null;
+  const conflicts = rebase?.conflicts ?? (inlineConflict ? [inlineConflict] : []);
+
+  /** Settles the inline form against the latest entry: keep its draft (restoring a removed entry) or take the sheet's. */
+  const resolveInline = (choice: Resolution) => {
+    if (!editing) return;
+    if (choice === "theirs") {
+      setEditing(inlineEntry ? { ...editing, original: inlineEntry, draft: draftFromSpell(inlineEntry) } : null);
+      return;
+    }
+    if (inlineEntry) {
+      setEditing({ ...editing, original: inlineEntry });
+      return;
+    }
+    const restored = sources.some(source => source.id === editing.sourceId)
+      ? sources.map(source => (source.id === editing.sourceId ? { ...source, spells: [...source.spells, editing.original] } : source))
+      : [...sources, { ...editing.sourceMeta, spells: [editing.original] }];
+    setSources(restored);
+  };
   // After the overlaps are decided, focus moves to Save once the rebased draft can be saved.
   const focusSave = useRef(false);
   useEffect(() => {
@@ -332,8 +394,8 @@ export function SpellListEditor({ onClose }: { onClose: () => void }) {
 
   const saveEdit = () => {
     if (!editing) return;
-    const original = sources.find(source => source.id === editing.sourceId)?.spells.find(spell => spell.id === editing.spellId);
-    const spell = spellFromDraft(editing.draft, original);
+    if (inlineConflict) return;
+    const spell = spellFromDraft(editing.draft, inlineEntry ?? editing.original);
     if ("error" in spell) {
       setError(spell.error);
       return;
@@ -350,7 +412,7 @@ export function SpellListEditor({ onClose }: { onClose: () => void }) {
 
   const submit = async () => {
     // Only a draft rebased onto the sheet being saved against is sent.
-    if (stale) return;
+    if (stale || inlineConflict) return;
     const kept = new Set(sources.flatMap(source => source.spells.map(spell => `${source.id}:${spell.id}`)));
     const outcome = await save.save(build => ({
       ...build,
@@ -374,7 +436,7 @@ export function SpellListEditor({ onClose }: { onClose: () => void }) {
                     <div className={styles.editorForm}>
                       <SpellFields draft={editing.draft} onChange={draft => setEditing({ ...editing, draft })} pools={pools} />
                       <div className={styles.actions}>
-                        <Button size="sm" variant="primary" onClick={saveEdit}>Apply</Button>
+                        <Button size="sm" variant="primary" disabled={!!inlineConflict} onClick={saveEdit}>Apply</Button>
                         <Button size="sm" onClick={() => setEditing(null)}>Cancel</Button>
                       </div>
                     </div>
@@ -382,7 +444,12 @@ export function SpellListEditor({ onClose }: { onClose: () => void }) {
                     <>
                       <span>{spell.name} <span className={styles.muted}>{spell.level === 0 ? "Cantrip" : `Level ${spell.level}`} · {AVAILABILITY_LABELS[spell.availability]}</span></span>
                       <span className={styles.actions}>
-                        <Button size="sm" onClick={() => setEditing({ sourceId: source.id, spellId: spell.id, draft: draftFromSpell(spell) })}>Edit {spell.name}</Button>
+                        <Button
+                          size="sm"
+                          onClick={() => setEditing({ sourceId: source.id, spellId: spell.id, draft: draftFromSpell(spell), original: spell, sourceMeta: sourceMeta(source) })}
+                        >
+                          Edit {spell.name}
+                        </Button>
                         <Button size="sm" variant="danger-ghost" onClick={() => remove(source.id, spell.id)}>Remove {spell.name}</Button>
                       </span>
                     </>
@@ -432,7 +499,11 @@ export function SpellListEditor({ onClose }: { onClose: () => void }) {
         <ConflictResolver
           key={conflicts.map(conflict => conflict.id).join(" ")}
           conflicts={conflicts}
-          onResolve={choices => {
+          onResolve={({ [INLINE_CONFLICT]: inline, ...choices }) => {
+            if (inline) {
+              resolveInline(inline);
+              return;
+            }
             setResolutions({ ...resolutions, ...choices });
             focusSave.current = true;
           }}
@@ -446,7 +517,7 @@ export function SpellListEditor({ onClose }: { onClose: () => void }) {
         <ul className={styles.error} role="alert">{save.localIssues.map((issue, index) => <li key={index}>{issue.message}</li>)}</ul>
       )}
       <div className={styles.actions}>
-        <Button ref={saveRef} variant="primary" disabled={save.command.locked || stale} loading={save.command.pending} onClick={() => void submit()}>Save spell list</Button>
+        <Button ref={saveRef} variant="primary" disabled={save.command.locked || stale || !!inlineConflict} loading={save.command.pending} onClick={() => void submit()}>Save spell list</Button>
         <Button onClick={onClose}>Close editor</Button>
       </div>
     </section>

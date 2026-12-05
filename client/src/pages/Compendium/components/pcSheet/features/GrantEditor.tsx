@@ -119,7 +119,9 @@ function UsesForm({ grant, onClose }: { grant: PcFeatureGrant; onClose: () => vo
 function PoolForm({ grant, pool, onClose }: { grant: PcFeatureGrant; pool: PcPoolDefinition | undefined; onClose: () => void }) {
   const { sheet } = usePcSheetAdapter();
   const save = useBuildSave();
-  const [draft, setDraft] = useState<ResourceDraft>(draftFromConfig(pool ? configFromPool(pool) : undefined));
+  // The values the form opened with: a save applies only the fields changed from these to the latest pool.
+  const [opening] = useState(() => (pool ? configFromPool(pool) : undefined));
+  const [draft, setDraft] = useState<ResourceDraft>(() => draftFromConfig(opening));
   const [error, setError] = useState<string>();
   const sharedWith = pool ? [
     ...sheet.build.features.filter(entry => entry.id !== grant.id && entry.poolIds?.includes(pool.id)).map(entry => entry.name),
@@ -141,7 +143,7 @@ function PoolForm({ grant, pool, onClose }: { grant: PcFeatureGrant; pool: PcPoo
         setError(undefined);
         const outcome = await save.save(build => {
           if (pool && config) {
-            return { ...build, pools: build.pools.map(entry => (entry.id === pool.id ? reconfigurePool(entry, config) : entry)) };
+            return { ...build, pools: build.pools.map(entry => (entry.id === pool.id ? reconfigurePool(entry, config, opening) : entry)) };
           }
           if (pool && !config) {
             // Stop tracking: drop the link; the pool goes only if nothing else refers to it.

@@ -215,6 +215,8 @@ export function OptionLibrary({ mode, layout = "medium", filter = {}, onPick, pi
   const [offset, setOffset] = useState(0);
   const [unassignedOnly, setUnassignedOnly] = useState(false);
   const [selected, setSelected] = useState<number | null>(null);
+  /** The list control that opened the detail. Following references changes `selected`, not this. */
+  const [opener, setOpener] = useState<number | "new" | null>(null);
   const [pane, setPane] = useState<Pane>({ kind: "preview" });
   const [creating, setCreating] = useState(false);
 
@@ -267,9 +269,10 @@ export function OptionLibrary({ mode, layout = "medium", filter = {}, onPick, pi
     if (compact) pendingFocus.current = { to: "detail" };
   };
   const back = () => {
-    pendingFocus.current = { to: "list", from: creating ? "new" : selected ?? "new" };
+    pendingFocus.current = { to: "list", from: opener ?? (creating ? "new" : selected ?? "new") };
     setSelected(null);
     setCreating(false);
+    setOpener(null);
   };
 
   const list = (
@@ -282,7 +285,7 @@ export function OptionLibrary({ mode, layout = "medium", filter = {}, onPick, pi
           setQ(""); setKind(""); setSource(""); setLevel(""); setFamily(""); setParent(undefined); setOffset(0);
         } : undefined}
         actions={catalog.canAuthor && !onPick ? (
-          <Button size="sm" data-new-option="" onClick={() => { open(); setCreating(true); setSelected(null); }}>New option</Button>
+          <Button size="sm" data-new-option="" onClick={() => { open(); setCreating(true); setSelected(null); setOpener("new"); }}>New option</Button>
         ) : undefined}
       >
         <div className={styles.fieldRow}>
@@ -352,7 +355,7 @@ export function OptionLibrary({ mode, layout = "medium", filter = {}, onPick, pi
                     className={styles.row}
                     data-option-row={row.id}
                     aria-current={selected === row.id ? "true" : undefined}
-                    onClick={() => { open(); setSelected(row.id); setCreating(false); setPane({ kind: "preview" }); }}
+                    onClick={() => { open(); setSelected(row.id); setOpener(row.id); setCreating(false); setPane({ kind: "preview" }); }}
                   >
                     <span className={styles.rowName}>{row.name}</span>{" "}
                     <span className={styles.muted}>{summaryLine(row)}</span>

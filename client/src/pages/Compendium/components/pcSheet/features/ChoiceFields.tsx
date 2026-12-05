@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import type { PcCatalogChoice, PcCatalogSpellFilter } from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogChoice, PcCatalogOptionSummary, PcCatalogSpellFilter } from "shared/DTO/pcCatalog/types.js";
 import type { PcFeatureChoice, PcFeatureChoiceSelection } from "shared/DTO/pcSheets/types.js";
 import type { SpellSummary } from "shared/domain/dnd5e/spell.js";
 import { Button } from "src/components/Button/Button.js";
@@ -169,13 +169,27 @@ function CheckList({ name, count, picks, options, onChange }: {
 
 const PICKER_PAGE = 25;
 
+type FamilyChoice = Extract<PcCatalogChoice, { kind: "feat" | "optionalFeature" }>;
+
+/**
+ * Step 05's save predicate for a feat or optional-feature pick, with its exact string comparisons.
+ * The search narrows by the same fields in SQL, whose collation may ignore case, so each returned
+ * row is checked again: a row the save would refuse is never offered.
+ */
+export function fitsFamilyChoice(definition: FamilyChoice, row: Omit<PcCatalogOptionSummary, "id" | "name" | "origin">): boolean {
+  const { families, sources } = definition.filter;
+  return row.kind === definition.kind
+    && (families.length === 0 || (row.families ?? []).some(family => families.includes(family)))
+    && (!sources?.length || sources.includes(row.source));
+}
+
 /**
  * Feats or optional features from the visible catalog, matching the server's predicates (kind, one
  * of the allowed families, one of the allowed sources). Each allowed family and source can be
  * searched, and every page is reachable.
  */
 function FamilyPicker({ definition, draft, onChange }: {
-  definition: Extract<PcCatalogChoice, { kind: "feat" | "optionalFeature" }>; draft: ChoiceDraft; onChange: (picks: Pick[]) => void;
+  definition: FamilyChoice; draft: ChoiceDraft; onChange: (picks: Pick[]) => void;
 }) {
   const catalog = usePcCatalogAdapter();
   const { families } = definition.filter;
@@ -195,7 +209,9 @@ function FamilyPicker({ definition, draft, onChange }: {
     setOffset(0);
   };
   const total = page.data?.total ?? 0;
-  const candidates = (page.data?.rows ?? []).map(row => ({ key: `new-${row.id}`, label: row.name, catalogId: row.id }));
+  // The query keeps paging on the server; the save predicate decides what is offered.
+  const candidates = (page.data?.rows ?? []).filter(row => fitsFamilyChoice(definition, row))
+    .map(row => ({ key: `new-${row.id}`, label: row.name, catalogId: row.id }));
   return (
     <>
       <div className={styles.fieldRow}>

@@ -204,7 +204,8 @@ export function createFakeCatalog({ gm = false, campaignId = 1, options = catalo
       const matches = visible().filter(row =>
         (!query.q || matchesText(row, query.q))
         && (!query.kind || row.kind === query.kind)
-        && (!query.source || row.source === query.source)
+        // The source column's default MySQL collation ignores case (step 04's SQL equality).
+        && (!query.source || row.source.toLowerCase() === query.source.toLowerCase())
         && (query.level === undefined || row.level === query.level)
         && (!query.family || row.families?.includes(query.family))
         && (query.parentId === undefined || row.parent?.id === query.parentId),

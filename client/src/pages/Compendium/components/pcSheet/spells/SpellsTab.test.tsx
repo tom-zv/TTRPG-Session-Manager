@@ -6,9 +6,10 @@ import type { PcBuild, PcGrantId, PcSheet, PcSpellGrant, PcSpellGrantId } from "
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { testCampaign, testUser } from "src/test/render.js";
 import { PcCatalogAdapterContext } from "../catalogAdapter.js";
-import { createFakeCatalog } from "../testSupport/catalogFixtures.js";
+import { CATALOG_SPELLS, catalogSpell, createFakeCatalog } from "../testSupport/catalogFixtures.js";
 import { NERIS_IDS, nerisVoss, reprojectSheet, SPELL_HEAVY_IDS, spellHeavyNeris } from "../testSupport/fixtures.js";
 import { renderSheet, saveLocally, type RenderSheetOptions } from "../testSupport/renderSheet.js";
+import { detailsFromCatalogSpell } from "./SpellListEditor.js";
 import { SpellsTab } from "./SpellsTab.js";
 
 beforeEach(() => {
@@ -295,6 +296,72 @@ describe("Editing the spell list", () => {
     expect(recorder.saves).toHaveLength(2);
     const wizard = recorder.saves[1].build.spellSources.find(source => source.id === NERIS_IDS.wizardSource);
     expect(wizard?.spells.map(spell => spell.name)).toEqual(["Fire Bolt", "Burning Hands", "Detect Magic", "Misty Step", "Chromatic Orb"]);
+  });
+
+  test("a pending inline edit is part of the rebase: a rename elsewhere waits for a choice before Apply or Save", async () => {
+    const user = userEvent.setup();
+    const elsewhere = savedElsewhere(build => wizardSpells(build, spells => spells.map(spell => (spell.id === NERIS_IDS.shield ? { ...spell, name: "Other Editor's Shield" } : spell))));
+    const { recorder } = renderSpells(nerisVoss, { saveBuild: conflictOnce(elsewhere) });
+    await user.click(screen.getByRole("button", { name: "Edit spell list" }));
+    const editor = screen.getByRole("region", { name: "Edit spell list" });
+    await user.click(within(editor).getByRole("button", { name: "Edit Shield" }));
+    await user.click(within(editor).getAllByRole("checkbox", { name: "Ritual" })[0]);
+    // Saved while the inline form is still open: the other editor's rename comes back as a conflict.
+    await user.click(within(editor).getByRole("button", { name: "Save spell list" }));
+
+    const overlap = await within(editor).findByRole("radiogroup", { name: "Shield (Wizard)" });
+    expect(overlap).toHaveTextContent("Keep my version (you changed it)");
+    expect(overlap).toHaveTextContent("Keep the sheet's version (it changed it)");
+    expect(within(editor).getByRole("button", { name: "Apply" })).toBeDisabled();
+    expect(within(editor).getByRole("button", { name: "Save spell list" })).toBeDisabled();
+    expect(recorder.saves).toHaveLength(1);
+
+    await user.click(within(overlap).getByRole("radio", { name: /Keep the sheet's version/ }));
+    await user.click(within(editor).getByRole("button", { name: "Apply these choices" }));
+    expect(within(editor).getAllByRole("textbox", { name: "Spell name" })[0]).toHaveValue("Other Editor's Shield");
+    expect(within(editor).getAllByRole("checkbox", { name: "Ritual" })[0]).not.toBeChecked();
+    await user.click(within(editor).getAllByRole("checkbox", { name: "Ritual" })[0]);
+    await user.click(within(editor).getByRole("button", { name: "Apply" }));
+    await user.click(within(editor).getByRole("button", { name: "Save spell list" }));
+
+    expect(recorder.saves).toHaveLength(2);
+    expect(recorder.saves[1].expectedRevision).toBe(elsewhere.revisions.build);
+    const shield = recorder.saves[1].build.spellSources.flatMap(source => source.spells).find(spell => spell.id === NERIS_IDS.shield);
+    expect(shield).toMatchObject({ name: "Other Editor's Shield", ritual: true });
+  });
+
+  test("a pending inline edit of an entry removed elsewhere is kept until the user chooses", async () => {
+    const user = userEvent.setup();
+    const elsewhere = savedElsewhere(build => wizardSpells(build, spells => spells.filter(spell => spell.id !== NERIS_IDS.shield)));
+    const { recorder } = renderSpells(nerisVoss, { saveBuild: conflictOnce(elsewhere) });
+    await user.click(screen.getByRole("button", { name: "Edit spell list" }));
+    const editor = screen.getByRole("region", { name: "Edit spell list" });
+    await user.click(within(editor).getByRole("button", { name: "Edit Shield" }));
+    await user.click(within(editor).getAllByRole("checkbox", { name: "Ritual" })[0]);
+    await user.click(within(editor).getByRole("button", { name: "Save spell list" }));
+
+    const overlap = await within(editor).findByRole("radiogroup", { name: "Shield (Wizard)" });
+    expect(overlap).toHaveTextContent("Keep the sheet's version (it removed it)");
+    expect(within(editor).getByRole("button", { name: "Save spell list" })).toBeDisabled();
+    await user.click(within(overlap).getByRole("radio", { name: /Keep my version/ }));
+    await user.click(within(editor).getByRole("button", { name: "Apply these choices" }));
+    // The draft is back in its form, still edited.
+    expect(within(editor).getAllByRole("checkbox", { name: "Ritual" })[0]).toBeChecked();
+    await user.click(within(editor).getByRole("button", { name: "Apply" }));
+    await user.click(within(editor).getByRole("button", { name: "Save spell list" }));
+
+    expect(recorder.saves).toHaveLength(2);
+    const wizard = recorder.saves[1].build.spellSources.find(source => source.id === NERIS_IDS.wizardSource);
+    expect(wizard?.spells.map(spell => spell.name)).toEqual(["Fire Bolt", "Burning Hands", "Detect Magic", "Misty Step", "Shield"]);
+    expect(wizard?.spells.at(-1)).toMatchObject({ id: NERIS_IDS.shield, ritual: true });
+  });
+
+  test("a catalog spell's structured material price is kept even when its material text is blank", () => {
+    const orb = CATALOG_SPELLS.find(spell => spell.name === "Chromatic Orb")!;
+    const base = catalogSpell({ ...orb, components: { v: true, s: true, m: true } });
+    expect(detailsFromCatalogSpell({ ...base, materialCostCp: 30000, materialConsumed: true }).materialCost).toBe("worth 300 GP, consumed");
+    expect(detailsFromCatalogSpell({ ...base, material: "a diamond", materialCostCp: 5000 }).materialCost).toBe("a diamond, worth 50 GP");
+    expect(detailsFromCatalogSpell({ ...base, material: "a feather" }).materialCost).toBeUndefined();
   });
 
   test("a catalog spell keeps its casting details, and editing a spell keeps the details the form does not show", async () => {
