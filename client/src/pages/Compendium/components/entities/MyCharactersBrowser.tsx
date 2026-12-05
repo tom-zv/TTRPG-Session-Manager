@@ -261,10 +261,11 @@ export const MyCharactersBrowser: React.FC<MyCharactersBrowserProps> = ({ viewer
     <BrowserLayout
       detailState={{
         ...detailState,
+        // Closing leaves the build editor (after its guard). A stat-block draft stays: its own
+        // Cancel or Save ends it, and the reader stays open on it until then.
         close: () => {
           if (!mayLeaveBuild()) return;
           setBuildId(undefined);
-          setSlot(null);
           detailState.close();
         },
       }}

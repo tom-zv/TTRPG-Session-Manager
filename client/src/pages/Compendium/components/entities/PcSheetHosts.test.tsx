@@ -169,3 +169,22 @@ test("the GM saves a legacy stat block through its existing PUT and the PC reade
   expect(puts).toEqual([{ data: expect.objectContaining({ name: "Bram at the Ford" }) }]);
   expect(reads.length).toBeGreaterThan(beforeSave);
 });
+
+test("10-R2: closing the owner's narrow reader keeps an unsaved stat-block draft", async () => {
+  installMatchMedia(390, { pointer: "coarse" });
+  const user = userEvent.setup();
+  serveCharacters();
+  renderCompendium(`${url}&view=mine`, false);
+  const dialog = within(await screen.findByRole("dialog", { name: nerisVoss.entity.name }));
+  await user.click(await dialog.findByRole("button", { name: "Actions for Neris Voss" }));
+  await user.click(screen.getByRole("menuitem", { name: "Edit stat block" }));
+  await user.click(await dialog.findByRole("button", { name: "Edit Name, Neris Voss" }));
+  await user.keyboard("Neris the Bold{Enter}");
+  expect(await dialog.findByRole("button", { name: "Edit Name, Neris the Bold" })).toBeVisible();
+
+  await user.click(dialog.getByRole("button", { name: "Close" }));
+  // The reader stays on the editor, as before PC hosts: the editor's own Cancel or Save leaves it.
+  const reader = within(await screen.findByRole("dialog", { name: nerisVoss.entity.name }));
+  expect(await reader.findByRole("button", { name: "Edit Name, Neris the Bold" })).toBeVisible();
+  expect(reader.getByRole("button", { name: "Save" })).toBeVisible();
+});
