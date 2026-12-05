@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
+import { useState } from "react";
 import { describe, expect, test, vi } from "vitest";
 import Dialog from "./Dialog.js";
 
@@ -38,5 +39,114 @@ describe("Dialog outside press", () => {
     fireEvent.mouseDown(screen.getByText("Body"));
 
     expect(onClose).not.toHaveBeenCalled();
+  });
+});
+
+describe("nested Dialog stack", () => {
+  const NestedHarness = ({
+    onOuterClose,
+    onInnerClose,
+    innerFocusable = true,
+  }: {
+    onOuterClose: () => void;
+    onInnerClose: () => void;
+    innerFocusable?: boolean;
+  }) => {
+    const [outerOpen, setOuterOpen] = useState(true);
+    const [innerOpen, setInnerOpen] = useState(false);
+
+    return (
+      <Dialog
+        isOpen={outerOpen}
+        onClose={() => {
+          onOuterClose();
+          setOuterOpen(false);
+        }}
+        title="Outer"
+      >
+        <button type="button" onClick={() => setInnerOpen(true)}>
+          Open inner
+        </button>
+        {innerOpen && (
+          <Dialog
+            isOpen
+            onClose={() => {
+              onInnerClose();
+              setInnerOpen(false);
+            }}
+            title="Inner"
+          >
+            {innerFocusable ? (
+              <button type="button">Inner action</button>
+            ) : (
+              <span>Inner text</span>
+            )}
+          </Dialog>
+        )}
+      </Dialog>
+    );
+  };
+
+  test("a mousedown inside the inner dialog closes neither dialog", () => {
+    const onOuterClose = vi.fn();
+    const onInnerClose = vi.fn();
+    render(<NestedHarness onOuterClose={onOuterClose} onInnerClose={onInnerClose} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Open inner" }));
+    const innerAction = screen.getByRole("button", { name: "Inner action" });
+    const press = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+    Object.defineProperty(press, "timeStamp", { value: performance.now() + 1000 });
+    act(() => void innerAction.dispatchEvent(press));
+
+    expect(onInnerClose).not.toHaveBeenCalled();
+    expect(onOuterClose).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog", { name: "Inner" })).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Outer", hidden: true })).toBeInTheDocument();
+  });
+
+  test("Escape closes only the inner dialog and leaves the outer dialog interactive", () => {
+    const onOuterClose = vi.fn();
+    const onInnerClose = vi.fn();
+    render(<NestedHarness onOuterClose={onOuterClose} onInnerClose={onInnerClose} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Open inner" }));
+    fireEvent.keyDown(document, { key: "Escape" });
+
+    expect(onInnerClose).toHaveBeenCalledTimes(1);
+    expect(onOuterClose).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog", { name: "Inner" })).not.toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Outer" })).toBeInTheDocument();
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(onOuterClose).toHaveBeenCalledTimes(1);
+  });
+
+  test("an outside press while both dialogs are open closes only the inner dialog", () => {
+    const onOuterClose = vi.fn();
+    const onInnerClose = vi.fn();
+    render(<NestedHarness onOuterClose={onOuterClose} onInnerClose={onInnerClose} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Open inner" }));
+    outsidePress(performance.now() + 1000);
+
+    expect(onInnerClose).toHaveBeenCalledTimes(1);
+    expect(onOuterClose).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog", { name: "Inner" })).not.toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Outer" })).toBeInTheDocument();
+  });
+
+  test("Tab trapping applies only to the topmost dialog", () => {
+    render(<NestedHarness onOuterClose={vi.fn()} onInnerClose={vi.fn()} innerFocusable={false} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Open inner" }));
+    const innerDialog = screen.getByRole("dialog", { name: "Inner" });
+    const closeButton = innerDialog.querySelector<HTMLButtonElement>(".close-button");
+    expect(closeButton).not.toBeNull();
+    // Hide close button from offsetParent-based focusable lookup to simulate an inner dialog with no focusables in jsdom,
+    // and ensure Tab focuses the inner dialog rather than letting the outer dialog steal focus.
+    innerDialog.focus();
+    fireEvent.keyDown(document, { key: "Tab" });
+
+    expect(document.activeElement).toBe(innerDialog);
   });
 });

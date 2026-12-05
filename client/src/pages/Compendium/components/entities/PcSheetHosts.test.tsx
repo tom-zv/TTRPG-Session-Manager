@@ -267,3 +267,30 @@ test("10-R1: Back or a link that leaves a dirty build asks first; declining keep
   expect(screen.queryByRole("form", { name: "Edit build" })).not.toBeInTheDocument();
   confirm.mockRestore();
 });
+
+test("A-1: finishing a rest inside the narrow reader sends the rest command and keeps the reader open", async () => {
+  installMatchMedia(390, { pointer: "coarse" });
+  const user = userEvent.setup();
+  serveCharacters();
+  const commands: unknown[] = [];
+  server.use(
+    http.post(`/api/dnd5e/entities/${pcId}/pc-sheet/commands`, async ({ request }) => {
+      const body = await request.json();
+      commands.push(body);
+      return json(nerisVoss);
+    }),
+  );
+
+  renderCompendium(`${url}&view=mine`, false);
+  const reader = within(await screen.findByRole("dialog", { name: nerisVoss.entity.name }));
+  await user.click(await reader.findByRole("button", { name: "Short rest" }));
+
+  const restDialog = within(await screen.findByRole("dialog", { name: "Short rest" }));
+  await user.click(restDialog.getByRole("button", { name: "Finish short rest" }));
+
+  await waitFor(() => expect(commands).toEqual([
+    expect.objectContaining({ kind: "rest", rest: expect.objectContaining({ kind: "short" }) }),
+  ]));
+  expect(screen.queryByRole("dialog", { name: "Short rest" })).not.toBeInTheDocument();
+  expect(screen.getByRole("dialog", { name: nerisVoss.entity.name })).toBeInTheDocument();
+});

@@ -1,7 +1,9 @@
 // Dialog.tsx
 import React, {
+  createContext,
   ReactNode,
   useCallback,
+  useContext,
   useEffect,
   useId,
   useRef,
@@ -27,6 +29,126 @@ export interface DialogProps {
 
 const DRAG_EVENTS = ["dragenter", "dragover", "drop", "dragstart"] as const;
 
+type DialogStackEntry = {
+  id: string;
+  parentId: string | null;
+  getPortalElement: () => HTMLElement | null;
+  onMouseDown: (event: MouseEvent) => void;
+  onKeyDown: (event: KeyboardEvent) => void;
+};
+
+const DialogParentContext = createContext<string | null>(null);
+
+// Module-level stack of currently open dialogs so only the topmost dialog handles
+// outside presses, Escape, Tab focus trapping, background inertness, and drag blocking.
+const openDialogStack: DialogStackEntry[] = [];
+let documentListenersAttached = false;
+let savedBodyOverflow: string | null = null;
+const hiddenElementState = new Map<
+  HTMLElement,
+  { ariaHidden: string | null; inert: boolean }
+>();
+
+const topDialog = (): DialogStackEntry | undefined =>
+  openDialogStack[openDialogStack.length - 1];
+
+const isTopmostDialog = (id: string): boolean => topDialog()?.id === id;
+
+const isDescendantOf = (candidate: DialogStackEntry, ancestorId: string): boolean => {
+  let parentId = candidate.parentId;
+  const seen = new Set<string>();
+  while (parentId) {
+    if (parentId === ancestorId) return true;
+    if (seen.has(parentId)) return false;
+    seen.add(parentId);
+    parentId = openDialogStack.find((entry) => entry.id === parentId)?.parentId ?? null;
+  }
+  return false;
+};
+
+const removeDialog = (id: string) => {
+  const index = openDialogStack.findIndex((entry) => entry.id === id);
+  if (index !== -1) openDialogStack.splice(index, 1);
+};
+
+const pushDialog = (entry: DialogStackEntry) => {
+  removeDialog(entry.id);
+  // If a parent and child dialog mount in the same commit, child effects run first;
+  // insert the parent before any already-registered descendant so the inner dialog stays on top.
+  const descendantIndex = openDialogStack.findIndex((existing) =>
+    isDescendantOf(existing, entry.id)
+  );
+  if (descendantIndex !== -1) {
+    openDialogStack.splice(descendantIndex, 0, entry);
+  } else {
+    openDialogStack.push(entry);
+  }
+};
+
+const handleDocumentMouseDown = (event: MouseEvent) => {
+  topDialog()?.onMouseDown(event);
+};
+
+const handleDocumentKeyDown = (event: KeyboardEvent) => {
+  topDialog()?.onKeyDown(event);
+};
+
+const restoreHiddenElement = (element: HTMLElement) => {
+  const saved = hiddenElementState.get(element);
+  if (!saved) return;
+  if (saved.ariaHidden == null) {
+    element.removeAttribute("aria-hidden");
+  } else {
+    element.setAttribute("aria-hidden", saved.ariaHidden);
+  }
+  (element as HTMLElement & { inert?: boolean }).inert = saved.inert;
+  hiddenElementState.delete(element);
+};
+
+const syncDialogDocumentState = () => {
+  if (openDialogStack.length === 0) {
+    if (documentListenersAttached) {
+      document.removeEventListener("mousedown", handleDocumentMouseDown);
+      document.removeEventListener("keydown", handleDocumentKeyDown);
+      documentListenersAttached = false;
+    }
+    if (savedBodyOverflow !== null) {
+      document.body.style.overflow = savedBodyOverflow;
+      savedBodyOverflow = null;
+    }
+    Array.from(hiddenElementState.keys()).forEach(restoreHiddenElement);
+    return;
+  }
+
+  if (!documentListenersAttached) {
+    document.addEventListener("mousedown", handleDocumentMouseDown);
+    document.addEventListener("keydown", handleDocumentKeyDown);
+    documentListenersAttached = true;
+  }
+
+  if (savedBodyOverflow === null) {
+    savedBodyOverflow = document.body.style.overflow;
+  }
+  document.body.style.overflow = "hidden";
+
+  const topPortal = topDialog()?.getPortalElement() ?? null;
+  Array.from(document.body.children).forEach((child) => {
+    if (!(child instanceof HTMLElement)) return;
+    if (child === topPortal) {
+      restoreHiddenElement(child);
+      return;
+    }
+    if (!hiddenElementState.has(child)) {
+      hiddenElementState.set(child, {
+        ariaHidden: child.getAttribute("aria-hidden"),
+        inert: Boolean((child as HTMLElement & { inert?: boolean }).inert),
+      });
+    }
+    child.setAttribute("aria-hidden", "true");
+    (child as HTMLElement & { inert?: boolean }).inert = true;
+  });
+};
+
 const Dialog: React.FC<DialogProps> = ({
   isOpen,
   onClose,
@@ -42,6 +164,7 @@ const Dialog: React.FC<DialogProps> = ({
 }) => {
   const dialogRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
+  const parentDialogId = useContext(DialogParentContext);
   const openedAt = useRef(0);
 
   // close on outside click
@@ -57,14 +180,6 @@ const Dialog: React.FC<DialogProps> = ({
     },
     [onClose, noOverlay]
   );
-
-  useEffect(() => {
-    if (isOpen) {
-      openedAt.current = performance.now();
-      document.addEventListener("mousedown", handleOutside);
-      return () => document.removeEventListener("mousedown", handleOutside);
-    }
-  }, [isOpen, handleOutside]);
 
   const handleKeyDown = useCallback(
     (event: KeyboardEvent) => {
@@ -103,20 +218,44 @@ const Dialog: React.FC<DialogProps> = ({
     [onClose]
   );
 
+  const handlersRef = useRef<{
+    onMouseDown: (event: MouseEvent) => void;
+    onKeyDown: (event: KeyboardEvent) => void;
+    getPortalElement: () => HTMLElement | null;
+    parentId: string | null;
+  } | null>(null);
+
+  useEffect(() => {
+    handlersRef.current = {
+      onMouseDown: handleOutside,
+      onKeyDown: handleKeyDown,
+      getPortalElement: () =>
+        (noOverlay ? dialogRef.current : dialogRef.current?.parentElement) ?? null,
+      parentId: parentDialogId,
+    };
+  }, [handleKeyDown, handleOutside, noOverlay, parentDialogId]);
+
   useEffect(() => {
     if (!isOpen) return;
-    document.addEventListener("keydown", handleKeyDown);
-    return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [handleKeyDown, isOpen]);
+    openedAt.current = performance.now();
+    pushDialog({
+      id: titleId,
+      parentId: handlersRef.current?.parentId ?? null,
+      getPortalElement: () => handlersRef.current?.getPortalElement() ?? null,
+      onMouseDown: (event) => handlersRef.current?.onMouseDown(event),
+      onKeyDown: (event) => handlersRef.current?.onKeyDown(event),
+    });
+    syncDialogDocumentState();
 
-  // lock scroll
-  useEffect(() => {
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = isOpen ? "hidden" : previousOverflow;
     return () => {
-      document.body.style.overflow = previousOverflow;
+      removeDialog(titleId);
+      syncDialogDocumentState();
     };
-  }, [isOpen]);
+  }, [isOpen, titleId]);
+
+  useEffect(() => {
+    if (isOpen) syncDialogDocumentState();
+  }, [isOpen, noOverlay]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -137,7 +276,9 @@ const Dialog: React.FC<DialogProps> = ({
       dialogRef.current;
 
     window.requestAnimationFrame(() => {
-      focusTarget?.focus();
+      if (isTopmostDialog(titleId)) {
+        focusTarget?.focus();
+      }
     });
 
     return () => {
@@ -145,48 +286,14 @@ const Dialog: React.FC<DialogProps> = ({
         (returnFocusElement ?? previousActiveElement)?.focus();
       }, 0);
     };
-  }, [initialFocusRef, isOpen, returnFocusRef]);
-
-  useEffect(() => {
-    if (!isOpen) return;
-
-    const portalElement =
-      (noOverlay ? dialogRef.current : dialogRef.current?.parentElement) ?? null;
-    if (!portalElement) return;
-
-    const hiddenSiblings = Array.from(document.body.children)
-      .filter((element) => element !== portalElement)
-      .map((element) => {
-        const target = element as HTMLElement & { inert?: boolean };
-        return {
-          element: target,
-          ariaHidden: target.getAttribute("aria-hidden"),
-          inert: target.inert,
-        };
-      });
-
-    hiddenSiblings.forEach(({ element }) => {
-      element.setAttribute("aria-hidden", "true");
-      element.inert = true;
-    });
-
-    return () => {
-      hiddenSiblings.forEach(({ element, ariaHidden, inert }) => {
-        if (ariaHidden == null) {
-          element.removeAttribute("aria-hidden");
-        } else {
-          element.setAttribute("aria-hidden", ariaHidden);
-        }
-        element.inert = inert;
-      });
-    };
-  }, [isOpen, noOverlay]);
+  }, [initialFocusRef, isOpen, returnFocusRef, titleId]);
 
   // block all drag/drop outside, allow inside
   useEffect(() => {
     if (!isOpen || noOverlay) return;
 
     const blocker = (e: Event) => {
+      if (!isTopmostDialog(titleId)) return;
       const d = e as DragEvent;
       // Allow events inside dialog
       if (dialogRef.current?.contains(d.target as Node)) return;
@@ -208,76 +315,54 @@ const Dialog: React.FC<DialogProps> = ({
       );
       if (cnt) DRAG_EVENTS.forEach((n) => cnt.removeEventListener(n, stopper));
     };
-  }, [isOpen, noOverlay]);
+  }, [isOpen, noOverlay, titleId]);
 
   if (!isOpen) return null;
 
+  const dialogWindow = (
+    <div
+      className={`dialog-container ${noOverlay ? "standalone " : ""}${className}`.trim()}
+      ref={dialogRef}
+      style={style}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby={hideHeader ? undefined : titleId}
+      aria-label={hideHeader ? title : undefined}
+      tabIndex={-1}
+    >
+      {!hideHeader && (
+        <header className="dialog-header">
+          <h2 id={titleId}>{title}</h2>
+          <button
+            className="close-button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onClose();
+            }}
+            aria-label="Close"
+          >
+            ×
+          </button>
+        </header>
+      )}
+      <div className="dialog-content" ref={externalContentRef}>
+        <DialogParentContext.Provider value={titleId}>
+          {children}
+        </DialogParentContext.Provider>
+      </div>
+    </div>
+  );
+
   return ReactDOM.createPortal(
     noOverlay ? (
-      <div
-        className={`dialog-container standalone ${className}`.trim()}
-        ref={dialogRef}
-        style={style}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={hideHeader ? undefined : titleId}
-        aria-label={hideHeader ? title : undefined}
-        tabIndex={-1}
-      >
-        {!hideHeader && (
-          <header className="dialog-header">
-            <h2 id={titleId}>{title}</h2>
-            <button
-              className="close-button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onClose();
-              }}
-              aria-label="Close"
-            >
-              ×
-            </button>
-          </header>
-        )}
-        <div className="dialog-content" ref={externalContentRef}>
-          {children}
-        </div>
-      </div>
+      dialogWindow
     ) : (
       <div
         className="dialog-overlay"
         draggable={false}
         aria-label="Dialog overlay"
       >
-        <div
-          className={`dialog-container ${className}`.trim()}
-          ref={dialogRef}
-          style={style}
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby={hideHeader ? undefined : titleId}
-          aria-label={hideHeader ? title : undefined}
-          tabIndex={-1}
-        >
-          {!hideHeader && (
-            <header className="dialog-header">
-              <h2 id={titleId}>{title}</h2>
-              <button
-                className="close-button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onClose();
-                }}
-                aria-label="Close"
-              >
-                ×
-              </button>
-            </header>
-          )}
-          <div className="dialog-content" ref={externalContentRef}>
-            {children}
-          </div>
-        </div>
+        {dialogWindow}
       </div>
     ),
     document.body
