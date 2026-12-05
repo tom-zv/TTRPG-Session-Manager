@@ -149,4 +149,44 @@ describe("nested Dialog stack", () => {
 
     expect(document.activeElement).toBe(innerDialog);
   });
+
+  test("closing a child dialog mounted in the same render as its parent keeps focus inside the parent dialog", async () => {
+    const SameRenderNested = () => {
+      const [innerOpen, setInnerOpen] = useState(true);
+      return (
+        <Dialog isOpen onClose={vi.fn()} title="Outer">
+          <button type="button">Outer button</button>
+          {innerOpen && (
+            <Dialog isOpen onClose={() => setInnerOpen(false)} title="Inner">
+              <button type="button">Inner button</button>
+            </Dialog>
+          )}
+        </Dialog>
+      );
+    };
+
+    const outsideTrigger = document.createElement("button");
+    document.body.appendChild(outsideTrigger);
+    outsideTrigger.focus();
+
+    try {
+      render(<SameRenderNested />);
+      await act(async () => {
+        await new Promise((resolve) => window.requestAnimationFrame(() => resolve(undefined)));
+      });
+      const innerDialog = screen.getByRole("dialog", { name: "Inner" });
+      expect(innerDialog.contains(document.activeElement)).toBe(true);
+
+      fireEvent.keyDown(document, { key: "Escape" });
+
+      const outerDialog = screen.getByRole("dialog", { name: "Outer" });
+      await act(async () => {
+        await new Promise((resolve) => window.setTimeout(resolve, 0));
+      });
+
+      expect(outerDialog.contains(document.activeElement)).toBe(true);
+    } finally {
+      outsideTrigger.remove();
+    }
+  });
 });

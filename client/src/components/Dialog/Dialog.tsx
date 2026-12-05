@@ -33,6 +33,8 @@ type DialogStackEntry = {
   id: string;
   parentId: string | null;
   getPortalElement: () => HTMLElement | null;
+  getDialogElement: () => HTMLElement | null;
+  focusDefault: () => void;
   onMouseDown: (event: MouseEvent) => void;
   onKeyDown: (event: KeyboardEvent) => void;
 };
@@ -222,8 +224,28 @@ const Dialog: React.FC<DialogProps> = ({
     onMouseDown: (event: MouseEvent) => void;
     onKeyDown: (event: KeyboardEvent) => void;
     getPortalElement: () => HTMLElement | null;
+    getDialogElement: () => HTMLElement | null;
+    focusDefault: () => void;
     parentId: string | null;
   } | null>(null);
+
+  const focusIntoDialog = useCallback(
+    (previousActiveElement: HTMLElement | null) => {
+      const dialog = dialogRef.current;
+      const focusTarget =
+        initialFocusRef?.current ??
+        (previousActiveElement && dialog?.contains(previousActiveElement)
+          ? previousActiveElement
+          : null) ??
+        getFocusableElements(getDialogContent(dialog)).find((element) =>
+          isFormControl(element)
+        ) ??
+        getFocusableElements(dialog)[0] ??
+        dialog;
+      focusTarget?.focus();
+    },
+    [initialFocusRef]
+  );
 
   useEffect(() => {
     handlersRef.current = {
@@ -231,9 +253,14 @@ const Dialog: React.FC<DialogProps> = ({
       onKeyDown: handleKeyDown,
       getPortalElement: () =>
         (noOverlay ? dialogRef.current : dialogRef.current?.parentElement) ?? null,
+      getDialogElement: () => dialogRef.current,
+      focusDefault: () =>
+        focusIntoDialog(
+          document.activeElement instanceof HTMLElement ? document.activeElement : null
+        ),
       parentId: parentDialogId,
     };
-  }, [handleKeyDown, handleOutside, noOverlay, parentDialogId]);
+  }, [focusIntoDialog, handleKeyDown, handleOutside, noOverlay, parentDialogId]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -242,6 +269,8 @@ const Dialog: React.FC<DialogProps> = ({
       id: titleId,
       parentId: handlersRef.current?.parentId ?? null,
       getPortalElement: () => handlersRef.current?.getPortalElement() ?? null,
+      getDialogElement: () => handlersRef.current?.getDialogElement() ?? null,
+      focusDefault: () => handlersRef.current?.focusDefault(),
       onMouseDown: (event) => handlersRef.current?.onMouseDown(event),
       onKeyDown: (event) => handlersRef.current?.onKeyDown(event),
     });
@@ -264,29 +293,34 @@ const Dialog: React.FC<DialogProps> = ({
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const returnFocusElement = returnFocusRef?.current ?? null;
 
-    const focusTarget =
-      initialFocusRef?.current ??
-      (previousActiveElement && dialogRef.current?.contains(previousActiveElement)
-        ? previousActiveElement
-        : null) ??
-      getFocusableElements(getDialogContent(dialogRef.current)).find((element) =>
-        isFormControl(element)
-      ) ??
-      getFocusableElements(dialogRef.current)[0] ??
-      dialogRef.current;
-
     window.requestAnimationFrame(() => {
       if (isTopmostDialog(titleId)) {
-        focusTarget?.focus();
+        focusIntoDialog(previousActiveElement);
       }
     });
 
     return () => {
       window.setTimeout(() => {
-        (returnFocusElement ?? previousActiveElement)?.focus();
+        const candidate = returnFocusElement ?? previousActiveElement;
+        const activeTop = topDialog();
+        if (activeTop) {
+          if (
+            candidate &&
+            candidate.isConnected &&
+            activeTop.getDialogElement()?.contains(candidate)
+          ) {
+            candidate.focus();
+          } else {
+            activeTop.focusDefault();
+          }
+          return;
+        }
+        if (candidate?.isConnected) {
+          candidate.focus();
+        }
       }, 0);
     };
-  }, [initialFocusRef, isOpen, returnFocusRef, titleId]);
+  }, [focusIntoDialog, isOpen, returnFocusRef, titleId]);
 
   // block all drag/drop outside, allow inside
   useEffect(() => {
