@@ -8,7 +8,8 @@
   flex: 0 0 auto;
   flex-direction: column;
   box-sizing: border-box;
-  max-height: 70dvh;
+  /* A share of the board column, so the list and TurnDock keep room above it on short screens. */
+  max-height: min(70dvh, 60%);
   min-height: 0;
   margin-top: var(--spacing-sm);
   border: 1px solid var(--border-color);
